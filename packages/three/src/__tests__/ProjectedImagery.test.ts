@@ -159,7 +159,7 @@ describe('virtual cube tile reprojection', () => {
     const grid = xyzSourceGrid({ projection: 'geographic', levels: 2, tileSize: 2, latitudeConvention: 'planetocentric' });
     // Parent level 0, tile (0,0): 2×2 pixels, NW red, NE green, SW blue, SE white.
     const parent: DecodedSourceTile = { width: 2, height: 2, data: new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]) };
-    const child = upsampleFromParent(parent, grid.matrices[0], grid.matrices[1], 1, 1); // SE quarter of parent (0,0)
+    const child = upsampleFromParent(parent, grid.matrices[0], 0, 0, grid.matrices[1], 1, 1); // SE quarter of parent (0,0)
     expect([...child.data!.subarray(12, 16)]).toEqual([255, 255, 255, 255]);
   });
 

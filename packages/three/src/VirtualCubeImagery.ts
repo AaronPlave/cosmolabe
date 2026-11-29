@@ -3,7 +3,7 @@ import { fetchWithRetry } from './fetchWithRetry.js';
 import type { TerrainImageryConfig } from './TerrainManager.js';
 import type { ImageryAddress } from './surface/CubeImagery.js';
 import {
-  DEFAULT_MAX_SOURCE_PIXELS, SourceBudgetError, VirtualImageryInventory, affordableMatrix, geocentricDataBounds, mercatorY, parentSourceTile, planReprojection,
+  DEFAULT_MAX_SOURCE_PIXELS, SourceBudgetError, VirtualImageryInventory, affordableMatrix, geocentricDataBounds, mercatorY, containingSourceTile, planReprojection,
   resampleYielding, sourcePixelAngle, tileMaxLevel, upsampleFromParent, virtualLevelRange, xyzSourceGrid,
   type DecodedSourceTile, type ProjectedSourceGrid, type SourceLatitudeConvention, type SourceMatrix, type VirtualLevelRange,
 } from './surface/ProjectedImagery.js';
@@ -118,15 +118,17 @@ export class SourceTileCache {
   /** The decoded tile (data null for a declared gap); rejects on failure or when `signal` aborts. */
   get(url: string, signal: AbortSignal): Promise<DecodedSourceTile> {
     if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
-    let e = this.entries.get(url);
+    let e = this.entries.get(url), failures = 0;
     if (e?.state === 'ready') { e.lastUsed = ++this.clock; this.counters.hits++; return Promise.resolve(e.tile!); }
     if (e?.state === 'failed') {
       const backoff = this.retryFailedMs * 2 ** Math.min(e.failures - 1, 4);
       if (performance.now() - e.failedAt < backoff) return Promise.reject(e.error);
+      // Carry the count so consecutive failures escalate the backoff; success or retryFailed() resets it.
+      failures = e.failures;
       this.entries.delete(url); e = undefined;
     }
     if (!e) {
-      e = { url, state: 'queued', tile: null, bytes: 0, consumers: 0, controller: new AbortController(), lastUsed: ++this.clock, failedAt: 0, failures: this.entries.get(url)?.failures ?? 0, error: null, waiters: [] };
+      e = { url, state: 'queued', tile: null, bytes: 0, consumers: 0, controller: new AbortController(), lastUsed: ++this.clock, failedAt: 0, failures, error: null, waiters: [] };
       this.entries.set(url, e);
       this.queue.push(e);
     }
@@ -361,25 +363,17 @@ async function produceWith(source: VirtualSourceDescriptor, address: ImageryAddr
       tiles.set(t.key, tile);
     } catch (error) {
       if (aborted(error)) throw error;
-      // Corrupt/failed tile (not a declared gap): its true parent, up to three matrices coarser.
-      let m: SourceMatrix = plan.matrix, col = t.col, row = t.row;
-      for (let k = 0; k < 3; k++) {
-        const parent = parentSourceTile(grid, m, col, row);
-        if (!parent) break;
+      // Corrupt/failed tile (not a declared gap): the coarser tile that wholly contains it, up to
+      // three matrices coarser, upsampled in one step. A matrix with no containing tile is skipped.
+      for (let index = plan.matrix.index - 1; index >= Math.max(grid.minMatrix, plan.matrix.index - 3); index--) {
+        const pm = grid.matrices[index], parent = containingSourceTile(pm, plan.matrix, t.col, t.row);
+        if (!parent) continue;
         try {
-          let up = await cache.get(url(parent.matrix, parent.col, parent.row), signal), pm = parent.matrix;
-          // Upsample one matrix at a time back down to the planned one.
-          for (let level = parent.matrix.index + 1; level <= plan.matrix.index; level++) {
-            const cm = grid.matrices[level];
-            const cc = Math.floor(((plan.matrix.x0 + (t.col + 0.5) * plan.matrix.tileWidth * plan.matrix.dx) - cm.x0) / (cm.dx * cm.tileWidth));
-            const cr = Math.floor((cm.y0 - (plan.matrix.y0 - (t.row + 0.5) * plan.matrix.tileHeight * plan.matrix.dy)) / (cm.dy * cm.tileHeight));
-            up = upsampleFromParent(up, pm, cm, cc, cr); pm = cm;
-          }
-          tiles.set(t.key, up); degraded++;
+          const up = await cache.get(url(pm, parent.col, parent.row), signal);
+          tiles.set(t.key, upsampleFromParent(up, pm, parent.col, parent.row, plan.matrix, t.col, t.row)); degraded++;
           return;
         } catch (parentError) {
           if (aborted(parentError)) throw parentError;
-          m = parent.matrix; col = parent.col; row = parent.row;
         }
       }
       throw error;

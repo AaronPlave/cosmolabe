@@ -71,23 +71,28 @@ already accepts.
   estimate (a 9×9 lattice, plus every column of the polar rows when the tile holds a
   pole), but the planned bilinear tile list is the authority. Before any request, the
   plan's actual tile count is checked against the budget, and a coarser matrix is
-  planned if it does not fit. The tile is then counted *source-limited*, shown as *Lower
-  res*. If no data matrix fits, the tile is refused (`SourceBudgetError`). Its ancestor
+  planned if it does not fit. The tile is then counted *source-limited* and shown as
+  *Lower res* (`coarsenedResident` in the layer report), also after a refresh replaces
+  it; being deterministic, it is never refreshed for that. If no data matrix fits, the tile is refused (`SourceBudgetError`). Its ancestor
   stays on screen, the layer reports *Lower res* rather than a failure, and the tile is
   never retried, since the outcome is deterministic. In a geographic source, a cap that
   contains a pole spans every longitude, so that cap is unavailable and the layers
   beneath show through. Web Mercator holds no data poleward of 85.05°, which is
   transparent and never a smeared top row (the cube equivalent of `endCaps: false`).
 * **Failures are never data.** A declared gap (HTTP 404/204) is cached as transparent.
-  A failed or corrupt tile is drawn from its true parent, up to three levels up,
-  upsampled. That cube tile is counted *degraded*, shows as *Lower res*, and never
+  A failed or corrupt tile is drawn from the coarser tile that wholly contains it, up
+  to three matrices up, upsampled in one step from that tile. XYZ pyramids nest, but
+  WMTS matrices need not (offset origins, non-integer ratios); a matrix where no single
+  tile contains the failed one is skipped rather than drawn from a straddling tile. That cube tile is counted *degraded*, shows as *Lower res*, and never
   counts as native. A degraded tile still in use is produced again on the failure
   backoff, and at once by `retryFailed()`. Its current pixels stay on screen until the
   replacement is uploaded, and the swap happens within one update, before the page table
   is published. A fine-tile outage therefore recovers without moving the camera or
   changing the day. If no parent loads, the cube tile fails, the resident ancestor stays
   on screen, and the tile is retried with backoff. A failed mandatory base keeps the
-  static map (`baseUncoveredBlocks`). Remembered source failures are bounded (1024 by
+  static map (`baseUncoveredBlocks`). A source tile that keeps failing backs off
+  exponentially (30 s doubling to 8 min) until it succeeds or `retryFailed()` resets
+  it. Remembered source failures are bounded (1024 by
   default, oldest forgotten first), so a long outage across many tiles and days cannot
   grow the cache.
 * **Setup outages are not permanent.** A WMTS capabilities failure is not cached. In

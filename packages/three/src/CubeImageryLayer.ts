@@ -68,6 +68,8 @@ export interface VirtualSourceReport {
   degradedResident: number;
   /** Tiles that cannot be produced within the read budget at any matrix (their ancestor is shown). */
   limitedTiles: number;
+  /** Resident tiles produced from a coarser source matrix than their texel size asks for, to fit the read budget. */
+  coarsenedResident: number;
   /** Setup failure (e.g. capabilities outage); retried by `retryFailed` or re-enabling the layer. */
   setupError: string | null;
 }
@@ -161,9 +163,11 @@ interface Entry {
   degraded: boolean;
   /** Cannot be produced within the read budget at any matrix: deterministic, never retried. */
   limited: boolean;
+  /** Produced from a coarser source matrix to fit the read budget: deterministic, shown as lower resolution, never refreshed. */
+  coarsened: boolean;
   /** Degraded tiles are produced again on backoff; the displayed texture stays until a replacement commits. */
   refreshing: AbortController | null; refreshes: number; refreshedAt: number;
-  replacement: { texture: THREE.Texture; bytes: number; transparent: boolean; opaque: boolean; degraded: boolean } | null;
+  replacement: { texture: THREE.Texture; bytes: number; transparent: boolean; opaque: boolean; degraded: boolean; coarsened: boolean } | null;
 }
 interface SourceUniforms {
   root: { value: number }; enabled: { value: number }; srgb: { value: number };
@@ -728,6 +732,7 @@ export class CubeImageryLayer {
       id: s.info.id, date: s.date, coverage: s.virtual!.coverage, stats: s.virtual!.stats,
       degradedResident: [...this.entries.values()].filter(e => e.source === s && e.state === 'ready' && e.degraded).length,
       limitedTiles: [...this.entries.values()].filter(e => e.source === s && e.limited).length,
+      coarsenedResident: [...this.entries.values()].filter(e => e.source === s && e.state === 'ready' && e.coarsened).length,
       setupError: s.virtual?.setupError ? String((s.virtual.setupError as Error)?.message ?? s.virtual.setupError) : null,
     }));
   }
@@ -899,7 +904,7 @@ export class CubeImageryLayer {
     if (!this.uploadsPaused) for (const e of this.entries.values()) if (e.replacement && e.state === 'ready') {
       const r = e.replacement; e.replacement = null;
       pages.forget(e.id); e.texture?.dispose(); (e.texture?.image as ImageBitmap | null)?.close?.();
-      e.texture = r.texture; e.bytes = r.bytes; e.transparent = r.transparent; e.opaque = r.opaque; e.degraded = r.degraded; e.uploadBlocked = false;
+      e.texture = r.texture; e.bytes = r.bytes; e.transparent = r.transparent; e.opaque = r.opaque; e.degraded = r.degraded; e.coarsened = r.coarsened; e.uploadBlocked = false;
       this.coverageCache.clear();
     }
     // A decoded texture is not yet usable by the shader. Upload before the
@@ -1081,10 +1086,10 @@ export class CubeImageryLayer {
         if (targetEntry?.state === 'failed' && !targetEntry.limited) failedBlocks++;
       }
       if (source.info.view) {
-        // Shown from parent source tiles, or coarser than the target because the
-        // read budget makes the target unavailable: both are "lower resolution".
+        // Shown from parent source tiles, from a coarser source matrix, or coarser than the
+        // target because the read budget makes the target unavailable: all "lower resolution".
         let degradedShown = 0;
-        for (const c of source.cover) if (this.entries.get(id(c.image))?.degraded) degradedShown++;
+        for (const c of source.cover) { const e = this.entries.get(id(c.image)); if (e?.degraded || e?.coarsened) degradedShown++; }
         for (const target of targets) if (this.entries.get(id(target))?.limited) degradedShown++;
         source.info.view.inCoverage = targets.length > 0;
         source.info.view.zoomLevel = source.cover.length ? Math.max(...source.cover.map(c => c.image.level)) : null;
@@ -1371,11 +1376,11 @@ export class CubeImageryLayer {
     }).finally(() => { if (e.refreshing === controller) e.refreshing = null; });
   }
   /** A produced virtual tile as a texture plus its alpha class. */
-  private virtualReady(result: VirtualTileResult): { texture: THREE.Texture; bytes: number; transparent: boolean; opaque: boolean; degraded: boolean } {
+  private virtualReady(result: VirtualTileResult): { texture: THREE.Texture; bytes: number; transparent: boolean; opaque: boolean; degraded: boolean; coarsened: boolean } {
     let texture = virtualTexture(result.data, result.span);
     const alpha = imageAlphaClass(texture), transparent = alpha === 'transparent';
     if (transparent) { texture.dispose(); texture = new THREE.DataTexture(new Uint8Array(4), 1, 1); }
-    return { texture, bytes: transparent ? 0 : Math.round(result.span * result.span * 4 * 4 / 3), transparent, opaque: alpha === 'opaque', degraded: result.degradedTiles > 0 };
+    return { texture, bytes: transparent ? 0 : Math.round(result.span * result.span * 4 * 4 / 3), transparent, opaque: alpha === 'opaque', degraded: result.degradedTiles > 0, coarsened: result.matrix !== result.wantedMatrix };
   }
   private retryDue(e: Entry): boolean { return e.failures < 4 && performance.now() - e.failedAt > this.options.retryFailedMs * 2 ** (Math.min(e.failures, 5) - 1); }
   private request(id: string, pinned: boolean): void {
@@ -1383,11 +1388,11 @@ export class CubeImageryLayer {
     if (!source.manifest) return;
     const address = parseImageryAddress(tileId), controller = new AbortController();
     const entry: Entry = { source, id, address, state: 'loading', texture: null, transparent: false, opaque: false, uploadBlocked: false, bytes: 0, lastUsed: 0, lastWanted: this.frame, pinned, controller, failedAt: 0, failures: this.entries.get(id)?.failures ?? 0,
-      degraded: false, limited: false, refreshing: null, refreshes: 0, refreshedAt: 0, replacement: null };
+      degraded: false, limited: false, coarsened: false, refreshing: null, refreshes: 0, refreshedAt: 0, replacement: null };
     this.entries.set(id, entry); this.counters.requests++; source.info.requests++;
     const load = source.virtual
       ? source.virtual.produce(address, controller.signal).then(result => {
-        entry.degraded = result.degradedTiles > 0;
+        entry.degraded = result.degradedTiles > 0; entry.coarsened = result.matrix !== result.wantedMatrix;
         return { texture: virtualTexture(result.data, result.span), bytes: Math.round(result.span * result.span * 4 * 4 / 3), downloadBytes: 0 };
       })
       : this.loadTexture(new URL(imageryTileUri(source.manifest.uri, address), source.baseUrl).href, controller.signal);

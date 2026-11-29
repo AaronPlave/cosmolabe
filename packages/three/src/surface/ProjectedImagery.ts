@@ -621,27 +621,32 @@ function scaled(t: DecodedSourceTile, w: number, h: number): DecodedSourceTile {
   return { width: w, height: h, data };
 }
 
-/** Parent source tile one matrix coarser that holds a pixel region, for corrupt-tile fallback. */
-export function parentSourceTile(grid: ProjectedSourceGrid, matrix: SourceMatrix, col: number, row: number): { matrix: SourceMatrix; col: number; row: number } | null {
-  if (matrix.index <= grid.minMatrix) return null;
-  const parent = grid.matrices[matrix.index - 1];
-  // Centre of the child tile in projected degrees → parent tile.
-  const x = matrix.x0 + (col + 0.5) * matrix.tileWidth * matrix.dx, y = matrix.y0 - (row + 0.5) * matrix.tileHeight * matrix.dy;
-  const pc = Math.floor((x - parent.x0) / (parent.dx * parent.tileWidth)), pr = Math.floor((parent.y0 - y) / (parent.dy * parent.tileHeight));
-  if (pc < 0 || pr < 0 || pc >= parent.cols || pr >= parent.rows) return null;
-  return { matrix: parent, col: pc, row: pr };
+/**
+ * The tile of a coarser matrix that wholly contains a child tile, for
+ * failed-tile fallback; null when no single tile does. XYZ pyramids nest, but
+ * arbitrary WMTS matrices need not (offset origins, non-integer ratios), and a
+ * child straddling two coarser tiles must not be drawn from one of them.
+ */
+export function containingSourceTile(coarse: SourceMatrix, matrix: SourceMatrix, col: number, row: number): { col: number; row: number } | null {
+  const tw = coarse.dx * coarse.tileWidth, th = coarse.dy * coarse.tileHeight;
+  // Child extent in the coarse matrix's tile units; a tolerance of 1e-6 child pixel absorbs rounding.
+  const ex = 1e-6 * matrix.dx / tw, ey = 1e-6 * matrix.dy / th;
+  const left = (matrix.x0 + col * matrix.tileWidth * matrix.dx - coarse.x0) / tw, right = left + matrix.tileWidth * matrix.dx / tw;
+  const top = (coarse.y0 - (matrix.y0 - row * matrix.tileHeight * matrix.dy)) / th, bottom = top + matrix.tileHeight * matrix.dy / th;
+  const pc = Math.floor(left + ex), pr = Math.floor(top + ey);
+  if (right - ex > pc + 1 || bottom - ey > pr + 1) return null;
+  if (pc < 0 || pr < 0 || pc >= coarse.cols || pr >= coarse.rows) return null;
+  return { col: pc, row: pr };
 }
 
 /**
- * A failed source tile's pixels from its parent one matrix coarser: the
- * matching quarter (or other fraction), bilinearly upsampled to the child's
- * declared size. Marked degraded by the caller; never counted as native.
+ * A failed source tile's pixels from the coarser tile `(pc, pr)` that contains
+ * it (see `containingSourceTile`), bilinearly upsampled to the child's declared
+ * size. Marked degraded by the caller; never counted as native.
  */
-export function upsampleFromParent(parent: DecodedSourceTile, parentMatrix: SourceMatrix, matrix: SourceMatrix, col: number, row: number): DecodedSourceTile {
+export function upsampleFromParent(parent: DecodedSourceTile, parentMatrix: SourceMatrix, pc: number, pr: number, matrix: SourceMatrix, col: number, row: number): DecodedSourceTile {
   const w = matrix.tileWidth, h = matrix.tileHeight, data = new Uint8ClampedArray(w * h * 4);
   if (!parent.data) return { width: w, height: h, data: null };
-  const pc = Math.floor((matrix.x0 + col * w * matrix.dx - parentMatrix.x0) / (parentMatrix.dx * parentMatrix.tileWidth));
-  const pr = Math.floor((parentMatrix.y0 - (matrix.y0 - row * h * matrix.dy)) / (parentMatrix.dy * parentMatrix.tileHeight));
   const sx = parent.width / parentMatrix.tileWidth, sy = parent.height / parentMatrix.tileHeight;
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     // Child pixel centre → parent pixel coordinates within the parent tile.

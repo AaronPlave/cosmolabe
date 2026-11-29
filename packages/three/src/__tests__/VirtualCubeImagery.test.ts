@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { CubeImageryLayer, cubeBlockInsideBounds, cubeBlockOverlapsBounds, renderBounds } from '../CubeImageryLayer.js';
 import { InThreadExecutor, SourceTileCache, VirtualCubeSource, VirtualSourceConfigError, WorkerExecutor, buildTileUrl, capabilitiesGrid, produceVirtualTile, splitBudget, type VirtualWorkerRequest, type VirtualWorkerReply, type VirtualSourceDescriptor } from '../VirtualCubeImagery.js';
-import { SourceBudgetError } from '../surface/ProjectedImagery.js';
+import { SourceBudgetError, containingSourceTile, upsampleFromParent, type ProjectedSourceGrid } from '../surface/ProjectedImagery.js';
 import { cubeFaceToDirection, cubeTileAt, cubeTileId, type CubeFace } from '../surface/CubeSphere.js';
 import { imageryTileRect, type CubeImageryManifest, type ImageryAddress } from '../surface/CubeImagery.js';
 import type { DecodedSourceTile } from '../surface/ProjectedImagery.js';
@@ -41,6 +41,11 @@ function server(answer: (url: string) => number = () => 200) {
 const XYZ: TerrainImageryConfig = { id: 'daily', type: 'xyz', projection: 'EPSG:3857', levels: 6, dimension: 4,
   url: 'https://tiles.test/Layer/default/2024-06-01/GoogleMapsCompatible/{z}/{y}/{x}.jpg' };
 const options = (cache: SourceTileCache) => ({ tileSize: 8, gutter: 1, ellipsoid: null, radiusKm: 6371, executor: new InThreadExecutor(cache) });
+
+const xyzGridMatrices = () => [
+  { id: '0', index: 0, cols: 2, rows: 1, tileWidth: 4, tileHeight: 4, x0: -180, y0: 90, dx: 45, dy: 45 },
+  { id: '1', index: 1, cols: 4, rows: 2, tileWidth: 4, tileHeight: 4, x0: -180, y0: 90, dx: 22.5, dy: 22.5 },
+];
 
 describe('SourceTileCache', () => {
   it('shares a request between consumers and aborts it only when all abandon it', async () => {
@@ -81,6 +86,31 @@ describe('SourceTileCache', () => {
     await expect(cache.get('https://t/500', new AbortController().signal)).rejects.toThrow();
     expect(s.requests.length).toBeGreaterThan(before);
   }, 20_000);
+
+  it('escalates the failure backoff across consecutive failures; retryFailed resets it', async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const s = server();
+      const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => s.fetchImpl(`${String(input)}#corrupt`, init)) as typeof fetch;
+      const cache = new SourceTileCache({ fetchImpl, decode: s.decode, retryFailedMs: 1000 });
+      const get = () => cache.get('https://t/0/0/0.png', new AbortController().signal).catch(() => {});
+      // Returns the time of the next request: the first moment the backoff lets it through.
+      const nextRequestAfter = async (from: number) => {
+        const before = s.requests.length;
+        for (now = from; s.requests.length === before; now += 100) await get();
+        return now - 100 - from;
+      };
+      await get();
+      expect(s.requests.length).toBe(1);
+      const delays = [];
+      for (let i = 0; i < 3; i++) delays.push(await nextRequestAfter(now));
+      expect(delays.map(d => Math.round(d / 1000))).toEqual([1, 2, 4]);
+      cache.retryFailed();
+      await get(); // forgotten: requested at once, and the backoff starts again from the base
+      expect(await nextRequestAfter(now)).toBeLessThanOrEqual(1100);
+    } finally { clock.mockRestore(); }
+  });
 
   it('keeps fully transparent tiles as gaps, not decoded zeros', async () => {
     const s = server();
@@ -176,6 +206,41 @@ describe('VirtualCubeSource', () => {
     const all = (async (input: RequestInfo | URL, init?: RequestInit) => s.fetchImpl(`${String(input)}#corrupt`, init)) as typeof fetch;
     const broken = new VirtualCubeSource(geographic, options(new SourceTileCache({ fetchImpl: all, decode: s.decode })));
     await expect(broken.produce(address, new AbortController().signal)).rejects.toThrow('corrupt');
+  });
+
+  it('falls back only to a coarser WMTS tile that wholly contains the failed one', async () => {
+    // Non-nested matrices: matrix 1 starts 10° west of matrix 0, so its tiles straddle matrix-0 edges.
+    const m0 = { id: 'A', index: 0, cols: 2, rows: 1, tileWidth: 4, tileHeight: 4, x0: -180, y0: 90, dx: 45, dy: 45 };
+    const m1 = { id: 'B', index: 1, cols: 5, rows: 2, tileWidth: 4, tileHeight: 4, x0: -190, y0: 90, dx: 22.5, dy: 22.5 };
+    expect(containingSourceTile(m0, m1, 3, 0)).toEqual({ col: 1, row: 0 }); // 80..170°E inside 0..180°E
+    expect(containingSourceTile(m0, m1, 1, 1)).toEqual({ col: 0, row: 0 }); // 100..10°W inside 180..0°W
+    expect(containingSourceTile(m0, m1, 2, 0)).toBeNull(); // 10°W..80°E straddles 0°
+    const nested = xyzGridMatrices();
+    expect(containingSourceTile(nested[0], nested[1], 1, 1)).toEqual({ col: 0, row: 0 });
+    // Addressing agrees with containment: the pixels come from the tile that holds the child, by position.
+    const ramp: DecodedSourceTile = { width: 4, height: 4, data: new Uint8ClampedArray(64).map((_, i) => (i % 4 === 3 ? 255 : (i >> 2) % 4 * 60)) };
+    const up = upsampleFromParent(ramp, m0, 1, 0, m1, 3, 0);
+    // Child pixel 0 centre is at 85.6°E: parent column 85.6/45 − 0.5 ≈ 1.4 → between 60 and 120.
+    expect(up.data![0]).toBeGreaterThan(60); expect(up.data![0]).toBeLessThan(120);
+
+    // Through the producer: every matrix-1 tile is corrupt; matrix-0 tiles have distinct colours.
+    const fetchImpl = (async (input: RequestInfo | URL) => new Response(new Blob([String(input)]), { status: 200 })) as typeof fetch;
+    const decode = async (blob: Blob): Promise<DecodedSourceTile> => {
+      const url = await blob.text();
+      if (url.includes('/B/')) throw new Error('corrupt PNG');
+      const value = url.endsWith('/A/0/0.png') ? 50 : 150;
+      return { width: 4, height: 4, data: new Uint8ClampedArray(64).map((_, i) => (i % 4 === 3 ? 255 : value)) };
+    };
+    const grid: ProjectedSourceGrid = { projection: 'geographic', latitudeConvention: 'planetocentric', matrices: [m0, m1], minMatrix: 0, bounds: null };
+    const descriptor: VirtualSourceDescriptor = { grid, url: { template: 'https://t/{TileMatrix}/{TileRow}/{TileCol}.png', tms: false, dimensions: {} }, tileSize: 8, gutter: 1, ellipsoid: null, maxSourcePixels: 1e6 };
+    const at = (lat: number, lon: number) => cubeTileAt([Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180), Math.sin(lat * Math.PI / 180)], 3);
+    const cache = new SourceTileCache({ fetchImpl, decode });
+    const contained = await produceVirtualTile(descriptor, at(20, 120), undefined, cache, new AbortController().signal);
+    expect(contained.matrix).toBe('B');
+    expect(contained.degradedTiles).toBe(contained.sourceTiles); // all read tiles failed and were drawn from their container
+    expect(contained.data[0]).toBe(150); // from matrix-0 tile 1 (0..180°E), the one that holds it
+    // Over 0° the child straddles both matrix-0 tiles: no fallback, the cube tile fails and its ancestor stays.
+    await expect(produceVirtualTile(descriptor, at(20, 0), undefined, cache, new AbortController().signal)).rejects.toThrow('corrupt');
   });
 
   it('builds a GIBS-style EPSG:4326 grid from capabilities, with its own matrices and time dimension', () => {
@@ -648,6 +713,30 @@ describe('virtual imagery review regressions', () => {
       const before = refused;
       layer.retryFailed(); await frame(5);
       expect(refused).toBe(before);
+      layer.dispose();
+    });
+    it('a tile produced from a coarser matrix to fit the read budget shows as lower resolution and is not refreshed', async () => {
+      const s = server();
+      const layer = new CubeImageryLayer({ url: 'http://test/imagery.json', layers: [{ id: 'base', type: 'cube', url: 'http://test/imagery.json' }, XYZ], residentLevel: 0 },
+        { fetchManifest: async () => cubeManifest(), loadTexture: texture, sourceCache: new SourceTileCache({ fetchImpl: s.fetchImpl, decode: s.decode }) });
+      layer.setSourceDate('daily', '2024-06-02');
+      await layer.ready;
+      const virtual = (layer as unknown as { sources: Array<{ virtual: VirtualCubeSource }> }).sources[1].virtual;
+      const produce = virtual.produce.bind(virtual);
+      let produced = 0;
+      // Every tile at level ≥ 2 reads one matrix coarser than it asked for, as a tight read budget would make it.
+      virtual.produce = async (a, signal) => { const r = await produce(a, signal); if (a.level >= 2) { produced++; return { ...r, wantedMatrix: `${r.matrix}+1` }; } return r; };
+      const frame = view(layer, [1, 0, 0]);
+      await vi.waitFor(async () => { await frame(); expect(layer.virtualSources[0].coarsenedResident).toBeGreaterThan(0); });
+      await frame(3);
+      const info = layer.imageryLayers[1];
+      expect(info.status).toBe('ok');
+      expect(info.view!.degradedTiles).toBeGreaterThan(0); // "Lower res"
+      expect(info.view!.missingTiles).toBe(0);
+      expect(layer.virtualSources[0].degradedResident).toBe(0);
+      const before = produced;
+      layer.retryFailed(); await frame(5);
+      expect(produced).toBe(before); // deterministic: nothing to retry
       layer.dispose();
     });
     it('reports a worker-side budget refusal as SourceBudgetError', async () => {
