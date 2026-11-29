@@ -219,6 +219,16 @@ detail is fully shown. HiRISE reaches level 16 (0.37 m texels over a 0.64 m sour
 inside its declared bounds. Frame times are SwiftShader on 4 shared CPU cores (60
 frames per site).
 
+**Metal (Apple GPU, 2026-11-29, after the re-review fixes).** The same Mars run with
+`VIRTUAL_IMAGERY_GPU=metal` passed with no page or GL errors. Levels, texel sizes and the
+outage/recovery are identical to the software run. Main-thread frame time (60 frames
+per site) was 1.7–3.3 ms median and 1.9–3.8 ms p95; Jezero HiRISE was the slowest. Over
+the session, 868 virtual tiles were produced. CTX resampling averaged 37 ms of worker
+wall time per tile, with a 60 ms maximum; the software run averaged 620 ms. Residency
+stayed at the 256 MiB texture and 96 MiB source budgets across both region passes. The
+Earth run (GIBS day switches and the mock outage cases) needs the ETOPO and Blue Marble
+fixtures and was not repeated on Metal.
+
 **Region changes.** Two passes over the seven CTX sites:
 
 | Pass | Site | Texture MiB | GPU pages MiB | Source cache MiB | Textures | Draws | Evicted |
