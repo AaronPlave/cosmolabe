@@ -225,9 +225,18 @@ outage/recovery are identical to the software run. Main-thread frame time (60 fr
 per site) was 1.7–3.3 ms median and 1.9–3.8 ms p95; Jezero HiRISE was the slowest. Over
 the session, 868 virtual tiles were produced. CTX resampling averaged 37 ms of worker
 wall time per tile, with a 60 ms maximum; the software run averaged 620 ms. Residency
-stayed at the 256 MiB texture and 96 MiB source budgets across both region passes. The
-Earth run (GIBS day switches and the mock outage cases) needs the ETOPO and Blue Marble
-fixtures and was not repeated on Metal.
+stayed at the 256 MiB texture and 96 MiB source budgets across both region passes.
+
+The Earth run on Metal also passed with no errors. Each site reached the same VIIRS level
+as the software run (L7, and L8 at 66°N with 176 m texels over a 249 m source pixel),
+and frame time was 1.3–1.9 ms median and 1.5–2.6 ms p95. VIIRS resampling averaged 41 ms
+of worker wall time per tile, with an 80 ms maximum. Two live GIBS days (2026-11-03 and
+2026-11-04) changed 95.6 % of the sampled pixels. Each day requested only its own tiles
+(196 each), and `latest` resolved to 2026-11-28 through the 4326 matrices. In the mock
+cases, rapid switches drew only the final day, a 404 day requested no substitute, and a
+day with 503s showed 66 tiles as *Lower res* from true parents. Residency stayed flat
+across day scrubbing. Terrain ids, vertex buffers and the CPU hit were unchanged across
+live day changes.
 
 **Region changes.** Two passes over the seven CTX sites:
 
