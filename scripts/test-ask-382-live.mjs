@@ -13,6 +13,13 @@ const browser = await chromium.launch(viewerBrowserOptions());
 const cases = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  async function waitForPanel(compact) {
+    // The shared shell remounts tool panels when it switches layouts.
+    await page.waitForFunction(narrow => {
+      const panel = document.querySelector('.ask')?.closest('.instrument');
+      return panel && panel.classList.contains('w-full') === narrow && getComputedStyle(panel).opacity === '1';
+    }, compact);
+  }
   async function open(catalog, object) {
     await page.goto(`${base}?catalog=test-catalogs/${catalog}`);
     await page.waitForFunction(name => window.cosmo?.getScene()?.ready && window.cosmo.listObjects().includes(name), object, { timeout: 120000 });
@@ -23,14 +30,14 @@ try {
       shell.openTool('ask');
       window.cosmo.setPlaying(false);
     });
-    await page.getByRole('textbox', { name: 'Request', exact: true }).waitFor();
+    await waitForPanel(false);
   }
   async function ask(id, prompt) {
     const before = await page.evaluate(() => ({ et: window.cosmo.getTime(), selected: window.cosmo.getEventVisualization()?.selected ?? null }));
-    const prior = await page.locator('.ask-turn').count();
+    const prior = await page.evaluate(() => window.__ask382.ask.turns.length);
     const composer = page.getByRole('textbox', { name: 'Request', exact: true });
     await composer.fill(prompt);
-    await composer.press('Enter');
+    await page.getByRole('button', { name: 'Send request', exact: true }).click();
     await page.waitForFunction(n => window.__ask382.ask.turns.length > n, prior);
     for (;;) {
       await page.waitForFunction(() => !window.__ask382.ask.running || window.__ask382.askApproval.pending, undefined, { timeout: 180000 });
@@ -50,11 +57,7 @@ try {
     const layouts = [];
     for (const width of [1280, 420]) {
       await page.setViewportSize({ width, height: 900 });
-      // The shared shell remounts tool panels when it switches layouts.
-      await page.waitForFunction(compact => {
-        const panel = document.querySelector('.ask-turn:last-child .ask-answer')?.closest('.instrument');
-        return panel && panel.classList.contains('w-full') === compact && getComputedStyle(panel).opacity === '1';
-      }, width < 768);
+      await waitForPanel(width < 768);
       const layout = await answer.evaluate(el => {
         el.scrollIntoView({ block: 'nearest' });
         const css = getComputedStyle(el);
@@ -65,7 +68,7 @@ try {
       await page.screenshot({ path: `${output}/${id}-${width}.png`, animations: 'disabled' });
     }
     await page.setViewportSize({ width: 1280, height: 900 });
-    await answer.waitFor();
+    await waitForPanel(false);
     const entry = { id, prompt, before, visible: await answer.innerText(), layouts, ...turn };
     cases.push(entry);
     writeFileSync(`${output}/report.json`, JSON.stringify(cases, null, 2) + '\n');
