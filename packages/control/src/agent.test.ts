@@ -890,3 +890,22 @@ describe('scene evidence and numerical-navigation readback', () => {
     tools.dispose();
   });
 });
+
+it('adds and removes runtime imagery as observed, reversible display changes', async () => {
+  const host = new FakeViewer();
+  const tools = createAgentTools(host);
+  const added = await tools.call('addImagery', {
+    object: 'Titan',
+    json: JSON.stringify({ kind: 'provider', provider: 'host-provider', product: 'mosaic' }),
+  });
+  expect(added).toMatchObject({ ok: true, data: { id: 'runtime-test' }, outcome: { report: { status: 'met' } } });
+  expect(await tools.call('getImagery', { object: 'Titan' })).toMatchObject({
+    ok: true, data: { layers: expect.arrayContaining([expect.objectContaining({ id: 'runtime-test' })]) },
+  });
+  expect(await tools.call('removeImagery', { object: 'Titan', layer: 'iss' })).toMatchObject({ ok: false });
+  expect(await tools.call('removeImagery', { object: 'Titan', layer: 'runtime-test' })).toMatchObject({
+    ok: true, outcome: { report: { status: 'met' } },
+  });
+  expect(host.getImagery('Titan')?.layers.map(l => l.id)).toEqual(['iss', 'radar']);
+  tools.dispose();
+});

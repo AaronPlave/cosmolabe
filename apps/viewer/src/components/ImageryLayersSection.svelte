@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { setImageryVisible, setImageryOpacity, moveImageryLayer, setImageryTime } from '../lib/appearance-control';
+  import { setImageryVisible, setImageryOpacity, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
   /**
    * The selected body's streamed imagery stack (#123): which sources it has,
    * which are on, their opacity and order. The settings are transient, scoped
@@ -18,7 +18,8 @@
    * the surface it sits on. The Surface layers panel passes `bodyName` to show
    * one body's stack under the same controls.
    */
-  import { vs, getRenderer, flyToRegion } from '../lib/viewer-state.svelte';
+  import AddImagery from './AddImagery.svelte';
+  import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
   import type { BodyMesh, ImageryLayerInfo, ImageryLayerTime, ImageryTimePolicy, SurfaceTransitionState } from '@cosmolabe/three';
   import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Crosshair, Lock } from 'lucide-svelte';
 
@@ -35,6 +36,7 @@
   $effect(() => { rememberedOpen = open; });
 
   /** Layers whose details are expanded, by id. */
+  let adding = $state(false);
   let expanded = $state(new Set<string>());
   function toggleExpanded(id: string) {
     const next = new Set(expanded);
@@ -52,6 +54,7 @@
     layers: ImageryLayerInfo[];
     state: SurfaceTransitionState | null;
     imageryOnly: boolean;
+    canAdd: boolean;
   }
 
   let surface = $derived.by((): Surface | null => {
@@ -61,13 +64,14 @@
     const target = bodyName ?? vs.selectedBodyName;
     if (!r || !target) return null;
     let bm = r.getBodyMesh(target);
-    if (!bodyName && bm && bm.imageryLayers.length === 0 && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
-    if (!bm || bm.imageryLayers.length === 0) return null;
+    if (!bodyName && bm && bm.imageryLayers.length === 0 && !bm.runtimeImageryTarget && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
+    if (!bm || (!bm.runtimeImageryTarget && bm.imageryLayers.length === 0)) return null;
     return {
       body: bm.body.name,
       layers: bm.imageryLayers,
       state: bm.surfaceTransitionState,
       imageryOnly: bm.isImageryOnlySurface,
+      canAdd: !!bm.runtimeImageryTarget,
     };
   });
 
@@ -139,7 +143,7 @@
       return { text: 'Nearest day', tone: 'warn', title: `No imagery for ${t.requestedDate}; showing ${t.date}, ${plural(Math.abs(t.offsetDays), 'day')} ${t.offsetDays < 0 ? 'earlier' : 'later'}` };
     }
     if (t && layer.status === 'failed' && layer.requests > 0) {
-      return { text: 'No imagery', tone: 'error', title: `The provider has no tiles for ${t.date}; the layers beneath are shown` };
+      return { text: 'No imagery', tone: 'error', title: `Tiles for ${t.date} could not load. The layers beneath are shown.` };
     }
     if (layer.status === 'failed' || (layer.role === 'base' && s.state === 'fallback')) {
       const why = layer.setupError ? ` (${layer.setupError})` : '';
@@ -196,7 +200,7 @@
   /** The acquisition day under the name, kept short: what is on screen and how it was chosen. */
   function timeSummary(t: ImageryLayerTime): string {
     const how = t.policy === 'fixed' ? 'fixed' : t.policy === 'latest' ? 'latest' : 'follows time';
-    if (t.date) return `Acquired ${t.date} · ${how}${t.state === 'nearest' ? ' · nearest day' : ''}`;
+    if (t.date) return `${t.semantics === 'acquisition' ? 'Acquired' : t.semantics === 'valid' ? 'Valid' : 'Service date'} ${t.date} · ${how}${t.state === 'nearest' ? ' · nearest day' : ''}`;
     return t.requestedDate ? `No imagery for ${t.requestedDate} · ${how}` : `No date yet · ${how}`;
   }
 
@@ -233,6 +237,14 @@
     <div class="ui-meta mt-1 mb-1">
       {surface.imageryOnly ? 'Surface imagery' : 'Draped on terrain'}{#if surface.state}&nbsp;&middot; {STATE_LABEL[surface.state]}{/if}
     </div>
+    {#if surface.canAdd}
+      <button type="button" class="order-button" aria-expanded={adding} onclick={() => adding = !adding}>{adding ? 'Close imagery search' : 'Add imagery'}</button>
+      {#if adding && open}
+        {#key `${sceneId()}/${surface.body}`}
+          <div class="ui-meta"><AddImagery body={surface.body} onadd={() => rev++} /></div>
+        {/key}
+      {/if}
+    {/if}
     <ul class="flex flex-col" aria-label="Imagery layers, top first">
       {#each topFirst as layer, i (layer.id)}
         {@const b = badge(layer, surface)}
@@ -308,10 +320,13 @@
                   <button class="order-button" disabled={stackIndex >= surface.layers.length - 1} onclick={() => move(layer, true)} aria-label="Move {layer.name} up">
                     <ArrowUp size={12} /> Raise
                   </button>
-                  <button class="order-button" disabled={stackIndex <= 1} onclick={() => move(layer, false)} aria-label="Move {layer.name} down">
+                  <button class="order-button" disabled={stackIndex <= (surface.layers[0]?.role === 'base' ? 1 : 0)} onclick={() => move(layer, false)} aria-label="Move {layer.name} down">
                     <ArrowDown size={12} /> Lower
                   </button>
                 </div>
+              {/if}
+              {#if layer.runtime}
+                <button class="order-button" onclick={() => { removeImagery(surface.body, layer.id); rev++; }} aria-label="Remove {layer.name}">Remove layer</button>
               {/if}
               {#if layer.temporal}
                 {@const t = layer.temporal}
@@ -343,13 +358,13 @@
                     </label>
                   {/if}
                   <div class="text-text-secondary">
-                    {#if !layer.visible}Layer is off; it does not follow time{:else if t.date}Showing the daily image acquired {t.date} (UTC){:else}Showing no imagery{/if}{#if t.pending}; {t.pendingDate ? `loading ${t.pendingDate}` : 'about to show nothing'}…{/if}
+                    {#if !layer.visible}Layer is off; it does not follow time{:else if t.date}Selected service day {t.date} (UTC){:else}Showing no imagery{/if}{#if t.pending}; {t.pendingDate ? `loading ${t.pendingDate}` : 'about to show nothing'}…{/if}
                   </div>
                   {#if t.policy === 'follow-simulation' && t.requestedDate && t.requestedDate !== t.date}
                     <div class="text-text-secondary">Simulation day {t.requestedDate}{#if t.date}; nearest available day shown{/if}</div>
                   {/if}
                   <div class="text-text-secondary">
-                    {t.semantics === 'acquisition' ? 'Acquisition' : 'Valid'} date, not the simulation epoch. {t.illumination === 'baked' ? 'Sunlight is baked into the image as acquired. The viewer also shades the globe by the simulated Sun, so the day/night boundary will not match.' : 'Reflectance; lighting follows the simulated Sun.'}
+                    {t.semantics === 'unspecified' ? 'The source did not specify what the date represents.' : t.semantics === 'acquisition' ? 'Acquisition date in UTC.' : 'Validity date in UTC.'}
                   </div>
                 </div>
               {/if}
@@ -359,7 +374,8 @@
                   <dt>Available</dt><dd>{layer.temporal.range.start ?? 'unknown'} – {layer.temporal.range.end ?? 'present'}{#if layer.temporal.range.source === 'provider'} (from provider){/if}</dd>
                   {#if layer.temporal.switches > 0}<dt>Date changes</dt><dd>{layer.temporal.switches}</dd>{/if}
                 {/if}
-                <dt>Coverage</dt><dd>{layer.bounds ? formatBounds(layer.bounds) : 'Global'}</dd>
+                <dt>Coverage</dt><dd>{layer.bounds ? formatBounds(layer.bounds) : layer.runtime ? 'Unspecified' : 'Global'}</dd>
+                {#if layer.runtime?.license}<dt>License</dt><dd>{layer.runtime.license}</dd>{/if}
                 {#if layer.resolutionMeters != null}
                   <dt>Source resolution</dt><dd>{formatResolution(layer.resolutionMeters)}</dd>
                 {/if}

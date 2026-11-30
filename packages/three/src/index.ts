@@ -217,3 +217,5 @@ export type { LabelCandidate, PersistentLabel } from './annotations/PersistentLa
 export type { PolarRasterManifest, SouthPolarRaster } from './surface/SouthPolarRaster.js';
 
 export { setVirtualImageryWorkerFactory, SourceTileCache, type VirtualSourceCoverage, type SourceTileCacheStats } from './VirtualCubeImagery.js';
+
+export type { ImageryProvider, ImageryProviderProduct, ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from './RuntimeImagery.js';

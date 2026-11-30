@@ -1,5 +1,6 @@
 import type { TerrainConfig, TerrainImageryConfig } from './TerrainManager.js';
 import { DEFAULT_IMAGERY_ILLUMINATION, type ImageryIllumination } from './SurfaceIllumination.js';
+import type { RuntimeImageryProvenance } from './RuntimeImagery.js';
 import type { ImageryLayerTime } from './ImageryTime.js';
 
 /**
@@ -35,6 +36,7 @@ export type ImageryLayerStatus = 'idle' | 'ok' | 'partial' | 'failed';
 /** One layer of a body's imagery stack, as the viewer controls see it. */
 export interface ImageryLayerInfo {
   id: string;
+  runtime?: RuntimeImageryProvenance;
   name: string;
   /** Who serves the data, for provenance. Defaults to the service host. */
   attribution: string;
@@ -89,6 +91,8 @@ export interface ImageryLayerSource {
 
 /** One overlay against the tiles in view, rather than the session's request counters. */
 export interface ImageryLayerView {
+  /** Observed binding with data in view for runtime layers. */
+  drawn?: boolean;
   /** Some tile in view lies inside the layer's coverage. Always true for a global layer. */
   inCoverage: boolean;
   /** Deepest source zoom those tiles ask for. Below `minZoom` the layer draws nothing there. */

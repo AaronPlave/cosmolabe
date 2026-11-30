@@ -15,6 +15,7 @@ import { QuantizedMeshPlugin, ImageOverlayPlugin, XYZTilesOverlay, WMSTilesOverl
 import { TerrainSampler, bodyFixedToGeodetic, geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSamplerDiagnostics, type TerrainSourceMetadata } from './TerrainSampler.js';
 import { decodeQuantizedMesh, toTerrainMeshTile } from './internal/quantized-mesh.js';
 import { parseTileKey, sharedEdgeReport, tileKeyId, type TileKey } from './TerrainValidation.js';
+import type { RuntimeImageryProvenance } from './RuntimeImagery.js';
 import { clampOpacity, describeImageryLayers, imageryList, layerStatus, overlapsBounds, reorderedLayers, type ImageryLayerInfo, type ImageryLayerView } from './ImageryLayers.js';
 import { CubeGridSurface, CubeSphereGridSource, type CubeCoverage, type CubeGridSourceStats } from './surface/CubeSphereGrids.js';
 import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
@@ -951,6 +952,8 @@ export class TerrainManager {
   private get hasOverlays(): boolean { return this.overlayPlugin !== null; }
   /** The imagery stack, bottom → top, in its current order. */
   private readonly layers: ImageryLayerInfo[];
+  private readonly runtimeCapabilities = new Map<string, WMTSCapabilitiesResult>();
+  private nextRuntimeLayer = 0;
   private readonly layerConfigs = new Map<string, TerrainImageryConfig>();
   /** Overlays currently in the plugin, by layer id. Switched-off layers have none and request nothing. */
   private readonly activeOverlays = new Map<string, ImageryOverlay>();
@@ -1067,7 +1070,7 @@ export class TerrainManager {
   constructor(
     private readonly config: TerrainConfig,
     bodyRadii: number | [number, number, number],
-    renderer: THREE.WebGLRenderer,
+    private readonly renderer: THREE.WebGLRenderer,
   ) {
     const [rxKm, ryKm, rzKm] = typeof bodyRadii === 'number'
       ? [bodyRadii, bodyRadii, bodyRadii]
@@ -1125,7 +1128,7 @@ export class TerrainManager {
     if (config.cubeSphere && imageryConfigs.length) {
       this.cubeImagery = new CubeImageryLayer({ ...config.cubeSphere!.imagery, url: imageryConfigs[0].url, layers: imageryConfigs }, {
         frame: config.frame, radiusKm: rxKm, ellipsoidM: [rxKm * 1000, rzKm * 1000], bodyId: config.bodyId,
-        fetchCapabilities: url => this.fetchCapabilities(url),
+        fetchCapabilities: (url, id) => this.runtimeCapabilities.get(id) ?? this.fetchCapabilities(url),
         onCapabilities: (id, capabilities) => {
           this.discoverAvailability(id, capabilities);
           this.applyCubeDate(id);
@@ -2030,14 +2033,79 @@ export class TerrainManager {
   // Imagery layers (#123)
   // ---------------------------------------------------------------------------
 
+  get runtimeImagerySupported(): boolean {
+    return !this.disposed && (!this.config.cubeSphere || !!this.cubeImagery);
+  }
+
+  async addRuntimeImagery(config: TerrainImageryConfig, provenance: RuntimeImageryProvenance, capabilities?: WMTSCapabilitiesResult): Promise<ImageryLayerInfo> {
+    if (!this.runtimeImagerySupported) throw new Error('This surface needs a configured cube imagery base');
+    if (!this.cubeImagery && this.layers.length >= (this.isImageryOnly ? 11 : 10)) {
+      throw new Error('The imagery stack is full. Remove a runtime layer to free a slot.');
+    }
+    if (!this.cubeImagery && config.latitudeConvention === 'planetocentric') {
+      const shape = this.sampler.datum.referenceShape;
+      if (shape.kind !== 'sphere') throw new Error('This ellipsoid overlay requires a geodetic latitude grid');
+    }
+    let id: string;
+    do { id = `runtime-${++this.nextRuntimeLayer}`; } while (this.layerConfigs.has(id));
+    const cfg = { ...config, id };
+    const [info] = describeImageryLayers([cfg], this.bodyRadiusKm);
+    info.role = 'overlay';
+    info.optional = true;
+    info.runtime = { ...provenance };
+    this.layers.push(info);
+    this.layerConfigs.set(id, cfg);
+    if (capabilities) this.runtimeCapabilities.set(id, capabilities);
+    try {
+      this.initTemporalLayer(cfg, info);
+      if (capabilities) this.discoverAvailability(id, capabilities);
+      if (this.cubeImagery) {
+        await this.cubeImagery.addLayer(cfg, info, this.displayedDate(id));
+      } else {
+        if (!this.overlayPlugin) this.registerOverlayPlugin(this.renderer, false);
+        const prepared = await this.prepareOverlay(id);
+        if (!prepared && this.setupFailed.has(id)) throw new Error('The imagery overlay could not be initialized');
+        this.attachOverlay(prepared);
+      }
+      const layer = this.imageryLayers.find(l => l.id === id);
+      if (this.disposed || !layer) throw new Error('The imagery layer was removed during setup');
+      this.refreshIllumination();
+      return layer;
+    } catch (error) {
+      this.removeRuntimeImagery(id);
+      throw error;
+    }
+  }
+
+  removeRuntimeImagery(id: string): boolean {
+    const layer = this.layer(id);
+    if (!layer?.runtime) return false;
+    this.cubeImagery?.removeLayer(id);
+    this.detachOverlay(id);
+    this.layers.splice(this.layers.indexOf(layer), 1);
+    this.syncOverlayOrder();
+    this.layerConfigs.delete(id);
+    this.overlayGeneration.delete(id);
+    this.runtimeCapabilities.delete(id);
+    this.setupFailed.delete(id);
+    this.degradedTiles.delete(id);
+    this.temporal.delete(id);
+    for (const prefix of ['imagery-setup', 'imagery-time-type', 'imagery-time-date', 'imagery-time-latest', 'imagery-time-base']) {
+      this.warnedKeys.delete(`${prefix}:${id}`);
+    }
+    this.refreshIllumination();
+    return true;
+  }
+
   /** The imagery stack, bottom → top, with each layer's current load health. */
   get imageryLayers(): ImageryLayerInfo[] {
     if (this.cubeImagery && this.layers.length) return this.cubeImagery.imageryLayers.map(l => ({
-      ...l, temporal: this.temporalInfo(l.id),
+      ...l, runtime: l.runtime && { ...l.runtime }, temporal: this.temporalInfo(l.id),
       status: this.setupFailed.has(l.id) ? 'failed' : l.status,
     }));
     return this.layers.map((l) => ({
       ...l,
+      runtime: l.runtime && { ...l.runtime },
       bounds: l.bounds ? [...l.bounds] as [number, number, number, number] : null,
       status: layerStatus(l.requests, l.failedTiles, this.setupFailed.has(l.id)),
       view: this.overlayView(l),
@@ -2049,7 +2117,7 @@ export class TerrainManager {
   private overlayView(layer: ImageryLayerInfo): ImageryLayerView | null {
     type Overlay = { calculateLevel(range: number[]): number; tiling: OverlayTiling };
     const overlay = this.activeOverlays.get(layer.id) as unknown as Overlay | undefined;
-    const info = (this.overlayPlugin as unknown as { overlayInfo?: Map<unknown, { tileInfo: Map<unknown, { range: number[] | null; failed: boolean }> }> } | null)
+    const info = (this.overlayPlugin as unknown as { overlayInfo?: Map<unknown, { tileInfo: Map<unknown, { range: number[] | null; failed: boolean; target: THREE.Texture | null }> }> } | null)
       ?.overlayInfo?.get(overlay);
     const visibleTiles = (this.tiles as unknown as { visibleTiles: Set<unknown> }).visibleTiles;
     // Nothing drawn yet, so nothing to judge.
@@ -2058,7 +2126,7 @@ export class TerrainManager {
     const degraded = this.degradedTiles.get(layer.id);
     const degradedInView = new Set<string>();
     const cacheFull = (this.tiles.lruCache as unknown as { isFull(): boolean }).isFull();
-    const view: ImageryLayerView = { inCoverage: false, zoomLevel: null, missingTiles: 0, degradedTiles: 0, cacheFull };
+    const view: ImageryLayerView = { ...(layer.runtime ? { drawn: false } : {}), inCoverage: false, zoomLevel: null, missingTiles: 0, degradedTiles: 0, cacheFull };
     for (const tile of visibleTiles) {
       const bv = (tile as { engineData?: { boundingVolume?: TileVolume } }).engineData?.boundingVolume;
       if (this.mainView && bv && !tileInMainView(bv, this.mainView.frustum, this.mainView.eye, this.horizonRadius())) continue;
@@ -2066,6 +2134,7 @@ export class TerrainManager {
       if (!t?.range) continue;
       if (layer.bounds && !overlapsBounds(tiling.toCartographicRange(t.range), layer.bounds)) continue;
       view.inCoverage = true;
+      if (layer.runtime && t.target && layer.opacity > 0 && this.group.visible) view.drawn = true;
       const level = overlay.calculateLevel(t.range);
       view.zoomLevel = Math.max(view.zoomLevel ?? 0, level);
       if (t.failed) view.missingTiles++;
@@ -2146,11 +2215,15 @@ export class TerrainManager {
     const next = reorderedLayers(this.layers, this.layers.findIndex((l) => l.id === id), toIndex);
     if (!next) return false;
     this.layers.splice(0, this.layers.length, ...next);
+    this.syncOverlayOrder();
+    return true;
+  }
+
+  private syncOverlayOrder(): void {
     this.layers.forEach((l, i) => {
       const overlay = this.activeOverlays.get(l.id);
       if (overlay) this.overlayPlugin?.setOverlayOrder(overlay, i);
     });
-    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -2173,42 +2246,44 @@ export class TerrainManager {
    * the layer stays time-independent rather than showing an unlabelled day.
    */
   private initTemporal(configs: TerrainImageryConfig[]): void {
-    configs.forEach((cfg, i) => {
-      const id = this.layers[i].id;
-      const legacy = cfg.time ? resolveTime(cfg.time) : undefined;
-      if (!cfg.temporal && !legacy) return;
-      const t = cfg.temporal ?? {};
-      const type = cfg.type ?? 'xyz';
-      if (!['xyz', 'tms', 'wmts', 'wmts-capabilities'].includes(type)) {
-        this.warnOnce(`imagery-time-type:${id}`, `[Cosmolabe:Imagery] Layer "${this.layers[i].name}": time-indexed imagery needs an xyz, tms, wmts or wmts-capabilities source, not "${type}"; showing it without a date.`);
-        return;
-      }
-      const base = i === 0;
-      const fixedDate = t.date ?? legacy ?? null;
-      if (fixedDate !== null && dayNumber(fixedDate) === null) {
-        this.warnOnce(`imagery-time-date:${id}`, `[Cosmolabe:Imagery] Layer "${this.layers[i].name}": "${fixedDate}" is not a YYYY-MM-DD date.`);
-      }
-      let policy: ImageryTimePolicy = t.policy ?? (fixedDate !== null ? 'fixed' : 'follow-simulation');
-      if (policy === 'latest' && type !== 'wmts-capabilities') {
-        this.warnOnce(`imagery-time-latest:${id}`, `[Cosmolabe:Imagery] Layer "${this.layers[i].name}": "latest" needs a wmts-capabilities source, whose time dimension declares what is available; following simulation time instead.`);
-        policy = 'follow-simulation';
-      }
-      if (base && policy !== 'fixed') {
-        this.warnOnce(`imagery-time-base:${id}`, `[Cosmolabe:Imagery] The base layer "${this.layers[i].name}" cannot follow time; put a daily layer above a static backdrop.${fixedDate ? ' Using its fixed date.' : ''}`);
-        if (fixedDate === null) return;
-        policy = 'fixed';
-      }
-      const day = (v: string | undefined) => (v && dayNumber(v) !== null ? v : null);
-      const declared: ImageryAvailability = { start: day(t.start), end: day(t.end) };
-      const rt: TemporalRuntime = {
-        config: t, base, policy, fixedDate, declared, availability: { ...declared },
-        rangeSource: declared.start || declared.end ? 'catalog' : 'clock',
-        follower: new ImageryTimeFollower(), switches: 0,
-      };
-      this.temporal.set(id, rt);
-      // A fixed layer knows its day now; a following one waits for the first frame's clock.
-      if (policy === 'fixed') rt.follower.force(this.resolveFor(rt), performance.now());
-    });
+    configs.forEach((cfg, i) => this.initTemporalLayer(cfg, this.layers[i]));
+  }
+
+  private initTemporalLayer(cfg: TerrainImageryConfig, layer: ImageryLayerInfo): void {
+    const { id, name, role } = layer;
+    const legacy = cfg.time ? resolveTime(cfg.time) : undefined;
+    if (!cfg.temporal && !legacy) return;
+    const t = cfg.temporal ?? {};
+    const type = cfg.type ?? 'xyz';
+    if (!['xyz', 'tms', 'wmts', 'wmts-capabilities'].includes(type)) {
+      this.warnOnce(`imagery-time-type:${id}`, `[Cosmolabe:Imagery] Layer "${name}": time-indexed imagery needs an xyz, tms, wmts or wmts-capabilities source, not "${type}"; showing it without a date.`);
+      return;
+    }
+    const base = role === 'base';
+    const fixedDate = t.date ?? legacy ?? null;
+    if (fixedDate !== null && dayNumber(fixedDate) === null) {
+      this.warnOnce(`imagery-time-date:${id}`, `[Cosmolabe:Imagery] Layer "${name}": "${fixedDate}" is not a YYYY-MM-DD date.`);
+    }
+    let policy: ImageryTimePolicy = t.policy ?? (fixedDate !== null ? 'fixed' : 'follow-simulation');
+    if (policy === 'latest' && type !== 'wmts-capabilities') {
+      this.warnOnce(`imagery-time-latest:${id}`, `[Cosmolabe:Imagery] Layer "${name}": "latest" needs a wmts-capabilities source, whose time dimension declares what is available; following simulation time instead.`);
+      policy = 'follow-simulation';
+    }
+    if (base && policy !== 'fixed') {
+      this.warnOnce(`imagery-time-base:${id}`, `[Cosmolabe:Imagery] The base layer "${name}" cannot follow time; put a daily layer above a static backdrop.${fixedDate ? ' Using its fixed date.' : ''}`);
+      if (fixedDate === null) return;
+      policy = 'fixed';
+    }
+    const day = (v: string | undefined) => (v && dayNumber(v) !== null ? v : null);
+    const declared: ImageryAvailability = { start: day(t.start), end: day(t.end) };
+    const rt: TemporalRuntime = {
+      config: t, base, policy, fixedDate, declared, availability: { ...declared },
+      rangeSource: declared.start || declared.end ? 'catalog' : 'clock',
+      follower: new ImageryTimeFollower(), switches: 0,
+    };
+    this.temporal.set(id, rt);
+    // A fixed layer knows its day now; a following one waits for the first frame's clock.
+    if (policy === 'fixed') rt.follower.force(this.resolveFor(rt), performance.now());
   }
 
   private resolveFor(rt: TemporalRuntime): ResolvedImageryTime {
@@ -2475,7 +2550,8 @@ export class TerrainManager {
       let overlay: ImageryOverlay;
       let capabilities: WMTSCapabilitiesResult | undefined;
       if (cfg.type === 'wmts-capabilities') {
-        capabilities = await this.fetchCapabilities(cfg.url);
+        capabilities = this.runtimeCapabilities.get(id) ?? await this.fetchCapabilities(cfg.url);
+        if (this.disposed || this.overlayGeneration.get(id) !== generation) return null;
         this.discoverAvailability(id, capabilities);
       }
       // The day this overlay depicts, fixed for its lifetime: a different day is a different overlay.
@@ -2485,6 +2561,10 @@ export class TerrainManager {
       if (capabilities) {
         overlay = new WMTSTilesOverlay({
           capabilities,
+          ...(layer.runtime && cfg.format ? {
+            url: capabilitiesLayer(capabilities, cfg.layer)?.resourceUrls.find(r => r.format === cfg.format)?.template,
+            format: cfg.format,
+          } : {}),
           layer: cfg.layer,
           tileMatrixSet: cfg.tileMatrixSet,
           color: cfg.color ?? 0xffffff,
@@ -2493,7 +2573,13 @@ export class TerrainManager {
         } as unknown as ConstructorParameters<typeof WMTSTilesOverlay>[0]);
         if (cfg.minZoom != null) clampOverlayMinLevel(overlay, cfg.minZoom);
       } else {
-        overlay = createImageryOverlay(cfg, date);
+        // Runtime TMS uses an explicit standard grid with south-origin rows.
+        overlay = layer.runtime
+          ? new XYZTilesOverlay({
+            url: cfg.type === 'tms' ? cfg.url.replaceAll('{y}', '{reverseY}') : cfg.url,
+            levels: cfg.levels, tileDimension: cfg.dimension, projection: cfg.projection, opacity: layer.opacity,
+          })
+          : createImageryOverlay(cfg, date);
       }
       const o = overlay as unknown as OverlayInternals;
       o.opacity = layer.opacity;
@@ -2531,6 +2617,15 @@ export class TerrainManager {
           }
         });
       }
+      if (layer.runtime && cfg.bounds && !capabilities) {
+        const source = (overlay as unknown as { imageSource: { tiling: { setContentBounds(w: number, s: number, e: number, n: number): void } } }).imageSource;
+        const [west, south, east, north] = cfg.bounds.map(v => v * Math.PI / 180);
+        const originalInit = o.init.bind(o);
+        o.init = async () => {
+          await originalInit();
+          source.tiling.setContentBounds(west, south, east, north);
+        };
+      }
       await o.init();
       // Fail closed: a dated layer whose URL cannot carry the date would show one unlabelled image under a dated name.
       if (date) {
@@ -2539,10 +2634,12 @@ export class TerrainManager {
           throw new Error(`the tile URL has no /default/YYYY-MM-DD/ segment or {Time} dimension, so the date ${date} cannot take effect`);
         }
       }
+      if (this.disposed || this.overlayGeneration.get(id) !== generation) return null;
       this.setupFailed.delete(id);
       return { id, overlay, generation };
     } catch (err) {
-      if (this.overlayGeneration.get(id) === generation) this.setupFailed.add(id);
+      if (this.disposed || this.overlayGeneration.get(id) !== generation) return null;
+      this.setupFailed.add(id);
       this.warnOnce(`imagery-setup:${id}`, `[Cosmolabe:Imagery] Layer "${layer.name}" could not be set up; the layers beneath it stay visible.`, err);
       return null;
     }

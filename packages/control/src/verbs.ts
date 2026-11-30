@@ -1,3 +1,4 @@
+import type { ImagerySelection } from './imagery.js';
 import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates } from '@cosmolabe/core';
 /**
  * The verb table — one vocabulary, three faces.
@@ -693,6 +694,27 @@ export const VERB_LIST: readonly VerbSpec[] = [
     category: 'Display', method: 'moveImageryLayer', resolvesName: 'imagery',
     help: 'Move an imagery overlay to a bottom-to-top index. The mandatory base stays at zero.',
     invoke: (host, a) => host.moveImageryLayer!(str(a[0]), str(a[1]), num(a[2])),
+  },
+  {
+    name: 'addImagery',
+    contract: { namespace: 'surface', writes: ['imagery'], observes: ['getImagery'], expect: (a, _host, result) => {
+      const id = (result as { id?: string } | undefined)?.id;
+      return id ? [state('getImagery', [s(a.object)], `layers[id=${id}].id`, id)] : [];
+    } },
+    params: [{ name: 'object', type: 'object' }, { name: 'json', type: 'text' }],
+    category: 'Display', method: 'addImagery', resolvesName: 'object',
+    help: 'Add a session overlay. JSON specifies {kind:"wmts",url,layer,matrixSet,format,time?}, {kind:"provider",provider,product}, or an explicitly registered XYZ/TMS grid. Use discovery to get actual service identifiers.',
+    invoke: (host, a, signal) => host.addImagery!(str(a[0]), data<ImagerySelection>(a[1]), { signal }),
+  },
+  {
+    name: 'removeImagery',
+    contract: { namespace: 'surface', writes: ['imagery'], observes: ['getImagery'], expect: a => [
+      state('getImagery', [s(a.object)], `layers[id=${s(a.layer)}].id`, null),
+    ] },
+    params: [{ name: 'object', type: 'object' }, { name: 'layer', type: 'imagery' }],
+    category: 'Display', method: 'removeImagery', resolvesName: 'imagery',
+    help: 'Remove a session-added imagery layer by its current body and layer ID.',
+    invoke: (host, a) => host.removeImagery!(str(a[0]), str(a[1])),
   },
   {
     name: 'setImageryOpacity',

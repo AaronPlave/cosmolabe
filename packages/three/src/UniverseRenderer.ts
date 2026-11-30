@@ -74,6 +74,7 @@ import { TimeController } from './controls/TimeController.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
+import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
@@ -362,6 +363,7 @@ export class UniverseRenderer {
   private readonly overlaySurfaceDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false });
   private readonly siteForegroundDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false, clipAtDistance: true });
   private readonly bodyMeshes = new Map<string, BodyMesh>();
+  readonly runtimeImagery = new RuntimeImagery(body => this.getBodyMesh(body)?.runtimeImageryTarget);
   private readonly trajectoryLines = new Map<string, TrajectoryLine>();
   private readonly trajectoryPlotFrames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
   private readonly sensorFrustums = new Map<string, SensorFrustum>();
@@ -4190,6 +4192,7 @@ export class UniverseRenderer {
   }
 
   dispose(): void {
+    this.runtimeImagery.dispose();
     this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
     this.renderer.domElement.removeEventListener('dblclick', this._onDblClick);

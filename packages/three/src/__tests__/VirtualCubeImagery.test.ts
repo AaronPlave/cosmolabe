@@ -299,6 +299,9 @@ describe('WorkerExecutor protocol', () => {
     await tick(); c.abort();
     expect(posted.some(m => m.type === 'abort')).toBe(true);
     expect((await pending).name).toBe('AbortError');
+    source.dispose();
+    expect(posted.find(m => m.type === 'release-source')).toMatchObject({ key: posted.find(m => m.type === 'source')!.key });
+    await expect(source.produce({ face: 'px', level: 2, x: 1, y: 2 }, new AbortController().signal)).rejects.toThrow('Layer removed');
     executor.dispose();
     expect(worker.terminate).toHaveBeenCalled();
   });

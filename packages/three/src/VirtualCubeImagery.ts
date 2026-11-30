@@ -391,6 +391,7 @@ async function produceWith(source: VirtualSourceDescriptor, address: ImageryAddr
 export interface VirtualTileExecutor {
   produce(sourceKey: string, source: VirtualSourceDescriptor, address: ImageryAddress, date: string | undefined, signal: AbortSignal): Promise<VirtualTileResult>;
   readonly stats: SourceTileCacheStats;
+  releaseSource?(key: string): void;
   retryFailed(): void;
   resetCounters(): void;
   dispose(): void;
@@ -412,6 +413,7 @@ export class InThreadExecutor implements VirtualTileExecutor {
 export type VirtualWorkerRequest =
   | { type: 'init'; maxBytes?: number; maxConcurrent?: number; retryFailedMs?: number }
   | { type: 'source'; key: string; source: VirtualSourceDescriptor }
+  | { type: 'release-source'; key: string }
   | { type: 'produce'; id: number; key: string; address: ImageryAddress; date: string | undefined }
   | { type: 'abort'; id: number }
   | { type: 'retryFailed' } | { type: 'resetCounters' };
@@ -504,6 +506,12 @@ export class WorkerExecutor implements VirtualTileExecutor {
       worker.postMessage({ type: 'produce', id, key, address, date } satisfies VirtualWorkerRequest);
     });
   }
+  releaseSource(key: string): void {
+    this.workers.forEach((worker, index) => {
+      if (this.sent[index].delete(key)) worker.postMessage({ type: 'release-source', key } satisfies VirtualWorkerRequest);
+    });
+  }
+
   /** Pool totals. */
   get stats(): SourceTileCacheStats {
     const total = { ...EMPTY_STATS };
@@ -541,6 +549,7 @@ export class VirtualCubeSource {
   setupError: unknown = null;
   private descriptor: VirtualSourceDescriptor | null = null;
   private generation = 0;
+  private disposed = false;
   private static keys = 0;
   private readonly key = `virtual-${++VirtualCubeSource.keys}`;
   private counters: VirtualSourceStats = { produced: 0, degraded: 0, sourceLimited: 0, planMs: 0, resampleMs: 0, maxTileMs: 0 };
@@ -620,9 +629,17 @@ export class VirtualCubeSource {
       a => tileMaxLevel(grid, tileSize, a, range));
   }
 
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.generation++;
+    this.options.executor.releaseSource?.(this.key);
+  }
+
   /** Produce one cube tile of the current day through the configured executor. */
   async produce(address: ImageryAddress, signal: AbortSignal): Promise<VirtualTileResult> {
     await this.ready;
+    if (this.disposed) throw new DOMException('Layer removed', 'AbortError');
     if (this.date === null) throw new Error('No day to show');
     const generation = this.generation;
     const result = await this.options.executor.produce(this.key, this.descriptor!, address, this.date, signal);
@@ -670,7 +687,9 @@ export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: Terr
     return { id: tm.identifier, index, cols: tm.matrixWidth, rows: tm.matrixHeight, tileWidth: tm.tileWidth, tileHeight: tm.tileHeight,
       x0: w, y0, dx: (e - w) / (tm.matrixWidth * tm.tileWidth), dy: (y0 - y1) / (tm.matrixHeight * tm.tileHeight) };
   });
-  const resource = layer.resourceUrls.find(r => !r.resourceType || r.resourceType === 'tile') ?? layer.resourceUrls[0];
+  const resource = cfg.format
+    ? layer.resourceUrls.find(r => r.resourceType === 'tile' && r.format === cfg.format)
+    : layer.resourceUrls.find(r => !r.resourceType || r.resourceType === 'tile') ?? layer.resourceUrls[0];
   if (!resource?.template) throw new VirtualSourceConfigError('WMTS layer has no RESTful tile template');
   const style = layer.styles.find(s => s.isDefault)?.identifier ?? layer.styles[0]?.identifier ?? 'default';
   const template = resource.template.replaceAll('{TileMatrixSet}', set.identifier).replaceAll('{Style}', style);

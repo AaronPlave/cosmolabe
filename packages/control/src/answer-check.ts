@@ -73,7 +73,7 @@ export function checkAnswer(text: string, facts: readonly ResultFact[], report?:
     if (qualified) continue;
     const contentChange = /\b(?:appearance|clouds?|cloud patterns?|pixels?|image content|imagery content|weather)\b[^.!?]*\b(?:changed|changes|switched|differs?|different|evolved|moved)\b|\b(?:changed|changes|switched|differs?|different|evolved|moved)\b[^.!?]*\b(?:appearance|clouds?|cloud patterns?|pixels?|image content|imagery content|weather)\b/i.test(sentence);
     if (contentChange || /\bonly (?:thing|layer)\b[^.!?]*\bchang(?:e[ds]?|ing)\b/i.test(sentence)) {
-      issues.push('Imagery drawing observations and acquisition dates do not establish changed image content or weather. No independent visual comparison was observed; explain that content change cannot be established.');
+      issues.push('Imagery drawing observations and selected dates do not establish changed image content or weather. No independent visual comparison was observed; explain that content change cannot be established.');
       continue;
     }
     const drawing = /\b(?:imagery|images?|overlays?|textures?|layers?|base)\b(?:\s+(?:is|are|was|were|now|both|fully|already|successfully|being|have|has|been|configured|and))*\s+(?:loaded|drawn|rendered|displayed)\b|\b(?:loaded|drawn|rendered|displayed)\s+(?:imagery|images?|overlays?|textures?|layers?)\b/i.test(sentence);
@@ -83,7 +83,7 @@ export function checkAnswer(text: string, facts: readonly ResultFact[], report?:
       if (namedBodies.length > 1 && !sentence.includes(image.body) && !image.layers.some(l => sentence.includes(l.name))) continue;
       const named = image.layers.filter(l => sentence.includes(l.name));
       if ((named.length ? named : image.layers.filter(l => l.visible)).some(l => !l.drawn)) {
-        issues.push(`${image.body} imagery has no supporting current-view drawing observation for that claim at ET ${image.et}. Report configured layers and effective acquisition dates; loaded/drawn imagery is not established at every inspected epoch.`);
+        issues.push(`${image.body} imagery has no supporting current-view drawing observation for that claim at ET ${image.et}. Report configured layers and effective service dates; loaded/drawn imagery is not established at every inspected epoch.`);
         break;
       }
     }
@@ -230,7 +230,7 @@ export function factSummary(facts: readonly ResultFact[], report?: GoalReport | 
   }
   if (!events.length) {
     const images = facts.filter(f => f.kind === 'imagery-state');
-    if (images.some(i => i.layers.length) && !facts.some(f => ['scene-existence','authored-viewpoint','activity-inventory'].includes(f.kind))) return images.map(image => `${image.body} at ET ${image.et}: ${image.layers.length} configured imagery layers. ${image.layers.filter(l => l.date).map(l => `${l.name} has selected acquisition date ${l.date}${l.pending ? ' (pending)' : ''}${l.illumination === 'baked' ? '; acquisition lighting is baked into the image' : ''}.`).join(' ')} ${image.layers.some(l => l.drawn) ? 'Drawing was observed for some layers; this does not establish that every configured layer contributes here.' : 'No current-view drawing of those layers was observed.'}`).join(' ') + ' Selected dates and drawing at both times do not establish changed pixels or weather; no independent visual comparison was observed.';
+    if (images.some(i => i.layers.length) && !facts.some(f => ['scene-existence','authored-viewpoint','activity-inventory'].includes(f.kind))) return images.map(image => `${image.body} at ET ${image.et}: ${image.layers.length} configured imagery layers. ${image.layers.filter(l => l.date).map(l => `${l.name} has selected ${l.semantics === 'unspecified' ? 'service' : l.semantics === 'valid' ? 'validity' : 'acquisition'} date ${l.date}${l.pending ? ' (pending)' : ''}${l.illumination === 'baked' ? '; acquisition lighting is baked into the image' : ''}.`).join(' ')} ${image.layers.some(l => l.drawn) ? 'Drawing was observed for some layers; this does not establish that every configured layer contributes here.' : 'No current-view drawing of those layers was observed.'}`).join(' ') + ' Selected dates and drawing at both times do not establish changed pixels or weather; no independent visual comparison was observed.';
     const existence = facts.filter(f => f.kind === 'scene-existence').at(-1);
     const authored=facts.filter(f=>f.kind==='authored-viewpoint').at(-1);
     const inventory=facts.filter(f=>f.kind==='activity-inventory').at(-1);

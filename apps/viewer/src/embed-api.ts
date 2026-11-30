@@ -6,6 +6,7 @@
 import type {
   CatalogJson, MissionActivity, MissionActivitySpec, MissionStateChange, MissionStateSource, SourceStatus,
 } from '@cosmolabe/core';
+import type { ImageryProvider } from '@cosmolabe/three';
 import type { AgentTools, AgentTransport, CapabilityTools, CapabilityToolsOptions, ViewerControl } from '@cosmolabe/control';
 
 /** Major workspace features a host can leave out. All on in the standalone app. */
@@ -32,6 +33,8 @@ export interface MountOptions {
   assetBaseUrl?: string | URL;
   /** Mission-state sources to register at mount; more can be added later. */
   missionState?: readonly MissionStateSource[];
+  /** Trusted providers installed in each scene of this workspace. */
+  imageryProviders?: readonly ImageryProvider[];
   /**
    * The Ask Cosmolabe prompt (#311), through the host's own model transport.
    * Omitted: no prompt. A host can still drive `agentTools` from an agent of

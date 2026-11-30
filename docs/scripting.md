@@ -653,9 +653,32 @@ cosmo.setImageryVisible('Mars', 'hirise', true);
 cosmo.setImageryOpacity('Mars', 'hirise', 0.6);
 ```
 
-The read side reports what is true now, including what is missing: `status` is the request outcome so far (`failed` for a source that could not load); `view`, null while the layer is not drawn, says whether any tile in view is inside its coverage, which zoom the view asks for against the layer's `minZoom`, and how many tiles in view are missing or degraded. A layer that is on can still draw nothing here. `source` reports `{ type, endpoint, layer, tileMatrixSet }`. `endpoint` is only the HTTP(S) provider origin, or null for relative, local and non-HTTP resources. Resource paths, userinfo, queries and fragments are omitted because any of them can hold private tokens. `layer` and `tileMatrixSet` are explicit catalog service identifiers; an origin alone does not identify a dataset. Default display names use the provider host rather than URL path segments. `imageryOnly` means the surface is imagery draped on the ellipsoid with no physical terrain: imagery resolution is not elevation. A body without a streamed surface reports no layers. These settings are transient, like the panel's, and are included in script snapshots by catalog layer ID.
+The read side reports what is true now, including what is missing: `status` is the request outcome so far (`failed` for a source that could not load); `view` reports the compositor’s current observations and says whether any tile in view is inside its coverage, which zoom the view asks for against the layer's `minZoom`, and how many tiles in view are missing or degraded. A layer that is on can still draw nothing here. `source` reports `{ type, endpoint, layer, tileMatrixSet }`. `endpoint` is only the HTTP(S) provider origin, or null for relative, local and non-HTTP resources. Resource paths, userinfo, queries and fragments are omitted because any of them can hold private tokens. `layer` and `tileMatrixSet` are explicit catalog service identifiers; an origin alone does not identify a dataset. Default display names use the provider host rather than URL path segments. `imageryOnly` means the surface is imagery draped on the ellipsoid with no physical terrain: imagery resolution is not elevation. A body without a streamed surface reports no layers. These settings are transient, like the panel's, and are included in script snapshots by catalog layer ID.
 
 The `ViewerControl` boundary omits raw imagery resource locations and place source identities. It does **not** certify arbitrary catalog text (names, descriptions, attribution or service IDs) as public. External agent adapters (#311) must construct their model context from an explicit allowlist of public metadata, treating catalog text as untrusted input; they must not serialize entire scene/control responses by default. Public provider/dataset identifiers should be deliberately supplied and approved at that boundary, never inferred from a resource path. These reads do not claim dataset-level provenance where the catalog has supplied none.
+
+### Session imagery
+
+Open **Imagery → Add imagery** on a body with a streamed surface. Search the supplied WMTS service by name or description, choose the grid and raster format, and select a date policy when the layer advertises daily dates. The viewer checks one sample tile for browser access, decoding and grid dimensions before adding the layer. The same controls manage catalog and session overlays.
+
+```js
+const source = { kind: 'wmts', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml' };
+const { products } = await cosmo.discoverImagery('Earth', source, { query: 'Coastlines' });
+const product = products.find(p => p.id === 'Coastlines_15m');
+if (product?.choices.length) {
+  const { matrixSet, format } = product.choices[0];
+  const added = await cosmo.addImagery('Earth', { ...source, layer: product.id, matrixSet, format });
+  cosmo.setImageryOpacity('Earth', added.id, 0.6);
+  console.log(cosmo.getImagery('Earth').layers.find(layer => layer.id === added.id));
+  cosmo.removeImagery('Earth', added.id);
+}
+```
+
+Use `{ refresh: true }` for a fresh service listing. `more` indicates that the query matched more products than the result can carry. For a daily service, pass `time: { policy: 'latest' }`, `{ policy: 'follow-simulation' }`, or `{ policy: 'fixed', date: 'YYYY-MM-DD' }` in the add request. A service date only carries acquisition or validity semantics when the source declares them.
+
+WMTS discovery supports compatible Earth raster REST grids in CRS84, EPSG:4326 or EPSG:3857. Custom XYZ and TMS templates take explicit body, projection, latitude convention, level count and tile size. A planetary `geographic` grid uses angular longitude and latitude in that body's fixed frame. TMS templates use south-origin rows. Web Mercator applies to Earth. These sources add raster color, with the existing surface providing geometry.
+
+Cube stacks allow up to four sources, including their configured base. Runtime IDs are scoped to the body and scene. Reloading the scene clears runtime layers, and snapshots omit them. The typed methods are shared by embedding and Ask, and `.cosmo` scripts can use `addImagery <body> <quoted JSON>` and `removeImagery <body> <layer ID>`.
 
 ## Mission activities
 

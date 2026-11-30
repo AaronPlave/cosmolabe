@@ -1,3 +1,4 @@
+import type { ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from './imagery.js';
 import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates, ConfiguredEventQuery, ContinuousProfileConfiguration, EventQuery, GeometryEvent } from '@cosmolabe/core';
 import type { ViewStateV1 } from './view-state.js';
 import type { GridSettings } from './grid.js';
@@ -330,6 +331,7 @@ export interface ScriptPlace {
 
 /** One layer of a body's streamed imagery stack (#123), bottom to top. */
 export interface ScriptImageryLayer {
+  readonly runtime?: RuntimeImageryProvenance;
   readonly id: string;
   readonly name: string;
   /** Who serves the data. */
@@ -353,6 +355,7 @@ export interface ScriptImageryLayer {
    */
   readonly time?: {
     readonly policy: 'fixed' | 'follow-simulation' | 'latest';
+    readonly semantics?: 'acquisition' | 'valid' | 'unspecified';
     readonly cadence: 'day';
     readonly date: string | null;
     readonly requestedDate: string | null;
@@ -363,7 +366,7 @@ export interface ScriptImageryLayer {
     readonly rangeStart: string | null;
     readonly rangeEnd: string | null;
     /** `baked`: the image carries the Sun of its acquisition, and the viewer still shades the globe by the simulated Sun, so lighting is applied twice. Nothing un-lights the image. */
-    readonly illumination: 'baked' | 'reflectance';
+    readonly illumination: 'baked' | 'reflectance' | 'unknown';
   };
   /**
    * Which product the layer is, as the catalog names it, apart from its
@@ -387,6 +390,7 @@ export interface ScriptImageryLayer {
    * far out for its data.
    */
   readonly view: {
+    readonly drawn?: boolean;
     readonly inCoverage: boolean;
     readonly zoomLevel: number | null;
     readonly minZoom: number;
@@ -927,6 +931,10 @@ export interface ViewerControl {
   getSurfaceData?(body: string): ScriptSurfaceData | undefined;
   /** Independently managed imagery layers only; not a full surface inventory. */
   getImagery?(body: string): ScriptImagery | undefined;
+  discoverImagery?(body: string, source: ImageryDiscovery, opts?: ScriptSceneOptions & { query?: string; refresh?: boolean; signal?: ScriptCancelSignal }): Promise<{ products: ImageryProduct[]; more: boolean }>;
+  addImagery?(body: string, selection: ImagerySelection, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptImageryLayer>;
+  removeImagery?(body: string, layer: string, opts?: ScriptSceneOptions): boolean;
+  listImageryProviders?(): { id: string; label: string }[];
   /** False for no such object or layer, or for turning off a non-optional base. */
   setImageryVisible?(body: string, layer: string, visible: boolean, opts?: { scene?: number }): boolean;
   /** Opacity 0–1. False for no such object or layer, or an opacity out of range. */

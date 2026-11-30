@@ -1565,6 +1565,25 @@ export class BodyMesh extends THREE.Object3D {
   // Imagery layers (#123) — see TerrainManager for the semantics
   // ---------------------------------------------------------------------------
 
+  /** Bind runtime mutations to the current surface for this body. */
+  get runtimeImageryTarget() {
+    const manager = this.terrainManager;
+    if (!manager?.runtimeImagerySupported) return undefined;
+    return {
+      layers: () => this.imageryLayers,
+      add: async (...args: Parameters<TerrainManager['addRuntimeImagery']>) => {
+        const layer = await manager.addRuntimeImagery(...args);
+        this.imagerySettingsRevision++;
+        return layer;
+      },
+      remove: (id: string) => {
+        const changed = manager.removeRuntimeImagery(id);
+        if (changed) this.imagerySettingsRevision++;
+        return changed;
+      },
+    };
+  }
+
   /** This body's streamed imagery stack, bottom → top; empty without one. */
   get imageryLayers(): ImageryLayerInfo[] {
     return this.terrainManager?.imageryLayers ?? [];

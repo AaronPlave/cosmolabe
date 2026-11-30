@@ -309,3 +309,10 @@ engine.
   disposal (listeners, workers, WebGL contexts) and remount.
 - `node scripts/test-embed-package.mjs` — the packed tarball in an independent
   project.
+
+
+### Host imagery providers
+
+Pass trusted imagery providers in `mountCosmolabe(container, { imageryProviders })`. Each provider has an ID and label, implements `search({ body, query, limit, refresh, signal })`, and resolves a selected product with `resolve({ body, product, signal })`. Search returns metadata. Resolve returns a generic WMTS selection or explicit XYZ/TMS grid plus product metadata. Implementations should honor cancellation and pass through attribution, license, and any known body registration. A new catalog gets fresh runtime imagery state and the same host provider registrations.
+
+Providers appear beside the custom service and template inputs in **Imagery → Add imagery**. Embedding hosts can use `viewer.control.listImageryProviders()`, `discoverImagery`, `addImagery`, `getImagery`, and `removeImagery` through the same typed workspace interface. See [session imagery](scripting.md#session-imagery) for request examples.
