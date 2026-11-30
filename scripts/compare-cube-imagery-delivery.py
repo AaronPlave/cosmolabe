@@ -7,7 +7,7 @@ finite region around the camera from a fresh source cache; A is read from the br
 acceptance run (scripts/test-virtual-cube-imagery.mjs result.json, Mars site `gale`).
 
   /usr/bin/python3.12 scripts/compare-cube-imagery-delivery.py --browser work/virtual-cube-imagery/result.json \
-      --work work/gate --out docs/validation/virtual-cube-imagery/gate.json
+      --work work/gate --out work/gate/gate.json --workers 1
 
 Reports wall and CPU time (CPU is robust to a busy machine), upstream requests and bytes, stored objects and bytes, and extrapolates
 B's object count and storage to a planet-wide native pyramid at the browser's level. It
