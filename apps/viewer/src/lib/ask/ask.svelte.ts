@@ -99,16 +99,18 @@ export function endNote(turn: AskTurn, label: (step: AskStep) => string = (s) =>
   const applied = turn.steps.filter(wrote).map(label);
   const failed = tally(turn).refused;
   const account = applied.length ? ` Already applied: ${applied.join('; ')}.${failed ? ` ${plural(failed, 'step')} refused.` : ''}` : failed ? ` Nothing changed; ${plural(failed, 'step')} refused.` : '';
+  if (turn.reply && ['step-limit', 'max-tokens'].includes(turn.status)) return null;
   if (turn.status === 'error') {
     if (turn.errorCode === 'budget_exhausted') {
-      return { tone: 'warning', text: `Stopped: the model proxy's raw-token safety cap (cached tokens included) is used up, so this request has no answer.${account} Press Clear to start a new conversation once the proxy accepts requests again.` };
+      return { tone: 'warning', text: `The model proxy's raw-token safety cap (cached tokens included) is used up. Its operator can reset or change the limit.${turn.reply ? '' : account}` };
     }
     if (turn.errorCode === 'cost_budget_exhausted') {
-      return { tone: 'warning', text: `Stopped: the model proxy's estimated-cost guard was reached or pricing is unavailable (an estimate, not a bill).${account} Press Clear to start a new conversation once the proxy accepts requests again.` };
+      return { tone: 'warning', text: `The model proxy reached its estimated spending limit or lacks pricing for this model. Its operator can check the configuration.${turn.reply ? '' : account}` };
     }
     if (turn.errorCode === 'rate_limited') {
       return { tone: 'warning', text: `Stopped: the model proxy's rate limit was reached; requests resume in a minute.${account}` };
     }
+    if (turn.reply) return null;
     return { tone: 'error', text: `${turn.error ?? 'The request failed.'}${account}` };
   }
   const ending = ENDINGS[turn.status];
@@ -136,6 +138,11 @@ function resetServiceBlock() {
   if (serviceTimer !== null) clearTimeout(serviceTimer);
   serviceTimer = null;
   ask.serviceBlocked = null;
+}
+
+/** Re-enable the composer after the proxy operator has reset or changed the limit. */
+export function resumeAskService() {
+  if (ask.serviceBlocked && serviceTimer === null) resetServiceBlock();
 }
 
 let hostTransport: AgentTransport | null = null;
@@ -333,7 +340,7 @@ export async function submitAsk(prompt: string): Promise<void> {
     view.errorCode = outcome.kind === 'error' ? outcome.code ?? null : null;
     if (outcome.kind === 'error' && ['budget_exhausted', 'cost_budget_exhausted', 'rate_limited'].includes(outcome.code ?? '')) {
       // The turn's own note explains it; this only gates the input box.
-      ask.serviceBlocked = outcome.code === 'rate_limited' ? 'Requests resume in a minute.' : 'Press Clear to continue once the proxy allows requests again.';
+      ask.serviceBlocked = outcome.code === 'rate_limited' ? 'Requests resume in a minute.' : 'The proxy operator must reset or change the current process limit.';
       if (outcome.code === 'rate_limited') serviceTimer = setTimeout(resetServiceBlock, 60000);
     }
   }

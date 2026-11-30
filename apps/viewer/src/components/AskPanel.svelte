@@ -3,7 +3,7 @@
   import { Check, X, Loader2, Square, CornerDownLeft, Trash2, Ban, ChevronRight, ChevronDown, Send } from 'lucide-svelte';
   import { toolDef } from '../lib/shell.svelte';
   import {
-    ask, askHelp, askApproval, answerAskApproval, submitAsk, stopAsk, clearAsk, endNote, type AskStep, type AskTurn,
+    ask, askHelp, askApproval, answerAskApproval, submitAsk, stopAsk, clearAsk, resumeAskService, endNote, type AskStep, type AskTurn,
   } from '../lib/ask/ask.svelte';
   import { presentTurn } from '../lib/ask/result';
   import { actionMetadata, actionStatus, approvalPresentation } from '../lib/ask/presentation';
@@ -279,6 +279,9 @@
     {/if}
 
     {#if ask.serviceBlocked && ask.turns.at(-1)?.status !== 'error'}<p class="ui-helper mx-3 mb-2 text-warning" role="status">{ask.serviceBlocked}</p>{/if}
+    {#if ask.serviceBlocked && ['budget_exhausted', 'cost_budget_exhausted'].includes(ask.turns.at(-1)?.errorCode ?? '')}
+      <button class="ask-btn mx-3 mb-2 self-start" onclick={resumeAskService}>Resume after proxy reset</button>
+    {/if}
     {#if askApproval.pending}
       {@const approval = approvalPresentation(askApproval.pending, etToUtcString)}
       <div class="mx-3 mb-2 rounded border border-border p-2" role="group" aria-label="Approve Ask action">

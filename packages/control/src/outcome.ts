@@ -482,8 +482,9 @@ export function evaluate(host: ViewerControl, predicates: readonly Predicate[], 
         const sel = selectedOf(p.query!);
         const event = sel ? eventOf(p.query!, sel.id) : undefined;
         // Framing must be of this result's own participants, not of whatever the view held before.
-        const all = event ? [...new Set([event.bodies.observer, event.bodies.target].filter((b): b is string => !!b))] : [];
-        const expected = p.framing === 'target' && event?.bodies.target ? [event.bodies.target] : all;
+        const target = event?.kind === 'occultation' ? event.bodies.front : event?.bodies.target;
+        const all = [...new Set([event?.bodies.observer, target].filter((b): b is string => !!b))];
+        const expected = p.framing === 'target' && target ? [target] : all;
         const people = viz?.presentation?.participants ?? [];
         const framed = expected.length && people.length ? expected.every(b => people.some(x => x.object === b && x.inView && x.drawEnabled)) : null;
         return check(p, framed, !people.length ? 'no participant projection' : expected.map(b => { const x = people.find(o => o.object === b); return !x || !x.inView ? `${b} out of view` : !x.drawEnabled ? `${b} not drawn at this time (its location is in frame)` : `${b} in view`; }).join(', '));

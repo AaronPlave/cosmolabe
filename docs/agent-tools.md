@@ -176,8 +176,8 @@ VITE_ASK_ENDPOINT=http://127.0.0.1:8787 npm run dev
 | `ASK_ANTHROPIC_FALLBACK` | Anthropic only: `1` enables the API's server-side model fallback (a beta). Default off. |
 | `RATE_PER_MINUTE` | Requests per client address. Default 20. |
 | `ASK_PROMPT_CACHE` | Anthropic only: `0` turns prompt caching off. Default on. |
-| `COST_BUDGET_USD` | Optional process estimated-USD guard (default 0/off). Stops subsequent requests after reaching the estimate; unknown pricing refuses calls when this guard is enabled. |
-| `TOKEN_BUDGET` | Tokens the process processes before it answers 429 with code `budget_exhausted`: uncached input, cache reads, cache writes and output. Default 2,000,000; 0 for none. It is a count of tokens processed, not of cost: caching lowers what a repeat costs, not this count. |
+| `COST_BUDGET_USD` | Estimated process spending guard in USD. Default 1; 0 disables it. Further requests are refused when the estimate reaches the guard or configured pricing is unknown. |
+| `TOKEN_BUDGET` | Tokens the process processes before it answers 429 with code `budget_exhausted`: uncached input, cache reads, cache writes and output. Default 0 (off). It is a count of tokens processed, not of cost: caching lowers what a repeat costs, not this count. |
 
 The proxy:
 
@@ -265,7 +265,7 @@ Built-in Ask (including the embedded workspace) uses `ask/public-metadata.ts`: a
 
 Raw tokens processed and estimated billed cost are separate. The proxy logs both request/process cost estimates using first-party standard global rates for the **reported answering model**, with cache reads and 5-minute cache writes priced separately. Unknown models show `unknown`; no fallback price is guessed. The reviewed rate table and source links live in `examples/ask-proxy/cost.mjs` (checked 2026-11-01): [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI pricing](https://developers.openai.com/api/docs/pricing). Estimates exclude regional/priority/batch rates, discounts and taxes; they are not billing records. Other model IDs require a reviewed rate entry.
 
-For the reported 62,057 raw-token Sonnet 5.5 run (12 uncached input, 43,231 cache reads, 17,898 cache writes, 916 output), standard estimated cost is about **$0.0583**, rather than 62,057 tokens at uncached rates. A raw cap of 50,000 therefore stops that workflow even with effective caching: use `TOKEN_BUDGET=500000` or the 2,000,000 default, plus provider workspace spending limits. `COST_BUDGET_USD` is a separate optional convenience guard; both guards are checked before requests, so concurrent/in-flight requests can overshoot. Provider account spending limits remain the enforcement boundary.
+For the reported 62,057 raw-token Sonnet 5.5 run (12 uncached input, 43,231 cache reads, 17,898 cache writes, 916 output), standard estimated cost is about **$0.0583**, rather than 62,057 tokens at uncached rates. The example proxy defaults to a $1 estimated-cost guard and leaves the cumulative raw-token cap off. Configure either with `COST_BUDGET_USD` and `TOKEN_BUDGET`. Both counters live for the proxy process and reset on restart. Clearing a conversation has no effect on either counter. Usage is accounted for after a response, and concurrent or in-flight work can exceed either guard. Provider workspace spending limits remain the enforcement boundary.
 
 ### Interval maxima and mapped-point distances (#382 review)
 

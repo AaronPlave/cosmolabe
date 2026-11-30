@@ -2,28 +2,52 @@
  * Recognizing a request is separate from establishing the phase's dates. */
 import { etFromCalendarString, etToDate } from '@cosmolabe/core';
 import type { AgentToolResult, AgentTools } from './agent.js';
-import type { ScriptActivity, ViewerControl } from './contracts.js';
+import { eventReferenceSchema } from './event-agent-metadata.js';
+import type { ScriptActivity, ScriptEventReference, ScriptEventResultPage, ViewerControl } from './contracts.js';
 import type { GoalReport } from './outcome.js';
 
 type Window = { readonly start: number; readonly end: number };
 type Boundary =
   | { readonly kind: 'sourced-phase'; readonly activity: string; readonly source: string; readonly et: number }
-  | { readonly kind: 'user-supplied' | 'accepted-proxy' | 'loaded-coverage'; readonly et: number; readonly label?: string };
+  | { readonly kind: 'computed-event'; readonly reference: ScriptEventReference; readonly et: number }
+  | { readonly kind: 'user-supplied' | 'accepted-proxy' | 'loaded-coverage'; readonly et: number };
+export const eventScopeSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['observer', 'target', 'extremum', 'present', 'relation', 'label'],
+  properties: {
+    observer: { type: 'string' }, target: { type: 'string' },
+    extremum: { type: 'string', enum: ['closest', 'farthest'] }, present: { type: 'boolean' },
+    relation: { type: 'string', enum: ['after', 'before', 'during'] },
+    label: { type: 'string', description: 'Short name for the requested phase or interval, in the user’s language.' },
+    activity: { type: 'string', description: 'Exact enabled catalog activity ID, if one establishes the requested boundary.' },
+    event: { ...eventReferenceSchema, description: 'Reference to the computed event explicitly requested as the boundary. Never use it as a substitute for an unrelated mission phase.' },
+    utc: { type: 'array', minItems: 1, maxItems: 2, items: { type: 'string' }, description: 'ISO UTC day or timestamp explicitly supplied by the person. For a closed interval give both edges.' },
+    acceptedAlternative: { type: 'boolean', description: 'True only when the person explicitly accepted using the supplied UTC time as an alternative to the requested phase.' },
+    reuseQuery: { type: 'string', description: 'Prior host-checked range result query ID, only when the person explicitly requests reusing its interval.' },
+  },
+} as const satisfies import('./agent.js').AgentJsonSchema;
+
+export type EventScopeDeclaration = {
+  observer: string; target: string; extremum: 'closest' | 'farthest'; present: boolean;
+  relation: 'after' | 'before' | 'during'; label: string;
+  activity?: string; event?: ScriptEventReference; utc?: string[]; acceptedAlternative?: boolean; reuseQuery?: string;
+};
 type Intent = {
   readonly phase: string;
-  readonly relation: 'after' | 'before' | 'during';
-  readonly pair: readonly string[];
-  readonly extremum: 'closest' | 'farthest' | null;
+  readonly relation: EventScopeDeclaration['relation'];
+  readonly pair: readonly [string, string];
+  readonly extremum: EventScopeDeclaration['extremum'];
   readonly present: boolean;
-  readonly override?: { dates: readonly number[]; proxy?: string };
 };
 export interface EventScopeContext {
+  scene(): number | null;
   objects(): readonly string[];
   activities(): readonly ScriptActivity[];
+  computedEvent(reference: ScriptEventReference): ScriptEventResultPage['items'][number]['event'] | undefined;
   rangeCoverage(observer: string, target: string): ReturnType<NonNullable<ViewerControl['getEventSearchOptions']>> | undefined;
 }
 
-type Plan = { readonly bounds: { readonly start: Boundary; readonly end: Boundary }; readonly windows: readonly Window[] };
+type Plan = { readonly reusedFrom?: string; readonly bounds: { readonly start: Boundary; readonly end: Boundary }; readonly windows: readonly Window[] };
 type ScopedResult = {
   readonly query: string; readonly id: string; readonly et: number; readonly km: number;
   readonly location: 'interior' | 'interval-boundary' | 'coverage-boundary';
@@ -33,119 +57,55 @@ type ScopedResult = {
 };
 export type EventScope = {
   readonly intent: Intent;
+  readonly scene: number | null;
 } & (
   | { readonly status: 'unresolved'; readonly reason: string }
   | (Plan & ({ readonly status: 'resolved-without-result' } | { readonly status: 'matched'; readonly result: ScopedResult }))
 );
 
-const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-function subjects(text: string, objects: readonly string[]): string[] {
-  const input = ` ${words(text)} `;
-  const tokens = new Set(input.trim().split(' '));
-  return objects.flatMap(object => {
-    const name = words(object);
-    const alias = name.split(' ').at(-1)!;
-    const uniqueAlias = alias.length >= 4 && objects.filter(o => words(o).split(' ').includes(alias)).length === 1;
-    const at = input.indexOf(` ${name} `);
-    return at >= 0 || uniqueAlias && tokens.has(alias) ? [{ object, at: at >= 0 ? at : input.indexOf(` ${alias} `) }] : [];
-  }).sort((a, b) => a.at - b.at).map(x => x.object);
+function utcEpoch(value: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z)?$/.test(value)) return NaN;
+  const date = new Date(value);
+  if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== value.slice(0, 10)) return NaN;
+  return etFromCalendarString(value);
 }
 
-const DATES = /\b\d{4}-\d\d-\d\d(?:(?:T|\s+(?:at\s+)?)\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d|\s+UTC)?)?/gi;
-const DATE_PREFIX = new RegExp(`^${DATES.source}`, 'i');
-
-function suppliedDates(text: string): number[] {
-  return [...text.matchAll(DATES)].map(match => {
-    const date = match[0].slice(0, 10);
-    const canonical = new Date(date);
-    if (!Number.isFinite(canonical.valueOf()) || canonical.toISOString().slice(0, 10) !== date) return NaN;
-    const time = match[0].slice(10).replace(/^(?:T|\s+(?:at\s+)?)/i, '').replace(/\s+UTC$/i, 'Z');
-    if (/^\s+(?:\d|(?:am|pm)\b)/i.test(text.slice(match.index + match[0].length))) return NaN;
-    return etFromCalendarString(time ? `${date}T${time.replace(/^(\d):/, '0$1:')}` : date);
-  });
-}
-const PHASE = /\b(after|before|during|following|prior to|since)\s+(.+)/i;
-const MAXIMUM = /\b(?:farthest|furthest|greatest|maximum|max|apoapsis|apogee)\b/i;
-const MINIMUM = /\b(?:closest|nearest|smallest|minimum|min|periapsis|perigee)\b/i;
-const RANGE = /\b(?:distance|range|away|approach|from|to)\b/i;
-const OTHER_METRIC = /\b(?:height|altitude|clearance|duration|speed|velocity|range[- ]rate)\b/i;
-
-export function readScope(prompt: string, objects: readonly string[], prior?: Intent): Intent | undefined {
-  const dates = suppliedDates(prompt);
-  const use = /^(?:(?:yes|okay|ok)[, ]+)?(?:please\s+)?(?:use|start (?:at|from)|end at)\b/i.test(prompt);
-  if (prior && (use || DATE_PREFIX.test(prompt)) && dates.length && !PHASE.test(prompt)) {
-    const proxy = /\b(?:instead|proxy|observed|encounter|flyby|periapsis)\b/i.test(prompt) ? prompt : undefined;
-    return { ...prior, override: { dates, proxy } };
+export function planScope(declaration: EventScopeDeclaration, context?: EventScopeContext, prior?: EventScope): EventScope {
+  const { observer, target, label, relation, extremum, present } = declaration;
+  const intent: Intent = { phase: label, relation, pair: [observer, target], extremum, present };
+  const scene = context?.scene() ?? null;
+  const unresolved = (reason: string): EventScope => ({ status: 'unresolved', intent, scene, reason });
+  const objects = context?.objects();
+  if (!context || !objects?.includes(observer) || !objects.includes(target) || observer === target) {
+    return unresolved('The two objects could not be resolved in this scene.');
   }
-  const phase = PHASE.exec(prompt);
-  if (prior && !phase && /\b(?:same|that) (?:search )?(?:interval|window|time range)\b/i.test(prompt) && RANGE.test(prompt) && !OTHER_METRIC.test(prompt)) {
-    const maximum = MAXIMUM.test(prompt), minimum = MINIMUM.test(prompt);
-    if (maximum !== minimum) {
-      const pair = subjects(prompt, objects);
-      const keepPair = pair.every(object => prior.pair.includes(object));
-      return { ...prior, pair: keepPair ? prior.pair : pair, extremum: maximum ? 'farthest' : 'closest',
-        present: /\b(?:show|take me|go to|navigate)\b/i.test(prompt) && !/\bkeep\b/i.test(prompt) };
-    }
-  }
-  const extrema = RANGE.test(prompt) && !OTHER_METRIC.test(prompt) && (MAXIMUM.test(prompt) || MINIMUM.test(prompt));
-  const continuation = !!prior && /\b(?:that|it|again|same|still|meant|actually|retry|redo|i said|as i asked|correction|what about)\b/i.test(prompt)
-    && !/\b(?:fly to|jump to|zoom|track|compare|rotate|frame)\b/i.test(prompt);
-  if (!phase) return continuation ? prior : undefined;
-  if (!extrema && !continuation) return undefined;
-  const relation = phase[1].toLowerCase();
-  const clause = phase[2].split(/[,;?!]/)[0];
-  const nextBoundary = /\b(until|through|before|after|during)\s+/i.exec(clause)?.[1]?.toLowerCase();
-  const label = clause.split(/[,;?!]|\s+(?:and show|and tell|please|until|through|before|after|during)\b/i)[0].trim().replace(/\.$/, '');
-  const phaseDates = suppliedDates(clause);
-  const explicitDate = DATE_PREFIX.test(label);
-  const unsupportedCompound = !!nextBoundary && (!explicitDate || phaseDates.length !== 2 || !['through', 'until', 'before'].includes(nextBoundary) || relation === 'before' || relation === 'prior to');
-  const pair = subjects(prompt.slice(0, phase.index), objects);
-  const direction = relation === 'following' || relation === 'since' ? 'after' : relation === 'prior to' ? 'before' : relation as Intent['relation'];
-  const samePhase = prior && phaseKey(label, prior.pair) === phaseKey(prior.phase, prior.pair) && direction === prior.relation;
-  return {
-    phase: label, relation: direction,
-    pair: continuation && pair.every(object => prior.pair.includes(object)) && pair.length < 2 ? prior.pair : pair,
-    extremum: unsupportedCompound ? null : extrema ? MAXIMUM.test(prompt) !== MINIMUM.test(prompt) ? MAXIMUM.test(prompt) ? 'farthest' : 'closest' : null : prior?.extremum ?? null,
-    present: /\b(?:show|take me|go to|navigate)\b/i.test(prompt) || continuation && prior.present,
-    override: explicitDate ? { dates: phaseDates } : samePhase ? prior.override : undefined,
-  };
-}
-
-function phaseKey(label: string, pair: readonly string[]): string {
-  const names = new Set(pair.flatMap(name => words(name).split(' ')));
-  return words(label).split(' ').filter(w => !names.has(w) && !['the', 'its', 'their', 'a', 'initial', 'around', 'at', 'of', 'on', 'phase'].includes(w)).join(' ');
-}
-
-function sourcedActivity(intent: Intent, context: EventScopeContext): ScriptActivity | undefined {
-  const key = phaseKey(intent.phase, intent.pair);
-  if (!key) return;
-  const [vehicle, body] = intent.pair;
-  const matching = context.activities().filter(a => a.enabled !== false && a.vehicle === vehicle && a.body === body
-    && (intent.relation !== 'during' || a.temporality === 'interval'));
-  // Match a named activity or its typed kind. Estimates, authored viewpoints
-  // and computed encounters cannot establish a mission phase boundary.
-  const sources = matching.filter(a => (phaseKey(a.name, intent.pair) === key || phaseKey(a.kind, intent.pair) === key)
+  const clarify = () => unresolved(`I couldn't establish the timing for **${label}** from the loaded data. What UTC ${relation === 'during' ? 'start and end times' : 'time'} should I use?`);
+  const supplied = declaration.utc;
+  if ([declaration.activity, declaration.event, supplied, declaration.reuseQuery].filter(Boolean).length > 1
+    || declaration.acceptedAlternative && !supplied) return clarify();
+  const activities = context.activities().filter(a => a.id === declaration.activity && a.enabled !== false
+    && a.vehicle === observer && a.body === target && (relation !== 'during' || a.temporality === 'interval')
     && a.provenance.source && a.provenance.authority === 'observed'
     && a.provenance.timing === 'exact' && (a.provenance.uncertaintySeconds ?? 0) === 0);
-  if (sources.length === 1) return sources[0];
-}
-
-export function planScope(intent: Intent, context?: EventScopeContext): EventScope {
-  const unresolved = (reason: string): EventScope => ({ status: 'unresolved', intent, reason });
-  if (!intent.extremum || intent.pair.length !== 2 || !context) return unresolved('The requested measurement and its two scene objects could not be verified.');
-  const activity = intent.override ? undefined : sourcedActivity(intent, context);
-  const supplied = intent.override;
-  if (!activity && !supplied) return unresolved(`I couldn't establish when **${intent.phase}** occurred from the loaded data. What UTC ${intent.relation === 'during' ? 'start and end times' : 'time'} should I use?`);
+  const activity = activities.length === 1 ? activities[0] : undefined;
+  const reused = scene !== null && prior?.status === 'matched' && prior.scene === scene && prior.result.query === declaration.reuseQuery ? prior.bounds : undefined;
+  const reference = declaration.event;
+  const computed = reference && scene !== null && reference.scene === scene ? context.computedEvent(reference) : undefined;
+  const event = computed && Object.values(computed.bodies).includes(observer) &&
+    (relation !== 'during' || computed.temporality === 'interval') ? computed : undefined;
+  if (!activity && !supplied && !reused && !event) return clarify();
+  const sourceStart = activity?.start ?? (event?.temporality === 'instant' ? event.et : event?.start);
+  const sourceEnd = activity?.end ?? (event?.temporality === 'instant' ? event.et : event?.end);
   const edge = (et: number): Boundary => activity
     ? { kind: 'sourced-phase', activity: activity.id, source: activity.provenance.source, et }
-    : { kind: supplied?.proxy ? 'accepted-proxy' : 'user-supplied', et, label: supplied?.proxy };
-  const dates = supplied?.dates ?? [];
-  const after = intent.relation === 'after', before = intent.relation === 'before';
-  const start = before && dates.length < 2 ? undefined : edge(activity ? (after ? activity.end : activity.start) : dates[0]);
-  const end = after && dates.length < 2 ? undefined : edge(activity ? (before ? activity.start : activity.end) : dates.at(-1) ?? NaN);
-  if (supplied && (dates.length > 2 || intent.relation === 'during' && dates.length !== 2) || (!before && !Number.isFinite(start?.et)) || (!after && !Number.isFinite(end?.et))) {
-    return unresolved(`What UTC ${intent.relation === 'during' ? 'start and end times' : 'time'} should I use for **${intent.phase}**?`);
-  }
+    : event && reference ? { kind: 'computed-event', reference, et }
+    : { kind: declaration.acceptedAlternative ? 'accepted-proxy' : 'user-supplied', et };
+  const dates = supplied?.map(utcEpoch) ?? [];
+  const after = relation === 'after', before = relation === 'before';
+  const start = reused?.start ?? (before && dates.length < 2 ? undefined : edge((after ? sourceEnd : sourceStart) ?? dates[0]));
+  const end = reused?.end ?? (after && dates.length < 2 ? undefined : edge((before ? sourceStart : sourceEnd) ?? dates.at(-1) ?? NaN));
+  if (supplied && (dates.length > 2 || relation === 'during' && dates.length !== 2 || dates.some(et => !Number.isFinite(et)))
+    || start && !Number.isFinite(start.et) || end && !Number.isFinite(end.et)) return clarify();
   const options = context.rangeCoverage(intent.pair[0], intent.pair[1]);
   const covered = options?.coverage;
   if (!options || covered?.status !== 'available' || !covered.windows.length) return unresolved('The viewer could not assess range-search coverage for this pair.');
@@ -157,7 +117,7 @@ export function planScope(intent: Intent, context?: EventScopeContext): EventSco
   };
   const windows = [...covered.windows].sort((a, b) => a.start - b.start).map(w => ({ start: Math.max(w.start, bounds.start.et), end: Math.min(w.end, bounds.end.et) })).filter(w => w.start < w.end);
   if (windows[0]?.start !== bounds.start.et || windows.at(-1)?.end !== bounds.end.et) return unresolved('The requested interval is outside the supported bounds for this pair.');
-  return { status: 'resolved-without-result', intent, bounds, windows };
+  return { status: 'resolved-without-result', intent, scene, bounds, windows, ...(reused ? { reusedFrom: declaration.reuseQuery } : {}) };
 }
 
 export function scopeConflict(scope: EventScope, name: string, input: unknown, read: boolean): string | null {
@@ -222,10 +182,11 @@ export function scopeAnswer(scope: EventScope): string {
   const { result, bounds, intent } = scope;
   const from = `**${utc(bounds.start.et)}**`, to = `**${utc(bounds.end.et)}**`;
   const boundary = bounds.start.kind === 'loaded-coverage' ? bounds.end : bounds.start;
-  const qualification = boundary.kind === 'accepted-proxy'
+  const qualification = scope.reusedFrom ? 'I reused the earlier search bounds.'
+    : boundary.kind === 'computed-event' ? `I used the computed event for the boundary of “${intent.phase}”.`
+    : boundary.kind === 'accepted-proxy'
     ? `I used the alternative date you approved for “${intent.phase}”. The result applies to that alternative interval.`
-    : boundary.kind === 'user-supplied' ? (DATE_PREFIX.test(intent.phase)
-      ? 'I used the dates you specified.' : `I used your supplied time for “${intent.phase}”. Its mission timing is unverified.`)
+    : boundary.kind === 'user-supplied' ? 'I used the UTC bounds supplied for this search.'
       : `The loaded activity record supplies the boundary for “${intent.phase}”.`;
   const location = result.location === 'interval-boundary' ? ' That was at a search-window boundary.'
     : result.location === 'coverage-boundary' ? ' That was at a source coverage boundary.' : '';

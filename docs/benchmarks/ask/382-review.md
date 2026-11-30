@@ -82,3 +82,19 @@ Final four-case rerun: 31 model requests, 502,798 processed tokens (80 uncached 
 ## Scientific limits
 
 All extrema remain step-limited searches in the declared covered interval, not certified global extrema. Internal coverage gaps remain explicit. A first observed periapsis supplies an explicitly disclosed search scope, never proof of orbit insertion. A selected result at the right time can still fail visual presentation when the catalog does not draw the spacecraft there. Place distance means the mapped reference anchor (zero height on its declared reference surface when absent), with unknown source registration and positional accuracy; it is neither crater-rim distance nor physical terrain clearance. A geographic-point closest-time solver remains unavailable.
+
+## Model-declared scope and interval events
+
+The [November 30 review](https://github.com/AaronPlave/cosmolabe/pull/382#issuecomment-7285944342) replaces sentence parsing with `checkGoal.scientificScope`. Ask declares the range operation, exact pair, temporal relation, boundary evidence and presentation intent. The host resolves eligible activity IDs and current computed-event references, validates UTC and assessed coverage, and checks the native query and winning result. Selection, clock, framing and drawing are observed independently. Host validation covers what the model declared. The model can still misunderstand a user's wording. A new question starts with its own goal, and an explicit reference can reuse a checked interval in the same scene.
+
+The bounded `findEvent` operation composes the existing Event Finder registry, search, result page and presentation. It offers eclipse and occultation through the same native kind. Other custom searches, including distance thresholds, still use the granular registry because they need additional scientific inputs. A default search uses assessed overlap near the viewer epoch for at most 100,000 steps. The answer reports the window it searched. Native references retain scene, query, result and revision identity. Existing scripts can still pass JSON text.
+
+Run the follow-up acceptance in the actual Ask-enabled viewer:
+
+```sh
+ASK_382_FOLLOWUP=1 node scripts/test-ask-382-live.mjs
+```
+
+The live Clipper test computes the March 7, 2031 Europa eclipse from 02:33:13 to 02:41:49 UTC, around 517 seconds. One observed run used three model rounds and 44,876 processed tokens. The native clock paused at the midpoint, both participants projected in frame, and explanatory drawing was observed. The figures describe that run. A separate test interrupts the provider after the native result and checks that the published interval survives and the exact `continue` request preserves the result without rerunning the search. The control regression covers an incomplete camera view, the structured reference, and refusal of a bare ID or stale revision.
+
+In a live Rosetta test, `profiles.getProfileOptions` returned successfully when invoked with the exact capability ID and an empty input object. The original refusal was not reproduced, and its historical cause could not be established. Two bounded samplings placed the minimum center distance at about 2.38 km near 15:34 UTC on November 12, 2014 (15:34:16 and 15:34:12 UTC on different grids). Ask disclosed gaps in the separately plotted trace and distinguished the sampled indication from physical contact. It did not establish first touchdown.

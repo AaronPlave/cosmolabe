@@ -236,7 +236,7 @@ describe('the Ask session', () => {
     expect(transport.requests[3].messages).toHaveLength(1);
   });
 
-  it.each(['budget_exhausted', 'rate_limited'] as const)('stops futile retries after %s without another provider call or repeated write', async code => {
+  it.each(['budget_exhausted', 'cost_budget_exhausted', 'rate_limited'] as const)('stops futile retries after %s without another provider call or repeated write', async code => {
     vi.useFakeTimers();
     const transport: AgentTransport = { send: vi.fn(async () => { throw new AgentTransportError('Service limit', code, 429); }) };
     setHostAskTransport(transport);
@@ -250,6 +250,7 @@ describe('the Ask session', () => {
       expect(ask.serviceBlocked).toBeNull();
     } else {
       expect(endNote(ask.turns[0])?.text).not.toMatch(/TOKEN_BUDGET|restart the proxy/i);
+      expect(endNote(ask.turns[0])?.text).not.toMatch(/Press Clear/i);
       clearAsk();
       expect(ask.serviceBlocked).toBeNull();
     }
@@ -278,7 +279,7 @@ describe('the Ask session', () => {
     const unmet = { status: 'unmet' as const, checks: [{ slot: 'view:Mars', ok: false, detail: 'Mars out of frame', soft: false }] };
     expect(presentTurn(turn({ status: 'failed', report: unmet }))).toMatchObject({ viewerUpdate: null, limitation: 'Mars is not in view (Mars out of frame)' });
     expect(presentTurn(turn({ status: 'failed', report: unmet, facts: [fact], eventScope: {
-      status: 'unresolved', reason: 'No phase boundary', intent: { phase: 'insertion', relation: 'after', pair: ['Cassini', 'Saturn'], extremum: 'farthest', present: true },
+      scene: 1, status: 'unresolved', reason: 'No phase boundary', intent: { phase: 'insertion', relation: 'after', pair: ['Cassini', 'Saturn'], extremum: 'farthest', present: true },
     } }))).toMatchObject({ viewerUpdate: null, limitation: null });
     expect(plainFailure('clock', 'ET 5 (wanted 7)')).toBe('The clock is not at the requested time (ET 5 (wanted 7))');
     expect(plainFailure('eventFramed:q', 'Titan out of view')).toBe("The result's objects are not both in view (Titan out of view)");

@@ -1,5 +1,6 @@
+import { eventScopeSchema } from './event-scope.js';
 import { guidanceExamples, guidanceOverview, ASK_AUTHORITY, type GuidancePair } from './ask-guidance.js';
-import { EVENT_ROLES, etToDate } from '@cosmolabe/core';
+import { EVENT_ROLES, etFromCalendarString, etToDate } from '@cosmolabe/core';
 /**
  * Agent tools — the `ViewerControl` port as typed tools a language model can
  * call (#311): `{ name, description, inputSchema }`, the shape MCP and the
@@ -47,7 +48,7 @@ import { ScriptRuntimeError } from './errors.js';
 import { execute } from './execute.js';
 import type { EventScopeContext } from './event-scope.js';
 import { missingFrameDependency } from './closest-approach.js';
-import { eventQueryMetadata, eventPageMetadata, eventVisualizationMetadata } from './event-agent-metadata.js';
+import { eventQueryMetadata, eventReferenceSchema, eventPageMetadata, eventVisualizationMetadata } from './event-agent-metadata.js';
 import { agentMetadata, type AgentMetadataPolicy } from './agent-metadata.js';
 import { quote } from './snapshot.js';
 import { suggest } from './suggest.js';
@@ -185,6 +186,17 @@ export interface EventResultFact {
   readonly query: string;
   /** The search's range extremum: closest approaches (minimum) or farthest points (maximum). */
   readonly extremum?: 'minimum' | 'maximum';
+  readonly interval?: {
+    readonly reference: import('./contracts.js').ScriptEventReference;
+    readonly eventKind: string;
+    readonly state: string | null;
+    readonly bodies: Readonly<Partial<Record<string, string>>>;
+    readonly startUtc: string; readonly endUtc: string; readonly durationSeconds: number;
+    readonly window: { readonly start: string; readonly end: string };
+    readonly stepSeconds: number | undefined;
+    readonly presentation?: 'verified' | 'incomplete' | 'not-requested';
+    readonly resultCount: number;
+  };
   readonly rangeLocation?: 'interval-boundary' | 'coverage-boundary' | 'interior';
   readonly id: string;
   readonly observer: string | null;
@@ -337,7 +349,7 @@ function paramSchema(p: VerbParam): AgentJsonSchema {
 
 function verbTool(spec: VerbSpec, effect: AgentToolEffect): AgentToolDef {
   const properties: Record<string, AgentJsonSchema> = {};
-  for (const p of spec.params) properties[p.name] = p.name === 'reference' ? { ...paramSchema(p), description: 'JSON text of the complete run reference {scene,query,id,revision} returned by getEventResultPage; never a bare event ID.' } : paramSchema(p);
+  for (const p of spec.params) properties[p.name] = p.name === 'reference' ? eventReferenceSchema : paramSchema(p);
   const description = spec.name === 'flyTo' || spec.name === 'gotoPlace'
     ? `${spec.help} Returns when the flight ends, saying whether it arrived or the person took over.`
     : spec.help;
@@ -374,6 +386,7 @@ const READ_TOOLS: readonly AgentDefinition[] = [
       framing: { type: 'string', enum: ['pair', 'target'] }, layer: { type: 'string' }, feature: { type: 'string' }, read: { type: 'string' }, args: { type: 'array' }, path: { type: 'string' }, equals: {},
       kind: { type: 'string', enum: ['assets', 'imagery', 'cube-base', 'terrain'] }, body: { type: 'string' }, policy: { type: 'string', enum: ['rendered', 'reference', 'terrain'] }, whole: { type: 'boolean' },
     } } },
+    scientificScope: eventScopeSchema,
     release: { type: 'array', maxItems: 12, items: { type: 'string' }, description: 'Held predicates the person explicitly gave up, by slot (e.g. "range:Psyche", "view:Mars", "clock").' },
   } }, contract: { namespace: 'scene', writes: [] } },
   { name: 'getPlaceDistance', contract: { namespace: 'spatial', writes: [] }, effect: 'read', method: 'getPlaceDistance', description: 'Current straight-line distance from an entity to a Place mapped reference point through the shared SpatialEndpoint measurement resolver. First resolve the Place ref using searchPlaces. Supports geographic point anchors, not only scene objects. Returns numerical km, exact epoch, frame/datum and position availability; zero mapped height is reference shape, not physical terrain. Accuracy/registration unknown: never invent precision or local/Mars-centered numerical estimates. A current distance does NOT answer "when closest?": Event Finder supports entity pairs, not a geographic point; for closest-time requests report that concise limitation without a model-made estimate or time.', inputSchema: { type: 'object', properties: { object: { type: 'string' }, place: { type: 'string' } }, required: ['object','place'], additionalProperties: false } },
@@ -682,6 +695,22 @@ class TaskSignal implements ScriptCancelSignal {
   }
 }
 
+const FIND_INTERVAL_EVENT: AgentDefinition = { name: 'findEvent', effect: 'camera', method: 'runEventQuery', requiresAuthoring: true,
+    contract: { namespace: 'events', writes: ['events', 'time', 'camera'], expect: (_args, _host, data) => {
+      const result = data as { reference?: { query: string; id: string }; present?: boolean } | undefined;
+      const ref = result?.reference;
+      if (!ref) return [];
+      return result.present ? [{ p: 'eventSelected', query: ref.query, id: ref.id }, { p: 'paused', value: true },
+        { p: 'eventEpoch', query: ref.query }, { p: 'eventFramed', query: ref.query, framing: 'pair' }, { p: 'eventDrawn', query: ref.query }]
+        : [{ p: 'eventRun', query: ref.query }];
+    } },
+    description: 'Find an interval event with the native registry defaults and optionally show the first chronological result. For eclipse/shadow or occultation use kind occultation: observer is the body in shadow or the viewpoint, front is the body blocking light, back is the Sun or other blocked body. Use exact scene names. Without explicit start/end, searches the suggested overlap, capped at 100,000 steps around the viewer epoch. Report the actual searched window. Supply both ET or UTC bounds if the person requests a particular interval. To resume an incomplete event presentation, reuse the retained exact result reference with events.presentEventResult. Do not run another search or seek to a different event boundary unless the person asks. If the view cannot be completed, report the interval, searched window and which part of the view is missing.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['kind', 'bodies'], properties: {
+      kind: { type: 'string', enum: ['occultation'] },
+      bodies: { type: 'object', additionalProperties: false, properties: Object.fromEntries(EVENT_ROLES.map(role => [role, { type: 'string' }])) },
+      start: { type: ['number', 'string'] }, end: { type: ['number', 'string'] }, present: { type: 'boolean' },
+    } } };
+
 /** Port getters every viewer has; with registered reads, what a `state` predicate may call. */
 const CORE_READS: readonly (keyof ViewerControl)[] = ['getTime', 'getRate', 'isPlaying', 'getSelected', 'getTracked', 'getCamera', 'getFlight', 'listObjects', 'listViewpoints',
   'getScene', 'getSelectedPlace', 'getSelectedActivity', 'getSelectedGeographicFeature', 'getSelectedMeasurement', 'getViewComposition', 'getTimelineWindow', 'getCameraReference'];
@@ -695,7 +724,7 @@ export function agentDefinitions(): readonly AgentDefinition[] {
     ...verbTool(spec, AGENT_VERBS.find(v => v.verb === spec.name)?.effect ?? (spec.sceneEdit ? 'display' : spec.category === 'Authoring' ? 'authoring' : spec.category === 'Capture' ? 'export' : spec.category === 'Camera' || spec.name === 'gotoObject' ? 'camera'
       : spec.category === 'Time' || spec.name === 'seekActivity' || spec.name === 'selectEventResult' || spec.name === 'focusEventResult' ? 'time'
         : spec.category === 'Scene' ? 'selection' : 'display')), method: spec.method, requiresAuthoring: spec.sceneEdit,
-  }))];
+  })), FIND_INTERVAL_EVENT];
 }
 
 /** Familiar direct schemas; all other operations remain discoverable from the same catalog. */
@@ -1120,12 +1149,17 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
         const metric = (key: string) => item.metrics.find(m => m.key === key && m.unit === 'km')?.value ?? null;
         const c = 'encounter' in item ? item.encounter : undefined;
         return { kind: 'event-result', rangeLocation: item.rangeLocation, query: item.reference.query, id: item.reference.id, extremum: data.query.definition?.params.extremum === 'maximum' ? 'maximum' : 'minimum', observer: (item.bodies as Record<string, string>).observer ?? null, target: (item.bodies as Record<string, string>).target ?? null,
-          utc: 'utc' in item ? item.utc ?? null : null, rangeKm: metric('range'), altitudeKm: metric('altitude'), encounter: c?.encounter ?? null, criterion: c?.criterion ?? null, criterionBody: c?.body ?? null, thresholdKm: c?.thresholdKm ?? null };
+          utc: 'utc' in item ? item.utc ?? null : null,
+          ...(item.temporality === 'interval' && window && item.kind && 'startUtc' in item ? { interval: {
+            reference: item.reference, eventKind: item.kind, state: item.state ?? null, bodies: item.bodies,
+            startUtc: item.startUtc!, endUtc: item.endUtc!, durationSeconds: item.end! - item.start!,
+            window, stepSeconds: data.query.definition?.step, resultCount: data.total,
+          } } : {}), rangeKm: metric('range'), altitudeKm: metric('altitude'), encounter: c?.encounter ?? null, criterion: c?.criterion ?? null, criterionBody: c?.body ?? null, thresholdKm: c?.thresholdKm ?? null };
       });
       if (window && data.query.definition) facts.push({ kind: 'event-window', query: data.query.definition.id, startUtc: window.start, endUtc: window.end, maxRangeKm: typeof data.query.definition.params.maxRangeKm === 'number' ? data.query.definition.params.maxRangeKm : null });
       const classified = facts.filter((f): f is EventResultFact => f.kind === 'event-result' && f.encounter !== null);
       const encounters = classified.length ? ` ${classified.filter(f => f.encounter).length} of ${classified.length} on this page ${classified.filter(f => f.encounter).length === 1 ? 'is an encounter' : 'are encounters'} by ${classified[0].criterionBody}'s sphere of influence (${classified[0].thresholdKm?.toExponential(2)} km); the rest are distant range minima, not flybys.` : '';
-      return { ok: true, summary: `Run-scoped results${data.ranking ? `; compared all ${data.ranking.compared} measured candidates` : ''}.${window ? ` Searched window: ${window.start} through ${window.end}. Report these actual bounds; closest is within this window, never an all-time claim. ${data.query.definition?.params.scope === 'global' ? 'This is a deepest-only query: one returned global minimum does NOT mean only one local approach occurred.' : 'Counts describe the measured local candidates returned by this query.'}` : ''}${encounters}`, data, facts };
+      return { ok: true, summary: `Run-scoped results${data.ranking ? `; compared all ${data.ranking.compared} measured candidates` : ''}.${window ? ` Searched window: ${window.start} through ${window.end}. Report these actual bounds. ${data.query.definition?.kind !== 'closest-approach' ? 'Counts describe only this search.' : data.query.definition.params.scope === 'global' ? 'This is a deepest-only query: one returned global minimum does NOT mean only one local approach occurred.' : 'Counts describe the measured local candidates returned by this query.'}` : ''}${encounters}`, data, facts };
     },
     getEventVisualization: () => ({ ok: true, summary: 'Event visualization readback; partial is not drawn acceptance.', data: eventVisualizationMetadata(host.getEventVisualization!()) }),
     listEventQueries: () => ({ ok: true, summary: 'Configured event searches.', data: { items: host.listEventQueries!().slice(0, 32).map(q => ({ id: q.id, kind: q.query.kind, enabled: q.enabled, visible: q.visible })) } }),
@@ -1228,6 +1262,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
     /** A required worker frame cannot be repaired by changing a query in this task. */
     eventFrameUnavailable = false;
     private sampledApproachComplete = false;
+    private ranIntervalSearch = false;
     private readonly closestPairs = new Set<string>();
     private readonly closestPreflights = new Map<string, number>();
     private readonly extremaSubjects = new Set<string>();
@@ -1303,6 +1338,70 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       if ((def.effect === 'authoring' || def.requiresAuthoring) && !opts.allowAuthoring) return { ok: false, code: 'refused', error: 'Authoring permission is required.' };
       if (def.effect === 'export' && !opts.allowExport) return { ok: false, code: 'refused', error: 'Export permission is required.' };
       const args = (input ?? {}) as Input;
+
+      if (name === 'findEvent') {
+        if (this.ranIntervalSearch) return { ok: false, code: 'refused', error: 'This request already ran its bounded interval search. Use the existing result.' };
+        const present = args.present !== false;
+        const blocked = ['upsertEventQuery', 'runEventQuery', 'getEventResultPage',
+          ...(present ? ['presentEventResult', 'setTime', 'setPlaying'] : [])].find(operation => opts.omittedTools?.[operation]);
+        if (blocked) return { ok: false, code: 'refused', error: `Interval search requires ${blocked}: ${opts.omittedTools![blocked]}` };
+        try {
+          const bodies = args.bodies as NonNullable<Parameters<NonNullable<ViewerControl['getEventSearchOptions']>>[0]>['bodies'];
+          const kind = args.kind as string;
+          const options = host.getEventSearchOptions?.({ kind, bodies });
+          const definition = options?.kinds.find(k => k.kind === kind);
+          if (!definition || !bodies || !host.upsertEventQuery || !host.getEventResultPage || present && !host.presentEventResult)
+            return { ok: false, code: 'refused', error: 'Native interval search is unavailable.' };
+          const names = Object.values(bodies);
+          const objects = host.listObjects();
+          if (definition.roles.some(role => role.required !== false && !Object.hasOwn(bodies, role.role))
+            || names.some(n => !n || !objects.includes(n)) || new Set(names).size !== names.length)
+            return { ok: false, code: 'invalid-input', error: 'Provide distinct, exact scene objects for the registry’s required participant roles.' };
+          const explicit = args.start !== undefined || args.end !== undefined;
+          const epoch = (v: unknown) => typeof v === 'string' ? etFromCalendarString(v) : typeof v === 'number' ? v : NaN;
+          const suggested = options?.suggestedWindow;
+          let window = explicit ? { start: epoch(args.start), end: epoch(args.end) } : suggested;
+          const defaultSpan = definition.step * 100_000;
+          if (!explicit && suggested && suggested.end - suggested.start > defaultSpan && defaultSpan > 0) {
+            const start = Math.max(suggested.start, Math.min(host.getTime() - defaultSpan / 2, suggested.end - defaultSpan));
+            window = { start, end: start + defaultSpan };
+          }
+          const coverage = options?.coverage;
+          if (!window || !Number.isFinite(window.start) || !Number.isFinite(window.end) || window.start >= window.end
+            || coverage?.status !== 'available' || !coverage.windows.some(w => w.start <= window.start && w.end >= window.end))
+            return { ok: false, code: 'refused', error: 'The requested or suggested window lacks contiguous assessed coverage. Specify a covered interval; no search ran.' };
+          if (!(definition.step > 0) || (window.end - window.start) / definition.step > 1e6)
+            return { ok: false, code: 'refused', error: 'That window exceeds the native search work allowance. Specify a shorter interval.' };
+          this.ranIntervalSearch = true;
+          const id = `interval-${Date.now().toString(36)}-${++taskSeq}`;
+          const scene = this.scene ?? undefined;
+          const query = { id, kind, bodies, window, step: definition.step, abcorr: definition.abcorr, params: {} };
+          if (!host.upsertEventQuery({ id, label: definition.label, enabled: true, visible: true, query }, { scene }))
+            return { ok: false, code: 'failed', error: 'The viewer could not configure the event search.' };
+          const run = await host.runEventQuery!(id, { scene, signal: this.signal, timeoutMs: 30000 });
+          if (this.ended || this.scene !== sceneId()) return this.gate(def)!;
+          if (run.status !== 'complete') return { ok: false, code: 'failed', error: 'The native interval search did not complete. No result was established.' };
+          const page = reads.getEventResultPage({ query: id, limit: 1 });
+          if (!page.ok) return page;
+          const result = page.data as ReturnType<typeof eventPageMetadata>;
+          if (result.status !== 'ready' && result.status !== 'no-results')
+            return { ok: false, code: 'failed', error: 'The completed search no longer has a current result page.' };
+          const reference = result.items[0]?.reference;
+          if (reference && present && !this.cameraTaken && !this.clockTaken) {
+            try { await this.call('presentEventResult', { reference }); } catch { /* The computed interval remains valid. */ }
+          }
+          if (this.ended || this.scene !== sceneId()) return this.gate(def)!;
+          const data = { result, reference, present };
+          const outcome = outcomeOf(def, args, data);
+          const presentation = !present ? 'not-requested' : outcome.report?.status === 'met' ? 'verified' : 'incomplete';
+          const facts = page.facts?.map(fact => fact.kind === 'event-result' && fact.interval
+            ? { ...fact, interval: { ...fact.interval, presentation } } as const : fact);
+          return { ok: true, data: { ...data, presentation }, outcome, facts,
+            summary: `${page.summary} ${result.total} returned in the searched window. ${present && reference ? `Viewer presentation ${presentation}. ` : ''}Reuse the current result reference for a continuation without running the search again.` };
+        } catch {
+          return this.ended ? this.gate(def)! : { ok: false, code: 'failed', error: 'The native interval search was unavailable.' };
+        }
+      }
 
       if (name === 'findClosestApproach') {
         const pair = JSON.stringify([...[args.observer, args.target].sort(), args.extremum === 'farthest' ? 'farthest' : 'closest']);
@@ -1444,7 +1543,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       }
 
       const spec = VERBS.get(name)!;
-      const values = spec.params.map((p) => verbValue(p, args[p.name]));
+      const values = spec.params.map(p => verbValue(p, p.name === 'reference' ? JSON.stringify(args[p.name]) : args[p.name]));
       while (values.length && values[values.length - 1] === undefined) values.pop();
       const text = statementText(spec, values);
       const statement: Statement = { line: 1, verb: name, args: values, text };
@@ -1529,8 +1628,15 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
   return {
     inspect: describeScene,
     eventScopeContext: {
+      scene: sceneId,
       objects: () => attempt(() => host.listObjects()) ?? [],
       activities: () => (attempt(() => host.listActivities?.()) ?? []).filter(a => opts.metadata?.publicValue?.(a.provenance.source) === true),
+      computedEvent: reference => {
+        const page = attempt(() => host.getEventResultPage?.(reference.query, { scene: reference.scene, limit: 100 }));
+        return page?.status === 'ready' && page.query.definition?.id === reference.query ? page.items.find(({ reference: current }) =>
+          current.scene === reference.scene && current.query === reference.query && current.id === reference.id &&
+          current.revision === reference.revision)?.event : undefined;
+      },
       rangeCoverage: (observer, target) => attempt(() => host.getEventSearchOptions?.({ kind: 'closest-approach', bodies: { observer, target } })),
     },
     verify: verifyAll,

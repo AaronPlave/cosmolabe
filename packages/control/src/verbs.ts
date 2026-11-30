@@ -192,7 +192,7 @@ const parsed = (v: unknown): Record<string, unknown> => { try { const o = JSON.p
 const state = (read: keyof ViewerControl, args: readonly unknown[], path: string, equals: unknown): Predicate => ({ p: 'state', read, args, path, equals });
 const opaque = (namespace: string, writes: readonly StateDomain[], unobservable: string): OperationContract => ({ namespace, writes, unobservable, expect: () => [] });
 const RELATIVE = 'a relative camera move has no absolute end state; state the intended view (inView, range) as a goal';
-const eventRef = (v: unknown) => parsed(v) as { query?: string; id?: string };
+const eventRef = (v: unknown) => (v && typeof v === 'object' ? v : parsed(v)) as { query?: string; id?: string };
 
 // Coerced-argument accessors. `parse` has already checked arity and type, so
 // these assert rather than validate — a mismatch here is a bug in the table
@@ -663,12 +663,12 @@ export const VERB_LIST: readonly VerbSpec[] = [
   },
   {
     name: 'focusEventResult', contract: { namespace: 'events', writes: ['events', 'time'], expect: a => { const r = eventRef(a.reference); return r.query ? [{ p: 'eventSelected', query: r.query, ...(r.id ? { id: r.id } : {}) }] : []; } }, params: [{ name: 'reference', type: 'text' }, { name: 'anchor', type: 'enum', values: ['inspect', 'start', 'middle', 'end'], optional: true }], category: 'Analysis', method: 'focusEventResult',
-    help: 'reference is JSON text of the entire {scene,query,id,revision} reference from getEventResultPage, never a bare ID. anchor middle seeks; inspect preserves time. Refuse stale references; camera framing stays separate. Use waitUntilReady with an event predicate before deterministic capture.',
+    help: 'Use the entire {scene,query,id,revision} reference from getEventResultPage, never a bare ID. anchor middle seeks; inspect preserves time. Refuse stale references; camera framing stays separate. Use waitUntilReady with an event predicate before deterministic capture.',
     invoke: (host, a, signal) => { const result = host.focusEventResult!(data(a[0]), optStr(a[1]) as 'inspect' | 'start' | 'middle' | 'end' | undefined, { signal }); if (!['observed', 'partial'].includes(result.status)) throw new Error(`Event focus ${result.status}`); },
   },
   {
     name: 'presentEventResult', contract: { namespace: 'events', writes: ['events', 'time', 'camera'], expect: a => { const r = eventRef(a.reference); const framing = a.framing === 'target' ? 'target' as const : 'pair' as const; return r.query ? [{ p: 'eventSelected', query: r.query, ...(r.id ? { id: r.id } : {}) }, { p: 'paused', value: true }, { p: 'eventEpoch', query: r.query }, { p: 'eventFramed', query: r.query, framing }, { p: 'eventDrawn', query: r.query }] : []; }, guide: 'After comparing computed approaches, retain both native query results and present the closer result last; selecting or seeking alone leaves the previous camera target unchanged. To show a computed result, presentEventResult with the exact run reference: it pauses, seeks and frames the encounter in one operation; focusEventResult only selects. A range minimum is a flyby only when its result says encounter true; when the person asks for a flyby or encounter and no result qualifies, say so plainly and do not present a distant minimum as one.' }, params: [{ name: 'reference', type: 'text' }, { name: 'framing', type: 'enum', values: ['pair','target'], optional: true }], category: 'Camera', method: 'presentEventResult',
-    help: 'Show a computed encounter: JSON reference is the exact {scene,query,id,revision} from a ranked result page. Pauses, seeks its middle epoch, fits observer and target together (pair, default), and observes native draw state. target frames only the target. Respects cancellation/manual takeover. No solver or new query. Partial draw is not visible-pixels proof.',
+    help: 'Show a computed encounter: Use the exact {scene,query,id,revision} from a ranked result page. Pauses, seeks its middle epoch, fits observer and target together (pair, default), and observes native draw state. target frames only the target. Respects cancellation/manual takeover. No solver or new query. Partial draw is not visible-pixels proof.',
     invoke: async (host, a, signal) => { const result = await host.presentEventResult!(data(a[0]), optStr(a[1]) as 'pair' | 'target' | undefined, { signal }); if (!['observed','partial'].includes(result.status)) throw new Error(`Event presentation ${result.status}`); },
   },
   {

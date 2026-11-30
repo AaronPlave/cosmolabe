@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FakeViewer } from './__tests__/fake-host.js';
-import { resultText } from './agent-loop.js';
+import { resultText, runAgent, AgentTransportError, type AgentResponse } from './agent-loop.js';
 import { createCapabilityTools } from './capabilities.js';
 import { execute } from './execute.js';
 import { parse } from './parse.js';
+import { builtinEventKinds } from '@cosmolabe/core';
+import type { ScriptEventQuery, ScriptEventReference, ScriptEventFocusReceipt } from './contracts.js';
 import { quote } from './snapshot.js';
 
 describe('Event Finder shared script and capability path', () => {
@@ -86,4 +88,92 @@ describe('Event Finder shared script and capability path', () => {
     expect(page).toMatchObject({ ok: true, data: { items: [{ reference, metrics: [{ key: 'range', value: 123, unit: 'km' }] }] } });
     expect(JSON.stringify([info, page])).not.toContain(secret); tools.dispose();
   });
+});
+
+describe('bounded Ask event presentation', () => {
+  const use = (name: string, input: unknown): AgentResponse['content'][number] => ({ type: 'tool_use', id: name, name, input });
+  const batch = (...content: AgentResponse['content']): AgentResponse => ({ stop: 'tool_use', content });
+  const goal = use('checkGoal', { require: [] });
+  const bodies = { observer: 'Europa Clipper', front: 'Europa', back: 'Sun' };
+  const prompt = 'show me when clipper is shadowed by europa';
+
+  function setup() {
+    const host = new FakeViewer();
+    host.listObjects = () => Object.values(bodies);
+    let definition: ScriptEventQuery | null = null;
+    let selected: { scene: number; query: string; id: string; revision: number } | null = null;
+    const window = { start: 0, end: 2000 };
+    const kind = builtinEventKinds().get('occultation')!;
+    Object.assign(host, {
+      getEventSearchOptions: () => ({ kinds: [{ kind: kind.kind, label: kind.label, roles: kind.roles, params: [], step: 20, abcorr: 'NONE' }],
+        catalogWindow: window, suggestedWindow: window, coverage: { status: 'available', exact: true, windows: [window] } }),
+    });
+    host.upsertEventQuery = vi.fn(input => { definition = input; return true; });
+    let revision = 3;
+    host.getEventQueryInfo = () => ({ status: 'available', definition, coverage: null, error: null, provenance: null });
+    host.getEventResultPage = () => ({ status: 'ready', items: definition ? [{
+      reference: { scene: 1, query: definition.id, id: 'shadow', revision },
+      event: { temporality: 'interval', kind: 'occultation', state: 'full', start: 1000, end: 1517,
+        id: 'shadow', queryId: definition.id, label: 'Shadow', bodies },
+    }] : [], total: 1, offset: 0, nextOffset: null, query: host.getEventQueryInfo() });
+    const run = vi.spyOn(host, 'runEventQuery');
+    const viz = host.getEventVisualization.bind(host);
+    host.getEventVisualization = () => ({ ...viz(), selected, playing: false, et: selected ? 1258.5 : -1,
+      presentation: { tracked: 'Europa', reference: 'Europa', participants: [{
+        object: 'Europa', inView: false, drawEnabled: true, ndc: [2, 0, 0],
+      }] },
+    });
+    host.presentEventResult = vi.fn(async (reference: ScriptEventReference): Promise<ScriptEventFocusReceipt> => {
+      const current = reference.scene === host.scene?.id && reference.revision === revision && reference.query === definition?.id && reference.id === 'shadow';
+      if (current) selected = reference;
+      return { status: current ? 'partial' : 'stale-result', reference, anchor: 'middle', observation: host.getEventVisualization() };
+    });
+    const tools = createCapabilityTools(host, { allowAuthoring: true, surface: 'fixed' });
+    return { host, run, tools, revision: () => ++revision };
+  }
+
+  it('salvages the computed interval after the model budget stops and continues using the typed reference', async () => {
+    const { tools, host, run, revision } = setup();
+    const send = vi.fn().mockResolvedValueOnce(batch(goal, use('findEvent', { kind: 'occultation', bodies })))
+      .mockRejectedValueOnce(new AgentTransportError('test quota', 'cost_budget_exhausted', 429));
+    const initial = await runAgent({ tools, prompt, transport: { send } });
+    const event = initial.result.facts.find(f => f.kind === 'event-result');
+    expect(event).toMatchObject({ interval: { durationSeconds: 517, state: 'full', presentation: 'incomplete' } });
+    expect(initial.outcome).toMatchObject({ kind: 'error', code: 'cost_budget_exhausted' });
+    expect(initial.answer).toMatch(/Europa blocked Sun.*8\.62 minutes.*couldn’t complete the camera view/s);
+    expect(run).toHaveBeenCalledOnce();
+    expect(host.upsertEventQuery).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ window: { start: 0, end: 2000 }, bodies }) }), { scene: 1 });
+
+    const reference = event?.kind === 'event-result' ? event.interval!.reference : null;
+    const present = use('invokeCapability', { id: 'events.presentEventResult', input: { reference } });
+    const read = use('describeCapabilities', { ids: ['events.presentEventResult'] });
+    const continuation = vi.fn().mockResolvedValueOnce(batch(read, goal)).mockResolvedValueOnce(batch(present))
+      .mockResolvedValue({ stop: 'end', content: [{ type: 'text', text: 'The computed eclipse interval is still selected. The camera view is incomplete.' }] });
+    await runAgent({ tools, history: initial.messages, prompt: 'continue', transport: { send: continuation } });
+    expect(JSON.stringify(continuation.mock.calls[0][0].messages)).toContain('Native computed intervals');
+    expect(host.presentEventResult).toHaveBeenLastCalledWith(reference, undefined, expect.any(Object));
+    expect(run).toHaveBeenCalledOnce();
+
+    revision();
+    const task = tools.begin();
+    expect(await task.call('invokeCapability', { id: 'events.presentEventResult', input: { reference: 'shadow' } })).toMatchObject({ ok: false, code: 'invalid-input' });
+    expect(await task.call('invokeCapability', { id: 'events.presentEventResult', input: { reference } })).toMatchObject({ ok: false, code: 'failed' });
+    tools.dispose();
+  });
+  it('does not present an interval that finishes after Stop', async () => {
+    const { tools, host } = setup();
+    let finish!: () => void;
+    host.runEventQuery = id => new Promise(resolve => {
+      finish = () => resolve({ query: id, scene: 1, status: 'complete', error: null, progress: null, selected: null });
+    });
+    const task = tools.begin();
+    const pending = task.call('findEvent', { kind: 'occultation', bodies });
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    task.cancel();
+    finish();
+    expect(await pending).toMatchObject({ ok: false, code: 'cancelled' });
+    expect(host.presentEventResult).not.toHaveBeenCalled();
+    tools.dispose();
+  });
+
 });
