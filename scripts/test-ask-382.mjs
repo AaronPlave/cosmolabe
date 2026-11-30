@@ -68,25 +68,27 @@ try {
       const event = native.result?.result?.items[0]; const d = native.distance;
       const facts = event ? [{ kind: 'event-result', query: event.reference.query, id: event.reference.id, extremum: 'maximum', rangeLocation: native.result.edgeMaximum?.location ?? 'interior', observer: event.event.bodies.observer, target: event.event.bodies.target,
         utc: native.utc, rangeKm: event.event.metrics.find(m => m.key === 'range').value, altitudeKm: null, encounter: null, criterion: null, criterionBody: null, thresholdKm: null }] : [{ kind: 'place-distance', object: d.object, place: d.place, placeName: d.placeName, km: d.distanceKm, utc: native.utc, frame: d.frame, body: d.body, datum: d.datum, sourceClassification: d.sourceClassification }];
-      window.__ask382.ask.turns = [{ id: 1, prompt: `Local native acceptance: ${catalog}`, fresh: null, steps: [], reply: 'Native measurement is shown above. Full model interpretation is not part of this local fixture.', notes: [], status: 'done', error: null, errorCode: null, stats: null,
+      window.__ask382.ask.turns = [{ id: 1, prompt: `Local native acceptance: ${catalog}`, fresh: null, steps: [], reply: event
+        ? `The farthest point found was **${facts[0].rangeKm.toLocaleString('en-US')} km** at **${native.utc.replace('T', ' ').replace('Z', ' UTC')}**.${event.event.state === 'interval-boundary' ? ' The maximum was at the search-window boundary. Larger ranges may exist outside this interval.' : ''}`
+        : `At ${native.utc.replace('Z', ' UTC')}, Ingenuity was **${d.distanceKm.toFixed(3)} km** from the Belva mapped reference point. Source registration and position accuracy are unknown.`, notes: [], status: 'done', error: null, errorCode: null, stats: null,
         result: { status: 'verified', report: { status: 'met', checks: event ? [{ slot: 'event', ok: true, detail: `result ${event.reference.id} selected`, soft: false }] : [] }, unobservable: [], changes: [], facts, answerIssues: [], intentStated: true, escalated: null } }];
     }, { catalog, native });
     await page.screenshot({ path: `${output}/${catalog}-before.png` });
-    await page.locator('.ask-measurements').waitFor();
+    await page.locator('.ask-answer').waitFor();
     const visibleAnswer = await page.locator('.ask-turn').last().innerText();
     assert.match(visibleAnswer, /km/); assert.match(visibleAnswer, /UTC/);
     if (catalog === 'europa-clipper') {
-      assert.match(visibleAnswer, /Maximum at interval boundary/i);
-      assert.match(visibleAnswer, /No certified global maximum/);
+      assert.match(visibleAnswer, /maximum was at the search-window boundary/i);
+      assert.match(visibleAnswer, /Larger ranges may exist outside this interval/);
     }
-    assert.equal(await page.locator('.ask-explanation[open]').count(), 0);
+    assert.equal(await page.locator('.ask-actions[open]').count(), 0);
     await page.screenshot({ path: `${output}/${catalog}.png` });
     const layout = [];
     for (const [width, zoom] of [[1280, 1], [1280, 1.25], [1280, 1.5], [420, 1]]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(z => { document.body.style.zoom = String(z); }, zoom);
-      const geometry = await page.locator('.ask-measurements').evaluate(el => ({ width: el.clientWidth, scrollWidth: el.scrollWidth, dockScrollTop: el.closest('.instrument')?.parentElement?.scrollTop ?? null }));
-      assert.ok(geometry.scrollWidth <= geometry.width + 1, 'measurement readout fits the panel');
+      const geometry = await page.locator('.ask-answer').evaluate(el => ({ width: el.clientWidth, scrollWidth: el.scrollWidth, dockScrollTop: el.closest('.instrument')?.parentElement?.scrollTop ?? null }));
+      assert.ok(geometry.scrollWidth <= geometry.width + 1, 'answer fits the panel');
       assert.equal(geometry.dockScrollTop, 0, 'the shared dock remains anchored while the transcript scrolls');
       const composer = await page.getByRole('textbox', { name: 'Request', exact: true }).boundingBox();
       assert.ok(composer && composer.y >= 0 && composer.y + composer.height <= 900, 'composer remains in view');

@@ -15,7 +15,7 @@ function analysisItem(host: ViewerControl, scene: number | null | undefined, key
 }
 export const missingFrameDependency = (message: string) => /not a recognized id-code for a reference frame|SPICE\((?:UNKNOWNFRAME|NOFRAME)\)/i.test(message);
 /** One bounded analysis built from the public controls. Each search retains native query/run provenance. */
-export async function findClosestApproach(host: ViewerControl, request: ScriptClosestApproachRequest, opts: ScriptSceneOptions & { signal?: ScriptCancelSignal } = {}, framePair?: (target: string, observer: string) => boolean): Promise<ScriptClosestApproachResult> {
+export async function findClosestApproach(host: ViewerControl, request: ScriptClosestApproachRequest, opts: ScriptSceneOptions & { signal?: ScriptCancelSignal; computedEventsOnly?: boolean } = {}, framePair?: (target: string, observer: string) => boolean): Promise<ScriptClosestApproachResult> {
   const id = `approach-${Date.now().toString(36)}-${++sequence}`;
   const result: ScriptClosestApproachResult = { query: `${id}-0`, status: 'unavailable', reason: null, computedEventVerified: false, searchStarted: false, sampledEpochSelected: false, windows: [], stepSeconds: null, candidates: 0, result: null, presentation: null, samples: null, sampledView: null,
     limitations: ['Loaded kernels and assessed catalog overlap only. Default Event Finder step limits completeness; this is not an all-time minimum, physical clearance or touchdown.'] };
@@ -73,6 +73,7 @@ export async function findClosestApproach(host: ViewerControl, request: ScriptCl
       if (cancelled()) return stop('cancelled', 'interrupted');
       if (run.status !== 'complete') {
         if (!missingFrameDependency(run.error?.message ?? '')) return stop(run.status === 'timed-out' ? 'work-budget' : 'search-failed');
+        if (opts.computedEventsOnly) return stop('missing-dependency');
         // A distinct qualified alternative, within one contiguous interval; never a computed-event success.
         if (result.windows.length === 1 && host.upsertProfile && host.sampleProfileData) {
           const profileItem = analysisItem(host, scene, JSON.stringify({ profile: bodies, window }), `${id}-sample`, profile => host.getProfile?.(profile, { scene }).definition);

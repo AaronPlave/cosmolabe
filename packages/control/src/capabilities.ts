@@ -280,7 +280,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
     let captureReadiness: { request: ScriptReadinessRequest; ready: boolean } | null = null;
     const wrapped: AgentTask = {
       id: task.id, signal: task.signal, get ended() { return task.ended; }, get taken() { return task.taken; }, cancel: () => task.cancel(), finish: () => task.finish(),
-      async call(name, input) {
+      async call(name, input, options) {
         if (disposed) return fail('Capability catalog disposed', 'cancelled');
         if (task.ended) return fail(`Task ${task.ended}; nothing ran`, task.ended);
         if (bound.revision !== revision || bound.scene !== scope().scene) return fail('Scene changed; discover again', 'stale');
@@ -308,7 +308,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
             if (name === 'invokeCapability') {
               versionCheck(args.version as number | undefined);
               const def = definitions().find(d => idOf(d) === args.id);
-              return def ? wrapped.call(def.name, args.input) : fail('Unknown capability ID', 'unknown-tool');
+              return def ? wrapped.call(def.name, args.input, options) : fail('Unknown capability ID', 'unknown-tool');
             }
             const descriptions = describeCapabilities(args.ids as string[], args.version as number | undefined);
             return { ok: true, summary: 'Selected schemas. Use invokeCapability with the exact ID and schema-valid input. Described IDs remain usable for this task.', data: {
@@ -362,7 +362,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
           else if (effectOf(def) === 'external' && captureReadiness && host.getReadiness?.(captureReadiness.request).status !== 'ready') result = fail('Readiness changed while awaiting approval; capture refused', 'refused');
           else {
             receipt = { ...receipt, status: 'running' }; remember(receipt);
-            result = await task.call(name, JSON.parse(serialized));
+            result = await task.call(name, JSON.parse(serialized), options);
             if (result.ok && (needsAuthoringConfirmation || effectOf(def) === 'external')) result = {
               ...result, summary: `${result.summary} Trusted UI/host approval was granted for this exact call.`,
             };
@@ -440,6 +440,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
   };
   const api: CapabilityTools = {
     list: () => { versionCheck(); return [...direct(), ...DISCOVERY.map(d => d.name === 'invokeCapability' ? { ...d, description: `${d.description} ${index()}` } : d)]; },
+    eventScopeContext: raw.eventScopeContext,
     inspect: () => { versionCheck(); return raw.inspect!(); }, verify: goal => { versionCheck(); return raw.verify!(goal); }, listCapabilities, describeCapabilities, getOperationResult, begin,
     contractOf: (name, input) => {
       if (DISCOVERY.some(d => d.name === name && d.name !== 'invokeCapability')) return { namespace: 'scene', writes: [] };

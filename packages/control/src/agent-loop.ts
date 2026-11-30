@@ -23,6 +23,7 @@
 import type { ScriptCancelSignal } from './contracts.js';
 import type { AgentTask, AgentToolDef, AgentToolResult, AgentTools, ResultFact } from './agent.js';
 import type { OperationContract } from './verbs.js';
+import { observeScope, planScope, readScope, scopeAnswer, scopeConflict, scopeInstructions, scopeResult, type EventScope } from './event-scope.js';
 import { checkAnswer, factSummary } from './answer-check.js';
 import { adopt, carryOver, parsePredicate, release, retireDomain, slotOf, type GoalReport, type Predicate } from './outcome.js';
 
@@ -37,6 +38,8 @@ export type AgentContent =
 export interface AgentMessage {
   readonly role: 'user' | 'assistant';
   readonly content: readonly AgentContent[];
+  /** Local host evidence retained with a finished answer for later turns. */
+  readonly eventScope?: EventScope;
 }
 
 export interface AgentRequest {
@@ -162,6 +165,8 @@ export interface RequestResult {
   readonly changes: readonly string[];
   /** Numbers and classifications the reads published during this request. */
   readonly facts: readonly ResultFact[];
+  /** Scientific scope is checked separately from camera, clock and drawing. */
+  readonly eventScope?: EventScope;
   /** Where the model's final answer still contradicted those facts after its one correction; the shown answer is then the host's account. */
   readonly answerIssues: readonly string[];
   /** Explicitly distinguishes bounded host summaries from model composition. */
@@ -289,7 +294,8 @@ export function compactHistory(messages: readonly AgentMessage[], isRead: (name:
     const answer = answered ? last.content.filter(c => c.type === 'text').map(c => c.text).join('\n').trim() : '';
     const evidence = compactEvidence(turn);
     const text = [answer || '(no answer: the request ended early)', ...(actions.length ? [`[Viewer actions: ${actions.join('; ')}]`] : []), ...(evidence ? [evidence] : [])].join('\n');
-    return [{ role: 'user' as const, content: [{ type: 'text' as const, text: prompt }] }, { role: 'assistant' as const, content: [{ type: 'text' as const, text }] }];
+    return [{ role: 'user' as const, content: [{ type: 'text' as const, text: prompt }] },
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text }], ...(last.eventScope ? { eventScope: last.eventScope } : {}) }];
   });
 }
 
@@ -304,6 +310,7 @@ const CORE_PROMPT = `You operate a Cosmolabe space-mission viewer for the person
 - Find real names, refs, IDs, coordinates and times with reads; never invent them. If the scene has nothing that matches, say so. If a reference is ambiguous ("this", "the next flight", two matching names), use the selection or tracked object when it settles it; otherwise ask one short question.
 - Open-ended exploration is a request to investigate and show, not just list suggestions. Inspect describeScene's ranked starting evidence, then choose one defensible question supported by actual source coverage, existing activity/result/profile or authored view. Use native tools to create a useful view and, when supported, a timeline/profile/event explanation. An authored preset alone is only a starting view, never a newly calculated discovery. Explain the question, visible evidence and scientific limit. Scene facts remain authoritative; public mission background cannot supply missing measurements or repair native composition. There is no external-research tool in this viewer.
 - A request to show or go to a moment asks you to navigate, not only describe it. When a suitable authored scene view exists, use it even though its time is an authored approximation; that qualification is not a reason to leave the viewer unchanged. Likewise, explicitly going to the minimum among prior samples uses that sampled epoch even if it is a boundary or not the true physical event. Do not ask for a new search unless the target itself is ambiguous.
+- Answer in concise, natural prose. Put the result and any consequential uncertainty, substituted interval, unsupported metric or missing evidence in the answer itself. Use bold selectively for key values or dates. Leave diagnostics, action traces and detailed methods to the viewer.
 - Preserve the investigative question across turns: proposing another measurement method does not replace the event or transition being investigated. A minimum of a quantity does not establish a transition such as release, onset or contact. Use a bounded history around relevant authored/scene boundaries to examine change; report limits instead of naming its minimum as the event. An explicit request to go to a previously measured extremum does change the navigation target: use its exact retained ET, pause, and restate/release incompatible earlier clock/event/view goals with checkGoal. Showing that sample is not selecting a computed event.
 - For a historical or inbound/outbound comparison, show existing native profiles for the requested pairs and interval (range plus signed range-rate when useful), sample a bounded history once, and explain the change. Do not replace a history with a closest-approach search or repeatedly refine minima. For a comparison of approaches at two bodies, keep both native results/profiles, compare the same metric and explicit interval, then present the closer result so clock, event and camera agree; selecting or seeking alone does not frame. A selected object or correct number alone is not a useful visual result. Check camera composition for the objects you claim to show and disclose tiny/occluded objects.
 - Visual meshes and ring art do not establish registered physical hull/particle geometry, contact algorithms, measured wind fields or ice-thickness products. State which science/data/operation is unsupported; do not claim visual art is absent without evidence or promise that loading a model enables a solver. Tool availability does not establish science coverage. Authored views are not measured events; predicted trajectories are not completed observations.
@@ -370,7 +377,19 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
   const maxChars = opts.maxResultChars ?? 6000;
   const contractOf = (name: string, input: unknown) => opts.tools.contractOf?.(name, input) ?? null;
   const isRead = (name: string, input: unknown) => DISCOVERY_NAMES.has(name) || contractOf(name, input)?.writes.length === 0;
-  const messages: AgentMessage[] = [...compactHistory(opts.history ?? [], isRead), { role: 'user', content: [{ type: 'text', text: opts.prompt }] }];
+  const earlier = compactHistory(opts.history ?? [], isRead);
+  const messages: AgentMessage[] = [...earlier, { role: 'user', content: [{ type: 'text', text: opts.prompt }] }];
+  const context = opts.tools.eventScopeContext;
+  const objects = context?.objects() ?? [];
+  let priorScope: ReturnType<typeof readScope>;
+  for (const message of earlier) if (message.role === 'user' && message.content[0]?.type === 'text') {
+    priorScope = readScope(message.content[0].text, objects, priorScope);
+  }
+  const scopeIntent = readScope(opts.prompt, objects, priorScope);
+  let eventScope = scopeIntent ? planScope(scopeIntent, context) : undefined;
+  if (eventScope) messages[messages.length - 1] = { role: 'user', content: [...messages[messages.length - 1].content,
+    { type: 'text', text: `${HOST_CHECK_PREFIX} ${scopeInstructions(eventScope)}` }] };
+
   try {
     const current = opts.tools.inspect?.().facts?.filter(f => f.kind === 'current-event').at(-1);
     if (current) messages[messages.length - 1] = { role: 'user', content: [...messages[messages.length - 1].content,
@@ -445,7 +464,19 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
     : report.status === 'inconclusive' || unobservable.length ? 'unverified' : report.status === 'partial' ? 'partial' : 'verified';
   const finish = (outcome: AgentOutcome): AgentRun => {
     // A budget stop can still report facts already returned; it certifies no goal.
-    if (!answer && ['step-limit','max-tokens'].includes(outcome.kind)) {
+    if (eventScope && !['superseded', 'stale'].includes(outcome.kind)) {
+      if (wrote && !report) report = verify();
+      eventScope = observeScope(eventScope, report, opts.tools);
+      if (['done', 'step-limit', 'max-tokens'].includes(outcome.kind)) {
+        answer = scopeAnswer(eventScope);
+        answerSource = 'host-facts';
+        const final: AgentMessage = { role: 'assistant', content: [{ type: 'text', text: answer }], eventScope };
+        const last = messages.at(-1);
+        if (last?.role === 'assistant' && !last.content.some(c => c.type === 'tool_use')) messages[messages.length - 1] = final;
+        else messages.push(final);
+      }
+    }
+    if (!eventScope && !answer && ['step-limit','max-tokens'].includes(outcome.kind)) {
       answer = factSummary(facts, report);
       if (answer) answerSource = 'host-facts';
       if (answer) messages.push({ role: 'assistant', content: [{ type: 'text', text: answer }] });
@@ -453,9 +484,13 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
     if (wrote && !report) report = verify();
     if (answer) opts.onEvent?.({ type: 'text', text: answer, final: true });
     // An interrupted, replaced or failed request leaves nothing behind but what the person made enduring.
-    const kept = ['done', 'refusal'].includes(outcome.kind) ? [...held] : held.filter(p => p.keep);
+    const scopedWithoutResult = eventScope && eventScope.status !== 'matched';
+    const carried = scopedWithoutResult ? (opts.goals ?? []).filter(p =>
+      (!task.taken?.camera || retireDomain([p], 'camera').length > 0) &&
+      (!task.taken?.time || retireDomain([p], 'time').length > 0)) : held;
+    const kept = ['done', 'refusal'].includes(outcome.kind) ? [...carried] : carried.filter(p => p.keep);
     return { messages, stats: stats(), outcome, goals: kept, answer,
-      result: { status: status(), report, unobservable: [...unobservable], changes: [...changes], facts: [...facts], answerIssues, answerSource, intentStated, escalated } };
+      result: { status: status(), report, unobservable: [...unobservable], changes: [...changes], facts: [...facts], answerIssues, answerSource, intentStated, escalated, ...(eventScope ? { eventScope } : {}) } };
   };
 
   /** checkGoal, wherever it sits: the loop holds what it states and answers it from the host's check of the whole goal. */
@@ -514,7 +549,17 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
         const offered = opts.tools.list();
         const system = opts.system ?? systemPrompt(offered, opts.tools.guides?.() ?? []);
         rounds++;
-        reply = await opts.transport.send({ system, messages, tools: offered, ...(escalated ? { escalated: true as const } : {}) }, task.signal);
+        const providerMessages = messages.map(({ eventScope: scope, ...message }) => {
+          if (!scope) return message;
+          const intent = { pair: scope.intent.pair, extremum: scope.intent.extremum, relation: scope.intent.relation };
+          const evidence = { status: scope.status, intent,
+            ...(scope.status === 'unresolved' ? {} : { startEt: scope.bounds.start.et, endEt: scope.bounds.end.et,
+              startSource: scope.bounds.start.kind, endSource: scope.bounds.end.kind }),
+            ...(scope.status === 'matched' ? { result: scope.result } : {}),
+          };
+          return { ...message, content: [...message.content, { type: 'text' as const, text: `[Host-checked scientific scope: ${JSON.stringify(evidence)}]` }] };
+        });
+        reply = await opts.transport.send({ system, messages: providerMessages, tools: offered, ...(escalated ? { escalated: true as const } : {}) }, task.signal);
       } catch (err) {
         const code = err instanceof AgentTransportError ? err.code : undefined;
         return finish(ended() ?? { kind: 'error', message: err instanceof Error ? err.message : String(err), ...(code ? { code } : {}) });
@@ -557,6 +602,7 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
         // The candidate answer is not shown until the viewer has checked the
         // end state and the answer agrees with what the reads published.
         report = wrote ? verify() : null;
+        if (eventScope && outcome.kind !== 'refusal') return finish(outcome);
         // Repair is for a known unmet predicate only; what cannot be observed is reported, not retried.
         const missingEventDependency = facts.some(f => f.kind === 'event-search-failure' || f.kind === 'sampled-range' && f.eventSearchUnavailable);
         const unavailableEventSlots = new Set(missingEventDependency
@@ -602,7 +648,10 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
         }) : [];
         const notes = pending.length ? pending.map(g => g.name === actionName(use) ? g.guide : `${g.name}: ${g.guide}`).join(' ') : null;
         let result: AgentToolResult;
+        const scopeError = eventScope && !task.ended && !isCheck(use)
+          ? scopeConflict(eventScope, actionName(use), callInput(use), read) : null;
         if (terminalAnswer!==null) result={ok:false,code:'refused',error:'The bounded operation already ended; later operations in this batch were not run.'};
+        else if (scopeError) result = { ok: false, code: 'refused', error: scopeError };
         else if (isCheck(use) && opts.tools.verify) result = task.ended ? { ok: false, code: task.ended, error: 'this request was stopped; nothing was checked' } : runCheck(use);
         else if (batchFailed && !read && !task.ended) result = { ok: false, code: 'refused', error: 'An earlier action in this batch failed; later changes were not run. Correct the failure and replan from observed state.' };
         else {
@@ -611,7 +660,7 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
             : notes ? `this operation's usage notes apply before its first use; call it again if it still fits. Notes: ${notes}`
             : opts.tools.preflight?.(use.name, use.input, held) ?? null;
           if (!conflict && !read) ran = true;
-          result = conflict ? { ok: false, code: 'refused', error: `Not run: ${conflict}.` } : await task.call(use.name, use.input);
+          result = conflict ? { ok: false, code: 'refused', error: `Not run: ${conflict}.` } : await task.call(use.name, use.input, eventScope && actionName(use) === 'findClosestApproach' ? { computedEventsOnly: true } : undefined);
           if (notes && read && result.ok) result = { ...result, summary: `${result.summary} Notes: ${notes}` };
         }
         if (result.outcome && result.ok) {
@@ -621,6 +670,7 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
             if (r.retired.length) result = { ...result, summary: `${result.summary} No longer held (the camera's subject changed): ${r.retired.join(', ')}.` };
           } else unobservable.push(`${actionName(use)}: ${result.outcome.unobservable}`);
         }
+        if (eventScope && actionName(use) === 'findClosestApproach') eventScope = scopeResult(eventScope, result);
         if (result.facts) facts.push(...result.facts);
         if (result.terminal) terminalAnswer=factSummary(result.facts??[]) || (result.ok?result.summary:result.error);
         if (!result.ok) batchFailed = true;
@@ -635,7 +685,9 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
       messages.push({ role: 'user', content: results });
       // Operations own their failure budgets. Honor a terminal outcome without
       // adding model recovery rounds or inferring control flow from scientific facts.
+      if (eventScope?.status === 'unresolved' && batchFailed && !task.ended) return finish({ kind: 'done' });
       if (terminalAnswer!==null) {
+        if (eventScope) return finish({ kind: 'done' });
         answer = terminalAnswer;
         messages.push({ role:'assistant', content:[{type:'text',text:answer}] });
         return finish({kind:'done'});

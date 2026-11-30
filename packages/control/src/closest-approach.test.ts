@@ -5,9 +5,10 @@ import { findClosestApproach } from './closest-approach.js';
 import { createAgentTools } from './agent.js';
 import { checkAnswer, factSummary } from './answer-check.js';
 import { adopt } from './outcome.js';
-import { resultText } from './agent-loop.js';
+import { resultText, runAgent, type AgentResponse } from './agent-loop.js';
+import { createCapabilityTools } from './capabilities.js';
 import type { ResultFact } from './agent.js';
-import type { ScriptEventQuery, ScriptEventReference, ScriptEventResultPage, ScriptEventFocusReceipt, ScriptEventSearch, ScriptProfileData, ViewerControl } from './contracts.js';
+import type { ScriptEventQuery, ScriptEventReference, ScriptEventResultPage, ScriptEventFocusReceipt, ScriptEventSearch, ScriptProfileData, ScriptActivity, ViewerControl } from './contracts.js';
 
 const window = { start: 0, end: 100 };
 function fixture(windows = [window]) {
@@ -377,4 +378,86 @@ it('retains a paired history comparison in the safe fallback rather than replaci
   expect(answer).toContain('negative means closing, positive means opening');
   expect(answer).toContain('700 km through a sampled minimum of 100 km to 1200 km');
   expect(answer).toContain('do not certify a physical event or surface clearance');
+});
+
+describe('Ask scientific scope before navigation', () => {
+  const tool = (name: string, input: unknown): AgentResponse['content'][number] => ({ type: 'tool_use', id: name, name, input });
+  const reply = (text: string): AgentResponse => ({ stop: 'end', content: [{ type: 'text', text }] });
+  const batch = (...content: AgentResponse['content']): AgentResponse => ({ stop: 'tool_use', content });
+  const model = (...replies: AgentResponse[]) => ({ send: vi.fn(async () => replies.shift() ?? reply('This is the confirmed mission-phase answer.')) });
+  const goal = tool('checkGoal', { require: [{ p: 'eventSelected', pick: 'farthest' }] });
+  const clipper = { observer: 'Europa Clipper', target: 'Jupiter', extremum: 'farthest' };
+
+  it('refuses the unrestricted search and the unapproved encounter substitution in the exact Clipper correction', async () => {
+    const host = fixture(), call = vi.spyOn(host, 'findClosestApproach');
+    host.listObjects = () => ['Europa Clipper', 'Jupiter', 'Europa'];
+    const tools = createCapabilityTools(host, { allowAuthoring: true, surface: 'fixed' });
+    const before = host.getTime();
+    const first = await runAgent({ tools,
+      prompt: 'show me when clipper was furthest away from jupiter after initial orbit insertion',
+      transport: model(batch(goal, tool('findClosestApproach', { ...clipper, windowMode: 'coverage' }))),
+    });
+    const second = await runAgent({ tools, history: first.messages, goals: first.goals,
+      prompt: 'that is not right, i said after orbit insertion around jupiter, this is before clipper entered orbit',
+      transport: model(reply('After using the first observed flyby, the answer is 18,978,700 km.')),
+    });
+    const again = await runAgent({ tools, history: second.messages,
+      prompt: 'Then show it to me again.',
+      transport: model(batch(goal, tool('invokeCapability', { id: 'time.setTime', input: { time: 50 } }))),
+    });
+    for (const run of [first, second, again]) {
+      expect(run.result.eventScope).toMatchObject({ status: 'unresolved', intent: { extremum: 'farthest', pair: ['Europa Clipper', 'Jupiter'], relation: 'after' } });
+      expect(run.answer).toMatch(/couldn't establish when .*orbit insertion/i);
+      expect(run.answer).not.toMatch(/18,978,700|confirmed mission-phase/);
+      expect(run.goals).toEqual([]);
+    }
+    expect(call).not.toHaveBeenCalled();
+    expect(host.presentEventResult).not.toHaveBeenCalled();
+    expect(host.getTime()).toBe(before);
+    tools.dispose();
+  });
+
+  it('binds a different phase to the active catalog evidence and verifies native bounds and selection', async () => {
+    const host = fixture();
+    host.listObjects = () => ['Cassini', 'Titan', 'Saturn'];
+    const activity: ScriptActivity = { id: 'separation', name: 'Probe separation', kind: 'phase', vehicle: 'Cassini', body: 'Titan',
+      start: 60, end: 70, temporality: 'interval', provenance: { source: 'Reviewed activity record', authority: 'observed', timing: 'exact', version: '1', limitations: 'Fixture' } };
+    host.listActivities = () => [{ ...activity, provenance: { ...activity.provenance, authority: 'estimated' } }];
+    const tools = createCapabilityTools(host, { allowAuthoring: true, surface: 'fixed', metadata: { publicValue: value => value === activity.provenance.source } });
+    const prompt = 'show me when Cassini was farthest from Titan before probe separation';
+    const op = (start: number, end: number, target = 'Titan', extremum = 'farthest') => tool('invokeCapability', { id: 'events.findClosestApproach',
+      input: { observer: 'Cassini', target, windowMode: 'interval', start, end, extremum, present: true } });
+    const unresolved = await runAgent({ tools, prompt, transport: model(batch(goal, op(0, 60))) });
+    expect(unresolved.result.eventScope?.status).toBe('unresolved');
+    expect(host.upsertEventQuery).not.toHaveBeenCalled();
+    host.listActivities = () => [activity];
+    const resolved = await runAgent({ tools, prompt, transport: model(
+      batch(goal, op(0, 55)), batch(op(0, 60, 'Saturn')), batch(op(0, 60, 'Titan', 'closest')),
+      batch(op(0, 60)), reply('The answer was after separation.'),
+    ) });
+    expect(vi.mocked(host.upsertEventQuery!).mock.calls).toHaveLength(1);
+    const saved = vi.mocked(host.upsertEventQuery!).mock.calls[0][0];
+    expect(saved.query.window).toEqual({ start: 0, end: 60 });
+    expect(resolved.result.eventScope).toMatchObject({ status: 'matched', bounds: { start: { kind: 'loaded-coverage', et: 0 }, end: { kind: 'sourced-phase', et: 60, activity: 'separation', source: activity.provenance.source } },
+      result: { query: saved.id, id: 'closest', et: 50, km: 5, selectedAtEpoch: true } });
+    expect(host.getEventVisualization!().selected).toMatchObject({ query: saved.id, id: 'closest' });
+    expect(host.getTime()).toBe(50);
+    expect(resolved.answer).toMatch(/loaded activity record.*probe separation.*searched from.*through/s);
+    expect(resolved.answer).toContain('**5 km**');
+    expect(resolved.answer).not.toContain('after separation');
+    tools.dispose();
+  });
+
+  it('distinguishes an explicitly approved alternative date from a sourced phase', async () => {
+    const host = fixture();
+    const tools = createCapabilityTools(host, { surface: 'fixed', allowAuthoring: true });
+    const first = await runAgent({ tools, prompt: 'show me when Cassini was farthest from Titan after landing', transport: model(reply('I will substitute a date.')) });
+    const second = await runAgent({ tools, history: first.messages, prompt: 'Use 2000-01-01T11:58:55.816Z as a proxy instead.', transport: model(
+      batch(goal, tool('findClosestApproach', { ...intervalRequest, extremum: 'farthest' })), reply('This proves when it landed.'),
+    ) });
+    expect(second.result.eventScope).toMatchObject({ status: 'matched', bounds: { start: { kind: 'accepted-proxy', et: 0 } } });
+    expect(second.answer).toContain('The result applies to that alternative interval.');
+    expect(second.answer).not.toContain('proves');
+    tools.dispose();
+  });
 });

@@ -1,16 +1,4 @@
 <script lang="ts">
-  /**
-   * Ask Cosmolabe (#311) — a compact prompt over the agent tools, not a chat
-   * sidebar. A request shows what the person typed, the model's one answer, and
-   * a quiet action status. Opening
-   * that line lists the actions in plain words; one Details view under them
-   * holds every raw tool call and full result, one collapsible step each, the
-   * model's narration and a copy of the whole trace, for anyone debugging. A request that stops early says why and what its actions came
-   * to, from their actual results. The panel's own chrome minimizes and closes
-   * it; closing stops a running request.
-   *
-   * Offered only where a model is configured (`askAvailable`).
-   */
   import { tick } from 'svelte';
   import { Check, X, Loader2, Square, CornerDownLeft, Trash2, Ban, ChevronRight, ChevronDown, Send } from 'lucide-svelte';
   import { toolDef } from '../lib/shell.svelte';
@@ -62,10 +50,11 @@
     void latest?.status;
     void tick().then(() => {
       if (!transcript) return;
-      // Completed numerical results start at their quantity/value, not at the
-      // diagnostics below them. Scroll only this panel's transcript.
-      const result = latest?.status !== 'running' ? transcript.querySelector('.ask-turn:last-child .ask-measurements') : null;
-      const top = result ? transcript.scrollTop + result.getBoundingClientRect().top - transcript.getBoundingClientRect().top : transcript.scrollHeight;
+      const answer = latest?.status !== 'running' ? transcript.querySelector('.ask-turn:last-child .ask-answer') : null;
+      const visibleHeight = transcript.clientHeight;
+      const top = answer && answer.getBoundingClientRect().height > visibleHeight - 48
+        ? transcript.scrollTop + answer.getBoundingClientRect().top - transcript.getBoundingClientRect().top
+        : transcript.scrollHeight;
       transcript.scrollTo({ top });
     });
   });
@@ -156,7 +145,7 @@
 
   /** The whole raw trace, untruncated: every tool call with its input and full host result, and the model's narration. */
   function trace(turn: AskTurn): string {
-    return JSON.stringify({ prompt: turn.prompt, steps: turn.steps.map((s) => ({ tool: s.name, input: s.input, result: s.result })), notes: turn.notes }, null, 1);
+    return JSON.stringify({ prompt: turn.prompt, steps: turn.steps.map((s) => ({ tool: s.name, input: s.input, result: s.result })), notes: turn.notes, result: turn.result, stats: turn.stats }, null, 1);
   }
   let copied = $state<number | null>(null);
   async function copyTrace(turn: AskTurn) {
@@ -169,10 +158,8 @@
 {#snippet answerBlocks(blocks: readonly AnswerBlock[])}
   {#each blocks as block}
     {#if block.kind === 'details'}
-      <details class="ask-answer-details text-text-secondary">
-        <summary class="ui-helper cursor-pointer">{@render spans(block.summary)}</summary>
-        <div class="mt-1 flex flex-col gap-1.5">{@render answerBlocks(block.blocks)}</div>
-      </details>
+      <p class="text-text-secondary">{@render spans(block.summary)}</p>
+      {@render answerBlocks(block.blocks)}
     {:else if block.kind === 'ul'}
       <ul class="flex list-disc flex-col gap-0.5 pl-4">
         {#each block.items as item}<li>{@render spans(item)}</li>{/each}
@@ -202,7 +189,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="ask flex min-h-0 flex-1 flex-col" onkeydown={containKeys}>
     {#if ask.turns.length > 0}
-    <ol bind:this={transcript} class="ask-log flex flex-col gap-3 px-3 pb-2 pt-3" aria-live="polite">
+    <ol bind:this={transcript} class="ask-log flex flex-col gap-5 px-4 pb-3 pt-4" aria-live="polite">
       {#each ask.turns as turn (turn.id)}
         {#if turn.fresh}
           <li class="ask-divider ui-helper flex items-center gap-2 text-text-faint" role="separator" title={turn.fresh}>
@@ -211,60 +198,39 @@
             <span class="h-px flex-1 bg-border"></span>
           </li>
         {/if}
-        {@const shown = presentTurn(turn, etToUtcString)}
-        <li class="ask-turn flex flex-col gap-2">
-          <p class="ask-prompt ui-body ml-auto max-w-[92%] self-end rounded-md border border-border bg-hover px-2.5 py-1.5 whitespace-pre-wrap text-text-primary">{turn.prompt}</p>
-          {#if shown.hostAccount}
-            <p class="ask-host-account ui-helper whitespace-normal text-warning" role="status">{shown.hostAccount}</p>
+        {@const shown = presentTurn(turn)}
+        <li class="ask-turn flex min-w-0 flex-col gap-2.5">
+          <p class="ask-copy ask-prompt ml-auto max-w-[90%] self-end rounded-xl rounded-br-sm border border-border bg-surface-3 px-3 py-2 whitespace-pre-wrap text-text-primary">{turn.prompt}</p>
+          {#if turn.status === 'running'}
+            <p class="ask-status ask-caption flex items-center gap-2 text-text-secondary" role="status">
+              {#if !askApproval.pending}<Loader2 size={13} class="animate-spin shrink-0" />{/if}
+              {actionStatus(turn, !!askApproval.pending)}
+            </p>
           {/if}
-          {#if shown.measurements.length}
-            <dl class="ask-measurements flex flex-col gap-2" aria-label="Measured results">
-              {#each shown.measurements as measurement}
-                <div class="flex min-w-0 flex-col gap-0.5">
-                  <dt class="ui-section-label whitespace-normal">{measurement.quantity}</dt>
-                  <dd class="ui-readout-strong">{measurement.value}</dd>
-                  {#if measurement.utc}<dd class="ui-readout whitespace-normal">{measurement.utc}</dd>{/if}
-                  <dd class="ui-helper whitespace-normal text-text-muted">{measurement.context}</dd>
-                </div>
-              {/each}
-            </dl>
+          {#if turn.reply}
+            <div class="ask-answer ask-copy flex w-full flex-col gap-2 text-text-primary">
+              {@render answerBlocks(parseAnswer(turn.reply))}
+            </div>
           {/if}
-          <!-- One line on what the viewer did, in the person's terms; the loop's own checks live under Action details. -->
-          <p class="ask-status ui-helper flex items-center gap-1 whitespace-normal text-text-muted" role="status">
-            {#if turn.status === 'running' && !askApproval.pending}<Loader2 size={11} class="animate-spin" />{/if}
-            {shown.outcome ?? actionStatus(turn, turn.status === 'running' && !!askApproval.pending)}
-          </p>
-          {#if shown.limitation}
-            <p class="ask-limitation ui-helper whitespace-normal {shown.limitation.tone === 'warning' ? 'text-warning' : 'text-text-faint'}" role="status">{shown.limitation.text}</p>
+          {#if shown.limitation && turn.status === 'done'}
+            <p class="ask-copy ask-limitation text-text-secondary">{shown.limitation}</p>
+          {/if}
+          {#if shown.viewerUpdate}
+            <p class="ask-status ask-caption flex items-center gap-1.5 text-text-secondary"><Check size={12} class="shrink-0 text-accent" />{shown.viewerUpdate}</p>
           {/if}
           {#if endNote(turn, stepLabel)}
             {@const note = endNote(turn, stepLabel)!}
-            <p class="ui-helper whitespace-normal {note.tone === 'error' ? 'text-error' : 'text-warning'}" role={note.tone === 'error' ? 'alert' : 'status'}>{note.text}</p>
+            <p class="ask-status ask-copy {note.tone === 'error' ? 'text-error' : 'text-warning'}" role={note.tone === 'error' ? 'alert' : 'status'}>{note.text}</p>
           {/if}
-          {#if shown.interpretation}
-            <p class="ask-interpretation ui-body whitespace-normal text-text-primary">{shown.interpretation}</p>
-          {/if}
-          {#if turn.reply}
-            {#if shown.measurements.length}
-              <details class="ask-explanation">
-                <summary class="ui-helper cursor-pointer text-text-muted">Explanation</summary>
-                <div class="ask-answer ui-body mt-1 flex w-full flex-col gap-1.5 text-text-primary">
-                  {@render answerBlocks(parseAnswer(turn.reply))}
-                </div>
-              </details>
-            {:else}
-              <div class="ask-answer ui-body w-full flex flex-col gap-1.5 text-text-primary">
-                {@render answerBlocks(parseAnswer(turn.reply))}
-              </div>
-            {/if}
-          {/if}
-          {#if turn.steps.length > 0}
+          {#if turn.steps.length > 0 || turn.result?.facts.length || turn.result?.eventScope || turn.stats}
             <details class="ask-actions">
-              <summary class="ui-helper flex cursor-pointer select-none items-center gap-1">
-                <ChevronRight size={10} class="ask-chevron" />
-                Action details
-                {#if turn.stats}<span class="text-text-faint">· {turn.stats.rounds} model {turn.stats.rounds === 1 ? 'round' : 'rounds'}{#if turn.stats.rawTokens !== null} · {Math.round(turn.stats.rawTokens / 1000)}k tokens{/if}</span>{/if}
+              <summary class="ask-caption flex cursor-pointer select-none items-center gap-1.5 text-text-secondary hover:text-text-primary">
+                <ChevronRight size={12} class="ask-chevron shrink-0" />
+                Details
               </summary>
+              {#if turn.stats}
+                <p class="ask-caption mt-2 text-text-secondary">{turn.stats.rounds} model {turn.stats.rounds === 1 ? 'round' : 'rounds'}{#if turn.stats.rawTokens !== null} · {turn.stats.rawTokens.toLocaleString()} tokens{/if}</p>
+              {/if}
               <ul class="mt-1 flex flex-col gap-0.5">
                 {#each turn.steps.filter(s => !actionMetadata(s).diagnostic) as step (step.id)}
                   <li class="flex items-start gap-1.5">
@@ -286,17 +252,25 @@
                   {#each shown.diagnostics as line}<li class="ui-helper whitespace-normal text-text-faint">{line}</li>{/each}
                 </ul>
               {/if}
-              <details class="ask-details mt-1">
-                <summary class="ui-helper cursor-pointer select-none text-text-faint">Details</summary>
-                <button class="ui-meta mt-1 rounded px-1.5 py-0.5 text-text-secondary hover:bg-hover hover:text-text-primary" onclick={() => copyTrace(turn)}>{copied === turn.id ? 'Copied full trace' : 'Copy full trace'}</button>
-                {#each turn.steps as step, i (step.id)}
-                  <details class="mt-1">
-                    <summary class="ui-helper cursor-pointer select-none font-mono text-[10px] text-text-faint">{i + 1}. {step.name === 'invokeCapability' && step.input && typeof step.input === 'object' ? String((step.input as Record<string, unknown>).id) : step.name} · {!step.result ? 'running' : step.result.ok ? 'ok' : step.result.code}</summary>
-                    <pre class="ui-helper mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px]">{JSON.stringify({ input: step.input, result: step.result }, null, 1)}</pre>
-                  </details>
-                {/each}
-                {#if turn.notes.length}<pre class="ui-helper mt-1 whitespace-pre-wrap font-mono text-[10px]">model notes: {JSON.stringify(turn.notes)}</pre>{/if}
-              </details>
+              {#if turn.result?.eventScope || turn.result?.facts.length}
+                <details class="ask-details mt-2">
+                  <summary class="ask-caption cursor-pointer text-text-secondary">Source evidence</summary>
+                  <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({ scope: turn.result?.eventScope, facts: turn.result?.facts }, null, 2)}</pre>
+                </details>
+              {/if}
+              {#if turn.steps.length || turn.notes.length}
+                <details class="ask-details mt-2">
+                  <summary class="ask-caption cursor-pointer text-text-secondary">Action trace</summary>
+                  <button class="ask-caption mt-1 rounded px-1.5 py-0.5 text-text-secondary hover:bg-hover hover:text-text-primary" onclick={() => copyTrace(turn)}>{copied === turn.id ? 'Copied full trace' : 'Copy full trace'}</button>
+                  {#each turn.steps as step, i (step.id)}
+                    <details class="ask-details mt-1">
+                      <summary class="ask-caption cursor-pointer text-text-secondary">{i + 1}. {stepLabel(step)}</summary>
+                      <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({ tool: step.name, input: step.input, result: step.result }, null, 2)}</pre>
+                    </details>
+                  {/each}
+                  {#if turn.notes.length}<pre class="mt-1 whitespace-pre-wrap break-words text-xs">{turn.notes.join('\n\n')}</pre>{/if}
+                </details>
+              {/if}
             </details>
           {/if}
         </li>
@@ -370,6 +344,16 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+  }
+  .ask-copy {
+    font-size: 14px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .ask-caption {
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
   .ask-starter { background: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface-3)); }
   .ask-starter:hover { background: color-mix(in srgb, var(--color-accent) 28%, var(--color-surface-3)); }

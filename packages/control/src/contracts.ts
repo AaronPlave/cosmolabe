@@ -882,7 +882,7 @@ export interface ViewerControl {
     suggestedWindow: { start: number; end: number } | null;
     error: { code: string } | null;
   };
-  findClosestApproach?(request: ScriptClosestApproachRequest, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptClosestApproachResult>;
+  findClosestApproach?(request: ScriptClosestApproachRequest, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal; computedEventsOnly?: boolean }): Promise<ScriptClosestApproachResult>;
   getProfileOptions?(): ScriptProfileOptions;
   listProfiles?(): { scene: number | null; total: number; items: ScriptProfileDefinition[] };
   getProfile?(id: string, opts?: ScriptSceneOptions): ScriptProfileInfo;

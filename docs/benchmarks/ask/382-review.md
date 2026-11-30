@@ -5,11 +5,16 @@ The two P1 reports were confirmed defects: coverage edges were warnings after se
 ## Implementation
 
 - Native `closest-approach` maximum searches evaluate interval ends with the same provider and aberration correction as interior extrema. A winning end becomes an `interval-boundary` event, ranked and selected through the existing result list, clock, camera and timeline. A monotonic window now has a result. The event uses `coverage-boundary` only when its epoch matches an exact source coverage endpoint. A search margin or a user-specified date inside coverage is an interval boundary. Missing boundary measurements fail rather than certifying an interior winner. Global ranking uses the maximum direction; the configured range filter still applies.
-- Guidance requires a genuinely sourced insertion epoch, or explicit scope **after the first observed periapsis in loaded data**, or one clarification. It does not infer insertion from a viewpoint name or periapsis. A truncated Juno case guards this distinction without mission-specific knowledge.
-- Ask leads with typed quantity, km and UTC, then native selection/view status and one consequential limitation, using #339 typography roles. The selected result wins over other items on its page. Full model explanation and diagnostics expand separately. Plain chat, unsupported requests and comparisons keep their normal prose layout.
 - `ViewerControl.getPlaceDistance(object, ref)` bridges a mapped Place anchor to the existing `SpatialEndpoint` / `resolveSpatialRelationship()` path. It returns current straight-line distance, epoch, declared frame/datum and position availability. Missing mapped height means zero on the declared reference shape. This is not rim distance or physical terrain; registration and accuracy remain unknown. Incompatible frames/datums and unavailable positions return no estimate. No geographic Event Finder was added; **when closest** remains explicitly unsupported.
 
-## Acceptance method
+## Phase scope and transcript re-review
+
+- Ask checks recognized phase-scoped range requests before a tool can search or seek. The same contract covers after, before and during a phase. It uses an unambiguous observed activity with exact, approved source timing or a UTC boundary supplied by the person. An explicitly approved replacement date remains marked as a proxy. Without boundary evidence, Ask asks for a cutoff and leaves the view alone.
+- The host checks the requested pair, range extremum, native interval pieces and result reference. It reports the actual search interval alongside the value and distinguishes a measured result from a confirmed viewer selection. A first flyby, a viewpoint or an unrelated tool fact supplies no phase boundary.
+- The conversation shows the final answer and material qualifications together. Details holds exact evidence, tool checks, the action trace and provider usage.
+- Run `node scripts/test-ask-382-live.mjs` with an Ask-enabled viewer to replay the exact Clipper exchange, an unresolved Cassini phase, navigation, two bounded numerical results, their comparison and an unsupported place search. The script checks the live transcript at desktop and narrow widths and writes its screenshots and report outside the checkout. The control tests cover an observed activity boundary and an explicitly approved proxy.
+
+## Earlier acceptance method
 
 Live Haiku, fixed shipped tools/permissions, Chromium SwiftShader; the user explicitly authorized public test-scene/tool projections to Anthropic. `ASK_BENCHMARK_SUITE=review382` reuses the actual three-turn Cassini and Clipper cases and adds a monotonic Clipper interval and the two-turn Ingenuity–Belva case. The harness records visible DOM text, exact native selected result/range/epoch, independent view projection and screenshots per turn. These are single observations, not reliability rates.
 

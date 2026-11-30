@@ -45,6 +45,7 @@ import type { ScriptImagery,
 import type { TrajectoryExtremaQuery, TrajectoryAnalysisOptions, TrajectoryAnalysisProgress } from '@cosmolabe/interop';
 import { ScriptRuntimeError } from './errors.js';
 import { execute } from './execute.js';
+import type { EventScopeContext } from './event-scope.js';
 import { missingFrameDependency } from './closest-approach.js';
 import { eventQueryMetadata, eventPageMetadata, eventVisualizationMetadata } from './event-agent-metadata.js';
 import { agentMetadata, type AgentMetadataPolicy } from './agent-metadata.js';
@@ -207,7 +208,7 @@ export interface AgentTask {
   readonly ended: AgentErrorCode | null;
   /** The person moved the camera / the clock themselves during this task. */
   readonly taken?: { readonly camera: boolean; readonly time: boolean };
-  call(name: string, input: unknown): Promise<AgentToolResult>;
+  call(name: string, input: unknown, options?: { computedEventsOnly?: boolean }): Promise<AgentToolResult>;
   /** Stop the task: a flight it is waiting on is stopped, later calls refused. */
   cancel(): void;
   /** Release the task without stopping anything it started. */
@@ -215,6 +216,8 @@ export interface AgentTask {
 }
 
 export interface AgentTools {
+  /** Local scene evidence used to bind a phase-scoped range investigation. */
+  readonly eventScopeContext?: EventScopeContext;
   /** Immediate bounded observation; does not begin/supersede a task. */
   inspect?(): AgentToolResult;
   /** The host's own check of predicates, outside any task's budget: what the loop runs before an answer stands. */
@@ -1277,7 +1280,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       return null;
     }
 
-    async call(name: string, input: unknown): Promise<AgentToolResult> {
+    async call(name: string, input: unknown, options?: { computedEventsOnly?: boolean }): Promise<AgentToolResult> {
       if (opts.omittedTools?.[name]) return { ok: false, code: 'refused', error: opts.omittedTools[name] };
       if (name === 'navigateToAnalysisResult') {
         const blocked = ['setTime','setPlaying','select','frameObject'].find(operation => opts.omittedTools?.[operation]);
@@ -1311,7 +1314,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
         this.closestPairs.add(pair);
         this.writing = true;
         try {
-          const response = await host.findClosestApproach!(args as unknown as ScriptClosestApproachRequest, { signal: this.signal });
+          const response = await host.findClosestApproach!(args as unknown as ScriptClosestApproachRequest, { signal: this.signal, ...options });
           this.writing = false;
           if (!response.searchStarted && ['invalid-window','missing-coverage','coverage-unassessed','work-budget'].includes(response.reason ?? '')) {
             this.closestPairs.delete(pair);
@@ -1525,6 +1528,11 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
 
   return {
     inspect: describeScene,
+    eventScopeContext: {
+      objects: () => attempt(() => host.listObjects()) ?? [],
+      activities: () => (attempt(() => host.listActivities?.()) ?? []).filter(a => opts.metadata?.publicValue?.(a.provenance.source) === true),
+      rangeCoverage: (observer, target) => attempt(() => host.getEventSearchOptions?.({ kind: 'closest-approach', bodies: { observer, target } })),
+    },
     verify: verifyAll,
     contractOf: name => available().find(d => d.name === name)?.contract ?? null,
     readable: method => readMethods().has(method) && has(host, method as keyof ViewerControl),

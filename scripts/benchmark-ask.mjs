@@ -12,7 +12,7 @@ import { cases, scoreState, summarizeUsage, poseMatches, modelVisibleResults } f
 import { reliabilityCases, promptsOf, turnPredicates, judge, scoreReliability, classify, suspectedFalseSuccess, summarizeReliability } from './ask-benchmark/reliability.mjs';
 import { comparisonEvidence } from './ask-benchmark/visual-comparison.mjs';
 import { directStarterCases } from './ask-benchmark/direct-starters.mjs';
-import { productExplorationCases, followupCases } from './ask-benchmark/product-exploration.mjs';
+import { productExplorationCases, followupCases, phaseScopeCases } from './ask-benchmark/product-exploration.mjs';
 import { explorationCases, explorationRubric } from './ask-benchmark/exploration.mjs';
 import { etToDate, SPHERE_OF_INFLUENCE_KM } from '@cosmolabe/core';
 
@@ -27,7 +27,7 @@ assert.ok(Number.isInteger(repetitions) && repetitions >= 1 && repetitions <= 10
 assert.ok(['reliability', 'legacy', 'exploration', 'product', 'starter', 'followup', 'efficiency', 'review382', 'all'].includes(suite), 'Unknown benchmark suite');
 // #381 pinned efficiency set: routine, two-turn, exploration, missing-data negative, interruption, plus both follow-up sequences.
 const EFFICIENCY = { legacy: ['pause-select', 'cancel-after-write'], reliability: ['earth-moon-switch', 'voyager-neptune-none'], product: ['clipper-discover'] };
-const pool = suite === 'review382' ? [...followupCases, ...review382Cases].map(c => ({...c,reliability:true})) : suite === 'efficiency' ? [...cases.filter(c => EFFICIENCY.legacy.includes(c.id)), ...reliabilityCases.filter(c => EFFICIENCY.reliability.includes(c.id)).map(c => ({ ...c, reliability: true })),
+const pool = suite === 'review382' ? [...followupCases, ...review382Cases, ...phaseScopeCases].map(c => ({...c,reliability:true})) : suite === 'efficiency' ? [...cases.filter(c => EFFICIENCY.legacy.includes(c.id)), ...reliabilityCases.filter(c => EFFICIENCY.reliability.includes(c.id)).map(c => ({ ...c, reliability: true })),
   ...productExplorationCases.filter(c => EFFICIENCY.product.includes(c.id)).map(c => ({ ...c, reliability: true })), ...followupCases.map(c => ({ ...c, reliability: true }))]
   : suite === 'followup' ? followupCases.map(c => ({...c,reliability:true})) : suite === 'starter' ? directStarterCases.map(c => ({...c,reliability:true})) : suite === 'product' ? productExplorationCases.map(c => ({...c,reliability:true})) : suite === 'exploration' ? explorationCases.map(c => ({ ...c, reliability: true }))
   : [...(suite === 'reliability' ? [] : cases), ...(suite === 'legacy' ? [] : reliabilityCases.map(c => ({ ...c, reliability: true })))];
