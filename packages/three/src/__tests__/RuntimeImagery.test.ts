@@ -9,6 +9,12 @@ const template: Extract<ImagerySelection, { kind: 'xyz' | 'tms' }> = {
 };
 const bitmap = () => new Response('tile', { headers: { 'Content-Type': 'image/png' } });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(settle => { resolve = settle; });
+  return { promise, resolve };
+}
+
 function fixture() {
   const add = vi.fn(async (config: TerrainImageryConfig) => describeImageryLayers([{ ...config, id: 'runtime-1' }], 3396)[0]);
   const remove = vi.fn(() => true);
@@ -78,8 +84,8 @@ describe('runtime imagery discovery and validation', () => {
 
   it('rolls back a layer when its setup completes after the scene was disposed', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => bitmap()));
-    const entering = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<ReturnType<typeof describeImageryLayers>[number]>();
+    const entering = deferred<void>();
+    const finish = deferred<ReturnType<typeof describeImageryLayers>[number]>();
     const remove = vi.fn(() => true);
     const imagery = new RuntimeImagery(() => ({
       layers: () => [],
