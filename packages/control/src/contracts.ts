@@ -527,7 +527,7 @@ export interface ScriptClosestApproachResult {
   status: 'computed' | 'sampled' | 'unavailable' | 'no-results' | 'interrupted';
   reason: 'invalid-window' | 'missing-dependency' | 'missing-coverage' | 'coverage-unassessed' | 'work-budget' | 'search-failed' | 'presentation-incomplete' | 'cancelled' | null;
 /** Farthest searches: a coverage edge where the range exceeds every computed turning point. */
-  edgeMaximum?: { et: number; km: number };
+  edgeMaximum?: { et: number; km: number; location?: 'interval-boundary' | 'coverage-boundary' };
   computedEventVerified: boolean;
   /** True once native solver execution has begun; preflight rejections remain correctable. */
   searchStarted: boolean;

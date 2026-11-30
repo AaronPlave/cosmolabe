@@ -181,9 +181,21 @@ describe('closest approach', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const winner = result.events.reduce((a, b) => (b.metrics?.[0].value ?? 0) > (a.metrics?.[0].value ?? 0) ? b : a);
-    expect(winner).toMatchObject({ et: WINDOW.end, state: 'coverage-boundary', metrics: [{ value: 50, unit: 'km' }] });
+    expect(winner).toMatchObject({ et: WINDOW.end, state: 'interval-boundary', metrics: [{ value: 50, unit: 'km' }] });
     expect(result.events).toHaveLength(monotonic ? 1 : 2);
   });
+  it.each([
+    { start: WINDOW.start - 100, end: WINDOW.end + 100, state: 'interval-boundary', label: 'interval boundary' },
+    { start: WINDOW.start - 100, end: WINDOW.end, state: 'coverage-boundary', label: 'source coverage boundary' },
+  ])('uses $state for a winner at the search end given source bounds [$start, $end]', async ({ start, end, state, label }) => {
+    const p = provider({ windows: { ABSMAX: [{ start: WINDOW.end, end: WINDOW.end }] }, range: (_t, _o, et) => et });
+    const result = await searchOver(p).run({
+      id: 'max', kind: 'closest-approach', bodies: { observer: 'JUNO', target: 'EUROPA' },
+      window: WINDOW, params: { extremum: 'maximum', scope: 'global' },
+    }, [{ start, end }]);
+    expect(result.ok && result.events).toMatchObject([{ et: WINDOW.end, state, label: `EUROPA farthest from JUNO at ${label}` }]);
+  });
+
   it('refuses an unevaluable boundary instead of claiming the interior point wins', async () => {
     const p = provider({ windows: { LOCMAX: [{ start: 100, end: 100 }] }, range: (_t, _o, et) => et === WINDOW.end ? NaN : 5 });
     const result = await searchOver(p).run({ id: 'max', kind: 'closest-approach', bodies: { observer: 'JUNO', target: 'EUROPA' }, window: WINDOW, params: { extremum: 'maximum' } });

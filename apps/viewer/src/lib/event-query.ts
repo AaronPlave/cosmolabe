@@ -12,6 +12,7 @@
  * occultation and FOV kinds that come later without gaining a branch per kind.
  */
 import type {
+  ConfiguredEventQuery,
   EtInterval,
   EventKind,
   EventMetric,
@@ -30,6 +31,24 @@ import {
   eventStart,
   isIntervalEvent,
 } from '@cosmolabe/core';
+
+export function eventQueryKindLabel(query: ConfiguredEventQuery['query'], kindLabel: string): string {
+  return query.kind === 'closest-approach' && query.params?.extremum === 'maximum' ? 'Farthest point' : kindLabel;
+}
+
+/** Older default labels may use the generic kind name and include participants. */
+export function isDefaultEventLabel(item: ConfiguredEventQuery, kindLabel: string): boolean {
+  if (item.query.label !== undefined) return false;
+  const bodies = Object.values(item.query.bodies ?? {}).join(' / ');
+  return [kindLabel, eventQueryKindLabel(item.query, kindLabel)]
+    .some(label => item.label === label || item.label === `${label}: ${bodies}`);
+}
+
+/** The participant names are shown separately in the timeline lane. */
+export function eventLaneTitle(item: ConfiguredEventQuery, kindLabel?: string): string {
+  if (!kindLabel || !isDefaultEventLabel(item, kindLabel)) return item.label;
+  return item.query.kind === 'distance-range' ? 'Range' : eventQueryKindLabel(item.query, kindLabel);
+}
 
 /**
  * The panel's editable state for one search.
@@ -237,7 +256,9 @@ export function eventCalloutTitle(event: GeometryEvent): string {
   const { observer, target, back } = event.bodies;
   switch (event.kind) {
     case 'closest-approach': {
-      const title = event.state === 'coverage-boundary' ? 'Boundary maximum' : event.state === 'range-maximum' ? 'Farthest point' : 'Closest approach';
+      const title = event.state === 'coverage-boundary' ? 'Maximum at source coverage boundary'
+        : event.state === 'interval-boundary' ? 'Maximum at interval boundary'
+        : event.state === 'range-maximum' ? 'Farthest point' : 'Closest approach';
       return target ? `${title} · ${target}` : title;
     }
     case 'occultation': {

@@ -49,14 +49,24 @@ try {
       assert.ok(native.result.result, JSON.stringify(native.result));
       const event = native.result.result.items[0].event;
       assert.equal(native.et, event.et); assert.equal(native.selected.selected.id, event.id);
-      if (catalog === 'europa-clipper') assert.equal(event.state, 'coverage-boundary');
+      if (catalog === 'europa-clipper') {
+        assert.equal(event.state, 'interval-boundary');
+        const w = native.result.result.query.coverage.windows.find(w => w.start < event.et && event.et < w.end);
+        assert.ok(w, 'the selected Clipper epoch is inside an assessed source window');
+      }
+      const lane = page.locator(`[data-tl-row="lane:${event.queryId}"] .tl-primary`);
+      assert.equal(await lane.textContent(), 'Farthest point');
+      if (catalog === 'cassini-soi') {
+        const closestLane = page.locator(`[data-tl-row="lane:${native.first.result.items[0].reference.query}"] .tl-primary`);
+        assert.equal(await closestLane.textContent(), 'Closest approach');
+      }
     }
     native.utc = etToDate(native.et).toISOString();
     console.log(`${catalog}: native read complete`);
     writeFileSync(`${output}/${catalog}-native.json`, JSON.stringify(native, null, 2));
     await page.evaluate(({ catalog, native }) => {
       const event = native.result?.result?.items[0]; const d = native.distance;
-      const facts = event ? [{ kind: 'event-result', query: event.reference.query, id: event.reference.id, extremum: 'maximum', rangeLocation: event.event.state === 'coverage-boundary' ? 'coverage-boundary' : 'interior', observer: event.event.bodies.observer, target: event.event.bodies.target,
+      const facts = event ? [{ kind: 'event-result', query: event.reference.query, id: event.reference.id, extremum: 'maximum', rangeLocation: native.result.edgeMaximum?.location ?? 'interior', observer: event.event.bodies.observer, target: event.event.bodies.target,
         utc: native.utc, rangeKm: event.event.metrics.find(m => m.key === 'range').value, altitudeKm: null, encounter: null, criterion: null, criterionBody: null, thresholdKm: null }] : [{ kind: 'place-distance', object: d.object, place: d.place, placeName: d.placeName, km: d.distanceKm, utc: native.utc, frame: d.frame, body: d.body, datum: d.datum, sourceClassification: d.sourceClassification }];
       window.__ask382.ask.turns = [{ id: 1, prompt: `Local native acceptance: ${catalog}`, fresh: null, steps: [], reply: 'Native measurement is shown above. Full model interpretation is not part of this local fixture.', notes: [], status: 'done', error: null, errorCode: null, stats: null,
         result: { status: 'verified', report: { status: 'met', checks: event ? [{ slot: 'event', ok: true, detail: `result ${event.reference.id} selected`, soft: false }] : [] }, unobservable: [], changes: [], facts, answerIssues: [], intentStated: true, escalated: null } }];
@@ -65,6 +75,10 @@ try {
     await page.locator('.ask-measurements').waitFor();
     const visibleAnswer = await page.locator('.ask-turn').last().innerText();
     assert.match(visibleAnswer, /km/); assert.match(visibleAnswer, /UTC/);
+    if (catalog === 'europa-clipper') {
+      assert.match(visibleAnswer, /Maximum at interval boundary/i);
+      assert.match(visibleAnswer, /No certified global maximum/);
+    }
     assert.equal(await page.locator('.ask-explanation[open]').count(), 0);
     await page.screenshot({ path: `${output}/${catalog}.png` });
     const layout = [];

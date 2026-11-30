@@ -28,21 +28,24 @@ const intervalRequest = { ...request, windowMode: 'interval' as const, start: 0,
 const samples: ScriptProfileData = { scene: 1, id: 'profile', status: 'available', quantity: 'range', unit: 'km', bodies: { observer: request.observer, target: request.target }, requestedWindow: window, window, samples: [{ et: 0, utc: '2000-01-01T12:00:00.000Z', value: 9 }, { et: 50, utc: '2000-01-01T12:00:50.000Z', value: 2.47 }, { et: 100, utc: '2000-01-01T12:01:40.000Z', value: 8 }], missing: 0, gaps: [], minimum: { et: 50, utc: '2000-01-01T12:00:50.000Z', value: 2.47 }, maximum: { et: 0, utc: '2000-01-01T12:00:00.000Z', value: 9 }, sampling: { method: 'uniform', requestedCount: 2, maxCount: 32, stepSeconds: 100, coverage: 'not-certified', interpolation: 'none' }, limitations: [] };
 
 describe('bounded closest-approach composition', () => {
-  it.each([false, true])('selects a farther native boundary, including monotonic-only=%s (#382)', async monotonic => {
-    const host = fixture();
+  it.each([
+    { monotonic: false, coverage: { start: -5, end: 105 }, state: 'interval-boundary', label: 'search-window boundary' },
+    { monotonic: true, coverage: window, state: 'coverage-boundary', label: 'source coverage boundary' },
+  ])('selects a native $state maximum (monotonic=$monotonic)', async ({ monotonic, coverage, state, label }) => {
+    const host = fixture([coverage]);
     const original = host.getEventResultPage!;
     host.getEventResultPage = vi.fn((query?: string, opts?: Parameters<NonNullable<ViewerControl['getEventResultPage']>>[1]) => {
       const page = original(query ?? 'q', opts);
-      return { ...page, total: monotonic ? 1 : 3, items: [{ ...page.items[0], event: { ...page.items[0].event, et: 0, state: 'coverage-boundary', metrics: [{ key: 'range', label: 'Range', value: 50, unit: 'km' }] } }] };
+      return { ...page, total: monotonic ? 1 : 3, items: [{ ...page.items[0], event: { ...page.items[0].event, et: 0, state, metrics: [{ key: 'range', label: 'Range', value: 50, unit: 'km' }] } }] };
     });
     const present = host.presentEventResult!;
     host.presentEventResult = vi.fn(async (reference: ScriptEventReference) => { const r = await present(reference); host.setTime({ kind: 'et', et: 0 }); return r; });
-    const result = await findClosestApproach(host, { ...request, extremum: 'farthest' });
-    expect(result).toMatchObject({ status: 'computed', computedEventVerified: true, edgeMaximum: { et: 0, km: 50 } });
+    const result = await findClosestApproach(host, { ...intervalRequest, extremum: 'farthest' });
+    expect(result).toMatchObject({ status: 'computed', computedEventVerified: true, edgeMaximum: { et: 0, km: 50, location: state } });
     expect(host.getTime()).toBe(0);
-    expect(result.result!.items[0].event).toMatchObject({ et: 0, state: 'coverage-boundary' });
+    expect(result.result!.items[0].event).toMatchObject({ et: 0, state });
     expect(vi.mocked(host.upsertEventQuery!).mock.calls[0][0]).toMatchObject({ label: 'Farthest point', query: { params: { scope: 'local', extremum: 'maximum' } } });
-    expect(result.limitations.join(' ')).toMatch(/coverage boundary of the searched interval, not an interior turning point/);
+    expect(result.limitations.join(' ')).toContain(`at a ${label}`);
   });
   it('does not establish insertion from a first observed Juno periapsis in truncated coverage (#382)', () => {
     // A loaded interval beginning years into the mission can expose a first
@@ -59,7 +62,13 @@ describe('bounded closest-approach composition', () => {
   it('never calls a farthest result a closest approach in the viewer\'s own account (#381)', () => {
     const far = { kind: 'event-result' as const, query: 'f', id: 'f-0', extremum: 'maximum' as const, observer: 'Saturn', target: 'Cassini', utc: '2004-08-27T08:57:50Z', rangeKm: 9_095_760.6, altitudeKm: null, encounter: null, criterion: null, criterionBody: null, thresholdKm: null };
     expect(factSummary([far])).toBe('The viewer\'s farthest Saturn–Cassini turning point is 9.10e+6 km center to center on 2004-08-27: the largest computed range maximum in the searched window, not an all-time maximum.');
-    expect(factSummary([far, { kind: 'range-edge', observer: 'Saturn', target: 'Cassini', km: 3e8, et: 0, utc: '2004-01-01T00:00:00Z' }])).toMatch(/larger, 3.00e\+8 km, at the 2004-01-01 edge of loaded coverage/);
+    expect(factSummary([far, { kind: 'range-edge', observer: 'Saturn', target: 'Cassini', km: 3e8, et: 0, utc: '2004-01-01T00:00:00Z' }])).toMatch(/larger, 3.00e\+8 km, at the 2004-01-01 search-window boundary/);
+    const interval = { ...far, rangeLocation: 'interval-boundary' as const };
+    const coverage = { ...far, rangeLocation: 'coverage-boundary' as const };
+    expect(factSummary([interval])).toContain('a search-window boundary');
+    expect(factSummary([coverage])).toContain('a source coverage boundary');
+    expect(checkAnswer('The maximum is at the source coverage boundary, not a global maximum.', [interval])).toContain('The measured maximum is at a search-window boundary. The result does not establish a source coverage endpoint.');
+    expect(checkAnswer('The maximum is at the source coverage boundary.', [coverage])).toEqual([]);
     expect(checkAnswer('Cassini is farthest from Saturn at about 9.1 million km on 2004-08-27.', [far])).toEqual([]);
     expect(checkAnswer('That is the largest of 84 hourly samples.', [far])).toContain('Event Finder reports computed range turning-point candidates from a step-limited search, not an hourly sampled profile. Do not describe its event count as a sample count.');
     // A genuine range-rate profile alongside an event can describe its own

@@ -161,7 +161,7 @@ export interface PlaceDistanceFact {
   readonly datum: import('@cosmolabe/core').TerrainDatum | null;
   readonly sourceClassification: string;
 }
-export type ResultFact = { readonly kind: 'current-event'; readonly query: string | null; readonly id: string | null; readonly observer: string | null; readonly target: string | null; readonly utc: string } | PlaceDistanceFact | ProfileSeriesFact | ImageryEvidenceFact | { readonly kind:'activity-inventory'; readonly object:string; readonly counts:Readonly<Record<string,number>> } | { readonly kind:'authored-viewpoint'; readonly name:string; readonly utc:string } | HeightAnalysisFact | SceneExistenceFact | { readonly kind: 'event-search-failure'; readonly reason: string } | { readonly kind: 'sampled-range'; readonly observer: string; readonly target: string; readonly startUtc: string; readonly endUtc: string; readonly count: number; readonly missing: number; readonly minimumKm: number; readonly minimumUtc: string; readonly minimumEt: number; readonly maximumKm?: number; readonly maximumUtc?: string; readonly maximumEt?: number; readonly eventSearchUnavailable: boolean; readonly samples?: readonly { km: number; utc: string; et: number }[] } | EventResultFact | { readonly kind: 'range-edge'; readonly observer: string; readonly target: string; readonly km: number; readonly et: number; readonly utc: string } | { readonly kind: 'event-window'; readonly query: string; readonly startUtc: string; readonly endUtc: string; readonly maxRangeKm: number | null };
+export type ResultFact = { readonly kind: 'current-event'; readonly query: string | null; readonly id: string | null; readonly observer: string | null; readonly target: string | null; readonly utc: string } | PlaceDistanceFact | ProfileSeriesFact | ImageryEvidenceFact | { readonly kind:'activity-inventory'; readonly object:string; readonly counts:Readonly<Record<string,number>> } | { readonly kind:'authored-viewpoint'; readonly name:string; readonly utc:string } | HeightAnalysisFact | SceneExistenceFact | { readonly kind: 'event-search-failure'; readonly reason: string } | { readonly kind: 'sampled-range'; readonly observer: string; readonly target: string; readonly startUtc: string; readonly endUtc: string; readonly count: number; readonly missing: number; readonly minimumKm: number; readonly minimumUtc: string; readonly minimumEt: number; readonly maximumKm?: number; readonly maximumUtc?: string; readonly maximumEt?: number; readonly eventSearchUnavailable: boolean; readonly samples?: readonly { km: number; utc: string; et: number }[] } | EventResultFact | { readonly kind: 'range-edge'; readonly location?: 'interval-boundary' | 'coverage-boundary'; readonly observer: string; readonly target: string; readonly km: number; readonly et: number; readonly utc: string } | { readonly kind: 'event-window'; readonly query: string; readonly startUtc: string; readonly endUtc: string; readonly maxRangeKm: number | null };
 export interface HeightAnalysisFact {
   readonly kind: 'height-analysis'; readonly status: string; readonly message: string;
   readonly requested: number; readonly completed: number; readonly metric: string;
@@ -184,7 +184,7 @@ export interface EventResultFact {
   readonly query: string;
   /** The search's range extremum: closest approaches (minimum) or farthest points (maximum). */
   readonly extremum?: 'minimum' | 'maximum';
-  readonly rangeLocation?: 'coverage-boundary' | 'interior';
+  readonly rangeLocation?: 'interval-boundary' | 'coverage-boundary' | 'interior';
   readonly id: string;
   readonly observer: string | null;
   readonly target: string | null;
@@ -1323,9 +1323,9 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
           if (response.reason === 'missing-dependency') this.eventFrameUnavailable = true;
           if (response.status === 'sampled') this.sampledApproachComplete = true;
           const facts: ResultFact[] = response.status === 'computed' ? [] : [{ kind: 'event-search-failure', reason: response.reason ?? response.status }];
-          // The searched pieces are published bounds the answer may cite (coverage gaps, end of loaded data).
+          // Publish the actual search bounds, including separate windows around coverage gaps.
           for (const w of response.windows) facts.push({ kind: 'event-window', query: response.query, startUtc: etToDate(w.start).toISOString(), endUtc: etToDate(w.end).toISOString(), maxRangeKm: null });
-          if (response.edgeMaximum) facts.push({ kind: 'range-edge', observer: args.observer as string, target: args.target as string, km: response.edgeMaximum.km, et: response.edgeMaximum.et, utc: etToDate(response.edgeMaximum.et).toISOString() });
+          if (response.edgeMaximum) facts.push({ kind: 'range-edge', location: response.edgeMaximum.location, observer: args.observer as string, target: args.target as string, km: response.edgeMaximum.km, et: response.edgeMaximum.et, utc: etToDate(response.edgeMaximum.et).toISOString() });
           if (response.samples) facts.push(...(profileRead(response.samples).facts ?? []));
           if (response.result) facts.push(...(reads.getEventResultPage({ query: response.result.items[0].reference.query, order: (args as { extremum?: string }).extremum === 'farthest' ? 'range-descending' : 'range-ascending' }).facts ?? []));
           const data = { ...response, windowsUtc: response.windows.map(w => ({ start: etToDate(w.start).toISOString(), end: etToDate(w.end).toISOString() })), sampledView: response.sampledView ? compositionData(response.sampledView) : null, samples: response.samples ? { ...response.samples, samples: undefined, count: response.samples.samples.length } : null, result: response.result ? eventPageMetadata(response.result, metadata.text) : null,

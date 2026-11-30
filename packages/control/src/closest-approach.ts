@@ -114,9 +114,10 @@ export async function findClosestApproach(host: ViewerControl, request: ScriptCl
     }
     if (!result.result) return stop(null, 'no-results');
     const winner = result.result.items[0].event;
-    if (farthest && winner.state === 'coverage-boundary' && winner.temporality === 'instant') {
-      result.edgeMaximum = { et: winner.et, km: winner.metrics!.find(m => m.key === 'range')!.value };
-      result.limitations = [...result.limitations, 'The largest evaluated range is at a coverage boundary of the searched interval, not an interior turning point. Larger ranges may occur outside this interval; the step-limited search is not a certified global maximum.'];
+    if (farthest && (winner.state === 'interval-boundary' || winner.state === 'coverage-boundary') && winner.temporality === 'instant') {
+      result.edgeMaximum = { et: winner.et, km: winner.metrics!.find(m => m.key === 'range')!.value, location: winner.state };
+      const boundary = winner.state === 'coverage-boundary' ? 'a source coverage boundary' : 'a search-window boundary';
+      result.limitations = [...result.limitations, `The largest evaluated range is at ${boundary}. Larger ranges may occur outside the searched interval; the step-limited search is not a certified global maximum.`];
     }
     if (cancelled()) return stop('cancelled', 'interrupted');
     if (request.present !== false) {

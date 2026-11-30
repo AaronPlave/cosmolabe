@@ -278,11 +278,14 @@ describe('the Ask session', () => {
     expect(presentTurn(turn({ status: 'verified', report: shown, facts: [fact] }), fmt).outcome).toBe('Showing farthest point · paused');
     const wrongPageTail = { ...fact, id: 'far-tail', rangeKm: 1e6 };
     expect(presentTurn(turn({ status: 'verified', report: shown, facts: [fact, wrongPageTail] }), fmt).measurements[0].value).toBe('9,100,000 km');
-    const boundary = presentTurn(turn({ status: 'verified', report: shown, facts: [{ ...fact, rangeLocation: 'coverage-boundary' }] }), fmt);
-    expect(boundary.outcome).toContain('Showing coverage-boundary maximum');
-    expect(boundary.measurements[0]).toMatchObject({ value: '9,100,000 km', context: 'Largest evaluated range · coverage boundary' });
-    expect(boundary.measurements[0].utc).toContain('UTC');
-    expect(boundary.measurements[0].quantity).toContain('Coverage-boundary maximum');
+    for (const [rangeLocation, label] of [['interval-boundary', 'interval boundary'], ['coverage-boundary', 'source coverage boundary']] as const) {
+      const boundary = presentTurn(turn({ status: 'verified', report: shown, facts: [{ ...fact, rangeLocation }] }), fmt);
+      expect(boundary.outcome).toContain(`Showing maximum at ${label}`);
+      expect(boundary.measurements[0]).toMatchObject({ value: '9,100,000 km', context: `Largest evaluated range · ${label}` });
+      expect(boundary.measurements[0].utc).toContain('UTC');
+      expect(boundary.measurements[0].quantity).toContain(`Maximum at ${label}`);
+      expect(boundary.limitation?.text).toContain('No certified global maximum.');
+    }
 
     expect(presentTurn(turn({ status: 'verified', report: { status: 'met', checks: [{ slot: 'clock', ok: true, detail: 'ET 146844527.065', soft: false }, { slot: 'playing', ok: true, detail: 'paused', soft: false }] } }), fmt)).toMatchObject({ outcome: 'Paused at T146844527.065', limitation: null });
     expect(presentTurn(turn({ status: 'partial', report: { status: 'partial', checks: [{ slot: 'ready:terrain:Mars:', ok: false, detail: 'terrain on Mars partial', soft: true }] } }), fmt).limitation).toEqual({ tone: 'muted', text: 'Not yet observed: terrain on Mars partial' });

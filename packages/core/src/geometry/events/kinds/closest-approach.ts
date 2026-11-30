@@ -140,6 +140,13 @@ export const closestApproachKind: EventKind<ClosestApproachParams> = {
       [query.window],
     );
 
+    const boundary = (et: number) => {
+      const coverageEdge = ctx.sourceCoverage?.some(w => w.start === et || w.end === et);
+      return {
+        state: coverageEdge ? 'coverage-boundary' : 'interval-boundary',
+        label: `${target} farthest from ${observer} at ${coverageEdge ? 'source coverage boundary' : 'interval boundary'}`,
+      };
+    };
     const events: InstantEvent[] = [];
     for (const window of found) {
       // GF reports an extremum as a degenerate interval. Taking the midpoint
@@ -174,9 +181,10 @@ export const closestApproachKind: EventKind<ClosestApproachParams> = {
         kind: query.kind,
         temporality: 'instant',
         et,
-        ...(farthest ? { state: et === query.window.start || et === query.window.end ? 'coverage-boundary' : 'range-maximum' } : {}),
         bodies: { observer, target },
-        label: farthest && (et === query.window.start || et === query.window.end) ? `${target} farthest from ${observer} at coverage boundary` : query.label ?? (farthest ? `${target} farthest from ${observer}` : `${target} closest approach from ${observer}`),
+        label: query.label ?? (farthest ? `${target} farthest from ${observer}` : `${target} closest approach from ${observer}`),
+        ...(farthest ? { state: 'range-maximum' } : {}),
+        ...(farthest && (et === query.window.start || et === query.window.end) ? boundary(et) : {}),
         ...(metrics.length ? { metrics } : {}),
       });
     }
@@ -195,7 +203,7 @@ export const closestApproachKind: EventKind<ClosestApproachParams> = {
       if (edge && edge.km! > best) events.push({
         id: ctx.nextEventId(), queryId: query.id, kind: query.kind,
         temporality: 'instant', et: edge.et, bodies: { observer, target },
-        state: 'coverage-boundary', label: `${target} farthest from ${observer} at coverage boundary`,
+        ...boundary(edge.et),
         metrics: [rangeMetric('range', 'Center range', edge.km!)],
       });
     }

@@ -51,6 +51,13 @@ export function checkAnswer(text: string, facts: readonly ResultFact[], report?:
     && /\b(?:largest|smallest|maximum|minimum)\s+(?:of|among)\s+\d+\s+(?:hourly|daily|uniform|1-hour)\s+samples\b/i.test(text)) {
     issues.push('Event Finder reports computed range turning-point candidates from a step-limited search, not an hourly sampled profile. Do not describe its event count as a sample count.');
   }
+  const edges = events.filter(f => f.rangeLocation === 'interval-boundary' || f.rangeLocation === 'coverage-boundary');
+  if (edges.length && edges.every(f => f.rangeLocation === 'interval-boundary') && sentences(text).some(s => {
+    const claim = /\b(?:coverage[- ](?:boundary|edge|endpoint)|(?:boundary|edge|endpoint) of (?:the )?(?:loaded|source) coverage)\b/i.exec(s);
+    return claim && !NEGATED.test(s.slice(0, claim.index));
+  })) {
+    issues.push('The measured maximum is at a search-window boundary. The result does not establish a source coverage endpoint.');
+  }
   const current = facts.filter(f => f.kind === 'current-event').at(-1);
   if (current) for (const sentence of sentences(text)) {
     const claim = /\b(?:viewer|view)\s+(?:is\s+)?(?:still\s+)?(?:on|showing)\s+(?:the\s+)?([A-Z][A-Za-z0-9 -]{0,60}?)\s+(?:closest approach|farthest (?:point|result)|encounter|result)\b/.exec(sentence)?.[1]
@@ -267,8 +274,12 @@ export function factSummary(facts: readonly ResultFact[], report?: GoalReport | 
   if (latest.extremum === 'maximum') {
     const top = farthest.reduce((a, b) => (b.rangeKm! > a.rangeKm! ? b : a));
     const edge = facts.filter(f => f.kind === 'range-edge').at(-1);
-    if (top.rangeLocation === 'coverage-boundary') return `The viewer's largest evaluated ${top.observer ?? ''}–${top.target ?? ''} center range is ${range(top.rangeKm!)} at the ${top.utc ?? 'unknown UTC'} coverage boundary, not an interior turning point. The data may continue beyond it; the step-limited search is not a certified global maximum.`;
-    return `The viewer's farthest ${top.observer ?? ''}–${top.target ?? ''} turning point is ${range(top.rangeKm!)} center to center${top.utc ? ` on ${top.utc.slice(0, 10)}` : ''}: the largest computed range maximum in the searched window, not an all-time maximum.${edge ? ` The range is larger, ${range(edge.km)}, at the ${edge.utc.slice(0, 10)} edge of loaded coverage, so the farthest loaded point is that edge.` : ''}`;
+    if (top.rangeLocation === 'coverage-boundary' || top.rangeLocation === 'interval-boundary') {
+      const boundary = top.rangeLocation === 'coverage-boundary' ? 'a source coverage boundary' : 'a search-window boundary';
+      return `The viewer's largest evaluated ${top.observer ?? ''}–${top.target ?? ''} center range is ${range(top.rangeKm!)} at ${top.utc ?? 'unknown UTC'}, ${boundary}. The step-limited search is not a certified global maximum.`;
+    }
+    const edgeLocation = edge?.location === 'coverage-boundary' ? 'source coverage boundary' : 'search-window boundary';
+    return `The viewer's farthest ${top.observer ?? ''}–${top.target ?? ''} turning point is ${range(top.rangeKm!)} center to center${top.utc ? ` on ${top.utc.slice(0, 10)}` : ''}: the largest computed range maximum in the searched window, not an all-time maximum.${edge ? ` The range is larger, ${range(edge.km)}, at the ${edge.utc.slice(0, 10)} ${edgeLocation}.` : ''}`;
   }
   const minima = events.filter(f => f.extremum !== 'maximum');
   const closest = minima.reduce((a, b) => (b.rangeKm! < a.rangeKm! ? b : a));
