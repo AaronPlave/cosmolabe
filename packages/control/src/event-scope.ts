@@ -21,7 +21,7 @@ export const eventScopeSchema = {
     label: { type: 'string', description: 'Short name for the requested phase or interval, in the user’s language.' },
     activity: { type: 'string', description: 'Exact enabled catalog activity ID, if one establishes the requested boundary.' },
     event: { ...eventReferenceSchema, description: 'Reference to the computed event explicitly requested as the boundary. Never use it as a substitute for an unrelated mission phase.' },
-    utc: { type: 'array', minItems: 1, maxItems: 2, items: { type: 'string' }, description: 'ISO UTC day or timestamp explicitly supplied by the person. For a closed interval give both edges.' },
+    utc: { type: 'array', minItems: 1, maxItems: 2, items: { type: 'string' }, description: 'ISO UTC day or timestamp explicitly supplied by the person. Preserve explicit clock times exactly. For a closed interval give both edges.' },
     acceptedAlternative: { type: 'boolean', description: 'True only when the person explicitly accepted using the supplied UTC time as an alternative to the requested phase.' },
     reuseQuery: { type: 'string', description: 'Prior host-checked range result query ID, only when the person explicitly requests reusing its interval.' },
   },
@@ -64,10 +64,11 @@ export type EventScope = {
 );
 
 function utcEpoch(value: string): number {
-  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z)?$/.test(value)) return NaN;
-  const date = new Date(value);
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z?)?$/.test(value)) return NaN;
+  const utc = value.length > 10 && !value.endsWith('Z') ? `${value}Z` : value;
+  const date = new Date(utc);
   if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== value.slice(0, 10)) return NaN;
-  return etFromCalendarString(value);
+  return etFromCalendarString(utc);
 }
 
 export function planScope(declaration: EventScopeDeclaration, context?: EventScopeContext, prior?: EventScope): EventScope {

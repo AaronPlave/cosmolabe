@@ -142,7 +142,7 @@ try {
     unresolved(await ask('clipper-phase-spanish', '¿Cuándo estuvo Europa Clipper más lejos de Júpiter después de la primera inserción orbital?'), /inserci.n orbital|orbit(?:al)?[- ]insertion/i);
     const nav = await ask('navigation', 'Show me Jupiter up close.');
     assert.equal(nav.tracked, 'Jupiter');
-    const numerical = await ask('numerical', 'Show me when Clipper was farthest from Jupiter after 2030-01-01 through 2030-01-02.');
+    const numerical = await ask('numerical', 'Show me when Clipper was farthest from Jupiter from 2030-01-01T00:00:00Z to 2030-01-02T00:00:00Z, using exactly those UTC bounds.');
     const scope = numerical.turn.result.eventScope;
     assert.equal(scope?.status, 'matched');
     assert.equal(scope.bounds.start.kind, 'user-supplied');
@@ -152,7 +152,7 @@ try {
     assert.match(numerical.visible, /2030-01-01.*2030-01-02/i);
     assert.match(numerical.visible, /search-window boundary/);
     assert.match(numerical.visible, /\d (?:million )?km/);
-    const second = await ask('numerical-followup', 'Show me when Clipper was farthest from Jupiter after 2030-01-02 through 2030-01-03.');
+    const second = await ask('numerical-followup', 'Show me when Clipper was farthest from Jupiter from 2030-01-02T00:00:00Z to 2030-01-03T00:00:00Z, using exactly those UTC bounds.');
     assert.equal(second.turn.result.eventScope?.status, 'matched');
     assert.equal(second.selected?.id, second.turn.result.eventScope.result.id);
     assert.match(second.visible, /2030-01-02.*2030-01-03/i);

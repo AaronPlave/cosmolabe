@@ -487,7 +487,7 @@ describe('Ask scientific scope before navigation', () => {
     host.listObjects = () => ['Cassini', 'Titan', 'Saturn'];
     const tools = createCapabilityTools(host, { surface: 'fixed', allowAuthoring: true });
     const original = await runAgent({ tools, prompt: '¿Cuándo estuvo Casini más lejos de Titán entre estas fechas?',
-      transport: model(batch(goal({ relation: 'during', label: 'intervalo indicado', utc: ['2000-01-01T11:58:55.816Z', '2000-01-01T12:00:35.816Z'] }), tool('findClosestApproach', { ...intervalRequest, end: etFromCalendarString('2000-01-01T12:00:35.816Z'), extremum: 'farthest' }))),
+      transport: model(batch(goal({ relation: 'during', label: 'intervalo indicado', utc: ['2000-01-01T11:58:55.816', '2000-01-01T12:00:35.816Z'] }), tool('findClosestApproach', { ...intervalRequest, end: etFromCalendarString('2000-01-01T12:00:35.816Z'), extremum: 'farthest' }))),
     });
     expect(original.result.eventScope).toMatchObject({ status: 'matched' });
     expect(original.answer).toContain('5 km');
