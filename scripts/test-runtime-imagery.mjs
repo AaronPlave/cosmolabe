@@ -34,7 +34,8 @@ try {
     await page.getByLabel('GetCapabilities URL').fill(url);
     await page.getByLabel('Search layers').fill(layer);
     await page.getByRole('button', { name: 'Find layers' }).click();
-    const picker = page.getByRole('dialog', { name: 'Add imagery' });
+    const picker = page.getByRole('dialog', { name: 'Add imagery for Earth', exact: true });
+    await assertOpaqueDialog(picker);
     await picker.getByRole('list', { name: 'Matching imagery layers' }).getByRole('button').first().click();
     await page.getByLabel('Date policy').selectOption('fixed');
     await page.getByLabel('UTC date').fill('2024-06-01');
@@ -71,7 +72,7 @@ try {
     assert.ok(changes.every(Boolean));
     assert.equal(await page.evaluate(id => window.cosmo.snapshot().includes(id), added.id), false);
     assert.equal(await picker.isVisible(), true, 'discovery stays open after adding a layer');
-    await picker.getByRole('button', { name: 'Close imagery browser' }).click();
+    await picker.getByRole('button', { name: 'Close', exact: true }).click();
     const top = await page.evaluate(() => window.cosmo.getImagery('Earth').layers.at(-1));
     const layerButton = page.getByRole('button', { name: `${added.name} details`, exact: true });
     const topButton = page.getByRole('button', { name: `${top.name} details`, exact: true });
@@ -92,8 +93,8 @@ try {
     await page.mouse.up();
     await page.waitForFunction(id => window.cosmo.getImagery('Earth').layers.at(-1).id === id, added.id);
     await layerButton.click();
-    const properties = page.getByRole('dialog', { name: 'Imagery layer properties' });
-    assert.equal(await properties.isVisible(), true);
+    const properties = page.getByRole('dialog', { name: added.name, exact: true });
+    await assertOpaqueDialog(properties);
     assert.equal(await properties.locator('details').evaluate(details => details.open), false);
     await properties.getByRole('button', { name: `Move ${added.name} down`, exact: true }).click();
     await page.waitForFunction(id => window.cosmo.getImagery('Earth').layers.at(-1).id !== id, added.id);
@@ -195,6 +196,16 @@ try {
 }
 
 
+async function assertOpaqueDialog(dialog) {
+  await dialog.waitFor();
+  const presentation = await dialog.evaluate(element => ({
+    background: getComputedStyle(element).backgroundColor,
+    component: element.dataset.slot,
+    overlay: element.parentElement.querySelector('[data-slot="dialog-overlay"]')?.dataset.state,
+  }));
+  assert.deepEqual(presentation, { background: 'rgb(12, 13, 16)', component: 'dialog-content', overlay: 'open' });
+}
+
 async function checkPlanetaryWmts() {
   // A 2×1 global equatorial matrix in metres, with northing first. The
   // scale and origin use the fixture's planetary radius, not Earth's.
@@ -249,7 +260,7 @@ async function checkPlanetaryWmts() {
   const section = page.locator('summary').filter({ hasText: /^Imagery/ }).first();
   if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
   await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: 'Add imagery' });
+  const picker = page.getByRole('dialog', { name: 'Add imagery for Mars', exact: true });
   await picker.getByLabel('GetCapabilities URL').fill(url);
   await picker.getByLabel('Source CRS', { exact: true }).fill(crs);
   await picker.getByLabel('Tile matrix set', { exact: true }).fill(matrixSet);
@@ -260,7 +271,9 @@ async function checkPlanetaryWmts() {
   await picker.getByRole('checkbox', { name: /source matches Mars/ }).check();
   await picker.getByRole('button', { name: 'Find layers' }).click();
   await picker.getByRole('button', { name: 'Mars planetary raster', exact: true }).click();
-  await picker.getByRole('button', { name: 'Close imagery browser' }).click();
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Add imagery');
   const added = await page.evaluate(async ({ url, registration }) => {
     const discovery = { kind: 'wmts', url, registration };
     const { products } = await window.cosmo.discoverImagery('Mars', discovery);

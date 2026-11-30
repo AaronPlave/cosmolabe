@@ -234,6 +234,7 @@
 
   function onKeydown(e: KeyboardEvent) {
     if (!ui.shortcuts) return;
+    if (workspaceNode().querySelector('[data-slot="dialog-content"][data-state="open"]') && !commandPaletteOpen) return;
     const binding = matchKeyBinding(e);
     if (binding?.id === 'search:open') {
       e.preventDefault();

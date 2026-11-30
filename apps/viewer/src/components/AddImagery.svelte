@@ -310,7 +310,7 @@
   fieldset { min-width: 0; }
   .registration { border-top: 1px solid var(--color-border); padding-top: 0.3rem; }
   input:not([type="checkbox"]), select, button {
-    border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-bg-secondary);
+    border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-control);
     color: var(--color-text-primary); padding: 0.22rem 0.35rem;
   }
   input:not([type="checkbox"]), select { display: block; width: 100%; margin-top: 0.15rem; }
