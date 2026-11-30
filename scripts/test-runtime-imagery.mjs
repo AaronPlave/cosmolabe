@@ -75,10 +75,20 @@ try {
     const top = await page.evaluate(() => window.cosmo.getImagery('Earth').layers.at(-1));
     const layerButton = page.getByRole('button', { name: `${added.name} details`, exact: true });
     const topButton = page.getByRole('button', { name: `${top.name} details`, exact: true });
+    const stack = page.getByRole('list', { name: 'Imagery layers, top first' });
+    // The inspector polls renderer state. Wait for the scripted move to reach the DOM before reading drag coordinates.
+    await stack.getByRole('button').first().and(topButton).waitFor();
     await layerButton.hover();
+    const from = await layerButton.boundingBox();
+    const to = await topButton.boundingBox();
+    assert.ok(from && to);
+    const y = from.y + from.height / 2;
+    const targetY = to.y + to.height / 2;
+    await page.mouse.move(from.x + 12, y);
     await page.mouse.down();
-    await topButton.hover({ position: { x: 12, y: 5 } });
-    await topButton.hover({ position: { x: 13, y: 5 } });
+    await page.mouse.move(from.x + 24, y, { steps: 4 });
+    await page.mouse.move(to.x + 24, targetY, { steps: 8 });
+    await page.mouse.move(to.x + 30, targetY, { steps: 3 });
     await page.mouse.up();
     await page.waitForFunction(id => window.cosmo.getImagery('Earth').layers.at(-1).id === id, added.id);
     await layerButton.click();

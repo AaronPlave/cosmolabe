@@ -61,5 +61,4 @@ export type {
   AgentTransport, AgentRequest, AgentResponse, AgentContent, AgentMessage, AgentStop, ScriptCancelSignal,
 } from '@cosmolabe/control';
 
-export type { ImageryProvider, ImageryProviderProduct } from '@cosmolabe/three';
-export type { ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from '@cosmolabe/control';
+export type { ImageryDiscovery, ImageryProduct, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from '@cosmolabe/control';

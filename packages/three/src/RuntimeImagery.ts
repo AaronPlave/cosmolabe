@@ -5,36 +5,11 @@ import { buildTileUrl, capabilitiesGrid, NORMALIZED_PLANETARY_WMTS } from './Vir
 import { mercatorLatitude, sourcePosition, xyzSourceGrid } from './surface/ProjectedImagery.js';
 import type { ImageryLayerInfo } from './ImageryLayers.js';
 
-import type { ImageryBounds as Bounds, ImageryDateSelection, ImageryMatrixChoice as MatrixChoice, ImageryDiscovery, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from '@cosmolabe/control';
-export type { ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from '@cosmolabe/control';
+import type { ImageryBounds as Bounds, ImageryMatrixChoice as MatrixChoice, ImageryDiscovery, ImageryProduct, ImageryProvider as ControlImageryProvider, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from '@cosmolabe/control';
+export type { ImageryDiscovery, ImageryProduct, ImageryProviderProduct, ImagerySelection, RuntimeImageryProvenance } from '@cosmolabe/control';
+export type ImageryProvider = ControlImageryProvider<AbortSignal>;
 
 type WmtsLayer = WMTSCapabilitiesResult['layers'][number];
-export interface ImageryProviderProduct {
-  id: string;
-  title: string;
-  description?: string | null;
-  attribution?: string | null;
-  license?: string | null;
-  bounds?: Bounds | null;
-  resolutionMeters?: number | null;
-  unavailable?: string | null;
-  timeSemantics?: 'acquisition' | 'valid';
-  illumination?: 'baked' | 'reflectance';
-  choices?: MatrixChoice[];
-  time?: ImageryProduct['time'];
-  dimensions?: ImageryProduct['dimensions'];
-}
-
-/** Trusted host code. Providers resolve raster imagery aligned to the selected body's fixed frame. */
-export interface ImageryProvider {
-  id: string;
-  label: string;
-  search(request: { body: string; query: string; limit: number; refresh: boolean; signal: AbortSignal }): Promise<readonly ImageryProviderProduct[]>;
-  resolve(request: { body: string; product: string; choice?: Pick<MatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection; signal: AbortSignal }): Promise<{
-    source: Exclude<ImagerySelection, { kind: 'provider' }>;
-    metadata: ImageryProviderProduct;
-  }>;
-}
 
 const MAX_CAPABILITIES_BYTES = 12 * 1024 * 1024;
 const MAX_SAMPLE_BYTES = 8 * 1024 * 1024;

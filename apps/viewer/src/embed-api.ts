@@ -6,8 +6,9 @@
 import type {
   CatalogJson, MissionActivity, MissionActivitySpec, MissionStateChange, MissionStateSource, SourceStatus,
 } from '@cosmolabe/core';
-import type { ImageryProvider } from '@cosmolabe/three';
-import type { AgentTools, AgentTransport, CapabilityTools, CapabilityToolsOptions, ViewerControl } from '@cosmolabe/control';
+import type { AgentTools, AgentTransport, CapabilityTools, CapabilityToolsOptions, ImageryProvider as ControlImageryProvider, ViewerControl } from '@cosmolabe/control';
+
+export type ImageryProvider = ControlImageryProvider<AbortSignal>;
 
 /** Major workspace features a host can leave out. All on in the standalone app. */
 export interface WorkspaceUi {
