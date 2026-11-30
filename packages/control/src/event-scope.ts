@@ -51,7 +51,19 @@ function subjects(text: string, objects: readonly string[]): string[] {
   }).sort((a, b) => a.at - b.at).map(x => x.object);
 }
 
-const DATES = /\b\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?/gi;
+const DATES = /\b\d{4}-\d\d-\d\d(?:(?:T|\s+(?:at\s+)?)\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d|\s+UTC)?)?/gi;
+const DATE_PREFIX = new RegExp(`^${DATES.source}`, 'i');
+
+function suppliedDates(text: string): number[] {
+  return [...text.matchAll(DATES)].map(match => {
+    const date = match[0].slice(0, 10);
+    const canonical = new Date(date);
+    if (!Number.isFinite(canonical.valueOf()) || canonical.toISOString().slice(0, 10) !== date) return NaN;
+    const time = match[0].slice(10).replace(/^(?:T|\s+(?:at\s+)?)/i, '').replace(/\s+UTC$/i, 'Z');
+    if (/^\s+(?:\d|(?:am|pm)\b)/i.test(text.slice(match.index + match[0].length))) return NaN;
+    return etFromCalendarString(time ? `${date}T${time.replace(/^(\d):/, '0$1:')}` : date);
+  });
+}
 const PHASE = /\b(after|before|during|following|prior to|since)\s+(.+)/i;
 const MAXIMUM = /\b(?:farthest|furthest|greatest|maximum|max|apoapsis|apogee)\b/i;
 const MINIMUM = /\b(?:closest|nearest|smallest|minimum|min|periapsis|perigee)\b/i;
@@ -59,9 +71,9 @@ const RANGE = /\b(?:distance|range|away|approach|from|to)\b/i;
 const OTHER_METRIC = /\b(?:height|altitude|clearance|duration|speed|velocity|range[- ]rate)\b/i;
 
 export function readScope(prompt: string, objects: readonly string[], prior?: Intent): Intent | undefined {
-  const dates = [...prompt.matchAll(DATES)].map(m => etFromCalendarString(m[0]));
+  const dates = suppliedDates(prompt);
   const use = /^(?:(?:yes|okay|ok)[, ]+)?(?:please\s+)?(?:use|start (?:at|from)|end at)\b/i.test(prompt);
-  if (prior && (use || new RegExp(`^${DATES.source}`, 'i').test(prompt)) && dates.length && !PHASE.test(prompt)) {
+  if (prior && (use || DATE_PREFIX.test(prompt)) && dates.length && !PHASE.test(prompt)) {
     const proxy = /\b(?:instead|proxy|observed|encounter|flyby|periapsis)\b/i.test(prompt) ? prompt : undefined;
     return { ...prior, override: { dates, proxy } };
   }
@@ -84,8 +96,8 @@ export function readScope(prompt: string, objects: readonly string[], prior?: In
   const clause = phase[2].split(/[,;?!]/)[0];
   const nextBoundary = /\b(until|through|before|after|during)\s+/i.exec(clause)?.[1]?.toLowerCase();
   const label = clause.split(/[,;?!]|\s+(?:and show|and tell|please|until|through|before|after|during)\b/i)[0].trim().replace(/\.$/, '');
-  const phaseDates = [...clause.matchAll(DATES)].map(m => etFromCalendarString(m[0]));
-  const explicitDate = new RegExp(`^${DATES.source}`, 'i').test(label);
+  const phaseDates = suppliedDates(clause);
+  const explicitDate = DATE_PREFIX.test(label);
   const unsupportedCompound = !!nextBoundary && (!explicitDate || phaseDates.length !== 2 || !['through', 'until', 'before'].includes(nextBoundary) || relation === 'before' || relation === 'prior to');
   const pair = subjects(prompt.slice(0, phase.index), objects);
   const direction = relation === 'following' || relation === 'since' ? 'after' : relation === 'prior to' ? 'before' : relation as Intent['relation'];
@@ -130,7 +142,7 @@ export function planScope(intent: Intent, context?: EventScopeContext): EventSco
   const dates = supplied?.dates ?? [];
   const after = intent.relation === 'after', before = intent.relation === 'before';
   const start = before && dates.length < 2 ? undefined : edge(activity ? (after ? activity.end : activity.start) : dates[0]);
-  const end = after && dates.length < 2 ? undefined : edge(activity ? activity.start : dates.at(-1) ?? NaN);
+  const end = after && dates.length < 2 ? undefined : edge(activity ? (before ? activity.start : activity.end) : dates.at(-1) ?? NaN);
   if (supplied && (dates.length > 2 || intent.relation === 'during' && dates.length !== 2) || (!before && !Number.isFinite(start?.et)) || (!after && !Number.isFinite(end?.et))) {
     return unresolved(`What UTC ${intent.relation === 'during' ? 'start and end times' : 'time'} should I use for **${intent.phase}**?`);
   }
@@ -212,7 +224,7 @@ export function scopeAnswer(scope: EventScope): string {
   const boundary = bounds.start.kind === 'loaded-coverage' ? bounds.end : bounds.start;
   const qualification = boundary.kind === 'accepted-proxy'
     ? `I used the alternative date you approved for “${intent.phase}”. The result applies to that alternative interval.`
-    : boundary.kind === 'user-supplied' ? (new RegExp(`^${DATES.source}`, 'i').test(intent.phase)
+    : boundary.kind === 'user-supplied' ? (DATE_PREFIX.test(intent.phase)
       ? 'I used the dates you specified.' : `I used your supplied time for “${intent.phase}”. Its mission timing is unverified.`)
       : `The loaded activity record supplies the boundary for “${intent.phase}”.`;
   const location = result.location === 'interval-boundary' ? ' That was at a search-window boundary.'

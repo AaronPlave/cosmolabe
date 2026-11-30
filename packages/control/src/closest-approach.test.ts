@@ -448,11 +448,30 @@ describe('Ask scientific scope before navigation', () => {
     tools.dispose();
   });
 
+  it('uses both edges of a sourced phase for during and leaves the clock alone for a read-only question', async () => {
+    const host = fixture();
+    const source = 'Reviewed cruise report';
+    host.listActivities = () => [{ id: 'cruise', name: 'Cruise', kind: 'phase', vehicle: 'Cassini', body: 'Titan',
+      start: 20, end: 80, temporality: 'interval', provenance: { source, authority: 'observed', timing: 'exact', version: '1', limitations: 'Fixture' } }];
+    const tools = createCapabilityTools(host, { surface: 'fixed', allowAuthoring: true, metadata: { publicValue: value => value === source } });
+    const before = host.getTime();
+    const run = await runAgent({ tools, prompt: 'When was Cassini farthest from Titan during cruise?',
+      transport: model(batch(tool('checkGoal', { require: [] }), tool('findClosestApproach', { ...intervalRequest, start: 20, end: 80, extremum: 'farthest', present: false }))),
+    });
+    expect(run.result.eventScope).toMatchObject({ status: 'matched', bounds: {
+      start: { kind: 'sourced-phase', et: 20 }, end: { kind: 'sourced-phase', et: 80 },
+    }, result: { selectedAtEpoch: false, windows: [{ start: 20, end: 80 }] } });
+    expect(vi.mocked(host.upsertEventQuery!).mock.calls[0][0].query.window).toEqual({ start: 20, end: 80 });
+    expect(host.getTime()).toBe(before);
+    expect(host.presentEventResult).not.toHaveBeenCalled();
+    tools.dispose();
+  });
+
   it('distinguishes an explicitly approved alternative date from a sourced phase', async () => {
     const host = fixture();
     const tools = createCapabilityTools(host, { surface: 'fixed', allowAuthoring: true });
     const first = await runAgent({ tools, prompt: 'show me when Cassini was farthest from Titan after landing', transport: model(reply('I will substitute a date.')) });
-    const second = await runAgent({ tools, history: first.messages, prompt: 'Use 2000-01-01T11:58:55.816Z as a proxy instead.', transport: model(
+    const second = await runAgent({ tools, history: first.messages, prompt: 'Use 2000-01-01 at 11:58:55.816 UTC as a proxy instead.', transport: model(
       batch(goal, tool('findClosestApproach', { ...intervalRequest, extremum: 'farthest' })), reply('This proves when it landed.'),
     ) });
     expect(second.result.eventScope).toMatchObject({ status: 'matched', bounds: { start: { kind: 'accepted-proxy', et: 0 } } });
