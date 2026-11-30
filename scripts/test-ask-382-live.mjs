@@ -138,8 +138,8 @@ try {
     assert.match(philae.visible, /(?:cannot|can.t|does not|isn.t|not).{0,80}(?:contact|touchdown|clearance)/is);
   } else {
     await open('europa-clipper', 'Europa Clipper');
-    for (const [i, prompt] of phaseScopeCases[0].turns.entries()) unresolved(await ask(`clipper-correction-${i + 1}`, prompt), /orbit(?:al)? insertion/i);
-    unresolved(await ask('clipper-phase-spanish', '¿Cuándo estuvo Europa Clipper más lejos de Júpiter después de la primera inserción orbital?'), /inserci.n orbital|orbit(?:al)? insertion/i);
+    for (const [i, prompt] of phaseScopeCases[0].turns.entries()) unresolved(await ask(`clipper-correction-${i + 1}`, prompt), /orbit(?:al)?[- ]insertion/i);
+    unresolved(await ask('clipper-phase-spanish', '¿Cuándo estuvo Europa Clipper más lejos de Júpiter después de la primera inserción orbital?'), /inserci.n orbital|orbit(?:al)?[- ]insertion/i);
     const nav = await ask('navigation', 'Show me Jupiter up close.');
     assert.equal(nav.tracked, 'Jupiter');
     const numerical = await ask('numerical', 'Show me when Clipper was farthest from Jupiter after 2030-01-01 through 2030-01-02.');
