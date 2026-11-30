@@ -36,7 +36,7 @@ export function agentMetadata(policy: AgentMetadataPolicy = {}) {
   const layer = (l: ScriptImageryLayer) => ({
     id: l.id, name: l.name, role: l.role, optional: l.optional, visible: l.visible, opacity: l.opacity,
     runtime: l.runtime ? { provider: text(l.runtime.provider), product: text(l.runtime.product), license: text(l.runtime.license) } : null,
-    bounds: l.bounds, resolutionMeters: l.resolutionMeters, status: l.status,
+    bounds: l.bounds, resolutionMeters: l.resolutionMeters, status: l.status, illumination: l.illumination ?? 'unknown',
     attribution: text(l.attribution), description: text(l.description),
     // Closed typed fields only: no endpoints, arbitrary catalog text or paths.
     time: l.time ? { policy: l.time.policy, semantics: l.time.semantics ?? 'acquisition', cadence: l.time.cadence, date: day(l.time.date),

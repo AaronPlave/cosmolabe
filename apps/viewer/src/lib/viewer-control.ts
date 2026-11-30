@@ -189,7 +189,7 @@ function scriptImagery(bm: BodyMesh): ScriptImagery {
       id: l.id, runtime: l.runtime, name: l.name, attribution: l.attribution, description: l.description,
       role: l.role, optional: l.optional, visible: l.visible, opacity: l.opacity,
       bounds: l.bounds ? [...l.bounds] as [number, number, number, number] : null,
-      resolutionMeters: l.resolutionMeters, source: { ...l.source }, status: l.status,
+      resolutionMeters: l.resolutionMeters, illumination: l.illumination, source: { ...l.source }, status: l.status,
       ...(l.temporal ? { time: {
         policy: l.temporal.policy, cadence: l.temporal.cadence, semantics: l.temporal.semantics, date: l.temporal.date,
         requestedDate: l.temporal.requestedDate, state: l.temporal.state, offsetDays: l.temporal.offsetDays, pending: l.temporal.pending,

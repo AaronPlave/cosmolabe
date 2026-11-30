@@ -69,6 +69,33 @@ describe('runtime imagery discovery and validation', () => {
     imagery.dispose();
   });
 
+  it.each(['xyz', 'tms'] as const)('probes a regional %s source at its first available zoom', async kind => {
+    const fetch = vi.fn(async (url: string) => url.includes('/5/') ? bitmap() : new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    const { imagery, add } = fixture();
+    const bounds: [number, number, number, number] = [10, 50, 12, 52];
+    await expect(imagery.add('Mars', { ...template, kind, bounds })).rejects.toThrow('HTTP 404');
+    await expect(imagery.add('Mars', { ...template, kind, bounds, minZoom: 12 })).rejects.toThrow('Invalid imagery levels');
+    await imagery.add('Mars', { ...template, kind, bounds, minZoom: 5 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenLastCalledWith(`https://tiles.example/5/33/${kind === 'xyz' ? 6 : 25}.png`, expect.anything());
+    expect(add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: kind, minZoom: 5, bounds }), expect.anything(), undefined);
+    imagery.dispose();
+  });
+
+  it('discards provider discovery that finishes after the scene changes', async () => {
+    const { imagery } = fixture();
+    const search = deferred<{ id: string; title: string }[]>();
+    const run = vi.fn((_request: { signal: AbortSignal }) => search.promise);
+    imagery.register({ id: 'late', label: 'Late', search: run, resolve: vi.fn() });
+    const pending = imagery.discover('Mars', { kind: 'provider', provider: 'late' });
+    const signal = run.mock.lastCall?.[0]?.signal;
+    imagery.dispose();
+    search.resolve([{ id: 'stale', title: 'Stale' }]);
+    await expect(pending).rejects.toThrow(/aborted/i);
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('retires a pending probe on scene disposal and rejects a concurrent addition', async () => {
     const fetch = vi.fn((_url: string, { signal }: RequestInit) => new Promise<Response>((_resolve, reject) => {
       signal!.addEventListener('abort', () => reject(signal!.reason));
@@ -104,13 +131,13 @@ describe('runtime imagery discovery and validation', () => {
     const fetch = vi.fn(async () => bitmap());
     vi.stubGlobal('fetch', fetch);
     const { imagery, add } = fixture();
-    const metadata = { id: 'ctx', title: 'CTX mosaic', attribution: 'Provider credits', license: 'Provider license' };
+    const metadata = { id: 'ctx', title: 'CTX mosaic', attribution: 'Provider credits', license: 'Provider license', illumination: 'baked' as const };
     const resolve = vi.fn(async () => ({ source: template, metadata }));
     const search = vi.fn(async () => [metadata]);
     const source = { kind: 'provider', provider: 'host-provider' } as const;
     const unregister = imagery.register({ id: source.provider, label: 'Host provider', search, resolve });
     const initial = await imagery.discover('Mars', source);
-    expect(initial.products[0]).toMatchObject(metadata);
+    expect(initial.products[0]).toMatchObject({ id: metadata.id, title: metadata.title, attribution: metadata.attribution, license: metadata.license });
     initial.products[0].title = 'Changed by caller';
     expect((await imagery.discover('Mars', source)).products[0].title).toBe(metadata.title);
     expect(search).toHaveBeenCalledTimes(1);
@@ -119,7 +146,7 @@ describe('runtime imagery discovery and validation', () => {
     expect(resolve).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     await imagery.add('Mars', { kind: 'provider', provider: 'host-provider', product: 'ctx' });
-    expect(add).toHaveBeenCalledWith(expect.objectContaining({ attribution: metadata.attribution }),
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ attribution: metadata.attribution, illumination: 'baked' }),
       { provider: 'host-provider', product: 'ctx', license: metadata.license }, undefined);
     unregister();
     expect(imagery.listProviders()).toEqual([]);

@@ -347,6 +347,8 @@ export interface ScriptImageryLayer {
   readonly bounds: readonly [number, number, number, number] | null;
   /** Native ground resolution in m/px as the provider advertises it; null when unstated. */
   readonly resolutionMeters: number | null;
+  /** The provider's illumination declaration for the raster, independent of any date. */
+  readonly illumination?: 'baked' | 'reflectance' | 'unknown';
   /**
    * Present only for time-indexed imagery: which observation (acquisition) day
    * the layer depicts, which is not the simulation epoch. `date` is the day on
@@ -381,6 +383,8 @@ export interface ScriptImageryLayer {
     /** The service's layer identifier; null when the catalog gives none. */
     readonly layer: string | null;
     readonly tileMatrixSet: string | null;
+    readonly crs?: string;
+    readonly frame?: string;
   };
   /** Request outcome so far this session: none yet, all good, some tiles failed, or the source failed. */
   readonly status: 'idle' | 'ok' | 'partial' | 'failed';

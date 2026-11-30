@@ -10,9 +10,7 @@
    * which are on, their opacity and order. The settings are transient, scoped
    * to the body in this catalog session; the catalog sets the defaults.
    *
-   * Rows stay one line plus provenance; opacity, order and the numbers behind
-   * the status sit behind each row's expander. A badge appears only when it
-   * explains why an enabled layer is not showing, or showing worse than it can.
+   * The stack and the dialogs share the same live layer state.
    *
    * A selected rover or spacecraft shows its parent's imagery, since that is
    * the surface it sits on. The Surface layers panel passes `bodyName` to show
@@ -21,7 +19,7 @@
   import AddImagery from './AddImagery.svelte';
   import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
   import type { BodyMesh, ImageryLayerInfo, ImageryLayerTime, ImageryTimePolicy, SurfaceTransitionState } from '@cosmolabe/three';
-  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Crosshair, Lock } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, Crosshair, Lock, X } from 'lucide-svelte';
 
   interface Props {
     /** A specific body, instead of following the selection. */
@@ -35,13 +33,21 @@
   let open = $state(startOpen || rememberedOpen);
   $effect(() => { rememberedOpen = open; });
 
-  /** Layers whose details are expanded, by id. */
-  let adding = $state(false);
-  let expanded = $state(new Set<string>());
-  function toggleExpanded(id: string) {
-    const next = new Set(expanded);
-    if (!next.delete(id)) next.add(id);
-    expanded = next;
+  let view = $state<{ key: string; layer?: string } | null>(null);
+  let dialog = $state<HTMLDialogElement>();
+  let dragging = $state<string | null>(null);
+  function close() {
+    dialog?.close();
+    view = null;
+  }
+
+  function drop(event: DragEvent, layer: ImageryLayerInfo) {
+    event.preventDefault();
+    if (!surface || !dragging || layer.role === 'base') return;
+    const index = surface.layers.findIndex(item => item.id === layer.id);
+    moveImageryLayer(surface.body, dragging, index);
+    dragging = null;
+    rev++;
   }
 
   /** Bumped by every change made here, so the list refreshes without waiting for the poll. */
@@ -51,6 +57,7 @@
 
   interface Surface {
     body: string;
+    frame: string;
     layers: ImageryLayerInfo[];
     state: SurfaceTransitionState | null;
     imageryOnly: boolean;
@@ -68,11 +75,22 @@
     if (!bm || (!bm.runtimeImageryTarget && bm.imageryLayers.length === 0)) return null;
     return {
       body: bm.body.name,
+      frame: bm.bodyFixedFrame,
       layers: bm.imageryLayers,
       state: bm.surfaceTransitionState,
       imageryOnly: bm.isImageryOnlySurface,
       canAdd: !!bm.runtimeImageryTarget,
     };
+  });
+
+  let context = $derived(JSON.stringify([sceneId(), bodyName ?? vs.selectedBodyName, surface?.body]));
+  let active = $derived(view?.key === context ? view : null);
+  let selectedLayer = $derived(surface?.layers.find(layer => layer.id === active?.layer));
+
+  $effect(() => { if (view && view.key !== context) view = null; });
+
+  $effect(() => {
+    if (dialog && !dialog.open && active && (!active.layer || selectedLayer)) dialog.showModal();
   });
 
   /** Top of the stack first, as layer lists usually read. */
@@ -220,12 +238,6 @@
     return `${(m / 1000).toFixed(1)} km/px`;
   }
 
-  /** The one-line provenance under the name. */
-  function provenance(layer: ImageryLayerInfo): string {
-    const parts = [layer.role === 'base' ? 'Base' : '', layer.attribution];
-    if (layer.resolutionMeters != null) parts.push(formatResolution(layer.resolutionMeters));
-    return parts.filter(Boolean).join(' · ');
-  }
 </script>
 
 {#if surface}
@@ -238,166 +250,193 @@
       {surface.imageryOnly ? 'Surface imagery' : 'Draped on terrain'}{#if surface.state}&nbsp;&middot; {STATE_LABEL[surface.state]}{/if}
     </div>
     {#if surface.canAdd}
-      <button type="button" class="order-button" aria-expanded={adding} onclick={() => adding = !adding}>{adding ? 'Close imagery search' : 'Add imagery'}</button>
-      {#if adding && open}
-        {#key `${sceneId()}/${surface.body}`}
-          <div class="ui-meta"><AddImagery body={surface.body} onadd={() => rev++} /></div>
-        {/key}
-      {/if}
+      <button type="button" class="order-button" onclick={() => view = { key: context }}>Add imagery</button>
     {/if}
     <ul class="flex flex-col" aria-label="Imagery layers, top first">
-      {#each topFirst as layer, i (layer.id)}
+      {#each topFirst as layer (layer.id)}
         {@const b = badge(layer, surface)}
-        {@const stackIndex = surface.layers.length - 1 - i}
-        {@const isOpen = expanded.has(layer.id)}
         <li
           class="layer"
           class:off={!layer.visible}
           onmouseenter={() => layer.bounds && highlight(layer)}
           onmouseleave={() => highlight(null)}
+          ondragover={(event) => {
+            if (!dragging || layer.role === 'base') return;
+            event.preventDefault();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+          }}
+          ondrop={(event) => drop(event, layer)}
         >
           <div class="flex items-center gap-1">
             {#if layer.optional}
-              <input
-                type="checkbox"
-                class="layer-toggle"
-                checked={layer.visible}
-                title={layer.visible ? 'Hide layer' : 'Show layer'}
-                aria-label="Show {layer.name}"
-                onchange={(e) => setVisible(layer, (e.target as HTMLInputElement).checked)}
-              />
+              <input type="checkbox" class="layer-toggle" checked={layer.visible}
+                aria-label="Show {layer.name}" onchange={(event) => setVisible(layer, event.currentTarget.checked)} />
             {:else}
-              <span class="layer-lock" title="Base layer — always shown" aria-label="Base layer, always shown" role="img">
+              <span class="layer-lock" title="Base layer, always shown" aria-label="Base layer, always shown" role="img">
                 <Lock size={11} />
               </span>
             {/if}
-            <span class="layer-name ui-body text-text-primary" title={layer.description ?? layer.name}>{layer.name}</span>
+            <button type="button" class="layer-name ui-body text-text-primary" title={layer.name}
+              aria-label="{layer.name} details" aria-haspopup="dialog"
+              draggable={layer.role === 'overlay'}
+              ondragstart={(event) => {
+                dragging = layer.id;
+                if (event.dataTransfer) {
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', layer.id);
+                }
+              }}
+              ondragend={() => dragging = null}
+              onclick={() => { highlight(null); view = { key: context, layer: layer.id }; }}>{layer.name}</button>
             {#if b}
               <span class="badge" data-tone={b.tone} title={b.title}>{b.text}</span>
             {/if}
-            {#if layer.bounds}
-              {@const bounds = layer.bounds}
-              <button class="layer-action" onclick={() => flyToRegion(surface.body, bounds, layer.latitudeConvention)} title="Fly to this layer" aria-label="Fly to {layer.name}">
-                <Crosshair size={13} />
-              </button>
-            {/if}
-            <button
-              class="layer-action"
-              onclick={() => toggleExpanded(layer.id)}
-              title={isOpen ? 'Hide details' : 'Opacity, order and details'}
-              aria-label="{layer.name} details"
-              aria-expanded={isOpen}
-            >
-              {#if isOpen}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}
-            </button>
           </div>
-          <div class="ui-meta layer-indent layer-provenance">{provenance(layer)}</div>
-          {#if layer.temporal}
-            <!-- The acquisition day is the one fact that says which epoch the pixels depict, so it is never truncated. -->
-            <div class="ui-meta layer-indent layer-day" class:muted={layer.temporal.date === null || !layer.visible}>{layer.visible ? timeSummary(layer.temporal) : 'Off'}</div>
-          {/if}
-          {#if isOpen}
-            <div class="layer-indent layer-details ui-meta">
-              {#if layer.description}<div class="text-text-secondary">{layer.description}</div>{/if}
-              {#if layer.role === 'overlay'}
-                <label class="flex items-center gap-2">
-                  <span class="w-12">Opacity</span>
-                  <input
-                    type="range"
-                    class="opacity-slider flex-1 min-w-0"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={layer.opacity}
-                    disabled={!layer.visible}
-                    aria-label="{layer.name} opacity"
-                    oninput={(e) => setOpacity(layer, Number((e.target as HTMLInputElement).value))}
-                  />
-                  <span class="ui-readout text-text-secondary w-10 text-right">{Math.round(layer.opacity * 100)}%</span>
-                </label>
-                <div class="flex items-center gap-2" role="group" aria-label="Reorder {layer.name}">
-                  <span class="w-12">Order</span>
-                  <button class="order-button" disabled={stackIndex >= surface.layers.length - 1} onclick={() => move(layer, true)} aria-label="Move {layer.name} up">
-                    <ArrowUp size={12} /> Raise
-                  </button>
-                  <button class="order-button" disabled={stackIndex <= (surface.layers[0]?.role === 'base' ? 1 : 0)} onclick={() => move(layer, false)} aria-label="Move {layer.name} down">
-                    <ArrowDown size={12} /> Lower
-                  </button>
-                </div>
-              {/if}
-              {#if layer.runtime}
-                <button class="order-button" onclick={() => { removeImagery(surface.body, layer.id); rev++; }} aria-label="Remove {layer.name}">Remove layer</button>
-              {/if}
-              {#if layer.temporal}
-                {@const t = layer.temporal}
-                <div class="layer-time flex flex-col gap-1" role="group" aria-label="{layer.name} observation date">
-                  <label class="flex items-center gap-2">
-                    <span class="w-12">Date</span>
-                    <select
-                      class="time-select flex-1 min-w-0"
-                      value={t.policy}
-                      disabled={t.policies.length < 2}
-                      aria-label="{layer.name} date mode"
-                      onchange={(e) => setPolicy(layer, (e.target as HTMLSelectElement).value as ImageryTimePolicy)}
-                    >
-                      {#each t.policies as p (p)}<option value={p}>{POLICY_LABEL[p]}</option>{/each}
-                    </select>
-                  </label>
-                  {#if t.policy === 'fixed' && layer.role === 'overlay'}
-                    <label class="flex items-center gap-2">
-                      <span class="w-12">Day</span>
-                      <input
-                        type="date"
-                        class="time-select flex-1 min-w-0"
-                        value={t.date ?? t.requestedDate ?? ''}
-                        min={t.range.start ?? undefined}
-                        max={t.range.end ?? undefined}
-                        aria-label="{layer.name} observation date, UTC"
-                        onchange={(e) => setDate(layer, (e.target as HTMLInputElement).value)}
-                      />
-                    </label>
-                  {/if}
-                  <div class="text-text-secondary">
-                    {#if !layer.visible}Layer is off; it does not follow time{:else if t.date}Selected service day {t.date} (UTC){:else}Showing no imagery{/if}{#if t.pending}; {t.pendingDate ? `loading ${t.pendingDate}` : 'about to show nothing'}…{/if}
-                  </div>
-                  {#if t.policy === 'follow-simulation' && t.requestedDate && t.requestedDate !== t.date}
-                    <div class="text-text-secondary">Simulation day {t.requestedDate}{#if t.date}; nearest available day shown{/if}</div>
-                  {/if}
-                  <div class="text-text-secondary">
-                    {t.semantics === 'unspecified' ? 'The source did not specify what the date represents.' : t.semantics === 'acquisition' ? 'Acquisition date in UTC.' : 'Validity date in UTC.'}
-                  </div>
-                </div>
-              {/if}
-              <dl class="layer-facts">
-                {#if layer.temporal}
-                  <dt>Cadence</dt><dd>{layer.temporal.cadence === 'day' ? 'Daily (UTC)' : layer.temporal.cadence}</dd>
-                  <dt>Available</dt><dd>{layer.temporal.range.start ?? 'unknown'} – {layer.temporal.range.end ?? 'present'}{#if layer.temporal.range.source === 'provider'} (from provider){/if}</dd>
-                  {#if layer.temporal.switches > 0}<dt>Date changes</dt><dd>{layer.temporal.switches}</dd>{/if}
-                {/if}
-                <dt>Coverage</dt><dd>{layer.bounds ? formatBounds(layer.bounds) : layer.runtime ? 'Unspecified' : 'Global'}</dd>
-                {#if layer.runtime?.license}<dt>License</dt><dd>{layer.runtime.license}</dd>{/if}
-                {#if layer.resolutionMeters != null}
-                  <dt>Source resolution</dt><dd>{formatResolution(layer.resolutionMeters)}</dd>
-                {/if}
-                {#if layer.illumination}
-                  <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance: lit by the simulated Sun' : layer.illumination === 'baked' ? 'Shading baked in: shown as-is where this layer draws, never lit by the Sun a second time (only the night side darkens)' : 'Not declared: lit by the simulated Sun (legacy), not asserted physical'}</dd>
-                {/if}
-                {#if layer.metersPerPixel != null}
-                  <dt>Available tile resolution</dt><dd>~{formatResolution(layer.metersPerPixel)} at zoom {layer.maxLevel}{#if layer.minZoom > 0}, from zoom {layer.minZoom}{/if}</dd>
-                {/if}
-                {#if layer.view?.zoomLevel != null}
-                  <dt>In view</dt><dd>zoom {layer.view.zoomLevel}{#if layer.view.degradedTiles}, {plural(layer.view.degradedTiles, 'tile')} from coarser data{/if}{#if layer.view.missingTiles}, {plural(layer.view.missingTiles, 'tile')} missing{/if}</dd>
-                {/if}
-                {#if layer.requests > 0}
-                  <dt>Session</dt><dd>{plural(layer.requests, 'request')}{#if layer.failedTiles}, {layer.failedTiles} failed{/if}</dd>
-                {/if}
-              </dl>
-            </div>
+          {#if layer.temporal && layer.visible}
+            <div class="ui-meta layer-indent layer-day" class:muted={layer.temporal.date === null}>{timeSummary(layer.temporal)}</div>
           {/if}
         </li>
       {/each}
     </ul>
   </details>
+
+  {#if active && (!active.layer || selectedLayer)}
+    {#key active}
+      <dialog bind:this={dialog} aria-label={selectedLayer ? 'Imagery layer properties' : 'Add imagery'} onclose={() => view = null}>
+        <header class="dialog-heading">
+          <h2>{selectedLayer?.name ?? `Add imagery for ${surface.body}`}</h2>
+          <button class="layer-action" type="button" onclick={close} aria-label={selectedLayer ? 'Close layer properties' : 'Close imagery browser'}>
+            <X size={16} />
+          </button>
+        </header>
+        {#if !active.layer}
+          <div class="ui-meta"><AddImagery body={surface.body} frame={surface.frame} onadd={() => rev++} /></div>
+        {:else if selectedLayer}
+          {@const layer = selectedLayer}
+          {@const stackIndex = surface.layers.findIndex(item => item.id === layer.id)}
+          <div class="layer-details ui-meta">
+            {#if layer.optional}
+              <label class="flex items-center gap-2">
+                <input type="checkbox" checked={layer.visible} onchange={(event) => setVisible(layer, event.currentTarget.checked)} />
+                Visible
+              </label>
+            {/if}
+            {#if layer.description}<div class="text-text-secondary">{layer.description}</div>{/if}
+            {#if layer.role === 'overlay'}
+              <label class="flex items-center gap-2">
+                <span class="w-12">Opacity</span>
+                <input
+                  type="range"
+                  class="opacity-slider flex-1 min-w-0"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={layer.opacity}
+                  disabled={!layer.visible}
+                  aria-label="{layer.name} opacity"
+                  oninput={(e) => setOpacity(layer, Number((e.target as HTMLInputElement).value))}
+                />
+                <span class="ui-readout text-text-secondary w-10 text-right">{Math.round(layer.opacity * 100)}%</span>
+              </label>
+              <div class="flex items-center gap-2" role="group" aria-label="Reorder {layer.name}">
+                <span class="w-12">Order</span>
+                <button class="order-button" disabled={stackIndex >= surface.layers.length - 1} onclick={() => move(layer, true)} aria-label="Move {layer.name} up">
+                  <ArrowUp size={12} /> Raise
+                </button>
+                <button class="order-button" disabled={stackIndex <= (surface.layers[0]?.role === 'base' ? 1 : 0)} onclick={() => move(layer, false)} aria-label="Move {layer.name} down">
+                  <ArrowDown size={12} /> Lower
+                </button>
+              </div>
+            {/if}
+            {#if layer.runtime}
+              <button class="order-button" onclick={() => { removeImagery(surface.body, layer.id); rev++; close(); }} aria-label="Remove {layer.name}">Remove layer</button>
+            {/if}
+            {#if layer.temporal}
+              {@const t = layer.temporal}
+              <div class="layer-time flex flex-col gap-1" role="group" aria-label="{layer.name} observation date">
+                <label class="flex items-center gap-2">
+                  <span class="w-12">Date</span>
+                  <select
+                    class="time-select flex-1 min-w-0"
+                    value={t.policy}
+                    disabled={t.policies.length < 2}
+                    aria-label="{layer.name} date mode"
+                    onchange={(e) => setPolicy(layer, (e.target as HTMLSelectElement).value as ImageryTimePolicy)}
+                  >
+                    {#each t.policies as p (p)}<option value={p}>{POLICY_LABEL[p]}</option>{/each}
+                  </select>
+                </label>
+                {#if t.policy === 'fixed' && layer.role === 'overlay'}
+                  <label class="flex items-center gap-2">
+                    <span class="w-12">Day</span>
+                    <input
+                      type="date"
+                      class="time-select flex-1 min-w-0"
+                      value={t.date ?? t.requestedDate ?? ''}
+                      min={t.range.start ?? undefined}
+                      max={t.range.end ?? undefined}
+                      aria-label="{layer.name} observation date, UTC"
+                      onchange={(e) => setDate(layer, (e.target as HTMLInputElement).value)}
+                    />
+                  </label>
+                {/if}
+                <div class="text-text-secondary">
+                  {#if !layer.visible}Layer is off; it does not follow time{:else if t.date}Selected service day {t.date} (UTC){:else}Showing no imagery{/if}{#if t.pending}; {t.pendingDate ? `loading ${t.pendingDate}` : 'about to show nothing'}…{/if}
+                </div>
+                {#if t.policy === 'follow-simulation' && t.requestedDate && t.requestedDate !== t.date}
+                  <div class="text-text-secondary">Simulation day {t.requestedDate}{#if t.date}; nearest available day shown{/if}</div>
+                {/if}
+                <div class="text-text-secondary">
+                  {t.semantics === 'unspecified' ? 'The source did not specify what the date represents.' : t.semantics === 'acquisition' ? 'Acquisition date in UTC.' : 'Validity date in UTC.'}
+                </div>
+              </div>
+            {/if}
+            <dl class="layer-facts">
+              {#if layer.temporal}
+                <dt>Cadence</dt><dd>{layer.temporal.cadence === 'day' ? 'Daily (UTC)' : layer.temporal.cadence}</dd>
+                <dt>Available</dt><dd>{layer.temporal.range.start ?? 'unknown'} – {layer.temporal.range.end ?? 'present'}{#if layer.temporal.range.source === 'provider'} (from provider){/if}</dd>
+              {/if}
+              {#if layer.attribution || layer.source.endpoint}
+                <dt>Source</dt><dd>{layer.attribution || layer.source.endpoint}</dd>
+              {/if}
+              {#if layer.source.layer}<dt>Product</dt><dd>{layer.source.layer}</dd>{/if}
+              {#if layer.source.crs}<dt>Source CRS</dt><dd>{layer.source.crs}</dd>{/if}
+              {#if layer.source.frame}<dt>Fixed frame</dt><dd>{layer.source.frame}</dd>{/if}
+              <dt>Coverage</dt><dd>{layer.bounds ? formatBounds(layer.bounds) : layer.runtime ? 'Unspecified' : 'Global'}</dd>
+              {#if layer.runtime?.license}<dt>License</dt><dd>{layer.runtime.license}</dd>{/if}
+              {#if layer.resolutionMeters != null}
+                <dt>Source resolution</dt><dd>{formatResolution(layer.resolutionMeters)}</dd>
+              {/if}
+              {#if layer.illumination}
+                <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance: lit by the simulated Sun' : layer.illumination === 'baked' ? 'Shading baked in: shown as-is where this layer draws, never lit by the Sun a second time (only the night side darkens)' : 'Not declared: lit by the simulated Sun (legacy), not asserted physical'}</dd>
+              {/if}
+              {#if layer.metersPerPixel != null}
+                <dt>Available tile resolution</dt><dd>~{formatResolution(layer.metersPerPixel)} at zoom {layer.maxLevel}{#if layer.minZoom > 0}, from zoom {layer.minZoom}{/if}</dd>
+              {/if}
+            </dl>
+            {#if layer.bounds}
+              {@const bounds = layer.bounds}
+              <button class="order-button" onclick={() => { flyToRegion(surface.body, bounds, layer.latitudeConvention); close(); }}>
+                <Crosshair size={13} /> Fly to layer
+              </button>
+            {/if}
+            <details>
+              <summary>Advanced</summary>
+              <dl class="layer-facts">
+                {#if layer.temporal?.switches}<dt>Date changes</dt><dd>{layer.temporal.switches}</dd>{/if}
+              {#if layer.view?.zoomLevel != null}
+                <dt>In view</dt><dd>zoom {layer.view.zoomLevel}{#if layer.view.degradedTiles}, {plural(layer.view.degradedTiles, 'tile')} from coarser data{/if}{#if layer.view.missingTiles}, {plural(layer.view.missingTiles, 'tile')} missing{/if}</dd>
+              {/if}
+              {#if layer.requests > 0}
+                <dt>Session</dt><dd>{plural(layer.requests, 'request')}{#if layer.failedTiles}, {layer.failedTiles} failed{/if}</dd>
+              {/if}
+              </dl>
+            </details>
+          </div>
+        {/if}
+      </dialog>
+    {/key}
+  {/if}
 {/if}
 
 <style>
@@ -427,7 +466,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    text-align: left;
+    cursor: pointer;
   }
+  .layer-name:hover { text-decoration: underline; }
+  .layer-name[draggable='true'] { cursor: grab; }
   .layer {
     padding: 3px 0;
   }
@@ -446,17 +489,26 @@
   .layer-indent {
     padding-left: 24px;
   }
-  .layer-provenance {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .layer-day {
     color: var(--color-text-secondary);
   }
   .layer-day.muted {
     color: var(--color-text-muted);
   }
+  dialog {
+    width: min(28rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    padding: 0.85rem;
+    margin: auto;
+    overflow: auto;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-bg-secondary);
+    color: var(--color-text-primary);
+  }
+  dialog::backdrop { background: rgb(0 0 0 / 28%); }
+  .dialog-heading { display: flex; align-items: start; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+  .dialog-heading h2, .layer-facts dd { overflow-wrap: anywhere; }
   .layer-details {
     display: flex;
     flex-direction: column;

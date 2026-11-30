@@ -603,8 +603,8 @@ export class VirtualCubeSource {
     let grid: ProjectedSourceGrid, url: UrlSpec;
     if (type === 'xyz' || type === 'tms' || type === 'wmts') {
       const declared = cfg.projection ?? 'EPSG:4326';
-      if (declared !== 'EPSG:4326' && declared !== 'EPSG:3857') {
-        throw new VirtualSourceConfigError(`Imagery projection "${declared}" cannot be resampled onto cube terrain; use EPSG:4326 or EPSG:3857`);
+      if (declared !== 'EPSG:4326' && declared !== 'CRS:84' && declared !== 'EPSG:3857') {
+        throw new VirtualSourceConfigError(`Imagery projection "${declared}" cannot be resampled onto cube terrain; use a geographic or Web Mercator grid`);
       }
       const projection = declared === 'EPSG:3857' ? 'mercator' : 'geographic';
       grid = xyzSourceGrid({ projection, levels: cfg.levels ?? 8, tileSize: cfg.dimension ?? 256, minZoom: cfg.minZoom, latitudeConvention, bounds: cfg.bounds ?? null });
@@ -659,6 +659,9 @@ function assertDatable(template: string, date: string): void {
   }
 }
 
+/** Marks a matrix set whose bounds were normalized from a verified planetary registration. */
+export const NORMALIZED_PLANETARY_WMTS = Symbol('normalized planetary WMTS');
+
 /** Matrices and URL recipe of one capabilities layer. */
 export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: TerrainImageryConfig, latitudeConvention: SourceLatitudeConvention): {
   grid: ProjectedSourceGrid; template: string; url: UrlSpec;
@@ -667,15 +670,16 @@ export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: Terr
   if (!layer) throw new VirtualSourceConfigError(`WMTS layer ${cfg.layer ?? '(first)'} not found`);
   const set = (cfg.tileMatrixSet ? layer.tileMatrixSets.find(t => t?.identifier === cfg.tileMatrixSet) : layer.tileMatrixSets[0]) as unknown as {
     identifier: string; supportedCRS: string;
+    [NORMALIZED_PLANETARY_WMTS]?: true;
     tileMatrices: Array<{ identifier: string; tileWidth: number; tileHeight: number; matrixWidth: number; matrixHeight: number; bounds: number[] }>;
   } | undefined;
   if (!set) throw new VirtualSourceConfigError(`WMTS tile matrix set ${cfg.tileMatrixSet ?? '(first)'} not found`);
-  // Only the CRSs whose matrix extents the capabilities parser converts to degrees:
-  // EPSG:3857 (metres → degrees) and geographic EPSG:4326 / CRS84. Anything else
-  // (polar stereographic, other projected or planetary CRSs) is refused, never guessed.
+  // The upstream parser converts Earth grids to angles. Runtime planetary
+  // sources must supply matrices already normalized by the explicit registration.
   const crs = set.supportedCRS ?? '';
-  const mercator = /:3857$/i.test(crs.trim());
-  const geographic = /EPSG:{1,2}(\d+:)?4326$|CRS:?84$/i.test(crs.trim());
+  const planetary = set[NORMALIZED_PLANETARY_WMTS] === true && cfg.planetaryWmts?.crs === crs;
+  const mercator = !planetary && /:3857$/i.test(crs.trim());
+  const geographic = planetary || /EPSG:{1,2}(\d+:)?4326$|CRS:?84$/i.test(crs.trim());
   if (!mercator && !geographic) {
     throw new VirtualSourceConfigError(`WMTS tile matrix set ${set.identifier} uses ${crs || 'an undeclared CRS'}; cube terrain resamples only EPSG:4326/CRS84 and EPSG:3857 matrix sets`);
   }

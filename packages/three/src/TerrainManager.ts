@@ -94,6 +94,8 @@ export interface TerrainImageryConfig {
    *  `'planetocentric'` for grids on a planetocentric datum (e.g. Mars 2000
    *  sphere products). Cube products are always planetocentric. */
   latitudeConvention?: 'planetocentric' | 'geodetic';
+  /** Runtime WMTS matrices already converted to angular coordinates in this source frame. */
+  planetaryWmts?: import('@cosmolabe/control').PlanetaryWmtsRegistration;
   /** Minimum zoom level. Tiles below this are skipped (regional data doesn't exist at low zoom). */
   minZoom?: number;
   /** Stretch the top/bottom tile row to ±90° latitude when using Mercator (EPSG:3857).
@@ -2559,14 +2561,21 @@ export class TerrainManager {
       // No day to show (outside the source's range, not yet resolved): request nothing and leave the lower layers visible.
       if (date === null) return null;
       if (capabilities) {
+        const providerLayer = capabilitiesLayer(capabilities, cfg.layer);
         overlay = new WMTSTilesOverlay({
           capabilities,
           ...(layer.runtime && cfg.format ? {
-            url: capabilitiesLayer(capabilities, cfg.layer)?.resourceUrls.find(r => r.format === cfg.format)?.template,
+            url: providerLayer?.resourceUrls.find(r => r.format === cfg.format)?.template,
             format: cfg.format,
+            style: providerLayer?.styles.find(style => style.isDefault)?.identifier ?? providerLayer?.styles[0]?.identifier ?? 'default',
           } : {}),
           layer: cfg.layer,
           tileMatrixSet: cfg.tileMatrixSet,
+          ...(layer.runtime && cfg.planetaryWmts ? {
+            // The overlay operates on normalized east/north angles. Source CRS stays on the capabilities set.
+            projection: 'CRS:84',
+            contentBoundingBox: cfg.bounds?.map(v => v * Math.PI / 180),
+          } : {}),
           color: cfg.color ?? 0xffffff,
           opacity: layer.opacity,
           ...(date ? { dimensions: { [timeDimensionId(capabilities, cfg.layer)]: date } } : {}),
@@ -2603,7 +2612,13 @@ export class TerrainManager {
       };
       // ponytail: XYZ only, where tile y counts from the north; TMS/WMTS/WMS keep upstream's all-or-nothing.
       const source = (overlay as unknown as { imageSource?: TileFetcher }).imageSource;
-      if ((cfg.type ?? 'xyz') === 'xyz' && source) {
+      if (layer.runtime && !capabilities && cfg.minZoom && source) {
+        const tiled = overlay as XYZTilesOverlay & { calculateLevel(range: number[]): number; hasContent(range: number[], level?: number): boolean };
+        const hasContent = tiled.hasContent.bind(tiled);
+        const minZoom = cfg.minZoom;
+        tiled.hasContent = (range, level = tiled.calculateLevel(range)) => level >= minZoom && hasContent(range, level);
+      }
+      if ((cfg.type ?? 'xyz') === 'xyz' && source && !(layer.runtime && cfg.minZoom)) {
         // A fresh set per overlay: a rebuilt layer refetches everything, and a
         // source tile that loads on retry is no longer degraded.
         const degraded = new Set<string>();

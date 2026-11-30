@@ -34,7 +34,8 @@ try {
     await page.getByLabel('GetCapabilities URL').fill(url);
     await page.getByLabel('Search layers').fill(layer);
     await page.getByRole('button', { name: 'Find layers' }).click();
-    await page.getByRole('combobox', { name: 'Layer', exact: true }).selectOption(layer);
+    const picker = page.getByRole('dialog', { name: 'Add imagery' });
+    await picker.getByRole('list', { name: 'Matching imagery layers' }).getByRole('button').first().click();
     await page.getByLabel('Date policy').selectOption('fixed');
     await page.getByLabel('UTC date').fill('2024-06-01');
     await page.getByRole('button', { name: 'Add layer', exact: true }).click();
@@ -69,7 +70,23 @@ try {
     }, added.id);
     assert.ok(changes.every(Boolean));
     assert.equal(await page.evaluate(id => window.cosmo.snapshot().includes(id), added.id), false);
-    await page.getByRole('button', { name: `${added.name} details`, exact: true }).click();
+    assert.equal(await picker.isVisible(), true, 'discovery stays open after adding a layer');
+    await picker.getByRole('button', { name: 'Close imagery browser' }).click();
+    const top = await page.evaluate(() => window.cosmo.getImagery('Earth').layers.at(-1));
+    const layerButton = page.getByRole('button', { name: `${added.name} details`, exact: true });
+    const topButton = page.getByRole('button', { name: `${top.name} details`, exact: true });
+    await layerButton.hover();
+    await page.mouse.down();
+    await topButton.hover({ position: { x: 12, y: 5 } });
+    await topButton.hover({ position: { x: 13, y: 5 } });
+    await page.mouse.up();
+    await page.waitForFunction(id => window.cosmo.getImagery('Earth').layers.at(-1).id === id, added.id);
+    await layerButton.click();
+    const properties = page.getByRole('dialog', { name: 'Imagery layer properties' });
+    assert.equal(await properties.isVisible(), true);
+    assert.equal(await properties.locator('details').evaluate(details => details.open), false);
+    await properties.getByRole('button', { name: `Move ${added.name} down`, exact: true }).click();
+    await page.waitForFunction(id => window.cosmo.getImagery('Earth').layers.at(-1).id !== id, added.id);
     const dateMode = page.getByRole('combobox', { name: `${added.name} date mode`, exact: true });
     await page.evaluate(() => window.cosmo.setTime({ kind: 'calendar', text: '2024-06-02T18:00:00Z' }));
     await dateMode.selectOption('follow-simulation');
@@ -154,6 +171,7 @@ try {
         && terrain.cubeImageryStats.sourceCache.residentBytes <= terrain.cubeImageryStats.sourceCache.maxBytes;
     }, added.id), true);
     console.log('Mars provider, cube capacity, and removal passed');
+    await checkPlanetaryWmts();
   }
   assert.deepEqual(errors, []);
   const renderer = await page.evaluate(() => {
@@ -164,4 +182,103 @@ try {
   console.log(`WebGL renderer: ${renderer}`);
 } finally {
   await browser.close();
+}
+
+
+async function checkPlanetaryWmts() {
+  // A 2×1 global equatorial matrix in metres, with northing first. The
+  // scale and origin use the fixture's planetary radius, not Earth's.
+  const root = 'https://planetary-wmts.test';
+  const crs = 'urn:example:crs:MarsEquirectangular';
+  const radiusMeters = 3396190;
+  const matrixSet = 'equirectangular';
+  const registration = { body: 'Mars', frame: 'IAU_MARS', crs, matrixSet, radiusMeters,
+    projection: 'equirectangular', units: 'metres', origin: [0, 0], standardParallel: 0,
+    axisOrder: 'north-east', longitudeConvention: 'east-positive-180', latitudeConvention: 'planetocentric',
+    bounds: [120, -25, 180, 35] };
+  const url = `${root}/capabilities.xml`;
+  const xml = `<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">
+    <ows:ServiceIdentification><ows:Title>Mars fixture</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType><ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification>
+    <Contents>
+      <Layer><ows:Title>Mars planetary raster</ows:Title><ows:Identifier>fixture</ows:Identifier>
+        <Format>image/png</Format><Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style>
+        <TileMatrixSetLink><TileMatrixSet>${matrixSet}</TileMatrixSet></TileMatrixSetLink>
+        <ResourceURL format="image/png" resourceType="tile" template="${root}/{TileMatrix}/{TileRow}/{TileCol}.png" />
+      </Layer>
+      <TileMatrixSet><ows:Identifier>${matrixSet}</ows:Identifier><ows:SupportedCRS>${crs}</ows:SupportedCRS>
+      ${[0, 1, 2].map(z => `<TileMatrix><ows:Identifier>level:${z}</ows:Identifier>
+        <ScaleDenominator>${Math.PI * radiusMeters / (256 * 2 ** z * 0.00028)}</ScaleDenominator>
+        <TopLeftCorner>${Math.PI * radiusMeters / 2} ${-Math.PI * radiusMeters}</TopLeftCorner>
+        <TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>${2 ** (z + 1)}</MatrixWidth><MatrixHeight>${2 ** z}</MatrixHeight>
+      </TileMatrix>`).join('')}
+      </TileMatrixSet>
+    </Contents></Capabilities>`;
+  const tile = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#b89a65';
+    context.fillRect(0, 0, 256, 256);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const requests = [];
+  await page.route(`${root}/**`, async route => {
+    const request = route.request().url();
+    requests.push(request);
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' };
+    if (request === url) {
+      await route.fulfill({ contentType: 'application/xml', headers, body: xml });
+    } else {
+      await route.fulfill({ contentType: 'image/png', headers, body: Buffer.from(tile, 'base64') });
+    }
+  });
+  await assert.rejects(page.evaluate(({ url, registration }) => window.cosmo.discoverImagery('Mars', {
+    kind: 'wmts', url, registration: { ...registration, frame: 'IAU_MOON' },
+  }), { url, registration }), /fixed frame must match/);
+  assert.deepEqual(requests, []);
+  const section = page.locator('summary').filter({ hasText: /^Imagery/ }).first();
+  if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
+  await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Add imagery' });
+  await picker.getByLabel('GetCapabilities URL').fill(url);
+  await picker.getByLabel('Source CRS', { exact: true }).fill(crs);
+  await picker.getByLabel('Tile matrix set', { exact: true }).fill(matrixSet);
+  await picker.getByLabel('Reference radius (m)').fill(String(radiusMeters));
+  await picker.getByRole('combobox', { name: /^Projection/ }).selectOption('equirectangular');
+  await picker.getByLabel('Origin axis order').selectOption('north-east');
+  await picker.getByRole('combobox', { name: /^Latitude/ }).selectOption('planetocentric');
+  await picker.getByRole('checkbox', { name: /source matches Mars/ }).check();
+  await picker.getByRole('button', { name: 'Find layers' }).click();
+  await picker.getByRole('button', { name: 'Mars planetary raster', exact: true }).click();
+  await picker.getByRole('button', { name: 'Close imagery browser' }).click();
+  const added = await page.evaluate(async ({ url, registration }) => {
+    const discovery = { kind: 'wmts', url, registration };
+    const { products } = await window.cosmo.discoverImagery('Mars', discovery);
+    const [product] = products;
+    if (!product?.choices.length || product.choices[0].crs !== registration.crs) throw new Error(JSON.stringify(products));
+    const { matrixSet, format } = product.choices[0];
+    window.renderer.runtimeImagery.register({
+      id: 'planetary-fixture', label: 'Planetary fixture',
+      async search() { return [{ ...product, illumination: 'baked' }]; },
+      async resolve({ choice }) {
+        return { source: { ...discovery, layer: product.id, ...choice }, metadata: { id: product.id, title: product.title, illumination: 'baked' } };
+      },
+    });
+    const provider = await window.cosmo.discoverImagery('Mars', { kind: 'provider', provider: 'planetary-fixture' });
+    const choice = provider.products[0].choices[0];
+    if (choice.matrixSet !== matrixSet || choice.format !== format) throw new Error('Provider choice was lost');
+    return window.cosmo.addImagery('Mars', { kind: 'provider', provider: 'planetary-fixture', product: product.id, choice });
+  }, { url, registration });
+  assert.equal(added.source.tileMatrixSet, matrixSet);
+  assert.equal(added.source.crs, crs);
+  assert.equal(added.source.frame, 'IAU_MARS');
+  assert.equal(added.illumination, 'baked');
+  assert.equal(requests[0], url);
+  assert.equal(requests[1], `${root}/level:0/0/1.png`);
+  await page.waitForFunction(id => {
+    const layer = window.cosmo.getImagery('Mars').layers.find(l => l.id === id);
+    return layer.status === 'ok' && layer.view?.drawn === true;
+  }, added.id, { timeout: 60_000 });
+  assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), added.id), true);
+  console.log('Planetary WMTS fixture discovered, validated, drew over cube terrain and removed');
 }

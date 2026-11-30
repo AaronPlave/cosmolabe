@@ -1570,6 +1570,7 @@ export class BodyMesh extends THREE.Object3D {
     const manager = this.terrainManager;
     if (!manager?.runtimeImagerySupported) return undefined;
     return {
+      frame: this.bodyFixedFrame,
       layers: () => this.imageryLayers,
       add: async (...args: Parameters<TerrainManager['addRuntimeImagery']>) => {
         const layer = await manager.addRuntimeImagery(...args);

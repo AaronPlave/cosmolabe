@@ -87,6 +87,8 @@ export interface ImageryLayerSource {
   /** The service's layer identifier (WMS, WMTS); null when the config has none. */
   readonly layer: string | null;
   readonly tileMatrixSet: string | null;
+  readonly crs?: string;
+  readonly frame?: string;
 }
 
 /** One overlay against the tiles in view, rather than the session's request counters. */
@@ -216,7 +218,8 @@ export function describeImageryLayers(configs: TerrainImageryConfig[], equatoria
       resolutionMeters: cfg.resolutionMeters ?? null,
       description: cfg.description ?? null,
       illumination: cfg.illumination ?? DEFAULT_IMAGERY_ILLUMINATION,
-      source: { type: cfg.type ?? 'xyz', endpoint: publicEndpoint(cfg.url), layer: cfg.layer ?? null, tileMatrixSet: cfg.tileMatrixSet ?? null },
+      source: { type: cfg.type ?? 'xyz', endpoint: publicEndpoint(cfg.url), layer: cfg.layer ?? null, tileMatrixSet: cfg.tileMatrixSet ?? null,
+        ...(cfg.planetaryWmts ? { crs: cfg.planetaryWmts.crs, frame: cfg.planetaryWmts.frame } : {}) },
       view: null,
     };
   });
