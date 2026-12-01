@@ -27,7 +27,7 @@ export type ImageryWmtsGrid = {
   matrixSet: string;
   crs: string;
   formats: string[];
-  /** Coordinate parameters resolved from the CRS and matrix geometry. Confirm the exact source frame separately. */
+  /** Coordinate parameters resolved independently of the exact source frame. */
   registration?: Omit<PlanetaryWmtsRegistration, 'frame' | 'bounds'>;
   /** Advertised coverage in source longitude and latitude, when interpretable. */
   bounds?: ImageryBounds | null;
@@ -82,6 +82,8 @@ export interface ImageryProviderProduct {
   resolutionMeters?: number | null;
   unavailable?: string | null;
   timeSemantics?: 'acquisition' | 'valid';
+  /** Exact source frame independently verified by the trusted provider. */
+  verifiedFrame?: string;
   illumination?: 'baked' | 'reflectance';
   choices?: ImageryMatrixChoice[];
   time?: ImageryProduct['time'];
@@ -103,8 +105,12 @@ export interface ImageryProvider<Signal extends ScriptCancelSignal = ScriptCance
   }>;
 }
 
+export type ImageryFrameRegistration = 'assumed' | 'declared' | 'verified';
+
 export interface RuntimeImageryProvenance {
   readonly provider: string | null;
   readonly product: string;
   readonly license: string | null;
+  /** Frame used for display and the evidence available for its alignment. */
+  readonly registration?: { readonly frame: string; readonly status: ImageryFrameRegistration };
 }

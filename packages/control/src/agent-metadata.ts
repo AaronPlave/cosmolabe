@@ -35,7 +35,8 @@ export function agentMetadata(policy: AgentMetadataPolicy = {}) {
   };
   const layer = (l: ScriptImageryLayer) => ({
     id: l.id, name: l.name, role: l.role, optional: l.optional, visible: l.visible, opacity: l.opacity,
-    runtime: l.runtime ? { provider: text(l.runtime.provider), product: text(l.runtime.product), license: text(l.runtime.license) } : null,
+    runtime: l.runtime ? { provider: text(l.runtime.provider), product: text(l.runtime.product), license: text(l.runtime.license),
+      ...(l.runtime.registration ? { registration: { frame: text(l.runtime.registration.frame), status: l.runtime.registration.status } } : {}) } : null,
     bounds: l.bounds, resolutionMeters: l.resolutionMeters, status: l.status, illumination: l.illumination ?? 'unknown',
     attribution: text(l.attribution), description: text(l.description),
     // Closed typed fields only: no endpoints, arbitrary catalog text or paths.
@@ -45,10 +46,10 @@ export function agentMetadata(policy: AgentMetadataPolicy = {}) {
       illumination: l.time.illumination } : null,
     evidence: { configured: true, requests: l.status, drawnInView: l.view?.drawn ?? l.view !== null,
       coversView: l.view?.inCoverage ?? null,
-      completeTiles: l.view ? l.view.missingTiles === 0 && l.view.degradedTiles === 0 : null },
+      completeTiles: l.view ? l.view.missingTiles === 0 && l.view.degradedTiles === 0 && !l.view.refiningTiles : null },
     // Endpoints and service resource identifiers are never sent, even if approved.
     view: l.view ? { inCoverage: l.view.inCoverage, zoomLevel: l.view.zoomLevel, minZoom: l.view.minZoom,
-      missingTiles: l.view.missingTiles, degradedTiles: l.view.degradedTiles, cacheFull: l.view.cacheFull } : null,
+      missingTiles: l.view.missingTiles, degradedTiles: l.view.degradedTiles, refiningTiles: l.view.refiningTiles, atSourceLimit: l.view.atSourceLimit, cacheFull: l.view.cacheFull } : null,
   });
   const imagery = (i: ScriptImagery) => ({ body: i.body, surface: i.surface, imageryOnly: i.imageryOnly, layers: i.layers.map(layer) });
   const product = (p: ScriptSurfaceProduct | null) => p ? {

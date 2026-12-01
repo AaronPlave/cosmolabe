@@ -1,5 +1,5 @@
 /** Live imagery smoke. Serve the viewer and build the existing Mars coarse cube fixture first.
- * Run: node scripts/test-runtime-imagery.mjs [viewer URL] [earth|mars|moon|all]
+ * Run: node scripts/test-runtime-imagery.mjs [viewer URL] [earth|mars|moon|lro|all]
  */
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,7 @@ try {
       window.cosmo.select('Earth');
       return window.cosmo.getImagery('Earth').layers.map(l => l.id);
     });
-    await page.locator('summary').filter({ hasText: /^Imagery/ }).first().click();
+    await page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first().click();
     await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
     await page.getByLabel('GetCapabilities URL').fill(url);
     await page.getByRole('button', { name: 'Find layers' }).click();
@@ -178,7 +178,10 @@ try {
     }, added.id, { timeout: 90_000 });
     const custom = await page.evaluate(selection => window.cosmo.addImagery('Mars', { ...selection, title: 'Custom CTX template' }), selection);
     assert.equal(custom.runtime.provider, null);
-    await assert.rejects(page.evaluate(selection => window.cosmo.addImagery('Mars', selection), selection), /four sources/);
+    const inactive = await page.evaluate(selection => window.cosmo.addImagery('Mars', selection), selection);
+    assert.equal(inactive.visible, false);
+    assert.equal(await page.evaluate(id => window.cosmo.setImageryVisible('Mars', id, true), inactive.id), false);
+    assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), inactive.id), true);
     assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), custom.id), true);
     assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), added.id), true);
     assert.equal(await page.evaluate(id => {
@@ -191,6 +194,7 @@ try {
     await checkPlanetaryWmts();
   }
   if (scope === 'moon' || scope === 'all') await checkLunarWmts();
+  if (scope === 'lro' || scope === 'all') await checkLroStack();
   assert.deepEqual(errors, []);
   const renderer = await page.evaluate(() => {
     const gl = window.renderer.getContext().webglRenderer.getContext();
@@ -251,14 +255,16 @@ async function checkPlanetaryWmts() {
       </TileMatrix>`).join('')}
       </TileMatrixSet>
     </Contents></Capabilities>`;
+  const wrongFrameUrl = `${url}?wrong-frame`;
+  const wrongFrameCrs = 'urn:example:crs:IAU_MOON';
   const tile = await rasterFixture();
   const requests = [];
   await page.route(`${root}/**`, async route => {
     const request = route.request().url();
     requests.push(request);
     const headers = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' };
-    if (request === url) {
-      await route.fulfill({ contentType: 'application/xml', headers, body: xml });
+    if (request === url || request === wrongFrameUrl) {
+      await route.fulfill({ contentType: 'application/xml', headers, body: request === url ? xml : xml.replaceAll(crs, wrongFrameCrs) });
     } else {
       await route.fulfill({ contentType: 'image/png', headers, body: tile });
     }
@@ -267,7 +273,7 @@ async function checkPlanetaryWmts() {
     kind: 'wmts', url, registration: { ...registration, frame: 'IAU_MOON' },
   }), { url, registration }), /fixed frame must match/);
   assert.deepEqual(requests, []);
-  const section = page.locator('summary').filter({ hasText: /^Imagery/ }).first();
+  const section = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
   if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
   await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
   const picker = page.getByRole('dialog', { name: 'Add imagery for Mars', exact: true });
@@ -281,7 +287,7 @@ async function checkPlanetaryWmts() {
   await picker.getByLabel('Origin axis order').selectOption('north-east');
   await page.keyboard.press('Escape');
   await picker.waitFor({ state: 'hidden' });
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Add imagery');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Add imagery');
   const added = await page.evaluate(async ({ url, registration }) => {
     const discovery = { kind: 'wmts', url, registration };
     const { products } = await window.cosmo.discoverImagery('Mars', discovery);
@@ -294,7 +300,7 @@ async function checkPlanetaryWmts() {
       id: 'planetary-fixture', label: 'Planetary fixture',
       async search() { return [{ ...product, illumination: 'baked' }]; },
       async resolve({ choice }) {
-        return { source: { ...discovery, layer: product.id, ...choice }, metadata: { id: product.id, title: product.title, illumination: 'baked' } };
+        return { source: { ...discovery, layer: product.id, ...choice }, metadata: { id: product.id, title: product.title, illumination: 'baked', verifiedFrame: registration.frame } };
       },
     });
     const provider = await window.cosmo.discoverImagery('Mars', { kind: 'provider', provider: 'planetary-fixture' });
@@ -305,6 +311,7 @@ async function checkPlanetaryWmts() {
   assert.equal(added.source.tileMatrixSet, matrixSet);
   assert.equal(added.source.crs, crs);
   assert.equal(added.source.frame, 'IAU_MARS');
+  assert.equal(added.source.frameRegistration, 'verified');
   assert.equal(added.illumination, 'baked');
   assert.equal(requests[0], url);
   assert.equal(requests[1], `${root}/level:1/0/3.png`);
@@ -314,6 +321,11 @@ async function checkPlanetaryWmts() {
   }, added.id, { timeout: 60_000 });
   assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), added.id), true);
   assert.ok(requests.slice(1).every(request => /\/level:1\/[01]\/3\.png$|\/level:2\/[0-3]\/[67]\.png$/.test(request)), requests.join('\n'));
+  const { products } = await page.evaluate(url => window.cosmo.discoverImagery('Mars', { kind: 'wmts', url }), wrongFrameUrl);
+  assert.match(products.find(product => product.id === 'fixture').unavailable, /IAU_MOON does not match/);
+  await assert.rejects(page.evaluate(({ url, registration }) => window.cosmo.addImagery('Mars', {
+    kind: 'wmts', url, layer: 'fixture', matrixSet: registration.matrixSet, format: 'image/png', registration,
+  }), { url: wrongFrameUrl, registration: { ...registration, crs: wrongFrameCrs } }), /IAU_MOON does not match/);
   console.log('Planetary WMTS fixture preserved per-layer bounds and limits, drew over cube terrain and removed');
 }
 
@@ -328,32 +340,84 @@ async function checkLunarWmts() {
     window.cosmo.select('Moon');
     window.cosmo.viewpoint('Hadley regional');
   });
-  const section = page.locator('summary').filter({ hasText: /^Imagery/ }).first();
+  const section = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
   if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
   await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
   const picker = page.getByRole('dialog', { name: 'Add imagery for Moon', exact: true });
   await assertOpaqueDialog(picker);
   await picker.getByLabel('GetCapabilities URL').fill(url);
   await picker.getByRole('button', { name: 'Find layers' }).click();
-  await picker.getByRole('button', { name: id, exact: true }).click();
   const add = picker.getByRole('button', { name: 'Add layer', exact: true });
-  assert.equal(await add.isEnabled(), false, 'the capabilities do not certify an exact frame');
+  await picker.getByText('Assumed frame', { exact: true }).waitFor();
+  assert.equal(await picker.getByRole('searchbox').count(), 0);
+  assert.equal(await picker.getByRole('list', { name: 'Matching imagery layers' }).count(), 0);
   assert.equal(await picker.getByLabel('Reference radius (m)', { exact: true }).count(), 0);
-  // Exercise the explicit frame confirmation. This smoke verifies service
-  // access and rendering, not the source's lunar frame realization.
-  await picker.getByLabel(/I verified that the source uses Moon/).check();
   await add.click();
   await page.waitForFunction(() => window.cosmo.getImagery('Moon').layers.some(layer => layer.runtime));
   const layer = await page.evaluate(() => window.cosmo.getImagery('Moon').layers.find(item => item.runtime));
   assert.equal(layer.source.layer, id);
   assert.equal(layer.source.crs, 'urn:ogc:def:crs:EPSG::104903');
+  assert.equal(layer.source.frameRegistration, 'assumed');
+  assert.deepEqual(layer.runtime.registration, { frame: layer.source.frame, status: 'assumed' });
   assert.ok(layer.bounds?.[0] < -65 && layer.bounds?.[2] > 179);
   await page.waitForFunction(id => window.cosmo.getImagery('Moon').layers.some(item => item.id === id && item.view?.drawn), layer.id, { timeout: 90_000 });
   assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Moon', id), layer.id), true);
-  console.log('Live Apollo 15 lunar WMTS discovered, validated and drew after explicit frame confirmation');
+  console.log('Live Apollo 15 lunar WMTS discovered, validated and drew with recorded assumed frame registration');
+  await picker.getByRole('button', { name: 'Close', exact: true }).click();
   await checkLimitedLegacyWmts(layer.source.frame);
 }
 
+
+async function checkLroStack() {
+  await page.goto(`${base}/?catalog=test-catalogs/lro-moon`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.renderer?.getBodyMesh('Moon')?.terrainManager?.cubeImageryStats?.ready, null, { timeout: 90_000 });
+  const tileUrl = 'https://lro-stack.test/{z}/{x}/{y}.png';
+  await page.evaluate(() => window.renderer.waitForInitialAssets());
+  const bytes = await rasterFixture();
+  await page.route('https://lro-stack.test/**', route => route.fulfill({
+    body: bytes, contentType: 'image/png',
+    headers: { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' },
+  }));
+  const [first, second, third] = await page.evaluate(async template => {
+    window.cosmo.setPlaying(false);
+    window.cosmo.untrack();
+    window.cosmo.select('Moon');
+    window.cosmo.setImageryVisible('Moon', 'nac', true);
+    const layers = [];
+    for (const title of ['Runtime regional A', 'Runtime regional B', 'Runtime regional C']) {
+      layers.push(await window.cosmo.addImagery('Moon', {
+        kind: 'xyz', template, title, body: 'Moon', projection: 'geographic', latitudeConvention: 'planetocentric',
+        levels: 4, tileSize: 256, bounds: [-20, -20, 30, 30],
+      }));
+    }
+    return layers;
+  }, tileUrl);
+  assert.deepEqual([first.visible, second.visible, third.visible], [true, true, false]);
+  await page.evaluate(() => window.cosmo.select('Moon'));
+  const section = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
+  if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
+  const enable = page.getByRole('checkbox', { name: `Show ${third.name}`, exact: true });
+  await enable.click();
+  assert.equal(await enable.isChecked(), false);
+  const swap = page.getByRole('combobox', { name: 'Choose an overlay to hide' });
+  await swap.selectOption(first.id);
+  await page.waitForFunction(({ first, third }) => {
+    const layers = window.cosmo.getImagery('Moon').layers;
+    return !layers.find(l => l.id === first).visible && layers.find(l => l.id === third).visible;
+  }, { first: first.id, third: third.id });
+  const fly = page.getByRole('button', { name: `Fly to ${third.name}`, exact: true });
+  await fly.click();
+  await page.waitForFunction(id => window.cosmo.getImagery('Moon').layers.find(l => l.id === id)?.view?.drawn, third.id, { timeout: 90_000 });
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  const configured = await page.evaluate(ids => {
+    for (const id of ids) {
+      if (!window.cosmo.removeImagery('Moon', id)) throw Error(`Could not remove ${id}`);
+    }
+    return window.cosmo.getImagery('Moon').layers.map(layer => layer.id);
+  }, [first.id, second.id, third.id]);
+  assert.deepEqual(configured, ['wac', 'nac', 'psr-nac']);
+  console.log('LRO stack kept three catalog layers, added three runtime layers, swapped visibility and flew from the imagery row');
+}
 
 async function rasterFixture() {
   const encoded = await page.evaluate(() => {

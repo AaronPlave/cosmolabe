@@ -2074,6 +2074,7 @@ export class TerrainManager {
     info.role = 'overlay';
     info.optional = true;
     info.runtime = { ...provenance };
+    if (provenance.registration) info.source = { ...info.source, frameRegistration: provenance.registration.status };
     this.layers.push(info);
     this.layerConfigs.set(id, cfg);
     if (capabilities) this.runtimeCapabilities.set(id, capabilities);
@@ -2118,15 +2119,19 @@ export class TerrainManager {
     return true;
   }
 
+  get activeImageryLayerLimit(): number | null {
+    return this.cubeImagery?.activeLayerLimit ?? null;
+  }
+
   /** The imagery stack, bottom → top, with each layer's current load health. */
   get imageryLayers(): ImageryLayerInfo[] {
     if (this.cubeImagery && this.layers.length) return this.cubeImagery.imageryLayers.map(l => ({
-      ...l, runtime: l.runtime && { ...l.runtime }, temporal: this.temporalInfo(l.id),
+      ...l, runtime: l.runtime && { ...l.runtime, ...(l.runtime.registration ? { registration: { ...l.runtime.registration } } : {}) }, temporal: this.temporalInfo(l.id),
       status: this.setupFailed.has(l.id) ? 'failed' : l.status,
     }));
     return this.layers.map((l) => ({
       ...l,
-      runtime: l.runtime && { ...l.runtime },
+      runtime: l.runtime && { ...l.runtime, ...(l.runtime.registration ? { registration: { ...l.runtime.registration } } : {}) },
       bounds: l.bounds ? [...l.bounds] as [number, number, number, number] : null,
       status: layerStatus(l.requests, l.failedTiles, this.setupFailed.has(l.id)),
       view: this.overlayView(l),

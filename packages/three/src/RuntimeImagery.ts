@@ -17,7 +17,7 @@ const MAX_DOCUMENTS = 3;
 const LIMIT = 40;
 const MAX_PROVIDER_RESULTS = 12;
 const imageFormats = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const earthCrs = /^(?:EPSG:|urn:ogc:def:crs:EPSG:(?:[^:]*:)?)(?:4326|3857)$|^(?:urn:ogc:def:crs:OGC:[^:]+:)?CRS:?84$/i;
+const earthCrs = /^(?:EPSG:|urn:ogc:def:crs:EPSG:(?:[^:]*:)?|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]+\/)(?:4326|3857)$|^(?:urn:ogc:def:crs:OGC:[^:]+:|https?:\/\/www\.opengis\.net\/def\/crs\/OGC\/[^/]+\/)?CRS:?84$/i;
 const gridIdentifier = /^[\w.:-]+$/;
 const crsIdentifier = /^(?:[\w.:-]+|https?:\/\/[\w.-]+\/[\w./:-]+)$/;
 const daily = /^\d{4}-\d{2}-\d{2}(?:\/\d{4}-\d{2}-\d{2}\/P1D)?$/;
@@ -260,7 +260,7 @@ function parseWmts(bytes: ArrayBuffer, base: string): DocumentEntry {
   return { capabilities, layers, matrixElements: elements(contents, 'TileMatrixSet') };
 }
 
-function validateRegistration(body: string, frame: string | undefined, registration: PlanetaryWmtsRegistration): void {
+function validateRegistration(body: string, frame: string | undefined, registration: PlanetaryWmtsRegistration, naifId?: number): void {
   const r = registration;
   if (!frame || r.body !== body || typeof r.frame !== 'string' || r.frame.toUpperCase() !== frame.toUpperCase()) {
     throw new Error('The planetary WMTS body and fixed frame must match the selected surface');
@@ -273,12 +273,34 @@ function validateRegistration(body: string, frame: string | undefined, registrat
     || !['east-north', 'north-east'].includes(r.axisOrder) || r.longitudeConvention !== 'east-positive-180'
     || !['geodetic', 'planetocentric'].includes(r.latitudeConvention)
     || (r.bounds !== undefined && !validBounds(r.bounds))) throw new Error('Invalid planetary WMTS coordinate registration');
+  const incompatible = incompatibleCrs(r.crs, body, frame, naifId);
+  if (incompatible) throw new Error(incompatible);
+  if (lunarGeographic(r.crs) && r.projection !== 'geographic') throw new Error('The advertised lunar CRS uses geographic degrees');
   const origin = r.origin;
   if (r.projection === 'geographic' && r.units === 'degrees' && origin === undefined && r.standardParallel === undefined) return;
   if (r.projection === 'equirectangular' && r.units === 'metres' && Array.isArray(origin) && origin.length === 2
     && origin.every(Number.isFinite) && Math.abs(origin[0]) <= 180 && Math.abs(origin[1]) < 90
     && Number.isFinite(r.standardParallel) && Math.abs(r.standardParallel!) < 90) return;
   throw new Error('Use geographic degrees or equirectangular metres with an explicit origin and standard parallel');
+}
+
+function incompatibleCrs(crs: string, body: string, frame?: string, naifId?: number): string | null {
+  if (earthCrs.test(crs)) return 'Earth CRS cannot be registered to this body';
+  const explicitFrame = /(?:^|[:/])((?:MOON_(?:PA|ME)(?:_DE\d+)?|IAU_[A-Z][A-Z0-9_]*))$/i.exec(crs)?.[1];
+  if (explicitFrame && (!frame || explicitFrame.toUpperCase() !== frame.toUpperCase())) {
+    return `Source frame ${explicitFrame} does not match the selected surface frame`;
+  }
+  const planetaryCode = /(?:^IAU[_:]2015:|^urn:ogc:def:crs:IAU:2015:|^https?:\/\/www\.opengis\.net\/def\/crs\/IAU\/2015\/)(\d+)(\d{2})$/i.exec(crs);
+  if ((lunarGeographic(crs) && body.toLowerCase() !== 'moon')
+    || (planetaryCode && naifId !== undefined && Number(planetaryCode[1]) !== naifId)) {
+    return 'The source CRS describes a different body';
+  }
+  // The IAU 2015 registry assigns 30–32 and 35–37 to polar stereographic.
+  // https://voparis-vespa-crs.obspm.fr/web/2015.html
+  if (planetaryCode && /^3[012567]$/.test(planetaryCode[2])) return 'Polar stereographic WMTS grids are unsupported';
+  // The CRS identifies the coordinate system. It need not establish which
+  // ephemeris or fixed-frame realization was used to produce the pixels.
+  return null;
 }
 
 function tuple(el: Element, axisOrder: PlanetaryWmtsRegistration['axisOrder']): [number, number] {
@@ -291,7 +313,7 @@ function lunarGeographic(crs: string): boolean {
   // USGS lists IAU_2015:30100 and ESRI:104903 for lunar geographic display.
   // https://data.usgs.gov/datacatalog/data/USGS%3A667b1061d34e6151c9d6bcc7
   // The legacy OGC EPSG-labelled 104903 is also published by WMTS services.
-  return /^(?:(?:IAU_2015:|urn:ogc:def:crs:IAU:2015:|https?:\/\/www\.opengis\.net\/def\/crs\/IAU\/2015\/)30100|(?:(?:ESRI|EPSG):|urn:ogc:def:crs:(?:ESRI|EPSG):[^:]*:)104903)$/i.test(crs);
+  return /^(?:(?:IAU[_:]2015:|urn:ogc:def:crs:IAU:2015:|https?:\/\/www\.opengis\.net\/def\/crs\/IAU\/2015\/)30100|(?:(?:ESRI|EPSG):|urn:ogc:def:crs:(?:ESRI|EPSG):[^:]*:)104903)$/i.test(crs);
 }
 
 function knownGrid(body: string, set: MatrixSet, matrixElements: Element[]): ImageryWmtsGrid['registration'] {
@@ -391,6 +413,7 @@ function registerDocument(document: DocumentEntry, registration: PlanetaryWmtsRe
 
 interface RuntimeImageryTarget {
   frame?: string;
+  naifId?: number;
   layers(): ImageryLayerInfo[];
   add(config: TerrainImageryConfig, provenance: RuntimeImageryProvenance, capabilities?: WMTSCapabilitiesResult): Promise<ImageryLayerInfo>;
   remove(id: string): boolean;
@@ -484,7 +507,7 @@ export class RuntimeImagery {
       return structuredClone(result);
     }
     if (source.kind !== 'wmts') throw new Error('Unknown imagery discovery type');
-    if (source.registration) validateRegistration(body, target.frame, source.registration);
+    if (source.registration) validateRegistration(body, target.frame, source.registration, target.naifId);
     const raw = await this.document(source.url, options.refresh);
     signal.throwIfAborted();
     const planetary = body.toLowerCase() !== 'earth';
@@ -513,13 +536,15 @@ export class RuntimeImagery {
         const registration = choices.length ? known?.registration : undefined;
         const formats = choices.length ? choices.map(choice => choice.format) : [...new Set(entry.layer.resourceUrls.map(resource => resource.format))];
         return { matrixSet: set.identifier, crs: clampText(set.supportedCRS) ?? '', registration, formats, bounds: registration ? verified?.metadata.bounds : undefined,
-          unavailable: earthCrs.test(set.supportedCRS) ? 'Earth CRS cannot be registered to this body' : !entry.usable ? metadata.unavailable : null };
+          unavailable: incompatibleCrs(set.supportedCRS, body, target.frame, target.naifId) ?? (!entry.usable ? metadata.unavailable : null) };
       });
       return { ...metadata, bounds: null, choices: [], wmtsGrids,
-        unavailable: wmtsGrids.some(grid => !grid.unavailable && grid.formats.length)
-          ? 'Verify the source body-fixed frame or supply an explicit grid registration'
-          : entry.invalidLimits.size ? 'Invalid WMTS tile matrix limits'
-            : wmtsGrids.find(grid => grid.unavailable)?.unavailable ?? 'No usable planetary raster matrix set' };
+        unavailable: wmtsGrids.some(grid => !grid.unavailable && grid.registration)
+          ? null
+          : wmtsGrids.some(grid => !grid.unavailable && grid.formats.length)
+            ? 'Enter the source coordinate registration in Advanced'
+            : entry.invalidLimits.size ? 'Invalid WMTS tile matrix limits'
+              : wmtsGrids.find(grid => grid.unavailable)?.unavailable ?? 'No usable planetary raster matrix set' };
     });
     const more = offset + limit < matches.length;
     return { products: structuredClone(products), more, nextOffset: more ? offset + limit : null, total: matches.length };
@@ -565,15 +590,28 @@ export class RuntimeImagery {
     if (selection.kind === 'wmts') {
       const url = httpUrl(selection.url);
       let registration = selection.registration;
-      if (registration) validateRegistration(body, target.frame, registration);
-      const raw = await this.document(url);
-      if (!registration && body.toLowerCase() !== 'earth') {
-        const set = raw.capabilities.tileMatrixSets.find(set => set.identifier === selection.matrixSet);
-        const known = set && knownGrid(body, set, raw.matrixElements);
-        if (!known || !selection.confirmFrame) throw new Error('Verify the source body-fixed frame or supply an explicit grid registration');
-        registration = { ...known, frame: selection.confirmFrame };
-        validateRegistration(body, target.frame, registration);
+      let registrationStatus: NonNullable<RuntimeImageryProvenance['registration']>['status'] = 'declared';
+      const verifiedFrame = metadata?.verifiedFrame;
+      if (verifiedFrame !== undefined && (typeof verifiedFrame !== 'string' || verifiedFrame.toUpperCase() !== target.frame?.toUpperCase())) {
+        throw new Error('The provider-verified source frame does not match the selected surface');
       }
+      if (registration) validateRegistration(body, target.frame, registration, target.naifId);
+      const raw = await this.document(url);
+      if (body.toLowerCase() !== 'earth' || registration) {
+        const set = raw.capabilities.tileMatrixSets.find(set => set.identifier === selection.matrixSet);
+        if (set) {
+          const incompatible = incompatibleCrs(set.supportedCRS, body, target.frame, target.naifId);
+          if (incompatible) throw new Error(incompatible);
+        }
+        if (!registration) {
+          const known = set && knownGrid(body, set, raw.matrixElements);
+          if (!known || !target.frame) throw new Error('Supply an explicit registration for the source coordinate grid and fixed frame');
+          registration = { ...known, frame: verifiedFrame ?? selection.confirmFrame ?? target.frame };
+          validateRegistration(body, target.frame, registration, target.naifId);
+          registrationStatus = selection.confirmFrame ? 'declared' : 'assumed';
+        }
+      }
+      if (verifiedFrame) registrationStatus = 'verified';
       const document = registration ? registerDocument(raw, registration, [selection.layer]) : raw;
       signal.throwIfAborted();
       const entry = document.layers.get(selection.layer);
@@ -621,7 +659,8 @@ export class RuntimeImagery {
       if (!sample) throw new Error('The declared coverage does not intersect a permitted WMTS tile matrix');
       size = sample.matrix;
       probe = buildTileUrl(spec, sample.matrix, ...sample.tile, date);
-      provenance = { provider, product: metadata?.id ?? product.id, license: clampText(metadata?.license) ?? product.license };
+      provenance = { provider, product: metadata?.id ?? product.id, license: clampText(metadata?.license) ?? product.license,
+        ...(registration ? { registration: { frame: registration.frame, status: registrationStatus } } : {}) };
     } else {
       if (selection.kind !== 'xyz' && selection.kind !== 'tms') throw new Error('Unknown imagery source type');
       if (selection.body !== body) throw new Error('The declared imagery body differs from the selected body');

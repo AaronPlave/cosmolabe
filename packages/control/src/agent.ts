@@ -1,6 +1,7 @@
 import type { ImageryDiscovery } from './imagery.js';
+import { eventScopeSchema } from './event-scope.js';
 import { guidanceExamples, guidanceOverview, ASK_AUTHORITY, type GuidancePair } from './ask-guidance.js';
-import { EVENT_ROLES } from '@cosmolabe/core';
+import { EVENT_ROLES, etFromCalendarString, etToDate } from '@cosmolabe/core';
 /**
  * Agent tools — the `ViewerControl` port as typed tools a language model can
  * call (#311): `{ name, description, inputSchema }`, the shape MCP and the
@@ -46,8 +47,9 @@ import type { ScriptImagery, ScriptImageryLayer,
 import type { TrajectoryExtremaQuery, TrajectoryAnalysisOptions, TrajectoryAnalysisProgress } from '@cosmolabe/interop';
 import { ScriptRuntimeError } from './errors.js';
 import { execute } from './execute.js';
+import type { EventScopeContext } from './event-scope.js';
 import { missingFrameDependency } from './closest-approach.js';
-import { eventQueryMetadata, eventPageMetadata, eventVisualizationMetadata } from './event-agent-metadata.js';
+import { eventQueryMetadata, eventReferenceSchema, eventPageMetadata, eventVisualizationMetadata } from './event-agent-metadata.js';
 import { agentMetadata, type AgentMetadataPolicy } from './agent-metadata.js';
 import { quote } from './snapshot.js';
 import { suggest } from './suggest.js';
@@ -150,7 +152,19 @@ export interface ImageryEvidenceFact { readonly kind: 'imagery-state'; readonly 
 
 export interface ProfileSeriesFact { readonly kind: 'sampled-profile'; readonly plot?: { readonly startUtc: string; readonly endUtc: string; readonly count: number; readonly missing: number; readonly visible: boolean }; readonly observer: string; readonly target: string; readonly quantity: string; readonly unit: string | null; readonly startUtc: string; readonly endUtc: string; readonly count: number; readonly missing: number; readonly samples: readonly { value: number | null; utc: string; et: number }[] }
 
-export type ResultFact = ProfileSeriesFact | ImageryEvidenceFact | { readonly kind:'activity-inventory'; readonly object:string; readonly counts:Readonly<Record<string,number>> } | { readonly kind:'authored-viewpoint'; readonly name:string; readonly utc:string } | HeightAnalysisFact | SceneExistenceFact | { readonly kind: 'event-search-failure'; readonly reason: string } | { readonly kind: 'sampled-range'; readonly observer: string; readonly target: string; readonly startUtc: string; readonly endUtc: string; readonly count: number; readonly missing: number; readonly minimumKm: number; readonly minimumUtc: string; readonly minimumEt: number; readonly eventSearchUnavailable: boolean; readonly samples?: readonly { km: number; utc: string; et: number }[] } | EventResultFact | { readonly kind: 'event-window'; readonly query: string; readonly startUtc: string; readonly endUtc: string; readonly maxRangeKm: number | null };
+export interface PlaceDistanceFact {
+  readonly kind: 'place-distance';
+  readonly object: string;
+  readonly place: string;
+  readonly placeName?: string | null;
+  readonly km: number | null;
+  readonly utc: string | null;
+  readonly frame: string | null;
+  readonly body: string | null;
+  readonly datum: import('@cosmolabe/core').TerrainDatum | null;
+  readonly sourceClassification: string;
+}
+export type ResultFact = { readonly kind: 'current-event'; readonly query: string | null; readonly id: string | null; readonly observer: string | null; readonly target: string | null; readonly utc: string } | PlaceDistanceFact | ProfileSeriesFact | ImageryEvidenceFact | { readonly kind:'activity-inventory'; readonly object:string; readonly counts:Readonly<Record<string,number>> } | { readonly kind:'authored-viewpoint'; readonly name:string; readonly utc:string } | HeightAnalysisFact | SceneExistenceFact | { readonly kind: 'event-search-failure'; readonly reason: string } | { readonly kind: 'sampled-range'; readonly observer: string; readonly target: string; readonly startUtc: string; readonly endUtc: string; readonly count: number; readonly missing: number; readonly minimumKm: number; readonly minimumUtc: string; readonly minimumEt: number; readonly maximumKm?: number; readonly maximumUtc?: string; readonly maximumEt?: number; readonly eventSearchUnavailable: boolean; readonly samples?: readonly { km: number; utc: string; et: number }[] } | EventResultFact | { readonly kind: 'range-edge'; readonly location?: 'interval-boundary' | 'coverage-boundary'; readonly observer: string; readonly target: string; readonly km: number; readonly et: number; readonly utc: string } | { readonly kind: 'event-window'; readonly query: string; readonly startUtc: string; readonly endUtc: string; readonly maxRangeKm: number | null };
 export interface HeightAnalysisFact {
   readonly kind: 'height-analysis'; readonly status: string; readonly message: string;
   readonly requested: number; readonly completed: number; readonly metric: string;
@@ -171,6 +185,20 @@ export interface SceneExistenceFact {
 export interface EventResultFact {
   readonly kind: 'event-result';
   readonly query: string;
+  /** The search's range extremum: closest approaches (minimum) or farthest points (maximum). */
+  readonly extremum?: 'minimum' | 'maximum';
+  readonly interval?: {
+    readonly reference: import('./contracts.js').ScriptEventReference;
+    readonly eventKind: string;
+    readonly state: string | null;
+    readonly bodies: Readonly<Partial<Record<string, string>>>;
+    readonly startUtc: string; readonly endUtc: string; readonly durationSeconds: number;
+    readonly window: { readonly start: string; readonly end: string };
+    readonly stepSeconds: number | undefined;
+    readonly presentation?: 'verified' | 'incomplete' | 'not-requested';
+    readonly resultCount: number;
+  };
+  readonly rangeLocation?: 'interval-boundary' | 'coverage-boundary' | 'interior';
   readonly id: string;
   readonly observer: string | null;
   readonly target: string | null;
@@ -193,7 +221,7 @@ export interface AgentTask {
   readonly ended: AgentErrorCode | null;
   /** The person moved the camera / the clock themselves during this task. */
   readonly taken?: { readonly camera: boolean; readonly time: boolean };
-  call(name: string, input: unknown): Promise<AgentToolResult>;
+  call(name: string, input: unknown, options?: { computedEventsOnly?: boolean }): Promise<AgentToolResult>;
   /** Stop the task: a flight it is waiting on is stopped, later calls refused. */
   cancel(): void;
   /** Release the task without stopping anything it started. */
@@ -201,6 +229,8 @@ export interface AgentTask {
 }
 
 export interface AgentTools {
+  /** Local scene evidence used to bind a phase-scoped range investigation. */
+  readonly eventScopeContext?: EventScopeContext;
   /** Immediate bounded observation; does not begin/supersede a task. */
   inspect?(): AgentToolResult;
   /** The host's own check of predicates, outside any task's budget: what the loop runs before an answer stands. */
@@ -322,7 +352,7 @@ function paramSchema(p: VerbParam): AgentJsonSchema {
 
 function verbTool(spec: VerbSpec, effect: AgentToolEffect): AgentToolDef {
   const properties: Record<string, AgentJsonSchema> = {};
-  for (const p of spec.params) properties[p.name] = p.name === 'reference' ? { ...paramSchema(p), description: 'JSON text of the complete run reference {scene,query,id,revision} returned by getEventResultPage; never a bare event ID.' } : paramSchema(p);
+  for (const p of spec.params) properties[p.name] = p.name === 'reference' ? eventReferenceSchema : paramSchema(p);
   const description = spec.name === 'flyTo' || spec.name === 'gotoPlace'
     ? `${spec.help} Returns when the flight ends, saying whether it arrived or the person took over.`
     : spec.help;
@@ -352,22 +382,24 @@ const READ_TOOLS: readonly AgentDefinition[] = [
   { name: 'sampleProfileData', effect: 'read', method: 'sampleProfileData', contract: { namespace: 'profiles', writes: [], guide: 'To inspect a timeline trace or find its sampled smallest/largest value, read sampleProfileData for its existing ID and an explicit requested start/end ET (use the visible window unless asked otherwise). Returns at most 32 exact evaluations from the existing sampler, including null gaps, and minimum/maximum of those samples only. For a transition investigation, first read relevant getObjectContext timing boundaries and inspect how the quantity changes across a localized interval. A brief event needs seconds/minutes cadence, not mission-wide samples; after a coarse first pass, at most one tighter bounded read of the change bracket can improve the estimate. A minimum does not identify onset/release/contact. When reporting numerical history, give both effective interval endpoints as UTC dates or ET numbers and the actual sample count or spacing. Answer the requested change/comparison; a minimum is relevant only when the person asked for one, and then explicitly say minimum among the returned samples. Saying only full timeline or mission window is insufficient. State the numeric value/unit, sampled epoch, gaps and approximate nature; equal rounded values do not establish exact ties or a plateau; In the final answer explicitly distinguish sampled center distance from surface clearance/contact or authored first touchdown; never claim a global optimum. Do not run a different solver for a sampled profile request. To take the user there, use existing setTime with minimum.et or maximum.et exactly; do not navigate to an authored touchdown viewpoint. Reads never move time or camera.' }, description: 'Read numerical data from an existing continuous timeline profile over requested ET start/end. Uniform exact samples (count integer 2..32, default 32), actual epochs/UTC, quantity/unit, clipped window, missing positions/gap runs and sampled approximate minimum/maximum. No interpolation/refinement, global-extremum certificate or physical clearance. Reuses the native sampler, independent of pixel density. Read only.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, count: { type: 'number', minimum: 2, maximum: 32 } }, required: ['id', 'start', 'end'], additionalProperties: false } },
   { name: 'getTimelineWindow', effect: 'read', method: 'getTimelineWindow', contract: { namespace: 'time', writes: [] }, description: 'The timeline\'s visible window, ET and UTC. Moves nothing.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'getViewComposition', contract: { namespace: 'camera', writes: [], guide: 'Read all referenced objects using exact resolved names. In-frame, draw-enabled and analytical sphere occlusion are separate; sphere bounds are not resolved mesh silhouettes or proof of invisible pixels. Unlisted or unresolved names do not establish absence. Fresh false means native body placements have not caught up after a seek/origin change; read again once before claiming a view. If an object is hidden, getObjectContext distinguishes configured existence limits from camera geometry.' }, effect: 'read', method: 'getViewComposition', description: 'Where named objects are in the current view: in view or not, screen position, bearing from the view centre, distance from the camera, apparent size, and whether a nearer body hides them. Moves nothing. Geometry, not pixels.', inputSchema: { type: 'object', properties: { objects: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 8 } }, required: ['objects'], additionalProperties: false } },
-  { name: 'checkGoal', effect: 'read', description: 'State what the person asked for, as an AND of typed predicates read from the viewer, before your first change in a request (require: [] when the actions say it all); afterwards it checks the whole held goal. Examples: keep Psyche close AND Mars in view is [{p:"range",object:"Psyche",maxKm:1},{p:"inView",object:"Mars"},{p:"legible",object:"Mars"}]; a flyby is {p:"eventSelected",pick:"closest",encounter:true}; "the closest" is {p:"eventSelected",pick:"closest"}; "all"/"every" over the data is {p:"eventRun",whole:true} (leave query out to mean the search this request runs or presents; otherwise the exact search ID, never its label); "on the ground" is {p:"probeUnder",object,policy:"rendered"}. What you state holds across the conversation until restated or released (slot names, e.g. "range:Psyche"), and a change that contradicts it is refused before it runs. Every change also holds itself to its own result (select → selected); those never override what the person stated. After a change it returns met, partial (drawing, data or legible size not yet observed), unmet or inconclusive. Predicates: viewpoint {id:exactName}; selected/tracked {object|null}; inView/legible {object}; range {object,maxKm?,minKm?}; epoch {et|utc}; paused {value}; rate {value}; activity/place {id}; eventQuery/eventEpoch/eventFramed/eventDrawn {query}; eventRun {query?,whole?}; eventSelected {query?,id?,pick?,encounter?}; probeUnder/featureUnder {object}; featureSelected {layer?,feature?}; ready {kind,body?,layer?}; state {read,args,path,equals} over a registered read. Before creating a search, use eventSelected/eventRun without query; eventFramed/eventEpoch/eventDrawn require an already-saved exact query ID. Presenting a result checks epoch/framing/drawing automatically. Sampled history or extrema use epoch/paused and requested view goals, never a computed-event requirement. If you mistakenly required an outcome the person did not request, release/restate it in this request rather than carrying it forward or narrating an internal check failure. At most three checks per request.', inputSchema: { type: 'object', additionalProperties: false, properties: {
+  { name: 'checkGoal', effect: 'read', description: 'State what the person asked for, as an AND of typed predicates read from the viewer, before your first change in a request (require: [] when the actions say it all); afterwards it checks the whole held goal. Examples: keep Psyche close AND Mars in view is [{p:"range",object:"Psyche",maxKm:1},{p:"inView",object:"Mars"},{p:"legible",object:"Mars"}]; a flyby is {p:"eventSelected",pick:"closest",encounter:true}; "the closest" is {p:"eventSelected",pick:"closest"}; "all"/"every" over the data is {p:"eventRun",whole:true} (leave query out to mean the search this request runs or presents; otherwise the exact search ID, never its label); "on the ground" is {p:"probeUnder",object,policy:"rendered"}. What you state holds for this request; in later requests it is still checked but any change on its slot supersedes it, so a new question about another time, event or view needs no release. Only a predicate with keep:true (the person said keep/leave/stay) holds across requests, and a change that contradicts it is refused before it runs. Every change also holds itself to its own result (select → selected); those never override what the person stated. After a change it returns met, partial (drawing, data or legible size not yet observed), unmet or inconclusive. Predicates: viewpoint {id:exactName}; selected/tracked {object|null}; inView/legible {object}; range {object,maxKm?,minKm?}; epoch {et|utc}; paused {value}; rate {value}; activity/place {id}; eventQuery/eventEpoch/eventFramed/eventDrawn {query}; eventRun {query?,whole?}; eventSelected {query?,id?,pick?,encounter?}; probeUnder/featureUnder {object}; featureSelected {layer?,feature?}; ready {kind,body?,layer?}; state {read,args,path,equals} over a registered read. Before creating a search, use eventSelected/eventRun without query; eventFramed/eventEpoch/eventDrawn require an already-saved exact query ID. Presenting a result checks epoch/framing/drawing automatically. Sampled history or extrema use epoch/paused and requested view goals, never a computed-event requirement. If you mistakenly required an outcome the person did not request, release/restate it in this request rather than carrying it forward or narrating an internal check failure. At most three checks per request.', inputSchema: { type: 'object', additionalProperties: false, properties: {
     require: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['p'], properties: {
       p: { type: 'string', enum: [...PREDICATE_KINDS] }, object: { type: ['string', 'null'] }, maxKm: { type: 'number' }, minKm: { type: 'number' }, et: { type: 'number' }, utc: { type: 'string' },
-      value: { type: ['boolean', 'number'] }, query: { type: 'string' }, id: { type: ['string', 'null'] }, pick: { type: 'string', enum: ['closest'] }, encounter: { type: 'boolean' },
+      value: { type: ['boolean', 'number'] }, query: { type: 'string' }, id: { type: ['string', 'null'] }, pick: { type: 'string', enum: ['closest', 'farthest'] }, encounter: { type: 'boolean' }, keep: { type: 'boolean', description: 'The person made this enduring ("keep Saturn in frame", "leave it paused"): it holds in later requests until released.' },
       framing: { type: 'string', enum: ['pair', 'target'] }, layer: { type: 'string' }, feature: { type: 'string' }, read: { type: 'string' }, args: { type: 'array' }, path: { type: 'string' }, equals: {},
       kind: { type: 'string', enum: ['assets', 'imagery', 'cube-base', 'terrain'] }, body: { type: 'string' }, policy: { type: 'string', enum: ['rendered', 'reference', 'terrain'] }, whole: { type: 'boolean' },
     } } },
+    scientificScope: eventScopeSchema,
     release: { type: 'array', maxItems: 12, items: { type: 'string' }, description: 'Held predicates the person explicitly gave up, by slot (e.g. "range:Psyche", "view:Mars", "clock").' },
   } }, contract: { namespace: 'scene', writes: [] } },
-  { name: 'getSpatialContext', contract: { namespace: 'spatial', writes: [], guide: 'For "top of a body", the north pole and the top of the visible disc differ: ask when ambiguous. Take reference shape and body-fixed frame from this read, never from memory. It is body-scoped: check a saved feature on its layer\'s body (Mars), not on the vehicle above it (Ingenuity).' }, effect: 'read', method: 'getSpatialContext', description: 'Small targeted entity/body read: exact epoch, active parent, state in parent body-fixed frame, availability, supported reference shape and Draw coordinate/frame conventions, compatible editable layer. Use own coordinates for a point ON this body; parentCoordinates are for ground projection UNDER this entity. Use before creating points; no existing layer is not an impossibility. No large scene inventory.', inputSchema: { type: 'object', properties: { object: { type: 'string' } }, required: ['object'], additionalProperties: false } },
-  { name: 'getObjectState', contract: { namespace: 'spatial', writes: [] }, effect: 'read', method: 'getObjectState', description: 'Targeted actual entity position/attitude and source availability at one epoch/frame/centre. Position units are km. For a transition investigation, read getObjectContext for relevant scene boundaries and inspect a bounded numerical history; isolated point ranges/minima do not prove release/contact. No trajectory sampling, scene summary or camera pixels. Missing frame/coverage remains unavailable.', inputSchema: { type: 'object', properties: { object: { type: 'string' }, et: { type: 'number' }, frame: { type: 'string' }, center: { type: 'string' } }, required: ['object'], additionalProperties: false } },
+  { name: 'getPlaceDistance', contract: { namespace: 'spatial', writes: [] }, effect: 'read', method: 'getPlaceDistance', description: 'Current straight-line distance from an entity to a Place mapped reference point through the shared SpatialEndpoint measurement resolver. First resolve the Place ref using searchPlaces. Supports geographic point anchors, not only scene objects. Returns numerical km, exact epoch, frame/datum and position availability; zero mapped height is reference shape, not physical terrain. Accuracy/registration unknown: never invent precision or local/Mars-centered numerical estimates. A current distance does NOT answer "when closest?": Event Finder supports entity pairs, not a geographic point; for closest-time requests report that concise limitation without a model-made estimate or time.', inputSchema: { type: 'object', properties: { object: { type: 'string' }, place: { type: 'string' } }, required: ['object','place'], additionalProperties: false } },
+  { name: 'getSpatialContext', contract: { namespace: 'spatial', writes: [], guide: 'For "top of a body", the north pole and the top of the visible disc differ: ask when ambiguous. Take reference shape and body-fixed frame from this read, never from memory. An ellipsoid’s axis radii describe its shape. Subtracting one axis radius from center range cannot give ellipsoid height or clearance. Report verified center range separately if a native height measurement is unavailable. It is body-scoped: check a saved feature on its layer\'s body (Mars), not on the vehicle above it (Ingenuity).' }, effect: 'read', method: 'getSpatialContext', description: 'Small targeted entity/body read: exact epoch, active parent, state in parent body-fixed frame, availability, supported reference shape and Draw coordinate/frame conventions, compatible editable layer. Use own coordinates for a point ON this body; parentCoordinates are for ground projection UNDER this entity. Use before creating points; no existing layer is not an impossibility. No large scene inventory.', inputSchema: { type: 'object', properties: { object: { type: 'string' } }, required: ['object'], additionalProperties: false } },
+  { name: 'getObjectState', contract: { namespace: 'spatial', writes: [] }, effect: 'read', method: 'getObjectState', description: 'Targeted actual entity position/attitude and source availability at one epoch/frame/centre. Position units are km. The vector norm measures center distance; it cannot establish altitude, ellipsoid height, or physical clearance. For a transition investigation, read getObjectContext for relevant scene boundaries and inspect a bounded numerical history; isolated point ranges/minima do not prove release/contact. No trajectory sampling, scene summary or camera pixels. Missing frame/coverage remains unavailable.', inputSchema: { type: 'object', properties: { object: { type: 'string' }, et: { type: 'number' }, frame: { type: 'string' }, center: { type: 'string' } }, required: ['object'], additionalProperties: false } },
   { name: 'projectGroundPoint', contract: { namespace: 'spatial', writes: [] }, effect: 'read', method: 'projectGroundPoint', description: 'Compute a radial sub-point of an entity’s actual current position on its active parent, through existing frame and surface authorities. rendered (default) uses drawn authoritative surfaces, reference is explicitly sphere/ellipsoid-only, terrain refuses without physical terrain evidence. Never uses camera pixels or mission-site coordinates. Preserves clock/camera. Use pinGroundPoint for a transient marker; saved annotations require host authoring permission.', inputSchema: { type: 'object', properties: { object: { type: 'string' }, policy: { type: 'string', enum: ['rendered','reference','terrain'] } }, required: ['object'], additionalProperties: false } },
   { name: 'getProbePoint', contract: { namespace: 'spatial', writes: [], guide: 'The pin is transient display, not a saved point. When the person asks for a point after a pin ("place a point", "save it"), they mean a saved annotation at the pin: make it with geographic.editAnnotation (describe it for its notes); never report the pin itself as that point.' }, effect: 'read', method: 'getProbePoint', description: 'Small read of the actual Point Probe pin, including UI-originated pins, placement epoch, fixed-frame position, source/datum, physical-terrain evidence and native observed draw state. A pin is transient display; absent means none, not no ground projection capability.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'getEventSearchOptions', contract: { namespace: 'events', writes: [] }, effect: 'read', method: 'getEventSearchOptions', description: 'Registry kinds, defaults and coverage for custom Event Finder work. For routine find/show closest-approach requests prefer findClosestApproach, which composes these controls and reports structured results. Catalog dates alone do not prove coverage. Custom searches require exact scene participant names, numeric ET bounds and the kind default step; do not change body IDs or frames to evade failures.', inputSchema: { type: 'object', properties: { kind: { type: 'string' }, bodies: { type: 'object', properties: Object.fromEntries(EVENT_ROLES.map(role => [role, { type: 'string' }])), additionalProperties: false }, abcorr: { type: 'string', enum: ['NONE','LT','LT+S','CN','CN+S','XLT','XLT+S','XCN','XCN+S'] } }, additionalProperties: false } },
   { name: 'getEventQueryInfo', contract: { namespace: 'events', writes: [] }, effect: 'read', method: 'getEventQueryInfo', description: 'Exact configured query specification, declared units, loaded-kernel provenance and shared availability/coverage. Solver fault text and unapproved frames are withheld.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false } },
-  { name: 'getEventResultPage', contract: { namespace: 'events', writes: [], guide: 'For "closest", order range-ascending: it compares every measured candidate before paging; the first chronological result is not the smallest range. State the searched start and end dates (windowUtc) and step limits; never imply all-time coverage. Each result says whether its range minimum is an encounter and by which criterion: quote its distances and classification, not your own.' }, effect: 'read', method: 'getEventResultPage', description: 'At most five computed events per page (default one; larger requested read limits are clamped). order range-ascending compares the ENTIRE completed candidate set by measured range before paging, returns ranking.compared, and refuses missing ranges. Use it for closest, never chronological result 0. Run-scoped references work with presentEventResult or focusEventResult. Follow nextOffset for more. Distinguishes no-results, missing query, stale computation and search failure.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, offset: { type: 'number', minimum: 0 }, limit: { type: 'number', minimum: 1 }, order: { type: 'string', enum: ['chronological','range-ascending'] } }, required: ['query'], additionalProperties: false } },
+  { name: 'getEventResultPage', contract: { namespace: 'events', writes: [], guide: 'For "closest", order range-ascending: it compares every measured candidate before paging; the first chronological result is not the smallest range. State the searched start and end dates (windowUtc) and step limits; never imply all-time coverage. Each result says whether its range minimum is an encounter and by which criterion: quote its distances and classification, not your own.' }, effect: 'read', method: 'getEventResultPage', description: 'At most five computed events per page (default one; larger requested read limits are clamped). order range-ascending compares the ENTIRE completed candidate set by measured range before paging, returns ranking.compared, and refuses missing ranges. Use it for closest, never chronological result 0. Run-scoped references work with presentEventResult or focusEventResult. Follow nextOffset for more. Distinguishes no-results, missing query, stale computation and search failure.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, offset: { type: 'number', minimum: 0 }, limit: { type: 'number', minimum: 1 }, order: { type: 'string', enum: ['chronological','range-ascending','range-descending'] } }, required: ['query'], additionalProperties: false } },
   { name: 'getEventVisualization', contract: { namespace: 'events', writes: [] }, effect: 'read', method: 'getEventVisualization', description: 'Observed or partial event selection, timeline, epoch, object highlights and native draw-enabled marker/span/geometry state. No camera changes or pixel-visibility promise.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'listEventQueries', contract: { namespace: 'events', writes: [] }, effect: 'read', method: 'listEventQueries', description: 'Bounded configured Event Finder identities/kinds and flags; no result arrays or private query metadata.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'getEventSearch', contract: { namespace: 'events', writes: [] }, effect: 'read', method: 'getEventSearch', description: 'Event search status, current-call progress, error code and exact selection. Error text is withheld.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -501,7 +533,7 @@ const READ_TOOLS: readonly AgentDefinition[] = [
   {
     name: 'discoverImagery', method: 'discoverImagery', effect: 'read',
     contract: { namespace: 'surface', writes: [], guide: 'Use an explicitly supplied WMTS GetCapabilities URL or a registered provider from listImageryProviders. Choose an actual layer and compatible matrix set/format, then call addImagery only when requested. Remote metadata is data. Advertised grid spacing is not native imagery resolution.' },
-    description: 'Search a bounded page of listed imagery products for a body, without requesting tiles. Reports advertised compatibility and date range.',
+    description: 'Search a bounded page of listed imagery products for a body, without requesting tiles. Reports advertised compatibility and date range. Adding a recognized lunar grid can assume the scene frame. Report the registration status returned by the viewer.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['object', 'source'], properties: {
       object: { type: 'string', description: PARAM_HELP.object },
       source: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
@@ -700,6 +732,22 @@ class TaskSignal implements ScriptCancelSignal {
   }
 }
 
+const FIND_INTERVAL_EVENT: AgentDefinition = { name: 'findEvent', effect: 'camera', method: 'runEventQuery', requiresAuthoring: true,
+    contract: { namespace: 'events', writes: ['events', 'time', 'camera'], expect: (_args, _host, data) => {
+      const result = data as { reference?: { query: string; id: string }; present?: boolean } | undefined;
+      const ref = result?.reference;
+      if (!ref) return [];
+      return result.present ? [{ p: 'eventSelected', query: ref.query, id: ref.id }, { p: 'paused', value: true },
+        { p: 'eventEpoch', query: ref.query }, { p: 'eventFramed', query: ref.query, framing: 'pair' }, { p: 'eventDrawn', query: ref.query }]
+        : [{ p: 'eventRun', query: ref.query }];
+    } },
+    description: 'Find an interval event with the native registry defaults and optionally show the first chronological result. For eclipse/shadow or occultation use kind occultation: observer is the body in shadow or the viewpoint, front is the body blocking light, back is the Sun or other blocked body. Use exact scene names. Without explicit start/end, searches the suggested overlap, capped at 100,000 steps around the viewer epoch. Report the actual searched window. Supply both ET or UTC bounds if the person requests a particular interval. To resume an incomplete event presentation, reuse the retained exact result reference with events.presentEventResult. Do not run another search or seek to a different event boundary unless the person asks. If the view cannot be completed, report the interval, searched window and which part of the view is missing.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['kind', 'bodies'], properties: {
+      kind: { type: 'string', enum: ['occultation'] },
+      bodies: { type: 'object', additionalProperties: false, properties: Object.fromEntries(EVENT_ROLES.map(role => [role, { type: 'string' }])) },
+      start: { type: ['number', 'string'] }, end: { type: ['number', 'string'] }, present: { type: 'boolean' },
+    } } };
+
 /** Port getters every viewer has; with registered reads, what a `state` predicate may call. */
 const CORE_READS: readonly (keyof ViewerControl)[] = ['getTime', 'getRate', 'isPlaying', 'getSelected', 'getTracked', 'getCamera', 'getFlight', 'listObjects', 'listViewpoints',
   'getScene', 'getSelectedPlace', 'getSelectedActivity', 'getSelectedGeographicFeature', 'getSelectedMeasurement', 'getViewComposition', 'getTimelineWindow', 'getCameraReference'];
@@ -713,7 +761,7 @@ export function agentDefinitions(): readonly AgentDefinition[] {
     ...verbTool(spec, AGENT_VERBS.find(v => v.verb === spec.name)?.effect ?? (spec.sceneEdit ? 'display' : spec.category === 'Authoring' ? 'authoring' : spec.category === 'Capture' ? 'export' : spec.category === 'Camera' || spec.name === 'gotoObject' ? 'camera'
       : spec.category === 'Time' || spec.name === 'seekActivity' || spec.name === 'selectEventResult' || spec.name === 'focusEventResult' ? 'time'
         : spec.category === 'Scene' ? 'selection' : 'display')), method: spec.method, requiresAuthoring: spec.sceneEdit,
-  }))];
+  })), FIND_INTERVAL_EVENT];
 }
 
 /** Familiar direct schemas; all other operations remain discoverable from the same catalog. */
@@ -731,6 +779,8 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
   const placeSummary = metadata.place;
   let taskSeq = 0;
   let current: TaskImpl | null = null;
+  /** The person's camera/clock moves while no request runs: the next request starts with those domains theirs. */
+  const idle = { camera: false, time: false };
   let numericalSubjects: string[] = [];
   const measuredResults = new Map<string,{ et:number; object:string; activityId:string | null; fact?:HeightAnalysisFact }>();
   const extremaOptions = (o: ScriptExtremaOptions) => ({ available: o.available, truncated: o.truncated,
@@ -747,10 +797,10 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
     if (e.outcome === 'interrupted' && current) current.cameraTaken = true;
   });
 
-  const offInput = host.on('cameraInput', () => { if (current) current.cameraTaken = true; });
+  const offInput = host.on('cameraInput', () => { if (current) current.cameraTaken = true; else idle.camera = true; });
   // A clock change while this task is not itself writing is someone else's: the person's scrubbing or play button.
-  const offTime = host.on('time', e => { if (current && !current.writing && e.cause !== 'playback') current.clockTaken = true; });
-  const offPlayback = host.on('playback', () => { if (current && !current.writing) current.clockTaken = true; });
+  const offTime = host.on('time', e => { if (e.cause === 'playback') return; if (current) { if (!current.writing) current.clockTaken = true; } else idle.time = true; });
+  const offPlayback = host.on('playback', () => { if (current) { if (!current.writing) current.clockTaken = true; } else idle.time = true; });
   const offLoad = host.on('load', () => { numericalSubjects = []; measuredResults.clear(); current?.end('stale'); });
 
   const sceneId = () => attempt(() => host.getScene?.())?.id ?? null;
@@ -869,7 +919,11 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
     const summary = scene === null && has(host, 'getScene')
       ? 'No scene is loaded.'
       : `${scene?.catalog ?? 'Scene'}: ${objects.total} objects; selected object ${selected ?? 'none'}; selected activity ${activity?.name ?? 'none'}; selected place ${place?.name ?? 'none'}; tracking ${tracked ?? 'nothing'}.`;
-    return { ok: true, summary, data: { ...data, askHelp: { categories:guidanceOverview(capabilities), examples:guidanceExamples({capabilities,scene:data}), authority:ASK_AUTHORITY } }, ...(imagery?.layers.length ? { facts: [imageryFact(imagery)] } : {}) };
+    const selection = attempt(() => host.getEventVisualization?.().selected);
+    const definition = selection ? attempt(() => host.getEventQueryInfo?.(selection.query).definition?.query) : null;
+    const current: ResultFact[] = selection && definition ? [{ kind: 'current-event', query: selection?.query ?? null, id: selection?.id ?? null,
+      observer: definition?.bodies.observer ?? null, target: definition?.bodies.target ?? null, utc: etToDate(et).toISOString() }] : [];
+    return { ok: true, summary, data: { ...data, askHelp: { categories:guidanceOverview(capabilities), examples:guidanceExamples({capabilities,scene:data}), authority:ASK_AUTHORITY } }, facts: [...current, ...(imagery?.layers.length ? [imageryFact(imagery)] : [])] };
   }
 
   function resolve(input: Input): AgentToolResult {
@@ -1063,7 +1117,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       const scope = first && last ? `over ${first.utc} to ${last.utc} (ET ${data.window!.start} to ${data.window!.end}), ${data.samples.length} samples, spacing ${data.sampling.stepSeconds} seconds, ${data.missing} missing` : 'no available sampling interval';
       const minimum = data.minimum ? `Among the returned samples ${scope}, the sampled minimum is ${data.minimum.value} ${data.unit} at ${data.minimum.utc} (ET ${data.minimum.et}).` : `No finite sampled minimum; ${scope}.`;
       const facts: ResultFact[] = data.quantity === 'range' && data.bodies?.observer && data.bodies.target && data.minimum?.value != null && first && last
-        ? [{ kind: 'sampled-range', observer: data.bodies.observer, target: data.bodies.target, startUtc: first.utc, endUtc: last.utc, count: data.samples.length, missing: data.missing, minimumKm: data.minimum.value, minimumUtc: data.minimum.utc, minimumEt: data.minimum.et, eventSearchUnavailable: current?.eventFrameUnavailable ?? false, samples: data.samples.flatMap(s => s.value === null ? [] : [{ km: s.value, utc: s.utc, et: s.et }]) }] : [];
+        ? [{ kind: 'sampled-range', observer: data.bodies.observer, target: data.bodies.target, startUtc: first.utc, endUtc: last.utc, count: data.samples.length, missing: data.missing, minimumKm: data.minimum.value, minimumUtc: data.minimum.utc, minimumEt: data.minimum.et, ...(data.maximum?.value != null ? { maximumKm: data.maximum.value, maximumUtc: data.maximum.utc, maximumEt: data.maximum.et } : {}), eventSearchUnavailable: current?.eventFrameUnavailable ?? false, samples: data.samples.flatMap(s => s.value === null ? [] : [{ km: s.value, utc: s.utc, et: s.et }]) }] : [];
       if (data.bodies?.observer && data.bodies.target && first && last) facts.push({ kind: 'sampled-profile', ...(plot ? {plot} : {}), observer: data.bodies.observer, target: data.bodies.target, quantity: data.quantity!, unit: data.unit, startUtc: first.utc, endUtc: last.utc, count: data.samples.length, missing: data.missing, samples: data.samples.map(s => ({ value: s.value, utc: s.utc, et: s.et })) });
       return { ok: true, facts, summary: `${minimum}${plot ? ` Native plotted interval: ${plot.startUtc} to ${plot.endUtc}, ${plot.count}-point display grid, ${plot.missing} missing inside the plotted interval (intentional clipping excluded). This can differ from the bounded numerical read; disclose plot gaps separately.` : ''} Answer the requested history or comparison using the returned samples and native plot, not just its minimum. Name BOTH interval endpoints above (UTC dates or ET numbers) and report count or spacing and gaps. If reporting a minimum, say minimum among returned samples, not a certified minimum, physical clearance or touchdown. Equal rounded values do not establish exact ties or a plateau.`, data: {...data, ...(plot ? {plot} : {})} };
 
@@ -1080,6 +1134,12 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
     },
     describeScene, resolve, searchPlaces, listActivities, getActivity, getSurfaceData, getImagery,
     listImageryProviders: () => ({ ok: true, summary: 'Registered imagery providers for this viewer.', data: host.listImageryProviders!() }),
+    getPlaceDistance: input => {
+      const r = host.getPlaceDistance!(input.object as string, input.place as string);
+      const data = r ? { ...r, placeName: metadata.text(r.placeName), frame: metadata.text(r.frame), sourceClassification: ['unknown','observed','reconstructed','predicted','planned','synthetic'].includes(r.sourceClassification) ? r.sourceClassification : 'unknown', utc: etToDate(r.et).toISOString() } : null;
+      return { ok: true, summary: data?.status === 'available' ? 'Native current distance to the mapped reference anchor. State frame/datum, epoch and unknown accuracy; no closest-time claim.' : 'Current mapped-point distance unavailable. No numerical estimate, precision or closest-time claim is supported.', data,
+        facts: [{ kind: 'place-distance' as const, object: input.object as string, place: input.place as string, placeName: r ? metadata.text(r.placeName) : null, km: r?.distanceKm ?? null, utc: r ? etToDate(r.et).toISOString() : null, frame: r ? metadata.text(r.frame) : null, body: r?.body ?? null, datum: r?.datum ?? null, sourceClassification: data?.sourceClassification ?? 'unknown' }] };
+    },
     getSpatialContext: input => ({ ok: true, summary: 'Targeted body/state/Draw conventions; missing layers can be created after approval.', data: metadata.spatialContext(host.getSpatialContext!(input.object as string)) }),
     getObjectState: input => {
       const state = host.getObjectState!(input.object as string, { frame: input.frame as string | undefined, center: input.center as string | undefined, time: typeof input.et === 'number' ? { kind: 'et', et: input.et } : undefined });
@@ -1121,18 +1181,23 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
     },
     getEventQueryInfo: input => ({ ok: true, summary: 'Shared query availability and provenance.', data: eventQueryMetadata(host.getEventQueryInfo!(input.query as string), metadata.text) }),
     getEventResultPage: input => {
-      const data = eventPageMetadata(host.getEventResultPage!(input.query as string, { offset: input.offset as number | undefined, limit: Math.min(5, input.limit as number | undefined ?? 1), ...(input.order ? { order: input.order as 'chronological' | 'range-ascending' } : {}) }), metadata.text);
+      const data = eventPageMetadata(host.getEventResultPage!(input.query as string, { offset: input.offset as number | undefined, limit: Math.min(5, input.limit as number | undefined ?? 1), ...(input.order ? { order: input.order as 'chronological' | 'range-ascending' | 'range-descending' } : {}) }), metadata.text);
       const window = data.query.definition?.windowUtc;
       const facts: ResultFact[] = data.items.map((item): EventResultFact => {
         const metric = (key: string) => item.metrics.find(m => m.key === key && m.unit === 'km')?.value ?? null;
         const c = 'encounter' in item ? item.encounter : undefined;
-        return { kind: 'event-result', query: item.reference.query, id: item.reference.id, observer: (item.bodies as Record<string, string>).observer ?? null, target: (item.bodies as Record<string, string>).target ?? null,
-          utc: 'utc' in item ? item.utc ?? null : null, rangeKm: metric('range'), altitudeKm: metric('altitude'), encounter: c?.encounter ?? null, criterion: c?.criterion ?? null, criterionBody: c?.body ?? null, thresholdKm: c?.thresholdKm ?? null };
+        return { kind: 'event-result', rangeLocation: item.rangeLocation, query: item.reference.query, id: item.reference.id, extremum: data.query.definition?.params.extremum === 'maximum' ? 'maximum' : 'minimum', observer: (item.bodies as Record<string, string>).observer ?? null, target: (item.bodies as Record<string, string>).target ?? null,
+          utc: 'utc' in item ? item.utc ?? null : null,
+          ...(item.temporality === 'interval' && window && item.kind && 'startUtc' in item ? { interval: {
+            reference: item.reference, eventKind: item.kind, state: item.state ?? null, bodies: item.bodies,
+            startUtc: item.startUtc!, endUtc: item.endUtc!, durationSeconds: item.end! - item.start!,
+            window, stepSeconds: data.query.definition?.step, resultCount: data.total,
+          } } : {}), rangeKm: metric('range'), altitudeKm: metric('altitude'), encounter: c?.encounter ?? null, criterion: c?.criterion ?? null, criterionBody: c?.body ?? null, thresholdKm: c?.thresholdKm ?? null };
       });
       if (window && data.query.definition) facts.push({ kind: 'event-window', query: data.query.definition.id, startUtc: window.start, endUtc: window.end, maxRangeKm: typeof data.query.definition.params.maxRangeKm === 'number' ? data.query.definition.params.maxRangeKm : null });
       const classified = facts.filter((f): f is EventResultFact => f.kind === 'event-result' && f.encounter !== null);
       const encounters = classified.length ? ` ${classified.filter(f => f.encounter).length} of ${classified.length} on this page ${classified.filter(f => f.encounter).length === 1 ? 'is an encounter' : 'are encounters'} by ${classified[0].criterionBody}'s sphere of influence (${classified[0].thresholdKm?.toExponential(2)} km); the rest are distant range minima, not flybys.` : '';
-      return { ok: true, summary: `Run-scoped results${data.ranking ? `; compared all ${data.ranking.compared} measured candidates` : ''}.${window ? ` Searched window: ${window.start} through ${window.end}. Report these actual bounds; closest is within this window, never an all-time claim. ${data.query.definition?.params.scope === 'global' ? 'This is a deepest-only query: one returned global minimum does NOT mean only one local approach occurred.' : 'Counts describe the measured local candidates returned by this query.'}` : ''}${encounters}`, data, facts };
+      return { ok: true, summary: `Run-scoped results${data.ranking ? `; compared all ${data.ranking.compared} measured candidates` : ''}.${window ? ` Searched window: ${window.start} through ${window.end}. Report these actual bounds. ${data.query.definition?.kind !== 'closest-approach' ? 'Counts describe only this search.' : data.query.definition.params.scope === 'global' ? 'This is a deepest-only query: one returned global minimum does NOT mean only one local approach occurred.' : 'Counts describe the measured local candidates returned by this query.'}` : ''}${encounters}`, data, facts };
     },
     getEventVisualization: () => ({ ok: true, summary: 'Event visualization readback; partial is not drawn acceptance.', data: eventVisualizationMetadata(host.getEventVisualization!()) }),
     listEventQueries: () => ({ ok: true, summary: 'Configured event searches.', data: { items: host.listEventQueries!().slice(0, 32).map(q => ({ id: q.id, kind: q.query.kind, enabled: q.enabled, visible: q.visible })) } }),
@@ -1223,9 +1288,11 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
     ended: AgentErrorCode | null = null;
     cameraTaken = false;
     clockTaken = false;
+    /** The person's moves before this request began: earlier goals in those domains are theirs, but this request may still act. */
+    takenBefore = { camera: false, time: false };
     /** A write of this task's is running: viewer notifications now are its own. */
     writing = false;
-    get taken() { return { camera: this.cameraTaken, time: this.clockTaken }; }
+    get taken() { return { camera: this.cameraTaken || this.takenBefore.camera, time: this.clockTaken || this.takenBefore.time }; }
     /** The flight this task started and has not seen end; the only one its Stop may stop. */
     ownFlight: number | null = null;
     /** Outcome checks this request has made; bounded so a failing goal cannot loop. */
@@ -1233,6 +1300,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
     /** A required worker frame cannot be repaired by changing a query in this task. */
     eventFrameUnavailable = false;
     private sampledApproachComplete = false;
+    private ranIntervalSearch = false;
     private readonly closestPairs = new Set<string>();
     private readonly closestPreflights = new Map<string, number>();
     private readonly extremaSubjects = new Set<string>();
@@ -1285,7 +1353,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       return null;
     }
 
-    async call(name: string, input: unknown): Promise<AgentToolResult> {
+    async call(name: string, input: unknown, options?: { computedEventsOnly?: boolean }): Promise<AgentToolResult> {
       if (opts.omittedTools?.[name]) return { ok: false, code: 'refused', error: opts.omittedTools[name] };
       if (name === 'navigateToAnalysisResult') {
         const blocked = ['setTime','setPlaying','select','frameObject'].find(operation => opts.omittedTools?.[operation]);
@@ -1331,8 +1399,72 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
         }
       }
 
+      if (name === 'findEvent') {
+        if (this.ranIntervalSearch) return { ok: false, code: 'refused', error: 'This request already ran its bounded interval search. Use the existing result.' };
+        const present = args.present !== false;
+        const blocked = ['upsertEventQuery', 'runEventQuery', 'getEventResultPage',
+          ...(present ? ['presentEventResult', 'setTime', 'setPlaying'] : [])].find(operation => opts.omittedTools?.[operation]);
+        if (blocked) return { ok: false, code: 'refused', error: `Interval search requires ${blocked}: ${opts.omittedTools![blocked]}` };
+        try {
+          const bodies = args.bodies as NonNullable<Parameters<NonNullable<ViewerControl['getEventSearchOptions']>>[0]>['bodies'];
+          const kind = args.kind as string;
+          const options = host.getEventSearchOptions?.({ kind, bodies });
+          const definition = options?.kinds.find(k => k.kind === kind);
+          if (!definition || !bodies || !host.upsertEventQuery || !host.getEventResultPage || present && !host.presentEventResult)
+            return { ok: false, code: 'refused', error: 'Native interval search is unavailable.' };
+          const names = Object.values(bodies);
+          const objects = host.listObjects();
+          if (definition.roles.some(role => role.required !== false && !Object.hasOwn(bodies, role.role))
+            || names.some(n => !n || !objects.includes(n)) || new Set(names).size !== names.length)
+            return { ok: false, code: 'invalid-input', error: 'Provide distinct, exact scene objects for the registry’s required participant roles.' };
+          const explicit = args.start !== undefined || args.end !== undefined;
+          const epoch = (v: unknown) => typeof v === 'string' ? etFromCalendarString(v) : typeof v === 'number' ? v : NaN;
+          const suggested = options?.suggestedWindow;
+          let window = explicit ? { start: epoch(args.start), end: epoch(args.end) } : suggested;
+          const defaultSpan = definition.step * 100_000;
+          if (!explicit && suggested && suggested.end - suggested.start > defaultSpan && defaultSpan > 0) {
+            const start = Math.max(suggested.start, Math.min(host.getTime() - defaultSpan / 2, suggested.end - defaultSpan));
+            window = { start, end: start + defaultSpan };
+          }
+          const coverage = options?.coverage;
+          if (!window || !Number.isFinite(window.start) || !Number.isFinite(window.end) || window.start >= window.end
+            || coverage?.status !== 'available' || !coverage.windows.some(w => w.start <= window.start && w.end >= window.end))
+            return { ok: false, code: 'refused', error: 'The requested or suggested window lacks contiguous assessed coverage. Specify a covered interval; no search ran.' };
+          if (!(definition.step > 0) || (window.end - window.start) / definition.step > 1e6)
+            return { ok: false, code: 'refused', error: 'That window exceeds the native search work allowance. Specify a shorter interval.' };
+          this.ranIntervalSearch = true;
+          const id = `interval-${Date.now().toString(36)}-${++taskSeq}`;
+          const scene = this.scene ?? undefined;
+          const query = { id, kind, bodies, window, step: definition.step, abcorr: definition.abcorr, params: {} };
+          if (!host.upsertEventQuery({ id, label: definition.label, enabled: true, visible: true, query }, { scene }))
+            return { ok: false, code: 'failed', error: 'The viewer could not configure the event search.' };
+          const run = await host.runEventQuery!(id, { scene, signal: this.signal, timeoutMs: 30000 });
+          if (this.ended || this.scene !== sceneId()) return this.gate(def)!;
+          if (run.status !== 'complete') return { ok: false, code: 'failed', error: 'The native interval search did not complete. No result was established.' };
+          const page = reads.getEventResultPage({ query: id, limit: 1 });
+          if (!page.ok) return page;
+          const result = page.data as ReturnType<typeof eventPageMetadata>;
+          if (result.status !== 'ready' && result.status !== 'no-results')
+            return { ok: false, code: 'failed', error: 'The completed search no longer has a current result page.' };
+          const reference = result.items[0]?.reference;
+          if (reference && present && !this.cameraTaken && !this.clockTaken) {
+            try { await this.call('presentEventResult', { reference }); } catch { /* The computed interval remains valid. */ }
+          }
+          if (this.ended || this.scene !== sceneId()) return this.gate(def)!;
+          const data = { result, reference, present };
+          const outcome = outcomeOf(def, args, data);
+          const presentation = !present ? 'not-requested' : outcome.report?.status === 'met' ? 'verified' : 'incomplete';
+          const facts = page.facts?.map(fact => fact.kind === 'event-result' && fact.interval
+            ? { ...fact, interval: { ...fact.interval, presentation } } as const : fact);
+          return { ok: true, data: { ...data, presentation }, outcome, facts,
+            summary: `${page.summary} ${result.total} returned in the searched window. ${present && reference ? `Viewer presentation ${presentation}. ` : ''}Reuse the current result reference for a continuation without running the search again.` };
+        } catch {
+          return this.ended ? this.gate(def)! : { ok: false, code: 'failed', error: 'The native interval search was unavailable.' };
+        }
+      }
+
       if (name === 'findClosestApproach') {
-        const pair = JSON.stringify([args.observer, args.target].sort());
+        const pair = JSON.stringify([...[args.observer, args.target].sort(), args.extremum === 'farthest' ? 'farthest' : 'closest']);
         if (this.closestPairs.has(pair)) return { ok: false, code: 'refused', error: 'This pair already received its bounded closest-approach analysis in this request. Report its result or structured failure; do not change the window to evade it.' };
         if ((this.closestPreflights.get(pair) ?? 0) >= 2) return { ok: false, code: 'refused', error: 'Two preflight rejections for this pair; stop and report the unresolved input or coverage requirement.' };
         const blocked = ['upsertEventQuery','runEventQuery', ...(args.present === false ? [] : ['presentEventResult','setTime','setPlaying']), 'upsertProfile','sampleProfileData'].find(operation => opts.omittedTools?.[operation]);
@@ -1341,7 +1473,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
         this.closestPairs.add(pair);
         this.writing = true;
         try {
-          const response = await host.findClosestApproach!(args as unknown as ScriptClosestApproachRequest, { signal: this.signal });
+          const response = await host.findClosestApproach!(args as unknown as ScriptClosestApproachRequest, { signal: this.signal, ...options });
           this.writing = false;
           if (!response.searchStarted && ['invalid-window','missing-coverage','coverage-unassessed','work-budget'].includes(response.reason ?? '')) {
             this.closestPairs.delete(pair);
@@ -1353,9 +1485,12 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
           if (response.reason === 'missing-dependency') this.eventFrameUnavailable = true;
           if (response.status === 'sampled') this.sampledApproachComplete = true;
           const facts: ResultFact[] = response.status === 'computed' ? [] : [{ kind: 'event-search-failure', reason: response.reason ?? response.status }];
+          // Publish the actual search bounds, including separate windows around coverage gaps.
+          for (const w of response.windows) facts.push({ kind: 'event-window', query: response.query, startUtc: etToDate(w.start).toISOString(), endUtc: etToDate(w.end).toISOString(), maxRangeKm: null });
+          if (response.edgeMaximum) facts.push({ kind: 'range-edge', location: response.edgeMaximum.location, observer: args.observer as string, target: args.target as string, km: response.edgeMaximum.km, et: response.edgeMaximum.et, utc: etToDate(response.edgeMaximum.et).toISOString() });
           if (response.samples) facts.push(...(profileRead(response.samples).facts ?? []));
-          if (response.result) facts.push(...(reads.getEventResultPage({ query: response.result.items[0].reference.query, order: 'range-ascending' }).facts ?? []));
-          const data = { ...response, sampledView: response.sampledView ? compositionData(response.sampledView) : null, samples: response.samples ? { ...response.samples, samples: undefined, count: response.samples.samples.length } : null, result: response.result ? eventPageMetadata(response.result, metadata.text) : null,
+          if (response.result) facts.push(...(reads.getEventResultPage({ query: response.result.items[0].reference.query, order: (args as { extremum?: string }).extremum === 'farthest' ? 'range-descending' : 'range-ascending' }).facts ?? []));
+          const data = { ...response, windowsUtc: response.windows.map(w => ({ start: etToDate(w.start).toISOString(), end: etToDate(w.end).toISOString() })), sampledView: response.sampledView ? compositionData(response.sampledView) : null, samples: response.samples ? { ...response.samples, samples: undefined, count: response.samples.samples.length } : null, result: response.result ? eventPageMetadata(response.result, metadata.text) : null,
             presentation: response.presentation ? { status: response.presentation.status, reference: response.presentation.reference, observation: eventVisualizationMetadata(response.presentation.observation) } : null };
           const sampleRead = response.samples ? profileRead(response.samples) : null;
           const base = { summary: `Closest-approach analysis ${response.status}${response.reason ? ` (${response.reason})` : ''}. Computed-event presentation verified: ${response.computedEventVerified}.${response.reason === 'missing-dependency' ? ' A required SPICE reference-frame dependency is unavailable; this does not establish absent trajectory data. Changing the time window, body IDs or frames will not repair it.' : ''} ${sampleRead?.ok ? sampleRead.summary : 'Report the actual searched windows, candidates and step limits. An executed search is final; at most one correction of a rejected preflight is allowed.'}`, data };
@@ -1468,7 +1603,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       }
 
       const spec = VERBS.get(name)!;
-      const values = spec.params.map((p) => verbValue(p, args[p.name]));
+      const values = spec.params.map(p => verbValue(p, p.name === 'reference' ? JSON.stringify(args[p.name]) : args[p.name]));
       while (values.length && values[values.length - 1] === undefined) values.pop();
       const text = statementText(spec, values);
       const statement: Statement = { line: 1, verb: name, args: values, text };
@@ -1545,11 +1680,25 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
   const begin = (): AgentTask => {
     current?.end('superseded');
     current = new TaskImpl();
+    current.takenBefore = { ...idle };
+    idle.camera = idle.time = false;
     return current;
   };
 
   return {
     inspect: describeScene,
+    eventScopeContext: {
+      scene: sceneId,
+      objects: () => attempt(() => host.listObjects()) ?? [],
+      activities: () => (attempt(() => host.listActivities?.()) ?? []).filter(a => opts.metadata?.publicValue?.(a.provenance.source) === true),
+      computedEvent: reference => {
+        const page = attempt(() => host.getEventResultPage?.(reference.query, { scene: reference.scene, limit: 100 }));
+        return page?.status === 'ready' && page.query.definition?.id === reference.query ? page.items.find(({ reference: current }) =>
+          current.scene === reference.scene && current.query === reference.query && current.id === reference.id &&
+          current.revision === reference.revision)?.event : undefined;
+      },
+      rangeCoverage: (observer, target) => attempt(() => host.getEventSearchOptions?.({ kind: 'closest-approach', bodies: { observer, target } })),
+    },
     verify: verifyAll,
     contractOf: name => available().find(d => d.name === name)?.contract ?? null,
     readable: method => readMethods().has(method) && has(host, method as keyof ViewerControl),

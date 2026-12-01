@@ -56,6 +56,26 @@ describe('runtime imagery discovery and validation', () => {
     imagery.dispose();
   });
 
+  it('rejects a known incompatible body, frame, or projection despite a manual override', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const imagery = new RuntimeImagery(() => ({ frame: 'MOON_ME_DE421', naifId: 301, add: vi.fn(), remove: vi.fn(), layers: () => [] }));
+    try {
+      for (const [crs, error] of [['IAU_2015:49900', /different body/], ['IAU:2015:30130', /Polar stereographic/],
+        ['urn:example:crs:MOON_PA_DE421', /MOON_PA_DE421 does not match/]] as const) {
+        const registration = {
+          body: 'Moon', frame: 'MOON_ME_DE421', crs, matrixSet: 'grid', radiusMeters: 1737400,
+          projection: 'geographic', units: 'degrees', axisOrder: 'east-north',
+          longitudeConvention: 'east-positive-180', latitudeConvention: 'planetocentric',
+        } as const;
+        const source = { kind: 'wmts', url: 'https://tiles.example/capabilities.xml', registration } as const;
+        await expect(imagery.discover('Moon', source)).rejects.toThrow(error);
+        await expect(imagery.add('Moon', { ...source, matrixSet: 'grid', layer: 'test', format: 'image/png' })).rejects.toThrow(error);
+      }
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { imagery.dispose(); }
+  });
+
   it('uses the declared row origin for the probe and passes the same registration through to the stack', async () => {
     const fetch = vi.fn(async () => bitmap());
     vi.stubGlobal('fetch', fetch);

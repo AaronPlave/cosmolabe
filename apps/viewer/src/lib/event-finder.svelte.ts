@@ -53,6 +53,8 @@ import { geometryScopeForWindow, getGeometryWorker, getSpice, getUniverse } from
 import {
   activeEventAtTime,
   buildQuery,
+  eventQueryKindLabel,
+  isDefaultEventLabel,
   eventCalloutLines,
   eventSceneAnnotationLines,
   formForKind,
@@ -723,7 +725,7 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
   };
 }
 
-function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery): CoverageAssessment | null {
+function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
   const spice = getSpice();
   if (!spice) return null;
   const geometry = geometryForBodies(kind, bodies, abcorr, query);
@@ -731,6 +733,7 @@ function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = s
   try {
     return assessEventCoverage(geometry, spiceCoverageSource(spice), {
       formatEt: (et) => etToUtcString(et),
+      edgeMargin,
     });
   } catch {
     // An assessment that fails is not an assessment of "none": fall back to
@@ -898,7 +901,9 @@ function syncConfiguredQuery(persist = false): ConfiguredEventQuery | undefined 
   else if (previous?.query.abcorr !== undefined) concrete.abcorr = previous.query.abcorr;
   if (previous?.query.label !== undefined) concrete.label = previous.query.label;
   const { id: _id, ...query } = concrete;
-  const label = concrete.label ?? `${kind.label}: ${Object.values(concrete.bodies).join(' / ')}`;
+  const previousKind = previous && registry.get(previous.query.kind);
+  const customLabel = previous && previousKind && !isDefaultEventLabel(previous, previousKind.label) ? previous.label : undefined;
+  const label = concrete.label ?? customLabel ?? `${eventQueryKindLabel(query, kind.label)}: ${Object.values(concrete.bodies).join(' / ')}`;
 
   let item = ef.configuredId
     ? updateConfiguredEventQuery(
@@ -1223,7 +1228,11 @@ export async function runSearch() {
     const query = resolveEventQuery(item, analysisContext());
     const kernels = vs.kernelRevision;
     const contextFrame = analysis.reference.frame;
-    const result = await search.run(query);
+    // The regular coverage check insets edges for GF. Use the unpadded
+    // assessment only to identify source endpoints; it does not admit searches.
+    const source = query.kind === 'closest-approach' && query.params?.extremum === 'maximum'
+      ? assessFor(currentKind(), query.bodies, query.abcorr, query, 0) : null;
+    const result = await search.run(query, source?.exact ? source.windows : undefined);
     if (kernels !== vs.kernelRevision || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveEventQuery(item, analysisContext()))) return;
     // A later search already answered, or this one was abandoned. Either way
     // there is nothing to show — and a cancelled search's provider error is

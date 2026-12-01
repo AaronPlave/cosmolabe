@@ -3,6 +3,7 @@ import { applyGraticuleToScene, makeGraticuleUniforms } from '../GraticuleShader
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { CubeImageryLayer, buildRadiusGrid, cubeBlockInsideBounds, cubeBlockOverlapsBounds, isDrawnCubeImagerySource, radiusGridRange } from '../CubeImageryLayer.js';
+import { describeImageryLayers } from '../ImageryLayers.js';
 import { SurfaceAppearance, DEFAULT_SURFACE_APPEARANCE } from '../SurfaceAppearance.js';
 import { injectAerialPerspectiveIntoShader } from '../AerialPerspective.js';
 import { injectShadowIntoShader, makeShadowUniforms } from '../EclipseShadow.js';
@@ -49,11 +50,11 @@ function geometryTile(a: ImageryAddress, n = 17): { scene: THREE.Group; mesh: TH
 }
 
 /** A loader whose requests resolve or fail only when the test says so. */
-function controlledLoader() {
+function controlledLoader(key: (url: string, tileId: string) => string = (_url, tileId) => tileId) {
   const pending = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
   const aborted: string[] = [];
   const loadTexture = (url: string, signal: AbortSignal) => new Promise<{ texture: THREE.Texture; bytes: number; downloadBytes: number }>((resolve, reject) => {
-    const id = /tiles\/(.*)\.png$/.exec(url)![1];
+    const id = key(url, /tiles\/(.*)\.png$/.exec(url)![1]);
     signal.addEventListener('abort', () => { aborted.push(id); pending.delete(id); reject(new DOMException('Aborted', 'AbortError')); });
     pending.set(id, {
       resolve: () => { pending.delete(id); const t = new THREE.Texture(); t.name = id; resolve({ texture: t, bytes: 264 * 264 * 4 * 4 / 3, downloadBytes: 1000 }); },
@@ -76,8 +77,7 @@ function camera(altitudeM: number): THREE.PerspectiveCamera {
   return c;
 }
 
-async function setup(options: Partial<ConstructorParameters<typeof CubeImageryLayer>[0]> = {}, configure: (mesh: THREE.Mesh) => void = () => {}) {
-  const loader = controlledLoader();
+async function setup(options: Partial<ConstructorParameters<typeof CubeImageryLayer>[0]> = {}, configure: (mesh: THREE.Mesh) => void = () => {}, loader = controlledLoader()) {
   const layer = new CubeImageryLayer({ url: 'http://test/imagery.json', ...options }, { fetchManifest: async () => manifest(), loadTexture: loader.loadTexture });
   await layer.ready;
   const tileSet = new THREE.Group(); // tile-set frame = world here
@@ -460,6 +460,52 @@ describe("source ingestion and bounded recovery",()=>{
       expect(fetchManifest).toHaveBeenCalledTimes(2);
       layer.setLayerOpacity('transparent', .5);
       await vi.waitFor(() => expect(fetchManifest).toHaveBeenCalledTimes(3));
+    } finally { layer.dispose(); }
+  });
+
+  it('keeps stack identity and GPU bindings separate when more than four layers are configured or added', async () => {
+    const configs = ['base', 'catalog-a', 'catalog-b', 'catalog-c', 'catalog-off'].map(id => ({
+      id, type: 'cube' as const, url: `http://${id}/imagery.json`,
+    }));
+    const s = await setup({ layers: configs, residentLevel: 0, maxLevel: 1 }, undefined, controlledLoader(url => url));
+    const { layer } = s;
+    const shader = compile(s.mesh.material as THREE.Material);
+    const runtime = (id: string, opacity: number) => {
+      const config = { id, type: 'cube' as const, url: `http://${id}/imagery.json`, opacity };
+      const [info] = describeImageryLayers([config], R / 1000);
+      return layer.addLayer(config, { ...info, role: 'overlay', optional: true, runtime: { provider: null, product: id, license: null } }, undefined);
+    };
+    try {
+      await runtime('added-a', 0.35);
+      await runtime('added-b', 0.65);
+      expect(layer.imageryLayers.map(({ id, visible }) => [id, visible])).toEqual([
+        ['base', true], ['catalog-a', true], ['catalog-b', true], ['catalog-c', true],
+        ['catalog-off', false], ['added-a', false], ['added-b', false],
+      ]);
+      expect(layer.imageryLayers.at(-1)?.requests).toBe(0);
+      expect(layer.setLayerVisible('added-b', true)).toBe(false);
+      expect(layer.removeLayer('catalog-c')).toBe(false);
+      await drain(s);
+      expect(shader.uniforms.cubeLayer3_enabled.value).toBe(1);
+      expect(layer.setLayerVisible('catalog-c', false)).toBe(true);
+      expect(shader.uniforms.cubeLayer3_enabled.value).toBe(0);
+      expect(layer.setLayerVisible('added-b', true)).toBe(true);
+      await drain(s);
+      expect(shader.uniforms.cubeLayer3_enabled.value).toBe(1);
+      expect(shader.uniforms.cubeLayer3_opacity.value).toBe(0.65);
+      expect(layer.moveLayer('added-b', 1)).toBe(true);
+      s.tick(camera(5000));
+      expect(shader.uniforms.cubeLayer1_opacity.value).toBe(0.65);
+      expect(layer.setLayerOpacity('added-b', 0)).toBe(true);
+      expect(shader.uniforms.cubeLayer1_enabled.value).toBe(0);
+      expect(layer.setLayerVisible('added-a', true)).toBe(true);
+      expect(layer.setLayerOpacity('added-b', 0.65)).toBe(false);
+      await drain(s);
+      expect(shader.uniforms.cubeLayer3_opacity.value).toBe(0.35);
+      expect(layer.removeLayer('added-b')).toBe(true);
+      s.tick(camera(5000));
+      expect(shader.uniforms.cubeLayer3_opacity.value).toBe(0.35);
+      expect(layer.imageryLayers.some(l => l.id === 'catalog-off')).toBe(true);
     } finally { layer.dispose(); }
   });
 

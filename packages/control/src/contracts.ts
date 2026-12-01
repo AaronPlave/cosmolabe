@@ -1,5 +1,5 @@
-import type { ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImagerySelection, RuntimeImageryProvenance } from './imagery.js';
-import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates, ConfiguredEventQuery, ContinuousProfileConfiguration, EventQuery, GeometryEvent } from '@cosmolabe/core';
+import type { ImageryFrameRegistration, ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImagerySelection, RuntimeImageryProvenance } from './imagery.js';
+import type { MeasurementDefinition, TerrainDatum, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates, ConfiguredEventQuery, ContinuousProfileConfiguration, EventQuery, GeometryEvent } from '@cosmolabe/core';
 import type { ViewStateV1 } from './view-state.js';
 import type { GridSettings } from './grid.js';
 /**
@@ -286,6 +286,19 @@ export interface ScriptObjectState {
  * reuse a ref, and the older command would otherwise act on the newer scene's
  * record of that name.
  */
+/** Current distance to a mapped Place anchor; separate from a time-dependent event search. */
+export interface ScriptPlaceDistance {
+  status: 'available' | 'unavailable';
+  object: string; place: string; placeName: string; body: string; et: number;
+  frame: string; datum: TerrainDatum;
+  distanceKm: number | null;
+  coverage: 'available-at-epoch' | 'unavailable';
+  sourceClassification: string;
+  accuracyKm: null;
+  reason: string | null;
+  limitations: readonly string[];
+}
+
 export interface ScriptScene {
   readonly id: number;
   /** The catalog's display name; null when it has none. */
@@ -385,6 +398,7 @@ export interface ScriptImageryLayer {
     readonly tileMatrixSet: string | null;
     readonly crs?: string;
     readonly frame?: string;
+    readonly frameRegistration?: ImageryFrameRegistration;
   };
   /** Request outcome so far this session: none yet, all good, some tiles failed, or the source failed. */
   readonly status: 'idle' | 'ok' | 'partial' | 'failed';
@@ -400,6 +414,8 @@ export interface ScriptImageryLayer {
     readonly minZoom: number;
     readonly missingTiles: number;
     readonly degradedTiles: number;
+    readonly refiningTiles?: number;
+    readonly atSourceLimit?: boolean;
     readonly cacheFull: boolean;
   } | null;
 }
@@ -513,12 +529,16 @@ export interface ScriptClosestApproachRequest {
   start?: number | string;
   end?: number | string;
   present?: boolean;
+  /** The range extremum to find: the closest approach (default) or the farthest point (apoapsis-like). Center-to-center distance either way. */
+  extremum?: 'closest' | 'farthest';
 }
 export interface ScriptClosestApproachResult {
   /** Identity allocated for this attempt, even if preflight cannot save/run it. */
   query: string;
   status: 'computed' | 'sampled' | 'unavailable' | 'no-results' | 'interrupted';
   reason: 'invalid-window' | 'missing-dependency' | 'missing-coverage' | 'coverage-unassessed' | 'work-budget' | 'search-failed' | 'presentation-incomplete' | 'cancelled' | null;
+/** Farthest searches: a coverage edge where the range exceeds every computed turning point. */
+  edgeMaximum?: { et: number; km: number; location?: 'interval-boundary' | 'coverage-boundary' };
   computedEventVerified: boolean;
   /** True once native solver execution has begun; preflight rejections remain correctable. */
   searchStarted: boolean;
@@ -873,7 +893,7 @@ export interface ViewerControl {
     suggestedWindow: { start: number; end: number } | null;
     error: { code: string } | null;
   };
-  findClosestApproach?(request: ScriptClosestApproachRequest, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptClosestApproachResult>;
+  findClosestApproach?(request: ScriptClosestApproachRequest, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal; computedEventsOnly?: boolean }): Promise<ScriptClosestApproachResult>;
   getProfileOptions?(): ScriptProfileOptions;
   listProfiles?(): { scene: number | null; total: number; items: ScriptProfileDefinition[] };
   getProfile?(id: string, opts?: ScriptSceneOptions): ScriptProfileInfo;
@@ -890,7 +910,7 @@ export interface ViewerControl {
   cancelEventQuery?(opts?: ScriptSceneOptions): boolean;
   listEventResults?(query: string, opts?: ScriptSceneOptions & { offset?: number; limit?: number }): { total: number; items: GeometryEvent[] };
   getEventQueryInfo?(query: string, opts?: ScriptSceneOptions): ScriptEventQueryInfo;
-  getEventResultPage?(query: string, opts?: ScriptSceneOptions & { offset?: number; limit?: number; order?: 'chronological' | 'range-ascending' }): ScriptEventResultPage;
+  getEventResultPage?(query: string, opts?: ScriptSceneOptions & { offset?: number; limit?: number; order?: 'chronological' | 'range-ascending' | 'range-descending' }): ScriptEventResultPage;
   getEventVisualization?(): ScriptEventVisualization;
   presentEventResult?(reference: ScriptEventReference, framing?: 'pair' | 'target', opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptEventFocusReceipt>;
   focusEventResult?(reference: ScriptEventReference, anchor?: 'inspect' | 'start' | 'middle' | 'end', opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): ScriptEventFocusReceipt;
@@ -917,6 +937,9 @@ export interface ViewerControl {
    * from search are not searched. Bounded: `limit` defaults to 10, at most 100.
    */
   searchPlaces?(query: string, opts?: { body?: string; limit?: number }): readonly ScriptPlace[];
+  /** Current straight-line distance to a Place's mapped reference anchor using shared spatial geometry. */
+  getPlaceDistance?(object: string, ref: string): ScriptPlaceDistance | null;
+  /** One place by `ref`; undefined when the scene has none by that ref. */
   /** One place by `ref`; undefined when the scene has none by that ref. */
   getPlace?(ref: string): ScriptPlace | undefined;
   /** The place the Navigate panel has selected, if any. */
@@ -1030,7 +1053,7 @@ export interface ScriptEventQueryInfo {
   provenance: ScriptEventProvenance | null;
 }
 export interface ScriptEventResultPage {
-  ranking?: { order: 'range-ascending'; compared: number };
+  ranking?: { order: 'range-ascending' | 'range-descending'; compared: number };
   status: 'ready' | 'no-results' | 'not-searched' | 'searching' | 'failed' | 'stale-result' | 'missing-query' | 'scene-reloaded';
   total: number; offset: number; nextOffset: number | null;
   items: { reference: ScriptEventReference; event: GeometryEvent }[];

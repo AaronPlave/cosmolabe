@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ImageryBounds, ImageryDiscovery, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration } from '@cosmolabe/control';
+  import { Info, Pencil, RefreshCw } from 'lucide-svelte';
   import { addImagery, discoverImagery, listImageryProviders } from '../lib/appearance-control';
   import { sceneId } from '../lib/viewer-state.svelte';
 
@@ -13,6 +14,7 @@
   let offset = $state(0);
   let previousOffsets = $state<number[]>([]);
   let total = $state<number | null>(null);
+  let soleProduct = $state(false);
   let pending = $state(false);
   let searchRequest: AbortController | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -26,12 +28,12 @@
   let manual = $state(false);
   let radiusMeters = $state<number>();
   let scaleReferenceRadiusMeters = $state<number>();
-  let matrixProjection = $state<PlanetaryWmtsRegistration['projection']>('geographic');
-  let axisOrder = $state<PlanetaryWmtsRegistration['axisOrder']>('east-north');
-  let originLongitude = $state(0);
-  let originLatitude = $state(0);
-  let standardParallel = $state(0);
-  let confirmed = $state(false);
+  let matrixProjection = $state<PlanetaryWmtsRegistration['projection'] | ''>('');
+  let axisOrder = $state<PlanetaryWmtsRegistration['axisOrder'] | ''>('');
+  let matrixLatitude = $state<PlanetaryWmtsRegistration['latitudeConvention'] | ''>('');
+  let originLongitude = $state<number>();
+  let originLatitude = $state<number>();
+  let standardParallel = $state<number>();
   let levels = $state(8);
   let minZoom = $state(0);
   let tileSize = $state(256);
@@ -60,8 +62,20 @@
   let grid = $derived(availableGrids[gridIndex]);
   let format = $state('');
   let advertisedCoverage = $derived(grid?.bounds ?? selected?.bounds);
+  let manualGrid = $derived.by((): PlanetaryWmtsRegistration | undefined => {
+    if (!manual || !grid || !frame || !matrixProjection || !axisOrder || !matrixLatitude || radiusMeters === undefined || radiusMeters <= 0) return;
+    const isAngular = matrixProjection === 'geographic';
+    if (!isAngular && (originLongitude === undefined || originLatitude === undefined || standardParallel === undefined)) return;
+    return {
+      body, frame, crs: grid.crs, matrixSet: grid.matrixSet, radiusMeters, projection: matrixProjection,
+      units: isAngular ? 'degrees' : 'metres',
+      axisOrder, longitudeConvention: 'east-positive-180', latitudeConvention: matrixLatitude,
+      ...(isAngular && scaleReferenceRadiusMeters !== undefined ? { scaleReferenceRadiusMeters } : {}),
+      ...(!isAngular ? { origin: [originLongitude!, originLatitude!] as [number, number], standardParallel: standardParallel! } : {}),
+    };
+  });
   let canAdd = $derived(kind === 'wmts' && planetary
-    ? !!grid && confirmed && (!manual ? !!grid.registration : radiusMeters !== undefined)
+    ? !!grid && !!frame && !!format && (!manual ? !!grid.registration : !!manualGrid)
     : !!selected && !selected.unavailable);
 
   function stopSearch() {
@@ -80,11 +94,11 @@
     searched = false;
     message = '';
     registered = false;
-    confirmed = false;
     nextOffset = null;
     offset = 0;
     previousOffsets = [];
     total = null;
+    soleProduct = false;
   }
 
   async function find(refresh: boolean, pageOffset = 0, previous: number[] = []) {
@@ -99,7 +113,9 @@
       if (controller.signal.aborted) return;
       products = result.products;
       resultsList?.scrollTo(0, 0);
-      if (!products.some(p => p.id === productId)) productId = '';
+      if (!search && pageOffset === 0) soleProduct = products.length === 1 && !result.more && (result.total === 1 || result.total === null);
+      if (soleProduct) choose(products[0].id);
+      else if (!products.some(p => p.id === productId)) productId = '';
       nextOffset = result.nextOffset;
       offset = pageOffset;
       previousOffsets = previous;
@@ -137,13 +153,12 @@
     const known = current?.registration;
     radiusMeters = known?.radiusMeters;
     scaleReferenceRadiusMeters = known?.scaleReferenceRadiusMeters;
-    matrixProjection = known?.projection ?? 'geographic';
-    axisOrder = known?.axisOrder ?? 'east-north';
-    latitudeConvention = known?.latitudeConvention ?? 'planetocentric';
-    originLongitude = known?.origin?.[0] ?? 0;
-    originLatitude = known?.origin?.[1] ?? 0;
-    standardParallel = known?.standardParallel ?? 0;
-    confirmed = false;
+    matrixProjection = known?.projection ?? '';
+    axisOrder = known?.axisOrder ?? '';
+    matrixLatitude = known?.latitudeConvention ?? '';
+    originLongitude = known?.origin?.[0];
+    originLatitude = known?.origin?.[1];
+    standardParallel = known?.standardParallel;
     manual = false;
   }
 
@@ -178,15 +193,8 @@
       }
       const option = planetary && grid ? { matrixSet: grid.matrixSet, format } : selected.choices[choice];
       if (!option) return;
-      const registration: PlanetaryWmtsRegistration | undefined = planetary && grid && manual && radiusMeters !== undefined ? {
-        body, frame, crs: grid.crs, matrixSet: grid.matrixSet, radiusMeters, projection: matrixProjection,
-        units: matrixProjection === 'geographic' ? 'degrees' : 'metres',
-        axisOrder, longitudeConvention: 'east-positive-180', latitudeConvention,
-        ...(matrixProjection === 'equirectangular' ? { origin: [originLongitude, originLatitude], standardParallel } : {}),
-        ...(matrixProjection === 'geographic' && scaleReferenceRadiusMeters !== undefined ? { scaleReferenceRadiusMeters } : {}),
-      } : undefined;
       request = { kind, url: url.trim(), layer: selected.id, matrixSet: option.matrixSet, format: option.format,
-        ...(registration ? { registration } : planetary ? { confirmFrame: frame } : {}),
+        ...(planetary && manualGrid ? { registration: manualGrid } : {}),
         ...(bounds ? { bounds } : {}),
         ...(selected.time ? { time: { policy, ...(policy === 'fixed' ? { date } : {}) } } : {}) };
     } else {
@@ -200,7 +208,7 @@
     message = '';
     try {
       const layer = await addImagery(body, request, { scene: sceneId(), signal: cancel.signal });
-      message = `Added ${layer.name}`;
+      message = layer.visible ? `Added ${layer.name}` : `Added ${layer.name} with visibility off. Use the imagery list to choose which overlay to show.`;
       onadd();
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
@@ -227,8 +235,8 @@
     {#if searched && !custom}
       <div class="flex items-center gap-2">
         <span class="min-w-0 truncate" title={kind === 'wmts' ? url : undefined}>{kind === 'wmts' ? new URL(url).hostname : providers.find(p => p.id === kind)?.label}</span>
-        <button type="button" onclick={clearResults}>Edit source</button>
-        <button type="button" onclick={() => find(true)} disabled={pending}>Refresh</button>
+        <button type="button" class="source-action" aria-label="Edit source" title="Edit source" onclick={clearResults}><Pencil size={14} /></button>
+        <button type="button" class="source-action" aria-label="Refresh source" title="Refresh source" onclick={() => find(true)} disabled={pending}><RefreshCw size={14} /></button>
       </div>
     {:else}
       <label>
@@ -283,7 +291,7 @@
       </label>
       <button type="submit" disabled={!registered}>Add layer</button>
     {:else}
-      {#if searched}
+      {#if searched && !soleProduct}
         <label>
           Search layers
           <input type="search" bind:value={search} oninput={queueSearch} maxlength="128" placeholder="Name or description" />
@@ -309,23 +317,27 @@
             <button type="button" disabled={pending || nextOffset === null} onclick={() => find(false, nextOffset ?? 0, [...previousOffsets, offset])}>Next</button>
           </div>
         {/if}
-      {:else}
+      {:else if !searched}
         <button type="submit" disabled={pending}>Find layers</button>
       {/if}
       {#if selected}
-        {#if selected.description}<p class="text-xs">{selected.description}</p>{/if}
-        <div class="text-xs">{selected.attribution ?? 'Attribution unspecified'}{selected.license ? ` · ${selected.license}` : ''}</div>
-        {#if planetary && grid}
-          <p>{grid.registration ? 'Grid coordinates recognized. The service does not identify the exact source frame.' : 'This grid requires an explicit coordinate registration.'}</p>
-          <label class="flex items-start gap-2">
-            <input type="checkbox" bind:checked={confirmed} />
-            <span>I verified that the source uses {body}’s {frame} frame.</span>
-          </label>
+        {#if soleProduct}<div class="font-medium wrap-anywhere">{selected.title}</div>{/if}
+        {#if planetary && grid && !frame}
+          <p role="status">This surface has no fixed frame for source registration.</p>
+        {:else if planetary && grid && !grid.registration}
+          <p role="status">This grid requires an explicit coordinate registration.</p>
         {:else if selected.unavailable}
-          <div role="status">{selected.unavailable}</div>
+          <p role="status">{selected.unavailable}</p>
         {/if}
         <details open={planetary && !!grid && !grid.registration}>
-          <summary>Advanced</summary>
+          <summary class="cursor-pointer">Source details and advanced options</summary>
+          <div>Product ID {selected.id}</div>
+          {#if selected.description}<p class="text-text-secondary">{selected.description}</p>{/if}
+          {#if selected.attribution}<div>{selected.attribution}</div>{/if}
+          {#if selected.license}<div>License {selected.license}</div>{/if}
+          {#if planetary && grid?.registration && !manual && frame}
+            <p>The service leaves the exact source frame unspecified. Display assumes {frame}; this can affect alignment with other lunar data.</p>
+          {/if}
           {#if planetary && grid}
             <label>Tile matrix set
               <select value={gridIndex} onchange={event => chooseGrid(Number(event.currentTarget.value))}>
@@ -348,18 +360,21 @@
                 <label>Reference radius (m) <input type="number" min="1" step="any" bind:value={radiusMeters} /></label>
                 <label>Projection
                   <select bind:value={matrixProjection}>
+                    <option value="" disabled>Choose projection</option>
                     <option value="geographic">Geographic degrees</option>
                     <option value="equirectangular">Equirectangular metres</option>
                   </select>
                 </label>
                 <label>Origin axis order
                   <select bind:value={axisOrder}>
+                    <option value="" disabled>Choose axis order</option>
                     <option value="east-north">East, north</option>
                     <option value="north-east">North, east</option>
                   </select>
                 </label>
                 <label>Latitude
-                  <select bind:value={latitudeConvention}>
+                  <select bind:value={matrixLatitude}>
+                    <option value="" disabled>Choose latitude convention</option>
                     <option value="geodetic">Geodetic</option>
                     <option value="planetocentric">Planetocentric</option>
                   </select>
@@ -368,11 +383,11 @@
                   <label>Origin longitude <input type="number" min="-180" max="180" step="any" bind:value={originLongitude} /></label>
                   <label>Origin latitude <input type="number" min="-90" max="90" step="any" bind:value={originLatitude} /></label>
                   <label>Standard parallel <input type="number" min="-90" max="90" step="any" bind:value={standardParallel} /></label>
-                {:else}
+                {:else if matrixProjection === 'geographic'}
                   <label>Scale reference radius (m) <input type="number" min="1" step="any" bind:value={scaleReferenceRadiusMeters} placeholder="Same as CRS radius" /></label>
                 {/if}
               </fieldset>
-              <p class="text-xs">Use east-positive longitude from −180° to 180°, north-origin rows, and zero false easting and northing.</p>
+              <p class="text-xs">These parameters declare that the source uses {frame}. Use east-positive longitude from −180° to 180°, north-origin rows, and zero false easting and northing.</p>
             {/if}
           {:else if selected.choices.length}
             <label>Tile matrix set and format
@@ -411,7 +426,14 @@
           </label>
           {#if policy === 'fixed'}<label>UTC date <input type="date" bind:value={date} min={selected.time.start} max={selected.time.end} /></label>{/if}
         {/if}
-        <button type="button" disabled={pending || !canAdd} onclick={add}>Add layer</button>
+        <div class="flex items-center gap-2">
+          <button type="button" class="primary" disabled={pending || !canAdd} onclick={add}>Add layer</button>
+          {#if planetary && grid?.registration && !manual && frame}
+            <span class="inline-flex items-center gap-1 text-xs text-text-secondary" title={`The source does not specify its exact frame. Display assumes ${frame}.`}>
+              <Info size={14} aria-hidden="true" /> Assumed frame
+            </span>
+          {/if}
+        </div>
       {/if}
     {/if}
   </fieldset>
@@ -427,6 +449,8 @@
   }
   input:not([type="checkbox"]), select { display: block; width: 100%; margin-top: 0.15rem; }
   button { width: fit-content; }
+  .source-action { display: inline-flex; align-items: center; justify-content: center; padding: 0.3rem; }
+  .primary { padding: 0.3rem 0.7rem; background: var(--color-primary); color: var(--color-primary-foreground); }
   button:disabled { opacity: 0.5; }
   .results { max-height: min(44dvh, 30rem); overflow: auto; border-block: 1px solid var(--color-border); }
   .results button { text-align: left; width: 100%; border: 0; border-radius: 0; overflow-wrap: anywhere; }

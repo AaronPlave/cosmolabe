@@ -194,14 +194,13 @@ try {
   await pose([...region, 4000]);
   let id = layer;
   if (capabilities) {
-    const section = page.locator('summary').filter({ hasText: /^Imagery/ }).first();
+    const section = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
     if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
     await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
     const picker = page.getByRole('dialog', { name: `Add imagery for ${body}`, exact: true });
     await picker.getByLabel('GetCapabilities URL').fill(capabilities);
     await picker.getByRole('button', { name: 'Find layers' }).click();
-    await picker.getByRole('button', { name: layer, exact: true }).click();
-    await picker.getByLabel(/I verified that the source uses Moon/).check();
+    await picker.getByText('Assumed frame', { exact: true }).waitFor();
     phase = 'globe';
     await picker.getByRole('button', { name: 'Add layer', exact: true }).click();
     await page.waitForFunction(body => window.cosmo.getImagery(body).layers.some(item => item.runtime), body);

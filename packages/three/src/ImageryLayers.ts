@@ -89,6 +89,7 @@ export interface ImageryLayerSource {
   readonly tileMatrixSet: string | null;
   readonly crs?: string;
   readonly frame?: string;
+  readonly frameRegistration?: NonNullable<RuntimeImageryProvenance['registration']>['status'];
 }
 
 /** One overlay against the tiles in view, rather than the session's request counters. */
@@ -101,8 +102,12 @@ export interface ImageryLayerView {
   zoomLevel: number | null;
   /** Tiles in view drawn without this layer, because its source tiles failed. */
   missingTiles: number;
-  /** Source tiles in view that failed and are drawn from a coarser tile instead. */
+  /** Tiles using coarser imagery because of a source failure or read limit. */
   degradedTiles: number;
+  /** View targets still waiting for finer detail. */
+  refiningTiles?: number;
+  /** Displayed detail has reached the offered source cap. */
+  atSourceLimit?: boolean;
   /** The tile cache is full, so the renderer has stopped refining: zoom levels in view are capped by memory, not the camera. */
   cacheFull: boolean;
 }

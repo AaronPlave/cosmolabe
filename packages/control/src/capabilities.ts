@@ -98,7 +98,7 @@ export interface CapabilityTools extends AgentTools {
 
 /** A small schema shortlist, never an authorization allowlist. All other
  * registry operations are invocable through the same validated dispatcher. */
-export const DEFAULT_ASK_DIRECT = ['describeScene', 'resolve', 'findClosestApproach', 'analyzeTrajectoryExtrema', 'navigateToAnalysisResult', 'getEventSearchOptions', 'getSpatialContext', 'composeView', 'checkGoal'] as const;
+export const DEFAULT_ASK_DIRECT = ['describeScene', 'resolve', 'findClosestApproach', 'findEvent', 'analyzeTrajectoryExtrema', 'navigateToAnalysisResult', 'getEventSearchOptions', 'getSpatialContext', 'composeView', 'checkGoal'] as const;
 export function defaultAskDefinitions() {
   return agentDefinitions().filter(d => (DEFAULT_ASK_DIRECT as readonly string[]).includes(d.name));
 }
@@ -143,6 +143,7 @@ const READ_OUTPUTS: Readonly<Record<string, AgentJsonSchema>> = {
   getProfileOptions: objectSchema({ quantities: RECORDS, window: { type: 'object' }, limitations: STRINGS }),
   listProfiles: objectSchema({ scene: { type: ['number','null'] }, total: NUMBER, items: RECORDS }),
   getProfile: objectSchema({ scene: { type: ['number','null'] }, status: TEXT, definition: NULLABLE_RECORD, resolved: NULLABLE_RECORD, timeline: { type: 'object' }, limitations: STRINGS }),
+  findEvent: objectSchema({ result: { type: 'object' }, reference: { type: 'object' }, present: { type: 'boolean' }, presentation: TEXT }, ['result', 'present', 'presentation']),
   findClosestApproach: objectSchema({ query: TEXT, status: { type: 'string', enum: ['computed','sampled','unavailable','no-results','interrupted'] }, reason: { type: ['string','null'] }, computedEventVerified: { type: 'boolean' }, searchStarted: { type: 'boolean' }, sampledEpochSelected: { type: 'boolean' }, windows: RECORDS, stepSeconds: { type: ['number','null'] }, candidates: NUMBER, result: NULLABLE_RECORD, presentation: NULLABLE_RECORD, samples: NULLABLE_RECORD, sampledView: NULLABLE_RECORD, limitations: STRINGS }, ['query','status','reason','computedEventVerified','windows','samples']),
   findTrajectoryExtrema: objectSchema({ status:TEXT,results:RECORDS,faults:RECORDS },['status','results','faults']),
   getTrajectoryAnalysisOptions: objectSchema({ available: { type:'boolean' }, subjects:RECORDS, bodies:RECORDS, truncated:{type:'boolean'} }),
@@ -222,8 +223,9 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
   };
   const summary = (def: ReturnType<typeof definitions>[number]): CapabilitySummary => {
     const id = idOf(def);
+    const missingIntervalPort = def.name === 'findEvent' && (['getEventSearchOptions', 'upsertEventQuery', 'getEventResultPage'] as const).find(method => typeof host[method] !== 'function');
     const blockedNavigation = (def.name === 'navigateToAnalysisResult' ? ['time.setTime','time.setPlaying','scene.select','camera.frameObject'] : def.name === 'analyzeTrajectoryExtrema' ? ['analysis.findTrajectoryExtrema'] : []).find(operation => opts.omitted?.[operation]);
-    const reason = opts.omitted?.[id] ?? (blockedNavigation ? `Result navigation requires ${blockedNavigation}: ${opts.omitted![blockedNavigation]}` : undefined) ?? (def.method && typeof host[def.method] !== 'function' ? `Host does not implement ${def.method}`
+    const reason = opts.omitted?.[id] ?? (blockedNavigation ? `Result navigation requires ${blockedNavigation}: ${opts.omitted![blockedNavigation]}` : undefined) ?? (missingIntervalPort ? `Host does not implement ${missingIntervalPort}` : def.method && typeof host[def.method] !== 'function' ? `Host does not implement ${def.method}`
       : effectOf(def) !== 'read' && (!host.getScene || scope().scene === null) ? 'Scene identity is required for writes'
         : def.requiresAuthoring && !opts.allowAuthoring ? 'Host authoring permission required'
         : effectOf(def) === 'authoring' && (!opts.allowAuthoring || !opts.confirmAuthoring) ? 'Host authoring permission and confirmation required'
@@ -282,7 +284,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
     let captureReadiness: { request: ScriptReadinessRequest; ready: boolean } | null = null;
     const wrapped: AgentTask = {
       id: task.id, signal: task.signal, get ended() { return task.ended; }, get taken() { return task.taken; }, cancel: () => task.cancel(), finish: () => task.finish(),
-      async call(name, input) {
+      async call(name, input, options) {
         if (disposed) return fail('Capability catalog disposed', 'cancelled');
         if (task.ended) return fail(`Task ${task.ended}; nothing ran`, task.ended);
         if (bound.revision !== revision || bound.scene !== scope().scene) return fail('Scene changed; discover again', 'stale');
@@ -310,7 +312,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
             if (name === 'invokeCapability') {
               versionCheck(args.version as number | undefined);
               const def = definitions().find(d => idOf(d) === args.id);
-              return def ? wrapped.call(def.name, args.input) : fail('Unknown capability ID', 'unknown-tool');
+              return def ? wrapped.call(def.name, args.input, options) : fail('Unknown capability ID', 'unknown-tool');
             }
             const descriptions = describeCapabilities(args.ids as string[], args.version as number | undefined);
             return { ok: true, summary: 'Selected schemas. Use invokeCapability with the exact ID and schema-valid input. Described IDs remain usable for this task.', data: {
@@ -364,7 +366,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
           else if (effectOf(def) === 'external' && captureReadiness && host.getReadiness?.(captureReadiness.request).status !== 'ready') result = fail('Readiness changed while awaiting approval; capture refused', 'refused');
           else {
             receipt = { ...receipt, status: 'running' }; remember(receipt);
-            result = await task.call(name, JSON.parse(serialized));
+            result = await task.call(name, JSON.parse(serialized), options);
             if (result.ok && (needsAuthoringConfirmation || effectOf(def) === 'external')) result = {
               ...result, summary: `${result.summary} Trusted UI/host approval was granted for this exact call.`,
             };
@@ -402,9 +404,9 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
       },
     };
     const perform = wrapped.call;
-    wrapped.call = async (name, input) => {
+    wrapped.call = async (name, input, options) => {
       let result: AgentToolResult;
-      try { result = await perform(name, input); }
+      try { result = await perform(name, input, options); }
       catch { result = fail('Operation observation failed; inspect current state before continuing', 'failed'); }
       if (result.receipt || DISCOVERY.some(d => d.name === name)) return result;
       const def = definitions().find(d => d.name === name);
@@ -420,8 +422,8 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
     };
     return wrapped;
   };
-  const direct = () => opts.surface === 'fixed' ? defaultAskDefinitions().filter(d => (!d.method || typeof host[d.method] === 'function') && !opts.omitted?.[idOf(d)]) : [definitions().find(d => d.name === 'describeScene')!];
-  const signature = (def: AgentDefinition) => `${JSON.stringify(idOf(def))}(${Object.entries(def.inputSchema.properties ?? {}).map(([key, prop]) => `${key}${def.inputSchema.required?.includes(key) ? '' : '?'}:${Array.isArray(prop.type) ? prop.type.join('|') : prop.type ?? 'json'}${prop.enum ? '=' + prop.enum.join('|') : ''}${key === 'reference' ? '=JSON{scene,query,id,revision}' : ''}${prop.maximum !== undefined ? '<=' + prop.maximum : ''}`).join(',')})${def.contract.guide ? ' [notes]' : ''}`;
+  const direct = () => opts.surface === 'fixed' ? defaultAskDefinitions().filter(d => d.name === 'findEvent' ? summary(d).available : (!d.method || typeof host[d.method] === 'function') && !opts.omitted?.[idOf(d)]) : [definitions().find(d => d.name === 'describeScene')!];
+  const signature = (def: AgentDefinition) => `${JSON.stringify(idOf(def))}(${Object.entries(def.inputSchema.properties ?? {}).map(([key, prop]) => `${key}${def.inputSchema.required?.includes(key) ? '' : '?'}:${Array.isArray(prop.type) ? prop.type.join('|') : prop.type ?? 'json'}${prop.enum ? '=' + prop.enum.join('|') : ''}${key === 'reference' && ['presentEventResult', 'focusEventResult'].includes(def.name) ? '={scene,query,id,revision}' : ''}${prop.maximum !== undefined ? '<=' + prop.maximum : ''}`).join(',')})${def.contract.guide ? ' [notes]' : ''}`;
   /**
    * The registry index the model sees, within a fixed budget however many
    * operations are registered: entries in registration order (built-ins
@@ -442,6 +444,7 @@ export function createCapabilityTools(host: ViewerControl, opts: CapabilityTools
   };
   const api: CapabilityTools = {
     list: () => { versionCheck(); return [...direct(), ...DISCOVERY.map(d => d.name === 'invokeCapability' ? { ...d, description: `${d.description} ${index()}` } : d)]; },
+    eventScopeContext: raw.eventScopeContext,
     inspect: () => { versionCheck(); return raw.inspect!(); }, verify: goal => { versionCheck(); return raw.verify!(goal); }, listCapabilities, describeCapabilities, getOperationResult, begin,
     contractOf: (name, input) => {
       if (DISCOVERY.some(d => d.name === name && d.name !== 'invokeCapability')) return { namespace: 'scene', writes: [] };

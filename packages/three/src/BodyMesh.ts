@@ -1571,6 +1571,7 @@ export class BodyMesh extends THREE.Object3D {
     if (!manager?.runtimeImagerySupported) return undefined;
     return {
       frame: this.bodyFixedFrame,
+      naifId: this.body.naifId,
       layers: () => this.imageryLayers,
       add: async (...args: Parameters<TerrainManager['addRuntimeImagery']>) => {
         const layer = await manager.addRuntimeImagery(...args);
@@ -1583,6 +1584,10 @@ export class BodyMesh extends THREE.Object3D {
         return changed;
       },
     };
+  }
+
+  get activeImageryLayerLimit(): number | null {
+    return this.terrainManager?.activeImageryLayerLimit ?? null;
   }
 
   /** This body's streamed imagery stack, bottom → top; empty without one. */
