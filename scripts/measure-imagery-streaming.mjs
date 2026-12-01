@@ -200,7 +200,14 @@ try {
     const picker = page.getByRole('dialog', { name: `Add imagery for ${body}`, exact: true });
     await picker.getByLabel('GetCapabilities URL').fill(capabilities);
     await picker.getByRole('button', { name: 'Find layers' }).click();
-    await picker.getByText('Assumed frame', { exact: true }).waitFor();
+    const assumed = picker.getByText('Assumed frame', { exact: true });
+    const historicalProduct = picker.getByRole('button', { name: layer, exact: true });
+    await assumed.or(historicalProduct).first().waitFor();
+    // The pre-refinement PR head still requires product selection and a frame checkbox.
+    if (await historicalProduct.isVisible()) {
+      await historicalProduct.click();
+      await picker.getByLabel(/I verified that the source uses Moon/).check();
+    }
     phase = 'globe';
     await picker.getByRole('button', { name: 'Add layer', exact: true }).click();
     await page.waitForFunction(body => window.cosmo.getImagery(body).layers.some(item => item.runtime), body);
