@@ -509,6 +509,33 @@ describe("source ingestion and bounded recovery",()=>{
     } finally { layer.dispose(); }
   });
 
+  it('cancels pending source setup when hiding and ignores its late completion', async () => {
+    const layers = [
+      { type: 'cube' as const, id: 'base', url: 'http://base/imagery.json' },
+      { type: 'cube' as const, id: 'overlay', url: 'http://overlay/imagery.json', visible: false },
+    ];
+    const attempts: Array<{ signal?: AbortSignal; resolve: (value: CubeImageryManifest) => void }> = [];
+    const layer = new CubeImageryLayer({ url: layers[0].url, layers }, {
+      fetchManifest: (url, signal) => url === layers[0].url
+        ? Promise.resolve(manifest(1))
+        : new Promise(resolve => attempts.push({ signal, resolve })),
+      loadTexture: async () => ({ texture: new THREE.Texture(), bytes: 1, downloadBytes: 1 }),
+    });
+    try {
+      await layer.ready;
+      expect(layer.setLayerVisible('overlay', true)).toBe(true);
+      expect(layer.setLayerVisible('overlay', false)).toBe(true);
+      expect(attempts[0].signal?.aborted).toBe(true);
+      expect(layer.setLayerVisible('overlay', true)).toBe(true);
+      expect(attempts).toHaveLength(2);
+      attempts[1].resolve(manifest(2));
+      await vi.waitFor(() => expect(layer.imageryLayers[1].maxLevel).toBe(2));
+      attempts[0].resolve(manifest(1));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(layer.imageryLayers[1].maxLevel).toBe(2);
+    } finally { layer.dispose(); }
+  });
+
   it('retries a failed first activation only after an explicit inactive-to-active transition', async () => {
     const layers = [
       { type: 'cube' as const, id: 'base', url: 'http://base/imagery.json' },

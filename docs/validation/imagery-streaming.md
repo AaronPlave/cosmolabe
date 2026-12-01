@@ -8,6 +8,8 @@ IMAGERY_SAMPLE_MS=4500 node scripts/measure-imagery-streaming.mjs http://127.0.0
 IMAGERY_SAMPLE_MS=2300 node scripts/measure-imagery-streaming.mjs http://127.0.0.1:5187 fixture /tmp/fixture.json
 ```
 
+Run the measurement from the checkout served by Vite. For the baseline, invoke the same script by absolute path from the baseline checkout.
+
 The benchmark adds LOLA through the imagery dialog in **LRO at the Moon**, using the catalog’s `MOON_ME_DE421` frame with assumed registration recorded in the layer provenance. The service identifies an equidistant lunar grid and leaves its exact frame realization unspecified. The script asserts that the layer uses a virtual cube source and observes the committed shader cover. Other scenarios are `native`, `ctx`, `apollo`, `gibs`, and `legacy`.
 
 A fresh browser context starts each path. The script visits globe, regional, and low-altitude views, pans, moves rapidly between locations, rotates in place, revisits a previous location, toggles visibility, and samples an imagery stack. The deterministic fixture serves 512 px tiles by default and delays one in four tile columns at higher zooms. Set `IMAGERY_TILE_SIZE=1024`, `IMAGERY_LATENCY_MS`, or `IMAGERY_BYTES_PER_SECOND` to vary tile size, latency, or per-response bandwidth. `IMAGERY_GLOBE_MS` and `IMAGERY_SETTLE_MS` extend the holds.

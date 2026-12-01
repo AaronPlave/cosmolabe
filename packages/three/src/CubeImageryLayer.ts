@@ -144,6 +144,7 @@ interface Source {
   index: number; baseUrl: string; manifest: CubeImageryManifest | null;
   availability: CubeImageryAvailability | null; refinement: ImageryRefinement | null;
   cover: ImageryCover[]; info: ImageryLayerInfo; setupFailed: boolean; setupError: string | null;
+  setup: AbortController | null;
   /** Non-cube layer resampled into cube tiles (#136); null for a cube product. */
   config: TerrainImageryConfig; virtual: VirtualCubeSource | null;
   /** Acquisition day: undefined time-independent, null nothing to show. */
@@ -513,7 +514,7 @@ export class CubeImageryLayer {
   private composedSources: Source[] = [];
   private readonly makeSource: (config: TerrainImageryConfig, info: ImageryLayerInfo, index: number) => Source;
   constructor(config: CubeImageryConfig, deps: {
-    frame?: string; fetchManifest?: (url: string) => Promise<CubeImageryManifest>; loadTexture?: TextureLoader; radiusKm?: number; horizonRadiusKm?: () => number;
+    frame?: string; fetchManifest?: (url: string, signal?: AbortSignal) => Promise<CubeImageryManifest>; loadTexture?: TextureLoader; radiusKm?: number; horizonRadiusKm?: () => number;
     /** Body radii `[a, c]` in metres, for geodetic non-cube sources. Body id of the terrain: the identity of
      * synthesized virtual manifests, so native cube products of the same body stack over a virtual base. */
     ellipsoidM?: readonly [number, number]; bodyId?: string;
@@ -537,7 +538,7 @@ export class CubeImageryLayer {
     const makeSource = (cfg: TerrainImageryConfig, info: ImageryLayerInfo, index: number): Source => ({
       index, info, baseUrl: new URL(cfg.url, globalThis.location?.href ?? 'http://localhost/').href,
       manifest: null, availability: null, refinement: null, cover: [], setupFailed: false, setupError: null,
-      config: cfg, virtual: null, date: undefined,
+      config: cfg, virtual: null, date: undefined, setup: null,
       renderBounds: renderBounds(cfg, info.bounds, deps.ellipsoidM ?? null),
       tint: new THREE.Color(cfg.color ?? 0xffffff),
     });
@@ -562,15 +563,16 @@ export class CubeImageryLayer {
     this.loadTexture = deps.loadTexture ?? ((url, signal) => loadImageBitmapTexture(url, signal, this.manifest!.tileSize + 2 * this.manifest!.gutter));
     // Only the mandatory base waits out an outage. Optional sources settle after
     // four attempts and retry only through retryFailed(), avoiding background storms.
-    const fetchManifest = deps.fetchManifest ?? (async (url: string, required = false) => {
-      const response = await fetchWithRetry(url, { signal: this.manifestAbort.signal }, { tries: required ? Infinity : 4 });
+    const fetchManifest = async (url: string, signal: AbortSignal, required = false) => {
+      if (deps.fetchManifest) return deps.fetchManifest(url, signal);
+      const response = await fetchWithRetry(url, { signal }, { tries: required ? Infinity : 4 });
       if (!response.ok) throw new Error(`Cube imagery manifest ${url}: HTTP ${response.status}`);
       return response.json() as Promise<CubeImageryManifest>;
-    });
+    };
     // A virtual source's manifest is synthesized: identity (source, template,
     // day), the stack's registration/tile size, and computed availability. It
     // never lists tiles; `availabilityFor` asks the source's inventory.
-    const synthesize = async (source: Source, reference: CubeImageryManifest | null): Promise<CubeImageryManifest> => {
+    const synthesize = async (source: Source, reference: CubeImageryManifest | null, signal: AbortSignal): Promise<CubeImageryManifest> => {
       const tileSize = reference?.tileSize ?? config.virtualTileSize ?? 256, gutter = reference?.gutter ?? config.virtualGutter ?? 4;
       // A failed setup (capabilities outage, say) is never reused: retry or re-enable makes a fresh source.
       if (source.virtual?.setupFailed) source.virtual = null;
@@ -579,17 +581,18 @@ export class CubeImageryLayer {
           tileSize, gutter, ellipsoid: deps.ellipsoidM ?? null, radiusKm: deps.radiusKm ?? 1, executor: this.getExecutor(),
           maxLevel: config.maxLevel, maxSourcePixels: config.maxSourcePixels,
           fetchCapabilities: deps.fetchCapabilities && (async url => deps.fetchCapabilities!(url, source.info.id)), onCapabilities: caps => {
-            if (!this.disposed && this.sources.includes(source)) deps.onCapabilities?.(source.info.id, caps);
+            if (!signal.aborted && !this.disposed) deps.onCapabilities?.(source.info.id, caps);
           },
         });
       }
       try {
         source.virtual.setDate(source.date);
         await source.virtual.ready;
+        signal.throwIfAborted();
       } catch (error) {
         // A day the source cannot carry is not shown, and not reported as shown. Any
         // other failure (an outage) keeps the requested day for the retry.
-        if (error instanceof UndatableSourceError) source.date = source.date ? null : source.date;
+        if (!signal.aborted && error instanceof UndatableSourceError) source.date = source.date ? null : source.date;
         throw error;
       }
       return this.virtualManifest(source, reference, tileSize, gutter, deps.frame, deps.bodyId);
@@ -598,7 +601,7 @@ export class CubeImageryLayer {
     // (capabilities) is retried with backoff unless the configuration cannot work.
     const synthesizeBase = async (): Promise<CubeImageryManifest> => {
       for (let attempt = 0; ; attempt++) {
-        try { return await synthesize(this.sources[0], null); }
+        try { return await synthesize(this.sources[0], null, this.manifestAbort.signal); }
         catch (error) {
           if (this.disposed || error instanceof VirtualSourceConfigError) throw error;
           this.sources[0].setupFailed = true;
@@ -608,18 +611,20 @@ export class CubeImageryLayer {
     };
     const baseManifest = isVirtual(this.sources[0])
       ? synthesizeBase()
-      : fetchManifest(this.sources[0].baseUrl, true).then(validateCubeImageryManifest);
-    const loading = new Set<Source>();
+      : fetchManifest(this.sources[0].baseUrl, this.manifestAbort.signal, true).then(validateCubeImageryManifest);
     const loadSource = async (source: Source): Promise<void> => {
-      loading.add(source);
+      const setup = new AbortController();
+      source.setup = setup;
+      const { signal } = setup;
       try {
         const manifest = await (source.index === 0 ? baseManifest
           : isVirtual(source) ? baseManifest.then(reference => {
-              if (this.disposed || !this.sources.includes(source)) throw new DOMException('Layer removed', 'AbortError');
-              return synthesize(source, reference);
+              signal.throwIfAborted();
+              return synthesize(source, reference, signal);
             })
-            : fetchManifest(source.baseUrl).then(validateCubeImageryManifest));
+            : fetchManifest(source.baseUrl, signal).then(validateCubeImageryManifest));
         const reference = await baseManifest;
+        signal.throwIfAborted();
         const effectiveCrs = (m: CubeImageryManifest) => {
           const slash = m.registration.crsId.lastIndexOf('/');
           const scheme = m.registration.crsId.slice(0, slash);
@@ -654,24 +659,25 @@ export class CubeImageryLayer {
         }
         source.info.attribution ||= manifest.source.attribution ?? '';
       } catch (error) {
+        if (signal.aborted && source.index !== 0) return;
         source.setupFailed = true;
         source.setupError = String((error as Error)?.message ?? error);
         if (source.index === 0) throw error;
       } finally {
-        loading.delete(source);
+        if (source.setup === setup) source.setup = null;
       }
     };
     this.loadSource = loadSource;
     this.retryManifests = () => {
       if (this.disposed || !this.manifest) return;
-      for (const source of this.sources) if (source.index > 0 && source.info.visible && source.info.opacity > 0 && source.setupFailed && !loading.has(source)) {
+      for (const source of this.sources) if (source.index > 0 && source.info.visible && source.info.opacity > 0 && source.setupFailed && !source.setup) {
         void loadSource(source).then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
       }
     };
     // Called only by explicit inactive-to-active control transitions. A previous
     // setup failure may retry here; frame updates and active opacity edits cannot.
     this.activateSource = source => {
-      if (this.disposed || source.manifest || loading.has(source)) return;
+      if (this.disposed || source.manifest || source.setup) return;
       void loadSource(source).then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
     };
     // A disabled observation must not contact its host or allocate texture pages.
@@ -743,6 +749,12 @@ export class CubeImageryLayer {
 
   private deactivateSource(source: Source): void {
     this.clearSourceBinding(source);
+    if (source.setup) {
+      source.setup.abort();
+      source.setup = null;
+      source.virtual?.dispose();
+      source.virtual = null;
+    }
     source.info.view = null;
     if (source.manifest) source.refinement = this.refinementFor(source);
     for (const [key, entry] of this.entries) if (entry.source === source) {
@@ -1349,6 +1361,10 @@ export class CubeImageryLayer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true; this.manifestAbort.abort();
+    for (const source of this.sources) {
+      source.setup?.abort();
+      source.virtual?.dispose();
+    }
     this.contextCanvas?.removeEventListener('webglcontextlost', this.contextLost);
     for (const e of this.entries.values()) { e.controller?.abort(); this.releaseTexture(e); }
     this.entries.clear();
