@@ -1341,12 +1341,18 @@ export class UniverseRenderer {
     // transmittance LUT/profile as the visible atmosphere shell.
     const bufferHeight = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
     const atmospheres = [...this.atmosphereMeshes.values()].map(entry => entry.atm);
+    const showOptics = !(this.instrumentView?.active && this.instrumentView.fullScreen);
+    const solarHaloStrength = this.bloomEffect?.enabled ? this.bloomEffect.strength / 0.8 : 0;
+    let drawSolarOptics = false;
     for (const [mesh, solar] of this.solarSources) {
       const center = mesh.getWorldPosition(new THREE.Vector3());
       const owner = mesh.parent as BodyMesh;
       solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.fixedSolarExposure());
       solar.selectAtmosphere(this.camera, center, atmospheres);
-      if (!this.bloomEffect?.enabled) solar.uniforms.resolvedWeight.value = 1;
+      if (!showOptics) solar.uniforms.resolvedWeight.value = 1;
+      if (showOptics && mesh.visible && (solarHaloStrength > 0 || solar.uniforms.resolvedWeight.value < 1)) {
+        drawSolarOptics = true;
+      }
     }
 
     // Event span strokes are fat lines whose shader trims segments behind the
@@ -1405,9 +1411,9 @@ export class UniverseRenderer {
     this.renderer.autoClear = false;
     this._renderDebugFrame++;
 
-    if (this.bloomEffect?.enabled && this.solarSources.size > 0) {
+    if (drawSolarOptics) {
       this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-      this.sunGlareEffect.beginFrame();
+      drawSolarOptics = this.sunGlareEffect.beginFrame(this.camera, this.solarSources, solarHaloStrength);
     }
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
@@ -1420,7 +1426,7 @@ export class UniverseRenderer {
     this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values());
     this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values());
 
-    if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.scene);
+    if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.scene, this.camera);
 
     // Solar disks apply transmission before exposure, after atmosphere shells.
     // Keep Pass 1's opaque depth so foreground planets still mask the disk.
@@ -1532,7 +1538,7 @@ export class UniverseRenderer {
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
         this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.tileScene, savedPos);
+        if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
 
         // Restore camera
         this.camera.position.copy(savedPos);
@@ -1655,14 +1661,10 @@ export class UniverseRenderer {
     this._eventObservedEt = et;
     this._eventObservedView = this.viewObservationSignature();
 
-    // Bloom / Sun glare overlay — additive composite of BLOOM_LAYER objects.
-    // Skip when an instrument PiP fully covers the canvas.
-    if (this.bloomEffect && !(this.instrumentView?.active && this.instrumentView.fullScreen)) {
-      this.bloomEffect.render();
-      if (this.bloomEffect.enabled) {
-        this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-        this.sunGlareEffect.render(this.scene, this.camera, this.solarSources, this.bloomEffect.strength / 0.8, this.bodyMeshes.values());
-      }
+    // The unresolved photosphere is visible with or without the optional halo.
+    if (showOptics) this.bloomEffect?.render();
+    if (drawSolarOptics) {
+      this.sunGlareEffect?.render(this.scene, this.camera, this.solarSources, solarHaloStrength, this.bodyMeshes.values());
     }
 
     // Plugins — after render
@@ -1903,6 +1905,7 @@ export class UniverseRenderer {
    * Pass `{ enabled: true }` to lazily construct it on first call.
    */
   setBloom(config: BloomConfig): void {
+    if (config.enabled === false) this.sunGlareEffect?.releaseHaloTargets();
     if (config.enabled && !this.bloomEffect) {
       const canvas = this.renderer.domElement;
       this.bloomEffect = new BloomEffect(
