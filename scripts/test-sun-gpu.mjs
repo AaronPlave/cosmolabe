@@ -187,6 +187,7 @@ try {
   await page.screenshot({ path: 'work/sun-rendering/close.png' });
   const sweep = await page.evaluate(async () => {
     const THREE = await import('three');
+    const { SunGlareEffect } = await import('/SunGlareEffect.js');
     const { camera, solar, sun, glare, scene, renderer, draw, blocker, overlay } = window.solarTest;
     const gl = renderer.getContext();
     const sources = new Map([[sun, solar]]);
@@ -208,7 +209,27 @@ try {
       }
       return { flux, peak, center };
     };
-    const rows = [], eclipses = [];
+    const rows = [], eclipses = [], viewportEdges = [], offAxis = [];
+    let coreOnlyTargets;
+    const measureAt = (x, y, minimumX = 0, minimumY = 0, maximumX = Infinity, maximumY = Infinity) => {
+      const left = Math.max(0, minimumX, Math.floor(x) - 16), bottom = Math.max(0, minimumY, Math.floor(y) - 16);
+      const right = Math.min(renderer.domElement.width, maximumX, Math.ceil(x) + 16);
+      const top = Math.min(renderer.domElement.height, maximumY, Math.ceil(y) + 16);
+      const w = right - left, h = top - bottom;
+      gl.readPixels(left, bottom, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      let flux = 0, mx = 0, my = 0, along = 0, across = 0;
+      const axis = solar.radialDirection;
+      for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) {
+        const signal = linear(pixels[(row * w + col) * 4]);
+        const dx = left + col + 0.5 - x, dy = bottom + row + 0.5 - y;
+        flux += signal;
+        mx += signal * dx;
+        my += signal * dy;
+        along += signal * (dx * axis.x + dy * axis.y) ** 2;
+        across += signal * (-dx * axis.y + dy * axis.x) ** 2;
+      }
+      return { flux, x: mx / flux, y: my / flux, varianceRatio: along / across };
+    };
     const sizes = [0.4, 1, 2, ...Array.from({ length: 25 }, (_, i) => 2.25 + i * 0.25), 12, 16, 20, 24];
     for (const [cssWidth, cssHeight, dpr] of [[768, 512, 1], [366, 240, 2]]) {
       renderer.setPixelRatio(dpr);
@@ -232,11 +253,14 @@ try {
           const plain = measure(width, height);
           draw();
           const combined = measure(width, height);
-          const target = glare.target;
+          const useCore = solar.uniforms.resolvedWeight.value < 1;
+          const target = useCore ? glare.coreTarget : glare.target;
           const hdr = new Uint16Array(pixels.length);
-          renderer.readRenderTargetPixels(target, width / 2 - 24, height / 2 - 24, 48, 48, hdr);
+          if (useCore) renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, hdr);
+          else renderer.readRenderTargetPixels(target, width / 2 - 24, height / 2 - 24, 48, 48, hdr);
           let hdrFlux = 0;
           for (let i = 0; i < hdr.length; i += 4) hdrFlux += THREE.DataUtils.fromHalfFloat(hdr[i]);
+          if (useCore) hdrFlux *= (diameter / 8) ** 2;
           phases.push({ disk, core, plain, combined, hdrFlux });
         }
         rows.push({ cssWidth, dpr, diameter, phases });
@@ -255,11 +279,52 @@ try {
         blocker.visible = false;
         eclipses.push({ dpr, diameter, flux });
       }
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / Math.sqrt(900 ** 2 - 1)));
+      const pan = (x, y) => {
+        camera.setViewOffset(width, height, width / 2 - x, y - height / 2, width, height);
+        draw(true, 0);
+      };
+      if (dpr === 1) {
+        pan(2, height / 2);
+        const coreOnly = new SunGlareEffect(renderer);
+        coreOnly.render(scene, camera, sources, 0);
+        coreOnlyTargets = [coreOnly.target, ...coreOnly.blurTargets, coreOnly.coreTarget, coreOnly.signalTarget].map(target =>
+          [target.width, target.height, !!renderer.properties.get(target.texture).__webglTexture]);
+        coreOnly.dispose();
+      }
+      for (const distance of [5, 2, 0.25, -0.75, -1.75]) {
+        // The reference is the identical fractional phase rendered 32 px
+        // inside the viewport, cropped to the display's actual boundaries.
+        pan(distance + 32, height / 2);
+        const left = measureAt(distance + 32, height / 2, 32);
+        pan(distance, height / 2);
+        viewportEdges.push({ dpr, distance, left, actual: measureAt(distance, height / 2) });
+        pan(width - distance - 32, height - distance - 32);
+        const corner = measureAt(width - distance - 32, height - distance - 32, 0, 0, width - 32, height - 32);
+        pan(width - distance, height - distance);
+        viewportEdges.push({ dpr, distance, corner, actual: measureAt(width - distance, height - distance) });
+      }
+      for (const [fov, depth, x, y] of [[160, 115, 870, 0], [160, 115, 660, 500], [170, 52, 544, 0]]) {
+        camera.position.z = depth * height / 512;
+        camera.updateMatrixWorld();
+        camera.fov = fov;
+        sun.position.set(x * width / 768, y * height / 512, 0);
+        const phases = [];
+        for (const phase of [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]) {
+          camera.setViewOffset(width, height, phase, -phase, width, height);
+          draw(true, 0);
+          const center = sun.getWorldPosition(new THREE.Vector3()).project(camera);
+          phases.push(measureAt((center.x + 1) * width / 2 + solar.silhouetteOffsetPixels.x,
+            (center.y + 1) * height / 2 + solar.silhouetteOffsetPixels.y));
+        }
+        offAxis.push({ dpr, major: solar.diameterPixels, minor: solar.minorDiameterPixels, phases });
+      }
+      sun.position.set(0, 0, 0);
     }
     camera.fov = initialFov;
     camera.clearViewOffset();
     renderer.setPixelRatio(1);
-    return { rows, eclipses };
+    return { rows, eclipses, viewportEdges, offAxis, coreOnlyTargets };
   });
   for (const { diameter, dpr, phases } of sweep.rows) {
     const area = Math.PI * (diameter / 2) ** 2;
@@ -283,7 +348,30 @@ try {
     assert.ok(partial > 0 && partial < clear, `sphere must reduce optical flux at ${diameter}px and DPR ${dpr}`);
     assert.equal(hidden, 0, `sphere must fully occult the Sun at ${diameter}px and DPR ${dpr}`);
   }
-  console.log('Fixed-geometry solar FOV sweep passed at DPR 1 and 2.');
+  assert.deepEqual(sweep.coreOnlyTargets,
+    [[1, 1, false], [1, 1, false], [1, 1, false], [1, 1, false], [10, 10, true], [2, 1, true]],
+    'bloom-off rendering should allocate only the bounded optical core and its reduction');
+  for (const { dpr, distance, left, corner, actual } of sweep.viewportEdges) {
+    const expected = left ?? corner;
+    const label = `${left ? 'left' : 'top-right'} edge, ${distance}px inside at DPR ${dpr}`;
+    assert.ok(expected.flux > 0 && Math.abs(actual.flux / expected.flux - 1) < 0.08,
+      `optical output should clip after integration at ${label}: ${JSON.stringify({ expected, actual })}`);
+    assert.ok(Math.hypot(actual.x - expected.x, actual.y - expected.y) < 0.06,
+      `clipped optical centroid should match at ${label}`);
+  }
+  for (const { dpr, major, minor, phases } of sweep.offAxis) {
+    assert.ok(major > 5 && minor < 1, `expected a narrow off-axis Sun at DPR ${dpr}`);
+    const flux = phases.map(p => p.flux);
+    assert.ok(Math.max(...flux) / Math.min(...flux) < 1.08, `wide-FOV subpixel motion should preserve flux at DPR ${dpr}`);
+    const area = Math.PI * major * minor / 4;
+    const varianceRatio = (0.81 + 0.225 * (major / 2) ** 2) / (0.81 + 0.225 * (minor / 2) ** 2);
+    for (const phase of phases) {
+      assert.ok(Math.abs(phase.flux / area - 0.75) < 0.09, `off-axis flux should track ellipse area at DPR ${dpr}`);
+      assert.ok(Math.abs(phase.varianceRatio / varianceRatio - 1) < 0.1, `core should follow the projected ellipse at DPR ${dpr}`);
+      assert.ok(Math.hypot(phase.x, phase.y) < 0.07, `off-axis core should follow the silhouette center at DPR ${dpr}`);
+    }
+  }
+  console.log('Solar FOV, viewport-edge and wide-FOV sweeps passed at DPR 1 and 2.');
   await page.setViewportSize({ width: 1280, height: 1024 });
   const large = await page.evaluate(() => {
     const t = window.solarTest;

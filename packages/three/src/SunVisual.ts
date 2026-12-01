@@ -13,6 +13,9 @@ export class SunVisual {
   readonly material: THREE.ShaderMaterial;
   readonly uniforms;
   diameterPixels = 0;
+  minorDiameterPixels = 0;
+  readonly radialDirection = new THREE.Vector2(1, 0);
+  readonly silhouetteOffsetPixels = new THREE.Vector2();
   private atmosphere: AtmosphereMesh | null = null;
   private readonly inverse = new THREE.Matrix4();
   private readonly eye = new THREE.Vector3();
@@ -29,19 +32,17 @@ export class SunVisual {
       occluderCount: { value: 0 },
       worldToOccluder: { value: Array.from({ length: 8 }, () => new THREE.Matrix4()) },
       occluderRadius: { value: new Float32Array(8) },
-      sourceScale: { value: 1 },
+      sourceProjection: { value: new THREE.Matrix3() },
       resolvedWeight: { value: 1 },
       granulationWeight: { value: 0 },
       hasAtmosphere: { value: false },
       worldToAtmosphere: { value: new THREE.Matrix4() },
-      solarCenter: { value: new THREE.Vector3() },
     };
     this.material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: /* glsl */ `
         uniform bool sourcePass;
-        uniform float sourceScale;
-        uniform vec3 solarCenter;
+        uniform mat3 sourceProjection;
         varying vec3 vWorldPosition;
         varying vec3 vViewPosition;
         varying vec3 vViewNormal;
@@ -56,19 +57,12 @@ export class SunVisual {
           vViewNormal = normalize(normalMatrix * normal);
           vSurfaceNormal = normalize(position);
           gl_Position = projectionMatrix * view;
-          // Only the offscreen optical source gets a pixel footprint. The body
-          // remains at its physical radius for display, picking and occultation.
-          if (sourcePass) {
-            vec4 center = projectionMatrix * viewMatrix * vec4(solarCenter, 1.0);
-            gl_Position.xy = center.xy / center.w * gl_Position.w +
-              (gl_Position.xy - center.xy / center.w * gl_Position.w) * sourceScale;
-          }
+          if (sourcePass) gl_Position.xy = (sourceProjection * gl_Position.xyw).xy;
           #include <logdepthbuf_vertex>
         }
       `,
       fragmentShader: /* glsl */ `
         uniform bool sourcePass;
-        uniform float sourceScale;
         uniform float resolvedWeight;
         uniform float granulationWeight;
         uniform int occluderCount;
@@ -103,9 +97,9 @@ export class SunVisual {
             vec3 point = (worldToAtmosphere * vec4(vWorldPosition, 1.0)).xyz;
             radiance *= atmRayTransmittance(eye, normalize(point - eye));
           }
-          if (sourcePass && sourceScale > 1.0) {
-            // Rasterizing the optical footprint must not widen the occultation
-            // geometry: test the original photosphere ray against nearby globes.
+          if (sourcePass) {
+            // Test the original photosphere ray against nearby globes even
+            // when the core raster uses a different projection.
             for (int i = 0; i < 8; i++) {
               if (i >= occluderCount) break;
               vec3 eye = (worldToOccluder[i] * vec4(cameraPosition, 1.0)).xyz;
@@ -121,7 +115,7 @@ export class SunVisual {
           if (sourcePass) {
             // Keep the limb weight so the optical core can use the same display
             // response as the disk without changing the linear HDR source.
-            gl_FragColor = vec4(radiance / (sourceScale * sourceScale), limb);
+            gl_FragColor = vec4(radiance, limb);
           } else {
             // Visualization mapping preserves the linear limb profile instead of
             // compressing HDR photospheric structure into display saturation.
@@ -147,20 +141,27 @@ export class SunVisual {
     physicalRadiusKm = SOLAR_RADIUS_KM, exposureOverride?: number): void {
     const distance = camera.position.distanceTo(center);
     this.uniforms.uSolarExposure.value = exposureOverride ?? solarDisplayExposure(distance * physicalRadiusKm / Math.max(radius, 1e-20), physicalRadiusKm);
-    const angularRadius = Math.asin(Math.min(1, radius / Math.max(radius, distance)));
     const focalPixels = height * camera.projectionMatrix.elements[5] / 2;
-    this.diameterPixels = 2 * Math.tan(angularRadius) * focalPixels;
-    // Perspective stretches the projected disk away from the optical axis.
-    // Use its major axis so an off-center resolved disk does not become a point.
-    const depth = -this.eye.copy(center).applyMatrix4(camera.matrixWorldInverse).z;
-    if (depth > radius) {
-      this.diameterPixels *= (distance ** 2 - radius ** 2) / (depth ** 2 - radius ** 2);
+    const view = this.eye.copy(center).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -view.z;
+    const tangentDepthSquared = (depth - radius) * (depth + radius);
+    this.silhouetteOffsetPixels.set(0, 0);
+    this.radialDirection.set(1, 0);
+    if (depth > radius && radius > 0) {
+      // The perspective silhouette is an ellipse. Its major axis points
+      // away from the optical axis and its center is shifted in that direction.
+      const radialDistance = Math.hypot(view.x, view.y);
+      if (radialDistance > 0) this.radialDirection.set(view.x / radialDistance, view.y / radialDistance);
+      this.minorDiameterPixels = 2 * focalPixels * radius / Math.sqrt(tangentDepthSquared);
+      this.diameterPixels = this.minorDiameterPixels * Math.hypot(1, radialDistance / Math.sqrt(tangentDepthSquared));
+      const offset = focalPixels * (radius / depth) * (radius / tangentDepthSquared);
+      this.silhouetteOffsetPixels.set(view.x, view.y).multiplyScalar(offset);
+    } else {
+      // The silhouette is unbounded when the sphere intersects the eye plane.
+      this.diameterPixels = this.minorDiameterPixels = radius > 0 ? height * 2 : 0;
     }
-    if (!Number.isFinite(this.diameterPixels)) this.diameterPixels = height * 2;
-    this.uniforms.solarCenter.value.copy(center);
-    this.uniforms.sourceScale.value = Math.max(1, SOLAR_OPTICAL_FOOTPRINT / Math.max(this.diameterPixels, 1e-8));
-    this.uniforms.resolvedWeight.value = resolvedSolarWeight(this.diameterPixels);
-    this.uniforms.granulationWeight.value = 0.03 * THREE.MathUtils.smoothstep(this.diameterPixels, 512, 1400);
+    this.uniforms.resolvedWeight.value = resolvedSolarWeight(this.minorDiameterPixels);
+    this.uniforms.granulationWeight.value = 0.03 * THREE.MathUtils.smoothstep(this.minorDiameterPixels, 512, 1400);
   }
 
   selectAtmosphere(camera: THREE.Camera, center: THREE.Vector3, atmospheres: Iterable<AtmosphereMesh>): void {

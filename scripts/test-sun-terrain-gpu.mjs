@@ -190,10 +190,10 @@ try {
           pose(fov);
           viewer.renderFrame();
           gl.readPixels(376, 248, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, region);
-          const { target, signalTarget } = viewer.sunGlareEffect;
+          const { coreTarget, signalTarget } = viewer.sunGlareEffect;
           const signal = new Uint16Array(8);
           viewer.renderer.readRenderTargetPixels(signalTarget, 0, 0, 2, 1, signal);
-          const source = energy(target).sum;
+          const source = energy(coreTarget).sum;
           // Subtract the underlying Moon at wide FOV, where a sliver of it can
           // enter the sampling window even with the Sun fully hidden.
           sun.visible = false;
@@ -209,13 +209,16 @@ try {
       }
     }
     window.ridgeViewer=viewer;
-    return {loaded,rows,lod,fades,residency,unresolved,captures};
+    const { target, blurTargets } = viewer.sunGlareEffect;
+    const haloAllocation = [target, ...blurTargets].some(t => viewer.renderer.properties.get(t.texture).__webglTexture);
+    return {loaded,rows,lod,fades,residency,unresolved,captures,haloAllocation};
   });
   mkdirSync('work/sun-rendering',{recursive:true});
   for(const [name,url] of Object.entries(result.captures)) writeFileSync(`work/sun-rendering/ridge-${name}.png`,Buffer.from(url.split(',')[1],'base64'));
   delete result.captures;
   console.log(JSON.stringify(result,null,2));
   assert.ok(result.loaded>0,'real surface tile fixture must load');
+  assert.equal(result.haloAllocation, false, 'turning off previously active bloom must release the solar halo targets');
   assert.equal(errors.length,0,errors.join('\n'));
   for(const row of result.rows) {
     if(!row.bloom) assert.equal(row.leaked,0,'display disk must match the displaced ridge');
@@ -274,7 +277,9 @@ try {
       mat.color.set(0); mat.displacementMap = texture;
       mat.displacementScale = test.scale; mat.displacementBias = test.bias; mat.needsUpdate = true;
       const read = () => {
-        const target = v.sunGlareEffect.target;
+        const { coreTarget, target: haloTarget } = v.sunGlareEffect;
+        const weight = v.getBodyMesh('Sun').sunVisual.uniforms.resolvedWeight.value;
+        const target = weight < 1 ? coreTarget : haloTarget;
         const p = new Uint16Array(target.width*target.height*4);
         v.renderer.readRenderTargetPixels(target,0,0,target.width,target.height,p);
         let total = 0;

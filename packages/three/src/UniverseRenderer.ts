@@ -1905,6 +1905,7 @@ export class UniverseRenderer {
    * Pass `{ enabled: true }` to lazily construct it on first call.
    */
   setBloom(config: BloomConfig): void {
+    if (config.enabled === false) this.sunGlareEffect?.releaseHaloTargets();
     if (config.enabled && !this.bloomEffect) {
       const canvas = this.renderer.domElement;
       this.bloomEffect = new BloomEffect(

@@ -52,16 +52,17 @@ beyond the surface actually displayed; this is a visual contract, not a numerica
 terrain visibility query.
 
 Camera-relative tile matrices are translated back by the saved camera offset in
-float64, then rasterized with the source camera's original projection and
-logarithmic depth. The tile pass's tight-projection depth buffer is never reused.
+float64. Optical passes use the source camera's logarithmic depth. The tile pass's
+tight-projection depth buffer is never reused.
 Black optical material clones preserve geometry, side, alpha tests, clipping,
 displacement, plugin shader flags and fade/discard hooks (including their live
 uniforms), without modifying display materials. Cached masks are rebuilt on
 material version changes and removed with deselected tiles. Intersecting art
 models retain the bounded geometric proxy path with source-compatible log depth.
-For an expanded subpixel source, optical occluders expand about the same screen
-center by the same factor, preserving the original photosphere rays through a
-terrain silhouette. Analytical sphere/ellipsoid occultation remains available.
+For a subpixel source, the photosphere and optical occluders share a remapped
+projection with unchanged depth, preserving the original photosphere rays
+through a terrain silhouette. Analytical sphere/ellipsoid occultation remains
+available.
 For normalized displacement-mapped globes, source bounds add the maximum absolute
 displacement endpoint, `max(abs(bias), abs(bias + scale))`, before world scaling.
 This includes outward relief with either scale sign. Displaced globes bypass the
@@ -79,10 +80,14 @@ not grow a huge halo. The response suppresses glare over the luminous disk to
 preserve its photospheric gradient. The optional halo fades with the disk
 contribution through the optical transition.
 
-Between eight and three drawing-buffer pixels, the disk crossfades into a
-normalized Gaussian core. Its width includes the projected disk's variance and
-a 0.9 px optical blur. The offscreen raster maintains an eight-pixel footprint
-for sampling, with an inverse-area correction to preserve subpixel energy.
+The disk crossfades into a normalized Gaussian core as its projected minor
+diameter drops from eight to three drawing-buffer pixels. Perspective stretches
+the off-axis disk into an ellipse. Both ellipse axes contribute variance to the
+core's shape, along with a 0.9 px optical blur. A 10 × 10 HDR/depth target maps
+both axes to an eight-pixel footprint and leaves one clear texel on each side.
+The reduction scales integrated radiance by the ellipse's projected area.
+The full footprint fits even as the Sun crosses a display edge. The viewport
+clips the final optical output.
 Original solar rays are tested against the terrain depth mask and up to eight
 nearby sphere/ellipsoid occluders. The physical sphere retains its catalog radius.
 The reduction integrates visible texels using the same exposure response and limb
@@ -91,8 +96,9 @@ the visible side of a partly occulted disk.
 
 The bloom toggle controls the optional solar halo and generic emissive bloom.
 The unresolved core is part of the photosphere presentation and draws with either
-setting. Without a halo, the optical pass skips the two spatial blurs and runs
-only for a Sun in the optical transition or smaller.
+setting. The core-only path uses the 10 × 10 source and 2 × 1 reduction targets.
+The full-resolution source and three half-resolution blur targets are allocated
+on the first frame that draws a halo and released when bloom is switched off.
 
 This is an adapted-exposure visualization, not calibrated photometry. It uses the
 first atmosphere crossed on the viewing ray; simultaneous transmission through
@@ -100,8 +106,8 @@ multiple planetary atmospheres and eclipse corona are outside this first pass.
 The Gaussian core approximates the display optics. Its reduction uses two texels
 to store the integrated light and its center. The two separable halo blurs use
 nine taps per axis, scissored to the Sun and halo bounds.
-Source rendering and clearing are also scissored; clearing includes the previous
-footprint to prevent stale texels after camera motion.
+The halo source and blur targets use scissored regions. Clearing includes the
+previous footprint to prevent stale texels after camera motion.
 
 ### Displaced ridge regression (#242)
 
@@ -123,24 +129,39 @@ occultation contributes exactly zero. Disk-only pixels already match the ridge;
 this fixture isolates the optical-pass mismatch. Captures are saved as
 `work/sun-rendering/ridge-*.png`.
 
-This synthetic fixture does not validate the recorded lunar epoch, geographic or
-cube-sphere DEM services, LRO material variants, or mobile hardware. Those
-asset-backed captures and hardware timings remain follow-up validation. The
-existing viewer GPU script currently fails its foreground sensor-cone assertion
-on both the unchanged baseline and this change in this environment. A temporary
-copy omitting only that assertion passes the 2683-pixel atmosphere horizon
-comparison and Titan front/back exposure controls.
-
 The same GPU script also exercises the production globe geometry and
 `MeshStandardMaterial` displacement shader using constant normalized height
 textures. It checks outward relief wholly outside the nominal source-overlap
 bounds, grazing contact, negative displacement scale, inward bias at a subpixel
-Sun, and live relief edits. These are deterministic shader regressions, separate
-from production DEM/material validation. Real-asset validation remains blocked
-in the managed environment: the hosted cube data and legacy quantized-mesh
-endpoints (`data.aaronplave.com` and `marshub.s3.amazonaws.com`) return proxy
-CONNECT 403, the geographic/cube datasets are not cached, and `/dev/dri` is absent.
-Only SwiftShader software timings are available here; the PR remains draft.
+Sun, and live relief edits.
+
+### Loaded lunar terrain (#243)
+
+The viewer ran the `experiments/moon-terrain-cube` catalog in Chrome on an
+Apple M4 Max (ANGLE Metal) at −88.0831° latitude, −41.37° longitude, and
+`2029-03-30T12:46:04Z` with the `MOON_ME_DE421` surface loaded. The sampling
+and timing checks used bloom off. At 20 km above the site, three positions from
+2 px inside to 0.75 px outside the left edge matched the flux and centroid of
+the interior reference cropped to the same positions. A 5.85 × 0.97 px Sun
+in a 175° view varied by 0.14% in displayed flux across four subpixel phases.
+The 2 px core went to zero behind loaded terrain at 1.5 km above the site and
+returned to its original signal at 3.86 km.
+
+The 3840 × 2160 timing comparison used the 3.86 km pose, a centered 5 px Sun,
+60 visible terrain tiles, and 38 display draws each frame on both revisions.
+Each revision ran two batches of 100 timed frames after warming up. CPU time
+is the elapsed time for `renderFrame()`. GPU time comes from
+`EXT_disjoint_timer_query_webgl2` around each frame.
+
+| Revision | CPU median / p95 (ms) | GPU median / p95 (ms) |
+| --- | ---: | ---: |
+| `main` at `9434e093c` | 1.50 / 2.70 | 2.29 / 3.29 |
+| Bounded optical core | 1.70 / 2.30 | 2.40 / 3.30 |
+
+The core added 10 source draws and two quad draws for reduction and composition.
+Its two RGBA16F attachments contain 816 bytes of color texels plus a
+10 × 10 depth attachment, before driver overhead. The bloom-off comparison
+allocated no full-size solar source or half-resolution blur targets.
 
 ## Relative radiance and preset audit
 
@@ -193,7 +214,10 @@ The fixed-geometry FOV sweep runs in both zoom directions across 0.4–24 physic
 pixels on two canvas sizes at DPR 1 and 2. It samples disk, core, and combined
 output with and without the halo, including fractional-pixel camera shifts.
 It checks for a dark center, saturation, and stable flux relative to projected
-area. The production ridge regression also checks zero solar contribution when
+area. It pans the core across display edges, compares clipped flux and centroid
+to an interior reference, and tests side-on and diagonal wide-FOV ellipses
+through fractional pixel motion. It also checks cold bloom-off target allocation.
+The production ridge regression checks zero solar contribution when
 fully hidden and reduced, displaced core light at partial eclipse with bloom off
 and on.
 
