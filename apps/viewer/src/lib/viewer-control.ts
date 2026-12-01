@@ -1,3 +1,5 @@
+import { getUniverse } from './loader';
+import { placeDistance } from './place-distance';
 import { spatialControl } from './spatial-control';
 import { validateViewState } from '@cosmolabe/control';
 import { presentationControl } from './presentation-control';
@@ -8,7 +10,7 @@ import { setPlaceSourceEnabled, showPlaceDataset, selectPlace } from './places';
 import { analysisControl } from './analysis-control';
 import { getViewComposition } from './composition-control';
 import { getReadiness, waitUntilReady } from './readiness-control';
-import { getSurfaceAppearance, setSurfaceAppearance, setImageryVisible, setImageryOpacity, moveImageryLayer } from './appearance-control';
+import { getSurfaceAppearance, setSurfaceAppearance, setImageryVisible, setImageryOpacity, moveImageryLayer, discoverImagery, addImagery, removeImagery, listImageryProviders } from './appearance-control';
 /**
  * The viewer's implementation of `ViewerControl`.
  *
@@ -186,12 +188,12 @@ function scriptImagery(bm: BodyMesh): ScriptImagery {
     surface: bm.surfaceTransitionState,
     imageryOnly: bm.isImageryOnlySurface,
     layers: bm.imageryLayers.map((l) => ({
-      id: l.id, name: l.name, attribution: l.attribution, description: l.description,
+      id: l.id, runtime: l.runtime, name: l.name, attribution: l.attribution, description: l.description,
       role: l.role, optional: l.optional, visible: l.visible, opacity: l.opacity,
       bounds: l.bounds ? [...l.bounds] as [number, number, number, number] : null,
-      resolutionMeters: l.resolutionMeters, source: { ...l.source }, status: l.status,
+      resolutionMeters: l.resolutionMeters, illumination: l.illumination, source: { ...l.source }, status: l.status,
       ...(l.temporal ? { time: {
-        policy: l.temporal.policy, cadence: l.temporal.cadence, date: l.temporal.date,
+        policy: l.temporal.policy, cadence: l.temporal.cadence, semantics: l.temporal.semantics, date: l.temporal.date,
         requestedDate: l.temporal.requestedDate, state: l.temporal.state, offsetDays: l.temporal.offsetDays, pending: l.temporal.pending,
         rangeStart: l.temporal.range.start, rangeEnd: l.temporal.range.end, illumination: l.temporal.illumination,
       } } : {}),
@@ -249,7 +251,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       instrument: getRenderer()?.activeInstrumentView,
       omitted: allMeasurements.length > portable.length ? ['Measurements with captured terrain sample provenance require the original product; omitted from portable snapshots.'] : [],
       placeSources: [...new Map((vs.places?.places ?? []).filter(p => p.layer.source.kind === 'catalog').map(p => [p.layer.id, { id: p.layer.id, enabled: !vs.excludedPlaceLayers.includes(p.layer.id), labelsVisible: !vs.hiddenPlaceLayers.includes(p.layer.id) }])).values()],
-      imagery: bodyNames().flatMap(body => getRenderer()?.getBodyMesh(body)?.imageryLayers?.map((l, index) => ({ body, id: l.id, visible: l.visible, opacity: l.opacity, index })) ?? []),
+      imagery: bodyNames().flatMap(body => getRenderer()?.getBodyMesh(body)?.imageryLayers?.filter(l => !l.runtime).map((l, index) => ({ body, id: l.id, visible: l.visible, opacity: l.opacity, index })) ?? []),
       geographic: analysisControl.listGeographicLayers().filter(l => !l.editable && getSceneUniverse()?.geographicLayers.get(l.id)?.source.kind === 'catalog').map(l => ({ id: l.id, visible: l.visible, style: l.style })),
       appearance: bodyNames().flatMap(body => { const settings = getSurfaceAppearance(body)?.settings; return settings ? [{ body, settings }] : []; }),
       layers: {
@@ -542,6 +544,10 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
         (query.layer === undefined || p.layer.id === query.layer) && p.feature.id === query.feature).map(scriptPlace);
       return { status: matches.length === 0 ? 'missing' : matches.length > 1 ? 'ambiguous' : matches[0].unavailable ? 'unlinked' : 'available', matches };
     },
+    getPlaceDistance: (object, ref) => {
+      const place = placeByRef(ref), universe = getSceneUniverse();
+      return place && universe && getUniverse() === universe ? placeDistance(universe, object, place, getRenderer()?.timeController.et ?? vs.et) : null;
+    },
     getPlace: (ref) => {
       const place = placeByRef(ref);
       return place ? scriptPlace(place) : undefined;
@@ -571,6 +577,14 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       return bm ? scriptImagery(bm) : { body: name, surface: null, imageryOnly: false, layers: [] };
     },
     setImageryVisible, setImageryOpacity, moveImageryLayer,
+    listImageryProviders, discoverImagery, removeImagery,
+    addImagery: async (body, selection, opts) => {
+      const added = await addImagery(body, selection, opts);
+      const mesh = getRenderer()?.getBodyMesh(body);
+      const layer = mesh && scriptImagery(mesh).layers.find(layer => layer.id === added.id);
+      if (!layer) throw new Error('The scene changed before the layer could be inspected');
+      return layer;
+    },
 
     listObjects: () => bodyNames(),
     getViewpointInfo: name => getViewpointInfo(name, camera()),

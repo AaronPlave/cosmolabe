@@ -121,7 +121,7 @@
       </label>
       <label class="ui-body flex items-center gap-2">
         <span>Opacity</span>
-        <input aria-label="Grid opacity" aria-describedby="grid-opacity-help" type="range" class="fov-slider flex-1 min-w-0"
+        <input aria-label="Grid opacity" aria-describedby="grid-opacity-help" type="range" class="appearance-slider flex-1 min-w-0" style:--slider-fill={`${vs.grid.opacity * 100}%`}
           min="0" max="100" step="1" value={Math.round(vs.grid.opacity * 100)}
           oninput={e => setGridSettings({ opacity: Number(e.currentTarget.value) / 100 })} />
         <span class="ui-readout min-w-8 text-right">{Math.round(vs.grid.opacity * 100)}%</span>
@@ -270,40 +270,5 @@
 <style>
   .option-row:focus-within {
     background: var(--color-selected);
-  }
-  .fov-slider {
-    height: 16px;
-    appearance: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .fov-slider::-webkit-slider-runnable-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .fov-slider::-webkit-slider-thumb {
-    width: 10px;
-    height: 10px;
-    margin-top: -3.5px;
-    appearance: none;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
-  }
-  .fov-slider:hover::-webkit-slider-thumb {
-    background: var(--color-text-primary);
-  }
-  .fov-slider::-moz-range-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .fov-slider::-moz-range-thumb {
-    width: 10px;
-    height: 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
   }
 </style>

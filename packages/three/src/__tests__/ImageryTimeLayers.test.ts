@@ -23,6 +23,26 @@ const plugin = (tm: TerrainManager) => (tm.tiles as unknown as { getPluginByName
 const tileUrl = (tm: TerrainManager, id: string, url = TILE) => internals(tm).activeOverlays.get(id)!.preprocessURL(url);
 const layerOf = (tm: TerrainManager, id: string) => tm.imageryLayers.find((l) => l.id === id)!;
 
+it.each(['xyz', 'tms'] as const)('adds the first regional %s overlay above an imagery-only base', async type => {
+  const tm = new TerrainManager({ type: 'imagery', imagery: [{ url: BACKDROP, id: 'base', levels: 8 }] },
+    [6378.137, 6378.137, 6356.752], NO_RENDERER);
+  try {
+    expect(tm.imageryLayers.map(item => item.id)).toEqual(['base']);
+    const layer = await tm.addRuntimeImagery({ type, url: DAILY, projection: 'CRS:84', levels: 8, minZoom: 3,
+      bounds: [-20, -20, 20, 20] }, { product: 'test', provider: null, license: null });
+    const overlay = internals(tm).activeOverlays.get(layer.id) as unknown as { hasContent(range: number[], level: number): boolean };
+    expect(plugin(tm).overlays).toHaveLength(1);
+    expect(overlay.hasContent([0.49, 0.49, 0.51, 0.51], 2)).toBe(false);
+    expect(overlay.hasContent([0.49, 0.49, 0.51, 0.51], 3)).toBe(true);
+    expect(overlay.hasContent([0.9, 0.49, 0.91, 0.51], 3)).toBe(false);
+    expect(tm.removeRuntimeImagery(layer.id)).toBe(true);
+    expect(tm.imageryLayers.map(item => item.id)).toEqual(['base']);
+    expect(plugin(tm).overlays).toHaveLength(0);
+  } finally {
+    tm.dispose();
+  }
+});
+
 describe('time-indexed imagery layers (#214)', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] });

@@ -16,8 +16,8 @@
  *   instead of one per frame.
  */
 
-/** What the dated image depicts. Only acquisition-dated products are supported so far. */
-export type ImageryTimeSemantics = 'acquisition' | 'valid';
+/** What the date represents, when the source declares it. */
+export type ImageryTimeSemantics = 'acquisition' | 'valid' | 'unspecified';
 
 /** Source cadence. Daily is the pilot; the field exists so others can follow. */
 export type ImageryCadence = 'day';
@@ -44,7 +44,7 @@ export type ImageryOutOfRange = 'hide' | 'nearest';
  * How the image's lighting relates to the simulated Sun. Daily true-colour
  * products have the *acquisition-time* Sun baked in. The renderer does not remove it: imagery tiles are still shaded by the simulated Sun, so the two lightings stack.
  */
-export type ImageryIllumination = 'baked' | 'reflectance';
+export type ImageryIllumination = 'baked' | 'reflectance' | 'unknown';
 
 /** The optional temporal block of a `Globe.imagery` layer. */
 export interface ImageryTemporalConfig {
