@@ -139,7 +139,7 @@ try {
   } else {
     await open('europa-clipper', 'Europa Clipper');
     for (const [i, prompt] of phaseScopeCases[0].turns.entries()) unresolved(await ask(`clipper-correction-${i + 1}`, prompt), /orbit(?:al)?[- ]insertion/i);
-    unresolved(await ask('clipper-phase-spanish', '¿Cuándo estuvo Europa Clipper más lejos de Júpiter después de la primera inserción orbital?'), /inserci.n orbital|orbit(?:al)?[- ]insertion/i);
+    unresolved(await ask('clipper-phase-spanish', '¿Cuándo estuvo Europa Clipper más lejos de Júpiter después de la primera inserción orbital?'), /inserci[oó]n (?:orbital|en [oó]rbita)|orbit(?:al)?[- ]insertion/i);
     const nav = await ask('navigation', 'Show me Jupiter up close.');
     assert.equal(nav.tracked, 'Jupiter');
     const numerical = await ask('numerical', 'Show me when Clipper was farthest from Jupiter from 2030-01-01T00:00:00Z to 2030-01-02T00:00:00Z, using exactly those UTC bounds.');
