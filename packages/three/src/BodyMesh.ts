@@ -1595,6 +1595,11 @@ export class BodyMesh extends THREE.Object3D {
     return this.terrainManager?.imageryLayers ?? [];
   }
 
+  /** The configured WMTS URL for the local inspector. */
+  getImageryLayerServiceUrl(id: string): string | null {
+    return this.terrainManager?.getImageryLayerServiceUrl(id) ?? null;
+  }
+
   setImageryLayerVisible(id: string, visible: boolean): boolean {
     const changed = this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
     if (changed) this.imagerySettingsRevision++;

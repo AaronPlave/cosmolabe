@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { ImageryBounds, ImageryDiscovery, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration } from '@cosmolabe/control';
   import { Button } from '$lib/components/ui/button/index.js';
+  import { classifyImageryCoverage } from '@cosmolabe/three';
+  import * as Popover from '$lib/components/ui/popover/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import ImagerySourceDetails from './ImagerySourceDetails.svelte';
+  import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import { Info, Pencil, RefreshCw } from 'lucide-svelte';
   import { addImagery, discoverImagery, listImageryProviders } from '../lib/appearance-control';
   import { sceneId } from '../lib/viewer-state.svelte';
@@ -66,6 +68,7 @@
   let format = $state('');
   let selectedChoice = $derived(selected?.choices[choice]);
   let advertisedCoverage = $derived(grid?.bounds ?? selected?.bounds);
+  let sourceCoverage = $derived(classifyImageryCoverage(advertisedCoverage));
   let registrationRequired = $derived(planetary && !!grid && !grid.registration);
   let assumedFrame = $derived(planetary && !!grid?.registration && !manual && !!frame);
   let manualGrid = $derived.by((): PlanetaryWmtsRegistration | undefined => {
@@ -240,8 +243,8 @@
 <form onsubmit={(event) => { event.preventDefault(); void (custom || searched ? add() : find(false)); }}>
   <fieldset disabled={busy} class="flex flex-col gap-4">
     {#if searched && !custom}
-      <div class="flex items-center gap-2">
-        <span class="min-w-0 truncate" title={kind === 'wmts' ? url : undefined}>{kind === 'wmts' ? new URL(url).hostname : providers.find(p => p.id === kind)?.label}</span>
+      <div class="flex items-center gap-1">
+        <span class="min-w-0 flex-1 truncate text-text-secondary" title={kind === 'wmts' ? url : undefined}>{kind === 'wmts' ? new URL(url).hostname : providers.find(p => p.id === kind)?.label}</span>
         <Button variant="ghost" size="icon-sm" aria-label="Edit source" title="Edit source" onclick={clearResults}><Pencil /></Button>
         <Button variant="ghost" size="icon-sm" aria-label="Refresh source" title="Refresh source" onclick={() => find(true)} disabled={pending}><RefreshCw /></Button>
       </div>
@@ -325,7 +328,7 @@
         {/if}
       {/if}
       {#if selected}
-        {#if soleProduct}<div class="font-medium wrap-anywhere">{selected.title}</div>{/if}
+        {#if soleProduct}<h3 class="wrap-anywhere text-base leading-snug font-semibold">{selected.title}</h3>{/if}
         {#if planetary && grid && !frame}
           <p role="status">This surface has no fixed frame for source registration.</p>
         {:else if planetary && grid && !grid.registration}
@@ -336,6 +339,7 @@
         <ImagerySourceDetails>
           {#if selected.id !== selected.title}<dt>Product ID</dt><dd>{selected.id}</dd>{/if}
           {#if selected.description}<dt>Description</dt><dd>{selected.description}</dd>{/if}
+          {#if kind === 'wmts'}<dt>Service URL</dt><dd>{url}</dd>{/if}
           {#if selected.attribution}<dt>Attribution</dt><dd>{selected.attribution}</dd>{/if}
           {#if selected.license}<dt>License</dt><dd>{selected.license}</dd>{/if}
           {#if grid || selectedChoice}
@@ -343,9 +347,23 @@
             <dt>Image format</dt><dd>{grid ? format : selectedChoice?.format}</dd>
             <dt>Source CRS</dt><dd>{grid?.crs ?? selectedChoice?.crs}</dd>
           {/if}
-          {#if assumedFrame}<dt>Fixed frame</dt><dd>{frame} (assumed). The service does not specify a realization.</dd>{/if}
+          {#if assumedFrame}
+            <dt>Fixed frame</dt>
+            <dd class="flex items-baseline gap-1">
+              <span class="min-w-0">{frame} (assumed)</span>
+              <Popover.Root>
+                <Popover.Trigger type="button" class="shrink-0 self-center rounded-sm p-1 text-text-secondary hover:text-text-primary focus-visible:outline-ring" aria-label="About the assumed frame">
+                  <Info size={14} />
+                </Popover.Trigger>
+                <Popover.Content portalProps={{ disabled: true }} side="bottom" align="end" sideOffset={4} class="w-56 p-3 text-xs">
+                  The service does not specify its exact body-fixed frame. Display assumes {frame}.
+                </Popover.Content>
+              </Popover.Root>
+            </dd>
+          {/if}
           {#if advertisedCoverage}
-            <dt>Advertised bounds</dt><dd>{advertisedCoverage.map(value => `${value.toFixed(2)}°`).join(', ')} (W, S, E, N)</dd>
+            <dt>Advertised coverage</dt>
+            <dd title={`${advertisedCoverage.join(', ')} (W, S, E, N)`}>{sourceCoverage?.global ? 'Global' : formatBounds(advertisedCoverage)}</dd>
           {:else if selected.advertisedBounds?.length && planetary}
             <dt>Advertised bounds</dt>
             <dd>{#each selected.advertisedBounds as box}<div>{box.crs ?? 'CRS unspecified'} · {box.lower.join(', ')} to {box.upper.join(', ')}</div>{/each}</dd>
@@ -447,11 +465,6 @@
   {#if busy || (pending && !searched) || message}<p role="status" class="mt-3 wrap-anywhere">{busy || pending ? 'Checking imagery service…' : message}</p>{/if}
   {#if custom || !searched || selected}
     <Dialog.Footer class="mt-4 flex-row items-center justify-end border-border">
-      {#if assumedFrame}
-        <span class="me-auto inline-flex items-center gap-1 text-xs text-text-secondary" title={`The source does not specify its exact frame. Display assumes ${frame}.`}>
-          <Info size={14} aria-hidden="true" /> Assumed frame
-        </span>
-      {/if}
       {#if custom || selected}
         <Button type="submit" disabled={busy || pending || (custom ? !registered : !canAdd)}>Add layer</Button>
       {:else}

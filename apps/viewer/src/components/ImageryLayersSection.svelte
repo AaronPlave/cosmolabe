@@ -18,7 +18,7 @@
    */
   import { Button } from '$lib/components/ui/button/index.js';
   import { classifyImageryCoverage } from '@cosmolabe/three';
-  import ImagerySourceDetails from './ImagerySourceDetails.svelte';
+  import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import AddImagery from './AddImagery.svelte';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
@@ -252,12 +252,6 @@
     return `${n} ${noun}${n === 1 ? '' : 's'}`;
   }
 
-  function formatBounds([w, s, e, n]: [number, number, number, number]): string {
-    const lon = (v: number) => `${Math.abs(v).toFixed(2)}°${v < 0 ? 'W' : 'E'}`;
-    const lat = (v: number) => `${Math.abs(v).toFixed(2)}°${v < 0 ? 'S' : 'N'}`;
-    return `${lon(w)}–${lon(e)}, ${lat(s)}–${lat(n)}`;
-  }
-
   function formatResolution(m: number): string {
     if (m < 1) return `${(m * 100).toFixed(0)} cm/px`;
     if (m < 1000) return `${m.toFixed(m < 10 ? 1 : 0)} m/px`;
@@ -271,9 +265,9 @@
 {/snippet}
 
 {#if surface}
-  <div class="relative mt-2 border-t border-border pt-2">
+  <div class="imagery-section mt-2 border-t border-border pt-2">
     <details bind:open>
-      <summary class="ui-section-label min-h-6 cursor-pointer select-none pr-8">
+      <summary class="ui-section-label cursor-pointer select-none rounded-sm focus-visible:outline-ring">
         Imagery{#if surface.body !== (bodyName ?? vs.selectedBodyName)}&nbsp;&middot; {surface.body}{/if}
         <span class="ui-meta ms-1 normal-case tracking-normal font-normal">{enabledCount} enabled</span>
       </summary>
@@ -333,7 +327,7 @@
       </ul>
     </details>
     {#if surface.canAdd}
-      <button type="button" class="row-action add-action" bind:this={addButton} aria-haspopup="dialog" aria-label="Add imagery" title="Add imagery"
+      <button type="button" class="row-action add-action focus-visible:outline-ring" bind:this={addButton} aria-haspopup="dialog" aria-label="Add imagery" title="Add imagery"
         onclick={event => openDialog(event.currentTarget)}><Plus size={15} /></button>
     {/if}
   </div>
@@ -344,8 +338,8 @@
         <Dialog.Content class="max-h-[calc(100cqh-2rem)] overflow-y-auto sm:max-w-[36rem]" onCloseAutoFocus={restoreDialogFocus}>
           <Dialog.Header class="min-w-0 pr-8">
             <Dialog.Title class="wrap-anywhere text-lg leading-snug font-semibold">{selectedLayer?.name ?? `Add imagery for ${surface.body}`}</Dialog.Title>
-            {#if selectedLayer && (selectedLayer.source.endpoint || selectedLayer.attribution)}
-              <Dialog.Description class="wrap-anywhere">{selectedLayer.attribution || selectedLayer.source.endpoint}</Dialog.Description>
+            {#if selectedLayer}
+              <Dialog.Description class="wrap-anywhere">{selectedLayer.source.endpoint ? new URL(selectedLayer.source.endpoint).hostname : selectedLayer.attribution || 'Catalog imagery'}</Dialog.Description>
             {/if}
           </Dialog.Header>
           {#if !active.layer}
@@ -355,42 +349,43 @@
             {@const stackIndex = surface.layers.findIndex(item => item.id === layer.id)}
             {@const coverage = classifyImageryCoverage(layer.bounds)}
             {@const flyBounds = coverage?.localized ? layer.bounds : null}
+            {@const serviceUrl = bodyMesh()?.getImageryLayerServiceUrl(layer.id) ?? layer.source.endpoint}
             <div class="grid gap-4 text-sm text-text-primary">
-              <div class="grid gap-3 rounded-md border border-border p-3">
+              <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-2">
                 {#if layer.optional}
-                  <label class="flex items-center justify-between gap-2 font-medium">
-                    Visible
-                    <input type="checkbox" class="size-4" checked={layer.visible} onchange={(event) => setVisible(layer, event.currentTarget)} />
-                  </label>
+                  <label for="imagery-layer-visible">Visible</label>
+                  <input id="imagery-layer-visible" type="checkbox" class="size-4 justify-self-end" checked={layer.visible}
+                    onchange={(event) => setVisible(layer, event.currentTarget)} />
                 {/if}
                 {#if layer.role === 'overlay'}
-                  <label class="flex items-center gap-2">
-                    <span class="w-12">Opacity</span>
+                  <label for="imagery-layer-opacity">Opacity</label>
+                  <div class="grid grid-cols-[minmax(0,1fr)_4ch] items-center gap-3">
                     <input
+                      id="imagery-layer-opacity"
                       type="range"
-                      class="opacity-slider flex-1 min-w-0"
+                      class="appearance-slider w-full min-w-0"
+                      style:--slider-fill={`${layer.opacity * 100}%`}
                       min="0"
                       max="1"
                       step="0.05"
                       value={layer.opacity}
                       disabled={!layer.visible}
                       aria-label="{layer.name} opacity"
+                      aria-valuetext="{Math.round(layer.opacity * 100)}%"
                       oninput={(e) => setOpacity(layer, e.currentTarget)}
                     />
-                    <span class="ui-readout text-text-secondary w-10 text-right">{Math.round(layer.opacity * 100)}%</span>
-                  </label>
-                  <div class="flex items-center justify-between gap-2" role="group" aria-label="Reorder {layer.name}">
-                    <span>Order</span>
-                    <div class="flex gap-1">
-                      <Button variant="outline" size="icon-sm" disabled={stackIndex >= surface.layers.length - 1}
-                        onclick={() => move(layer, true)} title="Move layer up" aria-label="Move {layer.name} up"><ArrowUp /></Button>
-                      <Button variant="outline" size="icon-sm" disabled={stackIndex <= (surface.layers[0]?.role === 'base' ? 1 : 0)}
-                        onclick={() => move(layer, false)} title="Move layer down" aria-label="Move {layer.name} down"><ArrowDown /></Button>
-                    </div>
+                    <span class="ui-readout text-right text-text-secondary">{Math.round(layer.opacity * 100)}%</span>
+                  </div>
+                  <span>Order</span>
+                  <div class="inline-flex justify-self-end divide-x divide-border rounded-md border border-border" role="group" aria-label="Reorder {layer.name}">
+                    <Button variant="ghost" size="icon-sm" class="rounded-e-none" disabled={stackIndex >= surface.layers.length - 1}
+                      onclick={() => move(layer, true)} title="Move layer up" aria-label="Move {layer.name} up"><ArrowUp /></Button>
+                    <Button variant="ghost" size="icon-sm" class="rounded-s-none" disabled={stackIndex <= (surface.layers[0]?.role === 'base' ? 1 : 0)}
+                      onclick={() => move(layer, false)} title="Move layer down" aria-label="Move {layer.name} down"><ArrowDown /></Button>
                   </div>
                 {/if}
-                {#if !layer.optional}<span class="text-text-secondary">Base layer · always visible</span>{/if}
-                {#if limitNotice === layer.id}{@render capacityNotice(surface.activeLimit)}{/if}
+                {#if !layer.optional}<span class="col-span-full text-text-secondary">Base layer · always visible</span>{/if}
+                {#if limitNotice === layer.id}<div class="col-span-full">{@render capacityNotice(surface.activeLimit)}</div>{/if}
               </div>
               {#if layer.temporal}
                 {@const t = layer.temporal}
@@ -439,11 +434,11 @@
                   <dt>Available</dt><dd>{layer.temporal.range.start ?? 'unknown'} – {layer.temporal.range.end ?? 'present'}{#if layer.temporal.range.source === 'provider'} (from provider){/if}</dd>
                 {/if}
                 {#if layer.attribution}<dt>Attribution</dt><dd>{layer.attribution}</dd>{/if}
-                {#if layer.source.endpoint}<dt>Endpoint</dt><dd>{layer.source.endpoint}</dd>{/if}
+                {#if serviceUrl}<dt>Service URL</dt><dd>{serviceUrl}</dd>{/if}
                 {#if layer.source.layer}<dt>Product</dt><dd>{layer.source.layer}</dd>{/if}
                 {#if layer.source.crs}<dt>Source CRS</dt><dd>{layer.source.crs}</dd>{/if}
                 {#if layer.source.frame}<dt>Fixed frame</dt><dd>{layer.source.frame}{layer.source.frameRegistration ? ` (${layer.source.frameRegistration})` : ''}</dd>{/if}
-                <dt>Coverage</dt><dd>{coverage?.global ? 'Global' : layer.bounds ? formatBounds(layer.bounds) : 'Unspecified'}</dd>
+                <dt>Coverage</dt><dd title={layer.bounds ? `${layer.bounds.join(', ')} (W, S, E, N)` : undefined}>{coverage?.global ? 'Global' : layer.bounds ? formatBounds(layer.bounds) : 'Unspecified'}</dd>
                 {#if layer.runtime?.license}<dt>License</dt><dd>{layer.runtime.license}</dd>{/if}
                 {#if layer.resolutionMeters != null}
                   <dt>Source resolution</dt><dd>{formatResolution(layer.resolutionMeters)}</dd>
@@ -465,19 +460,19 @@
             </div>
             {#if flyBounds || layer.runtime}
               <Dialog.Footer class="flex-row items-center justify-end border-border">
-                {#if flyBounds}
-                  <Button variant="outline" onclick={() => { flyToRegion(surface.body, flyBounds, layer.latitudeConvention); dialogOpen = false; }}>
-                    <Crosshair /> Fly to
-                  </Button>
-                {/if}
                 {#if layer.runtime}
-                  <Button variant="destructive" onclick={() => {
+                  <Button variant="destructive" size="sm" class="me-auto" onclick={() => {
                     if (removeImagery(surface.body, layer.id)) {
                       opener = addButton ?? opener;
                       rev++;
                       dialogOpen = false;
                     }
                   }} aria-label="Remove {layer.name}">Remove layer</Button>
+                {/if}
+                {#if flyBounds}
+                  <Button variant="outline" size="sm" onclick={() => { flyToRegion(surface.body, flyBounds, layer.latitudeConvention); dialogOpen = false; }}>
+                    <Crosshair /> Fly to
+                  </Button>
                 {/if}
               </Dialog.Footer>
             {/if}
@@ -501,7 +496,20 @@
     cursor: pointer;
   }
   .row-action:hover { background: var(--color-surface-3); color: var(--color-text-primary); }
-  .add-action { position: absolute; right: 0; top: 8px; }
+  .imagery-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(22px, auto) auto;
+  }
+  .imagery-section details {
+    display: grid;
+    grid-area: 1 / 1 / span 2 / -1;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+  }
+  .imagery-section summary { align-self: center; grid-area: 1 / 1; }
+  .imagery-section details::details-content { grid-area: 2 / 1 / auto / -1; }
+  .add-action { grid-area: 1 / 2; align-self: center; }
   .layer.off .layer-name {
     color: var(--color-text-muted);
   }
@@ -558,37 +566,5 @@
     background: var(--color-control);
     color: var(--color-text-primary);
     font: inherit;
-  }
-  .opacity-slider {
-    height: 16px;
-    appearance: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .opacity-slider::-webkit-slider-runnable-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .opacity-slider::-webkit-slider-thumb {
-    width: 10px;
-    height: 10px;
-    margin-top: -3.5px;
-    appearance: none;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
-  }
-  .opacity-slider::-moz-range-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .opacity-slider::-moz-range-thumb {
-    width: 10px;
-    height: 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
   }
 </style>

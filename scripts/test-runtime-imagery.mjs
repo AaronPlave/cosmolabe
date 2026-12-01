@@ -11,7 +11,9 @@ const browser = await chromium.launch({
   executablePath: process.env.CL_CHROMIUM ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined),
   args: ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : ['--enable-unsafe-swiftshader'])],
 });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const narrow = { width: 440, height: 760 };
+const desktop = { width: 1440, height: 900 };
+const page = await browser.newPage({ viewport: scope === 'moon' && process.env.CL_IMAGERY_NARROW ? narrow : desktop });
 page.setDefaultTimeout(30_000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
@@ -359,13 +361,18 @@ async function checkLunarWmts() {
   await picker.getByLabel('GetCapabilities URL').fill(url);
   await picker.getByRole('button', { name: 'Find layers' }).click();
   const add = picker.getByRole('button', { name: 'Add layer', exact: true });
-  await picker.getByText('Assumed frame', { exact: true }).waitFor();
+  await add.waitFor();
   assert.equal(await picker.getByRole('searchbox').count(), 0);
   assert.equal(await picker.getByRole('list', { name: 'Matching imagery layers' }).count(), 0);
   assert.equal(await picker.getByLabel('Reference radius (m)', { exact: true }).count(), 0);
   if (process.env.CL_IMAGERY_SCREENSHOTS) await picker.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/apollo-collapsed.png` });
   await picker.getByText('Source details', { exact: true }).click();
-  await picker.getByText('Advertised bounds', { exact: true }).waitFor();
+  await picker.getByText('Advertised coverage', { exact: true }).waitFor();
+  const frameInfo = picker.getByRole('button', { name: 'About the assumed frame' });
+  await frameInfo.focus();
+  await page.keyboard.press('Enter');
+  await picker.getByText(/^The service does not specify its exact body-fixed frame/).waitFor();
+  await page.keyboard.press('Escape');
   await picker.getByText('Advanced configuration', { exact: true }).click();
   await picker.getByText('Override registration', { exact: true }).waitFor();
   assert.equal(await picker.getByRole('combobox', { name: 'Tile matrix set', exact: true }).count(), 0);
@@ -381,12 +388,69 @@ async function checkLunarWmts() {
   assert.deepEqual(layer.runtime.registration, { frame: layer.source.frame, status: 'assumed' });
   assert.ok(layer.bounds?.[0] < -65 && layer.bounds?.[2] > 179);
   await page.waitForFunction(id => window.cosmo.getImagery('Moon').layers.some(item => item.id === id && item.view?.drawn), layer.id, { timeout: 90_000 });
+  await picker.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: `${layer.name} details`, exact: true }).click();
+  const properties = page.getByRole('dialog', { name: layer.name, exact: true });
+  await properties.getByText('trek.nasa.gov', { exact: true }).waitFor();
+  await properties.getByText('Source details', { exact: true }).click();
+  await properties.getByText(url, { exact: true }).waitFor();
+  assert.equal(layer.source.endpoint, new URL(url).origin);
+  await properties.getByRole('button', { name: 'Close', exact: true }).click();
   assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Moon', id), layer.id), true);
   console.log('Live Apollo 15 lunar WMTS discovered, validated and drew with recorded assumed frame registration');
-  await picker.getByRole('button', { name: 'Close', exact: true }).click();
   await checkLimitedLegacyWmts(layer.source.frame);
 }
 
+
+async function checkImageryHeader(section, width) {
+  const panel = section.locator('../..');
+  const add = panel.getByRole('button', { name: 'Add imagery', exact: true });
+  if (await section.evaluate(summary => summary.parentElement.open)) await section.click();
+  for (const open of [false, true]) {
+    const label = await section.boundingBox();
+    const action = await add.boundingBox();
+    assert.ok(Math.abs(label.y + label.height / 2 - action.y - action.height / 2) < 1);
+    assert.ok(label.x + label.width <= action.x + 1);
+    if (process.env.CL_IMAGERY_SCREENSHOTS) {
+      await panel.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/inspector-${width}-${open ? 'expanded' : 'collapsed'}.png` });
+    }
+    if (!open) {
+      await add.click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+      assert.equal(await section.evaluate(summary => summary.parentElement.open), false);
+      await section.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await section.evaluate(summary => summary.parentElement.open), true);
+    }
+  }
+}
+
+async function checkOpacity(properties, layer, width) {
+  const slider = properties.getByRole('slider', { name: `${layer.name} opacity`, exact: true });
+  const initial = await slider.inputValue();
+  const track = await slider.boundingBox();
+  await slider.press('Home');
+  await slider.press('ArrowRight');
+  assert.equal(await slider.inputValue(), '0.05');
+  for (const [key, value] of [['Home', '0'], [null, '0.5'], ['End', '1']]) {
+    if (key) await slider.press(key);
+    else await slider.click({ position: { x: track.width / 2, y: track.height / 2 } });
+    assert.equal(await slider.inputValue(), value);
+    const percent = `${Number(value) * 100}%`;
+    assert.equal(await slider.getAttribute('aria-valuetext'), percent);
+    assert.ok(Math.abs((await slider.boundingBox()).width - track.width) < 1);
+    assert.equal(await page.evaluate(id => window.cosmo.getImagery('Moon').layers.find(item => item.id === id).opacity, layer.id), Number(value));
+    if (process.env.CL_IMAGERY_SCREENSHOTS) {
+      await properties.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/properties-${width}-${percent.slice(0, -1)}.png` });
+    }
+  }
+  // Pointer can reach the ends of the same track used by the keyboard.
+  for (const [x, value] of [[1, '0'], [track.width - 1, '1']]) {
+    await slider.click({ position: { x, y: track.height / 2 } });
+    assert.equal(await slider.inputValue(), value);
+  }
+  if (initial !== '1') await slider.fill(initial);
+}
 
 async function checkLroStack() {
   await page.goto(`${base}/?catalog=test-catalogs/lro-moon`, { waitUntil: 'domcontentloaded' });
@@ -416,7 +480,7 @@ async function checkLroStack() {
   assert.deepEqual([first.visible, second.visible, third.visible], [true, true, true]);
   await page.evaluate(() => window.cosmo.select('Moon'));
   const section = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
-  if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
+  await checkImageryHeader(section, 'desktop');
   const fly = page.getByRole('button', { name: `Fly to ${third.name}`, exact: true });
   await fly.click();
   const ids = [first.id, second.id, third.id];
@@ -428,13 +492,18 @@ async function checkLroStack() {
     return footprint?.children.length === 2 && footprint.children.every(line => line.isLineLoop && line.geometry.drawRange.count > 0);
   });
   await page.evaluate(() => window.renderer.getBodyMesh('Moon').showImageryFootprint(null));
-  await page.setViewportSize({ width: 440, height: 760 });
+  const properties = page.getByRole('dialog', { name: third.name, exact: true });
+  const openProperties = () => page.getByRole('button', { name: `${third.name} details`, exact: true }).click();
+  await openProperties();
+  await checkOpacity(properties, third, 'desktop');
+  await properties.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.setViewportSize(narrow);
   await page.evaluate(() => window.cosmo.select('Moon'));
   const narrowSection = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
-  if (!(await narrowSection.evaluate(summary => summary.parentElement.open))) await narrowSection.click();
-  await page.getByRole('button', { name: `${third.name} details`, exact: true }).click();
-  const properties = page.getByRole('dialog', { name: third.name, exact: true });
+  await checkImageryHeader(narrowSection, 'narrow');
+  await openProperties();
   await assertOpaqueDialog(properties);
+  await checkOpacity(properties, third, 'narrow');
   await properties.getByText('Source details', { exact: true }).click();
   await properties.getByText('Coverage', { exact: true }).waitFor();
   if (process.env.CL_IMAGERY_SCREENSHOTS) await properties.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/properties-narrow.png` });
@@ -459,6 +528,7 @@ async function checkLroStack() {
     `Expected GPU compositing to reflect the new order: ${blueAbove} → ${greenAbove}`);
   await page.evaluate(() => window.renderer.getBodyMesh('Moon').terrainManager.setDebugMode('none'));
   await properties.getByRole('checkbox', { name: 'Visible' }).uncheck();
+  assert.ok(await properties.getByRole('slider').isDisabled());
   await page.waitForFunction(id => !window.cosmo.getImagery('Moon').layers.find(l => l.id === id)?.visible, third.id);
   await properties.getByRole('checkbox', { name: 'Visible' }).check();
   await page.waitForFunction(id => window.cosmo.getImagery('Moon').layers.find(l => l.id === id)?.view?.drawn, third.id, { timeout: 90_000 });

@@ -2123,6 +2123,12 @@ export class TerrainManager {
     return this.cubeImagery?.activeLayerLimit ?? null;
   }
 
+  /** Local inspector detail for WMTS. Public imagery metadata exposes only the provider origin. */
+  getImageryLayerServiceUrl(id: string): string | null {
+    const config = this.layerConfigs.get(id);
+    return config?.type === 'wmts-capabilities' ? config.url : null;
+  }
+
   /** The imagery stack, bottom → top, with each layer's current load health. */
   get imageryLayers(): ImageryLayerInfo[] {
     if (this.cubeImagery && this.layers.length) return this.cubeImagery.imageryLayers.map(l => ({
