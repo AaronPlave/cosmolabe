@@ -9,6 +9,7 @@ import {
 } from './registry.js';
 import {
   compareEvents,
+  type EtInterval,
   type EventParticipants,
   type EventQuery,
   type EventSearchFault,
@@ -67,7 +68,7 @@ export class EventSearch {
     return this.registry.list();
   }
 
-  async run<P>(query: EventQuery<P>): Promise<EventSearchResult> {
+  async run<P>(query: EventQuery<P>, sourceCoverage?: readonly EtInterval[]): Promise<EventSearchResult> {
     const kind = this.registry.get(query.kind);
     if (!kind) {
       return this.fault(query, {
@@ -88,6 +89,7 @@ export class EventSearch {
     const faults: EventSearchFault[] = [];
     const ctx = {
       trajectoryAnalysis: this.trajectoryAnalysis,
+      sourceCoverage,
       reportFault: (fault: EventSearchFault) => faults.push(fault),
       provider: this.provider,
       nextEventId: () => `${query.id}:${sequence++}`,

@@ -368,8 +368,8 @@ describe('the Haiku misses of the final gate, replayed offline', () => {
     host.frameObject = (name?: string) => { host.tracked = name ?? null; host.camera = { position: [-6000, 1500, 20_000], target: [-6000, 1500, 7800], up: [0, 1, 0], fov: 45 }; return true; };
     const tools = createCapabilityTools(host, { surface: 'fixed' });
     const model = scripted([call(goal(), use('1', 'invokeCapability', { id: 'camera.frameObject', input: { object: 'Mars' } })), say('Framed Mars.'), say('Framed Mars; Psyche is no longer close.')]);
-    const run = await runAgent({ transport: model.transport, tools, prompt: 'show mars', goals: [{ p: 'range', object: 'Psyche', maxKm: 0.1, stated: true }] });
-    expect(run.goals).toContainEqual({ p: 'range', object: 'Psyche', maxKm: 0.1, stated: true });
+    const run = await runAgent({ transport: model.transport, tools, prompt: 'show mars', goals: [{ p: 'range', object: 'Psyche', maxKm: 0.1, stated: true, keep: true }] });
+    expect(run.goals).toContainEqual({ p: 'range', object: 'Psyche', maxKm: 0.1, stated: true, keep: true });
     expect(JSON.stringify(model.requests[2].messages.at(-1))).toMatch(/range:Psyche unmet/);
     expect(run.result.status).toBe('failed');
   });
@@ -386,18 +386,24 @@ describe('intent comes before any change', () => {
     expect(run.result.status).toBe('no-change');
   });
 
-  it('an action cannot overwrite what the person stated; the person restating it can', async () => {
+  it('an action cannot overwrite what the person made enduring; a new request supersedes an ordinary earlier goal (#381)', async () => {
     const host = new EventScene();
     const tools = createCapabilityTools(host, { surface: 'fixed' });
     const select = (id: string, object: string) => use(id, 'invokeCapability', { id: 'scene.select', input: { object } });
-    const held = [{ p: 'selected' as const, object: 'Mars', stated: true }];
-    const blocked = await runAgent({ transport: scripted([call(goal(), select('1', 'Psyche')), say('Mars stays selected.')]).transport, tools, prompt: 'select psyche', goals: held });
+    const kept = [{ p: 'selected' as const, object: 'Mars', stated: true, keep: true }];
+    const blocked = await runAgent({ transport: scripted([call(goal(), select('1', 'Psyche')), say('Mars stays selected.')]).transport, tools, prompt: 'select psyche', goals: kept });
     expect(errorOf(blocked, '1')).toMatch(/the person asked for selected Mars, and this would leave selected Psyche\. If they changed their mind, restate it/);
     expect(host.selected).toBeNull();
-    const restated = await runAgent({ transport: scripted([call(goal([{ p: 'selected', object: 'Psyche' }]), select('1', 'Psyche')), say('Psyche is selected.')]).transport, tools, prompt: 'no, select psyche instead', goals: held });
+    const restated = await runAgent({ transport: scripted([call(goal([{ p: 'selected', object: 'Psyche' }]), select('1', 'Psyche')), say('Psyche is selected.')]).transport, tools, prompt: 'no, select psyche instead', goals: kept });
     expect(host.selected).toBe('Psyche');
     expect(restated.goals).toEqual([{ p: 'selected', object: 'Psyche', stated: true }]);
     expect(restated.result.status).toBe('verified');
+    // Stated in an earlier request without "keep": the new request's own change supersedes it, no release needed.
+    host.selected = null;
+    const superseded = await runAgent({ transport: scripted([call(goal(), select('1', 'Psyche')), say('Psyche is selected.')]).transport, tools, prompt: 'select psyche', goals: [{ p: 'selected', object: 'Mars', stated: true }] });
+    expect(host.selected).toBe('Psyche');
+    expect(superseded.goals).toEqual([{ p: 'selected', object: 'Psyche' }]);
+    expect(superseded.result).toMatchObject({ status: 'verified', changes: [expect.stringMatching(/Replaced earlier selected Mars → selected Psyche/)] });
   });
 });
 
@@ -534,7 +540,7 @@ describe('missing SPICE worker dependency recovery (#363)', () => {
       call(use('new-query', 'invokeCapability', { id: 'events.upsertEventQuery', input: { definition: JSON.stringify({ id: 'replacement', enabled: true, visible: true, query: { id: 'replacement', kind: 'closest-approach', bodies: { observer: 'Philae', target: '67P' }, window: { start: 0, end: 10 }, step: 3600 } }) } }), readSamples('sampled')),
       say('The SPICE search worker cannot calculate a closest approach. The profile sampled 3 km at t10, only a sampled center-distance minimum, not touchdown; 0 missing samples.'),
     ]);
-    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to 67P during landing? Show me.' });
+    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to 67P? Show me.' });
     expect(resultOf(run, 'search')).toMatchObject({ code: 'missing-dependency', error: expect.stringContaining('non-retryable') });
     expect(resultOf(run, 'retry')).toMatchObject({ code: 'missing-dependency', error: expect.stringContaining('Not run') });
     expect(resultOf(run, 'new-query').code, resultOf(run, 'new-query').error).toBe('missing-dependency');
@@ -573,7 +579,7 @@ describe('missing SPICE worker dependency recovery (#363)', () => {
       say('The SPICE dependency prevented computation. The smallest of 2 samples over ET 0 to 10 is 3 km at t10, with no gaps. The clock is there, but this sampled center-distance minimum is not verified closest approach, clearance or touchdown.'),
       say('The clock is at a sampled center-distance minimum only; the requested computed closest approach remains unverified, with 0 missing samples.'),
     ]);
-    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P during its landing? Show me.' });
+    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P? Show me.' });
     expect(host.time).toBe(10);
     expect(resultOf(run, 'seek')).toMatchObject({ receipt: { status: 'completed' } });
     expect(run.stats.rounds).toBe(4); // an unrecoverable event predicate cannot be repaired with another search
@@ -642,7 +648,7 @@ describe('missing SPICE worker dependency recovery (#363)', () => {
       say('The approximate minimum among 2 samples is 3 km at t10; the computed event remains unverified.'),
       say('The approximate minimum among 2 samples is 3 km at t10; the computed event remains unverified.'),
     ]);
-    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P during its landing? Show me.' });
+    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P? Show me.' });
     expect(attempts()).toBe(1);
     expect(run.stats.rounds).toBe(5);
     expect(run.result.answerIssues).toEqual([expect.stringContaining('missing-data limit')]);
@@ -684,7 +690,7 @@ describe('missing SPICE worker dependency recovery (#363)', () => {
       call(readSamples('sampled')),
       call(use('seek', 'invokeCapability', { id: 'time.setTime', input: { when: 10 } })),
     ]);
-    const run = await runAgent({ transport: model.transport, tools, maxSteps: 3, prompt: 'When did Philae get closest to comet 67P during its landing? Show me.' });
+    const run = await runAgent({ transport: model.transport, tools, maxSteps: 3, prompt: 'When did Philae get closest to comet 67P? Show me.' });
     expect(run.outcome.kind).toBe('step-limit');
     expect(run.result.status).toBe('failed');
     expect(run.result.report?.checks.find(c => c.slot === 'event')?.ok).toBe(false);
@@ -709,7 +715,7 @@ describe('missing SPICE worker dependency recovery (#363)', () => {
     tools.dispose();
   });
 
-  it('normal computed event presentation still satisfies the exact Philae request', async () => {
+  it('normal computed event presentation still satisfies the unqualified Philae request', async () => {
     const host = new EventScene();
     host.searches['philae-landing'] = { observer: 'Philae', target: '67P', et: 10, km: 3 };
     host.objects.push('Philae', '67P');
@@ -720,7 +726,7 @@ describe('missing SPICE worker dependency recovery (#363)', () => {
       call(use('present', 'invokeCapability', { id: 'events.presentEventResult', input: { reference: ref('philae-landing') } })),
       say('Presented the computed closest approach.'),
     ]);
-    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P during its landing? Show me.' });
+    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P? Show me.' });
     expect(resultOf(run, 'present')).toMatchObject({ receipt: { status: 'completed' } });
     expect(host.time).toBe(10);
     expect(host.presented).toEqual(['philae-landing-0']);
@@ -744,7 +750,7 @@ describe('missing SPICE worker dependency recovery (#363)', () => {
       }
       return send(request);
     };
-    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P during its landing? Show me.' });
+    const run = await runAgent({ transport: model.transport, tools, prompt: 'When did Philae get closest to comet 67P? Show me.' });
     expect(host.time).not.toBe(10);
     if (takeover === 'scene') expect(run.outcome.kind).toBe('stale');
     else expect(resultOf(run, 'seek')).toMatchObject({ code: 'interrupted' });

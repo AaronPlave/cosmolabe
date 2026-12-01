@@ -63,9 +63,10 @@ export function getEventVisualization(): ScriptEventVisualization {
   if (drawn && !drawn.visibleGlyphs && !drawn.visibleSpans && !drawn.occultationVisible) limitations.push('No selected event marker/span/geometry is draw-enabled; trajectory availability, visibility and view can limit it.');
   const observed = inResults && inLane && drawn?.observedEt === et && drawn.selected?.query === selected?.query && drawn.selected?.id === selected?.id
     && !!(drawn.visibleGlyphs || drawn.visibleSpans || drawn.occultationVisible);
-  const participants = selected ? analysisContext().eventResults.find(e => e.queryId === selected.query && e.id === selected.id)?.bodies : null;
+  const event = selected ? analysisContext().eventResults.find(e => e.queryId === selected.query && e.id === selected.id) : null;
+  const participants = event?.bodies;
   const presentation = renderer?.camera?.isCamera ? { tracked: renderer.cameraController.focusBody?.body.name ?? null, reference: renderer.cameraController.originBody?.body.name ?? null,
-    participants: [...new Set([participants?.observer, participants?.target].filter((n): n is string => !!n))].flatMap(object => {
+    participants: [...new Set([participants?.observer, event?.kind === 'occultation' ? participants?.front : participants?.target].filter((n): n is string => !!n))].flatMap(object => {
       const mesh = renderer.getBodyMesh(object); if (!mesh) return [];
       const p = mesh.getWorldPosition(new THREE.Vector3()).project(renderer.camera);
       const ndc = [p.x,p.y,p.z]; return [{ object, ndc, drawEnabled: mesh.visible, inView: ndc.every(Number.isFinite) && Math.abs(p.x) < .95 && Math.abs(p.y) < .95 && Math.abs(p.z) <= 1 }];
@@ -136,11 +137,12 @@ export const eventControl: Pick<Required<ViewerControl>, 'getEventSearchOptions'
     if (!run) return { ...empty, status: analysis.eventResultRuns[id]?.complete ? 'stale-result' : 'not-searched' };
     let events = analysis.eventResults[id] ?? [];
     let ranking: ScriptEventResultPage['ranking'];
-    if (opts?.order === 'range-ascending') {
+    if (opts?.order === 'range-ascending' || opts?.order === 'range-descending') {
       const range = (e: typeof events[number]) => e.metrics?.find(m => m.key === 'range' && m.unit === 'km')?.value;
       if (query.definition?.query.kind !== 'closest-approach' || events.some(e => !Number.isFinite(range(e)))) throw new Error('Cannot rank the complete candidate set: measured closest-approach ranges are required for every candidate');
-      ranking = { order: 'range-ascending', compared: events.length };
-      events = [...events].sort((a,b) => range(a)! - range(b)!);
+      ranking = { order: opts.order, compared: events.length };
+      const sign = opts.order === 'range-ascending' ? 1 : -1;
+      events = [...events].sort((a,b) => sign * (range(a)! - range(b)!));
     } else if (opts?.order && opts.order !== 'chronological') throw new Error('Unknown event ordering');
     return { ...empty, ...(ranking ? { ranking } : {}), status: events.length ? 'ready' : 'no-results', total: events.length,
       nextOffset: offset + limit < events.length ? offset + limit : null,
@@ -171,7 +173,8 @@ export const eventControl: Pick<Required<ViewerControl>, 'getEventSearchOptions'
     const inspected = eventControl.focusEventResult(ref, 'inspect', opts);
     if (!['observed','partial'].includes(inspected.status)) return inspected;
     const event = analysisContext().eventResults.find(e => e.queryId === ref.query && e.id === ref.id)!;
-    const target = event.bodies.target, observer = event.bodies.observer;
+    const target = event.kind === 'occultation' ? event.bodies.front : event.bodies.target;
+    const observer = event.bodies.observer;
     if (!target || !getRenderer()?.getBodyMesh(target)) return refused('unavailable');
     setPlaying(false);
     const focused = eventControl.focusEventResult(ref, 'middle', opts);
