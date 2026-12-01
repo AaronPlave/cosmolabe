@@ -27,7 +27,7 @@ import { eventReferenceSchema } from './event-agent-metadata.js';
 import type { ScriptEventReference } from './contracts.js';
 import type { OperationContract } from './verbs.js';
 import { observeScope, planScope, eventScopeSchema, scopeAnswer, scopeConflict, scopeInstructions, scopeResult, type EventScope, type EventScopeDeclaration } from './event-scope.js';
-import { checkAnswer, factSummary } from './answer-check.js';
+import { checkAnswer, factSummary, intervalPresentationNote } from './answer-check.js';
 import { adopt, carryOver, parsePredicate, release, retireDomain, slotOf, type GoalReport, type Predicate } from './outcome.js';
 
 export type AgentContent =
@@ -315,6 +315,7 @@ const CORE_PROMPT = `You operate a Cosmolabe space-mission viewer for the person
 - Open-ended exploration is a request to investigate and show, not just list suggestions. Inspect describeScene's ranked starting evidence, then choose one defensible question supported by actual source coverage, existing activity/result/profile or authored view. Use native tools to create a useful view and, when supported, a timeline/profile/event explanation. An authored preset alone is only a starting view, never a newly calculated discovery. Explain the question, visible evidence and scientific limit. Scene facts remain authoritative; public mission background cannot supply missing measurements or repair native composition. There is no external-research tool in this viewer.
 - A request to show or go to a moment asks you to navigate, not only describe it. When a suitable authored scene view exists, use it even though its time is an authored approximation; that qualification is not a reason to leave the viewer unchanged. Likewise, explicitly going to the minimum among prior samples uses that sampled epoch even if it is a boundary or not the true physical event. Do not ask for a new search unless the target itself is ambiguous.
 - Answer in concise, natural prose. Put the result and any consequential uncertainty, substituted interval, unsupported metric or missing evidence in the answer itself. Use bold selectively for key values or dates. Leave diagnostics, action traces and detailed methods to the viewer.
+- An incomplete interval presentation does not invalidate the native interval. Keep relevant findings and comparisons in the answer. Claim the interval was shown only when the native presentation was verified.
 - Preserve the investigative question across turns: proposing another measurement method does not replace the event or transition being investigated. A minimum of a quantity does not establish a transition such as release, onset or contact. Use a bounded history around relevant authored/scene boundaries to examine change; report limits instead of naming its minimum as the event. An explicit request to go to a previously measured extremum does change the navigation target: use its exact retained ET, pause, and restate/release incompatible earlier clock/event/view goals with checkGoal. Showing that sample is not selecting a computed event.
 - For a historical or inbound/outbound comparison, show existing native profiles for the requested pairs and interval (range plus signed range-rate when useful), sample a bounded history once, and explain the change. Do not replace a history with a closest-approach search or repeatedly refine minima. For a comparison of approaches at two bodies, keep both native results/profiles, compare the same metric and explicit interval, then present the closer result so clock, event and camera agree; selecting or seeking alone does not frame. A selected object or correct number alone is not a useful visual result. Check camera composition for the objects you claim to show and disclose tiny/occluded objects.
 - Visual meshes and ring art do not establish registered physical hull/particle geometry, contact algorithms, measured wind fields or ice-thickness products. State which science/data/operation is unsupported; do not claim visual art is absent without evidence or promise that loading a model enables a solver. Tool availability does not establish science coverage. Authored views are not measured events; predicted trajectories are not completed observations.
@@ -627,8 +628,8 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
         const missingEventDependency = facts.some(f => f.kind === 'event-search-failure' || f.kind === 'sampled-range' && f.eventSearchUnavailable);
         const unavailableEventSlots = new Set(missingEventDependency
           ? held.filter(p => ['eventSelected', 'eventRun', 'eventEpoch', 'eventFramed', 'eventDrawn'].includes(p.p)).map(slotOf) : []);
-        const intervalPresented = facts.some(f => f.kind === 'event-result' && f.interval?.presentation === 'incomplete');
-        const unseen = report?.checks.filter(c => !c.soft && c.ok === false && !seen.has(c.slot) && !unavailableEventSlots.has(c.slot) && !(intervalPresented && ['event', 'clock', 'playing', 'eventFramed', 'eventDrawn'].includes(c.slot))) ?? [];
+        const presentationNote = intervalPresentationNote(facts);
+        const unseen = report?.checks.filter(c => !c.soft && c.ok === false && !seen.has(c.slot) && !unavailableEventSlots.has(c.slot) && !(presentationNote && ['event', 'clock', 'playing', 'eventFramed', 'eventDrawn'].includes(c.slot))) ?? [];
         // A no-change comparison can still misstate which earlier event is
         // currently shown. Check the final native selection without imposing
         // a new goal or trusting a history sentence about the old view.
@@ -646,9 +647,13 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRun> {
         }
         answerIssues = issues;
         // An answer that still contradicts the facts is replaced by the host's own account of them.
-        const summary = issues.length || intervalPresented || outcome.kind === 'max-tokens' ? factSummary(facts, report) : '';
+        const summary = issues.length || outcome.kind === 'max-tokens' || (!text && presentationNote) ? factSummary(facts, report) : '';
         answer = summary || text;
         if (summary) answerSource = 'host-facts';
+        else if (outcome.kind === 'done' && text && presentationNote) {
+          answer = `${text}\n\n${presentationNote}`;
+          messages[messages.length - 1] = { role: 'assistant', content: [{ type: 'text', text: answer }] };
+        }
         return finish(outcome);
       }
 

@@ -37,6 +37,14 @@ export function statedDates(text: string): { text: string; day: string }[] {
 const sentences = (text: string) => text.split(/(?<=[.!?;])\s+/);
 const dayOf = (utc: string | null) => utc?.slice(0, 10) ?? null;
 const dayDiff = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+const displayUtc = (value: string) => value.replace('T', ' ').replace(/(?:\.\d+)?Z$/, ' UTC');
+
+/** A presentation attempt is a viewer outcome, independent of the measured interval. */
+export function intervalPresentationNote(facts: readonly ResultFact[]): string {
+  const incomplete = facts.flatMap(f => f.kind === 'event-result' && f.interval?.presentation === 'incomplete' ? [f.interval] : []);
+  const labels = [...new Set(incomplete.map(i => `the ${i.eventKind} starting at ${displayUtc(i.startUtc)}`))];
+  return labels.length ? `The viewer did not verify a complete camera presentation for ${labels.join(' and ')}.` : '';
+}
 
 /**
  * Where an answer contradicts the published facts. Distances must match a
@@ -251,10 +259,9 @@ export function factSummary(facts: readonly ResultFact[], report?: GoalReport | 
       report?.checks.some(c => c.slot === 'event' && c.ok === true);
     const presentation = interval.presentation === 'incomplete' && !inView ? ' I couldn’t complete the camera view.'
       : interval.presentation === 'incomplete' ? ' The camera reached the interval. Drawing is still unverified.' : '';
-    const utc = (value: string) => value.replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
     const duration = Number((interval.durationSeconds / 60).toPrecision(3));
     const count = interval.resultCount === 1 ? 'one interval' : `${interval.resultCount} intervals`;
-    return `${subject} from **${utc(interval.startUtc)}** to **${utc(interval.endUtc)}** (about ${duration} minutes${interval.state ? `, ${interval.state}` : ''}). The search returned ${count} between ${utc(window.start)} and ${utc(window.end)}.${presentation}`;
+    return `${subject} from **${displayUtc(interval.startUtc)}** to **${displayUtc(interval.endUtc)}** (about ${duration} minutes${interval.state ? `, ${interval.state}` : ''}). The search returned ${count} between ${displayUtc(window.start)} and ${displayUtc(window.end)}.${presentation}`;
   }
   const events = facts.filter((f): f is EventResultFact => f.kind === 'event-result' && f.rangeKm !== null);
   const sampled = facts.filter(f => f.kind === 'sampled-range').at(-1);

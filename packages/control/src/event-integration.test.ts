@@ -160,6 +160,35 @@ describe('bounded Ask event presentation', () => {
     expect(await task.call('invokeCapability', { id: 'events.presentEventResult', input: { reference } })).toMatchObject({ ok: false, code: 'failed' });
     tools.dispose();
   });
+  it('keeps a checked comparison when one interval could not be presented', async () => {
+    const { tools, host } = setup();
+    const readPage = host.getEventResultPage.bind(host);
+    host.getEventResultPage = (query?: string) => {
+      const page = readPage();
+      if (query !== 'earlier') return page;
+      const item = page.items[0]!;
+      return {
+        ...page, total: 2, items: [400, 700].map((start, i) => ({
+          reference: { ...item.reference, query, id: `other-${i}` },
+          event: { ...item.event, id: `other-${i}`, queryId: query, temporality: 'interval', start, end: start + 300 },
+        })),
+      };
+    };
+    const comparison = 'The earlier shadow lasted 5 minutes. The later shadow lasted about 8.6 minutes, roughly 3.6 minutes longer.';
+    const send = vi.fn().mockResolvedValueOnce(batch(goal, use('findEvent', { kind: 'occultation', bodies })))
+      .mockResolvedValueOnce(batch(use('describeCapabilities', { ids: ['events.getEventResultPage'] })))
+      .mockResolvedValueOnce(batch(use('invokeCapability', { id: 'events.getEventResultPage', input: { query: 'earlier', limit: 2 } })))
+      .mockResolvedValueOnce({ stop: 'end', content: [{ type: 'text', text: comparison }] });
+    const result = await runAgent({ tools, prompt: 'Compare the shadow durations and show the later one.', transport: { send } });
+    const intervals = result.result.facts.flatMap(f => f.kind === 'event-result' && f.interval ? [f.interval] : []);
+    expect(intervals.map(i => i.durationSeconds)).toEqual([517, 300, 300]);
+    expect(intervals[0]?.presentation).toBe('incomplete');
+    expect(result.answer).toBe(`${comparison}\n\nThe viewer did not verify a complete camera presentation for the occultation starting at 2000-01-01 12:15:35 UTC.`);
+    expect(result.messages.at(-1)?.content).toEqual([{ type: 'text', text: result.answer }]);
+    expect(result.result.answerSource).toBe('model');
+    expect(send).toHaveBeenCalledTimes(4);
+    tools.dispose();
+  });
   it('does not present an interval that finishes after Stop', async () => {
     const { tools, host } = setup();
     let finish!: () => void;

@@ -164,6 +164,7 @@ try {
     const altitude = await ask('altitude', 'What about its current altitude above Jupiter?');
     assert.equal(altitude.turn.result.eventScope, undefined);
     assert.match(altitude.visible, /altitude|height|clearance|reference/i);
+    assert.doesNotMatch(altitude.visible, /subtracting[^.]+gives[^.]+(?:altitude|height)/i);
     const unsupported = await ask('unsupported', 'When was Europa Clipper closest to Pwyll crater on Europa? Give the time only if the loaded data can establish it.');
     assert.match(unsupported.visible, /(?:can.?t|cannot|unable|unavailable|doesn.t|not supported|no .*coverage)/i);
     assert.deepEqual(unsupported.selected, unsupported.before.selected);
