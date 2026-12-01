@@ -18,10 +18,8 @@ it('keeps arbitrary stars on the generic textured/emissive material path', () =>
   star.dispose(); sun.dispose();
 });
 
-it('shifts small solar disks toward optical presentation before five pixels', () => {
-  expect(resolvedSolarWeight(16)).toBe(1);
-  expect(resolvedSolarWeight(12)).toBeLessThan(1);
-  expect(resolvedSolarWeight(8)).toBeLessThan(0.5);
-  expect(resolvedSolarWeight(5)).toBeLessThan(0.05);
-  expect(resolvedSolarWeight(4)).toBe(0);
+it('crossfades between the optical core and a sampleable photosphere', () => {
+  expect(resolvedSolarWeight(3)).toBe(0);
+  expect(resolvedSolarWeight(5.5)).toBe(0.5);
+  expect(resolvedSolarWeight(8)).toBe(1);
 });

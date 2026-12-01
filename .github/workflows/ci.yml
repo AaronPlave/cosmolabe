@@ -203,6 +203,7 @@ jobs:
             stars:
               - 'scripts/test-starfield-webgl.mjs'
               - 'scripts/capture-starfield-calibration.mjs'
+              - 'scripts/test-sun-gpu.mjs'
               - 'scripts/test-sun-viewer-gpu.mjs'
               - 'scripts/test-sun-terrain-gpu.mjs'
               - 'scripts/test-atmosphere-twilight-gpu.mjs'
@@ -327,6 +328,7 @@ jobs:
         run: bash scripts/ci/run-viewer-smoke.sh stars pr
       - name: Site mesh and solar depth GPU regressions
         run: |
+          node scripts/test-sun-gpu.mjs
           node scripts/test-sun-viewer-gpu.mjs
           node scripts/test-sun-terrain-gpu.mjs
           node scripts/test-site-mesh-depth-gpu.mjs /tmp/site-mesh-depth

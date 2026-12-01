@@ -51,7 +51,7 @@ try {
     const overlay = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, depthWrite: false }));
     overlay.position.set(-2, 0, 5);
     scene.add(overlay);
-    function draw(useGlare = true) {
+    function draw(useGlare = true, haloStrength = 1) {
       sun.updateMatrixWorld(true);
       solar.update(camera, sun.getWorldPosition(new THREE.Vector3()), 1, renderer.domElement.height);
       renderer.setRenderTarget(null);
@@ -61,7 +61,7 @@ try {
       camera.layers.set(SOLAR_LAYER);
       renderer.render(scene, camera);
       camera.layers.enableAll();
-      if (useGlare) glare.render(scene, camera, sources);
+      if (useGlare) glare.render(scene, camera, sources, haloStrength);
     }
     function pixel(x, y) {
       const data = new Uint8Array(4);
@@ -88,12 +88,14 @@ try {
     const sourceTarget = new THREE.WebGLRenderTarget(768, 512, { type: THREE.HalfFloatType });
     function sourcePixel() {
       solar.uniforms.sourcePass.value = true;
+      solar.material.blending = THREE.NoBlending;
       renderer.setRenderTarget(sourceTarget);
       renderer.clear();
       renderer.render(scene, camera);
       const data = new Uint16Array(4);
       renderer.readRenderTargetPixels(sourceTarget, 384, 256, 1, 1, data);
       solar.uniforms.sourcePass.value = false;
+      solar.material.blending = THREE.NormalBlending;
       return [...data].slice(0, 3).map(THREE.DataUtils.fromHalfFloat);
     }
     const hdr = sourcePixel();
@@ -183,6 +185,105 @@ try {
   await page.screenshot({ path: 'work/sun-rendering/horizon.png' });
   await page.evaluate(() => { const t = window.solarTest; t.solar.setAtmosphere(null); t.camera.position.z = 3.5; t.camera.updateMatrixWorld(); t.draw(); });
   await page.screenshot({ path: 'work/sun-rendering/close.png' });
+  const sweep = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { camera, solar, sun, glare, scene, renderer, draw, blocker, overlay } = window.solarTest;
+    const gl = renderer.getContext();
+    const sources = new Map([[sun, solar]]);
+    const pixels = new Uint8Array(48 * 48 * 4);
+    const initialFov = camera.fov;
+    const linear = value => {
+      const s = value / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    overlay.visible = false;
+    const measure = (width, height) => {
+      gl.readPixels(width / 2 - 24, height / 2 - 24, 48, 48, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      let flux = 0, peak = 0, center = 0;
+      for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) {
+        const value = pixels[(y * 48 + x) * 4];
+        flux += linear(value);
+        peak = Math.max(peak, value);
+        if (x >= 23 && x <= 24 && y >= 23 && y <= 24) center = Math.max(center, value);
+      }
+      return { flux, peak, center };
+    };
+    const rows = [], eclipses = [];
+    const sizes = [0.4, 1, 2, ...Array.from({ length: 25 }, (_, i) => 2.25 + i * 0.25), 12, 16, 20, 24];
+    for (const [cssWidth, cssHeight, dpr] of [[768, 512, 1], [366, 240, 2]]) {
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(cssWidth, cssHeight);
+      const { width, height } = renderer.domElement;
+      // Keep the camera and the Sun fixed. Only projection and subpixel phase
+      // change, and zoom direction reverses over the same sizes.
+      camera.position.z = 900;
+      camera.updateMatrixWorld();
+      for (const diameter of [...sizes.toReversed(), ...sizes.slice(1)]) {
+        camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / (diameter * Math.sqrt(900 ** 2 - 1))));
+        const phases = [];
+        for (const phase of [0, 0.25, 0.49]) {
+          camera.setViewOffset(width, height, phase, -phase, width, height);
+          draw(false);
+          const disk = measure(width, height);
+          renderer.clear();
+          glare.render(scene, camera, sources, 0);
+          const core = measure(width, height);
+          draw(true, 0);
+          const plain = measure(width, height);
+          draw();
+          const combined = measure(width, height);
+          const target = glare.target;
+          const hdr = new Uint16Array(pixels.length);
+          renderer.readRenderTargetPixels(target, width / 2 - 24, height / 2 - 24, 48, 48, hdr);
+          let hdrFlux = 0;
+          for (let i = 0; i < hdr.length; i += 4) hdrFlux += THREE.DataUtils.fromHalfFloat(hdr[i]);
+          phases.push({ disk, core, plain, combined, hdrFlux });
+        }
+        rows.push({ cssWidth, dpr, diameter, phases });
+      }
+      camera.clearViewOffset();
+      for (const diameter of [1, 5]) {
+        camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / (diameter * Math.sqrt(900 ** 2 - 1))));
+        camera.updateProjectionMatrix();
+        const flux = [];
+        for (const x of [null, 1.2, 0]) {
+          blocker.visible = x !== null;
+          blocker.position.x = x ?? 0;
+          draw(true, 0);
+          flux.push(measure(width, height).flux);
+        }
+        blocker.visible = false;
+        eclipses.push({ dpr, diameter, flux });
+      }
+    }
+    camera.fov = initialFov;
+    camera.clearViewOffset();
+    renderer.setPixelRatio(1);
+    return { rows, eclipses };
+  });
+  for (const { diameter, dpr, phases } of sweep.rows) {
+    const area = Math.PI * (diameter / 2) ** 2;
+    const label = `${diameter}px at DPR ${dpr}`;
+    for (const { disk, core, plain, combined, hdrFlux } of phases) {
+      assert.ok(Math.abs(hdrFlux / area - 2.56) < 0.25, `HDR flux should track projected disk area at ${label}: ${hdrFlux / area}`);
+      assert.ok(Math.abs(plain.flux / area - 0.75) < 0.14,
+        `displayed flux should follow projected disk area through the transition at ${label}: ${plain.flux / area}`);
+      assert.ok(combined.peak <= combined.center + 3, `combined Sun should have no dark center at ${label}`);
+      assert.ok(plain.peak <= plain.center + 3, `Sun without bloom should have no dark center at ${label}`);
+      if (diameter <= 3) {
+        assert.equal(disk.peak, 0, `subpixel transfer should leave no discrete disk at ${label}`);
+        assert.ok(core.peak > 0 && core.peak < 225, `optical core should be visible and unsaturated at ${label}: ${core.peak}`);
+        assert.deepEqual(plain, combined, `small optical core should not need a separate halo at ${label}`);
+      }
+    }
+    const flux = phases.map(p => p.plain.flux);
+    assert.ok(Math.max(...flux) / Math.min(...flux) < 1.15, `pixel phase should not cause flux shimmer at ${label}`);
+  }
+  for (const { dpr, diameter, flux: [clear, partial, hidden] } of sweep.eclipses) {
+    assert.ok(partial > 0 && partial < clear, `sphere must reduce optical flux at ${diameter}px and DPR ${dpr}`);
+    assert.equal(hidden, 0, `sphere must fully occult the Sun at ${diameter}px and DPR ${dpr}`);
+  }
+  console.log('Fixed-geometry solar FOV sweep passed at DPR 1 and 2.');
   await page.setViewportSize({ width: 1280, height: 1024 });
   const large = await page.evaluate(() => {
     const t = window.solarTest;

@@ -6,6 +6,7 @@ import { SOLAR_DISPLAY_GLSL, SOLAR_CENTER_RADIANCE, SOLAR_RADIUS_KM, solarDispla
 
 /** Dedicated disk layer, drawn after atmosphere shells to apply extinction once. */
 export const SOLAR_LAYER = 4;
+export const SOLAR_OPTICAL_FOOTPRINT = 8;
 
 /** A radiance source, independent of the scene's lighting and generic bloom. */
 export class SunVisual {
@@ -118,7 +119,9 @@ export class SunVisual {
             }
           }
           if (sourcePass) {
-            gl_FragColor = vec4(radiance / (sourceScale * sourceScale), 1.0);
+            // Keep the limb weight so the optical core can use the same display
+            // response as the disk without changing the linear HDR source.
+            gl_FragColor = vec4(radiance / (sourceScale * sourceScale), limb);
           } else {
             // Visualization mapping preserves the linear limb profile instead of
             // compressing HDR photospheric structure into display saturation.
@@ -130,12 +133,13 @@ export class SunVisual {
               float filterWeight = 1.0 - smoothstep(0.7, 1.5, length(fwidth(p)));
               display *= 1.0 + granulationWeight * filterWeight * (2.0 * cells(p) - 1.0);
             }
-            gl_FragColor = vec4(display * resolvedWeight, 1.0);
+            gl_FragColor = vec4(display, resolvedWeight);
             #include <colorspace_fragment>
           }
         }
       `,
       toneMapped: false,
+      transparent: true,
     });
   }
 
@@ -144,11 +148,17 @@ export class SunVisual {
     const distance = camera.position.distanceTo(center);
     this.uniforms.uSolarExposure.value = exposureOverride ?? solarDisplayExposure(distance * physicalRadiusKm / Math.max(radius, 1e-20), physicalRadiusKm);
     const angularRadius = Math.asin(Math.min(1, radius / Math.max(radius, distance)));
-    this.diameterPixels = 2 * Math.tan(angularRadius) * height /
-      (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    const focalPixels = height * camera.projectionMatrix.elements[5] / 2;
+    this.diameterPixels = 2 * Math.tan(angularRadius) * focalPixels;
+    // Perspective stretches the projected disk away from the optical axis.
+    // Use its major axis so an off-center resolved disk does not become a point.
+    const depth = -this.eye.copy(center).applyMatrix4(camera.matrixWorldInverse).z;
+    if (depth > radius) {
+      this.diameterPixels *= (distance ** 2 - radius ** 2) / (depth ** 2 - radius ** 2);
+    }
     if (!Number.isFinite(this.diameterPixels)) this.diameterPixels = height * 2;
     this.uniforms.solarCenter.value.copy(center);
-    this.uniforms.sourceScale.value = Math.max(1, 2 / Math.max(this.diameterPixels, 1e-8));
+    this.uniforms.sourceScale.value = Math.max(1, SOLAR_OPTICAL_FOOTPRINT / Math.max(this.diameterPixels, 1e-8));
     this.uniforms.resolvedWeight.value = resolvedSolarWeight(this.diameterPixels);
     this.uniforms.granulationWeight.value = 0.03 * THREE.MathUtils.smoothstep(this.diameterPixels, 512, 1400);
   }
@@ -197,7 +207,7 @@ export class SunVisual {
   }
 }
 
-/** Smoothly transfer display energy into the optical point spread at 4–16 pixels. */
+/** Use the point spread until the limb can be sampled reliably by the display. */
 export function resolvedSolarWeight(diameterPixels: number): number {
-  return THREE.MathUtils.smoothstep(diameterPixels, 4, 16);
+  return THREE.MathUtils.smoothstep(diameterPixels, 3, SOLAR_OPTICAL_FOOTPRINT);
 }

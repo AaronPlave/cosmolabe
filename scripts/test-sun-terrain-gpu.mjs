@@ -178,11 +178,35 @@ try {
     // still cover the physical rays, including after a repeated FOV/time seek.
     mode = 'main'; viewer.scene.add(group); group.matrixAutoUpdate = true;
     const unresolved = [];
-    for(const fov of [80,140,170,20,170]) {
-      height = 1.2 * 10/110;
-      pose(fov); viewer.timeController.setTime(viewer.timeController.et + 100);
-      viewer.renderFrame();
-      unresolved.push({fov,source:energy(viewer.sunGlareEffect.target), point:energy(viewer.sunGlareEffect.signalTarget)});
+    const sun = viewer.getBodyMesh('Sun').mesh;
+    const region = new Uint8Array(16 * 16 * 4);
+    for (const bloom of [true, false]) {
+      viewer.setBloom({ enabled: bloom });
+      for (const fov of [80, 140, 170, 80, 170]) {
+        viewer.timeController.setTime(viewer.timeController.et + 100);
+        const frames = [];
+        for (const fraction of [-2, 0, 1.2]) {
+          height = fraction * 10 / 110;
+          pose(fov);
+          viewer.renderFrame();
+          gl.readPixels(376, 248, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, region);
+          const { target, signalTarget } = viewer.sunGlareEffect;
+          const signal = new Uint16Array(8);
+          viewer.renderer.readRenderTargetPixels(signalTarget, 0, 0, 2, 1, signal);
+          const source = energy(target).sum;
+          // Subtract the underlying Moon at wide FOV, where a sliver of it can
+          // enter the sampling window even with the Sun fully hidden.
+          sun.visible = false;
+          viewer.renderFrame();
+          gl.readPixels(376, 248, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          sun.visible = true;
+          let display = 0;
+          for (let i = 0; i < region.length; i += 4) display += Math.abs(region[i] - pixels[i]);
+          frames.push({ source, point: THREE.DataUtils.fromHalfFloat(signal[0]),
+            centerY: THREE.DataUtils.fromHalfFloat(signal[5]), display });
+        }
+        unresolved.push({ bloom, fov, frames });
+      }
     }
     window.ridgeViewer=viewer;
     return {loaded,rows,lod,fades,residency,unresolved,captures};
@@ -209,9 +233,13 @@ try {
   assert.equal(result.fades[2],0,'fully opaque ridge must block the Sun after fading');
   assert.equal(result.fades[4],0,'repeated fades must not leave stale source');
   assert.ok(result.residency[0]>100 && result.residency[1]===0,'hidden terrain must not leave an optical proxy');
-  for(const row of result.unresolved) {
-    assert.equal(row.source.sum,0,'FOV/time changes must not reveal occulted optical source');
-    assert.equal(row.point.sum,0,'hidden unresolved Sun must contribute zero point energy');
+  for (const { bloom, fov, frames: [clear, half, hidden] } of result.unresolved) {
+    for (const key of ['source', 'point', 'display']) {
+      assert.equal(hidden[key], 0, `hidden Sun must leave zero ${key} at ${fov}° with bloom ${bloom}`);
+      assert.ok(half[key] > 0 && half[key] < clear[key],
+        `partial eclipse must reduce ${key} at ${fov}° with bloom ${bloom}`);
+    }
+    assert.ok(half.centerY > clear.centerY, `core must follow the visible limb at ${fov}° with bloom ${bloom}`);
   }
   mkdirSync('work/sun-rendering',{recursive:true});
   await page.screenshot({path:'work/sun-rendering/ridge-hidden.png'});

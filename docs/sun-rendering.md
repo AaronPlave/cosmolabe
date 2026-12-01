@@ -76,27 +76,30 @@ compact halo and a much fainter tail. Both retain the original occultation and
 atmospheric transmission mask, so a rising Sun cannot produce a circular halo
 around its hidden lower half. Their width is capped, so close-up solar views do
 not grow a huge halo. The response suppresses glare over the luminous disk to
-preserve its photospheric gradient. Only the unresolved point uses a 1x1 HDR
-reduction of 32 equal-area samples to estimate total visible flux.
+preserve its photospheric gradient. The optional halo fades with the disk
+contribution through the optical transition.
 
-Between sixteen and four physical pixels, the display disk smoothly transfers into a
-point spread. An expanded *offscreen optical source* preserves subpixel energy,
-scaled by the inverse footprint area. The physical sphere is never enlarged.
-For that optical footprint, original solar rays are also tested against up to
-eight nearby sphere/ellipsoid occluders so a tiny fully occulted Sun cannot leak
-glare around the edge of a similarly tiny planet.
+Between eight and three drawing-buffer pixels, the disk crossfades into a
+normalized Gaussian core. Its width includes the projected disk's variance and
+a 0.9 px optical blur. The offscreen raster maintains an eight-pixel footprint
+for sampling, with an inverse-area correction to preserve subpixel energy.
+Original solar rays are tested against the terrain depth mask and up to eight
+nearby sphere/ellipsoid occluders. The physical sphere retains its catalog radius.
+The reduction integrates visible texels using the same exposure response and limb
+profile as the disk. It also measures the center of light so the core follows
+the visible side of a partly occulted disk.
 
-The viewer's existing bloom toggle controls solar glare, and bloom strength
-scales its halo. Generic bloom still handles other emissive content and skips its
-scene/blur passes when that layer is empty. Solar glare skips its source pass
-when the Sun and halo are outside the viewport.
+The bloom toggle controls the optional solar halo and generic emissive bloom.
+The unresolved core is part of the photosphere presentation and draws with either
+setting. Without a halo, the optical pass skips the two spatial blurs and runs
+only for a Sun in the optical transition or smaller.
 
 This is an adapted-exposure visualization, not calibrated photometry. It uses the
 first atmosphere crossed on the viewing ray; simultaneous transmission through
 multiple planetary atmospheres and eclipse corona are outside this first pass.
-The 32-sample quadrature approximates partial-disk optical flux rather than
-simulating a full camera PSF. The two separable blurs use nine taps per axis,
-scissored to the Sun and halo bounds to keep small-source views inexpensive.
+The Gaussian core approximates the display optics. Its reduction uses two texels
+to store the integrated light and its center. The two separable halo blurs use
+nine taps per axis, scissored to the Sun and halo bounds.
 Source rendering and clearing are also scissored; clearing includes the previous
 footprint to prevent stale texels after camera motion.
 
@@ -186,6 +189,13 @@ occultation, atmospheric dimming/reddening of the disk and glare, agreement
 between LUT and numerical transmission, unresolved visibility, exclusion of
 other content, physical radius, and restoration of scene/renderer state.
 Captures are written under `work/sun-rendering/`.
+The fixed-geometry FOV sweep runs in both zoom directions across 0.4–24 physical
+pixels on two canvas sizes at DPR 1 and 2. It samples disk, core, and combined
+output with and without the halo, including fractional-pixel camera shifts.
+It checks for a dark center, saturation, and stable flux relative to projected
+area. The production ridge regression also checks zero solar contribution when
+fully hidden and reduced, displaced core light at partial eclipse with bloom off
+and on.
 
 The viewer integration check runs the actual `UniverseRenderer` with Earth's
 atmosphere, a streamed GLTF surface tile, and a 256-mesh GLTF model. It checks
