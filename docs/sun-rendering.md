@@ -44,12 +44,12 @@ before the existing surface-tile and model passes.
 `SunGlareEffect` renders only solar radiance into a half-float source target.
 A separate proxy scene reuses the selected depth-writing meshes from the main
 body/terrain and camera-relative surface-tile display render lists. It snapshots
-the main list before the solar/overlay passes replace it. Only bounds intersecting
-the solar cone become source draws, scissored to the existing source region;
-there is no second terrain hierarchy traversal or LOD selection. Hidden fallback
-globes do not become optical occluders. Unloaded terrain provides no occlusion
-beyond the surface actually displayed; this is a visual contract, not a numerical
-terrain visibility query.
+the main list before the solar/overlay passes replace it. For a core that crosses
+a viewport edge, the pass also checks the bounds of visible meshes on the same
+layers, so a selected mesh outside the display frustum can still block solar rays.
+Only bounds intersecting the solar cone become source draws. Terrain LOD selection
+still runs once. Hidden fallback globes and unloaded terrain provide no optical
+occlusion.
 
 Camera-relative tile matrices are translated back by the saved camera offset in
 float64. Optical passes use the source camera's logarithmic depth. The tile pass's

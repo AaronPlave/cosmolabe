@@ -23,6 +23,7 @@ export class SunGlareEffect {
   private readonly sourceScene = new THREE.Scene();
   private readonly proxies = new Map<THREE.Mesh, THREE.Mesh>();
   private readonly frameOccluders = new Map<THREE.Mesh, THREE.Matrix4>();
+  private readonly edgeSources: Array<[THREE.Mesh, SunVisual]> = [];
   private capturedFrame = false;
   private readonly sourceProjection = { value: new THREE.Matrix3() };
   private readonly maskMaterials = new Map<THREE.Material, { version: number; material: THREE.Material }>();
@@ -156,29 +157,55 @@ export class SunGlareEffect {
     this.scene.add(this.quad);
   }
 
-  /** Snapshot the display render list before a later layer pass replaces it.
-   * Only selected, camera-visible depth writers participate; hidden fallback globes
-   * and unloaded/culled LODs must not introduce another horizon. CRR transforms
-   * are reconciled in float64 before using the source camera's log-depth projection.
-   */
   beginFrame(camera: THREE.PerspectiveCamera, sources: ReadonlyMap<THREE.Mesh, SunVisual>, strength: number): boolean {
     this.capturedFrame = true;
     this.frameOccluders.clear();
+    this.edgeSources.length = 0;
     this.renderer.getDrawingBufferSize(this.size);
+    let active = false;
     for (const [mesh, visual] of sources) {
-      if (this.isVisible(mesh, visual, camera, strength)) return true;
+      if (!this.isVisible(mesh, visual, camera, strength)) continue;
+      active = true;
+      if (visual.uniforms.resolvedWeight.value < 1 &&
+          (Math.abs(this.projected.x) + visual.diameterPixels / this.size.x >= 1 ||
+           Math.abs(this.projected.y) + visual.diameterPixels / this.size.y >= 1)) {
+        this.edgeSources.push([mesh, visual]);
+      }
     }
-    return false;
+    return active;
   }
 
-  captureOccluders(scene: THREE.Scene, cameraOffset?: THREE.Vector3): void {
+  /** Snapshot selected depth writers before later passes replace the display list.
+   * Camera-relative matrices are translated back in float64 for the solar pass.
+   */
+  captureOccluders(scene: THREE.Scene, camera: THREE.PerspectiveCamera, cameraOffset?: THREE.Vector3): void {
     const list = this.renderer.renderLists.get(scene, 0);
+    const position = new THREE.Vector3();
+    const restoreOrigin = (matrix: THREE.Matrix4) => {
+      if (cameraOffset) matrix.setPosition(position.setFromMatrixPosition(matrix).add(cameraOffset));
+    };
     for (const item of [...list.opaque, ...list.transparent]) {
       if (!isMesh(item.object) || !item.material.depthWrite || !item.material.depthTest) continue;
       const matrix = item.object.matrixWorld.clone();
-      if (cameraOffset) matrix.setPosition(new THREE.Vector3().setFromMatrixPosition(matrix).add(cameraOffset));
+      restoreOrigin(matrix);
       this.frameOccluders.set(item.object, matrix);
     }
+    if (this.edgeSources.length === 0) return;
+
+    // At a display edge the core samples rays beyond the display frustum.
+    // Check bounds of selected meshes there too, preserving layers and visibility
+    // so hidden fallback globes and unselected tile LODs stay out of the mask.
+    const matrix = new THREE.Matrix4();
+    scene.traverseVisible(object => {
+      if (!isMesh(object) || !object.layers.test(camera.layers) || this.frameOccluders.has(object)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      if (!materials.some(material => material.visible && material.depthWrite && material.depthTest)) return;
+      matrix.copy(object.matrixWorld);
+      restoreOrigin(matrix);
+      if (this.overlapsSource(object, this.edgeSources, camera, matrix, cameraOffset ?? camera.position)) {
+        this.frameOccluders.set(object, matrix.clone());
+      }
+    });
   }
 
   /** Keep alpha tests, clipping, sides, displacement and tile fade/discard hooks.
@@ -484,11 +511,12 @@ export class SunGlareEffect {
     return proxy;
   }
 
-  private overlapsSource(mesh: THREE.Mesh, sources: Array<[THREE.Mesh, SunVisual]>, camera: THREE.PerspectiveCamera, matrix = mesh.matrixWorld): boolean {
+  private overlapsSource(mesh: THREE.Mesh, sources: Array<[THREE.Mesh, SunVisual]>, camera: THREE.PerspectiveCamera,
+    matrix = mesh.matrixWorld, cameraPosition = camera.position): boolean {
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
     const sphere = mesh.geometry.boundingSphere;
     if (!sphere) return false;
-    const offset = sphere.center.clone().applyMatrix4(matrix).sub(camera.position);
+    const offset = sphere.center.clone().applyMatrix4(matrix).sub(cameraPosition);
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     let displacement = 0;
     for (const material of materials) {
@@ -500,7 +528,7 @@ export class SunGlareEffect {
     }
     const radius = (sphere.radius + displacement) * matrix.getMaxScaleOnAxis();
     return sources.some(([source, visual]) => {
-      const direction = source.getWorldPosition(new THREE.Vector3()).sub(camera.position);
+      const direction = source.getWorldPosition(new THREE.Vector3()).sub(cameraPosition);
       const distance = direction.length();
       if (distance === 0) return false;
       direction.divideScalar(distance);
