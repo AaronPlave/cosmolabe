@@ -9,6 +9,8 @@ export interface PlanetaryWmtsRegistration {
   matrixSet: string;
   /** Reference sphere of the advertised CRS, for converting WMTS scale to angles. */
   radiusMeters: number;
+  /** Explicit scale-conversion radius when angular matrix scales use a different reference. */
+  scaleReferenceRadiusMeters?: number;
   projection: 'geographic' | 'equirectangular';
   units: 'degrees' | 'metres';
   axisOrder: 'east-north' | 'north-east';
@@ -20,6 +22,30 @@ export interface PlanetaryWmtsRegistration {
   /** Regional data coverage in degrees in the declared source frame, if known. */
   bounds?: ImageryBounds;
 }
+export type ImageryAdvertisedBounds = { crs: string | null; kind: 'source' | 'wgs84'; lower: [number, number]; upper: [number, number] };
+export type ImageryWmtsGrid = {
+  matrixSet: string;
+  crs: string;
+  formats: string[];
+  /** Coordinate parameters resolved from the CRS and matrix geometry. Confirm the exact source frame separately. */
+  registration?: Omit<PlanetaryWmtsRegistration, 'frame' | 'bounds'>;
+  /** Advertised coverage in source longitude and latitude, when interpretable. */
+  bounds?: ImageryBounds | null;
+  unavailable: string | null;
+};
+export interface ImageryDiscoveryPage {
+  products: ImageryProduct[];
+  more: boolean;
+  nextOffset: number | null;
+  /** Total matches, when supplied by the source. */
+  total: number | null;
+}
+export interface ImageryDiscoveryOptions {
+  query?: string;
+  refresh?: boolean;
+  offset?: number;
+  limit?: number;
+}
 export type ImageryMatrixChoice = { matrixSet: string; format: string; crs: string; levels: number; finestGridMeters: number };
 export type ImageryTimeChoice = { start: string; end: string; defaultDate: string | null };
 export interface ImageryProduct {
@@ -29,6 +55,8 @@ export interface ImageryProduct {
   attribution: string | null;
   license: string | null;
   bounds: ImageryBounds | null;
+  advertisedBounds?: ImageryAdvertisedBounds[];
+  wmtsGrids?: ImageryWmtsGrid[];
   time: ImageryTimeChoice | null;
   dimensions: { id: string; defaultValue: string }[];
   resolutionMeters: number | null;
@@ -39,7 +67,7 @@ export type ImageryDiscovery =
   | { kind: 'wmts'; url: string; registration?: PlanetaryWmtsRegistration }
   | { kind: 'provider'; provider: string };
 export type ImagerySelection =
-  | { kind: 'wmts'; url: string; layer: string; matrixSet: string; format: string; time?: ImageryDateSelection; registration?: PlanetaryWmtsRegistration }
+  | { kind: 'wmts'; url: string; layer: string; matrixSet: string; format: string; time?: ImageryDateSelection; registration?: PlanetaryWmtsRegistration; confirmFrame?: string; bounds?: ImageryBounds }
   | { kind: 'xyz' | 'tms'; template: string; title?: string; body: string; projection: 'geographic' | 'web-mercator'; latitudeConvention: 'geodetic' | 'planetocentric';
       levels: number; minZoom?: number; tileSize: number; bounds?: ImageryBounds }
   | { kind: 'provider'; provider: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection };
@@ -64,7 +92,11 @@ export interface ImageryProviderProduct {
 export interface ImageryProvider<Signal extends ScriptCancelSignal = ScriptCancelSignal> {
   id: string;
   label: string;
-  search(request: { body: string; query: string; limit: number; refresh: boolean; signal: Signal }): Promise<readonly ImageryProviderProduct[]>;
+  search(request: { body: string; query: string; limit: number; offset: number; refresh: boolean; signal: Signal }): Promise<readonly ImageryProviderProduct[] | {
+    products: readonly ImageryProviderProduct[];
+    more: boolean;
+    total?: number;
+  }>;
   resolve(request: { body: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection; signal: Signal }): Promise<{
     source: Exclude<ImagerySelection, { kind: 'provider' }>;
     metadata: ImageryProviderProduct;

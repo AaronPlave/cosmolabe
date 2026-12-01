@@ -261,6 +261,31 @@ describe('VirtualCubeSource', () => {
     await expect(produceVirtualTile(descriptor, at(20, 0), undefined, cache, new AbortController().signal)).rejects.toThrow('corrupt');
   });
 
+  it('keeps limited WMTS gutters transparent and skips excluded coarser addresses during fallback', async () => {
+    const coarse = { id: 'coarse', index: 0, cols: 2, rows: 1, tileWidth: 64, tileHeight: 64, x0: -180, y0: 90, dx: 2.8125, dy: 2.8125,
+      limits: { minCol: 1, maxCol: 1, minRow: 0, maxRow: 0 } };
+    const fine = { ...coarse, id: 'fine', index: 1, cols: 4, rows: 2, dx: 1.40625, dy: 1.40625,
+      limits: { minCol: 2, maxCol: 2, minRow: 0, maxRow: 1 } };
+    expect(containingSourceTile(coarse, fine, 1, 0)).toBeNull();
+    expect(containingSourceTile(coarse, fine, 2, 0)).toEqual({ col: 1, row: 0 });
+    const grid: ProjectedSourceGrid = { projection: 'geographic', latitudeConvention: 'planetocentric', matrices: [coarse, fine], minMatrix: 0, bounds: null };
+    const source: VirtualSourceDescriptor = { grid, url: { template: 'https://t/{TileMatrix}/{TileRow}/{TileCol}.png', tms: false, dimensions: {} },
+      tileSize: 8, gutter: 2, ellipsoid: null, maxSourcePixels: 1e6 };
+    const s = server();
+    const cache = new SourceTileCache({ fetchImpl: s.fetchImpl, decode: async blob => {
+      if ((await blob.text()).includes('/fine/')) throw new Error('corrupt PNG');
+      return { width: 64, height: 64, data: new Uint8ClampedArray(64 * 64 * 4).fill(255) };
+    } });
+    const address = cubeTileAt([1, 0.01, 0.09], 4);
+    const tile = await produceVirtualTile(source, address, undefined, cache, new AbortController().signal);
+    expect(tile.matrix).toBe('fine');
+    expect(tile.degradedTiles).toBeGreaterThan(0);
+    expect(s.requests.every(url => /\/fine\/[01]\/2\.png$|\/coarse\/0\/1\.png$/.test(url))).toBe(true);
+    const alpha = tile.data.filter((_, i) => i % 4 === 3);
+    expect(alpha).toContain(0);
+    expect(alpha).toContain(255);
+  });
+
   it('builds a GIBS-style EPSG:4326 grid from capabilities, with its own matrices and time dimension', () => {
     const rad = Math.PI / 180;
     // GIBS 250m: level 0 is 2×1 tiles of 512 px at 0.5625°/px (576° wide, data in the first 360°).

@@ -659,7 +659,7 @@ The `ViewerControl` boundary omits raw imagery resource locations and place sour
 
 ### Session imagery
 
-Open **Imagery → Add imagery** on a body with a streamed surface. Search the supplied WMTS service by name or description, choose the grid and raster format, and select a date policy when the layer advertises daily dates. The viewer checks one sample tile for browser access, decoding and grid dimensions before adding the layer. The same controls manage catalog and session overlays.
+Open **Imagery → Add imagery** on a body with a streamed surface. Connect to a WMTS service and search the listed products by name or description. The dialog selects a supported grid and raster format by default. Choose a date policy for layers that advertise daily dates. The viewer checks one sample tile for browser access, decoding and grid dimensions before adding the layer. The same controls manage catalog and session overlays.
 
 ```js
 const source = { kind: 'wmts', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml' };
@@ -674,9 +674,9 @@ if (product?.choices.length) {
 }
 ```
 
-Use `{ refresh: true }` for a fresh service listing. `more` indicates that the query matched more products than the result can carry. For a daily service, pass `time: { policy: 'latest' }`, `{ policy: 'follow-simulation' }`, or `{ policy: 'fixed', date: 'YYYY-MM-DD' }` in the add request. A service date only carries acquisition or validity semantics when the source declares them.
+Use `{ refresh: true }` for a fresh service listing. Pass `nextOffset` as `offset` with the same source and query to fetch another page. `total` is null while the match count is unknown. For a daily service, pass `time: { policy: 'latest' }`, `{ policy: 'follow-simulation' }`, or `{ policy: 'fixed', date: 'YYYY-MM-DD' }` in the add request. A service date only carries acquisition or validity semantics when the source declares them.
 
-WMTS discovery supports Earth raster REST grids in CRS84, EPSG:4326 and EPSG:3857. For a planetary WMTS, pass the same `registration` to discover and add. Supply the source CRS and matrix set, matching body and fixed frame, reference radius, units, origin axis order, and latitude convention. Supported grids use east-positive longitude from −180° to 180° and north-origin rows. Equirectangular metre grids also need an origin and standard parallel, with zero false easting and northing. Use values verified for that source. Polar grids and matrix-set limits are unsupported.
+WMTS discovery lists advertised planetary products before their registration is resolved. For a recognized lunar grid, use the advertised `wmtsGrids` entry and pass `confirmFrame` on add only after verifying that the source uses that exact body-fixed frame. Other supported planetary grids accept explicit `registration` with the source CRS and matrix set, matching body and fixed frame, reference radius, units, origin axis order, and latitude convention. Geographic and equirectangular grids use east-positive longitude from −180° to 180° and north-origin rows. Equirectangular metre grids also need an origin and standard parallel with zero false easting and northing. Earth supports raster REST grids in CRS84, EPSG:4326 and EPSG:3857. Layers can declare per-matrix tile limits. If you have verified different coverage for an individual product, pass `bounds` with that layer’s add request. Polar grids remain unsupported.
 
 Custom XYZ and TMS templates take explicit body, projection, latitude convention, level count and tile size. A planetary `geographic` grid uses angular coordinates in that body's fixed frame. TMS templates use south-origin rows. Web Mercator applies to Earth. Set `minZoom` to the first available source zoom for a regional product and provide its coverage as `bounds: [west, south, east, north]`. The sample tile comes from that zoom and coverage.
 

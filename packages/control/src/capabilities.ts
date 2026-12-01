@@ -172,7 +172,7 @@ const READ_OUTPUTS: Readonly<Record<string, AgentJsonSchema>> = {
   getActivity: { type: 'object', properties: { id: TEXT, name: TEXT, kind: TEXT, vehicle: TEXT, body: TEXT, start: NUMBER, end: NUMBER, site: { type: 'object' }, references: { type: 'object' }, provenance: { type: 'object' } }, required: ['id', 'name', 'provenance'] },
   getSurfaceData: objectSchema({ body: TEXT, referenceShape:NULLABLE_RECORD, bodyFrame: { type: ['string', 'null'] }, surface: { type: ['string', 'null'] }, terrain: NULLABLE_RECORD,
     cubeImagery: NULLABLE_RECORD, textures: RECORDS, imageryProducts: RECORDS, overlays: RECORDS }, ['body', 'terrain', 'cubeImagery', 'textures', 'imageryProducts', 'overlays']),
-  discoverImagery: objectSchema({ products: { type: 'array', maxItems: 8, items: { type: 'object' } }, more: { type: 'boolean' } }, ['products', 'more']),
+  discoverImagery: objectSchema({ products: { type: 'array', maxItems: 8, items: { type: 'object' } }, more: { type: 'boolean' }, nextOffset: { type: ['number', 'null'] }, total: { type: ['number', 'null'] } }, ['products', 'more', 'nextOffset', 'total']),
   addImagery: { type: 'object', properties: { id: TEXT, name: TEXT, status: TEXT }, required: ['id', 'name', 'status'] },
   getImagery: objectSchema({ body: TEXT, surface: { type: ['string', 'null'] }, imageryOnly: { type: 'boolean' }, layers: RECORDS }, ['body', 'layers']),
 };

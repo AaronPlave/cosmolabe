@@ -1,4 +1,4 @@
-import type { ImageryDiscovery, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
+import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
 import { type BodyMesh, type ImageryTimePolicy, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
 
@@ -96,7 +96,7 @@ async function imageryRequest<T>(signal: ScriptCancelSignal | undefined, run: (s
   }
 }
 
-export async function discoverImagery(body: string, source: ImageryDiscovery, opts?: { scene?: number; query?: string; refresh?: boolean; signal?: ScriptCancelSignal }) {
+export async function discoverImagery(body: string, source: ImageryDiscovery, opts?: ImageryDiscoveryOptions & { scene?: number; signal?: ScriptCancelSignal }) {
   const renderer = runtimeRenderer(opts);
   const result = await imageryRequest(opts?.signal, signal => renderer.runtimeImagery.discover(body, source, { ...opts, signal }));
   if (getRenderer() !== renderer) throw new Error('The scene changed during discovery');

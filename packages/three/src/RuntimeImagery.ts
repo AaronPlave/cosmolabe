@@ -1,11 +1,11 @@
 import { WMTSCapabilitiesLoader, type WMTSCapabilitiesResult } from '3d-tiles-renderer/three/plugins';
 import type { TerrainImageryConfig } from './TerrainManager.js';
 import { dayNumber, parseTimeExtent } from './ImageryTime.js';
-import { buildTileUrl, capabilitiesGrid, NORMALIZED_PLANETARY_WMTS } from './VirtualCubeImagery.js';
-import { mercatorLatitude, sourcePosition, xyzSourceGrid } from './surface/ProjectedImagery.js';
+import { buildTileUrl, capabilitiesGrid, NORMALIZED_PLANETARY_WMTS, WMTS_TILE_LIMITS } from './VirtualCubeImagery.js';
+import { mercatorLatitude, sourcePosition, xyzSourceGrid, type SourceTileLimits } from './surface/ProjectedImagery.js';
 import type { ImageryLayerInfo } from './ImageryLayers.js';
 
-import type { ImageryBounds as Bounds, ImageryMatrixChoice as MatrixChoice, ImageryDiscovery, ImageryProduct, ImageryProvider as ControlImageryProvider, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from '@cosmolabe/control';
+import type { ImageryBounds as Bounds, ImageryMatrixChoice as MatrixChoice, ImageryAdvertisedBounds, ImageryWmtsGrid, ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImageryProduct, ImageryProvider as ControlImageryProvider, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from '@cosmolabe/control';
 export type { ImageryDiscovery, ImageryProduct, ImageryProviderProduct, ImagerySelection, RuntimeImageryProvenance } from '@cosmolabe/control';
 export type ImageryProvider = ControlImageryProvider<AbortSignal>;
 
@@ -19,6 +19,7 @@ const MAX_PROVIDER_RESULTS = 12;
 const imageFormats = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const earthCrs = /^(?:EPSG:|urn:ogc:def:crs:EPSG:(?:[^:]*:)?)(?:4326|3857)$|^(?:urn:ogc:def:crs:OGC:[^:]+:)?CRS:?84$/i;
 const gridIdentifier = /^[\w.:-]+$/;
+const crsIdentifier = /^(?:[\w.:-]+|https?:\/\/[\w.-]+\/[\w./:-]+)$/;
 const daily = /^\d{4}-\d{2}-\d{2}(?:\/\d{4}-\d{2}-\d{2}\/P1D)?$/;
 const clampText = (v?: string | null) => v?.trim().slice(0, 512) || null;
 const elements = (el: Element, name: string) => Array.from(el.children).filter(child => child.localName === name);
@@ -95,15 +96,69 @@ async function boundedBody(response: Response, maxBytes: number, label: string):
   return bytes.buffer;
 }
 
+type MatrixSet = WMTSCapabilitiesResult['tileMatrixSets'][number];
+interface DocumentLayer { layer: WmtsLayer; metadata: ImageryProduct; invalidLimits: Set<string>; usable: boolean }
 interface DocumentEntry {
   capabilities: WMTSCapabilitiesResult;
   matrixElements: Element[];
-  layers: Map<string, { layer: WmtsLayer; metadata: ImageryProduct; restricted: Set<string>; usable: boolean }>;
+  layers: Map<string, DocumentLayer>;
 }
 
-function tileOptions(capabilities: WMTSCapabilitiesResult, layer: WmtsLayer, restricted: Set<string>, registration?: PlanetaryWmtsRegistration): MatrixChoice[] {
+function linkedMatrixSets(el: Element, sets: MatrixSet[]): { sets: MatrixSet[]; invalidLimits: Set<string> } {
+  const linked = new Map<string, MatrixSet>();
+  const invalidLimits = new Set<string>();
+  for (const link of elements(el, 'TileMatrixSetLink')) {
+    const id = nodeText(link, 'TileMatrixSet') ?? '';
+    const set = sets.find(item => item.identifier === id);
+    const containers = elements(link, 'TileMatrixSetLimits');
+    if (!set || linked.has(id) || invalidLimits.has(id) || containers.length > 1) {
+      invalidLimits.add(id);
+      linked.delete(id);
+      continue;
+    }
+    if (!containers.length) {
+      linked.set(id, set);
+      continue;
+    }
+    const limits = new Map<string, SourceTileLimits>();
+    const entries = elements(containers[0], 'TileMatrixLimits');
+    for (const entry of entries) {
+      const matrixId = nodeText(entry, 'TileMatrix') ?? '';
+      const matrix = set.tileMatrices.find(item => item.identifier === matrixId);
+      const [minRow, maxRow, minCol, maxCol] = ['MinTileRow', 'MaxTileRow', 'MinTileCol', 'MaxTileCol'].map(field => {
+        const nodes = elements(entry, field);
+        const value = nodes[0]?.textContent?.trim() ?? '';
+        return nodes.length === 1 && /^\d+$/.test(value) ? Number(value) : NaN;
+      });
+      if (!matrix || limits.has(matrixId) || elements(entry, 'TileMatrix').length !== 1
+        || ![minRow, maxRow, minCol, maxCol].every(Number.isSafeInteger)
+        || minRow > maxRow || minCol > maxCol || maxRow >= matrix.matrixHeight || maxCol >= matrix.matrixWidth) break;
+      limits.set(matrixId, { minRow, maxRow, minCol, maxCol });
+    }
+    if (!entries.length || limits.size !== entries.length) {
+      invalidLimits.add(id);
+      continue;
+    }
+    linked.set(id, { ...set, [WMTS_TILE_LIMITS]: limits,
+      tileMatrices: set.tileMatrices.filter(matrix => limits.has(matrix.identifier)) } as MatrixSet);
+  }
+  return { sets: [...linked.values()], invalidLimits };
+}
+
+function advertisedBounds(el: Element): ImageryAdvertisedBounds[] {
+  return [...elements(el, 'BoundingBox'), ...elements(el, 'WGS84BoundingBox')].slice(0, 16).flatMap(box => {
+    const lower = nodeText(box, 'LowerCorner')?.split(/\s+/).map(Number);
+    const upper = nodeText(box, 'UpperCorner')?.split(/\s+/).map(Number);
+    if (lower?.length !== 2 || upper?.length !== 2 || ![...lower, ...upper].every(Number.isFinite)) return [];
+    const kind = box.localName === 'BoundingBox' ? 'source' : 'wgs84';
+    return [{ kind, crs: clampText(box.getAttribute('crs')) ?? (kind === 'wgs84' ? 'urn:ogc:def:crs:OGC::CRS84' : null),
+      lower: [lower[0], lower[1]], upper: [upper[0], upper[1]] }];
+  });
+}
+
+function tileOptions(capabilities: WMTSCapabilitiesResult, layer: WmtsLayer, registration?: ImageryWmtsGrid['registration']): MatrixChoice[] {
   return layer.tileMatrixSets.slice(0, 16).flatMap(set => {
-    if (!set || !gridIdentifier.test(set.identifier) || restricted.has(set.identifier)
+    if (!set || !gridIdentifier.test(set.identifier)
       || !(registration ? set.supportedCRS === registration.crs : earthCrs.test(set.supportedCRS))) return [];
     const matrices = set.tileMatrices as Array<(typeof set.tileMatrices)[number] & { bounds?: number[]; scaleDenominator?: number }>;
     if (!matrices.length || matrices.length > 25 || new Set(matrices.map(m => m.identifier)).size !== matrices.length) return [];
@@ -134,7 +189,7 @@ function tileOptions(capabilities: WMTSCapabilitiesResult, layer: WmtsLayer, res
         if (fields.some(f => !['{TileMatrix}', '{TileCol}', '{TileRow}'].includes(f) && !Object.hasOwn(url.dimensions, f.slice(1, -1)))) return [];
         if (layer.dimensions.some(d => /^time$/i.test(d.identifier) && !fields.includes('{Time}'))) return [];
         if (!grid.matrices.every(m => m.dx > 0 && m.dy > 0)) return [];
-        return [{ matrixSet: set.identifier, format, crs: set.supportedCRS, levels: matrices.length, finestGridMeters: matrices.at(-1)!.scaleDenominator! * 0.00028 }];
+        return [{ matrixSet: set.identifier, format, crs: set.supportedCRS, levels: matrices.length, finestGridMeters: matrices.at(-1)!.scaleDenominator! * 0.00028 * (registration?.scaleReferenceRadiusMeters ? registration.radiusMeters / registration.scaleReferenceRadiusMeters : 1) }];
       } catch { return []; }
     });
   });
@@ -150,7 +205,12 @@ function parseWmts(bytes: ArrayBuffer, base: string): DocumentEntry {
   if (!contents || elements(contents, 'Layer').length > 5000 || elements(contents, 'TileMatrixSet').length > 128) {
     throw new Error('WMTS capabilities has missing or oversized contents');
   }
-  const capabilities = new WMTSCapabilitiesLoader().parse(bytes);
+  let capabilities: WMTSCapabilitiesResult;
+  try {
+    capabilities = new WMTSCapabilitiesLoader().parse(bytes);
+  } catch (cause) {
+    throw new Error('The WMTS capabilities document is malformed or uses unsupported metadata', { cause });
+  }
   const layers: DocumentEntry['layers'] = new Map();
   if (elements(contents, 'Layer').length !== capabilities.layers.length) throw new Error('Unsupported WMTS XML layout');
   const provider = elements(root, 'ServiceProvider')[0];
@@ -163,7 +223,11 @@ function parseWmts(bytes: ArrayBuffer, base: string): DocumentEntry {
       if (r.resourceType !== 'tile' || !imageFormats.has(r.format) || !elements(el, 'Format').some(f => f.textContent?.trim() === r.format)) return [];
       try { return [{ ...r, template: templateUrl(r.template, base) }]; } catch { return []; }
     });
-    const bounds = layer.boundingBox?.bounds.map(r => r * 180 / Math.PI);
+    const boxes = advertisedBounds(el);
+    const earthBox = boxes.find(box => box.kind === 'wgs84') ?? boxes[0];
+    const bounds = earthBox && (earthBox.kind === 'wgs84' || earthCrs.test(earthBox.crs ?? ''))
+      ? layer.boundingBox?.bounds.map(r => r * 180 / Math.PI) : undefined;
+    if (!bounds) layer.boundingBox = null!;
     const time = layer.dimensions.find(d => /^time$/i.test(d.identifier));
     const values = time?.values.flatMap(v => v.split(',').map(s => s.trim())) ?? [];
     const extent = values.length && values.every(v => daily.test(v)) ? parseTimeExtent(values) : null;
@@ -171,27 +235,27 @@ function parseWmts(bytes: ArrayBuffer, base: string): DocumentEntry {
     const style = layer.styles.find(style => style.isDefault)?.identifier ?? layer.styles[0]?.identifier ?? 'default';
     const dimensionsInvalid = layer.dimensions.some(d => !/^[\w.:-]+$/.test(d.defaultValue) || !/^[\w.-]+$/.test(d.identifier))
       || (time && (!extent?.start || !extent.end));
-    const restricted = new Set(elements(el, 'TileMatrixSetLink').filter(link => elements(link, 'TileMatrixSetLimits').length)
-      .map(link => nodeText(link, 'TileMatrixSet') ?? ''));
-    const choices = boundsInvalid || dimensionsInvalid || !gridIdentifier.test(style) ? [] : tileOptions({ ...capabilities, layers: [layer] }, layer, restricted);
+    const { sets, invalidLimits } = linkedMatrixSets(el, capabilities.tileMatrixSets);
+    layer.tileMatrixSets = sets;
+    const usable = !dimensionsInvalid && gridIdentifier.test(style);
+    const choices = boundsInvalid || !usable ? [] : tileOptions({ ...capabilities, layers: [layer] }, layer);
     let unavailable: string | null = null;
     if (boundsInvalid) unavailable = 'Unsupported layer bounds';
-    else if (dimensionsInvalid) unavailable = 'Unsupported WMTS dimensions or time cadence';
-    else if (!layer.tileMatrixSets.some(set => set && earthCrs.test(set.supportedCRS))) unavailable = 'No linked Earth geographic or Web Mercator grid';
-    else if (!choices.length) unavailable = 'No supported REST raster format and matrix set';
+    else if (!usable) unavailable = 'Unsupported WMTS style, dimensions or time cadence';
+    else if (!choices.length) unavailable = invalidLimits.size ? 'Invalid WMTS tile matrix limits' : 'No supported REST raster format and matrix set';
     const defaultDate = time && dayNumber(time.defaultValue) !== null
       && extent?.intervals?.some(([a, b]) => a <= time.defaultValue && time.defaultValue <= b) ? time.defaultValue : null;
     const metadata: ImageryProduct = {
       id, title: clampText(layer.title) ?? id, description: clampText(nodeText(el, 'Abstract')),
       attribution, license: clampText(nodeText(el, 'AccessConstraints')),
-      bounds: validBounds(bounds) ? bounds : null,
+      bounds: validBounds(bounds) ? bounds : null, advertisedBounds: boxes,
       dimensions: layer.dimensions.filter(d => !/^time$/i.test(d.identifier)).slice(0, 8)
         .map(d => ({ id: d.identifier.slice(0, 80), defaultValue: d.defaultValue.slice(0, 128) })),
       resolutionMeters: null,
       time: time && extent?.start && extent.end ? { start: extent.start, end: extent.end, defaultDate } : null,
       choices, unavailable,
     };
-    layers.set(id, { layer, metadata, restricted, usable: !dimensionsInvalid && gridIdentifier.test(style) });
+    layers.set(id, { layer, metadata, invalidLimits, usable });
   });
   return { capabilities, layers, matrixElements: elements(contents, 'TileMatrixSet') };
 }
@@ -202,8 +266,10 @@ function validateRegistration(body: string, frame: string | undefined, registrat
     throw new Error('The planetary WMTS body and fixed frame must match the selected surface');
   }
   if (typeof r.matrixSet !== 'string' || r.matrixSet.length > 128 || !gridIdentifier.test(r.matrixSet)
-    || typeof r.crs !== 'string' || r.crs.length > 128 || !gridIdentifier.test(r.crs) || earthCrs.test(r.crs)
+    || typeof r.crs !== 'string' || r.crs.length > 128 || !crsIdentifier.test(r.crs) || earthCrs.test(r.crs)
     || !Number.isFinite(r.radiusMeters) || r.radiusMeters <= 0
+    || (r.scaleReferenceRadiusMeters !== undefined && (r.units !== 'degrees'
+      || !Number.isFinite(r.scaleReferenceRadiusMeters) || r.scaleReferenceRadiusMeters <= 0))
     || !['east-north', 'north-east'].includes(r.axisOrder) || r.longitudeConvention !== 'east-positive-180'
     || !['geodetic', 'planetocentric'].includes(r.latitudeConvention)
     || (r.bounds !== undefined && !validBounds(r.bounds))) throw new Error('Invalid planetary WMTS coordinate registration');
@@ -215,8 +281,65 @@ function validateRegistration(body: string, frame: string | undefined, registrat
   throw new Error('Use geographic degrees or equirectangular metres with an explicit origin and standard parallel');
 }
 
+function tuple(el: Element, axisOrder: PlanetaryWmtsRegistration['axisOrder']): [number, number] {
+  const values = nodeText(el, 'TopLeftCorner')?.split(/\s+/).map(Number) ?? [];
+  if (values.length !== 2 || !values.every(Number.isFinite)) throw new Error('Invalid registered WMTS matrix origin');
+  return axisOrder === 'east-north' ? [values[0], values[1]] : [values[1], values[0]];
+}
+
+function lunarGeographic(crs: string): boolean {
+  // USGS lists IAU_2015:30100 and ESRI:104903 for lunar geographic display.
+  // https://data.usgs.gov/datacatalog/data/USGS%3A667b1061d34e6151c9d6bcc7
+  // The legacy OGC EPSG-labelled 104903 is also published by WMTS services.
+  return /^(?:(?:IAU_2015:|urn:ogc:def:crs:IAU:2015:|https?:\/\/www\.opengis\.net\/def\/crs\/IAU\/2015\/)30100|(?:(?:ESRI|EPSG):|urn:ogc:def:crs:(?:ESRI|EPSG):[^:]*:)104903)$/i.test(crs);
+}
+
+function knownGrid(body: string, set: MatrixSet, matrixElements: Element[]): ImageryWmtsGrid['registration'] {
+  const crs = set.supportedCRS.trim();
+  if (body.toLowerCase() !== 'moon' || !lunarGeographic(crs)) return;
+  const source = matrixElements.find(el => nodeText(el, 'Identifier') === set.identifier);
+  if (!source) return;
+  const matrices = elements(source, 'TileMatrix');
+  // The global origin can disambiguate services that serialize lon/lat even
+  // though a CRS lists latitude first. Regional origins can be ambiguous.
+  const orders = ['east-north', 'north-east'] as const;
+  const axisOrder = orders.find(order => matrices.length && matrices.every(el => {
+    try {
+      const [west, north] = tuple(el, order);
+      return west === -180 && north === 90;
+    } catch { return false; }
+  }));
+  if (!axisOrder) return;
+  const radiusMeters = 1737400;
+  // Some angular services publish scales against an Earth-sized reference.
+  // Recognize that convention only when both axes and every level agree on
+  // a full angular globe and the same mean Earth radius.
+  const scaleRadii = set.tileMatrices.map((matrix, index) => {
+    const pixel = Number(nodeText(matrices[index], 'ScaleDenominator')) * 0.00028;
+    return [pixel * matrix.matrixWidth * matrix.tileWidth! / (2 * Math.PI),
+      pixel * matrix.matrixHeight * matrix.tileHeight! / Math.PI];
+  }).flat();
+  if (!scaleRadii.length) return;
+  const scaleReferenceRadiusMeters = scaleRadii[0];
+  return { body, crs, matrixSet: set.identifier, radiusMeters, projection: 'geographic', units: 'degrees', axisOrder,
+    longitudeConvention: 'east-positive-180', latitudeConvention: 'planetocentric',
+    ...(scaleRadii.length && Math.abs(scaleReferenceRadiusMeters - 6371000) < 50
+      && scaleRadii.every(value => Math.abs(value / scaleReferenceRadiusMeters - 1) < 1e-9) ? { scaleReferenceRadiusMeters } : {}) };
+}
+
+function planetaryBounds(boxes: ImageryAdvertisedBounds[], registration: NonNullable<ImageryWmtsGrid['registration']>): Bounds | null {
+  const { crs, axisOrder, units, radiusMeters, origin = [0, 0], standardParallel = 0 } = registration;
+  const box = boxes.find(box => box.kind === 'source' && box.crs === crs);
+  if (!box) return null;
+  const { lower, upper } = box;
+  const [w, s, e, n] = axisOrder === 'east-north' ? [...lower, ...upper] : [lower[1], lower[0], upper[1], upper[0]];
+  const lat = 180 / (Math.PI * radiusMeters), lon = lat / Math.cos(standardParallel * Math.PI / 180);
+  const bounds = units === 'degrees' ? [w, s, e, n] : [origin[0] + w * lon, origin[1] + s * lat, origin[0] + e * lon, origin[1] + n * lat];
+  return validBounds(bounds) ? bounds : null;
+}
+
 /** Read the original matrix values. The upstream loader assumes Earth when converting non-Mercator scales. */
-function registerDocument(document: DocumentEntry, registration: PlanetaryWmtsRegistration): DocumentEntry {
+function normalizeMatrixSet(document: DocumentEntry, registration: NonNullable<ImageryWmtsGrid['registration']>) {
   const { crs, matrixSet, radiusMeters, axisOrder, origin = [0, 0], standardParallel = 0 } = registration;
   const candidates = document.matrixElements.filter(el => nodeText(el, 'Identifier') === matrixSet);
   const set = document.capabilities.tileMatrixSets.find(value => value.identifier === matrixSet);
@@ -224,13 +347,12 @@ function registerDocument(document: DocumentEntry, registration: PlanetaryWmtsRe
   const matrices = elements(candidates[0], 'TileMatrix');
   if (matrices.length !== set.tileMatrices.length || !matrices.length || matrices.length > 25) throw new Error('Invalid registered WMTS matrix count');
   const radians = Math.PI / 180;
-  const metresToLatitude = 1 / (radiusMeters * radians);
+  const metresToLatitude = 1 / ((registration.scaleReferenceRadiusMeters ?? radiusMeters) * radians);
   const metresToLongitude = metresToLatitude / Math.cos(standardParallel * radians);
-  const normalized = { ...set, supportedCRS: crs, [NORMALIZED_PLANETARY_WMTS]: true as const, tileMatrices: set.tileMatrices.map((matrix, i) => {
+  return { ...set, supportedCRS: crs, [NORMALIZED_PLANETARY_WMTS]: true as const, tileMatrices: set.tileMatrices.map((matrix, i) => {
     const raw = matrices[i];
-    const tuple = nodeText(raw, 'TopLeftCorner')?.split(/\s+/).map(Number) ?? [];
-    if (tuple.length !== 2 || !tuple.every(Number.isFinite) || nodeText(raw, 'Identifier') !== matrix.identifier) throw new Error('Invalid registered WMTS matrix origin or identifier');
-    const [east, north] = axisOrder === 'east-north' ? tuple : [tuple[1], tuple[0]];
+    if (nodeText(raw, 'Identifier') !== matrix.identifier) throw new Error('Invalid registered WMTS matrix identifier');
+    const [east, north] = tuple(raw, axisOrder);
     const metres = registration.units === 'metres';
     const west = metres ? origin[0] + east * metresToLongitude : east;
     const top = metres ? origin[1] + north * metresToLatitude : north;
@@ -241,16 +363,30 @@ function registerDocument(document: DocumentEntry, registration: PlanetaryWmtsRe
     const bounds = [west, bottom, right, top].map(value => value * radians);
     return { ...matrix, scaleDenominator, bounds, tileBounds: bounds };
   }) };
-  const capabilities = { ...document.capabilities, tileMatrixSets: [normalized] };
+}
+
+function registerLayer(document: DocumentEntry, entry: DocumentLayer,
+  registration: NonNullable<ImageryWmtsGrid['registration']>, normalized: ReturnType<typeof normalizeMatrixSet>) {
+  const linked = entry.layer.tileMatrixSets.find(set => set.identifier === normalized.identifier);
+  // Keep the layer's own permitted matrices with the normalized origins and
+  // dimensions. Filtering a link never renumbers its advertised addresses.
+  const permitted = new Set(linked?.tileMatrices.map(matrix => matrix.identifier));
+  const layer: WmtsLayer = { ...entry.layer, boundingBox: null!,
+    tileMatrixSets: linked ? [{ ...linked, ...normalized, tileMatrices: normalized.tileMatrices.filter(matrix => permitted.has(matrix.identifier)) }] : [] };
+  const choices = entry.usable ? tileOptions({ ...document.capabilities, layers: [layer] }, layer, registration) : [];
+  return { ...entry, layer, metadata: { ...entry.metadata, bounds: planetaryBounds(entry.metadata.advertisedBounds ?? [], registration), choices,
+    unavailable: choices.length ? null : entry.invalidLimits.has(normalized.identifier) ? 'Invalid WMTS tile matrix limits'
+      : 'No supported REST raster format and registered planetary matrix set' } };
+}
+
+function registerDocument(document: DocumentEntry, registration: PlanetaryWmtsRegistration, ids: string[]): DocumentEntry {
+  const normalized = normalizeMatrixSet(document, registration);
   const layers: DocumentEntry['layers'] = new Map();
-  for (const [id, entry] of document.layers) {
-    // Upstream's interpreted bounding box may be in Earth coordinates. Only the explicit registration supplies planetary coverage.
-    const layer: WmtsLayer = { ...entry.layer, boundingBox: null!, tileMatrixSets: entry.layer.tileMatrixSets.some(s => s?.identifier === matrixSet) ? [normalized] : [] };
-    const choices = entry.usable ? tileOptions({ ...capabilities, layers: [layer] }, layer, entry.restricted, registration) : [];
-    layers.set(id, { ...entry, layer, metadata: { ...entry.metadata, bounds: registration.bounds ?? null, choices,
-      unavailable: choices.length ? null : 'No supported REST raster format and registered planetary matrix set' } });
+  for (const id of ids) {
+    const layer = document.layers.get(id);
+    if (layer) layers.set(id, registerLayer(document, layer, registration, normalized));
   }
-  return { ...document, capabilities, layers };
+  return { ...document, layers };
 }
 
 interface RuntimeImageryTarget {
@@ -262,7 +398,7 @@ interface RuntimeImageryTarget {
 
 export class RuntimeImagery {
   private readonly abort = new AbortController();
-  private readonly providerResults = new Map<string, { products: ImageryProduct[]; more: boolean }>();
+  private readonly providerResults = new Map<string, ImageryDiscoveryPage>();
   private readonly providers = new Map<string, ImageryProvider>();
   private readonly documents = new Map<string, { pending: boolean; result: Promise<DocumentEntry> }>();
   private readonly adding = new Set<string>();
@@ -299,21 +435,35 @@ export class RuntimeImagery {
     return !this.abort.signal.aborted && (this.target(body)?.remove(id) ?? false);
   }
 
-  async discover(body: string, source: ImageryDiscovery, options: { query?: string; refresh?: boolean; signal?: AbortSignal } = {}): Promise<{ products: ImageryProduct[]; more: boolean }> {
+  async discover(body: string, source: ImageryDiscovery, options: ImageryDiscoveryOptions & { signal?: AbortSignal } = {}): Promise<ImageryDiscoveryPage> {
     const target = this.target(body);
     if (!target) throw new Error('Select a body with a streamed surface');
     const signal = this.signal(options.signal);
     signal.throwIfAborted();
+    const offset = options.offset ?? 0, limit = options.limit ?? LIMIT;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > LIMIT) {
+      throw new Error('Choose a valid imagery page offset and limit');
+    }
     const query = (options.query ?? '').slice(0, 128).toLowerCase().trim();
     if (source.kind === 'provider') {
       const provider = this.provider(source.provider);
-      const key = `${provider.id}/${JSON.stringify([body, query])}`;
+      const prefix = `${provider.id}/${JSON.stringify([body])}/`;
+      const key = prefix + JSON.stringify([query, offset, limit]);
+      if (options.refresh) for (const key of this.providerResults.keys()) {
+        if (key.startsWith(prefix)) this.providerResults.delete(key);
+      }
       const cached = this.providerResults.get(key);
       if (cached && !options.refresh) return structuredClone(cached);
-      const items = await provider.search({ body, query, limit: LIMIT + 1, refresh: options.refresh === true, signal });
+      const response = await provider.search({ body, query, offset, limit: limit + 1, refresh: options.refresh === true, signal });
+      const page = 'products' in response ? response : { products: response, more: false, total: undefined };
+      const { products: items } = page;
+      const size = Math.min(items.length, limit);
+      const more = items.length > limit || (size > 0 && page.more);
+      const total = Number.isSafeInteger(page.total) && page.total! >= offset + size + Number(more)
+        ? page.total! : more ? null : offset === 0 || size ? offset + size : null;
       signal.throwIfAborted();
       if (this.providers.get(provider.id) !== provider) throw new Error('The imagery provider was removed during discovery');
-      const result = { products: items.slice(0, LIMIT).filter(p => p.id.length > 0 && p.id.length <= 512).map<ImageryProduct>(p => ({
+      const result = { products: items.slice(0, limit).filter(p => p.id.length > 0 && p.id.length <= 512).map<ImageryProduct>(p => ({
         id: p.id, title: clampText(p.title) ?? p.id,
         description: clampText(p.description), attribution: clampText(p.attribution), license: clampText(p.license),
         bounds: validBounds(p.bounds) ? [...p.bounds] : null,
@@ -327,17 +477,52 @@ export class RuntimeImagery {
         dimensions: (p.dimensions ?? []).slice(0, 8).map(d => ({ id: d.id.slice(0, 80), defaultValue: d.defaultValue.slice(0, 128) })),
         resolutionMeters: Number.isFinite(p.resolutionMeters) && p.resolutionMeters! > 0 ? p.resolutionMeters! : null,
         unavailable: clampText(p.unavailable),
-      })), more: items.length > LIMIT };
+      })), more, nextOffset: more ? offset + size : null, total };
       this.providerResults.delete(key);
       this.providerResults.set(key, result);
       if (this.providerResults.size > MAX_PROVIDER_RESULTS) this.providerResults.delete(this.providerResults.keys().next().value!);
       return structuredClone(result);
     }
     if (source.kind !== 'wmts') throw new Error('Unknown imagery discovery type');
-    const document = await this.wmtsDocument(body, target, source.url, source.registration, options.refresh);
+    if (source.registration) validateRegistration(body, target.frame, source.registration);
+    const raw = await this.document(source.url, options.refresh);
     signal.throwIfAborted();
-    const products = [...document.layers.values()].map(l => l.metadata).filter(p => `${p.id} ${p.title} ${p.description ?? ''}`.toLowerCase().includes(query));
-    return { products: structuredClone(products.slice(0, LIMIT)), more: products.length > LIMIT };
+    const planetary = body.toLowerCase() !== 'earth';
+    const matches = [...raw.layers.values()].filter(({ metadata: p }) => `${p.id} ${p.title} ${p.description ?? ''}`.toLowerCase().includes(query));
+    const page = matches.slice(offset, offset + limit);
+    const registered = source.registration && registerDocument(raw, source.registration, page.map(entry => entry.metadata.id));
+    type RecognizedGrid = { registration: NonNullable<ImageryWmtsGrid['registration']>; normalized: ReturnType<typeof normalizeMatrixSet> };
+    const registrations = new Map<string, RecognizedGrid | undefined>();
+    const products = page.map(entry => {
+      const metadata = entry.metadata;
+      if (registered) return registered.layers.get(metadata.id)!.metadata;
+      if (!planetary) return metadata;
+      const wmtsGrids: ImageryWmtsGrid[] = entry.layer.tileMatrixSets.slice(0, 16).map(set => {
+        if (!registrations.has(set.identifier)) {
+          const advertised = raw.capabilities.tileMatrixSets.find(item => item.identifier === set.identifier);
+          const registration = advertised && knownGrid(body, advertised, raw.matrixElements);
+          let known: RecognizedGrid | undefined;
+          if (registration) {
+            try { known = { registration, normalized: normalizeMatrixSet(raw, registration) }; } catch { /* Leave the manual grid available. */ }
+          }
+          registrations.set(set.identifier, known);
+        }
+        const known = registrations.get(set.identifier);
+        const verified = known && registerLayer(raw, entry, known.registration, known.normalized);
+        const choices = verified?.metadata.choices ?? [];
+        const registration = choices.length ? known?.registration : undefined;
+        const formats = choices.length ? choices.map(choice => choice.format) : [...new Set(entry.layer.resourceUrls.map(resource => resource.format))];
+        return { matrixSet: set.identifier, crs: clampText(set.supportedCRS) ?? '', registration, formats, bounds: registration ? verified?.metadata.bounds : undefined,
+          unavailable: earthCrs.test(set.supportedCRS) ? 'Earth CRS cannot be registered to this body' : !entry.usable ? metadata.unavailable : null };
+      });
+      return { ...metadata, bounds: null, choices: [], wmtsGrids,
+        unavailable: wmtsGrids.some(grid => !grid.unavailable && grid.formats.length)
+          ? 'Verify the source body-fixed frame or supply an explicit grid registration'
+          : entry.invalidLimits.size ? 'Invalid WMTS tile matrix limits'
+            : wmtsGrids.find(grid => grid.unavailable)?.unavailable ?? 'No usable planetary raster matrix set' };
+    });
+    const more = offset + limit < matches.length;
+    return { products: structuredClone(products), more, nextOffset: more ? offset + limit : null, total: matches.length };
   }
 
   async add(body: string, selection: ImagerySelection, cancellation?: AbortSignal): Promise<ImageryLayerInfo> {
@@ -379,7 +564,17 @@ export class RuntimeImagery {
       ? declaredResolution : undefined;
     if (selection.kind === 'wmts') {
       const url = httpUrl(selection.url);
-      const document = await this.wmtsDocument(body, target, url, selection.registration);
+      let registration = selection.registration;
+      if (registration) validateRegistration(body, target.frame, registration);
+      const raw = await this.document(url);
+      if (!registration && body.toLowerCase() !== 'earth') {
+        const set = raw.capabilities.tileMatrixSets.find(set => set.identifier === selection.matrixSet);
+        const known = set && knownGrid(body, set, raw.matrixElements);
+        if (!known || !selection.confirmFrame) throw new Error('Verify the source body-fixed frame or supply an explicit grid registration');
+        registration = { ...known, frame: selection.confirmFrame };
+        validateRegistration(body, target.frame, registration);
+      }
+      const document = registration ? registerDocument(raw, registration, [selection.layer]) : raw;
       signal.throwIfAborted();
       const entry = document.layers.get(selection.layer);
       const product = entry?.metadata;
@@ -399,6 +594,8 @@ export class RuntimeImagery {
           }
         } else if (policy === 'latest') date = extent?.end ?? undefined;
       }
+      const bounds = selection.bounds ?? registration?.bounds ?? product.bounds;
+      if (bounds !== null && !validBounds(bounds)) throw new Error('Invalid imagery coverage bounds');
       const sets = entry.layer.tileMatrixSets.filter(set => set?.identifier === choice.matrixSet);
       capabilities = { ...document.capabilities, tileMatrixSets: sets, layers: [{
         ...entry.layer, tileMatrixSets: sets,
@@ -407,8 +604,8 @@ export class RuntimeImagery {
       }] };
       config = {
         type: 'wmts-capabilities', url, name: clampText(metadata?.title) ?? product.title, layer: product.id, tileMatrixSet: choice.matrixSet,
-        format: choice.format, levels: choice.levels, bounds: product.bounds ?? undefined,
-        planetaryWmts: selection.registration, latitudeConvention: selection.registration?.latitudeConvention,
+        format: choice.format, levels: choice.levels, bounds: bounds ?? undefined,
+        planetaryWmts: registration, latitudeConvention: registration?.latitudeConvention,
         description: clampText(metadata?.description) ?? product.description ?? undefined,
         attribution: clampText(metadata?.attribution) ?? product.attribution ?? '',
         illumination: metadata?.illumination,
@@ -416,10 +613,14 @@ export class RuntimeImagery {
         temporal: selection.time && { ...selection.time, semantics: metadata?.timeSemantics ?? 'unspecified', illumination: metadata?.illumination ?? 'unknown' },
       };
       const { grid, url: spec } = capabilitiesGrid(capabilities, config, config.latitudeConvention ?? 'geodetic');
-      const matrix = grid.matrices[0];
-      size = matrix;
-      const [col, row] = sampleTile(grid, matrix, product.bounds);
-      probe = buildTileUrl(spec, matrix, col, row, date);
+      const samples = grid.matrices.flatMap(matrix => {
+        const tile = sampleTile(grid, matrix, bounds);
+        return tile ? [{ matrix, tile }] : [];
+      });
+      const sample = samples[0];
+      if (!sample) throw new Error('The declared coverage does not intersect a permitted WMTS tile matrix');
+      size = sample.matrix;
+      probe = buildTileUrl(spec, sample.matrix, ...sample.tile, date);
       provenance = { provider, product: metadata?.id ?? product.id, license: clampText(metadata?.license) ?? product.license };
     } else {
       if (selection.kind !== 'xyz' && selection.kind !== 'tms') throw new Error('Unknown imagery source type');
@@ -448,7 +649,9 @@ export class RuntimeImagery {
         latitudeConvention: selection.latitudeConvention, levels: selection.levels, minZoom, tileSize: selection.tileSize });
       const matrix = grid.matrices[grid.minMatrix];
       size = matrix;
-      const [col, row] = sampleTile(grid, matrix, selection.bounds ?? null);
+      const tile = sampleTile(grid, matrix, selection.bounds ?? null);
+      if (!tile) throw new Error('The declared coverage does not intersect the sample tile matrix');
+      const [col, row] = tile;
       probe = buildTileUrl({ template, tms: selection.kind === 'tms', dimensions: {} }, matrix, col, row, undefined);
       provenance = { provider, product: metadata?.id ?? new URL(template).origin, license: clampText(metadata?.license) };
     }
@@ -483,15 +686,6 @@ export class RuntimeImagery {
     return AbortSignal.any([this.abort.signal, AbortSignal.timeout(15_000), ...(external ? [external] : [])]);
   }
 
-  private async wmtsDocument(body: string, target: RuntimeImageryTarget, url: string, registration?: PlanetaryWmtsRegistration, refresh?: boolean): Promise<DocumentEntry> {
-    if (registration) validateRegistration(body, target.frame, registration);
-    else if (body.toLowerCase() !== 'earth') {
-      throw new Error('Planetary WMTS needs an explicit body, fixed frame and matrix registration. Choose a registered planetary provider or an explicitly registered XYZ/TMS grid.');
-    }
-    const document = await this.document(url, refresh);
-    return registration ? registerDocument(document, registration) : document;
-  }
-
   private document(value: string, refresh = false): Promise<DocumentEntry> {
     const url = httpUrl(value);
     const existing = this.documents.get(url);
@@ -510,13 +704,15 @@ export class RuntimeImagery {
   }
 }
 
-function sampleTile(grid: ReturnType<typeof xyzSourceGrid>, matrix: ReturnType<typeof xyzSourceGrid>['matrices'][number], bounds: Bounds | null): [number, number] {
+function sampleTile(grid: ReturnType<typeof xyzSourceGrid>, matrix: ReturnType<typeof xyzSourceGrid>['matrices'][number], bounds: Bounds | null): [number, number] | null {
   const [w, s, e, n] = bounds ?? [-180, -90, 180, 90];
   const latitude = grid.projection === 'mercator' ? mercatorLatitude : (value: number) => value;
-  const west = Math.max(w, matrix.x0), east = Math.min(e, matrix.x0 + matrix.cols * matrix.tileWidth * matrix.dx);
-  const south = Math.max(s, latitude(matrix.y0 - matrix.rows * matrix.tileHeight * matrix.dy)), north = Math.min(n, latitude(matrix.y0));
-  if (west >= east || south >= north) throw new Error('The declared coverage does not intersect the sample tile matrix');
+  const { minCol = 0, minRow = 0, maxCol = matrix.cols - 1, maxRow = matrix.rows - 1 } = matrix.limits ?? {};
+  const dx = matrix.tileWidth * matrix.dx, dy = matrix.tileHeight * matrix.dy;
+  const west = Math.max(w, matrix.x0 + minCol * dx), east = Math.min(e, matrix.x0 + (maxCol + 1) * dx);
+  const south = Math.max(s, latitude(matrix.y0 - (maxRow + 1) * dy)), north = Math.min(n, latitude(matrix.y0 - minRow * dy));
+  if (west >= east || south >= north) return null;
   const [x, y] = sourcePosition(grid, matrix, [(west + east) / 2, (south + north) / 2]);
-  return [Math.max(0, Math.min(matrix.cols - 1, Math.floor(x / matrix.tileWidth))),
-    Math.max(0, Math.min(matrix.rows - 1, Math.floor(y / matrix.tileHeight)))];
+  return [Math.max(minCol, Math.min(maxCol, Math.floor(x / matrix.tileWidth))),
+    Math.max(minRow, Math.min(maxRow, Math.floor(y / matrix.tileHeight)))];
 }

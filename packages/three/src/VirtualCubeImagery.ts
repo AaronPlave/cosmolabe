@@ -294,7 +294,7 @@ export interface VirtualSourceCoverage {
   maxLevel: number;
   equatorMaxLevel: number;
   cubeMetersPerPixel: number;
-  /** Geocentric data bounds (null: global within the projection). */
+  /** Declared geocentric data bounds. Null leaves the entire projection eligible for sampling. */
   bounds: [number, number, number, number] | null;
 }
 
@@ -660,10 +660,12 @@ function assertDatable(template: string, date: string): void {
 }
 
 /** Marks a matrix set whose bounds were normalized from a verified planetary registration. */
+export const WMTS_TILE_LIMITS = Symbol('WMTS per-layer tile limits');
 export const NORMALIZED_PLANETARY_WMTS = Symbol('normalized planetary WMTS');
 
 /** Matrices and URL recipe of one capabilities layer. */
-export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: TerrainImageryConfig, latitudeConvention: SourceLatitudeConvention): {
+export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult,
+  cfg: Omit<TerrainImageryConfig, 'planetaryWmts'> & { planetaryWmts?: { crs: string } }, latitudeConvention: SourceLatitudeConvention): {
   grid: ProjectedSourceGrid; template: string; url: UrlSpec;
 } {
   const layer = cfg.layer ? capabilities.layers.find(l => l.identifier === cfg.layer) : capabilities.layers[0];
@@ -671,6 +673,7 @@ export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: Terr
   const set = (cfg.tileMatrixSet ? layer.tileMatrixSets.find(t => t?.identifier === cfg.tileMatrixSet) : layer.tileMatrixSets[0]) as unknown as {
     identifier: string; supportedCRS: string;
     [NORMALIZED_PLANETARY_WMTS]?: true;
+    [WMTS_TILE_LIMITS]?: ReadonlyMap<string, NonNullable<SourceMatrix['limits']>>;
     tileMatrices: Array<{ identifier: string; tileWidth: number; tileHeight: number; matrixWidth: number; matrixHeight: number; bounds: number[] }>;
   } | undefined;
   if (!set) throw new VirtualSourceConfigError(`WMTS tile matrix set ${cfg.tileMatrixSet ?? '(first)'} not found`);
@@ -688,7 +691,7 @@ export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: Terr
   const matrices: SourceMatrix[] = set.tileMatrices.map((tm, index) => {
     const [w, s, e, n] = tm.bounds.map(v => v * deg);
     const y0 = mercator ? mercatorY(Math.min(n, 89.999999)) : n, y1 = mercator ? mercatorY(Math.max(s, -89.999999)) : s;
-    return { id: tm.identifier, index, cols: tm.matrixWidth, rows: tm.matrixHeight, tileWidth: tm.tileWidth, tileHeight: tm.tileHeight,
+    return { id: tm.identifier, index, limits: set[WMTS_TILE_LIMITS]?.get(tm.identifier), cols: tm.matrixWidth, rows: tm.matrixHeight, tileWidth: tm.tileWidth, tileHeight: tm.tileHeight,
       x0: w, y0, dx: (e - w) / (tm.matrixWidth * tm.tileWidth), dy: (y0 - y1) / (tm.matrixHeight * tm.tileHeight) };
   });
   const resource = cfg.format

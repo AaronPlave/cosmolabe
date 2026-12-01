@@ -313,16 +313,16 @@
   {#if active && (!active.layer || selectedLayer)}
     {#key active}
       <Dialog.Root bind:open={dialogOpen}>
-        <Dialog.Content class="max-h-[calc(100cqh-2rem)] overflow-y-auto sm:max-w-md" onCloseAutoFocus={restoreDialogFocus}>
+        <Dialog.Content class="max-h-[calc(100cqh-2rem)] overflow-y-auto sm:max-w-[36rem]" onCloseAutoFocus={restoreDialogFocus}>
           <Dialog.Header class="min-w-0 pr-8">
             <Dialog.Title class="wrap-anywhere">{selectedLayer?.name ?? `Add imagery for ${surface.body}`}</Dialog.Title>
           </Dialog.Header>
           {#if !active.layer}
-            <div class="ui-meta text-text-secondary"><AddImagery body={surface.body} frame={surface.frame} onadd={() => rev++} /></div>
+            <div class="text-sm text-text-primary"><AddImagery body={surface.body} frame={surface.frame} onadd={() => rev++} /></div>
           {:else if selectedLayer}
             {@const layer = selectedLayer}
             {@const stackIndex = surface.layers.findIndex(item => item.id === layer.id)}
-            <div class="layer-details ui-meta text-text-secondary">
+            <div class="layer-details text-sm text-text-primary">
               {#if layer.optional}
                 <label class="flex items-center gap-2">
                   <input type="checkbox" checked={layer.visible} onchange={(event) => setVisible(layer, event.currentTarget.checked)} />

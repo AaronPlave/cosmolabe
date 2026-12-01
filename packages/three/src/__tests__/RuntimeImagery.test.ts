@@ -83,6 +83,25 @@ describe('runtime imagery discovery and validation', () => {
     imagery.dispose();
   });
 
+  it('pages provider searches and caches each page independently', async () => {
+    const { imagery } = fixture();
+    const inventory = Array.from({ length: 85 }, (_, i) => ({ id: String(i), title: `Product ${i}` }));
+    const search = vi.fn(async ({ offset, limit }: { offset: number; limit: number }) => ({
+      products: inventory.slice(offset, offset + limit), more: offset + limit < inventory.length, total: inventory.length,
+    }));
+    imagery.register({ id: 'many', label: 'Many', search, resolve: vi.fn() });
+    const source = { kind: 'provider', provider: 'many' } as const;
+    const first = await imagery.discover('Mars', source);
+    const second = await imagery.discover('Mars', source, { offset: first.nextOffset! });
+    expect(second.products.map(p => p.id)).toEqual(inventory.slice(40, 80).map(p => p.id));
+    const end = await imagery.discover('Mars', source, { offset: second.nextOffset! });
+    expect(end).toMatchObject({ total: 85, more: false, nextOffset: null });
+    expect(end.products.map(p => p.id)).toEqual(['80', '81', '82', '83', '84']);
+    expect(await imagery.discover('Mars', source, { offset: first.nextOffset! })).toEqual(second);
+    expect(search).toHaveBeenCalledTimes(3);
+    imagery.dispose();
+  });
+
   it('discards provider discovery that finishes after the scene changes', async () => {
     const { imagery } = fixture();
     const search = deferred<{ id: string; title: string }[]>();

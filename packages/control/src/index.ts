@@ -98,4 +98,4 @@ export { findClosestApproach } from './closest-approach.js';
 export { guidanceExamples, guidanceOverview, ASK_AUTHORITY } from './ask-guidance.js';
 export type { AskExample, AskHelp, GuidanceScene, GuidancePair } from './ask-guidance.js';
 
-export type { ImageryBounds, ImageryDateSelection, ImageryMatrixChoice, ImageryTimeChoice, ImageryDiscovery, ImageryProduct, ImageryProvider, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from './imagery.js';
+export type { ImageryAdvertisedBounds, ImageryWmtsGrid, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImageryBounds, ImageryDateSelection, ImageryMatrixChoice, ImageryTimeChoice, ImageryDiscovery, ImageryProduct, ImageryProvider, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from './imagery.js';

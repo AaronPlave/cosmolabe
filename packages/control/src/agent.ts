@@ -511,7 +511,7 @@ const READ_TOOLS: readonly AgentDefinition[] = [
           required: ['body', 'frame', 'crs', 'matrixSet', 'radiusMeters', 'projection', 'units', 'axisOrder', 'longitudeConvention', 'latitudeConvention'],
           properties: {
             body: { type: 'string' }, frame: { type: 'string' }, crs: { type: 'string' }, matrixSet: { type: 'string' },
-            radiusMeters: { type: 'number' }, projection: { type: 'string', enum: ['geographic', 'equirectangular'] },
+            radiusMeters: { type: 'number' }, scaleReferenceRadiusMeters: { type: 'number' }, projection: { type: 'string', enum: ['geographic', 'equirectangular'] },
             units: { type: 'string', enum: ['degrees', 'metres'] },
             axisOrder: { type: 'string', enum: ['east-north', 'north-east'] },
             longitudeConvention: { type: 'string', enum: ['east-positive-180'] },
@@ -523,6 +523,7 @@ const READ_TOOLS: readonly AgentDefinition[] = [
         },
       } },
       query: { type: 'string' },
+      offset: { type: 'number', minimum: 0, description: 'Use nextOffset from the preceding page of the same search.' },
     } },
   },
   {
@@ -1311,12 +1312,12 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       if (name === 'discoverImagery' || name === 'addImagery') {
         try {
           if (name === 'discoverImagery') {
-            const result = await host.discoverImagery!(args.object as string, args.source as ImageryDiscovery, { query: args.query as string | undefined, signal: this.signal });
+            const result = await host.discoverImagery!(args.object as string, args.source as ImageryDiscovery, { query: args.query as string | undefined, offset: args.offset as number | undefined, limit: 8, signal: this.signal });
             const late = this.gate(def);
             if (late) return late;
             return { ok: true, summary: 'Advertised imagery choices. Tile access is checked on add.',
-              data: { products: result.products.slice(0, 8).map(product => ({ ...product, choices: product.choices.slice(0, 12) })),
-                more: result.more || result.products.length > 8 } };
+              data: { products: result.products.slice(0, 8).map(product => ({ ...product, choices: product.choices.slice(0, 8), advertisedBounds: product.advertisedBounds?.slice(0, 4), wmtsGrids: product.wmtsGrids?.slice(0, 8) })),
+                more: result.more, nextOffset: result.nextOffset, total: result.total } };
           }
           this.writing = true;
           const added = await VERBS.get(name)!.invoke(host, [args.object as string, args.json as string], this.signal) as ScriptImageryLayer;

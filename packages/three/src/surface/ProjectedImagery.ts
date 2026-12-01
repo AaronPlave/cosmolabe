@@ -22,6 +22,13 @@ import { blockBoundingSphere, parseImageryAddress, texelCenterDirection, type Im
 export type SourceProjection = 'geographic' | 'mercator';
 export type SourceLatitudeConvention = 'planetocentric' | 'geodetic';
 
+export interface SourceTileLimits {
+  minCol: number;
+  maxCol: number;
+  minRow: number;
+  maxRow: number;
+}
+
 export interface SourceMatrix {
   /** The source's own matrix identifier (XYZ zoom as a string, or a WMTS TileMatrix id). */
   id: string;
@@ -31,6 +38,7 @@ export interface SourceMatrix {
   rows: number;
   tileWidth: number;
   tileHeight: number;
+  limits?: SourceTileLimits;
   /** Top-left corner, projected degrees. */
   x0: number;
   y0: number;
@@ -39,13 +47,19 @@ export interface SourceMatrix {
   dy: number;
 }
 
+export function sourceTileAllowed(matrix: SourceMatrix, col: number, row: number): boolean {
+  const { limits } = matrix;
+  return col >= 0 && col < matrix.cols && row >= 0 && row < matrix.rows
+    && (!limits || (col >= limits.minCol && col <= limits.maxCol && row >= limits.minRow && row <= limits.maxRow));
+}
+
 export interface ProjectedSourceGrid {
   projection: SourceProjection;
   latitudeConvention: SourceLatitudeConvention;
   /** Coarse → fine. Matrices below `minMatrix` hold no data (regional/padded products). */
   matrices: SourceMatrix[];
   minMatrix: number;
-  /** Data bounds `[west, south, east, north]`, degrees in the source's latitude convention; null for global. */
+  /** Data bounds `[west, south, east, north]`, degrees in the source's latitude convention; null when unspecified. */
   bounds: readonly [number, number, number, number] | null;
 }
 
@@ -359,13 +373,19 @@ export function estimateSourceTiles(grid: ProjectedSourceGrid, a: ImageryAddress
     const [x, y] = sourcePosition(grid, matrix, lonLat);
     if (!Number.isFinite(x + y)) continue;
     const col = Math.floor((wrap ? ((x % wrap) + wrap) % wrap : x) / matrix.tileWidth), row = Math.floor(y / matrix.tileHeight);
-    tiles.add(`${col}/${row}`); minRow = Math.min(minRow, row); maxRow = Math.max(maxRow, row);
+    if (!matrix.limits || sourceTileAllowed(matrix, col, row)) tiles.add(`${col}/${row}`);
+    minRow = Math.min(minRow, row);
+    maxRow = Math.max(maxRow, row);
   }
   const pole = ([[0, 0, 1], [0, 0, -1]] as Vec3[]).some(d => {
     const t = cubeTileAt(d, a.level);
     return t.face === a.face && t.x === a.x && t.y === a.y;
   });
-  if (pole && Number.isFinite(minRow)) return Math.max(tiles.size, matrix.cols * (maxRow - minRow + 1));
+  if (pole && Number.isFinite(minRow)) {
+    const { minCol = 0, maxCol = matrix.cols - 1, minRow: first = 0, maxRow: last = matrix.rows - 1 } = matrix.limits ?? {};
+    const rows = Math.max(0, Math.min(maxRow, last) - Math.max(minRow, first) + 1);
+    return Math.max(tiles.size, (maxCol - minCol + 1) * rows);
+  }
   return tiles.size;
 }
 
@@ -418,7 +438,7 @@ function planAt(grid: ProjectedSourceGrid, a: ImageryAddress, opts: PlanOptions,
       let px = (lon - matrix.x0) / matrix.dx;
       if (wrap) px = ((px % wrap) + wrap) % wrap;
       const py = (matrix.y0 - Y) / matrix.dy;
-      if (py < 0 || py > pixelsY) { lx[k] = NaN; ly[k] = NaN; continue; }
+      if (py < 0 || py > pixelsY || (matrix.limits && !wrap && (px < 0 || px > matrix.cols * matrix.tileWidth))) { lx[k] = NaN; ly[k] = NaN; continue; }
       lx[k] = px; ly[k] = py;
     }
   }
@@ -439,7 +459,9 @@ function planAt(grid: ProjectedSourceGrid, a: ImageryAddress, opts: PlanOptions,
   const add = (gx: number, gy: number) => {
     if (gy < 0) gy = 0; else if (gy >= pixelsY) gy = pixelsY - 1;
     if (wrap) gx = ((gx % wrap) + wrap) % wrap; else if (gx < 0) gx = 0; else if (gx >= pixelsX) gx = pixelsX - 1;
-    const key = Math.floor(gy / matrix.tileHeight) * matrix.cols + Math.floor(gx / matrix.tileWidth);
+    const col = Math.floor(gx / matrix.tileWidth), row = Math.floor(gy / matrix.tileHeight);
+    if (!sourceTileAllowed(matrix, col, row)) return;
+    const key = row * matrix.cols + col;
     if (key !== last) { last = key; seen.add(key); }
   };
   const visit = (x: number, y: number) => {
@@ -509,7 +531,7 @@ export function sourcePosition(grid: ProjectedSourceGrid, matrix: SourceMatrix, 
   const wrap = wrapPixels(matrix);
   if (wrap) x = ((x % wrap) + wrap) % wrap;
   const row = (matrix.y0 - y) / matrix.dy;
-  if (row < 0 || row > matrix.rows * matrix.tileHeight) return [NaN, NaN];
+  if (row < 0 || row > matrix.rows * matrix.tileHeight || (matrix.limits && !wrap && (x < 0 || x > matrix.cols * matrix.tileWidth))) return [NaN, NaN];
   return [x, row];
 }
 
@@ -552,11 +574,12 @@ function resampleRows(plan: ReprojectionPlan, tile: (col: number, row: number) =
   const { span, matrix, samplesX, samplesY } = plan;
   const wrap = wrapPixels(matrix);
   const pixelsX = matrix.cols * matrix.tileWidth, pixelsY = matrix.rows * matrix.tileHeight;
-  const tw = matrix.tileWidth, th = matrix.tileHeight;
+  const { tileWidth: tw, tileHeight: th, limits } = matrix;
   // Tiles resolved once, row-major by (row, col) key. EMPTY: a declared gap or fully
   // transparent tile (zero alpha, still valid); null: missing or failed (invalid).
   const EMPTY = 'empty' as const;
   const tileAt = (col: number, row: number): DecodedSourceTile | typeof EMPTY | null => {
+    if (!sourceTileAllowed(matrix, col, row)) return EMPTY;
     const key = row * matrix.cols + col;
     let t = resolved.get(key);
     if (t === undefined) { const d = tile(col, row); t = !d ? null : !d.data ? EMPTY : d.width === tw && d.height === th ? d : scaled(d, tw, th); resolved.set(key, t); }
@@ -583,6 +606,8 @@ function resampleRows(plan: ReprojectionPlan, tile: (col: number, row: number) =
         const p = samplePosition(plan, i, j, (si + 0.5) / samplesX, (sj + 0.5) / samplesY, wrap);
         const x = p[0], y = p[1];
         if (!(x === x && y === y)) continue;
+        if (limits && (x < limits.minCol * tw || x >= (limits.maxCol + 1) * tw
+          || y < limits.minRow * th || y >= (limits.maxRow + 1) * th)) continue;
         const fx = x - 0.5, fy = y - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
         r = gr = b = al = 0;
         // Fast path: all four neighbours inside one decoded tile.
@@ -635,7 +660,7 @@ export function containingSourceTile(coarse: SourceMatrix, matrix: SourceMatrix,
   const top = (coarse.y0 - (matrix.y0 - row * matrix.tileHeight * matrix.dy)) / th, bottom = top + matrix.tileHeight * matrix.dy / th;
   const pc = Math.floor(left + ex), pr = Math.floor(top + ey);
   if (right - ex > pc + 1 || bottom - ey > pr + 1) return null;
-  if (pc < 0 || pr < 0 || pc >= coarse.cols || pr >= coarse.rows) return null;
+  if (!sourceTileAllowed(coarse, pc, pr)) return null;
   return { col: pc, row: pr };
 }
 

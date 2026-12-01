@@ -1,4 +1,4 @@
-import type { ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from './imagery.js';
+import type { ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImagerySelection, RuntimeImageryProvenance } from './imagery.js';
 import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates, ConfiguredEventQuery, ContinuousProfileConfiguration, EventQuery, GeometryEvent } from '@cosmolabe/core';
 import type { ViewStateV1 } from './view-state.js';
 import type { GridSettings } from './grid.js';
@@ -935,7 +935,7 @@ export interface ViewerControl {
   getSurfaceData?(body: string): ScriptSurfaceData | undefined;
   /** Independently managed imagery layers only; not a full surface inventory. */
   getImagery?(body: string): ScriptImagery | undefined;
-  discoverImagery?(body: string, source: ImageryDiscovery, opts?: ScriptSceneOptions & { query?: string; refresh?: boolean; signal?: ScriptCancelSignal }): Promise<{ products: ImageryProduct[]; more: boolean }>;
+  discoverImagery?(body: string, source: ImageryDiscovery, opts?: ScriptSceneOptions & ImageryDiscoveryOptions & { signal?: ScriptCancelSignal }): Promise<ImageryDiscoveryPage>;
   addImagery?(body: string, selection: ImagerySelection, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptImageryLayer>;
   removeImagery?(body: string, layer: string, opts?: ScriptSceneOptions): boolean;
   listImageryProviders?(): { id: string; label: string }[];

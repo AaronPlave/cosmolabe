@@ -1,4 +1,6 @@
 import { applyGraticuleToScene, type GraticuleUniforms } from './GraticuleShader.js';
+import { capabilitiesGrid } from './VirtualCubeImagery.js';
+import { sourceTileAllowed, type SourceMatrix } from './surface/ProjectedImagery.js';
 import { lunarProductFrame } from '@cosmolabe/core';
 
 import * as THREE from 'three';
@@ -514,6 +516,24 @@ type OverlayTiling = {
   getTilesInRange(minX: number, minY: number, maxX: number, maxY: number, level: number, normalized: boolean): number[];
 };
 type TileFetcher = { fetchItem(tokens: number[], signal?: AbortSignal): Promise<THREE.Texture> };
+
+/** Match the runtime WMTS source's tile addresses in the legacy region compositor. */
+function restrictWmtsOverlay(overlay: ImageryOverlay, matrices: SourceMatrix[]): void {
+  const { imageSource: source } = overlay as unknown as {
+    imageSource: { tiling: OverlayTiling; getUrl(x: number, y: number, level: number): string };
+  };
+  const tiling = source.tiling;
+  const range = tiling.getTilesInRange.bind(tiling);
+  tiling.getTilesInRange = (west, south, east, north, level, normalized) => {
+    const [minCol, minRow, maxCol, maxRow] = range(west, south, east, north, level, normalized);
+    const limits = matrices[level]?.limits;
+    return limits ? [Math.max(minCol, limits.minCol), Math.max(minRow, limits.minRow),
+      Math.min(maxCol, limits.maxCol), Math.min(maxRow, limits.maxRow)] : [minCol, minRow, maxCol, maxRow];
+  };
+  const url = source.getUrl.bind(source);
+  source.getUrl = (x, y, level) => matrices[level] && sourceTileAllowed(matrices[level], x, y)
+    ? url(x, y, level) : SKIP_TILE_DATA_URL;
+}
 
 /** Coarser levels tried in place of a source tile that fails. */
 /** The parts of a tile's bounding volume `tileInMainView` reads. */
@@ -2574,13 +2594,17 @@ export class TerrainManager {
           ...(layer.runtime && cfg.planetaryWmts ? {
             // The overlay operates on normalized east/north angles. Source CRS stays on the capabilities set.
             projection: 'CRS:84',
-            contentBoundingBox: cfg.bounds?.map(v => v * Math.PI / 180),
           } : {}),
+          ...(layer.runtime && cfg.bounds ? { contentBoundingBox: cfg.bounds.map(v => v * Math.PI / 180) } : {}),
           color: cfg.color ?? 0xffffff,
           opacity: layer.opacity,
           ...(date ? { dimensions: { [timeDimensionId(capabilities, cfg.layer)]: date } } : {}),
         } as unknown as ConstructorParameters<typeof WMTSTilesOverlay>[0]);
         if (cfg.minZoom != null) clampOverlayMinLevel(overlay, cfg.minZoom);
+        if (layer.runtime) {
+          const { grid } = capabilitiesGrid(capabilities, cfg, cfg.latitudeConvention ?? 'geodetic');
+          if (grid.matrices.some(matrix => matrix.limits)) restrictWmtsOverlay(overlay, grid.matrices);
+        }
       } else {
         // Runtime TMS uses an explicit standard grid with south-origin rows.
         overlay = layer.runtime
