@@ -2541,6 +2541,42 @@ export class TerrainManager {
       enableTileSplitting,
       resolution: this._overlayResolution,
     } as ConstructorParameters<typeof ImageOverlayPlugin>[0]);
+    const emptyLayer = { color: new THREE.Color(0xffffff), opacity: 0, alphaMask: 0, alphaInvert: 0, asIs: 0 };
+    const plugin = this.overlayPlugin as unknown as {
+      overlays: ImageryOverlay[];
+      meshParams: WeakMap<THREE.Mesh, {
+        layerMaps: { value: (THREE.Texture | null)[] };
+        layerInfo: { value: (ImageryOverlay | typeof emptyLayer)[] };
+      }>;
+      _updateLayers(tile: { engineData?: { scene?: THREE.Object3D } }): void;
+    };
+    const updateLayers = plugin._updateLayers.bind(plugin);
+    plugin._updateLayers = tile => {
+      // The upstream update only writes slots for overlays that cover a mesh.
+      // Clear slots first so an uncovered or removed overlay cannot leave a
+      // closed bitmap or a gap in the shader's uniform arrays.
+      tile.engineData?.scene?.traverse(mesh => {
+        if (!isMesh(mesh) || Array.isArray(mesh.material)) return;
+        const params = plugin.meshParams.get(mesh);
+        const material = mesh.material;
+        const defines = material?.defines;
+        if (!params || !defines) return;
+        params.layerMaps.value.length = plugin.overlays.length;
+        params.layerMaps.value.fill(null);
+        const info = params.layerInfo.value;
+        // The linked shader can still read its previous uniform layout.
+        // Leave formerly used struct slots valid and transparent.
+        info.length = Math.max(info.length, plugin.overlays.length);
+        info.fill(emptyLayer);
+        plugin.overlays.forEach((overlay, i) => { info[i] = overlay; });
+        if (defines.LAYER_COUNT) {
+          defines.LAYER_COUNT = 0;
+          material.needsUpdate = true;
+        }
+        for (let i = 0; i < plugin.overlays.length; i++) defines[`LAYER_${i}_EXISTS`] = 0;
+      });
+      updateLayers(tile);
+    };
     this.tiles.registerPlugin(this.overlayPlugin);
   }
 

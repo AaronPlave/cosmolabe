@@ -417,5 +417,6 @@ async function checkLimitedLegacyWmts(frame) {
   assert.ok(requests.length >= 3, 'the ellipsoid renderer also requested the permitted tile');
   assert.ok(requests.slice(1).every(request => request === `${root}/regional:mid/0/2.png`), requests.join('\n'));
   assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Moon', id), added.id), true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   console.log('Limited WMTS fixture drew over the legacy ellipsoid using only its permitted address');
 }
