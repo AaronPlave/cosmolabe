@@ -1722,14 +1722,13 @@ export class TerrainManager {
     if (this.drawCulling) this.cullToMainView();
     this.surfaceStyle?.update();
     if (this.cubeImagery) {
-      // Distance and frustum from the terrain camera (sane near/far, a wider
-      // field so imagery just outside the view is ready); texel size against
-      // the main camera's pixels.
+      // Terrain traversal also serves wider coverage and surface queries.
+      // Request imagery detail for the camera that actually draws it.
       this.tiles.group.updateWorldMatrix(true, false);
       const pixelAngle = 2 * Math.tan(THREE.MathUtils.degToRad(mainCam.fov) / 2) / Math.max(1, renderer.getDrawingBufferSize(_bufferSize).y);
       const useImagery = this.debugMode === 'none' || !!IMAGERY_DEBUG[this.debugMode];
       try {
-        this.cubeImagery.update(tc, this.tiles.group.matrixWorld, pixelAngle, renderer, useImagery);
+        this.cubeImagery.update(mainCam, this.tiles.group.matrixWorld, pixelAngle, renderer, useImagery);
       } catch (err) {
         // Imagery must never stop terrain streaming or the frame loop.
         this.warnOnce('cube-imagery-update', 'Terrain: cube imagery update failed', err);

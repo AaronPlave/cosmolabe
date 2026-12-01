@@ -702,6 +702,9 @@ export class CubeImageryLayer {
     const source = this.sources.find(s => s.info.id === id);
     if (!source?.info.runtime) return false;
     this.setLayerVisible(id, false);
+    for (const [key, entry] of this.entries) if (entry.source === source) {
+      this.releaseTexture(entry); this.entries.delete(key);
+    }
     source.virtual?.dispose();
     this.sources.splice(this.sources.indexOf(source), 1);
     const oldOrder = this.order.indexOf(source);
@@ -723,6 +726,13 @@ export class CubeImageryLayer {
     if (source.manifest) source.refinement = this.refinementFor(source);
     if (!visible) {
       for (const [key, entry] of this.entries) if (entry.source === source) {
+        if (entry.state === 'ready' && this.pages?.has(key)) {
+          // Keep resident pages in the existing LRU budget for a warm toggle.
+          // A hidden source no longer protects pages from other layers.
+          entry.refreshing?.abort(); entry.refreshing = null;
+          entry.replacement?.texture.dispose(); entry.replacement = null;
+          continue;
+        }
         entry.controller?.abort(); this.releaseTexture(entry); this.entries.delete(key);
       }
     }
@@ -970,11 +980,9 @@ export class CubeImageryLayer {
     const cameraKm: Vec3 = [_v.x / 1000, _v.y / 1000, _v.z / 1000];
     _frustum.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     _bodyFrustum.setFromProjectionMatrix(_m.multiply(tileSetMatrixWorld));
-    // The streaming camera's depth slab limits terrain traversal for numerical
-    // stability. It does not bound the render camera: selected terrain can
-    // remain visible beyond it (notably distant peaks from a surface view).
-    // Refine imagery on that drawn surface using the side planes and the
-    // conservative physical horizon, never the traversal near/far planes.
+    // Select imagery on the drawn surface using the camera's side planes and
+    // the physical horizon. The terrain traversal depth slab can exclude
+    // distant peaks that still draw.
     for (const frustum of [_frustum, _bodyFrustum]) {
       frustum.planes[4].constant = Infinity;
       frustum.planes[5].constant = Infinity;
@@ -1166,14 +1174,28 @@ export class CubeImageryLayer {
         u.asIs.value = imageryAsIsWeight(s.info.illumination, this.lightingMode, this.imageryLightingMode);
       }
     }
-    // Prioritize complete coarse feedback across all layers, followed by local
-    // sibling replacement. Order is deterministic even if downloads finish late.
-    const priority = (group: string[]) => {
-      const [sourceId, tileId] = group[0].split(':'), level = parseImageryAddress(tileId).level;
-      return level === 0 ? -1000 : (this.order.length - 1 - this.order.indexOf(this.sources.find(s => s.index === Number(sourceId))!)) * 100 + level;
+    // Establish coarse feedback first. Then prefer sibling groups that
+    // cover a large part of the view, with a modest preference for its centre.
+    // Clamp coarse bounds, which can contain the camera at low altitude.
+    const scores = new Map<string, number>();
+    const score = (id: string): number => {
+      const tileId = id.slice(id.indexOf(':') + 1);
+      const cached = scores.get(tileId);
+      if (cached !== undefined) return cached;
+      const address = parseImageryAddress(tileId);
+      if (address.level === 0) return 2;
+      const sphere = blockBoundingSphere(address, rangeFor(address));
+      _v.set(...sphere.centre).multiplyScalar(1000).applyMatrix4(tileSetMatrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      const distance = Math.max(_v.length(), Number.EPSILON);
+      const alignment = Math.max(0, -_v.z / distance);
+      const size = Math.min(1, sphere.radius * 1000 * scale / distance);
+      const value = size * size * (0.25 + 0.75 * alignment ** 8);
+      scores.set(tileId, value);
+      return value;
     };
-    groups.sort((a, b) => priority(a) - priority(b));
-    const queued = this.schedule(groups, protectedIds);
+    const prioritized = groups.map(ids => ({ ids, score: Math.max(...ids.map(score)) }));
+    prioritized.sort((a, b) => b.score - a.score);
+    const queued = this.schedule(prioritized.map(group => group.ids), protectedIds);
     queued.budgetLimited ||= this.gpuError !== null;
     for (const { source } of sourceFrames) if (source.info.view) source.info.view.cacheFull = queued.budgetLimited;
     const maxDisplayedLevel = Math.max(-1, ...Object.keys(displayed).map(Number));
@@ -1382,6 +1404,9 @@ export class CubeImageryLayer {
     for (const group of groups) {
       const missing = group.filter(id => !this.entries.has(id) || (this.entries.get(id)?.state === 'failed' && this.retryDue(this.entries.get(id)!)));
       if (!missing.length) continue;
+      // Reserve only groups that can start now. Groups that already started
+      // retain their remaining reservations across frames.
+      if (loading >= this.options.maxConcurrentRequests) break;
       // A failed sibling preserves its parent; don't repeatedly download the
       // remaining siblings of that failed replacement on every frame.
       if (group.some(id => this.entries.get(id)?.state === 'failed' && !this.retryDue(this.entries.get(id)!))) continue;

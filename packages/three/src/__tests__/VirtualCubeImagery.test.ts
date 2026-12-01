@@ -450,10 +450,13 @@ describe('mixed cube + virtual imagery stack', () => {
       s.release();
       await vi.waitFor(async () => {
         await frame();
-        expect(layer.imageryLayers.at(-1)).toMatchObject({ id: 'replacement', status: 'ok' });
+        expect(layer.imageryLayers.at(-1)).toMatchObject({ id: 'replacement', status: 'ok', view: { drawn: true } });
       });
       expect(order()).toEqual(['base', 'daily', 'top', 'replacement']);
       const stable = ['base', 'daily', 'top'];
+      expect(layer.setLayerVisible('replacement', false)).toBe(true);
+      await frame();
+      expect(layer.sampleAt([1, 0, 0]).at(-1)).toMatchObject({ id: 'replacement', enabled: 0 });
       expect(layer.removeLayer('replacement')).toBe(true);
       for (const id of ['again-1', 'again-2', 'again-3']) {
         await add(id);

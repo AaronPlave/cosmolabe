@@ -363,6 +363,8 @@ describe('CubeImageryLayer paged imagery', () => {
     for(let i=0;i<25;i++){tick();await new Promise(r=>setTimeout(r,0));}
     expect(l.sampleAt(southPole).every(x=>x.level>=3)).toBe(true);
     const geometry=mesh.geometry,material=mesh.material;
+    const prior = l.sampleAt(southPole).find(x => x.id === 'b');
+    const priorRequests = l.imageryLayers.find(x => x.id === 'b')!.requests;
     expect(l.setLayerVisible('b',false)).toBe(true);tick();expect(l.sampleAt(southPole).find(x=>x.id==='b')?.enabled).toBe(0);
     l.setLayerOpacity('a',.25);l.moveLayer('c',1);tick();
     expect(l.sampleAt(southPole).map(x=>x.id)).toEqual(['base','c','a','b']);
@@ -370,8 +372,11 @@ describe('CubeImageryLayer paged imagery', () => {
     expect(mesh.geometry).toBe(geometry);expect(mesh.material).toBe(material);
     const shader=compile(material as THREE.Material);expect(shader.fragmentShader).toContain('sampleValue.a * cubeLayer');
     expect(shader.uniforms.cubeLayer2_opacity.value).toBe(.25);
-    l.setLayerVisible('b',true);for(let i=0;i<25;i++){tick();await new Promise(r=>setTimeout(r,0));}
-    expect(l.sampleAt(southPole).find(x=>x.id==='b')?.enabled).toBe(1);l.dispose();
+    l.setLayerVisible('b', true);
+    tick();
+    expect(l.sampleAt(southPole).find(x => x.id === 'b')).toMatchObject({ enabled: 1, texture: prior?.texture });
+    expect(l.imageryLayers.find(x => x.id === 'b')!.requests).toBe(priorRequests);
+    l.dispose();
   });
   it('gives each source its own as-is weight, blended by its alpha beside its colour (#204)',async()=>{
     const layers=[{type:'cube' as const,id:'base',url:'http://base/imagery.json',illumination:'reflectance' as const},

@@ -40,25 +40,22 @@ describe('persistent imagery replacement hierarchy', () => {
     expect(parents.cover.filter(c => c.image.level === 1)).toHaveLength(1);
     expect(parents.cover.some(c => c.image.level === 0)).toBe(false);
   });
-  it('holds the visible refinement frontier until neighboring groups complete',()=>{
-    const deep=grandchildren.flatMap(imageryChildren), tree=new ImageryRefinement([...ids,...deep.map(cubeTileId)]);
-    const ready=new Set([root,...children].map(cubeTileId));
-    tree.update(deep,a=>ready.has(cubeTileId(a)),0);
-    // One spatial group gets two whole levels ahead of a delayed neighbor.
-    const fast=[...imageryChildren(children[0]),...imageryChildren(children[0]).flatMap(imageryChildren)];
-    fast.forEach(a=>ready.add(cubeTileId(a)));
-    for(let frame=1;frame<5;frame++){
-      const cut=tree.update(deep,a=>ready.has(cubeTileId(a)),frame);
-      expect(levels(cut)).toEqual([1]);
-      expect(cut.loading).toHaveLength(1);
-      expect(new Set(cut.loading[0].map(cubeTileId))).toEqual(new Set(grandchildren.map(cubeTileId)));
-    }
-    grandchildren.forEach(a=>ready.add(cubeTileId(a)));
-    expect(levels(tree.update(deep,a=>ready.has(cubeTileId(a)),5))).toEqual([2]);
-    // Fast grandchildren cannot run ahead while other level-three pages load.
-    expect(levels(tree.update(deep,a=>ready.has(cubeTileId(a)),6))).toEqual([2]);
-    deep.forEach(a=>ready.add(cubeTileId(a)));
-    expect(levels(tree.update(deep,a=>ready.has(cubeTileId(a)),7))).toEqual([3]);
+  it('refines a ready region while a separate sibling group waits', () => {
+    const deep = grandchildren.flatMap(imageryChildren);
+    const tree = new ImageryRefinement([...ids, ...deep.map(cubeTileId)]);
+    const ready = new Set([root, ...children].map(cubeTileId));
+    const tick = (frame: number) => tree.update(deep, a => ready.has(cubeTileId(a)), frame);
+    expect(tick(0).loading).toHaveLength(4);
+    const fast = imageryChildren(children[0]);
+    fast.forEach(a => ready.add(cubeTileId(a)));
+    const next = tick(1);
+    expect(next.loading).toHaveLength(7);
+    expect(next.loading).toContainEqual(imageryChildren(fast[0]));
+    expect(next.cover.filter(c => c.image.level === 2)).toHaveLength(4);
+    expect(next.cover.filter(c => c.image.level === 1)).toHaveLength(3);
+    imageryChildren(fast[0]).forEach(a => ready.add(cubeTileId(a)));
+    expect(tick(2).cover.filter(c => c.image.level === 3)).toHaveLength(4);
+    expect(tick(3).cover.filter(c => c.image.level === 1)).toHaveLength(3);
   });
   it('publishes no partial sibling group under every out-of-order completion', () => {
     const permutations = <T>(a: T[]): T[][] => a.length ? a.flatMap((x,i) => permutations(a.filter((_,j) => i!==j)).map(p => [x,...p])) : [[]];
@@ -81,8 +78,8 @@ describe('persistent imagery replacement hierarchy', () => {
     children.forEach(p=>ready.add(cubeTileId(p)));
     const b = tree.update(grandchildren, p=>ready.has(cubeTileId(p)), 2);
     expect(levels(b)).toEqual([1]);
-    expect(b.loading).toHaveLength(1);
-    expect(b.loading[0]).toHaveLength(16);
+    expect(b.loading).toHaveLength(4);
+    expect(b.loading.every(group => group.length === 4)).toBe(true);
     expect(b.loading.flat().every(p=>p.level===2)).toBe(true);
   });
   it('does not depend on terrain tile identities or their replacement', () => {
@@ -127,8 +124,8 @@ describe('persistent imagery replacement hierarchy', () => {
     const other = {...root,face:'px' as const}, otherChildren=imageryChildren(other);
     const tree = new ImageryRefinement([...ids,...[other,...otherChildren].map(cubeTileId)]);
     const frame = tree.update([...children,...otherChildren],a=>a.face==='py'||a.level===0,1);
-    expect(frame.cover.filter(c=>c.patch.face==='py').every(c=>c.image.face==='py'&&c.image.level===0)).toBe(true);
-    expect(frame.cover.filter(c=>c.patch.face==='px').every(c=>c.image.face==='px'&&c.image.level===0)).toBe(true);
+    expect(frame.cover.filter(c => c.patch.face === 'py').map(c => c.image)).toEqual(children);
+    expect(frame.cover.filter(c => c.patch.face === 'px').map(c => c.image)).toEqual([other]);
     const recovered=tree.update([...children,...otherChildren],()=>true,2);
     expect(recovered.cover.every(c=>c.patch.face===c.image.face&&c.image.level===1)).toBe(true);
   });
