@@ -206,6 +206,7 @@ jobs:
               - 'scripts/test-sun-gpu.mjs'
               - 'scripts/test-sun-viewer-gpu.mjs'
               - 'scripts/test-sun-terrain-gpu.mjs'
+              - 'scripts/test-observation-placement-gpu.mjs'
               - 'scripts/test-atmosphere-twilight-gpu.mjs'
               - 'scripts/test-site-mesh-depth-gpu.mjs'
               - 'scripts/test-surface-illumination-webgl.mjs'
@@ -332,6 +333,8 @@ jobs:
           node scripts/test-sun-viewer-gpu.mjs
           node scripts/test-sun-terrain-gpu.mjs
           node scripts/test-site-mesh-depth-gpu.mjs /tmp/site-mesh-depth
+      - name: Observation surface placement GPU regression
+        run: node scripts/test-observation-placement-gpu.mjs
       - name: Atmosphere twilight GPU regression
         run: node scripts/test-atmosphere-twilight-gpu.mjs
       - name: Physical Sun illumination of terrain tiles (#204)

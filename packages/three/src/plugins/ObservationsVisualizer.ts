@@ -67,9 +67,6 @@ import {
 import type { BodyVisualizer } from './BodyVisualizer.js';
 import type { RendererContext } from './RendererContext.js';
 
-/** Radial lift off the surface, as a fraction of the radius: enough to clear
- *  the globe under logarithmic depth without visibly floating. */
-const LIFT = 1.002;
 /** Most new footprints computed per frame, across every observation, so a long
  *  swath fills in over a few frames instead of stalling one... */
 const FOOTPRINTS_PER_FRAME = 24;
@@ -99,6 +96,7 @@ interface SensorSource {
   observer: string;
   fixref: string;
   method: string;
+  radii?: Vec3;
 }
 
 /**
@@ -237,16 +235,20 @@ export class ObservationsVisualizer implements BodyVisualizer {
       : new THREE.Color(1, 0.6, 0.1);
     const opacity = obs?.footprintOpacity ?? 0.5;
     const filled = obs?.fillInObservations === true;
-    // Filled *or* outlined, as in Cosmographia — never both. The fill mesh is
-    // built either way: it is what a click on the footprint hits.
+    const sensor = obs?.coverage.kind === 'sensor' ? this.resolveSensor(obs, obs.coverage.sensor, ctx) : null;
+    const reference = obs && (obs.coverage.kind !== 'sensor' || sensor?.radii)
+      ? ctx.universe.getBody(obs.target)?.radii : undefined;
+    // Filled or outlined, as in Cosmographia. Picking uses surface containment.
     const fill = new THREE.Mesh(
       new THREE.BufferGeometry(),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, visible: filled }),
     );
     const outline = new THREE.LineSegments(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color, transparent: true, opacity: Math.min(1, opacity * 1.6) }),
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: Math.min(1, opacity * 1.6), depthWrite: false }),
     );
+    applyFootprintDepth(fill.material, reference);
+    applyFootprintDepth(outline.material, reference);
     outline.visible = !filled;
     const leadFill = new THREE.Mesh(new THREE.BufferGeometry(), fill.material);
     const leadOutline = new THREE.LineSegments(new THREE.BufferGeometry(), outline.material);
@@ -254,7 +256,6 @@ export class ObservationsVisualizer implements BodyVisualizer {
     for (const m of [fill, outline, leadFill, leadOutline]) m.frustumCulled = false;
     group.add(fill, outline, leadFill, leadOutline);
 
-    const sensor = obs?.coverage.kind === 'sensor' ? this.resolveSensor(obs, obs.coverage.sensor, ctx) : null;
     let groups: GroupProgress[] = [];
     if (obs && sensor) {
       try {
@@ -398,17 +399,31 @@ export class ObservationsVisualizer implements BodyVisualizer {
     // The observer is the spacecraft carrying the sensor.
     const craftName = sensor.parentName ?? sensorName;
     const target = ctx.universe.getBody(obs.target);
+    const method = resolveSurfaceMethod(obs, target?.geometryData);
+    let radii: Vec3 | undefined;
+    if (method.trim().toUpperCase() === 'ELLIPSOID') {
+      radii = target?.radii;
+      const spice = ctx.universe.spiceInstance;
+      try {
+        // Tessellate on the physical reference used by sincpt. A catalog can
+        // supply different radii for the displayed model.
+        const id = target?.naifId ?? spice?.bodn2c(obs.target);
+        const shape = id != null ? spice?.bodvcd(id, 'RADII') : undefined;
+        if (shape?.length === 3 && shape.every(r => Number.isFinite(r) && r > 0)) radii = [shape[0]!, shape[1]!, shape[2]!];
+      } catch { /* Use the catalog reference if the radii are unavailable. */ }
+    }
     return {
       provider,
       fov,
       instrumentId: spiceId,
       observer: spiceName(ctx.universe.getBody(craftName), craftName),
       // The frame the target is drawn in: its SPICE rotation's own frame when
-      // it has one (MU69_FIXED for Arrokoth), else the IAU frame by name.
+      // it has one, else the IAU frame by name.
       fixref: (target?.rotation as { bodyFixedFrame?: string } | undefined)?.bodyFixedFrame ?? bodyFixedFrameName(obs.target),
       // An irregular target (a DSK) is a declaration on the target or the
       // observation, resolved here for every observation alike.
-      method: resolveSurfaceMethod(obs, target?.geometryData),
+      method,
+      radii,
     };
   }
 
@@ -463,7 +478,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
       const total = counts.reduce((sum, n) => sum + drawnCount(n, state.stride), 0);
       let done = 0;
       for (let gi = 0; gi < state.groups.length && !lines.overflowed && !tris.overflowed; gi++) {
-        done += addGroup(state.groups[gi]!, counts[gi]!, state.stride, lines, tris);
+        done += addGroup(state.groups[gi]!, counts[gi]!, state.stride, lines, tris, state.sensor?.radii);
       }
       if (!lines.overflowed && !tris.overflowed) {
         lines.writeTo(state.outline.geometry);
@@ -514,8 +529,8 @@ export class ObservationsVisualizer implements BodyVisualizer {
     const tris = new VertexBuffer(this.maxFill);
     state.leadPickShapes = [];
     if (lead) {
-      addFootprint(lead.fp, lines, tris);
-      addSwathStrip(lead.from, lead.fp, tris);
+      addFootprint(lead.fp, lines, tris, src.radii);
+      addSwathStrip(lead.from, lead.fp, tris, src.radii);
       const shape = hullShape([...hitsOf(lead.from), ...hitsOf(lead.fp)]);
       if (shape) state.leadPickShapes.push(shape);
     }
@@ -588,10 +603,61 @@ export class ObservationsVisualizer implements BodyVisualizer {
   }
 }
 
-// ── geometry helpers (body-fixed km in, lifted off the surface) ─────────────
+// ── geometry helpers (body-fixed km) ───────────────────────────────────────
 
-function lift(p: Vec3): Vec3 {
-  return [p[0] * LIFT, p[1] * LIFT, p[2] * LIFT];
+/** Replace the depth of a reference-surface chord with the depth of the
+ * same view ray on the display ellipsoid. Keep the physical vertex positions
+ * and screen coverage. DSK footprints keep their rasterized intercept depth.
+ */
+function applyFootprintDepth(material: THREE.Material, reference?: Vec3): void {
+  const radii = { value: new THREE.Vector3(...(reference ?? [1, 1, 1])) };
+  const eye = { value: new THREE.Vector3() };
+  const perspective = { value: false };
+  const projectionZ = { value: 0 };
+  material.onBeforeRender = (_renderer, _scene, camera, _geometry, object) => {
+    perspective.value = (camera as THREE.PerspectiveCamera).isPerspectiveCamera === true;
+    projectionZ.value = camera.projectionMatrix.elements[14] * 0.5;
+    if (reference && perspective.value) object.worldToLocal(camera.getWorldPosition(eye.value)).divide(radii.value);
+  };
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { observationRadii: radii, observationEye: eye,
+      observationPerspective: perspective, observationProjectionZ: projectionZ });
+    if (reference) {
+      shader.vertexShader = `uniform vec3 observationRadii; varying vec3 observationPoint;\n${shader.vertexShader}`
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nobservationPoint = position / observationRadii;');
+    }
+    shader.fragmentShader = `uniform bool observationPerspective; uniform float observationProjectionZ;
+      ${reference ? 'uniform vec3 observationEye; varying vec3 observationPoint;' : ''}\n${shader.fragmentShader}`
+      .replace('#include <logdepthbuf_fragment>', `
+        float observationDepth = gl_FragCoord.z;
+        if (observationPerspective) {
+          float viewDepth = 1.0 / gl_FragCoord.w;
+          ${reference ? `
+          vec3 toEye = observationEye - observationPoint;
+          float eyeDistance = length(toEye);
+          vec3 ray = toEye / max(eyeDistance, 1e-20);
+          float b = dot(observationPoint, ray);
+          float c = dot(observationPoint, observationPoint) - 1.0;
+          float discriminant = b * b - c;
+          if (dot(observationEye, observationEye) > 1.0 && discriminant >= 0.0) {
+            // Use the near-facing intersection only. The rational form avoids
+            // cancellation for a short correction on a nearly tangent chord.
+            if (b <= 0.0) discard;
+            float advance = max(0.0, -c / (b + sqrt(discriminant)));
+            viewDepth *= 1.0 - min(advance / eyeDistance, 0.999999);
+          }
+          ` : ''}
+          #if defined( USE_LOGARITHMIC_DEPTH_BUFFER )
+            observationDepth = log2(1.0 + viewDepth) * logDepthBufFC * 0.5;
+          #else
+            observationDepth += observationProjectionZ * (1.0 / viewDepth - gl_FragCoord.w);
+          #endif
+        }
+        // Two units of a 24-bit depth buffer for coplanar raster rounding.
+        gl_FragDepth = max(0.0, observationDepth - 2.0 / 16777216.0);
+      `);
+  };
+  material.customProgramCacheKey = () => reference ? 'observation-ellipsoid-depth' : 'observation-intercept-depth';
 }
 
 /**
@@ -627,35 +693,49 @@ class VertexBuffer {
 }
 
 function push(out: VertexBuffer, ...pts: Vec3[]): void {
-  for (const p of pts) {
-    const q = lift(p);
-    out.push(q[0], q[1], q[2]);
-  }
+  for (const p of pts) out.push(p[0], p[1], p[2]);
 }
 
 /** Most steps per edge when a fill triangle is laid on the surface. */
 const FILL_STEPS = 24;
-/** Longest edge, as a fraction of the radius, laid flat without subdividing:
- *  an edge sags L²/8R ≤ 0.0003 R and a triangle's centre about twice that,
- *  both well under the LIFT. */
+/** Longest edge as a fraction of the smallest reference radius. Subdivision
+ * limits errors in the projected boundary before the depth correction. */
 const FLAT_EDGE = 0.05;
 
-/**
- * A surface triangle, subdivided and pushed back out to the surface: each
- * interior point takes the radius interpolated from its corners. A flat
- * triangle across a footprint is a chord, and on a Titan-sized body a NAC
- * frame's chord sinks tens of km under the ground — the fill vanished into
- * the globe while its outline stayed visible.
- */
-function pushSurfaceTri(out: VertexBuffer, a: Vec3, b: Vec3, c: Vec3): void {
-  const ra = Math.hypot(...a);
-  const rb = Math.hypot(...b);
-  const rc = Math.hypot(...c);
-  // Subdivide only as much as the triangle's size needs: a NAC frame's fan
-  // on Titan is a few steps, a frame's worth of swath strip usually one.
-  const edge = Math.max(dist(a, b), dist(b, c), dist(c, a));
-  const n = Math.min(FILL_STEPS, Math.max(1, Math.ceil(edge / (FLAT_EDGE * Math.min(ra, rb, rc)))));
+function onReference(p: Vec3, radii: Vec3): Vec3 {
+  const r = Math.hypot(p[0] / radii[0], p[1] / radii[1], p[2] / radii[2]);
+  return r > 0 ? [p[0] / r, p[1] / r, p[2] / r] : p;
+}
+
+function edgeSteps(edge: number, radii: Vec3): number {
+  return Math.min(FILL_STEPS, Math.max(1, Math.ceil(edge / (FLAT_EDGE * Math.min(...radii)))));
+}
+
+function pushSurfaceLine(out: VertexBuffer, a: Vec3, b: Vec3, radii?: Vec3): void {
+  const n = radii ? edgeSteps(dist(a, b), radii) : 1;
+  let start = a;
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    const end = i === n ? b : onReference([
+      (1 - t) * a[0] + t * b[0], (1 - t) * a[1] + t * b[1], (1 - t) * a[2] + t * b[2],
+    ], radii!);
+    push(out, start, end);
+    start = end;
+  }
+}
+
+function pushSurfaceTri(out: VertexBuffer, a: Vec3, b: Vec3, c: Vec3, radii?: Vec3): void {
+  if (!radii) {
+    // An irregular body has no reference ellipsoid to place additional
+    // vertices on. Preserve the known intercepts and let terrain occlude it.
+    push(out, a, b, c);
+    return;
+  }
+  const n = edgeSteps(Math.max(dist(a, b), dist(b, c), dist(c, a)), radii);
   const at = (i: number, j: number): Vec3 => {
+    if (i === n) return b;
+    if (j === n) return c;
+    if (i === 0 && j === 0) return a;
     const wb = i / n;
     const wc = j / n;
     const wa = 1 - wb - wc;
@@ -664,9 +744,7 @@ function pushSurfaceTri(out: VertexBuffer, a: Vec3, b: Vec3, c: Vec3): void {
       wa * a[1] + wb * b[1] + wc * c[1],
       wa * a[2] + wb * b[2] + wc * c[2],
     ];
-    const len = Math.hypot(...p);
-    const r = wa * ra + wb * rb + wc * rc;
-    return len > 0 ? [(p[0] * r) / len, (p[1] * r) / len, (p[2] * r) / len] : p;
+    return onReference(p, radii);
   };
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n - i; j++) {
@@ -700,7 +778,7 @@ function drawnCount(n: number, stride: number): number {
  * between them exists: a gap is never bridged, at any stride. Stops as soon
  * as either buffer overflows, and returns how many samples it drew.
  */
-function addGroup(progress: GroupProgress, n: number, stride: number, lines: VertexBuffer, tris: VertexBuffer): number {
+function addGroup(progress: GroupProgress, n: number, stride: number, lines: VertexBuffer, tris: VertexBuffer, radii?: Vec3): number {
   const prints = progress.prints;
   const drawn: number[] = [];
   for (let i = 0; i < n; i += stride) drawn.push(i);
@@ -715,40 +793,44 @@ function addGroup(progress: GroupProgress, n: number, stride: number, lines: Ver
     const fp = prints[i];
     if (!fp) continue;
     if (!progress.swath) {
-      addFootprint(fp, lines, tris);
+      addFootprint(fp, lines, tris, radii);
       continue;
     }
     const prev = d > 0 && joined(drawn[d - 1]!, i) ? prints[drawn[d - 1]!]! : null;
     const next = d < drawn.length - 1 && joined(i, drawn[d + 1]!);
-    addFootprint(fp, lines, prev && next ? null : tris);
-    if (prev) addSwathStrip(prev, fp, tris);
+    addFootprint(fp, lines, prev && next ? null : tris, radii);
+    if (prev) addSwathStrip(prev, fp, tris, radii);
   }
   return drawn.length;
 }
 
 /** Outline and (with `tris`) fan fill of one footprint. Rays past the limb
  *  break the outline rather than bridging the gap with a chord. */
-function addFootprint(fp: Footprint, lines: VertexBuffer, tris: VertexBuffer | null): void {
+function addFootprint(fp: Footprint, lines: VertexBuffer, tris: VertexBuffer | null, radii?: Vec3): void {
   const b = fp.boundary;
   const hits = b.filter((p): p is Vec3 => p !== null);
   if (hits.length < 2) return;
   for (let i = 0; i < b.length; i++) {
     const p = b[i];
     const q = b[(i + 1) % b.length];
-    if (p && q) push(lines, p, q);
+    if (p && q) pushSurfaceLine(lines, p, q, radii);
   }
   if (!tris) return;
-  const centre = fp.boresight ?? centroid(hits);
+  let centre = fp.boresight;
+  if (!centre) {
+    centre = centroid(hits);
+    if (radii) centre = onReference(centre, radii);
+  }
   for (let i = 0; i < b.length; i++) {
     const p = b[i];
     const q = b[(i + 1) % b.length];
-    if (p && q) pushSurfaceTri(tris, centre, p, q);
+    if (p && q) pushSurfaceTri(tris, centre, p, q, radii);
   }
 }
 
 /** The ground swept between two consecutive footprints: each boundary edge
  *  joined to its successor, so a continuous group fills in as a swath. */
-function addSwathStrip(a: Footprint, b: Footprint, tris: VertexBuffer): void {
+function addSwathStrip(a: Footprint, b: Footprint, tris: VertexBuffer, radii?: Vec3): void {
   const n = Math.min(a.boundary.length, b.boundary.length);
   for (let i = 0; i < n; i++) {
     const a0 = a.boundary[i];
@@ -756,8 +838,8 @@ function addSwathStrip(a: Footprint, b: Footprint, tris: VertexBuffer): void {
     const b0 = b.boundary[i];
     const b1 = b.boundary[(i + 1) % n];
     if (a0 && a1 && b0 && b1) {
-      pushSurfaceTri(tris, a0, a1, b1);
-      pushSurfaceTri(tris, a0, b1, b0);
+      pushSurfaceTri(tris, a0, a1, b1, radii);
+      pushSurfaceTri(tris, a0, b1, b0, radii);
     }
   }
 }
@@ -791,11 +873,11 @@ function addPolygon(
   const surface = ([lon, lat]: LonLat) => lonLatToBodyFixed(lon, lat, radii);
 
   for (const ring of [outer, ...holes]) {
-    for (let i = 0; i < ring.length; i++) push(lines, surface(ring[i]!), surface(ring[(i + 1) % ring.length]!));
+    for (let i = 0; i < ring.length; i++) pushSurfaceLine(lines, surface(ring[i]!), surface(ring[(i + 1) % ring.length]!), radii);
   }
   const all = [outer, ...holes].flat();
   const faces = THREE.ShapeUtils.triangulateShape(outer.map(flat), holes.map((h) => h.map(flat)));
-  for (const [a, b, c] of faces) pushSurfaceTri(tris, surface(all[a]!), surface(all[b]!), surface(all[c]!));
+  for (const [a, b, c] of faces) pushSurfaceTri(tris, surface(all[a]!), surface(all[b]!), surface(all[c]!), radii);
 }
 
 function centroid(pts: Vec3[]): Vec3 {

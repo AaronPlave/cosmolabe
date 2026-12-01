@@ -3,8 +3,8 @@
  * Arrokoth (2014 MU69) low-poly DSK (`kernels/fixtures/mu69_lopoly.bds`),
  * with everything around it synthetic but made of real kernels — SPKs
  * written by CSPICE (spkw13) for the body, a camera 100 km off it and the
- * Sun, a text FK for the DSK segment's own frame (code 10111, read from the
- * segment descriptor), and a text IK for a small rectangular camera.
+ * Sun, a synthetic orientation for the DSK segment's own frame (code 10111,
+ * `IAU_ARROKOTH` in CSPICE N0067), and a text IK for a small camera.
  *
  * It exists so the DSK surface-intersection path can be exercised end to end
  * offline; the Rosetta/67P acceptance case of issue #28 needs mission kernels
@@ -23,18 +23,13 @@ export const CAMERA_CRAFT = -998;
 export const CAMERA = -998001;
 export const EPOCH = '2019-01-01T05:33:00';
 
-const FK = `KPL/FK
+const PCK = `KPL/PCK
 \\begindata
 NAIF_BODY_NAME += ( 'ARROKOTH', 'DSK_TEST_CRAFT' )
 NAIF_BODY_CODE += ( ${ARROKOTH}, ${CAMERA_CRAFT} )
-FRAME_MU69_FIXED      = 10111
-FRAME_10111_NAME      = 'MU69_FIXED'
-FRAME_10111_CLASS     = 4
-FRAME_10111_CLASS_ID  = 10111
-FRAME_10111_CENTER    = ${ARROKOTH}
-TKFRAME_10111_RELATIVE = 'J2000'
-TKFRAME_10111_SPEC     = 'MATRIX'
-TKFRAME_10111_MATRIX   = ( 1 0 0  0 1 0  0 0 1 )
+BODY${ARROKOTH}_POLE_RA  = ( 270.0 0.0 0.0 )
+BODY${ARROKOTH}_POLE_DEC = ( 90.0 0.0 0.0 )
+BODY${ARROKOTH}_PM       = ( 0.0 0.0 0.0 )
 BODY${ARROKOTH}_RADII  = ( 18.0 10.0 8.0 )
 \\begintext
 `;
@@ -82,7 +77,8 @@ export async function arrokothDskScene(): Promise<{ spice: SpiceInstance; et: nu
   const spice = (await createHeritageSpice()) as unknown as SpiceInstance;
   const furnish = (filename: string, data: Uint8Array) => spice.furnish({ type: 'buffer', data: ab(data), filename });
   await furnish('naif0012.tls', lsk);
-  await furnish('dsk-scene.tf', text(FK));
+  // Constant, J2000-aligned orientation for the independent plate oracle.
+  await furnish('dsk-scene.tpc', text(PCK));
   await furnish('dsk-scene.ti', text(IK));
   await furnish('mu69_lopoly.bds', new Uint8Array(readFileSync(join(FIXTURES, 'mu69_lopoly.bds'))));
   await furnish('dsk-scene.bsp', writer.readKernelBytes('dsk-scene.bsp'));

@@ -390,6 +390,12 @@ Cosmographia's own spelling, `{ "type": "DSK", "kernel": "..." }`, is accepted
 and means the same thing, so ESA's and NAIF's published Cosmographia
 configurations load unchanged.
 
+### `Observations` surface placement
+
+Computed footprints retain their body-fixed SPICE intercepts. Ellipsoid coverage is tessellated on its reference surface. The viewer corrects the depth of the rendered chords in perspective views while keeping the vertex coordinates fixed. DSK coverage uses straight segments and triangles between its intercepts. Relief between samples can occlude this geometry.
+
+Supplied longitude and latitude polygons, including holes, use the target's catalog reference ellipsoid. This represents reference-surface coverage. It supplies no terrain elevations.
+
 ### `TimeSwitched`
 
 One shape per time window, as in Cosmographia: a spacecraft whose configuration

@@ -115,7 +115,7 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
       for (let i = 0; i < frames; i++) vis.updateVisual(obj, body, et, [0, 0, 0], ctx);
       return { visible: obj.visible, fill: meshes[0], outline: meshes[1] };
     };
-    return { at, body, vis, obj };
+    return { at, body, vis, obj, radii: universe.getBody('Titan')!.radii! };
   }
 
   const vertexCount = (m: THREE.Object3D) =>
@@ -262,8 +262,10 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     const { gapped, calls } = withGap((et) => et < C0 + 29.5 * step);
     const s = scene({ sensor: 'ISS NAC', groups: steady, alongTrackDivisions: 39, sideDivisions: 4 }, gapped);
     const r = s.at(C1);
-    // The 10 samples after the gap, all drawn.
-    expect(vertexCount(r.outline)).toBe(10 * 32);
+    const validOnly = scene({ sensor: 'ISS NAC', alongTrackDivisions: 9, sideDivisions: 4,
+      groups: [{ startTime: C0 + 30 * step, endTime: C1, obsRate: 0 }] }).at(C1);
+    expect(vertexCount(r.outline)).toBeGreaterThan(0);
+    expect(vertexCount(r.outline)).toBe(vertexCount(validOnly.outline));
     // With the clock paused at C1 throughout: progress came from frames, not
     // from the clock moving. And failures are remembered: further frames at
     // the same instant call nothing.
@@ -276,8 +278,7 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     const step = (C1 - C0) / 9;
     const opts = { sensor: 'ISS NAC', alongTrackDivisions: 9, sideDivisions: 4, fillInObservations: true };
     const whole = scene({ ...opts, groups: steady }).at(C1);
-    // Every sample whole: 16 outline segments (32 vertices) each.
-    expect(vertexCount(whole.outline)).toBe(10 * 32);
+    expect(vertexCount(whole.outline)).toBeGreaterThan(10 * 32);
     // Samples 4 and 5 fail. What is drawn must be exactly the two runs on
     // either side drawn on their own — samples 0–3 and 6–9 at the same
     // instants — and nothing joining them.
@@ -286,7 +287,7 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     // Each drawn at its own end (after it, it is out of context and hidden).
     const before = scene({ ...opts, alongTrackDivisions: 3, groups: [{ startTime: C0, endTime: C0 + 3 * step, obsRate: 0 }] }).at(C0 + 3 * step);
     const after = scene({ ...opts, alongTrackDivisions: 3, groups: [{ startTime: C0 + 6 * step, endTime: C1, obsRate: 0 }] }).at(C1);
-    expect(vertexCount(gappy.outline)).toBe(8 * 32);
+    expect(vertexCount(gappy.outline)).toBeLessThan(vertexCount(whole.outline));
     expect(vertexCount(gappy.outline)).toBe(vertexCount(before.outline) + vertexCount(after.outline));
     expect(vertexCount(gappy.fill)).toBe(vertexCount(before.fill) + vertexCount(after.fill));
   });
@@ -409,26 +410,29 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     expect(vertexCount(r.outline)).toBeLessThanOrEqual(budget.maxLineVertices);
   });
 
-  it('every fill triangle sits above Titan, its centre included — not on a chord under it', () => {
-    const { fill } = scene({ sensor: 'ISS NAC', groups: groups(120), sideDivisions: 4, fillInObservations: true }).at(endEt);
-    const radius = spice.bodvcd(606, 'RADII')[0]!;
-    const pos = fill.geometry.getAttribute('position');
-    for (let i = 0; i < pos.count; i += 3) {
-      let x = 0, y = 0, z = 0;
-      for (let k = 0; k < 3; k++) { x += pos.getX(i + k) / 3; y += pos.getY(i + k) / 3; z += pos.getZ(i + k) / 3; }
-      expect(Math.hypot(x, y, z)).toBeGreaterThan(radius * 1.001);
-    }
-  });
-
-  it('every drawn vertex, fill included, sits just above Titan — not on a chord under it', () => {
+  it('computed orbital coverage tessellates on the SPICE surface with no radial lift', () => {
     const { outline, fill } = scene({ sensor: 'ISS NAC', groups: groups(120), sideDivisions: 4, fillInObservations: true }).at(endEt);
-    const radius = spice.bodvcd(606, 'RADII')[0]!;
+    const [a, b, c] = spice.bodvcd(606, 'RADII') as [number, number, number];
+    expect(vertexCount(fill)).toBeGreaterThan(vertexCount(outline) * 1.5);
     for (const m of [outline, fill]) {
       const pos = m.geometry.getAttribute('position');
       for (let i = 0; i < pos.count; i++) {
-        const r = Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i));
-        expect(r).toBeGreaterThan(radius * 1.001);
-        expect(r).toBeLessThan(radius * 1.003);
+        expect(Math.hypot(pos.getX(i) / a, pos.getY(i) / b, pos.getZ(i) / c)).toBeCloseTo(1, 6);
+      }
+    }
+  });
+
+  it('places a small supplied footprint on the catalog reference surface to within a metre', () => {
+    const ring = [[10, 5], [10.01, 5], [10.01, 5.01], [10, 5.01]];
+    const s = scene({ coverage: { kind: 'footprint', polygonLonLat: [ring] }, groups: groups(0) });
+    const { outline, fill } = s.at(startEt);
+    const [a, b, c] = s.radii;
+    for (const mesh of [outline, fill]) {
+      const pos = mesh.geometry.getAttribute('position');
+      expect(pos.count).toBeGreaterThan(0);
+      for (let i = 0; i < pos.count; i++) {
+        const norm = Math.hypot(pos.getX(i) / a, pos.getY(i) / b, pos.getZ(i) / c);
+        expect(Math.abs(norm - 1) * Math.max(a, b, c)).toBeLessThan(0.001);
       }
     }
   });
@@ -440,8 +444,8 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     expect(s.at(startEt - 1).visible).toBe(false);
     const { visible, outline, fill } = s.at(startEt);
     expect(visible).toBe(true);
-    // Both rings outlined (closing vertex dropped): 4 + 4 segments.
-    expect(vertexCount(outline)).toBe(8 * 2);
+    // Both rings outlined, with the long edges subdivided along the surface.
+    expect(vertexCount(outline)).toBeGreaterThan(8 * 2);
     // No fill triangle lies inside the hole.
     const pos = fill.geometry.getAttribute('position');
     expect(pos.count).toBeGreaterThan(0);
