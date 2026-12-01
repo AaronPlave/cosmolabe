@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hostExt } from './lib/host-extension.svelte';
   import { onMount, untrack } from 'svelte';
   import HomeScreen from './components/HomeScreen.svelte';
   import LoadingScreen from './components/LoadingScreen.svelte';
@@ -735,6 +736,15 @@
     </div>
   {/if}
 
+  {#if !loading && !catalogs.loadError && hostExt.notice}
+    <!-- The host's notice: only what needs the operator's attention, dismissible. -->
+    <div class="load-notice shell-surface pointer-events-auto absolute left-1/2 top-3 z-30 flex max-w-[min(32rem,calc(100cqw-2rem))] -translate-x-1/2 items-start gap-3 rounded-md border px-3 py-2 text-[12px] backdrop-blur-md"
+      class:text-text-secondary={hostExt.notice.tone === 'info'} data-tone={hostExt.notice.tone} role={hostExt.notice.tone === 'error' ? 'alert' : 'status'}>
+      <span class="min-w-0 break-words">{hostExt.notice.text}</span>
+      <button class="shrink-0 text-text-muted hover:text-text-primary" aria-label="Dismiss" onclick={() => (hostExt.notice = null)}>&times;</button>
+    </div>
+  {/if}
+
   {#if !uiHidden}
     <FaultToast />
   {/if}
@@ -825,6 +835,9 @@
   .cosmolabe-root {
     container-type: size;
   }
+  .load-notice[data-tone='warning'] { color: #e5b45c; }
+  .load-notice[data-tone='error'] { color: #ef7a7e; }
+  .load-notice[data-tone='success'] { color: #6fcf97; }
   .cosmolabe-embedded {
     contain: layout paint;
     outline: none;

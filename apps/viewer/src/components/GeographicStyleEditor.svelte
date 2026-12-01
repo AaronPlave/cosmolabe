@@ -62,7 +62,7 @@
     const rule = mode === 'number' ? geographicSequentialRule(layer, field) : geographicCategoricalRule(layer, field);
     if (rule) edit((s) => { s.rule = rule; });
   }
-  const shapes: GeographicPointShape[] = ['circle', 'square', 'diamond'];
+  const shapes: GeographicPointShape[] = ['circle', 'square', 'diamond', 'crosshair'];
 </script>
 
 <section class="appearance" aria-label="Style of {layer.name}">

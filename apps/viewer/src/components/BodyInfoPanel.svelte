@@ -5,6 +5,7 @@
   import type { StateAvailability } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
+  import { bodyInspected } from '../lib/inspection.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
 
@@ -254,7 +255,7 @@
   }
 </script>
 
-{#if vs.selectedBodyName}
+{#if vs.selectedBodyName && bodyInspected(vs.selectedBodyName)}
   <InstrumentPanel key="info" title={vs.selectedBodyName} width={320} onClose={() => selectBody(null)}>
     {#snippet actions()}
       <button

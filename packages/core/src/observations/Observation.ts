@@ -268,7 +268,8 @@ export function observationFromCosmographia(
       throw new ObservationError(`${where}: requestedRegion.polygonLonLat must be a ring of [lon, lat] (at least 3 vertices)`);
     }
     out.requestedRegion = {
-      polygonLonLat: readRing(ring as LonLat[], `${where}: requestedRegion`),
+      // A requested region may be partly resolved: its producer had no terrain under some vertices.
+      polygonLonLat: readRing(ring as LonLat[], `${where}: requestedRegion`, true),
       ...(typeof r.name === 'string' ? { name: r.name } : {}),
       ...(typeof r.label === 'string' ? { label: r.label } : {}),
     };
@@ -308,10 +309,10 @@ export function observationFromCosmographia(
   return out as unknown as Observation;
 }
 
-/** A ring's vertices, heights kept; all 2D or all 3D. */
-function readRing(r: readonly LonLat[], where: string): LonLat[] {
+/** A ring's vertices, heights kept; all 2D or all 3D, unless `mixed` (a requested region) allows some of each. */
+function readRing(r: readonly LonLat[], where: string, mixed = false): LonLat[] {
   const withHeight = r.filter((p) => typeof p[2] === 'number' && Number.isFinite(p[2])).length;
-  if (withHeight !== 0 && withHeight !== r.length) throw new ObservationError(`${where}: a ring's vertices must all have a height or none`);
+  if (!mixed && withHeight !== 0 && withHeight !== r.length) throw new ObservationError(`${where}: a ring's vertices must all have a height or none`);
   return r.map((p) => (withHeight ? [p[0], p[1], p[2]!] as const : [p[0], p[1]] as const));
 }
 

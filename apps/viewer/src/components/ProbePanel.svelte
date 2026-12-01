@@ -7,11 +7,12 @@
   import {
     coordinateDecimals, surfaceNavigable, describeDatum, describeSource, formatHeight, formatLatitude, formatLongitude, surfacePointToText,
   } from '@cosmolabe/three';
-  import { Copy, Check, Ruler, Navigation, Maximize } from 'lucide-svelte';
+  import { Copy, Check, Ruler, Navigation, Maximize, Crosshair } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import { vs, getRenderer, clearProbePin, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
   import { measureFromHere } from '../lib/spatial-measurements.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
+  import { actionsFor, disabledReason, runHostAction, surfacePointTarget } from '../lib/host-extension.svelte';
 
   interface Props {
     width?: number;
@@ -105,6 +106,13 @@
     <Button variant="secondary" size="sm" class="ui-control w-full {surfaceNavigable(point) ? 'mt-1.5' : 'mt-3'}" onclick={() => measureFromHere(point)}>
       <Ruler size={13} /> Measure from here
     </Button>
+    {#each actionsFor(surfacePointTarget(point)) as action (action.id)}
+      <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" disabled={!!disabledReason(action)}
+        title={disabledReason(action) ?? action.hint ?? ''} onclick={() => runHostAction(action.id, surfacePointTarget(point))}>
+        <Crosshair size={13} /> {action.label}
+      </Button>
+      {#if disabledReason(action)}<div class="mt-0.5 text-[11px] text-text-muted">{disabledReason(action)}</div>{/if}
+    {/each}
 
     <details class="mt-1.5">
       <summary class="cursor-pointer select-none text-text-muted hover:text-text-secondary">Details</summary>

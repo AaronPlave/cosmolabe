@@ -771,13 +771,6 @@ export class TerrainManager {
   private gateBodyWorldPos: THREE.Vector3 | null = null;
 
   /**
-   * Re-aim view-space shading state at `camera` for a pass of its own — the
-   * instrument view — and back at the main camera afterwards. The terminator
-   * gate of baked imagery reads the body centre in view space: left at the main
-   * camera's, another camera's pass computes every fragment's local "up" from
-   * the wrong origin and gates the baked imagery to its night floor (black).
-   */
-  /**
    * Refine the terrain around a second point (world/scene position), as it is
    * around the camera when the camera is near the surface: an instrument's
    * aperture low over the ground must not look out from inside a coarse tile
@@ -787,10 +780,34 @@ export class TerrainManager {
     this.detailAnchorWorld = world ? (this.detailAnchorWorld ?? new THREE.Vector3()).copy(world) : null;
   }
 
+  /**
+   * A second view the terrain is streamed for (an instrument camera, its image size in device pixels): its tiles and
+   * imagery are selected by its own screen-space error, as the main camera's are, so what it sees does not depend on
+   * where the main camera is looking. Read at each `update` (the previous frame's pose). Null clears it.
+   */
+  setDetailView(view: { camera: THREE.PerspectiveCamera; widthPx: number; heightPx: number } | null): void {
+    this.detailView = view;
+  }
+  private detailView: { camera: THREE.PerspectiveCamera; widthPx: number; heightPx: number } | null = null;
+  private detailCam: THREE.PerspectiveCamera | null = null;
+
+  /**
+   * Re-aim view-space shading state at `camera` for a pass of its own — the
+   * instrument view — and back at the main camera afterwards. The terminator
+   * gate of baked imagery and the terrain-shadow lookup read view space: left
+   * at the main camera's, another camera's pass gates baked imagery to its
+   * night floor (black) and looks every fragment's shadow up at the wrong place
+   * (shadows that move with the main camera). Another camera also gets its own
+   * shadow clipmap where `updateSolarShadow` built one for it.
+   */
   setViewCamera(camera: THREE.Camera): void {
-    if (!this.gateBodyWorldPos) return;
     camera.updateMatrixWorld();
-    this.updateTerminatorGate(camera, this.gateBodyWorldPos.clone());
+    if (this.gateBodyWorldPos) this.updateTerminatorGate(camera, this.gateBodyWorldPos.clone());
+    const own = this.instrumentSolarShadow, main = this.drawingSolarShadow;
+    if (!main) return;
+    const shadow = camera !== this.mainShadowCamera && own && own.uniforms.enabled.value > 0 ? own : main;
+    shadow.setViewCamera(camera);
+    this.syncSolarMaterialUniforms(shadow);
   }
 
   /** The scene's lighting mode, for the night floor of baked imagery and the Sun-less `flood` mode (#205). */
@@ -823,6 +840,11 @@ export class TerrainManager {
   private solarShadow: SolarShadowClipmap | null = null;
   private orbitalSolarShadow: SolarShadowClipmap | null = null;
   private drawingSolarShadow: SolarShadowClipmap | null = null;
+  /** The detail view's own clipmap (near levels, centred on what it sees); see `updateSolarShadow`. */
+  private instrumentSolarShadow: SolarShadowClipmap | null = null;
+  private solarSource: { source: ClipmapSource; config: SolarShadowConfig } | null = null;
+  private mainShadowCamera: THREE.Camera | null = null;
+  private solarDebug: SolarShadowDebugMode = 0;
   private solarMaterialUniforms: SolarShadowUniforms | undefined;
   private solarQuality: SolarShadowQuality = 'high';
   private floatLinear = false;
@@ -865,17 +887,17 @@ export class TerrainManager {
     };
     this.solarQuality = config.quality ?? 'high';
     this.solarShadow = new SolarShadowClipmap(source, config, this.floatLinear);
+    this.solarSource = { source, config };
     this.drawingSolarShadow = this.solarShadow;
-    this.solarMaterialUniforms = this.solarShadow.uniforms;
     const orbital = this.config.orbitalSolarShadows;
     if (this.cubeConfigured && orbital && orbital.maxAltitudeKm > this.solarShadow.maxAltitudeKm) {
       this.orbitalSolarShadow = new SolarShadowClipmap(source, {
         ...config, levels: [{ halfKm: orbital.halfKm, size: orbital.size }], maxAltitudeKm: orbital.maxAltitudeKm,
       }, this.floatLinear);
-      // Tile programs keep these uniform objects across altitude tiers.
-      this.solarMaterialUniforms = Object.fromEntries(Object.entries(this.solarShadow.uniforms)
-        .map(([name, u]) => [name, typeof u === 'boolean' ? u : { value: u.value }])) as unknown as SolarShadowUniforms;
     }
+    // Tile programs keep these uniform objects across altitude tiers and views; each pass copies its clipmap's in.
+    this.solarMaterialUniforms = Object.fromEntries(Object.entries(this.solarShadow.uniforms)
+      .map(([name, u]) => [name, typeof u === 'boolean' ? u : { value: u.value }])) as unknown as SolarShadowUniforms;
   }
 
   /**
@@ -888,6 +910,7 @@ export class TerrainManager {
     if (mode === null || mode === 'off') {
       if (mode === null) this.solarShadow?.setQuality(this.solarQuality);
       if (mode === null) this.orbitalSolarShadow?.setQuality(this.solarQuality);
+      if (mode === null) this.instrumentSolarShadow?.setQuality(this.solarQuality);
       this.setSolarShadowActive();
       return;
     }
@@ -898,6 +921,7 @@ export class TerrainManager {
     }
     this.solarShadow!.setQuality(mode);
     this.orbitalSolarShadow?.setQuality(mode);
+    this.instrumentSolarShadow?.setQuality(mode);
     this.setSolarShadowActive();
   }
 
@@ -916,8 +940,13 @@ export class TerrainManager {
     }));
   }
 
-  /** Every frame, after the camera is final: refresh the clipmap, its uniforms and (when stale) its horizon maps. */
-  updateSolarShadow(frame: SolarShadowFrame): void {
+  /**
+   * Every frame, after the camera is final: refresh the clipmap, its uniforms and (when stale) its horizon maps.
+   * `detail`, the detail view's frame (an instrument), refreshes that view's own near clipmap, centred on what it sees:
+   * the main view's is centred on the main camera's view and, far from it, holds the instrument's ground only at coarse
+   * levels or not at all, so the instrument's shadows would change with the main camera.
+   */
+  updateSolarShadow(frame: SolarShadowFrame, detail: SolarShadowFrame | null = null): void {
     if (!this.solarShadow) return;
     const near = this.solarShadow;
     const orbital = this.orbitalSolarShadow;
@@ -934,16 +963,31 @@ export class TerrainManager {
     const shadow = this.drawingSolarShadow!;
     shadow.update(frame);
     if (this.glRenderer) shadow.renderHorizons(this.glRenderer);
-    if (orbital) this.syncSolarMaterialUniforms();
+    this.mainShadowCamera = frame.camera;
+    if (detail) {
+      // ponytail: kept once made (≈4 MB at the default levels), so reopening an instrument view is instant.
+      const own = this.instrumentSolarShadow ??= this.createDetailSolarShadow();
+      own.update(detail);
+      if (this.glRenderer) own.renderHorizons(this.glRenderer);
+    } else if (this.instrumentSolarShadow) this.instrumentSolarShadow.uniforms.enabled.value = 0;
+    this.syncSolarMaterialUniforms(shadow);
+  }
+  private createDetailSolarShadow(): SolarShadowClipmap {
+    const own = new SolarShadowClipmap(this.solarSource!.source, this.solarSource!.config, this.floatLinear);
+    own.setQuality(this.solarShadow!.quality);
+    own.setDebug(this.solarDebug);
+    own.setActive(this.lightingModeAllowsShadow && this.solarShadowsOn);
+    return own;
   }
   private setSolarShadowActive(): void {
     const active = this.lightingModeAllowsShadow && this.solarShadowsOn;
     this.solarShadow?.setActive(active && this.drawingSolarShadow === this.solarShadow);
     this.orbitalSolarShadow?.setActive(active && this.drawingSolarShadow === this.orbitalSolarShadow);
+    this.instrumentSolarShadow?.setActive(active);
     if (!active && this.solarMaterialUniforms) this.solarMaterialUniforms.enabled.value = 0;
   }
-  private syncSolarMaterialUniforms(): void {
-    const from = this.drawingSolarShadow!.uniforms;
+  private syncSolarMaterialUniforms(clipmap: SolarShadowClipmap): void {
+    const from = clipmap.uniforms;
     for (const key of Object.keys(from) as (keyof SolarShadowUniforms)[]) {
       const source = from[key], dest = this.solarMaterialUniforms![key];
       if (typeof source !== 'boolean' && typeof dest !== 'boolean') (dest as { value: unknown }).value = source.value;
@@ -958,8 +1002,10 @@ export class TerrainManager {
   }
   get solarShadowStatus(): SolarShadowStatus | null { return this.drawingSolarShadow?.status ?? null; }
   setSolarShadowDebug(mode: SolarShadowDebugMode): void {
+    this.solarDebug = mode;
     this.solarShadow?.setDebug(mode);
     this.orbitalSolarShadow?.setDebug(mode);
+    this.instrumentSolarShadow?.setDebug(mode);
   }
   /** Imagery draped on the body ellipsoid, with no physical terrain. */
   get imageryOnly(): boolean { return this.isImageryOnly; }
@@ -1580,18 +1626,13 @@ export class TerrainManager {
     const sf = this.group.scale.x || 1e-6;
     const bodyRadiusSU = this.bodyRadiusKm * sf;
     const altAboveRefSphere = distToBody - bodyRadiusSU;
-    let terrainNear: number;
-    let terrainFar: number;
-    if (Math.abs(altAboveRefSphere) < bodyRadiusSU * 0.01) {
+    const slab = (dist: number): [number, number] => Math.abs(dist - bodyRadiusSU) < bodyRadiusSU * 0.01
       // Near surface: tight near/far for ground-level viewing.
       // 1m near, 50km far → ratio 5e4, within Float64 precision for SAT.
-      terrainNear = Math.max(1e-10, 0.001 * sf);
-      terrainFar = Math.max(50 * sf, 1e-4);
-    } else {
+      ? [Math.max(1e-10, 0.001 * sf), Math.max(50 * sf, 1e-4)]
       // Orbital: near = 0.1% of body distance, far = 100×. Ratio ≤ 1e5.
-      terrainNear = Math.max(1e-8, distToBody * 0.001);
-      terrainFar = Math.max(distToBody * 100, 1e-2);
-    }
+      : [Math.max(1e-8, dist * 0.001), Math.max(dist * 100, 1e-2)];
+    const [terrainNear, terrainFar] = slab(distToBody);
 
     // Terrain camera: mirrors main camera but with terrain-appropriate near/far.
     const mainCam = camera as THREE.PerspectiveCamera;
@@ -1703,6 +1744,24 @@ export class TerrainManager {
       }
     }
 
+    // The detail view (an instrument) streams what it sees at its own resolution: tiles refine where any camera wants.
+    const dv = this.detailView;
+    if (dv) {
+      const dc = this.detailCam ??= new THREE.PerspectiveCamera();
+      dv.camera.updateMatrixWorld();
+      dv.camera.matrixWorld.decompose(dc.position, dc.quaternion, dc.scale);
+      [dc.near, dc.far] = slab(bodyWorldPos ? dc.position.distanceTo(bodyWorldPos) : 0);
+      dc.fov = dv.camera.fov;
+      dc.aspect = dv.camera.aspect;
+      dc.updateProjectionMatrix();
+      dc.updateMatrixWorld();
+      this.tiles.setCamera(dc);
+      this.tiles.setResolution(dc, dv.widthPx, dv.heightPx);
+    } else if (this.detailCam) {
+      this.tiles.deleteCamera(this.detailCam);
+      this.detailCam = null;
+    }
+
     if (!this._pluginReady) return;
     const updateStart = performance.now();
     // The renderer and TilesFadePlugin see every scene as they left it.
@@ -1714,7 +1773,9 @@ export class TerrainManager {
       console.error('[Cosmolabe] tiles.update() crashed:', e);
       return;
     }
-    if (this.drawCulling) this.cullToMainView();
+    // Imagery is selected on drawn tiles: with a detail view, also on those the main view's cull would hide from it.
+    const cullAfterImagery = this.drawCulling && !!this.detailCam && !!this.cubeImagery;
+    if (this.drawCulling && !cullAfterImagery) this.cullToMainView();
     this.surfaceStyle?.update();
     if (this.cubeImagery) {
       // Distance and frustum from the terrain camera (sane near/far, a wider
@@ -1723,12 +1784,16 @@ export class TerrainManager {
       this.tiles.group.updateWorldMatrix(true, false);
       const pixelAngle = 2 * Math.tan(THREE.MathUtils.degToRad(mainCam.fov) / 2) / Math.max(1, renderer.getDrawingBufferSize(_bufferSize).y);
       const useImagery = this.debugMode === 'none' || !!IMAGERY_DEBUG[this.debugMode];
+      const dc = this.detailCam, extra = dc && dv
+        ? { camera: dc, pixelAngleRad: 2 * Math.tan(THREE.MathUtils.degToRad(dc.fov) / 2) / Math.max(1, dv.heightPx) } : null;
       try {
-        this.cubeImagery.update(tc, this.tiles.group.matrixWorld, pixelAngle, renderer, useImagery);
+        this.cubeImagery.update(tc, this.tiles.group.matrixWorld, pixelAngle, renderer, useImagery, extra);
       } catch (err) {
         // Imagery must never stop terrain streaming or the frame loop.
         this.warnOnce('cube-imagery-update', 'Terrain: cube imagery update failed', err);
         return;
+      } finally {
+        if (cullAfterImagery) this.cullToMainView();
       }
     }
     this.viewUpdateSucceeded = true;
@@ -2950,6 +3015,7 @@ export class TerrainManager {
     this.cube?.source.dispose();
     this.solarShadow?.dispose();
     this.orbitalSolarShadow?.dispose();
+    this.instrumentSolarShadow?.dispose();
     this.cubeImagery?.dispose();
     this.cubeScenes.clear();
     if (this.terrainCam) {

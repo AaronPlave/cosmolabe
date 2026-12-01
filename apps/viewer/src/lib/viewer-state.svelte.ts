@@ -6,6 +6,7 @@ import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
  * that exported $state is either never reassigned, or wrapped in an object
  * whose properties are mutated. We use the latter.
  */
+import { inspection } from './inspection.svelte';
 import {
   etToDate, geodeticToBodyFixed, navigationReference, resolveGeographicTarget, surfacePointTarget, surfaceViewPlacement, pointFrameRangeKm,
   withTerrainElevation, withoutTerrainCoverage, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
@@ -299,6 +300,9 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 /** Changes even when a replacement kernel set has the same file count. */
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
 export function selectBody(name: string | null) {
+  // Selecting what is already selected asks for its details (inspection.svelte.ts).
+  if (name === null || name !== vs.selectedBodyName) inspection.body = null;
+  else inspection.body = name;
   vs.selectedBodyName = name;
   emit('select', name);
 }

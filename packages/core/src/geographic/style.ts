@@ -13,7 +13,9 @@ import type { GeographicFeature, GeographicLayer, JsonValue } from './model.js';
  */
 export const GEOGRAPHIC_STYLE_VERSION = 1;
 
-export type GeographicPointShape = 'circle' | 'square' | 'diamond';
+/** `crosshair` is a reticle (ring and cross) for a target or destination, not a feature. */
+export type GeographicPointShape = 'circle' | 'square' | 'diamond' | 'crosshair';
+export const GEOGRAPHIC_POINT_SHAPES: readonly GeographicPointShape[] = ['circle', 'square', 'diamond', 'crosshair'];
 export type GeographicColorRamp = 'viridis' | 'magma' | 'blues' | 'reds';
 
 export interface GeographicPointStyle { color?: string; opacity?: number; sizePx?: number; shape?: GeographicPointShape; halo?: boolean }
@@ -181,11 +183,11 @@ export function validateGeographicLayerStyle(raw: unknown): { style: GeographicL
   style.opacity = num(raw.opacity, 'opacity', opacity);
   if (object(raw.point)) {
     const shape = raw.point.shape;
-    if (shape !== undefined && !['circle', 'square', 'diamond'].includes(String(shape))) warnings.push('point.shape must be circle, square or diamond');
+    if (shape !== undefined && !(GEOGRAPHIC_POINT_SHAPES as readonly string[]).includes(String(shape))) warnings.push('point.shape must be circle, square, diamond or crosshair');
     style.point = prune({
       color: color(raw.point.color, 'point.color'), opacity: num(raw.point.opacity, 'point.opacity', opacity),
       sizePx: num(raw.point.sizePx, 'point.sizePx', GEOGRAPHIC_STYLE_LIMITS.sizePx),
-      shape: ['circle', 'square', 'diamond'].includes(String(shape)) ? shape as GeographicPointShape : undefined,
+      shape: (GEOGRAPHIC_POINT_SHAPES as readonly string[]).includes(String(shape)) ? shape as GeographicPointShape : undefined,
       halo: bool(raw.point.halo, 'point.halo'),
     });
   }

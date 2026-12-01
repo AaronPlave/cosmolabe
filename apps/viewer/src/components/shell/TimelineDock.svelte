@@ -35,6 +35,7 @@
   import { activitySeries } from '../../lib/mission-activities';
   import AddProfile from './AddProfile.svelte';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
+  import { eventInspected } from '../../lib/inspection.svelte';
   import RangeControl from '../RangeControl.svelte';
   import { shell, setTimelineDepth, isToolOpen } from '../../lib/shell.svelte';
   import { formatDuration, inWindow } from '../../lib/scrubber-math';
@@ -406,7 +407,7 @@
   });
   const inspector = $derived.by(() => {
     const event = selectedEvent;
-    if (!event) return null;
+    if (!event || !eventInspected(event)) return null;
     // The compact Ask sheet needs its answer and input unobscured. Selection
     // remains intact; the activity inspector returns when the sheet is closed.
     if (compact && shell.activeSheet === 'ask' && isToolOpen('ask')) return null;

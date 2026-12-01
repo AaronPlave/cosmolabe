@@ -1,5 +1,5 @@
 import { Color, ShapeUtils, Vector2 } from 'three';
-import { geographicProjection, projectGeographic, projectGeographicRings, resolveGeographicStyle, wrapLon,
+import { GEOGRAPHIC_POINT_SHAPES, geographicProjection, projectGeographic, projectGeographicRings, resolveGeographicStyle, wrapLon,
   type BodyFixedPosition, type GeographicFeature, type GeographicLayer, type GeographicProjection, type GeographicXY,
   type ResolvedGeographicStyle } from '@cosmolabe/core';
 
@@ -43,7 +43,7 @@ function primitiveStyle(style: ResolvedGeographicStyle, role: VectorPrimitive['r
   const rgb = (hex: string) => new Color(hex).toArray() as [number, number, number];
   switch (role) {
     case 'point': return { color: rgb(style.point.color), opacity: style.point.opacity, size: style.point.sizePx / 2,
-      flags: (style.point.halo ? VECTOR_FLAG.halo : 0) + VECTOR_SHAPE_STEP * ['circle', 'square', 'diamond'].indexOf(style.point.shape) };
+      flags: (style.point.halo ? VECTOR_FLAG.halo : 0) + VECTOR_SHAPE_STEP * GEOGRAPHIC_POINT_SHAPES.indexOf(style.point.shape) };
     case 'line': return { color: rgb(style.line.color), opacity: style.line.opacity, size: style.line.widthPx / 2,
       flags: (style.line.dashed ? VECTOR_FLAG.dashed : 0) + (style.line.outline ? VECTOR_FLAG.halo : 0) };
     case 'fill': return { color: rgb(style.fill.color), opacity: style.fill.opacity, size: 0, flags: style.fill.hatch ? VECTOR_FLAG.hatch : 0 };

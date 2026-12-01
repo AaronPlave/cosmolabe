@@ -650,7 +650,10 @@ export class EventMarkers extends THREE.Object3D {
       // whole drawn path — its revealed lead included — so the next one can be
       // picked in 3D. Search results keep to the trail.
       const planned = !emphasized && marker.kind === 'mission-activity';
-      const range = (emphasized || planned) && leadVisibility ? leadVisibility.range : visibleRange;
+      // A planned activity drawn as the selection's context is placed wherever its vehicle's state is known —
+      // not only along the stretch of path drawn ahead now — so a whole survey shows from its first exposure on.
+      const range = planned && leadVisibility ? ([-Infinity, Infinity] as const)
+        : emphasized && leadVisibility ? leadVisibility.range : visibleRange;
       visual.visibleRange = range;
       const available = !this.options.sampleAvailable || visual.times.every(t => this.options.sampleAvailable!(t));
       if (!available) visual.framePositions = null;
@@ -713,9 +716,11 @@ export class EventMarkers extends THREE.Object3D {
         glyphUniforms(visual.sprites[i].material as THREE.SpriteMaterial).eventGlyphDpr.value = pixelRatio;
         const t = visual.times[sampleIndex];
         const historical = visibleRange !== null && t >= visibleRange[0] && t <= visibleRange[1];
-        const alpha = emphasized || planned
-          ? !leadVisibility || historical || leadVisibility.alphaAt(t) > 0 ? (planned ? 0.8 : 1) : 0
-          : trailAlphaAt(t) * (this.contextActive ? 0.35 : 1);
+        const onPath = !leadVisibility || historical || leadVisibility.alphaAt(t) > 0;
+        // Context beyond the drawn path is fainter, never absent.
+        const alpha = planned ? (onPath ? 0.8 : 0.5)
+          : emphasized ? (onPath ? 1 : 0)
+            : trailAlphaAt(t) * (this.contextActive ? 0.35 : 1);
         const inRange = visual.times[sampleIndex] >= clipStart && visual.times[sampleIndex] <= clipEnd;
         visual.spriteBaseOpacity[i] = inRange && visual.present[i] ? alpha : 0;
         // A collapsed interval keeps the anchor opacity of its hidden glyphs

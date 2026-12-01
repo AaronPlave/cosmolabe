@@ -348,6 +348,24 @@ export class SolarShadowClipmap {
   private active = true;
   private sceneToBody: { origin: THREE.Vector3; q: THREE.Quaternion; scale: number } | null = null;
 
+  private viewAim: { tf: TangentFrame; originWorld: THREE.Vector3; bodyToScene: THREE.Quaternion; scale: number } | null = null;
+
+  /**
+   * Express the anchor point and basis in `camera`'s view space (the shader reads fragments in view space). `update`
+   * aims at the frame's camera; a pass with another camera (the instrument view) must re-aim, then aim back: left at
+   * the main camera's, every fragment of that pass looks its shadow up at the wrong place, and the shadows it draws
+   * move whenever the main camera does.
+   */
+  setViewCamera(camera: THREE.Camera): void {
+    const a = this.viewAim;
+    if (!a) return;
+    const toView = _q.setFromRotationMatrix(camera.matrixWorld).invert();
+    const basisView = (v: V3) => _v.set(v[0], v[1], v[2]).applyQuaternion(a.bodyToScene).applyQuaternion(toView).multiplyScalar(1 / a.scale).toArray();
+    const e = basisView(a.tf.east), n = basisView(a.tf.north), up = basisView(a.tf.up);
+    this.uniforms.viewToTan.value.set(e[0], e[1], e[2], n[0], n[1], n[2], up[0], up[1], up[2]);
+    this.uniforms.originView.value.copy(a.originWorld).applyMatrix4(_inv.copy(camera.matrixWorld).invert());
+  }
+
   /** One frame: choose anchor and level centres, spend the build budget, refresh uniforms. */
   update(frame: SolarShadowFrame, nowMs = performance.now()): void {
     if (!this.active) { this.state = 'off'; this.uniforms.enabled.value = 0; return; }
@@ -562,15 +580,10 @@ export class SolarShadowClipmap {
     // Unknown relief within the source spacing (`SLOPE_UNCERTAINTY`) also could reach that much higher.
     u.hMax.value = Math.max(hMax, anyUnknown ? this.unknownReliefKm : -Infinity) + u.bias.value + SLOPE_UNCERTAINTY * cMax;
     u.enabled.value = valid.some(v => v > 0) ? 1 : 0;
-    // Anchor surface point and basis in the camera's view space, scaled to km.
     const scale = frame.scaleFactor;
-    const camQ = new THREE.Quaternion().setFromRotationMatrix(frame.camera.matrixWorld);
-    const toView = camQ.clone().invert();
-    const basisView = (v: V3) => new THREE.Vector3(v[0], v[1], v[2]).applyQuaternion(frame.bodyToScene).applyQuaternion(toView).multiplyScalar(1 / scale);
-    const e = basisView(tf.east), n = basisView(tf.north), up = basisView(tf.up);
-    u.viewToTan.value.set(e.x, e.y, e.z, n.x, n.y, n.z, up.x, up.y, up.z);
     const originWorld = new THREE.Vector3(tf.up[0], tf.up[1], tf.up[2]).multiplyScalar(rcKm * scale).applyQuaternion(frame.bodyToScene).add(frame.bodyPosition);
-    u.originView.value.copy(originWorld).applyMatrix4(_inv.copy(frame.camera.matrixWorld).invert());
+    this.viewAim = { tf, originWorld, bodyToScene: frame.bodyToScene.clone(), scale };
+    this.setViewCamera(frame.camera);
 
     // Sun at the anchor, in tangent axes.
     const dir = sunDirectionAt(originWorld, frame.sunPosition);

@@ -34,10 +34,17 @@ import { workspace, ALL_UI } from './lib/workspace.svelte';
 import { setSceneHooks, disposeSession, getSpice } from './lib/loader';
 import { createViewerControl } from './lib/viewer-control';
 import { emit, etToUtcString, extendTimelineBase, getRenderer, getSceneUniverse, onViewerEvent, setScrubberWindow, vs } from './lib/viewer-state.svelte';
+import { etToDate } from '@cosmolabe/core';
+
+const etToIsoZ = (et: number) => etToDate(et).toISOString();
 import { disposeAsk, setHostAskTransport } from './lib/ask/ask.svelte';
 import { createHttpTransport } from './lib/ask/http-transport';
 import { resetStores } from './lib/session.svelte';
 import { splitShadowCss } from './lib/embed-css';
+import { clearHostListeners, hostExt, onHostAction } from './lib/host-extension.svelte';
+import { applyHostLayers, clearHostLayers, removeHostLayers, replaceHostLayers, watchTimeWindow } from './lib/host-layers.svelte';
+import { closeTool, isToolOpen, openTool } from './lib/shell.svelte';
+import type { HostContextAction, HostToolSpec } from './embed-api';
 
 /** How often profiles resample while a host's mission state is changing. */
 const MISSION_STATE_RESAMPLE_MS = 1000;
@@ -55,7 +62,7 @@ class ActivityConflictError extends Error {
 }
 ActivityConflictError satisfies typeof Declared.ActivityConflictError;
 
-const EMBED_DEFAULT_UI: WorkspaceUi = { ...ALL_UI, catalogBrowser: false, homeScreen: false };
+const EMBED_DEFAULT_UI: WorkspaceUi = { ...ALL_UI, catalogBrowser: false, homeScreen: false, autoInspect: false };
 const HOST_OWNER = (owner: string) => `host:${owner}`;
 
 let active: CosmolabeViewer | null = null;
@@ -174,6 +181,26 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
       r.setIdleSensorsVisible(idleSensorsShown);
     };
     undo.push(onViewerEvent('load', () => { appliedSensors.clear(); applySensorStates(); }));
+    // Host planning layers are re-shown in every scene.
+    undo.push(onViewerEvent('load', () => applyHostLayers()), clearHostLayers, clearHostListeners);
+
+    // The native timeline's window, reported to the host when the operator
+    // changes it. A window the host set is not echoed back.
+    const windowListeners = new Set<(w: { start: string; end: string }) => void>();
+    let hostWindow: [number, number] | null = null;
+    let windowFrame = 0;
+    const stopWindowWatch = watchTimeWindow((min, max) => {
+      if (!windowListeners.size || !(max > min)) return;
+      if (hostWindow && Math.abs(hostWindow[0] - min) < 1e-3 && Math.abs(hostWindow[1] - max) < 1e-3) return;
+      hostWindow = null;
+      cancelAnimationFrame(windowFrame);
+      // One report per frame: a drag or a follow changes it continuously.
+      windowFrame = requestAnimationFrame(() => {
+        const w = { start: etToIsoZ(vs.scrubMin), end: etToIsoZ(vs.scrubMax) };
+        for (const listener of [...windowListeners]) listener(w);
+      });
+    });
+    undo.push(stopWindowWatch, () => cancelAnimationFrame(windowFrame));
     // Sources whose coverage grows (a live feed) grow the navigable timeline.
     // Views sampled from the state (profiles) resample at most once per interval:
     // a live feed changes it several times a second.
@@ -336,7 +363,38 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
         // The host's window is shown as given: the navigable range grows to include it, never shrinks.
         extendTimelineBase(s0, e0);
         setScrubberWindow(s0, e0);
+        hostWindow = [vs.scrubMin, vs.scrubMax];
       },
+      onTimeWindow: (listener) => {
+        live();
+        windowListeners.add(listener);
+        return () => { windowListeners.delete(listener); };
+      },
+      extensions: guarded({
+        setTool: (spec: HostToolSpec | null) => {
+          if (spec !== null && (typeof spec?.label !== 'string' || !Array.isArray(spec.sections))) throw new TypeError('setTool takes { label, sections } or null');
+          hostExt.tool = spec ? structuredClone(spec) : null;
+          if (!spec && isToolOpen('host')) closeTool('host');
+        },
+        openTool: () => openTool('host'),
+        closeTool: () => closeTool('host'),
+        isToolOpen: () => isToolOpen('host'),
+        setContextActions: (actions: readonly HostContextAction[]) => {
+          if (!Array.isArray(actions)) throw new TypeError('setContextActions takes a list');
+          for (const a of actions) {
+            if (typeof a?.id !== 'string' || typeof a.label !== 'string' || (a.on !== 'surface-point' && a.on !== 'feature')) {
+              throw new Error('each context action needs id, label and on: "surface-point" | "feature"');
+            }
+          }
+          hostExt.contextActions = structuredClone([...actions]);
+        },
+        setNotice: (notice) => { hostExt.notice = notice ? { tone: notice.tone, text: String(notice.text) } : null; },
+        onAction: (listener) => onHostAction(listener),
+      }),
+      layers: guarded({
+        replace: (owner, specs) => replaceHostLayers(owner, specs),
+        remove: (owner) => removeHostLayers(owner),
+      }),
       loadCatalog: async (catalog) => {
         live();
         const load = async (entry: string, name: string, fetcher?: (url: string) => Promise<CatalogJson>) => {
@@ -374,6 +432,10 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
         offObservationLoad();
         offObservationClick?.();
         observationListeners.clear();
+        windowListeners.clear();
+        stopWindowWatch();
+        clearHostListeners();
+        clearHostLayers();
         manager.dispose();
         // The scene first — renderer, WebGL context, workers, SPICE — then the
         // component tree, then every store back to its initial state, and the

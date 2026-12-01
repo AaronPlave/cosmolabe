@@ -86,7 +86,7 @@ describe('validating stored styles', () => {
       features: { a: { color: '#000000' } },
     });
     expect(warnings).toEqual(expect.arrayContaining([
-      'point.shape must be circle, square or diamond', 'point.halo must be true or false', 'line.color must be a #rrggbb colour',
+      'point.shape must be circle, square, diamond or crosshair', 'point.halo must be true or false', 'line.color must be a #rrggbb colour',
       'rule needs min ≤ max', 'features.b.color must be a #rrggbb colour',
     ]));
   });

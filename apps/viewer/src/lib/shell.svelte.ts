@@ -22,7 +22,8 @@
  *   touched most recently. It answers two questions with one list: which
  *   floating panel draws on top, and which surface Escape dismisses.
  */
-import { Globe, Radar, Settings, Bug, Ruler, Terminal, Layers, LandPlot, MapPin, Aperture, MessageCircleQuestionMark, Camera } from 'lucide-svelte';
+import { Globe, Radar, Settings, Bug, Ruler, Terminal, Layers, LandPlot, MapPin, Aperture, MessageCircleQuestionMark, Camera, ClipboardList, Crosshair, Satellite } from 'lucide-svelte';
+import { hostExt } from './host-extension.svelte';
 import { clampFloat, type FloatRect, type Viewport } from './panel-geometry';
 import { resettable } from './session.svelte';
 
@@ -42,7 +43,7 @@ export type IconComponent = typeof Globe;
  * interactive measurement returns as its own tool rather than as a second
  * analysis entry point beside the timeline.
  */
-export const TOOL_IDS = ['catalog', 'navigate', 'layers', 'planner', 'camera', 'events', 'measure', 'instrument', 'ask', 'script', 'display', 'debug'] as const;
+export const TOOL_IDS = ['catalog', 'navigate', 'layers', 'planner', 'host', 'camera', 'events', 'measure', 'instrument', 'ask', 'script', 'display', 'debug'] as const;
 
 export type ToolId = (typeof TOOL_IDS)[number];
 
@@ -100,6 +101,11 @@ export const TOOLS: readonly ToolDef[] = [
   // Authoring surface data plans (#250): opt-in, never opened by default, and
   // separate from Surface layers, which keeps everyday visibility and styling.
   { id: 'planner', label: 'Surface planner', icon: LandPlot, presentation: 'panel', dock: 'left', width: 380 },
+  // The embedding host's own planning tool (host-extension.svelte.ts): offered
+  // only while a host supplies one, named and drawn from its data.
+  { id: 'host', get label() { return hostExt.tool?.label ?? 'Host tool'; },
+    get icon() { const i = hostExt.tool?.icon; return i === 'target' ? Crosshair : i === 'satellite' ? Satellite : ClipboardList; },
+    presentation: 'panel', dock: 'left', width: 320, optional: true },
   // Camera state and controls (#224). Opening it changes nothing about the view; `M` still cycles modes.
   { id: 'camera', label: 'Camera', icon: Camera, presentation: 'panel', dock: 'right', width: 340 },
   { id: 'events',  label: 'Events',   icon: Radar,    presentation: 'panel',  dock: 'left',  width: 384 },
@@ -250,6 +256,7 @@ export function enableTool(id: ToolId) {
 
 /** Whether the rail, palette and shortcuts offer `id`. */
 export function isToolAvailable(id: ToolId): boolean {
+  if (id === 'host') return hostExt.tool !== null;
   return !toolDef(id).optional || shell.enabledTools.includes(id);
 }
 

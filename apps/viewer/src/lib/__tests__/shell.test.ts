@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { hostExt } from '../host-extension.svelte';
 import {
   TOOLS, PANEL_KEYS, shell, toolDef, isToolOpen, openTool, closeTool, toggleTool,
   closeAllTools, openToolsWith, setLayout, setTimelineDepth,
@@ -210,6 +211,7 @@ describe('dock layout', () => {
 
   it('sends each panel to exactly one dock, so two can never share a slot', () => {
     enableTool('ask');
+    hostExt.tool = { label: 'Mission planning', sections: [] }; // the host tool is offered only while a host supplies one
     for (const tool of TOOLS) openTool(tool.id);
     const left = openToolsWith('panel', 'left').map((t) => t.id);
     const right = openToolsWith('panel', 'right').map((t) => t.id);

@@ -1363,10 +1363,15 @@ export class UniverseRenderer {
     // An open instrument feed refines the terrain under its aperture too.
     const ivSensor = this.instrumentView?.active && this.instrumentView.sensorName ? this.sensorFrustums.get(this.instrumentView.sensorName) : undefined;
     const anchor = ivSensor?.present ? ivSensor.position : null;
+    // It streams and shadows what it sees as the main view does, from its last pose and image size.
+    const detailView = this.instrumentDetailView(anchor);
     for (const bm of this.bodyMeshes.values()) {
       if (bm.hasTerrain || bm.hasSurfaceTiles) {
         bm.updateMatrixWorld(true);
-        if (bm.hasTerrain) bm.setTerrainDetailAnchor(anchor);
+        if (bm.hasTerrain) {
+          bm.setTerrainDetailAnchor(anchor);
+          bm.setTerrainDetailView(detailView);
+        }
         const dist = bm.position.distanceTo(this.camera.position);
         const realSceneRadius = bm.displayRadius * this.scaleFactor;
         const screenPx = dist > 0 ? (realSceneRadius / dist) * canvasHeight / (2 * halfFovTan) : 1000;
@@ -1375,7 +1380,7 @@ export class UniverseRenderer {
           if (bm.followsImageryTime) bm.updateImageryTime(etToDate(et).getTime());
           bm.updateTerrain(this.camera, this.renderer, screenPx, null);
           bm.observeSurfaceView(this.camera, this.renderer, et);
-          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm);
+          if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm, detailView);
         }
         if (bm.hasSurfaceTiles) bm.updateSurfaceTiles(this.camera, this.renderer, screenPx);
       }
@@ -2247,9 +2252,16 @@ export class UniverseRenderer {
     events: readonly GeometryEvent[],
     selected: Pick<GeometryEvent, 'id' | 'queryId'> | null = null,
     selectedAnnotation = '',
+    /**
+     * The selection's context in time (e.g. the whole activity hierarchy it
+     * belongs to): its path is requested over this extent too, so markers of
+     * that context ahead of now are placed, not revealed as time advances.
+     */
+    selectionExtent: readonly [number, number] | null = null,
   ): void {
     this._eventObservedEt = null;
     this._selectedEvent = selected;
+    this._selectionExtent = selected ? selectionExtent : null;
     this._selectedEventAnnotation = selected ? selectedAnnotation : '';
     for (const { markers } of this.eventMarkerGroups.values()) {
       markers.removeFromParent();
@@ -2337,8 +2349,16 @@ export class UniverseRenderer {
       visibleGlyphs += visible.glyphs; visibleSpans += visible.spans;
     }
     const observedEt = this._eventObservedView === this.viewObservationSignature() && !this.instrumentView?.fullScreen ? this._eventObservedEt : null;
+    // Every event drawn with the selection (its context, e.g. an activity's whole hierarchy), and how many of
+    // those have a glyph on screen now.
+    let contextEvents = 0, contextGlyphs = 0;
+    for (const group of this.eventMarkerGroups.values()) {
+      contextEvents += group.events.length;
+      for (const e of group.events) if (group.markers.visibilityFor(e.id, e.queryId).glyphs > 0) contextGlyphs++;
+    }
     return { observedEt, selected: selected ? { query: selected.queryId, id: selected.id } : null,
       markerGroups, visibleGlyphs: observedEt === null ? 0 : visibleGlyphs, visibleSpans: observedEt === null ? 0 : visibleSpans,
+      contextEvents, contextGlyphs: observedEt === null ? 0 : contextGlyphs,
       occultationVisible: observedEt !== null && !!this._occultationGeometry?.visible };
   }
 
@@ -2363,6 +2383,7 @@ export class UniverseRenderer {
   /** Lead request keys owned by event preview and selection. */
   static readonly EVENT_PREVIEW_LEAD = 'event-preview';
   static readonly EVENT_SELECTION_LEAD = 'event-selection';
+  private _selectionExtent: readonly [number, number] | null = null;
 
   /**
    * Colors event spans on their lines, and asks those same lines for enough
@@ -2386,10 +2407,18 @@ export class UniverseRenderer {
       const context = eventLeadRequest(owner?.events ?? [], ref);
       return context ? { ...context, policy: { ...EVENT_LEAD_POLICY, maxContinuous: 0 } } : null;
     };
+    const extent = this._selectionExtent;
+    const withExtent = (line: TrajectoryLine, request: LeadRequest | null): LeadRequest | null => {
+      if (!request?.target || !extent || !groups.some((group) => group.line === line)) return request;
+      const [lo, hi] = line.timeBounds();
+      const start = Math.max(Math.min(request.target.start, extent[0]), lo);
+      const end = Math.min(Math.max(request.target.end, extent[1]), hi);
+      return end >= start ? { ...request, target: { start, end } } : request;
+    };
     for (const line of this.trajectoryLines.values()) {
       line.setEventContext(contextActive);
       line.setLeadRequest(UniverseRenderer.EVENT_PREVIEW_LEAD, requestFor(line, this._eventPreview));
-      line.setLeadRequest(UniverseRenderer.EVENT_SELECTION_LEAD, requestFor(line, this._selectedEvent));
+      line.setLeadRequest(UniverseRenderer.EVENT_SELECTION_LEAD, withExtent(line, requestFor(line, this._selectedEvent)));
     }
     for (const { line, markers, events } of this.eventMarkerGroups.values()) {
       markers.setContextActive(contextActive);
@@ -3086,11 +3115,13 @@ export class UniverseRenderer {
    * Once a sensor has intervals, its FOV is drawn only while it is
    * `acquiring` — or while it is being inspected (its instrument view is open,
    * or it is the selected body), or `setIdleSensorsVisible(true)`. A time no
-   * interval covers is `unknown`, never taken as acquiring. Null (or an empty
-   * list) returns the sensor to the catalog behaviour: always drawn.
+   * interval covers is `unknown`, never taken as acquiring. An empty list
+   * keeps the sensor host-managed with its state unknown throughout (the host
+   * has no evidence it is acquiring); only null returns it to the catalog
+   * behaviour: always drawn.
    */
   setSensorActivity(sensorName: string, intervals: readonly SensorActivityInterval[] | null): void {
-    if (intervals?.length) this._sensorActivity.set(sensorName, [...intervals].sort((a, b) => a.startEt - b.startEt));
+    if (intervals) this._sensorActivity.set(sensorName, [...intervals].sort((a, b) => a.startEt - b.startEt));
     else this._sensorActivity.delete(sensorName);
   }
 
@@ -3797,15 +3828,31 @@ export class UniverseRenderer {
 
   private readonly _shadowQuat = new THREE.Quaternion();
 
-  /** #205: refresh a body's terrain-shadow clipmap around what the camera is looking at. */
-  private updateTerrainSolarShadow(bm: BodyMesh): void {
+  /** The instrument view as terrain streaming and shadows see it, once it has been pointed and laid out; else null. */
+  private instrumentDetailView(anchor: THREE.Vector3 | null): { camera: THREE.PerspectiveCamera; widthPx: number; heightPx: number } | null {
+    const iv = this.instrumentView, size = iv?.imageSize;
+    if (!anchor || !iv || !size || iv.pointing === 'none' || iv.pointing === 'unavailable') return null;
+    const pr = this.renderer.getPixelRatio();
+    return { camera: iv.camera, widthPx: Math.max(1, size.w * pr), heightPx: Math.max(1, size.h * pr) };
+  }
+
+  /**
+   * #205: refresh a body's terrain-shadow clipmap around what the camera is looking at, and the instrument view's own
+   * clipmap around what it looks at.
+   */
+  private updateTerrainSolarShadow(bm: BodyMesh, detailView: { camera: THREE.PerspectiveCamera } | null): void {
     const sun = this.bodyMeshes.get('Sun');
     if (!sun || sun === bm) return;
     this.camera.updateMatrixWorld();
-    bm.updateSolarShadow({
-      camera: this.camera, bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
-      sunPosition: sun.position, scaleFactor: this.scaleFactor, focus: this.terrainShadowFocus(bm),
-    });
+    const common = {
+      bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat), sunPosition: sun.position, scaleFactor: this.scaleFactor,
+    };
+    const ic = detailView?.camera;
+    ic?.updateMatrixWorld();
+    bm.updateSolarShadow(
+      { ...common, camera: this.camera, focus: this.terrainShadowFocus(bm, this.camera, this.cameraController.controls.target) },
+      ic ? { ...common, camera: ic, focus: this.terrainShadowFocus(bm, ic, null) } : null,
+    );
   }
 
   /**
@@ -3814,18 +3861,17 @@ export class UniverseRenderer {
    * ~75° keeps its target at the centre, and a grazing view or a far target cannot pull the fine levels away from the
    * terrain in front of the camera (a ground point's level texel stays within ~5/128 of its distance from the camera).
    */
-  private terrainShadowFocus(bm: BodyMesh): THREE.Vector3 {
-    const centre = bm.position, cam = this.camera.position, R = bm.displayRadius * this.scaleFactor;
+  private terrainShadowFocus(bm: BodyMesh, camera: THREE.Camera, target: THREE.Vector3 | null): THREE.Vector3 {
+    const centre = bm.position, cam = camera.position, R = bm.displayRadius * this.scaleFactor;
     const up = cam.clone().sub(centre);
     const altitude = up.length() - R;
     up.normalize();
     const nadir = centre.clone().addScaledVector(up, R);
     if (!(altitude > 0)) return nadir;
-    const target = this.cameraController.controls.target;
-    const targetR = target.distanceTo(centre);
-    let look: THREE.Vector3 | null = targetR > 0.8 * R && targetR < 1.2 * R ? target.clone() : null;
+    const targetR = target ? target.distanceTo(centre) : 0;
+    let look: THREE.Vector3 | null = target && targetR > 0.8 * R && targetR < 1.2 * R ? target.clone() : null;
     if (!look) {
-      const ray = new THREE.Ray(cam.clone(), this.camera.getWorldDirection(new THREE.Vector3()));
+      const ray = new THREE.Ray(cam.clone(), camera.getWorldDirection(new THREE.Vector3()));
       look = ray.intersectSphere(new THREE.Sphere(centre, R), new THREE.Vector3());
     }
     if (!look) return nadir;

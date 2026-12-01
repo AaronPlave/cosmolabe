@@ -1029,7 +1029,9 @@ export interface ScriptEventVisualization {
   scene: number | null; selected: ScriptEventReference | null;
   et: number; playing: boolean; selectedObject: string | null; highlightedBodies: string[];
   timeline: { min: number; max: number; selectedInResults: boolean; selectedInVisibleLane: boolean };
-  renderer: { observedEt: number | null; selected: { query: string; id: string } | null; markerGroups: number; visibleGlyphs: number; visibleSpans: number; occultationVisible: boolean } | null;
+  renderer: { observedEt: number | null; selected: { query: string; id: string } | null; markerGroups: number; visibleGlyphs: number; visibleSpans: number; occultationVisible: boolean;
+    /** Events drawn with the selection (its context), and how many have a glyph on screen. */
+    contextEvents?: number; contextGlyphs?: number } | null;
   status: 'observed' | 'partial'; limitations: string[];
 }
 export interface ScriptEventFocusReceipt {

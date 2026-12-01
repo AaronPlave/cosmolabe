@@ -18,6 +18,13 @@ export interface WorkspaceUi {
   homeScreen: boolean;
   /** Keyboard shortcuts while the workspace has focus. */
   shortcuts: boolean;
+  /**
+   * Open an inspector (body details, the selected event's card and callout)
+   * whenever something is selected. Off: selection only highlights, and
+   * details open when asked for (selecting the same thing again, or the
+   * context menu's Details). On in the standalone app, off when embedded.
+   */
+  autoInspect: boolean;
 }
 
 export interface MountOptions {
@@ -109,6 +116,7 @@ export interface HostObservationSpec {
 export interface HostSensorStateSpec {
   /** The catalog's Sensor body name. */
   sensor: string;
+  /** May be empty: the sensor is then host-managed with its state unknown (not acquiring) throughout. */
   intervals: readonly { start: string | number; end: string | number; state: 'off' | 'standby' | 'acquiring' }[];
 }
 
@@ -153,6 +161,117 @@ export interface HostObservations {
   onSelect(listener: (pick: HostObservationPick) => void): () => void;
 }
 
+/**
+ * What a host action was used on: the host's tool itself, a surface point
+ * (planetocentric latitude, east longitude in [-180, 180), from the point's
+ * body-fixed position in `frame`), or a shape (its geometry as GeoJSON
+ * coordinates, `[lon, lat]` degrees normalized to north/east and [-180, 180)
+ * on the layer's `datum`, which the host should check rather than assume).
+ */
+export type HostActionTarget =
+  | { kind: 'tool' }
+  | { kind: 'surface-point'; body: string; frame: string | null; latDeg: number; lonDeg: number; bodyFixedKm: readonly [number, number, number] }
+  | {
+    kind: 'feature'; body: string; frame: string; layerId: string; featureId: string; name: string;
+    geometry: { type: string; coordinates: unknown };
+    datum: { kind: 'sphere'; radiusKm: number } | { kind: 'ellipsoid'; radiiKm: readonly [number, number, number] };
+    properties: Record<string, unknown>;
+  };
+
+export interface HostActionEvent {
+  /** The action's, field's or toggle's id. */
+  action: string;
+  target: HostActionTarget;
+  /** A field's new text, or a toggle's new state. */
+  value?: string | boolean;
+}
+
+/** A button. `disabled` as a string says why. `draw` starts the workspace's own drawing tool on `body` instead of calling the host. */
+export interface HostAction {
+  id: string;
+  label: string;
+  hint?: string;
+  primary?: boolean;
+  disabled?: boolean | string;
+  draw?: 'polygon' | 'point';
+  body?: string;
+}
+
+export interface HostToolSection {
+  title?: string;
+  /** Label/value pairs. */
+  rows?: readonly (readonly [string, string])[];
+  notes?: readonly HostNotice[];
+  fields?: readonly { id: string; label: string; type: 'text' | 'number' | 'datetime'; value: string; hint?: string; disabled?: boolean }[];
+  toggles?: readonly { id: string; label: string; checked: boolean; hint?: string }[];
+  /** A list, each entry with its own actions (e.g. staged targets). */
+  items?: readonly { id: string; label: string; detail?: string; tone?: HostNotice['tone'] | 'success'; actions?: readonly HostAction[] }[];
+  actions?: readonly HostAction[];
+}
+
+/** The host's tool: one rail entry and panel, closed until the operator opens it. */
+export interface HostToolSpec {
+  label: string;
+  icon?: 'plan' | 'target' | 'satellite';
+  sections: readonly HostToolSection[];
+}
+
+/** An action offered on a surface point (context menu, point probe) or a selected shape (its callout). */
+export interface HostContextAction {
+  id: string;
+  label: string;
+  hint?: string;
+  on: 'surface-point' | 'feature';
+  /** For shapes: the geometry types it takes (any when absent). */
+  geometry?: readonly ('Point' | 'MultiPoint' | 'LineString' | 'MultiLineString' | 'Polygon' | 'MultiPolygon')[];
+  /** Only on this body. */
+  body?: string;
+  disabled?: boolean | string;
+}
+
+/** A brief message over the scene, for what needs the operator's attention. */
+export interface HostNotice {
+  tone: 'info' | 'warning' | 'error' | 'success';
+  text: string;
+}
+
+/** Host UI drawn in the workspace's own chrome; see `lib/host-extension.svelte.ts`. */
+export interface HostExtensions {
+  /** Offer (or update, or with null withdraw) the host's tool. It does not open by itself. */
+  setTool(spec: HostToolSpec | null): void;
+  openTool(): void;
+  closeTool(): void;
+  isToolOpen(): boolean;
+  setContextActions(actions: readonly HostContextAction[]): void;
+  /** Null clears. The operator can dismiss it. */
+  setNotice(notice: HostNotice | null): void;
+  onAction(listener: (event: HostActionEvent) => void): () => void;
+}
+
+/**
+ * A read-only planning layer (targets, regions, coverage): drawn, labelled
+ * and selectable like any geographic layer, never editable, kept across
+ * catalog loads. `coordinates` states its conventions; `style` is a
+ * geographic layer style (version 1), e.g. `{ version: 1, point: { shape:
+ * 'crosshair', sizePx: 22 }, labels: { field: 'name' } }`.
+ */
+export interface HostLayerSpec {
+  id: string;
+  name: string;
+  body: string;
+  coordinates: import('@cosmolabe/core').GeographicCoordinates;
+  geojson: { type: 'FeatureCollection'; features: readonly unknown[] };
+  color?: string;
+  style?: Record<string, unknown>;
+  visible?: boolean;
+}
+
+export interface HostLayers {
+  /** Validate (all or nothing) and show `owner`'s layers, replacing its previous ones. Throws on invalid input. */
+  replace(owner: string, specs: readonly HostLayerSpec[]): void;
+  remove(owner: string): boolean;
+}
+
 /** A host owner whose activities could not be shown in a newly loaded scene. */
 export interface ActivityConflict {
   readonly owner: string;
@@ -175,6 +294,13 @@ export interface CosmolabeViewer {
   readonly activities: HostActivities;
   readonly observations: HostObservations;
   readonly sensors: HostSensors;
+  readonly extensions: HostExtensions;
+  readonly layers: HostLayers;
+  /**
+   * Called when the operator changes the native timeline's window (zoom,
+   * pan, follow) — not when the host set it with `setTimeWindow`. UTC ISO.
+   */
+  onTimeWindow(listener: (window: { start: string; end: string }) => void): () => void;
   /**
    * Change workspace features after mount (e.g. show the native timeline when
    * the host expands the viewer). Only the given keys change.

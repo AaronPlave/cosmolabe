@@ -1193,7 +1193,7 @@ export class BodyMesh extends THREE.Object3D {
   /** Whether this body has streaming terrain active */
   get hasTerrain(): boolean { return this.terrainManager !== null; }
   /** Terrain-cast solar shadows (#205): per-frame update, status, toggle and debug view. Inert unless `terrain.solarShadows` is set. */
-  updateSolarShadow(frame: SolarShadowFrame): void { this.terrainManager?.updateSolarShadow(frame); }
+  updateSolarShadow(frame: SolarShadowFrame, detail: SolarShadowFrame | null = null): void { this.terrainManager?.updateSolarShadow(frame, detail); }
   /** Sun fraction this body's terrain leaves a scene point (a vehicle), this frame; 1 without terrain shadows. */
   solarSunFractionAt(scenePos: THREE.Vector3): number { return this.terrainManager?.solarSunFractionAt(scenePos) ?? 1; }
   /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
@@ -1265,6 +1265,11 @@ export class BodyMesh extends THREE.Object3D {
   /** See TerrainManager.setDetailAnchor. */
   setTerrainDetailAnchor(world: THREE.Vector3 | null): void {
     this.terrainManager?.setDetailAnchor(world);
+  }
+
+  /** See TerrainManager.setDetailView. */
+  setTerrainDetailView(view: { camera: THREE.PerspectiveCamera; widthPx: number; heightPx: number } | null): void {
+    this.terrainManager?.setDetailView(view);
   }
 
   /** Restore the main camera's terrain draw cull (after `showCulledTerrainTiles`). */

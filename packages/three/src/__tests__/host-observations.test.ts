@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { observationFromCosmographia, type Observation } from '@cosmolabe/core';
-import { ObservationsVisualizer } from '../plugins/ObservationsVisualizer.js';
+import { ObservationsVisualizer, regionHeights } from '../plugins/ObservationsVisualizer.js';
 import type { RendererContext } from '../plugins/RendererContext.js';
 
 const R = 1737.4;
@@ -249,6 +249,29 @@ describe('host observations with heights (placed by their producer)', () => {
     const d = new THREE.Vector3(Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la));
     s.obj.updateMatrixWorld(true);
     expect(s.vis.pickGiven(s.obj, new THREE.Raycaster(d.clone().multiplyScalar(R + 5), d.clone().negate()))).toMatchObject({ footprint: 1, et: 2 });
+  });
+
+  it('a partly resolved requested region keeps the footprints fixed and is drawn from the heights it has', () => {
+    const mesh = terrain();
+    const region = withHeights(-70, -89.68, -1.3).map((p, i) => (i === 1 ? [p[0], p[1]] : p)) as [number, number, number][];
+    const obs = observationFromCosmographia('Partial', 'Moon', {
+      groups: [{ startTime: 0, endTime: 0 }],
+      coverage: { kind: 'footprint', polygonLonLat: [withHeights(-40, -89.70, -1.2)] },
+      requestedRegion: { polygonLonLat: region },
+      heightDatum: { kind: 'sphere', radiusKm: R },
+    }, (v) => Number(v));
+    const ctx = { universe: { getBody: () => ({ radii: [R, R, R] }), bodyToWorldQuat: () => [1, 0, 0, 0] }, scaleFactor: 1, getBodyMesh: () => mesh } as unknown as RendererContext;
+    const vis = new ObservationsVisualizer();
+    const obj = vis.createVisualForObservation(obs, ctx, 'Partial', { always: true });
+    vis.updateObservation(obj, 0, ctx);
+    for (let i = 0; i < 5; i++) { mesh.bump(); vis.updateObservation(obj, 0, ctx); }
+    expect(mesh.rays).toBe(0);
+    expect(vis.placementOf(obj)).toBe('given');
+    expect((obj.userData.observation as { regionPlacement: string }).regionPlacement).toBe('interpolated');
+    const regionOutline = obj.children[4] as THREE.LineSegments;
+    for (const x of radii(regionOutline as never)) expect(Math.abs(x - (R - 1.3 + 0.002))).toBeLessThan(0.05);
+    expect(regionHeights([[0, 0, 1], [0, 0], [0, 0], [0, 0, 4]])!.map((p) => p[2])).toEqual([1, 2, 3, 4]);
+    expect(regionHeights([[0, 0], [0, 0]])).toBeNull();
   });
 
   it('refuses heights without a datum, and rings that mix 2D and 3D vertices', () => {

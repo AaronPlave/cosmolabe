@@ -13,9 +13,14 @@
   import { Plane } from 'lucide-svelte';
   import { drawnSurface } from '../lib/drawn-surface';
   import { geo, findFeature, goToFeature, navigationUnavailable, showSelectedDetails } from '../lib/geographic-layers.svelte';
+  import { actionsFor, disabledReason, featureTarget, runHostAction } from '../lib/host-extension.svelte';
+  import { edits } from '../lib/geographic-editing.svelte';
 
   let found = $derived(findFeature(geo.selected));
   let anchor = $derived(found ? geographicFeatureAnchor(found.feature) : null);
+  // The host's actions for this shape (e.g. "Use as survey region"); not while it is being drawn.
+  let hostTarget = $derived(found && !edits.tool ? featureTarget(found.layer, found.feature) : null);
+  let hostActions = $derived(hostTarget ? actionsFor(hostTarget) : []);
 
   let position = $derived.by(() => {
     void vs.frameTick;
@@ -38,6 +43,10 @@
       {#if !navigationUnavailable(found.layer)}
         <button class="fly" onclick={() => geo.selected && goToFeature(geo.selected)} aria-label="Fly to {geographicFeatureName(found.feature)}" title="Fly to"><Plane size={11} /></button>
       {/if}
+      {#each hostActions as action (action.id)}
+        <button class="host" disabled={!!disabledReason(action)} title={disabledReason(action) ?? action.hint ?? ''}
+          onclick={() => hostTarget && runHostAction(action.id, hostTarget)}>{action.label}</button>
+      {/each}
     </span>
   </div>
 {/if}
@@ -88,5 +97,16 @@
     padding: 0 6px;
     border-left: 1px solid #f5e6b833;
   }
-  .label:hover, .fly:hover { color: #fff; }
+  .label:hover, .fly:hover, .host:hover:not(:disabled) { color: #fff; }
+  .host {
+    border: none;
+    border-left: 1px solid #f5e6b833;
+    background: none;
+    color: #f0c040;
+    font: 600 11px/1.4 var(--font-sans, sans-serif);
+    padding: 2px 6px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .host:disabled { color: #f5e6b866; cursor: default; }
 </style>

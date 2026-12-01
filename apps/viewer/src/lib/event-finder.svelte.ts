@@ -19,6 +19,8 @@
  * kernels dropped onto a kernel-free catalog). A catalog with no kernels at all
  * cannot search; see `eventSearchUnavailable` in `event-availability.ts`.
  */
+import { eventInspected, eventKey, inspection } from './inspection.svelte';
+import type { MissionActivity } from '@cosmolabe/core';
 import {
   EventSearch,
   applyEventFocus,
@@ -572,6 +574,8 @@ export function recordEventSearchOutcome(id: string, generation: number, status:
 
 export function setSelection(event: Pick<GeometryEvent, 'id' | 'queryId'> | null) {
   const before = selectedActivityId();
+  // Selecting the selected event again asks for its details (inspection.svelte.ts).
+  inspection.event = event && ef.selectedId === event.id && ef.selectedQueryId === event.queryId ? eventKey(event) : null;
   ef.selectedId = event?.id ?? null;
   ef.selectedQueryId = event?.queryId ?? null;
   emit('events', {});
@@ -612,8 +616,39 @@ function dropSelectionIn(id: string | null): boolean {
   return true;
 }
 
-/** Most of the selected activity's sibling activities (same vehicle) drawn with it. */
+/** Most of the selected activity's other activities (same vehicle, outside its hierarchy) drawn with it. */
 const MAX_SIBLING_ACTIVITIES = 24;
+
+/**
+ * The selected activity with its hierarchy, selected first: the top of its
+ * `parent` chain and every enabled activity under it. An activity with no
+ * parent and no children is alone.
+ */
+export function activityHierarchy(activity: MissionActivity, all: readonly MissionActivity[]): MissionActivity[] {
+  const byId = new Map(all.map((a) => [a.id, a]));
+  let root = activity;
+  for (const seen = new Set<string>(); root.parent && byId.has(root.parent) && !seen.has(root.id);) {
+    seen.add(root.id);
+    root = byId.get(root.parent)!;
+  }
+  const children = new Map<string, MissionActivity[]>();
+  for (const a of all) {
+    if (!a.parent || a.enabled === false) continue;
+    const list = children.get(a.parent);
+    if (list) list.push(a); else children.set(a.parent, [a]);
+  }
+  const out = [activity];
+  const listed = new Set([activity.id]);
+  const expanded = new Set<string>();
+  for (const stack = [root]; stack.length;) {
+    const a = stack.pop()!;
+    if (expanded.has(a.id)) continue;
+    expanded.add(a.id);
+    if (!listed.has(a.id)) { listed.add(a.id); out.push(a); }
+    stack.push(...(children.get(a.id) ?? []));
+  }
+  return out;
+}
 
 /**
  * The event a scene marker draws: an Event Finder result, or a mission
@@ -637,19 +672,27 @@ export function syncEventResultsInScene(): void {
   // same way: its span on its vehicle's path, emphasized, with its interval
   // requested as that path's lead (the whole planned arc, even ahead of now).
   const activity = results.some(isSelectedEvent) ? undefined : vs.activities.find((a) => isSelectedEvent(activityEvent(a)));
+  // The activity hierarchy it belongs to (its parent and every activity of
+  // that parent, e.g. a survey and all its exposures) is its context: all of
+  // it is drawn, ahead of now as well, whatever its size.
+  const hierarchy = activity ? activityHierarchy(activity, vs.activities) : [];
+  const inHierarchy = new Set(hierarchy);
   // Its vehicle's other activities are drawn beside it, unemphasized, so the
   // operator can pick another one in 3D (nearest in time first, bounded).
   const siblings = activity
     ? vs.activities
-      .filter((a) => a !== activity && a.vehicle === activity.vehicle && a.enabled !== false)
+      .filter((a) => !inHierarchy.has(a) && a.vehicle === activity.vehicle && a.enabled !== false)
       .sort((a, b) => Math.abs(a.start - activity.start) - Math.abs(b.start - activity.start))
       .slice(0, MAX_SIBLING_ACTIVITIES)
     : [];
-  const events = activity ? [...results, activityEvent(activity), ...siblings.map(activityEvent)] : results;
+  const events = activity ? [...results, ...hierarchy.map(activityEvent), ...siblings.map(activityEvent)] : results;
   const selected = selectedEventOf(events) ?? null;
   // Brief: the global inspector carries the selection's full detail.
-  const annotation = selected ? eventSceneAnnotationLines(selected).join('\n') : '';
-  renderer.setEventResults(events, selected, annotation);
+  const annotation = selected && eventInspected(selected) ? eventSceneAnnotationLines(selected).join('\n') : '';
+  const extent: [number, number] | null = hierarchy.length > 1
+    ? [Math.min(...hierarchy.map((a) => a.start)), Math.max(...hierarchy.map((a) => a.end))]
+    : null;
+  renderer.setEventResults(events, selected, annotation, extent);
 }
 
 function displayOccultation(event: GeometryEvent | null): void {

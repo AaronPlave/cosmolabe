@@ -22,6 +22,7 @@
   import InstrumentViewPanel from '../InstrumentViewPanel.svelte';
   import AskPanel from '../AskPanel.svelte';
   import CameraPanel from '../CameraPanel.svelte';
+  import HostToolPanel from '../HostToolPanel.svelte';
 
   interface Props {
     /** `all` is the compact case, where the shell picks one sheet instead. */
@@ -52,6 +53,8 @@
     <SurfaceLayersPanel onClose={() => closeTool('layers')} />
   {:else if tool.id === 'planner'}
     <SurfacePlannerPanel onClose={() => closeTool('planner')} />
+  {:else if tool.id === 'host'}
+    <HostToolPanel onClose={() => closeTool('host')} />
   {:else if tool.id === 'navigate'}
     <NavigatePanel onClose={() => closeTool('navigate')} />
   {:else if tool.id === 'camera'}

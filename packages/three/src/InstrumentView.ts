@@ -227,6 +227,8 @@ export class InstrumentView {
    * nothing was rendered. The transform image picking and overlays build on.
    */
   get imageRect(): Rect | null { return this.layout && !this.fullScreen ? this.layout.fit : null; }
+  /** The image's size on the last laid-out frame, CSS pixels (full screen too); null when nothing was laid out. */
+  get imageSize(): { w: number; h: number } | null { return this.layout ? { w: this.layout.image.w, h: this.layout.image.h } : null; }
 
   private get presentSurface(): HTMLCanvasElement { return this.surface ?? this.defaultSurface; }
 

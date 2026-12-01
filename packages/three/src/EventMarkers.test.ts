@@ -873,6 +873,21 @@ describe('events on the future lead (#105)', () => {
     group.dispose();
   });
 
+  it('places a selection\'s planned context beyond the drawn lead, fainter, wherever its state is known', () => {
+    const group = new EventMarkers(body, { sampleAvailable: (t) => t < 90 });
+    group.setMarkers([
+      marker({ id: 'exposure-1', kind: 'mission-activity', startEt: 20, endEt: 20, selected: true }),
+      marker({ id: 'exposure-40', kind: 'mission-activity', startEt: 60, endEt: 60 }),
+      marker({ id: 'beyond-state', kind: 'mission-activity', startEt: 95, endEt: 95 }),
+    ]);
+    group.update(1, [0, 0, 0], (_name, t) => [t, 0, 0], [0, 10], () => 0.8,
+      undefined, 1, undefined, { range: [0, 30], alphaAt: (t) => (t <= 30 ? 1 : 0) });
+    const sprites = group.children.map((child) => child as THREE.Sprite);
+    expect(sprites.map((sprite) => sprite.visible)).toEqual([true, true, false]);
+    expect(sprites[1].material.opacity).toBeCloseTo(0.5);
+    group.dispose();
+  });
+
   it('does not show an active future glyph inside the gap between lead excerpts', () => {
     const group = new EventMarkers(body);
     group.setMarkers([marker({ startEt: 20, endEt: 20, selected: true })]);

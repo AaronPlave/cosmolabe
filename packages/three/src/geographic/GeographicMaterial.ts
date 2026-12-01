@@ -285,7 +285,11 @@ export class GeographicMaterial extends THREE.ShaderMaterial {
                 vec2 offset = (a + t * v) / vectorPixelRatio;
                 // Squares and diamonds use their own distance; equal radius keeps them the same size.
                 float distancePx = reference.y != 0.0 || shape == 0.0 ? length(offset)
-                  : shape == 1.0 ? max(abs(offset.x), abs(offset.y)) : (abs(offset.x) + abs(offset.y)) * 0.7071;
+                  : shape == 1.0 ? max(abs(offset.x), abs(offset.y)) : shape == 2.0 ? (abs(offset.x) + abs(offset.y)) * 0.7071
+                  // Crosshair: a ring at 0.6 of the radius and a cross with an open centre, 2.5 px strokes.
+                  : identity.z - 1.25 + min(abs(length(offset) - 0.6 * identity.z),
+                      min(max(max(abs(offset.x), abs(offset.y) - identity.z), 0.3 * identity.z - abs(offset.y)),
+                          max(max(abs(offset.y), abs(offset.x) - identity.z), 0.3 * identity.z - abs(offset.x))));
                 // Seen nearly edge-on, a pixel spans far more ground in depth than
                 // across, so a mark a few pixels wide would reach kilometres past
                 // its line, onto ground behind a ridge it is drawn in front of.

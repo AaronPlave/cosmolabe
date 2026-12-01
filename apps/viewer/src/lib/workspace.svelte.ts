@@ -14,7 +14,7 @@ import type { WorkspaceUi } from '../embed-api';
 export type { WorkspaceUi };
 
 export const ALL_UI: Readonly<WorkspaceUi> = Object.freeze({
-  timeline: true, toolRail: true, analysisPanels: true, catalogBrowser: true, homeScreen: true, shortcuts: true,
+  timeline: true, toolRail: true, analysisPanels: true, catalogBrowser: true, homeScreen: true, shortcuts: true, autoInspect: true,
 });
 
 export const workspace = $state({

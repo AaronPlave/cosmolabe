@@ -196,6 +196,8 @@ interface ObservationState {
   selected: number | 'region' | null;
   /** How the given geometry was placed: where its producer said (heights), draped on terrain, partly, or on the reference shape. */
   placement: 'given' | 'terrain' | 'partial-terrain' | 'reference';
+  /** How the requested region is placed: its own heights, interpolated between some, draped, or on the reference shape. */
+  regionPlacement: 'given' | 'interpolated' | 'terrain' | 'reference' | null;
   /** Draped vertices by direction, kept across builds: only unsettled ones are cast again. */
   drapeMemo: Map<string, { p: Vec3; settled: boolean; cast?: boolean; onTerrain?: boolean }>;
   /** Vertices of the last build not yet on sufficiently detailed terrain (budget, unloaded or coarse). */
@@ -366,6 +368,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
       highlight,
       selected: null,
       placement: 'reference',
+      regionPlacement: null,
       drapeMemo: new Map(),
       drapePending: 0,
       drapeMore: false,
@@ -735,7 +738,15 @@ export class ObservationsVisualizer implements BodyVisualizer {
     state.centers = centers;
     const regionLines = new VertexBuffer(this.maxLine, origin);
     const regionTris = new VertexBuffer(this.maxFill, origin);
-    if (obs.requestedRegion) addPolygon(obs.requestedRegion.polygonLonLat, [], radii, regionLines, regionTris, place, DRAPE_PICK_FILL_MAX_STEPS, datum);
+    // The region alone may lack heights: it is drawn from the ones it has
+    // (interpolated between them) when the footprints are exact, and says so.
+    const region = obs.requestedRegion?.polygonLonLat;
+    const filled = region && datum && !place && !ringExact(openRing(region)) ? regionHeights(region) : null;
+    if (region) addPolygon(filled ?? region, [], radii, regionLines, regionTris, place, DRAPE_PICK_FILL_MAX_STEPS, datum);
+    state.regionPlacement = !region ? null : place ? 'terrain' : datum && ringExact(openRing(region)) ? 'given' : filled ? 'interpolated' : 'reference';
+    if (state.regionPlacement === 'interpolated' || state.regionPlacement === 'reference') {
+      this.warnOnce(obs.name, `the requested region has no height for some vertices; it is drawn ${state.regionPlacement === 'interpolated' ? 'with heights interpolated from its other vertices' : 'on the reference shape'}, not on terrain.`, 'region');
+    }
     regionLines.writeTo(state.regionOutline.geometry);
     regionTris.writeTo(state.regionFill.geometry);
     for (const m of [state.fill, state.outline, state.regionOutline, state.regionFill, state.highlight]) {
@@ -980,7 +991,7 @@ function addPolygon(
   const outer = openRing(outerRing);
   const holes = holeRings.map(openRing).filter((h) => h.length >= 3);
   if (outer.length < 3) return;
-  if (datum && outer[0]!.length === 3) {
+  if (datum && ringExact(outer) && holes.every(ringExact)) {
     addExactPolygon(outer, holes, datum.radiusKm, lines, tris);
     return;
   }
@@ -1162,11 +1173,43 @@ function addDrapedPolygon(
 }
 
 /** Whether any given ring lacks heights, so has to be draped. */
+/**
+ * Whether the footprints must be draped on streamed terrain: some footprint
+ * ring is not given with heights throughout. The requested region does not
+ * decide it — an unresolved region (heights missing where its producer had
+ * no terrain) must not turn fixed, exactly placed footprints into draped ones
+ * that rebuild as terrain streams; see `regionHeights`.
+ */
 function needsDrape(obs: Observation): boolean {
   const c = obs.coverage;
-  const rings = [...(c.kind === 'footprint' ? [...c.polygonLonLat, ...(c.holesLonLat ?? []).flat()] : c.kind === 'disk' ? [[]] : []),
-    ...(obs.requestedRegion ? [obs.requestedRegion.polygonLonLat] : [])];
-  return !obs.heightDatum || rings.some((r) => r[0]?.length !== 3);
+  const rings = c.kind === 'footprint' ? [...c.polygonLonLat, ...(c.holesLonLat ?? []).flat()] : c.kind === 'disk' ? [[]] : [];
+  return !obs.heightDatum || rings.some((r) => !ringExact(r));
+}
+
+/** Every vertex is `[lon, lat, heightKm]` with a finite height. */
+function ringExact(ring: readonly LonLat[]): boolean {
+  return ring.length > 0 && ring.every((p) => p.length === 3 && Number.isFinite(p[2]));
+}
+
+/**
+ * A requested region whose producer gave heights for only some vertices:
+ * the missing ones take heights interpolated (along the ring) between the
+ * nearest given ones. It is then drawn where its known vertices are, and is
+ * reported as `interpolated`, never as placed on terrain. Null when no vertex
+ * has a height.
+ */
+export function regionHeights(ring: readonly LonLat[]): LonLat[] | null {
+  const known = ring.map((p, i) => (p.length === 3 && Number.isFinite(p[2]) ? i : -1)).filter((i) => i >= 0);
+  if (!known.length) return null;
+  const n = ring.length;
+  return ring.map((p, i) => {
+    if (p.length === 3 && Number.isFinite(p[2])) return p;
+    const before = [...known].reverse().find((k) => k < i) ?? known[known.length - 1]!;
+    const after = known.find((k) => k > i) ?? known[0]!;
+    const span = ((after - before + n) % n) || n;
+    const t = ((i - before + n) % n) / span;
+    return [p[0], p[1], ring[before]![2]! + t * (ring[after]![2]! - ring[before]![2]!)] as LonLat;
+  });
 }
 
 /** A `[lon, lat, heightKm]` vertex in body-fixed km, lifted like draped ones. */

@@ -54,6 +54,20 @@ describe('host sensor activity', () => {
     expect(r.sensorActivityShown(CAM, 50)).toBe(true);
   });
 
+  it('a managed sensor with no intervals (missing or failed host data) is unknown, not drawn, still inspectable', () => {
+    const r = renderer();
+    r.setSensorActivity(CAM, []);
+    expect(r.sensorActivityAt(CAM, 50)).toBe('unknown');
+    expect(r.sensorActivityShown(CAM, 50)).toBe(false);
+    const inspected = renderer(null, CAM);
+    inspected.setSensorActivity(CAM, []);
+    expect(inspected.sensorActivityShown(CAM, 50)).toBe(true);
+    // A gap inside otherwise valid intervals is unknown too.
+    r.setSensorActivity(CAM, [{ startEt: 0, endEt: 40, state: 'off' }, { startEt: 60, endEt: 80, state: 'acquiring' }]);
+    expect(r.sensorActivityAt(CAM, 50)).toBe('unknown');
+    expect(r.sensorActivityShown(CAM, 50)).toBe(false);
+  });
+
   it('the frustum is visible only when present, user-visible and activity-shown', () => {
     const sf = Object.create(SensorFrustum.prototype) as SensorFrustum & Record<string, unknown>;
     Object.assign(sf, { _userVisible: true, _present: true, _activityShown: true, visible: true });

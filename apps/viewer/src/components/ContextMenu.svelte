@@ -3,9 +3,11 @@
   // the menu chooses which, and does not re-derive what any of them means.
   import { selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
   import { surfaceNavigable, type SurfacePoint } from '@cosmolabe/three';
-  import { Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy } from 'lucide-svelte';
+  import { Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy, Crosshair } from 'lucide-svelte';
   import { copySurfacePointCoordinates } from '../lib/surface-coordinates';
   import { workspaceSize } from '../lib/workspace.svelte';
+  import { inspection } from '../lib/inspection.svelte';
+  import { actionsFor, disabledReason, runHostAction, surfacePointTarget } from '../lib/host-extension.svelte';
 
   interface Props {
     x: number;
@@ -58,8 +60,8 @@
   <div class="absolute bg-black/90 backdrop-blur-xl border border-border rounded-lg py-1 min-w-40 shadow-2xl animate-fade-in" style={menuStyle} onclick={(e) => e.stopPropagation()}>
     {#if bodyName}
       <div class="px-3 py-1 text-[11px] text-text-muted uppercase tracking-wider">{bodyName}</div>
-      <button class="ctx-item" onclick={act(selectBody)} title="Show its details; the camera stays put">
-        <MousePointerClick size={13} /> Select
+      <button class="ctx-item" onclick={act((name) => { selectBody(name); inspection.body = name; })} title="Select it and show its details; the camera stays put">
+        <MousePointerClick size={13} /> Details
       </button>
       <button class="ctx-item" onclick={act(trackBody)} title="Orbit and follow it without moving the camera">
         <Focus size={13} /> Track
@@ -91,6 +93,17 @@
       </button>
       <div class="h-px bg-border my-1"></div>
     {/if}
+    {#if surfacePoint}
+      {@const target = surfacePointTarget(surfacePoint)}
+      {@const hostActions = actionsFor(target)}
+      {#each hostActions as action (action.id)}
+        <button class="ctx-item" disabled={!!disabledReason(action)} title={disabledReason(action) ?? action.hint ?? ''}
+          onclick={() => { runHostAction(action.id, target); onClose(); }}>
+          <Crosshair size={13} /> {action.label}
+        </button>
+      {/each}
+      {#if hostActions.length}<div class="h-px bg-border my-1"></div>{/if}
+    {/if}
     <button class="ctx-item" onclick={handleResetCamera}>
       <RotateCcw size={13} /> Reset camera
     </button>
@@ -120,5 +133,10 @@
   }
   .ctx-item:hover {
     background: var(--color-surface-3);
+  }
+  .ctx-item:disabled {
+    color: var(--color-text-muted);
+    cursor: default;
+    background: none;
   }
 </style>
