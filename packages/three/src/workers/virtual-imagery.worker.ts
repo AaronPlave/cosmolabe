@@ -29,6 +29,7 @@ self.onmessage = async (event: MessageEvent<VirtualWorkerRequest>) => {
   switch (msg.type) {
     case 'init': cache = new SourceTileCache({ maxBytes: msg.maxBytes, maxConcurrent: msg.maxConcurrent, retryFailedMs: msg.retryFailedMs }); return;
     case 'source': sources.set(msg.key, msg.source); return;
+    case 'release-source': sources.delete(msg.key); return;
     case 'abort': jobs.get(msg.id)?.abort(); return;
     case 'retryFailed': cache.retryFailed(); return;
     case 'resetCounters': cache.resetCounters(); return;

@@ -7,13 +7,14 @@ import { cubeFaceToDirection, cubeTileAt, cubeTileId, type CubeFace } from '../s
 import { imageryTileRect, type CubeImageryManifest, type ImageryAddress } from '../surface/CubeImagery.js';
 import type { DecodedSourceTile } from '../surface/ProjectedImagery.js';
 import type { TerrainImageryConfig } from '../TerrainManager.js';
+import { describeImageryLayers } from '../ImageryLayers.js';
 
 const R = 1737.4e3;
 const tick = () => new Promise(r => setTimeout(r, 0));
 const faces: CubeFace[] = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
 
 /** A fake tile server: answers by URL, records requests, can hold or fail them. */
-function server(answer: (url: string) => number = () => 200) {
+function server(answer: (url: string) => number = () => 200, ignoreAbort = false) {
   const requests: string[] = [];
   const held = new Map<string, () => void>();
   let hold = false;
@@ -22,7 +23,7 @@ function server(answer: (url: string) => number = () => 200) {
     requests.push(url);
     if (hold) await new Promise<void>((resolve, reject) => {
       held.set(url, resolve);
-      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      if (!ignoreAbort) init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
     });
     const status = answer(url);
     return new Response(status === 200 ? new Blob([url]) : null, { status });
@@ -208,6 +209,23 @@ describe('VirtualCubeSource', () => {
     await expect(broken.produce(address, new AbortController().signal)).rejects.toThrow('corrupt');
   });
 
+  it('never reads below the declared floor when producing a regional cube overlay', async () => {
+    const s = server(url => Number(new URL(url).pathname.split('/')[2]) < 2 ? 404 : 200);
+    const source = new VirtualCubeSource({
+      type: 'xyz', url: 'https://tiles.test/regional/{z}/{y}/{x}.png', projection: 'CRS:84', latitudeConvention: 'planetocentric',
+      bounds: [-25, -25, 25, 25], levels: 4, minZoom: 2, dimension: 4,
+    }, options(new SourceTileCache({ fetchImpl: s.fetchImpl, decode: s.decode })));
+    try {
+      await source.ready;
+      const result = await source.produce(cubeTileAt([1, 0.1, 0.1], 3), new AbortController().signal);
+      expect(result.sourceTiles).toBeGreaterThan(0);
+      expect(source.coverage?.firstMatrix).toBe('2');
+      expect(s.requests.every(url => /\/regional\/[23]\//.test(url))).toBe(true);
+    } finally {
+      source.dispose();
+    }
+  });
+
   it('falls back only to a coarser WMTS tile that wholly contains the failed one', async () => {
     // Non-nested matrices: matrix 1 starts 10° west of matrix 0, so its tiles straddle matrix-0 edges.
     const m0 = { id: 'A', index: 0, cols: 2, rows: 1, tileWidth: 4, tileHeight: 4, x0: -180, y0: 90, dx: 45, dy: 45 };
@@ -241,6 +259,31 @@ describe('VirtualCubeSource', () => {
     expect(contained.data[0]).toBe(150); // from matrix-0 tile 1 (0..180°E), the one that holds it
     // Over 0° the child straddles both matrix-0 tiles: no fallback, the cube tile fails and its ancestor stays.
     await expect(produceVirtualTile(descriptor, at(20, 0), undefined, cache, new AbortController().signal)).rejects.toThrow('corrupt');
+  });
+
+  it('keeps limited WMTS gutters transparent and skips excluded coarser addresses during fallback', async () => {
+    const coarse = { id: 'coarse', index: 0, cols: 2, rows: 1, tileWidth: 64, tileHeight: 64, x0: -180, y0: 90, dx: 2.8125, dy: 2.8125,
+      limits: { minCol: 1, maxCol: 1, minRow: 0, maxRow: 0 } };
+    const fine = { ...coarse, id: 'fine', index: 1, cols: 4, rows: 2, dx: 1.40625, dy: 1.40625,
+      limits: { minCol: 2, maxCol: 2, minRow: 0, maxRow: 1 } };
+    expect(containingSourceTile(coarse, fine, 1, 0)).toBeNull();
+    expect(containingSourceTile(coarse, fine, 2, 0)).toEqual({ col: 1, row: 0 });
+    const grid: ProjectedSourceGrid = { projection: 'geographic', latitudeConvention: 'planetocentric', matrices: [coarse, fine], minMatrix: 0, bounds: null };
+    const source: VirtualSourceDescriptor = { grid, url: { template: 'https://t/{TileMatrix}/{TileRow}/{TileCol}.png', tms: false, dimensions: {} },
+      tileSize: 8, gutter: 2, ellipsoid: null, maxSourcePixels: 1e6 };
+    const s = server();
+    const cache = new SourceTileCache({ fetchImpl: s.fetchImpl, decode: async blob => {
+      if ((await blob.text()).includes('/fine/')) throw new Error('corrupt PNG');
+      return { width: 64, height: 64, data: new Uint8ClampedArray(64 * 64 * 4).fill(255) };
+    } });
+    const address = cubeTileAt([1, 0.01, 0.09], 4);
+    const tile = await produceVirtualTile(source, address, undefined, cache, new AbortController().signal);
+    expect(tile.matrix).toBe('fine');
+    expect(tile.degradedTiles).toBeGreaterThan(0);
+    expect(s.requests.every(url => /\/fine\/[01]\/2\.png$|\/coarse\/0\/1\.png$/.test(url))).toBe(true);
+    const alpha = tile.data.filter((_, i) => i % 4 === 3);
+    expect(alpha).toContain(0);
+    expect(alpha).toContain(255);
   });
 
   it('builds a GIBS-style EPSG:4326 grid from capabilities, with its own matrices and time dimension', () => {
@@ -299,6 +342,9 @@ describe('WorkerExecutor protocol', () => {
     await tick(); c.abort();
     expect(posted.some(m => m.type === 'abort')).toBe(true);
     expect((await pending).name).toBe('AbortError');
+    source.dispose();
+    expect(posted.find(m => m.type === 'release-source')).toMatchObject({ key: posted.find(m => m.type === 'source')!.key });
+    await expect(source.produce({ face: 'px', level: 2, x: 1, y: 2 }, new AbortController().signal)).rejects.toThrow('Layer removed');
     executor.dispose();
     expect(worker.terminate).toHaveBeenCalled();
   });
@@ -347,8 +393,7 @@ function geometryTile(a: ImageryAddress, n = 9): THREE.Group {
 }
 
 describe('mixed cube + virtual imagery stack', () => {
-  async function stack() {
-    const s = server();
+  async function stack(s = server()) {
     const cache = new SourceTileCache({ fetchImpl: s.fetchImpl, decode: s.decode });
     const loadTexture = vi.fn(async () => ({ texture: new THREE.Texture(), bytes: 10 * 10 * 4 * 4 / 3, downloadBytes: 1 }));
     const layers: TerrainImageryConfig[] = [{ id: 'base', type: 'cube', url: 'http://test/imagery.json' }, XYZ];
@@ -377,6 +422,59 @@ describe('mixed cube + virtual imagery stack', () => {
     expect(layer.stats.sourceCache!.requests).toBe(s.requests.length);
     const info = layer.imageryLayers.find(l => l.id === 'daily')!;
     expect(info.view?.zoomLevel).not.toBeNull();
+  });
+
+  it('reuses a middle slot while its old work is still settling and bounds repeated add/remove', async () => {
+    const { layer, frame, s } = await stack(server(() => 200, true));
+    const add = (id: string) => {
+      const config = { ...XYZ, id, url: `https://tiles.test/${id}/{z}/{y}/{x}.jpg` };
+      const [info] = describeImageryLayers([config], R / 1000);
+      return layer.addLayer(config, { ...info, role: 'overlay', optional: true, runtime: { product: id, provider: null, license: null } }, undefined);
+    };
+    const order = () => layer.imageryLayers.map(info => info.id);
+    try {
+      await layer.ready;
+      await frame(8);
+      s.setHold(true);
+      await add('middle');
+      await vi.waitFor(async () => { await frame(); expect(s.requests.some(url => url.includes('/middle/'))).toBe(true); });
+      await add('top');
+      expect(order()).toEqual(['base', 'daily', 'middle', 'top']);
+      expect(layer.removeLayer('middle')).toBe(true);
+      const pending = add('removed-during-setup');
+      const retired = expect(pending).rejects.toThrow('removed during setup');
+      expect(layer.removeLayer('removed-during-setup')).toBe(true);
+      await add('replacement');
+      await retired;
+      s.setHold(false);
+      s.release();
+      await vi.waitFor(async () => {
+        await frame();
+        expect(layer.imageryLayers.at(-1)).toMatchObject({ id: 'replacement', status: 'ok', view: { drawn: true } });
+      });
+      expect(order()).toEqual(['base', 'daily', 'top', 'replacement']);
+      const stable = ['base', 'daily', 'top'];
+      expect(layer.setLayerVisible('replacement', false)).toBe(true);
+      await frame();
+      expect(layer.sampleAt([1, 0, 0]).at(-1)).toMatchObject({ id: 'replacement', enabled: 0 });
+      expect(layer.removeLayer('replacement')).toBe(true);
+      for (const id of ['again-1', 'again-2', 'again-3']) {
+        await add(id);
+        await frame(2);
+        expect(layer.removeLayer(id)).toBe(true);
+        expect(order()).toEqual(stable);
+      }
+      await frame(5);
+      const report = layer.stats;
+      expect(report.sourceCache!.aborted).toBeGreaterThan(0);
+      expect(report.sourceCache!.residentBytes).toBeLessThanOrEqual(report.sourceCache!.maxBytes);
+      expect(layer.virtualSources.map(source => source.id).sort()).toEqual(['daily', 'top']);
+      const internals = layer as unknown as { entries: Map<string, { source: { info: { id: string } } }> };
+      expect([...internals.entries.values()].every(entry => stable.includes(entry.source.info.id))).toBe(true);
+    } finally {
+      layer.dispose();
+      s.release();
+    }
   });
 
   it('switches days atomically: old work aborted, old pages released, only the new day requested', async () => {
@@ -765,10 +863,10 @@ describe('virtual imagery review regressions', () => {
       await layer.ready;
       const frame = view(layer, [1, 0, 0]);
       await frame();
-      const record = [...(layer as unknown as { tiles: Map<object, { meshes: Array<{ uniforms: { layers: Array<{ tint: { value: THREE.Color } }> } }> }> }).tiles.values()][0];
-      const [base, overlay] = record.meshes[0].uniforms.layers;
-      expect(base.tint.value.getHex()).toBe(0xff0000);
-      expect(overlay.tint.value.getHex()).toBe(0x00ff00);
+      const record = [...(layer as unknown as { tiles: Map<object, { meshes: Array<{ uniforms: { cubeLayers: { value: Array<{ tint: THREE.Color }> } } }> }> }).tiles.values()][0];
+      const [base, overlay] = record.meshes[0].uniforms.cubeLayers.value;
+      expect(base.tint.getHex()).toBe(0xff0000);
+      expect(overlay.tint.getHex()).toBe(0x00ff00);
       layer.dispose();
     });
   });

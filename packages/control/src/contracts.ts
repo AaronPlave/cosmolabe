@@ -1,3 +1,4 @@
+import type { ImageryFrameRegistration, ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImagerySelection, RuntimeImageryProvenance } from './imagery.js';
 import type { MeasurementDefinition, TerrainDatum, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates, ConfiguredEventQuery, ContinuousProfileConfiguration, EventQuery, GeometryEvent } from '@cosmolabe/core';
 import type { ViewStateV1 } from './view-state.js';
 import type { GridSettings } from './grid.js';
@@ -343,6 +344,7 @@ export interface ScriptPlace {
 
 /** One layer of a body's streamed imagery stack (#123), bottom to top. */
 export interface ScriptImageryLayer {
+  readonly runtime?: RuntimeImageryProvenance;
   readonly id: string;
   readonly name: string;
   /** Who serves the data. */
@@ -358,6 +360,8 @@ export interface ScriptImageryLayer {
   readonly bounds: readonly [number, number, number, number] | null;
   /** Native ground resolution in m/px as the provider advertises it; null when unstated. */
   readonly resolutionMeters: number | null;
+  /** The provider's illumination declaration for the raster, independent of any date. */
+  readonly illumination?: 'baked' | 'reflectance' | 'unknown';
   /**
    * Present only for time-indexed imagery: which observation (acquisition) day
    * the layer depicts, which is not the simulation epoch. `date` is the day on
@@ -366,6 +370,7 @@ export interface ScriptImageryLayer {
    */
   readonly time?: {
     readonly policy: 'fixed' | 'follow-simulation' | 'latest';
+    readonly semantics?: 'acquisition' | 'valid' | 'unspecified';
     readonly cadence: 'day';
     readonly date: string | null;
     readonly requestedDate: string | null;
@@ -376,7 +381,7 @@ export interface ScriptImageryLayer {
     readonly rangeStart: string | null;
     readonly rangeEnd: string | null;
     /** `baked`: the image carries the Sun of its acquisition, and the viewer still shades the globe by the simulated Sun, so lighting is applied twice. Nothing un-lights the image. */
-    readonly illumination: 'baked' | 'reflectance';
+    readonly illumination: 'baked' | 'reflectance' | 'unknown';
   };
   /**
    * Which product the layer is, as the catalog names it, apart from its
@@ -391,6 +396,9 @@ export interface ScriptImageryLayer {
     /** The service's layer identifier; null when the catalog gives none. */
     readonly layer: string | null;
     readonly tileMatrixSet: string | null;
+    readonly crs?: string;
+    readonly frame?: string;
+    readonly frameRegistration?: ImageryFrameRegistration;
   };
   /** Request outcome so far this session: none yet, all good, some tiles failed, or the source failed. */
   readonly status: 'idle' | 'ok' | 'partial' | 'failed';
@@ -400,11 +408,14 @@ export interface ScriptImageryLayer {
    * far out for its data.
    */
   readonly view: {
+    readonly drawn?: boolean;
     readonly inCoverage: boolean;
     readonly zoomLevel: number | null;
     readonly minZoom: number;
     readonly missingTiles: number;
     readonly degradedTiles: number;
+    readonly refiningTiles?: number;
+    readonly atSourceLimit?: boolean;
     readonly cacheFull: boolean;
   } | null;
 }
@@ -947,6 +958,10 @@ export interface ViewerControl {
   getSurfaceData?(body: string): ScriptSurfaceData | undefined;
   /** Independently managed imagery layers only; not a full surface inventory. */
   getImagery?(body: string): ScriptImagery | undefined;
+  discoverImagery?(body: string, source: ImageryDiscovery, opts?: ScriptSceneOptions & ImageryDiscoveryOptions & { signal?: ScriptCancelSignal }): Promise<ImageryDiscoveryPage>;
+  addImagery?(body: string, selection: ImagerySelection, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptImageryLayer>;
+  removeImagery?(body: string, layer: string, opts?: ScriptSceneOptions): boolean;
+  listImageryProviders?(): { id: string; label: string }[];
   /** False for no such object or layer, or for turning off a non-optional base. */
   setImageryVisible?(body: string, layer: string, visible: boolean, opts?: { scene?: number }): boolean;
   /** Opacity 0–1. False for no such object or layer, or an opacity out of range. */

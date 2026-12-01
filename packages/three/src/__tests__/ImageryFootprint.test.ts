@@ -37,6 +37,48 @@ describe('imagery region highlight and navigation', () => {
     expect(Math.atan2(point.y, point.x) * 180 / Math.PI).toBeCloseTo(30, 5);
   });
 
+  it.each([
+    { name: 'global', bounds: [-180, -90, 180 - 1e-9, 90], latitudes: [], localized: false },
+    { name: 'full-longitude band', bounds: [-180, -60, 180, 60], latitudes: [-60, 60], localized: false },
+    { name: 'polar cap', bounds: [-180, 50, 180, 90], latitudes: [50], localized: false },
+    { name: 'nearly global with a real gap', bounds: [-180, -89, 179.999, 89], latitudes: [null], localized: false },
+    { name: 'antimeridian', bounds: [179, -2, -179, 2], latitudes: [null], localized: true },
+    { name: 'regional', bounds: [10, 20, 30, 40], latitudes: [null], localized: true },
+  ] as const)('draws the correct boundaries for $name', ({ bounds, latitudes, localized }) => {
+    const { body } = fixture();
+    body.showImageryFootprint(bounds, 'planetocentric');
+    expect(!!body.imageryRegionView(bounds, 1, 45)).toBe(localized);
+    if (!latitudes.length) {
+      expect(body.children).toHaveLength(2);
+      return;
+    }
+    const footprint = body.children.at(-1)!;
+    const outlines = footprint.children.filter(o => o instanceof THREE.LineLoop);
+    expect(outlines).toHaveLength(latitudes.length);
+    expect(footprint.children.some(o => o instanceof THREE.Points)).toBe(localized);
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(30, 0, 0);
+    outlines.forEach((line, index) => {
+      const points = line.geometry.getAttribute('position');
+      const latitude = latitudes[index];
+      if (latitude === null) {
+        const intervals = Array.from({ length: points.count }, (_, i) => Math.atan2(-points.getZ(i), points.getX(i)) * 180 / Math.PI);
+        if (bounds[0] > bounds[2]) expect(intervals.every(lon => Math.abs(lon) >= 179 - 1e-5)).toBe(true);
+        if (!localized) expect(new Set(intervals.map(lon => lon.toFixed(3))).size).toBeGreaterThan(100);
+      } else {
+        for (let i = 0; i < points.count; i++) {
+          const measured = Math.atan2(points.getY(i), Math.hypot(points.getX(i), points.getZ(i))) * 180 / Math.PI;
+          expect(measured).toBeCloseTo(latitude, 5);
+        }
+        for (let frame = 0; frame < 5; frame++) {
+          line.onBeforeRender(null!, null!, camera, line.geometry, line.material as THREE.Material, null!);
+        }
+        expect(line.geometry.drawRange.count).toBe(points.count);
+        expect(Array.from({ length: points.count }, (_, i) => line.geometry.getAttribute('color').getW(i))).toContain(0);
+      }
+    });
+  });
+
   it('frames the short interval across the antimeridian', () => {
     const { body } = fixture();
     const view = body.imageryRegionView([179, -.1, -179, .1], .5, 45, 'planetocentric')!;
@@ -67,9 +109,9 @@ describe('imagery region highlight and navigation', () => {
       body.showImageryFootprint([-.1, -.1, .1, .1]);
       centre(body);
       expect(raycast.mock.calls.length).toBeLessThan(10);
-      expect(body.children.at(-1)!.children[0].visible).toBe(false);
+      expect((body.children.at(-1)!.children[0] as THREE.LineLoop).geometry.drawRange.count).toBe(0);
       for (let frame = 0; frame < 150; frame++) centre(body);
-      expect(body.children.at(-1)!.children[0].visible).toBe(true);
+      expect((body.children.at(-1)!.children[0] as THREE.LineLoop).geometry.drawRange.count).toBe(128);
       expect(raycast).toHaveBeenCalledTimes(129);
       body.position.set(1, 2, 3); body.updateMatrixWorld(true);
       now += 300;

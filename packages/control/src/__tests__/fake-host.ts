@@ -151,6 +151,24 @@ export class FakeViewer implements ViewerControl {
     if (!this.known(body)) return undefined;
     return this.imagery[body] ?? { body, surface: null, imageryOnly: false, layers: [] };
   }
+  async addImagery(body: string, source: import('../imagery.js').ImagerySelection) {
+    const imagery = this.getImagery(body);
+    if (!imagery) throw new Error('Unknown body');
+    const product = source.kind === 'provider' ? source.product : source.kind === 'wmts' ? source.layer : source.title ?? 'Raster';
+    const layer: import('../contracts.js').ScriptImageryLayer = {
+      id: 'runtime-test', name: product, role: 'overlay', optional: true, visible: true, opacity: 1, attribution: '', description: null,
+      bounds: null, resolutionMeters: null, source: { type: source.kind, endpoint: null, layer: null, tileMatrixSet: null },
+      status: 'idle', view: null, runtime: { provider: source.kind === 'provider' ? source.provider : null, product, license: null },
+    };
+    this.imagery[body] = { ...imagery, layers: [...imagery.layers, layer] };
+    return layer;
+  }
+  removeImagery(body: string, id: string): boolean {
+    const imagery = this.getImagery(body);
+    if (!imagery?.layers.some(l => l.id === id && l.runtime)) return false;
+    this.imagery[body] = { ...imagery, layers: imagery.layers.filter(l => l.id !== id) };
+    return true;
+  }
   setImageryVisible(body: string, id: string, visible: boolean): boolean {
     this.log('setImageryVisible', body, id, visible);
     const layer = this.getImagery(body)?.layers.find((l) => l.id === id);

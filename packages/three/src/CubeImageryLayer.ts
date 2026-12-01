@@ -144,6 +144,7 @@ interface Source {
   index: number; baseUrl: string; manifest: CubeImageryManifest | null;
   availability: CubeImageryAvailability | null; refinement: ImageryRefinement | null;
   cover: ImageryCover[]; info: ImageryLayerInfo; setupFailed: boolean; setupError: string | null;
+  setup: AbortController | null;
   /** Non-cube layer resampled into cube tiles (#136); null for a cube product. */
   config: TerrainImageryConfig; virtual: VirtualCubeSource | null;
   /** Acquisition day: undefined time-independent, null nothing to show. */
@@ -170,14 +171,15 @@ interface Entry {
   replacement: { texture: THREE.Texture; bytes: number; transparent: boolean; opaque: boolean; degraded: boolean; coarsened: boolean } | null;
 }
 interface SourceUniforms {
-  root: { value: number }; enabled: { value: number }; srgb: { value: number };
-  fallback: { value: Int32Array };
-  opacity: { value: number }; bounded: { value: number }; bounds: { value: THREE.Vector4 }; tint: { value: THREE.Color };
+  root: number; enabled: number; srgb: number;
+  fallback: Int32Array;
+  opacity: number; bounded: number; bounds: THREE.Vector4; tint: THREE.Color;
   /** 1 when this source's pixels carry their own lighting and are shown as-is (#204). */
-  asIs: { value: number };
+  asIs: number;
 }
 interface Uniforms {
-  layers: SourceUniforms[];
+  cubeLayers: { value: SourceUniforms[] };
+  cubeActiveLayerCount: { value: number };
   cubeImageryToBody: { value: THREE.Matrix3 };
   cubeGeometryAddress: { value: Int32Array };
   cubeImageryDebug: { value: number };
@@ -234,7 +236,7 @@ interface TileRecord { scene: THREE.Object3D; address: ImageryAddress; meshes: M
 
 /** Compatibility for physical picking. All imagery now draws on original meshes. */
 export function isDrawnCubeImagerySource(_object: THREE.Object3D): boolean { return false; }
-const CACHE_KEY = '_cubeimg_pages_v4';
+const CACHE_KEY = '_cubeimg_pages_v5';
 const DEBUG_CODE: Record<CubeImageryDebug, number> = { none: 0, unlit: 1, level: 2 };
 const FACES: CubeFace[] = ['px','nx','py','ny','pz','nz'];
 const _bodyFrustum = new THREE.Frustum(), _box = new THREE.Box3();
@@ -281,14 +283,27 @@ vec3 cubeImageryLevelColor(float level) {
   return 0.5 + 0.5 * cos(6.2831853 * (level * 0.137 + vec3(0.0, 2.0, 4.0) / 3.0));
 }
 `;
-function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Uniforms): void {
-  const { layers, ...flat } = uniforms;
-  Object.assign(shader.uniforms, flat);
-  layers.forEach((u, i) => { for (const [key, uniform] of Object.entries(u)) shader.uniforms[`cubeLayer${i}_${key}`] = uniform; });
+function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Uniforms, wide: boolean): void {
+  Object.assign(shader.uniforms, uniforms);
   if (shader.vertexShader.includes(VERTEX_PARS)) return;
   declareSurfaceAsIs(shader);
   shader.vertexShader = VERTEX_PARS + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCubeImageryUvw = cubeImageryUvw;');
-  const pars = layers.map((_, i) => `uniform int cubeLayer${i}_root; uniform ivec4 cubeLayer${i}_fallback; uniform float cubeLayer${i}_enabled;
+  if (!wide) {
+    for (let i = 0; i < STANDARD_COMPOSITOR_SLOTS; i++) {
+      const layer = uniforms.cubeLayers.value[i];
+      for (const key of Object.keys(layer) as (keyof SourceUniforms)[]) {
+        shader.uniforms[`cubeLayer${i}_${key}`] = { get value() { return layer[key]; } };
+      }
+    }
+  }
+  const pars = wide ? `
+    struct CubeImagerySlot {
+      int root; ivec4 fallback; float enabled;
+      float bounded; vec4 bounds; float srgb; float opacity; float asIs; vec3 tint;
+    };
+    uniform CubeImagerySlot cubeLayers[${ACTIVE_LAYER_LIMIT}];
+    uniform int cubeActiveLayerCount;
+  ` : Array.from({ length: STANDARD_COMPOSITOR_SLOTS }, (_, i) => `uniform int cubeLayer${i}_root; uniform ivec4 cubeLayer${i}_fallback; uniform float cubeLayer${i}_enabled;
     uniform float cubeLayer${i}_bounded; uniform vec4 cubeLayer${i}_bounds;
     uniform float cubeLayer${i}_srgb; uniform float cubeLayer${i}_opacity; uniform float cubeLayer${i}_asIs; uniform vec3 cubeLayer${i}_tint;`).join('\n');
   let fragment = FRAGMENT_PARS + pars + '\n' + shader.fragmentShader;
@@ -298,29 +313,38 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
     vec2 faceDx = dFdx(tileUv), faceDy = dFdy(tileUv);
     vec3 direction = cubeImageryToBody * vCubeImageryUvw;
     vec2 lonLat = degrees(vec2(atan(direction.y, direction.x), atan(direction.z, length(direction.xy))));`;
-  const samples = layers.map((_, i) => `
-    if (cubeLayer${i}_enabled > 0.5) {
-      ivec4 page = cubePageFind(cubeLayer${i}_root, cubeLayer${i}_fallback, tileUv);
+  const sample = `
+      ivec4 page = cubePageFind(layer.root, layer.fallback, tileUv);
       if (page.x >= 0) {
         vec2 st = cubePageUv(page, tileUv) * cubePagePixels.x + cubePagePixels.y;
         // Explicit gradients avoid undefined implicit derivatives at quadtree boundaries.
         vec2 dx = faceDx * exp2(float(page.y - cubeGeometryAddress.x)) * cubePagePixels.x;
         vec2 dy = faceDy * exp2(float(page.y - cubeGeometryAddress.x)) * cubePagePixels.x;
         vec4 sampleValue = textureGrad(cubePages, vec3(st, float(page.x)), dx, dy);
-        float alpha = sampleValue.a * cubeLayer${i}_opacity;
-        if (cubeLayer${i}_bounded > 0.5) {
-          vec4 b = cubeLayer${i}_bounds;
+        float alpha = sampleValue.a * layer.opacity;
+        if (layer.bounded > 0.5) {
+          vec4 b = layer.bounds;
           bool longitude = b.x <= b.z ? lonLat.x >= b.x && lonLat.x <= b.z : lonLat.x >= b.x || lonLat.x <= b.z;
           if (!longitude || lonLat.y < b.y || lonLat.y > b.w) alpha = 0.0;
         }
-        vec3 color = (cubeLayer${i}_srgb > 0.5 ? cubeImagerySrgbToLinear(sampleValue.rgb) : sampleValue.rgb) * cubeLayer${i}_tint;
+        vec3 color = (layer.srgb > 0.5 ? cubeImagerySrgbToLinear(sampleValue.rgb) : sampleValue.rgb) * layer.tint;
         // Each source lights (or not) by its own provenance, weighted by its coverage.
-        surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer${i}_asIs, alpha);
+        surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layer.asIs, alpha);
         diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);
         cubeImageryTexel.rgb = mix(cubeImageryTexel.rgb, sampleValue.rgb, alpha);
         cubeImageryTexel.a = alpha + cubeImageryTexel.a * (1.0 - alpha);
         if (alpha > 0.0) shownLevel = float(page.y);
       }
+  `;
+  // Keep the small, statically indexed shader for ordinary stacks. A wider
+  // stack uses a bounded loop to avoid compiling the sample body per slot.
+  const samples = wide
+    ? `for (int i = 0; i < min(cubeActiveLayerCount, ${ACTIVE_LAYER_LIMIT}); i++) {
+         CubeImagerySlot layer = cubeLayers[i];
+         if (layer.enabled > 0.5) { ${sample} }
+       }`
+    : Array.from({ length: STANDARD_COMPOSITOR_SLOTS }, (_, i) => `
+    if (cubeLayer${i}_enabled > 0.5) {${sample.trimEnd().replace(/layer\.(\w+)/g, `cubeLayer${i}_$1`)}
     }`).join('\n');
   fragment = fragment.replace('#include <map_fragment>', '#include <map_fragment>\n' + coordinates + samples);
   fragment = fragment.replace('#include <dithering_fragment>', `#include <dithering_fragment>
@@ -443,8 +467,13 @@ export function cubeBlockInsideBounds(address: ImageryAddress, bounds: readonly 
   return [-360, 0, 360].some(offset => lon - span + offset >= west && lon + span + offset <= east);
 }
 
-/** Unknown pixels never establish opacity. Scan the original decoded alpha,
- * including gutters, once per texture; a downsample could erase small holes. */
+const STANDARD_COMPOSITOR_SLOTS = 4;
+const ACTIVE_LAYER_LIMIT = 8;
+
+function participates(source: Source): boolean {
+  return source.index === 0 || (source.info.visible && source.info.opacity > 0);
+}
+
 export class CubeImageryLayer {
   lightingMode: LightingMode = 'natural';
   imageryLightingMode: ImageryLightingMode = 'original';
@@ -499,15 +528,24 @@ export class CubeImageryLayer {
     fallbackBlocks: 0, failedBlocks: 0, untexturedBlocks: 0, baseUncoveredBlocks: 0, maxDisplayedLevel: -1, updateMs: 0,
     committedGroups: 0, waitingGroups: 0,
   };
-  private readonly executor: VirtualTileExecutor | null;
+  private executor: VirtualTileExecutor | null = null;
+  private readonly loadSource: (source: Source) => Promise<void>;
+  private readonly getExecutor: () => VirtualTileExecutor;
+  readonly activeLayerLimit = ACTIVE_LAYER_LIMIT;
+  // Cache and page-table keys use a stable source index. Shader uniforms
+  // bind the active sources in stack order independently on each update.
+  private nextSourceIndex = 0;
+  private composedSources: Source[] = [];
+  private wideCompositor = false;
+  private readonly makeSource: (config: TerrainImageryConfig, info: ImageryLayerInfo, index: number) => Source;
   constructor(config: CubeImageryConfig, deps: {
-    frame?: string; fetchManifest?: (url: string) => Promise<CubeImageryManifest>; loadTexture?: TextureLoader; radiusKm?: number; horizonRadiusKm?: () => number;
+    frame?: string; fetchManifest?: (url: string, signal?: AbortSignal) => Promise<CubeImageryManifest>; loadTexture?: TextureLoader; radiusKm?: number; horizonRadiusKm?: () => number;
     /** Body radii `[a, c]` in metres, for geodetic non-cube sources. Body id of the terrain: the identity of
      * synthesized virtual manifests, so native cube products of the same body stack over a virtual base. */
     ellipsoidM?: readonly [number, number]; bodyId?: string;
     /** Shared source cache (tests inject fetch/decode); WMTS capabilities loader and callback per layer. */
     sourceCache?: SourceTileCache;
-    fetchCapabilities?: (url: string) => Promise<WMTSCapabilitiesResult>;
+    fetchCapabilities?: (url: string, id: string) => WMTSCapabilitiesResult | Promise<WMTSCapabilitiesResult>;
     onCapabilities?: (layerId: string, capabilities: WMTSCapabilitiesResult) => void;
   } = {}) {
     this.horizonRadiusKm = deps.horizonRadiusKm ?? (() => 0);
@@ -521,51 +559,67 @@ export class CubeImageryLayer {
       maxLevel: config.maxLevel,
     };
     const configs = config.layers ?? [{ type: 'cube' as const, url: config.url }];
-    if (configs.length === 0 || configs.length > 4) throw new Error('Cube imagery supports one to four sources');
-    this.sources = describeImageryLayers(configs, deps.radiusKm ?? 1).map((info, index) => ({
-      index, info, baseUrl: new URL(configs[index].url, globalThis.location?.href ?? 'http://localhost/').href,
+    if (configs.length === 0) throw new Error('Cube imagery needs a base source');
+    const makeSource = (cfg: TerrainImageryConfig, info: ImageryLayerInfo, index: number): Source => ({
+      index, info, baseUrl: new URL(cfg.url, globalThis.location?.href ?? 'http://localhost/').href,
       manifest: null, availability: null, refinement: null, cover: [], setupFailed: false, setupError: null,
-      config: configs[index], virtual: null, date: undefined,
-      renderBounds: renderBounds(configs[index], info.bounds, deps.ellipsoidM ?? null),
-      tint: new THREE.Color(configs[index].color ?? 0xffffff),
-    }));
+      config: cfg, virtual: null, date: undefined, setup: null,
+      renderBounds: renderBounds(cfg, info.bounds, deps.ellipsoidM ?? null),
+      tint: new THREE.Color(cfg.color ?? 0xffffff),
+    });
+    this.makeSource = makeSource;
+    let activeLayers = 0;
+    this.sources = describeImageryLayers(configs, deps.radiusKm ?? 1).map((info, index) => {
+      const source = makeSource(configs[index], info, this.nextSourceIndex++);
+      if (participates(source) && ++activeLayers > this.activeLayerLimit) {
+        throw new Error(`Cube imagery supports ${this.activeLayerLimit} active layers including the base. Configure fewer visible layers before loading this catalog.`);
+      }
+      return source;
+    });
     const isVirtual = (s: Source) => (s.config.type ?? 'xyz') !== 'cube';
-    // Virtual sources resample in a worker when the host registered one, else in-thread.
+    // Create the shared executor on demand, including when the first virtual
+    // source is added to a native stack.
     const cacheOptions = { maxBytes: config.sourceCacheBytes, maxConcurrent: config.maxConcurrentSourceRequests, retryFailedMs: config.retryFailedMs };
-    const factory = deps.sourceCache ? null : virtualImageryWorkerFactory();
-    this.executor = !this.sources.some(isVirtual) ? null
-      : factory ? new WorkerExecutor(Array.from({ length: config.virtualWorkers ?? defaultVirtualWorkers() }, () => factory()), cacheOptions)
+    this.getExecutor = () => {
+      const factory = deps.sourceCache ? null : virtualImageryWorkerFactory();
+      return this.executor ??= factory
+        ? new WorkerExecutor(Array.from({ length: config.virtualWorkers ?? defaultVirtualWorkers() }, () => factory()), cacheOptions)
         : new InThreadExecutor(deps.sourceCache ?? new SourceTileCache(cacheOptions));
+    };
     this.order = [...this.sources];
     this.loadTexture = deps.loadTexture ?? ((url, signal) => loadImageBitmapTexture(url, signal, this.manifest!.tileSize + 2 * this.manifest!.gutter));
     // Only the mandatory base waits out an outage. Optional sources settle after
     // four attempts and retry only through retryFailed(), avoiding background storms.
-    const fetchManifest = deps.fetchManifest ?? (async (url: string, required = false) => {
-      const response = await fetchWithRetry(url, { signal: this.manifestAbort.signal }, { tries: required ? Infinity : 4 });
+    const fetchManifest = async (url: string, signal: AbortSignal, required = false) => {
+      if (deps.fetchManifest) return deps.fetchManifest(url, signal);
+      const response = await fetchWithRetry(url, { signal }, { tries: required ? Infinity : 4 });
       if (!response.ok) throw new Error(`Cube imagery manifest ${url}: HTTP ${response.status}`);
       return response.json() as Promise<CubeImageryManifest>;
-    });
+    };
     // A virtual source's manifest is synthesized: identity (source, template,
     // day), the stack's registration/tile size, and computed availability. It
     // never lists tiles; `availabilityFor` asks the source's inventory.
-    const synthesize = async (source: Source, reference: CubeImageryManifest | null): Promise<CubeImageryManifest> => {
+    const synthesize = async (source: Source, reference: CubeImageryManifest | null, signal: AbortSignal): Promise<CubeImageryManifest> => {
       const tileSize = reference?.tileSize ?? config.virtualTileSize ?? 256, gutter = reference?.gutter ?? config.virtualGutter ?? 4;
       // A failed setup (capabilities outage, say) is never reused: retry or re-enable makes a fresh source.
       if (source.virtual?.setupFailed) source.virtual = null;
       if (!source.virtual) {
         source.virtual = new VirtualCubeSource(source.config, {
-          tileSize, gutter, ellipsoid: deps.ellipsoidM ?? null, radiusKm: deps.radiusKm ?? 1, executor: this.executor!,
+          tileSize, gutter, ellipsoid: deps.ellipsoidM ?? null, radiusKm: deps.radiusKm ?? 1, executor: this.getExecutor(),
           maxLevel: config.maxLevel, maxSourcePixels: config.maxSourcePixels,
-          fetchCapabilities: deps.fetchCapabilities, onCapabilities: caps => deps.onCapabilities?.(source.info.id, caps),
+          fetchCapabilities: deps.fetchCapabilities && (async url => deps.fetchCapabilities!(url, source.info.id)), onCapabilities: caps => {
+            if (!signal.aborted && !this.disposed) deps.onCapabilities?.(source.info.id, caps);
+          },
         });
       }
       try {
         source.virtual.setDate(source.date);
         await source.virtual.ready;
+        signal.throwIfAborted();
       } catch (error) {
         // A day the source cannot carry is not shown, and not reported as shown. Any
         // other failure (an outage) keeps the requested day for the retry.
-        if (error instanceof UndatableSourceError) source.date = source.date ? null : source.date;
+        if (!signal.aborted && error instanceof UndatableSourceError) source.date = source.date ? null : source.date;
         throw error;
       }
       return this.virtualManifest(source, reference, tileSize, gutter, deps.frame, deps.bodyId);
@@ -574,7 +628,7 @@ export class CubeImageryLayer {
     // (capabilities) is retried with backoff unless the configuration cannot work.
     const synthesizeBase = async (): Promise<CubeImageryManifest> => {
       for (let attempt = 0; ; attempt++) {
-        try { return await synthesize(this.sources[0], null); }
+        try { return await synthesize(this.sources[0], null, this.manifestAbort.signal); }
         catch (error) {
           if (this.disposed || error instanceof VirtualSourceConfigError) throw error;
           this.sources[0].setupFailed = true;
@@ -584,15 +638,20 @@ export class CubeImageryLayer {
     };
     const baseManifest = isVirtual(this.sources[0])
       ? synthesizeBase()
-      : fetchManifest(this.sources[0].baseUrl, true).then(validateCubeImageryManifest);
-    const loading = new Set<Source>();
+      : fetchManifest(this.sources[0].baseUrl, this.manifestAbort.signal, true).then(validateCubeImageryManifest);
     const loadSource = async (source: Source): Promise<void> => {
-      loading.add(source);
+      const setup = new AbortController();
+      source.setup = setup;
+      const { signal } = setup;
       try {
         const manifest = await (source.index === 0 ? baseManifest
-          : isVirtual(source) ? baseManifest.then(reference => synthesize(source, reference))
-            : fetchManifest(source.baseUrl).then(validateCubeImageryManifest));
+          : isVirtual(source) ? baseManifest.then(reference => {
+              signal.throwIfAborted();
+              return synthesize(source, reference, signal);
+            })
+            : fetchManifest(source.baseUrl, signal).then(validateCubeImageryManifest));
         const reference = await baseManifest;
+        signal.throwIfAborted();
         const effectiveCrs = (m: CubeImageryManifest) => {
           const slash = m.registration.crsId.lastIndexOf('/');
           const scheme = m.registration.crsId.slice(0, slash);
@@ -602,7 +661,7 @@ export class CubeImageryLayer {
         const { scheme, frame } = effectiveCrs(manifest);
         const referenceCrs = effectiveCrs(reference);
         if (deps.frame && frame !== deps.frame) throw new Error(`Cube imagery frame ${frame} does not match terrain frame ${deps.frame}`);
-        if (this.disposed) return;
+        if (this.disposed || !this.sources.includes(source)) return;
         const mismatch = [
           sameBody(reference.bodyId, manifest.bodyId) ? '' : `body ${manifest.bodyId || '(none)'} ≠ ${reference.bodyId || '(none)'}`,
           referenceCrs.scheme === scheme && referenceCrs.frame === frame ? '' : `registration ${scheme}/${frame} ≠ ${referenceCrs.scheme}/${referenceCrs.frame}`,
@@ -627,28 +686,30 @@ export class CubeImageryLayer {
         }
         source.info.attribution ||= manifest.source.attribution ?? '';
       } catch (error) {
+        if (signal.aborted && source.index !== 0) return;
         source.setupFailed = true;
         source.setupError = String((error as Error)?.message ?? error);
         if (source.index === 0) throw error;
       } finally {
-        loading.delete(source);
+        if (source.setup === setup) source.setup = null;
       }
     };
+    this.loadSource = loadSource;
     this.retryManifests = () => {
       if (this.disposed || !this.manifest) return;
-      for (const source of this.sources) if (source.index > 0 && source.info.visible && source.info.opacity > 0 && source.setupFailed && !loading.has(source)) {
+      for (const source of this.sources) if (source.index > 0 && source.info.visible && source.info.opacity > 0 && source.setupFailed && !source.setup) {
         void loadSource(source).then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
       }
     };
     // Called only by explicit inactive-to-active control transitions. A previous
     // setup failure may retry here; frame updates and active opacity edits cannot.
     this.activateSource = source => {
-      if (this.disposed || source.manifest || loading.has(source)) return;
+      if (this.disposed || source.manifest || source.setup) return;
       void loadSource(source).then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
     };
     // A disabled observation must not contact its host or allocate texture pages.
     // Its manifest is requested only on first activation, through ordinary controls.
-    this.ready = Promise.all(this.sources.filter(s => s.index === 0 || (s.info.visible && s.info.opacity > 0)).map(loadSource))
+    this.ready = Promise.all(this.sources.filter(participates).map(loadSource))
       .then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
   }
 
@@ -666,28 +727,105 @@ export class CubeImageryLayer {
     });
   }
 
-  setLayerVisible(id: string, visible: boolean): boolean {
+  async addLayer(config: TerrainImageryConfig, info: ImageryLayerInfo, date: string | null | undefined): Promise<void> {
+    if (this.disposed) throw new Error('The scene changed');
+    if (!this.manifest) throw new Error('Wait for the configured cube imagery base to finish loading');
+    if (this.sources.some(s => s.info.id === info.id)) throw new Error('Duplicate imagery layer ID');
+    const source = this.makeSource(config, { ...info }, this.nextSourceIndex++);
+    if (participates(source) && !this.hasActiveSlot()) source.info.visible = false;
+    source.date = date;
+    this.sources.push(source);
+    this.order.push(source);
+    if (participates(source)) await this.loadSource(source);
+    if (this.disposed || !this.sources.includes(source)) throw new Error('The imagery layer was removed during setup');
+    if (source.setupFailed) throw new Error(source.setupError ?? 'Cube imagery setup failed');
+    this.schedule(this.coarseWanted().map(id => [id]), new Set());
+  }
+
+  removeLayer(id: string): boolean {
     const source = this.sources.find(s => s.info.id === id);
-    if (!source || !source.info.optional || source.info.visible === visible) return false;
-    source.info.visible = visible;
-    if (visible && source.info.opacity > 0) this.activateSource(source);
+    if (!source?.info.runtime) return false;
+    this.setLayerVisible(id, false);
+    for (const [key, entry] of this.entries) if (entry.source === source) {
+      this.releaseTexture(entry); this.entries.delete(key);
+    }
+    source.virtual?.dispose();
+    this.sources.splice(this.sources.indexOf(source), 1);
+    this.order.splice(this.order.indexOf(source), 1);
+    this.coverageCache.clear();
+    this.selectionCache.delete(source.index);
+    this.coverKeys.delete(source.index);
+    for (const key of this.reserved) if (key.startsWith(`${source.index}:`)) this.reserved.delete(key);
+    return true;
+  }
+
+  private hasActiveSlot(): boolean {
+    return this.sources.filter(participates).length < this.activeLayerLimit;
+  }
+
+  private clearSourceBinding(source: Source): void {
+    const slot = this.composedSources.indexOf(source);
+    if (slot !== -1) {
+      for (const tile of this.tiles.values()) for (const mesh of tile.meshes) mesh.uniforms.cubeLayers.value[slot].enabled = 0;
+    }
     source.cover = [];
+    this.coverageCache.clear();
+    this.coverKeys.delete(source.index);
+    for (const key of this.reserved) if (key.startsWith(`${source.index}:`)) this.reserved.delete(key);
+  }
+
+  private deactivateSource(source: Source): void {
+    this.clearSourceBinding(source);
+    if (source.setup) {
+      source.setup.abort();
+      source.setup = null;
+      source.virtual?.dispose();
+      source.virtual = null;
+    }
+    source.info.view = null;
     if (source.manifest) source.refinement = this.refinementFor(source);
-    if (!visible) {
-      for (const [key, entry] of this.entries) if (entry.source === source) {
+    for (const [key, entry] of this.entries) if (entry.source === source) {
+      this.cacheReferences.delete(key);
+      if (entry.state === 'ready' && this.pages?.has(key)) {
+        // Keep uploaded pages in the shared LRU budget for a warm toggle.
+        entry.refreshing?.abort(); entry.refreshing = null;
+        entry.replacement?.texture.dispose(); entry.replacement = null;
+      } else {
         entry.controller?.abort(); this.releaseTexture(entry); this.entries.delete(key);
       }
     }
+    // Transparent entries use no array layer. Give hidden no-data entries a
+    // separate bound so repeatedly switching products cannot build up history.
+    const hiddenTransparent = [...this.entries.values()].filter(entry => entry.transparent && !participates(entry.source));
+    const excess = hiddenTransparent.length - (this.pages?.capacity ?? 0);
+    if (excess > 0) {
+      hiddenTransparent.sort((a, b) => a.lastUsed - b.lastUsed);
+      for (const entry of hiddenTransparent.slice(0, excess)) {
+        this.releaseTexture(entry); this.entries.delete(entry.id); this.counters.evicted++;
+      }
+    }
+  }
+
+  setLayerVisible(id: string, visible: boolean): boolean {
+    const source = this.sources.find(s => s.info.id === id);
+    if (!source || !source.info.optional || source.info.visible === visible) return false;
+    if (visible && source.info.opacity > 0 && !this.hasActiveSlot()) return false;
+    source.info.visible = visible;
+    if (visible && source.info.opacity > 0) this.activateSource(source);
+    if (!visible) this.deactivateSource(source);
     return true;
   }
 
   setLayerOpacity(id: string, opacity: number): boolean {
     const source = this.sources.find(s => s.info.id === id);
     if (!source) return false;
-    const wasActive = source.info.opacity > 0;
-    source.info.opacity = clampOpacity(opacity);
-    if (!wasActive && source.info.visible && source.info.opacity > 0) this.activateSource(source);
-    if (!wasActive && source.info.opacity > 0 && source.manifest) source.refinement = this.refinementFor(source);
+    const next = clampOpacity(opacity);
+    const wasActive = participates(source);
+    if (!wasActive && source.info.visible && next > 0 && !this.hasActiveSlot()) return false;
+    source.info.opacity = next;
+    const active = participates(source);
+    if (!wasActive && active) this.activateSource(source);
+    if (wasActive && !active) this.deactivateSource(source);
     return true;
   }
 
@@ -713,8 +851,10 @@ export class CubeImageryLayer {
     for (const [key, entry] of this.entries) if (entry.source === source) {
       entry.controller?.abort(); this.releaseTexture(entry); this.entries.delete(key);
     }
-    source.cover = []; source.info.requests = 0; source.info.failedTiles = 0;
-    this.coverageCache.clear(); this.selectionCache.delete(source.index); this.coverKeys.delete(source.index);
+    this.clearSourceBinding(source);
+    source.info.view = null;
+    source.info.requests = 0; source.info.failedTiles = 0;
+    this.selectionCache.delete(source.index);
     if (source.virtual) {
       source.virtual.setDate(date);
       if (source.manifest) {
@@ -814,7 +954,7 @@ export class CubeImageryLayer {
       const baseKey = material.customProgramCacheKey.bind(material);
       const defaultKey = material.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey;
       const snapshot = baseKey();
-      const cacheKey = hooks?.cacheKey ?? (() => (defaultKey ? snapshot : baseKey()) + CACHE_KEY + this.sources.length);
+      const cacheKey = hooks?.cacheKey ?? (() => (defaultKey ? snapshot : baseKey()) + CACHE_KEY + (this.wideCompositor ? '_wide' : '_standard'));
       const bound = this.attachImagery(material, baseCompile, cacheKey, uniforms);
       this.materialHooks.set(material, { baseCompile, cacheKey });
       record.meshes.push({ mesh, material, uniforms: bound, baseCompile, cacheKey, radiusRangeKm: [rMin / 1000, rMax / 1000],
@@ -909,7 +1049,7 @@ export class CubeImageryLayer {
     }
     // A decoded texture is not yet usable by the shader. Upload before the
     // replacement tree observes readiness, then publish one coherent page table.
-    for (const e of this.entries.values()) if (!this.uploadsPaused && e.state === 'ready' && e.texture && !e.uploadBlocked) {
+    for (const e of this.entries.values()) if (!this.uploadsPaused && participates(e.source) && e.state === 'ready' && e.texture && !e.uploadBlocked) {
       if (e.transparent) pages.transparent(e.id);
       else if (!pages.upload(e.id, e.texture, renderer)) {
         e.uploadBlocked = true; this.uploadsPaused = true;
@@ -922,11 +1062,9 @@ export class CubeImageryLayer {
     const cameraKm: Vec3 = [_v.x / 1000, _v.y / 1000, _v.z / 1000];
     _frustum.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     _bodyFrustum.setFromProjectionMatrix(_m.multiply(tileSetMatrixWorld));
-    // The streaming camera's depth slab limits terrain traversal for numerical
-    // stability. It does not bound the render camera: selected terrain can
-    // remain visible beyond it (notably distant peaks from a surface view).
-    // Refine imagery on that drawn surface using the side planes and the
-    // conservative physical horizon, never the traversal near/far planes.
+    // Select imagery on the drawn surface using the camera's side planes and
+    // the physical horizon. The terrain traversal depth slab can exclude
+    // distant peaks that still draw.
     for (const frustum of [_frustum, _bodyFrustum]) {
       frustum.planes[4].constant = Infinity;
       frustum.planes[5].constant = Infinity;
@@ -998,8 +1136,9 @@ export class CubeImageryLayer {
     // Resolve upper committed cover first, so lower-source occlusion uses this
     // frame's actual alpha/readiness state, including newly revealed nodata.
     for (const source of [...this.order].reverse()) {
-      const priorFallbacks = fallbackBlocks, priorFailures = failedBlocks;
-      source.info.view = source.info.visible ? { inCoverage: false, zoomLevel: null, missingTiles: 0, degradedTiles: 0, cacheFull: false } : null;
+      const priorFailures = failedBlocks;
+      let refiningTiles = 0, failedFallbacks = 0;
+      source.info.view = source.info.visible ? { ...(source.info.runtime ? { drawn: false } : {}), inCoverage: false, zoomLevel: null, missingTiles: 0, degradedTiles: 0, cacheFull: false } : null;
       if (!source.info.visible || source.info.opacity <= 0 || !source.manifest || !source.refinement || source.date === null) { source.cover = []; continue; }
       const sourceVisible = (a: ImageryAddress) => visible(a) && cubeBlockOverlapsBounds(a, source.renderBounds);
       const targets: ImageryAddress[] = this.selectionCache.get(source.index) ?? [];
@@ -1080,50 +1219,82 @@ export class CubeImageryLayer {
           return Array.from({ length: 4 }, (_, i) => ({ face: a.face, level: a.level + 1, x: a.x * 2 + (i & 1), y: a.y * 2 + (i >> 1) })).every(c => complete(c, descendants));
         };
         if (source.index === 0 && !(root?.state === 'ready' && pages.has(root.id)) && !complete(target, covering)) baseUncoveredBlocks++;
-        if (!this.coveredByUpperSource(target, source) &&
-          (covering.length ? covering.some(c => c.image.level < target.level) : !root || root.address.level < target.level)) fallbackBlocks++;
         const targetEntry = this.entries.get(id(target));
+        if (!this.coveredByUpperSource(target, source) &&
+          (covering.length ? covering.some(c => c.image.level < target.level) : !root || root.address.level < target.level)) {
+          fallbackBlocks++;
+          if (targetEntry?.state !== 'failed') refiningTiles++;
+          else if (!targetEntry.limited && covering.length) failedFallbacks++;
+        }
         if (targetEntry?.state === 'failed' && !targetEntry.limited) failedBlocks++;
       }
       if (source.info.view) {
-        // Shown from parent source tiles, from a coarser source matrix, or coarser than the
-        // target because the read budget makes the target unavailable: all "lower resolution".
         let degradedShown = 0;
         for (const c of source.cover) { const e = this.entries.get(id(c.image)); if (e?.degraded || e?.coarsened) degradedShown++; }
         for (const target of targets) if (this.entries.get(id(target))?.limited) degradedShown++;
         source.info.view.inCoverage = targets.length > 0;
+        if (source.info.runtime) source.info.view.drawn = useImagery && source.cover.length > 0;
         source.info.view.zoomLevel = source.cover.length ? Math.max(...source.cover.map(c => c.image.level)) : null;
-        source.info.view.degradedTiles = fallbackBlocks - priorFallbacks + degradedShown;
+        source.info.view.degradedTiles = degradedShown + failedFallbacks;
+        source.info.view.refiningTiles = refiningTiles;
+        source.info.view.atSourceLimit = (!source.virtual || this.options.maxLevel === undefined)
+          && source.info.view.zoomLevel === source.manifest.maxLevel
+          && source.info.view.degradedTiles === 0 && refiningTiles === 0;
         source.info.view.missingTiles = failedBlocks - priorFailures;
       }
     }
     pages.publish(gpuPages);
+    this.composedSources = this.order.filter(source => participates(source) && source.date !== null);
+    const wide = this.composedSources.length > STANDARD_COMPOSITOR_SLOTS;
+    const changedProgram = this.wideCompositor !== wide;
+    this.wideCompositor = wide;
     for (const tile of this.tiles.values()) for (const m of tile.meshes) {
+      if (changedProgram) m.material.needsUpdate = true;
       m.uniforms.cubePages.value = pages.array;
       // Keep the uniform object compiled into the material stable even when
       // resizing/replacing the GPU pool creates a different page table owner.
       m.uniforms.cubePageTable.value = pages.tableUniform.value;
       m.uniforms.cubePagePixels.value.set(this.manifest.tileSize / span, this.manifest.gutter / span);
-      for (let i = 0; i < this.order.length; i++) {
-        const s = this.order[i], u = m.uniforms.layers[i];
+      m.uniforms.cubeActiveLayerCount.value = 0;
+      for (let i = 0; i < this.composedSources.length; i++) {
+        const s = this.composedSources[i], u = m.uniforms.cubeLayers.value[i];
         const binding = pages.binding(s.index, tile.address);
-        u.root.value = binding.root; u.fallback.value.set(binding.image);
-        u.enabled.value = useImagery && s.info.visible && s.info.opacity > 0 && (binding.root >= 0 || binding.image[0] !== -1) ? 1 : 0;
-        u.srgb.value = s.manifest?.colorSpace === 'srgb' ? 1 : 0;
-        u.opacity.value = s.info.opacity; u.bounded.value = s.renderBounds ? 1 : 0;
-        u.bounds.value.fromArray(s.renderBounds ?? [-180, -90, 180, 90]);
-        u.tint.value.copy(s.tint);
-        u.asIs.value = imageryAsIsWeight(s.info.illumination, this.lightingMode, this.imageryLightingMode);
+        u.enabled = useImagery && s.info.visible && s.info.opacity > 0 && (binding.root >= 0 || binding.image[0] !== -1) ? 1 : 0;
+        if (u.enabled) m.uniforms.cubeActiveLayerCount.value = i + 1;
+        u.root = binding.root; u.fallback.set(binding.image);
+        u.srgb = s.manifest?.colorSpace === 'srgb' ? 1 : 0;
+        u.opacity = s.info.opacity; u.bounded = s.renderBounds ? 1 : 0;
+        if (s.renderBounds) u.bounds.fromArray(s.renderBounds);
+        u.tint.copy(s.tint);
+        u.asIs = imageryAsIsWeight(s.info.illumination, this.lightingMode, this.imageryLightingMode);
+      }
+      // Entries beyond the loop bound have no live shader binding.
+      for (let i = this.composedSources.length; i < m.uniforms.cubeLayers.value.length; i++) {
+        m.uniforms.cubeLayers.value[i].enabled = 0;
       }
     }
-    // Prioritize complete coarse feedback across all layers, followed by local
-    // sibling replacement. Order is deterministic even if downloads finish late.
-    const priority = (group: string[]) => {
-      const [sourceId, tileId] = group[0].split(':'), level = parseImageryAddress(tileId).level;
-      return level === 0 ? -1000 : (this.order.length - 1 - this.order.indexOf(this.sources[Number(sourceId)])) * 100 + level;
+    // Establish coarse feedback first. Then prefer sibling groups that
+    // cover a large part of the view, with a modest preference for its centre.
+    // Clamp coarse bounds, which can contain the camera at low altitude.
+    const scores = new Map<string, number>();
+    const score = (id: string): number => {
+      const tileId = id.slice(id.indexOf(':') + 1);
+      const cached = scores.get(tileId);
+      if (cached !== undefined) return cached;
+      const address = parseImageryAddress(tileId);
+      if (address.level === 0) return 2;
+      const sphere = blockBoundingSphere(address, rangeFor(address));
+      _v.set(...sphere.centre).multiplyScalar(1000).applyMatrix4(tileSetMatrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      const distance = Math.max(_v.length(), Number.EPSILON);
+      const alignment = Math.max(0, -_v.z / distance);
+      const size = Math.min(1, sphere.radius * 1000 * scale / distance);
+      const value = size * size * (0.25 + 0.75 * alignment ** 8);
+      scores.set(tileId, value);
+      return value;
     };
-    groups.sort((a, b) => priority(a) - priority(b));
-    const queued = this.schedule(groups, protectedIds);
+    const prioritized = groups.map(ids => ({ ids, score: Math.max(...ids.map(score)) }));
+    prioritized.sort((a, b) => b.score - a.score);
+    const queued = this.schedule(prioritized.map(group => group.ids), protectedIds);
     queued.budgetLimited ||= this.gpuError !== null;
     for (const { source } of sourceFrames) if (source.info.view) source.info.view.cacheFull = queued.budgetLimited;
     const maxDisplayedLevel = Math.max(-1, ...Object.keys(displayed).map(Number));
@@ -1226,6 +1397,10 @@ export class CubeImageryLayer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true; this.manifestAbort.abort();
+    for (const source of this.sources) {
+      source.setup?.abort();
+      source.virtual?.dispose();
+    }
     this.contextCanvas?.removeEventListener('webglcontextlost', this.contextLost);
     for (const e of this.entries.values()) { e.controller?.abort(); this.releaseTexture(e); }
     this.entries.clear();
@@ -1296,7 +1471,11 @@ export class CubeImageryLayer {
     return {
       cubeImageryToBody: { value: new THREE.Matrix3().set(u[0] * size, v[0] * size, n[0] + u0*u[0] + v0*v[0], u[1] * size, v[1] * size, n[1] + u0*u[1] + v0*v[1], u[2] * size, v[2] * size, n[2] + u0*u[2] + v0*v[2]) },
       cubeGeometryAddress: { value: new Int32Array([address.level, address.x, address.y]) },
-      layers: this.sources.map(() => ({ root: { value: -1 }, fallback: { value: new Int32Array([-1, 0, 0, 0]) }, enabled: { value: 0 }, srgb: { value: 1 }, opacity: { value: 1 }, bounded: { value: 0 }, bounds: { value: new THREE.Vector4(-180, -90, 180, 90) }, asIs: { value: 0 }, tint: { value: new THREE.Color(1, 1, 1) } })),
+      cubeLayers: { value: Array.from({ length: ACTIVE_LAYER_LIMIT }, () => ({
+        root: -1, fallback: new Int32Array([-1, 0, 0, 0]), enabled: 0, srgb: 1,
+        opacity: 1, bounded: 0, bounds: new THREE.Vector4(), asIs: 0, tint: new THREE.Color(1, 1, 1),
+      })) },
+      cubeActiveLayerCount: { value: 0 },
       cubeImageryDebug: this.shared.debug, cubePages: { value: this.pages?.array ?? this.emptyPages }, cubePageTable: { value: this.pages?.tableUniform.value ?? this.emptyPageTable }, cubePagePixels: { value: new THREE.Vector2() },
     };
   }
@@ -1308,7 +1487,7 @@ export class CubeImageryLayer {
       return previous;
     }
     this.materialBindings.set(material, uniforms);
-    material.onBeforeCompile = (shader, renderer) => { baseCompile.call(material, shader, renderer); injectImagery(shader, uniforms); };
+    material.onBeforeCompile = (shader, renderer) => { baseCompile.call(material, shader, renderer); injectImagery(shader, uniforms, this.wideCompositor); };
     material.customProgramCacheKey = cacheKey; material.needsUpdate = true;
     return uniforms;
   }
@@ -1332,6 +1511,9 @@ export class CubeImageryLayer {
     for (const group of groups) {
       const missing = group.filter(id => !this.entries.has(id) || (this.entries.get(id)?.state === 'failed' && this.retryDue(this.entries.get(id)!)));
       if (!missing.length) continue;
+      // Reserve only groups that can start now. Groups that already started
+      // retain their remaining reservations across frames.
+      if (loading >= this.options.maxConcurrentRequests) break;
       // A failed sibling preserves its parent; don't repeatedly download the
       // remaining siblings of that failed replacement on every frame.
       if (group.some(id => this.entries.get(id)?.state === 'failed' && !this.retryDue(this.entries.get(id)!))) continue;
@@ -1354,7 +1536,7 @@ export class CubeImageryLayer {
     // Degraded tiles still in use refresh on the failure backoff, within the request limit.
     for (const e of this.entries.values()) {
       if (loading >= this.options.maxConcurrentRequests) break;
-      if (e.state === 'ready' && e.degraded && !e.refreshing && !e.replacement && this.cacheReferences.has(e.id) && this.refreshDue(e)) { this.refresh(e); loading++; }
+      if (participates(e.source) && e.state === 'ready' && e.degraded && !e.refreshing && !e.replacement && this.cacheReferences.has(e.id) && this.refreshDue(e)) { this.refresh(e); loading++; }
     }
     return { count: [...wanted].filter(id => !this.entries.has(id)).length, budgetLimited };
   }
@@ -1384,8 +1566,8 @@ export class CubeImageryLayer {
   }
   private retryDue(e: Entry): boolean { return e.failures < 4 && performance.now() - e.failedAt > this.options.retryFailedMs * 2 ** (Math.min(e.failures, 5) - 1); }
   private request(id: string, pinned: boolean): void {
-    const [sourceId, tileId] = id.split(':'), source = this.sources[Number(sourceId)];
-    if (!source.manifest) return;
+    const [sourceId, tileId] = id.split(':'), source = this.sources.find(s => s.index === Number(sourceId));
+    if (!source?.manifest) return;
     const address = parseImageryAddress(tileId), controller = new AbortController();
     const entry: Entry = { source, id, address, state: 'loading', texture: null, transparent: false, opaque: false, uploadBlocked: false, bytes: 0, lastUsed: 0, lastWanted: this.frame, pinned, controller, failedAt: 0, failures: this.entries.get(id)?.failures ?? 0,
       degraded: false, limited: false, coarsened: false, refreshing: null, refreshes: 0, refreshedAt: 0, replacement: null };

@@ -38,7 +38,7 @@ try {
 
   writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><body><h1>Consumer</h1><div id="v" style="width:800px;height:500px"></div><script type="module" src="./main.ts"></script></body></html>');
   writeFileSync(path.join(dir, 'main.ts'), `
-import { mountCosmolabe, HostDataAdapter, type MissionStateSource } from '@cosmolabe/viewer';
+import { mountCosmolabe, HostDataAdapter, type ImageryProvider, type MissionStateSource } from '@cosmolabe/viewer';
 
 const adapter = new HostDataAdapter('consumer');
 // A spacecraft parked 7000 km along J2000 +X from Earth, with a known attitude.
@@ -51,7 +51,13 @@ const source: MissionStateSource = {
     return adapter.supply({ window: { start: w.start, end: w.end }, samples }, { id: 'parked', kind: 'trajectory', classification: 'synthetic' });
   },
 };
-const viewer = await mountCosmolabe(document.getElementById('v')!, { missionState: [source] });
+const imageryProvider: ImageryProvider = {
+  id: 'consumer-imagery',
+  label: 'Consumer imagery',
+  async search({ signal }) { signal.throwIfAborted(); return []; },
+  async resolve() { throw new Error('No products in this fixture'); },
+};
+const viewer = await mountCosmolabe(document.getElementById('v')!, { missionState: [source], imageryProviders: [imageryProvider] });
 await viewer.loadCatalog({ json: { name: 'Consumer', defaultTime: '2004-07-01T00:00:00Z',
   spiceKernels: ${JSON.stringify(kernels)}, items: [
   { name: 'Sun', trajectory: { type: 'FixedPoint', position: [0, 0, 0] } },
@@ -64,6 +70,7 @@ viewer.control.setPlaying(false);
 for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i++) await new Promise((r) => setTimeout(r, 25));
 (window as unknown as { result: unknown }).result = {
   probe: viewer.control.getObjectState('Probe', { frame: 'J2000', center: 'Earth' }),
+  imageryProviders: viewer.control.listImageryProviders?.(),
   saturn: viewer.control.getObjectState('Saturn barycenter', {
     frame: 'J2000', center: 'Sun', time: { kind: 'calendar', text: '2004-183T00:00:00Z' },
   }),
@@ -116,6 +123,7 @@ for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i+
       await page.waitForFunction(() => window.result !== undefined, null, { timeout: 60_000 });
       await page.waitForFunction(count => window.spiceWorkerKernelCount === count, kernels.length, { timeout: 30_000 });
       const result = await page.evaluate(() => window.result);
+      if (result?.imageryProviders?.[0]?.id !== 'consumer-imagery') throw new Error('Host imagery provider was not registered');
       const p = result?.probe?.position;
       if (!p || Math.hypot(p[0] - 7000, p[1], p[2]) > 1e-9) throw new Error(`state ${JSON.stringify(result)}`);
       // de440s reference at 2004-07-01T00:00:00 UTC, as in spice.test.ts.

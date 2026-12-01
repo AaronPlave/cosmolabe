@@ -15,15 +15,14 @@ export interface ImageryRefinementFrame {
 
 /** A persistent image-only replacement tree. It owns no terrain or GPU objects.
  * A split commits at a frame boundary only when every required sibling has a
- * usable image, and all pending groups on the visible refinement frontier
- * commit together. A fast neighbor cannot run multiple levels ahead. Missing files are not fabricated: a child may reuse its actual
- * ancestor. Parents absent from a sparse inventory are virtual traversal nodes.
+ * usable image. Independent regions can refine while other groups are loading.
+ * A child may reuse a real ancestor. Parents absent from a sparse inventory
+ * are virtual traversal nodes.
  */
 export class ImageryRefinement {
   private readonly available: { has(id: string): boolean };
   readonly branches = new Set<string>();
   private readonly lastSplitWanted = new Map<string, number>();
-  private readonly recovering = new Set<string>();
   private previousCover: ImageryCover[] = [];
   readonly topology: { has(id: string): boolean };
 
@@ -73,40 +72,15 @@ export class ImageryRefinement {
       .filter(c => this.topology.has(cubeTileId(c)) && needed(c))
       .map(c => this.ancestor(c)).filter((c): c is ImageryAddress => c !== null && !failed(c))
       .map(c => [cubeTileId(c), c])).values()];
-    // Plan before mutating branches. The shallowest incomplete visible groups
-    // form one admission/residency transaction, across all six faces. Complete
-    // groups at that frontier wait too; ready groups below it can commit now.
-    // Virtual inventory nodes introduce no new pixels and may be traversed.
-    const pending: Array<{ address: ImageryAddress; replacements: ImageryAddress[]; missing: boolean }> = [];
-    const scan = (a: ImageryAddress): void => {
-      if (!needed(a) || !wantsSplit(a)) return;
-      const committed = this.branches.has(cubeTileId(a));
-      const replacements = replacementsFor(a);
-      if (replacements.some(c => c.level > a.level)) {
-        const missing = replacements.some(c => !ready(c));
-        // A remembered split is topology, not proof of texture residency.
-        // Culled pages may have been evicted since this branch last drew.
-        // Re-admit missing replacements without dropping usable descendants.
-        if (missing && committed) this.recovering.add(cubeTileId(a));
-        if (missing || !committed || this.recovering.has(cubeTileId(a))) pending.push({ address: a, replacements, missing });
-        if (missing && !committed) return;
-      }
-      for (const c of imageryChildren(a)) if (this.topology.has(cubeTileId(c))) scan(c);
-    };
-    for (const root of roots.values()) scan(root);
-    const frontier = Math.min(Infinity, ...pending.filter(p => p.missing).map(p => p.address.level));
-    const wave = [...new Map(pending.filter(p => p.address.level === frontier)
-      .flatMap(p => p.replacements).map(a => [cubeTileId(a), a])).values()];
-    const result: ImageryRefinementFrame = { cover: [], loading: wave.length ? [wave] : [], committed: 0, waiting: 0 };
+    const result: ImageryRefinementFrame = { cover: [], loading: [], committed: 0, waiting: 0 };
     const contains = (a: ImageryAddress, b: ImageryAddress): boolean => a.face === b.face && a.level <= b.level &&
       Math.floor(b.x / 2 ** (b.level - a.level)) === a.x && Math.floor(b.y / 2 ** (b.level - a.level)) === a.y;
     const retain = (a: ImageryAddress, fallback: ImageryAddress | null, previous: ImageryCover[]): void => {
       if (!needed(a)) return;
       const exact = previous.find(c => cubeTileId(c.patch) === cubeTileId(a));
       if (exact) {
-        // A completed coarser frontier becomes the fallback for the next
-        // wave. Retaining an older, rougher image here would leave the newly
-        // loaded parent unreferenced and evictable, cycling the same waves.
+        // A newly resident parent can replace an older, rougher fallback
+        // while the next group loads.
         result.cover.push(fallback && fallback.level > exact.image.level ? { patch: a, image: fallback } : exact);
         return;
       }
@@ -122,31 +96,25 @@ export class ImageryRefinement {
       const children = imageryChildren(a).filter(c => this.topology.has(cubeTileId(c)));
       if (split && children.length) {
         const replacements = replacementsFor(a);
-        if ((!this.branches.has(id) || this.recovering.has(id)) && a.level >= frontier && replacements.some(c => c.level > a.level)) {
+        if (replacements.some(c => c.level > a.level) && replacements.some(c => !ready(c))) {
           result.waiting++;
-          // Recover as one sibling/frontier replacement. Keep only previously
-          // published, still-resident detail while downloads arrive out of
-          // order; newly returned pages cannot flash in individually. Emit a
-          // disjoint cover so transparent descendants never inherit a false
-          // opaque-parent proof during layer compositing.
+          result.loading.push(replacements);
+          // An evicted split may still have resident, previously published
+          // descendants. Keep their disjoint cover until the group is ready.
           retain(a, usable, this.previousCover.filter(c => contains(a, c.patch) && ready(c.image)));
           return;
-        } else {
-          this.recovering.delete(id);
-          if (!this.branches.has(id)) { this.branches.add(id); result.committed++; }
-          // Every quadrant still has an explicit fallback, including quadrants
-          // absent from a regional inventory. They must not borrow other texels.
-          for (const child of imageryChildren(a)) {
-            if (this.topology.has(cubeTileId(child))) visit(child, usable);
-            else if (usable) result.cover.push({ patch: child, image: usable });
-          }
-          return;
         }
+        if (!this.branches.has(id)) { this.branches.add(id); result.committed++; }
+        // Keep the real fallback in quadrants absent from a sparse inventory.
+        for (const child of imageryChildren(a)) {
+          if (this.topology.has(cubeTileId(child))) visit(child, usable);
+          else if (usable) result.cover.push({ patch: child, image: usable });
+        }
+        return;
       } else if (this.branches.has(id) && usable && (!image || ready(image) || failed(image))) {
         // Coarsen only to an already usable parent. Descendants can then be
         // retired without touching any sampler referenced by this frame.
         this.branches.delete(id);
-        this.recovering.delete(id);
       } else if (this.branches.has(id)) {
         // A missing/evicted parent must never blank an existing child cover.
         for (const child of imageryChildren(a)) visit(child, usable);

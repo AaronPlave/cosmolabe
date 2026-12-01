@@ -1,5 +1,6 @@
 import type { TerrainConfig, TerrainImageryConfig } from './TerrainManager.js';
 import { DEFAULT_IMAGERY_ILLUMINATION, type ImageryIllumination } from './SurfaceIllumination.js';
+import type { RuntimeImageryProvenance } from './RuntimeImagery.js';
 import type { ImageryLayerTime } from './ImageryTime.js';
 
 /**
@@ -35,6 +36,7 @@ export type ImageryLayerStatus = 'idle' | 'ok' | 'partial' | 'failed';
 /** One layer of a body's imagery stack, as the viewer controls see it. */
 export interface ImageryLayerInfo {
   id: string;
+  runtime?: RuntimeImageryProvenance;
   name: string;
   /** Who serves the data, for provenance. Defaults to the service host. */
   attribution: string;
@@ -85,18 +87,27 @@ export interface ImageryLayerSource {
   /** The service's layer identifier (WMS, WMTS); null when the config has none. */
   readonly layer: string | null;
   readonly tileMatrixSet: string | null;
+  readonly crs?: string;
+  readonly frame?: string;
+  readonly frameRegistration?: NonNullable<RuntimeImageryProvenance['registration']>['status'];
 }
 
 /** One overlay against the tiles in view, rather than the session's request counters. */
 export interface ImageryLayerView {
+  /** Observed binding with data in view for runtime layers. */
+  drawn?: boolean;
   /** Some tile in view lies inside the layer's coverage. Always true for a global layer. */
   inCoverage: boolean;
   /** Deepest source zoom those tiles ask for. Below `minZoom` the layer draws nothing there. */
   zoomLevel: number | null;
   /** Tiles in view drawn without this layer, because its source tiles failed. */
   missingTiles: number;
-  /** Source tiles in view that failed and are drawn from a coarser tile instead. */
+  /** Tiles using coarser imagery because of a source failure or read limit. */
   degradedTiles: number;
+  /** View targets still waiting for finer detail. */
+  refiningTiles?: number;
+  /** Displayed detail has reached the offered source cap. */
+  atSourceLimit?: boolean;
   /** The tile cache is full, so the renderer has stopped refining: zoom levels in view are capped by memory, not the camera. */
   cacheFull: boolean;
 }
@@ -212,7 +223,8 @@ export function describeImageryLayers(configs: TerrainImageryConfig[], equatoria
       resolutionMeters: cfg.resolutionMeters ?? null,
       description: cfg.description ?? null,
       illumination: cfg.illumination ?? DEFAULT_IMAGERY_ILLUMINATION,
-      source: { type: cfg.type ?? 'xyz', endpoint: publicEndpoint(cfg.url), layer: cfg.layer ?? null, tileMatrixSet: cfg.tileMatrixSet ?? null },
+      source: { type: cfg.type ?? 'xyz', endpoint: publicEndpoint(cfg.url), layer: cfg.layer ?? null, tileMatrixSet: cfg.tileMatrixSet ?? null,
+        ...(cfg.planetaryWmts ? { crs: cfg.planetaryWmts.crs, frame: cfg.planetaryWmts.frame } : {}) },
       view: null,
     };
   });
@@ -258,4 +270,23 @@ export function reorderedLayers<T extends { role: ImageryLayerRole }>(layers: re
   const [moved] = next.splice(fromIndex, 1);
   next.splice(to, 0, moved);
   return next;
+}
+
+
+/** Classify advertised bounds for previews and navigation. Angles are in degrees. */
+export function classifyImageryCoverage(bounds: readonly [number, number, number, number] | null | undefined) {
+  if (!bounds) return null;
+  const [west, south, east, north] = bounds;
+  const epsilon = 1e-7; // Ignore floating-point noise without dropping an actual gap.
+  const eastUnwrapped = east < west ? east + 360 : east;
+  const longitudeSpan = eastUnwrapped - west;
+  const fullLongitude = longitudeSpan >= 360 - epsilon;
+  const southPole = south <= -90 + epsilon;
+  const northPole = north >= 90 - epsilon;
+  return {
+    eastUnwrapped, fullLongitude, southPole, northPole,
+    global: fullLongitude && southPole && northPole,
+    // Overhead framing and centre markers are useful for a localized product.
+    localized: longitudeSpan < 180 - epsilon && north - south < 150 - epsilon,
+  };
 }

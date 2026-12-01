@@ -294,7 +294,7 @@ export interface VirtualSourceCoverage {
   maxLevel: number;
   equatorMaxLevel: number;
   cubeMetersPerPixel: number;
-  /** Geocentric data bounds (null: global within the projection). */
+  /** Declared geocentric data bounds. Null leaves the entire projection eligible for sampling. */
   bounds: [number, number, number, number] | null;
 }
 
@@ -391,6 +391,7 @@ async function produceWith(source: VirtualSourceDescriptor, address: ImageryAddr
 export interface VirtualTileExecutor {
   produce(sourceKey: string, source: VirtualSourceDescriptor, address: ImageryAddress, date: string | undefined, signal: AbortSignal): Promise<VirtualTileResult>;
   readonly stats: SourceTileCacheStats;
+  releaseSource?(key: string): void;
   retryFailed(): void;
   resetCounters(): void;
   dispose(): void;
@@ -412,6 +413,7 @@ export class InThreadExecutor implements VirtualTileExecutor {
 export type VirtualWorkerRequest =
   | { type: 'init'; maxBytes?: number; maxConcurrent?: number; retryFailedMs?: number }
   | { type: 'source'; key: string; source: VirtualSourceDescriptor }
+  | { type: 'release-source'; key: string }
   | { type: 'produce'; id: number; key: string; address: ImageryAddress; date: string | undefined }
   | { type: 'abort'; id: number }
   | { type: 'retryFailed' } | { type: 'resetCounters' };
@@ -504,6 +506,12 @@ export class WorkerExecutor implements VirtualTileExecutor {
       worker.postMessage({ type: 'produce', id, key, address, date } satisfies VirtualWorkerRequest);
     });
   }
+  releaseSource(key: string): void {
+    this.workers.forEach((worker, index) => {
+      if (this.sent[index].delete(key)) worker.postMessage({ type: 'release-source', key } satisfies VirtualWorkerRequest);
+    });
+  }
+
   /** Pool totals. */
   get stats(): SourceTileCacheStats {
     const total = { ...EMPTY_STATS };
@@ -541,6 +549,7 @@ export class VirtualCubeSource {
   setupError: unknown = null;
   private descriptor: VirtualSourceDescriptor | null = null;
   private generation = 0;
+  private disposed = false;
   private static keys = 0;
   private readonly key = `virtual-${++VirtualCubeSource.keys}`;
   private counters: VirtualSourceStats = { produced: 0, degraded: 0, sourceLimited: 0, planMs: 0, resampleMs: 0, maxTileMs: 0 };
@@ -594,8 +603,8 @@ export class VirtualCubeSource {
     let grid: ProjectedSourceGrid, url: UrlSpec;
     if (type === 'xyz' || type === 'tms' || type === 'wmts') {
       const declared = cfg.projection ?? 'EPSG:4326';
-      if (declared !== 'EPSG:4326' && declared !== 'EPSG:3857') {
-        throw new VirtualSourceConfigError(`Imagery projection "${declared}" cannot be resampled onto cube terrain; use EPSG:4326 or EPSG:3857`);
+      if (declared !== 'EPSG:4326' && declared !== 'CRS:84' && declared !== 'EPSG:3857') {
+        throw new VirtualSourceConfigError(`Imagery projection "${declared}" cannot be resampled onto cube terrain; use a geographic or Web Mercator grid`);
       }
       const projection = declared === 'EPSG:3857' ? 'mercator' : 'geographic';
       grid = xyzSourceGrid({ projection, levels: cfg.levels ?? 8, tileSize: cfg.dimension ?? 256, minZoom: cfg.minZoom, latitudeConvention, bounds: cfg.bounds ?? null });
@@ -620,9 +629,17 @@ export class VirtualCubeSource {
       a => tileMaxLevel(grid, tileSize, a, range));
   }
 
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.generation++;
+    this.options.executor.releaseSource?.(this.key);
+  }
+
   /** Produce one cube tile of the current day through the configured executor. */
   async produce(address: ImageryAddress, signal: AbortSignal): Promise<VirtualTileResult> {
     await this.ready;
+    if (this.disposed) throw new DOMException('Layer removed', 'AbortError');
     if (this.date === null) throw new Error('No day to show');
     const generation = this.generation;
     const result = await this.options.executor.produce(this.key, this.descriptor!, address, this.date, signal);
@@ -642,23 +659,30 @@ function assertDatable(template: string, date: string): void {
   }
 }
 
+/** Marks a matrix set whose bounds were normalized from a verified planetary registration. */
+export const WMTS_TILE_LIMITS = Symbol('WMTS per-layer tile limits');
+export const NORMALIZED_PLANETARY_WMTS = Symbol('normalized planetary WMTS');
+
 /** Matrices and URL recipe of one capabilities layer. */
-export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: TerrainImageryConfig, latitudeConvention: SourceLatitudeConvention): {
+export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult,
+  cfg: Omit<TerrainImageryConfig, 'planetaryWmts'> & { planetaryWmts?: { crs: string } }, latitudeConvention: SourceLatitudeConvention): {
   grid: ProjectedSourceGrid; template: string; url: UrlSpec;
 } {
   const layer = cfg.layer ? capabilities.layers.find(l => l.identifier === cfg.layer) : capabilities.layers[0];
   if (!layer) throw new VirtualSourceConfigError(`WMTS layer ${cfg.layer ?? '(first)'} not found`);
   const set = (cfg.tileMatrixSet ? layer.tileMatrixSets.find(t => t?.identifier === cfg.tileMatrixSet) : layer.tileMatrixSets[0]) as unknown as {
     identifier: string; supportedCRS: string;
+    [NORMALIZED_PLANETARY_WMTS]?: true;
+    [WMTS_TILE_LIMITS]?: ReadonlyMap<string, NonNullable<SourceMatrix['limits']>>;
     tileMatrices: Array<{ identifier: string; tileWidth: number; tileHeight: number; matrixWidth: number; matrixHeight: number; bounds: number[] }>;
   } | undefined;
   if (!set) throw new VirtualSourceConfigError(`WMTS tile matrix set ${cfg.tileMatrixSet ?? '(first)'} not found`);
-  // Only the CRSs whose matrix extents the capabilities parser converts to degrees:
-  // EPSG:3857 (metres → degrees) and geographic EPSG:4326 / CRS84. Anything else
-  // (polar stereographic, other projected or planetary CRSs) is refused, never guessed.
+  // The upstream parser converts Earth grids to angles. Runtime planetary
+  // sources must supply matrices already normalized by the explicit registration.
   const crs = set.supportedCRS ?? '';
-  const mercator = /:3857$/i.test(crs.trim());
-  const geographic = /EPSG:{1,2}(\d+:)?4326$|CRS:?84$/i.test(crs.trim());
+  const planetary = set[NORMALIZED_PLANETARY_WMTS] === true && cfg.planetaryWmts?.crs === crs;
+  const mercator = !planetary && /:3857$/i.test(crs.trim());
+  const geographic = planetary || /EPSG:{1,2}(\d+:)?4326$|CRS:?84$/i.test(crs.trim());
   if (!mercator && !geographic) {
     throw new VirtualSourceConfigError(`WMTS tile matrix set ${set.identifier} uses ${crs || 'an undeclared CRS'}; cube terrain resamples only EPSG:4326/CRS84 and EPSG:3857 matrix sets`);
   }
@@ -667,10 +691,12 @@ export function capabilitiesGrid(capabilities: WMTSCapabilitiesResult, cfg: Terr
   const matrices: SourceMatrix[] = set.tileMatrices.map((tm, index) => {
     const [w, s, e, n] = tm.bounds.map(v => v * deg);
     const y0 = mercator ? mercatorY(Math.min(n, 89.999999)) : n, y1 = mercator ? mercatorY(Math.max(s, -89.999999)) : s;
-    return { id: tm.identifier, index, cols: tm.matrixWidth, rows: tm.matrixHeight, tileWidth: tm.tileWidth, tileHeight: tm.tileHeight,
+    return { id: tm.identifier, index, limits: set[WMTS_TILE_LIMITS]?.get(tm.identifier), cols: tm.matrixWidth, rows: tm.matrixHeight, tileWidth: tm.tileWidth, tileHeight: tm.tileHeight,
       x0: w, y0, dx: (e - w) / (tm.matrixWidth * tm.tileWidth), dy: (y0 - y1) / (tm.matrixHeight * tm.tileHeight) };
   });
-  const resource = layer.resourceUrls.find(r => !r.resourceType || r.resourceType === 'tile') ?? layer.resourceUrls[0];
+  const resource = cfg.format
+    ? layer.resourceUrls.find(r => r.resourceType === 'tile' && r.format === cfg.format)
+    : layer.resourceUrls.find(r => !r.resourceType || r.resourceType === 'tile') ?? layer.resourceUrls[0];
   if (!resource?.template) throw new VirtualSourceConfigError('WMTS layer has no RESTful tile template');
   const style = layer.styles.find(s => s.isDefault)?.identifier ?? layer.styles[0]?.identifier ?? 'default';
   const template = resource.template.replaceAll('{TileMatrixSet}', set.identifier).replaceAll('{Style}', style);
