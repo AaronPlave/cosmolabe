@@ -271,3 +271,22 @@ export function reorderedLayers<T extends { role: ImageryLayerRole }>(layers: re
   next.splice(to, 0, moved);
   return next;
 }
+
+
+/** Classify advertised bounds for previews and navigation. Angles are in degrees. */
+export function classifyImageryCoverage(bounds: readonly [number, number, number, number] | null | undefined) {
+  if (!bounds) return null;
+  const [west, south, east, north] = bounds;
+  const epsilon = 1e-7; // Ignore floating-point noise without dropping an actual gap.
+  const eastUnwrapped = east < west ? east + 360 : east;
+  const longitudeSpan = eastUnwrapped - west;
+  const fullLongitude = longitudeSpan >= 360 - epsilon;
+  const southPole = south <= -90 + epsilon;
+  const northPole = north >= 90 - epsilon;
+  return {
+    eastUnwrapped, fullLongitude, southPole, northPole,
+    global: fullLongitude && southPole && northPole,
+    // Overhead framing and centre markers are useful for a localized product.
+    localized: longitudeSpan < 180 - epsilon && north - south < 150 - epsilon,
+  };
+}

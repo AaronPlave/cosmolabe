@@ -863,10 +863,10 @@ describe('virtual imagery review regressions', () => {
       await layer.ready;
       const frame = view(layer, [1, 0, 0]);
       await frame();
-      const record = [...(layer as unknown as { tiles: Map<object, { meshes: Array<{ uniforms: { layers: Array<{ tint: { value: THREE.Color } }> } }> }> }).tiles.values()][0];
-      const [base, overlay] = record.meshes[0].uniforms.layers;
-      expect(base.tint.value.getHex()).toBe(0xff0000);
-      expect(overlay.tint.value.getHex()).toBe(0x00ff00);
+      const record = [...(layer as unknown as { tiles: Map<object, { meshes: Array<{ uniforms: { cubeLayers: { value: Array<{ tint: THREE.Color }> } } }> }> }).tiles.values()][0];
+      const [base, overlay] = record.meshes[0].uniforms.cubeLayers.value;
+      expect(base.tint.getHex()).toBe(0xff0000);
+      expect(overlay.tint.getHex()).toBe(0x00ff00);
       layer.dispose();
     });
   });

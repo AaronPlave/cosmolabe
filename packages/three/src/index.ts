@@ -113,7 +113,7 @@ export { horizonAlong, solarVisibility, sunFraction, occluderRangeKm } from './T
 export type { HeightKm, HorizonResult, SolarVisibility } from './TerrainSunVisibility.js';
 export type { SolarShadowConfig, SolarShadowQuality, SolarShadowStatus, SolarShadowLevelStatus, SolarShadowDebugMode, SolarShadowBuildReason, ClipmapLevelConfig } from './SolarShadowClipmap.js';
 export type { ImageryIllumination as ImageryRelightProvenance, SurfaceIlluminationSummary, LightingMode, ImageryLightingMode, LightingModeParams, SolarGeometry } from './SurfaceIllumination.js';
-export { resolveGlobeSurfaceConfig, describeImageryLayers, nativeMetersPerPixel, overlapsBounds } from './ImageryLayers.js';
+export { resolveGlobeSurfaceConfig, describeImageryLayers, nativeMetersPerPixel, overlapsBounds, classifyImageryCoverage } from './ImageryLayers.js';
 export { resolveImageryTime, parseTimeExtent, ImageryTimeFollower, DEFAULT_IMAGERY_THROTTLE, dayNumber, utcDay } from './ImageryTime.js';
 export type { ImageryLayerTime, ImageryTemporalConfig, ImageryTimePolicy, ImageryTimeState, ImageryTimeSemantics, ImageryCadence, ImageryIllumination, ImageryOutOfRange, ResolvedImageryTime, ImageryAvailability } from './ImageryTime.js';
 export type { ImageryLayerInfo, ImageryLayerSource, ImageryLatitudeConvention, ImageryLayerRole, ImageryLayerStatus, ImageryLayerView } from './ImageryLayers.js';

@@ -1,5 +1,5 @@
 /** Live imagery smoke. Serve the viewer and build the existing Mars coarse cube fixture first.
- * Run: node scripts/test-runtime-imagery.mjs [viewer URL] [earth|mars|moon|lro|all]
+ * Run: node scripts/test-runtime-imagery.mjs [viewer URL] [earth|mars|moon|lro|all|capacity]
  */
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,7 @@ page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (/Shader Error|GL_INVALID|INVALID_OPERATION/.test(m.text())) errors.push(m.text()); });
 
 try {
+  if (scope === 'capacity') await measureCapacity();
   if (scope === 'all' || scope === 'earth') {
     const url = 'https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml';
     const layer = 'MODIS_Aqua_CorrectedReflectance_TrueColor';
@@ -178,10 +179,6 @@ try {
     }, added.id, { timeout: 90_000 });
     const custom = await page.evaluate(selection => window.cosmo.addImagery('Mars', { ...selection, title: 'Custom CTX template' }), selection);
     assert.equal(custom.runtime.provider, null);
-    const inactive = await page.evaluate(selection => window.cosmo.addImagery('Mars', selection), selection);
-    assert.equal(inactive.visible, false);
-    assert.equal(await page.evaluate(id => window.cosmo.setImageryVisible('Mars', id, true), inactive.id), false);
-    assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), inactive.id), true);
     assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), custom.id), true);
     assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Mars', id), added.id), true);
     assert.equal(await page.evaluate(id => {
@@ -190,7 +187,7 @@ try {
         && ![...terrain.cubeImageryLayer.entries.values()].some(entry => entry.source.info.id === id)
         && terrain.cubeImageryStats.sourceCache.residentBytes <= terrain.cubeImageryStats.sourceCache.maxBytes;
     }, added.id), true);
-    console.log('Mars provider, cube capacity, and removal passed');
+    console.log('Mars provider, custom imagery, and removal passed');
     await checkPlanetaryWmts();
   }
   if (scope === 'moon' || scope === 'all') await checkLunarWmts();
@@ -281,10 +278,24 @@ async function checkPlanetaryWmts() {
   await picker.getByRole('button', { name: 'Find layers' }).click();
   await picker.getByRole('button', { name: 'Mars planetary raster', exact: true }).click();
   await picker.getByText('This grid requires an explicit coordinate registration.').waitFor();
-  await picker.getByLabel('Enter registration parameters').check();
+  assert.equal(await picker.locator('summary').filter({ hasText: 'Advanced configuration' }).evaluate(el => el.parentElement.open), true);
+  assert.equal(await picker.locator('summary').filter({ hasText: 'Required registration' }).evaluate(el => el.parentElement.open), true);
+  await picker.getByText('Source details', { exact: true }).click();
+  await picker.getByText('Source CRS', { exact: true }).waitFor();
   await picker.getByLabel('Reference radius (m)', { exact: true }).fill(String(radiusMeters));
   await picker.getByRole('combobox', { name: /^Projection/ }).selectOption('equirectangular');
   await picker.getByLabel('Origin axis order').selectOption('north-east');
+  await picker.getByLabel('Latitude convention').selectOption('planetocentric');
+  for (const name of ['Origin longitude (°)', 'Origin latitude (°)', 'Standard parallel (°)']) {
+    await picker.getByLabel(name, { exact: true }).fill('0');
+  }
+  if (process.env.CL_IMAGERY_SCREENSHOTS) await picker.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/manual-registration.png` });
+  await picker.getByRole('button', { name: 'Add layer', exact: true }).click();
+  await page.waitForFunction(() => window.cosmo.getImagery('Mars').layers.some(l => l.source.frameRegistration === 'declared'));
+  assert.equal(await page.evaluate(() => {
+    const declared = window.cosmo.getImagery('Mars').layers.find(l => l.source.frameRegistration === 'declared');
+    return window.cosmo.removeImagery('Mars', declared.id);
+  }), true);
   await page.keyboard.press('Escape');
   await picker.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Add imagery');
@@ -352,6 +363,15 @@ async function checkLunarWmts() {
   assert.equal(await picker.getByRole('searchbox').count(), 0);
   assert.equal(await picker.getByRole('list', { name: 'Matching imagery layers' }).count(), 0);
   assert.equal(await picker.getByLabel('Reference radius (m)', { exact: true }).count(), 0);
+  if (process.env.CL_IMAGERY_SCREENSHOTS) await picker.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/apollo-collapsed.png` });
+  await picker.getByText('Source details', { exact: true }).click();
+  await picker.getByText('Advertised bounds', { exact: true }).waitFor();
+  await picker.getByText('Advanced configuration', { exact: true }).click();
+  await picker.getByText('Override registration', { exact: true }).waitFor();
+  assert.equal(await picker.getByRole('combobox', { name: 'Tile matrix set', exact: true }).count(), 0);
+  await picker.getByText('Override coverage', { exact: true }).click();
+  await picker.getByLabel('West longitude (°)', { exact: true }).waitFor();
+  if (process.env.CL_IMAGERY_SCREENSHOTS) await picker.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/apollo-expanded.png` });
   await add.click();
   await page.waitForFunction(() => window.cosmo.getImagery('Moon').layers.some(layer => layer.runtime));
   const layer = await page.evaluate(() => window.cosmo.getImagery('Moon').layers.find(item => item.runtime));
@@ -371,11 +391,12 @@ async function checkLunarWmts() {
 async function checkLroStack() {
   await page.goto(`${base}/?catalog=test-catalogs/lro-moon`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.renderer?.getBodyMesh('Moon')?.terrainManager?.cubeImageryStats?.ready, null, { timeout: 90_000 });
-  const tileUrl = 'https://lro-stack.test/{z}/{x}/{y}.png';
+  const tileUrl = 'https://lro-stack.test/{product}/{z}/{x}/{y}.png';
   await page.evaluate(() => window.renderer.waitForInitialAssets());
-  const bytes = await rasterFixture();
+  const colors = ['rgba(255, 35, 35, 0.65)', 'rgba(35, 255, 35, 0.65)', 'rgba(35, 35, 255, 0.65)'];
+  const tiles = await Promise.all(colors.map(rasterFixture));
   await page.route('https://lro-stack.test/**', route => route.fulfill({
-    body: bytes, contentType: 'image/png',
+    body: tiles[Number(new URL(route.request().url()).pathname.split('/')[1])], contentType: 'image/png',
     headers: { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' },
   }));
   const [first, second, third] = await page.evaluate(async template => {
@@ -384,50 +405,86 @@ async function checkLroStack() {
     window.cosmo.select('Moon');
     window.cosmo.setImageryVisible('Moon', 'nac', true);
     const layers = [];
-    for (const title of ['Runtime regional A', 'Runtime regional B', 'Runtime regional C']) {
+    for (const [index, title] of ['Runtime regional A', 'Runtime regional B', 'Runtime regional C'].entries()) {
       layers.push(await window.cosmo.addImagery('Moon', {
-        kind: 'xyz', template, title, body: 'Moon', projection: 'geographic', latitudeConvention: 'planetocentric',
+        kind: 'xyz', template: template.replace('{product}', index), title, body: 'Moon', projection: 'geographic', latitudeConvention: 'planetocentric',
         levels: 4, tileSize: 256, bounds: [-20, -20, 30, 30],
       }));
     }
     return layers;
   }, tileUrl);
-  assert.deepEqual([first.visible, second.visible, third.visible], [true, true, false]);
+  assert.deepEqual([first.visible, second.visible, third.visible], [true, true, true]);
   await page.evaluate(() => window.cosmo.select('Moon'));
   const section = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
   if (!(await section.evaluate(summary => summary.parentElement.open))) await section.click();
-  const enable = page.getByRole('checkbox', { name: `Show ${third.name}`, exact: true });
-  await enable.click();
-  assert.equal(await enable.isChecked(), false);
-  const swap = page.getByRole('combobox', { name: 'Choose an overlay to hide' });
-  await swap.selectOption(first.id);
-  await page.waitForFunction(({ first, third }) => {
-    const layers = window.cosmo.getImagery('Moon').layers;
-    return !layers.find(l => l.id === first).visible && layers.find(l => l.id === third).visible;
-  }, { first: first.id, third: third.id });
   const fly = page.getByRole('button', { name: `Fly to ${third.name}`, exact: true });
   await fly.click();
-  await page.waitForFunction(id => window.cosmo.getImagery('Moon').layers.find(l => l.id === id)?.view?.drawn, third.id, { timeout: 90_000 });
+  const ids = [first.id, second.id, third.id];
+  await page.waitForFunction(ids => window.cosmo.getImagery('Moon').layers.filter(l => ids.includes(l.id)).every(l => l.view?.drawn), ids, { timeout: 90_000 });
   assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.evaluate(() => window.renderer.getBodyMesh('Moon').showImageryFootprint([-180, -60, 180, 60]));
+  await page.waitForFunction(() => {
+    const footprint = window.renderer.getBodyMesh('Moon').imageryFootprint;
+    return footprint?.children.length === 2 && footprint.children.every(line => line.isLineLoop && line.geometry.drawRange.count > 0);
+  });
+  await page.evaluate(() => window.renderer.getBodyMesh('Moon').showImageryFootprint(null));
+  await page.setViewportSize({ width: 440, height: 760 });
+  await page.evaluate(() => window.cosmo.select('Moon'));
+  const narrowSection = page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first();
+  if (!(await narrowSection.evaluate(summary => summary.parentElement.open))) await narrowSection.click();
+  await page.getByRole('button', { name: `${third.name} details`, exact: true }).click();
+  const properties = page.getByRole('dialog', { name: third.name, exact: true });
+  await assertOpaqueDialog(properties);
+  await properties.getByText('Source details', { exact: true }).click();
+  await properties.getByText('Coverage', { exact: true }).waitFor();
+  if (process.env.CL_IMAGERY_SCREENSHOTS) await properties.screenshot({ path: `${process.env.CL_IMAGERY_SCREENSHOTS}/properties-narrow.png` });
+  const channels = () => page.evaluate(() => {
+    const r = window.renderer;
+    r.getBodyMesh('Moon').terrainManager.setDebugMode('imagery-unlit');
+    const gl = r.getContext().webglRenderer.getContext();
+    r.renderFrame();
+    const center = new Uint8Array(4);
+    gl.readPixels(Math.floor(gl.drawingBufferWidth / 2), Math.floor(gl.drawingBufferHeight / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, center);
+    return [...center];
+  });
+  const blueAbove = await channels();
+  await properties.getByRole('button', { name: `Move ${third.name} down` }).click();
+  await page.waitForFunction(({ second, third }) => {
+    const stack = window.renderer.getBodyMesh('Moon').terrainManager.cubeImageryLayer;
+    const active = stack.composedSources.map(source => source.info.id);
+    return active.includes(second) && active.includes(third) && active.indexOf(third) < active.indexOf(second);
+  }, { second: second.id, third: third.id });
+  const greenAbove = await channels();
+  assert.ok(blueAbove[2] - greenAbove[2] > 12 && greenAbove[1] - blueAbove[1] > 12,
+    `Expected GPU compositing to reflect the new order: ${blueAbove} → ${greenAbove}`);
+  await page.evaluate(() => window.renderer.getBodyMesh('Moon').terrainManager.setDebugMode('none'));
+  await properties.getByRole('checkbox', { name: 'Visible' }).uncheck();
+  await page.waitForFunction(id => !window.cosmo.getImagery('Moon').layers.find(l => l.id === id)?.visible, third.id);
+  await properties.getByRole('checkbox', { name: 'Visible' }).check();
+  await page.waitForFunction(id => window.cosmo.getImagery('Moon').layers.find(l => l.id === id)?.view?.drawn, third.id, { timeout: 90_000 });
+  await properties.getByRole('button', { name: `Remove ${third.name}` }).click();
+  await properties.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('button', { name: 'Add imagery', exact: true }).evaluate(el => document.activeElement === el), true);
+  await page.setViewportSize({ width: 1440, height: 900 });
   const configured = await page.evaluate(ids => {
     for (const id of ids) {
       if (!window.cosmo.removeImagery('Moon', id)) throw Error(`Could not remove ${id}`);
     }
     return window.cosmo.getImagery('Moon').layers.map(layer => layer.id);
-  }, [first.id, second.id, third.id]);
+  }, [first.id, second.id]);
   assert.deepEqual(configured, ['wac', 'nac', 'psr-nac']);
-  console.log('LRO stack kept three catalog layers, added three runtime layers, swapped visibility and flew from the imagery row');
+  console.log('LRO stack drew three runtime overlays alongside the catalog, verified pixel compositing order, coverage boundaries, properties and Fly to');
 }
 
-async function rasterFixture() {
-  const encoded = await page.evaluate(() => {
+async function rasterFixture(color = '#b89a65') {
+  const encoded = await page.evaluate(color => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 256;
     const context = canvas.getContext('2d');
-    context.fillStyle = '#b89a65';
+    context.fillStyle = color;
     context.fillRect(0, 0, 256, 256);
     return canvas.toDataURL().split(',')[1];
-  });
+  }, color);
   return Buffer.from(encoded, 'base64');
 }
 
@@ -483,4 +540,154 @@ async function checkLimitedLegacyWmts(frame) {
   assert.equal(await page.evaluate(id => window.cosmo.removeImagery('Moon', id), added.id), true);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   console.log('Limited WMTS fixture drew over the legacy ellipsoid using only its permitted address');
+}
+
+// Reuse the same scene, viewpoint and shared cache budgets for every sample.
+// A local Vite module substitution isolates the original and candidate shader
+// widths without shipping a browser setting for a larger, unqualified limit.
+async function measureCapacity() {
+  await page.setViewportSize({ width: 960, height: 648 });
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    const originalLink = gl.linkProgram;
+    window.imageryLinks = [];
+    gl.linkProgram = function (program) {
+      const shader = this.getAttachedShaders(program).map(s => this.getShaderSource(s)).find(source => source?.includes('cubePageFind'));
+      if (!shader) return originalLink.call(this, program);
+      const before = performance.now();
+      originalLink.call(this, program);
+      const linked = this.getProgramParameter(program, this.LINK_STATUS);
+      window.imageryLinks.push({
+        slots: Number(shader.match(/uniform CubeImagerySlot cubeLayers\[(\d+)\]/)?.[1] ?? (shader.match(/uniform int cubeLayer\d+_root/g) ?? []).length),
+        linked, ms: performance.now() - before,
+      });
+    };
+  });
+  await page.route('https://capacity-imagery.test/**', route => route.fulfill({
+    body: mixedTile, contentType: 'image/png',
+    headers: { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' },
+  }));
+  let mixedTile;
+  const routedModule = '**/CubeImageryLayer.ts*';
+  const conditions = (process.env.CL_IMAGERY_CAPACITY ?? '8:1,8:4,8:8,16:8,16:16')
+    .split(',').map(k => k.split(':').map(Number));
+  for (const [slots, count] of conditions) {
+    let substituted = false;
+    const replaceCapacity = async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/const ACTIVE_LAYER_LIMIT = \d+;/, () => {
+        substituted = true;
+        return `const ACTIVE_LAYER_LIMIT = ${slots};`;
+      });
+      await route.fulfill({ response, body });
+    };
+    await page.route(routedModule, replaceCapacity);
+    await page.goto(`${base}/?catalog=test-catalogs/lro-moon`, { waitUntil: 'domcontentloaded' });
+    await page.unroute(routedModule, replaceCapacity);
+    await page.waitForFunction(() => window.renderer?.getBodyMesh('Moon')?.terrainManager?.cubeImageryStats?.ready, null, { timeout: 90_000 });
+    assert.equal(substituted, true, 'Serve the local viewer through Vite to compare shader widths');
+    if (!mixedTile) mixedTile = Buffer.from(await page.evaluate(() => {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 256;
+      const context = canvas.getContext('2d');
+      context.fillStyle = 'rgba(155, 90, 100, 0.5)';
+      context.fillRect(0, 0, 192, 256);
+      context.fillStyle = 'rgba(100, 155, 230, 0.75)';
+      context.fillRect(64, 0, 192, 192);
+      return canvas.toDataURL().split(',')[1];
+    }), 'base64');
+    const setup = await page.evaluate(async ({ slots, count }) => {
+      const body = window.renderer.getBodyMesh('Moon');
+      if (body.activeImageryLayerLimit !== slots) throw Error(`Expected ${slots} active slots, got ${body.activeImageryLayerLimit}`);
+      await window.renderer.waitForInitialAssets();
+      window.cosmo.setPlaying(false);
+      window.cosmo.untrack();
+      window.cosmo.select('Moon');
+      window.renderer.setLightingMode('flood');
+      for (const layer of body.imageryLayers.filter(l => l.optional)) window.cosmo.setImageryVisible('Moon', layer.id, false);
+      const ids = [];
+      for (let i = 0; i < count - 1; i++) {
+        const layer = await window.cosmo.addImagery('Moon', {
+          kind: 'xyz', body: 'Moon', title: `Capacity ${i + 1}`, template: `https://capacity-imagery.test/${i}/{z}/{x}/{y}.png`,
+          projection: 'geographic', latitudeConvention: 'planetocentric', levels: 4, tileSize: 256,
+          bounds: i % 2 ? [-24, -24, 30, 30] : [-32, -25, 24, 25],
+        });
+        if (!window.cosmo.setImageryVisible('Moon', layer.id, false)) throw Error('Could not stage fixture');
+        ids.push(layer.id);
+      }
+      const r = window.renderer;
+      const view = body.imageryRegionView([-18, -14, 18, 14], 960 / 648, r.camera.fov, 'planetocentric');
+      r.cameraController.flyToSurface(body, {
+        position: view.position.multiplyScalar(r.scaleFactor), target: view.target.multiplyScalar(r.scaleFactor), up: view.up,
+      }, { path: 'arc', duration: .3 });
+      return ids;
+    }, { slots, count });
+    await page.waitForTimeout(500);
+    const start = await page.evaluate(ids => {
+      const start = performance.now();
+      for (const id of ids) if (!window.cosmo.setImageryVisible('Moon', id, true)) throw Error('Could not activate fixture');
+      return start;
+    }, setup);
+    await page.waitForFunction(ids => {
+      const body = window.renderer.getBodyMesh('Moon');
+      return body.surfaceTransitionState === 'streamed' && body.imageryLayers.filter(l => ids.includes(l.id))
+        .every(l => l.view?.drawn && !l.view.refiningTiles);
+    }, setup, { timeout: 90_000 });
+    const convergenceMs = await page.evaluate(t => Math.round(performance.now() - t), start);
+    await page.waitForTimeout(750);
+    const result = await page.evaluate(async () => {
+      const r = window.renderer;
+      const gl = r.getContext().webglRenderer.getContext();
+      const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      const pending = [], gpu = [], cpu = [];
+      let disjoint = false;
+      const poll = () => {
+        if (ext && gl.getParameter(ext.GPU_DISJOINT_EXT)) disjoint = true;
+        for (let i = pending.length - 1; i >= 0; i--) if (gl.getQueryParameter(pending[i], gl.QUERY_RESULT_AVAILABLE)) {
+          gpu.push(gl.getQueryParameter(pending[i], gl.QUERY_RESULT) / 1e6);
+          gl.deleteQuery(pending.splice(i, 1)[0]);
+        }
+      };
+      const render = r.renderFrame;
+      const frames = 90;
+      r.renderFrame = function (...args) {
+        if (cpu.length >= frames) return render.apply(this, args);
+        const query = ext && gl.createQuery();
+        if (query) gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+        const start = performance.now();
+        try { return render.apply(this, args); }
+        finally {
+          cpu.push(performance.now() - start);
+          if (query) { gl.endQuery(ext.TIME_ELAPSED_EXT); pending.push(query); }
+          poll();
+        }
+      };
+      try {
+        for (let i = 0; i < frames + 10; i++) await new Promise(requestAnimationFrame);
+        for (let i = 0; i < 60 && pending.length; i++) { await new Promise(requestAnimationFrame); poll(); }
+      } finally {
+        r.renderFrame = render;
+        for (const query of pending) gl.deleteQuery(query);
+      }
+      const stats = values => {
+        values.sort((a, b) => a - b);
+        return { median: +values[Math.floor(values.length / 2)].toFixed(2),
+          p95: +values[Math.floor(values.length * .95)].toFixed(2), samples: values.length };
+      };
+      const debug = gl.getExtension('WEBGL_debug_renderer_info');
+      const imagery = r.getBodyMesh('Moon').terrainManager.cubeImageryStats;
+      return {
+        renderer: gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER),
+        resolution: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+        fragmentUniformVectors: gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS),
+        gpuMs: ext && !disjoint && gpu.length ? stats(gpu) : null, cpuMs: cpu.length ? stats(cpu) : null,
+        imageryLinks: window.imageryLinks,
+        cache: { pages: imagery.textures, residentBytes: imagery.textureBytes, budgetBytes: imagery.maxTextureBytes,
+          allocatedBytes: imagery.gpuAllocatedBytes, publishedBlocks: imagery.blocks, gpuError: imagery.gpuError,
+          view: r.getBodyMesh('Moon').imageryLayers.filter(l => l.visible).map(l => l.view?.zoomLevel) },
+      };
+    });
+    assert.ok(result.imageryLinks.length && result.imageryLinks.every(link => link.linked), JSON.stringify(result));
+    assert.equal(result.cache.gpuError, null);
+    console.log(JSON.stringify({ slots, count, convergenceMs, ...result }));
+  }
 }

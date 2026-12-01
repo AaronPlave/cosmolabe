@@ -171,14 +171,15 @@ interface Entry {
   replacement: { texture: THREE.Texture; bytes: number; transparent: boolean; opaque: boolean; degraded: boolean; coarsened: boolean } | null;
 }
 interface SourceUniforms {
-  root: { value: number }; enabled: { value: number }; srgb: { value: number };
-  fallback: { value: Int32Array };
-  opacity: { value: number }; bounded: { value: number }; bounds: { value: THREE.Vector4 }; tint: { value: THREE.Color };
+  root: number; enabled: number; srgb: number;
+  fallback: Int32Array;
+  opacity: number; bounded: number; bounds: THREE.Vector4; tint: THREE.Color;
   /** 1 when this source's pixels carry their own lighting and are shown as-is (#204). */
-  asIs: { value: number };
+  asIs: number;
 }
 interface Uniforms {
-  layers: SourceUniforms[];
+  cubeLayers: { value: SourceUniforms[] };
+  cubeActiveLayerCount: { value: number };
   cubeImageryToBody: { value: THREE.Matrix3 };
   cubeGeometryAddress: { value: Int32Array };
   cubeImageryDebug: { value: number };
@@ -235,7 +236,7 @@ interface TileRecord { scene: THREE.Object3D; address: ImageryAddress; meshes: M
 
 /** Compatibility for physical picking. All imagery now draws on original meshes. */
 export function isDrawnCubeImagerySource(_object: THREE.Object3D): boolean { return false; }
-const CACHE_KEY = '_cubeimg_pages_v4';
+const CACHE_KEY = '_cubeimg_pages_v5';
 const DEBUG_CODE: Record<CubeImageryDebug, number> = { none: 0, unlit: 1, level: 2 };
 const FACES: CubeFace[] = ['px','nx','py','ny','pz','nz'];
 const _bodyFrustum = new THREE.Frustum(), _box = new THREE.Box3();
@@ -282,14 +283,27 @@ vec3 cubeImageryLevelColor(float level) {
   return 0.5 + 0.5 * cos(6.2831853 * (level * 0.137 + vec3(0.0, 2.0, 4.0) / 3.0));
 }
 `;
-function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Uniforms): void {
-  const { layers, ...flat } = uniforms;
-  Object.assign(shader.uniforms, flat);
-  layers.forEach((u, i) => { for (const [key, uniform] of Object.entries(u)) shader.uniforms[`cubeLayer${i}_${key}`] = uniform; });
+function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Uniforms, wide: boolean): void {
+  Object.assign(shader.uniforms, uniforms);
   if (shader.vertexShader.includes(VERTEX_PARS)) return;
   declareSurfaceAsIs(shader);
   shader.vertexShader = VERTEX_PARS + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCubeImageryUvw = cubeImageryUvw;');
-  const pars = layers.map((_, i) => `uniform int cubeLayer${i}_root; uniform ivec4 cubeLayer${i}_fallback; uniform float cubeLayer${i}_enabled;
+  if (!wide) {
+    for (let i = 0; i < STANDARD_COMPOSITOR_SLOTS; i++) {
+      const layer = uniforms.cubeLayers.value[i];
+      for (const key of Object.keys(layer) as (keyof SourceUniforms)[]) {
+        shader.uniforms[`cubeLayer${i}_${key}`] = { get value() { return layer[key]; } };
+      }
+    }
+  }
+  const pars = wide ? `
+    struct CubeImagerySlot {
+      int root; ivec4 fallback; float enabled;
+      float bounded; vec4 bounds; float srgb; float opacity; float asIs; vec3 tint;
+    };
+    uniform CubeImagerySlot cubeLayers[${ACTIVE_LAYER_LIMIT}];
+    uniform int cubeActiveLayerCount;
+  ` : Array.from({ length: STANDARD_COMPOSITOR_SLOTS }, (_, i) => `uniform int cubeLayer${i}_root; uniform ivec4 cubeLayer${i}_fallback; uniform float cubeLayer${i}_enabled;
     uniform float cubeLayer${i}_bounded; uniform vec4 cubeLayer${i}_bounds;
     uniform float cubeLayer${i}_srgb; uniform float cubeLayer${i}_opacity; uniform float cubeLayer${i}_asIs; uniform vec3 cubeLayer${i}_tint;`).join('\n');
   let fragment = FRAGMENT_PARS + pars + '\n' + shader.fragmentShader;
@@ -299,29 +313,38 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
     vec2 faceDx = dFdx(tileUv), faceDy = dFdy(tileUv);
     vec3 direction = cubeImageryToBody * vCubeImageryUvw;
     vec2 lonLat = degrees(vec2(atan(direction.y, direction.x), atan(direction.z, length(direction.xy))));`;
-  const samples = layers.map((_, i) => `
-    if (cubeLayer${i}_enabled > 0.5) {
-      ivec4 page = cubePageFind(cubeLayer${i}_root, cubeLayer${i}_fallback, tileUv);
+  const sample = `
+      ivec4 page = cubePageFind(layer.root, layer.fallback, tileUv);
       if (page.x >= 0) {
         vec2 st = cubePageUv(page, tileUv) * cubePagePixels.x + cubePagePixels.y;
         // Explicit gradients avoid undefined implicit derivatives at quadtree boundaries.
         vec2 dx = faceDx * exp2(float(page.y - cubeGeometryAddress.x)) * cubePagePixels.x;
         vec2 dy = faceDy * exp2(float(page.y - cubeGeometryAddress.x)) * cubePagePixels.x;
         vec4 sampleValue = textureGrad(cubePages, vec3(st, float(page.x)), dx, dy);
-        float alpha = sampleValue.a * cubeLayer${i}_opacity;
-        if (cubeLayer${i}_bounded > 0.5) {
-          vec4 b = cubeLayer${i}_bounds;
+        float alpha = sampleValue.a * layer.opacity;
+        if (layer.bounded > 0.5) {
+          vec4 b = layer.bounds;
           bool longitude = b.x <= b.z ? lonLat.x >= b.x && lonLat.x <= b.z : lonLat.x >= b.x || lonLat.x <= b.z;
           if (!longitude || lonLat.y < b.y || lonLat.y > b.w) alpha = 0.0;
         }
-        vec3 color = (cubeLayer${i}_srgb > 0.5 ? cubeImagerySrgbToLinear(sampleValue.rgb) : sampleValue.rgb) * cubeLayer${i}_tint;
+        vec3 color = (layer.srgb > 0.5 ? cubeImagerySrgbToLinear(sampleValue.rgb) : sampleValue.rgb) * layer.tint;
         // Each source lights (or not) by its own provenance, weighted by its coverage.
-        surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer${i}_asIs, alpha);
+        surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layer.asIs, alpha);
         diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);
         cubeImageryTexel.rgb = mix(cubeImageryTexel.rgb, sampleValue.rgb, alpha);
         cubeImageryTexel.a = alpha + cubeImageryTexel.a * (1.0 - alpha);
         if (alpha > 0.0) shownLevel = float(page.y);
       }
+  `;
+  // Keep the small, statically indexed shader for ordinary stacks. A wider
+  // stack uses a bounded loop to avoid compiling the sample body per slot.
+  const samples = wide
+    ? `for (int i = 0; i < min(cubeActiveLayerCount, ${ACTIVE_LAYER_LIMIT}); i++) {
+         CubeImagerySlot layer = cubeLayers[i];
+         if (layer.enabled > 0.5) { ${sample} }
+       }`
+    : Array.from({ length: STANDARD_COMPOSITOR_SLOTS }, (_, i) => `
+    if (cubeLayer${i}_enabled > 0.5) {${sample.trimEnd().replace(/layer\.(\w+)/g, `cubeLayer${i}_$1`)}
     }`).join('\n');
   fragment = fragment.replace('#include <map_fragment>', '#include <map_fragment>\n' + coordinates + samples);
   fragment = fragment.replace('#include <dithering_fragment>', `#include <dithering_fragment>
@@ -444,7 +467,8 @@ export function cubeBlockInsideBounds(address: ImageryAddress, bounds: readonly 
   return [-360, 0, 360].some(offset => lon - span + offset >= west && lon + span + offset <= east);
 }
 
-const ACTIVE_LAYER_LIMIT = 4;
+const STANDARD_COMPOSITOR_SLOTS = 4;
+const ACTIVE_LAYER_LIMIT = 8;
 
 function participates(source: Source): boolean {
   return source.index === 0 || (source.info.visible && source.info.opacity > 0);
@@ -512,6 +536,7 @@ export class CubeImageryLayer {
   // bind the active sources in stack order independently on each update.
   private nextSourceIndex = 0;
   private composedSources: Source[] = [];
+  private wideCompositor = false;
   private readonly makeSource: (config: TerrainImageryConfig, info: ImageryLayerInfo, index: number) => Source;
   constructor(config: CubeImageryConfig, deps: {
     frame?: string; fetchManifest?: (url: string, signal?: AbortSignal) => Promise<CubeImageryManifest>; loadTexture?: TextureLoader; radiusKm?: number; horizonRadiusKm?: () => number;
@@ -546,7 +571,9 @@ export class CubeImageryLayer {
     let activeLayers = 0;
     this.sources = describeImageryLayers(configs, deps.radiusKm ?? 1).map((info, index) => {
       const source = makeSource(configs[index], info, this.nextSourceIndex++);
-      if (participates(source) && ++activeLayers > this.activeLayerLimit) info.visible = false;
+      if (participates(source) && ++activeLayers > this.activeLayerLimit) {
+        throw new Error(`Cube imagery supports ${this.activeLayerLimit} active layers including the base. Configure fewer visible layers before loading this catalog.`);
+      }
       return source;
     });
     const isVirtual = (s: Source) => (s.config.type ?? 'xyz') !== 'cube';
@@ -739,7 +766,7 @@ export class CubeImageryLayer {
   private clearSourceBinding(source: Source): void {
     const slot = this.composedSources.indexOf(source);
     if (slot !== -1) {
-      for (const tile of this.tiles.values()) for (const mesh of tile.meshes) mesh.uniforms.layers[slot].enabled.value = 0;
+      for (const tile of this.tiles.values()) for (const mesh of tile.meshes) mesh.uniforms.cubeLayers.value[slot].enabled = 0;
     }
     source.cover = [];
     this.coverageCache.clear();
@@ -927,7 +954,7 @@ export class CubeImageryLayer {
       const baseKey = material.customProgramCacheKey.bind(material);
       const defaultKey = material.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey;
       const snapshot = baseKey();
-      const cacheKey = hooks?.cacheKey ?? (() => (defaultKey ? snapshot : baseKey()) + CACHE_KEY);
+      const cacheKey = hooks?.cacheKey ?? (() => (defaultKey ? snapshot : baseKey()) + CACHE_KEY + (this.wideCompositor ? '_wide' : '_standard'));
       const bound = this.attachImagery(material, baseCompile, cacheKey, uniforms);
       this.materialHooks.set(material, { baseCompile, cacheKey });
       record.meshes.push({ mesh, material, uniforms: bound, baseCompile, cacheKey, radiusRangeKm: [rMin / 1000, rMax / 1000],
@@ -1218,23 +1245,32 @@ export class CubeImageryLayer {
     }
     pages.publish(gpuPages);
     this.composedSources = this.order.filter(source => participates(source) && source.date !== null);
+    const wide = this.composedSources.length > STANDARD_COMPOSITOR_SLOTS;
+    const changedProgram = this.wideCompositor !== wide;
+    this.wideCompositor = wide;
     for (const tile of this.tiles.values()) for (const m of tile.meshes) {
+      if (changedProgram) m.material.needsUpdate = true;
       m.uniforms.cubePages.value = pages.array;
       // Keep the uniform object compiled into the material stable even when
       // resizing/replacing the GPU pool creates a different page table owner.
       m.uniforms.cubePageTable.value = pages.tableUniform.value;
       m.uniforms.cubePagePixels.value.set(this.manifest.tileSize / span, this.manifest.gutter / span);
-      for (let i = 0; i < m.uniforms.layers.length; i++) {
-        const s = this.composedSources[i], u = m.uniforms.layers[i];
-        if (!s) { u.enabled.value = 0; continue; }
+      m.uniforms.cubeActiveLayerCount.value = 0;
+      for (let i = 0; i < this.composedSources.length; i++) {
+        const s = this.composedSources[i], u = m.uniforms.cubeLayers.value[i];
         const binding = pages.binding(s.index, tile.address);
-        u.root.value = binding.root; u.fallback.value.set(binding.image);
-        u.enabled.value = useImagery && s.info.visible && s.info.opacity > 0 && (binding.root >= 0 || binding.image[0] !== -1) ? 1 : 0;
-        u.srgb.value = s.manifest?.colorSpace === 'srgb' ? 1 : 0;
-        u.opacity.value = s.info.opacity; u.bounded.value = s.renderBounds ? 1 : 0;
-        u.bounds.value.fromArray(s.renderBounds ?? [-180, -90, 180, 90]);
-        u.tint.value.copy(s.tint);
-        u.asIs.value = imageryAsIsWeight(s.info.illumination, this.lightingMode, this.imageryLightingMode);
+        u.enabled = useImagery && s.info.visible && s.info.opacity > 0 && (binding.root >= 0 || binding.image[0] !== -1) ? 1 : 0;
+        if (u.enabled) m.uniforms.cubeActiveLayerCount.value = i + 1;
+        u.root = binding.root; u.fallback.set(binding.image);
+        u.srgb = s.manifest?.colorSpace === 'srgb' ? 1 : 0;
+        u.opacity = s.info.opacity; u.bounded = s.renderBounds ? 1 : 0;
+        if (s.renderBounds) u.bounds.fromArray(s.renderBounds);
+        u.tint.copy(s.tint);
+        u.asIs = imageryAsIsWeight(s.info.illumination, this.lightingMode, this.imageryLightingMode);
+      }
+      // Entries beyond the loop bound have no live shader binding.
+      for (let i = this.composedSources.length; i < m.uniforms.cubeLayers.value.length; i++) {
+        m.uniforms.cubeLayers.value[i].enabled = 0;
       }
     }
     // Establish coarse feedback first. Then prefer sibling groups that
@@ -1435,7 +1471,11 @@ export class CubeImageryLayer {
     return {
       cubeImageryToBody: { value: new THREE.Matrix3().set(u[0] * size, v[0] * size, n[0] + u0*u[0] + v0*v[0], u[1] * size, v[1] * size, n[1] + u0*u[1] + v0*v[1], u[2] * size, v[2] * size, n[2] + u0*u[2] + v0*v[2]) },
       cubeGeometryAddress: { value: new Int32Array([address.level, address.x, address.y]) },
-      layers: Array.from({ length: ACTIVE_LAYER_LIMIT }, () => ({ root: { value: -1 }, fallback: { value: new Int32Array([-1, 0, 0, 0]) }, enabled: { value: 0 }, srgb: { value: 1 }, opacity: { value: 1 }, bounded: { value: 0 }, bounds: { value: new THREE.Vector4(-180, -90, 180, 90) }, asIs: { value: 0 }, tint: { value: new THREE.Color(1, 1, 1) } })),
+      cubeLayers: { value: Array.from({ length: ACTIVE_LAYER_LIMIT }, () => ({
+        root: -1, fallback: new Int32Array([-1, 0, 0, 0]), enabled: 0, srgb: 1,
+        opacity: 1, bounded: 0, bounds: new THREE.Vector4(), asIs: 0, tint: new THREE.Color(1, 1, 1),
+      })) },
+      cubeActiveLayerCount: { value: 0 },
       cubeImageryDebug: this.shared.debug, cubePages: { value: this.pages?.array ?? this.emptyPages }, cubePageTable: { value: this.pages?.tableUniform.value ?? this.emptyPageTable }, cubePagePixels: { value: new THREE.Vector2() },
     };
   }
@@ -1447,7 +1487,7 @@ export class CubeImageryLayer {
       return previous;
     }
     this.materialBindings.set(material, uniforms);
-    material.onBeforeCompile = (shader, renderer) => { baseCompile.call(material, shader, renderer); injectImagery(shader, uniforms); };
+    material.onBeforeCompile = (shader, renderer) => { baseCompile.call(material, shader, renderer); injectImagery(shader, uniforms, this.wideCompositor); };
     material.customProgramCacheKey = cacheKey; material.needsUpdate = true;
     return uniforms;
   }

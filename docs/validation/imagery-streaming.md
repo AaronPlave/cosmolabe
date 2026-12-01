@@ -59,3 +59,24 @@ The extended globe hold identified worker imbalance directly. The three workers 
 The focused automated suite passed 159 tests. The full runtime imagery browser smoke passed limits and removal checks. The live Earth cube check rendered two GIBS dates with distinct pixels, transparent Coastlines tiles, and the current date resolved by the provider.
 
 In the deterministic Earth check, rapid date switching, repeated scrubbing, and a missing day passed on both revisions. With persistent HTTP 503 responses, both reported partial imagery and still had source work after a 75-second hold. Full recovery from a sustained outage remains outside this pass.
+
+## Simultaneous cube imagery layers
+
+```sh
+node scripts/test-runtime-imagery.mjs http://127.0.0.1:5187 capacity
+node scripts/test-runtime-imagery.mjs http://127.0.0.1:5187 lro
+```
+
+The capacity check uses the LRO WAC base and overlapping translucent 256 px regional fixtures at the same camera and viewport. It uses a local Vite response substitution to test a 16-slot shader without exposing that limit in the viewer. The regular LRO smoke keeps the real catalog stack and adds three distinct overlays. It checks their compositing order from rendered pixels, then exercises visibility, removal and the properties dialog.
+
+Apple M4 Max, Chrome ANGLE Metal, 960 × 648, 90 steady frames per case. GPU timings come from whole-frame WebGL timer queries. Convergence runs from enabling the staged overlays to all of them drawing at their requested in-view detail. Resident bytes are the cube imagery working set reported by the cache, including retained pages. Link time measures a blocking `linkProgram` and `LINK_STATUS` query, so Chrome's shader cache affects it.
+
+| Maximum slots | Active | GPU median / p95 | CPU median / p95 | Convergence | Resident imagery |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 1 | 0.91 / 1.65 ms | 11.7 / 12.9 ms | — | 30 MB |
+| 8 | 4 | 0.82 / 1.25 ms | 12.3 / 13.7 ms | 5.66 s | 84 MB |
+| 8 | 8 | 3.03 / 6.06 ms | 13.2 / 14.6 ms | 9.41 s | 114 MB |
+| 16 | 8 | 3.05 / 4.73 ms | 12.7 / 14.3 ms | 10.40 s | 116 MB |
+| 16 | 16 | 2.43 / 5.02 ms | 16.7 / 18.4 ms | 19.30 s | 212 MB |
+
+The four-slot program linked in 12–33 ms in the final small-stack runs. First observed links for the wide programs took 281 ms at eight slots and 341 ms at sixteen. The next sixteen-slot link took 7 ms. All linked successfully with 1,024 fragment uniform vectors reported by this GPU. All settled layers reached L3. The cache allocated about 538 MB including its transition reserve and page table across all cases. The eight- and sixteen-layer GPU timings varied between runs. The clearest increases at sixteen were CPU frame time, convergence time and working-set size. The viewer supports eight active slots including the base, using the original small shader up to four active layers and the bounded compositor loop above that. These measurements cover one GPU and driver.

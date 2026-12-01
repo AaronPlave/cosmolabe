@@ -1143,7 +1143,6 @@ export class TerrainManager {
     this.noImageryIllumination = config.illumination ?? (config.type === 'quantized-mesh' ? 'reflectance' : DEFAULT_IMAGERY_ILLUMINATION);
     const cubeSources = imageryConfigs.some(c => c.type === 'cube');
     if (cubeSources && !config.cubeSphere) throw new Error('Cube imagery sources require cubeSphere terrain');
-    if (config.cubeSphere) this.loadCubeGrids(config.cubeSphere, datum);
     // Over cube terrain every imagery layer is drawn by the independent cube
     // renderer: cube products directly, XYZ/TMS/WMTS sources resampled into
     // virtual cube tiles on demand (#136), in one stack with shared budgets.
@@ -1164,6 +1163,7 @@ export class TerrainManager {
       } });
       this.cubeImagery.ready.catch((err) => this.warnOnce('cube-imagery', 'Terrain: cube imagery unavailable', err));
     }
+    if (config.cubeSphere) this.loadCubeGrids(config.cubeSphere, datum);
     this.layers = describeImageryLayers(imageryConfigs, rxKm);
     this.refreshIllumination();
     this.layers.forEach((l, i) => this.layerConfigs.set(l.id, imageryConfigs[i]));

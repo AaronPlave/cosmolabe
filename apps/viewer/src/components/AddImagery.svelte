@@ -1,5 +1,8 @@
 <script lang="ts">
   import type { ImageryBounds, ImageryDiscovery, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration } from '@cosmolabe/control';
+  import { Button } from '$lib/components/ui/button/index.js';
+  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import ImagerySourceDetails from './ImagerySourceDetails.svelte';
   import { Info, Pencil, RefreshCw } from 'lucide-svelte';
   import { addImagery, discoverImagery, listImageryProviders } from '../lib/appearance-control';
   import { sceneId } from '../lib/viewer-state.svelte';
@@ -61,9 +64,12 @@
   let gridIndex = $state(0);
   let grid = $derived(availableGrids[gridIndex]);
   let format = $state('');
+  let selectedChoice = $derived(selected?.choices[choice]);
   let advertisedCoverage = $derived(grid?.bounds ?? selected?.bounds);
+  let registrationRequired = $derived(planetary && !!grid && !grid.registration);
+  let assumedFrame = $derived(planetary && !!grid?.registration && !manual && !!frame);
   let manualGrid = $derived.by((): PlanetaryWmtsRegistration | undefined => {
-    if (!manual || !grid || !frame || !matrixProjection || !axisOrder || !matrixLatitude || radiusMeters === undefined || radiusMeters <= 0) return;
+    if ((!manual && !registrationRequired) || !grid || !frame || !matrixProjection || !axisOrder || !matrixLatitude || radiusMeters === undefined || radiusMeters <= 0) return;
     const isAngular = matrixProjection === 'geographic';
     if (!isAngular && (originLongitude === undefined || originLatitude === undefined || standardParallel === undefined)) return;
     return {
@@ -75,7 +81,7 @@
     };
   });
   let canAdd = $derived(kind === 'wmts' && planetary
-    ? !!grid && !!frame && !!format && (!manual ? !!grid.registration : !!manualGrid)
+    ? !!grid && !!frame && !!format && (manual || registrationRequired ? !!manualGrid : !!grid.registration)
     : !!selected && !selected.unavailable);
 
   function stopSearch() {
@@ -87,6 +93,7 @@
 
   function clearResults() {
     stopSearch();
+    west = south = east = north = undefined;
     search = '';
     products = [];
     productId = '';
@@ -168,10 +175,10 @@
     const product = products.find(p => p.id === id);
     const time = product?.time;
     date = time?.defaultDate ?? time?.end ?? '';
+    west = south = east = north = undefined;
     if (!planetary) return;
     const grids = product?.wmtsGrids?.filter(grid => !grid.unavailable && grid.formats.length) ?? [];
     chooseGrid(Math.max(0, grids.findIndex(grid => grid.registration)), grids);
-    west = south = east = north = undefined;
   }
 
   async function add() {
@@ -208,7 +215,7 @@
     message = '';
     try {
       const layer = await addImagery(body, request, { scene: sceneId(), signal: cancel.signal });
-      message = layer.visible ? `Added ${layer.name}` : `Added ${layer.name} with visibility off. Use the imagery list to choose which overlay to show.`;
+      message = layer.visible ? `Added ${layer.name}` : `Added ${layer.name} with visibility off because the active imagery limit was reached.`;
       onadd();
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
@@ -218,25 +225,25 @@
   }
 </script>
 
-{#snippet coverageFields()}
-  <details>
-    <summary>Regional coverage</summary>
-    <div class="grid grid-cols-2 gap-2">
-      <label>West longitude <input type="number" min="-180" max="180" step="any" bind:value={west} /></label>
-      <label>East longitude <input type="number" min="-180" max="180" step="any" bind:value={east} /></label>
-      <label>South latitude <input type="number" min="-90" max="90" step="any" bind:value={south} /></label>
-      <label>North latitude <input type="number" min="-90" max="90" step="any" bind:value={north} /></label>
+{#snippet coverageFields(override: boolean)}
+  <details class="rounded-md border border-border p-3">
+    <summary class="cursor-pointer select-none rounded-sm font-medium focus-visible:outline-ring">{override ? 'Override coverage' : 'Regional coverage'}</summary>
+    <div class="mt-3 grid grid-cols-2 gap-3">
+      <label>West longitude (°) <input type="number" min="-180" max="180" step="any" bind:value={west} /></label>
+      <label>East longitude (°) <input type="number" min="-180" max="180" step="any" bind:value={east} /></label>
+      <label>South latitude (°) <input type="number" min="-90" max="90" step="any" bind:value={south} /></label>
+      <label>North latitude (°) <input type="number" min="-90" max="90" step="any" bind:value={north} /></label>
     </div>
   </details>
 {/snippet}
 
-<form onsubmit={(event) => { event.preventDefault(); void (custom ? add() : find(false)); }}>
-  <fieldset disabled={busy} class="flex flex-col gap-2">
+<form onsubmit={(event) => { event.preventDefault(); void (custom || searched ? add() : find(false)); }}>
+  <fieldset disabled={busy} class="flex flex-col gap-4">
     {#if searched && !custom}
       <div class="flex items-center gap-2">
         <span class="min-w-0 truncate" title={kind === 'wmts' ? url : undefined}>{kind === 'wmts' ? new URL(url).hostname : providers.find(p => p.id === kind)?.label}</span>
-        <button type="button" class="source-action" aria-label="Edit source" title="Edit source" onclick={clearResults}><Pencil size={14} /></button>
-        <button type="button" class="source-action" aria-label="Refresh source" title="Refresh source" onclick={() => find(true)} disabled={pending}><RefreshCw size={14} /></button>
+        <Button variant="ghost" size="icon-sm" aria-label="Edit source" title="Edit source" onclick={clearResults}><Pencil /></Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Refresh source" title="Refresh source" onclick={() => find(true)} disabled={pending}><RefreshCw /></Button>
       </div>
     {:else}
       <label>
@@ -260,7 +267,7 @@
     {/if}
 
     {#if custom}
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid grid-cols-2 gap-3">
         <label>
           Projection
           <select bind:value={projection}>
@@ -284,12 +291,11 @@
           </select>
         </label>
       </div>
-      {@render coverageFields()}
+      {@render coverageFields(false)}
       <label class="flex items-start gap-2">
         <input type="checkbox" bind:checked={registered} />
         <span>This raster uses {body}’s body-fixed coordinates, east-positive longitude from −180° to 180°, and {kind === 'tms' ? 'south' : 'north'}-origin tile rows.</span>
       </label>
-      <button type="submit" disabled={!registered}>Add layer</button>
     {:else}
       {#if searched && !soleProduct}
         <label>
@@ -313,108 +319,117 @@
         {/if}
         {#if offset || nextOffset !== null}
           <div class="flex gap-2">
-            <button type="button" disabled={pending || !offset} onclick={() => find(false, previousOffsets.at(-1), previousOffsets.slice(0, -1))}>Previous</button>
-            <button type="button" disabled={pending || nextOffset === null} onclick={() => find(false, nextOffset ?? 0, [...previousOffsets, offset])}>Next</button>
+            <Button variant="outline" size="sm" disabled={pending || !offset} onclick={() => find(false, previousOffsets.at(-1), previousOffsets.slice(0, -1))}>Previous</Button>
+            <Button variant="outline" size="sm" disabled={pending || nextOffset === null} onclick={() => find(false, nextOffset ?? 0, [...previousOffsets, offset])}>Next</Button>
           </div>
         {/if}
-      {:else if !searched}
-        <button type="submit" disabled={pending}>Find layers</button>
       {/if}
       {#if selected}
         {#if soleProduct}<div class="font-medium wrap-anywhere">{selected.title}</div>{/if}
         {#if planetary && grid && !frame}
           <p role="status">This surface has no fixed frame for source registration.</p>
         {:else if planetary && grid && !grid.registration}
-          <p role="status">This grid requires an explicit coordinate registration.</p>
+          <p role="status" class="text-warning">This grid requires an explicit coordinate registration.</p>
         {:else if selected.unavailable}
-          <p role="status">{selected.unavailable}</p>
+          <p role="status" class="text-warning">{selected.unavailable}</p>
         {/if}
-        <details open={planetary && !!grid && !grid.registration}>
-          <summary class="cursor-pointer">Source details and advanced options</summary>
-          <div>Product ID {selected.id}</div>
-          {#if selected.description}<p class="text-text-secondary">{selected.description}</p>{/if}
-          {#if selected.attribution}<div>{selected.attribution}</div>{/if}
-          {#if selected.license}<div>License {selected.license}</div>{/if}
-          {#if planetary && grid?.registration && !manual && frame}
-            <p>The service leaves the exact source frame unspecified. Display assumes {frame}; this can affect alignment with other lunar data.</p>
+        <ImagerySourceDetails>
+          {#if selected.id !== selected.title}<dt>Product ID</dt><dd>{selected.id}</dd>{/if}
+          {#if selected.description}<dt>Description</dt><dd>{selected.description}</dd>{/if}
+          {#if selected.attribution}<dt>Attribution</dt><dd>{selected.attribution}</dd>{/if}
+          {#if selected.license}<dt>License</dt><dd>{selected.license}</dd>{/if}
+          {#if grid || selectedChoice}
+            <dt>Matrix set</dt><dd>{grid?.matrixSet ?? selectedChoice?.matrixSet}</dd>
+            <dt>Image format</dt><dd>{grid ? format : selectedChoice?.format}</dd>
+            <dt>Source CRS</dt><dd>{grid?.crs ?? selectedChoice?.crs}</dd>
           {/if}
-          {#if planetary && grid}
-            <label>Tile matrix set
-              <select value={gridIndex} onchange={event => chooseGrid(Number(event.currentTarget.value))}>
-                {#each availableGrids as option, i (option.matrixSet)}
-                  <option value={i}>{option.matrixSet} · {option.crs}</option>
-                {/each}
-              </select>
-            </label>
-            <label>Image format
-              <select bind:value={format}>
-                {#each grid.formats as type (type)}<option value={type}>{type}</option>{/each}
-              </select>
-            </label>
-            <label class="flex items-start gap-2">
-              <input type="checkbox" bind:checked={manual} /> Enter registration parameters
-            </label>
-            {#if manual}
-              <fieldset class="registration grid grid-cols-2 gap-2">
-                <legend>Planetary grid registration</legend>
-                <label>Reference radius (m) <input type="number" min="1" step="any" bind:value={radiusMeters} /></label>
-                <label>Projection
-                  <select bind:value={matrixProjection}>
-                    <option value="" disabled>Choose projection</option>
-                    <option value="geographic">Geographic degrees</option>
-                    <option value="equirectangular">Equirectangular metres</option>
-                  </select>
-                </label>
-                <label>Origin axis order
-                  <select bind:value={axisOrder}>
-                    <option value="" disabled>Choose axis order</option>
-                    <option value="east-north">East, north</option>
-                    <option value="north-east">North, east</option>
-                  </select>
-                </label>
-                <label>Latitude
-                  <select bind:value={matrixLatitude}>
-                    <option value="" disabled>Choose latitude convention</option>
-                    <option value="geodetic">Geodetic</option>
-                    <option value="planetocentric">Planetocentric</option>
-                  </select>
-                </label>
-                {#if matrixProjection === 'equirectangular'}
-                  <label>Origin longitude <input type="number" min="-180" max="180" step="any" bind:value={originLongitude} /></label>
-                  <label>Origin latitude <input type="number" min="-90" max="90" step="any" bind:value={originLatitude} /></label>
-                  <label>Standard parallel <input type="number" min="-90" max="90" step="any" bind:value={standardParallel} /></label>
-                {:else if matrixProjection === 'geographic'}
-                  <label>Scale reference radius (m) <input type="number" min="1" step="any" bind:value={scaleReferenceRadiusMeters} placeholder="Same as CRS radius" /></label>
-                {/if}
-              </fieldset>
-              <p class="text-xs">These parameters declare that the source uses {frame}. Use east-positive longitude from −180° to 180°, north-origin rows, and zero false easting and northing.</p>
-            {/if}
-          {:else if selected.choices.length}
-            <label>Tile matrix set and format
-              <select bind:value={choice}>
-                {#each selected.choices as option, i (`${option.matrixSet}/${option.format}`)}
-                  <option value={i}>{option.matrixSet} · {option.format} · {option.crs}</option>
-                {/each}
-              </select>
-            </label>
-            <div>Finest advertised grid spacing {selected.choices[choice]?.finestGridMeters.toPrecision(3)} m/px</div>
-          {/if}
+          {#if assumedFrame}<dt>Fixed frame</dt><dd>{frame} (assumed). The service does not specify a realization.</dd>{/if}
           {#if advertisedCoverage}
-            <div>Advertised bounds {advertisedCoverage.map(value => `${value.toFixed(2)}°`).join(', ')} (W, S, E, N)</div>
+            <dt>Advertised bounds</dt><dd>{advertisedCoverage.map(value => `${value.toFixed(2)}°`).join(', ')} (W, S, E, N)</dd>
           {:else if selected.advertisedBounds?.length && planetary}
-            <div>Source bounds require grid registration.</div>
-            {#each selected.advertisedBounds as box}
-              <div class="text-xs">{box.crs ?? 'CRS unspecified'} · {box.lower.join(', ')} to {box.upper.join(', ')}</div>
-            {/each}
-          {:else}
-            <div>Coverage unspecified</div>
+            <dt>Advertised bounds</dt>
+            <dd>{#each selected.advertisedBounds as box}<div>{box.crs ?? 'CRS unspecified'} · {box.lower.join(', ')} to {box.upper.join(', ')}</div>{/each}</dd>
           {/if}
-          {#if kind === 'wmts'}{@render coverageFields()}{/if}
-          {#if selected.resolutionMeters}<div>Source resolution {selected.resolutionMeters} m/px</div>{/if}
+          {#if selectedChoice && !planetary}<dt>Finest grid spacing</dt><dd>{selectedChoice.finestGridMeters.toPrecision(3)} m/px</dd>{/if}
+          {#if selected.resolutionMeters}<dt>Source resolution</dt><dd>{selected.resolutionMeters} m/px</dd>{/if}
           {#each selected.dimensions as dimension (dimension.id)}
-            <div>{dimension.id} default {dimension.defaultValue}</div>
+            <dt>{dimension.id} default</dt><dd>{dimension.defaultValue}</dd>
           {/each}
-        </details>
+        </ImagerySourceDetails>
+        {#if kind === 'wmts' || selected.choices.length > 1}
+          <details class="border-t border-border pt-2" open={registrationRequired}>
+            <summary class="cursor-pointer select-none rounded-sm font-medium focus-visible:outline-ring">Advanced configuration</summary>
+            <div class="mt-3 grid gap-3">
+              {#if planetary && grid}
+                {#if availableGrids.length > 1}<label>Tile matrix set
+                  <select value={gridIndex} onchange={event => chooseGrid(Number(event.currentTarget.value))}>
+                    {#each availableGrids as option, i (option.matrixSet)}
+                      <option value={i}>{option.matrixSet} · {option.crs}</option>
+                    {/each}
+                  </select>
+                </label>{/if}
+                {#if grid.formats.length > 1}<label>Image format
+                  <select bind:value={format}>
+                    {#each grid.formats as type (type)}<option value={type}>{type}</option>{/each}
+                  </select>
+                </label>{/if}
+                <details class="rounded-md border border-border p-3" open={registrationRequired}>
+                  <summary class="cursor-pointer select-none rounded-sm font-medium focus-visible:outline-ring">{registrationRequired ? 'Required registration' : 'Override registration'}</summary>
+                  <div class="mt-3 grid gap-3">
+                    {#if !registrationRequired}
+                      <label class="flex items-center gap-2 text-sm">
+                        <input type="checkbox" bind:checked={manual} /> Use custom registration
+                      </label>
+                    {/if}
+                    {#if manual || registrationRequired}
+                      <fieldset aria-label="Planetary grid registration" class="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
+                        <label>Reference radius (m) <input type="number" min="1" step="any" bind:value={radiusMeters} /></label>
+                        <label>Projection
+                          <select bind:value={matrixProjection}>
+                            <option value="" disabled>Choose projection</option>
+                            <option value="geographic">Geographic degrees</option>
+                            <option value="equirectangular">Equirectangular metres</option>
+                          </select>
+                        </label>
+                        <label>Origin axis order
+                          <select bind:value={axisOrder}>
+                            <option value="" disabled>Choose axis order</option>
+                            <option value="east-north">East, north</option>
+                            <option value="north-east">North, east</option>
+                          </select>
+                        </label>
+                        <label>Latitude convention
+                          <select bind:value={matrixLatitude}>
+                            <option value="" disabled>Choose latitude convention</option>
+                            <option value="geodetic">Geodetic</option>
+                            <option value="planetocentric">Planetocentric</option>
+                          </select>
+                        </label>
+                        {#if matrixProjection === 'equirectangular'}
+                          <label>Origin longitude (°) <input type="number" min="-180" max="180" step="any" bind:value={originLongitude} /></label>
+                          <label>Origin latitude (°) <input type="number" min="-90" max="90" step="any" bind:value={originLatitude} /></label>
+                          <label>Standard parallel (°) <input type="number" min="-90" max="90" step="any" bind:value={standardParallel} /></label>
+                        {:else if matrixProjection === 'geographic'}
+                          <label>Scale reference radius (m) <input type="number" min="1" step="any" bind:value={scaleReferenceRadiusMeters} placeholder="Same as CRS radius" /></label>
+                        {/if}
+                      </fieldset>
+                      <p class="text-xs text-text-secondary">Frame {frame} · east-positive longitude · north-origin rows · zero false easting and northing</p>
+                    {/if}
+                  </div>
+                </details>
+              {:else if selected.choices.length > 1}
+                <label>Tile matrix set and format
+                  <select bind:value={choice}>
+                    {#each selected.choices as option, i (`${option.matrixSet}/${option.format}`)}
+                      <option value={i}>{option.matrixSet} · {option.format} · {option.crs}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/if}
+              {#if kind === 'wmts'}{@render coverageFields(true)}{/if}
+            </div>
+          </details>
+        {/if}
         {#if selected.time && (!selected.unavailable || grid)}
           <div class="text-xs">Service dates {selected.time.start} to {selected.time.end}</div>
           <label>Date policy
@@ -426,36 +441,36 @@
           </label>
           {#if policy === 'fixed'}<label>UTC date <input type="date" bind:value={date} min={selected.time.start} max={selected.time.end} /></label>{/if}
         {/if}
-        <div class="flex items-center gap-2">
-          <button type="button" class="primary" disabled={pending || !canAdd} onclick={add}>Add layer</button>
-          {#if planetary && grid?.registration && !manual && frame}
-            <span class="inline-flex items-center gap-1 text-xs text-text-secondary" title={`The source does not specify its exact frame. Display assumes ${frame}.`}>
-              <Info size={14} aria-hidden="true" /> Assumed frame
-            </span>
-          {/if}
-        </div>
       {/if}
     {/if}
   </fieldset>
-  {#if busy || (pending && !searched) || message}<p role="status" class="mt-2">{busy || pending ? 'Checking imagery service…' : message}</p>{/if}
+  {#if busy || (pending && !searched) || message}<p role="status" class="mt-3 wrap-anywhere">{busy || pending ? 'Checking imagery service…' : message}</p>{/if}
+  {#if custom || !searched || selected}
+    <Dialog.Footer class="mt-4 flex-row items-center justify-end border-border">
+      {#if assumedFrame}
+        <span class="me-auto inline-flex items-center gap-1 text-xs text-text-secondary" title={`The source does not specify its exact frame. Display assumes ${frame}.`}>
+          <Info size={14} aria-hidden="true" /> Assumed frame
+        </span>
+      {/if}
+      {#if custom || selected}
+        <Button type="submit" disabled={busy || pending || (custom ? !registered : !canAdd)}>Add layer</Button>
+      {:else}
+        <Button type="submit" disabled={pending}>Find layers</Button>
+      {/if}
+    </Dialog.Footer>
+  {/if}
 </form>
 
 <style>
   fieldset { min-width: 0; }
-  .registration { border-top: 1px solid var(--color-border); padding-top: 0.3rem; }
-  input:not([type="checkbox"]), select, button {
+  label:not(.flex) { display: grid; gap: 0.25rem; min-width: 0; }
+  input:not([type="checkbox"]), select {
+    width: 100%; min-width: 0; padding: 0.35rem 0.5rem;
     border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-control);
-    color: var(--color-text-primary); padding: 0.22rem 0.35rem;
+    color: var(--color-text-primary);
   }
-  input:not([type="checkbox"]), select { display: block; width: 100%; margin-top: 0.15rem; }
-  button { width: fit-content; }
-  .source-action { display: inline-flex; align-items: center; justify-content: center; padding: 0.3rem; }
-  .primary { padding: 0.3rem 0.7rem; background: var(--color-primary); color: var(--color-primary-foreground); }
-  button:disabled { opacity: 0.5; }
-  .results { max-height: min(44dvh, 30rem); overflow: auto; border-block: 1px solid var(--color-border); }
-  .results button { text-align: left; width: 100%; border: 0; border-radius: 0; overflow-wrap: anywhere; }
-  .results button { background: transparent; padding-block: 0.4rem; }
+  .results { max-height: min(36dvh, 24rem); overflow: auto; border-block: 1px solid var(--color-border); }
+  .results button { text-align: left; width: 100%; padding: 0.4rem 0.5rem; overflow-wrap: anywhere; }
   .results button:hover, .results button[aria-pressed="true"] { background: var(--color-control); }
   .results button[aria-pressed="true"] { border-inline-start: 2px solid currentColor; font-weight: 600; }
-  p { overflow-wrap: anywhere; }
 </style>

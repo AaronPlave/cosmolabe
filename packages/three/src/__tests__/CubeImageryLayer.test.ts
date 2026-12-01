@@ -96,7 +96,10 @@ async function drain(s: Awaited<ReturnType<typeof setup>>, cam = camera(5000), l
   s.tick(cam);
 }
 function compile(material: THREE.Material) {
-  const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, {value: unknown}> };
+  type ShaderUniforms = Record<string, { value: unknown }> & {
+    cubeLayers: { value: Array<{ asIs: number; enabled: number; opacity: number }> };
+  };
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} as ShaderUniforms };
   material.onBeforeCompile(shader as never, undefined as never); return shader;
 }
 
@@ -371,7 +374,7 @@ describe('CubeImageryLayer paged imagery', () => {
     expect(l.sampleAt(southPole).find(x=>x.id==='a')?.opacity).toBe(.25);
     expect(mesh.geometry).toBe(geometry);expect(mesh.material).toBe(material);
     const shader=compile(material as THREE.Material);expect(shader.fragmentShader).toContain('sampleValue.a * cubeLayer');
-    expect(shader.uniforms.cubeLayer2_opacity.value).toBe(.25);
+    expect(shader.uniforms.cubeLayers.value[2].opacity).toBe(.25);
     l.setLayerVisible('b', true);
     tick();
     expect(l.sampleAt(southPole).find(x => x.id === 'b')).toMatchObject({ enabled: 1, texture: prior?.texture });
@@ -387,14 +390,14 @@ describe('CubeImageryLayer paged imagery', () => {
     const tick=()=>l.update(camera(5000),parent.matrixWorld,.001,null);
     for(let i=0;i<25;i++){tick();await new Promise(r=>setTimeout(r,0));}
     const shader=compile(mesh.material as THREE.Material);
-    for(const i of [0,1,2])expect(shader.fragmentShader).toContain(`surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer${i}_asIs, alpha);`);
+    expect(shader.fragmentShader).toContain('surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer0_asIs, alpha);');
     // The layer is recorded against the colour beneath it, before the colour blend overwrites it.
     expect(shader.fragmentShader.indexOf('surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer0_asIs')).toBeLessThan(shader.fragmentShader.indexOf('diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);'));
     // Weights are per source: a relit base, a baked overlay, and an undeclared (legacy relit) source.
-    expect([0,1,2].map(i=>(shader.uniforms[`cubeLayer${i}_asIs`] as {value:number}).value)).toEqual([0,1,0]);
+    expect([0,1,2].map(i => shader.uniforms.cubeLayers.value[i].asIs)).toEqual([0,1,0]);
     // They follow the source when the stack is reordered, so a weight never lands on the wrong layer.
     l.moveLayer('legacy',1);tick();
-    expect([0,1,2].map(i=>(shader.uniforms[`cubeLayer${i}_asIs`] as {value:number}).value)).toEqual([0,0,1]);
+    expect([0,1,2].map(i => shader.uniforms.cubeLayers.value[i].asIs)).toEqual([0,0,1]);
     l.dispose();
   });
   it('preserves contour/style fields and dynamic upstream shader hooks without derived geometry',async()=>{
@@ -463,9 +466,17 @@ describe("source ingestion and bounded recovery",()=>{
     } finally { layer.dispose(); }
   });
 
-  it('keeps stack identity and GPU bindings separate when more than four layers are configured or added', async () => {
-    const configs = ['base', 'catalog-a', 'catalog-b', 'catalog-c', 'catalog-off'].map(id => ({
-      id, type: 'cube' as const, url: `http://${id}/imagery.json`,
+  it('rejects excess configured active layers before starting network work', () => {
+    const configs = Array.from({ length: 9 }, (_, i) => ({ type: 'cube' as const, url: `http://source-${i}/imagery.json` }));
+    const fetchManifest = vi.fn();
+    expect(() => new CubeImageryLayer({ url: configs[0].url, layers: configs }, { fetchManifest }))
+      .toThrow('Cube imagery supports 8 active layers including the base');
+    expect(fetchManifest).not.toHaveBeenCalled();
+  });
+
+  it('keeps stack identity and GPU bindings separate at the active layer limit', async () => {
+    const configs = ['base', 'catalog-a', 'catalog-b', 'catalog-c', 'catalog-d', 'catalog-e', 'catalog-f', 'catalog-g', 'catalog-off'].map(id => ({
+      id, type: 'cube' as const, url: `http://${id}/imagery.json`, visible: id !== 'catalog-off',
     }));
     const s = await setup({ layers: configs, residentLevel: 0, maxLevel: 1 }, undefined, controlledLoader(url => url));
     const { layer } = s;
@@ -479,33 +490,41 @@ describe("source ingestion and bounded recovery",()=>{
       await runtime('added-a', 0.35);
       await runtime('added-b', 0.65);
       expect(layer.imageryLayers.map(({ id, visible }) => [id, visible])).toEqual([
-        ['base', true], ['catalog-a', true], ['catalog-b', true], ['catalog-c', true],
-        ['catalog-off', false], ['added-a', false], ['added-b', false],
+        ...configs.map(({ id, visible }) => [id, visible]),
+        ['added-a', false], ['added-b', false],
       ]);
       expect(layer.imageryLayers.at(-1)?.requests).toBe(0);
       expect(layer.setLayerVisible('added-b', true)).toBe(false);
-      expect(layer.removeLayer('catalog-c')).toBe(false);
+      expect(layer.removeLayer('catalog-g')).toBe(false);
       await drain(s);
-      expect(shader.uniforms.cubeLayer3_enabled.value).toBe(1);
-      expect(layer.setLayerVisible('catalog-c', false)).toBe(true);
-      expect(shader.uniforms.cubeLayer3_enabled.value).toBe(0);
+      expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(1);
+      expect(compile(s.mesh.material as THREE.Material).fragmentShader).toContain('cubeLayers[8]');
+      expect(shader.uniforms.cubeActiveLayerCount.value).toBe(8);
+      expect(layer.setLayerVisible('catalog-g', false)).toBe(true);
+      expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(0);
       expect(layer.setLayerVisible('added-b', true)).toBe(true);
       await drain(s);
-      expect(shader.uniforms.cubeLayer3_enabled.value).toBe(1);
-      expect(shader.uniforms.cubeLayer3_opacity.value).toBe(0.65);
+      expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(1);
+      expect(shader.uniforms.cubeLayers.value[7].opacity).toBe(0.65);
       expect(layer.moveLayer('added-b', 1)).toBe(true);
       s.tick(camera(5000));
-      expect(shader.uniforms.cubeLayer1_opacity.value).toBe(0.65);
+      expect(shader.uniforms.cubeLayers.value[1].opacity).toBe(0.65);
       expect(layer.setLayerOpacity('added-b', 0)).toBe(true);
-      expect(shader.uniforms.cubeLayer1_enabled.value).toBe(0);
+      expect(shader.uniforms.cubeLayers.value[1].enabled).toBe(0);
       expect(layer.setLayerVisible('added-a', true)).toBe(true);
       expect(layer.setLayerOpacity('added-b', 0.65)).toBe(false);
       await drain(s);
-      expect(shader.uniforms.cubeLayer3_opacity.value).toBe(0.35);
+      expect(shader.uniforms.cubeLayers.value[7].opacity).toBe(0.35);
       expect(layer.removeLayer('added-b')).toBe(true);
       s.tick(camera(5000));
-      expect(shader.uniforms.cubeLayer3_opacity.value).toBe(0.35);
+      expect(shader.uniforms.cubeLayers.value[7].opacity).toBe(0.35);
       expect(layer.imageryLayers.some(l => l.id === 'catalog-off')).toBe(true);
+      for (const id of ['catalog-a', 'catalog-b', 'catalog-c', 'catalog-d']) layer.setLayerVisible(id, false);
+      s.tick(camera(5000));
+      const smallShader = compile(s.mesh.material as THREE.Material);
+      expect(smallShader.fragmentShader).toContain('uniform float cubeLayer3_enabled');
+      expect(smallShader.fragmentShader).not.toContain('uniform float cubeLayer4_enabled');
+      expect(smallShader.uniforms.cubeLayers.value[7].enabled).toBe(0);
     } finally { layer.dispose(); }
   });
 
