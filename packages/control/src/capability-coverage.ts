@@ -39,6 +39,7 @@ export const CONTROL_CONTRACT_GAPS = {
   snapshot: 'Trusted script serialization; raw text is not exposed to agents.',
   getScene: 'Observed by describeScene; scene identity guards every task.',
   on: 'Infrastructure: task lifecycle, progress and camera ownership events.',
+  setLinks: 'Host-owned state rendering (a link drawn while the host reports it up); not a person\'s or an agent\'s authoring.',
 } as const;
 
 export const UI_CAPABILITY_GAPS = [

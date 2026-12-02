@@ -376,6 +376,13 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
 
     showLabel: (name, visible) => setLabelVisible(name, visible),
 
+    setLinks: (links) => {
+      const r = getRenderer();
+      if (!r || !links.every(l => typeof l.id === 'string' && hasBody(l.source) && hasBody(l.target))) return false;
+      r.setLinks(links);
+      return true;
+    },
+
     showBodyGrid: (name, visible) => {
       if (!hasBody(name)) return false;
       setBodyGridOption(name, 'visible', visible, { persist: false }); return true;
