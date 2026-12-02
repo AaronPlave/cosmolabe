@@ -429,8 +429,7 @@ describe('the Cassini demo catalog (apps/viewer/test-catalogs/cassini-observatio
     ) as { require: string[]; items: { class: string; name: string; center: string; geometry: Record<string, unknown> }[] };
     expect(catalog.require).toEqual(['cassini-soi.json']);
     const parse = (v: string | number) => spice.str2et(String(v));
-    const observations = catalog.items.map((it) => {
-      expect(it.class).toBe('observation');
+    const observations = catalog.items.filter(it => it.class === 'observation').map((it) => {
       // Cosmographia's own form: a sensor, not the cosmolabe `coverage` extension.
       expect(it.geometry.coverage).toBeUndefined();
       return observationFromCosmographia(it.name, it.center, it.geometry, parse);

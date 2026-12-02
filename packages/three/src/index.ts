@@ -220,3 +220,5 @@ export type { PolarRasterManifest, SouthPolarRaster } from './surface/SouthPolar
 export { setVirtualImageryWorkerFactory, SourceTileCache, type VirtualSourceCoverage, type SourceTileCacheStats } from './VirtualCubeImagery.js';
 
 export type { ImageryProvider, ImageryProviderProduct, ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from './RuntimeImagery.js';
+
+export type { ObservationSelection, ObservationExposure } from './plugins/ObservationsVisualizer.js';

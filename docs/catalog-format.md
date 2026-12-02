@@ -396,6 +396,22 @@ Computed footprints retain their body-fixed SPICE intercepts. Ellipsoid coverage
 
 Supplied longitude and latitude polygons, including holes, use the target's catalog reference ellipsoid. This represents reference-surface coverage. It supplies no terrain elevations.
 
+`footprintOpacity` and `fillInObservations` retain their authored meanings. The viewer's **Display** controls can hide coverage, multiply its opacity, or retain earlier coverage. The main view draws footprints on the analytical overlay layer. Instrument cameras show their independent scene imagery. An optional `recordId` on a group identifies a single exposure, sampled at its midpoint. Multiple surface records for that ID share a timeline mark. Campaign spans describe the envelope of their records.
+
+The current perimeter sampling draws intercepted boundary segments and a partial fill near the limb. A complete disk inside a wide-angle field can have zero perimeter intersections and leave no footprint. Reference-surface coverage can be occluded by displaced terrain above it or appear above depressions. At very shallow angles the faceted display globe and the reference ellipsoid can have different silhouettes.
+
+The developer catalogs include these replay scenes.
+
+| Catalog query | Replay |
+|---|---|
+| `?catalog=test-catalogs/cassini-observations` | **Titan south-pole campaign** opens at 09:30:00 UTC on July 2, 2004. Expand the timeline using the exposure count. Select that campaign's span to frame its records, then inspect the 09:45:24.608 UTC NAC exposure (`co-iss-n1467454230`) or advance to 09:47:25.111 UTC. Open Instrument View for the same ISS NAC image. |
+| `?catalog=test-catalogs/observation-validation` | Start paused at 12:02:00 UTC on January 1, 2000. Use **Wide orbital**, **Local overhead**, **Low altitude · 100 m**, **Grazing · 100 m**, **Overlap**, **Hole and concave edges**, **Antimeridian**, and **South pole**. Flood lighting helps compare the far side and the polar texture. Scrub to 12:04:00 UTC for the gap and 12:06:00 UTC for the second window. |
+| `?catalog=test-catalogs/observation-validation-swath` | **Lunar swath** uses a 4 KiB synthetic SPK and a fixed camera frame. On January 1, 2000 inspect the leading edge at 12:02:07 UTC, the ephemeris gap at 12:03:05 UTC and the resumed acquisition at 12:04:07 UTC. |
+
+
+
+For the Cassini optics comparison on July 2, 2004, use NAC at 01:58:32.775 UTC for a partial Titan limb and 04:54:24.706 UTC for a frame with four valid corners. At 03:34:09.715 UTC WAC encloses the complete Titan disk while its center and perimeter miss the surface. At 09:45:24.608 UTC NAC sees Titan and its rays miss Saturn.
+
 ### `TimeSwitched`
 
 One shape per time window, as in Cosmographia: a spacecraft whose configuration

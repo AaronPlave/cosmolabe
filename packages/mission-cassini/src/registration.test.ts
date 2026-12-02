@@ -41,14 +41,19 @@ describe('Cassini mission plugin registration', () => {
     expect(registration.appliesTo(universe)).toBe(false);
   });
 
-  it('groups the demo into its 22 archive campaigns, labels raw, and ticks every frame', () => {
+  it('groups the demo into its 22 archive campaigns, labels raw, and ticks each unique exposure', () => {
     const plugin = new CassiniMissionPlugin();
     const ctx = { universe: demo() } as unknown as RendererContext;
     const [campaigns, frames] = plugin.ui.timelineTracks!;
     const spans = campaigns!.getIntervals(-Infinity, Infinity, ctx);
     expect(spans).toHaveLength(22);
     expect(spans.some((s) => s.label?.startsWith('ISS_000RI_SOISPTURN183_SP · '))).toBe(true);
-    expect(frames!.getIntervals(-Infinity, Infinity, ctx)).toHaveLength(514);
+    const exposures = frames!.getIntervals(-Infinity, Infinity, ctx);
+    expect(exposures).toHaveLength(299);
+    const record = exposures.find(iv => iv.observation?.exposure?.recordId === 'co-iss-n1467453380')!;
+    expect(record.observation?.target).toBe('Saturn');
+    expect(record.observationAlternatives?.map(o => o.target)).toEqual(['Titan']);
+    expect(frames!.getIntervals(record.startEt, record.endEt, ctx)).toContain(record);
   });
 
   it('creates an independent plugin for each scene', () => {

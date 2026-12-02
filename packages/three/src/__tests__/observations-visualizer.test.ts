@@ -10,7 +10,7 @@
  * accumulation; footprints accumulate with the clock; and a given (ODE-style)
  * footprint renders through the same item.
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as THREE from 'three';
@@ -194,14 +194,14 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     return obj.localToWorld(new THREE.Vector3((dir[0]! / l) * r, (dir[1]! / l) * r, (dir[2]! / l) * r));
   }
 
-  type PickState = { pickShapes: { c: number[] }[]; leadPickShapes: { c: number[] }[]; leading: { fp: { boundary: (number[] | null)[]; boresight: number[] | null } | null } | null };
+  type PickState = { exposureShapes: { shape: { c: number[] }; exposure: { groupIndex: number; et: number } }[]; pickShapes: { c: number[] }[]; leadPickShapes: { c: number[] }[]; leading: { fp: { boundary: (number[] | null)[]; boresight: number[] | null } | null } | null };
 
   it('a click on a drawn footprint is on the observation — by surface containment, not by raycasting its fill', () => {
     const s = scene({ sensor: 'ISS NAC', groups: groups(120), sideDivisions: 4 });
     s.at(endEt);
     const state = s.obj.userData.observation as PickState;
-    expect(state.pickShapes.length).toBeGreaterThan(0);
-    const c = state.pickShapes[0]!.c;
+    expect(state.exposureShapes.length).toBeGreaterThan(0);
+    const c = state.exposureShapes[0]!.shape.c;
     expect(s.vis.pickOnSurface(s.obj, 'Titan', surfacePoint(s.obj, c))).toBe(true);
     // The far side of Titan, another body, or a hidden observation: no.
     expect(s.vis.pickOnSurface(s.obj, 'Titan', surfacePoint(s.obj, c.map((x) => -x)))).toBe(false);
@@ -354,6 +354,41 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     }) as SpiceInstance;
   }
 
+  it('bounds numerous instant groups and picks only the rendered overlap', () => {
+    const groups = Array.from({ length: 64 }, (_, i) => ({ startTime: C0 + i, endTime: C0 + i, obsRate: 0 }));
+    const geometry = { sensor: 'ISS NAC', groups, fillInObservations: true, sideDivisions: 4 };
+    const engine = withFastIntercepts();
+    const single = scene(geometry, engine).at(C0);
+    const budget = { maxFillVertices: 3 * vertexCount(single.fill), maxLineVertices: 3 * vertexCount(single.outline) };
+    const s = scene(geometry, engine, budget);
+    s.vis.setShowAll(true);
+    const drawn = s.at(C0 + 70);
+    const state = s.obj.userData.observation as PickState;
+    expect(vertexCount(drawn.outline)).toBeLessThanOrEqual(budget.maxLineVertices);
+    expect(vertexCount(drawn.fill)).toBeLessThanOrEqual(budget.maxFillVertices);
+    expect(state.exposureShapes.length).toBeGreaterThan(0);
+    expect(state.exposureShapes.length).toBeLessThan(groups.length);
+    const { shape, exposure } = state.exposureShapes[state.exposureShapes.length - 1]!;
+    const point = surfacePoint(s.obj, shape.c);
+    const selection = s.vis.selectionAt(s.obj, 'Titan', point);
+    expect(selection?.exposure?.groupIndex).toBe(exposure.groupIndex);
+    const settled = drawn.fill.geometry.getAttribute('position');
+    s.vis.setSelection(selection);
+    s.vis.setFocus(['Titan mosaic']);
+    s.at(C0 + 70);
+    expect(drawn.fill.geometry.getAttribute('position')).toBe(settled);
+    expect(s.obj.children[4]!.visible).toBe(true);
+    s.at(C0);
+    expect(state.exposureShapes).toHaveLength(1);
+    s.at(C0 + 70);
+    expect(s.vis.selectionAt(s.obj, 'Titan', point)?.exposure?.groupIndex).toBe(exposure.groupIndex);
+    s.vis.setVisible(false);
+    expect(s.vis.selectionAt(s.obj, 'Titan', point)).toBeNull();
+    const dispose = vi.spyOn(drawn.fill.geometry, 'dispose');
+    s.vis.dispose(s.obj);
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
   it('stress: a 10,000-sample swath is drawn within the default geometry budget', { timeout: 60_000 }, () => {
     const s = scene(
       { sensor: 'ISS NAC', groups: steady, alongTrackDivisions: MAX_GROUP_SAMPLES - 1, fillInObservations: true },
@@ -456,6 +491,17 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
       const lat = (Math.atan2(c.z, Math.hypot(c.x, c.y)) * 180) / Math.PI;
       expect(lon > 13.01 && lon < 16.99 && lat > 8.01 && lat < 11.99, `triangle centred at ${lon}, ${lat}`).toBe(false);
     }
+  });
+
+  it('draws and picks a polygon enclosing the pole with vertices at one latitude', () => {
+    const ring = [[0, -86], [-90, -86], [180, -86], [90, -86]];
+    const s = scene({ coverage: { kind: 'footprint', polygonLonLat: [ring] }, groups: groups(0), fillInObservations: true });
+    const { fill, outline } = s.at(startEt);
+    expect(vertexCount(fill)).toBeGreaterThan(0);
+    expect(vertexCount(outline)).toBeGreaterThan(0);
+    expect(fill.layers.isEnabled(2)).toBe(true);
+    expect(fill.layers.isEnabled(0)).toBe(false);
+    expect(s.vis.pickOnSurface(s.obj, 'Titan', surfacePoint(s.obj, [0, 0, -1]))).toBe(true);
   });
 
   it('draws a sensor `active` window through the same model', () => {

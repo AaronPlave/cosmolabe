@@ -24,7 +24,7 @@ import {
   type Observation,
   type Universe,
 } from '@cosmolabe/core';
-import type { PluginUISlots, RendererContext, RendererPlugin } from '@cosmolabe/three';
+import type { ObservationSelection, PluginUISlots, RendererContext, RendererPlugin, TimeInterval } from '@cosmolabe/three';
 
 const COLOR = '#4d9bff';
 
@@ -35,7 +35,7 @@ function cassiniObservations(universe: Universe): Observation[] {
   const parse = catalogTimeParser(spice ? (s) => spice.str2et(s) : undefined);
   const out: Observation[] = [];
   for (const body of universe.getAllBodies()) {
-    if (body.geometryType !== 'Observations' || !body.geometryData) continue;
+    if (body.geometryType !== 'Observations' || !body.geometryData?.campaign) continue;
     const sensor = universe.getBody(String(body.geometryData.sensor ?? ''));
     if (sensor?.parentName !== 'Cassini') continue;
     try {
@@ -54,11 +54,42 @@ export function hasCassiniObservations(universe: Universe): boolean {
 
 export class CassiniMissionPlugin implements RendererPlugin {
   readonly name = 'cassini-mission';
+  private frames: TimeInterval[] | null = null;
   private spans: ReturnType<typeof campaignSpans> | null = null;
 
   private campaigns(universe: Universe) {
     this.spans ??= campaignSpans(cassiniObservations(universe));
     return this.spans;
+  }
+
+  private exposures(universe: Universe): TimeInterval[] {
+    if (this.frames) return this.frames;
+    const byRecord = new Map<string, TimeInterval>();
+    for (const span of this.campaigns(universe)) {
+      for (const observation of span.observations) {
+        observation.groups.forEach((group, groupIndex) => {
+          const context: ObservationSelection = {
+            name: observation.name, target: observation.target, sensor: observation.sensor, campaign: span.campaign,
+            exposure: {
+              groupIndex, sampleIndex: 0, et: group.startEt + (group.endEt - group.startEt) / 2, recordId: group.recordId,
+            },
+          };
+          const key = group.recordId ?? `${observation.name}:${groupIndex}`;
+          const existing = byRecord.get(key);
+          if (existing) {
+            existing.observationAlternatives!.push(context);
+            return;
+          }
+          byRecord.set(key, {
+            startEt: group.startEt, endEt: group.endEt,
+            label: `${span.campaign} · ${observation.sensor} · ${group.recordId ?? `exposure ${groupIndex + 1}`}`,
+            observation: context,
+            observationAlternatives: [],
+          });
+        });
+      }
+    }
+    return this.frames = [...byRecord.values()];
   }
 
   readonly ui: PluginUISlots = {
@@ -71,22 +102,22 @@ export class CassiniMissionPlugin implements RendererPlugin {
           this.campaigns(ctx.universe)
             .filter((s) => s.endEt >= startEt && s.startEt <= endEt)
             .map((s) => {
-              const frames = s.observations.reduce((n, o) => n + o.groups.length, 0);
-              return { startEt: s.startEt, endEt: s.endEt, label: `${s.campaign} · ${frames} frame${frames === 1 ? '' : 's'}` };
+              const frames = this.exposures(ctx.universe).filter(iv => iv.observation?.campaign === s.campaign).length;
+              const first = s.observations.reduce((a, b) => a.groups[0]!.startEt <= b.groups[0]!.startEt ? a : b);
+              return { startEt: s.startEt, endEt: s.endEt,
+                observation: { name: first.name, target: first.target, sensor: first.sensor, campaign: s.campaign },
+                observationAlternatives: s.observations.filter(o => o !== first).map(o => ({
+                  name: o.name, target: o.target, sensor: o.sensor, campaign: s.campaign,
+                })),
+                label: `${s.campaign} · campaign span · ${frames} frame${frames === 1 ? '' : 's'}` };
             }),
       },
       {
         id: 'cassini-frames',
-        label: 'ISS frames',
+        label: 'ISS exposures',
         color: COLOR,
         getIntervals: (startEt: number, endEt: number, ctx: RendererContext) =>
-          this.campaigns(ctx.universe).flatMap((s) =>
-            s.observations.flatMap((o) =>
-              o.groups
-                .filter((g) => g.endEt >= startEt && g.startEt <= endEt)
-                .map((g) => ({ startEt: g.startEt, endEt: g.endEt, label: s.campaign })),
-            ),
-          ),
+          this.exposures(ctx.universe).filter(iv => iv.endEt >= startEt && iv.startEt <= endEt),
       },
     ],
     infoSections: [
@@ -102,8 +133,6 @@ export class CassiniMissionPlugin implements RendererPlugin {
           return {
             rows: [
               { label: 'Campaign', value: span.campaign },
-              { label: 'Target', value: obs.target },
-              { label: 'Sensor', value: obs.sensor ?? '—' },
               { label: 'Frames', value: String(obs.groups.length) },
             ],
           };

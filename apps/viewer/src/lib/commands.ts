@@ -5,7 +5,7 @@
 import { surfaceNavigable, type UniverseRenderer } from '@cosmolabe/three';
 import {
   vs, togglePlay, reverse, faster, slower, stepForward, stepBackward,
-  setDisplayOption, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
+  setDisplayOption, setObservationDisplay, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
   toggleProbe, clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
 } from './viewer-state.svelte';
 import { exportCameraView, importCameraViewFromFile } from './camera-view-io';
@@ -71,7 +71,7 @@ function getBuiltinCommands(): Command[] {
     // keeps every one up to the clock instead — the pin-everything path.
     { id: 'disp:observations-all', label: r0()?.getObservationsVisualizer().showingAll ? 'Show only active observations' : 'Show all observations', category: 'Display', execute: (r) => {
       const v = r.getObservationsVisualizer();
-      v.setShowAll(!v.showingAll);
+      setObservationDisplay({ accumulate: !v.showingAll });
     }},
 
     // Inspect

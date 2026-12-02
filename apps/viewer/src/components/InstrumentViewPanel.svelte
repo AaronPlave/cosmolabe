@@ -14,6 +14,7 @@
    * how large the image is drawn, never what it covers. The renderer fits it
    * inside the canvas with bars.
    */
+  import { resolvePluginTracks } from '../lib/plugin-tracks';
   import { presentationControl } from '../lib/presentation-control';
   import { CameraModeName } from '@cosmolabe/three';
   import { vs, getRenderer } from '../lib/viewer-state.svelte';
@@ -57,6 +58,12 @@
   // No teardown here: this component also unmounts for a layout switch or a
   // scene load, which must not end the feed. Closing the tool does (App.svelte).
 
+  const records = $derived.by(() => vs.sceneLoaded && sensor
+    ? resolvePluginTracks(renderer, -Infinity, Infinity).flatMap(track =>
+      track.intervals.filter(iv => iv.observation?.sensor === sensor && iv.observation.exposure))
+    : []);
+  const currentRecord = $derived(records.find(iv => iv.startEt <= vs.et && vs.et <= iv.endEt));
+
   const info = $derived.by(() => {
     void vs.frameTick;
     return sensor ? renderer?.getInstrumentViewInfo() ?? null : null;
@@ -98,7 +105,17 @@
       </select>
     {/if}
     {#if info}
-      <span title="Target">→ {info.target ?? 'no target'}</span>
+      {#if info.imageCenterBody}
+        <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody}</span>
+      {/if}
+      {#if info.target && info.target !== info.imageCenterBody}
+        <span title="Catalog target used for approximate pointing when available">Configured · {info.target}</span>
+      {/if}
+      {#if currentRecord}
+        <span title={currentRecord.label}>{currentRecord.observation?.exposure?.recordId ? 'Recorded exposure' : 'Catalog exposure'}</span>
+      {:else if records.length}
+        <span title="No exposure in the loaded records at this time">Between recorded exposures</span>
+      {/if}
       <span title="Live on the scene clock">Live · {vs.timeText}</span>
       {#if info.fov}
         <span title="Sensor field of view. The image shows {deg(info.viewFov[0])}° × {deg(info.viewFov[1])}°, a small margin around it.">FOV {deg(info.fov[0])}° × {deg(info.fov[1])}°</span>

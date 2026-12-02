@@ -9,8 +9,8 @@
 // adapter's output is Cosmographia's format is the superset claim, and it is
 // testable: the file should open unmodified in Cosmographia, `require`ing
 // cassini-soi.json for the bodies, sensors and kernels. The one addition is
-// `geometry.campaign` — the archive's opaque observation name, carried verbatim
-// for grouping; Cosmographia ignores keys it does not know.
+// `geometry.campaign` for grouping and each group's `recordId` for identifying
+// the same exposure across multiple surface targets. Cosmographia can ignore these.
 //
 // Sources, in order of preference:
 //
@@ -39,8 +39,8 @@ const FIXTURE = resolve(repoRoot, 'packages/core/src/__tests__/__fixtures__/pds-
 
 /** Archive instrument → the Sensor body cassini-soi.json defines for it. */
 const SENSORS = { ISSNA: 'ISS NAC', ISSWA: 'ISS WAC', 'Cassini ISS NAC': 'ISS NAC', 'Cassini ISS WAC': 'ISS WAC' };
-/** Footprint colours per sensor, matching the frusta in cassini-soi.json. */
-const COLORS = { 'ISS NAC': [0.2, 0.6, 1.0], 'ISS WAC': [1.0, 0.6, 0.2] };
+/** Footprint colours per sensor, for the observations demo. */
+const COLORS = { 'ISS NAC': [0.2, 0.48, 0.75], 'ISS WAC': [0.76, 0.42, 0.19] };
 /** Archive target → catalog body name (the ones cassini-soi.json defines). */
 const BODY = (t) => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
 
@@ -112,7 +112,7 @@ for (const f of frames) {
   const key = `${f.campaign ?? f.id}\u0000${f.sensor}\u0000${f.target}`;
   if (!items.has(key)) items.set(key, { ...f, groups: [] });
   const item = items.get(key);
-  if (!item.groups.some((g) => g.startTime === f.start)) item.groups.push({ startTime: f.start, endTime: f.end, obsRate: 0 });
+  if (!item.groups.some((g) => g.startTime === f.start)) item.groups.push({ startTime: f.start, endTime: f.end, obsRate: 0, recordId: f.id });
 }
 if (items.size === 0) {
   console.error('generate-observation-catalog: produced no observations');
@@ -131,7 +131,15 @@ const catalog = {
   version: '1.0',
   require: ['cassini-soi.json'],
   defaultTime: '2004-07-02T09:30:00Z',
-  items: sorted.map((it) => ({
+  defaultViewpoint: 'Titan south-pole campaign',
+  items: [{
+    name: 'Titan south-pole campaign',
+    type: 'Viewpoint',
+    center: 'Titan',
+    distance: 7500,
+    from: { kind: 'toward', body: 'Cassini' },
+    time: '2004-07-02T09:30:00Z',
+  }, ...sorted.map((it) => ({
     class: 'observation',
     name: `${it.campaign} (${it.sensor} → ${it.target})`,
     startTime: it.groups[0].startTime,
@@ -145,15 +153,15 @@ const catalog = {
       sensor: it.sensor,
       groups: it.groups,
       footprintColor: COLORS[it.sensor],
-      footprintOpacity: 0.3,
+      footprintOpacity: 0.36,
       showResWithColor: false,
       sideDivisions: 8,
       alongTrackDivisions: 1,
       shadowVolumeScaleFactor: 1.75,
-      fillInObservations: true,
+      fillInObservations: false,
       campaign: it.campaign,
     },
-  })),
+  }))],
 };
 
 writeFileSync(OUT, JSON.stringify(catalog, null, 2) + '\n');

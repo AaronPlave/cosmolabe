@@ -32,6 +32,8 @@ export interface ObservationGroup {
   readonly endEt: number;
   /** Seconds between drawn footprints; `0` draws a continuous swath. */
   readonly obsRate: number;
+  /** Source identifier for a recorded exposure, shared by its coverage targets. */
+  readonly recordId?: string;
 }
 
 /** How the observed area is known. */
@@ -134,7 +136,7 @@ export function catalogTimeParser(str2et?: (s: string) => number): ParseTime {
 export interface CosmographiaObservationGeometry {
   type: 'Observations';
   sensor: string;
-  groups: { startTime: string | number; endTime: string | number; obsRate?: number }[];
+  groups: { startTime: string | number; endTime: string | number; obsRate?: number; recordId?: string }[];
   footprintColor?: number[];
   footprintOpacity?: number;
   showResWithColor?: boolean;
@@ -183,7 +185,7 @@ function parseGroups(
     if (typeof obsRate !== 'number' || !Number.isFinite(obsRate) || obsRate < 0) {
       throw new ObservationError(`${at}.obsRate must be a number of seconds ≥ 0, got ${JSON.stringify(o.obsRate)}`);
     }
-    return { startEt, endEt, obsRate };
+    return { startEt, endEt, obsRate, ...(typeof o.recordId === 'string' && o.recordId ? { recordId: o.recordId } : {}) };
   });
 }
 
@@ -330,6 +332,7 @@ export function observationToCosmographia(
       startTime: formatTime(grp.startEt),
       endTime: formatTime(grp.endEt),
       obsRate: grp.obsRate,
+      ...(grp.recordId ? { recordId: grp.recordId } : {}),
     })),
   };
   if (obs.footprintColor) g.footprintColor = [...obs.footprintColor];

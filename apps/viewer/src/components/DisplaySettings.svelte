@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
+  import { vs, setGridSettings, setDisplayOption, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
   import { getRenderer } from '../lib/viewer-state.svelte';
   import { takeScreenshot, isRecordingVideo, toggleVideoRecording } from '../lib/capture';
@@ -85,7 +85,7 @@
       { key: 'trajectories' as const, label: 'Trajectories', shortcut: shortcutFor('disp:traj'), value: vs.showTrajectories },
       { key: 'grid' as const, label: 'Grid', shortcut: shortcutFor('disp:grid'), value: vs.showGrid },
       { key: 'axes' as const, label: 'Axes', shortcut: shortcutFor('disp:axes'), value: vs.showAxes },
-      { key: 'sensors' as const, label: 'Sensors', shortcut: '', value: vs.showSensors },
+      { key: 'sensors' as const, label: 'Live sensor frustums', shortcut: '', value: vs.showSensors },
       { key: 'debug' as const, label: 'Debug stats', shortcut: '', value: debugActive },
     ] as opt}
       <label class="option-row ui-body flex items-center gap-2 px-3 py-1 cursor-pointer hover:bg-surface-3 transition-colors">
@@ -96,6 +96,23 @@
         {/if}
       </label>
     {/each}
+
+    {#if vs.sceneLoaded && getRenderer()?.hasObservations}
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1">
+        <Checkbox checked={vs.showObservations} onCheckedChange={() => setObservationDisplay({ visible: !vs.showObservations })} class="h-3.5 w-3.5" />
+        <span>Observation footprints</span>
+      </label>
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1">
+        <Checkbox checked={vs.accumulateObservations} disabled={!vs.showObservations}
+          onCheckedChange={() => setObservationDisplay({ accumulate: !vs.accumulateObservations })} class="h-3.5 w-3.5" />
+        <span>Accumulate past coverage</span>
+      </label>
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">
+        Footprint opacity
+        <input type="range" min="0" max="1" step="0.05" value={vs.observationOpacity} disabled={!vs.showObservations}
+          oninput={e => setObservationDisplay({ opacity: e.currentTarget.valueAsNumber })} />
+      </label>
+    {/if}
 
     <Separator class="my-1" />
     <div class="ui-section-label px-3 py-1">Labels</div>

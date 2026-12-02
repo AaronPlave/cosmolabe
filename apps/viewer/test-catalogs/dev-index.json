@@ -314,6 +314,20 @@
       "description": "Synthetic Jezero science/traverse/regions and lunar polar regions on reference globes. Coordinates are validation fixtures, not surveyed geology or terrain measurements. The surface status identifies the reference-globe fallback."
     },
     {
+      "id": "observation-validation",
+      "name": "Lunar observation validation",
+      "catalog": "./observation-validation.json",
+      "group": "Technical examples",
+      "description": "SPICE-free reference-surface footprints with named close, grazing, orbital, polar and antimeridian views."
+    },
+    {
+      "id": "observation-validation-swath",
+      "name": "Observation validation · continuous swath",
+      "catalog": "./observation-validation-swath.json",
+      "group": "Technical examples",
+      "description": "Small synthetic lunar SPICE fixture with a live leading edge and a deliberate ephemeris gap."
+    },
+    {
       "id": "cassini-observations",
       "name": "Cassini ISS Observations",
       "catalog": "./cassini-observations.json",

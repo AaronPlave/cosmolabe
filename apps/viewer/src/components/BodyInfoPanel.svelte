@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { vs, selectBody, getRenderer, flyToBody } from '../lib/viewer-state.svelte';
+  import { vs, selectBody, getRenderer, flyToBody, etToUtcString } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
   import type { StateAvailability } from '@cosmolabe/core';
@@ -268,6 +268,23 @@
       <p class="text-xs text-text-muted mb-3">{description}</p>
     {/if}
 
+    {#if vs.selectedObservation}
+      {@const observation = vs.selectedObservation}
+      <div class="ui-section-label mt-2 mb-1">Surface observation</div>
+      <div class="ui-data-row"><span class="ui-label">Target</span><span class="ui-readout">{observation.target}</span></div>
+      {#if observation.sensor}
+        <div class="ui-data-row"><span class="ui-label">Instrument</span><span class="ui-readout">{observation.sensor}</span></div>
+      {/if}
+      {#if observation.exposure}
+        <div class="ui-data-row">
+          <span class="ui-label">Exposure time</span>
+          <span class="ui-readout">{etToUtcString(observation.exposure.et, true)}</span>
+        </div>
+        {#if observation.exposure.recordId}
+          <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout">{observation.exposure.recordId}</span></div>
+        {/if}
+      {/if}
+    {:else}
     <!-- CAMERA: camera-relative -->
     <div class="ui-section-label mb-1">Camera</div>
     <div class="flex flex-col gap-0.5">
@@ -339,10 +356,11 @@
 
     <ImageryLayersSection />
 
-    <!-- Plugin-contributed info sections -->
     {#key vs.selectedBodyName}
       <SurfaceAppearanceControls bodyName={vs.selectedBodyName} />
     {/key}
+    {/if}
+    <!-- Plugin-contributed info sections -->
     {#each pluginSections as section (section.id)}
       <div class="mt-2 pt-2 border-t border-border">
         <div class="ui-section-label mb-1">{section.label}</div>

@@ -1,3 +1,4 @@
+import type { ObservationSelection } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
  * Reactive viewer state — bridges UniverseRenderer ↔ Svelte reactivity.
@@ -189,6 +190,10 @@ export const vs = $state({
 
   // Selected body (set on dblclick, cleared on dismiss)
   selectedBodyName: null as string | null,
+  selectedObservation: null as ObservationSelection | null,
+  showObservations: true,
+  observationOpacity: 1,
+  accumulateObservations: false,
   navigateMode: 'places' as 'places' | 'coordinates',
   places: null as PlaceIndex | null,
   selectedPlaceRef: null as string | null,
@@ -258,7 +263,7 @@ let _unsubscribers: (() => void)[] = [];
 
 const MAX_SAFE_ET = 7.5e9;
 
-export function etToUtcString(etValue: number): string {
+export function etToUtcString(etValue: number, milliseconds = false): string {
   if (!isFinite(etValue) || Math.abs(etValue) > MAX_SAFE_ET) {
     const years = etValue / 31556952;
     return `J2000 ${years >= 0 ? '+' : ''}${years.toFixed(1)} yr`;
@@ -266,7 +271,8 @@ export function etToUtcString(etValue: number): string {
   // Round the displayed second: truncating a SPICE TDB/TT millisecond offset
   // can label an exact authored whole-second UTC epoch as the preceding second.
   const utc = etToDate(etValue);
-  return new Date(Math.round(utc.getTime() / 1000) * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  const date = milliseconds ? utc : new Date(Math.round(utc.getTime() / 1000) * 1000);
+  return date.toISOString().replace('T', ' ').slice(0, milliseconds ? 23 : 19) + ' UTC';
 }
 
 export function etToShortDate(etValue: number): string {
@@ -296,11 +302,20 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 }
 /** Changes even when a replacement kernel set has the same file count. */
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
-export function selectBody(name: string | null) {
+export function selectBody(name: string | null, observation?: ObservationSelection) {
   vs.selectedBodyName = name;
+  vs.selectedObservation = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
   // A selected observation stays drawn outside its own window (they are
   // contextual otherwise); selecting anything else releases it.
   _renderer?.getObservationsVisualizer().setFocus(name ? [name] : []);
+  _renderer?.getObservationsVisualizer().setSelection?.(vs.selectedObservation);
+  if (observation?.exposure) {
+    const { et } = observation.exposure;
+    if (et < vs.scrubMin || et > vs.scrubMax) {
+      const half = (vs.scrubMax - vs.scrubMin) / 2;
+      setScrubberWindow(et - half, et + half);
+    }
+  }
   emit('select', name);
 }
 
@@ -615,7 +630,12 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   vs.showGrid = prefs.showGrid;
   vs.grid = prefs.grid;
   vs.showAxes = prefs.showAxes;
-  vs.showSensors = prefs.showSensors;
+  vs.showObservations = true;
+  vs.observationOpacity = 1;
+  vs.accumulateObservations = false;
+  // The observation demo opens on surface coverage. Display can restore all frustums.
+  const observationDemo = renderer.getPlugins?.().some(plugin => plugin.name === 'cassini-mission');
+  vs.showSensors = observationDemo ? false : prefs.showSensors;
   vs.showSensorLabels = prefs.showSensorLabels;
   vs.imageryLightingMode = 'original';
   vs.lightingMode = prefs.lightingMode;
@@ -626,7 +646,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   renderer.showBodyGrid(prefs.showGrid);
   renderer.showBodyAxes(prefs.showAxes);
   renderer.setSensorLabelsVisible(prefs.showSensorLabels);
-  renderer.setSensorsVisible(prefs.showSensors);
+  renderer.setSensorsVisible(vs.showSensors);
   renderer.setLightingMode(prefs.lightingMode);
   renderer.setTerrainShadowMode(prefs.terrainShadowMode);
   // Not re-saved: this is restoring what was saved, not a new choice.
@@ -792,6 +812,20 @@ export function getSceneUniverse(): Universe | null {
 }
 
 // ── Commands ──
+
+export function inspectObservationInterval(interval: import('@cosmolabe/three').TimeInterval): void {
+  if (!interval.observation) { setTime(interval.startEt); return; }
+  const target = vs.selectedObservation?.target ?? vs.trackedBodyName;
+  const matchesTarget = [interval.observation, ...(interval.observationAlternatives ?? [])].find(o => o.target === target);
+  const selection = matchesTarget ?? interval.observation;
+  if (_renderer?.timeController.playing) togglePlay();
+  selectBody(selection.name, selection);
+  setTime(selection.exposure?.et ?? interval.startEt);
+  if (!selection.exposure && interval.endEt > interval.startEt) {
+    const padding = (interval.endEt - interval.startEt) * 0.06;
+    setScrubberWindow(interval.startEt - padding, interval.endEt + padding);
+  }
+}
 
 export function togglePlay() {
   if (!_renderer) return;
@@ -1146,9 +1180,9 @@ export function flyToTracked(path?: FlightPath): boolean {
  * "Go to this body", as the body browser, the palette and a double-click in
  * the scene mean it: select it, and fly there.
  */
-export function selectAndFlyTo(name: string): boolean {
+export function selectAndFlyTo(name: string, observation?: ObservationSelection): boolean {
   if (!hasBody(name)) return false;
-  selectBody(name);
+  selectBody(name, observation);
   return flyToBody(flightDestination(name));
 }
 
@@ -1878,6 +1912,23 @@ export function setGridSettings(settings: Partial<GridSettings>, opts: { persist
 export function setBodyGridOption(name: string, key: 'visible' | 'labels', value: boolean, opts: { persist?: boolean } = {}): void {
   setGridSettings({ perBody: { ...vs.grid.perBody, [name]: { ...vs.grid.perBody[name], [key]: value } } }, opts);
   if (key === 'visible' && value) setDisplayOption('grid', true, opts);
+}
+
+export function setObservationDisplay(settings: { visible?: boolean; opacity?: number; accumulate?: boolean }) {
+  const visualizer = _renderer?.getObservationsVisualizer();
+  if (!visualizer) return;
+  if (settings.visible !== undefined) {
+    vs.showObservations = settings.visible;
+    visualizer.setVisible(settings.visible);
+  }
+  if (settings.opacity !== undefined) {
+    vs.observationOpacity = settings.opacity;
+    visualizer.setOpacityScale(settings.opacity);
+  }
+  if (settings.accumulate !== undefined) {
+    vs.accumulateObservations = settings.accumulate;
+    visualizer.setShowAll(settings.accumulate);
+  }
 }
 
 export function setDisplayOption(

@@ -6,6 +6,12 @@
 
 import type { PluginTimelineTrack, RendererContext, TimeInterval } from '@cosmolabe/three';
 
+export function sameExposure(a: TimeInterval['observation'], b: TimeInterval['observation'] | null): boolean {
+  if (!a?.exposure || !b?.exposure) return false;
+  if (a.exposure.recordId && b.exposure.recordId) return a.exposure.recordId === b.exposure.recordId;
+  return a.name === b.name && a.exposure.groupIndex === b.exposure.groupIndex && a.exposure.sampleIndex === b.exposure.sampleIndex;
+}
+
 export interface ResolvedTrack {
   track: PluginTimelineTrack;
   intervals: TimeInterval[];
@@ -14,6 +20,7 @@ export interface ResolvedTrack {
 interface TrackSource {
   getPlugins(): readonly { ui?: { timelineTracks?: PluginTimelineTrack[] } }[];
   getContext(): RendererContext;
+  getObservationIntervals?(startEt: number, endEt: number, represented: ReadonlySet<string>): TimeInterval[];
 }
 
 /** Every contributed track, with its intervals for `[startEt, endEt]`. A
@@ -31,6 +38,21 @@ export function resolvePluginTracks(source: TrackSource | null, startEt: number,
         console.warn(`[Cosmolabe] timeline track "${track.id}" failed:`, err);
       }
     }
+  }
+  const represented = new Set<string>();
+  for (const lane of out) {
+    for (const iv of lane.intervals) {
+      if (iv.observation) represented.add(iv.observation.name);
+      for (const alternative of iv.observationAlternatives ?? []) represented.add(alternative.name);
+    }
+  }
+  const windows = source.getObservationIntervals?.(startEt, endEt, represented);
+  if (windows?.length) {
+    out.push({
+      track: { id: 'observation-windows', label: 'Observations', color: '#6cadd4',
+        getIntervals: (start, end) => source.getObservationIntervals!(start, end, represented) },
+      intervals: windows,
+    });
   }
   return out;
 }

@@ -106,6 +106,21 @@ interface SensorSource {
  * than retried every frame. `cursor` is the next sample to compute: it only
  * moves forward, so the per-frame budget is always spent on new samples.
  */
+export interface ObservationExposure {
+  groupIndex: number;
+  sampleIndex: number;
+  et: number;
+  recordId?: string;
+}
+
+export interface ObservationSelection {
+  name: string;
+  target: string;
+  campaign?: string;
+  sensor?: string;
+  exposure?: ObservationExposure;
+}
+
 interface GroupProgress {
   sampling: GroupSampling;
   swath: boolean;
@@ -115,6 +130,7 @@ interface GroupProgress {
 
 interface ObservationState {
   obs: Observation | null;
+  authoredOpacity: number;
   sensor: SensorSource | null;
   groups: GroupProgress[];
   /** First start over the groups: nothing is drawn before it. */
@@ -140,6 +156,9 @@ interface ObservationState {
   /** What a click can hit: the settled footprints and swath segments, and the
    *  live leading edge, as surface shapes (see `PickShape`). */
   pickShapes: PickShape[];
+  exposureShapes: { shape: PickShape; exposure: ObservationExposure }[];
+  highlight: THREE.LineSegments;
+  highlightKey: string;
   leadPickShapes: PickShape[];
   fill: THREE.Mesh;
   outline: THREE.LineSegments;
@@ -180,6 +199,40 @@ export class ObservationsVisualizer implements BodyVisualizer {
   private readonly warned = new Set<string>();
   private readonly focus = new Set<string>();
   private showAll = false;
+  private visible = true;
+  private opacityScale = 1;
+  private selection: ObservationSelection | null = null;
+
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+  }
+
+  setOpacityScale(scale: number): void {
+    this.opacityScale = Math.max(0, Math.min(1, scale));
+  }
+
+  setSelection(selection: ObservationSelection | null): void {
+    this.selection = selection;
+  }
+
+  describe(object: THREE.Object3D): ObservationSelection | null {
+    const obs = (object.userData.observation as ObservationState | undefined)?.obs;
+    return obs ? { name: obs.name, target: obs.target, sensor: obs.sensor, campaign: obs.campaign } : null;
+  }
+  intervals(object: THREE.Object3D, startEt: number, endEt: number): import('./PluginUI.js').TimeInterval[] {
+    const state = object.userData.observation as ObservationState | undefined;
+    const observation = this.describe(object);
+    if (!state?.obs || !observation) return [];
+    return state.obs.groups.flatMap((group, groupIndex) => {
+      if (group.endEt < startEt || group.startEt > endEt) return [];
+      const exposure = group.startEt === group.endEt || group.recordId
+        ? { groupIndex, sampleIndex: 0, et: group.startEt + (group.endEt - group.startEt) / 2, recordId: group.recordId }
+        : undefined;
+      return [{ startEt: group.startEt, endEt: group.endEt, label: observation.name,
+        observation: { ...observation, exposure } }];
+    });
+  }
+
   /** Shared across every observation this visualizer draws, per frame. A
    *  frame is detected by an object coming round again — not by the clock
    *  moving, which with the clock paused would never refill it. */
@@ -253,18 +306,29 @@ export class ObservationsVisualizer implements BodyVisualizer {
     const leadFill = new THREE.Mesh(new THREE.BufferGeometry(), fill.material);
     const leadOutline = new THREE.LineSegments(new THREE.BufferGeometry(), outline.material);
     leadOutline.visible = !filled;
-    for (const m of [fill, outline, leadFill, leadOutline]) m.frustumCulled = false;
-    group.add(fill, outline, leadFill, leadOutline);
+    const highlight = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: 0xffe8a6, depthWrite: false, transparent: true }),
+    );
+    highlight.renderOrder = 1;
+    applyFootprintDepth(highlight.material, reference);
+    for (const m of [fill, outline, leadFill, leadOutline, highlight]) {
+      m.frustumCulled = false;
+      m.layers.set(2); // Analytical overlay: main camera only.
+    }
+    group.add(fill, outline, leadFill, leadOutline, highlight);
 
     let groups: GroupProgress[] = [];
     if (obs && sensor) {
       try {
         groups = obs.groups.map((g) => {
-          const sampling = groupSampling(g, obs.alongTrackDivisions ?? 100);
+          const midpoint = g.startEt + (g.endEt - g.startEt) / 2;
+          const sampleWindow = g.recordId ? { ...g, startEt: midpoint, endEt: midpoint } : g;
+          const sampling = groupSampling(sampleWindow, obs.alongTrackDivisions ?? 100);
           if (sampling.thinned) {
             this.warnOnce(obs.name, `a group of ${g.endEt - g.startEt} s at obsRate ${g.obsRate} is drawn as ${sampling.count} evenly spaced footprints.`, 'thinned');
           }
-          return { sampling, swath: g.obsRate === 0, prints: [], cursor: 0 };
+          return { sampling, swath: g.obsRate === 0 && g.endEt > g.startEt && !g.recordId, prints: [], cursor: 0 };
         });
       } catch (err) {
         this.warnOnce(obs.name, (err as Error).message);
@@ -272,6 +336,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
     }
     const state: ObservationState = {
       obs,
+      authoredOpacity: opacity,
       sensor,
       groups,
       firstStart: obs?.groups.length ? Math.min(...obs.groups.map((g) => g.startEt)) : Infinity,
@@ -283,6 +348,9 @@ export class ObservationsVisualizer implements BodyVisualizer {
       leading: null,
       leadingSignature: '',
       pickShapes: [],
+      exposureShapes: [],
+      highlight,
+      highlightKey: '',
       leadPickShapes: [],
       fill,
       outline,
@@ -322,26 +390,33 @@ export class ObservationsVisualizer implements BodyVisualizer {
     // Pin to the target: its scene position and its body-fixed orientation.
     const targetMesh = ctx.getBodyMesh(obs.target);
     const q = contextual ? ctx.universe.bodyToWorldQuat(obs.target, et) : undefined;
-    if (!contextual || !targetMesh || !q) {
+    if (!this.visible || !contextual || !targetMesh || targetMesh.visible === false || !q) {
       object.visible = false;
       return;
     }
+    (state.fill.material as THREE.MeshBasicMaterial).opacity = state.authoredOpacity * this.opacityScale;
+    (state.outline.material as THREE.LineBasicMaterial).opacity = Math.min(1, state.authoredOpacity * 1.6) * this.opacityScale;
     object.position.copy(targetMesh.position);
     object.quaternion.set(q[1], q[2], q[3], q[0]);
     object.scale.setScalar(ctx.scaleFactor);
 
     if (obs.coverage.kind === 'sensor') {
       object.visible = this.updateSensorGeometry(state, obs, et);
+      this.updateHighlight(state, et);
       return;
     }
     object.visible = true;
-    if (state.signature === 'given') return;
+    if (state.signature === 'given') {
+      this.updateHighlight(state, et);
+      return;
+    }
     state.signature = 'given';
     const lines = new VertexBuffer(this.maxLine);
     const tris = new VertexBuffer(this.maxFill);
     this.givenGeometry(state, obs, ctx, lines, tris);
     lines.writeTo(state.outline.geometry);
     tris.writeTo(state.fill.geometry);
+    this.updateHighlight(state, et);
   }
 
   /** A focused (selected) observation, or every one under show-all, stays
@@ -359,20 +434,61 @@ export class ObservationsVisualizer implements BodyVisualizer {
    * products per drawn sample however finely the fill is drawn.
    */
   pickOnSurface(object: THREE.Object3D, bodyName: string, worldPoint: THREE.Vector3): boolean {
+    return this.selectionAt(object, bodyName, worldPoint) !== null;
+  }
+
+  selectionAt(object: THREE.Object3D, bodyName: string, worldPoint: THREE.Vector3): ObservationSelection | null {
     const state = object.userData.observation as ObservationState | undefined;
-    if (!state?.obs || !object.visible || state.obs.target.toUpperCase() !== bodyName.toUpperCase()) return false;
+    const info = this.describe(object);
+    if (!this.visible || !state || !info || !object.visible || info.target.toUpperCase() !== bodyName.toUpperCase()) return null;
+    if (!(state.authoredOpacity * this.opacityScale > 0) && !state.highlight.visible) return null;
     object.updateMatrixWorld();
     const local = object.worldToLocal(worldPoint.clone());
     const p: Vec3 = [local.x, local.y, local.z];
-    return state.pickShapes.some((sh) => shapeContains(sh, p)) || state.leadPickShapes.some((sh) => shapeContains(sh, p));
+    let exposure: ObservationExposure | undefined;
+    for (const hit of state.exposureShapes) {
+      if ((!exposure || hit.exposure.et >= exposure.et) && shapeContains(hit.shape, p)) exposure = hit.exposure;
+    }
+    if (exposure) return { ...info, exposure };
+    return state.pickShapes.some(sh => shapeContains(sh, p)) || state.leadPickShapes.some(sh => shapeContains(sh, p))
+      ? info : null;
+  }
+
+  private updateHighlight(state: ObservationState, et: number): void {
+    const selected = this.focus.has(state.obs!.name);
+    state.highlight.visible = selected && this.opacityScale > 0;
+    if (!state.highlight.visible) return;
+    const exposure = this.selection?.name === state.obs!.name ? this.selection.exposure : undefined;
+    if (!exposure) {
+      const outline = state.outline.geometry.getAttribute('position');
+      if (outline && state.highlightKey !== state.signature) {
+        state.highlight.geometry.dispose();
+        state.highlight.geometry.setAttribute('position', outline.clone());
+        state.highlightKey = state.signature;
+      }
+      return;
+    }
+    if (exposure.et > et) {
+      state.highlight.visible = false;
+      return;
+    }
+    const group = state.groups[exposure.groupIndex];
+    const fp = group?.prints[exposure.sampleIndex];
+    const key = `${exposure.groupIndex}:${exposure.sampleIndex}`;
+    if (key === state.highlightKey) return;
+    const lines = new VertexBuffer(this.maxLine);
+    if (fp) addFootprint(fp, lines, null, state.sensor?.radii);
+    lines.writeTo(state.highlight.geometry);
+    state.highlight.visible = lines.count > 0 && !lines.overflowed;
+    if (fp && !lines.overflowed) state.highlightKey = key;
   }
 
   dispose(object: THREE.Object3D): void {
     this.updatedThisFrame.delete(object);
     const state = object.userData.observation as ObservationState | undefined;
     if (!state) return;
-    for (const m of [state.fill, state.outline, state.leadFill, state.leadOutline]) m.geometry.dispose();
-    for (const m of [state.fill, state.outline]) (m.material as THREE.Material).dispose();
+    for (const m of [state.fill, state.outline, state.leadFill, state.leadOutline, state.highlight]) m.geometry.dispose();
+    for (const m of [state.fill, state.outline, state.highlight]) (m.material as THREE.Material).dispose();
   }
 
   // ── sensor coverage ──────────────────────────────────────────────────────
@@ -472,25 +588,42 @@ export class ObservationsVisualizer implements BodyVisualizer {
 
   /** The settled swath, at the smallest stride that fits the budget. */
   private buildSettled(state: ObservationState, counts: number[]): void {
+    const maxStride = counts.reduce((largest, n) => Math.max(largest, n - 1), 1);
     for (;;) {
       const lines = new VertexBuffer(this.maxLine);
       const tris = new VertexBuffer(this.maxFill);
       const total = counts.reduce((sum, n) => sum + drawnCount(n, state.stride), 0);
       let done = 0;
+      const accepted: number[] = [];
       for (let gi = 0; gi < state.groups.length && !lines.overflowed && !tris.overflowed; gi++) {
-        done += addGroup(state.groups[gi]!, counts[gi]!, state.stride, lines, tris, state.sensor?.radii);
+        const samples = addGroup(state.groups[gi]!, counts[gi]!, state.stride, lines, tris, state.sensor?.radii);
+        accepted.push(samples);
+        done += samples;
       }
-      if (!lines.overflowed && !tris.overflowed) {
+      if ((!lines.overflowed && !tris.overflowed) || state.stride >= maxStride) {
         lines.writeTo(state.outline.geometry);
         tris.writeTo(state.fill.geometry);
-        state.pickShapes = state.groups.flatMap((progress, gi) => groupPickShapes(progress, counts[gi]!, state.stride));
+        state.pickShapes = [];
+        state.exposureShapes = [];
+        for (const [gi, count] of accepted.entries()) {
+          const group = state.groups[gi]!;
+          for (const { shape, index } of groupPickShapes(group, counts[gi]!, state.stride, count, state.sensor?.radii)) {
+            if (group.swath) state.pickShapes.push(shape);
+            else state.exposureShapes.push({
+              shape, exposure: { groupIndex: gi, sampleIndex: index, et: group.sampling.at(index), recordId: state.obs?.groups[gi]?.recordId },
+            });
+          }
+        }
+        if (lines.overflowed || tris.overflowed) {
+          this.warnOnce(state.obs!.name, 'its remaining footprints exceed the geometry budget; some samples are omitted.', 'budget');
+        }
         return;
       }
       // Over budget, found partway through: the build stopped there, and the
       // share of samples it reached says how much coarser to draw. Every k-th
       // sample then, and say so once.
       const over = total / Math.max(1, done);
-      state.stride = Math.max(state.stride + 1, Math.ceil(state.stride * over * 1.1));
+      state.stride = Math.min(maxStride, Math.max(state.stride + 1, Math.ceil(state.stride * over * 1.1)));
       this.warnOnce(
         state.obs!.name,
         `its footprints exceed the geometry budget; drawing every ${state.stride}th sample.`,
@@ -532,7 +665,8 @@ export class ObservationsVisualizer implements BodyVisualizer {
       addFootprint(lead.fp, lines, tris, src.radii);
       addSwathStrip(lead.from, lead.fp, tris, src.radii);
       const shape = hullShape([...hitsOf(lead.from), ...hitsOf(lead.fp)]);
-      if (shape) state.leadPickShapes.push(shape);
+      if (!lines.overflowed && !tris.overflowed && shape) state.leadPickShapes.push(shape);
+      else if (lines.overflowed || tris.overflowed) { lines.count = 0; tris.count = 0; }
     }
     lines.writeTo(state.leadOutline.geometry);
     tris.writeTo(state.leadFill.geometry);
@@ -572,9 +706,14 @@ export class ObservationsVisualizer implements BodyVisualizer {
     if (cov.kind === 'footprint') {
       cov.polygonLonLat.forEach((outer, i) => {
         const holes = cov.holesLonLat?.[i] ?? [];
-        addPolygon(outer, holes, radii, lines, tris);
-        const shape = polygonShape(outer, holes, radii);
-        if (shape) state.pickShapes.push(shape);
+        if (lines.overflowed || tris.overflowed) return;
+        const lineStart = lines.count;
+        const fillStart = tris.count;
+        const shape = addPolygon(outer, holes, radii, lines, tris);
+        if (lines.overflowed || tris.overflowed) {
+          lines.count = lineStart;
+          tris.count = fillStart;
+        } else if (shape && (lines.count > lineStart || tris.count > fillStart)) state.pickShapes.push(shape);
       });
     } else if (cov.kind === 'disk') {
       // A small ring around the sub-observer point: where the camera looked
@@ -588,9 +727,9 @@ export class ObservationsVisualizer implements BodyVisualizer {
         const dLon = ((r * Math.cos(a)) / (radii[0] * Math.max(0.05, Math.cos((lat * Math.PI) / 180)))) * (180 / Math.PI);
         ring.push([lon + dLon, lat + dLat]);
       }
-      addPolygon(ring, [], radii, lines, tris);
-      const shape = polygonShape(ring, [], radii);
-      if (shape) state.pickShapes.push(shape);
+      const shape = addPolygon(ring, [], radii, lines, tris);
+      if (lines.overflowed || tris.overflowed) { lines.count = 0; tris.count = 0; }
+      else if (shape) state.pickShapes.push(shape);
     }
   }
 
@@ -687,6 +826,7 @@ class VertexBuffer {
     this.count++;
   }
   writeTo(geometry: THREE.BufferGeometry): void {
+    geometry.dispose();
     geometry.setAttribute('position', new THREE.BufferAttribute(this.data.slice(0, 3 * this.count), 3));
     geometry.computeBoundingSphere();
   }
@@ -792,14 +932,21 @@ function addGroup(progress: GroupProgress, n: number, stride: number, lines: Ver
     const i = drawn[d]!;
     const fp = prints[i];
     if (!fp) continue;
+    const lineStart = lines.count;
+    const fillStart = tris.count;
     if (!progress.swath) {
       addFootprint(fp, lines, tris, radii);
-      continue;
+    } else {
+      const prev = d > 0 && joined(drawn[d - 1]!, i) ? prints[drawn[d - 1]!]! : null;
+      const next = d < drawn.length - 1 && joined(i, drawn[d + 1]!);
+      addFootprint(fp, lines, prev && next ? null : tris, radii);
+      if (prev) addSwathStrip(prev, fp, tris, radii);
     }
-    const prev = d > 0 && joined(drawn[d - 1]!, i) ? prints[drawn[d - 1]!]! : null;
-    const next = d < drawn.length - 1 && joined(i, drawn[d + 1]!);
-    addFootprint(fp, lines, prev && next ? null : tris, radii);
-    if (prev) addSwathStrip(prev, fp, tris, radii);
+    if (lines.overflowed || tris.overflowed) {
+      lines.count = lineStart;
+      tris.count = fillStart;
+      return d;
+    }
   }
   return drawn.length;
 }
@@ -816,11 +963,7 @@ function addFootprint(fp: Footprint, lines: VertexBuffer, tris: VertexBuffer | n
     if (p && q) pushSurfaceLine(lines, p, q, radii);
   }
   if (!tris) return;
-  let centre = fp.boresight;
-  if (!centre) {
-    centre = centroid(hits);
-    if (radii) centre = onReference(centre, radii);
-  }
+  const centre = footprintCenter(fp, hits, radii);
   for (let i = 0; i < b.length; i++) {
     const p = b[i];
     const q = b[(i + 1) % b.length];
@@ -863,21 +1006,25 @@ function addPolygon(
   radii: Vec3,
   lines: VertexBuffer,
   tris: VertexBuffer,
-): void {
-  const outer = openRing(outerRing);
-  const holes = holeRings.map(openRing).filter((h) => h.length >= 3);
-  if (outer.length < 3) return;
-  const [lon0, lat0] = meanLonLat(outer);
-  const k = Math.cos((lat0 * Math.PI) / 180);
-  const flat = ([lon, lat]: LonLat) => new THREE.Vector2((((lon - lon0 + 540) % 360) - 180) * k, lat - lat0);
-  const surface = ([lon, lat]: LonLat) => lonLatToBodyFixed(lon, lat, radii);
-
+): PickShape | null {
+  const surface = (ring: readonly LonLat[]) => openRing(ring).map(([lon, lat]) => lonLatToBodyFixed(lon, lat, radii));
+  const outer = surface(outerRing);
+  const holes = holeRings.map(surface).filter(ring => ring.length >= 3);
+  const frame = frameFor(outer);
+  if (!frame) return null;
+  // Use the same tangent plane for triangulation and containment. A ring of
+  // constant latitude can enclose a pole while being collinear in lon/lat.
+  const flatten = (ring: Vec3[]) => ring.map(point => new THREE.Vector2(...project(frame, point)));
+  const projectedOuter = flatten(outer);
+  const projectedHoles = holes.map(flatten);
+  const faces = THREE.ShapeUtils.triangulateShape(projectedOuter, projectedHoles);
   for (const ring of [outer, ...holes]) {
-    for (let i = 0; i < ring.length; i++) pushSurfaceLine(lines, surface(ring[i]!), surface(ring[(i + 1) % ring.length]!), radii);
+    for (let i = 0; i < ring.length; i++) pushSurfaceLine(lines, ring[i]!, ring[(i + 1) % ring.length]!, radii);
   }
   const all = [outer, ...holes].flat();
-  const faces = THREE.ShapeUtils.triangulateShape(outer.map(flat), holes.map((h) => h.map(flat)));
-  for (const [a, b, c] of faces) pushSurfaceTri(tris, surface(all[a]!), surface(all[b]!), surface(all[c]!), radii);
+  for (const [a, b, c] of faces) pushSurfaceTri(tris, all[a]!, all[b]!, all[c]!, radii);
+  const coords = (ring: THREE.Vector2[]) => ring.flatMap(p => [p.x, p.y]);
+  return { ...frame, outer: coords(projectedOuter), holes: projectedHoles.map(coords) };
 }
 
 function centroid(pts: Vec3[]): Vec3 {
@@ -888,19 +1035,6 @@ function centroid(pts: Vec3[]): Vec3 {
     c[2] += p[2] / pts.length;
   }
   return c;
-}
-
-/** Mean of a ring's vertices in lon/lat, unwrapping across the ±180° seam. */
-function meanLonLat(ring: readonly (readonly [number, number])[]): [number, number] {
-  let x = 0;
-  let y = 0;
-  let lat = 0;
-  for (const [lo, la] of ring) {
-    x += Math.cos((lo * Math.PI) / 180);
-    y += Math.sin((lo * Math.PI) / 180);
-    lat += la;
-  }
-  return [(Math.atan2(y, x) * 180) / Math.PI, lat / ring.length];
 }
 
 // ── picking: footprints as surface shapes ───────────────────────────────────
@@ -931,6 +1065,27 @@ function hitsOf(fp: Footprint): Vec3[] {
   return fp.boundary.filter((p): p is Vec3 => p !== null);
 }
 
+function footprintCenter(fp: Footprint, hits: Vec3[], radii?: Vec3): Vec3 {
+  if (fp.boresight) return fp.boresight;
+  const center = centroid(hits);
+  return radii ? onReference(center, radii) : center;
+}
+
+function footprintPickShapes(fp: Footprint, radii?: Vec3): PickShape[] {
+  const hits = hitsOf(fp);
+  if (hits.length < 2) return [];
+  if (fp.complete) {
+    const shape = hullShape(hits);
+    return shape ? [shape] : [];
+  }
+  const center = footprintCenter(fp, hits, radii);
+  return fp.boundary.flatMap((p, i) => {
+    const q = fp.boundary[(i + 1) % fp.boundary.length];
+    const sector = p && q ? hullShape([center, p, q]) : null;
+    return sector ? [sector] : [];
+  });
+}
+
 /** A tangent frame at the mean direction of `pts`, and the cap that bounds them. */
 function frameFor(pts: Vec3[]): Pick<PickShape, 'c' | 'cosRadius' | 'u' | 'v'> | null {
   if (pts.length < 3) return null;
@@ -945,7 +1100,7 @@ function frameFor(pts: Vec3[]): Pick<PickShape, 'c' | 'cosRadius' | 'u' | 'v'> |
   const v = cross3(c, u);
   let cosRadius = 1;
   for (const p of pts) cosRadius = Math.min(cosRadius, dot3(unit3(p), c));
-  if (cosRadius <= 0) return null; // wider than a hemisphere: no tangent plane holds it
+  if (!(cosRadius > 0)) return null; // wider than a hemisphere: no tangent plane holds it
   return { c, cosRadius, u, v };
 }
 
@@ -975,15 +1130,6 @@ function hullShape(pts: Vec3[]): PickShape | null {
   return hull.length >= 3 ? { ...f, outer: hull.flat(), holes: [] } : null;
 }
 
-/** A given lon/lat polygon, holes kept, as a pick shape. */
-function polygonShape(outer: readonly LonLat[], holes: readonly (readonly LonLat[])[], radii: Vec3): PickShape | null {
-  const pts = openRing(outer).map(([lon, lat]) => lonLatToBodyFixed(lon, lat, radii));
-  const f = frameFor(pts);
-  if (!f) return null;
-  const flat = (ring: readonly LonLat[]) => openRing(ring).flatMap(([lon, lat]) => project(f, lonLatToBodyFixed(lon, lat, radii)));
-  return { ...f, outer: pts.flatMap((p) => project(f, p)), holes: holes.map(flat) };
-}
-
 /** Even-odd point-in-polygon on a flat [x0, y0, x1, y1, …] ring. */
 function inRing(ring: number[], x: number, y: number): boolean {
   let inside = false;
@@ -1006,7 +1152,7 @@ function shapeContains(sh: PickShape, p: Vec3): boolean {
  * samples (the sweep between them), or the lone footprint of an isolated one.
  * Never across a gap.
  */
-function groupPickShapes(progress: GroupProgress, n: number, stride: number): PickShape[] {
+function groupPickShapes(progress: GroupProgress, n: number, stride: number, accepted: number, radii?: Vec3): { shape: PickShape; index: number }[] {
   const prints = progress.prints;
   const drawn: number[] = [];
   for (let i = 0; i < n; i += stride) drawn.push(i);
@@ -1015,16 +1161,19 @@ function groupPickShapes(progress: GroupProgress, n: number, stride: number): Pi
     for (let k = a; k <= b; k++) if (!prints[k]) return false;
     return true;
   };
-  const shapes: PickShape[] = [];
-  for (let d = 0; d < drawn.length; d++) {
+  const shapes: { shape: PickShape; index: number }[] = [];
+  for (let d = 0; d < accepted; d++) {
     const fp = prints[drawn[d]!];
     if (!fp) continue;
     const prevJoined = progress.swath && d > 0 && joined(drawn[d - 1]!, drawn[d]!);
     const nextJoined = progress.swath && d < drawn.length - 1 && joined(drawn[d]!, drawn[d + 1]!);
-    let shape: PickShape | null = null;
-    if (prevJoined) shape = hullShape([...hitsOf(prints[drawn[d - 1]!]!), ...hitsOf(fp)]);
-    else if (!nextJoined) shape = hullShape(hitsOf(fp));
-    if (shape) shapes.push(shape);
+    const index = drawn[d]!;
+    if (prevJoined) {
+      const shape = hullShape([...hitsOf(prints[drawn[d - 1]!]!), ...hitsOf(fp)]);
+      if (shape) shapes.push({ shape, index });
+    } else if (!nextJoined) {
+      for (const shape of footprintPickShapes(fp, radii)) shapes.push({ shape, index });
+    }
   }
   return shapes;
 }

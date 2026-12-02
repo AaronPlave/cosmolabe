@@ -84,7 +84,7 @@ import { BloomEffect, type BloomConfig } from './BloomEffect.js';
 import type { RendererPlugin } from './plugins/RendererPlugin.js';
 import type { RendererContext } from './plugins/RendererContext.js';
 import type { BodyVisualizer } from './plugins/BodyVisualizer.js';
-import { ObservationsVisualizer } from './plugins/ObservationsVisualizer.js';
+import { ObservationsVisualizer, type ObservationSelection } from './plugins/ObservationsVisualizer.js';
 import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
 import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
@@ -435,6 +435,7 @@ export class UniverseRenderer {
    *  frame. The pick is cheap (label-only, against cached screen boxes). */
   private static readonly _hoverPickIntervalMs = 33;
   private instrumentView: InstrumentView | null = null;
+  private instrumentImageCenterBody: string | null = null;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentObservedUnavailable: string | null = null;
@@ -806,6 +807,24 @@ export class UniverseRenderer {
   /** Get the renderer context (for plugin UI slot execution). */
   getContext(): RendererContext {
     return this._ctx;
+  }
+
+  getObservationIntervals(startEt: number, endEt: number, represented: ReadonlySet<string>): import('./plugins/PluginUI.js').TimeInterval[] {
+    const intervals: import('./plugins/PluginUI.js').TimeInterval[] = [];
+    for (const [name, visual] of this._customVisuals) {
+      if (!represented.has(name)) intervals.push(...this._observations.intervals(visual, startEt, endEt));
+    }
+    return intervals;
+  }
+
+  get hasObservations(): boolean {
+    return this._sensorObservations.size > 0 ||
+      [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
+  }
+
+  describeObservation(name: string): ObservationSelection | null {
+    const visual = this._customVisuals.get(name);
+    return visual ? this._observations.describe(visual) : null;
   }
 
   /** The built-in observation footprint renderer — for focusing the selected
@@ -1181,6 +1200,10 @@ export class UniverseRenderer {
         clip = clipping.clipperFor(sf.body.name, pointing.from);
       }
       sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip);
+    }
+
+    if (clipping && !clippingReady && this.instrumentView?.active) {
+      clipping.begin(et, originAbsPos, this.bodyMeshes.values(), this.absolutePositionOf);
     }
 
     // Event annotations use the owning TrajectoryLine's exact resolver and
@@ -1747,6 +1770,7 @@ export class UniverseRenderer {
       const unavailable = pointing.unavailable ?? (sf.present ? null : `${sf.body.name} or its spacecraft has no state or attitude at this time.`);
       if (unavailable) {
         iv.markUnavailable(unavailable);
+        this.instrumentImageCenterBody = null;
         this.instrumentObservedEt = et;
         this.instrumentObservedPointing = iv.pointing;
         this.instrumentObservedUnavailable = iv.unavailableReason;
@@ -1764,6 +1788,14 @@ export class UniverseRenderer {
         // A failed feed must also restore the main camera's terrain cull.
         if (!iv.fullScreen) for (const bm of this.bodyMeshes.values()) bm.recullTerrainTiles();
       }
+      this.instrumentImageCenterBody = iv.pointing !== 'none'
+        ? this._sensorClipping?.imageCenterBody(
+          iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
+          iv.camera.getWorldDirection(new THREE.Vector3()).toArray(),
+          sf.body.name,
+          iv.camera.far / this.scaleFactor,
+        ) ?? null
+        : null;
       // Publish only after a successful draw. The clock has an independent RAF:
       // a later clock tick makes this receipt stale, not physically unpointable.
       this.instrumentObservedEt = et;
@@ -2544,6 +2576,7 @@ export class UniverseRenderer {
     // An explicit choice replaces whatever the Instrument camera mode activated.
     this.instrumentModeSensor = null;
     this.instrumentObservedEt = null;
+    this.instrumentImageCenterBody = null;
     this.instrumentObservedPointing = 'none';
     this.instrumentObservedUnavailable = null;
     this.instrumentRenderError = null;
@@ -2616,6 +2649,7 @@ export class UniverseRenderer {
    */
   getInstrumentViewInfo(): {
     sensor: string; spacecraft: string | null; target: string | null;
+    imageCenterBody: string | null;
     /** Sensor coverage, degrees; null when neither the catalog nor an IK gives one. */
     fov: [number, number] | null;
     /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries). */
@@ -2635,6 +2669,7 @@ export class UniverseRenderer {
       sensor: iv.sensorName!,
       spacecraft: sf?.body.parentName ?? null,
       target: sf?.targetName ?? null,
+      imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
       fov: iv.fov,
       viewFov: iv.viewFov,
       observedEt: this.instrumentObservedEt,
@@ -3335,6 +3370,8 @@ export class UniverseRenderer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndcX = (screenX / rect.width) * 2 - 1;
     const ndcY = -(screenY / rect.height) * 2 + 1;
+    let entity: ReturnType<UniverseRenderer['_discoverEntity']> | undefined;
+    const discoverBody = () => entity === undefined ? (entity = this._discoverEntity(ndcX, ndcY)) : entity;
     const discover: Record<HitLayer, () => SceneHit | null> = {
       event: () => {
         const hit = this.pickSceneEvent(screenX, screenY, options.markerRadiusPx ?? 11);
@@ -3345,12 +3382,17 @@ export class UniverseRenderer {
       },
       label: () => {
         const bodyName = this._discoverLabel(screenX, screenY, options.labelSlopPx ?? 20);
-        return bodyName ? { kind: 'entity', bodyName, via: 'label' } : null;
+        if (!bodyName) return null;
+        // The target's own label can overlap the footprint near disk center.
+        if (intent === 'select' && options.bodyMeshes !== false) {
+          const hit = discoverBody();
+          if (hit?.observation?.target === bodyName) return discover['geographic-feature']() ?? hit;
+        }
+        return { kind: 'entity', bodyName, via: 'label' };
       },
       body: () => {
         if (options.bodyMeshes === false) return null;
-        const bodyName = this._discoverBodyMesh(ndcX, ndcY);
-        return bodyName ? { kind: 'entity', bodyName, via: 'mesh' } : null;
+        return discoverBody();
       },
       surface: () => {
         const hit = this._discoverSurface(ndcX, ndcY, !options.renderedOnly);
@@ -5310,6 +5352,10 @@ export class UniverseRenderer {
   }
 
   private _discoverBodyMesh(ndcX: number, ndcY: number): string | null {
+    return this._discoverEntity(ndcX, ndcY)?.bodyName ?? null;
+  }
+
+  private _discoverEntity(ndcX: number, ndcY: number): Extract<SceneHit, { kind: 'entity' }> | null {
     if (!this._dblClickRaycaster) return null;
     this._dblClickRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
     const { meshTargets, terrainOwner } = this._pickTargets();
@@ -5327,7 +5373,7 @@ export class UniverseRenderer {
     if (!bodyName) return null;
     // A footprint drawn on that body at the hit point selects its observation
     // rather than the ground under it.
-    return this._surfaceVisualAt(bodyName, hits[0].point) ?? bodyName;
+    return this._surfaceVisualAt(bodyName, hits[0].point) ?? { kind: 'entity', bodyName, via: 'mesh' };
   }
 
   /**
@@ -5336,13 +5382,19 @@ export class UniverseRenderer {
    * the surface the raycast already found — not by raycasting the visual's own
    * triangles, whose count is the drawing budget's, not a click's.
    */
-  private _surfaceVisualAt(bodyName: string, worldPoint: THREE.Vector3): string | null {
+  private _surfaceVisualAt(bodyName: string, worldPoint: THREE.Vector3): Extract<SceneHit, { kind: 'entity' }> | null {
+    let best: ObservationSelection | null = null;
+    let custom: string | null = null;
     for (const [name, visual] of this._customVisuals) {
       if (!visual.visible) continue;
       const vis = this._visualizers.get(this.universe.getBody(name)?.geometryType ?? '');
-      if (vis?.pickOnSurface?.(visual, bodyName, worldPoint)) return name;
+      if (vis instanceof ObservationsVisualizer) {
+        const hit = vis.selectionAt(visual, bodyName, worldPoint);
+        if (hit && (!best || (hit.exposure?.et ?? -Infinity) > (best.exposure?.et ?? -Infinity))) best = hit;
+      } else if (custom === null && vis?.pickOnSurface?.(visual, bodyName, worldPoint)) custom = name;
     }
-    return null;
+    if (best) return { kind: 'entity', bodyName: best.name, via: 'mesh', observation: best };
+    return custom ? { kind: 'entity', bodyName: custom, via: 'mesh' } : null;
   }
 
   /**
@@ -5423,7 +5475,7 @@ export class UniverseRenderer {
     if (hit?.kind !== 'entity') return false;
 
     const et = this.universe.time;
-    this.events.emit('body:click', { bodyName: hit.bodyName, et, screenX, screenY });
+    this.events.emit('body:click', { bodyName: hit.bodyName, et, screenX, screenY, ...(hit.observation ? { observation: hit.observation } : {}) });
     return false;
   }
 
@@ -5518,7 +5570,7 @@ export class UniverseRenderer {
     this.universe.state.set('selectedBody', bodyName);
 
     // Emit the new event — consumer handles flyTo, info panels, etc.
-    this.events.emit('body:dblclick', { bodyName, et, screenX, screenY });
+    this.events.emit('body:dblclick', { bodyName, et, screenX, screenY, ...(hit.observation ? { observation: hit.observation } : {}) });
 
     // Backward compat: still emit body:picked and call plugin onPick hooks
     this.events.emit('body:picked', { bodyName, et });
