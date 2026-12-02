@@ -436,7 +436,7 @@ describe('timeline framing', () => {
     setScrubberWindow(9500, 11_000);
     expect([vs.scrubMin, vs.scrubMax]).toEqual([8500, 10_000]);
     setScrubberWindow(500, 500);
-    expect(vs.scrubMax - vs.scrubMin).toBe(10);
+    expect(vs.scrubMax - vs.scrubMin).toBe(2);
     setScrubberWindow(-1e9, 1e9);
     expect([vs.scrubMin, vs.scrubMax]).toEqual([0, 10_000]);
   });

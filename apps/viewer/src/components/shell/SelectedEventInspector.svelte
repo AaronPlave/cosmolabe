@@ -103,6 +103,7 @@
   {#if activity}<div class="when">{activity.provenance.timing === 'bounded' ? 'Reported dates · exact timing unknown' : activity.provenance.authority === 'authored' ? 'Authored activity' : activity.provenance.authority === 'estimated' ? 'Estimated activity' : activity.provenance.authority === 'inferred' ? 'Inferred activity' : 'Observed activity'}
     {#if /^https?:/.test(activity.provenance.source)} · <a class="link" href={activity.provenance.source} target="_blank" rel="noreferrer">Source</a>{/if}
   </div>{/if}
+  {#if activity?.outcome?.status === 'failed'}<div class="when failed" role="status">Failed{activity.outcome.reason ? `: ${activity.outcome.reason}` : ''}</div>{/if}
   {#if open}
     <div class="details">
       {#if activity}
@@ -193,6 +194,7 @@
     font-size: var(--text-readout);
     font-variant-numeric: tabular-nums;
   }
+  .when.failed { color:#f2a5a8; }
   .when {
     display: flex;
     flex-wrap: wrap;
