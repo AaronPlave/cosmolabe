@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import spiceypy as spice
 
-KERNELS = Path(__file__).resolve().parents[1] / "apps/viewer/test-catalogs/kernels"
-OUT = KERNELS / "observation-validation/swath.bsp"
+CATALOGS = Path(__file__).resolve().parents[1] / "apps/viewer/test-catalogs"
+OUT = CATALOGS / "fixtures/observation-validation/swath.bsp"
 
 
 def write_segment(handle, body, center, name, start, stop, first, last):
@@ -20,7 +20,7 @@ def write_segment(handle, body, center, name, start, stop, first, last):
 
 
 def main():
-    spice.furnsh(str(KERNELS / "naif0012.tls"))
+    spice.furnsh(str(CATALOGS / "kernels/naif0012.tls"))
     et = lambda clock: spice.str2et(f"2000-01-01T{clock}Z")
     OUT.unlink(missing_ok=True)
     handle = spice.spkopn(str(OUT), "Observation validation swath", 0)

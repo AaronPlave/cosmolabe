@@ -3,8 +3,8 @@
   "description": "A synthetic camera scans a lunar reference sphere with a 30-second ephemeris gap. No mission kernels are required.",
   "spiceKernels": [
     "kernels/naif0012.tls",
-    "kernels/observation-validation/swath.tf",
-    "kernels/observation-validation/swath.bsp"
+    "fixtures/observation-validation/swath.tf",
+    "fixtures/observation-validation/swath.bsp"
   ],
   "defaultTime": "2000-01-01T12:02:05Z",
   "defaultViewpoint": "Lunar swath",
