@@ -111,4 +111,65 @@ describe('mission activities independent of trajectory storage', () => {
     const records = parseMissionActivities([at('a', 'SC-01', 'Attitude', 0), at('b', 'SC-02', 'Attitude', 1), at('c', 'SC-02', 'Payload', 2), at('d', 'SC-01', 'Payload', 3)]);
     expect(activitySeries(records).map(s => `${s.body} ${s.label}`)).toEqual(['SC-01 Attitude', 'SC-01 Payload', 'SC-02 Attitude', 'SC-02 Payload']);
   });
+
+  describe('marks at operational scale', () => {
+    const act = (id: string, start: number, end = start, extra: Record<string, unknown> = {}) => ({
+      version: 1, id, name: id, vehicle: 'SC-01', body: 'Earth', kind: 'other', group: 'Payload',
+      temporality: end === start ? 'instant' : 'interval', timeSystem: 'ET', start, end,
+      provenance: { source: 'test', version: '1', authority: 'observed', timing: 'exact', limitations: 'test' }, ...extra,
+    });
+    const marks = (specs: ReturnType<typeof act>[], min: number, max: number, width = 1000) =>
+      visibleActivityMarks(activityLayout(parseMissionActivities(specs)), min, max, 200, width);
+
+    it('keeps an aborted interval and the next one separate, at their true times, the label inside its own bar', () => {
+      const m = marks([act('Acquire site A', 0, 30, { outcome: { status: 'failed', reason: 'Imager fault' } }), act('Acquire site A again', 40, 60)], 0, 60);
+      expect(m.map(k => [k.item.id, k.row, k.windowStart, k.windowEnd, k.count])).toEqual([['Acquire site A', 0, 0, 30, 1], ['Acquire site A again', 0, 40, 60, 1]]);
+      expect(m[0].item.outcome).toEqual({ status: 'failed', reason: 'Imager fault' });
+      expect(m.every(k => k.labelRoom === undefined)).toBe(true);
+    });
+    it('puts a narrow failed mark\'s name beside it only up to the next mark', () => {
+      const m = marks([act('Acquire site A', 0, 3, { outcome: { status: 'failed' } }), act('Acquire site A again', 40, 60)], 0, 300);
+      // 1000px over 300s: the first bar is 10px, the next starts at 133px.
+      expect(m[0].labelRoom).toBeGreaterThanOrEqual(56);
+      expect(m[0].labelRoom! + 10 + 8).toBeLessThanOrEqual(133.4);
+      expect(marks([act('Acquire site A', 0, 3), act('B', 12, 60)], 0, 600)[0].labelRoom).toBeUndefined();
+    });
+    it('draws an instant as a point with its name beside it when there is room, and not past the axis end', () => {
+      const [k] = marks([act('Fault', 50)], 0, 100);
+      expect(k).toMatchObject({ point: true, count: 1 });
+      expect(k.labelRoom).toBeGreaterThan(0);
+      const [edge] = marks([act('Fault near the end', 99.5)], 0, 100);
+      expect(edge.labelRoom).toBeUndefined();
+    });
+    it('merges coincident and nearly coincident events into one point on one row, members intact', () => {
+      const specs = [act('f1', 50), act('f2', 50), act('f3', 50), act('f4', 50), act('f5', 50.2), act('later', 80)];
+      const m = marks(specs, 0, 100);
+      expect(m).toHaveLength(2);
+      expect(m[0]).toMatchObject({ point: true, count: 5, row: 0 });
+      expect(m[0].members!.map(a => a.id)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
+      expect(Math.max(...m.map(k => k.row))).toBe(0);
+    });
+    it('separates close events again when zoomed in', () => {
+      const specs = [act('f1', 50), act('f5', 50.2)];
+      expect(marks(specs, 0, 100)).toHaveLength(1);
+      expect(marks(specs, 49, 51).map(k => k.count)).toEqual([1, 1]);
+    });
+    it('groups many short commands that would overlap at a broad window, and lists them all when narrow', () => {
+      const specs = Array.from({ length: 6 }, (_, i) => act(`cmd${i}`, 100 + i, 100.5 + i));
+      const broad = marks(specs, 0, 3600);
+      expect(broad).toHaveLength(1);
+      expect(broad[0]).toMatchObject({ point: true, count: 6 });
+      const narrow = marks(specs, 99, 107);
+      expect(narrow.map(k => k.count)).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(narrow.every(k => !k.point)).toBe(true);
+    });
+    it('keeps marks that start before or end after the window', () => {
+      const m = marks([act('before', -10, 5), act('after', 95, 120)], 0, 100);
+      expect(m.map(k => k.item.id)).toEqual(['before', 'after']);
+    });
+    it('rejects an outcome it does not know', () => {
+      expect(() => parseMissionActivities([act('x', 0, 1, { outcome: { status: 'aborted' } })])).toThrow('invalid outcome');
+    });
+  });
 });
+
