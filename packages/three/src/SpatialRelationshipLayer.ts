@@ -133,6 +133,8 @@ export class SpatialRelationshipLayer {
     private readonly obstacles: () => CalloutObstacles,
     /** A body's axes length in km, as its mesh draws it (`BodyMesh.axesLengthKm`). */
     private readonly bodyAxesLengthKm: (bodyName: string) => number | undefined = () => undefined,
+    /** Lines only: no distance ticks, labels or callouts, for state-driven links rather than measurements. */
+    private readonly bare = false,
   ) {
     this.root.layers.set(2);
     this.feedback.layers.set(2); this.feedback.renderOrder = 104; this.feedback.frustumCulled = false;
@@ -258,6 +260,7 @@ export class SpatialRelationshipLayer {
       });
       visual.hitSegments = [...segments, ...arc, ...axes.flat(), ...clip(shape.pickExtra)];
       writePoints(visual.marks.geometry, shape.marks.filter(p => projectAnchor(p, this.camera, width, height) !== null), origin);
+      if (this.bare) continue;
       const obstacles = { ...base, rects: [...base.rects, ...occupied.map(rect => ({ ...rect, weight: 3 }))] };
       if (!active) {
         visual.callout.hide();
@@ -294,7 +297,7 @@ export class SpatialRelationshipLayer {
         const source = point(resolved.source), target = point(resolved.target);
         const anchor = source.clone().lerp(target, 0.5);
         const detail = formatSpatialDistance(resolved.distanceKm);
-        return { ...empty, segments: [source, target, ...(editing ? [] : distanceTicks(source, target, this.camera, height))],
+        return { ...empty, segments: [source, target, ...(editing || this.bare ? [] : distanceTicks(source, target, this.camera, height))],
           marks: editing ? [source, target] : [], anchor, labelAnchor: anchor, compact: detail, detail,
           title: highlighted ? `${endpointLabel(resolved.relationship.source)} ↔ ${endpointLabel(resolved.relationship.target)}` : 'Distance' };
       }

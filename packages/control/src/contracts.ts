@@ -561,6 +561,9 @@ export interface ScriptExtremaResult {
   numerical?: { completeIntervals: number; budgetLimitedIntervals: number };
 }
 
+/** A host-driven line between two bodies. */
+export interface ScriptLink { id: string; source: string; target: string; color?: string }
+
 export interface ViewerControl {
   getTrajectoryAnalysisOptions?(objects?: string[], body?: string): ScriptExtremaOptions;
   analyzeTrajectoryExtrema?(request: ScriptExtremaRequest, options?: TrajectoryAnalysisOptions): Promise<ScriptExtremaResult>;
@@ -578,6 +581,13 @@ export interface ViewerControl {
   removeMeasurement?(id: string, opts?: ScriptSceneOptions): boolean;
   selectMeasurement?(id: string | null, opts?: ScriptSceneOptions): boolean;
   showMeasurement?(id: string, visible: boolean, opts?: ScriptSceneOptions): boolean;
+  /**
+   * Replace the host's links: lines between two bodies that a host draws from
+   * its own state (a radio link while it is up, say). Unlike measurements they
+   * carry no readout, are not pickable and are not part of the person's work.
+   * Refuses, changing nothing, when a body is unknown.
+   */
+  setLinks?(links: readonly ScriptLink[]): boolean;
   /** Merge is the default; replace is explicit. Omitted payload preserves current work. */
   restoreMeasurements?(state: { version: 1; items: MeasurementDefinition[]; selected?: string }, mode?: 'merge' | 'replace', opts?: ScriptSceneOptions): boolean;
   listGeographicLayers?(): readonly ScriptGeographicLayer[];

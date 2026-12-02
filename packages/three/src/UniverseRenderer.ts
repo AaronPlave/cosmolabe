@@ -342,6 +342,8 @@ export class UniverseRenderer {
 
   private readonly universe: Universe;
   private readonly spatialRelationships: SpatialRelationshipLayer;
+  /** Host-driven links between bodies (a radio link, say): lines a host sets from state, apart from the user's measurements. */
+  private readonly links: SpatialRelationshipLayer;
   private readonly spatialScene = new THREE.Scene();
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
@@ -639,6 +641,8 @@ export class UniverseRenderer {
       name => this.bodyMeshes.get(name)?.axesLengthKm(),
     );
     this.spatialRelationships.attach(this.spatialScene);
+    this.links = new SpatialRelationshipLayer(universe, this.scaleFactor, this.camera, canvas, this.labelContainer, () => this.spatialCalloutObstacles(), undefined, true);
+    this.links.attach(this.spatialScene);
     this.geographicVectors = new GeographicVectorLayer(universe, this.scaleFactor, (feature) => this.events.emit('geographic:select', feature));
     this.placeNames = new PlaceNames(universe, this.labelContainer);
     this.geographicStatus = document.createElement('div');
@@ -825,6 +829,12 @@ export class UniverseRenderer {
     this.spatialRelationships.setRelationships(relationships);
     const selected = relationships.some(item => item.selected && item.visible !== false);
     for (const line of this.trajectoryLines.values()) line.setMeasurementContext(selected);
+  }
+
+  /** Replace the host-driven links: each a line between two bodies, drawn without a readout and not pickable. */
+  setLinks(links: readonly { id: string; source: string; target: string; color?: string }[]): void {
+    this.links.setRelationships(links.map(l => ({ id: l.id, kind: 'distance' as const, color: l.color,
+      source: { kind: 'entity' as const, bodyName: l.source }, target: { kind: 'entity' as const, bodyName: l.target } })));
   }
 
   setSpatialPickPreview(endpoint: SpatialEndpoint | null): void { this.spatialRelationships.setPickPreview(endpoint); }
@@ -1290,7 +1300,10 @@ export class UniverseRenderer {
     // surface clamping, and refreshed eclipse occluders.
     const maxSkyBrightness = this.updateAtmospheres(this.camera);
     this.starField?.setSkyBrightness(maxSkyBrightness);
-    this.spatialRelationships.setVisible(!(this.cameraController.mode === CameraModeName.INSTRUMENT && this.instrumentView?.active));
+    const outside = !(this.cameraController.mode === CameraModeName.INSTRUMENT && this.instrumentView?.active);
+    this.spatialRelationships.setVisible(outside);
+    this.links.setVisible(outside);
+    this.links.update(et, this._lastOriginAbsPos);
     this.spatialCalloutRects = this.spatialRelationships.update(et, this._lastOriginAbsPos);
     this.applyReservedRects();
     // Update labels
@@ -4206,6 +4219,7 @@ export class UniverseRenderer {
     this._eventCallout.dispose();
     this._probe.dispose();
     this.spatialRelationships.dispose();
+    this.links.dispose();
     this.setOccultationGeometry(null);
     this.starField?.dispose();
     this.labelManager?.dispose();
