@@ -66,22 +66,29 @@ export class SpiceTrajectory implements Trajectory {
     }
   }
 
-  /**
-   * SPK coverage (`spkcov`) is the authoritative answer to where this target
-   * has data, holes between segments included. Inside it, `spkezr` must still
-   * answer: the target's own segments say nothing of the chain to its center.
-   */
   availabilityAt(et: number): StateAvailability {
+    return this.stateWithAvailabilityAt(et).availability;
+  }
+
+  /**
+   * SPK windows identify gaps in the target's segments. Inside those windows
+   * (or when windows are unknown), only spkezr can verify the chain to the center.
+   */
+  stateWithAvailabilityAt(et: number): { state: CartesianState | null; availability: StateAvailability } {
     this.queryCoverage();
     const coverage = this._coverage;
-    const answers = () => !isNaN(this.stateAt(et).position[0]);
-    if (coverage.length === 0) return { available: answers() };
-    if (coverage.some(c => et >= c.start && et <= c.end)) {
-      return answers()
-        ? { available: true, coverage }
-        : { available: false, coverage, reason: 'error', message: `SPICE has no state for ${this.target} relative to ${this.center} at this epoch.` };
+    if (coverage.length && !coverage.some(c => et >= c.start && et <= c.end)) {
+      const reason = et < coverage[0].start ? 'before-coverage' : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap';
+      return { state: null, availability: { available: false, coverage, reason } };
     }
-    return { available: false, coverage, reason: et < coverage[0].start ? 'before-coverage' : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap' };
+    const state = this.stateAt(et);
+    const available = !isNaN(state.position[0]);
+    const availability: StateAvailability = coverage.length === 0
+      ? { available }
+      : available
+        ? { available, coverage }
+        : { available, coverage, reason: 'error', message: `SPICE has no state for ${this.target} relative to ${this.center} at this epoch.` };
+    return { state: available ? state : null, availability };
   }
 
   stateAt(et: number): CartesianState {

@@ -43,6 +43,7 @@ function ctx(over: Partial<Parameters<PositionGlyphs['update']>[2]> = {}): Param
     isPinned: () => false, trackedName: null, hoveredName: null,
     // Default: a labelled entity whose label is shown and not occluded.
     labelState: () => ({ legible: true, occlusion: 1, enabled: true }),
+    pointOcclusion: () => 1,
     ...over,
   };
 }

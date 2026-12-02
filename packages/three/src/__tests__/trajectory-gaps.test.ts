@@ -2,7 +2,7 @@
 // trail, its sample caches, the future lead and the runs annotations retrace.
 // Breaks come from availability (unavailable samples, coverage windows, a
 // source's evaluable runs), never from a distance or time-jump threshold.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
   Body, HostDataAdapter, MissionStateManager, SpiceTrajectory, Universe,
@@ -196,6 +196,32 @@ describe('trail gaps from discontinuous SPICE coverage', () => {
     expect(traj.availabilityAt(1000)).toMatchObject({ available: true });
     expect(traj.availabilityAt(4500)).toMatchObject({ available: false, reason: 'gap' });
     expect(traj.availabilityAt(-1)).toMatchObject({ available: false, reason: 'before-coverage' });
+  });
+
+  it('resolves each SPICE leg once and still checks the chain to its center', () => {
+    const fake = spiceWithHole();
+    const spkezr = vi.fn((...args: Parameters<SpiceInstance['spkezr']>) => {
+      if (args[0] === 'PARENT' && args[1] === 2000) throw new Error('SPKINSUFFDATA');
+      return fake.spkezr(...args);
+    });
+    const universe = new Universe({ ...fake, spkezr });
+    universe.loadCatalog({ name: 'SPICE chain', items: [
+      { name: 'Parent', trajectoryFrame: 'ECLIPJ2000', trajectory: { type: 'Spice', target: 'PARENT', center: 'SSB' } },
+      { name: 'Child', center: 'Parent', trajectoryFrame: 'ECLIPJ2000', trajectory: { type: 'Spice', target: 'CHILD', center: 'PARENT' } },
+    ] });
+
+    expect(universe.absolutePositionOf('Child', 1000)[0]).toBeCloseTo(2 * leo(1000)[0]);
+    expect(spkezr.mock.calls.map(([target]) => target)).toEqual(['CHILD', 'PARENT']);
+    spkezr.mockClear();
+    expect(universe.stateAvailability('Child', 1000).position.available).toBe(true);
+    expect(spkezr.mock.calls.map(([target]) => target)).toEqual(['CHILD', 'PARENT']);
+
+    expect(universe.stateAvailability('Parent', 2000).position).toMatchObject({ available: false, reason: 'error' });
+    expect(universe.stateAvailability('Child', 2000).position).toMatchObject({ available: false, reason: 'dependency' });
+    expect(universe.absolutePositionOf('Child', 2000)[0]).toBeNaN();
+    spkezr.mockClear();
+    expect(universe.stateAvailability('Child', 4500).position).toMatchObject({ available: false, reason: 'gap' });
+    expect(spkezr).not.toHaveBeenCalled();
   });
 
   it('records the hole as a break in the trajectory cache, through simplification', () => {

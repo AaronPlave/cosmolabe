@@ -138,8 +138,8 @@ export class LabelManager {
   private readonly selfSizeFadeEndPx: number;
   private readonly right = new THREE.Vector3();
   private readonly up = new THREE.Vector3();
-  private readonly _ray = new THREE.Vector3();
-  private readonly _toOccluder = new THREE.Vector3();
+  private static readonly _ray = new THREE.Vector3();
+  private static readonly _toOccluder = new THREE.Vector3();
   private readonly _projected = new THREE.Vector3();
   private readonly _corner = new THREE.Vector3();
   private readonly _bodyScreen = new THREE.Vector3();
@@ -260,7 +260,7 @@ export class LabelManager {
    * deliberately shown right now (not culled by collision/LOD) — with hysteresis
    * — its current occlusion fade, and whether labels are enabled for it at all.
    * `enabled` is false when the user turned labels off (the global switch, or
-   * this body's own label); annotations tied to the label (position glyphs) must
+   * this body's own label); annotations tied to the label must
    * then be off too, even for a selected/tracked entity. Null for a body without
    * a label.
    */
@@ -857,6 +857,24 @@ export class LabelManager {
     camPos: THREE.Vector3,
     excludeBody?: BodyMesh,
   ): void {
+    const fade = LabelManager.anchorOcclusion(worldPos, distToPos, bodyMeshes, camPos, excludeBody);
+
+    // Temporal smoothing to prevent pop/flicker at the occlusion boundary
+    const mat = sprite.material as THREE.SpriteMaterial;
+    const prev = sprite.userData._labelOpacity as number | undefined;
+    const smoothed = prev != null ? prev + (fade - prev) * 0.25 : fade;
+    mat.opacity = smoothed;
+    sprite.userData._labelOpacity = smoothed;
+  }
+
+  /** Visibility of a world-space anchor against globes and reconstructed plates. */
+  static anchorOcclusion(
+    worldPos: THREE.Vector3,
+    distToPos: number,
+    bodyMeshes: readonly BodyMesh[],
+    camPos: THREE.Vector3,
+    excludeBody?: BodyMesh,
+  ): number {
     const ray = this._ray;
     const toOcc = this._toOccluder;
     ray.subVectors(worldPos, camPos).normalize();
@@ -940,13 +958,7 @@ export class LabelManager {
       const smooth = t * t * (3 - 2 * t);
       fade = Math.min(fade, smooth);
     }
-
-    // Temporal smoothing to prevent pop/flicker at the occlusion boundary
-    const mat = sprite.material as THREE.SpriteMaterial;
-    const prev = sprite.userData._labelOpacity as number | undefined;
-    const smoothed = prev != null ? prev + (fade - prev) * 0.25 : fade;
-    mat.opacity = smoothed;
-    sprite.userData._labelOpacity = smoothed;
+    return fade;
   }
 
   /** Get all label sprites (for raycasting / picking) */

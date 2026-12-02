@@ -333,6 +333,45 @@ try {
     assert(inGap.length === 0, `height readout during SC-1's position gap: ${inGap}`);
   });
 
+  await check('paused inspector follows a backfill and source replacement at the same ET', async () => {
+    const offset = 3750;
+    await seek(offset);
+    await inPage(() => window.host.viewer.control.select('SC-1'));
+    const expectReadout = (available) => page.waitForFunction((available) => {
+      const root = document.getElementById('viewer').shadowRoot;
+      const position = root.querySelector('[data-state-status] [data-availability]');
+      const rows = new Map([...root.querySelectorAll('.ui-data-row')].map(row =>
+        [row.querySelector('.ui-label')?.textContent.trim(), row.querySelector('.ui-readout')?.textContent.trim()]));
+      const orbitLabels = ['Earth distance', 'Speed', 'SPE angle', 'Eccentricity'];
+      return position?.dataset.availability === (available ? 'available' : 'gap')
+        && orbitLabels.every(label => available ? /^\d/.test(rows.get(label) ?? '') : !rows.has(label));
+    }, available, { timeout: 10000 });
+
+    await expectReadout(false);
+    try {
+      await inPage((offset) => {
+        const { viewer, archive, archiveSource, T0 } = window.host;
+        const backfill = {
+          fetch: (stream, ...args) => stream === 'sc1/position'
+            ? Promise.resolve([archive.record(stream, T0 + offset)])
+            : archive.fetch(stream, ...args),
+        };
+        viewer.missionState.replaceSource(archiveSource(backfill, 'sc1', { version: 'backfill' }));
+      }, offset);
+      await expectReadout(true);
+    } finally {
+      await inPage(() => {
+        const { viewer, archive, archiveSource, live } = window.host;
+        viewer.missionState.replaceSource(archiveSource(archive, 'sc1', { live }));
+      });
+    }
+    await expectReadout(false);
+    assert(await inPage((offset) => {
+      const { viewer, T0 } = window.host;
+      return viewer.control.getTime() === T0 + offset && !viewer.control.isPlaying();
+    }, offset), 'the playhead must stay paused at the same ET');
+  });
+
   console.log('Activities');
   await check('host activities appear in the existing lanes beside catalog-owned ones', async () => {
     const ids = await inPage(() => window.host.viewer.control.listActivities().map((a) => a.id));

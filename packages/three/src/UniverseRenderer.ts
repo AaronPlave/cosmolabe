@@ -1315,9 +1315,7 @@ export class UniverseRenderer {
       }
     }
 
-    // Position glyphs read the same final camera and the label manager's stable
-    // label decisions, so a marker is shown only while its label explains it
-    // (selected/tracked entities always keep both) and shares its anchor.
+    // Position glyphs use the final camera. Only optional markers follow label layout.
     {
       const buffer = this.renderer.getDrawingBufferSize(this._labelBufferSize);
       this._terrainOccluders = null;
@@ -1329,6 +1327,9 @@ export class UniverseRenderer {
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
         hoveredName: this._hoveredBody,
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
+        pointOcclusion: (bm) => LabelManager.anchorOcclusion(
+          bm.position, bm.position.distanceTo(this.camera.position), bodyMeshArr, this.camera.position, bm,
+        ),
         terrainOccluded: (bm) => this._glyphTerrainOccluded(bm),
       });
     }
@@ -5213,13 +5214,12 @@ export class UniverseRenderer {
 
   /** Label discovery: screen-space label boxes, which are always in front. */
   private _discoverLabel(screenX: number, screenY: number, labelSlopPx: number): string | null {
-    if (!this.labelManager) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    return this.labelManager.pickNearest(
-      screenX, screenY, this.camera, rect.width, rect.height, labelSlopPx,
-    ) ?? (this._positionGlyphsEnabled
-      ? this.positionGlyphs.pickNearest(screenX, screenY, 6)
-      : null);
+    const label = this.labelManager?.pickNearest(screenX, screenY, this.camera, rect.width, rect.height, labelSlopPx);
+    if (label) return label;
+    const onlyPoints = this._positionGlyphsEnabled && this.labelManager ? undefined
+      : (name: string) => this.bodyMeshes.get(name)?.isPoint === true;
+    return this.positionGlyphs.pickNearest(screenX, screenY, 6, onlyPoints);
   }
 
   /**

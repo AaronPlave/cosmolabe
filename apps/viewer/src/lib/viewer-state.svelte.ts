@@ -141,8 +141,10 @@ export const vs = $state({
   activityMetadataAvailable: false,
   kernelCount: 0,
   kernelRevision: 0,
-  /** Bumped when host-supplied mission state changes, so views sampled from it resample. */
+  /** Bumped when host-supplied mission state changes at any epoch. */
   missionStateRevision: 0,
+  /** Throttled invalidation for profiles that sample the entire timeline window. */
+  missionStateProfileRevision: 0,
 
   // Display
   showTrajectories: true,

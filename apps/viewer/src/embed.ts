@@ -129,11 +129,12 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
     let revisionTimer: ReturnType<typeof setTimeout> | undefined;
     const offCoverage = manager.onChange(({ sourceId }) => {
       if (!getRenderer()) return;
+      vs.missionStateRevision++;
       for (const channel of ['position', 'attitude'] as const) {
         const extent = manager.extent(sourceId, channel);
         if (extent) extendTimelineBase(extent.start, extent.end);
       }
-      revisionTimer ??= setTimeout(() => { revisionTimer = undefined; vs.missionStateRevision++; }, MISSION_STATE_RESAMPLE_MS);
+      revisionTimer ??= setTimeout(() => { revisionTimer = undefined; vs.missionStateProfileRevision++; }, MISSION_STATE_RESAMPLE_MS);
     });
     undo.push(offCoverage, () => clearTimeout(revisionTimer));
 
