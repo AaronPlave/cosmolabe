@@ -851,8 +851,8 @@ function edgeSteps(edge: number, radii: Vec3): number {
   return Math.min(FILL_STEPS, Math.max(1, Math.ceil(edge / (FLAT_EDGE * Math.min(...radii)))));
 }
 
-function pushSurfaceLine(out: VertexBuffer, a: Vec3, b: Vec3, radii?: Vec3): void {
-  const n = radii ? edgeSteps(dist(a, b), radii) : 1;
+function pushSurfaceLine(out: VertexBuffer, a: Vec3, b: Vec3, radii?: Vec3, steps?: number): void {
+  const n = steps ?? (radii ? edgeSteps(dist(a, b), radii) : 1);
   let start = a;
   for (let i = 1; i <= n; i++) {
     const t = i / n;
@@ -864,14 +864,14 @@ function pushSurfaceLine(out: VertexBuffer, a: Vec3, b: Vec3, radii?: Vec3): voi
   }
 }
 
-function pushSurfaceTri(out: VertexBuffer, a: Vec3, b: Vec3, c: Vec3, radii?: Vec3): void {
+function pushSurfaceTri(out: VertexBuffer, a: Vec3, b: Vec3, c: Vec3, radii?: Vec3, steps?: number): void {
   if (!radii) {
     // An irregular body has no reference ellipsoid to place additional
     // vertices on. Preserve the known intercepts and let terrain occlude it.
     push(out, a, b, c);
     return;
   }
-  const n = edgeSteps(Math.max(dist(a, b), dist(b, c), dist(c, a)), radii);
+  const n = steps ?? edgeSteps(Math.max(dist(a, b), dist(b, c), dist(c, a)), radii);
   const at = (i: number, j: number): Vec3 => {
     if (i === n) return b;
     if (j === n) return c;
@@ -1018,11 +1018,21 @@ function addPolygon(
   const projectedOuter = flatten(outer);
   const projectedHoles = holes.map(flatten);
   const faces = THREE.ShapeUtils.triangulateShape(projectedOuter, projectedHoles);
-  for (const ring of [outer, ...holes]) {
-    for (let i = 0; i < ring.length; i++) pushSurfaceLine(lines, ring[i]!, ring[(i + 1) % ring.length]!, radii);
-  }
   const all = [outer, ...holes].flat();
-  for (const [a, b, c] of faces) pushSurfaceTri(tris, all[a]!, all[b]!, all[c]!, radii);
+  // Neighboring triangles and outline strokes must use the same samples
+  // along shared edges. Independent subdivision can leave visible seams.
+  const longest = faces.reduce((edge, [a, b, c]) =>
+    Math.max(edge, dist(all[a]!, all[b]!), dist(all[b]!, all[c]!), dist(all[c]!, all[a]!)), 0);
+  const steps = edgeSteps(longest, radii);
+  for (const ring of [outer, ...holes]) {
+    for (let i = 0; i < ring.length && !lines.overflowed; i++) {
+      pushSurfaceLine(lines, ring[i]!, ring[(i + 1) % ring.length]!, radii, steps);
+    }
+  }
+  for (const [a, b, c] of faces) {
+    if (lines.overflowed || tris.overflowed) break;
+    pushSurfaceTri(tris, all[a]!, all[b]!, all[c]!, radii, steps);
+  }
   const coords = (ring: THREE.Vector2[]) => ring.flatMap(p => [p.x, p.y]);
   return { ...frame, outer: coords(projectedOuter), holes: projectedHoles.map(coords) };
 }

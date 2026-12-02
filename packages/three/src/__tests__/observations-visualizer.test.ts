@@ -481,6 +481,14 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     expect(visible).toBe(true);
     // Both rings outlined, with the long edges subdivided along the surface.
     expect(vertexCount(outline)).toBeGreaterThan(8 * 2);
+    const lineVertices = outline.geometry.getAttribute('position');
+    const fillVertices = fill.geometry.getAttribute('position');
+    const pointKey = (v: typeof lineVertices, i: number) =>
+      [v.getX(i), v.getY(i), v.getZ(i)].map(x => x.toFixed(4)).join(',');
+    const fillPoints = new Set(Array.from({ length: fillVertices.count }, (_, i) => pointKey(fillVertices, i)));
+    for (let i = 0; i < lineVertices.count; i++) {
+      expect(fillPoints.has(pointKey(lineVertices, i))).toBe(true);
+    }
     // No fill triangle lies inside the hole.
     const pos = fill.geometry.getAttribute('position');
     expect(pos.count).toBeGreaterThan(0);
