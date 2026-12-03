@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { UniverseRenderer } from '../UniverseRenderer.js';
+import { ObservationsVisualizer } from '../plugins/ObservationsVisualizer.js';
 
 function fixture() {
   const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
@@ -91,4 +92,38 @@ describe('appearance integration with shared surface discovery', () => {
     renderer.setSurfacePointerTool(null);
     expect(renderer.renderer.domElement.style.cursor).toBe('');
   });
+});
+
+it('selects a drawn observation over its terrain and falls back outside coverage', () => {
+  const { renderer, hidden } = fixture();
+  hidden.removeFromParent();
+  const visual = new THREE.Group();
+  const visualizer = new ObservationsVisualizer();
+  const observation = { name: 'Mars exposure', target: 'Mars' };
+  const selectionAt = vi.spyOn(visualizer, 'selectionAt').mockReturnValue(observation);
+  Object.assign(renderer.renderer.domElement, { getBoundingClientRect: () => ({ width: 800, height: 800 }) });
+  Object.assign(renderer, {
+    _dblClickRaycaster: new THREE.Raycaster(),
+    _customVisuals: new Map([[observation.name, visual]]),
+    _visualizers: new Map([['Observations', visualizer]]),
+    universe: { getBody: () => ({ geometryType: 'Observations' }) },
+    pickSceneEvent: () => null,
+    placeNames: { pick: () => null },
+    geographicVectors: { featureCount: 0 },
+  });
+
+  expect(renderer.pickScene(400, 400, 'select'))
+    .toEqual({ kind: 'entity', bodyName: observation.name, via: 'mesh', observation });
+  expect(selectionAt).toHaveBeenCalledWith(visual, 'Mars', new THREE.Vector3(0, 0, 1));
+
+  selectionAt.mockReturnValue(null);
+  const terrain = { kind: 'entity', bodyName: 'Mars', via: 'mesh' };
+  expect(renderer.pickScene(400, 400, 'select')).toEqual(terrain);
+
+  selectionAt.mockClear().mockReturnValue(observation);
+  visual.visible = false;
+  expect(renderer.pickScene(400, 400, 'select')).toEqual(terrain);
+  visual.visible = true;
+  expect(renderer.pickScene(780, 780, 'select')).toBeNull();
+  expect(selectionAt).not.toHaveBeenCalled();
 });

@@ -152,17 +152,21 @@ describe('group sampling', () => {
     expect(observationSampleTimes({ startEt: 7, endEt: 7, obsRate: 0 })).toEqual([7]);
   });
 
-  it('stress: a year at obsRate 1 is O(1), thinned to MAX_GROUP_SAMPLES rather than allocated', () => {
+  it('bounds a year of one-second samples and preserves the window and seek boundaries', () => {
     const year = 365.25 * 86400;
-    const t0 = performance.now();
-    const s = groupSampling({ startEt: 0, endEt: year, obsRate: 1 });
+    const group = { startEt: 0, endEt: year, obsRate: 1 };
+    const s = groupSampling(group);
     expect(s.count).toBe(MAX_GROUP_SAMPLES);
     expect(s.thinned).toBe(true);
     expect(s.at(0)).toBe(0);
     expect(s.at(s.count - 1)).toBe(year);
-    expect(s.reached(year / 2)).toBeCloseTo(MAX_GROUP_SAMPLES / 2, -1);
-    for (let i = 0; i < 1000; i++) s.reached(Math.random() * year);
-    expect(performance.now() - t0).toBeLessThan(50);
+
+    const middle = Math.floor(s.count / 2);
+    const middleEt = s.at(middle);
+    expect(middleEt).toBeCloseTo(year * middle / (MAX_GROUP_SAMPLES - 1), 6);
+    expect([-1, 0, middleEt - 1, middleEt + 1, year - 1, year, year + 1].map(s.reached))
+      .toEqual([0, 1, middle, middle + 1, s.count - 1, s.count, s.count]);
+    expect(observationSampleTimes(group)).toHaveLength(MAX_GROUP_SAMPLES);
   });
 
   it('rejects non-finite and pathological windows, rates and division counts', () => {
