@@ -35,7 +35,17 @@
     return getRenderer()?.getSensorNames().join('\n') ?? '';
   });
   const sensors = $derived(sensorList ? sensorList.split('\n') : []);
-  const spacecraft = $derived([...new Set(sensors.map(name => vs.bodies.find(body => body.name === name)?.parentName ?? 'Other instruments'))]);
+  const sensorGroups = $derived.by(() => {
+    const groups = new Map<string, string[]>();
+    for (const name of sensors) {
+      const body = vs.bodies.find(body => body.name === name);
+      const group = body?.role === 'instrument' ? body.parentName ?? 'Other instruments' : name;
+      const members = groups.get(group);
+      if (members) members.push(name);
+      else groups.set(group, [name]);
+    }
+    return [...groups];
+  });
   let sensorPreferenceRevision = $state(0);
 
   function sensorOverride(name: string, _revision: number): SensorFrustumOverride {
@@ -113,9 +123,11 @@
       </label>
       <details class="px-3 py-1">
         <summary class="ui-body cursor-pointer">Instrument visibility</summary>
-        {#each spacecraft as craft (craft)}
-          <div class="ui-section-label mt-2">{craft}</div>
-          {#each sensors.filter(name => (vs.bodies.find(body => body.name === name)?.parentName ?? 'Other instruments') === craft) as name (name)}
+        {#each sensorGroups as [craft, instruments] (craft)}
+          {#if instruments.length !== 1 || instruments[0] !== craft}
+            <div class="ui-section-label mt-2">{craft}</div>
+          {/if}
+          {#each instruments as name (name)}
             <label class="ui-body flex items-center justify-between gap-2 py-0.5">
               {name}
               <select class="ui-control bg-surface-3 rounded" aria-label={`${name} frustum visibility`}

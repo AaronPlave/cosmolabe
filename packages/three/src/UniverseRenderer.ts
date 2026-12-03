@@ -20,6 +20,7 @@ import {
   eventStart,
   focusForEvent,
   catalogTimeParser,
+  catalogObjectRole,
   observationFromSensorActive,
   type Observation,
   type Universe,
@@ -1199,21 +1200,23 @@ export class UniverseRenderer {
     // Clip only sensors that are drawn; resolve body surfaces once per frame.
     const clipping = this._sensorClippingEnabled ? this._sensorClipping : null;
     let clippingReady = false;
+    const tracked = this.cameraController.trackedBody?.body.name;
     for (const sf of this.sensorFrustums.values()) {
       // A sensor is drawn only while its own body is: an instrument does not
       // outlive its spacecraft (Universe.isPresentAt follows the parent chain).
       const sensorBody = this.bodyMeshes.get(sf.body.name);
       // Nor is a sensor drawn while its spacecraft's supplied attitude is missing.
-      const carrier = sf.body.parentName ? this.bodyMeshes.get(sf.body.parentName) : undefined;
+      const instrument = catalogObjectRole(sf.body) === 'instrument';
+      const carrierName = instrument ? sf.body.parentName : undefined;
+      const carrier = carrierName ? this.bodyMeshes.get(carrierName) : undefined;
       sf.present = (sensorBody?.present ?? true) && sensorBody?.attitudeAvailable !== false && carrier?.attitudeAvailable !== false;
-      const tracked = this.cameraController.trackedBody?.body.name;
       const active = this._sensorAcquisitions?.get(sf.body.name)?.some(interval =>
         interval.observation?.exposure?.shutterEnabled !== false && interval.startEt <= et && et <= interval.endEt);
       const override = this._sensorOverrides?.get(sf.body.name);
       const relevant = active || this.activeInstrumentView === sf.body.name || tracked === sf.body.name ||
-        (!this._sensorAcquisitions?.has(sf.body.name) && tracked === sf.body.parentName);
+        (!!carrierName && tracked === carrierName && !this._sensorAcquisitions?.has(sf.body.name));
       sf.userVisible = this._sensorFrustumMode !== 'off' && override !== 'hide' &&
-        (carrier?.userVisible ?? true) && (override === 'show' || this._sensorFrustumMode === 'all' || !!relevant);
+        carrier?.userVisible !== false && (instrument || sensorBody?.userVisible !== false) && (override === 'show' || this._sensorFrustumMode === 'all' || !!relevant);
       sf.labelSprite.visible = this._sensorLabelsVisible;
       if (!sf.present || !sf.userVisible) continue;
       const targetBody = sf.targetName ? this.universe.getBody(sf.targetName) : undefined;
@@ -2699,7 +2702,9 @@ export class UniverseRenderer {
     const sf = this.sensorFrustums.get(iv.sensorName!);
     return {
       sensor: iv.sensorName!,
-      spacecraft: sf?.body.parentName ?? null,
+      spacecraft: sf
+        ? (catalogObjectRole(sf.body) === 'instrument' ? sf.body.parentName ?? null : sf.body.name)
+        : null,
       target: sf?.targetName ?? null,
       imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
       fov: iv.fov,

@@ -70,7 +70,7 @@
   });
   // From the scene graph rather than the live feed, so a minimized window
   // (which renders nothing) keeps its full name.
-  const spacecraft = $derived(vs.bodies.find((b) => b.name === sensor)?.parentName);
+  const spacecraft = $derived(vs.bodies.find(b => b.name === sensor && b.role === 'instrument')?.parentName);
   const title = $derived(sensor ? (spacecraft ? `${spacecraft} · ${sensor}` : sensor) : 'Instrument view');
   // The legacy Instrument camera mode draws this same feed over the whole
   // canvas; the window says so rather than showing a second, stale copy.
