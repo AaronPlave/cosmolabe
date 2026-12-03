@@ -405,6 +405,16 @@
     const pad = span > 0 ? span * 0.08 : Math.min(currentRange, 6 * 3600) / 2;
     setScrubberWindow(start - pad, end + pad);
   }
+
+  function expandObservations() {
+    if (!isZoomed && allObservationTracks.length) {
+      fitSpan(
+        Math.min(...allObservationTracks.map(iv => iv.startEt)),
+        Math.max(...allObservationTracks.map(iv => iv.endEt)),
+      );
+    }
+    toggleDepth();
+  }
   // From every enabled search's results, not only the timeline-visible ones:
   // selection is global, and `visible` is about timeline presentation only.
   // Hiding a lane keeps its selected event (and its inspector); disabling
@@ -739,7 +749,7 @@
 
     <div bind:this={clockEl} class="transport-rail flex shrink-0 items-center gap-0.5">
       {#if allObservationTracks.length && !expanded}
-        <button class="active-chip" onclick={toggleDepth} title="Expand the observation timeline">
+        <button class="active-chip" onclick={expandObservations} title="Expand the observation timeline">
           {compact ? 'Obs.' : exposures.length ? `${exposures.length} exposures` : 'Observations'}
         </button>
       {/if}

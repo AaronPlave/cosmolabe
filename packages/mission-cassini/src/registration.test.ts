@@ -56,6 +56,23 @@ describe('Cassini mission plugin registration', () => {
     expect(frames!.getIntervals(record.startEt, record.endEt, ctx)).toContain(record);
   });
 
+  it('opens every campaign on the primary component of its first exposure and retains the full span', () => {
+    const plugin = new CassiniMissionPlugin();
+    const ctx = { universe: demo() } as RendererContext;
+    const [campaigns, frames] = plugin.ui.timelineTracks!;
+    const exposures = frames!.getIntervals(-Infinity, Infinity, ctx);
+    const spans = campaigns!.getIntervals(-Infinity, Infinity, ctx);
+    for (const span of spans) {
+      const records = exposures.filter(iv => iv.observation?.campaign === span.observation?.campaign);
+      const first = [...records].sort((a, b) => a.startEt - b.startEt)[0]!;
+      expect(span.observation).toMatchObject({ name: first.observation!.name, target: first.observation!.target });
+      expect(span.observation?.exposure).toBeUndefined();
+      expect(span.startEt).toBe(first.startEt);
+      expect(span.endEt).toBe(Math.max(...records.map(iv => iv.endEt)));
+    }
+    expect(spans.find(iv => iv.observation?.campaign === 'ISS_000TI_SPOLEB001_PRIME')?.observation?.target).toBe('Titan');
+  });
+
   it('uses the image index for Iapetus and counts each product once across all geometry rows', () => {
     const plugin = new CassiniMissionPlugin();
     const frameTrack = plugin.ui.timelineTracks![1]!;

@@ -5,7 +5,7 @@
   "require": [
     "cassini-soi.json"
   ],
-  "defaultTime": "2004-07-02T09:30:00Z",
+  "defaultTime": "2004-07-02T09:45:24.608Z",
   "defaultViewpoint": "Titan south-pole campaign",
   "items": [
     {
@@ -17,7 +17,27 @@
         "kind": "toward",
         "body": "Cassini"
       },
-      "time": "2004-07-02T09:30:00Z"
+      "time": "2004-07-02T09:45:24.608Z"
+    },
+    {
+      "name": "Iapetus · ISS NAC exposure",
+      "type": "Viewpoint",
+      "center": "Iapetus",
+      "distance": 2400,
+      "from": {
+        "kind": "toward",
+        "body": "Cassini"
+      },
+      "time": "2004-07-03T11:22:33.392Z"
+    },
+    {
+      "name": "Saturn · SOI ring scan",
+      "type": "Viewpoint",
+      "center": "Saturn",
+      "distance": 320000,
+      "latitude": 18,
+      "longitude": -10,
+      "time": "2004-07-01T03:11:40.291Z"
     },
     {
       "class": "observation",

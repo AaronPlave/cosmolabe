@@ -28,8 +28,8 @@
     {
       "id": "cassini-soi",
       "name": "Cassini at Saturn",
-      "catalog": "./cassini-soi.json",
-      "description": "Follow Cassini into Saturn orbit and past Enceladus.",
+      "catalog": "./cassini-observations.json",
+      "description": "Replay Cassini’s Saturn orbit insertion and browse 299 archived camera exposures.",
       "group": "Missions",
       "featured": true
     },

@@ -91,7 +91,7 @@ export class CassiniMissionPlugin implements RendererPlugin {
         });
       }
     }
-    return this.frames = [...byRecord.values()];
+    return this.frames = [...byRecord.values()].sort((a, b) => a.startEt - b.startEt);
   }
 
   readonly ui: PluginUISlots = {
@@ -104,14 +104,13 @@ export class CassiniMissionPlugin implements RendererPlugin {
           this.campaigns(ctx.universe)
             .filter((s) => s.endEt >= startEt && s.startEt <= endEt)
             .map((s) => {
-              const frames = this.exposures(ctx.universe).filter(iv => iv.observation?.campaign === s.campaign).length;
-              const first = s.observations.reduce((a, b) => a.groups[0]!.startEt <= b.groups[0]!.startEt ? a : b);
+              const frames = this.exposures(ctx.universe).filter(iv => iv.observation?.campaign === s.campaign);
+              // Use the first product's canonical component. Leave the exposure
+              // unset so a campaign click still frames the entire time span.
+              const { name, target, sensor, campaign } = frames[0]!.observation!;
               return { startEt: s.startEt, endEt: s.endEt,
-                observation: { name: first.name, target: first.target, sensor: first.sensor, campaign: s.campaign },
-                observationAlternatives: s.observations.filter(o => o !== first).map(o => ({
-                  name: o.name, target: o.target, sensor: o.sensor, campaign: s.campaign,
-                })),
-                label: `${s.campaign} · campaign span · ${frames} frame${frames === 1 ? '' : 's'}` };
+                observation: { name, target, sensor, campaign },
+                label: `${s.campaign} · campaign span · ${frames.length} frame${frames.length === 1 ? '' : 's'}` };
             }),
       },
       {

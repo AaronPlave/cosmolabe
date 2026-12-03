@@ -638,11 +638,9 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   vs.showObservations = true;
   vs.observationOpacity = 1;
   vs.accumulateObservations = false;
-  // The observation demo opens on surface coverage. Display can restore all frustums.
-  const observationDemo = renderer.getPlugins?.().some(plugin => plugin.name === 'cassini-mission');
   const frustumMode = prefs.sensorFrustumMode;
   vs.sensorFrustumMode = frustumMode === 'auto' || frustumMode === 'all' || frustumMode === 'off'
-    ? frustumMode : observationDemo || !prefs.showSensors ? 'off' : 'all';
+    ? frustumMode : !prefs.showSensors ? 'off' : renderer.hasObservations ? 'auto' : 'all';
   vs.showSensors = vs.sensorFrustumMode !== 'off';
   vs.showSensorLabels = prefs.showSensorLabels;
   vs.imageryLightingMode = 'original';
