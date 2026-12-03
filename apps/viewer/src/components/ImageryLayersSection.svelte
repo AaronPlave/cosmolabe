@@ -198,9 +198,10 @@
       // A global layer is out of view only when the globe is, which needs no badge.
       return layer.bounds && !classifyImageryCoverage(layer.bounds)?.global ? { text: 'Out of view', tone: 'muted', title: `Covers ${formatBounds(layer.bounds)}; none of it is in view` } : null;
     }
+    if (v.gpuUnavailable) return { text: 'GPU upload paused', tone: 'warn', title: 'New imagery uploads are paused after a GPU upload error' };
     if (v.zoomLevel !== null && v.zoomLevel < layer.minZoom) {
       if (v.cacheFull) {
-        return { text: 'Cache full', tone: 'warn', title: 'The tile cache is full, so finer tiles cannot load here' };
+        return { text: 'Detail limited', tone: 'warn', title: 'The shared imagery page budget limits finer tiles for this layer in this view' };
       }
       return { text: 'Zoom in', tone: 'muted', title: 'Too far out for this layer’s data; zoom closer to see it' };
     }
@@ -210,7 +211,7 @@
     if (v.degradedTiles > 0) {
       return { text: 'Lower res', tone: 'warn', title: `${plural(v.degradedTiles, 'tile')} in view could not load (or read) at full detail; coarser tiles stand in` };
     }
-    if (v.cacheFull && v.refiningTiles) return { text: 'Cache full', tone: 'warn', title: 'The imagery cache is full; coarser tiles remain in view' };
+    if (v.cacheFull && v.refiningTiles) return { text: 'Detail limited', tone: 'warn', title: 'The shared imagery page budget limits finer tiles for this layer; coarser tiles remain in view' };
     if (v.refiningTiles || v.zoomLevel === null) return { text: 'Loading', tone: 'muted', title: 'Waiting for imagery tiles at the current view detail' };
     if (v.atSourceLimit) return { text: 'Max detail', tone: 'muted', title: 'Showing the finest tile detail this source offers here' };
     return null;

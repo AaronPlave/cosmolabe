@@ -32,6 +32,8 @@ import { disposeAsk, setHostAskTransport } from './lib/ask/ask.svelte';
 import { createHttpTransport } from './lib/ask/http-transport';
 import { resetStores } from './lib/session.svelte';
 import { splitShadowCss } from './lib/embed-css';
+import { createTrekImageryProvider } from './imagery-providers/trek';
+import { createCtxImageryProvider, createGibsImageryProvider } from './imagery-providers/independent';
 
 interface AppExports {
   loadForHost(entryUrl: string, name: string, fetcher?: (url: string) => Promise<CatalogJson>): Promise<void>;
@@ -281,3 +283,8 @@ export type * from './embed-types';
 // The published declarations (`embed-types.ts`) must describe this function.
 mountCosmolabe satisfies typeof Declared.mountCosmolabe;
 createHttpTransport satisfies typeof Declared.createHttpTransport;
+
+createTrekImageryProvider satisfies typeof Declared.createTrekImageryProvider;
+createCtxImageryProvider satisfies typeof Declared.createCtxImageryProvider;
+createGibsImageryProvider satisfies typeof Declared.createGibsImageryProvider;
+export { createTrekImageryProvider, createCtxImageryProvider, createGibsImageryProvider };

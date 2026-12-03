@@ -335,6 +335,33 @@ describe('CubeImageryLayer paged imagery', () => {
     expect(s.layer.stats.evicted).toBe(state.evicted);
     s.layer.dispose();
   });
+  it('reports page pressure for the blocked layer and reclaims pages when it is removed', async () => {
+    const s = await setup({ residentLevel: 0, maxLevel: 1, maxTextureBytes: 7 * 264 * 264 * 4 * 4 / 3 },
+      undefined, controlledLoader(url => url));
+    const { layer } = s;
+    for (const x of [3, 4]) for (const y of [3, 4]) {
+      const address = { face: 'nz' as const, level: 3, x, y };
+      if (x === s.address.x && y === s.address.y) continue;
+      const { scene } = geometryTile(address);
+      s.tileSet.add(scene);
+      layer.addTile(scene, scene, address);
+    }
+    await drain(s);
+    expect(layer.imageryLayers[0].view?.cacheFull).toBe(false);
+    const config = { id: 'runtime', type: 'cube' as const, url: 'http://overlay/imagery.json', opacity: 0.5 };
+    const [info] = describeImageryLayers([config], R / 1000);
+    await layer.addLayer(config, { ...info, role: 'overlay', optional: true, runtime: { provider: null, product: config.id, license: null } }, undefined);
+    await drain(s);
+    expect(layer.imageryLayers.map(layer => layer.view?.cacheFull)).toEqual([false, true]);
+    const resident = layer.stats.textures;
+    expect(layer.removeLayer(config.id)).toBe(true);
+    await drain(s);
+    expect(layer.stats.textures).toBeLessThan(resident);
+    expect(layer.stats.budgetLimited).toBe(false);
+    expect(layer.stats.baseUncoveredBlocks).toBe(0);
+    layer.dispose();
+  });
+
   it('does not falsely establish base coverage with optional transparent images', async () => {
     const loader=controlledLoader();
     const layer=new CubeImageryLayer({url:'http://base/imagery.json',residentLevel:0,layers:[{type:'cube',id:'base',url:'http://base/imagery.json'},{type:'cube',id:'overlay',url:'http://overlay/imagery.json'}]}, {
@@ -498,7 +525,11 @@ describe("source ingestion and bounded recovery",()=>{
       expect(layer.removeLayer('catalog-g')).toBe(false);
       await drain(s);
       expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(1);
-      expect(compile(s.mesh.material as THREE.Material).fragmentShader).toContain('cubeLayers[8]');
+      const wideShader = compile(s.mesh.material as THREE.Material);
+      expect(wideShader.fragmentShader).toContain('cubeLayers[8]');
+      // Three can reuse this uniform map after switching to the cached
+      // four-layer shader. Both variants must supply the flattened bindings.
+      expect(wideShader.uniforms.cubeLayer0_enabled.value).toBe(1);
       expect(shader.uniforms.cubeActiveLayerCount.value).toBe(8);
       expect(layer.setLayerVisible('catalog-g', false)).toBe(true);
       expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(0);

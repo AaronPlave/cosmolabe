@@ -288,12 +288,12 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
   if (shader.vertexShader.includes(VERTEX_PARS)) return;
   declareSurfaceAsIs(shader);
   shader.vertexShader = VERTEX_PARS + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCubeImageryUvw = cubeImageryUvw;');
-  if (!wide) {
-    for (let i = 0; i < STANDARD_COMPOSITOR_SLOTS; i++) {
-      const layer = uniforms.cubeLayers.value[i];
-      for (const key of Object.keys(layer) as (keyof SourceUniforms)[]) {
-        shader.uniforms[`cubeLayer${i}_${key}`] = { get value() { return layer[key]; } };
-      }
+  // Three reuses a material's last uniform map when returning to a cached
+  // program. Both compositor variants must populate the same set of bindings.
+  for (let i = 0; i < STANDARD_COMPOSITOR_SLOTS; i++) {
+    const layer = uniforms.cubeLayers.value[i];
+    for (const key of Object.keys(layer) as (keyof SourceUniforms)[]) {
+      shader.uniforms[`cubeLayer${i}_${key}`] = { get value() { return layer[key]; } };
     }
   }
   const pars = wide ? `
@@ -698,19 +698,22 @@ export class CubeImageryLayer {
     this.retryManifests = () => {
       if (this.disposed || !this.manifest) return;
       for (const source of this.sources) if (source.index > 0 && source.info.visible && source.info.opacity > 0 && source.setupFailed && !source.setup) {
-        void loadSource(source).then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
+        void loadSource(source);
       }
     };
     // Called only by explicit inactive-to-active control transitions. A previous
     // setup failure may retry here; frame updates and active opacity edits cannot.
     this.activateSource = source => {
       if (this.disposed || source.manifest || source.setup) return;
-      void loadSource(source).then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
+      void loadSource(source);
     };
     // A disabled observation must not contact its host or allocate texture pages.
     // Its manifest is requested only on first activation, through ordinary controls.
-    this.ready = Promise.all(this.sources.filter(participates).map(loadSource))
-      .then(() => { if (!this.disposed) this.schedule(this.coarseWanted().map(id => [id]), new Set()); });
+    this.ready = Promise.all(this.sources.filter(participates).map(loadSource)).then(() => {
+      // Bootstrap the base before rendering starts. Once updates own the
+      // schedule, a late manifest must not discard live sibling reservations.
+      if (!this.disposed && this.frame === 0) this.schedule(this.coarseWanted().map(id => [id]), new Set());
+    });
   }
 
   /** Source state uses the same Globe.imagery UI contract as geographic overlays. */
@@ -739,7 +742,6 @@ export class CubeImageryLayer {
     if (participates(source)) await this.loadSource(source);
     if (this.disposed || !this.sources.includes(source)) throw new Error('The imagery layer was removed during setup');
     if (source.setupFailed) throw new Error(source.setupError ?? 'Cube imagery setup failed');
-    this.schedule(this.coarseWanted().map(id => [id]), new Set());
   }
 
   removeLayer(id: string): boolean {
@@ -1295,10 +1297,12 @@ export class CubeImageryLayer {
     const prioritized = groups.map(ids => ({ ids, score: Math.max(...ids.map(score)) }));
     prioritized.sort((a, b) => b.score - a.score);
     const queued = this.schedule(prioritized.map(group => group.ids), protectedIds);
-    queued.budgetLimited ||= this.gpuError !== null;
-    for (const { source } of sourceFrames) if (source.info.view) source.info.view.cacheFull = queued.budgetLimited;
+    for (const { source } of sourceFrames) if (source.info.view) {
+      source.info.view.cacheFull = queued.blockedSources.has(source.index);
+      if (this.uploadsPaused && source.info.view.refiningTiles) source.info.view.gpuUnavailable = true;
+    }
     const maxDisplayedLevel = Math.max(-1, ...Object.keys(displayed).map(Number));
-    this.last = { ...queued, queued: queued.count, tiles: drawn.reduce((n, t) => n + t.meshes.length, 0), splitTiles: 0,
+    this.last = { queued: queued.count, budgetLimited: queued.blockedSources.size > 0, tiles: drawn.reduce((n, t) => n + t.meshes.length, 0), splitTiles: 0,
       blocks: gpuPages.length, extraDraws: 0, displayedLevels: displayed, wantedLevels: wanted,
       fallbackBlocks, failedBlocks, untexturedBlocks: baseUncoveredBlocks, baseUncoveredBlocks, maxDisplayedLevel,
       committedGroups, waitingGroups, updateMs: performance.now() - start };
@@ -1491,10 +1495,10 @@ export class CubeImageryLayer {
     material.customProgramCacheKey = cacheKey; material.needsUpdate = true;
     return uniforms;
   }
-  private schedule(groups: string[][], protectedIds: Set<string>): { count: number; budgetLimited: boolean } {
+  private schedule(groups: string[][], protectedIds: Set<string>): { count: number; blockedSources: Set<number> } {
     groups = [...new Map(groups.map(g => [[...g].sort().join(';'), [...new Set(g)]])).values()];
     const wanted = new Set(groups.flat());
-    if (this.uploadsPaused) return { count: [...wanted].filter(id => !this.entries.has(id)).length, budgetLimited: true };
+    const blockedSources = new Set<number>();
     this.cacheReferences.clear();
     for (const id of [...wanted, ...protectedIds]) this.cacheReferences.add(id);
     for (const id of this.reserved) if (!wanted.has(id) || this.entries.has(id)) this.reserved.delete(id);
@@ -1507,7 +1511,8 @@ export class CubeImageryLayer {
     const estimate = this.manifest ? Math.round((this.manifest.tileSize + 2 * this.manifest.gutter) ** 2 * 4 * 4 / 3) : 0;
     let loading = [...this.entries.values()].filter(e => e.state === 'loading' || e.refreshing).length;
     const capacity = this.pages?.capacity ?? Math.max(this.coarseWanted().length + 4, Math.floor(this.options.maxTextureBytes / estimate) + 4);
-    let budgetLimited = false;
+    const pending = () => [...wanted].filter(id => !this.entries.has(id)).length;
+    if (this.uploadsPaused) return { count: pending(), blockedSources };
     for (const group of groups) {
       const missing = group.filter(id => !this.entries.has(id) || (this.entries.get(id)?.state === 'failed' && this.retryDue(this.entries.get(id)!)));
       if (!missing.length) continue;
@@ -1520,13 +1525,23 @@ export class CubeImageryLayer {
       const count = () => new Set([...this.entries.values()].filter(e => e.state !== 'failed' && !e.transparent).map(e => e.id).concat([...this.reserved])).size;
       const additional = missing.filter(id => !this.reserved.has(id)).length;
       if (count() + additional > capacity) {
-        const candidates = [...this.entries.values()].filter(e => e.state === 'ready' && !e.pinned && !protectedIds.has(e.id) && !wanted.has(e.id)).sort((a,b) => a.lastUsed-b.lastUsed);
+        const candidates = [...this.entries.values()].filter(e => e.state !== 'failed' && !e.transparent
+          && !e.pinned && !protectedIds.has(e.id) && !wanted.has(e.id)).sort((a,b) => a.lastUsed-b.lastUsed);
         for (const e of candidates) {
           if (count() + additional <= capacity) break;
-          this.releaseTexture(e); this.entries.delete(e.id); this.counters.evicted++;
+          if (e.state === 'loading') {
+            e.controller?.abort(); loading--; this.counters.aborted++;
+          } else {
+            if (e.refreshing) loading--;
+            this.counters.evicted++;
+          }
+          this.releaseTexture(e); this.entries.delete(e.id);
         }
       }
-      if (count() + additional > capacity) { budgetLimited = true; continue; }
+      if (count() + additional > capacity) {
+        for (const id of missing) blockedSources.add(Number(id.slice(0, id.indexOf(':'))));
+        continue;
+      }
       for (const id of missing) this.reserved.add(id);
       for (const id of missing) {
         if (loading >= this.options.maxConcurrentRequests) break;
@@ -1538,7 +1553,7 @@ export class CubeImageryLayer {
       if (loading >= this.options.maxConcurrentRequests) break;
       if (participates(e.source) && e.state === 'ready' && e.degraded && !e.refreshing && !e.replacement && this.cacheReferences.has(e.id) && this.refreshDue(e)) { this.refresh(e); loading++; }
     }
-    return { count: [...wanted].filter(id => !this.entries.has(id)).length, budgetLimited };
+    return { count: pending(), blockedSources };
   }
   private refreshDue(e: Entry): boolean { return e.refreshes < 4 && performance.now() - e.refreshedAt > this.options.retryFailedMs * 2 ** Math.min(e.refreshes, 5); }
   private refresh(e: Entry): void {

@@ -1,16 +1,18 @@
 <script lang="ts">
-  import type { ImageryBounds, ImageryDiscovery, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration } from '@cosmolabe/control';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { ImageryCompatibilityError } from '@cosmolabe/control';
+  import type { ImageryBounds, ImageryDiscovery, ImageryDiscoveryPage, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration } from '@cosmolabe/control';
   import { Button } from '$lib/components/ui/button/index.js';
   import { classifyImageryCoverage } from '@cosmolabe/three';
   import * as Popover from '$lib/components/ui/popover/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import { Info, Pencil, RefreshCw } from 'lucide-svelte';
-  import { addImagery, discoverImagery, listImageryProviders } from '../lib/appearance-control';
+  import { addImagery, discoverImagery, imageryViewFilter, listImageryProviders } from '../lib/appearance-control';
   import { sceneId } from '../lib/viewer-state.svelte';
 
   let { body, frame, onadd }: { body: string; frame: string; onadd: () => void } = $props();
-  const providers = listImageryProviders();
+  const providers = $derived(listImageryProviders(body));
   let kind = $state('wmts');
   let url = $state('');
   let search = $state('');
@@ -21,6 +23,16 @@
   let total = $state<number | null>(null);
   let soleProduct = $state(false);
   let pending = $state(false);
+  let viewFilter = $state<ReturnType<typeof imageryViewFilter>>(null);
+  const PAGE_SIZE = 40;
+  const MAX_VIEW_SEARCH_PAGES = 128;
+  let viewMatches: ImageryProduct[] = [];
+  let viewCatalog: { key: string; products: ImageryProduct[] } | undefined;
+  let viewScanned = $state(0);
+  let viewIncomplete = $state(false);
+  type Check = { status: 'checking' } | { status: 'checked'; product: ImageryProduct } | { status: 'failed'; message: string };
+  const checks = new SvelteMap<string, Check>();
+  let checksQueue: { controller: AbortController; waiting: string[]; active: number } | undefined;
   let searchRequest: AbortController | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let resultsList = $state<HTMLUListElement>();
@@ -61,7 +73,9 @@
   let bounds = $derived<ImageryBounds | undefined>(west !== undefined && south !== undefined && east !== undefined && north !== undefined
     ? [west, south, east, north] : undefined);
   let incompleteBounds = $derived(!bounds && [west, south, east, north].some(value => value !== undefined));
-  let selected = $derived(products.find(p => p.id === productId));
+  let selected = $derived(productWithCheck(products.find(p => p.id === productId)));
+  let selectedCheck = $derived(checks.get(productId));
+  let needsInspection = $derived(!!selected?.requiresInspection);
   let availableGrids = $derived(selected?.wmtsGrids?.filter(grid => !grid.unavailable && grid.formats.length) ?? []);
   let gridIndex = $state(0);
   let grid = $derived(availableGrids[gridIndex]);
@@ -85,12 +99,20 @@
   });
   let canAdd = $derived(kind === 'wmts' && planetary
     ? !!grid && !!frame && !!format && (manual || registrationRequired ? !!manualGrid : !!grid.registration)
-    : !!selected && !selected.unavailable);
+    : !!selected && !selected.unavailable && !needsInspection);
+
+  function productWithCheck(product?: ImageryProduct) {
+    const check = product && checks.get(product.id);
+    return check?.status === 'checked' ? check.product : product;
+  }
 
   function stopSearch() {
     clearTimeout(searchTimer);
     searchRequest?.abort();
     searchRequest = undefined;
+    checksQueue = undefined;
+    checks.clear();
+    viewScanned = 0;
     pending = false;
   }
 
@@ -98,6 +120,10 @@
     stopSearch();
     west = south = east = north = undefined;
     search = '';
+    viewFilter = null;
+    viewMatches = [];
+    viewCatalog = undefined;
+    viewIncomplete = false;
     products = [];
     productId = '';
     choice = 0;
@@ -119,23 +145,83 @@
     pending = true;
     message = '';
     try {
-      const result = await discoverImagery(body, source, { query: search, offset: pageOffset, refresh, scene: sceneId(), signal: controller.signal });
-      if (controller.signal.aborted) return;
-      products = result.products;
-      resultsList?.scrollTo(0, 0);
-      if (!search && pageOffset === 0) soleProduct = products.length === 1 && !result.more && (result.total === 1 || result.total === null);
-      if (soleProduct) choose(products[0].id);
-      else if (!products.some(p => p.id === productId)) productId = '';
-      nextOffset = result.nextOffset;
-      offset = pageOffset;
-      previousOffsets = previous;
-      total = result.total;
-      searched = true;
+      const scene = sceneId();
+      const query = search;
+      const filter = viewFilter;
+      if (refresh) viewCatalog = undefined;
+      let result: ImageryDiscoveryPage;
+      if (filter) {
+        const key = JSON.stringify([scene, body, source, query]);
+        const scanned = viewCatalog?.key === key ? viewCatalog.products : [];
+        let cursor: number | null = viewCatalog?.key === key ? null : 0;
+        viewScanned = scanned.length;
+        viewIncomplete = false;
+        for (let page = 0; cursor !== null && page < MAX_VIEW_SEARCH_PAGES; page++) {
+          const received: ImageryDiscoveryPage = await discoverImagery(body, source,
+            { query, offset: cursor, limit: PAGE_SIZE, refresh: refresh && page === 0, scene, signal: controller.signal });
+          if (controller.signal.aborted) return;
+          scanned.push(...received.products);
+          viewScanned = scanned.length;
+          cursor = received.nextOffset;
+        }
+        if (cursor === null) viewCatalog = { key, products: scanned };
+        viewIncomplete = cursor !== null;
+        const unique = new Map<string, ImageryProduct>();
+        for (const product of scanned) {
+          const bounds = product.bounds;
+          if ((bounds && filter(bounds)) || product.wmtsGrids?.some(grid => !grid.unavailable && grid.bounds && filter(grid.bounds))) {
+            unique.set(product.id, product);
+          }
+        }
+        viewMatches = [...unique.values()];
+        const following = PAGE_SIZE < viewMatches.length ? PAGE_SIZE : null;
+        result = { products: viewMatches.slice(0, PAGE_SIZE), total: viewMatches.length, nextOffset: following, more: following !== null };
+      } else {
+        result = await discoverImagery(body, source, { query, offset: pageOffset, limit: PAGE_SIZE, refresh, scene, signal: controller.signal });
+        if (controller.signal.aborted) return;
+      }
+      soleProduct = !query && !filter && pageOffset === 0 && result.products.length === 1 && !result.more;
+      showResults(result, filter ? 0 : pageOffset, previous, controller);
     } catch (error) {
-      if (!controller.signal.aborted) message = error instanceof Error ? error.message : String(error);
+      if (!controller.signal.aborted) {
+        if (viewFilter) {
+          viewMatches = [];
+          viewIncomplete = true;
+          showResults({ products: [], total: null, nextOffset: null, more: false }, 0, [], controller);
+        }
+        message = error instanceof Error ? error.message : String(error);
+      }
     } finally {
       if (searchRequest === controller) pending = false;
     }
+  }
+
+  function showResults(result: ImageryDiscoveryPage, start: number, previous: number[], controller: AbortController) {
+    checksQueue = { controller, waiting: [], active: 0 };
+    products = result.products;
+    resultsList?.scrollTo(0, 0);
+    if (soleProduct) choose(products[0].id);
+    else if (!products.some(product => product.id === productId)) productId = '';
+    else choose(productId);
+    nextOffset = result.nextOffset;
+    offset = start;
+    previousOffsets = previous;
+    total = result.total;
+    searched = true;
+  }
+
+  function changePage(start: number, previous: number[]) {
+    if (!viewFilter) {
+      void find(false, start, previous);
+      return;
+    }
+    stopSearch();
+    const controller = new AbortController();
+    searchRequest = controller;
+    const following = start + PAGE_SIZE < viewMatches.length ? start + PAGE_SIZE : null;
+    showResults({
+      products: viewMatches.slice(start, start + PAGE_SIZE), total: viewMatches.length, nextOffset: following, more: following !== null,
+    }, start, previous, controller);
   }
 
   function queueSearch() {
@@ -175,13 +261,78 @@
   function choose(id: string) {
     productId = id;
     choice = 0;
-    const product = products.find(p => p.id === id);
+    message = '';
+    const product = productWithCheck(products.find(p => p.id === id));
+    if (product?.requiresInspection && !checks.has(id)) queueCheck(id, true);
     const time = product?.time;
     date = time?.defaultDate ?? time?.end ?? '';
     west = south = east = north = undefined;
     if (!planetary) return;
     const grids = product?.wmtsGrids?.filter(grid => !grid.unavailable && grid.formats.length) ?? [];
     chooseGrid(Math.max(0, grids.findIndex(grid => grid.registration)), grids);
+  }
+
+  function scopeToView(on: boolean) {
+    const filter = on ? imageryViewFilter(body) : null;
+    if (on && !filter) {
+      message = `Bring ${body} into view and try again.`;
+      return;
+    }
+    viewFilter = filter;
+    productId = '';
+    void find(false);
+  }
+
+  function watchCompatibility(node: HTMLButtonElement, product: ImageryProduct) {
+    if (!product.requiresInspection) return;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      queueCheck(product.id);
+      observer.disconnect();
+    }, { root: node.closest('ul') });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
+
+  function queueCheck(id: string, priority = false) {
+    const queue = checksQueue;
+    if (!queue || checks.get(id)?.status === 'checked') return;
+    const position = queue.waiting.indexOf(id);
+    if (checks.get(id)?.status === 'checking' && position < 0) return;
+    if (position >= 0) queue.waiting.splice(position, 1);
+    checks.set(id, { status: 'checking' });
+    if (priority) queue.waiting.unshift(id);
+    else queue.waiting.push(id);
+    pumpChecks(queue);
+  }
+
+  function pumpChecks(queue: NonNullable<typeof checksQueue>) {
+    if (queue.controller.signal.aborted) return;
+    while (queue.active < 2 && queue.waiting.length) {
+      const id = queue.waiting.shift()!;
+      const original = products.find(product => product.id === id);
+      if (!original) continue;
+      queue.active++;
+      const source = { kind: 'provider', provider: kind, product: id } as const;
+      const signal = queue.controller.signal;
+      void discoverImagery(body, source, { scene: sceneId(), signal }).then(({ products: [product] }) => {
+        if (signal.aborted || !product) return;
+        checks.set(id, { status: 'checked', product });
+        if (id === productId) {
+          choice = 0;
+          date = product.time?.defaultDate ?? product.time?.end ?? '';
+        }
+      }, error => {
+        if (signal.aborted) return;
+        const reason = error instanceof Error ? error.message : String(error);
+        checks.set(id, error instanceof ImageryCompatibilityError
+          ? { status: 'checked', product: { ...original, requiresInspection: false, unavailable: reason } }
+          : { status: 'failed', message: reason });
+      }).finally(() => {
+        queue.active--;
+        pumpChecks(queue);
+      });
+    }
   }
 
   async function add() {
@@ -208,7 +359,7 @@
         ...(bounds ? { bounds } : {}),
         ...(selected.time ? { time: { policy, ...(policy === 'fixed' ? { date } : {}) } } : {}) };
     } else {
-      if (!selected || selected.unavailable) return;
+      if (!selected || !canAdd) return;
       const option = selected.choices[choice];
       request = { kind: 'provider', provider: kind, product: selected.id,
         ...(option ? { choice: { matrixSet: option.matrixSet, format: option.format } } : {}),
@@ -305,30 +456,76 @@
           Search layers
           <input type="search" bind:value={search} oninput={queueSearch} maxlength="128" placeholder="Name or description" />
         </label>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label class="flex items-center gap-2" title="Matches advertised bounds against the approximate visible reference surface. Layers without geographic bounds are omitted.">
+            <input type="checkbox" checked={!!viewFilter} disabled={pending && !viewFilter}
+              onchange={event => { scopeToView(event.currentTarget.checked); event.currentTarget.checked = !!viewFilter; }} />
+            In current view
+          </label>
+          {#if viewFilter}
+            <Button variant="ghost" size="sm" disabled={pending} onclick={() => scopeToView(true)}>Update view</Button>
+          {/if}
+        </div>
         <div class="text-xs" aria-live="polite">
-          {#if pending}Searching…
+          {#if pending}
+            {viewFilter && viewScanned ? `Searching current view… ${viewScanned} layers checked` : 'Searching…'}
+          {:else if viewFilter}
+            {#if products.length}
+              {offset + 1}–{offset + products.length} of {total} layers in view
+            {:else if !viewIncomplete}
+              No layers with matching coverage in the current view.
+            {/if}
+            {#if viewIncomplete}Search incomplete.{/if}
           {:else if products.length}{offset + 1}–{offset + products.length}{total !== null ? ` of ${total}` : ''} matches
           {:else}No matching layers.
           {/if}
         </div>
         {#if products.length}
-          <ul class="results" bind:this={resultsList} aria-label="Matching imagery layers" aria-busy={pending}>
-            {#each products as product (product.id)}
-              <li><button type="button" aria-pressed={product.id === productId} disabled={pending} onkeydown={navigateResults} onclick={() => choose(product.id)}>
-                {product.title}
-              </button></li>
-            {/each}
-          </ul>
+          {#key products}
+            <ul class="results" bind:this={resultsList} aria-label="Matching imagery layers" aria-busy={pending}>
+              {#each products as product (product.id)}
+                {@const checked = productWithCheck(product) ?? product}
+                {@const check = checks.get(product.id)}
+                <li><button type="button" aria-pressed={product.id === productId} disabled={pending} use:watchCompatibility={product}
+                  onkeydown={navigateResults} onclick={() => choose(product.id)}>
+                  {#if product.thumbnailUrl}
+                    <img src={product.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"
+                      onerror={event => { event.currentTarget.setAttribute('hidden', ''); }} />
+                  {/if}
+                  <span class="result-content">
+                    <span>{product.title}</span>
+                    {#if checked.unavailable}
+                      <small class={planetary && checked.wmtsGrids?.some(grid => !grid.unavailable && grid.formats.length) ? 'text-text-secondary' : 'text-warning'}>{checked.unavailable}</small>
+                    {:else if check?.status === 'failed'}
+                      <small class="text-text-secondary">Compatibility check unavailable</small>
+                    {:else if checked.requiresInspection}
+                      <small class="text-text-secondary">{check?.status === 'checking' ? 'Checking compatibility…' : 'Compatibility pending'}</small>
+                    {:else}
+                      <small class="text-text-secondary">Compatible</small>
+                    {/if}
+                  </span>
+                </button></li>
+              {/each}
+            </ul>
+          {/key}
         {/if}
         {#if offset || nextOffset !== null}
           <div class="flex gap-2">
-            <Button variant="outline" size="sm" disabled={pending || !offset} onclick={() => find(false, previousOffsets.at(-1), previousOffsets.slice(0, -1))}>Previous</Button>
-            <Button variant="outline" size="sm" disabled={pending || nextOffset === null} onclick={() => find(false, nextOffset ?? 0, [...previousOffsets, offset])}>Next</Button>
+            <Button variant="outline" size="sm" disabled={pending || !offset} onclick={() => changePage(previousOffsets.at(-1) ?? 0, previousOffsets.slice(0, -1))}>Previous</Button>
+            <Button variant="outline" size="sm" disabled={pending || nextOffset === null} onclick={() => changePage(nextOffset ?? 0, [...previousOffsets, offset])}>Next</Button>
           </div>
         {/if}
       {/if}
       {#if selected}
-        {#if soleProduct}<h3 class="wrap-anywhere text-base leading-snug font-semibold">{selected.title}</h3>{/if}
+        {#if soleProduct}
+          <div class="flex items-center gap-3">
+            {#if selected.thumbnailUrl}
+              <img class="sole-preview" src={selected.thumbnailUrl} alt="" decoding="async" referrerpolicy="no-referrer"
+                onerror={event => { event.currentTarget.setAttribute('hidden', ''); }} />
+            {/if}
+            <h3 class="wrap-anywhere text-base leading-snug font-semibold">{selected.title}</h3>
+          </div>
+        {/if}
         {#if planetary && grid && !frame}
           <p role="status">This surface has no fixed frame for source registration.</p>
         {:else if planetary && grid && !grid.registration}
@@ -342,6 +539,10 @@
           {#if kind === 'wmts'}<dt>Service URL</dt><dd>{url}</dd>{/if}
           {#if selected.attribution}<dt>Attribution</dt><dd>{selected.attribution}</dd>{/if}
           {#if selected.license}<dt>License</dt><dd>{selected.license}</dd>{/if}
+          {#if selected.details?.productType}<dt>Product type</dt><dd>{selected.details.productType}</dd>{/if}
+          {#if selected.details?.projection}<dt>Projection</dt><dd>{selected.details.projection}</dd>{/if}
+          {#if selected.details?.registration}<dt>Registration</dt><dd>{selected.details.registration}</dd>{/if}
+          {#if selected.details?.index}<dt>Discovery</dt><dd>{selected.details.index}</dd>{/if}
           {#if grid || selectedChoice}
             <dt>Matrix set</dt><dd>{grid?.matrixSet ?? selectedChoice?.matrixSet}</dd>
             <dt>Image format</dt><dd>{grid ? format : selectedChoice?.format}</dd>
@@ -462,10 +663,18 @@
       {/if}
     {/if}
   </fieldset>
-  {#if busy || (pending && !searched) || message}<p role="status" class="mt-3 wrap-anywhere">{busy || pending ? 'Checking imagery service…' : message}</p>{/if}
+  {#if busy || (!searched && pending) || message || selectedCheck?.status === 'failed'}
+    <p role="status" class="mt-3 wrap-anywhere">{busy || pending ? 'Checking imagery service…' : selectedCheck?.status === 'failed' ? selectedCheck.message : message}</p>
+  {/if}
   {#if custom || !searched || selected}
     <Dialog.Footer class="mt-4 flex-row items-center justify-end border-border">
-      {#if custom || selected}
+      {#if needsInspection}
+        {#if selectedCheck?.status === 'failed'}
+          <Button type="button" onclick={() => queueCheck(productId, true)}>Retry compatibility check</Button>
+        {:else}
+          <Button type="button" disabled>Checking compatibility…</Button>
+        {/if}
+      {:else if custom || selected}
         <Button type="submit" disabled={busy || pending || (custom ? !registered : !canAdd)}>Add layer</Button>
       {:else}
         <Button type="submit" disabled={pending}>Find layers</Button>
@@ -483,7 +692,10 @@
     color: var(--color-text-primary);
   }
   .results { max-height: min(36dvh, 24rem); overflow: auto; border-block: 1px solid var(--color-border); }
-  .results button { text-align: left; width: 100%; padding: 0.4rem 0.5rem; overflow-wrap: anywhere; }
+  .results button { display: flex; align-items: center; gap: 0.65rem; text-align: left; width: 100%; padding: 0.4rem 0.5rem; }
+  .result-content { min-width: 0; display: grid; gap: 0.15rem; overflow-wrap: anywhere; }
+  .results img, .sole-preview { width: 4.25rem; height: 2.75rem; flex: none; object-fit: contain; border-radius: 0.25rem; background: var(--color-control); }
+  .results li + li { border-top: 1px solid var(--color-border); }
   .results button:hover, .results button[aria-pressed="true"] { background: var(--color-control); }
   .results button[aria-pressed="true"] { border-inline-start: 2px solid currentColor; font-weight: 600; }
 </style>

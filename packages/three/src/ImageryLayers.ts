@@ -108,8 +108,10 @@ export interface ImageryLayerView {
   refiningTiles?: number;
   /** Displayed detail has reached the offered source cap. */
   atSourceLimit?: boolean;
-  /** The tile cache is full, so the renderer has stopped refining: zoom levels in view are capped by memory, not the camera. */
+  /** Admission of finer imagery for this layer was blocked by the page budget. */
   cacheFull: boolean;
+  /** An imagery GPU upload has failed and new imagery uploads are paused. */
+  gpuUnavailable?: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

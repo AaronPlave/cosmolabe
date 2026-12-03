@@ -1,0 +1,53 @@
+import { Box3, Frustum, Matrix4, Quaternion, Vector3, type Camera } from 'three';
+import type { ImageryBounds } from '@cosmolabe/control';
+import type { BodyMesh } from '../BodyMesh.js';
+import { cubeBlockOverlapsBounds } from '../CubeImageryLayer.js';
+import { blockBoundingBox, boxBeyondHorizon, type ImageryAddress, type Vec3 } from './CubeImagery.js';
+import type { CubeFace } from './CubeSphere.js';
+
+const faces: CubeFace[] = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
+
+/** Capture the main camera's approximate footprint on the body's reference surface. */
+export function imageryInView(body: BodyMesh, camera: Camera): ((bounds: ImageryBounds) => boolean) | null {
+  const radii = body.body.radii;
+  if (!body.visible || !radii?.every(radius => Number.isFinite(radius) && radius > 0)) return null;
+  const innerRadius = Math.min(...radii), outerRadius = Math.max(...radii);
+  camera.updateWorldMatrix(true, false);
+  const centre = body.getWorldPosition(new Vector3());
+  const localToWorld = new Matrix4().compose(centre, body.bodyToWorldQuaternion(new Quaternion()),
+    new Vector3().setScalar(body.scaleFactor));
+  const localEye = camera.getWorldPosition(new Vector3()).applyMatrix4(localToWorld.clone().invert());
+  const eye: Vec3 = [localEye.x, localEye.y, localEye.z];
+  const frustum = new Frustum().setFromProjectionMatrix(new Matrix4()
+    .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(localToWorld));
+  // Match imagery streaming's side-plane and horizon selection as its near/far
+  // depth slab changes during zoom. The side planes also reject behind-camera regions.
+  frustum.planes[4].constant = frustum.planes[5].constant = Infinity;
+  const reach = Math.max(outerRadius / 4096, localEye.length() - outerRadius);
+  const depth = Math.min(12, Math.max(5, Math.ceil(Math.log2(outerRadius / reach)) + 5));
+  const radiiRange = [innerRadius, outerRadius] as const;
+  const box = new Box3();
+  // Refine only the blocks that could overlap the product. A budget shared
+  // across the entire view can leave unrelated coarse blocks marked visible.
+  const intersects = (address: ImageryAddress, bounds: ImageryBounds | null): boolean => {
+    if (!cubeBlockOverlapsBounds(address, bounds)) return false;
+    const corners = blockBoundingBox(address, radiiRange);
+    box.min.fromArray(corners.min);
+    box.max.fromArray(corners.max);
+    if (!frustum.intersectsBox(box) || boxBeyondHorizon(corners, eye, innerRadius)) return false;
+    if (address.level === depth) return true;
+    const { face, level, x, y } = address;
+    for (let i = 0; i < 4; i++) {
+      if (intersects({ face, level: level + 1, x: x * 2 + (i & 1), y: y * 2 + (i >> 1) }, bounds)) return true;
+    }
+    return false;
+  };
+  const matches = (bounds: ImageryBounds | null) =>
+    faces.some(face => intersects({ face, level: 0, x: 0, y: 0 }, bounds));
+  if (!matches(null)) return null;
+  // Geographic catalogs do not always distinguish geodetic and radial latitude.
+  // Use the maximum ellipsoid latitude difference to keep borderline matches.
+  const ratio = (innerRadius / outerRadius) ** 2;
+  const pad = Math.asin((1 - ratio) / (1 + ratio)) * (180 / Math.PI);
+  return ([w, s, e, n]) => matches([w, s - pad, e, n + pad]);
+}

@@ -1,5 +1,5 @@
 import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
-import { type BodyMesh, type ImageryTimePolicy, normalizeSurfaceAppearance } from '@cosmolabe/three';
+import { type BodyMesh, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
 
 export function getSurfaceAppearance(body: string) {
@@ -80,8 +80,8 @@ function runtimeRenderer(opts?: { scene?: number }) {
   return renderer;
 }
 
-export function listImageryProviders() {
-  return getRenderer()?.runtimeImagery.listProviders() ?? [];
+export function listImageryProviders(body?: string) {
+  return getRenderer()?.runtimeImagery.listProviders(body) ?? [];
 }
 
 async function imageryRequest<T>(signal: ScriptCancelSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -116,4 +116,11 @@ export function removeImagery(body: string, id: string, opts?: { scene?: number 
   const changed = renderer.runtimeImagery.remove(body, id);
   if (changed) emit('surface', { body });
   return changed;
+}
+
+/** Take a camera snapshot at the user's request so results stay stable while browsing. */
+export function imageryViewFilter(body: string) {
+  const renderer = getRenderer();
+  const mesh = renderer?.getBodyMesh(body);
+  return mesh && renderer ? imageryInView(mesh, renderer.camera) : null;
 }
