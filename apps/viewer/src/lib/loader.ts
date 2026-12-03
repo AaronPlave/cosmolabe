@@ -47,6 +47,7 @@ import {
   displayNote,
   unbindRenderer,
   selectAndFlyTo,
+  selectBody,
   syncBodies,
   setSceneLoaded,
   setKernelCount,
@@ -705,8 +706,10 @@ function initScene(
   // same "go to this body" the body browser and the palette mean, through the
   // navigation verbs every surface shares (docs/navigation.md).
   const r = renderer;
-  r.events.on('body:dblclick', ({ bodyName }) => {
-    selectAndFlyTo(bodyName);
+  r.events.on('body:click', ({ bodyName, observation }) => selectBody(bodyName, observation));
+  r.events.on('body:dblclick', ({ bodyName, observation }) => {
+    if (observation) selectBody(bodyName, observation);
+    else selectAndFlyTo(bodyName);
   });
 
   // Bind reactive state

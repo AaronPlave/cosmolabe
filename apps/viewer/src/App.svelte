@@ -6,6 +6,7 @@
   import ViewportHud from './components/ViewportHud.svelte';
   import GeographicCallout from './components/GeographicCallout.svelte';
   import GeographicLabels from './components/GeographicLabels.svelte';
+  import ObservationCallout from './components/ObservationCallout.svelte';
   import GeographicEditOverlay from './components/GeographicEditOverlay.svelte';
   import DrawToolbar from './components/DrawToolbar.svelte';
   import {
@@ -745,6 +746,7 @@
     <KeyboardHelp />
     <GeographicLabels />
     <GeographicCallout />
+    <ObservationCallout />
     <GeographicEditOverlay />
     <DrawToolbar />
 

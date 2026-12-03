@@ -12,13 +12,13 @@
   import { Button } from '$lib/components/ui/button';
   import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
   import * as Select from '$lib/components/ui/select';
-  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { bodyChoices, getRenderer } from '../lib/viewer-state.svelte';
   import { openLayer } from '../lib/geographic-layers.svelte';
   import { edits, createLayer, importLayerText, bodyReferenceShape, inferredCoordinates, drawBody } from '../lib/geographic-editing.svelte';
 
   let form = $derived(edits.form!);
   let importing = $derived(form.mode === 'import');
-  let drawable = $derived(vs.bodies.map((b) => b.name).filter((name) =>
+  let drawable = $derived(bodyChoices().map((b) => b.name).filter((name) =>
     getRenderer()?.getBodyMesh(name)?.body.geometryType === 'Globe' && bodyReferenceShape(name)));
 
   let body = $state(drawBody() ?? '');

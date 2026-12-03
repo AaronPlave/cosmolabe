@@ -141,6 +141,7 @@ export { installMissionPlugins } from './plugins/MissionPlugin.js';
 export type { MissionPluginRegistration } from './plugins/MissionPlugin.js';
 export type { RendererContext } from './plugins/RendererContext.js';
 export type { BodyVisualizer } from './plugins/BodyVisualizer.js';
+export { ObservationsVisualizer } from './plugins/ObservationsVisualizer.js';
 export type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
 export type { RendererEventMap } from './events/RendererEventMap.js';
 
@@ -219,3 +220,9 @@ export type { PolarRasterManifest, SouthPolarRaster } from './surface/SouthPolar
 export { setVirtualImageryWorkerFactory, SourceTileCache, type VirtualSourceCoverage, type SourceTileCacheStats } from './VirtualCubeImagery.js';
 
 export type { ImageryProvider, ImageryProviderProduct, ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from './RuntimeImagery.js';
+
+export type { ObservationSelection, ObservationExposure } from './plugins/ObservationsVisualizer.js';
+
+export { observationExposure } from './plugins/ObservationsVisualizer.js';
+
+export type { SensorFrustumMode, SensorFrustumOverride } from './UniverseRenderer.js';

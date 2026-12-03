@@ -390,6 +390,27 @@ Cosmographia's own spelling, `{ "type": "DSK", "kernel": "..." }`, is accepted
 and means the same thing, so ESA's and NAIF's published Cosmographia
 configurations load unchanged.
 
+### `Observations` surface placement
+
+Computed footprints retain their body-fixed SPICE intercepts. Ellipsoid coverage is tessellated on its reference surface. The viewer corrects the depth of the rendered chords in perspective views while keeping the vertex coordinates fixed. DSK coverage uses straight segments and triangles between its intercepts. Relief between samples can occlude this geometry.
+
+Supplied longitude and latitude polygons, including holes, use the target's catalog reference ellipsoid. This represents reference-surface coverage. It supplies no terrain elevations.
+
+`footprintOpacity` and `fillInObservations` retain their authored meanings. The viewer's **Display** controls can hide coverage, multiply its opacity, or retain earlier coverage. The main view draws footprints on the analytical overlay layer. Instrument cameras show their independent scene imagery. Observation scenes default to **Auto** frustums when there is no saved visibility preference. An optional `recordId` on a group identifies a single exposure. `exposureTime` specifies its geometry epoch inside the group and defaults to the midpoint. The group's `intendedTarget` and `archiveTarget` preserve the archive description and target name. `geometryReferences` lists reference bodies from archive geometry tables. Those records can nominate surface bodies for intersection at the exposure epoch. Multiple surface components share one timeline mark, and the component marked `primary` opens from that mark regardless of camera tracking. Selecting a Cassini campaign span frames its full time window and opens the primary component of its earliest exposure.
+
+For ellipsoids, the sampled contour follows the FOV edge and the acquisition-time limb, including an off-axis disk wholly inside the FOV. Each contour vertex is a SPICE surface intercept. Contours are sampled, so extremely small near-tangent overlaps can be unresolved. When a swath crosses a clipped contour, the viewer draws the individual footprints because their boundaries have no ray-for-ray correspondence. DSK limb closure and terrain or foreground-body occultation within the acquisition FOV are outside this coverage model. Reference-surface coverage can be occluded by displaced terrain above it or appear above depressions. At very shallow angles the faceted display globe and the reference ellipsoid can have different silhouettes. [Continuous clipped swath follow-up](https://github.com/AaronPlave/cosmolabe/issues/409)
+
+**Cassini at Saturn** in the public Examples browser opens the observation replay on Titan at 09:45:24.608 UTC on July 2, 2004 (NAC exposure `co-iss-n1467454230`). Expand the timeline using the exposure count. Select **ISS_000TI_SPOLEB001_PRIME** to frame the south-pole campaign, then select individual exposures to inspect their coverage and open Instrument View for the reconstructed pointing. Use **Iapetus · ISS NAC exposure** for an off-axis full-disk acquisition or **Saturn · SOI ring scan** for the archived scan and the view of Saturn and its rings. The footprint solver tests solid reference bodies. Ring intersections and ring-surface coverage are unsupported. The original `?catalog=test-catalogs/cassini-soi` link still opens the base tour.
+
+The developer catalogs include these replay scenes.
+
+| Catalog query | Replay |
+|---|---|
+| `?catalog=test-catalogs/observation-validation` | Start paused at 12:02:00 UTC on January 1, 2000. Use **Wide orbital**, **Local overhead**, **Low altitude · 100 m**, **Grazing · 100 m**, **Overlap**, **Hole and concave edges**, **Antimeridian**, and **South pole**. Flood lighting helps compare the far side and the polar texture. Scrub to 12:04:00 UTC for the gap and 12:06:00 UTC for the second window. |
+| `?catalog=test-catalogs/observation-validation-swath` | **Lunar swath** uses a 4 KiB synthetic SPK and a fixed camera frame. On January 1, 2000 inspect the leading edge at 12:02:07 UTC, the ephemeris gap at 12:03:05 UTC and the resumed acquisition at 12:04:07 UTC. |
+
+For the Cassini optics comparison on July 2, 2004, use NAC at 01:58:32.775 UTC for a partial Titan limb and 04:54:24.706 UTC for a frame with four valid corners. At 03:34:09.715 UTC WAC (`co-iss-w1467431905`) encloses the complete Titan disk while its center and perimeter miss the surface. At 09:45:24.608 UTC NAC sees Titan and its rays miss Saturn. On July 3 at 11:22:33.392 UTC, NAC (`co-iss-n1467546410`) encloses Iapetus off-axis and the archive identifies Iapetus as the intended target. Use the [COISS_2004 image index](https://pds-rings.seti.org/holdings/volumes/COISS_2xxx/COISS_2004/index/index.tab) to refresh the committed index extract with `node scripts/generate-observation-catalog.mjs --index /path/to/index.tab`. Without `--index`, the generator uses the committed extract.
+
 ### `TimeSwitched`
 
 One shape per time window, as in Cosmographia: a spacecraft whose configuration
