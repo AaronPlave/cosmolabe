@@ -1,15 +1,21 @@
 import * as THREE from 'three';
 import type { BodyMesh } from './BodyMesh.js';
-import type { SunVisual } from './SunVisual.js';
+import { SOLAR_OPTICAL_FOOTPRINT, type SunVisual } from './SunVisual.js';
+import { makeSolarDisplayUniforms, SOLAR_DISPLAY_GLSL } from './SolarRadiometry.js';
 import { isMesh } from './internal/three-typeguards.js';
 
-/** One solar-only HDR/depth pass and a bounded two-scale optical halo.
+// Leave one clear texel on each side of the projected 8 px photosphere.
+const CORE_TARGET_SIZE = SOLAR_OPTICAL_FOOTPRINT + 2;
+
+/** Solar-only HDR/depth sampling, a normalized optical core and an optional halo.
  * Source sampling happens after opaque occlusion and atmospheric transmission.
  * No scene overlay, star point, or generic emissive object can enter this pass.
  */
 export class SunGlareEffect {
   private readonly target: THREE.WebGLRenderTarget;
-  private readonly signalTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  private readonly coreTarget = new THREE.WebGLRenderTarget(CORE_TARGET_SIZE, CORE_TARGET_SIZE, { type: THREE.HalfFloatType });
+  // One texel stores total light and the other stores its center in pixel offsets.
+  private readonly signalTarget = new THREE.WebGLRenderTarget(2, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   private readonly blurTargets = Array.from({ length: 3 }, () =>
     new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
   private readonly blurScene = new THREE.Scene();
@@ -17,9 +23,9 @@ export class SunGlareEffect {
   private readonly sourceScene = new THREE.Scene();
   private readonly proxies = new Map<THREE.Mesh, THREE.Mesh>();
   private readonly frameOccluders = new Map<THREE.Mesh, THREE.Matrix4>();
+  private readonly edgeSources: Array<[THREE.Mesh, SunVisual]> = [];
   private capturedFrame = false;
-  private readonly opticalScale = { value: 1 };
-  private readonly opticalCenter = { value: new THREE.Vector2() };
+  private readonly sourceProjection = { value: new THREE.Matrix3() };
   private readonly maskMaterials = new Map<THREE.Material, { version: number; material: THREE.Material }>();
   private readonly previousBounds = new Map<THREE.WebGLRenderTarget, THREE.Vector4>();
   private readonly dark = new THREE.MeshBasicMaterial({ color: 0 });
@@ -54,13 +60,16 @@ export class SunGlareEffect {
     this.blurScene.add(this.blurQuad);
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       uniforms: {
+        ...makeSolarDisplayUniforms(),
         source: { value: this.target.texture },
+        coreSource: { value: this.coreTarget.texture },
         resolveSignal: { value: false },
         pointSignal: { value: this.signalTarget.texture },
         compactTex: { value: this.blurTargets[1].texture },
         tailTex: { value: this.blurTargets[2].texture },
         sourceCenter: { value: new THREE.Vector2() },
-        sourceRadius: { value: new THREE.Vector2() },
+        sourceRadii: { value: new THREE.Vector2() },
+        radialDirection: { value: new THREE.Vector2() },
         haloRadius: { value: 1 },
         unresolved: { value: 0 },
         strength: { value: 1 },
@@ -78,39 +87,67 @@ export class SunGlareEffect {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform sampler2D source, pointSignal, compactTex, tailTex;
+        uniform sampler2D source, coreSource, pointSignal, compactTex, tailTex;
         uniform bool resolveSignal;
         uniform vec2 quadSize;
-        uniform vec2 sourceCenter, sourceRadius;
+        uniform vec2 sourceCenter, sourceRadii, radialDirection;
         uniform float haloRadius, unresolved, strength;
         varying vec2 p;
+        ${SOLAR_DISPLAY_GLSL}
         void main() {
-          // A deterministic equal-area disk quadrature. Hidden portions of the
-          // photosphere contribute zero; a total eclipse leaves no optical halo.
-          vec3 signal = vec3(0.0);
           if (resolveSignal) {
-            for (int i = 0; i < 32; i++) {
-              float r = sqrt((float(i) + 0.5) / 32.0);
-              float a = float(i) * 2.39996323;
-              vec2 uv = sourceCenter + sourceRadius * r * vec2(cos(a), sin(a));
-              if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))
-                signal += texture2D(source, uv).rgb / 32.0;
+            // Integrate the whole photosphere in principal-axis coordinates.
+            // The small source target is independent of the display viewport.
+            vec3 signal = vec3(0.0);
+            vec2 moment = vec2(0.0);
+            const int size = ${CORE_TARGET_SIZE};
+            const float diameter = ${SOLAR_OPTICAL_FOOTPRINT.toFixed(1)};
+            for (int y = 0; y < size; ++y) {
+              for (int x = 0; x < size; ++x) {
+                vec4 sampleValue = texelFetch(coreSource, ivec2(x, y), 0);
+                if (sampleValue.a <= 0.0) continue;
+                vec3 display = radianceToDisplay(sampleValue.rgb / sampleValue.a) * sampleValue.a;
+                signal += display;
+                vec2 offset = vec2(x, y) + 0.5 - float(size) * 0.5;
+                moment += offset * dot(display, vec3(0.2126, 0.7152, 0.0722));
+              }
             }
-            gl_FragColor = vec4(signal, 1.0);
+            // A partial eclipse or extinction gradient shifts the center of
+            // light toward the visible limb. Return to the true pixel scale.
+            float luminance = dot(signal, vec3(0.2126, 0.7152, 0.0722));
+            vec2 pixelScale = 2.0 * sourceRadii / diameter;
+            vec2 offset = moment * pixelScale / max(luminance, 1e-8);
+            float areaScale = pixelScale.x * pixelScale.y;
+            gl_FragColor = gl_FragCoord.x < 1.0 ? vec4(signal * areaScale, 1.0) : vec4(offset, 0.0, 1.0);
             return;
           }
           // Preserve the spatial occultation/transmission mask in both scales.
           // Averaging a half-visible disk into one scalar creates a false full ring.
-          vec2 screenUV = sourceCenter + p * quadSize * 0.5;
-          vec3 raw = texture2D(source, screenUV).rgb;
-          float outsideSource = 1.0 - smoothstep(0.001, 0.1, max(raw.r, max(raw.g, raw.b)));
-          vec3 glare = (0.07 * texture2D(compactTex, screenUV).rgb +
-            0.007 * texture2D(tailTex, screenUV).rgb) * outsideSource * strength;
-          float radius = length(p) * haloRadius;
-          float point = unresolved * exp(-0.5 * radius * radius);
-          glare += texture2D(pointSignal, vec2(0.5)).rgb * point;
+          vec3 glare = vec3(0.0);
+          if (strength > 0.0) {
+            vec2 screenUV = sourceCenter + p * quadSize * 0.5;
+            vec3 raw = texture2D(source, screenUV).rgb;
+            float outsideSource = 1.0 - smoothstep(0.001, 0.1, max(raw.r, max(raw.g, raw.b)));
+            glare = (0.07 * texture2D(compactTex, screenUV).rgb +
+              0.007 * texture2D(tailTex, screenUV).rgb) * outsideSource * strength;
+          }
           gl_FragColor = vec4(glare, 1.0);
           #include <colorspace_fragment>
+          // The disk uses alpha coverage in the output framebuffer. Apply
+          // the complementary core weight in that same color space.
+          if (unresolved > 0.0) {
+            vec2 offset = texelFetch(pointSignal, ivec2(1, 0), 0).xy;
+            vec2 pixel = p * haloRadius;
+            vec2 tangent = vec2(-radialDirection.y, radialDirection.x);
+            vec2 delta = vec2(dot(pixel, radialDirection), dot(pixel, tangent)) - offset;
+            // Add the limb-darkened ellipse's variance in each principal axis
+            // to a small optical blur. Normalize the two-dimensional kernel.
+            vec2 variance = vec2(0.81) + 0.225 * sourceRadii * sourceRadii;
+            float point = exp(-0.5 * dot(delta, delta / variance)) /
+              (6.2831853 * sqrt(variance.x * variance.y));
+            vec3 core = texelFetch(pointSignal, ivec2(0, 0), 0).rgb * point;
+            gl_FragColor.rgb += linearToOutputTexel(vec4(core, 1.0)).rgb * unresolved;
+          }
         }
       `,
       transparent: true, blending: THREE.AdditiveBlending,
@@ -120,24 +157,55 @@ export class SunGlareEffect {
     this.scene.add(this.quad);
   }
 
-  /** Snapshot the display render list before a later layer pass replaces it.
-   * Only selected, camera-visible depth writers participate; hidden fallback globes
-   * and unloaded/culled LODs must not introduce another horizon. CRR transforms
-   * are reconciled in float64 before using the source camera's log-depth projection.
-   */
-  beginFrame(): void {
+  beginFrame(camera: THREE.PerspectiveCamera, sources: ReadonlyMap<THREE.Mesh, SunVisual>, strength: number): boolean {
     this.capturedFrame = true;
     this.frameOccluders.clear();
+    this.edgeSources.length = 0;
+    this.renderer.getDrawingBufferSize(this.size);
+    let active = false;
+    for (const [mesh, visual] of sources) {
+      if (!this.isVisible(mesh, visual, camera, strength)) continue;
+      active = true;
+      if (visual.uniforms.resolvedWeight.value < 1 &&
+          (Math.abs(this.projected.x) + visual.diameterPixels / this.size.x >= 1 ||
+           Math.abs(this.projected.y) + visual.diameterPixels / this.size.y >= 1)) {
+        this.edgeSources.push([mesh, visual]);
+      }
+    }
+    return active;
   }
 
-  captureOccluders(scene: THREE.Scene, cameraOffset?: THREE.Vector3): void {
+  /** Snapshot selected depth writers before later passes replace the display list.
+   * Camera-relative matrices are translated back in float64 for the solar pass.
+   */
+  captureOccluders(scene: THREE.Scene, camera: THREE.PerspectiveCamera, cameraOffset?: THREE.Vector3): void {
     const list = this.renderer.renderLists.get(scene, 0);
+    const position = new THREE.Vector3();
+    const restoreOrigin = (matrix: THREE.Matrix4) => {
+      if (cameraOffset) matrix.setPosition(position.setFromMatrixPosition(matrix).add(cameraOffset));
+    };
     for (const item of [...list.opaque, ...list.transparent]) {
       if (!isMesh(item.object) || !item.material.depthWrite || !item.material.depthTest) continue;
       const matrix = item.object.matrixWorld.clone();
-      if (cameraOffset) matrix.setPosition(new THREE.Vector3().setFromMatrixPosition(matrix).add(cameraOffset));
+      restoreOrigin(matrix);
       this.frameOccluders.set(item.object, matrix);
     }
+    if (this.edgeSources.length === 0) return;
+
+    // At a display edge the core samples rays beyond the display frustum.
+    // Check bounds of selected meshes there too, preserving layers and visibility
+    // so hidden fallback globes and unselected tile LODs stay out of the mask.
+    const matrix = new THREE.Matrix4();
+    scene.traverseVisible(object => {
+      if (!isMesh(object) || !object.layers.test(camera.layers) || this.frameOccluders.has(object)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      if (!materials.some(material => material.visible && material.depthWrite && material.depthTest)) return;
+      matrix.copy(object.matrixWorld);
+      restoreOrigin(matrix);
+      if (this.overlapsSource(object, this.edgeSources, camera, matrix, cameraOffset ?? camera.position)) {
+        this.frameOccluders.set(object, matrix.clone());
+      }
+    });
   }
 
   /** Keep alpha tests, clipping, sides, displacement and tile fade/discard hooks.
@@ -166,14 +234,12 @@ export class SunGlareEffect {
     material.blending = THREE.NoBlending;
     material.onBeforeCompile = (shader, renderer) => {
       original.onBeforeCompile(shader, renderer);
-      shader.uniforms.solarOpticalScale = this.opticalScale;
-      shader.uniforms.solarOpticalCenter = this.opticalCenter;
-      shader.vertexShader = 'uniform float solarOpticalScale; uniform vec2 solarOpticalCenter;\n' + shader.vertexShader;
-      // Expanding occluders about the same center as the subpixel photosphere
-      // preserves its true rays rather than testing the enlarged footprint.
+      shader.uniforms.solarSourceProjection = this.sourceProjection;
+      shader.vertexShader = 'uniform mat3 solarSourceProjection;\n' + shader.vertexShader;
+      // Use the same projection for the photosphere and its depth mask so
+      // every core texel tests the original photosphere ray.
       shader.vertexShader = shader.vertexShader.replace(/}\s*$/, `
-        gl_Position.xy = solarOpticalCenter * gl_Position.w +
-          (gl_Position.xy - solarOpticalCenter * gl_Position.w) * solarOpticalScale;
+        gl_Position.xy = (solarSourceProjection * gl_Position.xyw).xy;
       }`);
       shader.fragmentShader = shader.fragmentShader.replace(/}\s*$/, 'gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }');
     };
@@ -185,25 +251,20 @@ export class SunGlareEffect {
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera,
     sources: ReadonlyMap<THREE.Mesh, SunVisual>, strength = 1, bodies?: Iterable<BodyMesh>): void {
     this.renderer.getDrawingBufferSize(this.size);
-    const visible = [...sources].filter(([mesh, visual]) => {
-      if (!mesh.visible || !mesh.parent?.visible) return false;
-      mesh.getWorldPosition(this.projected).applyMatrix4(camera.matrixWorldInverse);
-      if (this.projected.z >= 0) return false;
-      this.projected.applyMatrix4(camera.projectionMatrix);
-      const halo = visual.diameterPixels / 2 + 60;
-      return Math.abs(this.projected.x) < 1 + 2 * halo / this.size.x &&
-        Math.abs(this.projected.y) < 1 + 2 * halo / this.size.y;
-    });
+    const visible = [...sources].filter(([mesh, visual]) => this.isVisible(mesh, visual, camera, strength));
     if (visible.length === 0) return;
-    if (this.target.width !== this.size.x || this.target.height !== this.size.y) {
-      this.target.setSize(this.size.x, this.size.y);
-      this.previousBounds.delete(this.target);
-    }
-    for (const target of this.blurTargets) {
+    const drawHalo = strength > 0 && visible.some(([, visual]) => visual.uniforms.resolvedWeight.value > 0);
+    if (drawHalo) {
+      if (this.target.width !== this.size.x || this.target.height !== this.size.y) {
+        this.target.setSize(this.size.x, this.size.y);
+        this.previousBounds.delete(this.target);
+      }
       const width = Math.ceil(this.size.x / 2), height = Math.ceil(this.size.y / 2);
-      if (target.width !== width || target.height !== height) {
-        target.setSize(width, height);
-        this.previousBounds.delete(target);
+      for (const target of this.blurTargets) {
+        if (target.width !== width || target.height !== height) {
+          target.setSize(width, height);
+          this.previousBounds.delete(target);
+        }
       }
     }
     const savedTarget = this.renderer.getRenderTarget();
@@ -257,7 +318,7 @@ export class SunGlareEffect {
       if (!this.overlapsSource(mesh, visible, camera, matrix)) continue;
       const material = modelOccluders.has(mesh) ? this.maskMaterial(this.dark) : (this.capturedFrame || this.hasDisplacement(mesh))
         ? (Array.isArray(mesh.material) ? mesh.material.map(m => this.maskMaterial(m)) : this.maskMaterial(mesh.material))
-        : this.dark;
+        : this.maskMaterial(this.dark);
       const proxy = this.proxyFor(mesh, material);
       proxy.matrix.copy(matrix);
       proxy.matrixWorld.copy(matrix);
@@ -270,22 +331,13 @@ export class SunGlareEffect {
       }
     }
     for (const [mesh] of visible) this.sourceScene.add(this.proxyFor(mesh, mesh.material));
-    const bounds = new THREE.Vector4(Infinity, Infinity, -Infinity, -Infinity);
-    for (const [mesh, solar] of visible) {
-      mesh.getWorldPosition(this.projected).project(camera);
-      const x = (this.projected.x + 1) * this.size.x / 2;
-      const y = (this.projected.y + 1) * this.size.y / 2;
-      const halo = solar.diameterPixels / 2 + 60;
-      bounds.x = Math.min(bounds.x, Math.max(0, Math.floor(x - halo)));
-      bounds.y = Math.min(bounds.y, Math.max(0, Math.floor(y - halo)));
-      bounds.z = Math.max(bounds.z, Math.min(this.size.x, Math.ceil(x + halo)));
-      bounds.w = Math.max(bounds.w, Math.min(this.size.y, Math.ceil(y + halo)));
-    }
+    const savedBlending = visible.map(([, visual]) => visual.material.blending);
     try {
       for (const [source, visual] of visible) {
         visual.uniforms.sourcePass.value = true;
+        visual.material.blending = THREE.NoBlending;
         visual.uniforms.occluderCount.value = 0;
-        if (visual.uniforms.sourceScale.value <= 1) continue;
+        if (visual.uniforms.resolvedWeight.value === 1) continue;
         const sourceCenter = source.getWorldPosition(new THREE.Vector3());
         const toSource = sourceCenter.clone().sub(camera.position);
         const distance = toSource.length();
@@ -310,17 +362,51 @@ export class SunGlareEffect {
       // Production creates SunVisual only for the canonical body named Sun.
       // Other catalog stars use generic emissive/bloom materials. Generalizing
       // this pass to multiple SunVisuals requires per-source mask transforms.
-      const [source, visual] = visible[0];
-      source.getWorldPosition(this.projected).project(camera);
-      this.opticalCenter.value.set(this.projected.x, this.projected.y);
-      this.opticalScale.value = visual.uniforms.sourceScale.value;
       camera.layers.enableAll();
       this.renderer.autoClear = false;
       this.renderer.setClearColor(0, 0);
-      this.prepareRegion(this.target, bounds);
-      this.renderer.render(this.sourceScene, camera);
+      if (drawHalo) {
+        const bounds = new THREE.Vector4(Infinity, Infinity, -Infinity, -Infinity);
+        this.sourceProjection.value.identity();
+        for (const [mesh, visual] of visible) {
+          visual.uniforms.sourceProjection.value.identity();
+          this.projectCenter(mesh, visual, camera);
+          const x = (this.projected.x + 1) * this.size.x / 2;
+          const y = (this.projected.y + 1) * this.size.y / 2;
+          const halo = visual.diameterPixels / 2 + 60;
+          bounds.x = Math.min(bounds.x, Math.max(0, Math.floor(x - halo)));
+          bounds.y = Math.min(bounds.y, Math.max(0, Math.floor(y - halo)));
+          bounds.z = Math.max(bounds.z, Math.min(this.size.x, Math.ceil(x + halo)));
+          bounds.w = Math.max(bounds.w, Math.min(this.size.y, Math.ceil(y + halo)));
+        }
+        this.prepareRegion(this.target, bounds);
+        this.renderer.render(this.sourceScene, camera);
+      }
+      const [source, visual] = visible[0];
+      if (visual.uniforms.resolvedWeight.value < 1) {
+        this.projectCenter(source, visual, camera);
+        const { x, y } = visual.radialDirection;
+        // Map the projected ellipse to a centered 8 px disk in the 10 px target.
+        // Keep clip Z and W, so the original depth ordering and interpolation
+        // also apply to displaced terrain and atmospheric transmission.
+        const scale = SOLAR_OPTICAL_FOOTPRINT / CORE_TARGET_SIZE;
+        const a = x * this.size.x * scale / visual.diameterPixels;
+        const b = y * this.size.y * scale / visual.diameterPixels;
+        const c = -y * this.size.x * scale / visual.minorDiameterPixels;
+        const d = x * this.size.y * scale / visual.minorDiameterPixels;
+        const center = this.projected;
+        this.sourceProjection.value.set(a, b, -a * center.x - b * center.y,
+          c, d, -c * center.x - d * center.y, 0, 0, 1);
+        visual.uniforms.sourceProjection.value.copy(this.sourceProjection.value);
+        this.renderer.setRenderTarget(this.coreTarget);
+        this.renderer.clear();
+        this.renderer.render(this.sourceScene, camera);
+      }
     } finally {
-      for (const [, visual] of sources) visual.uniforms.sourcePass.value = false;
+      for (const [index, [, visual]] of visible.entries()) {
+        visual.uniforms.sourcePass.value = false;
+        visual.material.blending = savedBlending[index];
+      }
       camera.layers.mask = savedMask;
       this.renderer.setRenderTarget(savedTarget);
       this.renderer.setClearColor(savedClear, savedAlpha);
@@ -329,22 +415,20 @@ export class SunGlareEffect {
     try {
       this.renderer.autoClear = false;
       const u = this.quad.material.uniforms;
-      u.strength.value = strength;
       for (const [mesh, visual] of visible) {
-        mesh.getWorldPosition(this.projected);
-        this.projected.applyMatrix4(camera.matrixWorldInverse);
-        if (this.projected.z >= 0) continue;
-        this.projected.applyMatrix4(camera.projectionMatrix);
+        this.projectCenter(mesh, visual, camera);
         const disk = visual.diameterPixels / 2;
         const sigma = THREE.MathUtils.clamp(disk * 0.12, 1.5, 6);
         const halo = disk + sigma * 10;
         u.sourceCenter.value.set((this.projected.x + 1) / 2, (this.projected.y + 1) / 2);
-        const sourceRadius = Math.max(1, disk);
-        u.sourceRadius.value.set(sourceRadius / this.size.x, sourceRadius / this.size.y);
+        u.sourceRadii.value.set(disk, visual.minorDiameterPixels / 2);
+        u.radialDirection.value.copy(visual.radialDirection);
+        u.uSolarExposure.value = visual.uniforms.uSolarExposure.value;
         u.quadCenter.value.set(this.projected.x, this.projected.y);
         u.quadSize.value.set(halo * 2 / this.size.x, halo * 2 / this.size.y);
         u.haloRadius.value = halo;
         u.unresolved.value = 1 - visual.uniforms.resolvedWeight.value;
+        u.strength.value = strength * visual.uniforms.resolvedWeight.value;
         this.renderer.setClearColor(0, 0);
         const blur = this.blurQuad.material.uniforms;
         const drawBlur = (target: THREE.WebGLRenderTarget) => {
@@ -359,15 +443,16 @@ export class SunGlareEffect {
           this.prepareRegion(target, new THREE.Vector4(left, bottom, right, top));
           this.renderer.render(this.blurScene, this.camera);
         };
-        for (const [width, target] of [[sigma, this.blurTargets[1]], [sigma * 3, this.blurTargets[2]]] as const) {
-          blur.source.value = this.target.texture;
-          blur.stepUV.value.set(width / this.size.x, 0);
-          drawBlur(this.blurTargets[0]);
-          blur.source.value = this.blurTargets[0].texture;
-          blur.stepUV.value.set(0, width / this.size.y);
-          drawBlur(target);
+        if (u.strength.value > 0) {
+          for (const [width, target] of [[sigma, this.blurTargets[1]], [sigma * 3, this.blurTargets[2]]] as const) {
+            blur.source.value = this.target.texture;
+            blur.stepUV.value.set(width / this.size.x, 0);
+            drawBlur(this.blurTargets[0]);
+            blur.source.value = this.blurTargets[0].texture;
+            blur.stepUV.value.set(0, width / this.size.y);
+            drawBlur(target);
+          }
         }
-        // Only the unresolved point needs total flux, rather than a spatial image.
         if (u.unresolved.value > 0) {
           u.resolveSignal.value = true;
           u.source.value = this.target.texture;
@@ -391,6 +476,25 @@ export class SunGlareEffect {
     }
   }
 
+  private projectCenter(mesh: THREE.Mesh, visual: SunVisual, camera: THREE.PerspectiveCamera): void {
+    mesh.getWorldPosition(this.projected).project(camera);
+    this.projected.x += 2 * visual.silhouetteOffsetPixels.x / this.size.x;
+    this.projected.y += 2 * visual.silhouetteOffsetPixels.y / this.size.y;
+  }
+
+  private isVisible(mesh: THREE.Mesh, visual: SunVisual, camera: THREE.PerspectiveCamera, strength: number): boolean {
+    if (!mesh.visible || !mesh.parent?.visible || visual.diameterPixels <= 0 ||
+        (strength === 0 && visual.uniforms.resolvedWeight.value === 1)) return false;
+    mesh.getWorldPosition(this.projected).applyMatrix4(camera.matrixWorldInverse);
+    if (this.projected.z >= 0) return false;
+    this.projectCenter(mesh, visual, camera);
+    const disk = visual.diameterPixels / 2;
+    const halo = disk + (strength > 0 && visual.uniforms.resolvedWeight.value > 0
+      ? THREE.MathUtils.clamp(disk * 0.12, 1.5, 6) * 10 : 8);
+    return Math.abs(this.projected.x) < 1 + 2 * halo / this.size.x &&
+      Math.abs(this.projected.y) < 1 + 2 * halo / this.size.y;
+  }
+
   private proxyFor(mesh: THREE.Mesh, material: THREE.Material | THREE.Material[]): THREE.Mesh {
     let proxy = this.proxies.get(mesh);
     if (!proxy) {
@@ -407,11 +511,12 @@ export class SunGlareEffect {
     return proxy;
   }
 
-  private overlapsSource(mesh: THREE.Mesh, sources: Array<[THREE.Mesh, SunVisual]>, camera: THREE.PerspectiveCamera, matrix = mesh.matrixWorld): boolean {
+  private overlapsSource(mesh: THREE.Mesh, sources: Array<[THREE.Mesh, SunVisual]>, camera: THREE.PerspectiveCamera,
+    matrix = mesh.matrixWorld, cameraPosition = camera.position): boolean {
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
     const sphere = mesh.geometry.boundingSphere;
     if (!sphere) return false;
-    const offset = sphere.center.clone().applyMatrix4(matrix).sub(camera.position);
+    const offset = sphere.center.clone().applyMatrix4(matrix).sub(cameraPosition);
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     let displacement = 0;
     for (const material of materials) {
@@ -423,13 +528,13 @@ export class SunGlareEffect {
     }
     const radius = (sphere.radius + displacement) * matrix.getMaxScaleOnAxis();
     return sources.some(([source, visual]) => {
-      const direction = source.getWorldPosition(new THREE.Vector3()).sub(camera.position);
+      const direction = source.getWorldPosition(new THREE.Vector3()).sub(cameraPosition);
       const distance = direction.length();
       if (distance === 0) return false;
       direction.divideScalar(distance);
       const along = offset.dot(direction);
-      const cone = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) *
-        Math.max(2, visual.diameterPixels) / this.size.y;
+      const cone = Math.max(SOLAR_OPTICAL_FOOTPRINT, visual.diameterPixels) /
+        (camera.projectionMatrix.elements[5] * this.size.y);
       const margin = radius + Math.max(0, along) * cone;
       return along + radius > 0 && along - radius < distance &&
         offset.lengthSq() - along * along < margin * margin;
@@ -458,6 +563,13 @@ export class SunGlareEffect {
     this.previousBounds.set(target, bounds.clone());
   }
 
+  releaseHaloTargets(): void {
+    for (const target of [this.target, ...this.blurTargets]) {
+      target.dispose();
+      this.previousBounds.delete(target);
+    }
+  }
+
   dispose(): void {
     this.proxies.clear();
     this.frameOccluders.clear();
@@ -466,6 +578,7 @@ export class SunGlareEffect {
     this.sourceScene.clear();
     this.previousBounds.clear();
     this.target.dispose();
+    this.coreTarget.dispose();
     this.signalTarget.dispose();
     for (const target of this.blurTargets) target.dispose();
     this.blurQuad.geometry.dispose();

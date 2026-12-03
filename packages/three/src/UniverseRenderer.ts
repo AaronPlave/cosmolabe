@@ -1,3 +1,4 @@
+import { SouthPolarRasterLayer } from './surface/SouthPolarRasterLayer.js';
 import { datumRadiusAtLat } from './TerrainSampler.js';
 import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 import * as THREE from 'three';
@@ -73,6 +74,7 @@ import { TimeController } from './controls/TimeController.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
+import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
@@ -87,13 +89,13 @@ import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
 import type { PlaceAnchor } from './geographic/PlaceSurface.js';
 import { tileFade } from './geographic/TileFade.js';
+import { EntityOcclusion } from './EntityOcclusion.js';
 
 // Reusable temporaries for clampCameraAboveSurfaces (avoid per-frame allocation)
 const _clampTmpVec = /* @__PURE__ */ new THREE.Vector3();
 const _clampTmpVec2 = /* @__PURE__ */ new THREE.Vector3();
 const _clampTmpQuat = /* @__PURE__ */ new THREE.Quaternion();
 const _tmpRingNormal = /* @__PURE__ */ new THREE.Vector3();
-const _tmpGlyphRay = /* @__PURE__ */ new THREE.Vector3();
 const _NAN3: [number, number, number] = [NaN, NaN, NaN];
 
 /** @deprecated Prefer `pickScene(x, y, 'probe')` and its `SurfacePoint`. */
@@ -345,6 +347,7 @@ export class UniverseRenderer {
   private readonly spatialScene = new THREE.Scene();
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
+  readonly surfaceRasters: SouthPolarRasterLayer;
   readonly placeNames: PlaceNames;
   private hoveredGeographicFeature: GeographicFeatureRef | null = null;
   private lastGeographicHoverMs = -Infinity;
@@ -360,6 +363,7 @@ export class UniverseRenderer {
   private readonly overlaySurfaceDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false });
   private readonly siteForegroundDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false, clipAtDistance: true });
   private readonly bodyMeshes = new Map<string, BodyMesh>();
+  readonly runtimeImagery = new RuntimeImagery(body => this.getBodyMesh(body)?.runtimeImageryTarget);
   private readonly trajectoryLines = new Map<string, TrajectoryLine>();
   private readonly trajectoryPlotFrames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
   private readonly sensorFrustums = new Map<string, SensorFrustum>();
@@ -449,6 +453,7 @@ export class UniverseRenderer {
   /** The last pin occlusion cast (`_pinOccluded`) and what it was cast for. */
   /** BVH line of sight for overlays (`projectGeographicPositions` with `occlusion`). */
   private readonly overlayOcclusion = new ContourOcclusion();
+  private readonly entityOcclusion = new EntityOcclusion(body => this.drawnSurfaceMeshes(body));
   private readonly _pinOcclusion = {
     point: null as SurfacePoint | null,
     view: new THREE.Matrix4(),
@@ -639,6 +644,7 @@ export class UniverseRenderer {
       name => this.bodyMeshes.get(name)?.axesLengthKm(),
     );
     this.spatialRelationships.attach(this.spatialScene);
+    this.surfaceRasters = new SouthPolarRasterLayer(universe, this.scaleFactor);
     this.geographicVectors = new GeographicVectorLayer(universe, this.scaleFactor, (feature) => this.events.emit('geographic:select', feature));
     this.placeNames = new PlaceNames(universe, this.labelContainer);
     this.geographicStatus = document.createElement('div');
@@ -1295,6 +1301,8 @@ export class UniverseRenderer {
     this.applyReservedRects();
     // Update labels
     const bodyMeshArr = Array.from(this.bodyMeshes.values());
+    this.entityOcclusion.beginFrame();
+    const anchorVisibility = (body: BodyMesh) => this.entityOcclusion.visibility(body, this.camera, bodyMeshArr);
     if (this.labelManager) {
       this.labelManager.setTrackedName(this.cameraController.trackedBody?.body.name ?? null);
       const buffer = this.renderer.getDrawingBufferSize(this._labelBufferSize);
@@ -1303,14 +1311,14 @@ export class UniverseRenderer {
         this.camera,
         { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
+        anchorVisibility,
       );
 
       // Apply occlusion fade to sensor frustum labels
       const camPos = this.camera.position;
       for (const sf of this.sensorFrustums.values()) {
-        const dist = sf.position.distanceTo(camPos);
         this.labelManager.applyOcclusionFade(
-          sf.labelSprite, sf.position, dist, bodyMeshArr, camPos,
+          sf.labelSprite, sf.position, sf.position.distanceTo(camPos), bodyMeshArr, camPos,
         );
       }
     }
@@ -1318,7 +1326,6 @@ export class UniverseRenderer {
     // Position glyphs use the final camera. Only optional markers follow label layout.
     {
       const buffer = this.renderer.getDrawingBufferSize(this._labelBufferSize);
-      this._terrainOccluders = null;
       this.positionGlyphs.update(bodyMeshArr, this.camera, {
         viewport: { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         device: { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
@@ -1327,10 +1334,7 @@ export class UniverseRenderer {
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
         hoveredName: this._hoveredBody,
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
-        pointOcclusion: (bm) => LabelManager.anchorOcclusion(
-          bm.position, bm.position.distanceTo(this.camera.position), bodyMeshArr, this.camera.position, bm,
-        ),
-        terrainOccluded: (bm) => this._glyphTerrainOccluded(bm),
+        anchorVisibility,
       });
     }
 
@@ -1338,12 +1342,18 @@ export class UniverseRenderer {
     // transmittance LUT/profile as the visible atmosphere shell.
     const bufferHeight = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
     const atmospheres = [...this.atmosphereMeshes.values()].map(entry => entry.atm);
+    const showOptics = !(this.instrumentView?.active && this.instrumentView.fullScreen);
+    const solarHaloStrength = this.bloomEffect?.enabled ? this.bloomEffect.strength / 0.8 : 0;
+    let drawSolarOptics = false;
     for (const [mesh, solar] of this.solarSources) {
       const center = mesh.getWorldPosition(new THREE.Vector3());
       const owner = mesh.parent as BodyMesh;
       solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.fixedSolarExposure());
       solar.selectAtmosphere(this.camera, center, atmospheres);
-      if (!this.bloomEffect?.enabled) solar.uniforms.resolvedWeight.value = 1;
+      if (!showOptics) solar.uniforms.resolvedWeight.value = 1;
+      if (showOptics && mesh.visible && (solarHaloStrength > 0 || solar.uniforms.resolvedWeight.value < 1)) {
+        drawSolarOptics = true;
+      }
     }
 
     // Event span strokes are fat lines whose shader trims segments behind the
@@ -1397,13 +1407,14 @@ export class UniverseRenderer {
     }
 
     // --- Multi-pass rendering ---
+    this.surfaceRasters.begin();
     this.geographicVectors.begin();
     this.renderer.autoClear = false;
     this._renderDebugFrame++;
 
-    if (this.bloomEffect?.enabled && this.solarSources.size > 0) {
+    if (drawSolarOptics) {
       this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-      this.sunGlareEffect.beginFrame();
+      drawSolarOptics = this.sunGlareEffect.beginFrame(this.camera, this.solarSources, solarHaloStrength);
     }
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
@@ -1413,9 +1424,10 @@ export class UniverseRenderer {
     this.renderer.clear(true, true, true);
     this.renderer.render(this.scene, this.camera);
 
+    this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values());
     this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values());
 
-    if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.scene);
+    if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.scene, this.camera);
 
     // Solar disks apply transmission before exposure, after atmosphere shells.
     // Keep Pass 1's opaque depth so foreground planets still mask the disk.
@@ -1525,8 +1537,9 @@ export class UniverseRenderer {
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
+        this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.tileScene, savedPos);
+        if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
 
         // Restore camera
         this.camera.position.copy(savedPos);
@@ -1540,6 +1553,7 @@ export class UniverseRenderer {
       }
     }
 
+    this.surfaceRasters.end();
     this.geographicVectors.end();
     const vectorText = geographicStatusText(this.geographicVectors.diagnostics.length);
     if (this.geographicStatus.textContent !== vectorText) {
@@ -1648,14 +1662,10 @@ export class UniverseRenderer {
     this._eventObservedEt = et;
     this._eventObservedView = this.viewObservationSignature();
 
-    // Bloom / Sun glare overlay — additive composite of BLOOM_LAYER objects.
-    // Skip when an instrument PiP fully covers the canvas.
-    if (this.bloomEffect && !(this.instrumentView?.active && this.instrumentView.fullScreen)) {
-      this.bloomEffect.render();
-      if (this.bloomEffect.enabled) {
-        this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-        this.sunGlareEffect.render(this.scene, this.camera, this.solarSources, this.bloomEffect.strength / 0.8, this.bodyMeshes.values());
-      }
+    // The unresolved photosphere is visible with or without the optional halo.
+    if (showOptics) this.bloomEffect?.render();
+    if (drawSolarOptics) {
+      this.sunGlareEffect?.render(this.scene, this.camera, this.solarSources, solarHaloStrength, this.bodyMeshes.values());
     }
 
     // Plugins — after render
@@ -1896,6 +1906,7 @@ export class UniverseRenderer {
    * Pass `{ enabled: true }` to lazily construct it on first call.
    */
   setBloom(config: BloomConfig): void {
+    if (config.enabled === false) this.sunGlareEffect?.releaseHaloTargets();
     if (config.enabled && !this.bloomEffect) {
       const canvas = this.renderer.domElement;
       this.bloomEffect = new BloomEffect(
@@ -4184,6 +4195,7 @@ export class UniverseRenderer {
   }
 
   dispose(): void {
+    this.runtimeImagery.dispose();
     this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
     this.renderer.domElement.removeEventListener('dblclick', this._onDblClick);
@@ -4196,6 +4208,7 @@ export class UniverseRenderer {
     if (this._hoverPickTimer) clearTimeout(this._hoverPickTimer);
     this.timeController.dispose();
     this.cameraController.dispose();
+    this.surfaceRasters.dispose();
     this.geographicVectors.dispose();
     for (const bm of this.bodyMeshes.values()) bm.dispose();
     for (const [, { ring }] of this.ringMeshes) ring.dispose();
@@ -5251,46 +5264,6 @@ export class UniverseRenderer {
       }
     }
     return { meshTargets, terrainOwner };
-  }
-
-  private _terrainOccluders: THREE.Object3D[] | null = null;
-
-  /**
-   * Whether streamed terrain or reconstructed (DSK) plates hide an entity's
-   * anchor from the camera. Bodies' globes are handled analytically by the
-   * label occlusion fade; this covers relief that a sphere cannot (a crater rim
-   * in front of a rover). It is asked once per drawn glyph per frame, about the
-   * anchor only, so the whole symbol is shown or hidden together. Hits within a
-   * few pixels (or a small fraction of the range) of the anchor itself are not
-   * occluders, so an asset standing on terrain is not hidden by it.
-   */
-  private _glyphTerrainOccluded(bm: BodyMesh): boolean {
-    const ray = this._dblClickRaycaster;
-    if (!ray) return false;
-    if (!this._terrainOccluders) {
-      const targets: THREE.Object3D[] = [];
-      for (const other of this.bodyMeshes.values()) {
-        if (!other.visible) continue;
-        targets.push(...other.getDskMeshes());
-        const terrain = other.terrainTileGroup;
-        if (terrain && terrain.visible) targets.push(terrain);
-      }
-      this._terrainOccluders = targets;
-    }
-    if (this._terrainOccluders.length === 0) return false;
-    const origin = this.camera.position;
-    const toBody = _tmpGlyphRay.copy(bm.position).sub(origin);
-    const dist = toBody.length();
-    if (!(dist > 0)) return false;
-    const halfFovTan = Math.tan((this.camera.fov * Math.PI / 180) / 2);
-    const worldPerPx = (2 * dist * halfFovTan) / Math.max(1, this.renderer.domElement.clientHeight);
-    const savedNear = ray.near, savedFar = ray.far;
-    ray.set(origin, toBody.divideScalar(dist));
-    ray.near = 0;
-    ray.far = Math.max(0, dist - Math.max(8 * worldPerPx, 0.02 * dist));
-    const hit = ray.intersectObjects(this._terrainOccluders, true).length > 0;
-    ray.near = savedNear; ray.far = savedFar;
-    return hit;
   }
 
   private _discoverBodyMesh(ndcX: number, ndcY: number): string | null {

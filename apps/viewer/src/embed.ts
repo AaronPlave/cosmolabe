@@ -138,6 +138,12 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
     });
     undo.push(offCoverage, () => clearTimeout(revisionTimer));
 
+    const offImagery = onViewerEvent('load', () => {
+      const imagery = getRenderer()?.runtimeImagery;
+      if (imagery && !imagery.listProviders().length) for (const provider of options.imageryProviders ?? []) imagery.register(provider);
+    });
+    undo.push(offImagery);
+
     workspace.embedded = true;
     workspace.ui = { ...EMBED_DEFAULT_UI, ...options.ui };
     setHostAskTransport(options.ask?.transport ?? null, options.capabilities, options.ask?.toolMode);
@@ -237,6 +243,7 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
         for (const off of [...subscriptions]) off();
         offFocus();
         offCoverage();
+        offImagery();
         manager.dispose();
         // The scene first — renderer, WebGL context, workers, SPICE — then the
         // component tree, then every store back to its initial state, and the
