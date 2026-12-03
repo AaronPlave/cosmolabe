@@ -40,7 +40,10 @@ export default defineConfig({
     target: 'es2022',
     assetsInlineLimit: 0,
     rollupOptions: {
-      input: { cosmolabe: path.resolve(__dirname, 'src/embed.ts') },
+      input: {
+        cosmolabe: path.resolve(__dirname, 'src/embed.ts'),
+        'imagery-providers': path.resolve(__dirname, 'src/imagery-providers/index.ts'),
+      },
       preserveEntrySignatures: 'strict',
       output: {
         format: 'es',

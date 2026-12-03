@@ -102,7 +102,7 @@
   const failureLabel = (load: GeographicLayerLoad) => load.id || load.source.identity || 'Unnamed layer';
 </script>
 
-<InstrumentPanel key="layers" title="Surface layers" width={340} onClose={close}>
+<InstrumentPanel key="layers" title="Surface layers" width={340} fill={view.kind === 'imagery-browser' && !edits.form && vs.assetsReady} onClose={close}>
   {#if edits.deleted}
     <div class="deleted ui-meta" role="status">
       <span>Deleted “{edits.deleted.name}”.</span>
@@ -125,7 +125,7 @@
         <ImageryLayersSection bodyName={body} startOpen />
       {/if}
       {#if view.kind === 'imagery-browser' || lastBrowserBody === body}
-        <div hidden={view.kind !== 'imagery-browser'}>
+        <div class="imagery-browser-slot" hidden={view.kind !== 'imagery-browser'}>
           <AddImagery {body} frame={getRenderer()?.getBodyMesh(body)?.bodyFixedFrame ?? ''}
             active={view.kind === 'imagery-browser'} onback={() => openImagery(body)} />
         </div>
@@ -264,6 +264,8 @@
 </InstrumentPanel>
 
 <style>
+  .imagery-browser-slot:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+
   .deleted { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding: 4px 8px;
     border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-surface-2); color: var(--color-text-secondary); }
   .undo { border: none; background: none; padding: 0; color: var(--color-text-primary); text-decoration: underline; cursor: pointer; }

@@ -3,7 +3,7 @@
  * public API without the Svelte implementation behind it. `embed.ts` checks
  * that its `mountCosmolabe` matches the signature declared here.
  */
-import type { ActivityConflict, CosmolabeViewer, ImageryProvider, MountOptions } from './embed-api';
+import type { ActivityConflict, CosmolabeViewer, MountOptions } from './embed-api';
 
 export type * from './embed-api';
 
@@ -13,11 +13,6 @@ export type * from './embed-api';
  * rejects; mount again after `dispose()`.
  */
 export declare function mountCosmolabe(container: HTMLElement, options?: MountOptions): Promise<CosmolabeViewer>;
-
-/** Optional providers for `MountOptions.imageryProviders`. */
-export declare function createTrekImageryProvider(): ImageryProvider;
-export declare function createCtxImageryProvider(): ImageryProvider;
-export declare function createGibsImageryProvider(): ImageryProvider;
 
 /**
  * `loadCatalog` rejects with this when the scene loaded but some host owners'

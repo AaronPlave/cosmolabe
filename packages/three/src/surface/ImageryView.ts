@@ -1,5 +1,5 @@
 import { Box3, Frustum, Matrix4, Quaternion, Vector3, type Camera } from 'three';
-import type { ImageryBounds } from '@cosmolabe/control';
+import type { ImageryBounds, PlanetaryWmtsRegistration } from '@cosmolabe/control';
 import type { BodyMesh } from '../BodyMesh.js';
 import { cubeBlockOverlapsBounds } from '../CubeImageryLayer.js';
 import { blockBoundingBox, boxBeyondHorizon, type ImageryAddress, type Vec3 } from './CubeImagery.js';
@@ -7,8 +7,14 @@ import type { CubeFace } from './CubeSphere.js';
 
 const faces: CubeFace[] = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
 
+export interface ImageryViewSnapshot {
+  eye: Vector3;
+  sidePlanes: number[];
+  overlaps(bounds: ImageryBounds, latitude?: PlanetaryWmtsRegistration['latitudeConvention']): boolean;
+}
+
 /** Capture the main camera's approximate footprint on the body's reference surface. */
-export function imageryInView(body: BodyMesh, camera: Camera): ((bounds: ImageryBounds) => boolean) | null {
+export function imageryInView(body: BodyMesh, camera: Camera, previous?: ImageryViewSnapshot | null): ImageryViewSnapshot | null {
   const radii = body.body.radii;
   if (!body.visible || !radii?.every(radius => Number.isFinite(radius) && radius > 0)) return null;
   const innerRadius = Math.min(...radii), outerRadius = Math.max(...radii);
@@ -25,6 +31,11 @@ export function imageryInView(body: BodyMesh, camera: Camera): ((bounds: Imagery
   frustum.planes[4].constant = frustum.planes[5].constant = Infinity;
   const reach = Math.max(outerRadius / 4096, localEye.length() - outerRadius);
   const depth = Math.min(12, Math.max(5, Math.ceil(Math.log2(outerRadius / reach)) + 5));
+  const sidePlanes = frustum.planes.slice(0, 4).flatMap(plane => plane.normal.toArray());
+  // Ignore motion much smaller than the current surface footprint. The
+  // comparison stays in body-fixed axes even while simulation time runs.
+  if (previous && previous.eye.distanceTo(localEye) < reach * 0.01
+    && sidePlanes.every((value, index) => Math.abs(value - previous.sidePlanes[index]) < 0.002)) return previous;
   const radiiRange = [innerRadius, outerRadius] as const;
   const box = new Box3();
   // Refine only the blocks that could overlap the product. A budget shared
@@ -49,5 +60,8 @@ export function imageryInView(body: BodyMesh, camera: Camera): ((bounds: Imagery
   // Use the maximum ellipsoid latitude difference to keep borderline matches.
   const ratio = (innerRadius / outerRadius) ** 2;
   const pad = Math.asin((1 - ratio) / (1 + ratio)) * (180 / Math.PI);
-  return ([w, s, e, n]) => matches([w, s - pad, e, n + pad]);
+  return { eye: localEye, sidePlanes, overlaps([w, s, e, n], latitude) {
+    const latitudePad = latitude === 'planetocentric' ? 0 : pad;
+    return matches([w, Math.max(-90, s - latitudePad), e, Math.min(90, n + latitudePad)]);
+  } };
 }

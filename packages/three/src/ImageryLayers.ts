@@ -285,10 +285,15 @@ export function classifyImageryCoverage(bounds: readonly [number, number, number
   const fullLongitude = longitudeSpan >= 360 - epsilon;
   const southPole = south <= -90 + epsilon;
   const northPole = north >= 90 - epsilon;
+  // Capabilities rounded through projected grids can miss seams or poles by
+  // fractions of a degree. Keep that tolerance out of the outline geometry.
+  const metadataTolerance = 0.01;
+  const areaFraction = longitudeSpan / 360
+    * (Math.sin(north * Math.PI / 180) - Math.sin(south * Math.PI / 180)) / 2;
   return {
     eastUnwrapped, fullLongitude, southPole, northPole,
-    global: fullLongitude && southPole && northPole,
-    nearGlobal: fullLongitude && north - south >= 170 - epsilon,
+    global: longitudeSpan >= 360 - metadataTolerance && south <= -90 + metadataTolerance && north >= 90 - metadataTolerance,
+    nearGlobal: areaFraction >= 0.9,
     // Overhead framing and centre markers are useful for a localized product.
     localized: longitudeSpan < 180 - epsilon && north - south < 150 - epsilon,
   };

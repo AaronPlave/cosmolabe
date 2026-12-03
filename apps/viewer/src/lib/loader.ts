@@ -63,6 +63,7 @@ import { stopHero, resizeHero } from './hero';
 import { prepareGeographicCatalogs, type PreparedGeographicCatalog } from './geographic-loading';
 import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './local-files';
 import { workspace } from './workspace.svelte';
+import { installMissionPlugins, type MissionPluginRegistration } from '@cosmolabe/three';
 import { installBuiltInMissionPlugins } from './mission-plugins';
 
 /**
@@ -73,6 +74,7 @@ import { installBuiltInMissionPlugins } from './mission-plugins';
 export interface SceneHooks {
   cspiceWasmUrl?: string;
   starsUrl?: string;
+  rendererPlugins?: readonly MissionPluginRegistration[];
   universeOptions?: Pick<UniverseOptions, 'trajectoryFactories' | 'rotationFactories'>;
   /** Called with each scene's universe once its catalogs are loaded, and with null when it goes. */
   bindUniverse?(universe: Universe | null): void;
@@ -700,6 +702,7 @@ function initScene(
   renderer.use(new OrbitalInfoPlugin());
   // Trusted built-in mission plugins that apply to this scene (host-owned; see mission-plugins.ts).
   installBuiltInMissionPlugins(renderer, universe);
+  if (hooks.rendererPlugins) installMissionPlugins(renderer, universe, hooks.rendererPlugins);
 
   // Double-click a body → select it for the info panel and fly there: the
   // same "go to this body" the body browser and the palette mean, through the

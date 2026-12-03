@@ -107,9 +107,9 @@ On a narrow window the panel is the shell's bottom sheet. It shows one view at a
 
 ## Imagery browsing
 
-The body’s imagery stack opens **Add imagery** in the same panel. Provider, search and coverage filters stay in the browser. **In current view** takes a camera snapshot, and **Update view** uses the latest view. Results arrive as the source pages are checked. Dated subsets and incomplete searches are identified in the list.
+The body’s imagery stack opens **Add imagery** in the same panel. Provider, search and coverage filters stay in the browser. **In current view** follows the camera over the current body and filters already fetched metadata. **Saved polygon bounds** uses a fixed extent from an imported or drawn polygon. Open Draw to create one, then choose it in the browser. Results arrive as the source pages are checked. A disclosure identifies saved catalogs, and searches that end early are marked incomplete.
 
-Focus or hover a regional product to show its advertised bounds on the globe. Opening its details keeps that coverage visible and offers **Go to coverage** when the footprint can be framed. Camera controls remain available while browsing. Adding a layer leaves the browser open. The breadcrumb returns to the body’s stack for opacity, order, visibility and removal. Returning from product details restores the list position and selection.
+Focus or hover a regional product to show its advertised bounds on the globe. Opening its details keeps that coverage visible and offers **Go to coverage** when the footprint can be framed. Camera controls remain available while browsing. Add or remove an overlay from the row or product details and keep browsing. The breadcrumb returns to the body’s stack for opacity, order, and visibility. Returning from product details restores the list position and selection.
 
 ## Acceptance scenarios: action counts
 

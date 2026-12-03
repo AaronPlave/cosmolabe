@@ -115,6 +115,8 @@ async function snapshot(body: string) {
   return { date: index.date, docs: Object.hasOwn(bodies, body) ? bodies[body] : [] };
 }
 
+export const trekSupportsBody = (body: string) => LIVE.has(body.toLowerCase()) || SNAPSHOT_BODIES.has(body.toLowerCase());
+
 export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
   const generations = new Map<string, number>();
   const refreshedServices = new Map<string, number>();
@@ -122,7 +124,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
   return {
     id: 'nasa-trek',
     label: 'NASA Solar System Treks',
-    supportsBody: body => LIVE.has(body.toLowerCase()) || SNAPSHOT_BODIES.has(body.toLowerCase()),
+    supportsBody: trekSupportsBody,
     async search({ body, query, limit, offset, refresh, signal }, { frame }) {
       const key = body.toLowerCase();
       const describeForFrame = (doc: Record<string, unknown>, path?: string, date?: string) => {

@@ -204,7 +204,7 @@ export {
 export type { CubeImageryManifest, ImageryAddress, ImageryBlock } from './surface/CubeImagery.js';
 export { CubeImageryLayer } from './CubeImageryLayer.js';
 export type { CubeImageryConfig, CubeImageryStats, CubeImageryDebug } from './CubeImageryLayer.js';
-export { imageryInView } from './surface/ImageryView.js';
+export { imageryInView, type ImageryViewSnapshot } from './surface/ImageryView.js';
 export { geographicPositionOnSurface } from './surface/GeographicSurface.js';
 export { placeAnchor } from './geographic/PlaceSurface.js';
 export { GeographicVectorLayer, sameGeographicFeature } from './geographic/GeographicVectorLayer.js';

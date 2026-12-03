@@ -2,13 +2,14 @@
   import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { ImageryCompatibilityError } from '@cosmolabe/control';
-  import type { ImageryBounds, ImageryDiscovery, ImageryDiscoveryPage, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration } from '@cosmolabe/control';
+  import type { ImageryBounds, ImageryDiscovery, ImageryDiscoveryPage, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration, ImageryWmtsGrid } from '@cosmolabe/control';
   import { Button } from '$lib/components/ui/button/index.js';
   import { classifyImageryCoverage } from '@cosmolabe/three';
   import * as Popover from '$lib/components/ui/popover/index.js';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
-  import { ChevronLeft, ChevronRight, Crosshair, Info, Plus, RefreshCw } from 'lucide-svelte';
-  import { addImagery, discoverImagery, imageryViewFilter, listImageryProviders } from '../lib/appearance-control';
+  import { ChevronLeft, ChevronRight, Crosshair, Info, Minus, Plus, RefreshCw } from 'lucide-svelte';
+  import { addImagery, discoverImagery, imageryViewFilter, listImageryProviders, removeImagery } from '../lib/appearance-control';
+  import { imageryRegions } from '../lib/geographic-layers.svelte';
   import { flyToRegion, getRenderer, sceneId, vs } from '../lib/viewer-state.svelte';
 
   let { body, frame, active, onback }: { body: string; frame: string; active: boolean; onback: () => void } = $props();
@@ -25,6 +26,10 @@
   let showIncompatible = $state(false);
   let coverageFilter = $state('all');
   let categoryFilter = $state('all');
+  let spatialScope = $state('all');
+  let regionId = $state('');
+  const regions = $derived(imageryRegions(body));
+  let regionBounds = $state<ImageryBounds | null>(null);
   let viewFilter = $state<ReturnType<typeof imageryViewFilter>>(null);
   let snapshot = $state<ImageryDiscoveryPage['catalog']>();
   const PAGE_SIZE = 40;
@@ -34,6 +39,7 @@
   let incomplete = $state(false);
   let browserRoot = $state<HTMLElement>();
   let listScroll = 0;
+  let requestedProduct: string | undefined;
   let addRequest: AbortController | undefined;
   type Check = { status: 'checking' } | { status: 'checked'; product: ImageryProduct } | { status: 'failed'; message: string };
   const checks = new SvelteMap<string, Check>();
@@ -96,7 +102,8 @@
   let grid = $derived(availableGrids[gridIndex]);
   let format = $state('');
   let selectedChoice = $derived(selected?.choices[choice]);
-  let advertisedCoverage = $derived(grid?.bounds ?? selected?.bounds);
+  let selectedExtent = $derived(selected ? productExtent(selected, grid) : undefined);
+  let advertisedCoverage = $derived(selectedExtent?.bounds);
   let sourceCoverage = $derived(classifyImageryCoverage(advertisedCoverage));
   let registrationRequired = $derived(planetary && !!grid && !grid.registration);
   let assumedFrame = $derived(planetary && !!grid?.registration && !manual && !!frame);
@@ -121,8 +128,10 @@
     return check?.status === 'checked' ? check.product : product;
   }
 
-  function productBounds(product: ImageryProduct) {
-    return product.bounds ?? product.wmtsGrids?.find(grid => !grid.unavailable && grid.bounds)?.bounds ?? null;
+  function productExtent(product: ImageryProduct, chosenGrid?: ImageryWmtsGrid) {
+    const grid = chosenGrid ?? (!product.bounds ? product.wmtsGrids?.find(grid => !grid.unavailable && grid.bounds) : undefined);
+    return { bounds: grid?.bounds ?? product.bounds, latitude: grid?.registration?.latitudeConvention
+      ?? product.details?.latitudeConvention ?? 'geodetic' };
   }
 
   function coverageKind(bounds: ImageryBounds | null) {
@@ -135,29 +144,55 @@
     optical: 'Optical', radar: 'Radar', thermal: 'Thermal', 'rendered-relief': 'Rendered relief', other: 'Other / unknown',
   };
 
+  function resolution(product: ImageryProduct) {
+    if (product.resolutionMeters) return `${Number(product.resolutionMeters.toPrecision(3))} m/px native`;
+    if (!product.choices.length) return '';
+    return `${Number(Math.min(...product.choices.map(choice => choice.finestGridMeters)).toPrecision(3))} m/px grid`;
+  }
+
+  function coverageLabel(bounds: ImageryBounds | null) {
+    const coverage = coverageKind(bounds);
+    return coverage === 'global' ? 'Global / near-global' : coverage === 'regional' ? 'Regional' : 'Coverage unknown';
+  }
+
   function rowSummary(product: ImageryProduct) {
-    const coverage = coverageKind(productBounds(product));
     return [
-      coverage === 'global' ? 'Global / near-global' : coverage === 'regional' ? 'Regional' : 'Coverage unknown',
+      coverageLabel(productExtent(product).bounds),
       product.details?.category ? categoryLabels[product.details.category] : product.details?.productType,
-      product.resolutionMeters ? `${Number(product.resolutionMeters.toPrecision(3))} m/px` : '',
+      resolution(product),
     ].filter(Boolean).join(' · ');
   }
 
-  // Keep a row in place while the user is interacting with it, even if its
-  // background check just found an incompatibility.
-  const spatialMatches = $derived(rows.filter(product => {
-    const bounds = productBounds(product);
-    if (viewFilter && !((bounds && viewFilter(bounds))
-      || product.wmtsGrids?.some(grid => !grid.unavailable && grid.bounds && viewFilter?.(grid.bounds)))) return false;
+  const regionLatitudePad = $derived.by(() => {
+    const radii = getRenderer()?.getBodyMesh(body)?.body.radii;
+    const ratio = radii ? (Math.min(...radii) / Math.max(...radii)) ** 2 : 1;
+    return Math.asin((1 - ratio) / (1 + ratio)) * 180 / Math.PI;
+  });
+
+  function overlapsRegion([w, s, e, n]: ImageryBounds, latitude: ReturnType<typeof productExtent>['latitude'], [rw, rs, re, rn]: ImageryBounds) {
+    // Drawn polygons use geodetic latitude. Include borderline matches when a
+    // product instead advertises bounds in planetocentric latitude.
+    const pad = latitude === 'planetocentric' ? regionLatitudePad : 0;
+    if (n + pad < rs || s - pad > rn) return false;
+    const end = e < w ? e + 360 : e;
+    const regionEnd = re < rw ? re + 360 : re;
+    return [-360, 0, 360].some(shift => end + shift >= rw && w + shift <= regionEnd);
+  }
+
+  const effectiveProducts = $derived(rows.map(product => productWithCheck(product)!));
+  const spatialMatches = $derived(effectiveProducts.filter(product => {
+    const { bounds, latitude } = productExtent(product);
     if (coverageFilter !== 'all' && coverageKind(bounds) !== coverageFilter) return false;
     if (categoryFilter !== 'all' && (product.details?.category ?? 'other') !== categoryFilter) return false;
+    if (spatialScope === 'view') return !!bounds && !!viewFilter?.overlaps(bounds, latitude);
+    if (spatialScope === 'region') return !!bounds && !!regionBounds && overlapsRegion(bounds, latitude, regionBounds);
     return true;
   }));
+  // Keep a newly rejected row in place while the user is interacting with it.
   const matches = $derived(spatialMatches.filter(product => {
     // A planetary grid that needs manual registration is still configurable.
     return showIncompatible || (planetary && product.wmtsGrids?.some(grid => !grid.unavailable && grid.formats.length))
-      || product.id === focused || product.id === hovered || !productWithCheck(product)?.unavailable;
+      || product.id === focused || product.id === hovered || !product.unavailable;
   }));
   const pageStart = $derived(Math.min(offset, Math.max(0, Math.floor((matches.length - 1) / PAGE_SIZE) * PAGE_SIZE)));
   const products = $derived(matches.slice(pageStart, pageStart + PAGE_SIZE));
@@ -170,6 +205,7 @@
   }
 
   function stopChecks() {
+    requestedProduct = undefined;
     checksQueue?.controller.abort();
     checksQueue = undefined;
     for (const [id, check] of checks) if (check.status === 'checking') checks.delete(id);
@@ -212,13 +248,15 @@
     if (refresh || cached?.key !== key) {
       stopChecks();
       startChecks();
-      if (refresh) checks.clear();
+      checks.clear();
       cached = { key, products: new Map(), cursor: 0, pages: 0 };
       rows = [];
       productId = '';
       offset = 0;
     }
     const scan = cached;
+    rows = [...scan.products.values()];
+    snapshot = scan.catalog;
     pending = true;
     incomplete = false;
     message = '';
@@ -240,7 +278,7 @@
         if (controller.signal.aborted) return;
       }
       incomplete = scan.cursor !== null;
-      if (kind === 'wmts' && !query && rows.length === 1 && matches.length === 1 && !incomplete && !productId) openDetails(rows[0].id);
+      if (kind === 'wmts' && !query && rows.length === 1 && !incomplete && !productId) openDetails(rows[0].id);
     } catch (error) {
       if (!controller.signal.aborted) {
         incomplete = true;
@@ -263,6 +301,7 @@
   function queueSearch() {
     stopSearch();
     searchDeferred = true;
+    requestedProduct = undefined;
     details = false;
     productId = focused = hovered = '';
     rows = [];
@@ -317,36 +356,43 @@
     chooseGrid(Math.max(0, grids.findIndex(grid => grid.registration)), grids);
   }
 
-  function scopeToView(on: boolean) {
-    const filter = on ? imageryViewFilter(body) : null;
-    if (on && !filter) {
-      message = `Bring ${body} into view and try again.`;
-      return;
+  function changeSpatialScope() {
+    if (spatialScope === 'view') viewFilter = imageryViewFilter(body);
+    if (spatialScope === 'region') {
+      const extent = regions.find(region => region.id === regionId)?.extent();
+      regionBounds = extent?.kind === 'box' ? [extent.west, extent.south, extent.east, extent.north]
+        : extent?.pole === 'north' ? [-180, extent.boundaryLatDeg, 180, 90]
+        : extent ? [-180, -90, 180, extent.boundaryLatDeg] : null;
     }
-    viewFilter = filter;
     changePage(0);
   }
 
-  function preview(id: string) {
-    const product = productWithCheck(rows.find(row => row.id === id));
-    return product ? productBounds(product) : null;
-  }
-
-  let latitude = $derived(selected?.details?.latitudeConvention ?? grid?.registration?.latitudeConvention ?? 'geodetic');
   $effect(() => {
-    if (!active) return;
-    const mesh = getRenderer()?.getBodyMesh(body);
+    if (!active || spatialScope !== 'view') return;
+    const update = () => { viewFilter = imageryViewFilter(body, viewFilter); };
+    untrack(update);
+    const timer = setInterval(update, 250);
+    return () => clearInterval(timer);
+  });
+
+  let latitude = $derived(selectedExtent?.latitude ?? 'geodetic');
+  let previewKey = $derived.by(() => {
+    if (!active) return '';
     const id = hovered || focused || productId;
-    const bounds = preview(id);
-    const convention = id === productId ? latitude : rows.find(row => row.id === id)?.details?.latitudeConvention ?? 'geodetic';
-    if (bounds && coverageKind(bounds) === 'regional') {
-      mesh?.showImageryFootprint(bounds, convention);
-      return () => mesh?.showImageryFootprint(null);
-    }
+    const product = id === productId ? selected : productWithCheck(rows.find(row => row.id === id));
+    const extent = product && (id === productId ? selectedExtent : productExtent(product));
+    return extent?.bounds && coverageKind(extent.bounds) === 'regional' ? JSON.stringify([extent.bounds, extent.latitude]) : '';
+  });
+  $effect(() => {
+    if (!previewKey) return;
+    const mesh = getRenderer()?.getBodyMesh(body);
+    const [bounds, convention] = JSON.parse(previewKey) as [ImageryBounds, typeof latitude];
+    mesh?.showImageryFootprint(bounds, convention);
+    return () => mesh?.showImageryFootprint(null);
   });
 
   function watchCompatibility(node: HTMLLIElement, product: ImageryProduct) {
-    if (!product.requiresInspection) return;
+    if (!rows.find(row => row.id === product.id)?.requiresInspection) return;
     const observer = new IntersectionObserver(entries => {
       if (active && entries.some(entry => entry.isIntersecting) && !checks.has(product.id)) queueCheck(product.id);
     });
@@ -355,6 +401,7 @@
   }
 
   function openDetails(id: string) {
+    requestedProduct = undefined;
     listScroll = resultsList?.scrollTop ?? 0;
     choose(id);
     hovered = focused = '';
@@ -400,14 +447,22 @@
       const source = { kind: 'provider', provider: kind, product: id } as const;
       const signal = queue.controller.signal;
       void discoverImagery(body, source, { scene: sceneId(), signal }).then(({ products: [product] }) => {
-        if (signal.aborted || !product) return;
+        if (signal.aborted) return;
+        if (!product) throw new Error('The provider returned no details for this layer.');
         checks.set(id, { status: 'checked', product: { ...product, thumbnailUrl: product.thumbnailUrl ?? original.thumbnailUrl,
-          bounds: product.bounds ?? original.bounds, details: { ...original.details, ...product.details } } });
+          description: product.description ?? original.description, resolutionMeters: product.resolutionMeters ?? original.resolutionMeters,
+          bounds: product.bounds ?? original.bounds, details: { ...original.details,
+            ...Object.fromEntries(Object.entries(product.details ?? {}).filter(([, value]) => value !== undefined)) } } });
         if (id === productId) {
           choice = 0;
           date = product.time?.defaultDate ?? product.time?.end ?? '';
         }
-      }, error => {
+        if (requestedProduct === id) {
+          requestedProduct = undefined;
+          if (active) void activateRow(id);
+        }
+      }).catch(error => {
+        if (requestedProduct === id && !signal.aborted) requestedProduct = undefined;
         if (signal.aborted) return;
         const reason = error instanceof Error ? error.message : String(error);
         checks.set(id, error instanceof ImageryCompatibilityError
@@ -427,13 +482,40 @@
     void addedRevision;
     return getRenderer()?.getBodyMesh(body)?.imageryLayers ?? [];
   });
-  function alreadyAdded(id: string) {
-    return addedLayers.some(layer => layer.runtime?.provider === (kind === 'wmts' ? null : kind)
-      && layer.runtime?.product === id && (kind !== 'wmts' || layer.source.endpoint === url.trim()));
+  function installedLayer(id: string) {
+    return addedLayers.find(layer => layer.role !== 'base' && layer.runtime && layer.runtime.provider === (kind === 'wmts' ? null : kind)
+      && layer.runtime.product === id && (kind !== 'wmts' || layer.source.endpoint === url.trim()));
+  }
+
+  function remove(id: string) {
+    const layer = installedLayer(id);
+    if (!layer) return;
+    if (removeImagery(body, layer.id, { scene: sceneId() })) {
+      addedRevision++;
+      message = `Removed ${layer.name}`;
+    }
+  }
+
+  async function activateRow(id: string) {
+    if (busy) return;
+    if (installedLayer(id)) { remove(id); return; }
+    const product = productWithCheck(rows.find(row => row.id === id));
+    if (!product) return;
+    if (product.requiresInspection && !product.unavailable) {
+      requestedProduct = id;
+      queueCheck(id, true);
+      return;
+    }
+    if (product.unavailable || kind === 'wmts' || product.time || product.choices.length > 1) {
+      openDetails(id);
+      return;
+    }
+    choose(id);
+    await add();
   }
 
   async function add() {
-    if (busy || (productId && alreadyAdded(productId))) return;
+    if (busy || (productId && installedLayer(productId))) return;
     let request: ImagerySelection;
     if (kind === 'xyz' || kind === 'tms') {
       if (!registered) return;
@@ -468,7 +550,7 @@
     addRequest = controller;
     try {
       const layer = await addImagery(body, request, { scene: sceneId(), signal: controller.signal });
-      message = layer.visible ? `Added ${layer.name}` : `Added ${layer.name} with visibility off because the active imagery limit was reached.`;
+      if (!controller.signal.aborted) message = layer.visible ? `Added ${layer.name}` : `Added ${layer.name} with visibility off because the active imagery limit was reached.`;
       if (!controller.signal.aborted) addedRevision++;
     } catch (error) {
       if (!controller.signal.aborted) message = error instanceof Error ? error.message : String(error);
@@ -490,7 +572,7 @@
   </details>
 {/snippet}
 
-<section aria-label="Browse imagery for {body}" bind:this={browserRoot}>
+<section class="imagery-browser" class:result-mode={!details && !custom} aria-label="Browse imagery for {body}" bind:this={browserRoot}>
   <nav class="mb-2">
     {#if details}
       <button class="surface-crumb-back details-back" onclick={backToResults}><ChevronLeft size={13} /> Browse imagery</button>
@@ -501,10 +583,10 @@
 <form onsubmit={(event) => { event.preventDefault(); if (custom || (details && selected)) void add(); else if (kind === 'wmts' && !searched) void find(false); }}>
   <fieldset disabled={busy} class="flex flex-col gap-3">
     {#if !details}
-      <div class="flex items-end gap-1">
+      <div class="relative min-w-0">
         <label class="min-w-0 flex-1">
           Source
-          <select aria-label="Source" bind:value={kind} onchange={switchSource}>
+          <select class:with-refresh={!custom && (kind !== 'wmts' || searched)} aria-label="Source" bind:value={kind} onchange={switchSource}>
             {#each providers as provider (provider.id)}
               <option value={provider.id}>{provider.label}</option>
             {/each}
@@ -514,7 +596,7 @@
           </select>
         </label>
         {#if !custom && (kind !== 'wmts' || searched)}
-          <Button variant="ghost" size="icon-sm" aria-label="Refresh source" title="Refresh source" onclick={() => find(true)} disabled={pending}><RefreshCw /></Button>
+          <Button class="refresh-source" variant="ghost" size="icon-sm" aria-label={snapshot ? 'Recheck services' : 'Refresh source'} title={snapshot ? 'Recheck services from the saved catalog' : 'Refresh source'} onclick={() => find(true)} disabled={pending}><RefreshCw /></Button>
         {/if}
       </div>
       {#if kind === 'wmts' || custom}
@@ -580,25 +662,41 @@
             </select>
           </label>
         </div>
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <label class="flex items-center gap-2" title="Matches advertised bounds against the approximate visible reference surface.">
-            <input type="checkbox" checked={!!viewFilter}
-              onchange={event => { scopeToView(event.currentTarget.checked); event.currentTarget.checked = !!viewFilter; }} />
-            In current view
+        <div class="grid min-w-0 grid-cols-2 gap-2">
+          <label>Spatial scope
+            <select aria-label="Spatial scope" bind:value={spatialScope} onchange={changeSpatialScope}>
+              <option value="all">Anywhere</option>
+              <option value="view">In current view</option>
+              <option value="region">Saved polygon bounds</option>
+            </select>
           </label>
-          {#if viewFilter}
-            <Button variant="ghost" size="sm" onclick={() => scopeToView(true)}>Update view</Button>
+          {#if spatialScope === 'region'}
+            <label>Polygon
+              <select aria-label="Polygon" bind:value={regionId} onchange={changeSpatialScope}>
+                <option value="">Choose a polygon</option>
+                {#each regions as region (region.id)}<option value={region.id}>{region.label}</option>{/each}
+              </select>
+            </label>
           {/if}
         </div>
         <label class="flex items-center gap-2">
           <input type="checkbox" bind:checked={showIncompatible} onchange={() => changePage(0)} /> Show incompatible layers
         </label>
         <div class="text-xs text-text-secondary" aria-live="polite">
-          {#if snapshot}<div>Dated subset · {snapshot.date} · {snapshot.indexedProducts} indexed layers</div>{/if}
-          {#if products.length}
-            {pageStart + 1}–{pageStart + products.length} of {matches.length} {pending || incomplete ? 'matches found' : viewFilter ? 'layers in view' : 'matches'}
+          {#if snapshot}
+            <details>
+              <summary class="cursor-pointer">Showing products from a saved NASA catalog</summary>
+              <p>Retrieved {snapshot.date}. The catalog contains {snapshot.indexedProducts} indexed layers and may omit products. Recheck services to verify compatibility against the current WMTS metadata.</p>
+            </details>
+          {/if}
+          {#if spatialScope === 'view' && !viewFilter}
+            Bring {body} into view to find imagery here.
+          {:else if spatialScope === 'region' && !regionBounds}
+            Choose a polygon from a geographic layer or draw one with the Draw tool.
+          {:else if products.length}
+            {pageStart + 1}–{pageStart + products.length} of {matches.length} {pending || incomplete ? 'matches found' : spatialScope === 'view' ? 'layers in view' : 'matches'}
           {:else if !pending && !incomplete}
-            {snapshot ? 'No matches in the dated subset.' : viewFilter ? 'No layers with matching coverage in the current view.' : 'No matching layers.'}
+            {spatialScope === 'view' ? 'No matching layers in the current view.' : spatialScope === 'region' ? 'No layers overlap the selected polygon bounds.' : 'No matching layers.'}
           {/if}
           {#if pending}<div>Searching… {rows.length ? `${rows.length} layers checked` : ''}</div>{/if}
           {#if incomplete}<div>Search incomplete.</div>{/if}
@@ -606,26 +704,24 @@
         {#if products.length}
           <ul class="results" bind:this={resultsList} aria-label="Matching imagery layers">
             {#each products as product (product.id)}
-              {@const checked = productWithCheck(product) ?? product}
               {@const check = checks.get(product.id)}
-              {@const added = alreadyAdded(product.id)}
-              {@const simple = kind !== 'wmts' && !checked.unavailable && !checked.requiresInspection && !checked.time && checked.choices.length <= 1}
+              {@const added = installedLayer(product.id)}
               <li use:watchCompatibility={product} onpointerenter={() => hovered = product.id}
                 onpointerleave={() => hovered = ''} onfocusin={() => focused = product.id}
                 onfocusout={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused = ''; }}>
                 <button class="product-row" type="button" data-product={product.id} aria-pressed={product.id === productId}
                   onclick={() => openDetails(product.id)} onkeydown={navigateResults}>
                   <span class="thumbnail" aria-hidden="true">
-                    {#if product.thumbnailUrl}
+                    {#key product.thumbnailUrl}{#if product.thumbnailUrl}
                       <img src={product.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"
                         onerror={event => { event.currentTarget.setAttribute('hidden', ''); }} />
-                    {/if}
+                    {/if}{/key}
                   </span>
                   <span class="result-content">
                     <span>{product.title}</span>
                     <small>{rowSummary(product)}</small>
-                    {#if checked.unavailable}
-                      <small class="row-reason text-warning" title={checked.unavailable}>{checked.unavailable}</small>
+                    {#if product.unavailable}
+                      <small class="row-reason text-warning" title={product.unavailable}>{product.unavailable}</small>
                     {:else if check?.status === 'failed'}
                       <small class="text-text-secondary">Compatibility check unavailable</small>
                     {:else if check?.status === 'checking'}
@@ -636,10 +732,12 @@
                 </button>
                 <span class="row-action-slot">
                   {#if added}
-                    <span class="text-xs text-text-secondary">Added</span>
-                  {:else if simple}
-                    <Button variant="ghost" size="icon-sm" type="button" aria-label="Add {product.title}" title="Add layer"
-                      onclick={() => { choose(product.id); void add(); }}><Plus /></Button>
+                    <Button variant="ghost" size="icon-sm" type="button" aria-label="Remove {product.title}" title="Remove added layer"
+                      onclick={() => remove(product.id)}><Minus /></Button>
+                  {:else if !product.unavailable || (planetary && product.wmtsGrids?.some(grid => !grid.unavailable && grid.formats.length))}
+                    <Button variant="ghost" size="icon-sm" type="button" aria-label="Add {product.title}"
+                      title={check?.status === 'failed' ? check.message : 'Add layer'}
+                      onclick={() => void activateRow(product.id)}><Plus /></Button>
                   {/if}
                 </span>
               </li>
@@ -655,12 +753,25 @@
       {/if}
       {#if details && selected}
         <h3 class="wrap-anywhere text-base leading-snug font-semibold">{selected.title}</h3>
-        {#if advertisedCoverage && coverageKind(advertisedCoverage) === 'regional'}
-          <div class="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
-            <span>Advertised coverage</span>
-            {#if sourceCoverage?.localized}
-              <Button type="button" variant="outline" size="sm" onclick={() => flyToRegion(body, advertisedCoverage!, latitude)}><Crosshair /> Go to coverage</Button>
-            {/if}
+        {#if selected.thumbnailUrl}
+          {#key selected.thumbnailUrl}
+            <img class="detail-thumbnail" src={selected.thumbnailUrl} alt="" decoding="async" referrerpolicy="no-referrer"
+              onerror={event => { event.currentTarget.setAttribute('hidden', ''); }} />
+          {/key}
+        {/if}
+        {#if selected.description}<p class="wrap-anywhere">{selected.description}</p>{/if}
+        <dl class="product-metadata">
+          {#if selected.details?.category || selected.details?.productType}
+            <dt>Product type</dt><dd>{selected.details.category ? categoryLabels[selected.details.category] : selected.details.productType}</dd>
+          {/if}
+          {#if selected.details?.mission}<dt>Mission</dt><dd>{selected.details.mission}</dd>{/if}
+          {#if selected.details?.instrument}<dt>Instrument</dt><dd>{selected.details.instrument}</dd>{/if}
+          <dt>Coverage</dt><dd title="Advertised bounds can include areas with no source pixels.">{coverageLabel(advertisedCoverage ?? null)}{advertisedCoverage && !sourceCoverage?.global ? ` · ${formatBounds(advertisedCoverage)}` : ''}</dd>
+          {#if resolution(selected)}<dt>Resolution</dt><dd>{resolution(selected)}</dd>{/if}
+        </dl>
+        {#if advertisedCoverage && sourceCoverage?.localized}
+          <div>
+            <Button type="button" variant="outline" size="sm" onclick={() => flyToRegion(body, advertisedCoverage!, latitude)}><Crosshair /> Go to coverage</Button>
           </div>
         {/if}
         {#if planetary && grid && !frame}
@@ -671,8 +782,8 @@
           <p role="status" class="text-warning">{selected.unavailable}</p>
         {/if}
         <div class="flex flex-wrap items-center gap-2">
-          {#if alreadyAdded(selected.id)}
-            <span class="text-xs text-text-secondary">Added</span>
+          {#if installedLayer(selected.id)}
+            <Button type="button" variant="outline" size="sm" onclick={() => remove(selected!.id)}><Minus /> Remove layer</Button>
           {:else if needsInspection}
             {#if selectedCheck?.status === 'failed'}
               <Button type="button" size="sm" onclick={() => queueCheck(productId, true)}>Retry compatibility check</Button>
@@ -685,13 +796,9 @@
         </div>
         <ImagerySourceDetails>
           {#if selected.id !== selected.title}<dt>Product ID</dt><dd>{selected.id}</dd>{/if}
-          {#if selected.description}<dt>Description</dt><dd>{selected.description}</dd>{/if}
           {#if kind === 'wmts'}<dt>Service URL</dt><dd>{url}</dd>{/if}
           {#if selected.attribution}<dt>Attribution</dt><dd>{selected.attribution}</dd>{/if}
           {#if selected.license}<dt>License</dt><dd>{selected.license}</dd>{/if}
-          {#if selected.details?.mission}<dt>Mission</dt><dd>{selected.details.mission}</dd>{/if}
-          {#if selected.details?.instrument}<dt>Instrument</dt><dd>{selected.details.instrument}</dd>{/if}
-          {#if selected.details?.productType}<dt>Product type</dt><dd>{selected.details.productType}</dd>{/if}
           {#if selected.details?.projection}<dt>Projection</dt><dd>{selected.details.projection}</dd>{/if}
           {#if selected.details?.registration}<dt>Registration</dt><dd>{selected.details.registration}</dd>{/if}
           {#if selected.details?.index}<dt>Discovery</dt><dd>{selected.details.index}</dd>{/if}
@@ -715,14 +822,11 @@
             </dd>
           {/if}
           {#if advertisedCoverage}
-            <dt>Advertised coverage</dt>
-            <dd title={`${advertisedCoverage.join(', ')} (W, S, E, N)`}>{sourceCoverage?.global ? 'Global' : formatBounds(advertisedCoverage)}</dd>
+            <dt>Bounds (W, S, E, N)</dt><dd>{advertisedCoverage.join(', ')} · {latitude}</dd>
           {:else if selected.advertisedBounds?.length && planetary}
             <dt>Advertised bounds</dt>
             <dd>{#each selected.advertisedBounds as box}<div>{box.crs ?? 'CRS unspecified'} · {box.lower.join(', ')} to {box.upper.join(', ')}</div>{/each}</dd>
           {/if}
-          {#if selectedChoice && !planetary}<dt>Finest grid spacing</dt><dd>{selectedChoice.finestGridMeters.toPrecision(3)} m/px</dd>{/if}
-          {#if selected.resolutionMeters}<dt>Source resolution</dt><dd>{selected.resolutionMeters} m/px</dd>{/if}
           {#each selected.dimensions as dimension (dimension.id)}
             <dt>{dimension.id} default</dt><dd>{dimension.defaultValue}</dd>
           {/each}
@@ -815,8 +919,8 @@
       {/if}
     {/if}
   </fieldset>
-  {#if busy || (!searched && pending) || message || selectedCheck?.status === 'failed'}
-    <p role="status" class="mt-3 wrap-anywhere">{busy || pending ? 'Checking imagery service…' : selectedCheck?.status === 'failed' ? selectedCheck.message : message}</p>
+  {#if busy || message || selectedCheck?.status === 'failed'}
+    <p role="status" class="status wrap-anywhere text-xs text-text-secondary">{busy ? 'Adding imagery…' : selectedCheck?.status === 'failed' ? selectedCheck.message : message}</p>
   {/if}
   {#if custom || (kind === 'wmts' && !searched)}
     <div class="mt-3 flex flex-wrap justify-end gap-2">
@@ -831,14 +935,29 @@
 </section>
 
 <style>
+  .imagery-browser { min-width: 0; min-height: 0; overflow: hidden auto; padding: var(--space-ui-3) var(--space-ui-4); }
+  .result-mode { display: flex; flex-direction: column; }
+  .result-mode form, .result-mode fieldset { display: flex; flex: 1; min-height: 0; flex-direction: column; }
   fieldset { min-width: 0; }
+  .status { margin-top: 0.35rem; }
+  .detail-thumbnail { width: 100%; max-height: 11rem; object-fit: contain; border-radius: var(--radius-control); }
+  .product-metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.65rem; }
+  .product-metadata dt { color: var(--color-text-secondary); }
+  .product-metadata dd { overflow-wrap: anywhere; }
   label:not(.flex) { display: grid; gap: 0.25rem; min-width: 0; }
   input:not([type="checkbox"]), select {
     width: 100%; min-width: 0; padding: 0.35rem 0.5rem;
     border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-control);
     color: var(--color-text-primary);
   }
-  .results { max-height: min(36dvh, 24rem); overflow: auto; border-block: 1px solid var(--color-border); }
+  select {
+    appearance: none; padding-inline-end: 1.65rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239da4af' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 0.5rem center; background-size: 0.85rem;
+  }
+  select.with-refresh { width: calc(100% - 2rem); }
+  :global(.refresh-source) { position: absolute; right: 0; bottom: 0; }
+  .results { margin: 0; min-height: 3rem; min-width: 0; overflow: hidden auto; scrollbar-gutter: stable; border-block: 1px solid var(--color-border); }
   .results li { display: flex; align-items: center; min-width: 0; }
   .product-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.5rem; text-align: left; padding: 0.4rem 0.35rem; }
   .result-content { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
@@ -848,5 +967,5 @@
   .row-action-slot { width: 2.5rem; flex: none; display: flex; align-items: center; justify-content: center; }
   .thumbnail img { width: 100%; height: 100%; object-fit: contain; }
   .results li + li { border-top: 1px solid var(--color-border); }
-  .product-row:hover, .product-row[aria-pressed="true"] { background: var(--color-control); }
+  .results li:hover, .results li:focus-within, .results li:has(.product-row[aria-pressed="true"]) { background: var(--color-control); }
 </style>

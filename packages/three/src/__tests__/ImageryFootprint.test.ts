@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { classifyImageryCoverage } from '../ImageryLayers.js';
 import { BodyMesh } from '../BodyMesh.js';
 import { geodeticToBodyFixed, type TerrainDatum } from '../TerrainSampler.js';
 
@@ -41,7 +42,8 @@ describe('imagery region highlight and navigation', () => {
     { name: 'global', bounds: [-180, -90, 180 - 1e-9, 90], latitudes: [], localized: false },
     { name: 'full-longitude band', bounds: [-180, -60, 180, 60], latitudes: [-60, 60], localized: false },
     { name: 'polar cap', bounds: [-180, 50, 180, 90], latitudes: [50], localized: false },
-    { name: 'nearly global with a real gap', bounds: [-180, -89, 179.999, 89], latitudes: [null], localized: false },
+    { name: 'near-global with a real gap', bounds: [-180, -89, 179.999, 89], latitudes: [], localized: false },
+    { name: 'full longitude with a real gap', bounds: [-180, -60, 179.999, 60], latitudes: [null], localized: false },
     { name: 'antimeridian', bounds: [179, -2, -179, 2], latitudes: [null], localized: true },
     { name: 'regional', bounds: [10, 20, 30, 40], latitudes: [null], localized: true },
   ] as const)('draws the correct boundaries for $name', ({ bounds, latitudes, localized }) => {
@@ -79,6 +81,13 @@ describe('imagery region highlight and navigation', () => {
     });
   });
 
+  it('classifies actual Mars catalog extents without snapping the geometry', () => {
+    const moc = classifyImageryCoverage([-179.9999885, -89.9999958, 179.9999862, 89.9999916]);
+    expect(moc).toMatchObject({ global: true, nearGlobal: true, fullLongitude: false, northPole: false, southPole: false });
+    const themis = classifyImageryCoverage([-180, -65, 179.9999, 65]);
+    expect(themis).toMatchObject({ global: false, nearGlobal: true, fullLongitude: false });
+  });
+
   it('frames the short interval across the antimeridian', () => {
     const { body } = fixture();
     const view = body.imageryRegionView([179, -.1, -179, .1], .5, 45, 'planetocentric')!;
@@ -107,9 +116,12 @@ describe('imagery region highlight and navigation', () => {
       terrain.add(active); body.updateMatrixWorld(true);
       const raycast = vi.spyOn(active, 'raycast');
       body.showImageryFootprint([-.1, -.1, .1, .1]);
+      const footprint = body.children.at(-1)!;
+      body.showImageryFootprint([-.1, -.1, .1, .1]);
+      expect(body.children.at(-1)).toBe(footprint);
       centre(body);
-      expect(raycast.mock.calls.length).toBeLessThan(10);
-      expect((body.children.at(-1)!.children[0] as THREE.LineLoop).geometry.drawRange.count).toBe(0);
+      expect(raycast).not.toHaveBeenCalled();
+      expect((footprint.children[0] as THREE.LineLoop).geometry.drawRange.count).toBe(128);
       for (let frame = 0; frame < 150; frame++) centre(body);
       expect((body.children.at(-1)!.children[0] as THREE.LineLoop).geometry.drawRange.count).toBe(128);
       expect(raycast).toHaveBeenCalledTimes(129);
@@ -118,6 +130,10 @@ describe('imagery region highlight and navigation', () => {
       expect(centre(body).distanceTo(new THREE.Vector3(17, 2, 3))).toBeLessThan(1e-5);
       expect(raycast).toHaveBeenCalledTimes(129);
       active.position.x = 8.5; body.updateMatrixWorld(true); now += 300;
+      // A changed LOD leaves the old outline and marker visible while the new
+      // positions are computed. The two update together when that batch finishes.
+      expect(centre(body).distanceTo(new THREE.Vector3(17, 2, 3))).toBeLessThan(1e-5);
+      for (let frame = 0; frame < 150; frame++) centre(body);
       expect(centre(body).distanceTo(new THREE.Vector3(18, 2, 3))).toBeLessThan(1e-5);
       expect(raycast.mock.calls.length).toBeGreaterThan(129);
     } finally { clock.mockRestore(); }
@@ -138,6 +154,7 @@ describe('imagery region highlight and navigation', () => {
       const hidden = new THREE.Group(); hidden.visible = false; hidden.add(cached);
       terrain.add(active, hidden); body.updateMatrixWorld(true);
       body.showImageryFootprint([-.1, 29.9, .1, 30.1], 'planetocentric');
+      expect(centre(body).length()).toBeGreaterThan(16);
       expect(centre(body).distanceTo(direction.clone().multiplyScalar(16))).toBeLessThan(1e-5);
       const view = body.imageryRegionView([-.1, 29.9, .1, 30.1], 1, 45, 'planetocentric')!;
       expect(view.target.distanceTo(centre(body).multiplyScalar(.5))).toBeLessThan(1e-5);

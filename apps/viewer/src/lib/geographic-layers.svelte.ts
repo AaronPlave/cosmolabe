@@ -15,7 +15,7 @@
  * when a scene loads.
  */
 import {
-  geographicFeatureAnchor, geographicFeatureExtent, geographicGeometryPositions, geographicQueryEmpty,
+  geographicFeatureAnchor, geographicFeatureExtent, geographicFeatureName, geographicGeometryPositions, geographicQueryEmpty,
   geographicQueryMatches, geographicSearchIndex,
   type BodyFixedPosition, type GeographicFeature, type GeographicFieldFilter, type GeographicLayer, type GeographicLayerLoad,
   type GeographicSearchEntry, type Universe,
@@ -165,6 +165,17 @@ const filteredLayers = new Set<string>();
 function universe(): Universe | null {
   void geo.revision;
   return getUniverse();
+}
+
+/** Saved drawing and vector polygons available as a fixed imagery search scope. */
+export function imageryRegions(body: string) {
+  return (universe()?.geographicLayers.layers ?? []).filter(layer => layer.body === body).flatMap(layer =>
+    layer.features.filter(feature => feature.geometry.type === 'Polygon' || feature.geometry.type === 'MultiPolygon')
+      .map(feature => ({
+        id: JSON.stringify([layer.id, feature.id]),
+        label: `${layer.name} · ${geographicFeatureName(feature)}`,
+        extent: () => geographicFeatureExtent(feature),
+      })));
 }
 
 export function geographicLoads(): readonly GeographicLayerLoad[] {

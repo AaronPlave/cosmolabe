@@ -1,6 +1,7 @@
 /** Live browser smoke. Run with a local viewer: node scripts/test-imagery-providers.mjs [viewer URL]. */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5187';
 const browser = await chromium.launch({
@@ -17,11 +18,13 @@ const names = ['Moon', 'Mars', 'Enceladus'];
 const radii = [1737.4, 3396.19, 252.1];
 const ids = [301, 499, 602];
 const baseline = 'https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm';
-const referenceTile = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const fixtureImage = new PNG({ width: 256, height: 256 });
+fixtureImage.data.fill(255);
+const referenceTile = PNG.sync.write(fixtureImage);
 let added;
 try {
   await page.route('**/test-catalogs/provider-smoke-reference/**', route =>
-    route.fulfill({ contentType: 'image/png', body: Buffer.from(referenceTile, 'base64') }));
+    route.fulfill({ contentType: 'image/png', body: referenceTile }));
   for (let i = 0; i < names.length; i++) {
     const body = names[i];
     const terrain = i === 2 ? {
@@ -46,6 +49,18 @@ try {
           }] } },
       ],
     };
+    if (body === 'Mars') {
+      catalog.geographicLayers = [{
+        id: 'smoke-polygon', name: 'Test regions', body,
+        source: './provider-smoke-polygon.geojson',
+        coordinates: { frame: 'IAU_MARS', latitude: 'planetocentric', longitudeDirection: 'east',
+          longitudeDomain: '-180..180', referenceShape: { kind: 'sphere', radiusKm: radii[i] } },
+      }];
+      await page.route('**/test-catalogs/provider-smoke-polygon.geojson', handler => handler.fulfill({ json: {
+        type: 'FeatureCollection', features: [{ type: 'Feature', id: 'jezero', properties: { name: 'Jezero test region' },
+          geometry: { type: 'Polygon', coordinates: [[[77, 18], [78, 18], [78, 19], [77, 19], [77, 18]]] } }],
+      } }));
+    }
     const route = '**/test-catalogs/provider-smoke.json*';
     await page.route(route, handler => handler.fulfill({ json: catalog }));
     await page.goto(`${base}/?catalog=test-catalogs/provider-smoke`, { waitUntil: 'domcontentloaded' });
@@ -117,16 +132,17 @@ try {
       const mosaic = dialog.locator('.product-row').filter({ hasText: /MRO HiRISE, Jezero Mosaic, Controlled/ });
       await mosaic.waitFor();
       await dialog.getByLabel('Coverage', { exact: true }).selectOption('regional');
-      await dialog.getByLabel('In current view').check();
-      await dialog.getByText('No matches in the dated subset.').waitFor();
-      await dialog.getByText(/Dated subset/).waitFor();
+      await dialog.getByLabel('Spatial scope').selectOption('view');
+      await dialog.getByText('No matching layers in the current view.').waitFor();
+      await dialog.getByText(/Showing products from a saved NASA catalog/).waitFor();
       assert.equal(await mosaic.count(), 0);
       assert.equal(await page.evaluate(() => window.cosmo.viewpoint('Jezero regional')), true);
-      await dialog.getByRole('button', { name: 'Update view' }).click();
       await mosaic.waitFor();
       assert.equal(await mosaic.getAttribute('aria-pressed'), 'false');
       await mosaic.focus();
       await page.keyboard.press('Enter');
+      await dialog.locator('.detail-thumbnail:not([hidden])').waitFor();
+      await dialog.getByText('Coverage', { exact: true }).waitFor();
       await dialog.getByRole('button', { name: 'Go to coverage' }).click();
       await dialog.getByRole('button', { name: 'Browse imagery' }).click();
       await mosaic.waitFor();
@@ -141,16 +157,23 @@ try {
         window.renderer.cameraController.cancelAnimation();
         window.cosmo.viewpoint('Jezero regional');
       });
-      await dialog.getByRole('button', { name: 'Update view' }).click();
       const layerNames = ['MRO HiRISE, Jezero Mosaic, Controlled', 'MRO CTX, Jezero Mosaic, Controlled'];
       for (const name of layerNames) {
+        await dialog.getByRole('button', { name: `Add ${name}`, exact: true }).click();
+        const remove = dialog.getByRole('button', { name: `Remove ${name}`, exact: true });
+        await remove.waitFor();
+        await page.waitForFunction(name => window.cosmo.getImagery('Mars').layers.some(row => row.name === name && row.view?.drawn), name);
+        await remove.click();
+        await page.waitForFunction(name => !window.cosmo.getImagery('Mars').layers.some(row => row.name === name), name);
         await dialog.locator('.product-row').filter({ hasText: name }).click();
         await dialog.getByRole('button', { name: 'Add layer', exact: true }).click();
-        await dialog.getByText('Added', { exact: true }).waitFor();
-        await page.waitForFunction(name => window.cosmo.getImagery('Mars').layers.some(row => row.name === name && row.view?.drawn), name);
+        const detailsRemove = dialog.getByRole('button', { name: 'Remove layer', exact: true });
+        await detailsRemove.click();
+        await dialog.getByRole('button', { name: 'Add layer', exact: true }).click();
+        await detailsRemove.waitFor();
         await dialog.getByRole('button', { name: 'Browse imagery' }).click();
       }
-      // The stack remains the only place for managing the two additions.
+      // The stack handles opacity and order, while browsing also supports add and remove.
       await dialog.getByRole('button', { name: 'Mars imagery', exact: true }).click();
       const stack = page.getByRole('heading', { name: 'Surface layers', exact: true }).locator('..').locator('..');
       for (const name of layerNames) {
@@ -170,6 +193,7 @@ try {
       await dialog.getByLabel('Search layers').waitFor();
       const narrow = await dialog.boundingBox();
       assert.ok(narrow && narrow.x >= 0 && narrow.x + narrow.width <= 390);
+      assert.equal(await dialog.locator('.results').evaluate(list => list.scrollWidth <= list.clientWidth), true);
       await page.setViewportSize({ width: 1440, height: 900 });
       await dialog.getByLabel('Search layers').waitFor();
       console.log('Mars: two provider products drawn, adjusted and removed with the shared stack; browser fits a narrow sheet');
@@ -179,9 +203,10 @@ try {
 
       // Four source pages miss the camera, then 41 layers match, then another
       // source page misses. Neither empty prefixes nor suffixes are UI pages.
-      await page.evaluate(() => {
+      await page.evaluate(template => {
         const products = Array.from({ length: 241 }, (_, index) => ({
           id: String(index), title: `Fixture layer ${index}`,
+          requiresInspection: index === 200,
           bounds: index >= 160 && index <= 200 ? [77, 18, 78, 19] : [137, -5, 138, -4],
         }));
         window.scopeSearchOffsets = [];
@@ -193,13 +218,21 @@ try {
             if (offset === 200) await tail;
             return { products: products.slice(offset, offset + limit), total: products.length, more: offset + limit < products.length };
           },
+          resolve: async ({ product }) => {
+            if (!window.finishDeferredInspection) await new Promise(resolve => { window.finishDeferredInspection = resolve; });
+            return {
+              source: { kind: 'xyz', template, body: 'Mars', projection: 'geographic', latitudeConvention: 'geodetic',
+                levels: 2, tileSize: 256 },
+              metadata: products[Number(product)],
+            };
+          },
         });
-      });
+      }, `${base}/test-catalogs/provider-smoke-reference/{z}/{x}/{y}.png`);
       await page.getByRole('button', { name: 'Add imagery', exact: true }).last().click();
       await dialog.getByRole('combobox').first().selectOption('spatial-pagination-fixture');
-      await dialog.getByLabel('In current view').uncheck();
+      await dialog.getByLabel('Spatial scope').selectOption('all');
       await page.evaluate(() => window.cosmo.viewpoint('Jezero regional'));
-      await dialog.getByLabel('In current view').check();
+      await dialog.getByLabel('Spatial scope').selectOption('view');
       await dialog.getByText('1–40 of 40 matches found').waitFor();
       await page.evaluate(() => window.releaseScopeSearch());
       await dialog.getByText('1–40 of 41 layers in view').waitFor();
@@ -208,15 +241,35 @@ try {
       await dialog.getByText('41–41 of 41 layers in view').waitFor();
       await dialog.locator('.product-row').filter({ hasText: 'Fixture layer 200' }).waitFor();
       assert.equal(await dialog.getByRole('button', { name: 'Next', exact: true }).isEnabled(), false);
+      await dialog.getByRole('button', { name: 'Add Fixture layer 200', exact: true }).click();
+      await page.waitForFunction(() => typeof window.finishDeferredInspection === 'function');
+      await page.evaluate(() => window.finishDeferredInspection());
+      await dialog.getByRole('button', { name: 'Remove Fixture layer 200', exact: true }).click();
       await dialog.getByRole('button', { name: 'Previous', exact: true }).click();
       await dialog.getByText('1–40 of 41 layers in view').waitFor();
-      await dialog.getByRole('button', { name: 'Update view', exact: true }).click();
       assert.deepEqual(await page.evaluate(() => window.scopeSearchOffsets), [0, 40, 80, 120, 160, 200, 240]);
-      console.log('Mars: filtered pages skip all nonmatches, with no extra source calls on Previous, Next or Update view');
+      await dialog.getByLabel('Spatial scope').selectOption('region');
+      await dialog.getByLabel('Polygon', { exact: true }).selectOption({ label: 'Test regions · Jezero test region' });
+      await page.evaluate(() => window.cosmo.viewpoint('Gale regional'));
+      await dialog.getByText('1–40 of 41 matches').waitFor();
+      assert.deepEqual(await page.evaluate(() => window.scopeSearchOffsets), [0, 40, 80, 120, 160, 200, 240]);
+      await dialog.getByLabel('Spatial scope').selectOption('view');
+      await page.evaluate(() => {
+        const r = window.renderer, body = r.getBodyMesh('Mars'), cc = r.cameraController;
+        const inverse = body.mesh.quaternion.clone().invert();
+        const position = r.camera.position.clone().sub(body.position).applyQuaternion(inverse);
+        cc.jumpToSurface(body, {
+          position, target: position.clone().add(position.clone().normalize().multiplyScalar(r.scaleFactor * 100)),
+          up: r.camera.up.clone().applyQuaternion(inverse),
+        });
+      });
+      await dialog.getByText('Bring Mars into view to find imagery here.').waitFor();
+      assert.equal(await dialog.locator('.product-row').count(), 0);
+      console.log('Mars: progressive current-view pages and fixed geographic polygon use cached results; off-body shows no matches');
 
       // Exercise a transient inspection failure and a failed provider refresh
       // through the same UI used for live providers.
-      await page.evaluate(() => {
+      await page.evaluate((template) => {
         let inspections = 0;
         let refreshFailed = false;
         window.renderer.runtimeImagery.register({
@@ -233,13 +286,17 @@ try {
           },
           resolve: async () => {
             if (++inspections === 1) throw new Error('Fixture service timed out');
-            return { metadata: { id: 'retry', title: 'Retryable mosaic', bounds: [77, 18, 78, 19] } };
+            return { source: { kind: 'xyz', template, body: 'Mars', projection: 'geographic', latitudeConvention: 'geodetic',
+              levels: 2, tileSize: 256 },
+            metadata: { id: 'retry', title: 'Retryable mosaic', bounds: [-180, -65, 179.9999, 65],
+              choices: [{ matrixSet: 'fixture', format: 'image/png', crs: 'fixture', levels: 2, finestGridMeters: 4 }],
+              details: { latitudeConvention: 'geodetic' } } };
           },
         });
-      });
+      }, `${base}/test-catalogs/provider-smoke-reference/{z}/{x}/{y}.png`);
       await dialog.getByRole('button', { name: 'Mars imagery', exact: true }).click();
       await page.getByRole('button', { name: 'Add imagery', exact: true }).last().click();
-      await dialog.getByLabel('In current view').uncheck();
+      await dialog.getByLabel('Spatial scope').selectOption('all');
       await dialog.getByLabel('Coverage', { exact: true }).selectOption('all');
       await dialog.getByLabel('Source', { exact: true }).selectOption('imagery-retry-fixture');
       const retry = dialog.locator('.product-row').filter({ hasText: 'Retryable mosaic' });
@@ -252,7 +309,13 @@ try {
       await retry.click();
       await dialog.getByRole('button', { name: 'Retry compatibility check' }).click();
       await dialog.getByRole('button', { name: 'Add layer' }).waitFor();
+      await dialog.getByText('4 m/px grid', { exact: true }).waitFor();
       await dialog.getByRole('button', { name: 'Browse imagery' }).click();
+      await dialog.getByLabel('Coverage', { exact: true }).selectOption('global');
+      await retry.getByText(/Global \/ near-global.*4 m\/px grid/).waitFor();
+      await dialog.getByLabel('Coverage', { exact: true }).selectOption('regional');
+      assert.equal(await retry.count(), 0);
+      await dialog.getByLabel('Coverage', { exact: true }).selectOption('all');
       await dialog.getByRole('button', { name: 'Refresh source' }).click();
       await dialog.getByText('Fixture catalog unavailable').waitFor();
       assert.equal(await retry.count(), 0);
@@ -273,6 +336,20 @@ try {
       await dialog.getByLabel('Search layers').fill('');
       const ctx = dialog.locator('.product-row').filter({ hasText: 'Murray Lab Global CTX Mosaic' });
       await ctx.getByText(/Global \/ near-global/).waitFor();
+      await dialog.getByLabel('Search layers').evaluate(input => {
+        for (const value of ['x', '']) {
+          input.value = value;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      await ctx.waitFor();
+      await dialog.getByLabel('Source', { exact: true }).selectOption('nasa-trek');
+      await dialog.getByLabel('Search layers').fill('Global');
+      for (const title of ['MGS MOC Atlas, Global Color Mosaic', 'THEMIS-IR Day, Global Mosaic', 'THEMIS-IR Night, Global Mosaic']) {
+        await dialog.locator('.product-row').filter({ hasText: title }).getByText(/Global \/ near-global/).waitFor();
+      }
+      await dialog.getByLabel('Source', { exact: true }).selectOption('murray-lab-ctx');
+      await ctx.waitFor();
       await dialog.getByLabel('Coverage', { exact: true }).selectOption('regional');
       assert.equal(await ctx.count(), 0);
       console.log('Mars: provider refresh and transient compatibility failures recover; CTX is near-global');
@@ -298,7 +375,7 @@ try {
       const distant = dialog.locator('.product-row').filter({ hasText: /MRO CTX, (?:Arcadia|22n048w) Mosaic/ });
       await distant.first().waitFor();
       assert.equal(await distant.count(), 2);
-      await dialog.getByLabel('In current view').check();
+      await dialog.getByLabel('Spatial scope').selectOption('view');
       await dialog.getByText(/of \d+ layers in view/).waitFor();
       await dialog.locator('.product-row').filter({ hasText: /MRO CTX, Mosaic Olympus Mons/ }).waitFor();
       assert.equal(await distant.count(), 0);
@@ -307,6 +384,8 @@ try {
     }
     await page.unroute(route);
   }
+
+  await measureMarsTerrain();
 
   await page.goto(`${base}/?catalog=test-catalogs/earth-gibs-daily`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.cosmo?.getImagery('Earth')?.layers.length);
@@ -352,6 +431,102 @@ try {
   throw error;
 } finally {
   await browser.close();
+}
+
+async function measureMarsTerrain() {
+  await page.goto(`${base}/?catalog=test-catalogs/msl-dingo-gap`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.cosmo?.getImagery('Mars')?.layers.length, null, { timeout: 90_000 });
+  await page.evaluate(() => {
+    window.cosmo.setPlaying(false);
+    window.cosmo.viewpoint('Dingo Gap Approach');
+    window.cosmo.select('Mars');
+  });
+  await page.waitForFunction(() => window.cosmo.getSurfaceData('Mars').terrain?.runtime.drawn, null, { timeout: 120_000 });
+  await page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first().click();
+  await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
+  const dialog = browserView('Mars');
+  await dialog.getByLabel('Search layers').fill('Pahrump Hills');
+  const row = dialog.locator('.product-row').filter({ hasText: 'Pahrump Hills' }).first();
+  await row.waitFor();
+  await page.evaluate(() => {
+    const mesh = window.renderer.getBodyMesh('Mars');
+    window.outlineTiming = { first: null, calls: [] };
+    document.querySelector('ul.results').addEventListener('pointerover', () => {
+      window.outlineTiming.input = performance.now();
+    }, { once: true });
+    const add = mesh.add;
+    mesh.add = function (...objects) {
+      for (const group of objects) for (const line of group.children.filter(o => o.isLine)) {
+        const before = line.onBeforeRender;
+        line.onBeforeRender = function (...args) {
+          const start = performance.now();
+          before.apply(this, args);
+          if (window.outlineTiming.calls.length < 30) window.outlineTiming.calls.push(performance.now() - start);
+        };
+        line.onAfterRender = () => {
+          const color = line.geometry.getAttribute('color');
+          if (window.outlineTiming.first === null && line.geometry.drawRange.count > 0
+            && Array.from({ length: color.count }, (_, index) => color.getW(index)).some(alpha => alpha > 0)) {
+            window.outlineTiming.first = performance.now() - window.outlineTiming.input;
+          }
+        };
+      }
+      return add.apply(this, objects);
+    };
+  });
+  await row.hover();
+  await page.waitForFunction(() => Number.isFinite(window.outlineTiming.first) && window.outlineTiming.calls.length >= 20);
+  const timing = await page.evaluate(() => window.outlineTiming);
+  console.log(`Mars terrain outline: ${timing.first.toFixed(1)} ms from pointer to first visible outline submission, max ${Math.max(...timing.calls).toFixed(2)} ms in ${timing.calls.length} outline callbacks`);
+
+  // Compare three pivots at the same camera position, terrain altitude and
+  // projection using identical physical mouse drags in the scene.
+  await dialog.getByRole('button', { name: 'Mars imagery', exact: true }).click();
+  await page.getByRole('button', { name: 'Close Surface layers' }).click();
+  const samples = [];
+  for (const pivot of ['body centre', 'overhead local', 'oblique local']) {
+    await page.evaluate(pivot => {
+      const r = window.renderer, cc = r.cameraController, camera = r.camera, body = r.getBodyMesh('Mars');
+      cc.cancelAnimation();
+      cc.controls.enableDamping = false;
+      const view = window.measureView ??= body.imageryRegionView([137.36, -4.66, 137.45, -4.59], camera.aspect, camera.fov, 'planetocentric');
+      const target = view.target.clone();
+      const up = view.up;
+      const position = target.clone().addScaledVector(view.position.clone().sub(target).normalize(), 8);
+      if (pivot === 'body centre') target.set(0, 0, 0);
+      if (pivot === 'oblique local') target.addScaledVector(up, 24);
+      cc.jumpToSurface(body, { position: position.multiplyScalar(r.scaleFactor), target: target.multiplyScalar(r.scaleFactor), up });
+      window.measureOrbit = () => {
+        const groundRadius = view.target.length();
+        return {
+          eye: camera.position.toArray(), quaternion: camera.quaternion.clone(),
+          altitudeKm: camera.position.distanceTo(body.position) / r.scaleFactor - groundRadius,
+          fov: camera.fov,
+          leverKm: camera.position.distanceTo(cc.controls.target) / r.scaleFactor,
+          rotate: cc.controls.rotateSpeed, zoom: cc.controls.zoomSpeed,
+        };
+      };
+    }, pivot);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const before = await page.evaluate(() => { window.dragBefore = window.measureOrbit(); return window.dragBefore; });
+    await page.mouse.move(650, 430);
+    await page.mouse.down();
+    await page.mouse.move(750, 430, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    const after = await page.evaluate(() => {
+      const now = window.measureOrbit(), prior = window.dragBefore;
+      return {
+        angularDeg: now.quaternion.angleTo(prior.quaternion) * 180 / Math.PI,
+        translationKm: Math.hypot(...now.eye.map((value, index) => value - prior.eye[index])) / window.renderer.scaleFactor,
+      };
+    });
+    samples.push({ pivot, altitudeKm: before.altitudeKm, fov: before.fov, leverKm: before.leverKm,
+      rotate: before.rotate, zoom: before.zoom, ...after });
+  }
+  console.log('Mars terrain camera at matched altitude/FOV, 100 px drag', JSON.stringify(samples));
+  assert.ok(samples.every(sample => Number.isFinite(sample.altitudeKm) && sample.angularDeg > 0));
+  assert.ok(samples.every(sample => Math.abs(sample.altitudeKm - samples[0].altitudeKm) < 0.05 && sample.fov === samples[0].fov));
 }
 
 function browserView(body) {

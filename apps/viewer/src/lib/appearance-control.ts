@@ -1,5 +1,5 @@
 import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
-import { type BodyMesh, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
+import { type BodyMesh, type ImageryViewSnapshot, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
 
 export function getSurfaceAppearance(body: string) {
@@ -118,9 +118,8 @@ export function removeImagery(body: string, id: string, opts?: { scene?: number 
   return changed;
 }
 
-/** Take a camera snapshot at the user's request so results stay stable while browsing. */
-export function imageryViewFilter(body: string) {
+export function imageryViewFilter(body: string, previous?: ImageryViewSnapshot | null): ImageryViewSnapshot | null {
   const renderer = getRenderer();
   const mesh = renderer?.getBodyMesh(body);
-  return mesh && renderer ? imageryInView(mesh, renderer.camera) : null;
+  return mesh && renderer ? imageryInView(mesh, renderer.camera, previous) : null;
 }
