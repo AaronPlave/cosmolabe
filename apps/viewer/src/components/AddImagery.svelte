@@ -37,7 +37,8 @@
   let addRequest: AbortController | undefined;
   type Check = { status: 'checking' } | { status: 'checked'; product: ImageryProduct } | { status: 'failed'; message: string };
   const checks = new SvelteMap<string, Check>();
-  let checksQueue: { controller: AbortController; waiting: string[]; active: number; automatic: number } | undefined;
+  let checksQueue: { controller: AbortController; waiting: string[]; automatic: number } | undefined;
+  let checksInFlight = 0;
   let searchRequest: AbortController | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let searchDeferred = false;
@@ -175,7 +176,7 @@
   }
 
   function startChecks() {
-    if (!checksQueue) checksQueue = { controller: new AbortController(), waiting: [], active: 0, automatic: 0 };
+    if (!checksQueue) checksQueue = { controller: new AbortController(), waiting: [], automatic: 0 };
   }
 
   function clearResults() {
@@ -389,11 +390,13 @@
 
   function pumpChecks(queue: NonNullable<typeof checksQueue>) {
     if (queue.controller.signal.aborted) return;
-    while (queue.active < 2 && queue.waiting.length) {
+    // A canceled inspection may still be waiting for a shared capabilities
+    // request. Count that work until it settles, even across searches.
+    while (checksInFlight < 2 && queue.waiting.length) {
       const id = queue.waiting.shift()!;
       const original = rows.find(product => product.id === id);
       if (!original) { checks.delete(id); continue; }
-      queue.active++;
+      checksInFlight++;
       const source = { kind: 'provider', provider: kind, product: id } as const;
       const signal = queue.controller.signal;
       void discoverImagery(body, source, { scene: sceneId(), signal }).then(({ products: [product] }) => {
@@ -411,8 +414,8 @@
           ? { status: 'checked', product: { ...original, requiresInspection: false, unavailable: reason } }
           : { status: 'failed', message: reason });
       }).finally(() => {
-        queue.active--;
-        pumpChecks(queue);
+        checksInFlight--;
+        if (checksQueue) pumpChecks(checksQueue);
       });
     }
   }
