@@ -262,6 +262,15 @@ try {
       await dialog.getByRole('button', { name: 'Browse imagery' }).click();
       await dialog.getByLabel('Source', { exact: true }).selectOption('murray-lab-ctx');
       await dialog.getByLabel('Coverage', { exact: true }).selectOption('global');
+      // Leave before the debounced query starts, then reopen the same browser.
+      await dialog.getByLabel('Search layers').evaluate(input => {
+        input.value = 'no such CTX layer';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.closest('section').querySelector('.surface-crumb-back').click();
+      });
+      await page.getByRole('button', { name: 'Add imagery', exact: true }).last().click();
+      await dialog.getByText('No matching layers.').waitFor();
+      await dialog.getByLabel('Search layers').fill('');
       const ctx = dialog.locator('.product-row').filter({ hasText: 'Murray Lab Global CTX Mosaic' });
       await ctx.getByText(/Global \/ near-global/).waitFor();
       await dialog.getByLabel('Coverage', { exact: true }).selectOption('regional');

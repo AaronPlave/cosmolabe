@@ -40,6 +40,7 @@
   let checksQueue: { controller: AbortController; waiting: string[]; active: number; automatic: number } | undefined;
   let searchRequest: AbortController | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let searchDeferred = false;
   let resultsList = $state<HTMLUListElement>();
   let productId = $state('');
   let choice = $state(0);
@@ -71,7 +72,7 @@
     if (!active) return;
     untrack(() => {
       startChecks();
-      if ((!searched && kind !== 'wmts' && !custom) || (cached?.cursor != null && !incomplete)) void find(false);
+      if (searchDeferred || (!searched && kind !== 'wmts' && !custom) || (cached?.cursor != null && !incomplete)) void find(false);
       else if (productId && selected?.requiresInspection && !checks.has(productId)) queueCheck(productId, true);
     });
     return () => {
@@ -179,6 +180,7 @@
 
   function clearResults() {
     stopSearch();
+    searchDeferred = false;
     stopChecks();
     startChecks();
     checks.clear();
@@ -199,6 +201,7 @@
 
   async function find(refresh: boolean) {
     stopSearch();
+    searchDeferred = false;
     const controller = new AbortController();
     searchRequest = controller;
     const source: ImageryDiscovery = kind === 'wmts' ? { kind, url: url.trim() } : { kind: 'provider', provider: kind };
@@ -258,6 +261,7 @@
 
   function queueSearch() {
     stopSearch();
+    searchDeferred = true;
     details = false;
     productId = focused = hovered = '';
     rows = [];
@@ -367,7 +371,7 @@
 
   function queueCheck(id: string, priority = false) {
     const queue = checksQueue;
-    if (!queue || checks.get(id)?.status === 'checked') return;
+    if (!queue || checks.get(id)?.status === 'checked' || !rows.some(row => row.id === id && row.requiresInspection)) return;
     const position = queue.waiting.indexOf(id);
     if (checks.get(id)?.status === 'checking' && position < 0) return;
     // Hiding rejected rows can expose more rows without any user action. Keep
@@ -388,7 +392,7 @@
     while (queue.active < 2 && queue.waiting.length) {
       const id = queue.waiting.shift()!;
       const original = rows.find(product => product.id === id);
-      if (!original) continue;
+      if (!original) { checks.delete(id); continue; }
       queue.active++;
       const source = { kind: 'provider', provider: kind, product: id } as const;
       const signal = queue.controller.signal;
