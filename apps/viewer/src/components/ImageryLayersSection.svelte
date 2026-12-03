@@ -19,7 +19,7 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import { classifyImageryCoverage } from '@cosmolabe/three';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
-  import AddImagery from './AddImagery.svelte';
+  import { openImagery } from '../lib/geographic-layers.svelte';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
   import type { BodyMesh, ImageryLayerInfo, ImageryLayerTime, ImageryTimePolicy, SurfaceTransitionState } from '@cosmolabe/three';
@@ -39,11 +39,11 @@
 
   let view = $state<{ key: string; layer?: string } | null>(null);
   let dialogOpen = $state(false);
-  let opener: HTMLButtonElement | undefined;
   let addButton = $state<HTMLButtonElement>();
+  let opener: HTMLButtonElement | undefined;
   let dragging = $state<string | null>(null);
   let limitNotice = $state<string | null>(null);
-  function openDialog(button: HTMLButtonElement, layer?: string) {
+  function openDialog(button: HTMLButtonElement, layer: string) {
     opener = button;
     limitNotice = null;
     view = { key: context, layer };
@@ -167,7 +167,7 @@
   function highlight(layer: ImageryLayerInfo | null) {
     footprintOwner?.showImageryFootprint(null);
     const coverage = classifyImageryCoverage(layer?.bounds);
-    footprintOwner = coverage && !coverage.global ? bodyMesh() : null;
+    footprintOwner = coverage && !coverage.nearGlobal ? bodyMesh() : null;
     footprintOwner?.showImageryFootprint(layer!.bounds, layer!.latitudeConvention);
   }
   let surfaceBody = $derived(surface?.body);
@@ -328,8 +328,8 @@
       </ul>
     </details>
     {#if surface.canAdd}
-      <button type="button" class="row-action add-action focus-visible:outline-ring" bind:this={addButton} aria-haspopup="dialog" aria-label="Add imagery" title="Add imagery"
-        onclick={event => openDialog(event.currentTarget)}><Plus size={15} /></button>
+      <button type="button" class="row-action add-action focus-visible:outline-ring" bind:this={addButton} aria-label="Add imagery" title="Add imagery"
+        onclick={() => openImagery(surface.body, true)}><Plus size={15} /></button>
     {/if}
   </div>
 
@@ -338,14 +338,12 @@
       <Dialog.Root bind:open={dialogOpen}>
         <Dialog.Content class="max-h-[calc(100cqh-2rem)] overflow-y-auto sm:max-w-[36rem]" onCloseAutoFocus={restoreDialogFocus}>
           <Dialog.Header class="min-w-0 pr-8">
-            <Dialog.Title class="wrap-anywhere text-lg leading-snug font-semibold">{selectedLayer?.name ?? `Add imagery for ${surface.body}`}</Dialog.Title>
+            <Dialog.Title class="wrap-anywhere text-lg leading-snug font-semibold">{selectedLayer?.name}</Dialog.Title>
             {#if selectedLayer}
               <Dialog.Description class="wrap-anywhere">{selectedLayer.source.endpoint ? new URL(selectedLayer.source.endpoint).hostname : selectedLayer.attribution || 'Catalog imagery'}</Dialog.Description>
             {/if}
           </Dialog.Header>
-          {#if !active.layer}
-            <div class="text-sm text-text-primary"><AddImagery body={surface.body} frame={surface.frame} onadd={() => rev++} /></div>
-          {:else if selectedLayer}
+          {#if selectedLayer}
             {@const layer = selectedLayer}
             {@const stackIndex = surface.layers.findIndex(item => item.id === layer.id)}
             {@const coverage = classifyImageryCoverage(layer.bounds)}

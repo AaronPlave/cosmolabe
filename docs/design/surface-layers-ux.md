@@ -44,7 +44,7 @@ the combined experience was too complex:
   Feature ─Edit shape─▶ floating edit bar ─Done─▶ Feature
 ```
 
-- **One panel, three views.** *Layers* lists the layers. *Layer* shows one
+- **Vector browsing.** *Layers* lists the layers. *Layer* shows one
   layer's features, plus its appearance and information behind disclosures.
   *Feature* shows the selected feature. A breadcrumb goes back.
 - **Selection decides the view.** Selecting a feature, from the list, the
@@ -103,9 +103,13 @@ the combined experience was too complex:
  └──────────────────────────────────────────────────────────┘
 ```
 
-On a narrow window the panel is the shell's bottom sheet, as today. Its three
-views are the same, one at a time, and the floating bar sits above the
-timeline.
+On a narrow window the panel is the shell's bottom sheet. It shows one view at a time, and the floating bar sits above the timeline.
+
+## Imagery browsing
+
+The body’s imagery stack opens **Add imagery** in the same panel. Provider, search and coverage filters stay in the browser. **In current view** takes a camera snapshot, and **Update view** uses the latest view. Results arrive as the source pages are checked. Dated subsets and incomplete searches are identified in the list.
+
+Focus or hover a regional product to show its advertised bounds on the globe. Opening its details keeps that coverage visible and offers **Go to coverage** when the footprint can be framed. Camera controls remain available while browsing. Adding a layer leaves the browser open. The breadcrumb returns to the body’s stack for opacity, order, visibility and removal. Returning from product details restores the list position and selection.
 
 ## Acceptance scenarios: action counts
 

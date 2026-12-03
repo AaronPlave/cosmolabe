@@ -61,6 +61,31 @@ def trim(doc):
     return kept
 
 
+def prefer_rasters(docs, limit):
+    """Keep the initial sample and replace less useful overflow with likely raster layers."""
+    unique = {str(doc["item_UUID"]): trim(doc) for doc in docs if doc.get("itemType") == "product"}
+    initial = list(unique.items())[:limit]
+    overflow = list(unique.items())[limit:]
+
+    def raster(entry):
+        item = entry[1]
+        categories = [item.get(field, "") for field in ("productCat1", "productCat2", "productType")]
+        shaded = re.search(r"hill.?shad|shaded.?relief|colori[sz]ed|color.?slope", str(item.get("title") or ""), re.I)
+        return ("/EQ/" in item.get("tilePath", "") and "Feature" not in (item.get("serviceTypes") or [])
+                and (shaded or not any(isinstance(value, str) and re.fullmatch(
+                    r"DEM|DTM|DSM|Elevation|Slope|ConfidenceRaw", value, re.I) for value in categories)))
+
+    # Keep some unsupported entries so users can find and inspect their metadata.
+    replacements = iter(entry for entry in overflow if raster(entry))
+    unsupported = 0
+    for i, entry in enumerate(initial):
+        if not raster(entry):
+            unsupported += 1
+            if unsupported > max(4, limit // 4):
+                initial[i] = next(replacements, entry)
+    return dict(initial)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--date", required=True, help="UTC snapshot date as YYYY-MM-DD")
@@ -73,11 +98,16 @@ def main():
         base = ROOT + f"/{body}/TrekServices/ws/index"
         if body == "bennu":
             base = ROOT + "/TrekServices/ws/index/bennu"
-        docs = products(base + "/eq/searchItems", limit, {"facetKeys": "itemType", "facetValues": "product"})
+        prefer = body in {"mars", "mercury"}
+        docs = products(base + "/eq/searchItems", limit * (2 if prefer else 1),
+                        {"facetKeys": "itemType", "facetValues": "product"})
+        bodies[body] = prefer_rasters(docs, limit) if prefer else {
+            doc["item_UUID"]: trim(doc) for doc in docs if doc.get("itemType") == "product"
+        }
         if body in {"mars", "mercury", "vesta"}:
-            docs += products(base + "/polar/searchItems", 24, {"facetKeys": "itemType", "facetValues": "product",
+            polar = products(base + "/polar/searchItems", 24, {"facetKeys": "itemType", "facetValues": "product",
                              "proj": config[body]["projections"]["northpole"]})
-        bodies[body] = {doc["item_UUID"]: trim(doc) for doc in docs if doc.get("itemType") == "product"}
+            bodies[body].update({doc["item_UUID"]: trim(doc) for doc in polar if doc.get("itemType") == "product"})
     for group in fetch(DIRECTORY + "icymoonLayerList.json").values():
         for doc in group["layers"]:
             item = trim(doc)

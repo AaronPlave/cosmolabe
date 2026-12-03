@@ -446,6 +446,8 @@ function providerProduct(p: ImageryProviderProduct): ImageryProduct {
     unavailable: clampText(p.unavailable),
     ...(p.requiresInspection && { requiresInspection: true }),
     ...(details && { details: {
+      category: details.category, latitudeConvention: details.latitudeConvention,
+      mission: clampText(details.mission) ?? undefined, instrument: clampText(details.instrument) ?? undefined,
       productType: clampText(details.productType) ?? undefined, projection: clampText(details.projection) ?? undefined,
       registration: clampText(details.registration) ?? undefined, index: clampText(details.index) ?? undefined,
     } }),
@@ -520,7 +522,7 @@ export class RuntimeImagery {
       const cached = this.providerResults.get(key);
       if (cached && !options.refresh) return structuredClone(cached);
       const response = await provider.search({ body, query, offset, limit: limit + 1, refresh: options.refresh === true, signal }, context);
-      const page = 'products' in response ? response : { products: response, more: false, total: undefined };
+      const page = 'products' in response ? response : { products: response, more: false, total: undefined, catalog: undefined };
       const { products: items } = page;
       const size = Math.min(items.length, limit);
       const more = items.length > limit || (size > 0 && page.more);
@@ -528,7 +530,7 @@ export class RuntimeImagery {
         ? page.total! : more ? null : offset === 0 || size ? offset + size : null;
       signal.throwIfAborted();
       if (this.providers.get(provider.id) !== provider) throw new Error('The imagery provider was removed during discovery');
-      const result = { products: items.slice(0, limit).filter(p => p.id.length > 0 && p.id.length <= 512).map(providerProduct), more, nextOffset: more ? offset + size : null, total };
+      const result = { catalog: page.catalog, products: items.slice(0, limit).filter(p => p.id.length > 0 && p.id.length <= 512).map(providerProduct), more, nextOffset: more ? offset + size : null, total };
       this.providerResults.delete(key);
       this.providerResults.set(key, result);
       if (this.providerResults.size > MAX_PROVIDER_RESULTS) this.providerResults.delete(this.providerResults.keys().next().value!);

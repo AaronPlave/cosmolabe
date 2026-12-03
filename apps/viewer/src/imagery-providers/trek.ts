@@ -65,6 +65,12 @@ function describe(doc: Record<string, unknown>, body: string, path: string | und
   const titleMetres = /\b(\d+(?:\.\d+)?)\s*(?:mpp|m\/px|m\/pixel)\b/i.exec(title);
   const resolutionMeters = /^(m|meter|metre)(s)?(?:\s*(?:\/|per)\s*(?:px|pixel))?$/i.test(resolutionUnit)
     ? Number(doc.resolution) : titleMetres ? Number(titleMetres[1]) : null;
+  const instrument = text(doc.instrument);
+  const mission = text(doc.mission);
+  const category = shaded ? 'rendered-relief'
+    : /^(THEMIS|Diviner)$/i.test(instrument) && /\b(?:IR|thermal|temperature)\b/i.test(title) ? 'thermal'
+      : /\b(?:SAR|radar|Mini-RF|Magellan)\b/i.test([instrument, title].join(' ')) ? 'radar'
+        : /^(CTX|HiRISE|LROC|WAC|NAC|Viking Orbiter Visual Imaging Subsystem|ISS|MDIS|MOC|HRSC)$/i.test(instrument) ? 'optical' : undefined;
   const attribution = [...new Set(['NASA/JPL Solar System Treks', ...[doc.ProducerFullName, doc.mission, doc.instrument].map(text).filter(Boolean)])].join(' · ');
   const unavailable = polar ? 'Polar stereographic imagery is unsupported. Choose an equatorial product.'
     : nativeScalar ? 'This product is elevation or another scalar grid. Choose a display-ready image or hillshade.'
@@ -78,6 +84,7 @@ function describe(doc: Record<string, unknown>, body: string, path: string | und
     unavailable, requiresInspection: !unavailable,
     ...(shaded && { illumination: 'baked' }),
     details: {
+      category, mission, instrument, latitudeConvention: angularGrids[body]?.latitude,
       productType: shaded ? 'Rendered visualization' : categories.join(' · '),
       projection: crs,
       index: date ? `Bounded NASA Trek index from ${date}` : 'Live NASA Trek metadata',
@@ -109,7 +116,8 @@ async function snapshot(body: string) {
 }
 
 export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
-  const refreshBodies = new Set<string>();
+  const generations = new Map<string, number>();
+  const refreshedServices = new Map<string, number>();
   const liveProducts = new Map<string, { expires: number; doc: Record<string, unknown>; service?: string; layer: string }>();
   return {
     id: 'nasa-trek',
@@ -125,7 +133,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
         }
         return product;
       };
-      if (refresh && (LIVE.has(key) || SNAPSHOT_BODIES.has(key))) refreshBodies.add(key);
+      if (refresh) generations.set(key, (generations.get(key) ?? 0) + 1);
       if (LIVE.has(key)) {
         if (refresh) for (const id of liveProducts.keys()) if (id.startsWith(key + '/')) liveProducts.delete(id);
         // Trek's key is a phrase/prefix expression. Keep the request in the
@@ -153,12 +161,13 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
       });
       return {
         products: matches.slice(offset, offset + limit).map(doc => describeForFrame(doc, servicePath(text(doc.tilePath), key), date)),
-        total: matches.length, more: offset + limit < matches.length,
+        total: matches.length, more: offset + limit < matches.length, catalog: { date, indexedProducts: docs.length },
       };
     },
     async resolve({ body, product, choice, signal }, context) {
       const key = body.toLowerCase();
       const live = LIVE.has(key);
+      const generation = generations.get(key) ?? 0;
       let doc: Record<string, unknown> | undefined;
       let date: string | undefined;
       let service: string | undefined;
@@ -191,7 +200,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
         layer = text(raster?.layerId);
         if (service && layer) {
           signal.throwIfAborted();
-          liveProducts.set(cacheKey, { doc, service, layer, expires: Date.now() + 10 * 60_000 });
+          if ((generations.get(key) ?? 0) === generation) liveProducts.set(cacheKey, { doc, service, layer, expires: Date.now() + 10 * 60_000 });
           if (liveProducts.size > 24) liveProducts.delete(liveProducts.keys().next().value!);
         }
       }
@@ -200,9 +209,12 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
       const frame = context.frame;
       if (!frame || !grid.frame.test(frame)) throw new ImageryCompatibilityError('This surface’s fixed frame has no audited Trek display registration.');
       const url = ROOT + service + '/1.0.0/WMTSCapabilities.xml';
-      const refresh = refreshBodies.has(key);
+      const refresh = generation > (refreshedServices.get(url) ?? 0);
       const advertised = await context.discoverWmts({ kind: 'wmts', url }, { query: layer, refresh });
-      refreshBodies.delete(key);
+      if (refresh && generations.get(key) === generation) {
+        refreshedServices.set(url, generation);
+        if (refreshedServices.size > 128) refreshedServices.delete(refreshedServices.keys().next().value!);
+      }
       const matrix = advertised.products.find(row => row.id === layer)?.wmtsGrids
         ?.find(row => row.crs === grid.crs && row.matrixSet === 'default028mm');
       if (matrix?.unavailable) throw new ImageryCompatibilityError(matrix.unavailable);
@@ -224,7 +236,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
       if (!selected) throw new ImageryCompatibilityError(resolved?.unavailable ?? 'The Trek raster has no compatible image format on its audited grid.');
       return {
         source: { kind: 'wmts', url, layer, matrixSet: selected.matrixSet, format: selected.format, registration },
-        metadata: { ...metadata, bounds: resolved!.bounds, choices, dimensions: resolved!.dimensions, time: resolved!.time,
+        metadata: { ...metadata, bounds: resolved!.bounds ?? metadata.bounds, choices, dimensions: resolved!.dimensions, time: resolved!.time,
           assumedFrame: frame, details: { ...metadata.details, projection: `${selected.crs} · geographic degrees · east-positive`,
             registration: `${frame} (assumed; exact source realization unspecified)` } },
       };

@@ -288,6 +288,7 @@ export function classifyImageryCoverage(bounds: readonly [number, number, number
   return {
     eastUnwrapped, fullLongitude, southPole, northPole,
     global: fullLongitude && southPole && northPole,
+    nearGlobal: fullLongitude && north - south >= 170 - epsilon,
     // Overhead framing and centre markers are useful for a localized product.
     localized: longitudeSpan < 180 - epsilon && north - south < 150 - epsilon,
   };

@@ -51,7 +51,7 @@ export function createCtxImageryProvider(): ImageryProvider<AbortSignal> {
     description: 'Caltech Murray Lab’s global mosaic of Mars Reconnaissance Orbiter Context Camera images. The producer reports coverage between 88°S and 88°N with gaps.',
     bounds: CTX_COVERAGE,
     thumbnailUrl: CTX + '/tile/0/0/0',
-    details: { productType: 'Orbital imagery mosaic', projection: 'Mars 2000 geographic' } };
+    details: { category: 'optical' as const, instrument: 'CTX', mission: 'Mars Reconnaissance Orbiter', latitudeConvention: 'planetocentric' as const, productType: 'Orbital imagery mosaic', projection: 'Mars 2000 geographic' } };
   return {
     id: 'murray-lab-ctx',
     label: 'Murray Lab CTX (Mars)',

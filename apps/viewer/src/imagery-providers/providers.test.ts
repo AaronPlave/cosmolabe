@@ -63,6 +63,32 @@ describe('Trek imagery provider', () => {
     expect(fetch).toHaveBeenCalledTimes(6);
   });
 
+  it('refreshes each inspected WMTS once per generation, including concurrent products', async () => {
+    const provider = createTrekImageryProvider();
+    const productsByTitle = new Map([
+      ['MRO CTX, 22n048w Mosaic', 'b21_017819_2025_xn_22n048w'],
+      ['MRO CTX, Arcadia Mosaic', 'Arcadia_CTX_BlockAdj_dd'],
+    ]);
+    const crs = 'urn:ogc:def:crs:EPSG::104905';
+    const discoverWmts = vi.fn<ImageryProviderContext['discoverWmts']>(async (_source, options) => ({
+      products: [{ ...product, id: options!.query!, choices: [{ ...choice, crs }],
+        wmtsGrids: [{ ...product.wmtsGrids![0], crs }] }],
+      more: false, nextOffset: null, total: 1,
+    }));
+    const context = { discoverWmts, frame: 'IAU_MARS' };
+    const request = { body: 'Mars', query: 'mro ctx', offset: 0, limit: 40, refresh: false, signal };
+    const result = await provider.search(request, context);
+    const ids = ('products' in result ? result.products : result).filter(row => productsByTitle.has(row.title)).map(row => row.id);
+    expect(ids).toHaveLength(2);
+    const resolve = () => Promise.all(ids.map(product => provider.resolve({ body: 'Mars', product, signal }, context)));
+    await resolve();
+    await provider.search({ ...request, refresh: true }, context);
+    await resolve();
+    await resolve();
+    expect(discoverWmts.mock.calls.filter(([, options]) => options?.refresh).map(([source]) => source.url).sort())
+      .toEqual([...productsByTitle.values()].map(path => `https://trek.nasa.gov/tiles/Mars/EQ/${path}/1.0.0/WMTSCapabilities.xml`).sort());
+  });
+
   it('rejects a changed live schema and reports the dated Mars index without fetching endpoints', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ unexpected: true }));
     vi.stubGlobal('fetch', fetch);
@@ -71,6 +97,7 @@ describe('Trek imagery provider', () => {
     const request = { query: 'alluvial fans', limit: 4, offset: 0, refresh: false, signal };
     await expect(provider.search({ ...request, body: 'Moon' }, context)).rejects.toThrow(/schema/);
     expect(await provider.search({ ...request, body: 'Mars' }, context)).toMatchObject({
+      catalog: { date: expect.any(String), indexedProducts: expect.any(Number) },
       products: [{ title: 'Alluvial Fans', unavailable: expect.stringContaining('vector'),
         details: { index: expect.stringContaining('Bounded NASA Trek index') } }],
     });

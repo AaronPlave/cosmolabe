@@ -14,13 +14,14 @@
   import SurfaceRasterRow from './SurfaceRasterRow.svelte';
   import { rasterDefinitions } from '../lib/surface-rasters.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
+  import AddImagery from './AddImagery.svelte';
   import GeographicLayerView from './GeographicLayerView.svelte';
   import GeographicFeatureDetails from './GeographicFeatureDetails.svelte';
   import GeographicLayerMenuItems from './GeographicLayerMenuItems.svelte';
   import GeographicLayerForm from './GeographicLayerForm.svelte';
   import { edits, startDrawing, drawBody, importNeedsConventions, importLayerText, undoDelete } from '../lib/geographic-editing.svelte';
   import { PenLine } from 'lucide-svelte';
-  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, sceneId } from '../lib/viewer-state.svelte';
   import {
     geo, geographicLoads, layerVisible, setLayerVisible, showAllLayers, hoverFeature,
     surfacePanelView, openLayer, openImagery, showLayerList, searchAllFeatures, selectFeature, featureRef,
@@ -72,6 +73,11 @@
   });
   let failures = $derived(geographicLoads().filter((load) => load.status === 'error'));
   let view = $derived(surfacePanelView());
+  let lastBrowserBody = $state<string>();
+  $effect(() => {
+    if (view.kind === 'imagery-browser') lastBrowserBody = view.body;
+    else if (view.kind !== 'imagery' || view.body !== lastBrowserBody) lastBrowserBody = undefined;
+  });
   let search = $derived(searchAllFeatures(geo.globalQuery));
 
   function close() {
@@ -111,9 +117,20 @@
     <GeographicFeatureDetails layer={view.layer} feature={view.feature} />
   {:else if view.kind === 'layer'}
     <GeographicLayerView layer={view.layer} />
-  {:else if view.kind === 'imagery'}
-    <nav class="crumb"><button class="back" onclick={showLayerList}><ChevronLeft size={13} /> Layers</button></nav>
-    <ImageryLayersSection bodyName={view.body} startOpen />
+  {:else if view.kind === 'imagery' || view.kind === 'imagery-browser'}
+    {@const body = view.body}
+    {#key JSON.stringify([sceneId(), body])}
+      {#if view.kind === 'imagery'}
+        <nav class="crumb"><button class="back" onclick={showLayerList}><ChevronLeft size={13} /> Layers</button></nav>
+        <ImageryLayersSection bodyName={body} startOpen />
+      {/if}
+      {#if view.kind === 'imagery-browser' || lastBrowserBody === body}
+        <div hidden={view.kind !== 'imagery-browser'}>
+          <AddImagery {body} frame={getRenderer()?.getBodyMesh(body)?.bodyFixedFrame ?? ''}
+            active={view.kind === 'imagery-browser'} onback={() => openImagery(body)} />
+        </div>
+      {/if}
+    {/key}
   {:else if groups.length === 0 && failures.length === 0}
     <p class="ui-helper text-text-muted">
       No imagery or geographic layers in this scene. Catalogs add vector data with

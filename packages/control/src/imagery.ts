@@ -37,11 +37,15 @@ export type ImageryWmtsGrid = {
 };
 export interface ImageryDiscoveryPage {
   products: ImageryProduct[];
+  /** A dated subset, independent of this query’s match count. */
+  catalog?: ImageryCatalogSnapshot;
   more: boolean;
   nextOffset: number | null;
   /** Total matches, when supplied by the source. */
   total: number | null;
 }
+export type ImageryCatalogSnapshot = { date: string; indexedProducts: number };
+
 export interface ImageryDiscoveryOptions {
   query?: string;
   refresh?: boolean;
@@ -78,6 +82,10 @@ export type ImagerySelection =
   | { kind: 'provider'; provider: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection };
 
 export interface ImageryProviderDetails {
+  category?: 'optical' | 'radar' | 'thermal' | 'rendered-relief' | 'other';
+  mission?: string;
+  instrument?: string;
+  latitudeConvention?: PlanetaryWmtsRegistration['latitudeConvention'];
   productType?: string;
   projection?: string;
   registration?: string;
@@ -126,6 +134,7 @@ export interface ImageryProvider<Signal extends ScriptCancelSignal = ScriptCance
     products: readonly ImageryProviderProduct[];
     more: boolean;
     total?: number;
+    catalog?: ImageryCatalogSnapshot;
   }>;
   resolve(request: { body: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection; signal: Signal }, context: ImageryProviderContext): Promise<{
     source: Exclude<ImagerySelection, { kind: 'provider' }>;
