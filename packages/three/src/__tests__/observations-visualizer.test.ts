@@ -108,11 +108,18 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     const vis = new ObservationsVisualizer(options);
     const obj = vis.createVisual(body, ctx);
     const meshes = obj.children as [THREE.Mesh, THREE.LineSegments];
-    /** Update at `et` for enough frames that the per-frame footprint budget
-     *  has caught up. A fixed count, not "until nothing changes": a frame
-     *  spent entirely on failed samples changes nothing and is not the end. */
+    let frameTime = 0;
     const at = (et: number, frames = 40) => {
-      for (let i = 0; i < frames; i++) vis.updateVisual(obj, body, et, [0, 0, 0], ctx);
+      // Advance between frames and let the footprint count limit govern each frame.
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => frameTime);
+      try {
+        for (let i = 0; i < frames; i++) {
+          frameTime += 16;
+          vis.updateVisual(obj, body, et, [0, 0, 0], ctx);
+        }
+      } finally {
+        clock.mockRestore();
+      }
       return { visible: obj.visible, fill: meshes[0], outline: meshes[1] };
     };
     return { at, body, vis, obj, radii: universe.getBody('Titan')!.radii! };
@@ -392,8 +399,6 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
       { sensor: 'ISS NAC', groups: steady, alongTrackDivisions: MAX_GROUP_SAMPLES - 1, fillInObservations: true },
       withFastIntercepts(),
     );
-    // Run frames until every sample is in (the per-frame budget is by time
-    // as well as count, so how many frames that takes depends on the host).
     const state = s.obj.userData.observation as { groups: { cursor: number }[]; stride: number };
     let frames = 0;
     while (state.groups[0]!.cursor < MAX_GROUP_SAMPLES && frames < 20_000) {
@@ -423,9 +428,12 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     expect(vertexCount(fill)).toBeGreaterThan(vertexCount(outline) * 1.5);
     for (const m of [outline, fill]) {
       const pos = m.geometry.getAttribute('position');
+      let maxRadialError = 0;
       for (let i = 0; i < pos.count; i++) {
-        expect(Math.hypot(pos.getX(i) / a, pos.getY(i) / b, pos.getZ(i) / c)).toBeCloseTo(1, 6);
+        const normalizedRadius = Math.hypot(pos.getX(i) / a, pos.getY(i) / b, pos.getZ(i) / c);
+        maxRadialError = Math.max(maxRadialError, Math.abs(normalizedRadius - 1));
       }
+      expect(maxRadialError).toBeLessThan(0.5e-6);
     }
   });
 
