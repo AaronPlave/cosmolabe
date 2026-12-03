@@ -4,6 +4,7 @@ import { StateUnavailableError, type StateAvailability, type UnavailableReason }
 import { surfaceTrajectoryAvailability, type SurfaceTrajectoryAvailability } from './geometry/surface-trajectory.js';
 import type { TerrainDatum } from './geographic/coordinates.js';
 import type { SpiceInstance } from './spice-injection.js';
+import { invalidateSpiceCoverage } from './trajectories/SpiceTrajectory.js';
 import type { CartesianState } from './trajectories/Trajectory.js';
 import { Body } from './Body.js';
 import { CatalogLoader } from './catalog/CatalogLoader.js';
@@ -235,6 +236,13 @@ export class Universe {
 
   get time(): number { return this.currentEt; }
   get spiceInstance(): SpiceInstance | undefined { return this.spice; }
+
+  /** Notify the scene after furnishing or unloading kernels in its live SPICE pool. */
+  invalidateKernelPool(): void {
+    if (this.spice) invalidateSpiceCoverage(this.spice);
+    this.frames.invalidate();
+    this.events.emit('kernels:changed', {});
+  }
 
   setTime(et: number): void {
     this.currentEt = et;

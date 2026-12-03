@@ -71,6 +71,8 @@ export interface TrajectoryLineOptions {
   minTime?: number;
   /** Maximum time — freeze trail at this time (for completed arcs) */
   maxTime?: number;
+  /** Re-read the configured and ephemeris-derived bounds after kernel changes. */
+  timeBounds?: () => { minTime?: number; maxTime?: number };
   /** Surface-flight trails stop at landing; explicit event leads still work. */
   activeOnly?: boolean;
   /** Fixed position resolver that overrides the one passed to update() */
@@ -217,8 +219,10 @@ export class TrajectoryLine extends THREE.Object3D {
   private readonly lead: TrajectoryLead;
 
   // Time bounds
-  private readonly minTime?: number;
-  private readonly maxTime?: number;
+  private minTime?: number;
+  private maxTime?: number;
+  private readonly resolveTimeBounds?: TrajectoryLineOptions['timeBounds'];
+  private cachePending = false;
   private readonly activeOnly: boolean;
   private readonly fixedResolver?: PositionResolver;
   private userVisible = true;
@@ -251,8 +255,10 @@ export class TrajectoryLine extends THREE.Object3D {
     this.leadDuration = options.leadDuration ?? 0;
     this.orbitPeriod = options.orbitPeriod ?? 0;
     this.orbitNumPoints = 300;
-    this.minTime = options.minTime;
-    this.maxTime = options.maxTime;
+    this.resolveTimeBounds = options.timeBounds;
+    const bounds = this.resolveTimeBounds?.() ?? options;
+    this.minTime = bounds.minTime;
+    this.maxTime = bounds.maxTime;
     this.activeOnly = options.activeOnly ?? false;
     this.fixedResolver = options.fixedResolver;
     this.fadeFraction = options.fadeFraction ?? 1.0;
@@ -408,7 +414,24 @@ export class TrajectoryLine extends THREE.Object3D {
 
   setUserVisible(visible: boolean): void {
     this.userVisible = visible;
-    this.visible = visible;
+    this.visible = visible && !this.cachePending;
+  }
+
+  setCachePending(pending: boolean): void {
+    this.cachePending = pending;
+    if (pending) this.visible = false;
+  }
+
+  invalidateEphemeris(): void {
+    if (this.resolveTimeBounds) {
+      const { minTime, maxTime } = this.resolveTimeBounds();
+      this.minTime = minTime;
+      this.maxTime = maxTime;
+    }
+    this.cache = null;
+    this.cachePending = false;
+    this.hideUnavailable();
+    this.invalidate();
   }
 
   /** Whether this rendered line owns the supplied trajectory epoch. */
@@ -596,7 +619,7 @@ export class TrajectoryLine extends THREE.Object3D {
       this.hideUnavailable();
       return;
     }
-    if (!this.userVisible) {
+    if (!this.userVisible || this.cachePending) {
       this.lead.hide();
       return;
     }

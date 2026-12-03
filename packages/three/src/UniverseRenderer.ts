@@ -391,6 +391,9 @@ export class UniverseRenderer {
   private readonly plugins: RendererPlugin[] = [];
   private readonly options: UniverseRendererOptions;
   private readonly cacheWorker?: SpiceCacheWorker;
+  private cacheGeneration = 0;
+  private readonly trajectoryCacheBuilders = new Map<TrajectoryLine, (useWorker: boolean, initial: boolean) => void>();
+  private readonly offKernelPoolChanged: () => void;
   private _ctx!: RendererContext;
 
   private labelManager: LabelManager | null = null;
@@ -696,6 +699,14 @@ export class UniverseRenderer {
       // Invalidate all trajectory lines for this body (including composite arc lines)
       for (const tl of this.trajectoryLines.values()) {
         if (tl.body === body) tl.invalidate();
+      }
+    });
+
+    this.offKernelPoolChanged = universe.events.on('kernels:changed', () => {
+      this.cacheGeneration++;
+      for (const line of this.trajectoryLines.values()) {
+        this.trajectoryPlotFrames.get(line)?.refreshAnchor();
+        line.invalidateEphemeris();
       }
     });
 
@@ -4195,6 +4206,9 @@ export class UniverseRenderer {
   }
 
   dispose(): void {
+    this.offKernelPoolChanged();
+    this.cacheGeneration++;
+    this.trajectoryCacheBuilders.clear();
     this.runtimeImagery.dispose();
     this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
@@ -4563,17 +4577,15 @@ export class UniverseRenderer {
           // Apply catalog fade fraction
           if (plotCfg?.fade != null) trajOpts.fadeFraction = plotCfg.fade;
 
-          // Clamp trail to trajectory time bounds (prevents extrapolation artifacts)
-          if (body.trajectory.startTime != null && trajOpts.minTime == null) {
-            trajOpts.minTime = body.trajectory.startTime;
-          }
-          if (body.trajectory.endTime != null && trajOpts.maxTime == null) {
-            trajOpts.maxTime = body.trajectory.endTime;
-          }
-          // ...and to the body's existence window: no trail before it exists
-          // or after it is gone.
-          if (body.existsFrom != null) trajOpts.minTime = Math.max(trajOpts.minTime ?? -Infinity, body.existsFrom);
-          if (body.existsUntil != null) trajOpts.maxTime = Math.min(trajOpts.maxTime ?? Infinity, body.existsUntil);
+          // Keep explicit limits and the body's existence window while re-reading
+          // ephemeris-derived bounds after changes to the live kernel pool.
+          const { minTime, maxTime } = trajOpts;
+          trajOpts.timeBounds = () => ({
+            minTime: body.existsFrom == null ? minTime ?? body.trajectory.startTime
+              : Math.max(body.existsFrom, minTime ?? body.trajectory.startTime ?? -Infinity),
+            maxTime: body.existsUntil == null ? maxTime ?? body.trajectory.endTime
+              : Math.min(body.existsUntil, maxTime ?? body.trajectory.endTime ?? Infinity),
+          });
 
           // Periodic orbits whose trail covers roughly one period are spatially
           // static — sample once at scene load, never resample. Critical for the
@@ -4584,7 +4596,7 @@ export class UniverseRenderer {
           }
 
           const plotFrame = plotCfg?.frame ? new TrajectoryPlotFrame(this.universe, body.frame, plotCfg.frame,
-            body.parentName, t => body.stateAt(t).position, body.trajectory.startTime ?? this.timeController.et) : null;
+            body.parentName, t => body.stateAt(t).position, () => body.trajectory.startTime ?? this.timeController.et) : null;
           if (plotFrame) trajOpts.fixedResolver = plotFrame.resolve;
           if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
           if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
@@ -4598,14 +4610,16 @@ export class UniverseRenderer {
           // Build trajectory cache for long-duration spacecraft trails.
           // Skip for natural bodies — their smooth orbits work fine with legacy sampling.
           if (this.shouldBuildCache(body, trajOpts)) {
-            if (this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
-              // Async: hide trail until cache is ready, build in worker
-              tl.setUserVisible(false);
-              this.dispatchAsyncCacheBuild(body, tl, trajOpts);
-            } else {
-              // Sync fallback: build on main thread (blocks but still works)
-              this.buildCacheSync(body, tl, trajOpts);
-            }
+            const build = (useWorker: boolean, initial: boolean) => {
+              if (useWorker && this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
+                if (initial) tl.setCachePending(true);
+                this.dispatchAsyncCacheBuild(body, tl, trajOpts, initial);
+              } else {
+                this.buildCacheSync(body, tl, trajOpts);
+              }
+            };
+            this.trajectoryCacheBuilders.set(tl, build);
+            build(true, true);
           }
 
           // Event markers (periapsis/apoapsis) disabled for now — revisit when
@@ -4788,7 +4802,7 @@ export class UniverseRenderer {
       const plotFrameName = plotCfg.frame ??
         (this.universe.frames.get(sourceFrame)?.kind === 'body-fixed' ? arcFrame : undefined);
       const plotFrame = plotFrameName ? new TrajectoryPlotFrame(this.universe, arcFrame, plotFrameName,
-        arcCenterBodyName, t => arc.trajectory.stateAt(t).position, Math.max(arc.startTime, arc.trajectory.startTime ?? -Infinity)) : null;
+        arcCenterBodyName, t => arc.trajectory.stateAt(t).position, () => Math.max(arc.startTime, arc.trajectory.startTime ?? -Infinity)) : null;
       const resolveArc = plotFrame?.resolve ?? ((_name: string, t: number): [number, number, number] => {
         const state = arc.trajectory.stateAt(t);
         return this.universe.toWorldFrame(
@@ -4834,9 +4848,11 @@ export class UniverseRenderer {
       const tl = new TrajectoryLine(body, {
         trailDuration: trailDur,
         leadDuration: 0,
-        minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
-        maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)
-          : isLastArc ? body.existsUntil : Math.min(arc.endTime, body.existsUntil ?? Infinity),
+        timeBounds: () => ({
+          minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
+          maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)
+            : isLastArc ? body.existsUntil : Math.min(arc.endTime, body.existsUntil ?? Infinity),
+        }),
         fixedResolver: arcResolver,
         sampleAvailable,
         activeOnly: !!plotFrame && this.universe.frames.get(plotFrame.frame)?.kind === 'body-fixed',
@@ -4867,50 +4883,54 @@ export class UniverseRenderer {
       // exactly what we want. `TrajectoryCache.build` uses the arc's
       // own bounds (not the routing-extended endTime) so we don't waste
       // vertices on a clamped-to-last-sample post-arc gap.
-      try {
-        // The arc's trajectory may cover far more than the arc: a Spice arc's
-        // bounds are the target's whole SPK coverage (Rosetta's comet-relative
-        // arc would otherwise spread its budget over 2004-2016). Inner edges
-        // are the arc's own; the outer ones stay open, since the body keeps
-        // using its first and last arcs beyond them.
-        const coverStart = arc.trajectory.startTime;
-        const coverEnd = arc.trajectory.endTime;
-        const trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
-        const trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
-        if (trajStart != null && trajEnd != null && trajEnd > trajStart) {
-          // Cached vertices and the live head must share coordinates: local
-          // anchored plot coordinates for framed paths, historical world
-          // coordinates otherwise. Reuse the exact runtime resolver.
-          const cacheResolver = (t: number): [number, number, number] => {
-            try {
-              return arcResolver(body.name, t);
-            } catch {
-              return [NaN, NaN, NaN];
+      const build = () => {
+        try {
+          // The arc's trajectory may cover far more than the arc: a Spice arc's
+          // bounds are the target's whole SPK coverage (Rosetta's comet-relative
+          // arc would otherwise spread its budget over 2004-2016). Inner edges
+          // are the arc's own; the outer ones stay open, since the body keeps
+          // using its first and last arcs beyond them.
+          const coverStart = arc.trajectory.startTime;
+          const coverEnd = arc.trajectory.endTime;
+          const trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
+          const trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
+          if (trajStart != null && trajEnd != null && trajEnd > trajStart) {
+            // Cached vertices and the live head must share coordinates: local
+            // anchored plot coordinates for framed paths, historical world
+            // coordinates otherwise. Reuse the exact runtime resolver.
+            const cacheResolver = (t: number): [number, number, number] => {
+              try {
+                return arcResolver(body.name, t);
+              } catch {
+                return [NaN, NaN, NaN];
+              }
+            };
+            const t0 = performance.now();
+            const cache = TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
+              maxPoints: 100_000,
+              ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
+              coverageWindows: [{ start: trajStart, end: trajEnd }],
+            });
+            if (cache.count > 0) {
+              tl.setCache(cache);
+              console.log(
+                `[Cosmolabe] Arc cache built for ${body.name} arc${i}: ` +
+                  `${cache.count} pts in ${(performance.now() - t0).toFixed(0)}ms`,
+              );
             }
-          };
-          const t0 = performance.now();
-          const cache = TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
-            maxPoints: 100_000,
-            ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
-            coverageWindows: [{ start: trajStart, end: trajEnd }],
-          });
-          if (cache.count > 0) {
-            tl.setCache(cache);
-            console.log(
-              `[Cosmolabe] Arc cache built for ${body.name} arc${i}: ` +
-                `${cache.count} pts in ${(performance.now() - t0).toFixed(0)}ms`,
-            );
           }
+        } catch (err) {
+          // Fall back to live sampling — the line works either way, just
+          // with the lower coarse cap.
+          console.warn(
+            `[Cosmolabe] Arc cache failed for ${body.name} arc${i}, ` +
+              `using live sampling:`,
+            err,
+          );
         }
-      } catch (err) {
-        // Fall back to live sampling — the line works either way, just
-        // with the lower coarse cap.
-        console.warn(
-          `[Cosmolabe] Arc cache failed for ${body.name} arc${i}, ` +
-            `using live sampling:`,
-          err,
-        );
-      }
+      };
+      this.trajectoryCacheBuilders.set(tl, build);
+      build();
     }
   }
 
@@ -4957,6 +4977,17 @@ export class UniverseRenderer {
   }
 
   // ─── Trajectory cache helpers ────────────────────────────────────────
+
+  /** Rebuild discarded caches after the host has synchronized its SPICE worker. */
+  rebuildTrajectoryCaches(useWorker: boolean): void {
+    for (const [line, build] of this.trajectoryCacheBuilders) {
+      try {
+        build(useWorker, false);
+      } catch (err) {
+        console.warn(`[Cosmolabe] Could not rebuild trajectory cache for ${line.body.name}:`, err);
+      }
+    }
+  }
 
   private static readonly CACHE_EXCLUDED = new Set(['planet', 'moon', 'star', 'barycenter', 'asteroid', 'dwarfPlanet', 'comet']);
   /** Classifications whose orbit ellipse is fixed in space — sample once, skip resamples.
@@ -5016,7 +5047,9 @@ export class UniverseRenderer {
    * a scene handed over mid-build is one where Cassini has no trail yet, the
    * same overclaim as a body still wearing its placeholder sphere.
    */
-  private dispatchAsyncCacheBuild(body: Body, tl: TrajectoryLine, trajOpts: TrajectoryLineOptions): void {
+  private dispatchAsyncCacheBuild(body: Body, tl: TrajectoryLine, trajOpts: TrajectoryLineOptions, initial: boolean): void {
+    const generation = this.cacheGeneration;
+    const current = () => this.cacheGeneration === generation && this.trajectoryLines.get(body.name) === tl;
     const spiceTraj = body.trajectory as SpiceTrajectory;
     const trailDur = trajOpts.trailDuration ?? 86400;
     const currentEt = this.timeController.et;
@@ -5038,15 +5071,14 @@ export class UniverseRenderer {
     // record — a `.catch()` chained after the success handler would swallow it.
     const build = this.cacheWorker!.buildCache(request).then(
       (cache) => {
-        // Guard: scene may have been disposed while we waited
-        if (!this.trajectoryLines.has(body.name)) return;
+        if (!current()) return;
         if (cache.count > 0) {
           // The worker sampled in the trajectory's SPICE frame (`request.frame`,
           // e.g. J2000-equatorial). Rotate the baked points into the world frame
           // so the cached trail lines up with the `absolutePositionOf` marker.
           this.alignCacheToWorldFrame(cache, body);
           tl.setCache(cache);
-          tl.setUserVisible(true);
+          tl.setCachePending(false);
           console.log(`[Cosmolabe] Async cache ready for ${body.name}: ${cache.count} points in ${(performance.now() - t0).toFixed(0)}ms`);
           this.events.emit('trajectory:cacheReady' as any, { bodyName: body.name });
           return;
@@ -5056,6 +5088,7 @@ export class UniverseRenderer {
         this.fallBackToSyncCache(body, tl, trajOpts, 'worker returned an empty cache');
       },
       (err) => {
+        if (!current()) return;
         console.warn(`[Cosmolabe] Worker cache failed for ${body.name}, falling back to sync:`, err);
         this.fallBackToSyncCache(
           body, tl, trajOpts,
@@ -5063,6 +5096,10 @@ export class UniverseRenderer {
         );
       },
     );
+    if (!initial) {
+      void build.catch(err => console.warn(`[Cosmolabe] Could not rebuild trajectory cache for ${body.name}:`, err));
+      return;
+    }
     this.assets.track(
       {
         kind: 'trajectory',
@@ -5087,9 +5124,11 @@ export class UniverseRenderer {
     trajOpts: TrajectoryLineOptions,
     reason: string,
   ): void {
-    const built = this.buildCacheSync(body, tl, trajOpts);
-    tl.setUserVisible(true);
-    if (!built) throw new Error(`${reason}; the sync fallback found no states either`);
+    try {
+      if (!this.buildCacheSync(body, tl, trajOpts)) throw new Error(`${reason}; the sync fallback found no states either`);
+    } finally {
+      tl.setCachePending(false);
+    }
   }
 
   /** Synchronous cache build on the main thread (fallback when no worker).

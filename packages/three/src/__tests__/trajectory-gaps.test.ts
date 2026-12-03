@@ -4,6 +4,8 @@
 // source's evaluable runs), never from a distance or time-jump threshold.
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
+import { createHeritageSpice } from '@cosmolabe/frames';
+import { createSpiceBindings } from 'cspice-wasm';
 import {
   Body, HostDataAdapter, MissionStateManager, SpiceTrajectory, Universe,
   type CatalogJson, type MissionStateSink, type PositionBatch, type PositionConvention,
@@ -11,6 +13,7 @@ import {
 } from '@cosmolabe/core';
 import { TrajectoryLine } from '../TrajectoryLine.js';
 import { TrajectoryCache } from '../TrajectoryCache.js';
+import { TrajectoryPlotFrame } from '../TrajectoryPlotFrame.js';
 import type { DrawnTrail } from '../TrajectoryLine.js';
 
 const MU = 398600.4418;
@@ -222,6 +225,71 @@ describe('trail gaps from discontinuous SPICE coverage', () => {
     spkezr.mockClear();
     expect(universe.stateAvailability('Child', 4500).position).toMatchObject({ available: false, reason: 'gap' });
     expect(spkezr).not.toHaveBeenCalled();
+  });
+
+  it('fills a gap and extends cached bounds in the same universe after a kernel drop', async () => {
+    const writer = await createSpiceBindings();
+    const spice = await createHeritageSpice();
+    const target = -9990;
+    const positionAt = (t: number): [number, number, number] => [7000 + t * 0.001, 0, 0];
+    const furnish = async (filename: string, epochs: number[], breaks: number[]) => {
+      const states = epochs.flatMap(t => [...positionAt(t), 0.001, 0, 0]);
+      writer.writeSpkType13(filename, target, 0, 'ECLIPJ2000', filename, 3,
+        Float64Array.from(epochs), Float64Array.from(states), breaks);
+      await spice.furnish({ type: 'buffer', data: Uint8Array.from(writer.readKernelBytes(filename)).buffer, filename });
+    };
+
+    await furnish('initial.bsp', [0, 4000, 5000, 9000], [2]);
+    const universe = new Universe(spice);
+    universe.loadCatalog({ name: 'Live SPK coverage', items: [{
+      name: 'SC', naifId: target, trajectory: { type: 'Spice', target: String(target), center: '0' },
+    }] });
+    const body = universe.getBody('SC')!;
+    const trajectory = body.trajectory;
+    const resolve = (_name: string, et: number) => universe.absolutePositionOf(body.name, et);
+    const cache = TrajectoryCache.build(t => resolve(body.name, t), 0, 9000, { coverageWindows: WINDOWS });
+    const line = new TrajectoryLine(body, {
+      cache, trailDuration: 12000, numKeySamples: 25,
+      timeBounds: () => ({ minTime: trajectory.startTime, maxTime: trajectory.endTime }),
+    });
+    const plotFrame = new TrajectoryPlotFrame(universe, 'ECLIPJ2000', 'ECLIPJ2000', undefined,
+      et => body.stateAt(et).position, () => trajectory.startTime ?? 0);
+    const off = universe.events.on('kernels:changed', () => {
+      plotFrame.refreshAnchor();
+      line.invalidateEphemeris();
+    });
+    try {
+      expect(line.timeBounds()).toEqual([0, 9000]);
+      expect(universe.stateAvailability(body.name, 4500).position).toMatchObject({ available: false, reason: 'gap' });
+      expect(universe.stateAvailability(body.name, 9500).position).toMatchObject({ available: false, reason: 'after-coverage' });
+      line.update(9000, 1, resolve);
+      expectNoBridge(line, ...HOLE);
+
+      await furnish('backfill.bsp', [-1000, 0, 4000, 5000, 9000, 10000], [2, 4]);
+      universe.invalidateKernelPool();
+      expect(universe.getBody(body.name)?.trajectory).toBe(trajectory);
+      expect(line.timeBounds()).toEqual([-1000, 10000]);
+      expect(plotFrame.anchor[0]).toBeCloseTo(positionAt(-1000)[0]);
+      expect(line.drawnPath()).toHaveLength(0);
+      for (const et of [-500, 4500, 9500]) {
+        expect(universe.stateAvailability(body.name, et).position).toMatchObject({ available: true });
+        expect(resolve(body.name, et)[0]).toBeCloseTo(positionAt(et)[0]);
+      }
+      line.update(9500, 1, resolve);
+      const runs = trailRunsOnly(line);
+      expect(runs).toHaveLength(1);
+      expect(Array.from(runs[0].times.subarray(0, runs[0].count)).some(t => t > HOLE[0] && t < HOLE[1])).toBe(true);
+      expect(runs[0].times[runs[0].count - 1]).toBe(9500);
+
+      spice.unload('backfill.bsp');
+      universe.invalidateKernelPool();
+      expect(line.timeBounds()).toEqual([0, 9000]);
+      expect(universe.stateAvailability(body.name, 4500).position).toMatchObject({ available: false, reason: 'gap' });
+    } finally {
+      off();
+      line.dispose();
+      universe.dispose();
+    }
   });
 
   it('records the hole as a break in the trajectory cache, through simplification', () => {

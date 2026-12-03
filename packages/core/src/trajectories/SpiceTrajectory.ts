@@ -2,9 +2,18 @@ import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import type { CoverageInterval, StateAvailability } from '../availability.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
 
+// Trajectories, including composite arcs, share the generation of their pool.
+const coverageGenerations = new WeakMap<SpiceInstance, { current: number }>();
+
+export function invalidateSpiceCoverage(spice: SpiceInstance): void {
+  const generation = coverageGenerations.get(spice);
+  if (generation) generation.current++;
+}
+
 export class SpiceTrajectory implements Trajectory {
   private errorLogged = false;
-  private _coverageQueried = false;
+  private _coverageGeneration = -1;
+  private readonly poolGeneration: { current: number };
   private _startTime: number | undefined;
   private _endTime: number | undefined;
   private _coverage: CoverageInterval[] = [];
@@ -36,11 +45,18 @@ export class SpiceTrajectory implements Trajectory {
     private readonly target: string,
     private readonly center: string,
     private readonly spiceFrameName: string,
-  ) {}
+  ) {
+    this.poolGeneration = coverageGenerations.get(spice) ?? { current: 0 };
+    coverageGenerations.set(spice, this.poolGeneration);
+  }
 
   private queryCoverage(): void {
-    if (this._coverageQueried) return;
-    this._coverageQueried = true;
+    const generation = this.poolGeneration.current;
+    if (this._coverageGeneration === generation) return;
+    this._coverageGeneration = generation;
+    this._coverage = [];
+    this._startTime = undefined;
+    this._endTime = undefined;
     try {
       // Resolve target to NAIF ID — target may already be numeric string
       let idcode = Number(this.target);
