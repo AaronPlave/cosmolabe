@@ -1,4 +1,4 @@
-import type { ObservationSelection } from '@cosmolabe/three';
+import type { ObservationSelection, SensorFrustumMode } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
  * Reactive viewer state — bridges UniverseRenderer ↔ Svelte reactivity.
@@ -30,7 +30,7 @@ import { faultIdentity, clearViewerFault, recordViewerFault, recordViewerLog, se
 import { navigateToPlace, selectPlace, viewportPlace } from './places';
 import { setCatalogActivities } from './analysis.svelte';
 import { activityEvent } from './mission-activities';
-import type { MissionActivity } from '@cosmolabe/core';
+import { catalogObjectRole, type CatalogObjectRole, type MissionActivity } from '@cosmolabe/core';
 import { resettable } from './session.svelte';
 
 // ── Exported types ──
@@ -38,6 +38,7 @@ import { resettable } from './session.svelte';
 export interface BodyEntry {
   name: string;
   visible: boolean;
+  role: CatalogObjectRole;
   classification?: string;
   parentName?: string;
 }
@@ -150,6 +151,7 @@ export const vs = $state({
   grid: normalizeGridSettings(),
   showAxes: false,
   showSensors: true,
+  sensorFrustumMode: 'all' as SensorFrustumMode,
   showSensorLabels: true,
   showStats: false,
   imageryLightingMode: 'original' as ImageryLightingMode,
@@ -190,6 +192,7 @@ export const vs = $state({
 
   // Selected body (set on dblclick, cleared on dismiss)
   selectedBodyName: null as string | null,
+  observationHover: null as { observation: ObservationSelection; x: number; y: number } | null,
   selectedObservation: null as ObservationSelection | null,
   showObservations: true,
   observationOpacity: 1,
@@ -592,6 +595,8 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   syncPlaces();
   _unsubscribers.push(universe.events.on('geographic:changed', syncPlaces));
   // Other features are Surface layers' (geographic-layers.svelte.ts).
+  vs.observationHover = null;
+  _unsubscribers.push(renderer.events.on('observation:hover', hit => { vs.observationHover = hit; }));
   _unsubscribers.push(renderer.events.on('geographic:click', ref => {
     const place = viewportPlace(ref);
     if (place) selectPlace(place);
@@ -635,7 +640,10 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   vs.accumulateObservations = false;
   // The observation demo opens on surface coverage. Display can restore all frustums.
   const observationDemo = renderer.getPlugins?.().some(plugin => plugin.name === 'cassini-mission');
-  vs.showSensors = observationDemo ? false : prefs.showSensors;
+  const frustumMode = prefs.sensorFrustumMode;
+  vs.sensorFrustumMode = frustumMode === 'auto' || frustumMode === 'all' || frustumMode === 'off'
+    ? frustumMode : observationDemo || !prefs.showSensors ? 'off' : 'all';
+  vs.showSensors = vs.sensorFrustumMode !== 'off';
   vs.showSensorLabels = prefs.showSensorLabels;
   vs.imageryLightingMode = 'original';
   vs.lightingMode = prefs.lightingMode;
@@ -646,7 +654,8 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   renderer.showBodyGrid(prefs.showGrid);
   renderer.showBodyAxes(prefs.showAxes);
   renderer.setSensorLabelsVisible(prefs.showSensorLabels);
-  renderer.setSensorsVisible(vs.showSensors);
+  if (renderer.setSensorFrustumMode) renderer.setSensorFrustumMode(vs.sensorFrustumMode);
+  else renderer.setSensorsVisible(vs.showSensors);
   renderer.setLightingMode(prefs.lightingMode);
   renderer.setTerrainShadowMode(prefs.terrainShadowMode);
   // Not re-saved: this is restoring what was saved, not a new choice.
@@ -815,9 +824,7 @@ export function getSceneUniverse(): Universe | null {
 
 export function inspectObservationInterval(interval: import('@cosmolabe/three').TimeInterval): void {
   if (!interval.observation) { setTime(interval.startEt); return; }
-  const target = vs.selectedObservation?.target ?? vs.trackedBodyName;
-  const matchesTarget = [interval.observation, ...(interval.observationAlternatives ?? [])].find(o => o.target === target);
-  const selection = matchesTarget ?? interval.observation;
+  const selection = interval.observation;
   if (_renderer?.timeController.playing) togglePlay();
   selectBody(selection.name, selection);
   setTime(selection.exposure?.et ?? interval.startEt);
@@ -1030,7 +1037,7 @@ export function setBodyVisible(name: string, visible: boolean) {
 
 export function showAllBodies() {
   if (!_renderer) return;
-  for (const b of vs.bodies) {
+  for (const b of bodyChoices()) {
     b.visible = true;
     _renderer.setBodyVisible(b.name, true);
   }
@@ -1038,7 +1045,7 @@ export function showAllBodies() {
 
 export function hideAllBodies() {
   if (!_renderer) return;
-  for (const b of vs.bodies) {
+  for (const b of bodyChoices()) {
     b.visible = false;
     _renderer.setBodyVisible(b.name, false);
   }
@@ -1067,9 +1074,9 @@ export const DEFAULT_FLIGHT_PATH: FlightPath = 'direct';
  * stale or foreign position — hundreds of thousands of km off after a switch.
  */
 function navigableMesh(name: string): BodyMesh | undefined {
-  const bm = _renderer?.getBodyMesh(name);
+  const bm = _renderer?.getBodyMesh(flightDestination(name));
   if (!bm) return undefined;
-  _renderer!.refreshBodyPose(name);
+  _renderer!.refreshBodyPose(bm.body.name);
   return bm;
 }
 
@@ -1181,7 +1188,7 @@ export function flyToTracked(path?: FlightPath): boolean {
  * the scene mean it: select it, and fly there.
  */
 export function selectAndFlyTo(name: string, observation?: ObservationSelection): boolean {
-  if (!hasBody(name)) return false;
+  if (!observation && !hasBody(name)) return false;
   selectBody(name, observation);
   return flyToBody(flightDestination(name));
 }
@@ -1194,8 +1201,10 @@ export function selectAndFlyTo(name: string, observation?: ObservationSelection)
  * destination instead; the observation stays the selection.
  */
 export function flightDestination(name: string): string {
+  const observation = _renderer?.describeObservation?.(name);
+  if (observation) return observation.target;
   const body = _renderer?.getBodyMesh(name)?.body;
-  return body?.geometryType === 'Observations' && body.parentName ? body.parentName : name;
+  return body && catalogObjectRole(body) === 'observation' && body.parentName ? body.parentName : name;
 }
 
 /**
@@ -1839,7 +1848,8 @@ export function hasBody(name: string): boolean {
  * name that cannot work.
  */
 export function bodyNames(): string[] {
-  return _renderer?.getBodyNames() ?? [];
+  const auxiliary = new Set(vs.bodies.filter(body => body.role === 'observation' || body.role === 'instrument').map(body => body.name));
+  return _renderer?.getBodyNames().filter(name => !auxiliary.has(name)) ?? [];
 }
 
 /**
@@ -1931,6 +1941,14 @@ export function setObservationDisplay(settings: { visible?: boolean; opacity?: n
   }
 }
 
+export function setSensorFrustumMode(mode: SensorFrustumMode): void {
+  if (!_renderer) return;
+  _renderer.setSensorFrustumMode(mode);
+  vs.sensorFrustumMode = mode;
+  vs.showSensors = mode !== 'off';
+  savePrefs({ showSensors: vs.showSensors, sensorFrustumMode: mode });
+}
+
 export function setDisplayOption(
   option: DisplayOption,
   value: boolean,
@@ -1962,7 +1980,8 @@ export function setDisplayOption(
     case 'sensors':
       vs.showSensors = value;
       _renderer.setSensorsVisible(value);
-      if (persist) savePrefs({ showSensors: value });
+      vs.sensorFrustumMode = _renderer.sensorFrustumMode ?? (value ? 'all' : 'off');
+      if (persist) savePrefs({ showSensors: value, sensorFrustumMode: vs.sensorFrustumMode });
       break;
     case 'sensorLabels':
       vs.showSensorLabels = value;
@@ -2040,12 +2059,18 @@ export function resetCamera() {
   syncCameraState();
 }
 
+/** Physical objects in the loaded scene, with instruments opt-in for observer roles. */
+export function bodyChoices(allowInstruments = false): BodyEntry[] {
+  return vs.bodies.filter(body => body.role !== 'observation' && (allowInstruments || body.role !== 'instrument'));
+}
+
 export function syncBodies(universe: Universe) {
   const allBodies = universe.getAllBodies();
   vs.bodies = allBodies.map(b => ({
     name: b.name,
     visible: true,
     classification: b.classification,
+    role: catalogObjectRole(b),
     parentName: b.parentName,
   }));
   emit('load', vs.bodies.map(b => b.name));

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import {
+  import { bodyChoices,
     vs,
     selectAndFlyTo,
     lookAtBody,
@@ -52,12 +52,12 @@
     return roots;
   }
 
-  let tree = $derived(buildTree(vs.bodies));
+  let tree = $derived(buildTree(bodyChoices()));
 
   /** When searching, flatten to matching bodies (ignore tree structure) */
   let searchResults = $derived(
     search.trim()
-      ? vs.bodies.filter((b) =>
+      ? bodyChoices().filter((b) =>
           b.name.toLowerCase().includes(search.toLowerCase()),
         )
       : null,
@@ -164,7 +164,7 @@
 <InstrumentPanel key="catalog" title="Bodies" width={toolDef('catalog').width} {onClose}>
   {#snippet actions()}
     <span class="ui-meta rounded-full bg-surface-3 px-1.5 py-px">
-      {vs.bodies.length}
+      {bodyChoices().length}
     </span>
   {/snippet}
 

@@ -311,6 +311,45 @@ const ROWS = (
 ).rows;
 const INSTRUMENT_ID = { ISSNA: -82360, ISSWA: -82361 } as const;
 
+describe('ellipsoid/FOV transition', () => {
+  it.each([
+    { delta: -0.00002, coverage: true },
+    { delta: 0, coverage: false },
+    { delta: 0.00002, coverage: false },
+  ])('resolves a narrow sliver or miss at a rectangular FOV edge ($delta rad)', ({ delta, coverage }) => {
+    const distance = 10;
+    const edge = Math.atan(0.1);
+    const offset = edge + Math.asin(1 / distance) + delta;
+    const center: Vec3 = [distance * Math.sin(offset), 0, distance * Math.cos(offset)];
+    const provider: FootprintGeometryProvider = {
+      getfov: () => ({
+        shape: 'RECTANGLE', frame: 'CAMERA', boresight: [0, 0, 1],
+        bounds: [[0.1, 0.1, 1], [-0.1, 0.1, 1], [-0.1, -0.1, 1], [0.1, -0.1, 1]],
+      }),
+      spkpos: () => ({ position: center, lightTime: 0 }),
+      sincpt: (_method, _target, _et, _fixref, _abcorr, _obs, _dref, ray) => {
+        const len = Math.hypot(...ray);
+        const d = ray.map(value => value / len) as Vec3;
+        const projection = d.reduce((sum, value, i) => sum + value * center[i]!, 0);
+        const discriminant = projection ** 2 - (distance ** 2 - 1);
+        const found = discriminant > 1e-12;
+        const depth = found ? projection - Math.sqrt(discriminant) : 0;
+        const srfvec = d.map(value => depth * value) as Vec3;
+        const point = srfvec.map((value, i) => value - center[i]!) as Vec3;
+        return { found, point, srfvec, trgepc: 0 };
+      },
+      ilumin: () => { throw new Error('boresight should miss this disk'); },
+    };
+    const fp = computeFootprint(provider, {
+      instrumentId: 1, observer: 'SC', target: 'ELLIPSOID', et: 0, fixref: 'BODY', abcorr: 'NONE',
+      // Corners only: the sliver is entirely between the original samples.
+      sideDivisions: 1, radii: [1, 1, 1],
+    });
+    expect(fp.boundary.every(p => p === null)).toBe(true);
+    expect(!!fp.contour).toBe(coverage);
+  });
+});
+
 describe('computeFootprint (Cassini ISS, SOI, IK + CK)', () => {
   let spice: SpiceInstance;
   let provider: FootprintGeometryProvider;
@@ -343,6 +382,34 @@ describe('computeFootprint (Cassini ISS, SOI, IK + CK)', () => {
   it('the reference engine satisfies the provider contract', () => {
     expect(provider).not.toBeNull();
     expect(footprintGeometryProviderOf({ getfov() {} })).toBeNull();
+  });
+
+  it.each([
+    { id: 'co-iss-n1467546410', target: 'IAPETUS', utc: '2004-07-03T11:22:33.392Z', instrument: 'ISSNA', edgeHits: 0, centerHit: false },
+    { id: 'co-iss-w1467431905', target: 'TITAN', utc: '2004-07-02T03:34:09.715Z', instrument: 'ISSWA', edgeHits: 0, centerHit: false },
+    { id: 'co-iss-n1467426187', target: 'TITAN', utc: '2004-07-02T01:58:32.775Z', instrument: 'ISSNA', edgeHits: 28, centerHit: true },
+  ] as const)('closes the ellipsoid contour for $id', ({ target, utc, instrument, edgeHits, centerHit }) => {
+    const radii = spice.bodvcd(spice.bodn2c(target)!, 'RADII') as Vec3;
+    const fp = computeFootprint(provider, {
+      instrumentId: INSTRUMENT_ID[instrument], target, observer: 'CASSINI',
+      fixref: `IAU_${target}`, et: spice.str2et(utc), abcorr: 'LT+S', radii,
+    });
+    expect(fp.boundary.filter(Boolean)).toHaveLength(edgeHits);
+    expect(!!fp.boresight).toBe(centerHit);
+    expect(fp.contour?.length).toBeGreaterThan(40);
+    expect(fp.interior).toBeDefined();
+    for (const point of fp.contour!) {
+      expect(point.reduce((sum, value, i) => sum + (value / radii[i]!) ** 2, 0)).toBeCloseTo(1, 8);
+    }
+  });
+
+  it('does not invent coverage on an associated geometry body outside the FOV', () => {
+    const fp = computeFootprint(provider, {
+      instrumentId: INSTRUMENT_ID.ISSNA, target: 'SATURN', observer: 'CASSINI', fixref: 'IAU_SATURN',
+      et: spice.str2et('2004-07-03T11:22:33.392Z'), abcorr: 'LT+S',
+    });
+    expect(fp.contour).toBeUndefined();
+    expect(fp.boundary.every(p => p === null)).toBe(true);
   });
 
   it('every intercept lies on the target ellipsoid, inside the camera field of view', () => {

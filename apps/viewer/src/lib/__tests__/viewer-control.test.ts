@@ -322,7 +322,7 @@ function bind(objects = OBJECTS, catalogOnly: string[] = []) {
     getAllBodies: () => all.map((name) => ({ name, classification: undefined, parentName: undefined })),
   } as unknown as Universe;
   bindRenderer(renderer as unknown as UniverseRenderer, universe);
-  vs.bodies = all.map((name) => ({ name, visible: true }));
+  vs.bodies = all.map((name) => ({ name, visible: true, role: 'body' }));
 }
 
 beforeEach(() => {

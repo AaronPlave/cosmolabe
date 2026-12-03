@@ -1,9 +1,10 @@
 <script lang="ts">
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
+  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
   import { getRenderer } from '../lib/viewer-state.svelte';
   import { takeScreenshot, isRecordingVideo, toggleVideoRecording } from '../lib/capture';
+  import type { SensorFrustumMode, SensorFrustumOverride } from '@cosmolabe/three';
   import { Camera, Video, Square } from 'lucide-svelte';
   import { toolDef, openTool, closeTool, isToolOpen } from '../lib/shell.svelte';
   import GeographicNames from './GeographicNames.svelte';
@@ -34,6 +35,12 @@
     return getRenderer()?.getSensorNames().join('\n') ?? '';
   });
   const sensors = $derived(sensorList ? sensorList.split('\n') : []);
+  const spacecraft = $derived([...new Set(sensors.map(name => vs.bodies.find(body => body.name === name)?.parentName ?? 'Other instruments'))]);
+  let sensorPreferenceRevision = $state(0);
+
+  function sensorOverride(name: string, _revision: number): SensorFrustumOverride {
+    return getRenderer()?.getSensorFrustumOverride(name) ?? 'auto';
+  }
   const hasAcquiredImagery = $derived.by(() => {
     void vs.frameTick;
     return getRenderer()?.hasAcquiredImagery ?? false;
@@ -85,7 +92,6 @@
       { key: 'trajectories' as const, label: 'Trajectories', shortcut: shortcutFor('disp:traj'), value: vs.showTrajectories },
       { key: 'grid' as const, label: 'Grid', shortcut: shortcutFor('disp:grid'), value: vs.showGrid },
       { key: 'axes' as const, label: 'Axes', shortcut: shortcutFor('disp:axes'), value: vs.showAxes },
-      { key: 'sensors' as const, label: 'Live sensor frustums', shortcut: '', value: vs.showSensors },
       { key: 'debug' as const, label: 'Debug stats', shortcut: '', value: debugActive },
     ] as opt}
       <label class="option-row ui-body flex items-center gap-2 px-3 py-1 cursor-pointer hover:bg-surface-3 transition-colors">
@@ -96,6 +102,34 @@
         {/if}
       </label>
     {/each}
+
+    {#if sensors.length}
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">
+        Live sensor frustums
+        <select class="ui-control bg-surface-3 rounded" value={vs.sensorFrustumMode} aria-label="Live sensor frustums"
+          onchange={e => setSensorFrustumMode(e.currentTarget.value as SensorFrustumMode)}>
+          <option value="off">Off</option><option value="auto">Auto</option><option value="all">All</option>
+        </select>
+      </label>
+      <details class="px-3 py-1">
+        <summary class="ui-body cursor-pointer">Instrument visibility</summary>
+        {#each spacecraft as craft (craft)}
+          <div class="ui-section-label mt-2">{craft}</div>
+          {#each sensors.filter(name => (vs.bodies.find(body => body.name === name)?.parentName ?? 'Other instruments') === craft) as name (name)}
+            <label class="ui-body flex items-center justify-between gap-2 py-0.5">
+              {name}
+              <select class="ui-control bg-surface-3 rounded" aria-label={`${name} frustum visibility`}
+                value={sensorOverride(name, sensorPreferenceRevision)} onchange={e => {
+                  getRenderer()?.setSensorFrustumOverride(name, e.currentTarget.value as SensorFrustumOverride);
+                  sensorPreferenceRevision++;
+                }}>
+                <option value="auto">Auto</option><option value="show">Show</option><option value="hide">Hide</option>
+              </select>
+            </label>
+          {/each}
+        {/each}
+      </details>
+    {/if}
 
     {#if vs.sceneLoaded && getRenderer()?.hasObservations}
       <label class="option-row ui-body flex items-center gap-2 px-3 py-1">

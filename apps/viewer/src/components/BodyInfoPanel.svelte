@@ -8,6 +8,10 @@
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
 
+  const observationCoverage = $derived.by(() => {
+    void vs.frameTick;
+    return vs.selectedObservation ? getRenderer()?.getObservationCoverageStatus(vs.selectedObservation) : null;
+  });
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
 
@@ -271,7 +275,13 @@
     {#if vs.selectedObservation}
       {@const observation = vs.selectedObservation}
       <div class="ui-section-label mt-2 mb-1">Surface observation</div>
-      <div class="ui-data-row"><span class="ui-label">Target</span><span class="ui-readout">{observation.target}</span></div>
+      {#if observation.exposure?.recordId}
+        <div class="ui-data-row"><span class="ui-label">Intended target</span><span class="ui-readout">{observation.exposure.intendedTarget ?? 'Unknown'}</span></div>
+      {/if}
+      <div class="ui-data-row"><span class="ui-label">Surface body</span><span class="ui-readout">{observation.target}</span></div>
+      {#if observationCoverage}
+        <div class="ui-data-row"><span class="ui-label">Coverage</span><span class="ui-readout">{observationCoverage}</span></div>
+      {/if}
       {#if observation.sensor}
         <div class="ui-data-row"><span class="ui-label">Instrument</span><span class="ui-readout">{observation.sensor}</span></div>
       {/if}

@@ -34,6 +34,13 @@ export interface ObservationGroup {
   readonly obsRate: number;
   /** Source identifier for a recorded exposure, shared by its coverage targets. */
   readonly recordId?: string;
+  readonly exposureEt?: number;
+  readonly intendedTarget?: string | null;
+  readonly archiveTarget?: string;
+  readonly geometryReferences?: readonly string[];
+  /** Preferred component when opening an acquisition from its timeline entry. */
+  readonly primary?: boolean;
+  readonly shutterEnabled?: boolean;
 }
 
 /** How the observed area is known. */
@@ -136,7 +143,9 @@ export function catalogTimeParser(str2et?: (s: string) => number): ParseTime {
 export interface CosmographiaObservationGeometry {
   type: 'Observations';
   sensor: string;
-  groups: { startTime: string | number; endTime: string | number; obsRate?: number; recordId?: string }[];
+  groups: (Omit<ObservationGroup, 'startEt' | 'endEt' | 'exposureEt' | 'obsRate'> & {
+    startTime: string | number; endTime: string | number; exposureTime?: string | number; obsRate?: number;
+  })[];
   footprintColor?: number[];
   footprintOpacity?: number;
   showResWithColor?: boolean;
@@ -185,7 +194,20 @@ function parseGroups(
     if (typeof obsRate !== 'number' || !Number.isFinite(obsRate) || obsRate < 0) {
       throw new ObservationError(`${at}.obsRate must be a number of seconds ≥ 0, got ${JSON.stringify(o.obsRate)}`);
     }
-    return { startEt, endEt, obsRate, ...(typeof o.recordId === 'string' && o.recordId ? { recordId: o.recordId } : {}) };
+    const exposureEt = o.exposureTime === undefined ? undefined : read('exposureTime');
+    if (exposureEt !== undefined && (exposureEt < startEt || exposureEt > endEt)) {
+      throw new ObservationError(`${at}.exposureTime is outside the group`);
+    }
+    const geometryReferences = o.geometryReferences;
+    return {
+      startEt, endEt, obsRate, exposureEt,
+      ...(typeof o.recordId === 'string' && o.recordId ? { recordId: o.recordId } : {}),
+      ...(typeof o.intendedTarget === 'string' || o.intendedTarget === null ? { intendedTarget: o.intendedTarget } : {}),
+      ...(typeof o.archiveTarget === 'string' ? { archiveTarget: o.archiveTarget } : {}),
+      ...(Array.isArray(geometryReferences) && geometryReferences.every(v => typeof v === 'string') ? { geometryReferences } : {}),
+      ...(typeof o.primary === 'boolean' ? { primary: o.primary } : {}),
+      ...(typeof o.shutterEnabled === 'boolean' ? { shutterEnabled: o.shutterEnabled } : {}),
+    };
   });
 }
 
@@ -328,11 +350,11 @@ export function observationToCosmographia(
   const g: CosmographiaObservationGeometry = {
     type: 'Observations',
     sensor: obs.coverage.sensor,
-    groups: obs.groups.map((grp) => ({
-      startTime: formatTime(grp.startEt),
-      endTime: formatTime(grp.endEt),
-      obsRate: grp.obsRate,
-      ...(grp.recordId ? { recordId: grp.recordId } : {}),
+    groups: obs.groups.map(({ startEt, endEt, exposureEt, ...group }) => ({
+      ...group,
+      startTime: formatTime(startEt),
+      endTime: formatTime(endEt),
+      ...(exposureEt === undefined ? {} : { exposureTime: formatTime(exposureEt) }),
     })),
   };
   if (obs.footprintColor) g.footprintColor = [...obs.footprintColor];

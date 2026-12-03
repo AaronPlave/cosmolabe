@@ -14,9 +14,8 @@
  * `active` window becomes (the renderer draws those through
  * `createVisualForObservation`). Coverage decides what is drawn:
  *
- *  - `sensor` — computed: IK boundary rays intersected with the target through
- *    CSPICE (`computeFootprint`), with the target's surface method (ellipsoid,
- *    or a DSK — `resolveSurfaceMethod`), at the instants `groupSampling`
+ *  - `sensor` — computed: CSPICE intersects the IK field of view with the
+ *    target's ellipsoid or DSK surface (`resolveSurfaceMethod`), at the instants `groupSampling`
  *    indexes from each group's `obsRate`. A group with `obsRate: 0` is a
  *    continuous swath: adjacent footprints are joined edge to edge, and a
  *    sample that could not be computed (no CK, off the body) is a gap in it.
@@ -49,7 +48,7 @@ import * as THREE from 'three';
 import {
   bodyFixedFrameName,
   catalogTimeParser,
-  footprintFromFov,
+  footprintStepsFromFov,
   footprintGeometryProviderOf,
   groupSampling,
   lonLatToBodyFixed,
@@ -62,6 +61,7 @@ import {
   type GroupSampling,
   type LonLat,
   type Observation,
+  type ObservationGroup,
   type Vec3,
 } from '@cosmolabe/core';
 import type { BodyVisualizer } from './BodyVisualizer.js';
@@ -106,11 +106,22 @@ interface SensorSource {
  * than retried every frame. `cursor` is the next sample to compute: it only
  * moves forward, so the per-frame budget is always spent on new samples.
  */
-export interface ObservationExposure {
+export interface ObservationExposure extends Pick<ObservationGroup, 'recordId' | 'intendedTarget' | 'archiveTarget' | 'geometryReferences' | 'shutterEnabled'> {
   groupIndex: number;
   sampleIndex: number;
   et: number;
-  recordId?: string;
+}
+
+export function observationExposure(group: ObservationGroup, groupIndex: number, sampleIndex = 0, et?: number): ObservationExposure {
+  const { recordId, intendedTarget, archiveTarget, geometryReferences, shutterEnabled } = group;
+  return {
+    groupIndex, sampleIndex, et: et ?? group.exposureEt ?? group.startEt + (group.endEt - group.startEt) / 2,
+    ...(recordId === undefined ? {} : { recordId }),
+    ...(intendedTarget === undefined ? {} : { intendedTarget }),
+    ...(archiveTarget === undefined ? {} : { archiveTarget }),
+    ...(geometryReferences === undefined ? {} : { geometryReferences }),
+    ...(shutterEnabled === undefined ? {} : { shutterEnabled }),
+  };
 }
 
 export interface ObservationSelection {
@@ -126,9 +137,11 @@ interface GroupProgress {
   swath: boolean;
   prints: (Footprint | null)[];
   cursor: number;
+  task?: Generator<void, Footprint | null>;
 }
 
 interface ObservationState {
+  reference?: Vec3;
   obs: Observation | null;
   authoredOpacity: number;
   sensor: SensorSource | null;
@@ -151,6 +164,7 @@ interface ObservationState {
   /** The swath's leading edge: the footprint at the clock between grid
    *  samples, cached by ET so a paused clock costs no SPICE calls. */
   leading: { gi: number; et: number; fp: Footprint | null } | null;
+  leadingTask: { gi: number; et: number; steps: Generator<void, Footprint | null> } | null;
   /** What the leading mesh was built from. */
   leadingSignature: string;
   /** What a click can hit: the settled footprints and swath segments, and the
@@ -215,6 +229,68 @@ export class ObservationsVisualizer implements BodyVisualizer {
     this.selection = selection;
   }
 
+  private hover: {
+    object: THREE.Object3D;
+    key: string;
+    outline: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  } | null = null;
+
+  setHover(object?: THREE.Object3D, selection?: ObservationSelection): void {
+    const exposure = selection?.exposure;
+    const state = object?.userData.observation as ObservationState | undefined;
+    const key = `${state?.signature ?? ''}|${exposure?.groupIndex ?? ''}:${exposure?.sampleIndex ?? ''}`;
+    const selected = this.selection?.name === selection?.name &&
+      (this.selection?.exposure?.groupIndex === exposure?.groupIndex) &&
+      (this.selection?.exposure?.sampleIndex === exposure?.sampleIndex);
+    if (!object?.visible || !state || !selection || selected || !this.visible || this.opacityScale <= 0) {
+      this.clearHover();
+      return;
+    }
+    if (this.hover?.object === object && this.hover.key === key) return;
+    this.clearHover();
+    const position = state.outline.geometry.getAttribute('position');
+    const fp = exposure && state.exposureShapes.some(hit =>
+      hit.exposure.groupIndex === exposure.groupIndex && hit.exposure.sampleIndex === exposure.sampleIndex)
+      ? state.groups[exposure.groupIndex]?.prints[exposure.sampleIndex] : null;
+    const geometry = new THREE.BufferGeometry();
+    if (fp) {
+      const lines = new VertexBuffer(Math.min(this.maxLine, 8192));
+      addFootprint(fp, lines, null, state.sensor?.radii);
+      if (lines.overflowed || lines.count === 0) return;
+      lines.writeTo(geometry);
+    } else if (!exposure && position && position.count && position.count <= 8192) {
+      geometry.setAttribute('position', position.clone());
+    } else return;
+    const material = new THREE.LineBasicMaterial({ color: 0xadeaff, transparent: true, opacity: 0.73, depthWrite: false });
+    applyFootprintDepth(material, state.reference);
+    const outline = new THREE.LineSegments(geometry, material);
+    outline.layers.set(2);
+    outline.renderOrder = state.outline.renderOrder + 1;
+    object.add(outline);
+    this.hover = { object, key, outline };
+  }
+
+  private clearHover(): void {
+    if (!this.hover) return;
+    const { outline } = this.hover;
+    outline.removeFromParent();
+    outline.geometry.dispose();
+    outline.material.dispose();
+    this.hover = null;
+  }
+
+  coverageStatus(object: THREE.Object3D, exposure: ObservationExposure): string {
+    const state = object.userData.observation as ObservationState | undefined;
+    if (exposure.shutterEnabled === false) return 'Shutter disabled';
+    if (!state?.sensor) return 'Coverage unavailable';
+    const group = state.groups[exposure.groupIndex];
+    if (!group || group.cursor <= exposure.sampleIndex) return 'Coverage not yet computed';
+    const footprint = group.prints[exposure.sampleIndex];
+    if (!footprint) return 'No surface coverage computed';
+    if (!footprint.complete && !footprint.contour) return 'Partial coverage (sampled edges)';
+    return 'Computed surface intersection';
+  }
+
   describe(object: THREE.Object3D): ObservationSelection | null {
     const obs = (object.userData.observation as ObservationState | undefined)?.obs;
     return obs ? { name: obs.name, target: obs.target, sensor: obs.sensor, campaign: obs.campaign } : null;
@@ -226,7 +302,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
     return state.obs.groups.flatMap((group, groupIndex) => {
       if (group.endEt < startEt || group.startEt > endEt) return [];
       const exposure = group.startEt === group.endEt || group.recordId
-        ? { groupIndex, sampleIndex: 0, et: group.startEt + (group.endEt - group.startEt) / 2, recordId: group.recordId }
+        ? observationExposure(group, groupIndex)
         : undefined;
       return [{ startEt: group.startEt, endEt: group.endEt, label: observation.name,
         observation: { ...observation, exposure } }];
@@ -322,7 +398,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
     if (obs && sensor) {
       try {
         groups = obs.groups.map((g) => {
-          const midpoint = g.startEt + (g.endEt - g.startEt) / 2;
+          const midpoint = g.exposureEt ?? g.startEt + (g.endEt - g.startEt) / 2;
           const sampleWindow = g.recordId ? { ...g, startEt: midpoint, endEt: midpoint } : g;
           const sampling = groupSampling(sampleWindow, obs.alongTrackDivisions ?? 100);
           if (sampling.thinned) {
@@ -337,6 +413,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
     const state: ObservationState = {
       obs,
       authoredOpacity: opacity,
+      reference,
       sensor,
       groups,
       firstStart: obs?.groups.length ? Math.min(...obs.groups.map((g) => g.startEt)) : Infinity,
@@ -346,6 +423,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
       builtAt: -Infinity,
       buildMs: 0,
       leading: null,
+      leadingTask: null,
       leadingSignature: '',
       pickShapes: [],
       exposureShapes: [],
@@ -392,6 +470,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
     const q = contextual ? ctx.universe.bodyToWorldQuat(obs.target, et) : undefined;
     if (!this.visible || !contextual || !targetMesh || targetMesh.visible === false || !q) {
       object.visible = false;
+      if (this.hover?.object === object) this.clearHover();
       return;
     }
     (state.fill.material as THREE.MeshBasicMaterial).opacity = state.authoredOpacity * this.opacityScale;
@@ -439,19 +518,18 @@ export class ObservationsVisualizer implements BodyVisualizer {
 
   selectionAt(object: THREE.Object3D, bodyName: string, worldPoint: THREE.Vector3): ObservationSelection | null {
     const state = object.userData.observation as ObservationState | undefined;
-    const info = this.describe(object);
-    if (!this.visible || !state || !info || !object.visible || info.target.toUpperCase() !== bodyName.toUpperCase()) return null;
+    if (!this.visible || !state?.obs || !object.visible || state.obs.target.toUpperCase() !== bodyName.toUpperCase()) return null;
     if (!(state.authoredOpacity * this.opacityScale > 0) && !state.highlight.visible) return null;
     object.updateMatrixWorld();
     const local = object.worldToLocal(worldPoint.clone());
-    const p: Vec3 = [local.x, local.y, local.z];
+    const p = unit3([local.x, local.y, local.z]);
     let exposure: ObservationExposure | undefined;
     for (const hit of state.exposureShapes) {
       if ((!exposure || hit.exposure.et >= exposure.et) && shapeContains(hit.shape, p)) exposure = hit.exposure;
     }
-    if (exposure) return { ...info, exposure };
+    if (exposure) return { ...this.describe(object)!, exposure };
     return state.pickShapes.some(sh => shapeContains(sh, p)) || state.leadPickShapes.some(sh => shapeContains(sh, p))
-      ? info : null;
+      ? this.describe(object) : null;
   }
 
   private updateHighlight(state: ObservationState, et: number): void {
@@ -485,6 +563,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
 
   dispose(object: THREE.Object3D): void {
     this.updatedThisFrame.delete(object);
+    if (this.hover?.object === object) this.clearHover();
     const state = object.userData.observation as ObservationState | undefined;
     if (!state) return;
     for (const m of [state.fill, state.outline, state.leadFill, state.leadOutline, state.highlight]) m.geometry.dispose();
@@ -554,14 +633,21 @@ export class ObservationsVisualizer implements BodyVisualizer {
     if (!src) return false;
     const counts: number[] = [];
     let pending = false;
-    for (const progress of state.groups) {
+    for (const [gi, progress] of state.groups.entries()) {
       const reached = progress.sampling.reached(et);
       // Advance the cursor through reached samples; failures are stored as
       // gaps and never retried.
       while (progress.cursor < reached && this.canCompute()) {
-        this.budget--;
-        progress.prints[progress.cursor] = this.footprintAt(src, obs, progress.sampling.at(progress.cursor));
-        progress.cursor++;
+        if (obs.groups[gi]!.shutterEnabled === false) {
+          progress.prints[progress.cursor++] = null;
+          this.budget--;
+          continue;
+        }
+        progress.task ??= this.footprintAt(src, obs, progress.sampling.at(progress.cursor));
+        const step = this.advanceFootprint(progress.task);
+        if (!step?.done) break;
+        progress.prints[progress.cursor++] = step.value;
+        progress.task = undefined;
       }
       if (progress.cursor < reached) pending = true;
       counts.push(Math.min(progress.cursor, reached));
@@ -584,6 +670,15 @@ export class ObservationsVisualizer implements BodyVisualizer {
   /** Whether this frame's footprint budget (count and time) has room. */
   private canCompute(): boolean {
     return this.budget > 0 && performance.now() < this.deadline;
+  }
+
+  private advanceFootprint(steps: Generator<void, Footprint | null>): IteratorResult<void, Footprint | null> | undefined {
+    this.budget--;
+    while (performance.now() < this.deadline) {
+      const step = steps.next();
+      if (step.done) return step;
+    }
+    return undefined;
   }
 
   /** The settled swath, at the smallest stride that fits the budget. */
@@ -610,7 +705,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
           for (const { shape, index } of groupPickShapes(group, counts[gi]!, state.stride, count, state.sensor?.radii)) {
             if (group.swath) state.pickShapes.push(shape);
             else state.exposureShapes.push({
-              shape, exposure: { groupIndex: gi, sampleIndex: index, et: group.sampling.at(index), recordId: state.obs?.groups[gi]?.recordId },
+              shape, exposure: observationExposure(state.obs!.groups[gi]!, gi, index, group.sampling.at(index)),
             });
           }
         }
@@ -648,12 +743,21 @@ export class ObservationsVisualizer implements BodyVisualizer {
       if (et <= progress.sampling.at(n - 1)) continue;
       if (!(state.leading && state.leading.gi === gi && state.leading.et === et)) {
         if (!this.canCompute()) continue;
-        this.budget--;
-        state.leading = { gi, et, fp: this.footprintAt(src, obs, et) };
+        let task = state.leadingTask;
+        // Finish a started forward step while playing. A seek backwards or
+        // into a different group must discard it.
+        if (!task || task.gi !== gi || task.et > et || task.et <= progress.sampling.at(n - 1)) {
+          task = state.leadingTask = { gi, et, steps: this.footprintAt(src, obs, et) };
+        }
+        const step = this.advanceFootprint(task.steps);
+        if (step?.done) {
+          state.leadingTask = null;
+          state.leading = { gi, et: task.et, fp: step.value };
+        }
       }
-      if (state.leading.fp) {
+      if (state.leading?.fp && state.leading.gi === gi && state.leading.et <= et && state.leading.et > progress.sampling.at(n - 1)) {
         lead = { gi, fp: state.leading.fp, from: last };
-        key = `${gi}:${et}:${n}`;
+        key = `${gi}:${state.leading.et}:${n}`;
       }
     }
     if (key === state.leadingSignature) return;
@@ -663,18 +767,21 @@ export class ObservationsVisualizer implements BodyVisualizer {
     state.leadPickShapes = [];
     if (lead) {
       addFootprint(lead.fp, lines, tris, src.radii);
-      addSwathStrip(lead.from, lead.fp, tris, src.radii);
-      const shape = hullShape([...hitsOf(lead.from), ...hitsOf(lead.fp)]);
-      if (!lines.overflowed && !tris.overflowed && shape) state.leadPickShapes.push(shape);
-      else if (lines.overflowed || tris.overflowed) { lines.count = 0; tris.count = 0; }
+      const joins = !lead.from.contour && !lead.fp.contour;
+      if (joins) addSwathStrip(lead.from, lead.fp, tris, src.radii);
+      const shape = joins ? hullShape([...hitsOf(lead.from), ...hitsOf(lead.fp)]) : null;
+      if (!lines.overflowed && !tris.overflowed) {
+        state.leadPickShapes.push(...(shape ? [shape] : footprintPickShapes(lead.fp, src.radii)));
+      }
+      else { lines.count = 0; tris.count = 0; }
     }
     lines.writeTo(state.leadOutline.geometry);
     tris.writeTo(state.leadFill.geometry);
   }
 
-  private footprintAt(src: SensorSource, obs: Observation, et: number): Footprint | null {
+  private *footprintAt(src: SensorSource, obs: Observation, et: number): Generator<void, Footprint | null> {
     try {
-      const fp = footprintFromFov(src.provider, src.fov, {
+      const fp = yield* footprintStepsFromFov(src.provider, src.fov, {
         instrumentId: src.instrumentId,
         target: obs.target,
         observer: src.observer,
@@ -683,9 +790,11 @@ export class ObservationsVisualizer implements BodyVisualizer {
         abcorr: 'LT+S',
         sideDivisions: obs.sideDivisions ?? 8,
         method: src.method,
+        radii: src.radii,
       });
       // A frame that misses the target altogether is a gap too.
-      return fp.boundary.some((p) => p !== null) || fp.boresight ? fp : null;
+      return fp.contour || fp.complete || (!src.provider.spkpos || src.method.trim().toUpperCase() !== 'ELLIPSOID') &&
+        (fp.boundary.some((p) => p !== null) || fp.boresight) ? fp : null;
     } catch (err) {
       // Typically no CK at this instant: a gap in the swath, said once.
       this.warnOnce(obs.name, `no footprint at ET ${et.toFixed(1)} (and possibly others): ${(err as Error).message}`, 'gap');
@@ -924,7 +1033,7 @@ function addGroup(progress: GroupProgress, n: number, stride: number, lines: Ver
   for (let i = 0; i < n; i += stride) drawn.push(i);
   if (n > 0 && drawn[drawn.length - 1] !== n - 1) drawn.push(n - 1);
   const joined = (a: number, b: number) => {
-    for (let k = a; k <= b; k++) if (!prints[k]) return false;
+    for (let k = a; k <= b; k++) if (!prints[k] || prints[k]?.contour) return false;
     return true;
   };
   for (let d = 0; d < drawn.length; d++) {
@@ -951,10 +1060,10 @@ function addGroup(progress: GroupProgress, n: number, stride: number, lines: Ver
   return drawn.length;
 }
 
-/** Outline and (with `tris`) fan fill of one footprint. Rays past the limb
- *  break the outline rather than bridging the gap with a chord. */
+/** Outline and optional fan fill share the closed contour when available.
+ *  In the sampled DSK path, a missing ray still breaks the outline. */
 function addFootprint(fp: Footprint, lines: VertexBuffer, tris: VertexBuffer | null, radii?: Vec3): void {
-  const b = fp.boundary;
+  const b = fp.contour ?? fp.boundary;
   const hits = b.filter((p): p is Vec3 => p !== null);
   if (hits.length < 2) return;
   for (let i = 0; i < b.length; i++) {
@@ -1055,14 +1164,19 @@ function centroid(pts: Vec3[]): Vec3 {
  * a cheap reject, then a polygon in the plane tangent at the centre (gnomonic,
  * so great-circle edges stay straight), with holes.
  */
-interface PickShape {
+interface PickCap {
   c: Vec3;
   cosRadius: number;
+}
+
+interface TangentPickShape extends PickCap {
   u: Vec3;
   v: Vec3;
   outer: number[];
   holes: number[][];
 }
+
+type PickShape = TangentPickShape | (PickCap & { sectors: [Vec3, Vec3, Vec3][] });
 
 const unit3 = (p: Vec3): Vec3 => {
   const l = Math.hypot(p[0], p[1], p[2]);
@@ -1071,11 +1185,14 @@ const unit3 = (p: Vec3): Vec3 => {
 const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
+const signed = (p: Vec3, sign: number): Vec3 => [sign * p[0], sign * p[1], sign * p[2]];
+
 function hitsOf(fp: Footprint): Vec3[] {
-  return fp.boundary.filter((p): p is Vec3 => p !== null);
+  return fp.contour ?? fp.boundary.filter((p): p is Vec3 => p !== null);
 }
 
 function footprintCenter(fp: Footprint, hits: Vec3[], radii?: Vec3): Vec3 {
+  if (fp.interior) return fp.interior;
   if (fp.boresight) return fp.boresight;
   const center = centroid(hits);
   return radii ? onReference(center, radii) : center;
@@ -1084,6 +1201,25 @@ function footprintCenter(fp: Footprint, hits: Vec3[], radii?: Vec3): Vec3 {
 function footprintPickShapes(fp: Footprint, radii?: Vec3): PickShape[] {
   const hits = hitsOf(fp);
   if (hits.length < 2) return [];
+  if (fp.contour) {
+    // A distant full disk reaches almost a hemisphere. Test the same spherical
+    // fan as the fill, without depending on a well-conditioned tangent plane.
+    const c = unit3(footprintCenter(fp, hits, radii));
+    const directions = hits.map(unit3);
+    const spokes = directions.map(p => cross3(c, p));
+    const sectors: [Vec3, Vec3, Vec3][] = [];
+    let cosRadius = 1;
+    for (let i = 0; i < directions.length; i++) {
+      const p = directions[i]!;
+      const j = (i + 1) % directions.length;
+      const edge = cross3(p, directions[j]!);
+      const sign = Math.sign(dot3(edge, c));
+      if (!sign) continue;
+      sectors.push([signed(spokes[i]!, sign), signed(edge, sign), signed(spokes[j]!, -sign)]);
+      cosRadius = Math.min(cosRadius, dot3(c, p));
+    }
+    return sectors.length ? [{ c, cosRadius: cosRadius < 0 ? -1 : cosRadius, sectors }] : [];
+  }
   if (fp.complete) {
     const shape = hullShape(hits);
     return shape ? [shape] : [];
@@ -1097,7 +1233,7 @@ function footprintPickShapes(fp: Footprint, radii?: Vec3): PickShape[] {
 }
 
 /** A tangent frame at the mean direction of `pts`, and the cap that bounds them. */
-function frameFor(pts: Vec3[]): Pick<PickShape, 'c' | 'cosRadius' | 'u' | 'v'> | null {
+function frameFor(pts: Vec3[]): Pick<TangentPickShape, 'c' | 'cosRadius' | 'u' | 'v'> | null {
   if (pts.length < 3) return null;
   const sum: Vec3 = [0, 0, 0];
   for (const p of pts) {
@@ -1114,7 +1250,7 @@ function frameFor(pts: Vec3[]): Pick<PickShape, 'c' | 'cosRadius' | 'u' | 'v'> |
   return { c, cosRadius, u, v };
 }
 
-function project(f: Pick<PickShape, 'c' | 'u' | 'v'>, p: Vec3): [number, number] {
+function project(f: Pick<TangentPickShape, 'c' | 'u' | 'v'>, p: Vec3): [number, number] {
   const k = dot3(p, f.c);
   return [dot3(p, f.u) / k, dot3(p, f.v) / k];
 }
@@ -1151,7 +1287,8 @@ function inRing(ring: number[], x: number, y: number): boolean {
 }
 
 function shapeContains(sh: PickShape, p: Vec3): boolean {
-  if (dot3(unit3(p), sh.c) < sh.cosRadius) return false;
+  if (dot3(p, sh.c) < sh.cosRadius) return false;
+  if ('sectors' in sh) return sh.sectors.some(sector => sector.every(normal => dot3(p, normal) >= -1e-12));
   const [x, y] = project(sh, p);
   return inRing(sh.outer, x, y) && !sh.holes.some((h) => inRing(h, x, y));
 }
@@ -1168,7 +1305,7 @@ function groupPickShapes(progress: GroupProgress, n: number, stride: number, acc
   for (let i = 0; i < n; i += stride) drawn.push(i);
   if (n > 0 && drawn[drawn.length - 1] !== n - 1) drawn.push(n - 1);
   const joined = (a: number, b: number) => {
-    for (let k = a; k <= b; k++) if (!prints[k]) return false;
+    for (let k = a; k <= b; k++) if (!prints[k] || prints[k]?.contour) return false;
     return true;
   };
   const shapes: { shape: PickShape; index: number }[] = [];

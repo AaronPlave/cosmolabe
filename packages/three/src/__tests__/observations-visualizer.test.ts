@@ -522,7 +522,7 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     const obs = observationFromSensorActive('ISS NAC', { target: 'Titan', active: [{ start: START, end: END }] }, (t) => spice.str2et(String(t)))!;
     const vis = new ObservationsVisualizer();
     const obj = vis.createVisualForObservation({ ...obs, sideDivisions: 4, alongTrackDivisions: 9 }, ctx);
-    for (let i = 0; i < 5; i++) vis.updateObservation(obj, endEt, ctx);
+    for (let i = 0; i < 40; i++) vis.updateObservation(obj, endEt, ctx);
     expect(obj.visible).toBe(true);
     expect(vertexCount(obj.children[1]!)).toBeGreaterThan(0);
   });

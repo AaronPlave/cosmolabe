@@ -222,3 +222,7 @@ export { setVirtualImageryWorkerFactory, SourceTileCache, type VirtualSourceCove
 export type { ImageryProvider, ImageryProviderProduct, ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from './RuntimeImagery.js';
 
 export type { ObservationSelection, ObservationExposure } from './plugins/ObservationsVisualizer.js';
+
+export { observationExposure } from './plugins/ObservationsVisualizer.js';
+
+export type { SensorFrustumMode, SensorFrustumOverride } from './UniverseRenderer.js';

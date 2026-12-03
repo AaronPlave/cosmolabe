@@ -32,6 +32,7 @@ export interface RendererEventMap extends UniverseEventMap {
   'body:dblclick': { bodyName: string; et: number; screenX: number; screenY: number; observation?: ObservationSelection };
   /** @deprecated Use 'body:dblclick' instead. Still emitted for backward compat. */
   'body:picked': { bodyName: string; et: number };
+  'observation:hover': { observation: ObservationSelection; x: number; y: number } | null;
   'body:hovered': { bodyName: string | null };
   /** Point Probe: the surface point under the pointer while probing, or null off any probeable surface. */
   'probe:hover': SurfacePoint | null;

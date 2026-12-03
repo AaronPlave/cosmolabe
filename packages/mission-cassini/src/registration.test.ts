@@ -51,9 +51,29 @@ describe('Cassini mission plugin registration', () => {
     const exposures = frames!.getIntervals(-Infinity, Infinity, ctx);
     expect(exposures).toHaveLength(299);
     const record = exposures.find(iv => iv.observation?.exposure?.recordId === 'co-iss-n1467453380')!;
-    expect(record.observation?.target).toBe('Saturn');
-    expect(record.observationAlternatives?.map(o => o.target)).toEqual(['Titan']);
+    expect(record.observation?.target).toBe('Titan');
+    expect(record.observationAlternatives?.map(o => o.target)).toEqual(['Saturn']);
     expect(frames!.getIntervals(record.startEt, record.endEt, ctx)).toContain(record);
+  });
+
+  it('uses the image index for Iapetus and counts each product once across all geometry rows', () => {
+    const plugin = new CassiniMissionPlugin();
+    const frameTrack = plugin.ui.timelineTracks![1]!;
+    const products = frameTrack.getIntervals(-Infinity, Infinity, { universe: demo() } as RendererContext);
+    const iapetus = products.find(iv => iv.observation?.exposure?.recordId === 'co-iss-n1467546410')!;
+    expect(iapetus.observation).toMatchObject({
+      target: 'Iapetus', exposure: { intendedTarget: 'Iapetus', archiveTarget: 'IAPETUS', geometryReferences: ['Iapetus', 'Saturn'] },
+    });
+    expect(iapetus.observationAlternatives?.map(o => o.target)).toEqual(['Saturn']);
+    expect(iapetus.endEt - iapetus.startEt).toBeCloseTo(1.2);
+    expect(new Set(products.map(product => product.observation?.exposure?.recordId)).size).toBe(299);
+    expect(products.filter(product => product.observationAlternatives?.length)).toHaveLength(215);
+    for (const product of products) {
+      for (const component of product.observationAlternatives ?? []) {
+        expect(component.exposure?.recordId).toBe(product.observation?.exposure?.recordId);
+        expect(component.exposure?.intendedTarget).toBe(product.observation?.exposure?.intendedTarget);
+      }
+    }
   });
 
   it('creates an independent plugin for each scene', () => {

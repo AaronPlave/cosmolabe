@@ -8,7 +8,7 @@
    */
   import type { ResolvedTrack } from '../../lib/plugin-tracks';
   import { intervalsAt, sameExposure } from '../../lib/plugin-tracks';
-  import { vs, inspectObservationInterval, etToUtcString } from '../../lib/viewer-state.svelte';
+  import { vs, getRenderer, inspectObservationInterval, etToUtcString } from '../../lib/viewer-state.svelte';
   import { timeline, ghostEt, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import PlotCursor from './PlotCursor.svelte';
 
@@ -18,6 +18,8 @@
   }
 
   let { resolved, wide }: Props = $props();
+
+  $effect(() => () => getRenderer()?.previewObservation(null));
 
   const H = $derived(wide ? 20 : TL_HEAD_PX + 22);
   const rowId = $derived(`plugin:${resolved.track.id}`);
@@ -78,6 +80,10 @@
         aria-label={bar.iv.label ?? resolved.track.label}
         data-tl-event-mark
         onclick={() => inspectObservationInterval(bar.iv)}
+        onpointerenter={() => bar.iv.observation?.exposure && getRenderer()?.previewObservation(bar.iv.observation)}
+        onpointerleave={() => getRenderer()?.previewObservation(null)}
+        onfocus={() => bar.iv.observation?.exposure && getRenderer()?.previewObservation(bar.iv.observation)}
+        onblur={() => getRenderer()?.previewObservation(null)}
       ></button>
     {/each}
     {#if !wide}<PlotCursor />{/if}

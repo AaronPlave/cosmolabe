@@ -6,7 +6,7 @@
   import { Button } from '$lib/components/ui/button';
   import SegmentedControl from '$lib/components/ui/segmented-control.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
-  import { vs } from '../lib/viewer-state.svelte';
+  import { bodyChoices, vs } from '../lib/viewer-state.svelte';
   import {
     duplicateMeasurement, hoverMeasurement, measurementColors, measurementDescription, measurementValue, newMeasurement, pickInstruction, renderedMeasurements,
     measurements, removeMeasurement, cancelMeasurementPick, createMeasurement, startMeasurementPick,
@@ -26,7 +26,7 @@
   $effect(() => { renderedMeasurements(); syncMeasurements(); });
   $effect(() => { if (measurements.selectedId) workspaceNode().querySelector('[data-measurement-editor]')?.scrollIntoView({ block: 'nearest' }); });
   const kind = $derived(measurements.draftKind);
-  const bodies = $derived(vs.bodies.map(body => body.name).sort());
+  const bodies = $derived(bodyChoices().map(body => body.name).sort());
   const canCreate = $derived(draftReady(vs.et));
   const frameMessage = $derived(kind === 'axes' && measurements.draftFrame.trim() ? draftFrameMessage(vs.et) : '');
   const operands = $derived(availableOperands());

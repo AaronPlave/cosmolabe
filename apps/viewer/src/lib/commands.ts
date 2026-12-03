@@ -4,7 +4,7 @@
  */
 import { surfaceNavigable, type UniverseRenderer } from '@cosmolabe/three';
 import {
-  vs, togglePlay, reverse, faster, slower, stepForward, stepBackward,
+  vs, bodyChoices, togglePlay, reverse, faster, slower, stepForward, stepBackward,
   setDisplayOption, setObservationDisplay, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
   toggleProbe, clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
 } from './viewer-state.svelte';
@@ -175,5 +175,5 @@ export function getCommandCategories(): string[] {
 
 /** Get body names for palette search */
 export function getBodyCommands(): { name: string; category?: string }[] {
-  return vs.bodies.map(b => ({ name: b.name, category: b.classification }));
+  return bodyChoices().map(b => ({ name: b.name, category: b.classification }));
 }

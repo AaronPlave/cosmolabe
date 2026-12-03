@@ -20,6 +20,7 @@ export {
 export {
   computeFootprint,
   footprintFromFov,
+  footprintStepsFromFov,
   fovBoundaryRays,
   footprintGeometryProviderOf,
   bodyFixedToLonLat,

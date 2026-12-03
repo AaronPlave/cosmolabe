@@ -24,6 +24,7 @@ import {
   type Observation,
   type Universe,
 } from '@cosmolabe/core';
+import { observationExposure } from '@cosmolabe/three';
 import type { ObservationSelection, PluginUISlots, RendererContext, RendererPlugin, TimeInterval } from '@cosmolabe/three';
 
 const COLOR = '#4d9bff';
@@ -70,14 +71,15 @@ export class CassiniMissionPlugin implements RendererPlugin {
         observation.groups.forEach((group, groupIndex) => {
           const context: ObservationSelection = {
             name: observation.name, target: observation.target, sensor: observation.sensor, campaign: span.campaign,
-            exposure: {
-              groupIndex, sampleIndex: 0, et: group.startEt + (group.endEt - group.startEt) / 2, recordId: group.recordId,
-            },
+            exposure: observationExposure(group, groupIndex),
           };
           const key = group.recordId ?? `${observation.name}:${groupIndex}`;
           const existing = byRecord.get(key);
           if (existing) {
-            existing.observationAlternatives!.push(context);
+            if (group.primary) {
+              existing.observationAlternatives!.push(existing.observation!);
+              existing.observation = context;
+            } else existing.observationAlternatives!.push(context);
             return;
           }
           byRecord.set(key, {

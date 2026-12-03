@@ -60,7 +60,7 @@
 
   const records = $derived.by(() => vs.sceneLoaded && sensor
     ? resolvePluginTracks(renderer, -Infinity, Infinity).flatMap(track =>
-      track.intervals.filter(iv => iv.observation?.sensor === sensor && iv.observation.exposure))
+      track.intervals.filter(iv => iv.observation?.sensor === sensor && (iv.observation.exposure || track.track.id === 'observation-windows')))
     : []);
   const currentRecord = $derived(records.find(iv => iv.startEt <= vs.et && vs.et <= iv.endEt));
 
@@ -105,16 +105,20 @@
       </select>
     {/if}
     {#if info}
-      {#if info.imageCenterBody}
-        <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody}</span>
-      {/if}
-      {#if info.target && info.target !== info.imageCenterBody}
-        <span title="Catalog target used for approximate pointing when available">Configured · {info.target}</span>
-      {/if}
-      {#if currentRecord}
-        <span title={currentRecord.label}>{currentRecord.observation?.exposure?.recordId ? 'Recorded exposure' : 'Catalog exposure'}</span>
+      {#if currentRecord?.observation?.exposure?.recordId}
+        {@const exposure = currentRecord.observation.exposure}
+        <span title={currentRecord.label}>{exposure.shutterEnabled === false ? 'Shutter disabled' : 'Recorded exposure'}</span>
+        <span>Intended · {exposure.intendedTarget ?? 'Unknown'}</span>
+      {:else if currentRecord}
+        <span title={currentRecord.label}>Catalog observation window</span>
       {:else if records.length}
         <span title="No exposure in the loaded records at this time">Between recorded exposures</span>
+      {/if}
+      {#if info.fresh && (info.pointing === 'spice' || info.pointing === 'attitude')}
+        <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody ?? 'No surface hit'}</span>
+      {/if}
+      {#if info.target && info.pointing === 'target'}
+        <span title="Catalog target used for approximate pointing">Configured · {info.target}</span>
       {/if}
       <span title="Live on the scene clock">Live · {vs.timeText}</span>
       {#if info.fov}

@@ -1,5 +1,5 @@
-export { Body } from './Body.js';
-export type { BodyProperties, TrajectoryPlotConfig, BodyChangeField, BodyChangeCallback, LegacyTrajectoryFrame } from './Body.js';
+export { Body, catalogObjectRole } from './Body.js';
+export type { CatalogObjectRole, BodyProperties, TrajectoryPlotConfig, BodyChangeField, BodyChangeCallback, LegacyTrajectoryFrame } from './Body.js';
 export { Universe } from './Universe.js';
 export { StateUnavailableError } from './availability.js';
 export type { StateAvailability, UnavailableReason, CoverageInterval } from './availability.js';
