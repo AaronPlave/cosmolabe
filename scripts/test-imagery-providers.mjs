@@ -548,7 +548,19 @@ async function assertSourceControls(dialog) {
   assert.ok(selectBox && refreshBox);
   assert.ok(Math.abs(selectBox.y + selectBox.height / 2 - refreshBox.y - refreshBox.height / 2) < 1);
   await source.press('Enter');
-  await page.getByRole('option', { name: 'WMTS GetCapabilities' }).waitFor();
+  const wmts = page.getByRole('option', { name: 'WMTS GetCapabilities' });
+  await wmts.hover();
+  const highlighted = page.locator('[role="listbox"][data-state="open"] [role="option"][data-highlighted]');
+  assert.equal(await highlighted.innerText(), 'WMTS GetCapabilities');
+  const hoverColors = option => option.evaluate(item => {
+    const { backgroundColor, color } = getComputedStyle(item);
+    return { backgroundColor, color };
+  });
+  const pointer = await hoverColors(highlighted);
+  assert.deepEqual(pointer, { backgroundColor: 'rgba(220, 224, 232, 0.07)', color: 'rgb(231, 232, 234)' });
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await highlighted.innerText(), 'XYZ tile template');
+  assert.deepEqual(await hoverColors(highlighted), pointer);
   await page.keyboard.press('Escape');
 }
 
