@@ -279,7 +279,7 @@ export interface ScriptObjectState {
  * rather than letting it resolve against a different catalog's records.
  *
  * The actions that take one of those IDs (`gotoPlace`, `selectActivity`,
- * `seekActivity`, `setImageryVisible`, `setImageryOpacity`) accept the scene
+ * `seekActivity`, `setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) accept the scene
  * the caller read it from, as `scene`, and throw instead of acting when the
  * viewer has since bound another. A caller that issues commands later than it
  * read them, such as an agent's queued tool call, passes it: two catalogs can

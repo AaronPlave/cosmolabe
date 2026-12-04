@@ -316,6 +316,7 @@ const AGENT_VERBS: readonly { verb: string; effect: AgentToolEffect }[] = [
   { verb: 'setLayer', effect: 'display' },
   { verb: 'showImagery', effect: 'display' },
   { verb: 'setImageryOpacity', effect: 'display' },
+  { verb: 'setImageryInterpolation', effect: 'display' },
   { verb: 'addImagery', effect: 'display' },
   { verb: 'removeImagery', effect: 'display' },
   { verb: 'showBodyGrid', effect: 'display' },

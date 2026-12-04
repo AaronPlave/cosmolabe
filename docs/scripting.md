@@ -235,6 +235,7 @@ and is wrong.
 | `setLayer <layer> on\|off` | A whole layer at once. |
 | `showImagery <object> <layer> on\|off` | One layer of a body's streamed imagery stack, by layer ID. The base layer stays on. |
 | `setImageryOpacity <object> <layer> <opacity>` | One imagery layer's opacity, 0 to 1. |
+| `setImageryInterpolation <object> <layer> smooth\|nearest` | Pixel sampling for a layer that reports `interpolation` in `getImagery`. |
 | `displayNote <text> [seconds]` | Caption over the viewport. Omit the duration to leave it up. |
 
 `<layer>` is one of `trajectories`, `labels`, `grid`, `axes`, `sensors`,
@@ -413,7 +414,7 @@ catalog included, so a host holding an ID across a load can tell it is stale
 instead of having it resolve against another catalog's records.
 
 The actions that take such an ID (`gotoPlace`, `selectActivity`, `seekActivity`,
-`setImageryVisible`, `setImageryOpacity`) also take the scene it was read from,
+`setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) also take the scene it was read from,
 as `{ scene: getScene().id }` in their options, and throw rather than act when
 another scene has been bound since. Two catalogs can reuse a layer and feature
 ID, so without it a command issued later than it was read would act on the new
@@ -648,7 +649,7 @@ A body's **imagery** is its streamed imagery stack (#123), bottom to top:
 const mars = cosmo.getImagery('Mars');
 // { body, surface: 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback' | null,
 //   imageryOnly, layers: [{ id, name, attribution, description, role, optional, visible,
-//   opacity, bounds, resolutionMeters, source, status, view }] }
+//   opacity, interpolation?, bounds, resolutionMeters, source, status, view }] }
 cosmo.setImageryVisible('Mars', 'hirise', true);
 cosmo.setImageryOpacity('Mars', 'hirise', 0.6);
 ```

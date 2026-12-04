@@ -123,7 +123,7 @@ catalog loads and end with their disposer or the viewer's disposal.
 bound, so place refs, imagery layer IDs and activity IDs held across a
 `loadCatalog` can be recognised as belonging to the previous scene. Places
 (`searchPlaces`, `getPlace`, `gotoPlace`) and imagery (`getImagery`,
-`setImageryVisible`, `setImageryOpacity`) are described in
+`setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) are described in
 [scripting](scripting.md#places-and-imagery).
 
 `viewer.agentTools` is the same control as typed tools for a language-model
