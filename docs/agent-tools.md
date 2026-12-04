@@ -19,7 +19,7 @@ Write tools are verbs from the script language (`docs/scripting.md`), run throug
 | camera | `flyTo`, `jumpTo`, `frameObject`, `track`, `untrack`, `pointAtObject`, `clearLookAt`, `gotoPlace`, `gotoCoordinates`, `viewpoint`, `setFrame`, `circleCenter`, `dolly`, `stopFlight` |
 | time | `setTime`, `setTimeRate`, `setPlaying`, `seekActivity` |
 | selection | `select`, `deselect`, `selectActivity`, `navigateActivity` |
-| display | `setObjectVisible`, `showTrajectory`, `showLabel`, `setLayer`, `showImagery`, `setImageryOpacity`, `showBodyGrid` |
+| display | `setObjectVisible`, `showTrajectory`, `showLabel`, `setLayer`, `showImagery`, `setImageryOpacity`, `setImageryInterpolation`, `showBodyGrid` |
 
 Left out on purpose:
 

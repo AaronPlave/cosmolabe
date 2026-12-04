@@ -97,7 +97,7 @@ async function drain(s: Awaited<ReturnType<typeof setup>>, cam = camera(5000), l
 }
 function compile(material: THREE.Material) {
   type ShaderUniforms = Record<string, { value: unknown }> & {
-    cubeLayers: { value: Array<{ asIs: number; enabled: number; opacity: number }> };
+    cubeLayers: { value: Array<{ asIs: number; enabled: number; opacity: number; nearest: number }> };
   };
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} as ShaderUniforms };
   material.onBeforeCompile(shader as never, undefined as never); return shader;
@@ -335,6 +335,33 @@ describe('CubeImageryLayer paged imagery', () => {
     expect(s.layer.stats.evicted).toBe(state.evicted);
     s.layer.dispose();
   });
+  it('reports page pressure for the blocked layer and reclaims pages when it is removed', async () => {
+    const s = await setup({ residentLevel: 0, maxLevel: 1, maxTextureBytes: 7 * 264 * 264 * 4 * 4 / 3 },
+      undefined, controlledLoader(url => url));
+    const { layer } = s;
+    for (const x of [3, 4]) for (const y of [3, 4]) {
+      const address = { face: 'nz' as const, level: 3, x, y };
+      if (x === s.address.x && y === s.address.y) continue;
+      const { scene } = geometryTile(address);
+      s.tileSet.add(scene);
+      layer.addTile(scene, scene, address);
+    }
+    await drain(s);
+    expect(layer.imageryLayers[0].view?.cacheFull).toBe(false);
+    const config = { id: 'runtime', type: 'cube' as const, url: 'http://overlay/imagery.json', opacity: 0.5 };
+    const [info] = describeImageryLayers([config], R / 1000);
+    await layer.addLayer(config, { ...info, role: 'overlay', optional: true, runtime: { provider: null, product: config.id, license: null } }, undefined);
+    await drain(s);
+    expect(layer.imageryLayers.map(layer => layer.view?.cacheFull)).toEqual([false, true]);
+    const resident = layer.stats.textures;
+    expect(layer.removeLayer(config.id)).toBe(true);
+    await drain(s);
+    expect(layer.stats.textures).toBeLessThan(resident);
+    expect(layer.stats.budgetLimited).toBe(false);
+    expect(layer.stats.baseUncoveredBlocks).toBe(0);
+    layer.dispose();
+  });
+
   it('does not falsely establish base coverage with optional transparent images', async () => {
     const loader=controlledLoader();
     const layer=new CubeImageryLayer({url:'http://base/imagery.json',residentLevel:0,layers:[{type:'cube',id:'base',url:'http://base/imagery.json'},{type:'cube',id:'overlay',url:'http://overlay/imagery.json'}]}, {
@@ -354,6 +381,17 @@ describe('CubeImageryLayer paged imagery', () => {
     const l=new CubeImageryLayer(cfg,{fetchManifest:async url=>({...manifest(1),bodyId:url.includes('//base/')?'Moon':'Mars'}),loadTexture:controlledLoader().loadTexture});
     await l.ready;expect(l.imageryLayers[1].status).toBe('failed');expect(l.manifest?.bodyId).toBe('Moon');l.dispose();
   });
+  it('initializes per-layer sampling from the catalog on cube terrain', async () => {
+    const s = await setup({ layers: [
+      { type: 'cube', id: 'base', url: 'http://base/imagery.json' },
+      { type: 'cube', id: 'science', url: 'http://science/imagery.json', interpolation: 'nearest' },
+      { type: 'xyz', id: 'virtual', url: 'http://virtual/{z}/{x}/{y}.png', visible: false, interpolation: 'nearest' },
+    ] }, undefined, controlledLoader(url => url));
+    expect(s.layer.imageryLayers.map(l => l.interpolation)).toEqual(['smooth', 'nearest', 'nearest']);
+    s.tick(camera(5000));
+    expect(compile(s.mesh.material as THREE.Material).uniforms.cubeLayers.value.slice(0, 2).map(l => l.nearest)).toEqual([0, 1]);
+    s.layer.dispose();
+  });
   it.each([0,255])('keeps independent lower imagery available through source alpha %i and layer edits',async alpha=>{
     const layers=['base','a','b','c'].map(id=>({type:'cube' as const,id,url:`http://${id}/imagery.json`}));
     const l=new CubeImageryLayer({url:layers[0].url,layers,residentLevel:0},{fetchManifest:async()=>manifest(5),loadTexture:async()=>({texture:new THREE.DataTexture(new Uint8Array([90,80,70,alpha]),1,1),bytes:4,downloadBytes:4})});
@@ -369,12 +407,17 @@ describe('CubeImageryLayer paged imagery', () => {
     const prior = l.sampleAt(southPole).find(x => x.id === 'b');
     const priorRequests = l.imageryLayers.find(x => x.id === 'b')!.requests;
     expect(l.setLayerVisible('b',false)).toBe(true);tick();expect(l.sampleAt(southPole).find(x=>x.id==='b')?.enabled).toBe(0);
+    const requestsBeforeInterpolation = l.stats.requests;
+    expect(l.setLayerInterpolation('a', 'nearest')).toBe(true);
     l.setLayerOpacity('a',.25);l.moveLayer('c',1);tick();
     expect(l.sampleAt(southPole).map(x=>x.id)).toEqual(['base','c','a','b']);
     expect(l.sampleAt(southPole).find(x=>x.id==='a')?.opacity).toBe(.25);
     expect(mesh.geometry).toBe(geometry);expect(mesh.material).toBe(material);
     const shader=compile(material as THREE.Material);expect(shader.fragmentShader).toContain('sampleValue.a * cubeLayer');
     expect(shader.uniforms.cubeLayers.value[2].opacity).toBe(.25);
+    expect(shader.uniforms.cubeLayers.value.slice(0, 3).map(slot => slot.nearest)).toEqual([0, 0, 1]);
+    expect(shader.fragmentShader).toContain('texelFetch(cubePages');
+    expect(l.stats.requests).toBe(requestsBeforeInterpolation);
     l.setLayerVisible('b', true);
     tick();
     expect(l.sampleAt(southPole).find(x => x.id === 'b')).toMatchObject({ enabled: 1, texture: prior?.texture });
@@ -498,7 +541,11 @@ describe("source ingestion and bounded recovery",()=>{
       expect(layer.removeLayer('catalog-g')).toBe(false);
       await drain(s);
       expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(1);
-      expect(compile(s.mesh.material as THREE.Material).fragmentShader).toContain('cubeLayers[8]');
+      const wideShader = compile(s.mesh.material as THREE.Material);
+      expect(wideShader.fragmentShader).toContain('cubeLayers[8]');
+      // Three can reuse this uniform map after switching to the cached
+      // four-layer shader. Both variants must supply the flattened bindings.
+      expect(wideShader.uniforms.cubeLayer0_enabled.value).toBe(1);
       expect(shader.uniforms.cubeActiveLayerCount.value).toBe(8);
       expect(layer.setLayerVisible('catalog-g', false)).toBe(true);
       expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(0);

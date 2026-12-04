@@ -5,7 +5,7 @@ import { buildTileUrl, capabilitiesGrid, NORMALIZED_PLANETARY_WMTS, WMTS_TILE_LI
 import { mercatorLatitude, sourcePosition, xyzSourceGrid, type SourceTileLimits } from './surface/ProjectedImagery.js';
 import type { ImageryLayerInfo } from './ImageryLayers.js';
 
-import type { ImageryBounds as Bounds, ImageryMatrixChoice as MatrixChoice, ImageryAdvertisedBounds, ImageryWmtsGrid, ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImageryProduct, ImageryProvider as ControlImageryProvider, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from '@cosmolabe/control';
+import type { ImageryBounds as Bounds, ImageryMatrixChoice as MatrixChoice, ImageryAdvertisedBounds, ImageryWmtsGrid, ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImageryProduct, ImageryProvider as ControlImageryProvider, ImageryProviderContext, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from '@cosmolabe/control';
 export type { ImageryDiscovery, ImageryProduct, ImageryProviderProduct, ImagerySelection, RuntimeImageryProvenance } from '@cosmolabe/control';
 export type ImageryProvider = ControlImageryProvider<AbortSignal>;
 
@@ -241,7 +241,9 @@ function parseWmts(bytes: ArrayBuffer, base: string): DocumentEntry {
     const choices = boundsInvalid || !usable ? [] : tileOptions({ ...capabilities, layers: [layer] }, layer);
     let unavailable: string | null = null;
     if (boundsInvalid) unavailable = 'Unsupported layer bounds';
-    else if (!usable) unavailable = 'Unsupported WMTS style, dimensions or time cadence';
+    else if (!gridIdentifier.test(style)) unavailable = 'Unsupported WMTS style identifier';
+    else if (time && (!extent?.start || !extent.end)) unavailable = 'Unsupported WMTS time cadence. Only daily layers are supported.';
+    else if (dimensionsInvalid) unavailable = 'Unsupported WMTS dimension or default value';
     else if (!choices.length) unavailable = invalidLimits.size ? 'Invalid WMTS tile matrix limits' : 'No supported REST raster format and matrix set';
     const defaultDate = time && dayNumber(time.defaultValue) !== null
       && extent?.intervals?.some(([a, b]) => a <= time.defaultValue && time.defaultValue <= b) ? time.defaultValue : null;
@@ -316,37 +318,38 @@ function lunarGeographic(crs: string): boolean {
   return /^(?:(?:IAU[_:]2015:|urn:ogc:def:crs:IAU:2015:|https?:\/\/www\.opengis\.net\/def\/crs\/IAU\/2015\/)30100|(?:(?:ESRI|EPSG):|urn:ogc:def:crs:(?:ESRI|EPSG):[^:]*:)104903)$/i.test(crs);
 }
 
-function knownGrid(body: string, set: MatrixSet, matrixElements: Element[]): ImageryWmtsGrid['registration'] {
-  const crs = set.supportedCRS.trim();
-  if (body.toLowerCase() !== 'moon' || !lunarGeographic(crs)) return;
+function angularGrid(set: MatrixSet, matrixElements: Element[]) {
   const source = matrixElements.find(el => nodeText(el, 'Identifier') === set.identifier);
-  if (!source) return;
-  const matrices = elements(source, 'TileMatrix');
-  // The global origin can disambiguate services that serialize lon/lat even
-  // though a CRS lists latitude first. Regional origins can be ambiguous.
-  const orders = ['east-north', 'north-east'] as const;
-  const axisOrder = orders.find(order => matrices.length && matrices.every(el => {
+  const matrices = source ? elements(source, 'TileMatrix') : [];
+  // A full angular globe disambiguates lon/lat order and the scale reference
+  // used by the server. The grid alone establishes neither the CRS nor frame.
+  const axisOrder = (['east-north', 'north-east'] as const).find(order => matrices.length && matrices.every(el => {
     try {
       const [west, north] = tuple(el, order);
       return west === -180 && north === 90;
     } catch { return false; }
   }));
-  if (!axisOrder) return;
-  const radiusMeters = 1737400;
-  // Some angular services publish scales against an Earth-sized reference.
-  // Recognize that convention only when both axes and every level agree on
-  // a full angular globe and the same mean Earth radius.
-  const scaleRadii = set.tileMatrices.map((matrix, index) => {
+  if (!axisOrder || matrices.length !== set.tileMatrices.length) return;
+  const scaleRadii = set.tileMatrices.flatMap((matrix, index) => {
     const pixel = Number(nodeText(matrices[index], 'ScaleDenominator')) * 0.00028;
     return [pixel * matrix.matrixWidth * matrix.tileWidth! / (2 * Math.PI),
       pixel * matrix.matrixHeight * matrix.tileHeight! / Math.PI];
-  }).flat();
-  if (!scaleRadii.length) return;
+  });
   const scaleReferenceRadiusMeters = scaleRadii[0];
-  return { body, crs, matrixSet: set.identifier, radiusMeters, projection: 'geographic', units: 'degrees', axisOrder,
+  if (!Number.isFinite(scaleReferenceRadiusMeters) || scaleReferenceRadiusMeters <= 0) return;
+  return { axisOrder, scaleReferenceRadiusMeters,
+    consistent: scaleRadii.every(value => Math.abs(value / scaleReferenceRadiusMeters - 1) < 1e-9) };
+}
+
+function knownGrid(body: string, set: MatrixSet, grid: ReturnType<typeof angularGrid>): ImageryWmtsGrid['registration'] {
+  const crs = set.supportedCRS.trim();
+  if (body.toLowerCase() !== 'moon' || !lunarGeographic(crs)) return;
+  if (!grid) return;
+  const radiusMeters = 1737400;
+  return { body, crs, matrixSet: set.identifier, radiusMeters, projection: 'geographic', units: 'degrees', axisOrder: grid.axisOrder,
     longitudeConvention: 'east-positive-180', latitudeConvention: 'planetocentric',
-    ...(scaleRadii.length && Math.abs(scaleReferenceRadiusMeters - 6371000) < 50
-      && scaleRadii.every(value => Math.abs(value / scaleReferenceRadiusMeters - 1) < 1e-9) ? { scaleReferenceRadiusMeters } : {}) };
+    ...(grid.consistent && Math.abs(grid.scaleReferenceRadiusMeters - 6371000) < 50
+      ? { scaleReferenceRadiusMeters: grid.scaleReferenceRadiusMeters } : {}) };
 }
 
 function planetaryBounds(boxes: ImageryAdvertisedBounds[], registration: NonNullable<ImageryWmtsGrid['registration']>): Bounds | null {
@@ -419,6 +422,38 @@ interface RuntimeImageryTarget {
   remove(id: string): boolean;
 }
 
+function providerProduct(p: ImageryProviderProduct): ImageryProduct {
+  const details = p.details;
+  let thumbnailUrl: string | undefined;
+  if (p.thumbnailUrl) try {
+    const url = httpUrl(p.thumbnailUrl);
+    if (url.startsWith('https://')) thumbnailUrl = url;
+  } catch { /* Preview metadata is optional. */ }
+  return {
+    id: p.id, title: clampText(p.title) ?? p.id,
+    description: clampText(p.description), attribution: clampText(p.attribution), license: clampText(p.license),
+    ...(thumbnailUrl && { thumbnailUrl }),
+    bounds: validBounds(p.bounds) ? [...p.bounds] : null,
+    time: p.time && dayNumber(p.time.start) !== null && dayNumber(p.time.end) !== null && p.time.start <= p.time.end
+      ? { ...p.time, defaultDate: p.time.defaultDate && dayNumber(p.time.defaultDate) !== null
+        && p.time.defaultDate >= p.time.start && p.time.defaultDate <= p.time.end ? p.time.defaultDate : null } : null,
+    choices: (p.choices ?? []).slice(0, 16).filter(c => gridIdentifier.test(c.matrixSet) && imageFormats.has(c.format)
+      && c.crs.length <= 128 && Number.isInteger(c.levels) && c.levels > 0 && c.levels <= 25
+      && Number.isFinite(c.finestGridMeters) && c.finestGridMeters > 0)
+      .map(({ matrixSet, format, crs, levels, finestGridMeters }) => ({ matrixSet, format, crs, levels, finestGridMeters })),
+    dimensions: (p.dimensions ?? []).slice(0, 8).map(d => ({ id: d.id.slice(0, 80), defaultValue: d.defaultValue.slice(0, 128) })),
+    resolutionMeters: Number.isFinite(p.resolutionMeters) && p.resolutionMeters! > 0 ? p.resolutionMeters! : null,
+    unavailable: clampText(p.unavailable),
+    ...(p.requiresInspection && { requiresInspection: true }),
+    ...(details && { details: {
+      category: details.category, latitudeConvention: details.latitudeConvention,
+      mission: clampText(details.mission) ?? undefined, instrument: clampText(details.instrument) ?? undefined,
+      productType: clampText(details.productType) ?? undefined, projection: clampText(details.projection) ?? undefined,
+      registration: clampText(details.registration) ?? undefined, index: clampText(details.index) ?? undefined,
+    } }),
+  };
+}
+
 export class RuntimeImagery {
   private readonly abort = new AbortController();
   private readonly providerResults = new Map<string, ImageryDiscoveryPage>();
@@ -446,8 +481,8 @@ export class RuntimeImagery {
     };
   }
 
-  listProviders(): { id: string; label: string }[] {
-    return [...this.providers.values()].map(({ id, label }) => ({ id, label }));
+  listProviders(body?: string): { id: string; label: string }[] {
+    return [...this.providers.values()].filter(p => !body || (p.supportsBody?.(body) ?? true)).map(({ id, label }) => ({ id, label }));
   }
 
   inspect(body: string, id?: string): ImageryLayerInfo[] {
@@ -470,6 +505,15 @@ export class RuntimeImagery {
     const query = (options.query ?? '').slice(0, 128).toLowerCase().trim();
     if (source.kind === 'provider') {
       const provider = this.provider(source.provider);
+      const context = this.providerContext(body, target.frame, signal);
+      if (source.product !== undefined) {
+        if (typeof source.product !== 'string' || !source.product || source.product.length > 512) throw new Error('Choose an imagery product');
+        const { metadata } = await provider.resolve({ body, product: source.product, signal }, context);
+        signal.throwIfAborted();
+        if (this.providers.get(provider.id) !== provider) throw new Error('The imagery provider was removed during discovery');
+        if (metadata.id !== source.product) throw new Error('Provider returned a different product');
+        return { products: [providerProduct({ ...metadata, requiresInspection: false })], more: false, nextOffset: null, total: 1 };
+      }
       const prefix = `${provider.id}/${JSON.stringify([body])}/`;
       const key = prefix + JSON.stringify([query, offset, limit]);
       if (options.refresh) for (const key of this.providerResults.keys()) {
@@ -477,8 +521,8 @@ export class RuntimeImagery {
       }
       const cached = this.providerResults.get(key);
       if (cached && !options.refresh) return structuredClone(cached);
-      const response = await provider.search({ body, query, offset, limit: limit + 1, refresh: options.refresh === true, signal });
-      const page = 'products' in response ? response : { products: response, more: false, total: undefined };
+      const response = await provider.search({ body, query, offset, limit: limit + 1, refresh: options.refresh === true, signal }, context);
+      const page = 'products' in response ? response : { products: response, more: false, total: undefined, catalog: undefined };
       const { products: items } = page;
       const size = Math.min(items.length, limit);
       const more = items.length > limit || (size > 0 && page.more);
@@ -486,21 +530,7 @@ export class RuntimeImagery {
         ? page.total! : more ? null : offset === 0 || size ? offset + size : null;
       signal.throwIfAborted();
       if (this.providers.get(provider.id) !== provider) throw new Error('The imagery provider was removed during discovery');
-      const result = { products: items.slice(0, limit).filter(p => p.id.length > 0 && p.id.length <= 512).map<ImageryProduct>(p => ({
-        id: p.id, title: clampText(p.title) ?? p.id,
-        description: clampText(p.description), attribution: clampText(p.attribution), license: clampText(p.license),
-        bounds: validBounds(p.bounds) ? [...p.bounds] : null,
-        time: p.time && dayNumber(p.time.start) !== null && dayNumber(p.time.end) !== null && p.time.start <= p.time.end
-          ? { ...p.time, defaultDate: p.time.defaultDate && dayNumber(p.time.defaultDate) !== null
-            && p.time.defaultDate >= p.time.start && p.time.defaultDate <= p.time.end ? p.time.defaultDate : null } : null,
-        choices: (p.choices ?? []).slice(0, 16).filter(c => gridIdentifier.test(c.matrixSet) && imageFormats.has(c.format)
-          && c.crs.length <= 128 && Number.isInteger(c.levels) && c.levels > 0 && c.levels <= 25
-          && Number.isFinite(c.finestGridMeters) && c.finestGridMeters > 0)
-          .map(({ matrixSet, format, crs, levels, finestGridMeters }) => ({ matrixSet, format, crs, levels, finestGridMeters })),
-        dimensions: (p.dimensions ?? []).slice(0, 8).map(d => ({ id: d.id.slice(0, 80), defaultValue: d.defaultValue.slice(0, 128) })),
-        resolutionMeters: Number.isFinite(p.resolutionMeters) && p.resolutionMeters! > 0 ? p.resolutionMeters! : null,
-        unavailable: clampText(p.unavailable),
-      })), more, nextOffset: more ? offset + size : null, total };
+      const result = { catalog: page.catalog, products: items.slice(0, limit).filter(p => p.id.length > 0 && p.id.length <= 512).map(providerProduct), more, nextOffset: more ? offset + size : null, total };
       this.providerResults.delete(key);
       this.providerResults.set(key, result);
       if (this.providerResults.size > MAX_PROVIDER_RESULTS) this.providerResults.delete(this.providerResults.keys().next().value!);
@@ -514,28 +544,34 @@ export class RuntimeImagery {
     const matches = [...raw.layers.values()].filter(({ metadata: p }) => `${p.id} ${p.title} ${p.description ?? ''}`.toLowerCase().includes(query));
     const page = matches.slice(offset, offset + limit);
     const registered = source.registration && registerDocument(raw, source.registration, page.map(entry => entry.metadata.id));
-    type RecognizedGrid = { registration: NonNullable<ImageryWmtsGrid['registration']>; normalized: ReturnType<typeof normalizeMatrixSet> };
-    const registrations = new Map<string, RecognizedGrid | undefined>();
+    type InspectedGrid = {
+      angular?: ReturnType<typeof angularGrid>;
+      registration?: { value: NonNullable<ImageryWmtsGrid['registration']>; normalized: ReturnType<typeof normalizeMatrixSet> };
+    };
+    const grids = new Map<string, InspectedGrid>();
     const products = page.map(entry => {
       const metadata = entry.metadata;
       if (registered) return registered.layers.get(metadata.id)!.metadata;
       if (!planetary) return metadata;
       const wmtsGrids: ImageryWmtsGrid[] = entry.layer.tileMatrixSets.slice(0, 16).map(set => {
-        if (!registrations.has(set.identifier)) {
+        let grid = grids.get(set.identifier);
+        if (!grid) {
           const advertised = raw.capabilities.tileMatrixSets.find(item => item.identifier === set.identifier);
-          const registration = advertised && knownGrid(body, advertised, raw.matrixElements);
-          let known: RecognizedGrid | undefined;
-          if (registration) {
-            try { known = { registration, normalized: normalizeMatrixSet(raw, registration) }; } catch { /* Leave the manual grid available. */ }
+          const angular = advertised && angularGrid(advertised, raw.matrixElements);
+          const value = advertised && knownGrid(body, advertised, angular);
+          grid = { angular };
+          if (value) {
+            try { grid.registration = { value, normalized: normalizeMatrixSet(raw, value) }; } catch { /* Leave the manual grid available. */ }
           }
-          registrations.set(set.identifier, known);
+          grids.set(set.identifier, grid);
         }
-        const known = registrations.get(set.identifier);
-        const verified = known && registerLayer(raw, entry, known.registration, known.normalized);
+        const { angular, registration: known } = grid;
+        const verified = known && registerLayer(raw, entry, known.value, known.normalized);
         const choices = verified?.metadata.choices ?? [];
-        const registration = choices.length ? known?.registration : undefined;
+        const registration = choices.length ? known?.value : undefined;
         const formats = choices.length ? choices.map(choice => choice.format) : [...new Set(entry.layer.resourceUrls.map(resource => resource.format))];
         return { matrixSet: set.identifier, crs: clampText(set.supportedCRS) ?? '', registration, formats, bounds: registration ? verified?.metadata.bounds : undefined,
+          ...(angular?.consistent && { fullWorldAngularGrid: { axisOrder: angular.axisOrder, scaleReferenceRadiusMeters: angular.scaleReferenceRadiusMeters } }),
           unavailable: incompatibleCrs(set.supportedCRS, body, target.frame, target.naifId) ?? (!entry.usable ? metadata.unavailable : null) };
       });
       return { ...metadata, bounds: null, choices: [], wmtsGrids,
@@ -550,6 +586,13 @@ export class RuntimeImagery {
     return { products: structuredClone(products), more, nextOffset: more ? offset + limit : null, total: matches.length };
   }
 
+  private providerContext(body: string, frame: string | undefined, signal: AbortSignal): ImageryProviderContext {
+    return {
+      frame,
+      discoverWmts: (source, options) => this.discover(body, { ...source, kind: 'wmts' }, { ...options, signal }),
+    };
+  }
+
   async add(body: string, selection: ImagerySelection, cancellation?: AbortSignal): Promise<ImageryLayerInfo> {
     const target = this.target(body);
     if (!target) throw new Error('Select a body with a streamed surface');
@@ -560,7 +603,8 @@ export class RuntimeImagery {
     try {
       if (selection.kind === 'provider') {
         const provider = this.provider(selection.provider);
-        const { source, metadata } = await provider.resolve({ body, product: selection.product, choice: selection.choice, time: selection.time, signal });
+        const { source, metadata } = await provider.resolve({ body, product: selection.product, choice: selection.choice, time: selection.time, signal },
+          this.providerContext(body, target.frame, signal));
         signal.throwIfAborted();
         if (this.providers.get(provider.id) !== provider) throw new Error('The imagery provider was removed during setup');
         if (metadata.id !== selection.product || metadata.unavailable) throw new Error(metadata.unavailable ?? 'Provider returned a different product');
@@ -604,12 +648,19 @@ export class RuntimeImagery {
           if (incompatible) throw new Error(incompatible);
         }
         if (!registration) {
-          const known = set && knownGrid(body, set, raw.matrixElements);
+          const known = set && knownGrid(body, set, angularGrid(set, raw.matrixElements));
           if (!known || !target.frame) throw new Error('Supply an explicit registration for the source coordinate grid and fixed frame');
           registration = { ...known, frame: verifiedFrame ?? selection.confirmFrame ?? target.frame };
           validateRegistration(body, target.frame, registration, target.naifId);
           registrationStatus = selection.confirmFrame ? 'declared' : 'assumed';
         }
+      }
+      const assumedFrame = metadata?.assumedFrame;
+      if (assumedFrame !== undefined) {
+        if (typeof assumedFrame !== 'string' || !registration || assumedFrame.toUpperCase() !== registration.frame.toUpperCase() || verifiedFrame) {
+          throw new Error('The provider’s assumed source frame does not match the selected surface');
+        }
+        registrationStatus = 'assumed';
       }
       if (verifiedFrame) registrationStatus = 'verified';
       const document = registration ? registerDocument(raw, registration, [selection.layer]) : raw;
@@ -692,7 +743,12 @@ export class RuntimeImagery {
       if (!tile) throw new Error('The declared coverage does not intersect the sample tile matrix');
       const [col, row] = tile;
       probe = buildTileUrl({ template, tms: selection.kind === 'tms', dimensions: {} }, matrix, col, row, undefined);
-      provenance = { provider, product: metadata?.id ?? new URL(template).origin, license: clampText(metadata?.license) };
+      const assumedFrame = metadata?.assumedFrame;
+      if (assumedFrame !== undefined && (typeof assumedFrame !== 'string' || assumedFrame.toUpperCase() !== target.frame?.toUpperCase())) {
+        throw new Error('The provider’s assumed source frame does not match the selected surface');
+      }
+      provenance = { provider, product: metadata?.id ?? new URL(template).origin, license: clampText(metadata?.license),
+        ...(assumedFrame && { registration: { frame: assumedFrame, status: 'assumed' } }) };
     }
     const response = await request(httpUrl(probe), signal);
     const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';

@@ -34,3 +34,5 @@ if (registration.appliesTo(universe)) renderer.use(registration.create());
 
 Three things stay separate: scene data (the catalog), trusted executable host code (the plugin), and user-supplied
 catalogs (which can only supply data).
+
+The standalone host also uses the same scene installer for trusted imagery adapters. Each adapter contributes through `RendererContext.registerImageryProvider` and releases the registration on disposal. Embedded hosts choose adapters explicitly through `imageryProviders`. See [host imagery providers](embedding.md#host-imagery-providers).

@@ -1,3 +1,4 @@
+import type { ImageryInterpolation } from './ImageryLayers.js';
 import type { WMTSCapabilitiesResult } from '3d-tiles-renderer/three/plugins';
 import { fetchWithRetry } from './fetchWithRetry.js';
 import type { TerrainImageryConfig } from './TerrainManager.js';
@@ -250,6 +251,7 @@ export interface VirtualSourceOptions {
   maxLevel?: number;
   /** Upper bound on decoded source pixels one cube tile may read. */
   maxSourcePixels?: number;
+  interpolation?: ImageryInterpolation;
   fetchCapabilities?: (url: string) => Promise<WMTSCapabilitiesResult>;
   onCapabilities?: (capabilities: WMTSCapabilitiesResult) => void;
 }
@@ -261,6 +263,7 @@ export interface VirtualTileResult {
   matrix: string;
   wantedMatrix: string;
   sourceTiles: number;
+  displayedMatrices?: string[];
   /** Tiles drawn from a coarser parent because theirs failed; declared gaps (transparent). */
   degradedTiles: number;
   nodataTiles: number;
@@ -322,6 +325,7 @@ export interface VirtualSourceDescriptor {
   gutter: number;
   ellipsoid: readonly [number, number] | null;
   maxSourcePixels: number;
+  interpolation?: ImageryInterpolation;
 }
 
 /**
@@ -348,18 +352,20 @@ export async function produceVirtualTile(source: VirtualSourceDescriptor, addres
 }
 
 async function produceWith(source: VirtualSourceDescriptor, address: ImageryAddress, date: string | undefined, cache: SourceTileCache, signal: AbortSignal): Promise<VirtualTileResult> {
-  const { grid, tileSize, gutter, ellipsoid, maxSourcePixels } = source;
+  const { grid, tileSize, gutter, ellipsoid, maxSourcePixels, interpolation } = source;
   const url = (m: SourceMatrix, col: number, row: number) => buildTileUrl(source.url, m, col, row, date);
   const started = performance.now();
-  const plan = planReprojection(grid, address, { tileSize, gutter, ellipsoid, maxSourcePixels });
+  const plan = planReprojection(grid, address, { tileSize, gutter, ellipsoid, maxSourcePixels, interpolation });
   const planMs = performance.now() - started;
   const tiles = new Map<string, DecodedSourceTile>();
   let degraded = 0, nodata = 0;
+  const displayedMatrices = new Set<string>();
   const aborted = (e: unknown) => (e as { name?: string })?.name === 'AbortError' || signal.aborted;
   await Promise.all(plan.tiles.map(async t => {
     try {
       const tile = await cache.get(url(plan.matrix, t.col, t.row), signal);
       if (!tile.data) nodata++;
+      else displayedMatrices.add(plan.matrix.id);
       tiles.set(t.key, tile);
     } catch (error) {
       if (aborted(error)) throw error;
@@ -370,7 +376,9 @@ async function produceWith(source: VirtualSourceDescriptor, address: ImageryAddr
         if (!parent) continue;
         try {
           const up = await cache.get(url(pm, parent.col, parent.row), signal);
-          tiles.set(t.key, upsampleFromParent(up, pm, parent.col, parent.row, plan.matrix, t.col, t.row)); degraded++;
+          tiles.set(t.key, upsampleFromParent(up, pm, parent.col, parent.row, plan.matrix, t.col, t.row, interpolation));
+          if (up.data) displayedMatrices.add(pm.id);
+          degraded++;
           return;
         } catch (parentError) {
           if (aborted(parentError)) throw parentError;
@@ -384,7 +392,7 @@ async function produceWith(source: VirtualSourceDescriptor, address: ImageryAddr
   const data = await resampleYielding(plan, (col, row) => tiles.get(`${plan.matrix.index}/${col}/${row}`), signal);
   const resampleMs = performance.now() - resampleStarted;
   return { data, span: plan.span, matrix: plan.matrix.id, wantedMatrix: grid.matrices[plan.wantedMatrix].id, sourceTiles: plan.tiles.length,
-    degradedTiles: degraded, nodataTiles: nodata, planMs, resampleMs };
+    displayedMatrices: [...displayedMatrices], degradedTiles: degraded, nodataTiles: nodata, planMs, resampleMs };
 }
 
 /** Where virtual tiles are produced: this thread, or a worker holding the shared source cache. */
@@ -548,6 +556,7 @@ export class VirtualCubeSource {
   /** Why setup failed (capabilities outage, unsupported configuration); null while pending or ready. */
   setupError: unknown = null;
   private descriptor: VirtualSourceDescriptor | null = null;
+  private interpolation: ImageryInterpolation;
   private generation = 0;
   private disposed = false;
   private static keys = 0;
@@ -555,6 +564,7 @@ export class VirtualCubeSource {
   private counters: VirtualSourceStats = { produced: 0, degraded: 0, sourceLimited: 0, planMs: 0, resampleMs: 0, maxTileMs: 0 };
 
   constructor(readonly config: TerrainImageryConfig, private readonly options: VirtualSourceOptions) {
+    this.interpolation = options.interpolation ?? 'smooth';
     this.ready = this.setup().catch((error: unknown) => { this.setupError = error; throw error; });
     // Setup failure is reported through `ready` to whoever awaits it; never as an unhandled rejection.
     this.ready.catch(() => {});
@@ -567,6 +577,10 @@ export class VirtualCubeSource {
 
   /** Identity of the pixels currently produced: source, template and day. Part of every request URL. */
   get identity(): string { return `${this.config.type ?? 'xyz'}|${this.descriptor?.url.template ?? this.config.url}|${this.date ?? ''}`; }
+
+  get finestMatrix(): string | undefined {
+    return this.grid?.matrices.at(-1)?.id;
+  }
 
   get coverage(): VirtualSourceCoverage | null {
     const { grid, range } = this;
@@ -589,6 +603,16 @@ export class VirtualCubeSource {
     if (date && this.descriptor) assertDatable(this.descriptor.url.template, date);
     if (date !== this.date) this.generation++;
     this.date = date;
+  }
+
+  setInterpolation(interpolation: ImageryInterpolation): void {
+    if (interpolation === this.interpolation) return;
+    this.interpolation = interpolation;
+    this.generation++;
+    if (this.descriptor) this.descriptor = { ...this.descriptor, interpolation };
+    // Workers retain descriptors by key. Decoded source pixels remain reusable
+    // because their URLs are independent of interpolation.
+    this.options.executor.releaseSource?.(this.key);
   }
 
   /** Request URL of one source tile for the current day. */
@@ -621,7 +645,7 @@ export class VirtualCubeSource {
     const { tileSize, gutter, ellipsoid } = this.options;
     const maxSourcePixels = this.options.maxSourcePixels ?? DEFAULT_MAX_SOURCE_PIXELS;
     this.grid = grid;
-    this.descriptor = { grid, url, tileSize, gutter, ellipsoid, maxSourcePixels };
+    this.descriptor = { grid, url, tileSize, gutter, ellipsoid, maxSourcePixels, interpolation: this.interpolation };
     this.range = virtualLevelRange(grid, tileSize, this.options.maxLevel);
     const planOptions = { tileSize, gutter, ellipsoid, maxSourcePixels };
     const range = this.range;
@@ -643,7 +667,7 @@ export class VirtualCubeSource {
     if (this.date === null) throw new Error('No day to show');
     const generation = this.generation;
     const result = await this.options.executor.produce(this.key, this.descriptor!, address, this.date, signal);
-    // A day change while producing retires this result; its pixels belong to the old day.
+    // A day or interpolation change retires pixels produced by the previous descriptor.
     if (generation !== this.generation) throw new DOMException('Retired', 'AbortError');
     this.counters.produced++; this.counters.planMs += result.planMs; this.counters.resampleMs += result.resampleMs;
     this.counters.maxTileMs = Math.max(this.counters.maxTileMs, result.planMs + result.resampleMs);

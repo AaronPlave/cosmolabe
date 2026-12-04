@@ -65,7 +65,10 @@ function refusalMessage(spec: VerbSpec, statement: Statement, host: ViewerContro
     }
     const layers = typeof body === 'string' ? safeRead(() => host.getImagery?.(body)?.layers ?? []) : [];
     const layer = layers.find((l) => l.id === target);
-    if (layer && !layer.optional) return `${spec.name}: ${JSON.stringify(target)} is the base layer and stays on`;
+    if (layer && spec.name === 'setImageryInterpolation' && layer.interpolation === undefined) {
+      return `${spec.name}: ${JSON.stringify(target)} has fixed interpolation`;
+    }
+    if (layer && !layer.optional && spec.name !== 'setImageryInterpolation') return `${spec.name}: ${JSON.stringify(target)} is the base layer and stays on`;
     if (layer) return `${spec.name}: the viewer refused ${statement.text.trim().slice(spec.name.length).trim()}`;
     const ids = layers.map((l) => l.id);
     // No near miss: name the layers that do exist, so the next try can be right.
