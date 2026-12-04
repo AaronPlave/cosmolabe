@@ -230,7 +230,7 @@ try {
         const {setScrubberWindow}=await import(url); setScrubberWindow(672089480,672089600);
       },stateUrl);
       const beforeGeometry=await page.evaluate(()=>({selected:window.cosmo.getSelectedActivity()?.id,time:window.cosmo.getTime(),camera:window.cosmo.getCamera()}));
-      await page.getByRole('group',{name:'Fixture approach events',exact:true}).getByRole('button',{name:'Synthetic closest approach',exact:true}).hover();
+      await page.getByRole('group',{name:'Fixture approach · Aircraft → Rover events',exact:true}).getByRole('button',{name:'Synthetic closest approach',exact:true}).hover();
       await page.locator('.event-callout .callout-title').getByText('Closest approach · Rover',{exact:true}).waitFor();
       assert.deepEqual(await page.evaluate(()=>({selected:window.cosmo.getSelectedActivity()?.id,time:window.cosmo.getTime(),camera:window.cosmo.getCamera()})),beforeGeometry);
       await page.mouse.move(10,10);
