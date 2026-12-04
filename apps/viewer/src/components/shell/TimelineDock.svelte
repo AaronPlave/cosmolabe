@@ -842,8 +842,8 @@
         <PluginTrackLane {resolved} wide={wideLanes} />
       {/each}
       {#if !vs.activities.length && !allObservationTracks.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
-      {#each missionActivitySeries as series (series.body + series.label)}
-        <MissionActivityTimeline items={series.items} label={series.label} {expanded} wide={wideLanes} {axis} />
+      {#each missionActivitySeries as series (series.id)}
+        <MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} {expanded} wide={wideLanes} {axis} />
       {/each}
       {#each eventLanes as item (item.id)}
         <EventLane {item} wide={wideLanes} />

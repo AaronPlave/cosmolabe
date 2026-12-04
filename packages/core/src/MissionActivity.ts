@@ -29,6 +29,10 @@ export interface MissionActivity {
   site?: string;
   parent?: string;
   group?: string;
+  /** Include in the collapsed timeline picker by default. */
+  showInSummary?: boolean;
+  /** Scene object to highlight alongside the vehicle when selected. */
+  target?: string;
   references?: { trajectory?: string; sourceSegment?: string; location?: string; viewpoint?: string; objects?: string[] };
 }
 export type MissionActivitySpec = Omit<MissionActivity, 'start' | 'end'> & (
@@ -60,6 +64,7 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
     for (const key of ['id', 'name', 'vehicle', 'body'] as const) if (!nonempty(a[key])) fail(`${key} required`);
     if (a.version !== 1) fail('unsupported version');
     if (a.enabled !== undefined && typeof a.enabled !== 'boolean') fail('invalid enabled flag');
+    if (a.showInSummary !== undefined && typeof a.showInSummary !== 'boolean') fail('invalid showInSummary flag');
     if (ids.has(a.id)) fail('duplicate id');
     ids.add(a.id);
     if (!ACTIVITY_KINDS.includes(a.kind)) fail('invalid kind');
@@ -69,7 +74,7 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
       !['observed', 'authored', 'estimated', 'inferred'].includes(p.authority) ||
       !['exact', 'estimated', 'bounded'].includes(p.timing)) fail('provenance required (source, version, authority, timing, limitations)');
     if (p.uncertaintySeconds !== undefined && (!Number.isFinite(p.uncertaintySeconds) || p.uncertaintySeconds < 0)) fail('invalid uncertainty');
-    for (const key of ['mission', 'site', 'parent', 'group'] as const) if (a[key] !== undefined && !nonempty(a[key])) fail(`invalid ${key}`);
+    for (const key of ['mission', 'site', 'parent', 'group', 'target'] as const) if (a[key] !== undefined && !nonempty(a[key])) fail(`invalid ${key}`);
     if (a.references !== undefined) {
       if (!a.references || typeof a.references !== 'object' || Array.isArray(a.references)) fail('invalid references');
       for (const key of ['trajectory', 'sourceSegment', 'location', 'viewpoint'] as const) if (a.references[key] !== undefined && !nonempty(a.references[key])) fail(`invalid reference ${key}`);

@@ -2,38 +2,42 @@ import type { GeometryEvent, MissionActivity } from '@cosmolabe/core';
 
 /** Shared event inspector vocabulary; activity metadata remains authoritative. */
 export function activityEvent(a: MissionActivity): GeometryEvent {
-  // The first object the activity names besides its vehicle (an imaged site, a
-  // ground station) is what it is about, so the scene highlights both.
-  const target = a.references?.objects?.find(o => o !== a.vehicle);
+  const target = a.target;
   const base = { id: a.id, queryId: `activity:${a.vehicle}:${a.kind}`, kind: 'mission-activity',
     label: `${a.vehicle} ${a.name}`, state: a.provenance.timing, bodies: { observer: a.vehicle, ...(target ? { target } : {}) }, primaryRole: 'observer' as const };
   return a.temporality === 'instant' ? { ...base, temporality: 'instant', et: a.start } :
     { ...base, temporality: 'interval', start: a.start, end: a.end };
 }
 
-/** The lane an activity belongs to: its group when it names one, else its kind. */
-export const activityLane = (a: MissionActivity) => a.group ?? a.kind;
+interface ActivitySeries {
+  id: string;
+  label: string;
+  grouped: boolean;
+  items: MissionActivity[];
+}
 
 /** One lane per vehicle and group (or kind): each vehicle's lanes together, both in order of first appearance. */
 export function activitySeries(records: readonly MissionActivity[]) {
-  const groups = new Map<string, { body: string; label: string; items: MissionActivity[] }>();
-  const vehicles: string[] = [];
+  const vehicles = new Map<string, Map<string, ActivitySeries>>();
   for (const a of records) {
-    const key = `${a.vehicle}:${activityLane(a)}`;
-    if (!vehicles.includes(a.vehicle)) vehicles.push(a.vehicle);
-    if (!groups.has(key)) groups.set(key, { body: a.vehicle, label: activityLane(a), items: [] });
-    groups.get(key)!.items.push(a);
+    let lanes = vehicles.get(a.vehicle);
+    if (!lanes) vehicles.set(a.vehicle, lanes = new Map());
+    const grouped = a.group !== undefined;
+    const label = a.group ?? a.kind;
+    const key = `${grouped ? 'group' : 'kind'}:${label}`;
+    let lane = lanes.get(key);
+    if (!lane) {
+      lane = { id: JSON.stringify([a.vehicle, key]), label, grouped, items: [] };
+      lanes.set(key, lane);
+    }
+    lane.items.push(a);
   }
-  return [...groups.values()].sort((x, y) => vehicles.indexOf(x.body) - vehicles.indexOf(y.body));
+  return [...vehicles.values()].flatMap(lanes => [...lanes.values()]);
 }
 
-/**
- * The activities a one-row summary shows: operations, leaving out continuous
- * phases (an attitude mode covering every moment) unless they are all there is.
- */
+/** Keep every activity in the collapsed picker by default. */
 export function summaryActivities(records: readonly MissionActivity[]): MissionActivity[] {
-  const operations = records.filter(a => a.kind !== 'phase');
-  return operations.length ? operations : [...records];
+  return records.filter(a => a.showInSummary !== false);
 }
 
 const LANE_COLORS = ['#b69bd3', '#72b7d8', '#e0b86a', '#71b896', '#d88c72'];
@@ -47,15 +51,25 @@ export function laneColor(items: readonly MissionActivity[], label: string): str
 
 /** Greedy overlap rows, bounded to 4 for density; chooser retains every record. */
 export function activityLayout(items: readonly MissionActivity[]) {
-  const ends: number[] = [];
+  const tails: MissionActivity[] = [];
   return items.map(item => {
-    // Intervals that only touch (one ends as the next starts) share a row.
-    let row = ends.findIndex(end => end <= item.start && end < item.end);
-    if (row < 0) row = ends.length;
+    let row = tails.findIndex(tail => !overlapsNext(tail, item));
+    if (row < 0) row = tails.length;
     row = Math.min(3, row);
-    ends[row] = Math.max(ends[row] ?? -Infinity, item.end);
+    const tail = tails[row];
+    if (!tail || extendsTail(tail, item)) tails[row] = item;
     return { item, row };
   });
+}
+
+function overlapsNext(tail: MissionActivity, next: MissionActivity): boolean {
+  // Only two intervals can share an endpoint on the same row.
+  return tail.end > next.start || (tail.end === next.start &&
+    (tail.temporality === 'instant' || next.temporality === 'instant'));
+}
+
+function extendsTail(tail: MissionActivity, next: MissionActivity): boolean {
+  return next.end > tail.end || (next.end === tail.end && next.temporality === 'instant');
 }
 
 interface ActivityMark {
@@ -69,16 +83,19 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
   const visible = layout.filter(({ item }) => item.end >= min && item.start <= max);
   if (visible.length <= limit) {
     const marks: ActivityMark[] = [];
-    let overflow: ActivityMark | undefined;
+    let overflow: { mark: ActivityMark; tail: MissionActivity } | undefined;
     for (const m of visible) {
-      if (m.row === 3 && overflow && m.item.start <= overflow.windowEnd) {
-        overflow.count++;
-        overflow.windowEnd = Math.max(overflow.windowEnd, m.item.end);
-        overflow.members!.push(m.item);
+      if (m.row === 3 && overflow && overlapsNext(overflow.tail, m.item)) {
+        overflow.mark.count++;
+        overflow.mark.members!.push(m.item);
+        if (extendsTail(overflow.tail, m.item)) {
+          overflow.tail = m.item;
+          overflow.mark.windowEnd = m.item.end;
+        }
       } else {
         const mark = { ...m, count: 1, windowStart: m.item.start, windowEnd: m.item.end, members: [m.item] };
         marks.push(mark);
-        if (m.row === 3) overflow = mark;
+        if (m.row === 3) overflow = { mark, tail: m.item };
       }
     }
     return marks;

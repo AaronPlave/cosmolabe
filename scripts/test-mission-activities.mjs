@@ -21,6 +21,17 @@ const stress = { name:'Activity stress fixture', defaultTime:fixture.defaultTime
 await page.route('**/test-catalogs/activity-stress.json', route => route.fulfill({json:stress}));
 const overlap = {...stress, name:'Coincident activities',activities:stress.activities.slice(0,7).map((a,i)=>({...a,id:`overlap:${i}`,name:`Overlap ${i}`,start:672089519.3,end:672089579.3}))};
 await page.route('**/test-catalogs/activity-overlap.json', route=>route.fulfill({json:overlap}));
+const [flight, drive, descent] = fixture.activities;
+const mixed = {
+  ...fixture, name: 'Mixed activity summary',
+  items: [fixture.items[0], { ...fixture.items[1], label: { visible: false } }],
+  activities: [
+    { ...flight, group: 'Payload', target: 'Rover', references: { objects: ['Relay', 'Rover'] } },
+    { ...drive, kind: 'phase', group: 'activity', name: 'Rover phase', references: { objects: ['Aircraft'] } },
+    { ...descent, kind: 'phase', group: 'Attitude', showInSummary: false },
+  ],
+};
+await page.route('**/test-catalogs/activity-mixed.json', route => route.fulfill({ json: mixed }));
 async function liveModule(name) {
   return page.evaluate(async name=>{
     const url=performance.getEntriesByType('resource').map(r=>r.name).find(url=>new URL(url).pathname.endsWith('/src/lib/'+name));
@@ -48,6 +59,47 @@ async function expanded() {
   await page.getByRole('button',{name:'Collapse timeline',exact:true}).waitFor();
 }
 try {
+  await load('activity-mixed', 3);
+  const collapse = page.getByRole('button', { name: 'Collapse timeline', exact: true });
+  await collapse.or(page.getByRole('button', { name: 'Expand timeline', exact: true })).waitFor();
+  if (await collapse.count()) await collapse.click();
+  await page.getByRole('button', { name: 'Choose activity', exact: true }).click();
+  const summary = page.getByRole('dialog', { name: 'Choose activity', exact: true });
+  assert.deepEqual(await summary.locator('.picker-result').evaluateAll(nodes => nodes.map(n => n.dataset.activityId)),
+    [flight.id, drive.id]);
+  await summary.getByRole('button', { name: /Concurrent flight/ }).click();
+  const mixedStateUrl = await liveModule('viewer-state.svelte.ts');
+  const mixedSelection = await page.evaluate(async ({ url, phaseId }) => {
+    const { vs } = await import(url);
+    const { cosmo, renderer } = window;
+    const selected = cosmo.getSelectedActivity();
+    const highlights = [...vs.highlightedBodies].sort();
+    const before = renderer.isLabelVisible('Rover');
+    cosmo.showLabel('Rover', true);
+    const shown = renderer.isLabelVisible('Rover');
+    cosmo.showLabel('Rover', false);
+    const after = renderer.isLabelVisible('Rover');
+    const time = cosmo.getTime();
+    cosmo.selectActivity(phaseId);
+    return {
+      selected: selected.id, references: selected.references.objects, target: selected.target,
+      highlights, before, shown, after, phaseSelected: cosmo.getSelectedActivity().id,
+      highlightsAfter: [...vs.highlightedBodies], timeUnchanged: time === cosmo.getTime(),
+    };
+  }, { url: mixedStateUrl, phaseId: drive.id });
+  assert.deepEqual(mixedSelection, {
+    selected: flight.id, references: ['Relay', 'Rover'], target: 'Rover',
+    highlights: ['Aircraft', 'Rover'], before: null, shown: true, after: false,
+    phaseSelected: drive.id, highlightsAfter: [], timeUnchanged: true,
+  });
+  await expanded();
+  await page.getByText('Rover · activity', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Choose Attitude', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Choose Attitude' })
+    .getByRole('button', { name: /Manually authored descent/ }).waitFor();
+  await page.keyboard.press('Escape');
+  results.mixedActivity = mixedSelection;
+
   for (const [catalog, count] of [['ingenuity-jezero',72],['moonfall-shackleton',24],['msl-dingo-gap',2],['fixtures/mission-activities',4]]) {
     console.log('Loading',catalog);
     await load(catalog,count);

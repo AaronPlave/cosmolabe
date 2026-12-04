@@ -72,26 +72,42 @@ describe('mission activities independent of trajectory storage', () => {
     expect(Math.max(...layout.map(m=>m.row))).toBe(3);
     console.info(`Activity benchmark: 10000 records, layout+density+10000 binary seeks ${elapsed.toFixed(1)} ms`);
   });
-  it('lays out host-grouped lanes, summarizes operations without phases, and targets the referenced object', () => {
-    const at = (id: string, kind: string, group: string | undefined, start: number, objects?: string[]) => ({
+  it('lays out and colors host-grouped lanes', () => {
+    const at = (id: string, kind: string, group: string | undefined, start: number) => ({
       version: 1, id, name: id, vehicle: 'SC-01', body: 'Earth', kind, group, temporality: 'interval', timeSystem: 'ET', start, end: start + 60,
       provenance: { source: 'test', version: '1', authority: 'observed', timing: 'estimated', limitations: 'test' },
-      ...(objects ? { references: { objects } } : {}),
     });
     const records = parseMissionActivities([
-      at('nadir', 'phase', 'Attitude', 0), at('image', 'other', 'Payload', 10, ['SC-01', 'Nile Delta']),
-      at('downlink', 'other', 'Comms', 100, ['Weilheim']), at('sun', 'phase', 'Attitude', 200), at('legacy', 'phase', undefined, 300),
+      at('nadir', 'phase', 'Attitude', 0), at('image', 'other', 'Payload', 10),
+      at('downlink', 'other', 'Comms', 100), at('sun', 'phase', 'Attitude', 200), at('legacy', 'phase', undefined, 300),
     ]);
     expect(activitySeries(records).map(s => s.label)).toEqual(['Attitude', 'Payload', 'Comms', 'phase']);
-    expect(summaryActivities(records).map(a => a.id)).toEqual(['image', 'downlink']);
-    expect(summaryActivities(records.filter(a => a.kind === 'phase')).map(a => a.id)).toEqual(['nadir', 'sun', 'legacy']);
-    expect(activityEvent(records[1]).bodies).toEqual({ observer: 'SC-01', target: 'Nile Delta' });
-    expect(activityEvent(records[0]).bodies).toEqual({ observer: 'SC-01' });
     const [attitude, payload, comms] = activitySeries(records);
     expect(laneColor(attitude.items, attitude.label)).toBe('#8a96a8');
     expect(laneColor(payload.items, payload.label)).not.toBe(laneColor(attitude.items, attitude.label));
     expect(laneColor(payload.items, payload.label)).toBe(laneColor(payload.items, 'Payload'));
     expect(laneColor(comms.items, comms.label)).not.toBe(laneColor(payload.items, payload.label));
+  });
+  it('keeps phases from mixed and phase-only vehicles in the summary by default', () => {
+    const [flight, drive, descent, landing] = parseMissionActivities(catalog('fixtures/mission-activities').activities);
+    const records = [
+      flight,
+      { ...drive, vehicle: flight.vehicle, kind: 'phase' as const, showInSummary: true },
+      { ...descent, vehicle: drive.vehicle, kind: 'phase' as const },
+      { ...landing, showInSummary: false },
+    ];
+    expect(summaryActivities(records)).toEqual(records.slice(0, 3));
+    expect(summaryActivities(records.slice(1, 3))).toEqual(records.slice(1, 3));
+    expect(activitySeries(records).flatMap(s => s.items)).toContain(records[3]);
+  });
+  it('uses a declared target independently of contextual object references', () => {
+    const [flight] = parseMissionActivities(catalog('fixtures/mission-activities').activities);
+    const references = { objects: ['Relay', 'Imaging site', 'Instrument'] };
+    expect(activityEvent({ ...flight, references }).bodies).toEqual({ observer: flight.vehicle });
+    expect(activityEvent({ ...flight, references, target: 'Imaging site' }).bodies).toEqual({
+      observer: flight.vehicle, target: 'Imaging site',
+    });
+    expect(references.objects).toEqual(['Relay', 'Imaging site', 'Instrument']);
   });
   it('keeps touching intervals on one row, and coincident instants apart', () => {
     const span = (id: string, start: number, end: number) => ({
@@ -102,6 +118,10 @@ describe('mission activities independent of trajectory storage', () => {
     expect(rows([span('nadir', 0, 100), span('gap', 100, 228), span('nadir2', 228, 300)])).toEqual([0, 0, 0]);
     expect(rows([span('a', 0, 100), span('b', 50, 150)])).toEqual([0, 1]);
     expect(rows([span('x', 10, 10), span('y', 10, 10)])).toEqual([0, 1]);
+    expect(rows([span('x', 10, 10), span('a', 10, 20)])).toEqual([0, 1]);
+    const background = [span('a', 0, 100), span('b', 0, 100), span('c', 0, 100)];
+    const layout = activityLayout(parseMissionActivities([...background, span('d', 1, 10), span('e', 10, 20)]));
+    expect(visibleActivityMarks(layout, 0, 100).map(m => m.count)).toEqual([1, 1, 1, 1, 1]);
   });
   it('keeps each vehicle\'s lanes together', () => {
     const at = (id: string, vehicle: string, group: string, start: number) => ({
@@ -109,6 +129,6 @@ describe('mission activities independent of trajectory storage', () => {
       provenance: { source: 'test', version: '1', authority: 'observed', timing: 'estimated', limitations: 'test' },
     });
     const records = parseMissionActivities([at('a', 'SC-01', 'Attitude', 0), at('b', 'SC-02', 'Attitude', 1), at('c', 'SC-02', 'Payload', 2), at('d', 'SC-01', 'Payload', 3)]);
-    expect(activitySeries(records).map(s => `${s.body} ${s.label}`)).toEqual(['SC-01 Attitude', 'SC-01 Payload', 'SC-02 Attitude', 'SC-02 Payload']);
+    expect(activitySeries(records).map(s => `${s.items[0].vehicle} ${s.label}`)).toEqual(['SC-01 Attitude', 'SC-01 Payload', 'SC-02 Attitude', 'SC-02 Payload']);
   });
 });
