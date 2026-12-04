@@ -248,9 +248,55 @@ try {
   console.log('Rendered horizon regression:',horizon);
   assert.ok(horizon.compared>300,'horizon regression must sample visible photosphere rays');
   await page.screenshot({path:'work/sun-rendering/viewer-horizon-depth.png'});
+  const edge = await page.evaluate(async () => {
+    const { THREE, Universe, UniverseRenderer } = await import('/bundle.js');
+    window.solarViewer.dispose();
+    const u = new Universe();
+    const distance = 149597.87;
+    u.loadCatalog({ name: 'offscreen solar occultation', items: [
+      { name: 'Sun', class: 'star', trajectory: { type: 'FixedPoint', position: [0, 0, distance * 1000] },
+        geometry: { type: 'Globe', radius: 65000 } },
+    ] });
+    const v = new UniverseRenderer(document.querySelector('canvas'), u, { scaleFactor: 0.001,
+      minBodyPixels: 0, showStars: false, showLabels: false, showTrajectories: false, bloom: { enabled: false } });
+    v.timeController.pause();
+    v.cameraController.controls.enableDamping = false;
+    const c = v.camera;
+    c.position.set(0, 0, 0);
+    c.fov = 40;
+    c.updateProjectionMatrix();
+    const focalPixels = 256 * c.projectionMatrix.elements[5];
+    v.cameraController.controls.target.set(-385 / focalPixels, 0, 1);
+    c.lookAt(v.cameraController.controls.target);
+    c.updateMatrixWorld(true);
+    // Center the square on the solar ray, one pixel beyond the left edge.
+    // Its bounding sphere is disjoint from the display frustum.
+    const depth = -new THREE.Vector3(0, 0, distance / 2).applyMatrix4(c.matrixWorldInverse).z;
+    const width = 0.95 * depth / focalPixels;
+    const blocker = new THREE.Mesh(new THREE.PlaneGeometry(width, width), new THREE.MeshBasicMaterial());
+    blocker.position.z = distance / 2;
+    blocker.quaternion.copy(c.quaternion);
+    let displayDraws = 0;
+    blocker.onBeforeRender = () => { displayDraws++; };
+    v.scene.add(blocker);
+    const gl = v.renderer.getContext();
+    const pixels = new Uint8Array(6 * 12 * 4);
+    const readEdge = visible => {
+      blocker.visible = visible;
+      v.renderFrame();
+      gl.readPixels(0, 250, 6, 12, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels.reduce((total, value, index) => index % 4 === 0 ? total + value : total, 0);
+    };
+    const clear = readEdge(false), occulted = readEdge(true);
+    v.dispose();
+    return { clear, occulted, displayDraws };
+  });
+  console.log('Offscreen blocker regression:', edge);
+  assert.equal(edge.displayDraws, 0, 'blocker must be culled from the display pass');
+  assert.ok(edge.clear > 0, 'the offscreen Sun must reach the display edge');
+  assert.equal(edge.occulted, 0, 'the offscreen blocker must fully hide the optical core');
   const titan = await page.evaluate(async () => {
     const { Universe, UniverseRenderer } = await import('/bundle.js');
-    window.solarViewer.dispose();
     const results=[];
     for (const au of [1,9.5]) {
       const u=new Universe();

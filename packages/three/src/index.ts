@@ -113,7 +113,7 @@ export { horizonAlong, solarVisibility, sunFraction, occluderRangeKm } from './T
 export type { HeightKm, HorizonResult, SolarVisibility } from './TerrainSunVisibility.js';
 export type { SolarShadowConfig, SolarShadowQuality, SolarShadowStatus, SolarShadowLevelStatus, SolarShadowDebugMode, SolarShadowBuildReason, ClipmapLevelConfig } from './SolarShadowClipmap.js';
 export type { ImageryIllumination as ImageryRelightProvenance, SurfaceIlluminationSummary, LightingMode, ImageryLightingMode, LightingModeParams, SolarGeometry } from './SurfaceIllumination.js';
-export { resolveGlobeSurfaceConfig, describeImageryLayers, nativeMetersPerPixel, overlapsBounds } from './ImageryLayers.js';
+export { resolveGlobeSurfaceConfig, describeImageryLayers, nativeMetersPerPixel, overlapsBounds, classifyImageryCoverage } from './ImageryLayers.js';
 export { resolveImageryTime, parseTimeExtent, ImageryTimeFollower, DEFAULT_IMAGERY_THROTTLE, dayNumber, utcDay } from './ImageryTime.js';
 export type { ImageryLayerTime, ImageryTemporalConfig, ImageryTimePolicy, ImageryTimeState, ImageryTimeSemantics, ImageryCadence, ImageryIllumination, ImageryOutOfRange, ResolvedImageryTime, ImageryAvailability } from './ImageryTime.js';
 export type { ImageryLayerInfo, ImageryLayerSource, ImageryLatitudeConvention, ImageryLayerRole, ImageryLayerStatus, ImageryLayerView } from './ImageryLayers.js';
@@ -141,6 +141,7 @@ export { installMissionPlugins } from './plugins/MissionPlugin.js';
 export type { MissionPluginRegistration } from './plugins/MissionPlugin.js';
 export type { RendererContext } from './plugins/RendererContext.js';
 export type { BodyVisualizer } from './plugins/BodyVisualizer.js';
+export { ObservationsVisualizer } from './plugins/ObservationsVisualizer.js';
 export type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
 export type { RendererEventMap } from './events/RendererEventMap.js';
 
@@ -213,3 +214,15 @@ export type { GeographicFeatureRef, GeographicRenderDiagnostic } from './geograp
 
 export { PersistentLabels, AnnotationBudget, labelOverlaps } from './annotations/PersistentLabels.js';
 export type { LabelCandidate, PersistentLabel } from './annotations/PersistentLabels.js';
+
+export type { PolarRasterManifest, SouthPolarRaster } from './surface/SouthPolarRaster.js';
+
+export { setVirtualImageryWorkerFactory, SourceTileCache, type VirtualSourceCoverage, type SourceTileCacheStats } from './VirtualCubeImagery.js';
+
+export type { ImageryProvider, ImageryProviderProduct, ImageryDiscovery, ImageryProduct, ImagerySelection, RuntimeImageryProvenance } from './RuntimeImagery.js';
+
+export type { ObservationSelection, ObservationExposure } from './plugins/ObservationsVisualizer.js';
+
+export { observationExposure } from './plugins/ObservationsVisualizer.js';
+
+export type { SensorFrustumMode, SensorFrustumOverride } from './UniverseRenderer.js';

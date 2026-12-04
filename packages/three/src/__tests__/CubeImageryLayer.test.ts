@@ -2,7 +2,8 @@ import { bodySurfaceCoordinates } from '@cosmolabe/core';
 import { applyGraticuleToScene, makeGraticuleUniforms } from '../GraticuleShader.js';
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { CubeImageryLayer, cubeBlockInsideBounds, cubeBlockOverlapsBounds, isDrawnCubeImagerySource } from '../CubeImageryLayer.js';
+import { CubeImageryLayer, buildRadiusGrid, cubeBlockInsideBounds, cubeBlockOverlapsBounds, isDrawnCubeImagerySource, radiusGridRange } from '../CubeImageryLayer.js';
+import { describeImageryLayers } from '../ImageryLayers.js';
 import { SurfaceAppearance, DEFAULT_SURFACE_APPEARANCE } from '../SurfaceAppearance.js';
 import { injectAerialPerspectiveIntoShader } from '../AerialPerspective.js';
 import { injectShadowIntoShader, makeShadowUniforms } from '../EclipseShadow.js';
@@ -49,11 +50,11 @@ function geometryTile(a: ImageryAddress, n = 17): { scene: THREE.Group; mesh: TH
 }
 
 /** A loader whose requests resolve or fail only when the test says so. */
-function controlledLoader() {
+function controlledLoader(key: (url: string, tileId: string) => string = (_url, tileId) => tileId) {
   const pending = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
   const aborted: string[] = [];
   const loadTexture = (url: string, signal: AbortSignal) => new Promise<{ texture: THREE.Texture; bytes: number; downloadBytes: number }>((resolve, reject) => {
-    const id = /tiles\/(.*)\.png$/.exec(url)![1];
+    const id = key(url, /tiles\/(.*)\.png$/.exec(url)![1]);
     signal.addEventListener('abort', () => { aborted.push(id); pending.delete(id); reject(new DOMException('Aborted', 'AbortError')); });
     pending.set(id, {
       resolve: () => { pending.delete(id); const t = new THREE.Texture(); t.name = id; resolve({ texture: t, bytes: 264 * 264 * 4 * 4 / 3, downloadBytes: 1000 }); },
@@ -76,8 +77,7 @@ function camera(altitudeM: number): THREE.PerspectiveCamera {
   return c;
 }
 
-async function setup(options: Partial<ConstructorParameters<typeof CubeImageryLayer>[0]> = {}, configure: (mesh: THREE.Mesh) => void = () => {}) {
-  const loader = controlledLoader();
+async function setup(options: Partial<ConstructorParameters<typeof CubeImageryLayer>[0]> = {}, configure: (mesh: THREE.Mesh) => void = () => {}, loader = controlledLoader()) {
   const layer = new CubeImageryLayer({ url: 'http://test/imagery.json', ...options }, { fetchManifest: async () => manifest(), loadTexture: loader.loadTexture });
   await layer.ready;
   const tileSet = new THREE.Group(); // tile-set frame = world here
@@ -96,7 +96,10 @@ async function drain(s: Awaited<ReturnType<typeof setup>>, cam = camera(5000), l
   s.tick(cam);
 }
 function compile(material: THREE.Material) {
-  const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, {value: unknown}> };
+  type ShaderUniforms = Record<string, { value: unknown }> & {
+    cubeLayers: { value: Array<{ asIs: number; enabled: number; opacity: number }> };
+  };
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} as ShaderUniforms };
   material.onBeforeCompile(shader as never, undefined as never); return shader;
 }
 
@@ -363,15 +366,20 @@ describe('CubeImageryLayer paged imagery', () => {
     for(let i=0;i<25;i++){tick();await new Promise(r=>setTimeout(r,0));}
     expect(l.sampleAt(southPole).every(x=>x.level>=3)).toBe(true);
     const geometry=mesh.geometry,material=mesh.material;
+    const prior = l.sampleAt(southPole).find(x => x.id === 'b');
+    const priorRequests = l.imageryLayers.find(x => x.id === 'b')!.requests;
     expect(l.setLayerVisible('b',false)).toBe(true);tick();expect(l.sampleAt(southPole).find(x=>x.id==='b')?.enabled).toBe(0);
     l.setLayerOpacity('a',.25);l.moveLayer('c',1);tick();
     expect(l.sampleAt(southPole).map(x=>x.id)).toEqual(['base','c','a','b']);
     expect(l.sampleAt(southPole).find(x=>x.id==='a')?.opacity).toBe(.25);
     expect(mesh.geometry).toBe(geometry);expect(mesh.material).toBe(material);
     const shader=compile(material as THREE.Material);expect(shader.fragmentShader).toContain('sampleValue.a * cubeLayer');
-    expect(shader.uniforms.cubeLayer2_opacity.value).toBe(.25);
-    l.setLayerVisible('b',true);for(let i=0;i<25;i++){tick();await new Promise(r=>setTimeout(r,0));}
-    expect(l.sampleAt(southPole).find(x=>x.id==='b')?.enabled).toBe(1);l.dispose();
+    expect(shader.uniforms.cubeLayers.value[2].opacity).toBe(.25);
+    l.setLayerVisible('b', true);
+    tick();
+    expect(l.sampleAt(southPole).find(x => x.id === 'b')).toMatchObject({ enabled: 1, texture: prior?.texture });
+    expect(l.imageryLayers.find(x => x.id === 'b')!.requests).toBe(priorRequests);
+    l.dispose();
   });
   it('gives each source its own as-is weight, blended by its alpha beside its colour (#204)',async()=>{
     const layers=[{type:'cube' as const,id:'base',url:'http://base/imagery.json',illumination:'reflectance' as const},
@@ -382,14 +390,14 @@ describe('CubeImageryLayer paged imagery', () => {
     const tick=()=>l.update(camera(5000),parent.matrixWorld,.001,null);
     for(let i=0;i<25;i++){tick();await new Promise(r=>setTimeout(r,0));}
     const shader=compile(mesh.material as THREE.Material);
-    for(const i of [0,1,2])expect(shader.fragmentShader).toContain(`surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer${i}_asIs, alpha);`);
+    expect(shader.fragmentShader).toContain('surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer0_asIs, alpha);');
     // The layer is recorded against the colour beneath it, before the colour blend overwrites it.
     expect(shader.fragmentShader.indexOf('surfaceAsIsLayer(diffuseColor.rgb, color * alpha, cubeLayer0_asIs')).toBeLessThan(shader.fragmentShader.indexOf('diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);'));
     // Weights are per source: a relit base, a baked overlay, and an undeclared (legacy relit) source.
-    expect([0,1,2].map(i=>(shader.uniforms[`cubeLayer${i}_asIs`] as {value:number}).value)).toEqual([0,1,0]);
+    expect([0,1,2].map(i => shader.uniforms.cubeLayers.value[i].asIs)).toEqual([0,1,0]);
     // They follow the source when the stack is reordered, so a weight never lands on the wrong layer.
     l.moveLayer('legacy',1);tick();
-    expect([0,1,2].map(i=>(shader.uniforms[`cubeLayer${i}_asIs`] as {value:number}).value)).toEqual([0,0,1]);
+    expect([0,1,2].map(i => shader.uniforms.cubeLayers.value[i].asIs)).toEqual([0,0,1]);
     l.dispose();
   });
   it('preserves contour/style fields and dynamic upstream shader hooks without derived geometry',async()=>{
@@ -455,6 +463,95 @@ describe("source ingestion and bounded recovery",()=>{
       expect(fetchManifest).toHaveBeenCalledTimes(2);
       layer.setLayerOpacity('transparent', .5);
       await vi.waitFor(() => expect(fetchManifest).toHaveBeenCalledTimes(3));
+    } finally { layer.dispose(); }
+  });
+
+  it('rejects excess configured active layers before starting network work', () => {
+    const configs = Array.from({ length: 9 }, (_, i) => ({ type: 'cube' as const, url: `http://source-${i}/imagery.json` }));
+    const fetchManifest = vi.fn();
+    expect(() => new CubeImageryLayer({ url: configs[0].url, layers: configs }, { fetchManifest }))
+      .toThrow('Cube imagery supports 8 active layers including the base');
+    expect(fetchManifest).not.toHaveBeenCalled();
+  });
+
+  it('keeps stack identity and GPU bindings separate at the active layer limit', async () => {
+    const configs = ['base', 'catalog-a', 'catalog-b', 'catalog-c', 'catalog-d', 'catalog-e', 'catalog-f', 'catalog-g', 'catalog-off'].map(id => ({
+      id, type: 'cube' as const, url: `http://${id}/imagery.json`, visible: id !== 'catalog-off',
+    }));
+    const s = await setup({ layers: configs, residentLevel: 0, maxLevel: 1 }, undefined, controlledLoader(url => url));
+    const { layer } = s;
+    const shader = compile(s.mesh.material as THREE.Material);
+    const runtime = (id: string, opacity: number) => {
+      const config = { id, type: 'cube' as const, url: `http://${id}/imagery.json`, opacity };
+      const [info] = describeImageryLayers([config], R / 1000);
+      return layer.addLayer(config, { ...info, role: 'overlay', optional: true, runtime: { provider: null, product: id, license: null } }, undefined);
+    };
+    try {
+      await runtime('added-a', 0.35);
+      await runtime('added-b', 0.65);
+      expect(layer.imageryLayers.map(({ id, visible }) => [id, visible])).toEqual([
+        ...configs.map(({ id, visible }) => [id, visible]),
+        ['added-a', false], ['added-b', false],
+      ]);
+      expect(layer.imageryLayers.at(-1)?.requests).toBe(0);
+      expect(layer.setLayerVisible('added-b', true)).toBe(false);
+      expect(layer.removeLayer('catalog-g')).toBe(false);
+      await drain(s);
+      expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(1);
+      expect(compile(s.mesh.material as THREE.Material).fragmentShader).toContain('cubeLayers[8]');
+      expect(shader.uniforms.cubeActiveLayerCount.value).toBe(8);
+      expect(layer.setLayerVisible('catalog-g', false)).toBe(true);
+      expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(0);
+      expect(layer.setLayerVisible('added-b', true)).toBe(true);
+      await drain(s);
+      expect(shader.uniforms.cubeLayers.value[7].enabled).toBe(1);
+      expect(shader.uniforms.cubeLayers.value[7].opacity).toBe(0.65);
+      expect(layer.moveLayer('added-b', 1)).toBe(true);
+      s.tick(camera(5000));
+      expect(shader.uniforms.cubeLayers.value[1].opacity).toBe(0.65);
+      expect(layer.setLayerOpacity('added-b', 0)).toBe(true);
+      expect(shader.uniforms.cubeLayers.value[1].enabled).toBe(0);
+      expect(layer.setLayerVisible('added-a', true)).toBe(true);
+      expect(layer.setLayerOpacity('added-b', 0.65)).toBe(false);
+      await drain(s);
+      expect(shader.uniforms.cubeLayers.value[7].opacity).toBe(0.35);
+      expect(layer.removeLayer('added-b')).toBe(true);
+      s.tick(camera(5000));
+      expect(shader.uniforms.cubeLayers.value[7].opacity).toBe(0.35);
+      expect(layer.imageryLayers.some(l => l.id === 'catalog-off')).toBe(true);
+      for (const id of ['catalog-a', 'catalog-b', 'catalog-c', 'catalog-d']) layer.setLayerVisible(id, false);
+      s.tick(camera(5000));
+      const smallShader = compile(s.mesh.material as THREE.Material);
+      expect(smallShader.fragmentShader).toContain('uniform float cubeLayer3_enabled');
+      expect(smallShader.fragmentShader).not.toContain('uniform float cubeLayer4_enabled');
+      expect(smallShader.uniforms.cubeLayers.value[7].enabled).toBe(0);
+    } finally { layer.dispose(); }
+  });
+
+  it('cancels pending source setup when hiding and ignores its late completion', async () => {
+    const layers = [
+      { type: 'cube' as const, id: 'base', url: 'http://base/imagery.json' },
+      { type: 'cube' as const, id: 'overlay', url: 'http://overlay/imagery.json', visible: false },
+    ];
+    const attempts: Array<{ signal?: AbortSignal; resolve: (value: CubeImageryManifest) => void }> = [];
+    const layer = new CubeImageryLayer({ url: layers[0].url, layers }, {
+      fetchManifest: (url, signal) => url === layers[0].url
+        ? Promise.resolve(manifest(1))
+        : new Promise(resolve => attempts.push({ signal, resolve })),
+      loadTexture: async () => ({ texture: new THREE.Texture(), bytes: 1, downloadBytes: 1 }),
+    });
+    try {
+      await layer.ready;
+      expect(layer.setLayerVisible('overlay', true)).toBe(true);
+      expect(layer.setLayerVisible('overlay', false)).toBe(true);
+      expect(attempts[0].signal?.aborted).toBe(true);
+      expect(layer.setLayerVisible('overlay', true)).toBe(true);
+      expect(attempts).toHaveLength(2);
+      attempts[1].resolve(manifest(2));
+      await vi.waitFor(() => expect(layer.imageryLayers[1].maxLevel).toBe(2));
+      attempts[0].resolve(manifest(1));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(layer.imageryLayers[1].maxLevel).toBe(2);
     } finally { layer.dispose(); }
   });
 
@@ -609,4 +706,23 @@ it('composes grid, current cube imagery and dynamic Surface Appearance without c
   expect(s.mesh.geometry.getAttribute('position').array).toEqual(position);
   expect(s.mesh.geometry.index!.array).toEqual(indices);
   s.layer.dispose(); style.forget(s.scene);
+});
+
+describe('local radius bounds over coarse, high-relief terrain (#136)', () => {
+  it('bounds a fine block by the surface under it, not the whole coarse tile envelope', () => {
+    // A 65×65 lattice over one tile, 1737.4 km sphere, with a 5 km massif in the far corner.
+    const n = 65, st = new Float32Array(2 * n * n), radius = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const k = j * n + i; st[2 * k] = i / (n - 1); st[2 * k + 1] = j / (n - 1);
+      radius[k] = 1737.4 + (i > 50 && j > 50 ? 5 : 0);
+    }
+    const grid = buildRadiusGrid(st, radius, n * n);
+    expect(radiusGridRange([grid], [0.1, 0.11, 0.1, 0.11])).toEqual([1737.4, 1737.4].map(Math.fround));
+    expect(radiusGridRange([grid], [0.9, 0.95, 0.9, 0.95])![1]).toBeCloseTo(1742.4, 3);
+    // Conservative across cell borders: a block straddling the massif's edge sees both.
+    const edge = radiusGridRange([grid], [0.77, 0.8, 0.77, 0.8])!;
+    expect(edge[0]).toBeCloseTo(1737.4, 3); expect(edge[1]).toBeCloseTo(1742.4, 3);
+    // A cell without vertices proves nothing.
+    expect(radiusGridRange([buildRadiusGrid(st, radius, 10)], [0.9, 0.95, 0.9, 0.95])).toBeNull();
+  });
 });

@@ -228,3 +228,12 @@ export class Body {
     return this.parentName;
   }
 }
+
+/** Role of a catalog entry in object navigation and analysis. */
+export type CatalogObjectRole = 'body' | 'observation' | 'instrument';
+
+export function catalogObjectRole(body: Pick<Body, 'geometryType' | 'classification'>): CatalogObjectRole {
+  if (body.geometryType === 'Observations') return 'observation';
+  if (body.geometryType === 'Sensor' && body.classification === 'instrument') return 'instrument';
+  return 'body';
+}

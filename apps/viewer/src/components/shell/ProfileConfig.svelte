@@ -9,7 +9,7 @@
    * body pins it, so one row can compare a different pair from the rest.
    */
   import type { ContinuousProfileConfiguration, EventParticipants } from '@cosmolabe/core';
-  import { vs } from '../../lib/viewer-state.svelte';
+  import { bodyChoices, vs } from '../../lib/viewer-state.svelte';
   import { analysis } from '../../lib/analysis.svelte';
   import { PROFILE_QUANTITIES } from '../../lib/profile-sampling';
   import Button from '$lib/components/ui/button/button.svelte';
@@ -81,7 +81,7 @@
       <span class="ui-label">{label}</span>
       <select class={selectClass} {value} onchange={(e) => set((e.target as HTMLSelectElement).value)}>
         <option value="">{sharedLabel(role)}</option>
-        {#each vs.bodies as body}
+        {#each bodyChoices() as body}
           <option value={body.name}>{body.name}{body.name === vs.trackedBodyName ? ' (tracked)' : ''}</option>
         {/each}
       </select>

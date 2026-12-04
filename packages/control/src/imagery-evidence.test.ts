@@ -19,6 +19,17 @@ it('preserves safe temporal imagery facts without claiming configuration is draw
   expect(project(layer)).not.toHaveProperty('source');
 });
 
+it('preserves assumed frame registration and distinguishes pending detail from complete tiles', () => {
+  const base = new FakeViewer().getImagery('Titan')!.layers[0];
+  const layer: ScriptImageryLayer = {
+    ...base, runtime: { provider: null, product: 'product', license: null, registration: { frame: 'MOON_ME_DE421', status: 'assumed' } },
+    view: { drawn: true, inCoverage: true, zoomLevel: 1, minZoom: 0, missingTiles: 0, degradedTiles: 0, refiningTiles: 2, cacheFull: false },
+  };
+  const project = agentMetadata().imageryLayer;
+  expect(project(layer).runtime?.registration?.status).toBe('assumed');
+  expect(project(layer).evidence.completeTiles).toBe(false);
+});
+
 it('rejects an unobserved imagery/appearance claim while retaining configuration and selected-date statements', async () => {
   const { checkAnswer, factSummary } = await import('./answer-check.js');
   const facts: import('./agent.js').ImageryEvidenceFact[] = [{ kind: 'imagery-state', body: 'Earth', et: 1, surface: 'waiting', layers: [

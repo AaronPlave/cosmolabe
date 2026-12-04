@@ -26,9 +26,13 @@ import {
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { UniverseRenderer, SpiceCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
-import { GeometrySearchWorker, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
+import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
 import { execute, parse, type ExecutionReport, type ViewerControl } from '@cosmolabe/control';
 import SpiceCacheRelayWorker from '../workers/spice-cache-relay.ts?worker';
+import VirtualImageryRelayWorker from '../workers/virtual-imagery-relay.ts?worker';
+
+// Virtual cube imagery (#136) resamples XYZ/WMTS sources off the render thread.
+setVirtualImageryWorkerFactory(() => new VirtualImageryRelayWorker());
 import { parseMetaKernel } from './metakernel';
 import { kernelSetKey, kernelsForWindow, type KernelWindow } from './geometry-kernels';
 import {
@@ -43,6 +47,7 @@ import {
   displayNote,
   unbindRenderer,
   selectAndFlyTo,
+  selectBody,
   syncBodies,
   setSceneLoaded,
   setKernelCount,
@@ -558,7 +563,7 @@ function startSceneWorkers(): void {
   if (TEST_MODE || workerKernels(furnished).length === 0) return;
 
   try {
-    cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker());
+    cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker(), hooks.cspiceWasmUrl);
     const worker = cacheWorker;
     void currentWorkerKernels()
       .then((sources) => worker.loadKernels(sources))
@@ -570,6 +575,7 @@ function startSceneWorkers(): void {
     // cancellation that had to terminate it.
     geometryWorker = new GeometrySearchWorker({
       createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
       kernels: currentWorkerKernels,
       idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
     });
@@ -700,8 +706,10 @@ function initScene(
   // same "go to this body" the body browser and the palette mean, through the
   // navigation verbs every surface shares (docs/navigation.md).
   const r = renderer;
-  r.events.on('body:dblclick', ({ bodyName }) => {
-    selectAndFlyTo(bodyName);
+  r.events.on('body:click', ({ bodyName, observation }) => selectBody(bodyName, observation));
+  r.events.on('body:dblclick', ({ bodyName, observation }) => {
+    if (observation) selectBody(bodyName, observation);
+    else selectAndFlyTo(bodyName);
   });
 
   // Bind reactive state
@@ -1078,6 +1086,7 @@ async function syncWorkersWithDroppedKernels(added: readonly FurnishedKernel[]):
   if (!TEST_MODE && cacheWorker) {
     geometryWorker = new GeometrySearchWorker({
       createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
       kernels: currentWorkerKernels,
       idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
     });

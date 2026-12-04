@@ -115,7 +115,9 @@ export function sensorPointing(
   if (sf.spiceFovFrame && spiceInst) {
     try {
       return { from: 'spice', rotation: spiceInst.pxform(sf.spiceFovFrame, sf.spiceInertialFrame, et) as unknown as number[] };
-    } catch { /* no CK coverage at this time: aim at the target */ }
+    } catch {
+      return { from: 'spice', unavailable: `${sf.body.name}'s SPICE attitude is unavailable at this time.` };
+    }
   }
   return { from: 'target' };
 }

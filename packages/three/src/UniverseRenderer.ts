@@ -1,3 +1,4 @@
+import { SouthPolarRasterLayer } from './surface/SouthPolarRasterLayer.js';
 import { datumRadiusAtLat } from './TerrainSampler.js';
 import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 import * as THREE from 'three';
@@ -18,6 +19,10 @@ import {
   eventMidpoint,
   eventStart,
   focusForEvent,
+  catalogTimeParser,
+  catalogObjectRole,
+  observationFromSensorActive,
+  type Observation,
   type Universe,
   type Body,
   type GeometryEvent,
@@ -73,12 +78,14 @@ import { TimeController } from './controls/TimeController.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
+import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
 import type { RendererPlugin } from './plugins/RendererPlugin.js';
 import type { RendererContext } from './plugins/RendererContext.js';
 import type { BodyVisualizer } from './plugins/BodyVisualizer.js';
+import { ObservationsVisualizer, type ObservationSelection } from './plugins/ObservationsVisualizer.js';
 import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
 import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
@@ -87,13 +94,13 @@ import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
 import type { PlaceAnchor } from './geographic/PlaceSurface.js';
 import { tileFade } from './geographic/TileFade.js';
+import { EntityOcclusion } from './EntityOcclusion.js';
 
 // Reusable temporaries for clampCameraAboveSurfaces (avoid per-frame allocation)
 const _clampTmpVec = /* @__PURE__ */ new THREE.Vector3();
 const _clampTmpVec2 = /* @__PURE__ */ new THREE.Vector3();
 const _clampTmpQuat = /* @__PURE__ */ new THREE.Quaternion();
 const _tmpRingNormal = /* @__PURE__ */ new THREE.Vector3();
-const _tmpGlyphRay = /* @__PURE__ */ new THREE.Vector3();
 const _NAN3: [number, number, number] = [NaN, NaN, NaN];
 
 /** @deprecated Prefer `pickScene(x, y, 'probe')` and its `SurfacePoint`. */
@@ -333,6 +340,9 @@ function segmentHitsSphere(ray: THREE.Ray, length: number, center: THREE.Vector3
   return t > 0 && t < length;
 }
 
+export type SensorFrustumMode = 'off' | 'auto' | 'all';
+export type SensorFrustumOverride = 'auto' | 'show' | 'hide';
+
 export class UniverseRenderer {
   readonly scene: THREE.Scene;
   readonly renderer: THREE.WebGLRenderer;
@@ -347,6 +357,7 @@ export class UniverseRenderer {
   private readonly spatialScene = new THREE.Scene();
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
+  readonly surfaceRasters: SouthPolarRasterLayer;
   readonly placeNames: PlaceNames;
   private hoveredGeographicFeature: GeographicFeatureRef | null = null;
   private lastGeographicHoverMs = -Infinity;
@@ -362,6 +373,7 @@ export class UniverseRenderer {
   private readonly overlaySurfaceDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false });
   private readonly siteForegroundDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false, clipAtDistance: true });
   private readonly bodyMeshes = new Map<string, BodyMesh>();
+  readonly runtimeImagery = new RuntimeImagery(body => this.getBodyMesh(body)?.runtimeImageryTarget);
   private readonly trajectoryLines = new Map<string, TrajectoryLine>();
   private readonly trajectoryPlotFrames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
   private readonly sensorFrustums = new Map<string, SensorFrustum>();
@@ -413,6 +425,9 @@ export class UniverseRenderer {
   // Hover highlight (NASA-Eyes style). Pointer picks are coalesced to ≤1/frame
   // via rAF; only a *change* in hovered body does any work.
   private _hoveredBody: string | null = null;
+  private _hoveredObservation: ObservationSelection | null = null;
+  private _observationHoverView = '';
+  private _observationHoverCost = 0;
   private _hoverPickTimer = 0;
   private _lastHoverPickMs = 0;
   private _pointerInside = false;
@@ -429,6 +444,7 @@ export class UniverseRenderer {
    *  frame. The pick is cheap (label-only, against cached screen boxes). */
   private static readonly _hoverPickIntervalMs = 33;
   private instrumentView: InstrumentView | null = null;
+  private instrumentImageCenterBody: string | null = null;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentObservedUnavailable: string | null = null;
@@ -451,6 +467,7 @@ export class UniverseRenderer {
   /** The last pin occlusion cast (`_pinOccluded`) and what it was cast for. */
   /** BVH line of sight for overlays (`projectGeographicPositions` with `occlusion`). */
   private readonly overlayOcclusion = new ContourOcclusion();
+  private readonly entityOcclusion = new EntityOcclusion(body => this.drawnSurfaceMeshes(body));
   private readonly _pinOcclusion = {
     point: null as SurfacePoint | null,
     view: new THREE.Matrix4(),
@@ -493,11 +510,15 @@ export class UniverseRenderer {
   private readonly solarSources = new Map<THREE.Mesh, SunVisual>();
   private solarExposurePolicy: SolarExposurePolicy = DEFAULT_SOLAR_EXPOSURE_POLICY;
   /** Current global show-sensors state — applied to every sensor frustum. */
-  private _sensorsVisible = true;
+  private _sensorFrustumMode: SensorFrustumMode = 'all';
+  private _sensorEnabledMode: Exclude<SensorFrustumMode, 'off'> = 'all';
+  private readonly _sensorOverrides = new Map<string, SensorFrustumOverride>();
+  private readonly _sensorAcquisitions = new Map<string, import('./plugins/PluginUI.js').TimeInterval[]>();
   /** Current global sensor-label state — applied to each frustum's label sprite. */
   private _sensorLabelsVisible = true;
   /** Physical-surface FOV clipping (issue #27); null when disabled. */
-  private _sensorClipping: SensorFovClipping | null = new SensorFovClipping();
+  private readonly _sensorClipping = new SensorFovClipping();
+  private _sensorClippingEnabled = true;
 
   /** Renderer-level event bus. Forwards universe events and adds renderer-specific events. */
   readonly events = new EventBus<RendererEventMap>();
@@ -515,6 +536,20 @@ export class UniverseRenderer {
 
   // Body visualizer registry (Pattern D)
   private readonly _visualizers = new Map<string, BodyVisualizer>();
+  getObservationCoverageStatus(selection: ObservationSelection): string | null {
+    const object = this._customVisuals.get(selection.name) ?? this._sensorObservations.get(selection.name);
+    return object && selection.exposure ? this._observations.coverageStatus(object, selection.exposure) : null;
+  }
+
+  previewObservation(selection: ObservationSelection | null): void {
+    const object = selection ? this._customVisuals.get(selection.name) ?? this._sensorObservations.get(selection.name) : undefined;
+    this._observations?.setHover(object, selection ?? undefined);
+  }
+
+  /** The built-in observation footprint renderer: Cosmographia `Observations`
+   *  items, and sensors' `active` windows (`_sensorObservations`). */
+  private readonly _observations = new ObservationsVisualizer();
+  private readonly _sensorObservations = new Map<string, THREE.Object3D>();
   private readonly _customVisuals = new Map<string, THREE.Object3D>();
 
   // Attached visuals (Pattern F)
@@ -643,6 +678,7 @@ export class UniverseRenderer {
     this.spatialRelationships.attach(this.spatialScene);
     this.links = new SpatialRelationshipLayer(universe, this.scaleFactor, this.camera, canvas, this.labelContainer, () => this.spatialCalloutObstacles(), undefined, true);
     this.links.attach(this.spatialScene);
+    this.surfaceRasters = new SouthPolarRasterLayer(universe, this.scaleFactor);
     this.geographicVectors = new GeographicVectorLayer(universe, this.scaleFactor, (feature) => this.events.emit('geographic:select', feature));
     this.placeNames = new PlaceNames(universe, this.labelContainer);
     this.geographicStatus = document.createElement('div');
@@ -709,6 +745,9 @@ export class UniverseRenderer {
 
     // Register custom-geometry visualizers BEFORE buildScene so matching
     // bodies are routed to the visualizer instead of getting a default mesh.
+    // `Observations` is a Cosmographia geometry type, so it is built in; a
+    // host's own visualizer for it replaces this one.
+    this._visualizers.set('Observations', this._observations);
     if (options.visualizers) {
       for (const vis of options.visualizers) {
         this._visualizers.set(vis.geometryType, vis);
@@ -795,6 +834,31 @@ export class UniverseRenderer {
     return this._ctx;
   }
 
+  getObservationIntervals(startEt: number, endEt: number, represented: ReadonlySet<string>): import('./plugins/PluginUI.js').TimeInterval[] {
+    const intervals: import('./plugins/PluginUI.js').TimeInterval[] = [];
+    for (const [name, visual] of this._customVisuals) {
+      if (!represented.has(name)) intervals.push(...this._observations.intervals(visual, startEt, endEt));
+    }
+    for (const visual of this._sensorObservations.values()) intervals.push(...this._observations.intervals(visual, startEt, endEt));
+    return intervals;
+  }
+
+  get hasObservations(): boolean {
+    return this._sensorObservations.size > 0 ||
+      [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
+  }
+
+  describeObservation(name: string): ObservationSelection | null {
+    const visual = this._customVisuals.get(name) ?? this._sensorObservations.get(name);
+    return visual ? this._observations.describe(visual) : null;
+  }
+
+  /** The built-in observation footprint renderer — for focusing the selected
+   *  observation or showing them all (`setFocus`, `setShowAll`). */
+  getObservationsVisualizer(): ObservationsVisualizer {
+    return this._observations;
+  }
+
   /** Register a custom geometry type visualizer. */
   useVisualizer(vis: BodyVisualizer): void {
     this._visualizers.set(vis.geometryType, vis);
@@ -844,6 +908,7 @@ export class UniverseRenderer {
     this.renderer.domElement.style.cursor = point ? 'none' : 'crosshair';
   }
   clearSpatialPickPreview(): void {
+    this.setObservationHover(null);
     this.spatialRelationships.setPickPreview(null); this.setHoveredBody(null);
     this._probe.setHover(null);
     this._probeHoverDirty = true;
@@ -1146,16 +1211,27 @@ export class UniverseRenderer {
     };
     const spiceInst = this.universe.spiceInstance;
     // Clip only sensors that are drawn; resolve body surfaces once per frame.
-    const clipping = this._sensorClipping;
+    const clipping = this._sensorClippingEnabled ? this._sensorClipping : null;
     let clippingReady = false;
+    const tracked = this.cameraController.trackedBody?.body.name;
     for (const sf of this.sensorFrustums.values()) {
       // A sensor is drawn only while its own body is: an instrument does not
       // outlive its spacecraft (Universe.isPresentAt follows the parent chain).
       const sensorBody = this.bodyMeshes.get(sf.body.name);
       // Nor is a sensor drawn while its spacecraft's supplied attitude is missing.
-      const carrier = sf.body.parentName ? this.bodyMeshes.get(sf.body.parentName) : undefined;
+      const instrument = catalogObjectRole(sf.body) === 'instrument';
+      const carrierName = instrument ? sf.body.parentName : undefined;
+      const carrier = carrierName ? this.bodyMeshes.get(carrierName) : undefined;
       sf.present = (sensorBody?.present ?? true) && sensorBody?.attitudeAvailable !== false && carrier?.attitudeAvailable !== false;
-      if (!sf.present) continue;
+      const active = this._sensorAcquisitions?.get(sf.body.name)?.some(interval =>
+        interval.observation?.exposure?.shutterEnabled !== false && interval.startEt <= et && et <= interval.endEt);
+      const override = this._sensorOverrides?.get(sf.body.name);
+      const relevant = active || this.activeInstrumentView === sf.body.name || tracked === sf.body.name ||
+        (!!carrierName && tracked === carrierName && !this._sensorAcquisitions?.has(sf.body.name));
+      sf.userVisible = this._sensorFrustumMode !== 'off' && override !== 'hide' &&
+        carrier?.userVisible !== false && (instrument || sensorBody?.userVisible !== false) && (override === 'show' || this._sensorFrustumMode === 'all' || !!relevant);
+      sf.labelSprite.visible = this._sensorLabelsVisible;
+      if (!sf.present || !sf.userVisible) continue;
       const targetBody = sf.targetName ? this.universe.getBody(sf.targetName) : undefined;
       const pointing = sensorPointing(this.universe, sf, et, spiceInst);
       sf.pointingUnavailable = pointing.unavailable ?? null;
@@ -1171,6 +1247,10 @@ export class UniverseRenderer {
         clip = clipping.clipperFor(sf.body.name, pointing.from);
       }
       sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip);
+    }
+
+    if (!clippingReady && this.instrumentView?.active) {
+      this._sensorClipping.begin(et, originAbsPos, this.bodyMeshes.values(), this.absolutePositionOf);
     }
 
     // Event annotations use the owning TrajectoryLine's exact resolver and
@@ -1308,6 +1388,8 @@ export class UniverseRenderer {
     this.applyReservedRects();
     // Update labels
     const bodyMeshArr = Array.from(this.bodyMeshes.values());
+    this.entityOcclusion.beginFrame();
+    const anchorVisibility = (body: BodyMesh) => this.entityOcclusion.visibility(body, this.camera, bodyMeshArr);
     if (this.labelManager) {
       this.labelManager.setTrackedName(this.cameraController.trackedBody?.body.name ?? null);
       const buffer = this.renderer.getDrawingBufferSize(this._labelBufferSize);
@@ -1316,14 +1398,14 @@ export class UniverseRenderer {
         this.camera,
         { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
+        anchorVisibility,
       );
 
       // Apply occlusion fade to sensor frustum labels
       const camPos = this.camera.position;
       for (const sf of this.sensorFrustums.values()) {
-        const dist = sf.position.distanceTo(camPos);
         this.labelManager.applyOcclusionFade(
-          sf.labelSprite, sf.position, dist, bodyMeshArr, camPos,
+          sf.labelSprite, sf.position, sf.position.distanceTo(camPos), bodyMeshArr, camPos,
         );
       }
     }
@@ -1333,7 +1415,6 @@ export class UniverseRenderer {
     // (selected/tracked entities always keep both) and shares its anchor.
     {
       const buffer = this.renderer.getDrawingBufferSize(this._labelBufferSize);
-      this._terrainOccluders = null;
       this.positionGlyphs.update(bodyMeshArr, this.camera, {
         viewport: { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         device: { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
@@ -1342,7 +1423,7 @@ export class UniverseRenderer {
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
         hoveredName: this._hoveredBody,
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
-        terrainOccluded: (bm) => this._glyphTerrainOccluded(bm),
+        anchorVisibility,
       });
     }
 
@@ -1350,12 +1431,18 @@ export class UniverseRenderer {
     // transmittance LUT/profile as the visible atmosphere shell.
     const bufferHeight = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
     const atmospheres = [...this.atmosphereMeshes.values()].map(entry => entry.atm);
+    const showOptics = !(this.instrumentView?.active && this.instrumentView.fullScreen);
+    const solarHaloStrength = this.bloomEffect?.enabled ? this.bloomEffect.strength / 0.8 : 0;
+    let drawSolarOptics = false;
     for (const [mesh, solar] of this.solarSources) {
       const center = mesh.getWorldPosition(new THREE.Vector3());
       const owner = mesh.parent as BodyMesh;
       solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.fixedSolarExposure());
       solar.selectAtmosphere(this.camera, center, atmospheres);
-      if (!this.bloomEffect?.enabled) solar.uniforms.resolvedWeight.value = 1;
+      if (!showOptics) solar.uniforms.resolvedWeight.value = 1;
+      if (showOptics && mesh.visible && (solarHaloStrength > 0 || solar.uniforms.resolvedWeight.value < 1)) {
+        drawSolarOptics = true;
+      }
     }
 
     // Event span strokes are fat lines whose shader trims segments behind the
@@ -1409,13 +1496,14 @@ export class UniverseRenderer {
     }
 
     // --- Multi-pass rendering ---
+    this.surfaceRasters.begin();
     this.geographicVectors.begin();
     this.renderer.autoClear = false;
     this._renderDebugFrame++;
 
-    if (this.bloomEffect?.enabled && this.solarSources.size > 0) {
+    if (drawSolarOptics) {
       this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-      this.sunGlareEffect.beginFrame();
+      drawSolarOptics = this.sunGlareEffect.beginFrame(this.camera, this.solarSources, solarHaloStrength);
     }
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
@@ -1425,9 +1513,10 @@ export class UniverseRenderer {
     this.renderer.clear(true, true, true);
     this.renderer.render(this.scene, this.camera);
 
+    this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values());
     this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values());
 
-    if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.scene);
+    if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.scene, this.camera);
 
     // Solar disks apply transmission before exposure, after atmosphere shells.
     // Keep Pass 1's opaque depth so foreground planets still mask the disk.
@@ -1537,8 +1626,9 @@ export class UniverseRenderer {
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
+        this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.tileScene, savedPos);
+        if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
 
         // Restore camera
         this.camera.position.copy(savedPos);
@@ -1552,6 +1642,7 @@ export class UniverseRenderer {
       }
     }
 
+    this.surfaceRasters.end();
     this.geographicVectors.end();
     const vectorText = geographicStatusText(this.geographicVectors.diagnostics.length);
     if (this.geographicStatus.textContent !== vectorText) {
@@ -1643,6 +1734,7 @@ export class UniverseRenderer {
       }
     }
     this.revalidateMeasurementPreview();
+    this.revalidateObservationHover();
     this.revalidateSceneEventHover();
     this.revalidateGeographicHover();
     this.updateEventAnnotation();
@@ -1660,14 +1752,10 @@ export class UniverseRenderer {
     this._eventObservedEt = et;
     this._eventObservedView = this.viewObservationSignature();
 
-    // Bloom / Sun glare overlay — additive composite of BLOOM_LAYER objects.
-    // Skip when an instrument PiP fully covers the canvas.
-    if (this.bloomEffect && !(this.instrumentView?.active && this.instrumentView.fullScreen)) {
-      this.bloomEffect.render();
-      if (this.bloomEffect.enabled) {
-        this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-        this.sunGlareEffect.render(this.scene, this.camera, this.solarSources, this.bloomEffect.strength / 0.8, this.bodyMeshes.values());
-      }
+    // The unresolved photosphere is visible with or without the optional halo.
+    if (showOptics) this.bloomEffect?.render();
+    if (drawSolarOptics) {
+      this.sunGlareEffect?.render(this.scene, this.camera, this.solarSources, solarHaloStrength, this.bodyMeshes.values());
     }
 
     // Plugins — after render
@@ -1733,6 +1821,7 @@ export class UniverseRenderer {
       const unavailable = pointing.unavailable ?? (sf.present ? null : `${sf.body.name} or its spacecraft has no state or attitude at this time.`);
       if (unavailable) {
         iv.markUnavailable(unavailable);
+        this.instrumentImageCenterBody = null;
         this.instrumentObservedEt = et;
         this.instrumentObservedPointing = iv.pointing;
         this.instrumentObservedUnavailable = iv.unavailableReason;
@@ -1750,6 +1839,14 @@ export class UniverseRenderer {
         // A failed feed must also restore the main camera's terrain cull.
         if (!iv.fullScreen) for (const bm of this.bodyMeshes.values()) bm.recullTerrainTiles();
       }
+      this.instrumentImageCenterBody = iv.pointing !== 'none'
+        ? this._sensorClipping?.imageCenterBody(
+          iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
+          iv.camera.getWorldDirection(new THREE.Vector3()).toArray(),
+          sf.body.name,
+          iv.camera.far / this.scaleFactor,
+        ) ?? null
+        : null;
       // Publish only after a successful draw. The clock has an independent RAF:
       // a later clock tick makes this receipt stale, not physically unpointable.
       this.instrumentObservedEt = et;
@@ -1908,6 +2005,7 @@ export class UniverseRenderer {
    * Pass `{ enabled: true }` to lazily construct it on first call.
    */
   setBloom(config: BloomConfig): void {
+    if (config.enabled === false) this.sunGlareEffect?.releaseHaloTargets();
     if (config.enabled && !this.bloomEffect) {
       const canvas = this.renderer.domElement;
       this.bloomEffect = new BloomEffect(
@@ -2529,6 +2627,7 @@ export class UniverseRenderer {
     // An explicit choice replaces whatever the Instrument camera mode activated.
     this.instrumentModeSensor = null;
     this.instrumentObservedEt = null;
+    this.instrumentImageCenterBody = null;
     this.instrumentObservedPointing = 'none';
     this.instrumentObservedUnavailable = null;
     this.instrumentRenderError = null;
@@ -2601,6 +2700,7 @@ export class UniverseRenderer {
    */
   getInstrumentViewInfo(): {
     sensor: string; spacecraft: string | null; target: string | null;
+    imageCenterBody: string | null;
     /** Sensor coverage, degrees; null when neither the catalog nor an IK gives one. */
     fov: [number, number] | null;
     /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries). */
@@ -2618,8 +2718,11 @@ export class UniverseRenderer {
     const sf = this.sensorFrustums.get(iv.sensorName!);
     return {
       sensor: iv.sensorName!,
-      spacecraft: sf?.body.parentName ?? null,
+      spacecraft: sf
+        ? (catalogObjectRole(sf.body) === 'instrument' ? sf.body.parentName ?? null : sf.body.name)
+        : null,
       target: sf?.targetName ?? null,
+      imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
       fov: iv.fov,
       viewFov: iv.viewFov,
       observedEt: this.instrumentObservedEt,
@@ -2773,8 +2876,7 @@ export class UniverseRenderer {
     }
 
     // Sensor frustums
-    const sf = this.sensorFrustums.get(name);
-    if (sf) sf.userVisible = visible;
+    if (this.sensorFrustums.has(name)) this.setSensorFrustumOverride(name, visible ? 'show' : 'hide');
 
     // Ring mesh (direct match or parent body match)
     const rm = this.ringMeshes.get(name);
@@ -2921,10 +3023,26 @@ export class UniverseRenderer {
 
   /** Show or hide all sensor frustums (and their labels). */
   setSensorsVisible(visible: boolean): void {
-    this._sensorsVisible = visible;
-    for (const sf of this.sensorFrustums.values()) {
-      sf.userVisible = visible;
-    }
+    this.setSensorFrustumMode(visible ? this._sensorEnabledMode : 'off');
+  }
+
+  get sensorFrustumMode(): SensorFrustumMode { return this._sensorFrustumMode; }
+
+  setSensorFrustumMode(mode: SensorFrustumMode): void {
+    if (mode !== 'off') this._sensorEnabledMode = mode;
+    this._sensorFrustumMode = mode;
+    if (mode === 'off') for (const sf of this.sensorFrustums.values()) sf.userVisible = false;
+  }
+
+  getSensorFrustumOverride(name: string): SensorFrustumOverride {
+    return this._sensorOverrides.get(name) ?? 'auto';
+  }
+
+  setSensorFrustumOverride(name: string, override: SensorFrustumOverride): void {
+    if (override === 'auto') this._sensorOverrides.delete(name);
+    else this._sensorOverrides.set(name, override);
+    const sf = this.sensorFrustums.get(name);
+    if (sf && override === 'hide') sf.userVisible = false;
   }
 
   /** Show or hide all sensor frustum labels. No visible effect while sensors are hidden. */
@@ -2940,12 +3058,11 @@ export class UniverseRenderer {
    * Clipping is the default; disabling it is a diagnostic view of the raw FOV.
    */
   setSensorClipping(enabled: boolean): void {
-    if (enabled && !this._sensorClipping) this._sensorClipping = new SensorFovClipping();
-    if (!enabled && this._sensorClipping) { this._sensorClipping.dispose(); this._sensorClipping = null; }
+    this._sensorClippingEnabled = enabled;
   }
 
   /** Whether sensor FOVs are clipped at physical surfaces. */
-  get sensorClipping(): boolean { return this._sensorClipping !== null; }
+  get sensorClipping(): boolean { return this._sensorClippingEnabled; }
 
   /**
    * What a sensor's last drawn FOV hit: which bodies, and whether each answer
@@ -2956,7 +3073,7 @@ export class UniverseRenderer {
   }
 
   /** Current global sensors-visible state. */
-  get sensorsVisible(): boolean { return this._sensorsVisible; }
+  get sensorsVisible(): boolean { return this._sensorFrustumMode !== 'off'; }
   /** Current global sensor-labels-visible state. */
   get sensorLabelsVisible(): boolean { return this._sensorLabelsVisible; }
 
@@ -2974,6 +3091,7 @@ export class UniverseRenderer {
     this._pickPress = null;
     if (active) {
       this._probeHoverDirty = true;
+      this.setObservationHover(null);
       // Selection hover would compete with the probe for the same pointer.
       if (this._hoveredBody) this._applyHover(null);
       if (this._hoveredSceneEvent) {
@@ -3319,6 +3437,8 @@ export class UniverseRenderer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndcX = (screenX / rect.width) * 2 - 1;
     const ndcY = -(screenY / rect.height) * 2 + 1;
+    let entity: ReturnType<UniverseRenderer['_discoverEntity']> | undefined;
+    const discoverBody = () => entity === undefined ? (entity = this._discoverEntity(ndcX, ndcY)) : entity;
     const discover: Record<HitLayer, () => SceneHit | null> = {
       event: () => {
         const hit = this.pickSceneEvent(screenX, screenY, options.markerRadiusPx ?? 11);
@@ -3329,12 +3449,17 @@ export class UniverseRenderer {
       },
       label: () => {
         const bodyName = this._discoverLabel(screenX, screenY, options.labelSlopPx ?? 20);
-        return bodyName ? { kind: 'entity', bodyName, via: 'label' } : null;
+        if (!bodyName) return null;
+        // The target's own label can overlap the footprint near disk center.
+        if (intent === 'select' && options.bodyMeshes !== false) {
+          const hit = discoverBody();
+          if (hit?.observation?.target === bodyName) return discover['geographic-feature']() ?? hit;
+        }
+        return { kind: 'entity', bodyName, via: 'label' };
       },
       body: () => {
         if (options.bodyMeshes === false) return null;
-        const bodyName = this._discoverBodyMesh(ndcX, ndcY);
-        return bodyName ? { kind: 'entity', bodyName, via: 'mesh' } : null;
+        return discoverBody();
       },
       surface: () => {
         const hit = this._discoverSurface(ndcX, ndcY, !options.renderedOnly);
@@ -4175,14 +4300,18 @@ export class UniverseRenderer {
 
   /** Update custom body visuals from the BodyVisualizer registry. */
   private updateCustomVisuals(et: number): void {
+    for (const visual of this._sensorObservations.values()) this._observations.updateObservation(visual, et, this._ctx);
     for (const [bodyName, obj] of this._customVisuals) {
       const body = this.universe.getBody(bodyName);
       if (!body) continue;
       const vis = this._visualizers.get(body.geometryType ?? '');
       if (!vis) continue;
       const bm = this.bodyMeshes.get(bodyName);
-      // Custom visuals live outside BodyMesh, so inherit its effective visibility explicitly.
-      obj.visible = bm ? bm.present && bm.userVisible : this.universe.isPresentAt(bodyName, et);
+      // Custom visuals live outside BodyMesh, so inherit its effective visibility explicitly —
+      // unless the visualizer keeps this one while it is absent (a selected observation).
+      const present = bm ? bm.present : this.universe.isPresentAt(bodyName, et);
+      const userVisible = bm ? bm.userVisible : true;
+      obj.visible = userVisible && (present || vis.showsWhenAbsent?.(obj) === true);
       if (!obj.visible) continue;
       const pos: [number, number, number] = bm
         ? [bm.position.x, bm.position.y, bm.position.z]
@@ -4196,6 +4325,7 @@ export class UniverseRenderer {
   }
 
   dispose(): void {
+    this.runtimeImagery.dispose();
     this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
     this.renderer.domElement.removeEventListener('dblclick', this._onDblClick);
@@ -4208,6 +4338,7 @@ export class UniverseRenderer {
     if (this._hoverPickTimer) clearTimeout(this._hoverPickTimer);
     this.timeController.dispose();
     this.cameraController.dispose();
+    this.surfaceRasters.dispose();
     this.geographicVectors.dispose();
     for (const bm of this.bodyMeshes.values()) bm.dispose();
     for (const [, { ring }] of this.ringMeshes) ring.dispose();
@@ -4236,6 +4367,8 @@ export class UniverseRenderer {
       vis?.dispose?.(obj);
     }
     this._customVisuals.clear();
+    for (const visual of this._sensorObservations.values()) this._observations.dispose(visual);
+    this._sensorObservations.clear();
     // Clean up attached visuals
     for (const av of this._attachedVisuals) {
       this.scene.remove(av.object);
@@ -4290,6 +4423,28 @@ export class UniverseRenderer {
         sf.traverse(c => c.layers.set(OVERLAY_LAYER));
         this.sensorFrustums.set(body.name, sf);
         this.scene.add(sf);
+
+        // A sensor's ROADMAP `active: [{ start, end }]` windows are an
+        // observation of its target: footprints painted inside the windows,
+        // through the same model and renderer as an `Observations` item.
+        if (body.geometryData?.active !== undefined) {
+          let obs: Observation | undefined;
+          try {
+            const spice = this.universe.spiceInstance;
+            obs = observationFromSensorActive(
+              body.name, body.geometryData, catalogTimeParser(spice ? (t) => spice.str2et(t) : undefined),
+            );
+          } catch (err) {
+            console.warn(`[Cosmolabe] sensor "${body.name}": ${(err as Error).message}`);
+          }
+          if (obs) {
+            let name = `${body.name} (active)`;
+            while (this.universe.getBody(name) || this._sensorObservations.has(name)) name += ' ·';
+            const visual = this._observations.createVisualForObservation({ ...obs, name }, this._ctx);
+            this._sensorObservations.set(name, visual);
+            this.scene.add(visual);
+          }
+        }
       }
 
       // Rings get an annulus mesh attached to the parent body
@@ -4652,6 +4807,16 @@ export class UniverseRenderer {
       for (const bm of this.bodyMeshes.values()) {
         if (bm.body.labelVisible) this.labelManager.addLabel(bm);
       }
+    }
+
+    this._sensorAcquisitions.clear();
+    for (const visual of [...this._customVisuals.values(), ...this._sensorObservations.values()]) {
+      const sensor = this._observations.describe(visual)?.sensor;
+      if (!sensor) continue;
+      const intervals = this._observations.intervals(visual, -Infinity, Infinity);
+      const existing = this._sensorAcquisitions.get(sensor);
+      if (existing) existing.push(...intervals);
+      else this._sensorAcquisitions.set(sensor, intervals);
     }
 
     // Sensor visibility (apply after frustums are built)
@@ -5267,47 +5432,11 @@ export class UniverseRenderer {
     return { meshTargets, terrainOwner };
   }
 
-  private _terrainOccluders: THREE.Object3D[] | null = null;
-
-  /**
-   * Whether streamed terrain or reconstructed (DSK) plates hide an entity's
-   * anchor from the camera. Bodies' globes are handled analytically by the
-   * label occlusion fade; this covers relief that a sphere cannot (a crater rim
-   * in front of a rover). It is asked once per drawn glyph per frame, about the
-   * anchor only, so the whole symbol is shown or hidden together. Hits within a
-   * few pixels (or a small fraction of the range) of the anchor itself are not
-   * occluders, so an asset standing on terrain is not hidden by it.
-   */
-  private _glyphTerrainOccluded(bm: BodyMesh): boolean {
-    const ray = this._dblClickRaycaster;
-    if (!ray) return false;
-    if (!this._terrainOccluders) {
-      const targets: THREE.Object3D[] = [];
-      for (const other of this.bodyMeshes.values()) {
-        if (!other.visible) continue;
-        targets.push(...other.getDskMeshes());
-        const terrain = other.terrainTileGroup;
-        if (terrain && terrain.visible) targets.push(terrain);
-      }
-      this._terrainOccluders = targets;
-    }
-    if (this._terrainOccluders.length === 0) return false;
-    const origin = this.camera.position;
-    const toBody = _tmpGlyphRay.copy(bm.position).sub(origin);
-    const dist = toBody.length();
-    if (!(dist > 0)) return false;
-    const halfFovTan = Math.tan((this.camera.fov * Math.PI / 180) / 2);
-    const worldPerPx = (2 * dist * halfFovTan) / Math.max(1, this.renderer.domElement.clientHeight);
-    const savedNear = ray.near, savedFar = ray.far;
-    ray.set(origin, toBody.divideScalar(dist));
-    ray.near = 0;
-    ray.far = Math.max(0, dist - Math.max(8 * worldPerPx, 0.02 * dist));
-    const hit = ray.intersectObjects(this._terrainOccluders, true).length > 0;
-    ray.near = savedNear; ray.far = savedFar;
-    return hit;
+  private _discoverBodyMesh(ndcX: number, ndcY: number): string | null {
+    return this._discoverEntity(ndcX, ndcY)?.bodyName ?? null;
   }
 
-  private _discoverBodyMesh(ndcX: number, ndcY: number): string | null {
+  private _discoverEntity(ndcX: number, ndcY: number): Extract<SceneHit, { kind: 'entity' }> | null {
     if (!this._dblClickRaycaster) return null;
     this._dblClickRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
     const { meshTargets, terrainOwner } = this._pickTargets();
@@ -5316,13 +5445,41 @@ export class UniverseRenderer {
     // Walk up from hit to find owning BodyMesh: either via terrainOwner map
     // (terrain hits) or via the placeholder sphere ancestry chain.
     let obj: THREE.Object3D | null = hits[0].object;
-    while (obj) {
-      if (this.bodyMeshes.has(obj.name)) return obj.name;
-      const owner = terrainOwner.get(obj);
-      if (owner) return owner.body.name;
+    let bodyName: string | null = null;
+    while (obj && !bodyName) {
+      if (this.bodyMeshes.has(obj.name)) bodyName = obj.name;
+      else bodyName = terrainOwner.get(obj)?.body.name ?? null;
       obj = obj.parent;
     }
-    return null;
+    if (!bodyName) return null;
+    // A footprint drawn on that body at the hit point selects its observation
+    // rather than the ground under it.
+    return this._surfaceVisualAt(bodyName, hits[0].point) ?? { kind: 'entity', bodyName, via: 'mesh' };
+  }
+
+  /**
+   * The custom visual (an observation's footprints) drawn on `bodyName` at a
+   * surface point, if any. Asked of the visualizer as a containment test on
+   * the surface the raycast already found — not by raycasting the visual's own
+   * triangles, whose count is the drawing budget's, not a click's.
+   */
+  private _surfaceVisualAt(bodyName: string, worldPoint: THREE.Vector3): Extract<SceneHit, { kind: 'entity' }> | null {
+    let best: ObservationSelection | null = null;
+    let custom: string | null = null;
+    for (const [name, visual] of this._customVisuals) {
+      if (!visual.visible) continue;
+      const vis = this._visualizers.get(this.universe.getBody(name)?.geometryType ?? '');
+      if (vis instanceof ObservationsVisualizer) {
+        const hit = vis.selectionAt(visual, bodyName, worldPoint);
+        if (hit && (!best || (hit.exposure?.et ?? -Infinity) > (best.exposure?.et ?? -Infinity))) best = hit;
+      } else if (custom === null && vis?.pickOnSurface?.(visual, bodyName, worldPoint)) custom = name;
+    }
+    for (const visual of this._sensorObservations?.values() ?? []) {
+      const hit = this._observations.selectionAt(visual, bodyName, worldPoint);
+      if (hit && (!best || (hit.exposure?.et ?? -Infinity) > (best.exposure?.et ?? -Infinity))) best = hit;
+    }
+    if (best) return { kind: 'entity', bodyName: best.name, via: 'mesh', observation: best };
+    return custom ? { kind: 'entity', bodyName: custom, via: 'mesh' } : null;
   }
 
   /**
@@ -5403,7 +5560,7 @@ export class UniverseRenderer {
     if (hit?.kind !== 'entity') return false;
 
     const et = this.universe.time;
-    this.events.emit('body:click', { bodyName: hit.bodyName, et, screenX, screenY });
+    this.events.emit('body:click', { bodyName: hit.bodyName, et, screenX, screenY, ...(hit.observation ? { observation: hit.observation } : {}) });
     return false;
   }
 
@@ -5498,7 +5655,7 @@ export class UniverseRenderer {
     this.universe.state.set('selectedBody', bodyName);
 
     // Emit the new event — consumer handles flyTo, info panels, etc.
-    this.events.emit('body:dblclick', { bodyName, et, screenX, screenY });
+    this.events.emit('body:dblclick', { bodyName, et, screenX, screenY, ...(hit.observation ? { observation: hit.observation } : {}) });
 
     // Backward compat: still emit body:picked and call plugin onPick hooks
     this.events.emit('body:picked', { bodyName, et });
@@ -5532,7 +5689,7 @@ export class UniverseRenderer {
     if (this._hoverPickTimer) return; // a pick is already scheduled
     const wait = Math.max(
       0,
-      (this.spatialInteraction?.picking() ? this.spatialInteraction.previewIntervalMs?.() ?? 75 : UniverseRenderer._hoverPickIntervalMs) - (performance.now() - this._lastHoverPickMs),
+      (this.spatialInteraction?.picking() ? this.spatialInteraction.previewIntervalMs?.() ?? 75 : Math.max(UniverseRenderer._hoverPickIntervalMs, 10 * this._observationHoverCost)) - (performance.now() - this._lastHoverPickMs),
     );
     this._hoverPickTimer = window.setTimeout(() => {
       this._hoverPickTimer = 0;
@@ -5544,12 +5701,17 @@ export class UniverseRenderer {
   /** Higher-priority glyphs/features win; a body mesh remains the fallback. */
   private updateObjectHover(): void {
     // Probe mode may have started while this pick was queued.
-    if (this._surfaceCursorOwnsPointer()) return;
+    if (this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
+      this.setObservationHover(null);
+      return;
+    }
     if (this.spatialInteraction?.picking()) {
+      this.setObservationHover(null);
       this.spatialInteraction.preview?.(this._lastPointer.x, this._lastPointer.y);
       this.renderer.domElement.style.cursor = 'crosshair';
       return;
     }
+    const started = performance.now();
     const measurement = this.spatialInteraction?.picking() ? null : this.spatialRelationships.pick(this._lastPointer.x, this._lastPointer.y, 7);
     this.spatialInteraction?.onHover(measurement);
     const eventHit = measurement || this.spatialInteraction?.picking() ? null : this.pickSceneEvent(this._lastPointer.x, this._lastPointer.y, 11);
@@ -5565,10 +5727,36 @@ export class UniverseRenderer {
     const sceneHit = eventHit || measurement ? null : this.pickScene(this._lastPointer.x, this._lastPointer.y, 'select', { labelSlopPx: 3 });
     const geographic = sceneHit?.kind === 'geographic-feature' ? { layerId: sceneHit.layerId, featureId: sceneHit.featureId, bodyName: sceneHit.bodyName } : null;
     this.setGeographicHover(geographic);
-    const next = sceneHit?.kind === 'entity' ? sceneHit.bodyName : null;
+    const observation = sceneHit?.kind === 'entity' ? sceneHit.observation ?? null : null;
+    this.setObservationHover(observation);
+    this._observationHoverCost = performance.now() - started;
+    const next = sceneHit?.kind === 'entity' ? observation?.target ?? sceneHit.bodyName : null;
     if (next !== this._hoveredBody) this._applyHover(next);
     this.renderer.domElement.style.cursor =
       this.spatialInteraction?.picking() ? 'crosshair' : measurement || eventHit || geographic || next ? 'pointer' : '';
+  }
+
+  private setObservationHover(observation: ObservationSelection | null): void {
+    if (!observation && !this._hoveredObservation) return;
+    this._hoveredObservation = observation;
+    this.previewObservation(observation);
+    const { x, y } = this._lastPointer;
+    this.events.emit('observation:hover', observation ? { observation, x, y } : null);
+  }
+
+  private revalidateObservationHover(): void {
+    if (!this._hoveredObservation || !this._hoverPointerInside || this._hoverPickTimer) return;
+    if (performance.now() - this._lastHoverPickMs < Math.max(UniverseRenderer._hoverPickIntervalMs, 10 * this._observationHoverCost)) return;
+    const object = this._customVisuals.get(this._hoveredObservation.name) ?? this._sensorObservations.get(this._hoveredObservation.name);
+    if (!object?.visible || this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
+      this.setObservationHover(null);
+      return;
+    }
+    const view = [...this.camera.matrixWorld.elements, ...this.camera.projectionMatrix.elements, this.timeController.et].join(',');
+    if (view === this._observationHoverView) return;
+    this._observationHoverView = view;
+    this._lastHoverPickMs = performance.now();
+    this.updateObjectHover();
   }
 
   /**
@@ -5610,6 +5798,7 @@ export class UniverseRenderer {
   }
 
   private _onPointerLeave = (): void => {
+    this.setObservationHover(null);
     this.setGeographicHover(null);
     this._pointerInside = false; this._pickViewKey = '';
     this._hoverPointerInside = false;

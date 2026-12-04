@@ -404,6 +404,22 @@ describe('runAgent: the transport gives out partway', () => {
 });
 
 describe('runAgent', () => {
+  it.each(['The viewer is still on the Titan closest approach.', 'The viewer is unchanged, so the Titan result is still the one framed.'])('checks final selection on a no-change comparison: %s', async text => {
+    const tools = createAgentTools(new FakeViewer());
+    tools.inspect = () => ({ ok: true, summary: 'Current selection', facts: [{ kind: 'current-event', query: 'saturn-max', id: 'max', observer: 'Saturn', target: 'Cassini', utc: '2004-08-27T08:56:46Z' }] });
+    const transport = new MockTransport([
+      { stop: 'end', content: [{ type: 'text', text }] },
+      { stop: 'end', content: [{ type: 'text', text }] },
+    ]);
+    const run = await runAgent({ transport, tools, prompt: 'compare that with the Titan encounter' });
+    expect(JSON.stringify(transport.requests[0].messages.at(-1))).toContain('Current native selected event: Saturn–Cassini');
+    expect(run.result.status).toBe('no-change');
+    expect(run.result.answerSource).toBe('host-facts');
+    expect(run.result.answerIssues[0]).toContain('native selected event is Saturn–Cassini');
+    expect(run.answer).toContain('native selected event is Saturn–Cassini');
+    expect(run.goals).toEqual([]);
+    tools.dispose();
+  });
   it('runs a multi-step request, reporting partial failure, with a valid history', async () => {
     const host = new FakeViewer();
     const transport = new MockTransport([
@@ -889,4 +905,23 @@ describe('scene evidence and numerical-navigation readback', () => {
     expect(result.ok && (result.data as Record<string, unknown>).numericalSubjects).toBeUndefined();
     tools.dispose();
   });
+});
+
+it('adds and removes runtime imagery as observed, reversible display changes', async () => {
+  const host = new FakeViewer();
+  const tools = createAgentTools(host);
+  const added = await tools.call('addImagery', {
+    object: 'Titan',
+    json: JSON.stringify({ kind: 'provider', provider: 'host-provider', product: 'mosaic' }),
+  });
+  expect(added).toMatchObject({ ok: true, data: { id: 'runtime-test' }, outcome: { report: { status: 'met' } } });
+  expect(await tools.call('getImagery', { object: 'Titan' })).toMatchObject({
+    ok: true, data: { layers: expect.arrayContaining([expect.objectContaining({ id: 'runtime-test' })]) },
+  });
+  expect(await tools.call('removeImagery', { object: 'Titan', layer: 'iss' })).toMatchObject({ ok: false });
+  expect(await tools.call('removeImagery', { object: 'Titan', layer: 'runtime-test' })).toMatchObject({
+    ok: true, outcome: { report: { status: 'met' } },
+  });
+  expect(host.getImagery('Titan')?.layers.map(l => l.id)).toEqual(['iss', 'radar']);
+  tools.dispose();
 });

@@ -32,7 +32,7 @@ describe('capability catalog contract', () => {
     const host = new FakeViewer();
     const tools = createCapabilityTools(host, { surface: 'fixed' });
     const names = tools.list().map(t => t.name);
-    expect(names).toEqual([...defaultAskDefinitions().filter(d => !d.method || typeof (host as unknown as import('./contracts.js').ViewerControl)[d.method] === 'function').map(d => d.name), 'listCapabilities', 'describeCapabilities', 'getOperationResult', 'invokeCapability']);
+    expect(names).toEqual([...defaultAskDefinitions().filter(d => d.name !== 'findEvent' && (!d.method || typeof (host as unknown as import('./contracts.js').ViewerControl)[d.method] === 'function')).map(d => d.name), 'listCapabilities', 'describeCapabilities', 'getOperationResult', 'invokeCapability']);
     expect(names).not.toContain('upsertMeasurement');
     expect(names).not.toContain('screenshot');
     const task = tools.begin();

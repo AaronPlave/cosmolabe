@@ -1,3 +1,4 @@
+import type { SurfaceRasterDefinition } from './SurfaceRaster.js';
 import { parseMissionActivities, type MissionActivity, type MissionActivitySpec } from '../MissionActivity.js';
 import { validateSurfaceTrajectoryProvenance, type SurfaceTrajectoryProvenance } from '../geometry/surface-trajectory.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
@@ -78,6 +79,7 @@ export interface CatalogJson {
   /** Planetary GeoJSON conventions, inherited only by this catalog's layers. */
   geographicCoordinates?: GeographicCoordinates;
   geographicLayers?: GeographicLayerDefinition[];
+  surfaceRasters?: SurfaceRasterDefinition[];
   /** Viewer: geographic names initially enabled on these bodies (otherwise opt-in). */
   defaultGeographicNames?: string[];
   name?: string;
@@ -1090,6 +1092,9 @@ export class CatalogLoader {
 
   private buildTrajectory(spec: TrajectorySpec | undefined, item: CatalogItem): Trajectory {
     if (!spec) {
+      // A Cosmographia observation item names no trajectory: it is a body on
+      // its target, at the target's centre, and SPICE has never heard of it.
+      if (item.geometry?.type === 'Observations') return new FixedPointTrajectory([0, 0, 0]);
       if (this.spice) {
         return new SpiceTrajectory(this.spice, item.name, item.center ?? 'SUN', this.spiceFrame(frameName(item.trajectoryFrame), item.center ?? 'SUN'));
       }
