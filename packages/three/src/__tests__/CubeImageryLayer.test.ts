@@ -381,6 +381,17 @@ describe('CubeImageryLayer paged imagery', () => {
     const l=new CubeImageryLayer(cfg,{fetchManifest:async url=>({...manifest(1),bodyId:url.includes('//base/')?'Moon':'Mars'}),loadTexture:controlledLoader().loadTexture});
     await l.ready;expect(l.imageryLayers[1].status).toBe('failed');expect(l.manifest?.bodyId).toBe('Moon');l.dispose();
   });
+  it('initializes per-layer sampling from the catalog on cube terrain', async () => {
+    const s = await setup({ layers: [
+      { type: 'cube', id: 'base', url: 'http://base/imagery.json' },
+      { type: 'cube', id: 'science', url: 'http://science/imagery.json', interpolation: 'nearest' },
+      { type: 'xyz', id: 'virtual', url: 'http://virtual/{z}/{x}/{y}.png', visible: false, interpolation: 'nearest' },
+    ] }, undefined, controlledLoader(url => url));
+    expect(s.layer.imageryLayers.map(l => l.interpolation)).toEqual(['smooth', 'nearest', 'nearest']);
+    s.tick(camera(5000));
+    expect(compile(s.mesh.material as THREE.Material).uniforms.cubeLayers.value.slice(0, 2).map(l => l.nearest)).toEqual([0, 1]);
+    s.layer.dispose();
+  });
   it.each([0,255])('keeps independent lower imagery available through source alpha %i and layer edits',async alpha=>{
     const layers=['base','a','b','c'].map(id=>({type:'cube' as const,id,url:`http://${id}/imagery.json`}));
     const l=new CubeImageryLayer({url:layers[0].url,layers,residentLevel:0},{fetchManifest:async()=>manifest(5),loadTexture:async()=>({texture:new THREE.DataTexture(new Uint8Array([90,80,70,alpha]),1,1),bytes:4,downloadBytes:4})});

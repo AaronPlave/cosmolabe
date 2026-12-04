@@ -29,6 +29,8 @@ import { CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from 
 import { needsNearSurfaceDetail, radialCellRadius, radialCubeCoordinates, renderedCubeRadius, type NearSurfaceDetail } from './surface/CubeNavigation.js';
 
 export interface TerrainImageryConfig {
+  /** Initial pixel interpolation over cube terrain. Defaults to smooth. */
+  interpolation?: ImageryInterpolation;
   /** Whether this image may be relit by the simulated Sun (#204).
    *
    *  - `'reflectance'`: approximately photometrically normalized albedo; the

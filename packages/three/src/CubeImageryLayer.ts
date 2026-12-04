@@ -590,7 +590,9 @@ export class CubeImageryLayer {
     const configs = config.layers ?? [{ type: 'cube' as const, url: config.url }];
     if (configs.length === 0) throw new Error('Cube imagery needs a base source');
     const makeSource = (cfg: TerrainImageryConfig, info: ImageryLayerInfo, index: number): Source => ({
-      index, info: { ...info, interpolation: info.interpolation ?? 'smooth' }, baseUrl: new URL(cfg.url, globalThis.location?.href ?? 'http://localhost/').href,
+      index,
+      info: { ...info, interpolation: (cfg.interpolation ?? info.interpolation) === 'nearest' ? 'nearest' : 'smooth' },
+      baseUrl: new URL(cfg.url, globalThis.location?.href ?? 'http://localhost/').href,
       manifest: null, availability: null, refinement: null, cover: [], setupFailed: false, setupError: null,
       config: cfg, virtual: null, date: undefined, setup: null,
       renderBounds: renderBounds(cfg, info.bounds, deps.ellipsoidM ?? null),

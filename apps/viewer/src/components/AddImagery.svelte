@@ -11,6 +11,7 @@
   import { ChevronLeft, ChevronRight, Crosshair, Info, Minus, Plus, RefreshCw } from 'lucide-svelte';
   import { addImagery, discoverImagery, imageryViewFilter, listImageryProviders, removeImagery } from '../lib/appearance-control';
   import { imageryRegions } from '../lib/geographic-layers.svelte';
+  import { createImageryViewScan } from '../lib/imagery-view-scan';
   import { flyToRegion, getRenderer, onViewerEvent, sceneId } from '../lib/viewer-state.svelte';
 
   let { body, frame, active, onback }: { body: string; frame: string; active: boolean; onback: () => void } = $props();
@@ -370,10 +371,7 @@
   }
 
   function changeSpatialScope() {
-    if (spatialScope === 'view') {
-      inView = new Set();
-      viewFilter = imageryViewFilter(body);
-    }
+    if (spatialScope === 'view') inView = new Set();
     if (spatialScope === 'region') {
       const extent = regions.find(region => region.id === regionId)?.extent();
       regionBounds = extent?.kind === 'box' ? [extent.west, extent.south, extent.east, extent.north]
@@ -385,37 +383,23 @@
 
   $effect(() => {
     if (!active || details || spatialScope !== 'view') return;
-    const update = () => { viewFilter = imageryViewFilter(body, viewFilter); };
-    untrack(update);
-    const timer = setInterval(update, 250);
-    return () => clearInterval(timer);
-  });
-
-  $effect(() => {
-    if (!active || details || spatialScope !== 'view') return;
-    const view = viewFilter;
-    const products = candidates;
-    const ids = new Set<string>();
-    let index = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    function scan() {
-      if (view) {
-        // Give rendering and input a turn between batches, including when an
-        // uncached catalog first arrives. Obsolete poses cancel remaining work.
-        const deadline = performance.now() + 3;
-        while (index < products.length && performance.now() < deadline) {
-          const { product, bounds, latitude } = products[index++];
-          if (bounds && view.overlaps(bounds, latitude)) ids.add(product.id);
-        }
-        if (index < products.length) {
-          timer = setTimeout(scan, 0);
-          return;
-        }
-      }
+    const target = body;
+    const scan = createImageryViewScan(candidates, ids => {
       if (ids.size !== inView.size || [...ids].some(id => !inView.has(id))) inView = ids;
-    }
-    timer = setTimeout(scan, 0);
-    return () => clearTimeout(timer);
+    });
+    let view = untrack(() => imageryViewFilter(target, viewFilter));
+    viewFilter = view;
+    scan.update(view);
+    const timer = setInterval(() => {
+      const next = imageryViewFilter(target, view);
+      if (next === view) return;
+      viewFilter = view = next;
+      scan.update(next);
+    }, 250);
+    return () => {
+      clearInterval(timer);
+      scan.cancel();
+    };
   });
 
   let latitude = $derived(selectedExtent?.latitude ?? 'geodetic');

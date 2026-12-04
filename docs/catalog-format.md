@@ -297,6 +297,7 @@ The bottom layer is the **base**: it should cover the whole body, and it is alwa
 | `latitudeConvention` | `geodetic` (default) or `planetocentric`: the latitude of the source's grid and `bounds`. It matters over cube terrain on an ellipsoidal body, where the source is resampled into cube tiles: declare `planetocentric` for grids on a planetocentric datum (e.g. Mars 2000 sphere mosaics). Cube products are always planetocentric |
 | `minZoom` | First zoom level with data. Regional products have none below it |
 | `opacity`, `color` | Overlay opacity (0–1) and tint. Ignored on the base of an imagery-only Globe |
+| `interpolation` | Initial pixel sampling on cube terrain. `smooth` (default) blends adjacent pixels. Use `nearest` for layers such as categorical maps to preserve source sample colors. The setting applies per layer. |
 | `time` | ISO date, or `"yesterday"`, for time-dimensioned services such as NASA GIBS. A fixed date; the same system as `temporal` below |
 | `temporal` | Time-indexed imagery: which observation day the layer depicts and how it is chosen. See [time-indexed imagery](#time-indexed-imagery) |
 | `layer`, `tileMatrixSet`, `crs`, `format`, `styles`, `version`, `transparent` | WMS/WMTS service parameters |

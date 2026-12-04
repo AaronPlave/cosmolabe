@@ -976,6 +976,8 @@ export interface ViewerControl {
   setImageryVisible?(body: string, layer: string, visible: boolean, opts?: { scene?: number }): boolean;
   /** Opacity 0–1. False for no such object or layer, or an opacity out of range. */
   setImageryOpacity?(body: string, layer: string, opacity: number, opts?: { scene?: number }): boolean;
+  /** False for a missing layer or a surface with fixed interpolation. */
+  setImageryInterpolation?(body: string, layer: string, interpolation: NonNullable<ScriptImageryLayer['interpolation']>, opts?: ScriptSceneOptions): boolean;
 
   /** Subscribe to an event. Returns a disposer. */
   /** Move an overlay to its bottom-to-top stack index; the base remains at zero. */

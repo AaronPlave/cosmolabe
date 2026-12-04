@@ -45,8 +45,11 @@ export function setImageryOpacity(body: string, id: string, opacity: number, opt
     return bm.setImageryLayerOpacity(id, opacity) || bm.imageryLayers.find(l => l.id === id)?.opacity === opacity;
   });
 }
-export function setImageryInterpolation(body: string, id: string, interpolation: ImageryInterpolation): boolean {
-  return imageryAction(body, undefined, bm => bm.setImageryLayerInterpolation(id, interpolation));
+export function setImageryInterpolation(body: string, id: string, interpolation: ImageryInterpolation, opts?: { scene?: number }): boolean {
+  if (interpolation !== 'smooth' && interpolation !== 'nearest') return false;
+  return imageryAction(body, opts, bm =>
+    bm.setImageryLayerInterpolation(id, interpolation) || bm.imageryLayers.find(l => l.id === id)?.interpolation === interpolation,
+  );
 }
 export function moveImageryLayer(body: string, id: string, index: number, opts?: { scene?: number }): boolean {
   if (!Number.isInteger(index)) return false;
