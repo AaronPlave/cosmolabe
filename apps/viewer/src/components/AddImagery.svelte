@@ -5,12 +5,13 @@
   import type { ImageryBounds, ImageryDiscovery, ImageryDiscoveryPage, ImageryProduct, ImagerySelection, PlanetaryWmtsRegistration, ImageryWmtsGrid } from '@cosmolabe/control';
   import { Button } from '$lib/components/ui/button/index.js';
   import { classifyImageryCoverage } from '@cosmolabe/three';
+  import * as Select from '$lib/components/ui/select/index.js';
   import * as Popover from '$lib/components/ui/popover/index.js';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import { ChevronLeft, ChevronRight, Crosshair, Info, Minus, Plus, RefreshCw } from 'lucide-svelte';
   import { addImagery, discoverImagery, imageryViewFilter, listImageryProviders, removeImagery } from '../lib/appearance-control';
   import { imageryRegions } from '../lib/geographic-layers.svelte';
-  import { flyToRegion, getRenderer, sceneId, vs } from '../lib/viewer-state.svelte';
+  import { flyToRegion, getRenderer, onViewerEvent, sceneId } from '../lib/viewer-state.svelte';
 
   let { body, frame, active, onback }: { body: string; frame: string; active: boolean; onback: () => void } = $props();
   const providers = $derived((void active, listImageryProviders(body)));
@@ -30,7 +31,9 @@
   let regionId = $state('');
   const regions = $derived(imageryRegions(body));
   let regionBounds = $state<ImageryBounds | null>(null);
-  let viewFilter = $state<ReturnType<typeof imageryViewFilter>>(null);
+  let viewFilter = $state.raw<ReturnType<typeof imageryViewFilter>>(null);
+  let inView = $state.raw(new Set<string>());
+  const bodyInView = $derived(!!viewFilter);
   let snapshot = $state<ImageryDiscoveryPage['catalog']>();
   const PAGE_SIZE = 40;
   const MAX_SEARCH_PAGES = 128;
@@ -73,6 +76,8 @@
   let north = $state<number>();
   let registered = $state(false);
   let message = $state('');
+  let announcement = $state('');
+  let pendingProduct = $state('');
   let busy = $state(false);
   let searched = $state(false);
   $effect(() => {
@@ -157,9 +162,9 @@
 
   function rowSummary(product: ImageryProduct) {
     return [
+      resolution(product),
       coverageLabel(productExtent(product).bounds),
       product.details?.category ? categoryLabels[product.details.category] : product.details?.productType,
-      resolution(product),
     ].filter(Boolean).join(' · ');
   }
 
@@ -179,22 +184,30 @@
     return [-360, 0, 360].some(shift => end + shift >= rw && w + shift <= regionEnd);
   }
 
-  const effectiveProducts = $derived(rows.map(product => productWithCheck(product)!));
-  const spatialMatches = $derived(effectiveProducts.filter(product => {
+  const candidates = $derived(rows.flatMap(row => {
+    const product = productWithCheck(row)!;
     const { bounds, latitude } = productExtent(product);
-    if (coverageFilter !== 'all' && coverageKind(bounds) !== coverageFilter) return false;
-    if (categoryFilter !== 'all' && (product.details?.category ?? 'other') !== categoryFilter) return false;
-    if (spatialScope === 'view') return !!bounds && !!viewFilter?.overlaps(bounds, latitude);
+    if (coverageFilter !== 'all' && coverageKind(bounds) !== coverageFilter) return [];
+    if (categoryFilter !== 'all' && (product.details?.category ?? 'other') !== categoryFilter) return [];
+    return [{ product, bounds, latitude }];
+  }));
+  const spatialMatches = $derived(candidates.filter(({ product, bounds, latitude }) => {
+    if (spatialScope === 'view') return bodyInView && (inView.has(product.id) || product.id === focused);
     if (spatialScope === 'region') return !!bounds && !!regionBounds && overlapsRegion(bounds, latitude, regionBounds);
     return true;
-  }));
+  }).map(({ product }) => product));
   // Keep a newly rejected row in place while the user is interacting with it.
   const matches = $derived(spatialMatches.filter(product => {
     // A planetary grid that needs manual registration is still configurable.
     return showIncompatible || (planetary && product.wmtsGrids?.some(grid => !grid.unavailable && grid.formats.length))
       || product.id === focused || product.id === hovered || !product.unavailable;
   }));
-  const pageStart = $derived(Math.min(offset, Math.max(0, Math.floor((matches.length - 1) / PAGE_SIZE) * PAGE_SIZE)));
+  const pageStart = $derived.by(() => {
+    const start = Math.min(offset, Math.max(0, Math.floor((matches.length - 1) / PAGE_SIZE) * PAGE_SIZE));
+    if (!focused) return start;
+    const at = matches.findIndex(row => row.id === focused);
+    return at >= 0 && (at < start || at >= start + PAGE_SIZE) ? Math.floor(at / PAGE_SIZE) * PAGE_SIZE : start;
+  });
   const products = $derived(matches.slice(pageStart, pageStart + PAGE_SIZE));
 
   function stopSearch() {
@@ -357,7 +370,10 @@
   }
 
   function changeSpatialScope() {
-    if (spatialScope === 'view') viewFilter = imageryViewFilter(body);
+    if (spatialScope === 'view') {
+      inView = new Set();
+      viewFilter = imageryViewFilter(body);
+    }
     if (spatialScope === 'region') {
       const extent = regions.find(region => region.id === regionId)?.extent();
       regionBounds = extent?.kind === 'box' ? [extent.west, extent.south, extent.east, extent.north]
@@ -368,11 +384,38 @@
   }
 
   $effect(() => {
-    if (!active || spatialScope !== 'view') return;
+    if (!active || details || spatialScope !== 'view') return;
     const update = () => { viewFilter = imageryViewFilter(body, viewFilter); };
     untrack(update);
     const timer = setInterval(update, 250);
     return () => clearInterval(timer);
+  });
+
+  $effect(() => {
+    if (!active || details || spatialScope !== 'view') return;
+    const view = viewFilter;
+    const products = candidates;
+    const ids = new Set<string>();
+    let index = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    function scan() {
+      if (view) {
+        // Give rendering and input a turn between batches, including when an
+        // uncached catalog first arrives. Obsolete poses cancel remaining work.
+        const deadline = performance.now() + 3;
+        while (index < products.length && performance.now() < deadline) {
+          const { product, bounds, latitude } = products[index++];
+          if (bounds && view.overlaps(bounds, latitude)) ids.add(product.id);
+        }
+        if (index < products.length) {
+          timer = setTimeout(scan, 0);
+          return;
+        }
+      }
+      if (ids.size !== inView.size || [...ids].some(id => !inView.has(id))) inView = ids;
+    }
+    timer = setTimeout(scan, 0);
+    return () => clearTimeout(timer);
   });
 
   let latitude = $derived(selectedExtent?.latitude ?? 'geodetic');
@@ -476,9 +519,12 @@
   }
 
   let addedRevision = $state(0);
-  let layerTick = $derived((void vs.frameTick, Math.floor(performance.now() / 250)));
-  let addedLayers = $derived.by(() => {
-    void layerTick;
+  $effect(() => {
+    if (!active) return;
+    untrack(() => addedRevision++);
+    return onViewerEvent('surface', event => { if (event.body === body) addedRevision++; });
+  });
+  const addedLayers = $derived.by(() => {
     void addedRevision;
     return getRenderer()?.getBodyMesh(body)?.imageryLayers ?? [];
   });
@@ -491,8 +537,8 @@
     const layer = installedLayer(id);
     if (!layer) return;
     if (removeImagery(body, layer.id, { scene: sceneId() })) {
-      addedRevision++;
-      message = `Removed ${layer.name}`;
+      message = '';
+      announcement = `Removed ${layer.name}`;
     }
   }
 
@@ -545,20 +591,36 @@
         ...(selected.time ? { time: { policy, ...(policy === 'fixed' ? { date } : {}) } } : {}) };
     }
     busy = true;
+    pendingProduct = productId;
+    announcement = '';
     message = '';
     const controller = new AbortController();
     addRequest = controller;
     try {
       const layer = await addImagery(body, request, { scene: sceneId(), signal: controller.signal });
-      if (!controller.signal.aborted) message = layer.visible ? `Added ${layer.name}` : `Added ${layer.name} with visibility off because the active imagery limit was reached.`;
-      if (!controller.signal.aborted) addedRevision++;
+      if (!controller.signal.aborted) {
+        if (layer.visible) announcement = `Added ${layer.name}`;
+        else message = `Added ${layer.name} with visibility off because the active imagery limit was reached.`;
+      }
     } catch (error) {
       if (!controller.signal.aborted) message = error instanceof Error ? error.message : String(error);
     } finally {
       busy = false;
+      pendingProduct = '';
     }
   }
 </script>
+
+{#snippet browserSelect<T extends string>(label: string, current: T, update: (value: NoInfer<T>) => void, options: readonly (readonly [NoInfer<T>, string])[], placeholder = '')}
+  <Select.Root type="single" value={current} onValueChange={value => update(value as T)} disabled={busy}>
+    <Select.Trigger size="sm" class="ui-control h-7 w-full min-w-0 flex-1 rounded border-border bg-surface-3 px-2 text-text-primary" aria-label={label}>
+      <Select.Value>{options.find(([value]) => value === current)?.[1] ?? placeholder}</Select.Value>
+    </Select.Trigger>
+    <Select.Content align="start" class="max-h-64 rounded border border-border-strong bg-surface-2 p-1">
+      {#each options as [value, name] (value)}<Select.Item {value} label={name}>{name}</Select.Item>{/each}
+    </Select.Content>
+  </Select.Root>
+{/snippet}
 
 {#snippet coverageFields(override: boolean)}
   <details class="rounded-md border border-border p-3">
@@ -583,21 +645,17 @@
 <form onsubmit={(event) => { event.preventDefault(); if (custom || (details && selected)) void add(); else if (kind === 'wmts' && !searched) void find(false); }}>
   <fieldset disabled={busy} class="flex flex-col gap-3">
     {#if !details}
-      <div class="relative min-w-0">
-        <label class="min-w-0 flex-1">
-          Source
-          <select class:with-refresh={!custom && (kind !== 'wmts' || searched)} aria-label="Source" bind:value={kind} onchange={switchSource}>
-            {#each providers as provider (provider.id)}
-              <option value={provider.id}>{provider.label}</option>
-            {/each}
-            <option value="wmts">WMTS GetCapabilities</option>
-            <option value="xyz">XYZ tile template</option>
-            <option value="tms">TMS tile template</option>
-          </select>
-        </label>
-        {#if !custom && (kind !== 'wmts' || searched)}
-          <Button class="refresh-source" variant="ghost" size="icon-sm" aria-label={snapshot ? 'Recheck services' : 'Refresh source'} title={snapshot ? 'Recheck services from the saved catalog' : 'Refresh source'} onclick={() => find(true)} disabled={pending}><RefreshCw /></Button>
-        {/if}
+      <div class="grid min-w-0 gap-1">
+        <span>Source</span>
+        <div class="flex min-w-0 items-center gap-1">
+          {@render browserSelect('Source', kind, value => { kind = value; switchSource(); }, [
+            ...providers.map(provider => [provider.id, provider.label] as const),
+            ['wmts', 'WMTS GetCapabilities'], ['xyz', 'XYZ tile template'], ['tms', 'TMS tile template'],
+          ])}
+          {#if !custom && (kind !== 'wmts' || searched)}
+            <Button class="ui-control size-7 shrink-0" variant="ghost" size="icon-sm" aria-label={snapshot ? 'Recheck services' : 'Refresh source'} title={snapshot ? 'Recheck services from the saved catalog' : 'Refresh source'} onclick={() => find(true)} disabled={pending}><RefreshCw /></Button>
+          {/if}
+        </div>
       </div>
       {#if kind === 'wmts' || custom}
         <label>
@@ -610,28 +668,17 @@
 
     {#if custom}
       <div class="grid grid-cols-2 gap-3">
-        <label>
-          Projection
-          <select bind:value={projection}>
-            <option value="geographic">Geographic</option>
-            {#if body.toLowerCase() === 'earth'}<option value="web-mercator">Web Mercator</option>{/if}
-          </select>
-        </label>
-        <label>
-          Latitude
-          <select bind:value={latitudeConvention}>
-            <option value="geodetic">Geodetic</option>
-            <option value="planetocentric">Planetocentric</option>
-          </select>
-        </label>
+        <div class="grid min-w-0 gap-1"><span>Projection</span>
+            {@render browserSelect('Projection', projection, value => projection = value, body.toLowerCase() === 'earth' ? [['geographic', 'Geographic'], ['web-mercator', 'Web Mercator']] : [['geographic', 'Geographic']])}
+          </div>
+        <div class="grid min-w-0 gap-1"><span>Latitude</span>
+            {@render browserSelect('Latitude', latitudeConvention, value => latitudeConvention = value, [['geodetic', 'Geodetic'], ['planetocentric', 'Planetocentric']])}
+          </div>
         <label>Levels <input type="number" min="1" max="23" step="1" required bind:value={levels} /></label>
         <label>Minimum zoom <input type="number" min="0" max={Math.max(0, levels - 1)} step="1" required bind:value={minZoom} /></label>
-        <label>
-          Tile size
-          <select bind:value={tileSize}>
-            {#each [128, 256, 512, 1024] as size (size)}<option value={size}>{size} px</option>{/each}
-          </select>
-        </label>
+        <div class="grid min-w-0 gap-1"><span>Tile size</span>
+            {@render browserSelect('Tile size', String(tileSize), value => tileSize = Number(value), [128, 256, 512, 1024].map(size => [String(size), size + ' px']))}
+          </div>
       </div>
       {@render coverageFields(false)}
       <label class="flex items-start gap-2">
@@ -645,38 +692,21 @@
           <input type="search" bind:value={search} oninput={queueSearch} maxlength="128" placeholder="Name or description" />
         </label>
         <div class="grid grid-cols-2 gap-2">
-          <label>Coverage
-            <select aria-label="Coverage" bind:value={coverageFilter} onchange={() => changePage(0)}>
-              <option value="all">All coverage</option>
-              <option value="global">Global / near-global</option>
-              <option value="regional">Regional</option>
-              <option value="unknown">Unknown</option>
-            </select>
-          </label>
-          <label>Product type
-            <select aria-label="Product type" bind:value={categoryFilter} onchange={() => changePage(0)}>
-              <option value="all">All types</option>
-              {#each Object.entries(categoryLabels) as [value, label] (value)}
-                <option {value}>{label}</option>
-              {/each}
-            </select>
-          </label>
+          <div class="grid min-w-0 gap-1"><span>Coverage</span>
+            {@render browserSelect('Coverage', coverageFilter, value => { coverageFilter = value; changePage(0); }, [['all', 'All coverage'], ['global', 'Global / near-global'], ['regional', 'Regional'], ['unknown', 'Unknown']])}
+          </div>
+          <div class="grid min-w-0 gap-1"><span>Product type</span>
+            {@render browserSelect('Product type', categoryFilter, value => { categoryFilter = value; changePage(0); }, [['all', 'All types'], ...Object.entries(categoryLabels)])}
+          </div>
         </div>
         <div class="grid min-w-0 grid-cols-2 gap-2">
-          <label>Spatial scope
-            <select aria-label="Spatial scope" bind:value={spatialScope} onchange={changeSpatialScope}>
-              <option value="all">Anywhere</option>
-              <option value="view">In current view</option>
-              <option value="region">Saved polygon bounds</option>
-            </select>
-          </label>
+          <div class="grid min-w-0 gap-1"><span>Spatial scope</span>
+            {@render browserSelect('Spatial scope', spatialScope, value => { spatialScope = value; changeSpatialScope(); }, [['all', 'Anywhere'], ['view', 'In current view'], ['region', 'Saved polygon bounds']])}
+          </div>
           {#if spatialScope === 'region'}
-            <label>Polygon
-              <select aria-label="Polygon" bind:value={regionId} onchange={changeSpatialScope}>
-                <option value="">Choose a polygon</option>
-                {#each regions as region (region.id)}<option value={region.id}>{region.label}</option>{/each}
-              </select>
-            </label>
+            <div class="grid min-w-0 gap-1"><span>Polygon</span>
+            {@render browserSelect('Polygon', regionId, value => { regionId = value; changeSpatialScope(); }, regions.map(region => [region.id, region.label]), 'Choose a polygon')}
+          </div>
           {/if}
         </div>
         <label class="flex items-center gap-2">
@@ -689,7 +719,7 @@
               <p>Retrieved {snapshot.date}. The catalog contains {snapshot.indexedProducts} indexed layers and may omit products. Recheck services to verify compatibility against the current WMTS metadata.</p>
             </details>
           {/if}
-          {#if spatialScope === 'view' && !viewFilter}
+          {#if spatialScope === 'view' && !bodyInView}
             Bring {body} into view to find imagery here.
           {:else if spatialScope === 'region' && !regionBounds}
             Choose a polygon from a geographic layer or draw one with the Draw tool.
@@ -706,6 +736,7 @@
             {#each products as product (product.id)}
               {@const check = checks.get(product.id)}
               {@const added = installedLayer(product.id)}
+              {@const summary = rowSummary(product)}
               <li use:watchCompatibility={product} onpointerenter={() => hovered = product.id}
                 onpointerleave={() => hovered = ''} onfocusin={() => focused = product.id}
                 onfocusout={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused = ''; }}>
@@ -718,14 +749,16 @@
                     {/if}{/key}
                   </span>
                   <span class="result-content">
-                    <span>{product.title}</span>
-                    <small>{rowSummary(product)}</small>
+                    <span class="row-title" title={product.title}>{product.title}</span>
+                    <small class="row-summary" title={summary}>{summary}</small>
                     {#if product.unavailable}
                       <small class="row-reason text-warning" title={product.unavailable}>{product.unavailable}</small>
+                    {:else if pendingProduct === product.id}
+                      <small class="row-status">Adding…</small>
                     {:else if check?.status === 'failed'}
-                      <small class="text-text-secondary">Compatibility check unavailable</small>
+                      <small class="row-status" title={check.message}>Compatibility check unavailable</small>
                     {:else if check?.status === 'checking'}
-                      <small class="text-text-secondary">Checking…</small>
+                      <small class="row-status">Checking…</small>
                     {/if}
                   </span>
                   <ChevronRight size={13} class="shrink-0" />
@@ -786,12 +819,13 @@
             <Button type="button" variant="outline" size="sm" onclick={() => remove(selected!.id)}><Minus /> Remove layer</Button>
           {:else if needsInspection}
             {#if selectedCheck?.status === 'failed'}
+              <p role="status" class="wrap-anywhere text-xs text-warning">{selectedCheck.message}</p>
               <Button type="button" size="sm" onclick={() => queueCheck(productId, true)}>Retry compatibility check</Button>
             {:else}
               <span role="status" class="text-xs">Checking compatibility…</span>
             {/if}
           {:else if !selected.unavailable || canAdd || registrationRequired}
-            <Button type="button" size="sm" disabled={busy || !canAdd} onclick={add}>Add layer</Button>
+            <Button type="button" size="sm" disabled={busy || !canAdd} onclick={add}>{busy ? 'Adding…' : 'Add layer'}</Button>
           {/if}
         </div>
         <ImagerySourceDetails>
@@ -836,18 +870,12 @@
             <summary class="cursor-pointer select-none rounded-sm font-medium focus-visible:outline-ring">Advanced configuration</summary>
             <div class="mt-3 grid gap-3">
               {#if planetary && grid}
-                {#if availableGrids.length > 1}<label>Tile matrix set
-                  <select value={gridIndex} onchange={event => chooseGrid(Number(event.currentTarget.value))}>
-                    {#each availableGrids as option, i (option.matrixSet)}
-                      <option value={i}>{option.matrixSet} · {option.crs}</option>
-                    {/each}
-                  </select>
-                </label>{/if}
-                {#if grid.formats.length > 1}<label>Image format
-                  <select bind:value={format}>
-                    {#each grid.formats as type (type)}<option value={type}>{type}</option>{/each}
-                  </select>
-                </label>{/if}
+                {#if availableGrids.length > 1}<div class="grid min-w-0 gap-1"><span>Tile matrix set</span>
+            {@render browserSelect('Tile matrix set', String(gridIndex), value => chooseGrid(Number(value)), availableGrids.map((option, i) => [String(i), option.matrixSet + ' · ' + option.crs]))}
+          </div>{/if}
+                {#if grid.formats.length > 1}<div class="grid min-w-0 gap-1"><span>Image format</span>
+            {@render browserSelect('Image format', format, value => format = value, grid.formats.map(type => [type, type]))}
+          </div>{/if}
                 <details class="rounded-md border border-border p-3" open={registrationRequired}>
                   <summary class="cursor-pointer select-none rounded-sm font-medium focus-visible:outline-ring">{registrationRequired ? 'Required registration' : 'Override registration'}</summary>
                   <div class="mt-3 grid gap-3">
@@ -859,27 +887,15 @@
                     {#if manual || registrationRequired}
                       <fieldset aria-label="Planetary grid registration" class="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
                         <label>Reference radius (m) <input type="number" min="1" step="any" bind:value={radiusMeters} /></label>
-                        <label>Projection
-                          <select bind:value={matrixProjection}>
-                            <option value="" disabled>Choose projection</option>
-                            <option value="geographic">Geographic degrees</option>
-                            <option value="equirectangular">Equirectangular metres</option>
-                          </select>
-                        </label>
-                        <label>Origin axis order
-                          <select bind:value={axisOrder}>
-                            <option value="" disabled>Choose axis order</option>
-                            <option value="east-north">East, north</option>
-                            <option value="north-east">North, east</option>
-                          </select>
-                        </label>
-                        <label>Latitude convention
-                          <select bind:value={matrixLatitude}>
-                            <option value="" disabled>Choose latitude convention</option>
-                            <option value="geodetic">Geodetic</option>
-                            <option value="planetocentric">Planetocentric</option>
-                          </select>
-                        </label>
+                        <div class="grid min-w-0 gap-1"><span>Projection</span>
+            {@render browserSelect('Projection', matrixProjection, value => matrixProjection = value, [['geographic', 'Geographic degrees'], ['equirectangular', 'Equirectangular metres']], 'Choose projection')}
+          </div>
+                        <div class="grid min-w-0 gap-1"><span>Origin axis order</span>
+            {@render browserSelect('Origin axis order', axisOrder, value => axisOrder = value, [['east-north', 'East, north'], ['north-east', 'North, east']], 'Choose axis order')}
+          </div>
+                        <div class="grid min-w-0 gap-1"><span>Latitude convention</span>
+            {@render browserSelect('Latitude convention', matrixLatitude, value => matrixLatitude = value, [['geodetic', 'Geodetic'], ['planetocentric', 'Planetocentric']], 'Choose latitude convention')}
+          </div>
                         {#if matrixProjection === 'equirectangular'}
                           <label>Origin longitude (°) <input type="number" min="-180" max="180" step="any" bind:value={originLongitude} /></label>
                           <label>Origin latitude (°) <input type="number" min="-90" max="90" step="any" bind:value={originLatitude} /></label>
@@ -893,13 +909,9 @@
                   </div>
                 </details>
               {:else if selected.choices.length > 1}
-                <label>Tile matrix set and format
-                  <select bind:value={choice}>
-                    {#each selected.choices as option, i (`${option.matrixSet}/${option.format}`)}
-                      <option value={i}>{option.matrixSet} · {option.format} · {option.crs}</option>
-                    {/each}
-                  </select>
-                </label>
+                <div class="grid min-w-0 gap-1"><span>Tile matrix set and format</span>
+            {@render browserSelect('Tile matrix set and format', String(choice), value => choice = Number(value), selected.choices.map((option, i) => [String(i), option.matrixSet + ' · ' + option.format + ' · ' + option.crs]))}
+          </div>
               {/if}
               {#if kind === 'wmts'}{@render coverageFields(true)}{/if}
             </div>
@@ -907,25 +919,22 @@
         {/if}
         {#if selected.time && (!selected.unavailable || grid)}
           <div class="text-xs">Service dates {selected.time.start} to {selected.time.end}</div>
-          <label>Date policy
-            <select bind:value={policy}>
-              <option value="latest">Latest available</option>
-              <option value="follow-simulation">Follow simulation</option>
-              <option value="fixed">Fixed date</option>
-            </select>
-          </label>
+          <div class="grid min-w-0 gap-1"><span>Date policy</span>
+            {@render browserSelect('Date policy', policy, value => policy = value, [['latest', 'Latest available'], ['follow-simulation', 'Follow simulation'], ['fixed', 'Fixed date']])}
+          </div>
           {#if policy === 'fixed'}<label>UTC date <input type="date" bind:value={date} min={selected.time.start} max={selected.time.end} /></label>{/if}
         {/if}
       {/if}
     {/if}
   </fieldset>
-  {#if busy || message || selectedCheck?.status === 'failed'}
-    <p role="status" class="status wrap-anywhere text-xs text-text-secondary">{busy ? 'Adding imagery…' : selectedCheck?.status === 'failed' ? selectedCheck.message : message}</p>
+  <span class="sr-only" role="status">{announcement}</span>
+  {#if message}
+    <p role="status" class="wrap-anywhere text-xs text-warning">{message}</p>
   {/if}
   {#if custom || (kind === 'wmts' && !searched)}
     <div class="mt-3 flex flex-wrap justify-end gap-2">
       {#if custom}
-        <Button type="submit" disabled={busy || !registered}>Add layer</Button>
+        <Button type="submit" disabled={busy || !registered}>{busy ? 'Adding…' : 'Add layer'}</Button>
       {:else}
         <Button type="submit" disabled={pending}>Find layers</Button>
       {/if}
@@ -939,29 +948,22 @@
   .result-mode { display: flex; flex-direction: column; }
   .result-mode form, .result-mode fieldset { display: flex; flex: 1; min-height: 0; flex-direction: column; }
   fieldset { min-width: 0; }
-  .status { margin-top: 0.35rem; }
   .detail-thumbnail { width: 100%; max-height: 11rem; object-fit: contain; border-radius: var(--radius-control); }
   .product-metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.65rem; }
   .product-metadata dt { color: var(--color-text-secondary); }
   .product-metadata dd { overflow-wrap: anywhere; }
   label:not(.flex) { display: grid; gap: 0.25rem; min-width: 0; }
-  input:not([type="checkbox"]), select {
+  input:not([type="checkbox"]) {
     width: 100%; min-width: 0; padding: 0.35rem 0.5rem;
     border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-control);
     color: var(--color-text-primary);
   }
-  select {
-    appearance: none; padding-inline-end: 1.65rem;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239da4af' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
-    background-repeat: no-repeat; background-position: right 0.5rem center; background-size: 0.85rem;
-  }
-  select.with-refresh { width: calc(100% - 2rem); }
-  :global(.refresh-source) { position: absolute; right: 0; bottom: 0; }
   .results { margin: 0; min-height: 3rem; min-width: 0; overflow: hidden auto; scrollbar-gutter: stable; border-block: 1px solid var(--color-border); }
   .results li { display: flex; align-items: center; min-width: 0; }
   .product-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.5rem; text-align: left; padding: 0.4rem 0.35rem; }
-  .result-content { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
-  .result-content small { color: var(--color-text-secondary); }
+  .result-content { flex: 1; min-width: 0; display: grid; grid-template-rows: 2.4em 1.15rem 1.05rem; overflow: hidden; }
+  .row-title { line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .result-content small { color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .result-content .row-reason { color: var(--color-warning); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .thumbnail { width: 2.75rem; height: 1.9rem; flex: none; border-radius: 0.25rem; background: var(--color-control); overflow: hidden; }
   .row-action-slot { width: 2.5rem; flex: none; display: flex; align-items: center; justify-content: center; }

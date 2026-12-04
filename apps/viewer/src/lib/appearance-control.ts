@@ -1,5 +1,5 @@
 import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
-import { type BodyMesh, type ImageryViewSnapshot, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
+import { type BodyMesh, type ImageryInterpolation, type ImageryViewSnapshot, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
 
 export function getSurfaceAppearance(body: string) {
@@ -44,6 +44,9 @@ export function setImageryOpacity(body: string, id: string, opacity: number, opt
     if (!bm.imageryLayers.some(l => l.id === id)) return false;
     return bm.setImageryLayerOpacity(id, opacity) || bm.imageryLayers.find(l => l.id === id)?.opacity === opacity;
   });
+}
+export function setImageryInterpolation(body: string, id: string, interpolation: ImageryInterpolation): boolean {
+  return imageryAction(body, undefined, bm => bm.setImageryLayerInterpolation(id, interpolation));
 }
 export function moveImageryLayer(body: string, id: string, index: number, opts?: { scene?: number }): boolean {
   if (!Number.isInteger(index)) return false;

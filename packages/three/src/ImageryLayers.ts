@@ -33,6 +33,16 @@ export type ImageryLayerRole = 'base' | 'overlay';
  */
 export type ImageryLayerStatus = 'idle' | 'ok' | 'partial' | 'failed';
 
+export type ImageryInterpolation = 'smooth' | 'nearest';
+
+export interface DisplayedSourceMatrices {
+  finest: string;
+  requested: readonly string[];
+  displayed: readonly string[];
+  readBudgetTiles: number;
+  fallbackTiles: number;
+}
+
 /** One layer of a body's imagery stack, as the viewer controls see it. */
 export interface ImageryLayerInfo {
   id: string;
@@ -45,6 +55,8 @@ export interface ImageryLayerInfo {
   optional: boolean;
   visible: boolean;
   opacity: number;
+  /** Present on cube terrain, which supports per-layer sampling. */
+  interpolation?: ImageryInterpolation;
   /** Coverage `[west, south, east, north]` in degrees; null for global layers. */
   bounds: [number, number, number, number] | null;
   /** Latitude convention of this source, independent of its supporting terrain. */
@@ -104,6 +116,8 @@ export interface ImageryLayerView {
   missingTiles: number;
   /** Tiles using coarser imagery because of a source failure or read limit. */
   degradedTiles: number;
+  /** Virtual source matrices behind the currently resident cover. */
+  sourceMatrices?: DisplayedSourceMatrices;
   /** View targets still waiting for finer detail. */
   refiningTiles?: number;
   /** Displayed detail has reached the offered source cap. */

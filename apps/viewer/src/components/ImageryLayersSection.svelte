@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { setImageryVisible, setImageryOpacity, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
+  import { setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
   /**
    * The selected body's streamed imagery stack (#123): which sources it has,
    * which are on, their opacity and order. The settings are transient, scoped
@@ -20,6 +20,7 @@
   import { classifyImageryCoverage } from '@cosmolabe/three';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import { openImagery } from '../lib/geographic-layers.svelte';
+  import * as Select from '$lib/components/ui/select/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
   import type { BodyMesh, ImageryLayerInfo, ImageryLayerTime, ImageryTimePolicy, SurfaceTransitionState } from '@cosmolabe/three';
@@ -209,7 +210,12 @@
       return { text: 'Gaps', tone: 'warn', title: `${plural(v.missingTiles, 'tile')} in view could not load this layer; the layers beneath show through` };
     }
     if (v.degradedTiles > 0) {
-      return { text: 'Lower res', tone: 'warn', title: `${plural(v.degradedTiles, 'tile')} in view could not load (or read) at full detail; coarser tiles stand in` };
+      const matrices = v.sourceMatrices;
+      const causes = [
+        matrices?.readBudgetTiles ? `${plural(matrices.readBudgetTiles, 'tile')} limited by the source read budget` : '',
+        matrices?.fallbackTiles ? `${plural(matrices.fallbackTiles, 'tile')} using coarser data after a failed read` : '',
+      ].filter(Boolean);
+      return { text: 'Lower res', tone: 'warn', title: causes.join(' · ') || `${plural(v.degradedTiles, 'tile')} in view use coarser data` };
     }
     if (v.cacheFull && v.refiningTiles) return { text: 'Detail limited', tone: 'warn', title: 'The shared imagery page budget limits finer tiles for this layer; coarser tiles remain in view' };
     if (v.refiningTiles || v.zoomLevel === null) return { text: 'Loading', tone: 'muted', title: 'Waiting for imagery tiles at the current view detail' };
@@ -356,6 +362,22 @@
                   <input id="imagery-layer-visible" type="checkbox" class="size-4 justify-self-end" checked={layer.visible}
                     onchange={(event) => setVisible(layer, event.currentTarget)} />
                 {/if}
+                {#if layer.interpolation}
+                  <span>Pixel interpolation</span>
+                  <Select.Root type="single" value={layer.interpolation} onValueChange={value => {
+                    if (value === 'smooth' || value === 'nearest') {
+                      if (setImageryInterpolation(surface.body, layer.id, value)) rev++;
+                    }
+                  }}>
+                    <Select.Trigger size="sm" class="ui-control h-7 min-w-0 justify-self-end rounded border-border bg-surface-3 px-2 text-text-primary" aria-label="Pixel interpolation">
+                      <Select.Value>{layer.interpolation === 'nearest' ? 'Nearest' : 'Smooth'}</Select.Value>
+                    </Select.Trigger>
+                    <Select.Content align="end" class="rounded border border-border-strong bg-surface-2 p-1">
+                      <Select.Item value="smooth" label="Smooth" />
+                      <Select.Item value="nearest" label="Nearest" />
+                    </Select.Content>
+                  </Select.Root>
+                {/if}
                 {#if layer.role === 'overlay'}
                   <label for="imagery-layer-opacity">Opacity</label>
                   <div class="grid grid-cols-[minmax(0,1fr)_4ch] items-center gap-3">
@@ -446,11 +468,19 @@
                   <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance: lit by the simulated Sun' : layer.illumination === 'baked' ? 'Shading baked in: shown as-is where this layer draws, never lit by the Sun a second time (only the night side darkens)' : 'Not declared: lit by the simulated Sun (legacy), not asserted physical'}</dd>
                 {/if}
                 {#if layer.metersPerPixel != null}
-                  <dt>Available tile resolution</dt><dd>~{formatResolution(layer.metersPerPixel)} at zoom {layer.maxLevel}{#if layer.minZoom > 0}, from zoom {layer.minZoom}{/if}</dd>
+                  <dt>Finest advertised grid</dt><dd>~{formatResolution(layer.metersPerPixel)}{#if layer.view?.sourceMatrices} · matrix {layer.view.sourceMatrices.finest}{:else} · zoom {layer.maxLevel}{/if}</dd>
                 {/if}
                 {#if layer.temporal?.switches}<dt>Date changes</dt><dd>{layer.temporal.switches}</dd>{/if}
+                {#if layer.view?.sourceMatrices}
+                  {@const matrices = layer.view.sourceMatrices}
+                  {#if matrices.requested.length}<dt>Target matrices</dt><dd>{matrices.requested.join(', ')}</dd>{/if}
+                  {#if matrices.displayed.length}<dt>Displayed matrices</dt><dd>{matrices.displayed.join(', ')}</dd>{/if}
+                  {#if matrices.readBudgetTiles}<dt>Source read limit</dt><dd>{plural(matrices.readBudgetTiles, 'tile')} at lower detail</dd>{/if}
+                  {#if matrices.fallbackTiles}<dt>Source fallback</dt><dd>{plural(matrices.fallbackTiles, 'tile')} using coarser data after a failed read</dd>{/if}
+                {/if}
+                {#if !layer.interpolation}<dt>Pixel interpolation</dt><dd>Fixed by this surface renderer</dd>{/if}
                 {#if layer.view?.zoomLevel != null}
-                  <dt>In view</dt><dd>zoom {layer.view.zoomLevel}{#if layer.view.degradedTiles}, {plural(layer.view.degradedTiles, 'tile')} from coarser data{/if}{#if layer.view.missingTiles}, {plural(layer.view.missingTiles, 'tile')} missing{/if}</dd>
+                  <dt>In view</dt><dd>{layer.view.sourceMatrices ? 'Cube zoom' : 'Zoom'} {layer.view.zoomLevel}{#if layer.view.degradedTiles}, {plural(layer.view.degradedTiles, 'tile')} from coarser data{/if}{#if layer.view.missingTiles}, {plural(layer.view.missingTiles, 'tile')} missing{/if}</dd>
                 {/if}
                 {#if layer.requests > 0}
                   <dt>Session</dt><dd>{plural(layer.requests, 'request')}{#if layer.failedTiles}, {layer.failedTiles} failed{/if}</dd>

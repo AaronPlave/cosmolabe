@@ -155,6 +155,31 @@ describe('virtual cube tile reprojection', () => {
     expect(dropped).toBeGreaterThan(0);
   });
 
+  it('keeps nearest samples categorical across the longitude seam and preserves nodata', () => {
+    const grid = xyzSourceGrid({ projection: 'geographic', levels: 3, tileSize: 8, latitudeConvention: 'planetocentric' });
+    const address = { face: 'nx', level: 0, x: 0, y: 0 } as const;
+    const plan = planReprojection(grid, address, { ...opts, interpolation: 'nearest' });
+    expect([plan.samplesX, plan.samplesY]).toEqual([1, 1]);
+    const build = (col: number) => ({
+      width: 8, height: 8,
+      data: new Uint8Array(8 * 8 * 4).map((_, offset) => {
+        const category = (col * 8 + (offset >>> 2) % 8) % 3;
+        return [[255, 0, 0, 255], [0, 0, 255, 128], [0, 0, 0, 0]][category][offset % 4];
+      }),
+    });
+    const available = new Map(plan.tiles.map(({ col, row }) => [`${col}/${row}`, build(col)]));
+    const data = resample(plan, (col, row) => available.get(`${col}/${row}`));
+    for (let j = 0; j < plan.span; j++) for (let i = 0; i < plan.span; i++) {
+      const [x, y] = texelSamplePosition(plan, i, j);
+      const sourceX = Math.floor(x), sourceY = Math.floor(y);
+      const source = available.get(`${sourceX >> 3}/${sourceY >> 3}`)!;
+      const expected = ((sourceY % 8) * 8 + sourceX % 8) * 4;
+      const at = ((plan.span - 1 - j) * plan.span + i) * 4;
+      expect(data.subarray(at, at + 4)).toEqual(source.data.subarray(expected, expected + 4));
+    }
+    expect(resample(plan, () => undefined).every(value => value === 0)).toBe(true);
+  });
+
   it('upsamples a failed tile from the matching part of its parent', () => {
     const grid = xyzSourceGrid({ projection: 'geographic', levels: 2, tileSize: 2, latitudeConvention: 'planetocentric' });
     // Parent level 0, tile (0,0): 2×2 pixels, NW red, NE green, SW blue, SE white.

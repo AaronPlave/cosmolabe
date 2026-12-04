@@ -356,6 +356,8 @@ export interface ScriptImageryLayer {
   readonly optional: boolean;
   readonly visible: boolean;
   readonly opacity: number;
+  /** Editable pixel interpolation where supported by the surface renderer. */
+  readonly interpolation?: 'smooth' | 'nearest';
   /** Coverage `[west, south, east, north]` in degrees; null for a global layer. */
   readonly bounds: readonly [number, number, number, number] | null;
   /** Native ground resolution in m/px as the provider advertises it; null when unstated. */
@@ -414,6 +416,14 @@ export interface ScriptImageryLayer {
     readonly minZoom: number;
     readonly missingTiles: number;
     readonly degradedTiles: number;
+    /** Matrix readback for the virtual tiles currently used by the view. */
+    readonly sourceMatrices?: {
+      readonly finest: string;
+      readonly requested: readonly string[];
+      readonly displayed: readonly string[];
+      readonly readBudgetTiles: number;
+      readonly fallbackTiles: number;
+    };
     readonly refiningTiles?: number;
     readonly atSourceLimit?: boolean;
     readonly cacheFull: boolean;

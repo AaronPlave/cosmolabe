@@ -80,7 +80,7 @@ try {
       await page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first().click();
       await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
       const dialog = browserView(body);
-      await dialog.getByRole('combobox').first().selectOption(plan.provider);
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), plan.provider);
       await page.getByLabel('Search layers').fill(query);
       const row = dialog.locator('.product-row').filter({ hasText: expected });
       await row.first().waitFor();
@@ -127,12 +127,12 @@ try {
       await page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first().click();
       await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
       const dialog = browserView(body);
-      await dialog.getByRole('combobox').first().selectOption(plan.provider);
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), plan.provider);
       await dialog.getByLabel('Search layers').fill('Jezero Mosaic');
       const mosaic = dialog.locator('.product-row').filter({ hasText: /MRO HiRISE, Jezero Mosaic, Controlled/ });
       await mosaic.waitFor();
-      await dialog.getByLabel('Coverage', { exact: true }).selectOption('regional');
-      await dialog.getByLabel('Spatial scope').selectOption('view');
+      await chooseOption(dialog.getByLabel('Coverage', { exact: true }), 'regional');
+      await chooseOption(dialog.getByLabel('Spatial scope'), 'view');
       await dialog.getByText('No matching layers in the current view.').waitFor();
       await dialog.getByText(/Showing products from a saved NASA catalog/).waitFor();
       assert.equal(await mosaic.count(), 0);
@@ -188,12 +188,16 @@ try {
       }
       await stack.getByRole('button', { name: 'Add imagery', exact: true }).click();
       assert.equal(await dialog.getByLabel('Search layers').inputValue(), 'Jezero Mosaic');
-      assert.equal(await dialog.getByLabel('Coverage', { exact: true }).inputValue(), 'regional');
+      assert.equal((await dialog.getByLabel('Coverage', { exact: true }).innerText()).trim(), 'Regional');
+      await assertSourceControls(dialog);
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: 'light' });
       await dialog.getByLabel('Search layers').waitFor();
       const narrow = await dialog.boundingBox();
       assert.ok(narrow && narrow.x >= 0 && narrow.x + narrow.width <= 390);
       assert.equal(await dialog.locator('.results').evaluate(list => list.scrollWidth <= list.clientWidth), true);
+      await assertSourceControls(dialog);
+      await page.emulateMedia({ colorScheme: 'dark' });
       await page.setViewportSize({ width: 1440, height: 900 });
       await dialog.getByLabel('Search layers').waitFor();
       console.log('Mars: two provider products drawn, adjusted and removed with the shared stack; browser fits a narrow sheet');
@@ -229,31 +233,37 @@ try {
         });
       }, `${base}/test-catalogs/provider-smoke-reference/{z}/{x}/{y}.png`);
       await page.getByRole('button', { name: 'Add imagery', exact: true }).last().click();
-      await dialog.getByRole('combobox').first().selectOption('spatial-pagination-fixture');
-      await dialog.getByLabel('Spatial scope').selectOption('all');
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), 'spatial-pagination-fixture');
+      await chooseOption(dialog.getByLabel('Spatial scope'), 'all');
       await page.evaluate(() => window.cosmo.viewpoint('Jezero regional'));
-      await dialog.getByLabel('Spatial scope').selectOption('view');
+      await chooseOption(dialog.getByLabel('Spatial scope'), 'view');
       await dialog.getByText('1–40 of 40 matches found').waitFor();
       await page.evaluate(() => window.releaseScopeSearch());
       await dialog.getByText('1–40 of 41 layers in view').waitFor();
       await dialog.locator('.product-row').filter({ hasText: 'Fixture layer 160' }).waitFor();
       await dialog.getByRole('button', { name: 'Next', exact: true }).click();
       await dialog.getByText('41–41 of 41 layers in view').waitFor();
-      await dialog.locator('.product-row').filter({ hasText: 'Fixture layer 200' }).waitFor();
+      const deferredRow = dialog.locator('.product-row').filter({ hasText: 'Fixture layer 200' });
+      await deferredRow.waitFor();
+      const rowHeight = (await deferredRow.boundingBox()).height;
       assert.equal(await dialog.getByRole('button', { name: 'Next', exact: true }).isEnabled(), false);
       await dialog.getByRole('button', { name: 'Add Fixture layer 200', exact: true }).click();
       await page.waitForFunction(() => typeof window.finishDeferredInspection === 'function');
       await page.evaluate(() => window.finishDeferredInspection());
-      await dialog.getByRole('button', { name: 'Remove Fixture layer 200', exact: true }).click();
+      const removeDeferred = dialog.getByRole('button', { name: 'Remove Fixture layer 200', exact: true });
+      await removeDeferred.waitFor();
+      assert.equal((await deferredRow.boundingBox()).height, rowHeight);
+      assert.equal(await dialog.locator('p[role="status"]:visible').filter({ hasText: /Added Fixture layer/ }).count(), 0);
+      await removeDeferred.click();
       await dialog.getByRole('button', { name: 'Previous', exact: true }).click();
       await dialog.getByText('1–40 of 41 layers in view').waitFor();
       assert.deepEqual(await page.evaluate(() => window.scopeSearchOffsets), [0, 40, 80, 120, 160, 200, 240]);
-      await dialog.getByLabel('Spatial scope').selectOption('region');
-      await dialog.getByLabel('Polygon', { exact: true }).selectOption({ label: 'Test regions · Jezero test region' });
+      await chooseOption(dialog.getByLabel('Spatial scope'), 'region');
+      await chooseOption(dialog.getByLabel('Polygon', { exact: true }), { label: 'Test regions · Jezero test region' });
       await page.evaluate(() => window.cosmo.viewpoint('Gale regional'));
       await dialog.getByText('1–40 of 41 matches').waitFor();
       assert.deepEqual(await page.evaluate(() => window.scopeSearchOffsets), [0, 40, 80, 120, 160, 200, 240]);
-      await dialog.getByLabel('Spatial scope').selectOption('view');
+      await chooseOption(dialog.getByLabel('Spatial scope'), 'view');
       await page.evaluate(() => {
         const r = window.renderer, body = r.getBodyMesh('Mars'), cc = r.cameraController;
         const inverse = body.mesh.quaternion.clone().invert();
@@ -296,9 +306,9 @@ try {
       }, `${base}/test-catalogs/provider-smoke-reference/{z}/{x}/{y}.png`);
       await dialog.getByRole('button', { name: 'Mars imagery', exact: true }).click();
       await page.getByRole('button', { name: 'Add imagery', exact: true }).last().click();
-      await dialog.getByLabel('Spatial scope').selectOption('all');
-      await dialog.getByLabel('Coverage', { exact: true }).selectOption('all');
-      await dialog.getByLabel('Source', { exact: true }).selectOption('imagery-retry-fixture');
+      await chooseOption(dialog.getByLabel('Spatial scope'), 'all');
+      await chooseOption(dialog.getByLabel('Coverage', { exact: true }), 'all');
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), 'imagery-retry-fixture');
       const retry = dialog.locator('.product-row').filter({ hasText: 'Retryable mosaic' });
       const unsupported = dialog.locator('.product-row').filter({ hasText: 'Unsupported fixture' });
       await retry.getByText('Compatibility check unavailable').waitFor();
@@ -311,11 +321,11 @@ try {
       await dialog.getByRole('button', { name: 'Add layer' }).waitFor();
       await dialog.getByText('4 m/px grid', { exact: true }).waitFor();
       await dialog.getByRole('button', { name: 'Browse imagery' }).click();
-      await dialog.getByLabel('Coverage', { exact: true }).selectOption('global');
-      await retry.getByText(/Global \/ near-global.*4 m\/px grid/).waitFor();
-      await dialog.getByLabel('Coverage', { exact: true }).selectOption('regional');
+      await chooseOption(dialog.getByLabel('Coverage', { exact: true }), 'global');
+      await retry.getByText(/4 m\/px grid.*Global \/ near-global/).waitFor();
+      await chooseOption(dialog.getByLabel('Coverage', { exact: true }), 'regional');
       assert.equal(await retry.count(), 0);
-      await dialog.getByLabel('Coverage', { exact: true }).selectOption('all');
+      await chooseOption(dialog.getByLabel('Coverage', { exact: true }), 'all');
       await dialog.getByRole('button', { name: 'Refresh source' }).click();
       await dialog.getByText('Fixture catalog unavailable').waitFor();
       assert.equal(await retry.count(), 0);
@@ -323,8 +333,8 @@ try {
       await retry.click();
       await dialog.getByRole('button', { name: 'Add layer' }).waitFor();
       await dialog.getByRole('button', { name: 'Browse imagery' }).click();
-      await dialog.getByLabel('Source', { exact: true }).selectOption('murray-lab-ctx');
-      await dialog.getByLabel('Coverage', { exact: true }).selectOption('global');
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), 'murray-lab-ctx');
+      await chooseOption(dialog.getByLabel('Coverage', { exact: true }), 'global');
       // Leave before the debounced query starts, then reopen the same browser.
       await dialog.getByLabel('Search layers').evaluate(input => {
         input.value = 'no such CTX layer';
@@ -343,14 +353,14 @@ try {
         }
       });
       await ctx.waitFor();
-      await dialog.getByLabel('Source', { exact: true }).selectOption('nasa-trek');
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), 'nasa-trek');
       await dialog.getByLabel('Search layers').fill('Global');
       for (const title of ['MGS MOC Atlas, Global Color Mosaic', 'THEMIS-IR Day, Global Mosaic', 'THEMIS-IR Night, Global Mosaic']) {
         await dialog.locator('.product-row').filter({ hasText: title }).getByText(/Global \/ near-global/).waitFor();
       }
-      await dialog.getByLabel('Source', { exact: true }).selectOption('murray-lab-ctx');
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), 'murray-lab-ctx');
       await ctx.waitFor();
-      await dialog.getByLabel('Coverage', { exact: true }).selectOption('regional');
+      await chooseOption(dialog.getByLabel('Coverage', { exact: true }), 'regional');
       assert.equal(await ctx.count(), 0);
       console.log('Mars: provider refresh and transient compatibility failures recover; CTX is near-global');
 
@@ -370,12 +380,12 @@ try {
       await page.evaluate(() => { window.cosmo.setPlaying(false); window.cosmo.select('Mars'); });
       await page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first().click();
       await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
-      await dialog.getByRole('combobox').first().selectOption(plan.provider);
+      await chooseOption(dialog.getByLabel('Source', { exact: true }), plan.provider);
       await dialog.getByLabel('Search layers').fill('MRO CTX');
       const distant = dialog.locator('.product-row').filter({ hasText: /MRO CTX, (?:Arcadia|22n048w) Mosaic/ });
       await distant.first().waitFor();
       assert.equal(await distant.count(), 2);
-      await dialog.getByLabel('Spatial scope').selectOption('view');
+      await chooseOption(dialog.getByLabel('Spatial scope'), 'view');
       await dialog.getByText(/of \d+ layers in view/).waitFor();
       await dialog.locator('.product-row').filter({ hasText: /MRO CTX, Mosaic Olympus Mons/ }).waitFor();
       assert.equal(await distant.count(), 0);
@@ -411,17 +421,17 @@ try {
   await page.locator('summary').filter({ hasText: /^\s*Imagery/ }).first().click();
   await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
   const earth = browserView('Earth');
-  await earth.getByLabel('Source', { exact: true }).selectOption('nasa-gibs');
+  await chooseOption(earth.getByLabel('Source', { exact: true }), 'nasa-gibs');
   await earth.getByLabel('Search layers').fill(gibsId);
   await earth.locator('.product-row').getByText(gibsTitle, { exact: true }).click();
-  await earth.getByLabel(/Date policy/).selectOption('fixed');
+  await chooseOption(earth.getByLabel(/Date policy/), 'fixed');
   await earth.getByLabel('UTC date').fill('2024-06-01');
   await earth.getByRole('button', { name: 'Add layer', exact: true }).click();
   await page.waitForFunction(id => window.cosmo.getImagery('Earth').layers.some(row => row.runtime?.product === id), gibsId);
   added = await page.evaluate(id => window.cosmo.getImagery('Earth').layers.find(row => row.runtime?.product === id), gibsId);
   await assertDrawAndRemove('Earth', added);
   await earth.getByRole('button', { name: 'Browse imagery' }).click();
-  await earth.getByLabel('Source', { exact: true }).selectOption('xyz');
+  await chooseOption(earth.getByLabel('Source', { exact: true }), 'xyz');
   await earth.getByLabel('Tile template').fill(`${base}/test-catalogs/provider-smoke-reference/{z}/{y}/{x}.png`);
   await earth.getByLabel(/This raster uses Earth/).check();
   assert.ok(await earth.getByRole('button', { name: 'Add layer', exact: true }).isEnabled());
@@ -527,6 +537,29 @@ async function measureMarsTerrain() {
   console.log('Mars terrain camera at matched altitude/FOV, 100 px drag', JSON.stringify(samples));
   assert.ok(samples.every(sample => Number.isFinite(sample.altitudeKm) && sample.angularDeg > 0));
   assert.ok(samples.every(sample => Math.abs(sample.altitudeKm - samples[0].altitudeKm) < 0.05 && sample.fov === samples[0].fov));
+}
+
+async function assertSourceControls(dialog) {
+  const source = dialog.getByLabel('Source', { exact: true });
+  assert.equal(await source.getAttribute('data-slot'), 'select-trigger');
+  assert.ok(await source.locator('svg').isVisible());
+  const refresh = dialog.getByRole('button', { name: /^(Refresh source|Recheck services)$/ });
+  const [selectBox, refreshBox] = await Promise.all([source.boundingBox(), refresh.boundingBox()]);
+  assert.ok(selectBox && refreshBox);
+  assert.ok(Math.abs(selectBox.y + selectBox.height / 2 - refreshBox.y - refreshBox.height / 2) < 1);
+  await source.press('Enter');
+  await page.getByRole('option', { name: 'WMTS GetCapabilities' }).waitFor();
+  await page.keyboard.press('Escape');
+}
+
+async function chooseOption(trigger, option) {
+  await trigger.click();
+  const popup = page.locator('[role="listbox"][data-state="open"]');
+  if (typeof option === 'string') {
+    await popup.locator(`[role="option"][data-value="${option}"]`).click();
+  } else {
+    await popup.getByRole('option', { name: option.label, exact: true }).click();
+  }
 }
 
 function browserView(body) {

@@ -97,7 +97,7 @@ async function drain(s: Awaited<ReturnType<typeof setup>>, cam = camera(5000), l
 }
 function compile(material: THREE.Material) {
   type ShaderUniforms = Record<string, { value: unknown }> & {
-    cubeLayers: { value: Array<{ asIs: number; enabled: number; opacity: number }> };
+    cubeLayers: { value: Array<{ asIs: number; enabled: number; opacity: number; nearest: number }> };
   };
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} as ShaderUniforms };
   material.onBeforeCompile(shader as never, undefined as never); return shader;
@@ -396,12 +396,17 @@ describe('CubeImageryLayer paged imagery', () => {
     const prior = l.sampleAt(southPole).find(x => x.id === 'b');
     const priorRequests = l.imageryLayers.find(x => x.id === 'b')!.requests;
     expect(l.setLayerVisible('b',false)).toBe(true);tick();expect(l.sampleAt(southPole).find(x=>x.id==='b')?.enabled).toBe(0);
+    const requestsBeforeInterpolation = l.stats.requests;
+    expect(l.setLayerInterpolation('a', 'nearest')).toBe(true);
     l.setLayerOpacity('a',.25);l.moveLayer('c',1);tick();
     expect(l.sampleAt(southPole).map(x=>x.id)).toEqual(['base','c','a','b']);
     expect(l.sampleAt(southPole).find(x=>x.id==='a')?.opacity).toBe(.25);
     expect(mesh.geometry).toBe(geometry);expect(mesh.material).toBe(material);
     const shader=compile(material as THREE.Material);expect(shader.fragmentShader).toContain('sampleValue.a * cubeLayer');
     expect(shader.uniforms.cubeLayers.value[2].opacity).toBe(.25);
+    expect(shader.uniforms.cubeLayers.value.slice(0, 3).map(slot => slot.nearest)).toEqual([0, 0, 1]);
+    expect(shader.fragmentShader).toContain('texelFetch(cubePages');
+    expect(l.stats.requests).toBe(requestsBeforeInterpolation);
     l.setLayerVisible('b', true);
     tick();
     expect(l.sampleAt(southPole).find(x => x.id === 'b')).toMatchObject({ enabled: 1, texture: prior?.texture });

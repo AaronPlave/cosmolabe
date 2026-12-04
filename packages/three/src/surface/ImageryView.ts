@@ -1,7 +1,7 @@
 import { Box3, Frustum, Matrix4, Quaternion, Vector3, type Camera } from 'three';
 import type { ImageryBounds, PlanetaryWmtsRegistration } from '@cosmolabe/control';
 import type { BodyMesh } from '../BodyMesh.js';
-import { cubeBlockOverlapsBounds } from '../CubeImageryLayer.js';
+import { cubeBlockBounds, overlapsCubeBlockBounds } from '../CubeImageryLayer.js';
 import { blockBoundingBox, boxBeyondHorizon, type ImageryAddress, type Vec3 } from './CubeImagery.js';
 import type { CubeFace } from './CubeSphere.js';
 
@@ -38,23 +38,32 @@ export function imageryInView(body: BodyMesh, camera: Camera, previous?: Imagery
     && sidePlanes.every((value, index) => Math.abs(value - previous.sidePlanes[index]) < 0.002)) return previous;
   const radiiRange = [innerRadius, outerRadius] as const;
   const box = new Box3();
-  // Refine only the blocks that could overlap the product. A budget shared
-  // across the entire view can leave unrelated coarse blocks marked visible.
-  const intersects = (address: ImageryAddress, bounds: ImageryBounds | null): boolean => {
-    if (!cubeBlockOverlapsBounds(address, bounds)) return false;
-    const corners = blockBoundingBox(address, radiiRange);
-    box.min.fromArray(corners.min);
-    box.max.fromArray(corners.max);
-    if (!frustum.intersectsBox(box) || boxBeyondHorizon(corners, eye, innerRadius)) return false;
-    if (address.level === depth) return true;
-    const { face, level, x, y } = address;
-    for (let i = 0; i < 4; i++) {
-      if (intersects({ face, level: level + 1, x: x * 2 + (i & 1), y: y * 2 + (i >> 1) }, bounds)) return true;
+  interface Block {
+    address: ImageryAddress;
+    bounds: ImageryBounds;
+    visible?: boolean;
+    children?: Block[];
+  }
+  const block = (address: ImageryAddress): Block => ({ address, bounds: cubeBlockBounds(address) });
+  const roots = faces.map(face => block({ face, level: 0, x: 0, y: 0 }));
+  // All products share geographic and visibility calculations for this pose.
+  // Still refine each candidate to the same depth, so an offscreen product
+  // cannot match a coarse block that merely contains some visible ground.
+  const intersects = (node: Block, bounds: ImageryBounds | null): boolean => {
+    if (node.visible === false || (bounds && !overlapsCubeBlockBounds(node.bounds, bounds))) return false;
+    const { face, level, x, y } = node.address;
+    if (node.visible === undefined) {
+      const corners = blockBoundingBox(node.address, radiiRange);
+      box.min.fromArray(corners.min);
+      box.max.fromArray(corners.max);
+      node.visible = frustum.intersectsBox(box) && !boxBeyondHorizon(corners, eye, innerRadius);
+      if (!node.visible) return false;
     }
-    return false;
+    if (level === depth) return true;
+    node.children ??= Array.from({ length: 4 }, (_, i) => block({ face, level: level + 1, x: x * 2 + (i & 1), y: y * 2 + (i >> 1) }));
+    return node.children.some(child => intersects(child, bounds));
   };
-  const matches = (bounds: ImageryBounds | null) =>
-    faces.some(face => intersects({ face, level: 0, x: 0, y: 0 }, bounds));
+  const matches = (bounds: ImageryBounds | null) => roots.some(root => intersects(root, bounds));
   if (!matches(null)) return null;
   // Geographic catalogs do not always distinguish geodetic and radial latitude.
   // Use the maximum ellipsoid latitude difference to keep borderline matches.

@@ -16,7 +16,7 @@ import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type Terrain
 import { geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSampler, type TerrainSamplerDiagnostics } from './TerrainSampler.js';
 import type { CubeCoverage } from './surface/CubeSphereGrids.js';
 import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
-import { classifyImageryCoverage, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
+import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
 import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
 import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
@@ -1602,6 +1602,12 @@ export class BodyMesh extends THREE.Object3D {
 
   setImageryLayerVisible(id: string, visible: boolean): boolean {
     const changed = this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
+    if (changed) this.imagerySettingsRevision++;
+    return changed;
+  }
+
+  setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
+    const changed = this.terrainManager?.setImageryLayerInterpolation(id, interpolation) ?? false;
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }
