@@ -104,6 +104,9 @@ function rememberKernelFrames(buffer: ArrayBuffer): void {
 let universe: Universe | null = null;
 let renderer: UniverseRenderer | null = null;
 let cacheWorker: SpiceCacheWorker | null = null;
+let cacheWorkerSynchronized = Promise.resolve(false);
+let cacheWorkerMissingDroppedKernels = false;
+let pendingUserKernelDrop = Promise.resolve();
 /**
  * How long the geometry worker may sit idle before it is released.
  *
@@ -451,6 +454,8 @@ function teardownScene(): void {
   resetMeasurementsForScene();
   cacheWorker?.dispose();
   cacheWorker = null;
+  cacheWorkerSynchronized = Promise.resolve(false);
+  cacheWorkerMissingDroppedKernels = false;
   geometryWorker?.dispose();
   geometryWorker = null;
 
@@ -560,6 +565,8 @@ async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> 
 function startSceneWorkers(): void {
   cacheWorker?.dispose();
   cacheWorker = null;
+  cacheWorkerSynchronized = Promise.resolve(false);
+  cacheWorkerMissingDroppedKernels = false;
   geometryWorker?.dispose();
   geometryWorker = null;
   if (TEST_MODE || workerKernels(furnished).length === 0) return;
@@ -567,10 +574,11 @@ function startSceneWorkers(): void {
   try {
     cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker(), hooks.cspiceWasmUrl);
     const worker = cacheWorker;
-    void currentWorkerKernels()
+    cacheWorkerSynchronized = currentWorkerKernels()
       .then((sources) => worker.loadKernels(sources))
-      .catch((err) => {
+      .then(() => true, (err) => {
         console.warn('[Cosmolabe] Cache worker kernel loading failed:', err);
+        return false;
       });
     // Lazy: nothing is spawned until a search actually runs, and the same
     // kernel list is replayed whenever the geometry worker is rebuilt after a
@@ -1012,6 +1020,13 @@ function collectDataRefs(
   for (const value of Object.values(obj)) collectDataRefs(value, baseUrl, out);
 }
 
+/** Keep worker appends ordered with the live pool even when drops overlap. */
+function furnishUserKernels(files: File[], signal: AbortSignal): Promise<void> {
+  const load = pendingUserKernelDrop.then(() => applyUserKernels(files, signal));
+  pendingUserKernelDrop = load.catch(() => {});
+  return load;
+}
+
 /**
  * Furnish kernels the user dropped onto the scene that is already up.
  *
@@ -1030,8 +1045,12 @@ function collectDataRefs(
  * still remembered, so the next scene load -- which builds its plan with the
  * last of a repeated name -- puts it in, unless that scene claims the name too.
  */
-async function furnishUserKernels(files: File[]): Promise<void> {
-  const s = await ensureSpice();
+async function applyUserKernels(files: File[], signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  const s = await ensureSpice(signal);
+  const scene = universe;
+  const sceneRenderer = renderer;
+  const current = () => spice === s && universe === scene && renderer === sceneRenderer;
   const added: FurnishedKernel[] = [];
 
   for (let i = 0; i < files.length; i++) {
@@ -1050,7 +1069,9 @@ async function furnishUserKernels(files: File[]): Promise<void> {
     }
     try {
       const buffer = await file.arrayBuffer();
+      if (!current()) return;
       await s.furnish({ type: 'buffer', data: buffer, filename: file.name });
+      if (!current()) return;
       rememberKernelFrames(buffer);
     } catch (err) {
       console.warn(`[Cosmolabe] Failed to furnish ${file.name}:`, err);
@@ -1060,14 +1081,13 @@ async function furnishUserKernels(files: File[]): Promise<void> {
     furnished.push(entry);
     added.push(entry);
     userKernelSources.push(source);
+    scene?.invalidateKernelPool();
+    setKernelCount(s.totalLoaded());
   }
 
-  setKernelCount(s.totalLoaded());
-  // A dropped FK can define a frame the scene already asked SPICE about and
-  // was told it did not know; the registry caches that answer until told
-  // the kernel pool changed.
-  if (added.length > 0) universe?.frames.invalidate();
-  await syncWorkersWithDroppedKernels(added);
+  if (added.length === 0 || !current()) return;
+  const workerReady = await syncWorkersWithDroppedKernels(added);
+  if (current()) sceneRenderer?.rebuildTrajectoryCaches(workerReady);
 }
 
 /**
@@ -1078,9 +1098,13 @@ async function furnishUserKernels(files: File[]): Promise<void> {
  * whole list. The append is awaited so a caller that goes on to build a
  * trajectory is not racing a half-furnished worker.
  */
-async function syncWorkersWithDroppedKernels(added: readonly FurnishedKernel[]): Promise<void> {
+async function syncWorkersWithDroppedKernels(added: readonly FurnishedKernel[]): Promise<boolean> {
   const forWorkers = workerKernels(added);
-  if (forWorkers.length === 0) return;
+  const worker = cacheWorker;
+  // FK/CK files are excluded from worker pools and may alter the frame a
+  // trajectory uses. Continue baking on the main thread after such a drop.
+  if (forWorkers.length !== added.length) cacheWorkerMissingDroppedKernels = true;
+  if (forWorkers.length === 0) return false;
 
   // Rebuilt rather than appended to: it holds nothing between searches, and its
   // next one re-reads `currentWorkerKernels`, which now includes these.
@@ -1095,20 +1119,27 @@ async function syncWorkersWithDroppedKernels(added: readonly FurnishedKernel[]):
     });
   }
 
-  if (!cacheWorker) return;
-  try {
-    await cacheWorker.loadKernels(
-      await Promise.all(
-        forWorkers.map(async ({ source }) =>
-          'url' in source
-            ? source.url
-            : { name: source.file.name, data: await source.file.arrayBuffer() },
+  if (!worker) return false;
+  const ready = cacheWorkerSynchronized;
+  cacheWorkerSynchronized = (async () => {
+    if (!await ready || cacheWorker !== worker) return false;
+    try {
+      await worker.loadKernels(
+        await Promise.all(
+          forWorkers.map(async ({ source }) =>
+            'url' in source
+              ? source.url
+              : { name: source.file.name, data: await source.file.arrayBuffer() },
+          ),
         ),
-      ),
-    );
-  } catch (err) {
-    console.warn('[Cosmolabe] Cache worker did not take the dropped kernels:', err);
-  }
+      );
+      return true;
+    } catch (err) {
+      console.warn('[Cosmolabe] Cache worker did not take the dropped kernels:', err);
+      return false;
+    }
+  })();
+  return await cacheWorkerSynchronized && !cacheWorkerMissingDroppedKernels;
 }
 
 /** Handle dropped files */
@@ -1181,7 +1212,7 @@ export async function handleFileList(canvas: HTMLCanvasElement, files: File[]) {
       // built afterwards, because a file someone dragged in by hand disappearing
       // on a catalog switch they made for other reasons is not what they asked
       // for. Clearing them means reloading the page.
-      await furnishUserKernels(kernelFiles);
+      await furnishUserKernels(kernelFiles, geographicController.signal);
       geographicController.signal.throwIfAborted();
     }
 

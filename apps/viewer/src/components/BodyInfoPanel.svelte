@@ -33,9 +33,9 @@
     return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.terrainFrameAvailability : null;
   });
 
-  // Compute live distance from camera (re-derives each frame via vs.et)
+  // Camera and mesh positions can change while the clock is paused.
   let distance = $derived.by(() => {
-    void vs.et; // trigger reactivity each frame
+    void vs.frameTick;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -94,6 +94,14 @@
     if (!bm || !bm.body.parentName) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
     const parentBm = r.getBodyMesh(bm.body.parentName);
     if (!parentBm) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
+    // The mesh keeps its last drawn position when state is missing, so
+    // measuring it would report a height the body does not have now.
+    const parentBmName = bm.body.parentName;
+    const u = getUniverse();
+    if (u && (!u.stateAvailability(vs.selectedBodyName, vs.et).position.available
+      || !u.stateAvailability(parentBmName, vs.et).position.available)) {
+      return { aboveTerrain: null, aboveRef: null, parentBmName };
+    }
     const dist = bm.position.distanceTo(parentBm.position) / r.scaleFactor;
     // Compute the subpoint latitude on the parent body so radii (sphere or
     // oblate) work correctly for both readouts.
@@ -119,12 +127,20 @@
         aboveTerrain = terrainPosition.heightKm - sample.elevationKm;
       }
     }
-    return { aboveTerrain, aboveRef, parentBmName: bm.body.parentName };
+    return { aboveTerrain, aboveRef, parentBmName };
+  });
+
+  let selectedStateAvailability = $derived.by(() => {
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
+    const u = getUniverse();
+    const name = vs.selectedBodyName;
+    return name && u?.getBody(name) ? u.stateAvailability(name, vs.et) : null;
   });
 
   // Compute live state vector
   let stateInfo = $derived.by(() => {
-    void vs.et;
+    if (!selectedStateAvailability?.position.available) return null;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -146,12 +162,11 @@
    * the scene draws from, so the panel says why the model or marker is absent.
    */
   let stateStatus = $derived.by(() => {
-    void vs.et;
+    const s = selectedStateAvailability;
     const u = getUniverse();
     const name = vs.selectedBodyName;
     const body = name ? u?.getBody(name) : undefined;
-    if (!u || !name || !body) return null;
-    const s = u.stateAvailability(name, vs.et);
+    if (!s || !body) return null;
     const aware = !!body.trajectory.availabilityAt || !!body.rotation?.availabilityAt;
     if (!aware && s.position.available && s.attitude?.available !== false) return null;
     return s;
@@ -165,7 +180,8 @@
 
   // SPE angle (Sun-Probe-Earth) — comm geometry, independent of target body
   let speAngle = $derived.by(() => {
-    void vs.et;
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     try {
@@ -195,7 +211,8 @@
 
   // Collect plugin info sections for the selected body
   let pluginSections = $derived.by((): ResolvedSection[] => {
-    void vs.et;
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return [];
     const bm = r.getBodyMesh(vs.selectedBodyName);

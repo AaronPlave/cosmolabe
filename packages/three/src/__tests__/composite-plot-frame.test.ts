@@ -21,7 +21,7 @@ function fixture(frame: string, plot?: { frame: string }) {
       trajectory: { type: 'FixedPoint', position: [1, 2, 3] } }] }] }] });
   const lines = new Map<string, TrajectoryLine>(), frames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
   const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
-    universe: u, trajectoryLines: lines, trajectoryPlotFrames: frames, scene: new THREE.Scene(),
+    universe: u, trajectoryLines: lines, trajectoryPlotFrames: frames, trajectoryCacheBuilders: new Map(), scene: new THREE.Scene(),
   }) as { buildCompositeTrajectoryLines(body: Body, trajectory: CompositeTrajectory): void };
   const body = u.getBody('Probe')!;
   renderer.buildCompositeTrajectoryLines(body, body.trajectory as CompositeTrajectory);
@@ -44,7 +44,7 @@ describe('composite trajectory plot frame defaults', () => {
     u.loadCatalog(JSON.parse(readFileSync(new URL('../../../../apps/viewer/test-catalogs/moonfall-shackleton.json', import.meta.url), 'utf8')));
     const lines = new Map<string, TrajectoryLine>(), frames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
     const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
-      universe: u, trajectoryLines: lines, trajectoryPlotFrames: frames, scene: new THREE.Scene(),
+      universe: u, trajectoryLines: lines, trajectoryPlotFrames: frames, trajectoryCacheBuilders: new Map(), scene: new THREE.Scene(),
     }) as { buildCompositeTrajectoryLines(body: Body, trajectory: CompositeTrajectory): void };
     for (const name of ['Polaris-A', 'Polaris-B', 'Polaris-C', 'Polaris-D']) {
       const body = u.getBody(name)!, composite = body.trajectory as CompositeTrajectory;

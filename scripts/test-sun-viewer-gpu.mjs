@@ -164,7 +164,11 @@ try {
       -radius*1.4,0,z-radius-1000, 0,0,z-radius-1000,
       0,0,z+radius+1000, radius*1.4,0,z+radius+1000],3));
     line.geometry.setAttribute('color', new THREE.Float32BufferAttribute([0,0,1, 0,0,1, 0,0,1, 0,0,1],3));
-    line.geometry.setDrawRange(0,4);
+    // Production trails draw one geometry group per run of available state.
+    // Two runs here: the front segment and the one behind the Sun, so the
+    // grouped path is what both depth assertions exercise.
+    trajectory.setTrailRuns([0,2],4);
+    if (line.geometry.groups.length !== 2) throw new Error('trail runs did not become geometry groups');
     trajectory.traverse(o => o.layers.set(2)); v.scene.add(trajectory);
     const withLine = read();
     const changed = (image, left, right, bottom, top) => {
@@ -334,6 +338,68 @@ try {
   for(const view of ['front','back']) titan[0][view].forEach((v,i)=>
     assert.ok(Math.abs(v-titan[1][view][i])<3,'shared exposure must preserve outer-system haze presentation'));
   assert.ok(titan[0].irradiance/titan[1].irradiance>80,'physical irradiance must still dim with distance');
+  const points = await page.evaluate(async () => {
+    const { Universe, UniverseRenderer } = await import('/bundle.js');
+    const u = new Universe();
+    u.loadCatalog({ name: 'Point geometry reference', items: [
+      { name: 'Test Point', trajectory: { type: 'FixedPoint', position: [0, 0, 0] }, geometry: { type: 'Point' } },
+      { name: 'Overlapping label', trajectory: { type: 'FixedPoint', position: [30, 0, 0] }, geometry: { type: 'Point' } },
+      { name: 'Occluder', class: 'planet', trajectory: { type: 'FixedPoint', position: [125, 0, -300] },
+        geometry: { type: 'Globe', radius: 75 }, label: { visible: false } },
+      { name: 'Occluded Point', trajectory: { type: 'FixedPoint', position: [125, 0, -400] },
+        geometry: { type: 'Point' }, label: { visible: false } },
+    ] });
+    const viewer = new UniverseRenderer(document.querySelector('canvas'), u, {
+      scaleFactor: 0.001, minBodyPixels: 0, showStars: false, showTrajectories: false,
+    });
+    const name = 'Test Point';
+    viewer.timeController.pause();
+    viewer.cameraController.controls.enableDamping = false;
+    viewer.cameraController.controls.target.set(0, 0, 0);
+    viewer.camera.position.set(0, 0, 1.2);
+    viewer.camera.up.set(0, 1, 0);
+    viewer.camera.lookAt(0, 0, 0);
+    viewer.camera.updateMatrixWorld(true);
+
+    const settle = () => { for (let i = 0; i < 36; i++) viewer.renderFrame(); };
+    const sample = () => {
+      const gl = viewer.renderer.getContext();
+      const rgb = new Uint8Array(4);
+      gl.readPixels(gl.drawingBufferWidth / 2, gl.drawingBufferHeight / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgb);
+      const canvas = viewer.renderer.domElement;
+      return {
+        brightness: rgb[0],
+        pick: viewer.pickBody(canvas.clientWidth / 2, canvas.clientHeight / 2, false, 0),
+        label: viewer.labelManager.getLabelState(name),
+      };
+    };
+    viewer.setLabelPinned('Overlapping label', true);
+    settle();
+    const crowded = sample();
+    const competitor = viewer.labelManager.getLabelState('Overlapping label');
+    viewer.setLabelsVisible(false);
+    viewer.setPositionGlyphsEnabled(false);
+    settle();
+    const disabled = sample();
+    const occluded = viewer.getPositionGlyphReadout().find(e => e.name === 'Occluded Point');
+    viewer.setBodyVisible(name, false);
+    settle();
+    const hidden = sample();
+    viewer.dispose();
+    return { crowded, competitor, disabled, occluded, hidden };
+  });
+  assert.ok(points.competitor.legible && points.crowded.label.enabled && !points.crowded.label.legible,
+    `the crowded scene must cull the Point label: ${JSON.stringify(points)}`);
+  assert.equal(points.disabled.label.enabled, false);
+  for (const phase of ['crowded', 'disabled']) {
+    assert.ok(points[phase].brightness - points.hidden.brightness > 100,
+      `Point geometry draws in the ${phase} case: ${JSON.stringify(points)}`);
+    assert.equal(points[phase].pick, 'Test Point');
+  }
+  assert.equal(points.occluded?.occluded, true, 'Point behind a globe remains occluded with labels off');
+  assert.equal(points.occluded?.footprintPx, 0);
+  assert.notEqual(points.hidden.pick, 'Test Point', 'a hidden Point is not pickable');
+  console.log('Point geometry GPU regression passed.');
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log('Production solar/atmosphere/surface-tile GPU integration passed.');
 } finally { await browser.close(); }

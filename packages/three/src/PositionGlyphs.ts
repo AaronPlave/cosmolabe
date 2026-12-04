@@ -87,6 +87,8 @@ export function ringWeight(extentPx: number, natural = false): number {
  * bodies are natural only when they are globes.
  */
 export function isNaturalBody(bm: Pick<BodyMesh, 'body'>): boolean {
+  // A Point has no disk to draw at real scale, whatever its class.
+  if (bm.body.geometryType === 'Point') return false;
   switch (bm.body.classification) {
     case 'planet': case 'moon': case 'asteroid': case 'comet': case 'dwarf-planet': case 'dwarf_planet':
       return true;
@@ -105,6 +107,7 @@ export function isNaturalBody(bm: Pick<BodyMesh, 'body'>): boolean {
 export function wantsGlyph(bm: Pick<BodyMesh, 'body' | 'sunVisual'>, hasCustomVisual: boolean): boolean {
   if (hasCustomVisual || bm.sunVisual) return false;
   const body = bm.body;
+  if (body.geometryType === 'Point') return true;
   if (body.geometryType === 'Sensor' || body.geometryType === 'Rings') return false;
   switch (body.classification) {
     case 'star':
@@ -114,6 +117,14 @@ export function wantsGlyph(bm: Pick<BodyMesh, 'body' | 'sunVisual'>, hasCustomVi
     default:
       return true;
   }
+}
+
+/**
+ * Whether a body draws a glyph this frame. A Point keeps its glyph with glyphs
+ * turned off: it has no physical shape to fall back on.
+ */
+export function glyphDrawn(bm: Pick<BodyMesh, 'body' | 'sunVisual'>, glyphsEnabled: boolean, hasCustomVisual: boolean): boolean {
+  return (glyphsEnabled || bm.body.geometryType === 'Point') && wantsGlyph(bm, hasCustomVisual);
 }
 
 /**
@@ -219,9 +230,8 @@ export interface PositionGlyphReadout {
   /** Whether the anchor lies inside the canvas. */
   onScreen: boolean;
   /**
-   * Whole-glyph visibility, 0..1: the label-coordinated LOD decision, anchor
-   * occlusion by bodies and terrain, all eased. Dot and ring share it, so a
-   * glyph is drawn whole or not at all.
+   * Whole-glyph visibility, 0..1, including anchor occlusion and the label
+   * layout decision for optional markers. Dot and ring share the same fade.
    */
   visibility: number;
   /** The anchor is hidden behind a nearer body or terrain (glyph is not pickable). */
@@ -244,8 +254,7 @@ export interface PositionGlyphContext {
    * The stable label decision for a body (null if it has no label). Ordinary
    * entities get a glyph only while their label is legible, so a marker never
    * outlives the label that explains it; selected/tracked entities do not need one.
-   * If the user turned labels off (globally or for this body) every marker for it is
-   * off too, selected/tracked included: `enabled: false`.
+   * The label switch also controls these markers. Geometry Points are independent.
    */
   labelState: (name: string) => { legible: boolean; occlusion: number; enabled: boolean } | null;
   /** Shared anchor visibility, including for entities without a label. */
@@ -405,31 +414,25 @@ export class PositionGlyphs {
       // marker in ordinary view. Only a selected/tracked one gets a hollow ring
       // (an annotation, never a filled point), while its real disk is too small to
       // mark the position itself.
+      const point = bm.body.geometryType === 'Point';
       const natural = isNaturalBody(bm);
       if (natural && ring === 'none') {
         if (existing) this.hide(existing);
         continue;
       }
 
-      const extent = PositionGlyphs.extentPx(bm, camera, ctx.viewport);
+      const extent = point ? 0 : PositionGlyphs.extentPx(bm, camera, ctx.viewport);
       const weight = natural ? ringWeight(extent, true) : glyphWeight(extent);
       if (weight <= 0) {
         if (existing) this.hide(existing);
         continue;
       }
 
-      // LOD policy. A glyph is a navigation symbol tied to its label: ordinary
-      // entities show one only while their label is deliberately shown (a stable,
-      // hysteretic decision made by the label manager), so no unexplained marker
-      // is left behind at far zoom. Selected/tracked entities always keep their
-      // locator (their label is pinned by the label manager) — unless the user turned
-      // labels off, which turns the whole glyph off.
+      // A Point's glyph is its geometry. Other glyphs follow the label's
+      // stable visibility decision, with a locator for selected/tracked bodies.
       const label = ctx.labelState(name);
-      const focus = ring !== 'none';
-      // Labels turned off by the user (the global switch or this body's own label)
-      // turn off every annotation tied to them, the selected/tracked locator included.
-      const labelsOn = label ? label.enabled : true;
-      const wantVis = labelsOn && (focus || label?.legible) ? 1 : 0;
+      const labelAllowsGlyph = (label?.enabled ?? true) && (ring !== 'none' || label?.legible);
+      const wantVis = point || labelAllowsGlyph ? 1 : 0;
       let entry = existing;
       if (!entry && wantVis === 0) continue;
       entry = entry ?? this.entryFor(name, textures);
@@ -510,7 +513,7 @@ export class PositionGlyphs {
    * click on the point itself selects the entity just like its label does.
    * A glyph whose anchor is occluded (and so is not drawn) is never a hit.
    */
-  pickNearest(screenX: number, screenY: number, slopPx: number): string | null {
+  pickNearest(screenX: number, screenY: number, slopPx: number, accept?: (name: string) => boolean): string | null {
     let best: string | null = null;
     let bestD = slopPx * slopPx;
     for (const [name, entry] of this.entries) {
@@ -519,7 +522,7 @@ export class PositionGlyphs {
       const dx = r.anchor.x - screenX;
       const dy = r.anchor.y - screenY;
       const d2 = dx * dx + dy * dy;
-      if (d2 <= bestD) { bestD = d2; best = name; }
+      if (d2 <= bestD && (!accept || accept(name))) { bestD = d2; best = name; }
     }
     return best;
   }
