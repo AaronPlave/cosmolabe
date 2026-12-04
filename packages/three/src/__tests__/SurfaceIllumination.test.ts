@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   LIGHTING_MODES, aimSunLight, applyLightingMode, combineImageryIllumination, createSurfaceAsIsUniforms, declareSurfaceAsIs,
   directTerm, imageryAsIsWeight, incidenceCosine, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader,
-  isPhysicallyRelit, pickIlluminationReceiver, solarGeometryAt, sunDirectionAt,
+  NIGHT_AS_IS, isImageryIllumination, isPhysicallyRelit, pickIlluminationReceiver, solarGeometryAt, sunDirectionAt,
 } from '../SurfaceIllumination.js';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -21,6 +21,20 @@ describe('imagery illumination provenance (#204)', () => {
     expect(combineImageryIllumination(['baked', 'unknown'])).toBe('mixed');
     expect(combineImageryIllumination(['unknown', undefined])).toBe('unknown');
     expect(combineImageryIllumination(['bogus' as never])).toBe('unknown');
+  });
+
+  it('leaves night layers out of the summary, so they never make a stack read as baked', () => {
+    expect(combineImageryIllumination(['reflectance', 'night'])).toBe('reflectance');
+    expect(combineImageryIllumination(['baked', 'night'])).toBe('baked');
+    expect(combineImageryIllumination(['night'])).toBe('unknown');
+    expect(isImageryIllumination('night')).toBe(true);
+    expect(isImageryIllumination('day')).toBe(false);
+  });
+
+  it('never relights a night layer, in any mode', () => {
+    for (const mode of ['natural', 'shadow', 'flood'] as const) {
+      for (const lighting of ['original', 'simulated'] as const) expect(imageryAsIsWeight('night', mode, lighting)).toBe(NIGHT_AS_IS);
+    }
   });
 
   it('weights only baked sources as shown as-is; reflectance and legacy unknown are relit', () => {
@@ -56,7 +70,8 @@ describe('imagery illumination provenance (#204)', () => {
     expect(shader.fragmentShader).toContain('uniform float uSurfaceAsIs;');
     expect(shader.fragmentShader).toContain('surfaceAsIs = uSurfaceAsIs;'); // each fragment starts at the uncovered weight
     expect(shader.fragmentShader).toContain('diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate');
-    expect(shader.fragmentShader).toContain('totalDiffuse * (1.0 - surfaceBakedShare)'); // relit share lit, baked share as-is
+    expect(shader.fragmentShader).toContain('totalDiffuse * (1.0 - surfaceBakedShare - surfaceNightShare)'); // relit share lit, the rest as-is
+    expect(shader.fragmentShader).toContain('diffuseColor.rgb * surfaceNightShare +'); // night share as-is, never gated
     // A later injection that replaces the same token still lands after ours.
     const later = shader.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= eclipse();\n#include <opaque_fragment>');
     expect(later.indexOf('surfaceBakedShare * surfaceBakedGate;')).toBeLessThan(later.indexOf('eclipse()'));
@@ -114,6 +129,11 @@ describe('ImageOverlayPlugin overlay compositor hook (#204)', () => {
     expect(premultiplied).toBeGreaterThan(0);
     expect(weight).toBeGreaterThan(premultiplied);
     expect(weight).toBeLessThan(blend);
+    // A night layer is faded by the Sun's elevation before it is weighted or blended.
+    const fade = shader.fragmentShader.indexOf('tint *= surfaceNightShown( layerInfo[ i ].asIs );');
+    expect(fade).toBeGreaterThan(premultiplied);
+    expect(fade).toBeLessThan(weight);
+    expect(shader.fragmentShader.indexOf('float surfaceNightShown(')).toBeLessThan(shader.fragmentShader.indexOf('void main()'));
     expect(shader.fragmentShader).toContain('float surfaceAsIs;');
     // Idempotent.
     const once = shader.fragmentShader;
