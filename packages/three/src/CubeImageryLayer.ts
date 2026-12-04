@@ -185,7 +185,7 @@ interface SourceUniforms {
   root: number; enabled: number; srgb: number;
   fallback: Int32Array;
   opacity: number; nearest: number; bounded: number; bounds: THREE.Vector4; tint: THREE.Color;
-  /** 1 when this source's pixels carry their own lighting and are shown as-is (#204). */
+  /** 1 when this source's pixels carry their own lighting and are shown as-is, `NIGHT_AS_IS` for a night-side-only layer (#204). */
   asIs: number;
 }
 interface Uniforms {
@@ -345,6 +345,7 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
           bool longitude = b.x <= b.z ? lonLat.x >= b.x && lonLat.x <= b.z : lonLat.x >= b.x || lonLat.x <= b.z;
           if (!longitude || lonLat.y < b.y || lonLat.y > b.w) alpha = 0.0;
         }
+        alpha *= surfaceNightShown(layer.asIs);
         vec3 color = (layer.srgb > 0.5 ? cubeImagerySrgbToLinear(sampleValue.rgb) : sampleValue.rgb) * layer.tint;
         // Each source lights (or not) by its own provenance, weighted by its coverage.
         surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layer.asIs, alpha);

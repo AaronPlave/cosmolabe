@@ -39,6 +39,8 @@ export interface TerrainImageryConfig {
    *    relit, so it is not double-lit and its source albedo is not misrepresented.
    *  - `'unknown'` (default when omitted): legacy path, relit as before and not
    *    asserted to be physically relightable.
+   *  - `'night'`: emitted light such as city lights; drawn as-is on the night
+   *    side only, fading in across the terminator. Use it on an overlay.
    *
    *  Applied per pixel, weighted by the layer's own alpha: a baked overlay is shown
    *  as-is inside its footprint, and the layers beneath it keep their own behaviour
@@ -782,7 +784,8 @@ export class TerrainManager {
   private refreshIllumination(): void {
     // A bare height mesh has no measured colour; preserve its shared Flood material.
     const uncovered = this.isImageryOnly ? this.layers[0]?.illumination : this.config.illumination;
-    this.asIs.surfaceAsIs.value = imageryAsIsWeight(uncovered, this.lightingMode, this.imageryLightingMode);
+    // A night base has nothing beneath it to fade to, so it is shown as-is like a baked one.
+    this.asIs.surfaceAsIs.value = Math.min(1, imageryAsIsWeight(uncovered, this.lightingMode, this.imageryLightingMode));
   }
 
   /**
