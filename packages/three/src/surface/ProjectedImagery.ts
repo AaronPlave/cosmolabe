@@ -1,3 +1,4 @@
+import type { ImageryInterpolation } from '../ImageryLayers.js';
 import { cubeFaceBasis, cubeTileAt } from './CubeSphere.js';
 import { blockBoundingSphere, parseImageryAddress, texelCenterDirection, type ImageryAddress, type Vec3 } from './CubeImagery.js';
 
@@ -277,7 +278,7 @@ export interface ReprojectionPlan {
   ly: Float64Array;
   /** A pole lies within two texels of the tile: compute every sub-sample exactly. */
   exact: boolean;
-  /** Source tiles needed by bilinear sampling. */
+  /** Source tiles needed by the selected sampling mode. */
   tiles: Array<{ key: SourceTileKey; col: number; row: number }>;
   /** The matrix the texel size asked for, before the read budget coarsened it. */
   wantedMatrix: number;
@@ -293,6 +294,7 @@ export interface PlanOptions {
   maxSourcePixels?: number;
   /** Cap on sub-samples per texel side. Default 4. */
   maxSamples?: number;
+  interpolation?: ImageryInterpolation;
 }
 
 function texelLonLat(grid: ProjectedSourceGrid, a: ImageryAddress, column: number, row: number, opts: PlanOptions): [number, number] {
@@ -333,11 +335,11 @@ export function chooseMatrix(grid: ProjectedSourceGrid, a: ImageryAddress, opts:
  */
 export function planReprojection(grid: ProjectedSourceGrid, a: ImageryAddress, opts: PlanOptions): ReprojectionPlan {
   const span = opts.tileSize + 2 * opts.gutter;
-  const maxSamples = opts.maxSamples ?? 4;
+  const maxSamples = opts.interpolation === 'nearest' ? 1 : opts.maxSamples ?? 4;
   const wantedMatrix = chooseMatrix(grid, a, opts);
   let m = affordableMatrix(grid, a, opts, wantedMatrix);
   // The estimate picks a starting matrix; the planned tile list is the authority.
-  // Nothing is requested unless the actual bilinear read fits the budget.
+  // Nothing is requested unless the actual sampling read fits the budget.
   while (m !== null) {
     const plan = planAt(grid, a, opts, grid.matrices[m], span, maxSamples, wantedMatrix);
     if (plan.tiles.length <= maxTilesFor(plan.matrix, opts)) return plan;
@@ -419,8 +421,10 @@ function planAt(grid: ProjectedSourceGrid, a: ImageryAddress, opts: PlanOptions,
   // which the GPU's mipmaps also absorb); beyond that, a box filter.
   const samplesX = Math.max(1, Math.min(maxSamples, Math.ceil(ratioX - 0.5)));
   const samplesY = Math.max(1, Math.min(maxSamples, Math.ceil(ratioY - 0.5)));
-  // Corner lattice, in one tight loop: face point → lon/lat → projected → pixel.
-  const n = span + 1, lx = new Float64Array(n * n), ly = new Float64Array(n * n);
+  // Nearest uses each texel centre's exact location so it can't choose the
+  // wrong category near a source pixel edge due to lattice interpolation.
+  const nearest = opts.interpolation === 'nearest';
+  const n = nearest ? 0 : span + 1, lx = new Float64Array(n * n), ly = new Float64Array(n * n);
   const [N, U, V] = cubeFaceBasis(a.face), size = 2 / 2 ** a.level, u0 = -1 + a.x * size, v1 = -1 + (a.y + 1) * size, step = size / T;
   const geodetic = grid.latitudeConvention === 'geodetic' && opts.ellipsoid && opts.ellipsoid[0] !== opts.ellipsoid[1];
   const ratio = geodetic ? (opts.ellipsoid![0] ** 2) / (opts.ellipsoid![1] ** 2) : 1;
@@ -443,8 +447,8 @@ function planAt(grid: ProjectedSourceGrid, a: ImageryAddress, opts: PlanOptions,
     }
   }
   // Exact sampling when a pole lies within two texels of the tile (gutters included).
-  let exact = false;
-  for (const pole of [[0, 0, 1], [0, 0, -1]] as Vec3[]) {
+  let exact = nearest;
+  if (!nearest) for (const pole of [[0, 0, 1], [0, 0, -1]] as Vec3[]) {
     const scale = pole[0] * N[0] + pole[1] * N[1] + pole[2] * N[2];
     if (scale <= 0) continue;
     const pu = (pole[0] * U[0] + pole[1] * U[1] + pole[2] * U[2]) / scale, pv = (pole[0] * V[0] + pole[1] * V[1] + pole[2] * V[2]) / scale;
@@ -469,12 +473,19 @@ function planAt(grid: ProjectedSourceGrid, a: ImageryAddress, opts: PlanOptions,
     const fx = Math.floor(x - 0.5), fy = Math.floor(y - 0.5);
     add(fx, fy); add(fx + 1, fy); add(fx, fy + 1); add(fx + 1, fy + 1);
   };
-  // Corners suffice outside exact mode: a texel spans less than a source tile, so the
-  // bilinear neighbours of any interior point lie among its corners' neighbours.
-  for (let k = 0; k < lx.length; k++) visit(lx[k], ly[k]);
   const sub = (i: number, j: number, fi: number, fj: number) => samplePosition(plan, i, j, fi, fj, wrap);
-  if (exact) for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
-    for (let sj = 0; sj < samplesY; sj++) for (let si = 0; si < samplesX; si++) { const p = sub(i, j, (si + 0.5) / samplesX, (sj + 0.5) / samplesY); visit(p[0], p[1]); }
+  if (nearest) {
+    for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
+      const [x, y] = sub(i, j, 0.5, 0.5);
+      if (Number.isFinite(x + y)) add(Math.floor(x), Math.floor(y));
+    }
+  } else {
+    // A texel spans less than a source tile outside exact mode, so its
+    // bilinear neighbours lie among those of its corners.
+    for (let k = 0; k < lx.length; k++) visit(lx[k], ly[k]);
+    if (exact) for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
+      for (let sj = 0; sj < samplesY; sj++) for (let si = 0; si < samplesX; si++) { const p = sub(i, j, (si + 0.5) / samplesX, (sj + 0.5) / samplesY); visit(p[0], p[1]); }
+    }
   }
   plan.tiles = [...seen].map(key => { const col = key % matrix.cols, row = (key - col) / matrix.cols; return { key: sourceTileKey(matrix.index, col, row), col, row }; });
   return plan;
@@ -597,6 +608,21 @@ function resampleRows(plan: ReprojectionPlan, tile: (col: number, row: number) =
     r += d[o] * a; gr += d[o + 1] * a; b += d[o + 2] * a; al += a;
     return true;
   };
+  if (plan.options.interpolation === 'nearest') {
+    for (let j = rowStart; j < rowEnd; j++) for (let i = 0; i < span; i++) {
+      const [x, y] = samplePosition(plan, i, j, 0.5, 0.5, wrap);
+      if (!Number.isFinite(x + y) || (limits && (x < limits.minCol * tw || x >= (limits.maxCol + 1) * tw
+        || y < limits.minRow * th || y >= (limits.maxRow + 1) * th))) continue;
+      r = gr = b = al = 0;
+      if (!read(Math.floor(x), Math.floor(y), 1) || !al) continue;
+      const o = ((span - 1 - j) * span + i) * 4;
+      out[o] = Math.round(r / al);
+      out[o + 1] = Math.round(gr / al);
+      out[o + 2] = Math.round(b / al);
+      out[o + 3] = al;
+    }
+    return;
+  }
   const per = samplesX * samplesY;
   for (let j = rowStart; j < rowEnd; j++) {
     const outRow = span - 1 - j;
@@ -669,7 +695,7 @@ export function containingSourceTile(coarse: SourceMatrix, matrix: SourceMatrix,
  * it (see `containingSourceTile`), bilinearly upsampled to the child's declared
  * size. Marked degraded by the caller; never counted as native.
  */
-export function upsampleFromParent(parent: DecodedSourceTile, parentMatrix: SourceMatrix, pc: number, pr: number, matrix: SourceMatrix, col: number, row: number): DecodedSourceTile {
+export function upsampleFromParent(parent: DecodedSourceTile, parentMatrix: SourceMatrix, pc: number, pr: number, matrix: SourceMatrix, col: number, row: number, interpolation: ImageryInterpolation = 'smooth'): DecodedSourceTile {
   const w = matrix.tileWidth, h = matrix.tileHeight, data = new Uint8ClampedArray(w * h * 4);
   if (!parent.data) return { width: w, height: h, data: null };
   const sx = parent.width / parentMatrix.tileWidth, sy = parent.height / parentMatrix.tileHeight;
@@ -679,6 +705,13 @@ export function upsampleFromParent(parent: DecodedSourceTile, parentMatrix: Sour
     const fx = ((X - parentMatrix.x0) / parentMatrix.dx - pc * parentMatrix.tileWidth) * sx - 0.5;
     const fy = ((parentMatrix.y0 - Y) / parentMatrix.dy - pr * parentMatrix.tileHeight) * sy - 0.5;
     const x0 = Math.max(0, Math.min(parent.width - 1, Math.floor(fx))), y0 = Math.max(0, Math.min(parent.height - 1, Math.floor(fy)));
+    if (interpolation === 'nearest') {
+      const x = Math.max(0, Math.min(parent.width - 1, Math.round(fx)));
+      const y = Math.max(0, Math.min(parent.height - 1, Math.round(fy)));
+      const source = (y * parent.width + x) * 4, target = (j * w + i) * 4;
+      for (let c = 0; c < 4; c++) data[target + c] = parent.data[source + c];
+      continue;
+    }
     const x1 = Math.min(parent.width - 1, x0 + 1), y1 = Math.min(parent.height - 1, y0 + 1);
     const tx = Math.max(0, Math.min(1, fx - x0)), ty = Math.max(0, Math.min(1, fy - y0));
     const o = (j * w + i) * 4;

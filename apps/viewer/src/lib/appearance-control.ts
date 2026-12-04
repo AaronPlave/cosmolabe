@@ -1,5 +1,5 @@
 import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
-import { type BodyMesh, type ImageryTimePolicy, normalizeSurfaceAppearance } from '@cosmolabe/three';
+import { type BodyMesh, type ImageryInterpolation, type ImageryViewSnapshot, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
 
 export function getSurfaceAppearance(body: string) {
@@ -45,6 +45,12 @@ export function setImageryOpacity(body: string, id: string, opacity: number, opt
     return bm.setImageryLayerOpacity(id, opacity) || bm.imageryLayers.find(l => l.id === id)?.opacity === opacity;
   });
 }
+export function setImageryInterpolation(body: string, id: string, interpolation: ImageryInterpolation, opts?: { scene?: number }): boolean {
+  if (interpolation !== 'smooth' && interpolation !== 'nearest') return false;
+  return imageryAction(body, opts, bm =>
+    bm.setImageryLayerInterpolation(id, interpolation) || bm.imageryLayers.find(l => l.id === id)?.interpolation === interpolation,
+  );
+}
 export function moveImageryLayer(body: string, id: string, index: number, opts?: { scene?: number }): boolean {
   if (!Number.isInteger(index)) return false;
   return imageryAction(body, opts, bm => {
@@ -80,8 +86,8 @@ function runtimeRenderer(opts?: { scene?: number }) {
   return renderer;
 }
 
-export function listImageryProviders() {
-  return getRenderer()?.runtimeImagery.listProviders() ?? [];
+export function listImageryProviders(body?: string) {
+  return getRenderer()?.runtimeImagery.listProviders(body) ?? [];
 }
 
 async function imageryRequest<T>(signal: ScriptCancelSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -116,4 +122,10 @@ export function removeImagery(body: string, id: string, opts?: { scene?: number 
   const changed = renderer.runtimeImagery.remove(body, id);
   if (changed) emit('surface', { body });
   return changed;
+}
+
+export function imageryViewFilter(body: string, previous?: ImageryViewSnapshot | null): ImageryViewSnapshot | null {
+  const renderer = getRenderer();
+  const mesh = renderer?.getBodyMesh(body);
+  return mesh && renderer ? imageryInView(mesh, renderer.camera, previous) : null;
 }

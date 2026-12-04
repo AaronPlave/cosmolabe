@@ -16,7 +16,7 @@ import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type Terrain
 import { geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSampler, type TerrainSamplerDiagnostics } from './TerrainSampler.js';
 import type { CubeCoverage } from './surface/CubeSphereGrids.js';
 import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
-import { classifyImageryCoverage, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
+import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
 import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
 import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
@@ -1610,6 +1610,12 @@ export class BodyMesh extends THREE.Object3D {
     return changed;
   }
 
+  setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
+    const changed = this.terrainManager?.setImageryLayerInterpolation(id, interpolation) ?? false;
+    if (changed) this.imagerySettingsRevision++;
+    return changed;
+  }
+
   setImageryLayerOpacity(id: string, opacity: number): boolean {
     const changed = this.terrainManager?.setImageryLayerOpacity(id, opacity) ?? false;
     if (changed) this.imagerySettingsRevision++;
@@ -1667,7 +1673,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /** One coordinate/visible-surface resolver shared by imagery highlighting and navigation. */
-  private imageryProjection(latitudeConvention: ImageryLatitudeConvention) {
+  private imageryProjection(latitudeConvention: ImageryLatitudeConvention, drape = true) {
     const datum = this.terrainDatum;
     if (!datum) return null;
     // Cube imagery is registered to body-centred directions; other imagery
@@ -1686,6 +1692,9 @@ export class BodyMesh extends THREE.Object3D {
       const radius = 1 / Math.hypot(d.x / radii[0], d.y / radii[2], d.z / radii[1]);
       return d.multiplyScalar(radius);
     };
+    const normal = (point: THREE.Vector3) => planetocentric ? point.clone().normalize()
+      : new THREE.Vector3(point.x / radii[0] ** 2, point.y / radii[2] ** 2, point.z / radii[1] ** 2).normalize();
+    if (!drape) return { at, project: (point: THREE.Vector3) => point, normal, revision: '' };
     const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
     const caster = new THREE.Raycaster(), meshes: THREE.Object3D[] = [];
     caster.firstHitOnly = true;
@@ -1702,8 +1711,6 @@ export class BodyMesh extends THREE.Object3D {
       }
       meshes.push(o);
     });
-    const normal = (point: THREE.Vector3) => planetocentric ? point.clone().normalize()
-      : new THREE.Vector3(point.x / radii[0] ** 2, point.y / radii[2] ** 2, point.z / radii[1] ** 2).normalize();
     const project = (point: THREE.Vector3) => {
       direction.copy(normal(point));
       origin.copy(point).addScaledVector(direction, reachKm).applyMatrix4(frame);
@@ -1745,8 +1752,13 @@ export class BodyMesh extends THREE.Object3D {
     return { position: target.clone().addScaledVector(normal, rangeKm), target, up };
   }
 
+  private imageryFootprintKey: string | null = null;
+
   /** Drape advertised coverage boundaries on the displayed terrain. */
   showImageryFootprint(bounds: readonly [number, number, number, number] | null, latitudeConvention: ImageryLatitudeConvention = 'geodetic'): void {
+    const key = bounds ? JSON.stringify([bounds, latitudeConvention]) : null;
+    if (key === this.imageryFootprintKey) return;
+    this.imageryFootprintKey = key;
     if (this.imageryFootprint) {
       this.remove(this.imageryFootprint);
       this.imageryFootprint.traverse((o) => {
@@ -1758,10 +1770,10 @@ export class BodyMesh extends THREE.Object3D {
       this.imageryFootprint = null;
     }
     const coverage = classifyImageryCoverage(bounds);
-    if (!bounds || !coverage || coverage.global || !this.terrainDatum) return;
+    if (!bounds || !coverage || coverage.nearGlobal || !this.terrainDatum) return;
     const [w, s, , n] = bounds;
     const { eastUnwrapped: e, fullLongitude, localized, southPole, northPole } = coverage;
-    const { at } = this.imageryProjection(latitudeConvention)!;
+    const { at } = this.imageryProjection(latitudeConvention, false)!;
     const parallels = (latitude: number, from: number, to: number) => {
       const steps = Math.max(32, Math.ceil(Math.abs(to - from) / 2));
       return Array.from({ length: steps }, (_, i) => at(latitude, from + (to - from) * i / steps));
@@ -1781,8 +1793,7 @@ export class BodyMesh extends THREE.Object3D {
     };
     const outlines = paths.map(points => {
       const line = new THREE.LineLoop(withAlpha(points), new THREE.LineBasicMaterial(style));
-      // Keep the first line renderable so its callback can drape even without a centre marker.
-      line.geometry.setDrawRange(0, 0);
+      line.geometry.setDrawRange(0, points.length);
       return line;
     });
     const marker = localized ? at((s + n) / 2, (w + e) / 2) : null;
@@ -1792,7 +1803,10 @@ export class BodyMesh extends THREE.Object3D {
     const group = new THREE.Group();
     const centre = new THREE.Vector3(), v = new THREE.Vector3(), toCamera = new THREE.Vector3();
     const points = paths.flat();
+    if (marker) points.push(marker);
     const frame = new THREE.Matrix4();
+    // Draw on the ellipsoid first, then refine on subsequent frames.
+    let firstFrame = true;
     let updatedAt = -Infinity;
     let drapedRevision: string | null = null;
     let pending: { projection: NonNullable<ReturnType<BodyMesh['imageryProjection']>>; next: number; positions: Float32Array } | null = null;
@@ -1802,12 +1816,6 @@ export class BodyMesh extends THREE.Object3D {
         const current = this.imageryProjection(latitudeConvention)!;
         if (current.revision !== drapedRevision) {
           drapedRevision = current.revision;
-          if (dot && marker) {
-            const center = current.project(marker);
-            const position = dot.geometry.getAttribute('position') as THREE.BufferAttribute;
-            position.setXYZ(0, center.x, center.y, center.z);
-            position.needsUpdate = true;
-          }
           pending = { projection: current, next: 0, positions: new Float32Array(points.length * 3) };
         }
       }
@@ -1819,7 +1827,7 @@ export class BodyMesh extends THREE.Object3D {
       }
       if (pending?.next === points.length) {
         let offset = 0;
-        for (const outline of outlines) {
+        for (const outline of dot ? [...outlines, dot] : outlines) {
           const position = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
           position.array.set(pending.positions.subarray(offset, offset + position.array.length));
           offset += position.array.length;
@@ -1833,8 +1841,11 @@ export class BodyMesh extends THREE.Object3D {
       o.renderOrder = 999;
       o.frustumCulled = false;
       o.onBeforeRender = (_r, _s, camera) => {
-        if (o === (dot ?? outlines[0])) refresh();
-        // Vertices already include the ellipsoid shape and displayed terrain relief.
+        if (o === (dot ?? outlines[0])) {
+          if (!firstFrame) refresh();
+          firstFrame = false;
+        }
+        // Vertices use the ellipsoid plus any completed terrain drape.
         if (this.terrainTileGroup) frame.copy(this.terrainTileGroup.matrixWorld);
         else frame.copy(this.mesh.matrixWorld).scale(new THREE.Vector3(...this.ellipsoidRatios.map(r => 1 / r)));
         o.matrixWorld.copy(frame);
@@ -1845,7 +1856,7 @@ export class BodyMesh extends THREE.Object3D {
           v.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld);
           toCamera.subVectors(camera.position, v);
           // Retain a faint far-side cue only for products with a localized footprint.
-          rgba.setW(i, toCamera.dot(v.sub(centre)) > 0 ? 1 : localized ? 0.25 : 0);
+          rgba.setW(i, toCamera.dot(v.sub(centre)) > 0 ? 1 : 0);
         }
         rgba.needsUpdate = true;
       };

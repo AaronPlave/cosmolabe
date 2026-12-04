@@ -44,7 +44,7 @@ the combined experience was too complex:
   Feature ─Edit shape─▶ floating edit bar ─Done─▶ Feature
 ```
 
-- **One panel, three views.** *Layers* lists the layers. *Layer* shows one
+- **Vector browsing.** *Layers* lists the layers. *Layer* shows one
   layer's features, plus its appearance and information behind disclosures.
   *Feature* shows the selected feature. A breadcrumb goes back.
 - **Selection decides the view.** Selecting a feature, from the list, the
@@ -103,9 +103,36 @@ the combined experience was too complex:
  └──────────────────────────────────────────────────────────┘
 ```
 
-On a narrow window the panel is the shell's bottom sheet, as today. Its three
-views are the same, one at a time, and the floating bar sits above the
-timeline.
+On a narrow window the panel is the shell's bottom sheet. It shows one view at a time, and the floating bar sits above the timeline.
+
+## Imagery browsing
+
+The body’s imagery stack opens **Add imagery** in the same panel. Provider, search and coverage filters stay in the browser. **In current view** follows the camera over the current body and filters already fetched metadata. **Saved polygon bounds** uses a fixed extent from an imported or drawn polygon. Open Draw to create one, then choose it in the browser. Results arrive as the source pages are checked. A disclosure identifies saved catalogs, and searches that end early are marked incomplete.
+
+Focus or hover a regional product to show its advertised bounds on the globe. Opening its details keeps that coverage visible and offers **Go to coverage** when the footprint can be framed. Camera controls remain available while browsing. Add or remove an overlay from the row or product details and keep browsing. The breadcrumb returns to the body’s stack for opacity, order, and visibility. Returning from product details restores the list position and selection.
+
+The controls use the same Select as geographic layers. Results keep a fixed
+height while compatibility and grid metadata arrive. Add or remove changes
+the row action immediately once it succeeds. Pending work, failures and
+capacity warnings stay visible when they need attention.
+
+### Pixel interpolation and raster detail
+
+Open a layer’s details in the imagery stack to choose **Smooth** or
+**Nearest** on cube terrain. Smooth is the default. Nearest picks one source
+sample during virtual reprojection and one registered texel when drawing the
+page. Existing cube products use the samples already in their published
+pages. Smooth layers keep their trilinear mipmaps. Nearest uses the renderer’s
+coarser pages at distant views and can alias when a page is minified between
+levels. Opacity and alpha still blend layers. Reprojection can change the
+shape of cells, and upstream maps may already contain interpolated colors.
+Rendered colors remain imagery, with the source’s stated provenance.
+
+The layer details distinguish documented source resolution, the finest
+advertised tile grid, and the matrices behind the displayed cube pages.
+Read-budget limits, failed-source fallbacks, and shared GPU page pressure
+have separate indicators. Changing interpolation reprojects only that
+virtual layer using the shared decoded source cache.
 
 ## Acceptance scenarios: action counts
 
@@ -185,3 +212,36 @@ conventions appear only under "Location and source" and "About this layer".
   in the Layers and Layer views, with the floating bar for drawing and editing.
   Attributes are edited in the Feature view. New layer, import and export are
   in the menus.
+
+### Moon rotation check for PR #406
+
+A headless Chrome run using the LRO terrain catalog traced the same 6.5-second
+body-fixed rotation at 1440 × 900. Each run kept the same layer settings, with
+no deliberate product hover during the camera movement. The closed-browser
+segment ran first and includes scene warm-up.
+
+| Imagery browser | Before p95 / p99 | After p95 / p99 | Long tasks before → after |
+| --- | ---: | ---: | ---: |
+| Closed | 16.8 / 249.9 ms | 33.3 / 116.6 ms | 3 → 4 |
+| Anywhere | 16.8 / 16.8 ms | 16.8 / 33.2 ms | 0 → 0 |
+| In current view | 66.7 / 100.0 ms | 16.7 / 16.8 ms | 31 → 0 |
+
+The updated filter had a 3 ms p95 work slice. The Current View segment
+added or removed 84 result-list nodes in each run as membership changed.
+It recorded no thumbnail requests and 10 before / 12 after service or
+capability requests. Those checks follow newly visible rows. The filter
+itself uses the fetched catalog. The separate Mars outline smoke measures
+pointer-to-first-visible drawing and the outline’s render callbacks.
+
+For NASA Trek’s LOLA Slope Southpole 120m, Colorized, the WMTS grid
+advertises about 333 m/px at matrix 6. The inspected metadata had no
+separate native resolution field. Close views around 82–87°S reached
+matrix 6. Near 90°S, four cube pages used matrices 3–4 under the read
+budget, with no failed-source fallback or shared cache pressure in that
+run. This explains the lower-detail badge at the pole. At an off-pole
+view the two interpolation settings displayed the same matrix coverage,
+with visibly different sample boundaries. A two-color fixture in the
+same renderer produced zero blended category colors in the fully opaque
+Nearest sample area. Smooth and Nearest both had about 17 ms p95 frame
+times in that fixture. At 50% opacity the Nearest layer composited over
+the smooth WAC mosaic.

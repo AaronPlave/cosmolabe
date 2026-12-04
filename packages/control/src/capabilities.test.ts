@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { readFileSync } from 'node:fs';
 import { FakeViewer } from './__tests__/fake-host.js';
-import { agentDefinitions } from './agent.js';
+import { agentDefinitions, createAgentTools } from './agent.js';
 import { createCapabilityTools, defaultAskDefinitions, CAPABILITY_LIMITS } from './capabilities.js';
 import { capabilityCoverage, CONTROL_CONTRACT_GAPS, UI_CAPABILITY_GAPS } from './capability-coverage.js';
 import { VERB_LIST } from './verbs.js';
@@ -175,6 +175,25 @@ describe('capability catalog contract', () => {
 });
 
 describe('verified receipts and partial workflows', () => {
+  it('verifies imagery interpolation changes through layer readback', async () => {
+    const host = new FakeViewer();
+    const tools = createCapabilityTools(host);
+    const task = tools.begin();
+    const id = 'surface.setImageryInterpolation';
+    const agent = createAgentTools(host);
+    expect(agent.list().find(tool => tool.name === 'setImageryInterpolation')?.inputSchema.properties?.interpolation)
+      .toEqual(expect.objectContaining({ type: 'string', enum: ['smooth', 'nearest'] }));
+    agent.dispose();
+    const input = { object: 'Titan', layer: 'radar', interpolation: 'nearest' };
+    const completed = { ok: true, receipt: { operation: id, status: 'completed', verification: 'observed' } };
+    expect(await task.call('invokeCapability', { id, input: { ...input, interpolation: 'cubic' } })).toMatchObject({ ok: false, code: 'invalid-input' });
+    expect(await task.call('invokeCapability', { id, input })).toMatchObject(completed);
+    expect(await task.call('invokeCapability', { id, input: { ...input, interpolation: 'smooth' } })).toMatchObject(completed);
+    host.setImageryInterpolation = () => true;
+    expect(await task.call('invokeCapability', { id, input })).toMatchObject({ ok: false, receipt: { status: 'partial' } });
+    tools.dispose();
+  });
+
   it('reconciles two domains after failure, keeps successful changes and immutable bounded receipts', async () => {
     const host = new FakeViewer();
     const tools = createCapabilityTools(host);

@@ -204,6 +204,12 @@ describe('VirtualCubeSource', () => {
     expect(result.matrix).toBe('3');
     expect(result.degradedTiles).toBeGreaterThan(0);
     expect(source.stats.degraded).toBe(1);
+    expect(result.displayedMatrices).toEqual(['2']);
+    source.setInterpolation('nearest');
+    const nearest = await source.produce(address, new AbortController().signal);
+    expect(nearest.displayedMatrices).toEqual(['2']);
+    expect(nearest.degradedTiles).toBeGreaterThan(0);
+    source.dispose();
     const all = (async (input: RequestInfo | URL, init?: RequestInit) => s.fetchImpl(`${String(input)}#corrupt`, init)) as typeof fetch;
     const broken = new VirtualCubeSource(geographic, options(new SourceTileCache({ fetchImpl: all, decode: s.decode })));
     await expect(broken.produce(address, new AbortController().signal)).rejects.toThrow('corrupt');
@@ -806,6 +812,7 @@ describe('virtual imagery review regressions', () => {
       const info = layer.imageryLayers[1];
       expect(info.status).toBe('ok');
       expect(info.view!.degradedTiles).toBeGreaterThan(0); // "Lower res"
+      expect(info.view?.sourceMatrices?.readBudgetTiles).toBeGreaterThan(0);
       expect(info.view!.missingTiles).toBe(0);
       expect(layer.stats.failures).toBe(0);
       const before = refused;
@@ -830,6 +837,7 @@ describe('virtual imagery review regressions', () => {
       const info = layer.imageryLayers[1];
       expect(info.status).toBe('ok');
       expect(info.view!.degradedTiles).toBeGreaterThan(0); // "Lower res"
+      expect(info.view?.sourceMatrices?.readBudgetTiles).toBeGreaterThan(0);
       expect(info.view!.missingTiles).toBe(0);
       expect(layer.virtualSources[0].degradedResident).toBe(0);
       const before = produced;

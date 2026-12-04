@@ -704,6 +704,7 @@ export class UniverseRenderer {
       getBodyMesh: (name: string) => this.bodyMeshes.get(name),
       getTrajectoryLine: (name: string) => this.trajectoryLines.get(name),
       renderFrame: () => this.renderFrame(),
+      registerImageryProvider: provider => this.runtimeImagery.register(provider),
       attachToBody: (bodyName: string, object: THREE.Object3D, options?: AttachOptions): AttachedVisual => {
         this.scene.add(object);
         const entry = {

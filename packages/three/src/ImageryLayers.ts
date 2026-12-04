@@ -33,6 +33,16 @@ export type ImageryLayerRole = 'base' | 'overlay';
  */
 export type ImageryLayerStatus = 'idle' | 'ok' | 'partial' | 'failed';
 
+export type ImageryInterpolation = 'smooth' | 'nearest';
+
+export interface DisplayedSourceMatrices {
+  finest: string;
+  requested: readonly string[];
+  displayed: readonly string[];
+  readBudgetTiles: number;
+  fallbackTiles: number;
+}
+
 /** One layer of a body's imagery stack, as the viewer controls see it. */
 export interface ImageryLayerInfo {
   id: string;
@@ -45,6 +55,8 @@ export interface ImageryLayerInfo {
   optional: boolean;
   visible: boolean;
   opacity: number;
+  /** Present on cube terrain, which supports per-layer sampling. */
+  interpolation?: ImageryInterpolation;
   /** Coverage `[west, south, east, north]` in degrees; null for global layers. */
   bounds: [number, number, number, number] | null;
   /** Latitude convention of this source, independent of its supporting terrain. */
@@ -104,12 +116,16 @@ export interface ImageryLayerView {
   missingTiles: number;
   /** Tiles using coarser imagery because of a source failure or read limit. */
   degradedTiles: number;
+  /** Virtual source matrices behind the currently resident cover. */
+  sourceMatrices?: DisplayedSourceMatrices;
   /** View targets still waiting for finer detail. */
   refiningTiles?: number;
   /** Displayed detail has reached the offered source cap. */
   atSourceLimit?: boolean;
-  /** The tile cache is full, so the renderer has stopped refining: zoom levels in view are capped by memory, not the camera. */
+  /** Admission of finer imagery for this layer was blocked by the page budget. */
   cacheFull: boolean;
+  /** An imagery GPU upload has failed and new imagery uploads are paused. */
+  gpuUnavailable?: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -283,9 +299,15 @@ export function classifyImageryCoverage(bounds: readonly [number, number, number
   const fullLongitude = longitudeSpan >= 360 - epsilon;
   const southPole = south <= -90 + epsilon;
   const northPole = north >= 90 - epsilon;
+  // Capabilities rounded through projected grids can miss seams or poles by
+  // fractions of a degree. Keep that tolerance out of the outline geometry.
+  const metadataTolerance = 0.01;
+  const areaFraction = longitudeSpan / 360
+    * (Math.sin(north * Math.PI / 180) - Math.sin(south * Math.PI / 180)) / 2;
   return {
     eastUnwrapped, fullLongitude, southPole, northPole,
-    global: fullLongitude && southPole && northPole,
+    global: longitudeSpan >= 360 - metadataTolerance && south <= -90 + metadataTolerance && north >= 90 - metadataTolerance,
+    nearGlobal: areaFraction >= 0.9,
     // Overhead framing and centre markers are useful for a localized product.
     localized: longitudeSpan < 180 - epsilon && north - south < 150 - epsilon,
   };
