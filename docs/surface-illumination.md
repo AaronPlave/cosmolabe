@@ -124,6 +124,7 @@ tiles and is not run in CI.
 | `reflectance` | approximately photometrically normalized albedo | relit by the Sun: `albedo × sun × cos(incidence)` |
 | `baked` | shading/shadows already in the pixels | shown as-is; **never relit**, so not double-lit |
 | `unknown` (default) | nothing declared | **legacy**: relit as before, *not* asserted physically relightable |
+| `night` | light the surface emits, such as city lights | shown as-is **only on the night side**, fading in over about 6° across the terminator; layers beneath show through on the day side. For an overlay, not the base layer |
 
 **The decision is per pixel, and compositing is per layer.** A stack is an alpha
 "over" chain, so what the viewer should show is the blend of each layer's *own*
