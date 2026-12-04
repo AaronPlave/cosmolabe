@@ -109,6 +109,7 @@ it('selects a drawn observation over its terrain and falls back outside coverage
     universe: { getBody: () => ({ geometryType: 'Observations' }) },
     pickSceneEvent: () => null,
     placeNames: { pick: () => null },
+    positionGlyphs: { pickNearest: () => null },
     geographicVectors: { featureCount: 0 },
   });
 
