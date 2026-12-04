@@ -113,7 +113,7 @@
       <p class="result-count" role="status">{matches.length === 0 ? 'No activities found' : `${matches.length} ${matches.length === 1 ? 'activity' : 'activities'}${matches.length > 200 ? ' · first 200 shown; refine search' : ''}`}</p>
       <ul>
         {#each choices as item (item.id)}
-          <li><button class="picker-result" aria-pressed={item.id === selected?.id} disabled={item.enabled === false} data-activity-id={item.id} onclick={() => choose(item)}><span>{label === 'activity' ? `${item.vehicle} · ` : ''}{item.name}</span><small>{etToUtcString(item.start).split(' ')[0]}</small></button></li>
+          <li><button class="picker-result" class:failed={item.outcome?.status === 'failed'} aria-pressed={item.id === selected?.id} disabled={item.enabled === false} data-activity-id={item.id} onclick={() => choose(item)}><span>{#if item.outcome?.status === 'failed'}<CircleAlert size={11} aria-hidden="true"/>{/if}{label === 'activity' ? `${item.vehicle} · ` : ''}{item.name}</span><small>{item.outcome?.status === 'failed' ? 'Failed · ' : ''}{etToUtcString(item.start).split(' ')[0]}</small></button></li>
         {/each}
       </ul>
     </div>
@@ -122,13 +122,13 @@
   </div>
   {#if expanded}
       <div class="activity-axis" bind:clientWidth={axisWidth} style={`height: ${rows * 21 + 4}px`} data-tl-plot role="group" aria-label={`${items[0].vehicle} ${label} intervals`}>
-        {#each marks as { item, row, count, windowStart, windowEnd, members, labelRoom, point } (item.id)}
-          <button class="activity-mark" class:point={point && count === 1} class:cluster={point && count > 1} class:failed={count === 1 && item.outcome?.status === 'failed'} class:active={vs.et >= (members && count > 1 ? windowStart : item.start) && vs.et <= (members && count > 1 ? windowEnd : item.end)}
+        {#each marks as { item, row, count, windowStart, windowEnd, members, labelRoom, point, failed } (item.id)}
+          <button class="activity-mark" class:point={point && count === 1} class:cluster={point && count > 1} class:failed={failed} class:active={vs.et >= (members && count > 1 ? windowStart : item.start) && vs.et <= (members && count > 1 ? windowEnd : item.end)}
             class:selected={members ? members.some(a => a.id === selected?.id) : item.id === selected?.id} class:bounded={item.provenance.timing === 'bounded'}
             class:previewed={timeline.previewEventId === eventKey(activityEvent(item))}
             disabled={count === 1 && item.enabled === false} data-tl-event-mark data-ev-kind="mission-activity"
             style={`--ev: ${color}; top: ${row * 21 + 3}px; ${place(item, count, windowStart, windowEnd, point)}`}
-            aria-label={count > 1 ? members ? `Choose among ${count} overlapping activities` : `Zoom into ${count} activities` : `Go to ${item.name}`} title={count > 1 ? members ? `${count} activities:\n${members.map(a => a.name).join('\n')}` : `Zoom into ${count} activities` : description(item)}
+            aria-label={count > 1 ? members ? `Choose among ${count} overlapping activities` : `Zoom into ${count} activities` : `Go to ${item.name}`} title={count > 1 ? members ? `${count} activities:\n${members.map(a => `${a.name}${a.outcome?.status === 'failed' ? ' (failed)' : ''}`).join('\n')}` : `Zoom into ${count} activities` : description(item)}
             onclick={() => count > 1 ? (members ? openPicker(members) : setScrubberWindow(windowStart, windowEnd)) : seek(item, false)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
           >{#if count > 1}<span class="count">{members ? count : `${count} activities`}</span>{:else if !point && !labelRoom}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
           {#if labelRoom}<span class="beside" class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: calc(${fraction(point ? (windowStart + windowEnd) / 2 : Math.min(vs.scrubMax, item.end))}% + ${point ? POINT_PX / 2 + 4 : 4}px); max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}{item.name}</span>{/if}
@@ -150,6 +150,8 @@
   .activity-picker ul { list-style:none; padding:0; margin:0; max-height:calc(min(340px, 55vh) - 84px); overflow-y:auto; overscroll-behavior:contain; }
   .picker-result { display:flex; justify-content:space-between; gap:12px; width:100%; padding:6px; text-align:left; border-radius:3px; }
   .picker-result small { white-space:nowrap; color:var(--color-text-secondary); }
+  .picker-result.failed span, .picker-result.failed small { color:#f2a5a8; }
+  .picker-result span :global(svg) { vertical-align:-1px; margin-right:4px; }
   .picker-result:hover, .picker-result:focus-visible { background:var(--color-control-hover); }
   .picker-result[aria-pressed="true"] { background:var(--color-control-hover); box-shadow:inset 2px 0 var(--ev); }
   .activity-lane { padding:2px 0; font-size:11px; }
@@ -174,6 +176,7 @@
   .activity-mark.point.failed::before { background:#e5484d; }
   .activity-mark.cluster { opacity:1; border-radius:8px; background:color-mix(in srgb, var(--ev) 80%, #000); color:#111; font-weight:600; }
   .activity-mark.cluster .count { padding:0; }
+  .activity-mark.cluster.failed { background:color-mix(in srgb, #e5484d 70%, #000); color:#fff; }
   .beside { position:absolute; height:17px; line-height:17px; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--color-text-secondary); pointer-events:none; }
   .beside.failed { color:#f2a5a8; }
   .activity-playhead { position:absolute; width:1px; height:100%; background:white; pointer-events:none; }

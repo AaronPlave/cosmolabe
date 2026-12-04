@@ -66,7 +66,11 @@ interface ActivityMark {
   labelRoom?: number;
   /** Drawn as a fixed-size glyph at its time: an instant, or a group of point-like marks. */
   point?: boolean;
+  /** Some activity the mark stands for failed, so a group never hides a failure. */
+  failed?: boolean;
 }
+
+const failedActivity = (a: MissionActivity) => a.outcome?.status === 'failed';
 
 /** Width at which a mark reads as a point: an instant's glyph, or an interval too short to see. */
 export const POINT_PX = 10;
@@ -110,7 +114,10 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
     marks.push(mark);
     if (isPoint) point = mark; else if (m.row === 3) overflow = mark;
   }
-  for (const k of marks) if (k.item.temporality === 'instant' && k.count === 1) k.point = true;
+  for (const k of marks) {
+    if (k.item.temporality === 'instant' && k.count === 1) k.point = true;
+    k.failed = k.members!.some(failedActivity);
+  }
   // Names beside narrow marks, bounded by the next mark on the row and the axis end.
   const right = (k: ActivityMark) => Math.max(px(k.windowEnd), px(k.windowStart) + (k.point ? POINT_PX / 2 : 5));
   for (const k of marks) {
@@ -128,7 +135,8 @@ function densityBins(visible: ReturnType<typeof activityLayout>, min: number, ma
   for (const m of visible) {
     const bin = Math.max(0, Math.min(limit - 1, Math.floor((m.item.start - min) / (max - min) * limit)));
     const entry = bins.get(bin);
-    if (entry) entry.count++; else bins.set(bin, { ...m, count: 1, windowStart: min + bin / limit * (max - min), windowEnd: min + (bin + 1) / limit * (max - min) });
+    if (entry) { entry.count++; entry.failed ||= failedActivity(m.item); }
+    else bins.set(bin, { ...m, count: 1, failed: failedActivity(m.item), windowStart: min + bin / limit * (max - min), windowEnd: min + (bin + 1) / limit * (max - min) });
   }
   return [...bins.values()];
 }
