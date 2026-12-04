@@ -131,7 +131,7 @@
             aria-label={count > 1 ? members ? `Choose among ${count} overlapping activities` : `Zoom into ${count} activities` : `Go to ${item.name}`} title={count > 1 ? members ? `${count} activities:\n${members.map(a => `${a.name}${a.outcome?.status === 'failed' ? ' (failed)' : ''}`).join('\n')}` : `Zoom into ${count} activities` : description(item)}
             onclick={() => count > 1 ? (members ? openPicker(members) : setScrubberWindow(windowStart, windowEnd)) : seek(item, false)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
           >{#if count > 1}<span class="count">{members ? count : `${count} activities`}</span>{:else if !point && !labelRoom}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
-          {#if labelRoom}<span class="beside" class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: calc(${fraction(point ? (windowStart + windowEnd) / 2 : Math.min(vs.scrubMax, item.end))}% + ${point ? POINT_PX / 2 + 4 : 4}px); max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}{item.name}</span>{/if}
+          {#if labelRoom}<span class="beside" class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: calc(${fraction(point ? (windowStart + windowEnd) / 2 : Math.min(vs.scrubMax, item.end))}% + ${point ? POINT_PX / 2 + 4 : 4}px); max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span></span>{/if}
         {/each}
         {#if vs.et >= vs.scrubMin && vs.et <= vs.scrubMax}<span class="activity-playhead" style={`left: ${fraction(vs.et)}%`}></span>{/if}
       </div>
@@ -169,15 +169,18 @@
   .activity-mark.selected, .activity-mark.previewed, .activity-mark:hover { outline:1px solid white; outline-offset:-1px; }
   .activity-mark:not(.point) { display:flex; align-items:center; justify-content:center; }
   .activity-mark span { padding:0 4px; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-  .activity-mark :global(svg), .beside :global(svg) { flex:none; margin-left:3px; vertical-align:-1px; }
+  .activity-mark :global(svg) { flex:none; margin-left:3px; }
+  .beside :global(svg) { flex:none; }
   .activity-mark.failed { background:color-mix(in srgb, #e5484d 45%, #2a2d33); opacity:.9; color:#ffd7d9; }
   .activity-mark.point { background:none; opacity:1; border-radius:0; }
-  .activity-mark.point::before { content:''; position:absolute; left:1px; top:3px; width:8px; height:8px; transform:rotate(45deg); background:var(--ev); }
+  .activity-mark.point::before { content:''; position:absolute; left:1px; top:calc(50% - 4px); width:8px; height:8px; transform:rotate(45deg); background:var(--ev); }
   .activity-mark.point.failed::before { background:#e5484d; }
   .activity-mark.cluster { opacity:1; border-radius:8px; background:color-mix(in srgb, var(--ev) 80%, #000); color:#111; font-weight:600; }
   .activity-mark.cluster .count { padding:0; }
   .activity-mark.cluster.failed { background:color-mix(in srgb, #e5484d 70%, #000); color:#fff; }
-  .beside { position:absolute; height:17px; line-height:17px; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--color-text-secondary); pointer-events:none; }
+  /* Flex keeps an icon and its text on one line: the host's reset makes svg a block. */
+  .beside { position:absolute; height:17px; display:flex; align-items:center; gap:3px; font-size:10px; white-space:nowrap; color:var(--color-text-secondary); pointer-events:none; }
+  .beside span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .beside.failed { color:#f2a5a8; }
   .activity-playhead { position:absolute; width:1px; height:100%; background:white; pointer-events:none; }
   @media (max-width:480px) { .vehicle { max-width:125px; } .activity-navigation { padding:3px 4px; } }
