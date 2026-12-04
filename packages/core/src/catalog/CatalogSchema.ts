@@ -213,7 +213,7 @@ const IMAGERY: NestedSpec = {
   keys: keys(
     'id', 'name', 'type', 'url', 'levels', 'dimension', 'projection', 'layer', 'tileMatrixSet',
     'crs', 'format', 'styles', 'version', 'transparent',
-    'bounds', 'minZoom', 'endCaps', 'opacity', 'color', 'time',
+    'bounds', 'minZoom', 'endCaps', 'opacity', 'color', 'time', 'interpolation',
     'attribution', 'description', 'resolutionMeters', 'visible', 'temporal', 'illumination', 'latitudeConvention',
   ),
   children: {

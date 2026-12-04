@@ -32,6 +32,7 @@ import { disposeAsk, setHostAskTransport } from './lib/ask/ask.svelte';
 import { createHttpTransport } from './lib/ask/http-transport';
 import { resetStores } from './lib/session.svelte';
 import { mirrorComponentStyles, splitShadowCss } from './lib/embed-css';
+import { imageryProviderRegistration } from './lib/mission-plugins';
 
 /** How often profiles resample while a host's mission state is changing. */
 const MISSION_STATE_RESAMPLE_MS = 1000;
@@ -111,6 +112,7 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
     setSceneHooks({
       cspiceWasmUrl: assetBase ? new URL('cspice.wasm', assetBase).href : new URL(cspiceWasmUrl, import.meta.url).href,
       starsUrl: assetBase ? new URL('stars.bin', assetBase).href : new URL(starsUrl, import.meta.url).href,
+      rendererPlugins: options.imageryProviders?.map(provider => imageryProviderRegistration(provider.id, () => provider)),
       universeOptions: { trajectoryFactories: manager.trajectoryFactories, rotationFactories: manager.rotationFactories },
       bindUniverse: (u) => {
         manager.bind(u);
@@ -137,12 +139,6 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
       revisionTimer ??= setTimeout(() => { revisionTimer = undefined; vs.missionStateProfileRevision++; }, MISSION_STATE_RESAMPLE_MS);
     });
     undo.push(offCoverage, () => clearTimeout(revisionTimer));
-
-    const offImagery = onViewerEvent('load', () => {
-      const imagery = getRenderer()?.runtimeImagery;
-      if (imagery && !imagery.listProviders().length) for (const provider of options.imageryProviders ?? []) imagery.register(provider);
-    });
-    undo.push(offImagery);
 
     workspace.embedded = true;
     workspace.ui = { ...EMBED_DEFAULT_UI, ...options.ui };
@@ -243,7 +239,6 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
         for (const off of [...subscriptions]) off();
         offFocus();
         offCoverage();
-        offImagery();
         manager.dispose();
         // The scene first — renderer, WebGL context, workers, SPICE — then the
         // component tree, then every store back to its initial state, and the

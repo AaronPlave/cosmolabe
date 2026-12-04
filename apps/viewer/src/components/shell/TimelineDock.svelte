@@ -21,7 +21,7 @@
     vs, togglePlay, reverse, faster, slower,
     stepForward, stepBackward, scrubTo, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
-    setScrubberWindow, panScrubberBy,
+    setScrubberWindow, panScrubberBy, getRenderer, inspectObservationInterval,
   } from '../../lib/viewer-state.svelte';
   import {
     timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
@@ -31,6 +31,8 @@
   import { untrack } from 'svelte';
   import ProfileLanes from './ProfileLanes.svelte';
   import EventLane from './EventLane.svelte';
+  import PluginTrackLane from './PluginTrackLane.svelte';
+  import { resolvePluginTracks, sameExposure } from '../../lib/plugin-tracks';
   import MissionActivityTimeline from './MissionActivityTimeline.svelte';
   import { activitySeries } from '../../lib/mission-activities';
   import AddProfile from './AddProfile.svelte';
@@ -127,6 +129,33 @@
   const missionActivitySeries = $derived.by(() => {
     return activitySeries(vs.activities);
   });
+
+  // Plugin-contributed tracks (`ui.timelineTracks`), re-asked whenever the
+  // window or the scene changes — the slot's contract is "called when the
+  // timeline range changes".
+  let pluginTracks = $derived.by(() => {
+    if (!vs.sceneLoaded) return [];
+    return resolvePluginTracks(getRenderer(), vs.scrubMin, vs.scrubMax);
+  });
+  const allObservationTracks = $derived.by(() => {
+    if (!vs.sceneLoaded) return [];
+    return resolvePluginTracks(getRenderer(), -Infinity, Infinity)
+      .flatMap(lane => lane.intervals.filter(iv => iv.observation));
+  });
+  const exposures = $derived(allObservationTracks.filter(iv => iv.observation?.exposure)
+    .sort((a, b) => a.startEt - b.startEt));
+  const exposureIndex = $derived(exposures.findIndex(iv => sameExposure(iv.observation, vs.selectedObservation)));
+  const previousExposure = $derived.by(() => {
+    if (exposureIndex >= 0) return exposures[exposureIndex - 1];
+    for (let i = exposures.length - 1; i >= 0; i--) {
+      if (exposures[i]!.startEt < vs.et) return exposures[i];
+    }
+  });
+  const nextExposure = $derived(exposureIndex >= 0 ? exposures[exposureIndex + 1] : exposures.find(iv => iv.startEt > vs.et));
+
+  function goToExposure(interval: (typeof exposures)[number] | undefined) {
+    if (interval) inspectObservationInterval(interval);
+  }
 
   // ── Transport overview ──
   //
@@ -375,6 +404,16 @@
     const span = end - start;
     const pad = span > 0 ? span * 0.08 : Math.min(currentRange, 6 * 3600) / 2;
     setScrubberWindow(start - pad, end + pad);
+  }
+
+  function expandObservations() {
+    if (!isZoomed && allObservationTracks.length) {
+      fitSpan(
+        Math.min(...allObservationTracks.map(iv => iv.startEt)),
+        Math.max(...allObservationTracks.map(iv => iv.endEt)),
+      );
+    }
+    toggleDepth();
   }
   // From every enabled search's results, not only the timeline-visible ones:
   // selection is global, and `visible` is about timeline presentation only.
@@ -709,6 +748,17 @@
     </div>
 
     <div bind:this={clockEl} class="transport-rail flex shrink-0 items-center gap-0.5">
+      {#if allObservationTracks.length && !expanded}
+        <button class="active-chip" onclick={expandObservations} title="Expand the observation timeline">
+          {compact ? 'Obs.' : exposures.length ? `${exposures.length} exposures` : 'Observations'}
+        </button>
+      {/if}
+      {#if exposures.length && expanded}
+        <button class="tl-btn" onclick={() => goToExposure(previousExposure)} disabled={!previousExposure}
+          aria-label="Previous exposure" title="Previous exposure"><ChevronsLeft size={14} /></button>
+        <button class="tl-btn" onclick={() => goToExposure(nextExposure)} disabled={!nextExposure}
+          aria-label="Next exposure" title="Next exposure"><ChevronsRight size={14} /></button>
+      {/if}
       {#if activeCount > 0 && !compact}
         <button class="active-chip" onclick={toggleDepth} title="Events active at the playhead — expand the timeline to see them">
           {activeCount} active
@@ -788,14 +838,17 @@
       class="lane-region"
       style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px; --tl-rail-end: {axis.railEnd}px;{regionSize}"
     >
-      {#if !vs.activities.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
+      {#each pluginTracks as resolved (resolved.track.id)}
+        <PluginTrackLane {resolved} wide={wideLanes} />
+      {/each}
+      {#if !vs.activities.length && !allObservationTracks.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
       {#each missionActivitySeries as series (series.body + series.label)}
         <MissionActivityTimeline items={series.items} label={series.label} {expanded} wide={wideLanes} {axis} />
       {/each}
       {#each eventLanes as item (item.id)}
         <EventLane {item} wide={wideLanes} />
       {/each}
-      <ProfileLanes axisWidth={axis.width} wide={wideLanes} ticks={profileTicks} afterLanes={eventLanes.length > 0} />
+      <ProfileLanes axisWidth={axis.width} wide={wideLanes} ticks={profileTicks} afterLanes={eventLanes.length + pluginTracks.length > 0} />
     </div>
 
     <!-- One ghost line and one playhead through every row, so they cannot

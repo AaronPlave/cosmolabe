@@ -73,8 +73,8 @@
   --color-muted: #14161a;
   --color-muted-foreground: #9b9ea6;
 
-  /* Accent (shadcn sense) = hover/active highlight */
-  --color-accent-foreground: #e7e8ea;
+  /* Foreground for controls filled with the bright blue accent. */
+  --color-accent-foreground: #0c0d10;
 
   --color-destructive: #f87171;
 
@@ -168,6 +168,9 @@
     font-size: 13px;
     -webkit-font-smoothing: antialiased;
   }
+
+  /* Native select popups follow the viewer palette under either OS preference. */
+  select { color-scheme: dark; }
 
   /* Scrollbar */
   ::-webkit-scrollbar { width: 5px; height: 5px; }

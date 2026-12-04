@@ -18,7 +18,7 @@ import { TerrainSampler, bodyFixedToGeodetic, geodeticToBodyFixed, type BodyFixe
 import { decodeQuantizedMesh, toTerrainMeshTile } from './internal/quantized-mesh.js';
 import { parseTileKey, sharedEdgeReport, tileKeyId, type TileKey } from './TerrainValidation.js';
 import type { RuntimeImageryProvenance } from './RuntimeImagery.js';
-import { clampOpacity, describeImageryLayers, imageryList, layerStatus, overlapsBounds, reorderedLayers, type ImageryLayerInfo, type ImageryLayerView } from './ImageryLayers.js';
+import { clampOpacity, describeImageryLayers, imageryList, layerStatus, overlapsBounds, reorderedLayers, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLayerView } from './ImageryLayers.js';
 import { CubeGridSurface, CubeSphereGridSource, type CubeCoverage, type CubeGridSourceStats } from './surface/CubeSphereGrids.js';
 import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
 import { directionToCubeFace, type CubeFace } from './surface/CubeSphere.js';
@@ -29,6 +29,8 @@ import { CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from 
 import { needsNearSurfaceDetail, radialCellRadius, radialCubeCoordinates, renderedCubeRadius, type NearSurfaceDetail } from './surface/CubeNavigation.js';
 
 export interface TerrainImageryConfig {
+  /** Initial pixel interpolation over cube terrain. Defaults to smooth. */
+  interpolation?: ImageryInterpolation;
   /** Whether this image may be relit by the simulated Sun (#204).
    *
    *  - `'reflectance'`: approximately photometrically normalized albedo; the
@@ -2215,6 +2217,10 @@ export class TerrainManager {
       this.detachOverlay(id);
     }
     return true;
+  }
+
+  setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
+    return this.cubeImagery?.setLayerInterpolation(id, interpolation) ?? false;
   }
 
   /**

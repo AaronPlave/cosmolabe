@@ -15,6 +15,10 @@
     ".": {
       "types": "./dist-embed/cosmolabe.d.ts",
       "import": "./dist-embed/cosmolabe.js"
+    },
+    "./imagery-providers": {
+      "types": "./dist-embed/imagery-providers.d.ts",
+      "import": "./dist-embed/imagery-providers.js"
     }
   },
   "files": [

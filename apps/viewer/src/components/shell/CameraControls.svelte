@@ -6,7 +6,7 @@
    * this is the discoverable, touch-sized route to the same moves.
    */
   import { ArrowDownToLine, ArrowUpToLine, ZoomIn, ZoomOut } from 'lucide-svelte';
-  import { vs, getRenderer, applyViewPreset, setViewFromDirection, viewCenterName } from '../../lib/viewer-state.svelte';
+  import { bodyChoices, vs, getRenderer, applyViewPreset, setViewFromDirection, viewCenterName } from '../../lib/viewer-state.svelte';
   import { startHeldCameraMove, stopHeldCameraMove } from '../../lib/held-camera-moves';
   import { geometryFrameOptions } from '../../lib/geometry-frames';
   import { getUniverse, getMissionFrameNames } from '../../lib/loader';
@@ -141,7 +141,7 @@
       <label class="flex flex-col gap-0.5">Center
         <select class={field} bind:value={vectorCenter}>
           <option value="">Current ({center || 'none'})</option>
-          {#each vs.bodies as b (b.name)}<option value={b.name}>{b.name}</option>{/each}
+          {#each bodyChoices() as b (b.name)}<option value={b.name}>{b.name}</option>{/each}
         </select>
       </label>
       <label class="flex flex-col gap-0.5">Reference frame

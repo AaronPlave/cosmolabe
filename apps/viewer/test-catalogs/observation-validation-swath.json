@@ -1,0 +1,69 @@
+{
+  "name": "Observation validation · continuous swath",
+  "description": "A synthetic camera scans a lunar reference sphere with a 30-second ephemeris gap. No mission kernels are required.",
+  "spiceKernels": [
+    "kernels/naif0012.tls",
+    "fixtures/observation-validation/swath.tf",
+    "fixtures/observation-validation/swath.bsp"
+  ],
+  "defaultTime": "2000-01-01T12:02:05Z",
+  "defaultViewpoint": "Lunar swath",
+  "items": [
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {"type": "Spice", "target": "10", "center": "SSB"},
+      "geometry": {"type": "Globe", "radius": 695700}
+    },
+    {
+      "name": "Moon",
+      "class": "moon",
+      "naifId": 301,
+      "trajectory": {"type": "Spice", "target": "301", "center": "SSB"},
+      "rotationModel": {"type": "Spice", "bodyFrame": "IAU_MOON"},
+      "geometry": {"type": "Globe", "radius": 1737.4, "baseMap": "textures/moon-2k.jpg"}
+    },
+    {
+      "name": "Survey platform",
+      "class": "spacecraft",
+      "naifId": -199,
+      "center": "Moon",
+      "trajectory": {"type": "Spice", "target": "-199", "center": "301"},
+      "items": [
+        {
+          "name": "Survey camera",
+          "class": "instrument",
+          "center": "Survey platform",
+          "trajectory": {"type": "FixedPoint", "position": [0, 0, 0]},
+          "geometry": {"type": "Sensor", "spiceId": -199001, "target": "Moon"}
+        }
+      ]
+    },
+    {
+      "name": "Lunar continuous swath",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "sensor": "Survey camera",
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:05:20Z", "obsRate": 0}],
+        "alongTrackDivisions": 52,
+        "sideDivisions": 4,
+        "fillInObservations": true,
+        "footprintColor": [0.15, 0.68, 0.92],
+        "footprintOpacity": 0.18
+      }
+    },
+    {
+      "type": "Viewpoint",
+      "name": "Lunar swath",
+      "center": "Moon",
+      "frame": "J2000",
+      "eye": [-60, -320, 2500],
+      "target": [-60, 0, 1725],
+      "up": [0, 1, 0],
+      "time": "2000-01-01T12:02:05Z"
+    }
+  ]
+}

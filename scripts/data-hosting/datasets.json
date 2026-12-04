@@ -300,6 +300,18 @@
       "catalogPrefix": "data/moon-imagery-cube-wac-nac/",
       "build": "cube-imagery-composite-3f34a19541af7710"
     },
+    "fixtures/observation-validation": {
+      "kind": "fixtures",
+      "name": "observation-validation",
+      "localDir": "apps/viewer/test-catalogs/fixtures/observation-validation",
+      "catalogPrefix": "fixtures/observation-validation/",
+      "build": null,
+      "localOnly": true,
+      "catalogs": [
+        "observation-validation.json",
+        "observation-validation-swath.json"
+      ]
+    },
     "cube-terrain/mars-terrain-cube-jezero": {
       "kind": "cube-terrain",
       "name": "mars-terrain-cube-jezero",

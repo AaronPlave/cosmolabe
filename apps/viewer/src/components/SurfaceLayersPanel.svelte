@@ -14,13 +14,14 @@
   import SurfaceRasterRow from './SurfaceRasterRow.svelte';
   import { rasterDefinitions } from '../lib/surface-rasters.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
+  import AddImagery from './AddImagery.svelte';
   import GeographicLayerView from './GeographicLayerView.svelte';
   import GeographicFeatureDetails from './GeographicFeatureDetails.svelte';
   import GeographicLayerMenuItems from './GeographicLayerMenuItems.svelte';
   import GeographicLayerForm from './GeographicLayerForm.svelte';
   import { edits, startDrawing, drawBody, importNeedsConventions, importLayerText, undoDelete } from '../lib/geographic-editing.svelte';
   import { PenLine } from 'lucide-svelte';
-  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, sceneId } from '../lib/viewer-state.svelte';
   import {
     geo, geographicLoads, layerVisible, setLayerVisible, showAllLayers, hoverFeature,
     surfacePanelView, openLayer, openImagery, showLayerList, searchAllFeatures, selectFeature, featureRef,
@@ -72,6 +73,11 @@
   });
   let failures = $derived(geographicLoads().filter((load) => load.status === 'error'));
   let view = $derived(surfacePanelView());
+  let lastBrowserBody = $state<string>();
+  $effect(() => {
+    if (view.kind === 'imagery-browser') lastBrowserBody = view.body;
+    else if (view.kind !== 'imagery' || view.body !== lastBrowserBody) lastBrowserBody = undefined;
+  });
   let search = $derived(searchAllFeatures(geo.globalQuery));
 
   function close() {
@@ -96,7 +102,7 @@
   const failureLabel = (load: GeographicLayerLoad) => load.id || load.source.identity || 'Unnamed layer';
 </script>
 
-<InstrumentPanel key="layers" title="Surface layers" width={340} onClose={close}>
+<InstrumentPanel key="layers" title="Surface layers" width={340} fill={view.kind === 'imagery-browser' && !edits.form && vs.assetsReady} onClose={close}>
   {#if edits.deleted}
     <div class="deleted ui-meta" role="status">
       <span>Deleted “{edits.deleted.name}”.</span>
@@ -111,9 +117,20 @@
     <GeographicFeatureDetails layer={view.layer} feature={view.feature} />
   {:else if view.kind === 'layer'}
     <GeographicLayerView layer={view.layer} />
-  {:else if view.kind === 'imagery'}
-    <nav class="crumb"><button class="back" onclick={showLayerList}><ChevronLeft size={13} /> Layers</button></nav>
-    <ImageryLayersSection bodyName={view.body} startOpen />
+  {:else if view.kind === 'imagery' || view.kind === 'imagery-browser'}
+    {@const body = view.body}
+    {#key JSON.stringify([sceneId(), body])}
+      {#if view.kind === 'imagery'}
+        <nav class="crumb"><button class="back" onclick={showLayerList}><ChevronLeft size={13} /> Layers</button></nav>
+        <ImageryLayersSection bodyName={body} startOpen />
+      {/if}
+      {#if view.kind === 'imagery-browser' || lastBrowserBody === body}
+        <div class="imagery-browser-slot" hidden={view.kind !== 'imagery-browser'}>
+          <AddImagery {body} frame={getRenderer()?.getBodyMesh(body)?.bodyFixedFrame ?? ''}
+            active={view.kind === 'imagery-browser'} onback={() => openImagery(body)} />
+        </div>
+      {/if}
+    {/key}
   {:else if groups.length === 0 && failures.length === 0}
     <p class="ui-helper text-text-muted">
       No imagery or geographic layers in this scene. Catalogs add vector data with
@@ -247,6 +264,8 @@
 </InstrumentPanel>
 
 <style>
+  .imagery-browser-slot:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+
   .deleted { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding: 4px 8px;
     border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-surface-2); color: var(--color-text-secondary); }
   .undo { border: none; background: none; padding: 0; color: var(--color-text-primary); text-decoration: underline; cursor: pointer; }

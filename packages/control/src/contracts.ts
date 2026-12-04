@@ -279,7 +279,7 @@ export interface ScriptObjectState {
  * rather than letting it resolve against a different catalog's records.
  *
  * The actions that take one of those IDs (`gotoPlace`, `selectActivity`,
- * `seekActivity`, `setImageryVisible`, `setImageryOpacity`) accept the scene
+ * `seekActivity`, `setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) accept the scene
  * the caller read it from, as `scene`, and throw instead of acting when the
  * viewer has since bound another. A caller that issues commands later than it
  * read them, such as an agent's queued tool call, passes it: two catalogs can
@@ -356,6 +356,8 @@ export interface ScriptImageryLayer {
   readonly optional: boolean;
   readonly visible: boolean;
   readonly opacity: number;
+  /** Editable pixel interpolation where supported by the surface renderer. */
+  readonly interpolation?: 'smooth' | 'nearest';
   /** Coverage `[west, south, east, north]` in degrees; null for a global layer. */
   readonly bounds: readonly [number, number, number, number] | null;
   /** Native ground resolution in m/px as the provider advertises it; null when unstated. */
@@ -414,6 +416,14 @@ export interface ScriptImageryLayer {
     readonly minZoom: number;
     readonly missingTiles: number;
     readonly degradedTiles: number;
+    /** Matrix readback for the virtual tiles currently used by the view. */
+    readonly sourceMatrices?: {
+      readonly finest: string;
+      readonly requested: readonly string[];
+      readonly displayed: readonly string[];
+      readonly readBudgetTiles: number;
+      readonly fallbackTiles: number;
+    };
     readonly refiningTiles?: number;
     readonly atSourceLimit?: boolean;
     readonly cacheFull: boolean;
@@ -966,6 +976,8 @@ export interface ViewerControl {
   setImageryVisible?(body: string, layer: string, visible: boolean, opts?: { scene?: number }): boolean;
   /** Opacity 0–1. False for no such object or layer, or an opacity out of range. */
   setImageryOpacity?(body: string, layer: string, opacity: number, opts?: { scene?: number }): boolean;
+  /** False for a missing layer or a surface with fixed interpolation. */
+  setImageryInterpolation?(body: string, layer: string, interpolation: NonNullable<ScriptImageryLayer['interpolation']>, opts?: ScriptSceneOptions): boolean;
 
   /** Subscribe to an event. Returns a disposer. */
   /** Move an overlay to its bottom-to-top stack index; the base remains at zero. */

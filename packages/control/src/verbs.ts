@@ -27,6 +27,7 @@ import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperati
 import type {
   CircleDirection,
   ScriptCancelSignal,
+  ScriptImageryLayer,
   ScriptReadinessRequest,
   FlightPath,
   ScriptTime,
@@ -732,6 +733,20 @@ export const VERB_LIST: readonly VerbSpec[] = [
     resolvesName: 'imagery',
     help: "Set one imagery layer's opacity, 0 to 1.",
     invoke: (host, a) => host.setImageryOpacity!(str(a[0]), str(a[1]), num(a[2])),
+  },
+  {
+    name: 'setImageryInterpolation',
+    contract: { namespace: 'surface', writes: ['imagery'], idempotent: true, observes: ['getImagery'], expect: a => [state('getImagery', [s(a.object)], `layers[id=${s(a.layer)}].interpolation`, a.interpolation)] },
+    params: [
+      { name: 'object', type: 'object' },
+      { name: 'layer', type: 'imagery' },
+      { name: 'interpolation', type: 'enum', values: ['smooth', 'nearest'] satisfies NonNullable<ScriptImageryLayer['interpolation']>[] },
+    ],
+    category: 'Display',
+    method: 'setImageryInterpolation',
+    resolvesName: 'imagery',
+    help: 'Set pixel sampling on an imagery layer that reports interpolation in getImagery. Smooth blends pixels; nearest preserves sample values.',
+    invoke: (host, a) => host.setImageryInterpolation!(str(a[0]), str(a[1]), str(a[2]) as NonNullable<ScriptImageryLayer['interpolation']>),
   },
   {
     name: 'showBodyGrid', contract: { namespace: 'grids', writes: ['grid'], idempotent: true, observes: ['getViewerState'], expect: a => [state('getViewerState', [], `grid.perBody.${s(a.object)}.visible`, a.visible)] }, params: [{ name: 'object', type: 'object' }, { name: 'visible', type: 'boolean' }],

@@ -24,6 +24,7 @@ import {
   releaseSurfaceTarget, dismissGeographicContext,
   bindRenderer,
   emit,
+  selectAndFlyTo,
   selectBody,
   unbindRenderer,
   vs,
@@ -38,7 +39,7 @@ const curiosityCatalog = readCatalog('msl-dingo-gap');
 // ── A renderer with no WebGL behind it ──
 
 interface FakeBodyMesh {
-  body: { name: string; classification?: string; parentName?: string; geometryData?: Record<string, unknown> };
+  body: { name: string; classification?: string; parentName?: string; geometryType?: string; geometryData?: Record<string, unknown> };
   displayRadius: number;
   position: { x: number; y: number; z: number; clone(): FakeVec; sub(v: FakeVec): FakeVec };
   visible: boolean;
@@ -288,6 +289,11 @@ function makeFakeRenderer(objects: string[]) {
     setProbePin: () => {},
     getContext: () => ({ canvas: { toDataURL: () => 'data:image/png;base64,AAA' }, renderFrame: () => log('renderFrame') }),
     getPlugins: () => [],
+    getObservationsVisualizer: () => ({
+      setFocus: (names: Iterable<string>) => log(`setObservationFocus(${[...names].join(',')})`),
+      setShowAll: (on: boolean) => log(`setShowAllObservations(${on})`),
+      showingAll: false,
+    }),
   };
   return renderer;
 }
@@ -316,7 +322,7 @@ function bind(objects = OBJECTS, catalogOnly: string[] = []) {
     getAllBodies: () => all.map((name) => ({ name, classification: undefined, parentName: undefined })),
   } as unknown as Universe;
   bindRenderer(renderer as unknown as UniverseRenderer, universe);
-  vs.bodies = all.map((name) => ({ name, visible: true }));
+  vs.bodies = all.map((name) => ({ name, visible: true, role: 'body' }));
 }
 
 beforeEach(() => {
@@ -541,6 +547,40 @@ describe('gotoObject', () => {
 
   it('returns false for an object the scene does not have', () => {
     expect(createViewerControl().gotoObject('Titam')).toBe(false);
+  });
+});
+
+// An observation's catalog body sits at its target's centre with no size, so
+// a flight to *it* would land inside the target (the review on #173: 300 km
+// from Titan's centre). Every path to it — double-click, drawer, palette,
+// script — selects the observation and flies to the target instead.
+describe('an observation as a destination', () => {
+  function bindWithObservation() {
+    bind([...OBJECTS, 'Titan mosaic']);
+    const obs = renderer.getBodyMesh('Titan mosaic')!;
+    obs.body = { name: 'Titan mosaic', geometryType: 'Observations', parentName: 'Titan' };
+    obs.displayRadius = 100; // the fallback an observation body gets: no radii of its own
+    renderer.calls.length = 0;
+  }
+
+  it('double-click / drawer / palette select it and fly to its target', () => {
+    bindWithObservation();
+    expect(selectAndFlyTo('Titan mosaic')).toBe(true);
+    expect(vs.selectedBodyName).toBe('Titan mosaic');
+    expect(cameraCalls()).toEqual(['flyTo(Titan, direct, undefined)']);
+    expect(renderer.calls).toContain('setObservationFocus(Titan mosaic)');
+  });
+
+  it('gotoObject frames the target, not a point inside it', () => {
+    bindWithObservation();
+    expect(createViewerControl().gotoObject('Titan mosaic')).toBe(true);
+    expect(cameraCalls()).toEqual(['frame(Titan)']);
+  });
+
+  it('leaves ordinary bodies alone', () => {
+    bindWithObservation();
+    selectAndFlyTo('Enceladus');
+    expect(cameraCalls()).toEqual(['flyTo(Enceladus, direct, undefined)']);
   });
 });
 
@@ -1322,6 +1362,7 @@ describe('scene identity, places, imagery and flight ends (#297)', () => {
     // Layers and activities are guarded the same way.
     expect(() => control.setImageryVisible('Titan', 'x', true, { scene: read })).toThrow(/scene changed/);
     expect(() => control.setImageryOpacity('Titan', 'x', 0.5, { scene: read })).toThrow(/scene changed/);
+    expect(() => control.setImageryInterpolation('Titan', 'x', 'nearest', { scene: read })).toThrow(/scene changed/);
     expect(() => control.selectActivity('a', { scene: read })).toThrow(/scene changed/);
     expect(() => control.seekActivity('a', 'start', { scene: read })).toThrow(/scene changed/);
     // Read again from the new scene, the same ref goes through; with no scene given nothing is checked.
@@ -1460,12 +1501,18 @@ describe('scene identity, places, imagery and flight ends (#297)', () => {
       { id: 'base', name: 'Base', attribution: 'USGS', description: null, role: 'base', optional: false, visible: true, opacity: 1, bounds: null,
         resolutionMeters: 100, source: { type: 'xyz', endpoint: 'https://tiles.example', layer: null, tileMatrixSet: null }, status: 'ok', minZoom: 0, view: { inCoverage: true, zoomLevel: 4, missingTiles: 0, degradedTiles: 0, cacheFull: false } },
       { id: 'hirise', name: 'HiRISE', attribution: 'UA', description: 'HiRISE ortho', role: 'overlay', optional: true, visible: false, opacity: 1,
-        bounds: [77, 18, 78, 19], resolutionMeters: 0.25, source: { type: 'wmts-capabilities', endpoint: 'https://gibs.example', layer: 'HiRISE_ortho', tileMatrixSet: '1m' }, status: 'idle', minZoom: 12, view: null },
+        interpolation: 'smooth', bounds: [77, 18, 78, 19], resolutionMeters: 0.25, source: { type: 'wmts-capabilities', endpoint: 'https://gibs.example', layer: 'HiRISE_ortho', tileMatrixSet: '1m' }, status: 'idle', minZoom: 12, view: null },
     ];
     Object.assign(renderer.getBodyMesh('Titan')!, {
       imageryLayers: layers, surfaceTransitionState: 'streamed', isImageryOnlySurface: false,
       setImageryLayerVisible: (id: string, v: boolean) => { const l = layers.find((x) => x.id === id)!; if (l.visible === v || !l.optional) return false; l.visible = v; return true; },
       setImageryLayerOpacity: (id: string, o: number) => { layers.find((x) => x.id === id)!.opacity = o; return true; },
+      setImageryLayerInterpolation: (id: string, value: string) => {
+        const layer = layers.find(x => x.id === id);
+        if (!layer?.interpolation || layer.interpolation === value) return false;
+        layer.interpolation = value;
+        return true;
+      },
     });
     Object.assign(renderer.getBodyMesh('Saturn')!, { imageryLayers: [], surfaceTransitionState: null, isImageryOnlySurface: false });
     const control = createViewerControl();
@@ -1481,7 +1528,16 @@ describe('scene identity, places, imagery and flight ends (#297)', () => {
     expect(control.setImageryVisible('Titan', 'nope', true)).toBe(false);
     expect(control.setImageryOpacity('Titan', 'hirise', 0.4)).toBe(true);
     expect(control.setImageryOpacity('Titan', 'hirise', 1.4)).toBe(false);
-    expect(control.getImagery('Titan')!.layers[1]).toMatchObject({ visible: true, opacity: 0.4 });
+    const surface = vi.fn();
+    const off = control.on('surface', surface);
+    const scene = viewerState.sceneId();
+    expect(control.setImageryInterpolation('Titan', 'hirise', 'nearest', { scene })).toBe(true);
+    expect(surface).toHaveBeenCalledWith({ body: 'Titan', scene });
+    off();
+    expect(control.setImageryInterpolation('Titan', 'hirise', 'nearest')).toBe(true);
+    expect(control.setImageryInterpolation('Titan', 'base', 'smooth')).toBe(false);
+    expect(control.setImageryInterpolation('Titan', 'missing', 'nearest')).toBe(false);
+    expect(control.getImagery('Titan')!.layers[1]).toMatchObject({ visible: true, opacity: 0.4, interpolation: 'nearest' });
     expect(control.getImagery('Saturn')).toEqual({ body: 'Saturn', surface: null, imageryOnly: false, layers: [] });
     expect(control.getImagery('Nowhere')).toBeUndefined();
   });

@@ -130,6 +130,7 @@
     setLayer: () => 'Changed a display layer',
     showImagery: (i) => `${i.visible === false ? 'Hid' : 'Showed'} an imagery layer on ${text(i.object) ?? 'a body'}`,
     setImageryOpacity: (i) => `Changed imagery opacity on ${text(i.object) ?? 'a body'}`,
+    setImageryInterpolation: (i) => `Changed imagery interpolation on ${text(i.object) ?? 'a body'}`,
     showBodyGrid: (i) => `${i.visible === false ? 'Hid' : 'Showed'} the grid on ${text(i.object) ?? 'a body'}`,
   };
 

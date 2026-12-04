@@ -14,6 +14,7 @@
    * how large the image is drawn, never what it covers. The renderer fits it
    * inside the canvas with bars.
    */
+  import { resolvePluginTracks } from '../lib/plugin-tracks';
   import { presentationControl } from '../lib/presentation-control';
   import { CameraModeName } from '@cosmolabe/three';
   import { vs, getRenderer } from '../lib/viewer-state.svelte';
@@ -57,13 +58,19 @@
   // No teardown here: this component also unmounts for a layout switch or a
   // scene load, which must not end the feed. Closing the tool does (App.svelte).
 
+  const records = $derived.by(() => vs.sceneLoaded && sensor
+    ? resolvePluginTracks(renderer, -Infinity, Infinity).flatMap(track =>
+      track.intervals.filter(iv => iv.observation?.sensor === sensor && (iv.observation.exposure || track.track.id === 'observation-windows')))
+    : []);
+  const currentRecord = $derived(records.find(iv => iv.startEt <= vs.et && vs.et <= iv.endEt));
+
   const info = $derived.by(() => {
     void vs.frameTick;
     return sensor ? renderer?.getInstrumentViewInfo() ?? null : null;
   });
   // From the scene graph rather than the live feed, so a minimized window
   // (which renders nothing) keeps its full name.
-  const spacecraft = $derived(vs.bodies.find((b) => b.name === sensor)?.parentName);
+  const spacecraft = $derived(vs.bodies.find(b => b.name === sensor && b.role === 'instrument')?.parentName);
   const title = $derived(sensor ? (spacecraft ? `${spacecraft} · ${sensor}` : sensor) : 'Instrument view');
   // The legacy Instrument camera mode draws this same feed over the whole
   // canvas; the window says so rather than showing a second, stale copy.
@@ -98,7 +105,21 @@
       </select>
     {/if}
     {#if info}
-      <span title="Target">→ {info.target ?? 'no target'}</span>
+      {#if currentRecord?.observation?.exposure?.recordId}
+        {@const exposure = currentRecord.observation.exposure}
+        <span title={currentRecord.label}>{exposure.shutterEnabled === false ? 'Shutter disabled' : 'Recorded exposure'}</span>
+        <span>Intended · {exposure.intendedTarget ?? 'Unknown'}</span>
+      {:else if currentRecord}
+        <span title={currentRecord.label}>Catalog observation window</span>
+      {:else if records.length}
+        <span title="No exposure in the loaded records at this time">Between recorded exposures</span>
+      {/if}
+      {#if info.fresh && (info.pointing === 'spice' || info.pointing === 'attitude')}
+        <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody ?? 'No surface hit'}</span>
+      {/if}
+      {#if info.target && info.pointing === 'target'}
+        <span title="Catalog target used for approximate pointing">Configured · {info.target}</span>
+      {/if}
       <span title="Live on the scene clock">Live · {vs.timeText}</span>
       {#if info.fov}
         <span title="Sensor field of view. The image shows {deg(info.viewFov[0])}° × {deg(info.viewFov[1])}°, a small margin around it.">FOV {deg(info.fov[0])}° × {deg(info.fov[1])}°</span>

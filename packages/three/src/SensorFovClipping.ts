@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { BodyMesh } from './BodyMesh.js';
 import type { SensorFovClipper } from './SensorFrustum.js';
-import { clipFovPerimeter, type FovPerimeterSample, type FovSurfaceCandidate } from './surface/FovClipper.js';
+import { clipFovPerimeter, resolveFovRay, type FovPerimeterSample, type FovSurfaceCandidate } from './surface/FovClipper.js';
 import type { PhysicalSurface, PhysicalSurfaceMetadata, SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
 import { ReferenceEllipsoidSurface } from './surface/ReferenceEllipsoidSurface.js';
 import { ResidentTerrainSurface } from './surface/ResidentTerrainSurface.js';
@@ -130,6 +130,16 @@ export class SensorFovClipping {
     this.terrainThisFrame = terrainThisFrame;
     // Geometry depends only on epoch, origin and resident surface data — not on the viewer camera.
     this.frameKey = `${et}|${originAbsPos.join(',')}|${terrainRevision}|${candidates.map(c => c.id).join(',')}`;
+  }
+
+  /** Image center against the current frame's physical globe surfaces. */
+  imageCenterBody(origin: [number, number, number], direction: [number, number, number], sensor: string, farKm: number): string | null {
+    try {
+      return resolveFovRay(origin, direction, this.candidates.filter(c => c.id !== sensor), farKm)?.candidateId ?? null;
+    } catch (error) {
+      if (error !== TERRAIN_BUDGET_EXCEEDED) throw error;
+      return resolveFovRay(origin, direction, this.deferredCandidates.filter(c => c.id !== sensor), farKm)?.candidateId ?? null;
+    }
   }
 
   /** A clipper for one sensor, excluding the sensor's own body. Memoized while the frame key holds. */

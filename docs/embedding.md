@@ -123,7 +123,7 @@ catalog loads and end with their disposer or the viewer's disposal.
 bound, so place refs, imagery layer IDs and activity IDs held across a
 `loadCatalog` can be recognised as belonging to the previous scene. Places
 (`searchPlaces`, `getPlace`, `gotoPlace`) and imagery (`getImagery`,
-`setImageryVisible`, `setImageryOpacity`) are described in
+`setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) are described in
 [scripting](scripting.md#places-and-imagery).
 
 `viewer.agentTools` is the same control as typed tools for a language-model
@@ -313,6 +313,10 @@ engine.
 
 ### Host imagery providers
 
+The core entry includes the generic imagery browser and custom WMTS, XYZ, and TMS registration. Import adapters from `@cosmolabe/viewer/imagery-providers` if the host chooses to offer them. For example, a Mars-only application can pass `{ imageryProviders: [createCtxImageryProvider()] }` to `mountCosmolabe`. Registration uses the renderer’s scene plugin lifecycle. Adapters make requests when queried.
+
 Pass trusted imagery providers in `mountCosmolabe(container, { imageryProviders })`. Each provider has an ID and label, implements `search({ body, query, offset, limit, refresh, signal })`, and resolves a selected product with `resolve({ body, product, choice, time, signal })`. Return a stable slice starting at `offset` with up to `limit` products. Return `{ products, more, total }` to report whether more are available and, when known, the total count. An array is also accepted and signals another page when it fills the requested limit. Search can advertise matrix and format choices, dimensions, and a date range. Resolve returns a generic WMTS selection or explicit XYZ/TMS grid plus product metadata, honoring the user's choice and date policy when supplied. Pass through attribution, license, and illumination. If the provider independently verified the WMTS source’s exact fixed frame, supply it as `metadata.verifiedFrame`. Consumers can inspect the returned layer’s `runtime.registration` and `source.frameRegistration`. A new catalog gets fresh runtime imagery state and the same host provider registrations.
 
 Providers appear beside the custom service and template inputs in **Imagery → Add imagery**. Embedding hosts can use `viewer.control.listImageryProviders()`, `discoverImagery`, `addImagery`, `getImagery`, and `removeImagery` through the same typed workspace interface. See [session imagery](scripting.md#session-imagery) for request examples.
+
+Use `viewer.control.setImageryInterpolation(body, layer, 'nearest', { scene })` to change sampling in the current scene. Pass `'smooth'` to blend adjacent pixels. Surfaces with fixed interpolation omit the setting in `getImagery` and return `false` on a valid setter call.

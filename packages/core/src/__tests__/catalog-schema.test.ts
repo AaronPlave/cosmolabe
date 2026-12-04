@@ -142,6 +142,14 @@ describe('validateCatalog', () => {
     expect(ds[0].suggestion).toBe('up');
   });
 
+  it('accepts per-layer interpolation in either imagery declaration', () => {
+    const layer = { url: 'x', interpolation: 'nearest' };
+    for (const geometry of [
+      { type: 'Globe', imagery: [layer] },
+      { type: 'Globe', terrain: { type: 'imagery', imagery: [layer] } },
+    ]) expect(validateCatalog(withItem({ geometry }))).toEqual([]);
+  });
+
   it('accepts the imagery illumination contract on terrain and on each imagery layer (#204)', () => {
     expect(validateCatalog(withItem({
       geometry: {

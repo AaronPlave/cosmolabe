@@ -1,5 +1,5 @@
-export { Body } from './Body.js';
-export type { BodyProperties, TrajectoryPlotConfig, BodyChangeField, BodyChangeCallback, LegacyTrajectoryFrame } from './Body.js';
+export { Body, catalogObjectRole } from './Body.js';
+export type { CatalogObjectRole, BodyProperties, TrajectoryPlotConfig, BodyChangeField, BodyChangeCallback, LegacyTrajectoryFrame } from './Body.js';
 export { Universe } from './Universe.js';
 export { StateUnavailableError } from './availability.js';
 export type { StateAvailability, UnavailableReason, CoverageInterval } from './availability.js';
@@ -207,6 +207,11 @@ export type {
 // search is expressed in, the SPICE GF boundary it runs against, and the
 // timeline/3D integration selecting an event drives. See docs/event-model.md.
 export * from './geometry/events/index.js';
+
+// Observations (#28, Phase 2) — one model for Cosmographia observations,
+// sensor `active` windows and planetary-archive products, plus the sensor
+// footprint computation (a narrow FootprintGeometryProvider, not SpiceInstance).
+export * from './observations/index.js';
 
 // Plugins
 export type { CosmolabePlugin } from './plugins/Plugin.js';

@@ -29,17 +29,23 @@ export type ImageryWmtsGrid = {
   formats: string[];
   /** Coordinate parameters resolved independently of the exact source frame. */
   registration?: Omit<PlanetaryWmtsRegistration, 'frame' | 'bounds'>;
+  /** A full-world angular grid inferred from consistent matrix extents and origin values. */
+  fullWorldAngularGrid?: { axisOrder: PlanetaryWmtsRegistration['axisOrder']; scaleReferenceRadiusMeters: number };
   /** Advertised coverage in source longitude and latitude, when interpretable. */
   bounds?: ImageryBounds | null;
   unavailable: string | null;
 };
 export interface ImageryDiscoveryPage {
   products: ImageryProduct[];
+  /** A dated subset, independent of this query’s match count. */
+  catalog?: ImageryCatalogSnapshot;
   more: boolean;
   nextOffset: number | null;
   /** Total matches, when supplied by the source. */
   total: number | null;
 }
+export type ImageryCatalogSnapshot = { date: string; indexedProducts: number };
+
 export interface ImageryDiscoveryOptions {
   query?: string;
   refresh?: boolean;
@@ -53,6 +59,7 @@ export interface ImageryProduct {
   title: string;
   description: string | null;
   attribution: string | null;
+  thumbnailUrl?: string;
   license: string | null;
   bounds: ImageryBounds | null;
   advertisedBounds?: ImageryAdvertisedBounds[];
@@ -61,22 +68,37 @@ export interface ImageryProduct {
   dimensions: { id: string; defaultValue: string }[];
   resolutionMeters: number | null;
   choices: ImageryMatrixChoice[];
+  details?: ImageryProviderDetails;
+  requiresInspection?: boolean;
   unavailable: string | null;
 }
 export type ImageryDiscovery =
   | { kind: 'wmts'; url: string; registration?: PlanetaryWmtsRegistration }
-  | { kind: 'provider'; provider: string };
+  | { kind: 'provider'; provider: string; product?: string };
 export type ImagerySelection =
   | { kind: 'wmts'; url: string; layer: string; matrixSet: string; format: string; time?: ImageryDateSelection; registration?: PlanetaryWmtsRegistration; confirmFrame?: string; bounds?: ImageryBounds }
   | { kind: 'xyz' | 'tms'; template: string; title?: string; body: string; projection: 'geographic' | 'web-mercator'; latitudeConvention: 'geodetic' | 'planetocentric';
       levels: number; minZoom?: number; tileSize: number; bounds?: ImageryBounds }
   | { kind: 'provider'; provider: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection };
 
+export interface ImageryProviderDetails {
+  category?: 'optical' | 'radar' | 'thermal' | 'rendered-relief' | 'other';
+  mission?: string;
+  instrument?: string;
+  latitudeConvention?: PlanetaryWmtsRegistration['latitudeConvention'];
+  productType?: string;
+  projection?: string;
+  registration?: string;
+  index?: string;
+}
+
 export interface ImageryProviderProduct {
   id: string;
   title: string;
   description?: string | null;
   attribution?: string | null;
+  /** Public HTTPS preview image, independent of what the renderer draws. */
+  thumbnailUrl?: string;
   license?: string | null;
   bounds?: ImageryBounds | null;
   resolutionMeters?: number | null;
@@ -84,22 +106,37 @@ export interface ImageryProviderProduct {
   timeSemantics?: 'acquisition' | 'valid';
   /** Exact source frame independently verified by the trusted provider. */
   verifiedFrame?: string;
+  /** Exact frame is unspecified by the source. Display assumes this frame. */
+  assumedFrame?: string;
+  details?: ImageryProviderDetails;
+  requiresInspection?: boolean;
   illumination?: 'baked' | 'reflectance';
   choices?: ImageryMatrixChoice[];
   time?: ImageryProduct['time'];
   dimensions?: ImageryProduct['dimensions'];
 }
 
+/** A provider established that this product cannot be rendered in the selected surface. */
+export class ImageryCompatibilityError extends Error {}
+
+export interface ImageryProviderContext {
+  readonly frame?: string;
+  /** Uses the same WMTS parser, validation and bounded cache as direct URL discovery. */
+  discoverWmts(source: Extract<ImageryDiscovery, { kind: 'wmts' }>, options?: ImageryDiscoveryOptions): Promise<ImageryDiscoveryPage>;
+}
+
 /** Trusted host code. Providers resolve raster imagery aligned to the selected body's fixed frame. */
 export interface ImageryProvider<Signal extends ScriptCancelSignal = ScriptCancelSignal> {
   id: string;
   label: string;
-  search(request: { body: string; query: string; limit: number; offset: number; refresh: boolean; signal: Signal }): Promise<readonly ImageryProviderProduct[] | {
+  supportsBody?(body: string): boolean;
+  search(request: { body: string; query: string; limit: number; offset: number; refresh: boolean; signal: Signal }, context: ImageryProviderContext): Promise<readonly ImageryProviderProduct[] | {
     products: readonly ImageryProviderProduct[];
     more: boolean;
     total?: number;
+    catalog?: ImageryCatalogSnapshot;
   }>;
-  resolve(request: { body: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection; signal: Signal }): Promise<{
+  resolve(request: { body: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection; signal: Signal }, context: ImageryProviderContext): Promise<{
     source: Exclude<ImagerySelection, { kind: 'provider' }>;
     metadata: ImageryProviderProduct;
   }>;

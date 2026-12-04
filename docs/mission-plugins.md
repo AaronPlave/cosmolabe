@@ -7,7 +7,8 @@ a catalog is data, names no module, and loads fine without the plugin (#296).
 ## How the viewer installs them
 
 1. A mission lives in its own package, `packages/mission-<name>/`, outside `@cosmolabe/core`, `@cosmolabe/three` and the
-   viewer app. Example: [`packages/mission-iss`](../packages/mission-iss/README.md).
+   viewer app. Examples: [`packages/mission-iss`](../packages/mission-iss/README.md),
+   [`packages/mission-cassini`](../packages/mission-cassini/README.md).
 2. It exports a registration from `src/registration.ts` (type `MissionPluginRegistration` in `@cosmolabe/three`):
    - `id`: stable name;
    - `appliesTo(universe)`: does this loaded scene have what the plugin works on (for ISS, a body drawing the ISS model)?
@@ -33,3 +34,5 @@ if (registration.appliesTo(universe)) renderer.use(registration.create());
 
 Three things stay separate: scene data (the catalog), trusted executable host code (the plugin), and user-supplied
 catalogs (which can only supply data).
+
+The standalone host also uses the same scene installer for trusted imagery adapters. Each adapter contributes through `RendererContext.registerImageryProvider` and releases the registration on disposal. Embedded hosts choose adapters explicitly through `imageryProviders`. See [host imagery providers](embedding.md#host-imagery-providers).
