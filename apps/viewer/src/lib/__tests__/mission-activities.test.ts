@@ -48,6 +48,16 @@ describe('mission activities independent of trajectory storage', () => {
     expect(marks[3]).toMatchObject({count:4,windowStart:0,windowEnd:100});
     expect(marks.flatMap(m=>m.members!.map(a=>a.id))).toEqual(records.map(a=>a.id));
   });
+  it('marks a group failed when any activity in it failed, so a failure is never hidden', () => {
+    const source = parseMissionActivities(catalog('fixtures/mission-activities').activities)[0];
+    const instant = (id: string, failed = false) => ({...source,id,temporality:'instant' as const,start:50,end:50,...(failed ? {outcome:{status:'failed' as const}} : {})});
+    const [mixed] = visibleActivityMarks(activityLayout([instant('ok'), instant('bad', true)]),0,100);
+    expect(mixed).toMatchObject({count:2, failed:true});
+    const [clean] = visibleActivityMarks(activityLayout([instant('a'), instant('b')]),0,100);
+    expect(clean).toMatchObject({count:2, failed:false});
+    const dense = Array.from({length:300},(_,i)=>instant(`d${i}`, i===7));
+    expect(visibleActivityMarks(activityLayout(dense),0,100).find(m=>m.count>1)).toMatchObject({failed:true});
+  });
   it('keeps nested overflow intervals covered until the longest interval ends', () => {
     const source = parseMissionActivities(catalog('fixtures/mission-activities').activities)[0];
     const records = [[0,100],[0,100],[0,100],[0,100],[1,10],[20,30],[110,120]].map(([start,end],i)=>({...source,id:`nested:${i}`,start,end}));
