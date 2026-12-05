@@ -4,6 +4,7 @@ import { MAX_SHADOW_OCCLUDERS } from './EclipseShadow.js';
 import { normalizeAtmosphere, type AtmosphereModel } from './AtmosphereModel.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { buildTransmittanceLUT } from './TransmittanceLUT.js';
+import { buildSkyIrradianceLUT } from './SkyIrradianceLUT.js';
 import { SkyViewLUT, SKY_VIEW_BASIS_GLSL } from './SkyViewLUT.js';
 import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, solarDisplayExposure, makeSolarDisplayUniforms } from './SolarRadiometry.js';
 
@@ -592,6 +593,7 @@ export class AtmosphereMesh extends THREE.Mesh {
       (this.material as THREE.ShaderMaterial).uniforms.uAtmHasTransmittanceLUT.value = true;
       this._lutTexture = buildMultiScatterLUT(renderer, model, planetRadius, shellRadius, this._transmittanceTarget.texture);
       (this.material as THREE.ShaderMaterial).uniforms.uMultiScatterLUT.value = this._lutTexture;
+      this._skyIrradianceTarget = buildSkyIrradianceLUT(renderer, model, planetRadius, this._transmittanceTarget.texture, this._lutTexture);
       this._skyView = new SkyViewLUT((this.material as THREE.ShaderMaterial).uniforms);
       (this.material as THREE.ShaderMaterial).uniforms.uSkyViewLUT.value = this._skyView.target.texture;
       (this.material as THREE.ShaderMaterial).uniforms.uHasSkyViewLUT.value = true;
@@ -604,6 +606,9 @@ export class AtmosphereMesh extends THREE.Mesh {
   /** Expose the LUT so AerialPerspective uniforms on the same body share it. */
   get multiScatterLUT(): THREE.Texture | null { return this._lutTexture; }
   get transmittanceLUT(): THREE.Texture | null { return this._transmittanceTarget?.texture ?? null; }
+  private _skyIrradianceTarget: THREE.WebGLRenderTarget | null = null;
+  /** Horizontal-surface sky irradiance per unit solar irradiance (#209), for surface and model lighting. */
+  get skyIrradianceLUT(): THREE.Texture | null { return this._skyIrradianceTarget?.texture ?? null; }
 
   /**
    * Update per-frame uniforms: camera position, light direction, and optional eclipse shadow.
@@ -718,6 +723,7 @@ export class AtmosphereMesh extends THREE.Mesh {
     (this.material as THREE.Material).dispose();
     this._lutTexture?.dispose();
     this._transmittanceTarget?.dispose();
+    this._skyIrradianceTarget?.dispose();
     this._skyView?.dispose();
     this._instrumentSkyView?.dispose();
   }

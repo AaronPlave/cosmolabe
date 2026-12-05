@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { injectAerialPerspectiveIntoShader } from '../AerialPerspective.js';
+import { injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms } from '../AerialPerspective.js';
 
-function stockShader(name: 'phong' | 'standard' | 'physical' | 'basic') {
+function stockShader(name: 'lambert' | 'phong' | 'standard' | 'physical' | 'basic') {
   return {
     vertexShader: THREE.ShaderLib[name].vertexShader,
     fragmentShader: THREE.ShaderLib[name].fragmentShader,
@@ -45,4 +45,53 @@ describe('incident solar shader injection', () => {
       THREE.ShaderChunk.lights_fragment_begin = original;
     }
   });
+});
+
+describe('atmospheric sky irradiance injection (#209)', () => {
+  const skyLine = 'irradiance += computeSkyIrradiance(vAPWorldPos, inverseTransformDirection(geometryNormal, viewMatrix)) * directionalLights[ 0 ].color;';
+
+  it.each(['lambert', 'phong', 'standard', 'physical'] as const)('adds sky light to %s indirect diffuse before it is applied', name => {
+    const shader = stockShader(name);
+    injectAerialPerspectiveIntoShader(shader, {});
+    const source = shader.fragmentShader;
+    const sky = source.indexOf(skyLine);
+    expect(sky).toBeGreaterThan(source.indexOf('#include <lights_fragment_maps>'));
+    expect(sky).toBeLessThan(source.indexOf('#include <lights_fragment_end>'));
+    expect(source.split(skyLine)).toHaveLength(2);
+  });
+
+  it('gives models incident light only, without the body\'s eclipse uniforms', () => {
+    const shader = stockShader('standard');
+    const own = { value: 'model' };
+    shader.uniforms.uSunWorldPos = own;
+    injectAtmosphericLightingIntoShader(shader, {
+      uSunWorldPos: { value: 'body' }, uAPStrength: { value: 1 }, uAtmPlanetR: { value: 2 },
+    }, true);
+    expect(shader.uniforms.uSunWorldPos).toBe(own);
+    expect(shader.uniforms.uAPStrength).toEqual({ value: 1 });
+    expect(shader.uniforms.uAtmPlanetR).toEqual({ value: 2 });
+    expect(shader.fragmentShader).toContain(skyLine);
+    expect(shader.fragmentShader).toContain('directLight.color *= computeSurfaceSunTransmittance(vAPWorldPos) * uTerrainSunVisibility;');
+    expect(shader.fragmentShader.startsWith('#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n')).toBe(true);
+    expect(shader.fragmentShader).not.toContain('computeAerialPerspective(vAPWorldPos)');
+  });
+
+  it('leaves unlit model materials untouched', () => {
+    const shader = stockShader('basic');
+    const before = shader.fragmentShader;
+    injectAtmosphericLightingIntoShader(shader, { uAPStrength: { value: 1 } });
+    expect(shader.fragmentShader).toBe(before);
+    expect(shader.uniforms).toEqual({});
+  });
+
+  it('decomposes into direct, sky and total weights', () => {
+    const u = { uAPLightingTerms: { value: new THREE.Vector2() } };
+    setAtmosphereLightingTerms(u, 'direct');
+    expect(u.uAPLightingTerms.value.toArray()).toEqual([1, 0]);
+    setAtmosphereLightingTerms(u, 'sky');
+    expect(u.uAPLightingTerms.value.toArray()).toEqual([0, 1]);
+    setAtmosphereLightingTerms(u, 'total');
+    expect(u.uAPLightingTerms.value.toArray()).toEqual([1, 1]);
+  });
+
 });
