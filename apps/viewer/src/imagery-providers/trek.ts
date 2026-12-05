@@ -10,10 +10,13 @@ const SNAPSHOT_BODIES = new Set([
 const tilePath = /^\/tiles\/([a-z]+)\/(EQ|NP|SP)\/([\w.-]+)$/i;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+const auditedEuropaPaths = new Set(['/tiles/Europa/EQ/12ESCHAOS_01_GalileoSSI_Equi']);
 const scalar = /^(?:DEM|DTM|DSM|Elevation|Slope|ConfidenceRaw)$/i;
 
 // Only angular grids audited against actual WMTS matrices are enabled here.
 const angularGrids: Record<string, { crs: string; radius: number; frame: RegExp; latitude: PlanetaryWmtsRegistration['latitudeConvention'] }> = {
+  europa: { crs: 'urn:ogc:def:crs:EPSG::104915', radius: 1560800, frame: /^IAU_EUROPA$/i, latitude: 'planetocentric' },
+  callisto: { crs: 'urn:ogc:def:crs:IAU2000::50400', radius: 2410300, frame: /^IAU_CALLISTO$/i, latitude: 'planetocentric' },
   moon: { crs: 'urn:ogc:def:crs:EPSG::104903', radius: 1737400, frame: /^(MOON_ME(?:_DE\d+)?|IAU_MOON)$/i, latitude: 'planetocentric' },
   mars: { crs: 'urn:ogc:def:crs:EPSG::104905', radius: 3396190, frame: /^IAU_MARS$/i, latitude: 'planetocentric' },
   mercury: { crs: 'urn:ogc:def:crs:IAU2000::19900', radius: 2439400, frame: /^IAU_MERCURY$/i, latitude: 'planetocentric' },
@@ -70,12 +73,13 @@ function describe(doc: Record<string, unknown>, body: string, path: string | und
   const category = shaded ? 'rendered-relief'
     : /^(THEMIS|Diviner)$/i.test(instrument) && /\b(?:IR|thermal|temperature)\b/i.test(title) ? 'thermal'
       : /\b(?:SAR|radar|Mini-RF|Magellan)\b/i.test([instrument, title].join(' ')) ? 'radar'
-        : /^(CTX|HiRISE|LROC|WAC|NAC|Viking Orbiter Visual Imaging Subsystem|ISS|MDIS|MOC|HRSC)$/i.test(instrument) ? 'optical' : undefined;
+        : /^(CTX|HiRISE|LROC|WAC|NAC|Viking Orbiter Visual Imaging Subsystem|ISS|MDIS|MOC|HRSC|SSI|Solid State Imaging)$/i.test(instrument) ? 'optical' : undefined;
   const attribution = [...new Set(['NASA/JPL Solar System Treks', ...[doc.ProducerFullName, doc.mission, doc.instrument].map(text).filter(Boolean)])].join(' · ');
   const unavailable = polar ? 'Polar stereographic imagery is unsupported. Choose an equatorial product.'
     : nativeScalar ? 'This product is elevation or another scalar grid. Choose a display-ready image or hillshade.'
       : vector ? 'This product advertises vector features. Choose a raster imagery product.'
         : !angularGrids[body] ? 'This body’s Trek grid and fixed-frame alignment have not been established for display.'
+          : body === 'europa' && (!path || !auditedEuropaPaths.has(path)) ? 'This Europa raster has no feature-checked Trek registration yet.'
           : date && !path ? 'The dated index has no REST raster service path for this product. Try another product or an explicit WMTS URL.' : null;
   return {
     id, title, description: text(doc.description), attribution, resolutionMeters,

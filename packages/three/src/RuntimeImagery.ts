@@ -706,7 +706,15 @@ export class RuntimeImagery {
         const tile = sampleTile(grid, matrix, bounds);
         return tile ? [{ matrix, tile }] : [];
       });
-      const sample = samples[0];
+      // For sparse regional products the world-level response can be almost
+      // entirely nodata. Probe the first matrix that resolves the footprint,
+      // or the finest intersection when the footprint is smaller still.
+      const sample = bounds && registration?.units === 'degrees' ? samples.find(({ matrix }) => {
+        const [west, south, east, north] = bounds;
+        const width = east - west;
+        const height = north - south;
+        return matrix.dx * matrix.tileWidth <= width && matrix.dy * matrix.tileHeight <= height;
+      }) ?? samples.at(-1) : samples[0];
       if (!sample) throw new Error('The declared coverage does not intersect a permitted WMTS tile matrix');
       size = sample.matrix;
       probe = buildTileUrl(spec, sample.matrix, ...sample.tile, date);

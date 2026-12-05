@@ -1609,9 +1609,6 @@ export class BodyMesh extends THREE.Object3D {
           const radii = this.runtimeGlobeRadii;
           const renderer = this.imageryRenderer;
           if (!radii || !renderer) throw new Error('This globe has no supported reference surface');
-          if (args[0].latitudeConvention === 'planetocentric' && (radii[0] !== radii[1] || radii[0] !== radii[2])) {
-            throw new Error('This ellipsoid overlay requires a geodetic latitude grid');
-          }
           this.terrainManager = new TerrainManager({
             type: 'imagery', frame, bodyId: this.body.name, maxCacheBytes: 64 * 1024 * 1024,
           }, radii, renderer, {

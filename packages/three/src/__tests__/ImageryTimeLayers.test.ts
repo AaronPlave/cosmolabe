@@ -62,10 +62,7 @@ it('lazily adds and releases a reference globe surface without replacing its sta
     expect(target.frame).toBe('TEST_FIXED');
     expect(target.layers()).toEqual([]);
     expect(mesh.terrainTileGroup).toBeNull();
-    await expect(target.add({ ...config, latitudeConvention: 'planetocentric' }, provenance)).rejects.toThrow(/geodetic/);
-    expect(mesh.terrainTileGroup).toBeNull();
-
-    const first = await target.add(config, provenance);
+    const first = await target.add({ ...config, latitudeConvention: 'planetocentric' }, provenance);
     expect(mesh.isImageryOnlySurface).toBe(true);
     expect(target.layers()).toMatchObject([{ id: first.id, role: 'overlay', optional: true }]);
     expect(target.remove(first.id)).toBe(true);

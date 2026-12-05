@@ -1052,6 +1052,7 @@ export class TerrainManager {
   /** Overlays currently in the plugin, by layer id. Switched-off layers have none and request nothing. */
   private readonly activeOverlays = new Map<string, ImageryOverlay>();
   private readonly overlayLayerIds = new WeakMap<object, string>();
+  private readonly planetocentricOverlays = new WeakSet<ImageryOverlay>();
   /** Bumped on every enable/disable so a slow setup cannot attach a stale overlay. */
   private readonly overlayGeneration = new Map<string, number>();
   /** Layers whose source could not be set up (capabilities fetch, init). */
@@ -1253,6 +1254,20 @@ export class TerrainManager {
     // the tileset's layer.json / tileset.json.
     const constructWithoutUrl = this.isImageryOnly || config.type === 'cesium-ion';
     this.tiles = new TilesRenderer(constructWithoutUrl ? undefined : config.url);
+    if (this.globeBasemap) {
+      // Generated reference patches have at most four degrees between vertices.
+      // Keep a sphere conservatively below their chords for traversal culling.
+      const innerRadius = Math.min(rxKm, ryKm, rzKm) * 990;
+      this.tiles.registerPlugin({
+        name: 'COSMOLABE_REFERENCE_HORIZON',
+        calculateTileViewError: (tile: { engineData?: { boundingVolume?: TileVolume } }, target: { inView: boolean }) => {
+          const mv = this.mainView, volume = tile.engineData?.boundingVolume;
+          if (!mv || !volume || tileInMainView(volume, mv.frustum, mv.eye, innerRadius)) return false;
+          target.inView = false;
+          return true;
+        },
+      });
+    }
     if (this.cubeConfigured) {
       this.nearSurfacePolicy = { ...this.nearSurfacePolicy, ...config.cubeSphere?.nearSurface };
       if (Object.values(this.nearSurfacePolicy).some(v => !Number.isFinite(v) || v <= 0)) {
@@ -1296,7 +1311,7 @@ export class TerrainManager {
       // tiles.update() until everything is registered (calling update() on a
       // TilesRenderer with no plugin crashes inside fetch(null)).
       this._pluginReady = false;
-      const baseImg = globeBase ? { url: REFERENCE_TILE_URL, levels: 10, projection: 'CRS:84' } : imageryConfigs[0];
+      const baseImg = globeBase ? { url: REFERENCE_TILE_URL, levels: 13, projection: 'CRS:84' } : imageryConfigs[0];
       if (globeBase) {
         const pixel = fetch(SKIP_TILE_DATA_URL).then(response => response.arrayBuffer());
         this.tiles.registerPlugin({
@@ -1744,7 +1759,7 @@ export class TerrainManager {
     // making every tile appear 57× smaller than it really is — only coarse tiles
     // get loaded. A separate 90° nadir camera (tan(45°)=1) correctly drives
     // high-resolution loading for terrain immediately underfoot.
-    if (bodyWorldPos) {
+    if (bodyWorldPos && !this.globeBasemap) {
       // Coverage/nadir cameras: at the surface, use the same near/far as the terrain
       // camera so the ratio stays within SAT precision limits (~1e5). The standard
       // formula (near=terrainNear*0.001, far=distToBody*2) produces ratios of ~7e7
@@ -2150,7 +2165,7 @@ export class TerrainManager {
     if (!this.cubeImagery && this.layers.length >= (this.isImageryOnly && !this.globeBasemap ? 11 : 10)) {
       throw new Error('The imagery stack is full. Remove a runtime layer to free a slot.');
     }
-    if (!this.cubeImagery && config.latitudeConvention === 'planetocentric') {
+    if (!this.cubeImagery && !this.globeBasemap && config.latitudeConvention === 'planetocentric') {
       const shape = this.sampler.datum.referenceShape;
       if (shape.kind !== 'sphere') throw new Error('This ellipsoid overlay requires a geodetic latitude grid');
     }
@@ -2171,7 +2186,7 @@ export class TerrainManager {
       if (this.cubeImagery) {
         await this.cubeImagery.addLayer(cfg, info, this.displayedDate(id));
       } else {
-        if (!this.overlayPlugin) this.registerOverlayPlugin(this.renderer, !!this.globeBasemap);
+        if (!this.overlayPlugin) this.registerOverlayPlugin(this.renderer, false);
         const prepared = await this.prepareOverlay(id);
         if (!prepared && this.setupFailed.has(id)) throw new Error('The imagery overlay could not be initialized');
         this.attachOverlay(prepared);
@@ -2690,7 +2705,48 @@ export class TerrainManager {
       });
       updateLayers(tile);
     };
+    if (this.globeBasemap) this.projectPlanetocentricOverlays(this.overlayPlugin);
     this.tiles.registerPlugin(this.overlayPlugin);
+  }
+
+  /** The upstream overlay projection defaults to geodetic angles. For a
+   * planetocentric layer, derive UVs from body-fixed rays on the same mesh.
+   * Only the synchronous projection uses the alternative angle function.
+   */
+  private projectPlanetocentricOverlays(overlayPlugin: ImageOverlayPlugin): void {
+    type Tile = { boundingVolume: { region?: number[] } };
+    type Overlay = ImageryOverlay & { isReady: boolean };
+    const plugin = overlayPlugin as unknown as {
+      _initTileOverlayInfo(tile: Tile, overlay?: Overlay): void;
+      _initTileSceneOverlayInfo(scene: THREE.Object3D, tile: Tile, overlay?: Overlay): Promise<void>;
+    };
+    const initTile = plugin._initTileOverlayInfo.bind(plugin);
+    const initScene = plugin._initTileSceneOverlayInfo.bind(plugin);
+    plugin._initTileOverlayInfo = (tile, overlay) => {
+      if (!overlay || !this.planetocentricOverlays.has(overlay)) return initTile(tile, overlay);
+      // The bounding volume stores geodetic angles. Let the mesh projection
+      // establish the actual range instead of prefetching from that envelope.
+      const volume = tile.boundingVolume;
+      tile.boundingVolume = { ...volume, region: undefined };
+      try { initTile(tile, overlay); }
+      finally { tile.boundingVolume = volume; }
+    };
+    plugin._initTileSceneOverlayInfo = (scene, tile, overlay) => {
+      if (!overlay || !this.planetocentricOverlays.has(overlay)) return initScene(scene, tile, overlay);
+      // Runtime overlays are initialized before attachment. With a ready
+      // overlay, upstream projects the vertices before its first await.
+      if (!overlay.isReady) throw new Error('Planetocentric overlay is not initialized');
+      const ellipsoid = this.tiles.ellipsoid;
+      const project = ellipsoid.getPositionToCartographic;
+      ellipsoid.getPositionToCartographic = (position, target) => {
+        const angles = project.call(ellipsoid, position, target);
+        angles.lon = Math.atan2(position.y, position.x);
+        angles.lat = Math.atan2(position.z, Math.hypot(position.x, position.y));
+        return angles;
+      };
+      try { return initScene(scene, tile, overlay); }
+      finally { ellipsoid.getPositionToCartographic = project; }
+    };
   }
 
   /** One capabilities fetch per URL, so layers sharing a GIBS endpoint share its tile grid. */
@@ -2815,6 +2871,9 @@ export class TerrainManager {
         };
       }
       await o.init();
+      if (this.globeBasemap && cfg.latitudeConvention === 'planetocentric' && this.sampler.datum.referenceShape.kind === 'ellipsoid') {
+        this.planetocentricOverlays.add(overlay);
+      }
       // Fail closed: a dated layer whose URL cannot carry the date would show one unlabelled image under a dated name.
       if (date) {
         const template = (overlay as unknown as { imageSource?: { url?: string } }).imageSource?.url ?? cfg.url;
