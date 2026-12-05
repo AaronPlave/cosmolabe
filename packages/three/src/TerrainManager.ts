@@ -13,6 +13,7 @@ import { injectShadowIntoShader, type ShadowUniforms } from './EclipseShadow.js'
 import { injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { isMesh, isMeshBasicMaterial } from './internal/three-typeguards.js';
 import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
+import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface, type SurfaceMaterial } from './SurfaceMaterial.js';
 import { QuantizedMeshPlugin, ImageOverlayPlugin, XYZTilesOverlay, WMSTilesOverlay, WMTSTilesOverlay, TMSTilesOverlay, TilesFadePlugin, DebugTilesPlugin, XYZTilesPlugin, WMTSTilesPlugin, WMTSCapabilitiesLoader, CesiumIonAuthPlugin, type WMTSCapabilitiesResult } from '3d-tiles-renderer/three/plugins';
 import { TerrainSampler, bodyFixedToGeodetic, geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSamplerDiagnostics, type TerrainSourceMetadata } from './TerrainSampler.js';
 import { decodeQuantizedMesh, toTerrainMeshTile } from './internal/quantized-mesh.js';
@@ -147,6 +148,8 @@ export interface TerrainImageryConfig {
 }
 
 export interface TerrainConfig {
+  /** Reflectance override, independent of imagery illumination provenance. */
+  surfaceMaterial?: SurfaceMaterial;
   /** Illumination provenance of the tileset's own textures (#204); used only when no
    *  `imagery` is configured. See {@link TerrainImageryConfig.illumination}. Default:
    *  `'reflectance'` for an untextured quantized mesh, otherwise `'unknown'`. */
@@ -760,7 +763,7 @@ export class TerrainManager {
   private lightingMode: LightingMode = 'natural';
   private imageryLightingMode: ImageryLightingMode = 'original';
 
-  private get lunarMatte(): boolean {
+  private get lunarHorizon(): boolean {
     return this.config.bodyId === 'Moon' && (this.config.frame === 'IAU_MOON' || this.config.frame?.startsWith('MOON_') === true);
   }
 
@@ -799,7 +802,7 @@ export class TerrainManager {
   /** The scene's lighting mode, for the night floor of baked imagery and the Sun-less `flood` mode (#205). */
   setLightingMode(mode: LightingMode): void {
     this.lightingMode = mode;
-    this.bakedNightFloor = this.lunarMatte && mode === 'natural' ? LUNAR_NATURAL_NIGHT_FLOOR : LIGHTING_MODES[mode].bakedNightFloor;
+    this.bakedNightFloor = this.lunarHorizon && mode === 'natural' ? LUNAR_NATURAL_NIGHT_FLOOR : LIGHTING_MODES[mode].bakedNightFloor;
     this.asIs.natural.value = mode === 'natural';
     this.refreshImageryLighting();
     this.lightingModeAllowsShadow = mode !== 'flood';
@@ -3329,8 +3332,11 @@ export class TerrainManager {
     // (layer visibility) need no recompile and every tile shares one program.
     const asIs = this.asIs;
     const solar = this.solarMaterialUniforms;
-    const lunarMatte = this.lunarMatte;
-    const cacheKey = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarMatte ? '_lunar_matte' : '');
+    const lunarHorizon = this.lunarHorizon;
+    const marsTerrain = this.config.bodyId === 'Mars'
+      && (this.cubeConfigured || this.config.type === 'quantized-mesh' || this.isImageryOnly);
+    const matte = usesMatteSurface(this.config.surfaceMaterial, lunarHorizon || marsTerrain);
+    const cacheKey = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '');
 
     scene.traverse((child) => {
       if (!isMesh(child) || !child.material) return;
@@ -3386,12 +3392,13 @@ export class TerrainManager {
             (overlayOnBeforeCompile as (s: typeof shader, r: typeof renderer) => void)(shader, renderer);
           }
           injectOverlayAsIsIntoShader(shader);
-          injectAsIsDisplayIntoShader(shader, asIs, lunarMatte);
+          if (matte) injectMatteSurfaceIntoShader(shader);
+          injectAsIsDisplayIntoShader(shader, asIs, lunarHorizon);
           if (solar) injectSolarShadowIntoShader(shader, solar);
           if (su) injectShadowIntoShader(shader, su);
           if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
         };
-        mat.customProgramCacheKey = () => cacheKey + cacheKeySuffix;
+        mat.customProgramCacheKey = () => cacheKey + cacheKeySuffix + (matte ? MATTE_SURFACE_CACHE_KEY : '');
         // Keep ImageOverlayPlugin's wrap marker, so it never wraps the swapped
         // material a second time: the chain above already carries its shader.
         for (const sym of Object.getOwnPropertySymbols(basic)) {
@@ -3426,16 +3433,18 @@ export class TerrainManager {
         this.customizedMaterials.add(mat);
         if ('roughness' in mat) (mat as THREE.MeshStandardMaterial).roughness = 0.85;
         if ('metalness' in mat) (mat as THREE.MeshStandardMaterial).metalness = 0;
+        const matteTile = matte && mat.type === 'MeshStandardMaterial';
         const prevOBC = (mat as any).onBeforeCompile;
         (mat as any).onBeforeCompile = (shader: any) => {
           prevOBC?.(shader);
           injectOverlayAsIsIntoShader(shader);
-          injectAsIsDisplayIntoShader(shader, asIs, lunarMatte);
+          if (matteTile) injectMatteSurfaceIntoShader(shader);
+          injectAsIsDisplayIntoShader(shader, asIs, lunarHorizon);
           if (solar) injectSolarShadowIntoShader(shader, solar);
           if (su) injectShadowIntoShader(shader, su);
           if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
         };
-        (mat as any).customProgramCacheKey = () => cacheKey;
+        (mat as any).customProgramCacheKey = () => cacheKey + (matteTile ? MATTE_SURFACE_CACHE_KEY : '');
         (mat as any).needsUpdate = true;
       }
     });

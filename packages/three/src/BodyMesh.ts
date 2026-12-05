@@ -20,6 +20,7 @@ import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerIn
 import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
 import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
+import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface } from './SurfaceMaterial.js';
 
 /**
  * Which surface a Globe with a streamed surface is drawing:
@@ -308,11 +309,18 @@ export class BodyMesh extends THREE.Object3D {
     this.sunVisual = body.name === 'Sun' ? new SunVisual() : null;
     this.mesh = new THREE.Mesh(geometry, this.sunVisual?.material ?? material);
     this.lunarGlobeLighting = isGlobe && body.name === 'Moon' ? createSurfaceAsIsUniforms() : null;
-    if (this.lunarGlobeLighting) {
-      const lighting = this.lunarGlobeLighting;
+    const matte = isGlobe && !isEmissive
+      && usesMatteSurface(body.geometryData?.surfaceMaterial, body.name === 'Moon' || body.name === 'Mars');
+    const lighting = this.lunarGlobeLighting;
+    if (matte || lighting) {
+      material.onBeforeCompile = shader => {
+        if (matte) injectMatteSurfaceIntoShader(shader);
+        if (lighting) injectAsIsDisplayIntoShader(shader, lighting, true);
+      };
+      material.customProgramCacheKey = () => (lighting ? '_lunar_globe' : '') + (matte ? MATTE_SURFACE_CACHE_KEY : '');
+    }
+    if (lighting) {
       lighting.nightFloor.value = LUNAR_NATURAL_NIGHT_FLOOR;
-      material.onBeforeCompile = shader => injectAsIsDisplayIntoShader(shader, lighting, true);
-      material.customProgramCacheKey = () => '_lunar_globe';
       this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
         lighting.centerView.value.setFromMatrixPosition(this.mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
       };
@@ -777,11 +785,12 @@ export class BodyMesh extends THREE.Object3D {
     // Bind to mat so prototype methods (e.g. default customProgramCacheKey which reads
     // this.onBeforeCompile) don't fail when called without a receiver.
     const prevOBC = mat.onBeforeCompile?.bind(mat);
+    const prevKey = mat.customProgramCacheKey();
     mat.onBeforeCompile = (shader, renderer) => {
       prevOBC?.(shader, renderer);
       injectShadowIntoShader(shader, su);
     };
-    mat.customProgramCacheKey = () => this.lunarGlobeLighting ? '_lunar_globe_shadow_v1' : '_shadow_v1';
+    mat.customProgramCacheKey = () => prevKey + '_shadow_v1';
     mat.needsUpdate = true;
 
     // Also enable on terrain tiles if already initialized

@@ -335,7 +335,7 @@ export function declareSurfaceAsIs(shader: { fragmentShader: string }): void {
 export function injectAsIsDisplayIntoShader(
   shader: { fragmentShader: string; uniforms?: Record<string, unknown> },
   u: SurfaceAsIsUniforms,
-  lunarMatte = false,
+  lunarHorizon = false,
 ): void {
   const hook = '#include <opaque_fragment>';
   if (!shader.fragmentShader.includes(hook)) {
@@ -348,13 +348,10 @@ export function injectAsIsDisplayIntoShader(
     shader.uniforms.uSurfaceAsIs = u.surfaceAsIs;
     shader.uniforms.uSurfaceCenterView = u.centerView;
     shader.uniforms.uBakedNightFloor = u.nightFloor;
-    if (lunarMatte) shader.uniforms.uSurfaceNatural = u.natural;
+    if (lunarHorizon) shader.uniforms.uSurfaceNatural = u.natural;
   }
-  if (lunarMatte) {
-    const specular = 'vec3 totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;';
-    if (!shader.fragmentShader.includes(specular)) throw new Error('Lunar terrain: Three.js specular term changed.');
-    shader.fragmentShader = '#define SURFACE_LUNAR_MATTE\nuniform bool uSurfaceNatural;\n'
-      + shader.fragmentShader.replace(specular, 'vec3 totalSpecular = vec3(0.0);');
+  if (lunarHorizon) {
+    shader.fragmentShader = '#define SURFACE_LUNAR_HORIZON\nuniform bool uSurfaceNatural;\n' + shader.fragmentShader;
   }
   declareSurfaceAsIs(shader);
   const h = TERMINATOR_HALF_WIDTH.toFixed(4);
@@ -369,13 +366,16 @@ if (uBakedNightFloor < 1.0) {
   visibility = solarBakedVisibility.x + (1.0 - solarBakedVisibility.y) * visibility;
 #endif
   surfaceBakedGate = mix(uBakedNightFloor, 1.0, visibility);
-#ifdef SURFACE_LUNAR_MATTE
+#ifdef SURFACE_LUNAR_HORIZON
   if (uSurfaceNatural) {
     // Shadow sampling supplies visibility where supported and the reference
     // sphere supplies the rest. Apply it once to the directional slope term.
     vec3 blocked = (1.0 - visibility) * reflectedLight.directDiffuse;
     totalDiffuse -= blocked;
     outgoingLight -= blocked;
+#ifndef SURFACE_MATTE
+    outgoingLight -= (1.0 - visibility) * reflectedLight.directSpecular;
+#endif
   }
 #endif
 }

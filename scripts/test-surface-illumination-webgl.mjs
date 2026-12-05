@@ -22,9 +22,10 @@ server.middlewares.use(async (req, res, next) => {
   const html = await server.transformIndexHtml('/', `<link rel="icon" href="data:,"><canvas width="64" height="64"></canvas><script type="module">
     import * as THREE from 'three';
     import { injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, declareSurfaceAsIs, createSurfaceAsIsUniforms, LIGHTING_MODES, applyLightingMode } from '/packages/three/src/SurfaceIllumination.ts';
+    import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY } from '/packages/three/src/SurfaceMaterial.ts';
     // The installed library's own overlay compositor (an internal module, loaded from the package source).
     import { wrapOverlaysMaterial } from '/node_modules/3d-tiles-renderer/src/three/plugins/images/overlays/wrapOverlaysMaterial.js';
-    window.illumTest = { THREE, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, wrapOverlaysMaterial, declareSurfaceAsIs, createSurfaceAsIsUniforms, LIGHTING_MODES, applyLightingMode };
+    window.illumTest = { THREE, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, wrapOverlaysMaterial, declareSurfaceAsIs, createSurfaceAsIsUniforms, LIGHTING_MODES, applyLightingMode, injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY };
   </script>`);
   res.setHeader('Content-Type', 'text/html');
   res.end(html);
@@ -41,7 +42,7 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => window.illumTest);
   const result = await page.evaluate(() => {
-    const { THREE, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, wrapOverlaysMaterial, declareSurfaceAsIs, createSurfaceAsIsUniforms, applyLightingMode } = window.illumTest;
+    const { THREE, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, wrapOverlaysMaterial, declareSurfaceAsIs, createSurfaceAsIsUniforms, applyLightingMode, injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY } = window.illumTest;
     const canvas = document.querySelector('canvas');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // linear readback
@@ -57,16 +58,19 @@ try {
     const asIsUniforms = createSurfaceAsIsUniforms('flood'); // flood: terminator gate off
 
     /** The production material: lit Standard material + the as-is hook. */
-    function tileMaterial(albedo) {
+    function tileMaterial(albedo, matte = false) {
       const map = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
       map.needsUpdate = true;
       const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(albedo, albedo, albedo), map, roughness: 1, metalness: 0 });
-      m.onBeforeCompile = shader => injectAsIsDisplayIntoShader(shader, asIsUniforms);
-      m.customProgramCacheKey = () => '_illum_v1';
+      m.onBeforeCompile = shader => {
+        if (matte) injectMatteSurfaceIntoShader(shader);
+        injectAsIsDisplayIntoShader(shader, asIsUniforms);
+      };
+      m.customProgramCacheKey = () => '_illum_v1' + (matte ? MATTE_SURFACE_CACHE_KEY : '');
       return m;
     }
     /** Mean linear red of the centre of a plane tilted `slope` toward +X, Sun at `elevation` above +X. */
-    function shade({ albedo = 0.5, slope, elevation, mode = 'natural', asIs = 0, material }) {
+    function shade({ albedo = 0.5, slope, elevation, mode = 'natural', asIs = 0, material, viewAngle = slope }) {
       const scene = new THREE.Scene();
       const ambient = new THREE.AmbientLight();
       const sun = new THREE.DirectionalLight();
@@ -77,8 +81,8 @@ try {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material ?? tileMaterial(albedo));
       mesh.rotation.y = deg(slope);
       scene.add(mesh);
-      // View along the plane's own normal so every case covers the same pixels.
-      camera.position.set(Math.sin(deg(slope)), 0, Math.cos(deg(slope))).multiplyScalar(3);
+      // Default to a view along the plane's own normal.
+      camera.position.set(Math.sin(deg(viewAngle)), 0, Math.cos(deg(viewAngle))).multiplyScalar(3);
       camera.lookAt(0, 0, 0);
       asIsUniforms.surfaceAsIs.value = asIs;
       renderer.setRenderTarget(target);
@@ -115,6 +119,17 @@ try {
     shade({ slope: 0, elevation: 45, material: a, asIs: 0 });
     shade({ slope: 0, elevation: 45, material: b, asIs: 1 });
     out.programs.total = renderer.info.programs.length;
+    const matte = tileMaterial(0.12, true);
+    const standard = tileMaterial(0.12);
+    matte.roughness = standard.roughness = 0.85;
+    const cameraSweep = material => [-45, 45].map(viewAngle => shade({ slope: 0, elevation: 45, viewAngle, material }));
+    out.matte = {
+      cameraSweep: cameraSweep(matte),
+      standardSweep: cameraSweep(standard),
+      sunSweep: [15, 65].map(elevation => shade({ slope: 15, elevation, material: matte })),
+      bakedSunSweep: [15, 65].map(elevation => shade({ slope: 15, elevation, material: matte, asIs: 1 })),
+    };
+    out.programs.withMatte = renderer.info.programs.length;
     // 6. Per-pixel provenance (#204): one plane, left half a relit layer, right half a baked layer, blended by
     // the same `surfaceAsIs = mix(surfaceAsIs, layerWeight, alpha)` the cube and overlay compositors emit.
     const halfMaterial = (rightAlpha) => {
@@ -261,14 +276,17 @@ try {
       out.libraryOpacity = { got: half, fiftyPercentBlend: want, maxDiff: Math.max(...half.map((v, i) => Math.abs(v - want[i]))) };
     }
     // 7. Terminator gate: baked pixels go to the mode's night floor when the Sun is below the body's local horizon.
-    const gated = (elevationDeg, mode, lunarMatte = false, tiltDeg = 0) => {
+    const gated = (elevationDeg, mode, lunarHorizon = false, tiltDeg = 0, matte = lunarHorizon) => {
       const uniforms = createSurfaceAsIsUniforms(mode);
-      uniforms.surfaceAsIs.value = !lunarMatte || mode === 'flood' ? 1 : 0;
+      uniforms.surfaceAsIs.value = !lunarHorizon || mode === 'flood' ? 1 : 0;
       const map = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
       map.needsUpdate = true;
       const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.5, 0.5, 0.5), map, roughness: 1, metalness: 0 });
-      m.onBeforeCompile = shader => injectAsIsDisplayIntoShader(shader, uniforms, lunarMatte);
-      m.customProgramCacheKey = () => lunarMatte ? '_illum_gate_lunar' : '_illum_gate';
+      m.onBeforeCompile = shader => {
+        if (matte) injectMatteSurfaceIntoShader(shader);
+        injectAsIsDisplayIntoShader(shader, uniforms, lunarHorizon);
+      };
+      m.customProgramCacheKey = () => '_illum_gate' + (lunarHorizon ? '_lunar' : '') + (matte ? MATTE_SURFACE_CACHE_KEY : '');
       const scene = new THREE.Scene();
       const ambient = new THREE.AmbientLight(), sun = new THREE.DirectionalLight();
       scene.add(ambient, sun, sun.target);
@@ -293,6 +311,7 @@ try {
     out.lunarTerminator = {
       day: gated(20, 'natural', true, 50),
       night: gated(-20, 'natural', true, 50),
+      nightStandard: gated(-20, 'natural', true, 50, false),
       nightShadow: gated(-20, 'shadow', true, 50),
       nightFlood: gated(-20, 'flood', true, 50),
     };
@@ -351,10 +370,17 @@ try {
   assert.ok(Math.abs(t.nightFlood - 0.5) < 1e-3, `flood is uniform: ${t.nightFlood}`);
   assert.ok(t.grazing > t.nightNatural && t.grazing < t.dayNatural, `the terminator is a short ramp, not a step: ${t.grazing}`);
   const lunar = result.lunarTerminator;
-  assert.ok(lunar.day > .2 && lunar.night < .001 && lunar.nightShadow > .1);
+  assert.ok(lunar.day > .2 && lunar.night < .001 && lunar.nightStandard < .001 && lunar.nightShadow > .1);
   assert.ok(Math.abs(lunar.nightFlood - .5) < 1e-3);
   // 4. One program.
   assert.equal(result.programs.total, 1, 'relit, baked and flood tiles all share one program');
+  assert.equal(result.programs.withMatte, 2, 'matte and standard use distinct programs');
+  const [matteA, matteB] = result.matte.cameraSweep;
+  const [standardA, standardB] = result.matte.standardSweep;
+  assert.ok(Math.abs(matteA - matteB) < 1e-5 && Math.abs(standardA - standardB) > 0.0003,
+    `only the standard material varies with camera angle: ${JSON.stringify(result.matte)}`);
+  assert.ok(result.matte.sunSweep[1] > result.matte.sunSweep[0] * 1.5);
+  assert.ok(Math.abs(result.matte.bakedSunSweep[1] - result.matte.bakedSunSweep[0]) < 1e-5);
   console.log(JSON.stringify({ gpu: result.gpu, cases: result.cases.length, programs: result.programs.total, timing: result.timing }, null, 2));
   // Evidence sheet: synthetic ridge, real shaders, software WebGL. Rows are lighting
   // paths, columns are Sun elevations at azimuth 90 deg (east). No mission epoch applies.
