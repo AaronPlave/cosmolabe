@@ -32,7 +32,7 @@
   import { askAvailable } from './lib/ask/ask.svelte';
   import { ef, clearSelection } from './lib/event-finder.svelte';
   import { loadDemo, demoCatalogUrl, loadCatalogUrl, handleDrop, handleFileList, resize, getCurrentRenderer, isSessionDisposed } from './lib/loader';
-  import { startHero, stopHero } from './lib/hero';
+  import { startHero, stopHero, type HeroInfo } from './lib/hero';
   import { queueScript, fetchScript } from './lib/script-demo.svelte';
   import { restoreView } from './lib/view-link';
   import { requestedView } from './lib/view-state-url';
@@ -153,13 +153,18 @@
    */
   const TEST_MODE = !embedded && new URLSearchParams(location.search).has('test');
   let heroReady = $state(false);
+  let heroInfo = $state<HeroInfo | null>(null);
   $effect(() => {
     const home = !vs.showLoading && !vs.assetsReady;
     if (home && !TEST_MODE && !embedded && !getCurrentRenderer()) {
-      startHero(canvas, () => (heroReady = true));
+      startHero(canvas, (info) => {
+        heroInfo = info;
+        heroReady = true;
+      });
     } else {
       stopHero();
       heroReady = false;
+      heroInfo = null;
     }
   });
 
@@ -712,6 +717,7 @@
   {:else if !vs.assetsReady && ui.homeScreen}
     <HomeScreen
       backdrop={heroReady}
+      caption={heroInfo?.title}
       onSelect={selectCatalog}
       onDrop={(dt) => loadFiles(() => handleDrop(canvas, dt))}
       onFiles={(files) => loadFiles(() => handleFileList(canvas, files))}
