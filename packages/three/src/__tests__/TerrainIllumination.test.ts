@@ -10,7 +10,7 @@ import { imageryAsIsWeight } from '../SurfaceIllumination.js';
  */
 const NO_RENDERER = undefined as unknown as THREE.WebGLRenderer;
 const MOON: [number, number, number] = [1737.4, 1737.4, 1737.4];
-const imagery = (illumination?: 'reflectance' | 'baked' | 'unknown') =>
+const imagery = (illumination?: 'reflectance' | 'baked' | 'night' | 'unknown') =>
   ({ url: 'https://example.invalid/{z}/{x}/{y}.png', illumination });
 
 const make = (over: Partial<TerrainConfig> = {}) => new TerrainManager(
@@ -59,6 +59,9 @@ describe('surface illumination provenance resolution', () => {
     expect(make({ imagery: [imagery('baked'), imagery('baked')] }).surfaceIllumination).toBe('baked');
     expect(make({ imagery: [imagery('reflectance'), imagery('baked')] }).surfaceIllumination).toBe('mixed');
     expect(make({ imagery: [imagery('reflectance'), imagery()] }).surfaceIllumination).toBe('mixed');
+    expect(make({ imagery: [imagery('reflectance'), imagery('night')] }).surfaceIllumination).toBe('reflectance');
+    expect(make({ imagery: [imagery('baked'), imagery('night')] }).hasAcquiredImagery).toBe(true);
+    expect(make({ imagery: [imagery('reflectance'), imagery('night')] }).hasAcquiredImagery).toBe(false);
     expect(make({ type: '3dtiles', url: 'https://example.invalid/t.json', illumination: 'baked' }).surfaceIllumination).toBe('baked');
   });
 

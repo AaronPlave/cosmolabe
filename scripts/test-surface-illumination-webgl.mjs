@@ -315,7 +315,37 @@ try {
       nightShadow: gated(-20, 'shadow', true, 50),
       nightFlood: gated(-20, 'flood', true, 50),
     };
-    // 5. Software-GL timing, unrepresentative of any GPU: hook vs plain Standard material.
+    // 8. Night layer (city lights) over a relit base, through the real overlay compositor: absent where the Sun is
+    // up, shown as-is (unlit, ungated) where it is down, a ramp across the terminator.
+    const night = (elevationDeg, mode = 'natural') => {
+      const uniforms = createSurfaceAsIsUniforms(mode);
+      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.5, 0.5, 0.5), roughness: 1, metalness: 0 });
+      const params = wrapOverlaysMaterial(m, undefined);
+      const wrapped = m.onBeforeCompile;
+      m.onBeforeCompile = shader => { wrapped(shader); injectOverlayAsIsIntoShader(shader); injectAsIsDisplayIntoShader(shader, uniforms); };
+      m.defines.LAYER_COUNT = 1;
+      m.customProgramCacheKey = () => '_night_gl';
+      const lights = new THREE.DataTexture(new Uint8Array([255, 204, 102, 255]), 1, 1);
+      lights.colorSpace = THREE.LinearSRGBColorSpace; lights.needsUpdate = true;
+      params.layerMaps.value = [lights];
+      params.layerInfo.value = [{ color: new THREE.Color(1, 1, 1), opacity: 1, alphaMask: 0, alphaInvert: 0, asIs: 2 }];
+      const scene = new THREE.Scene();
+      const ambient = new THREE.AmbientLight(), sun = new THREE.DirectionalLight();
+      scene.add(ambient, sun, sun.target);
+      applyLightingMode(mode, ambient, sun);
+      sun.position.set(Math.cos(deg(elevationDeg)), 0, Math.sin(deg(elevationDeg))).multiplyScalar(5);
+      const plane = new THREE.Mesh(stackGeometry, m);
+      plane.position.set(0, 0, 100);
+      scene.add(plane);
+      camera.position.set(0, 0, 103); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+      uniforms.centerView.value.set(0, 0, 0).applyMatrix4(camera.matrixWorldInverse);
+      renderer.setRenderTarget(target); renderer.render(scene, camera);
+      const px = new Float32Array(64 * 64 * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, 64, 64, px); renderer.setRenderTarget(null);
+      return rgbOf(px, 24, 40);
+    };
+    out.night = { day: night(30), night: night(-20), nightShadow: night(-20, 'shadow'), terminator: night(0) };
+        // 5. Software-GL timing, unrepresentative of any GPU: hook vs plain Standard material.
     const plain = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     const time = (material) => {
       shade({ slope: 10, elevation: 40, material }); // warm / compile
@@ -328,6 +358,14 @@ try {
   });
   assert.deepEqual(errors, [], 'no page or console errors');
   await writeFile(`${output}/result.json`, JSON.stringify(result, null, 2));
+
+  // 8. Night layer: the lights' own colour past the terminator in any mode, nothing of them by day.
+  const nl = result.night;
+  for (const [k, v] of [['night', nl.night], ['nightShadow', nl.nightShadow]]) {
+    assert.ok(Math.abs(v[0] - 1) < 0.02 && Math.abs(v[1] - 0.8) < 0.02 && Math.abs(v[2] - 0.4) < 0.02, `night layer is shown as-is at night (${k}): ${v}`);
+  }
+  assert.ok(Math.abs(nl.day[0] - nl.day[2]) < 0.02, `night layer is absent by day (relit grey base only): ${nl.day}`);
+  assert.ok(nl.terminator[0] > 0.4 && nl.terminator[0] < 0.7, `night layer ramps in across the terminator: ${nl.terminator}`);
 
   // 1. Analytic incidence. Tolerance covers the roughness-1 specular floor.
   for (const c of result.cases) {

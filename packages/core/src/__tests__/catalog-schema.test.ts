@@ -154,7 +154,7 @@ describe('validateCatalog', () => {
     expect(validateCatalog(withItem({
       geometry: {
         type: 'Globe', radius: 1737.4,
-        imagery: [{ url: 'x', illumination: 'baked' }],
+        imagery: [{ url: 'x', illumination: 'baked' }, { url: 'z', illumination: 'night' }],
         terrain: { type: '3dtiles', url: 'y', illumination: 'reflectance', imagery: [{ url: 'x', illumination: 'unknown' }] },
       },
     }))).toEqual([]);

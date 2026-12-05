@@ -363,7 +363,7 @@ export interface ScriptImageryLayer {
   /** Native ground resolution in m/px as the provider advertises it; null when unstated. */
   readonly resolutionMeters: number | null;
   /** The provider's illumination declaration for the raster, independent of any date. */
-  readonly illumination?: 'baked' | 'reflectance' | 'unknown';
+  readonly illumination?: 'baked' | 'reflectance' | 'night' | 'unknown';
   /**
    * Present only for time-indexed imagery: which observation (acquisition) day
    * the layer depicts, which is not the simulation epoch. `date` is the day on

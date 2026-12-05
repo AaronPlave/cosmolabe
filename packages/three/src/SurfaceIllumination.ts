@@ -28,14 +28,17 @@ import * as THREE from 'three';
  * - `unknown`: no provenance declared. This is the **legacy** path: the image
  *   is relit exactly as it was before the contract existed, and is labeled as
  *   not asserted to be physically relightable.
+ * - `night`: light the surface emits, such as city lights. Shown as-is and only
+ *   on the night side, fading in across the terminator; the layers beneath show
+ *   through on the day side. Meant for an overlay, not the base layer.
  */
-export type ImageryIllumination = 'reflectance' | 'baked' | 'unknown';
+export type ImageryIllumination = 'reflectance' | 'baked' | 'night' | 'unknown';
 
 /** Fallback while a catalog declares nothing. Keeps legacy catalogs stable. */
 export const DEFAULT_IMAGERY_ILLUMINATION: ImageryIllumination = 'unknown';
 
 export function isImageryIllumination(value: unknown): value is ImageryIllumination {
-  return value === 'reflectance' || value === 'baked' || value === 'unknown';
+  return value === 'reflectance' || value === 'baked' || value === 'night' || value === 'unknown';
 }
 
 /**
@@ -46,15 +49,17 @@ export function isImageryIllumination(value: unknown): value is ImageryIlluminat
  * `injectAsIsDisplayIntoShader`), so a reflectance base under a baked overlay
  * is relit outside the overlay's footprint and shown as-is inside it. Callers
  * pass only sources that actually contribute pixels (visible, opacity above
- * zero). Empty is `unknown`.
+ * zero). Empty is `unknown`. Night layers are left out: they draw nothing the
+ * Sun lights, so they change neither how the day side is lit nor any gate.
  */
 export type SurfaceIlluminationSummary = ImageryIllumination | 'mixed';
 
 export function combineImageryIllumination(values: Iterable<ImageryIllumination | undefined>): SurfaceIlluminationSummary {
   let seen = 0, baked = 0, reflectance = 0;
   for (const raw of values) {
-    seen++;
     const v = isImageryIllumination(raw) ? raw : DEFAULT_IMAGERY_ILLUMINATION;
+    if (v === 'night') continue;
+    seen++;
     if (v === 'baked') baked++;
     else if (v === 'reflectance') reflectance++;
   }
@@ -64,15 +69,20 @@ export function combineImageryIllumination(values: Iterable<ImageryIllumination 
   return baked === 0 && reflectance === 0 ? 'unknown' : 'mixed';
 }
 
+/** `imageryAsIsWeight` of a `night` layer: shown as-is, and only where the Sun is down. */
+export const NIGHT_AS_IS = 2;
+
 /**
  * The per-layer weight the compositor blends with alpha. In Original,
  * photographs keep their colors. Flood also displays declared reflectance directly.
+ * A `night` layer is never relit, in any mode, and returns `NIGHT_AS_IS`.
  */
 export function imageryAsIsWeight(
   illumination: ImageryIllumination | undefined,
   mode: LightingMode = 'natural',
   imageryLighting: ImageryLightingMode = 'original',
-): 0 | 1 {
+): 0 | 1 | typeof NIGHT_AS_IS {
+  if (illumination === 'night') return NIGHT_AS_IS;
   if (mode === 'flood') return illumination === 'baked' || illumination === 'reflectance' ? 1 : 0;
   return illumination === 'baked' && imageryLighting === 'original' ? 1 : 0;
 }
@@ -271,45 +281,72 @@ export const LUNAR_NATURAL_NIGHT_FLOOR = new THREE.Color(LIGHTING_MODES.natural.
 
 /** Half-width of the terminator gate in `sin(elevation)`: the Sun's angular radius. */
 const TERMINATOR_HALF_WIDTH = 0.0047;
+/** Half-width, in `sin(elevation)`, over which a night layer fades in: about 6°, civil twilight. */
+const NIGHT_FADE_HALF_WIDTH = 0.1;
 
 /**
  * Per-fragment compositing state. A stack of layers is an alpha "over" chain, so the final colour is the sum of
  * each layer's weight times its own rendering: a relit layer contributes `albedo × lighting`, a baked layer
  * `colour × gate`. That is linear in the weights, so the compositor tracks them separately:
  * `surfaceBakedRgb` = Σ weight·colour over baked sources (and the uncovered base when it is baked),
- * `surfaceRelitRgb` = the same over relit sources, `surfaceAsIs` = Σ weight over baked sources. Blending
- * colours first and one baked weight afterwards would light the baked share of a mixed colour.
+ * `surfaceRelitRgb` = the same over relit sources, `surfaceNightRgb` = the same over night sources (shown
+ * as-is but never gated, since they only draw where the Sun is down), `surfaceAsIs` = Σ weight over
+ * baked and night sources. Blending colours first and one baked weight afterwards would light the baked
+ * share of a mixed colour.
  */
 const AS_IS_DECLARATION = `uniform float uSurfaceAsIs;
+uniform vec3 uSurfaceCenterView;
 float surfaceAsIs;
 vec3 surfaceBakedRgb;
 vec3 surfaceRelitRgb;
+vec3 surfaceNightRgb;
 float surfaceLayered;
 // under: the composited colour beneath this layer; premul: the layer's colour times its alpha.
+// asIs: 0 relit, 1 shown as-is, ${NIGHT_AS_IS} night (as-is, ungated).
 void surfaceAsIsLayer(vec3 under, vec3 premul, float asIs, float alpha) {
+  float night = step(1.5, asIs);
+  float baked = min(asIs, 1.0) - night;
   if (surfaceLayered < 0.5) {
     surfaceLayered = 1.0;
     surfaceBakedRgb = surfaceAsIs * under;
     surfaceRelitRgb = (1.0 - surfaceAsIs) * under;
   }
-  surfaceBakedRgb = surfaceBakedRgb * (1.0 - alpha) + asIs * premul;
-  surfaceRelitRgb = surfaceRelitRgb * (1.0 - alpha) + (1.0 - asIs) * premul;
-  surfaceAsIs = mix(surfaceAsIs, asIs, alpha);
+  surfaceBakedRgb = surfaceBakedRgb * (1.0 - alpha) + baked * premul;
+  surfaceNightRgb = surfaceNightRgb * (1.0 - alpha) + night * premul;
+  surfaceRelitRgb = surfaceRelitRgb * (1.0 - alpha) + (1.0 - baked - night) * premul;
+  surfaceAsIs = mix(surfaceAsIs, baked + night, alpha);
 }
+`;
+
+/**
+ * How much of a layer to draw: 1 for every layer but a night one, which fades
+ * in past the terminator of the reference sphere. Placed just before `main`,
+ * after the lights are declared. Without a Sun there is no night side to show.
+ */
+const NIGHT_SHOWN = `#if NUM_DIR_LIGHTS > 0
+float surfaceNightShown(float asIs) {
+  if (asIs < 1.5) return 1.0;
+  float sunUp = dot(normalize(-vViewPosition - uSurfaceCenterView), directionalLights[0].direction);
+  return 1.0 - smoothstep(-${NIGHT_FADE_HALF_WIDTH.toFixed(4)}, ${NIGHT_FADE_HALF_WIDTH.toFixed(4)}, sunUp);
+}
+#else
+float surfaceNightShown(float asIs) { return asIs < 1.5 ? 1.0 : 0.0; }
+#endif
 `;
 
 /**
  * Declare the per-fragment compositing state and start `surfaceAsIs` at the
  * uncovered-pixel weight. Idempotent, so any compositor and the display hook
- * may each call it in either order. A compositor calls
- * `surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layerWeight, alpha)` for
- * each layer, just before its own `diffuseColor` blend.
+ * may each call it in either order. A compositor scales each layer's alpha by
+ * `surfaceNightShown(layerWeight)`, then calls
+ * `surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layerWeight, alpha)`
+ * just before its own `diffuseColor` blend.
  */
 export function declareSurfaceAsIs(shader: { fragmentShader: string }): void {
   if (shader.fragmentShader.includes('float surfaceAsIs;')) return;
   const main = /void main\(\s*\)\s*\{/;
   if (!main.test(shader.fragmentShader)) throw new Error('Baked-imagery display: fragment shader has no main().');
-  shader.fragmentShader = AS_IS_DECLARATION + shader.fragmentShader.replace(main, 'void main() {\n  surfaceAsIs = uSurfaceAsIs; surfaceLayered = 0.0; surfaceBakedRgb = vec3(0.0); surfaceRelitRgb = vec3(0.0);');
+  shader.fragmentShader = AS_IS_DECLARATION + shader.fragmentShader.replace(main, NIGHT_SHOWN + 'void main() {\n  surfaceAsIs = uSurfaceAsIs; surfaceLayered = 0.0; surfaceBakedRgb = vec3(0.0); surfaceRelitRgb = vec3(0.0); surfaceNightRgb = vec3(0.0);');
 }
 
 /**
@@ -355,7 +392,7 @@ export function injectAsIsDisplayIntoShader(
   }
   declareSurfaceAsIs(shader);
   const h = TERMINATOR_HALF_WIDTH.toFixed(4);
-  shader.fragmentShader = '#define SURFACE_BAKED_DISPLAY\nuniform vec3 uSurfaceCenterView;\nuniform float uBakedNightFloor;\n' + shader.fragmentShader.replace(
+  shader.fragmentShader = '#define SURFACE_BAKED_DISPLAY\nuniform float uBakedNightFloor;\n' + shader.fragmentShader.replace(
     hook,
     `float surfaceBakedGate = 1.0;
 #if NUM_DIR_LIGHTS > 0
@@ -381,10 +418,13 @@ if (uBakedNightFloor < 1.0) {
 }
 #endif
 // What the layers' own renderings blend to: relit share lit by the Sun (diffuse is linear in albedo), the
-// non-albedo terms (specular, emissive) weighted by the relit coverage, baked share shown as-is.
-vec3 surfaceBakedShare = surfaceLayered > 0.5 ? surfaceBakedRgb / max(surfaceBakedRgb + surfaceRelitRgb, vec3(1e-6)) : vec3(surfaceAsIs);
-outgoingLight = totalDiffuse * (1.0 - surfaceBakedShare) + (outgoingLight - totalDiffuse) * (1.0 - surfaceAsIs)
-  + diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate;
+// non-albedo terms (specular, emissive) weighted by the relit coverage, baked share shown as-is and
+// gated at night, night share shown as-is.
+vec3 surfaceAllRgb = max(surfaceBakedRgb + surfaceRelitRgb + surfaceNightRgb, vec3(1e-6));
+vec3 surfaceBakedShare = surfaceLayered > 0.5 ? surfaceBakedRgb / surfaceAllRgb : vec3(surfaceAsIs);
+vec3 surfaceNightShare = surfaceLayered > 0.5 ? surfaceNightRgb / surfaceAllRgb : vec3(0.0);
+outgoingLight = totalDiffuse * (1.0 - surfaceBakedShare - surfaceNightShare) + (outgoingLight - totalDiffuse) * (1.0 - surfaceAsIs)
+  + diffuseColor.rgb * surfaceNightShare + diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate;
 ` + hook,
   );
 }
@@ -393,8 +433,9 @@ outgoingLight = totalDiffuse * (1.0 - surfaceBakedShare) + (outgoingLight - tota
  * Per-layer hook for `ImageOverlayPlugin`'s geographic overlay compositor
  * (3d-tiles-renderer), whose loop blends each layer into `diffuseColor` with no
  * extension point. Adds an `asIs` member to its `LayerInfo` struct (uploaded
- * from the overlay object's own `asIs` property) and passes it, with the
- * layer's premultiplied colour, to `surfaceAsIsLayer` before each blend. A no-op on a shader without that compositor;
+ * from the overlay object's own `asIs` property), fades a night layer by
+ * `surfaceNightShown`, and passes the weight, with the layer's premultiplied
+ * colour, to `surfaceAsIsLayer` before each blend. A no-op on a shader without that compositor;
  * throws when the compositor is present but no longer has the expected shape,
  * so a library upgrade cannot silently double-light baked overlays.
  */
@@ -409,5 +450,5 @@ export function injectOverlayAsIsIntoShader(shader: { fragmentShader: string }):
   }
   declareSurfaceAsIs(shader);
   shader.fragmentShader = shader.fragmentShader.replace(member, '$1\nfloat asIs;')
-    .replace(blend, 'surfaceAsIsLayer( diffuseColor.rgb, tint.rgb, layerInfo[ i ].asIs, tint.a );\n' + blend);
+    .replace(blend, 'tint *= surfaceNightShown( layerInfo[ i ].asIs );\nsurfaceAsIsLayer( diffuseColor.rgb, tint.rgb, layerInfo[ i ].asIs, tint.a );\n' + blend);
 }
