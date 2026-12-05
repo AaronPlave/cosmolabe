@@ -94,4 +94,15 @@ describe('atmospheric sky irradiance injection (#209)', () => {
     expect(u.uAPLightingTerms.value.toArray()).toEqual([1, 1]);
   });
 
+  it('evaluates the directional sky basis, keeping the isotropic dome behind a validation-only define', () => {
+    const shader = stockShader('standard');
+    injectAerialPerspectiveIntoShader(shader, {});
+    const source = shader.fragmentShader;
+    expect(source).toContain('return skyIrradianceSH(uAPSkyIrradianceLUT, uv, local)');
+    expect(source).not.toMatch(/#define COSMOLABE_SKY_ISOTROPIC/);
+    const iso = source.indexOf('#ifdef COSMOLABE_SKY_ISOTROPIC');
+    expect(iso).toBeGreaterThan(0);
+    expect(source.indexOf('k22 * (n.x * n.x - zz)')).toBeGreaterThan(iso); // the #else branch
+  });
+
 });

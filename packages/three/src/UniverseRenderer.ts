@@ -2844,6 +2844,8 @@ export class UniverseRenderer {
   /**
    * Debug decomposition of atmosphere-lit surfaces and models (#209): only the
    * transmitted direct Sun, only diffuse sky irradiance, or both (default).
+   * Only these incident terms change: the generic ambient light and aerial
+   * perspective (haze in front of the surface) remain in every mode.
    */
   setAtmosphereLightingTerms(terms: AtmosphereLightingTerms): void {
     this._atmosphereLightingTerms = terms;

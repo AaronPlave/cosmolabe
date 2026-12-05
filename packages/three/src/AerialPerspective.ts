@@ -3,6 +3,7 @@ import { ECLIPSE_VISIBILITY_GLSL, makeShadowUniforms, type ShadowUniforms } from
 import { RING_VISIBILITY_GLSL, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import type { AtmosphereModel } from './AtmosphereModel.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms, type AtmosphereProfileUniforms } from './AtmosphereProfiles.js';
+import { SKY_IRRADIANCE_EVAL_GLSL } from './SkyIrradianceLUT.js';
 import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, makeSolarDisplayUniforms } from './SolarRadiometry.js';
 
 // ---- Aerial perspective GLSL injection ----
@@ -33,8 +34,9 @@ uniform float uAPShellRadius;        // scene units
 uniform float uAPStrength;           // 0..1; 0 disables aerial perspective
 uniform sampler2D uAPSkyIrradianceLUT;
 uniform bool uAPHasSkyIrradiance;
-uniform vec2 uAPLightingTerms;       // debug decomposition: (direct Sun, sky) weights
+uniform vec2 uAPLightingTerms;       // debug: (direct Sun, sky) incident weights; ambient and view transport stay
 ${ATMOSPHERE_PROFILES_GLSL}
+${SKY_IRRADIANCE_EVAL_GLSL}
 
 // Globe triangles lie inside the reference ellipsoid. Use the same analytic
 // endpoint for incident sunlight and view transport; terrain keeps its relief.
@@ -69,20 +71,26 @@ vec3 computeSurfaceSunTransmittance(vec3 fragWorldPos) {
 }
 
 // Diffuse sky irradiance per unit solar irradiance on a surface with this
-// world-space normal. The LUT holds a horizontal receiver; a tilted one sees
-// (1 + cos tilt) / 2 of an isotropic dome. Nothing above the shell.
+// world-space normal, from the directional (order-2 SH) LUT. Nothing above
+// the shell, where the upper-hemisphere sky has already faded to zero.
 vec3 computeSkyIrradiance(vec3 fragWorldPos, vec3 worldNormal) {
   if (uAPStrength <= 0.0 || !uAPHasSkyIrradiance) return vec3(0.0);
   vec3 point = apSurfacePoint(fragWorldPos);
   float r = length(point);
   if (r >= uAPShellRadius) return vec3(0.0);
   vec3 up = point / r;
-  vec3 sun = (uAPWorldToPlanet * vec4(uAPSunWorldPos, 1.0)).xyz * uAPModelUnitScale;
+  vec3 sun = normalize((uAPWorldToPlanet * vec4(uAPSunWorldPos, 1.0)).xyz * uAPModelUnitScale - point);
   float altitude = clamp((r - uAPPlanetRadius) / max(1e-12, uAPShellRadius - uAPPlanetRadius), 0.0, 1.0);
-  vec3 sky = texture2D(uAPSkyIrradianceLUT, vec2(dot(up, normalize(sun - point)) * 0.5 + 0.5, sqrt(altitude))).rgb;
+  // Local frame: y up, x toward the Sun's azimuth. With the Sun at zenith or
+  // nadir the azimuthal terms vanish, so any horizontal x will do.
+  vec3 sunward = sun - up * dot(up, sun);
+  float sunwardLen = length(sunward);
+  sunward = sunwardLen > 1e-5 ? sunward / sunwardLen : normalize(cross(up, abs(up.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
   // Normals transform by the inverse transpose: (worldToPlanet)^-T = planetToWorld^T.
   vec3 n = normalize(worldNormal * mat3(uAPPlanetToWorld));
-  return sky * (0.5 + 0.5 * dot(n, up)) * uAPStrength * uAPLightingTerms.y;
+  vec3 local = vec3(dot(n, sunward), dot(n, up), 0.0);
+  vec2 uv = vec2(dot(up, sun) * 0.5 + 0.5, sqrt(altitude));
+  return skyIrradianceSH(uAPSkyIrradianceLUT, uv, local) * uAPStrength * uAPLightingTerms.y;
 }
 `;
 
