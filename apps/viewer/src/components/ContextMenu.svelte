@@ -3,7 +3,7 @@
   // the menu chooses which, and does not re-derive what any of them means.
   import { openBodyInfo, selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
   import { surfaceNavigable, type SurfacePoint } from '@cosmolabe/three';
-  import { Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy } from 'lucide-svelte';
+  import { Info, Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy } from 'lucide-svelte';
   import { copySurfacePointCoordinates } from '../lib/surface-coordinates';
   import { workspaceSize } from '../lib/workspace.svelte';
 
@@ -61,7 +61,7 @@
       <button class="ctx-item" onclick={act(selectBody)} title="Select this body">
         <MousePointerClick size={13} /> Select
       </button>
-      <button class="ctx-item" onclick={act(openBodyInfo)}>Body Info</button>
+      <button class="ctx-item" onclick={act(openBodyInfo)}><Info size={13} /> Body Info</button>
       <button class="ctx-item" onclick={act(trackBody)} title="Orbit and follow it without moving the camera">
         <Focus size={13} /> Track
       </button>

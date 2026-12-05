@@ -24,7 +24,7 @@ import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTarg
 import { loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
-import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel } from './shell.svelte';
+import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
 import { faultIdentity, clearViewerFault, recordViewerFault, recordViewerLog, setViewerFault } from './viewer-log.svelte';
 import { navigateToPlace, selectPlace, viewportPlace } from './places';
@@ -311,9 +311,8 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 /** Changes even when a replacement kernel set has the same file count. */
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
 export function selectBody(name: string | null, observation?: ObservationSelection) {
-  if (vs.selectedBodyName) _renderer?.setLabelPinned(vs.selectedBodyName, false);
   vs.selectedBodyName = name;
-  if (name) _renderer?.setLabelPinned(name, true);
+  _renderer?.setSelectedBody?.(name);
   vs.selectedObservation = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
   // A selected observation stays drawn outside its own window (they are
   // contextual otherwise); selecting anything else releases it.
@@ -331,12 +330,22 @@ export function selectBody(name: string | null, observation?: ObservationSelecti
 
 /** Explicit inspection leaves navigation independent of panel visibility. */
 export function openBodyInfo(name = vs.selectedBodyName ?? vs.trackedBodyName) {
-  if (!name) return;
-  if (name !== vs.selectedBodyName) selectBody(name);
+  if (name && name !== vs.selectedBodyName) selectBody(name);
   vs.bodyInfoOpen = true;
   restorePanel('info');
 }
-export function closeBodyInfo() { vs.bodyInfoOpen = false; }
+export function closeBodyInfo() {
+  vs.bodyInfoOpen = false;
+  if (shell.activeSheet === 'info') shell.activeSheet = null;
+}
+export function bodyInfoVisible() {
+  return vs.bodyInfoOpen && !isMinimized('info') && (shell.layout !== 'compact' || shell.activeSheet === 'info');
+}
+export function toggleBodyInfo() {
+  if (bodyInfoVisible()) closeBodyInfo();
+  else if (vs.bodyInfoOpen) openBodyInfo(vs.selectedBodyName);
+  else openBodyInfo();
+}
 
 /** Enter or leave Point Probe mode. Leaving keeps the pinned point. */
 /** Pointer modes that cannot run alongside the probe; starting the probe ends them. */
@@ -371,8 +380,8 @@ export function clearProbePin() {
  *
  * Built from the renderer's existing emphasis surfaces rather than a new one:
  * every highlighted body's label is pinned so it survives collision arbitration
- * and the self-size fade, and the first one is set as the renderer's hovered
- * body, which brightens its trajectory the same way pointing at it would. Both
+ * and the self-size fade, with persistent trajectory emphasis independent of
+ * selection and transient pointer hover. These operations
  * are idempotent and reversible, so the previous highlight is unpinned before
  * the next is applied and a host that never highlights sees no change at all.
  *
@@ -389,7 +398,6 @@ export function highlightBodies(names: readonly string[]) {
   for (const name of next) _renderer?.setLabelPinned(name, true);
 
   _highlightedBodies = next;
-  _renderer?.setHoveredBody(next[0] ?? null);
   vs.highlightedBodies = next;
 }
 

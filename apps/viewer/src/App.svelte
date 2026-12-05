@@ -23,7 +23,7 @@
   import TimelineDock from './components/shell/TimelineDock.svelte';
   import KeyboardHelp from './components/shell/KeyboardHelp.svelte';
   import ProbePanel from './components/ProbePanel.svelte';
-  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
+  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
     shell, toggleTool, closeTool, watchLayout, isMinimized,
     reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
@@ -118,7 +118,7 @@
   const fallbackSheet = $derived.by(() => {
     if (shell.activeSheet != null) return null;
     if (vs.probePin && !isMinimized('probe')) return 'probe';
-    if (vs.bodyInfoOpen && vs.selectedBodyName && !isMinimized('info')) return 'info';
+    if (vs.bodyInfoOpen && !isMinimized('info')) return 'info';
     return null;
   });
 
@@ -329,7 +329,8 @@
         else if (ef.selectedId) clearSelection();
         else if (dismissTopSurface()) return;
         else if (dismissGeographicContext()) return;
-        else if (vs.bodyInfoOpen) vs.bodyInfoOpen = false;
+        else if (vs.bodyInfoOpen) closeBodyInfo();
+        else if (vs.selectedBodyName) selectBody(null);
         else resetCamera();
         return;
     }
@@ -364,7 +365,7 @@
     }
     const top = topVisiblePanel();
     if (top == null) return false;
-    if (top === 'info') { vs.bodyInfoOpen = false; return true; }
+    if (top === 'info') { closeBodyInfo(); return true; }
     if (compact) {
       minimizePanel(top);
       return true;

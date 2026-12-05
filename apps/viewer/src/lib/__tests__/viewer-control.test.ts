@@ -1197,7 +1197,7 @@ describe('shared activity host and script operations', () => {
     expect(vs.highlightedBodies).toEqual([]);
     expect(renderer.setLabelPinned).toHaveBeenCalledWith('Cassini', false);
     expect(renderer.setLabelPinned).toHaveBeenCalledWith('Titan', false);
-    expect(renderer.setHoveredBody).toHaveBeenLastCalledWith(null);
+    expect(renderer.setHoveredBody).not.toHaveBeenCalled();
     expect(renderer.setEventResults).toHaveBeenCalled();
     expect(renderer.timeController.et).toBe(time);
     expect(vs.selectedBodyName).toBe(selectedBody);

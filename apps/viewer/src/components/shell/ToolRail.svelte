@@ -31,7 +31,7 @@
   import { onDestroy } from 'svelte';
   import { copyViewLink } from '../../lib/view-link';
   import { ef } from '../../lib/event-finder.svelte';
-  import { vs, openBodyInfo, closeBodyInfo } from '../../lib/viewer-state.svelte';
+  import { vs, toggleBodyInfo, bodyInfoVisible } from '../../lib/viewer-state.svelte';
   import { workspace } from '../../lib/workspace.svelte';
 
   interface Props {
@@ -97,8 +97,7 @@
   }
 
   function toggleInfo() {
-    if (vs.bodyInfoOpen) closeBodyInfo();
-    else openBodyInfo();
+    toggleBodyInfo();
   }
 
 </script>
@@ -160,7 +159,7 @@
 
   <button
     class="rail-btn"
-    aria-pressed={vs.bodyInfoOpen}
+    aria-pressed={bodyInfoVisible()}
     aria-label="Body info"
     title="Body info"
     onclick={toggleInfo}

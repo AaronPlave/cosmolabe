@@ -37,7 +37,7 @@ await new Promise((resolve, reject) => {
   server.on('exit', (code) => reject(new Error(`vite preview exited ${code}`)));
 });
 
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.CL_CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const problems = [];
 // A request the test aborts on purpose is logged by the browser; that one is expected.
@@ -45,7 +45,7 @@ let expectedAborts = 0;
 page.on('console', (m) => {
   if (m.type() !== 'error') return;
   if (expectedAborts > 0 && /net::ERR_FAILED/.test(m.text())) { expectedAborts--; return; }
-  problems.push(`console.error: ${m.text()}`);
+  problems.push(`console.error: ${m.text()} (${m.location().url})`);
 });
 page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
 
@@ -324,6 +324,8 @@ try {
   await check('the inspector says why, and draws no stale range', async () => {
     await seek(3750);
     await inPage(() => window.host.viewer.control.select('SC-1'));
+    const info = page.locator('#viewer button[aria-label="Body info"]');
+    if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
     const text = await page.locator('#viewer [data-state-status]').innerText();
     assert(/No samples within 30 s/.test(text) && /Reconstructed/.test(text), text);
     // The mesh keeps its last drawn position through a gap; no height may be measured from it.
@@ -337,6 +339,8 @@ try {
     const offset = 3750;
     await seek(offset);
     await inPage(() => window.host.viewer.control.select('SC-1'));
+    const info = page.locator('#viewer button[aria-label="Body info"]');
+    if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
     const expectReadout = (available) => page.waitForFunction((available) => {
       const root = document.getElementById('viewer').shadowRoot;
       const position = root.querySelector('[data-state-status] [data-availability]');
@@ -481,9 +485,18 @@ try {
   await check('selection both ways', async () => {
     await inPage(() => window.host.viewer.control.select('SC-2'));
     assert((await page.locator('#selection').innerText()) === 'SC-2', 'host did not see its own select');
+    const info = page.locator('#viewer button[aria-label="Body info"]');
+    if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
     await page.locator('#viewer button[aria-label="Close SC-2"]').click();
+    assert(await inPage(() => window.host.viewer.control.getSelected()) === 'SC-2', 'closing inspector cleared selection');
+    // The viewer's explicit deselection gesture propagates back to the host.
+    await info.focus();
+    await page.keyboard.press('Escape');
+
     const r = await inPage(() => ({ last: window.host.seen.select.at(-1), selected: window.host.viewer.control.getSelected() }));
     assert(r.last.name === null && r.selected === null, JSON.stringify(r));
+    await inPage(() => { window.host.viewer.control.select('SC-1'); window.host.viewer.control.deselect(); });
+    assert(await page.locator('#selection').innerText() === '—', 'explicit host deselect did not synchronize');
   });
 
   console.log('Source orchestration');
@@ -550,13 +563,13 @@ try {
   console.log('Resizing and scene switching');
   await check('follows its container, including into the compact layout', async () => {
     await page.click('#narrow');
-    await page.waitForTimeout(400);
+    await page.waitForFunction(() => { const root = document.getElementById('viewer').shadowRoot; return root.querySelector('canvas').clientWidth === 600 && !!root.querySelector('.compact-dock'); });
     const narrow = await inPage(() => {
       const root = document.getElementById('viewer').shadowRoot;
       return { w: root.querySelector('canvas').clientWidth, h: root.querySelector('canvas').clientHeight, px: root.querySelector('canvas').width, compact: !!root.querySelector('.compact-dock') };
     });
     await page.click('#narrow');
-    await page.waitForTimeout(400);
+    await page.waitForFunction(() => { const root = document.getElementById('viewer').shadowRoot; return root.querySelector('canvas').clientWidth > 900 && !root.querySelector('.compact-dock'); });
     const wide = await inPage(() => ({ w: document.getElementById('viewer').shadowRoot.querySelector('canvas').clientWidth, compact: !!document.getElementById('viewer').shadowRoot.querySelector('.compact-dock') }));
     assert(Math.abs(narrow.w - 600) <= 2 && Math.abs(narrow.h - 480) <= 2 && narrow.compact, `narrow ${JSON.stringify(narrow)}`);
     assert(narrow.px === Math.round(narrow.w * (await inPage(() => devicePixelRatio))), `drawing buffer ${narrow.px} for ${narrow.w} CSS px`);

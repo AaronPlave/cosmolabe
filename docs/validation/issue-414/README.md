@@ -18,3 +18,21 @@ programmatic control, empty-space deselection with probe isolation, globe hover
 suppression, and annotation/measurement/geographic picking precedence.
 
 These are focused smoke checks, not a full mission-catalog or terrain survey.
+
+## PR feedback follow-up
+
+The browser smoke now checks actual inspector content and window identity across
+empty-space deselection and another body selection, minimized restoration, compact
+sheet switching, close-with-selection, and Escape deselection with inspection closed.
+Selection and host/analysis highlights own persistent emphasis separately from
+pointer hover; glyph tests verify selection precedence over tracking.
+
+The reference-host acceptance suite opens inspection explicitly for availability,
+backfill and source-replacement checks. It checks that closing keeps selection,
+Escape clears selection back to the host, and explicit host deselection synchronizes.
+Resize assertions wait for observed layout rather than a fixed rendering delay.
+
+```sh
+npm run build:embed
+CL_CHROMIUM=/usr/bin/chromium node scripts/test-embed-host.mjs
+```

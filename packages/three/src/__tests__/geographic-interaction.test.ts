@@ -160,3 +160,32 @@ describe('geographic double-click navigation routing', () => {
     h.internal._onDblClick(event());expect(h.state.events.emit).not.toHaveBeenCalled();
   });
 });
+
+describe('independent body emphasis owners', () => {
+  it('preserves selection and host emphasis through pointer hover cleanup', () => {
+    const lines = new Map(['Earth', 'Mars'].map(name => [name, {body: {name}, setEmphasis: vi.fn()}]));
+    const labels = {setLabelPinned: vi.fn(), setPersistentHighlights: vi.fn(), setLabelHighlighted: vi.fn()};
+    const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
+      trajectoryLines: lines, labelManager: labels, _highlightedBodyNames: new Set(),
+      renderer: {domElement: {style: {cursor: ''}}}, events: {emit: vi.fn()},
+    }) as UniverseRenderer;
+    const pointer = renderer as unknown as {_applyHover(name: string | null): void};
+    renderer.setLabelPinned('Earth', true);
+    renderer.setSelectedBody('Earth');
+    renderer.setSelectedBody('Mars');
+    pointer._applyHover(null);
+    for (const line of lines.values()) expect(line.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    renderer.setLabelPinned('Earth', false);
+    pointer._applyHover('Earth');
+    expect(lines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    pointer._applyHover(null);
+    expect(lines.get('Earth')!.setEmphasis).toHaveBeenLastCalledWith('rest');
+    expect(lines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    renderer.setHoveredBody('Earth');
+    pointer._applyHover(null);
+    expect(lines.get('Earth')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    renderer.setHoveredBody(null);
+    renderer.setSelectedBody(null);
+    for (const line of lines.values()) expect(line.setEmphasis).toHaveBeenLastCalledWith('rest');
+  });
+});

@@ -55,9 +55,50 @@ try {
     }
     await page.evaluate(() => window.s.openBodyInfo());
     assert.equal(await page.getByLabel('Body info', {exact: true}).getAttribute('aria-pressed'), 'true');
+    await page.getByLabel('Close Moon', {exact: true}).waitFor({state: 'visible'});
+    await page.evaluate(() => {
+      window.infoWindow = document.querySelector('[aria-label="Close Moon"]').closest('section');
+
+    });
+    await page.waitForTimeout(750); // let the preceding touch gesture's synthetic-click guard expire
+    const empty = await page.evaluate(() => {
+      const rect = window.renderer.renderer.domElement.getBoundingClientRect();
+      for (let y = 60; y < rect.height - 80; y += 40) for (let x = 20; x < rect.width - 20; x += 40) {
+        if (document.elementFromPoint(rect.left + x, rect.top + y)?.tagName === 'CANVAS' && !window.renderer.pickScene(x, y, 'select'))
+          return {x: rect.left + x, y: rect.top + y};
+      }
+      throw Error('No unobscured empty scene pixel');
+    });
+    await page.mouse.click(empty.x, empty.y);
+    await page.getByText('Select a body', {exact: true}).waitFor({state: 'visible'});
+    assert.equal(await page.getByLabel('Body info', {exact: true}).getAttribute('aria-pressed'), 'true');
+    await page.evaluate(() => window.s.selectBody('Mars'));
+    await page.getByLabel('Close Mars', {exact: true}).waitFor({state: 'visible'});
+    assert.equal(await page.evaluate(() => window.infoWindow === document.querySelector('[aria-label="Close Mars"]').closest('section')), true);
+    await page.evaluate(async () => {
+      const path = '/src/lib/shell.svelte.ts';
+      window.sh = await import(performance.getEntriesByType('resource').map(e => e.name).filter(url => new URL(url).pathname === path).at(-1) ?? path);
+      window.sh.minimizePanel('info');
+    });
+    assert.equal(await page.getByLabel('Body info', {exact: true}).getAttribute('aria-pressed'), 'false');
+    await page.getByLabel('Body info', {exact: true}).click();
+    await page.getByLabel('Close Mars', {exact: true}).waitFor({state: 'visible'});
+    if (touch) {
+      await page.evaluate(() => window.sh.openTool('events'));
+      assert.equal(await page.getByLabel('Body info', {exact: true}).getAttribute('aria-pressed'), 'false');
+      await page.getByLabel('Body info', {exact: true}).click();
+      await page.getByLabel('Close Mars', {exact: true}).waitFor({state: 'visible'});
+    }
+    await page.getByLabel('Close Mars', {exact: true}).click();
+    assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), 'Mars');
+    await page.evaluate(() => window.s.selectBody('Moon'));
+    assert.equal(await page.getByLabel('Close Moon', {exact: true}).count(), 0);
+    await page.evaluate(() => { window.sh.closeAllTools(); window.s.openBodyInfo(); });
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), 'Moon');
     assert.equal(await page.evaluate(() => window.s.vs.bodyInfoOpen), false);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), null);
     await page.close();
     console.log(`${touch ? 'Touch/compact' : 'Desktop'}: tap/click, returning drag, explicit inspector close passed`);
   }

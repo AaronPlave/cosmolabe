@@ -426,6 +426,9 @@ export class UniverseRenderer {
   // Hover highlight (NASA-Eyes style). Pointer picks are coalesced to ≤1/frame
   // via rAF; only a *change* in hovered body does any work.
   private _hoveredBody: string | null = null;
+  private _selectedBodyName: string | null = null;
+  private _programmaticHoveredBody: string | null = null;
+  private _highlightedBodyNames = new Set<string>();
   private _hoveredObservation: ObservationSelection | null = null;
   private _observationHoverView = '';
   private _observationHoverCost = 0;
@@ -1424,7 +1427,8 @@ export class UniverseRenderer {
         viewport: { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         device: { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
         isEligible: (bm) => glyphDrawn(bm, this._positionGlyphsEnabled, this._customVisuals.has(bm.body.name)),
-        isPinned: (name) => this.labelManager?.isLabelPinnedByHost(name) ?? false,
+        isPinned: (name) => name === this._selectedBodyName,
+        selectionActive: !!this._selectedBodyName,
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
         hoveredName: this._hoveredBody,
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
@@ -2992,6 +2996,9 @@ export class UniverseRenderer {
    */
   setLabelPinned(name: string, pinned: boolean): void {
     this.labelManager?.setLabelPinned(name, pinned);
+    if (pinned) this._highlightedBodyNames.add(name);
+    else this._highlightedBodyNames.delete(name);
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -3013,6 +3020,8 @@ export class UniverseRenderer {
   /** Unpin all labels (e.g. on selection clear). */
   clearPinnedLabels(): void {
     this.labelManager?.clearPinnedLabels();
+    this._highlightedBodyNames.clear();
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -5926,7 +5935,7 @@ export class UniverseRenderer {
     // the line's own body name rather than the map key — this emphasizes every
     // arc of the hovered body.
     for (const tl of this.trajectoryLines.values()) {
-      tl.setEmphasis(next != null && tl.body.name === next ? 'highlight' : 'rest');
+      tl.setEmphasis((tl.body.name === next || tl.body.name === this._selectedBodyName || tl.body.name === this._programmaticHoveredBody || this._highlightedBodyNames?.has(tl.body.name)) ? 'highlight' : 'rest');
     }
 
     this.labelManager?.setLabelHighlighted(next);
@@ -5934,13 +5943,28 @@ export class UniverseRenderer {
     this.events.emit('body:hovered', { bodyName: next });
   }
 
+  /** Persistent user selection, independent of host pins and pointer hover. */
+  setSelectedBody(name: string | null): void {
+    this._selectedBodyName = name;
+    this.refreshBodyEmphasis();
+  }
+
+  private refreshBodyEmphasis(): void {
+    const names = new Set(this._highlightedBodyNames);
+    if (this._selectedBodyName) names.add(this._selectedBodyName);
+    if (this._programmaticHoveredBody) names.add(this._programmaticHoveredBody);
+    this.labelManager?.setPersistentHighlights(names);
+    for (const tl of this.trajectoryLines.values()) tl.setEmphasis(
+      names.has(tl.body.name) || tl.body.name === this._hoveredBody ? 'highlight' : 'rest');
+  }
+
   /**
    * Programmatically set the hovered/highlighted body (e.g. from a body-list or
    * context-menu hover in the host app). Pass null to clear.
    */
   setHoveredBody(name: string | null): void {
-    if (name === this._hoveredBody) return;
-    this._applyHover(name);
+    this._programmaticHoveredBody = name;
+    this.refreshBodyEmphasis();
   }
 
   private renderLoop = (): void => {
