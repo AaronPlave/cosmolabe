@@ -67,7 +67,7 @@ import { PointProbeOverlay } from './PointProbe.js';
 import { pointerResolution, resolveSceneHit, resolveSurfaceAltitude, type HitLayer, type PickIntent, type PointerResolution, type SceneHit, type SurfaceDatum, type SurfacePoint } from './SceneHit.js';
 import { OccultationGeometry } from './OccultationGeometry.js';
 import { AtmosphereMesh, resolveAtmosphereParams } from './AtmosphereMesh.js';
-import { makeAerialPerspectiveUniforms, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
 import { PositionGlyphs, glyphDrawn, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
@@ -1370,6 +1370,7 @@ export class UniverseRenderer {
       if (!bm.hasModel) continue;
       const parent = bm.body.parentName ? this.bodyMeshes.get(bm.body.parentName) : undefined;
       bm.setTerrainSunVisibility(parent?.hasSolarShadow ? parent.solarSunFractionAt(bm.position) : 1);
+      bm.setModelAtmosphere(this.enclosingAtmosphere(bm.body.parentName));
     }
     if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false })) {
       const distance = this.camera.position.distanceTo(this.cameraController.controls.target);
@@ -2838,6 +2839,29 @@ export class UniverseRenderer {
    * - `'shadow'`: Enhanced — brighter ambient so dark-side detail is visible, softer sun
    * - `'flood'`: Uniform — full ambient, no directional shadows
    */
+  private _atmosphereLightingTerms: AtmosphereLightingTerms = 'total';
+
+  /**
+   * Debug decomposition of atmosphere-lit surfaces and models (#209): only the
+   * transmitted direct Sun, only diffuse sky irradiance, or both (default).
+   */
+  setAtmosphereLightingTerms(terms: AtmosphereLightingTerms): void {
+    this._atmosphereLightingTerms = terms;
+    for (const apu of this.aerialPerspectiveUniforms.values()) setAtmosphereLightingTerms(apu, terms);
+  }
+
+  get atmosphereLightingTerms(): AtmosphereLightingTerms { return this._atmosphereLightingTerms; }
+
+  /** Atmosphere uniforms of the nearest ancestor body with an atmosphere, for a model's incident light. */
+  private enclosingAtmosphere(name: string | undefined): AerialPerspectiveUniforms | null {
+    for (let depth = 0; name && depth < 8; depth++) {
+      const apu = this.aerialPerspectiveUniforms.get(name);
+      if (apu) return apu;
+      name = this.bodyMeshes.get(name)?.body.parentName;
+    }
+    return null;
+  }
+
   setLightingMode(mode: 'natural' | 'shadow' | 'flood'): void {
     this._lightingMode = mode;
     // One definition of each mode (SurfaceIllumination.ts) for every surface:
@@ -4664,6 +4688,9 @@ export class UniverseRenderer {
           // Share the parent atmosphere's LUT so MS lookups stay consistent.
           const apu = makeAerialPerspectiveUniforms(atm.model, radius, this.scaleFactor, atm.transmittanceLUT);
           apu.uAPMultiScatterLUT.value = atm.multiScatterLUT;
+          apu.uAPSkyIrradianceLUT.value = atm.skyIrradianceLUT;
+          apu.uAPHasSkyIrradiance.value = atm.skyIrradianceLUT !== null;
+          setAtmosphereLightingTerms(apu, this._atmosphereLightingTerms);
           this.aerialPerspectiveUniforms.set(body.name, apu);
           bm.enableAerialPerspective(apu);
         }

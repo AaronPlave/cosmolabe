@@ -31,7 +31,7 @@ import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES,
  */
 export type SurfaceTransitionState = 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback';
 import { injectShadowIntoShader, makeShadowUniforms, MAX_SHADOW_OCCLUDERS, type ShadowUniforms } from './EclipseShadow.js';
-import { injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
@@ -699,27 +699,9 @@ export class BodyMesh extends THREE.Object3D {
             color: DEFAULT_BODY_COLORS[this.body.classification ?? ''] ?? 0xcccccc,
           });
         }
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        const receiveShadow = this.shadowEnabled;
-        const su = this.shadowUniforms;
-        for (const mat of mats) {
-          // Only art models strip logarithmic depth for the tight model pass.
-          // Also inject eclipse shadow uniforms when shadow receiving is enabled.
-          mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
-            if (!dskSurface) {
-              shader.vertexShader = shader.vertexShader
-                .replace('#include <logdepthbuf_pars_vertex>', '')
-                .replace('#include <logdepthbuf_vertex>', '');
-              shader.fragmentShader = shader.fragmentShader
-                .replace('#include <logdepthbuf_pars_fragment>', '')
-                .replace('#include <logdepthbuf_fragment>', '');
-            }
-            if (receiveShadow) injectShadowIntoShader(shader, su);
-          };
-          mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${receiveShadow ? '_shadow_v1' : ''}`;
-        }
       }
     });
+    this.applyModelShaders(object);
     object.layers.set(hasArtModel ? 1 : 0);
 
     // Replace placeholder sphere with loaded model
@@ -727,6 +709,52 @@ export class BodyMesh extends THREE.Object3D {
     this.modelContainer = object;
     this.add(object);
 
+  }
+
+  /**
+   * Model material shaders: art models leave logarithmic depth for the tight
+   * model pass; every model receives eclipse shadows, and, inside a body's
+   * atmosphere, that body's incident Sun extinction and sky light (#209).
+   * Re-run when the atmosphere changes; `needsUpdate` recompiles.
+   */
+  private applyModelShaders(object: THREE.Object3D, recompile = false): void {
+    const receiveShadow = this.shadowEnabled;
+    const su = this.shadowUniforms;
+    const atm = receiveShadow ? this.modelAtmosphere : null;
+    object.traverse((child) => {
+      if (!isMesh(child)) return;
+      const dskSurface = child.userData.dskSurface === true;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) {
+        mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
+          if (!dskSurface) {
+            shader.vertexShader = shader.vertexShader
+              .replace('#include <logdepthbuf_pars_vertex>', '')
+              .replace('#include <logdepthbuf_vertex>', '');
+            shader.fragmentShader = shader.fragmentShader
+              .replace('#include <logdepthbuf_pars_fragment>', '')
+              .replace('#include <logdepthbuf_fragment>', '');
+          }
+          if (receiveShadow) injectShadowIntoShader(shader, su);
+          // After the shadow injection: it owns uTerrainSunVisibility.
+          if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
+        };
+        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}`;
+        if (recompile) mat.needsUpdate = true;
+      }
+    });
+  }
+
+  private modelAtmosphere: AerialPerspectiveUniforms | null = null;
+
+  /**
+   * Light this body's model with the atmosphere of the body it is inside
+   * (normally its parent), or none. Cheap when unchanged; call every frame.
+   */
+  setModelAtmosphere(uniforms: AerialPerspectiveUniforms | null): void {
+    if (uniforms === this.modelAtmosphere) return;
+    this.modelAtmosphere = uniforms;
+    if (this.modelContainer) this.applyModelShaders(this.modelContainer, true);
   }
 
   /**

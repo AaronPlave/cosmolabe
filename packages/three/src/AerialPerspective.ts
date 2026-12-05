@@ -16,31 +16,25 @@ import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, makeS
 // injection helper. One uniforms instance per atmosphere body, shared across
 // the body's placeholder sphere material and all terrain tile materials.
 
-export const AERIAL_PERSPECTIVE_FRAG_PARS = /* glsl */`
+/**
+ * Atmospheric light *incident* on real geometry (#161, #209): extinction of the
+ * direct Sun and diffuse sky irradiance. Shared by surfaces, which also get
+ * view transport below, and by models, which get only this.
+ */
+export const ATMOSPHERE_INCIDENT_LIGHT_GLSL = /* glsl */`
 varying vec3 vAPWorldPos;
 uniform mat4 uAPWorldToPlanet;
 uniform mat4 uAPPlanetToWorld;
 uniform float uAPModelUnitScale;
 uniform vec3  uAPCameraWorldPos;
 uniform vec3  uAPSunWorldPos;
-uniform vec3  uAPPlanetWorldPos;
 uniform float uAPPlanetRadius;       // scene units
 uniform float uAPShellRadius;        // scene units
-uniform float uAPMieK;               // Schlick phase parameter
-uniform vec3  uAPLightColor;
 uniform float uAPStrength;           // 0..1; 0 disables aerial perspective
-uniform sampler2D uAPMultiScatterLUT; // shared with the parent AtmosphereMesh
-${ECLIPSE_VISIBILITY_GLSL}
-${RING_VISIBILITY_GLSL}
+uniform sampler2D uAPSkyIrradianceLUT;
+uniform bool uAPHasSkyIrradiance;
+uniform vec2 uAPLightingTerms;       // debug decomposition: (direct Sun, sky) weights
 ${ATMOSPHERE_PROFILES_GLSL}
-${SOLAR_DISPLAY_GLSL}
-
-// View-ray samples for the camera→fragment integral. Lower than typical
-// because the LUT covers the all-bounce ambient and the path is generally
-// short (camera-to-terrain), and AP runs on every body+terrain fragment.
-#define AP_SAMPLES 8
-
-struct AerialPerspectiveResult { vec3 inscatter; vec3 transmittance; };
 
 // Globe triangles lie inside the reference ellipsoid. Use the same analytic
 // endpoint for incident sunlight and view transport; terrain keeps its relief.
@@ -68,11 +62,46 @@ vec3 apSurfacePoint(vec3 fragWorldPos) {
 }
 
 vec3 computeSurfaceSunTransmittance(vec3 fragWorldPos) {
-  if (uAPStrength <= 0.0) return vec3(1.0);
+  if (uAPStrength <= 0.0) return vec3(uAPLightingTerms.x);
   vec3 point = apSurfacePoint(fragWorldPos);
   vec3 sun = (uAPWorldToPlanet * vec4(uAPSunWorldPos, 1.0)).xyz * uAPModelUnitScale;
-  return mix(vec3(1.0), atmSunTransmittance(point, normalize(sun - point)), uAPStrength);
+  return mix(vec3(1.0), atmSunTransmittance(point, normalize(sun - point)), uAPStrength) * uAPLightingTerms.x;
 }
+
+// Diffuse sky irradiance per unit solar irradiance on a surface with this
+// world-space normal. The LUT holds a horizontal receiver; a tilted one sees
+// (1 + cos tilt) / 2 of an isotropic dome. Nothing above the shell.
+vec3 computeSkyIrradiance(vec3 fragWorldPos, vec3 worldNormal) {
+  if (uAPStrength <= 0.0 || !uAPHasSkyIrradiance) return vec3(0.0);
+  vec3 point = apSurfacePoint(fragWorldPos);
+  float r = length(point);
+  if (r >= uAPShellRadius) return vec3(0.0);
+  vec3 up = point / r;
+  vec3 sun = (uAPWorldToPlanet * vec4(uAPSunWorldPos, 1.0)).xyz * uAPModelUnitScale;
+  float altitude = clamp((r - uAPPlanetRadius) / max(1e-12, uAPShellRadius - uAPPlanetRadius), 0.0, 1.0);
+  vec3 sky = texture2D(uAPSkyIrradianceLUT, vec2(dot(up, normalize(sun - point)) * 0.5 + 0.5, sqrt(altitude))).rgb;
+  // Normals transform by the inverse transpose: (worldToPlanet)^-T = planetToWorld^T.
+  vec3 n = normalize(worldNormal * mat3(uAPPlanetToWorld));
+  return sky * (0.5 + 0.5 * dot(n, up)) * uAPStrength * uAPLightingTerms.y;
+}
+`;
+
+export const AERIAL_PERSPECTIVE_FRAG_PARS = /* glsl */`
+${ATMOSPHERE_INCIDENT_LIGHT_GLSL}
+uniform vec3  uAPPlanetWorldPos;
+uniform float uAPMieK;               // Schlick phase parameter
+uniform vec3  uAPLightColor;
+uniform sampler2D uAPMultiScatterLUT; // shared with the parent AtmosphereMesh
+${ECLIPSE_VISIBILITY_GLSL}
+${RING_VISIBILITY_GLSL}
+${SOLAR_DISPLAY_GLSL}
+
+// View-ray samples for the camera→fragment integral. Lower than typical
+// because the LUT covers the all-bounce ambient and the path is generally
+// short (camera-to-terrain), and AP runs on every body+terrain fragment.
+#define AP_SAMPLES 8
+
+struct AerialPerspectiveResult { vec3 inscatter; vec3 transmittance; };
 
 AerialPerspectiveResult computeAerialPerspective(vec3 fragWorldPos) {
   if (uAPStrength <= 0.0) return AerialPerspectiveResult(vec3(0.0), vec3(1.0));
@@ -179,7 +208,21 @@ export type AerialPerspectiveUniforms = AtmosphereProfileUniforms & ShadowUnifor
   uAPWorldToPlanet:      { value: THREE.Matrix4 };
   uAPPlanetToWorld:      { value: THREE.Matrix4 };
   uAPModelUnitScale:    { value: number };
+  uAPSkyIrradianceLUT:  { value: THREE.Texture | null };
+  uAPHasSkyIrradiance:  { value: boolean };
+  uAPLightingTerms:     { value: THREE.Vector2 };
 };
+
+/**
+ * Debug decomposition of atmosphere-lit geometry (#209): `direct` keeps only
+ * the transmitted Sun, `sky` only diffuse sky irradiance, `total` both.
+ * Ambient, emissive and local lights are untouched in every mode.
+ */
+export type AtmosphereLightingTerms = 'total' | 'direct' | 'sky';
+
+export function setAtmosphereLightingTerms(u: Pick<AerialPerspectiveUniforms, 'uAPLightingTerms'>, terms: AtmosphereLightingTerms): void {
+  u.uAPLightingTerms.value.set(terms === 'sky' ? 0 : 1, terms === 'direct' ? 0 : 1);
+}
 
 export function makeAerialPerspectiveUniforms(
   model: AtmosphereModel,
@@ -207,7 +250,45 @@ export function makeAerialPerspectiveUniforms(
     uAPWorldToPlanet:    { value: new THREE.Matrix4() },
     uAPPlanetToWorld:    { value: new THREE.Matrix4() },
     uAPModelUnitScale:  { value: sceneScale },
+    uAPSkyIrradianceLUT: { value: null },
+    uAPHasSkyIrradiance: { value: false },
+    uAPLightingTerms:   { value: new THREE.Vector2(1, 1) },
   };
+}
+
+/**
+ * Inline the lit material's light loop with the atmosphere's incident terms:
+ * spectral extinction of the Sun DirectionalLight's radiance before the BRDF
+ * (including specular/clearcoat), and diffuse sky irradiance added to the
+ * indirect-diffuse irradiance, scaled by that same light so it follows the
+ * lighting mode. Both live in the diffuse/specular light terms, so the
+ * baked-imagery hook (which shows only the non-lit share as-is) never adds sky
+ * light to acquisition-lit pixels. Local point lights, ambient and emissive are
+ * untouched. Unlit materials have no light loop and are left alone.
+ */
+function injectIncidentLight(shader: { fragmentShader: string }, directFactor: string): void {
+  const begin = '#include <lights_fragment_begin>';
+  if (!shader.fragmentShader.includes(begin)) return;
+  const solarHook = 'getDirectionalLightInfo( directionalLight, directLight );';
+  const lights = THREE.ShaderChunk.lights_fragment_begin;
+  const maps = '#include <lights_fragment_maps>';
+  if (!lights.includes(solarHook) || !shader.fragmentShader.includes(maps)) {
+    throw new Error('Atmosphere solar extinction: Three.js directional-light shader hook changed.');
+  }
+  shader.fragmentShader = shader.fragmentShader
+    .replace(begin, lights.replace(solarHook, `${solarHook}\ndirectLight.color *= ${directFactor};`))
+    .replace(maps, `${maps}
+#if defined( RE_IndirectDiffuse ) && NUM_DIR_LIGHTS > 0
+irradiance += computeSkyIrradiance(vAPWorldPos, inverseTransformDirection(geometryNormal, viewMatrix)) * directionalLights[ 0 ].color;
+#endif`);
+}
+
+function injectWorldPosition(shader: { vertexShader: string }): void {
+  shader.vertexShader = 'varying vec3 vAPWorldPos;\n' +
+    shader.vertexShader.replace(
+      '#include <project_vertex>',
+      '#include <project_vertex>\nvAPWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+    );
 }
 
 /**
@@ -222,28 +303,8 @@ export function injectAerialPerspectiveIntoShader(
   projectGlobe = false,
 ): void {
   Object.assign(shader.uniforms, uniforms);
-  // Vertex: declare varying + set world position after project_vertex (always present).
-  shader.vertexShader = 'varying vec3 vAPWorldPos;\n' +
-    shader.vertexShader.replace(
-      '#include <project_vertex>',
-      '#include <project_vertex>\nvAPWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
-    );
-  // The stock renderer represents the Sun with a DirectionalLight. Apply
-  // spectral extinction to its incident radiance before the BRDF, including
-  // specular/clearcoat, while leaving local point lights and indirect/emissive
-  // terms alone. Unlit materials have no lights_fragment_begin hook.
-  if (shader.fragmentShader.includes('#include <lights_fragment_begin>')) {
-    const solarHook = 'getDirectionalLightInfo( directionalLight, directLight );';
-    const lights = THREE.ShaderChunk.lights_fragment_begin;
-    if (!lights.includes(solarHook)) {
-      throw new Error('Atmosphere solar extinction: Three.js directional-light shader hook changed.');
-    }
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_begin>',
-      lights.replace(solarHook, solarHook + '\n' +
-        'directLight.color *= computeSurfaceSunTransmittance(vAPWorldPos);'),
-    );
-  }
+  injectWorldPosition(shader);
+  injectIncidentLight(shader, 'computeSurfaceSunTransmittance(vAPWorldPos)');
   // Fragment: prepend AP function, composite outgoingLight before opaque output.
   // Same `<opaque_fragment>` hook as EclipseShadow — when both are injected,
   // EclipseShadow first scales outgoingLight by shadow factor; AP then folds in
@@ -256,4 +317,30 @@ export function injectAerialPerspectiveIntoShader(
       'outgoingLight = outgoingLight * _ap.transmittance + _ap.inscatter;\n' +
       '#include <opaque_fragment>',
     );
+}
+
+/**
+ * Incident atmospheric light only, for vehicles and models inside a body's
+ * atmosphere (#209): the same Sun extinction and sky irradiance as that body's
+ * terrain, without view transport. Only the `uAP*` / `uAtm*` uniforms are
+ * taken: the body's eclipse uniforms must not overwrite the model's own.
+ *
+ * With `terrainVisibility`, the model's terrain-cast Sun fraction (#205,
+ * `uTerrainSunVisibility`, from an eclipse-shadow injection) dims only the
+ * direct Sun, so a vehicle in a cliff's shadow keeps its sky fill; the eclipse
+ * injection then leaves it out of the whole-fragment factor.
+ */
+export function injectAtmosphericLightingIntoShader(
+  shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> },
+  uniforms: Record<string, { value: unknown }>,
+  terrainVisibility = false,
+): void {
+  if (!shader.fragmentShader.includes('#include <lights_fragment_begin>')) return;
+  for (const [key, value] of Object.entries(uniforms)) {
+    if (key.startsWith('uAP') || key.startsWith('uAtm')) shader.uniforms[key] = value;
+  }
+  injectWorldPosition(shader);
+  injectIncidentLight(shader, 'computeSurfaceSunTransmittance(vAPWorldPos)' + (terrainVisibility ? ' * uTerrainSunVisibility' : ''));
+  shader.fragmentShader = (terrainVisibility ? '#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n' : '')
+    + ATMOSPHERE_INCIDENT_LIGHT_GLSL + shader.fragmentShader;
 }
