@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { vs, selectBody, getRenderer, flyToBody } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
   import type { StateAvailability } from '@cosmolabe/core';
@@ -239,8 +239,8 @@
   }
 </script>
 
-{#if vs.selectedBodyName}
-  <InstrumentPanel key="info" title={vs.selectedBodyName} width={320} onClose={() => selectBody(null)}>
+{#if vs.bodyInfoOpen && vs.selectedBodyName}
+  <InstrumentPanel key="info" title={vs.selectedBodyName} width={320} onClose={closeBodyInfo}>
     {#snippet actions()}
       <button
         class="flex h-7 w-7 items-center justify-center rounded text-text-muted transition-colors hover:text-text-primary"

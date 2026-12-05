@@ -22,7 +22,7 @@ import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTarg
 import { loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
-import { openTool, closeTool, isToolOpen, isPanelVisible } from './shell.svelte';
+import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
 import { navigateToPlace, selectPlace, viewportPlace } from './places';
 import { setCatalogActivities } from './analysis.svelte';
@@ -185,6 +185,7 @@ export const vs = $state({
 
   // Selected body (set on dblclick, cleared on dismiss)
   selectedBodyName: null as string | null,
+  bodyInfoOpen: false,
   navigateMode: 'places' as 'places' | 'coordinates',
   places: null as PlaceIndex | null,
   selectedPlaceRef: null as string | null,
@@ -290,9 +291,20 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 /** Changes even when a replacement kernel set has the same file count. */
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
 export function selectBody(name: string | null) {
+  if (vs.selectedBodyName) _renderer?.setLabelPinned(vs.selectedBodyName, false);
   vs.selectedBodyName = name;
+  if (name) _renderer?.setLabelPinned(name, true);
   emit('select', name);
 }
+
+/** Explicit inspection leaves navigation independent of panel visibility. */
+export function openBodyInfo(name = vs.selectedBodyName ?? vs.trackedBodyName) {
+  if (!name) return;
+  selectBody(name);
+  vs.bodyInfoOpen = true;
+  restorePanel('info');
+}
+export function closeBodyInfo() { vs.bodyInfoOpen = false; }
 
 /** Enter or leave Point Probe mode. Leaving keeps the pinned point. */
 /** Pointer modes that cannot run alongside the probe; starting the probe ends them. */
@@ -715,6 +727,7 @@ export function unbindRenderer() {
   }
   _renderer = null;
   _universe = null;
+  closeBodyInfo();
   if (vs.selectedBodyName !== null) selectBody(null);
   vs.probePin = null;
   vs.instrumentSensor = null;

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Every action here is one of the shared navigation verbs (docs/navigation.md):
   // the menu chooses which, and does not re-derive what any of them means.
-  import { selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
+  import { openBodyInfo, selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
   import { surfaceNavigable, type SurfacePoint } from '@cosmolabe/three';
   import { Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy } from 'lucide-svelte';
   import { copySurfacePointCoordinates } from '../lib/surface-coordinates';
@@ -58,9 +58,10 @@
   <div class="absolute bg-black/90 backdrop-blur-xl border border-border rounded-lg py-1 min-w-40 shadow-2xl animate-fade-in" style={menuStyle} onclick={(e) => e.stopPropagation()}>
     {#if bodyName}
       <div class="px-3 py-1 text-[11px] text-text-muted uppercase tracking-wider">{bodyName}</div>
-      <button class="ctx-item" onclick={act(selectBody)} title="Show its details; the camera stays put">
+      <button class="ctx-item" onclick={act(selectBody)} title="Select this body">
         <MousePointerClick size={13} /> Select
       </button>
+      <button class="ctx-item" onclick={act(openBodyInfo)}>Body Info</button>
       <button class="ctx-item" onclick={act(trackBody)} title="Orbit and follow it without moving the camera">
         <Focus size={13} /> Track
       </button>

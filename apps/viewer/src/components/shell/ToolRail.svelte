@@ -27,7 +27,7 @@
   import { onDestroy } from 'svelte';
   import { copyViewLink } from '../../lib/view-link';
   import { ef } from '../../lib/event-finder.svelte';
-  import { vs, cycleCamera, selectBody } from '../../lib/viewer-state.svelte';
+  import { vs, cycleCamera, openBodyInfo, closeBodyInfo } from '../../lib/viewer-state.svelte';
   import { workspace } from '../../lib/workspace.svelte';
 
   interface Props {
@@ -81,15 +81,11 @@
     return 'active';
   }
 
-  /**
-   * The body info panel is driven by the selection rather than by an open flag,
-   * so its rail button acts on the selection: clear it, or — with nothing
-   * selected — select whatever the camera is tracking.
-   */
   function toggleInfo() {
-    if (vs.selectedBodyName) selectBody(null);
-    else if (vs.trackedBodyName) selectBody(vs.trackedBodyName);
+    if (vs.bodyInfoOpen) closeBodyInfo();
+    else openBodyInfo();
   }
+
 </script>
 
 {#snippet buttons()}
@@ -152,7 +148,7 @@
 
   <button
     class="rail-btn"
-    aria-pressed={!!vs.selectedBodyName}
+    aria-pressed={vs.bodyInfoOpen}
     aria-label="Body info"
     title="Body info"
     onclick={toggleInfo}

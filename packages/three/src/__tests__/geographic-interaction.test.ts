@@ -40,18 +40,11 @@ describe('geographic and rendered-surface picking integration', () => {
 });
 
 describe('geographic hover and body fallback', () => {
-  it.each([0, 1])('highlights the body mesh when %s vector batches miss, and clears on empty space', count => {
+  it.each([0, 1])('does not hover globe meshes with %s vector batches', count => {
     const h = harness(count);
     h.internal.updateObjectHover();
-    expect(h.state._discoverBodyMesh).toHaveBeenCalledWith(-0.9, 5 / 6);
-    expect(h.state.labelManager.setLabelHighlighted).toHaveBeenLastCalledWith('Mars');
-    expect(h.state.trajectoryLines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
-    expect(h.state.events.emit).toHaveBeenCalledWith('body:hovered', { bodyName: 'Mars' });
-    expect(h.state.renderer.domElement.style.cursor).toBe('pointer');
-    h.state._discoverBodyMesh.mockReturnValue(null);
-    h.internal.updateObjectHover();
-    expect(h.state.labelManager.setLabelHighlighted).toHaveBeenLastCalledWith(null);
-    expect(h.state.trajectoryLines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('rest');
+    expect(h.state._discoverBodyMesh).not.toHaveBeenCalled();
+    expect(h.state.events.emit).not.toHaveBeenCalledWith('body:hovered', { bodyName: 'Mars' });
     expect(h.state.renderer.domElement.style.cursor).toBe('');
   });
 
@@ -69,6 +62,17 @@ describe('geographic hover and body fallback', () => {
 });
 
 describe('geographic selection lifetime', () => {
+  it('emits empty-space deselection only for an ordinary completed scene pick', () => {
+    const h = harness();
+    vi.spyOn(h.renderer, 'pickScene').mockReturnValue(null);
+    h.internal._selectAt(40, 50);
+    expect(h.state.events.emit).toHaveBeenCalledWith('scene:click', {});
+    h.state.events.emit.mockClear();
+    h.state._probeActive = true;
+    h.internal._selectAt(40, 50);
+    expect(h.state.events.emit).not.toHaveBeenCalledWith('scene:click', {});
+  });
+
   it.each([null, { kind: 'event', eventId: 'event', queryId: 'query', et: 123 },
     { kind: 'entity', bodyName: 'Mars', via: 'mesh' }, { kind: 'entity', bodyName: 'Moon', via: 'label' }] as (SceneHit | null)[])('clears geographic highlight when selecting %j', hit => {
     const h = harness(1);
