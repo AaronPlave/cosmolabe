@@ -24,8 +24,7 @@ was a 1.1 MiB download and 230 MiB on the GPU).
 | `callisto.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/callisto.dds` | base/jupiter-galilean, europa-clipper |
 | `ceres.jpg` | 2048×1024 | JPG (grey) | 0.9 | 11 | **USGS / DLR Dawn FC HAMO global mosaic**, see [below](#ceresjpg) | base/dwarf-planets, base/main-belt-named, solar-system |
 | `charon.jpg` | 4096×2048 | JPG | 1.1 | 43 | **USGS New Horizons global mosaic** + **PDS MVIC colour**, see [below](#charonjpg) | base/pluto-system |
-| `dione-1k.jpg` | 1024×512 | JPG | 0.2 | 3 | `dione.dds` at its 1024×512 mip (#94) | home-screen hero (`src/lib/hero.ts`) |
-| `dione.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/dione.dds` | base/saturn-major-moons, cassini-soi |
+| `dione.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/dione.dds` | base/saturn-major-moons, cassini-soi; source of the home-screen hero's `public/hero/dione-2048.jpg` (#421, [docs/home-encounter.md](../../../../docs/home-encounter.md)) |
 | `earth-5k.jpg` | 5400×2700 | JPG | 2.2 | 74 | **NASA Blue Marble NG** July 2004 topo-bathy, NASA's own 5400 release, see [below](#earth-5kjpg) | base/earth-system, solar-system, iss, lro-moon, moonfall-shackleton, atmosphere-earth-* |
 | `enceladus.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/enceladus.dds` | base/saturn-major-moons, cassini-soi |
 | `europa.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/europa.dds` | base/jupiter-galilean, europa-clipper |

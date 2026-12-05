@@ -22,16 +22,27 @@
   import { browseLabel, featuredEntries } from '../lib/catalog-nav';
   import type { CatalogEntry } from '../lib/catalog-sources';
   import { ChevronRight } from 'lucide-svelte';
+  import { heroPaused, setHeroPaused } from '../lib/hero';
 
   interface Props {
     /** The renderer's backdrop scene is drawn and can show through (lib/hero.ts). */
     backdrop?: boolean;
+    /** The backdrop's one line of caption: what the view is (lib/hero.ts). */
+    caption?: string;
     onSelect: (sourceId: string, entry: CatalogEntry) => void;
     onDrop: (dt: DataTransfer) => void;
     onFiles: (files: File[]) => void;
   }
 
-  let { backdrop = false, onSelect, onDrop, onFiles }: Props = $props();
+  let { backdrop = false, caption, onSelect, onDrop, onFiles }: Props = $props();
+
+  // The backdrop moves for as long as the home screen is up; this stops it
+  // (WCAG 2.2.2). Out of sight until focused, so it is no player chrome.
+  let motionPaused = $state(heroPaused());
+  function toggleMotion() {
+    motionPaused = !motionPaused;
+    setHeroPaused(motionPaused);
+  }
 
   let dragging = $state(false);
 
@@ -129,6 +140,15 @@
       </span>
     </footer>
   </main>
+
+  {#if backdrop}
+    <div class="backdrop-note">
+      {#if caption}<p class="caption">{caption}</p>{/if}
+      <button class="motion" aria-pressed={motionPaused} onclick={toggleMotion}>
+        {motionPaused ? 'Play background motion' : 'Pause background motion'}
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -372,5 +392,55 @@
   }
   .links a:hover {
     color: var(--color-text-secondary);
+  }
+
+  /* The backdrop's caption: one quiet line in the corner, on wide screens only. */
+  .backdrop-note {
+    position: fixed;
+    right: 1.25rem;
+    bottom: 1rem;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.25rem;
+    pointer-events: none;
+  }
+  .caption {
+    font-size: 11px;
+    letter-spacing: 0.02em;
+    color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
+  }
+  @media (max-width: 719px) {
+    .caption {
+      display: none;
+    }
+  }
+  /* Visually hidden until it has keyboard focus. */
+  .motion {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-size: 11.5px;
+  }
+  .motion:focus-visible {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    padding: 2px 6px;
+    border-radius: 2px;
+    pointer-events: auto;
+    outline: none;
+    box-shadow: var(--focus-chrome);
   }
 </style>
