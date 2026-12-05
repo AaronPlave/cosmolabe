@@ -18,6 +18,7 @@
   },
   "include": [
     "src",
+    "src/imagery-providers/trek-index.json",
     "*.ts"
   ],
   "references": [

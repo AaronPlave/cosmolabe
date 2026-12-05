@@ -2,6 +2,7 @@ import type { Body } from '../Body.js';
 
 /** Core events emitted by Universe. */
 export interface UniverseEventMap {
+  'kernels:changed': Record<string, never>;
   'geographic:changed': Record<string, never>;
   'time:change': { et: number };
   'body:added': { body: Body };

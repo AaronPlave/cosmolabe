@@ -15,7 +15,7 @@
  * when a scene loads.
  */
 import {
-  geographicFeatureAnchor, geographicFeatureExtent, geographicGeometryPositions, geographicQueryEmpty,
+  geographicFeatureAnchor, geographicFeatureExtent, geographicFeatureName, geographicGeometryPositions, geographicQueryEmpty,
   geographicQueryMatches, geographicSearchIndex,
   type BodyFixedPosition, type GeographicFeature, type GeographicFieldFilter, type GeographicLayer, type GeographicLayerLoad,
   type GeographicSearchEntry, type Universe,
@@ -37,6 +37,7 @@ export const geo = $state({
   activeLayerId: null as string | null,
   /** The body whose imagery is shown, instead of a layer. */
   imageryBody: null as string | null,
+  browsingImagery: false,
   /** Search across every layer, in the list of layers. */
   globalQuery: '',
   /** Open "About this layer" when the layer is next shown. */
@@ -62,7 +63,7 @@ resettable(geo);
 
 export type SurfacePanelView =
   | { kind: 'feature'; layer: GeographicLayer; feature: GeographicFeature }
-  | { kind: 'imagery'; body: string }
+  | { kind: 'imagery' | 'imagery-browser'; body: string }
   | { kind: 'layer'; layer: GeographicLayer }
   | { kind: 'layers' };
 
@@ -70,7 +71,7 @@ export type SurfacePanelView =
 export function surfacePanelView(): SurfacePanelView {
   const found = findFeature(geo.selected);
   if (found) return { kind: 'feature', ...found };
-  if (geo.imageryBody) return { kind: 'imagery', body: geo.imageryBody };
+  if (geo.imageryBody) return { kind: geo.browsingImagery ? 'imagery-browser' : 'imagery', body: geo.imageryBody };
   const layer = geographicLayer(geo.activeLayerId);
   return layer ? { kind: 'layer', layer } : { kind: 'layers' };
 }
@@ -79,19 +80,23 @@ export function surfacePanelView(): SurfacePanelView {
 export function openLayer(id: string, options: { about?: boolean } = {}): void {
   if (geo.selected) selectFeature(null);
   geo.imageryBody = null;
+  geo.browsingImagery = false;
   geo.showAbout = !!options.about;
   browseLayer(id);
 }
 
-export function openImagery(body: string): void {
+export function openImagery(body: string, browse = false): void {
   if (geo.selected) selectFeature(null);
   geo.imageryBody = body;
+  geo.browsingImagery = browse;
+  if (browse) openTool('layers');
 }
 
 /** Back to the list of layers. */
 export function showLayerList(): void {
   if (geo.selected) selectFeature(null);
   geo.imageryBody = null;
+  geo.browsingImagery = false;
   browseLayer(null);
 }
 
@@ -129,11 +134,18 @@ export function featureSteps(): [boolean, boolean] {
 export const GLOBAL_SEARCH_LIMIT = 50;
 
 /** Features of every layer matching the search across layers, visible layers first. */
+/**
+ * The surface planner's own display layers (#250): desired regions and source
+ * coverage drawn while a plan is open. They are planner presentation, not
+ * surface data, so Surface layers neither lists nor searches them.
+ */
+export const isPlannerDisplayLayer = (id: string | null | undefined): boolean => !!id && id.startsWith('planner:');
+
 export function searchAllFeatures(text: string): { matches: { layer: GeographicLayer; entry: GeographicSearchEntry }[]; total: number } {
   void geo.revision;
   const query = { text, field: null };
   if (geographicQueryEmpty(query)) return { matches: [], total: 0 };
-  const layers = [...(universe()?.geographicLayers.layers ?? [])].sort((a, b) => Number(layerVisible(b.id)) - Number(layerVisible(a.id)));
+  const layers = [...(universe()?.geographicLayers.layers ?? [])].filter((l) => !isPlannerDisplayLayer(l.id)).sort((a, b) => Number(layerVisible(b.id)) - Number(layerVisible(a.id)));
   const matches: { layer: GeographicLayer; entry: GeographicSearchEntry }[] = [];
   let total = 0;
   for (const layer of layers) {
@@ -153,6 +165,17 @@ const filteredLayers = new Set<string>();
 function universe(): Universe | null {
   void geo.revision;
   return getUniverse();
+}
+
+/** Saved drawing and vector polygons available as a fixed imagery search scope. */
+export function imageryRegions(body: string) {
+  return (universe()?.geographicLayers.layers ?? []).filter(layer => layer.body === body).flatMap(layer =>
+    layer.features.filter(feature => feature.geometry.type === 'Polygon' || feature.geometry.type === 'MultiPolygon')
+      .map(feature => ({
+        id: JSON.stringify([layer.id, feature.id]),
+        label: `${layer.name} · ${geographicFeatureName(feature)}`,
+        extent: () => geographicFeatureExtent(feature),
+      })));
 }
 
 export function geographicLoads(): readonly GeographicLayerLoad[] {
@@ -186,6 +209,17 @@ export function setLayerVisible(id: string, visible: boolean): void {
   renderer.geographicVectors.setVisible(id, visible);
   emit('geographic', {});
   geo.revision++;
+}
+
+/** Attach an optional catalog layer only if the same scene still owns it. */
+export async function showDeferredLayer(load: GeographicLayerLoad): Promise<boolean> {
+  const scene = getUniverse();
+  if (!scene || !load.deferred) return false;
+  const ready = await load.deferred.load();
+  if (getUniverse() !== scene || !scene.geographicLayers.resolveDeferred(load, ready)) return false;
+  scene.events.emit('geographic:changed', {});
+  setLayerVisible(load.id, true);
+  return true;
 }
 
 /** Ready layers drawn on the same body as `id`. */
@@ -385,6 +419,7 @@ export function selectFeature(ref: GeographicFeatureRef | null, options: { revea
 /** The panel's layer is the selected feature's, so Back lands there. */
 function followSelection(ref: GeographicFeatureRef): void {
   geo.imageryBody = null;
+  geo.browsingImagery = false;
   if (geo.activeLayerId !== ref.layerId) browseLayer(ref.layerId);
 }
 
@@ -444,6 +479,7 @@ function resetForScene(): void {
   geo.hovered = null;
   geo.activeLayerId = null;
   geo.imageryBody = null;
+  geo.browsingImagery = false;
   geo.globalQuery = '';
   geo.showAbout = false;
   geo.recent = null;
@@ -461,6 +497,7 @@ onViewerEvent('unload', () => { resetForScene(); emit('geographic', {}); });
 // However the panel closes, the scene filter and the in-view polling go with
 // it; minimizing keeps them.
 onToolClose('layers', () => {
+  geo.browsingImagery = false;
   geo.sceneFilter = false;
   clearSceneFilters();
   if (geo.inViewOnly) setInViewOnly(false);

@@ -57,7 +57,7 @@ const keys = (...k: string[]): KeySet => new Set(k);
 
 const CATALOG_KEYS = keys(
   'name', 'version', 'require', 'items', 'spiceKernels', 'spkImport', 'displayNote',
-  'activities', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'frames', 'geographicLayers', 'geographicCoordinates',
+  'activities', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'frames', 'geographicLayers', 'geographicCoordinates', 'surfaceRasters',
   // Free text for whoever reads the file; no code interprets it.
   'description',
 );
@@ -171,9 +171,11 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
   Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType'),
   Sensor: keys(
     ...GEOMETRY_COMMON, 'target', 'spiceId', 'shape', 'horizontalFov', 'verticalFov', 'range',
-    'orientation', 'frustumColor', 'frustumOpacity',
+    'orientation', 'frustumColor', 'frustumOpacity', 'mounting',
   ),
   Rings: keys(...GEOMETRY_COMMON, 'innerRadius', 'outerRadius', 'texture'),
+  // A position with no physical extent (a ground station, a waypoint), drawn as its glyph.
+  Point: keys('type', 'surfaceLock', 'group'),
   // `kernel` is Cosmographia's name for `source`; the loader renames it.
   Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color'),
   // `color` is the fallback colour of Dsk entries.
@@ -196,7 +198,7 @@ const canonicalGeometryType = (type: string): string => (type.toUpperCase() === 
 /** Every geometry type a renderer here draws or loads, field-checked or not:
  *  an unknown type near one of these is reported as its misspelling. */
 const BUILTIN_GEOMETRY_TYPES: readonly string[] = [
-  'Globe', 'Mesh', 'Sensor', 'Rings', 'Dsk', 'TimeSwitched',
+  'Globe', 'Mesh', 'Sensor', 'Rings', 'Dsk', 'TimeSwitched', 'Point',
   'Axes', 'KeplerianSwarm', 'ParticleSystem', 'Ellipsoid',
 ];
 
@@ -211,9 +213,14 @@ const IMAGERY: NestedSpec = {
   keys: keys(
     'id', 'name', 'type', 'url', 'levels', 'dimension', 'projection', 'layer', 'tileMatrixSet',
     'crs', 'format', 'styles', 'version', 'transparent',
-    'bounds', 'minZoom', 'endCaps', 'opacity', 'color', 'time',
-    'attribution', 'description', 'resolutionMeters', 'visible',
+    'bounds', 'minZoom', 'endCaps', 'opacity', 'color', 'time', 'interpolation',
+    'attribution', 'description', 'resolutionMeters', 'visible', 'temporal', 'illumination', 'latitudeConvention',
   ),
+  children: {
+    temporal: {
+      keys: keys('semantics', 'cadence', 'policy', 'date', 'start', 'end', 'latencyDays', 'outOfRange', 'illumination'),
+    },
+  },
 };
 
 const SURFACE_LOCK: NestedSpec = { keys: keys('mode') };
@@ -237,8 +244,11 @@ const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
         'maxCacheBytes', 'normalMapUrl', 'normalMapStrength', 'preloadAtPixels', 'showAtPixels',
         'referenceRadiusOffsetKm', 'samplerMaxTiles', 'skirtLength', 'skirtScale',
         'fadeDurationMs', 'overlayResolution', 'datum', 'sourceMetadata', 'drawCulling', 'cubeSphere', 'frame', 'bodyId',
+        'illumination', 'solarShadows', 'orbitalSolarShadows',
       ),
       children: {
+        solarShadows: { keys: keys('levels', 'budgetMs', 'biasKm', 'maxAltitudeKm', 'quality', 'unknownReliefKm'), children: { levels: { keys: keys('halfKm', 'size') } } },
+        orbitalSolarShadows: { keys: keys('halfKm', 'size', 'maxAltitudeKm') },
         imagery: IMAGERY,
         cubeSphere: {
           keys: keys(
@@ -251,7 +261,7 @@ const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
             // A cube-face imagery config (CubeImageryLayer), not a layer like the others.
             imagery: {
               keys: keys(
-                'url', 'maxScreenTexelError', 'maxTextureBytes', 'maxConcurrentRequests',
+                'maxScreenTexelError', 'maxTextureBytes', 'maxConcurrentRequests',
                 'residentLevel', 'maxBlocksPerTile', 'retryFailedMs', 'maxLevel',
               ),
             },
@@ -273,8 +283,10 @@ const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
     surfaceLock: SURFACE_LOCK,
   },
   Mesh: { surfaceLock: SURFACE_LOCK },
-  Sensor: { surfaceLock: SURFACE_LOCK },
+  // Read by SensorFrustum's parseSensorMounting.
+  Sensor: { surfaceLock: SURFACE_LOCK, mounting: { keys: keys('boresight', 'up') } },
   Rings: { surfaceLock: SURFACE_LOCK },
+  Point: { surfaceLock: SURFACE_LOCK },
 };
 
 // ── Geographic layers (core/geographic) ─────────────────────────────────────
@@ -287,13 +299,18 @@ const GEOGRAPHIC_COORDINATES: NestedSpec = {
   },
 };
 
+const SURFACE_RASTER: NestedSpec = {
+  keys: keys('id', 'name', 'body', 'source', 'description', 'quantity', 'unit', 'opacity', 'colorScale', 'observation'),
+  children: { colorScale: { keys: keys('value', 'color') }, observation: { keys: keys('latDeg', 'lonDeg') } },
+};
+
 /** `geographicLayers[]` entries. `provenance` is free-form by design and is
  *  not checked. */
 const GEOGRAPHIC_LAYER: NestedSpec = {
-  keys: keys('id', 'name', 'body', 'source', 'coordinates', 'display', 'provenance'),
+  keys: keys('id', 'name', 'body', 'source', 'coordinates', 'display', 'provenance', 'loadOnDemand'),
   children: {
     coordinates: GEOGRAPHIC_COORDINATES,
-    display: { keys: keys('visible', 'color', 'opacity') },
+    display: { keys: keys('visible', 'color', 'opacity', 'fillOpacity') },
   },
 };
 
@@ -654,7 +671,7 @@ export function validateCatalog(json: unknown, options: CatalogValidationOptions
 
   checkKeys(json, CATALOG_KEYS, '$', 'the catalog', 'catalog');
   checkKernelRefs(json.spiceKernels, '$.spiceKernels', 'the catalog');
-  checkNested(json, { geographicLayers: GEOGRAPHIC_LAYER, geographicCoordinates: GEOGRAPHIC_COORDINATES }, '$', 'the catalog', 'catalog');
+  checkNested(json, { geographicLayers: GEOGRAPHIC_LAYER, geographicCoordinates: GEOGRAPHIC_COORDINATES, surfaceRasters: SURFACE_RASTER }, '$', 'the catalog', 'catalog');
   if (Array.isArray(json.items)) json.items.forEach((item, i) => checkItem(item, `$.items[${i}]`));
   if (Array.isArray(json.frames)) {
     json.frames.forEach((f, i) => {

@@ -9,7 +9,7 @@
    * body pins it, so one row can compare a different pair from the rest.
    */
   import type { ContinuousProfileConfiguration, EventParticipants } from '@cosmolabe/core';
-  import { vs } from '../../lib/viewer-state.svelte';
+  import { bodyChoices, vs } from '../../lib/viewer-state.svelte';
   import { analysis } from '../../lib/analysis.svelte';
   import { PROFILE_QUANTITIES } from '../../lib/profile-sampling';
   import Button from '$lib/components/ui/button/button.svelte';
@@ -50,18 +50,23 @@
     return 'Shared (none)';
   }
 
+  let error = $state<string | null>(null);
+
   function submit() {
     const bodies: EventParticipants = {};
     if (observer) bodies.observer = observer;
     if (target) bodies.target = target;
     if (quantity === 'phase-angle' && illuminator) bodies.illuminator = illuminator;
-    onSubmit({ ...initial, quantity, bodies });
+    error = null;
+    try { onSubmit({ ...initial, quantity, bodies }); }
+    catch (e) { error = e instanceof Error ? e.message : 'Unable to configure profile'; }
   }
 
   const selectClass = 'ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1 cursor-pointer outline-none';
 </script>
 
 <div class="flex flex-col gap-1.5">
+  {#if error}<p role="alert" class="text-sm text-red-400">{error}</p>{/if}
   <label class="cfg-field">
     <span class="ui-label">Quantity</span>
     <select class={selectClass} bind:value={quantity}>
@@ -76,7 +81,7 @@
       <span class="ui-label">{label}</span>
       <select class={selectClass} {value} onchange={(e) => set((e.target as HTMLSelectElement).value)}>
         <option value="">{sharedLabel(role)}</option>
-        {#each vs.bodies as body}
+        {#each bodyChoices() as body}
           <option value={body.name}>{body.name}{body.name === vs.trackedBodyName ? ' (tracked)' : ''}</option>
         {/each}
       </select>

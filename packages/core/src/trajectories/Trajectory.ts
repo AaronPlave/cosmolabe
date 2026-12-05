@@ -11,6 +11,8 @@ export interface Trajectory {
    * evaluating between them still goes through authoritative stateAt. */
   samplingBreakpoints?(start: number, end: number): readonly number[];
   stateAt(et: number): CartesianState;
+  /** Optional intentional endpoint pose holding, for rendering only. */
+  displayStateAt?(et: number): CartesianState;
   readonly startTime?: number;
   readonly endTime?: number;
   /**
@@ -35,4 +37,9 @@ export interface Trajectory {
    * Where this reports unavailable, `stateAt` returns NaN vectors.
    */
   availabilityAt?(et: number): StateAvailability;
+  /**
+   * Return the scientific state alongside its availability when determining
+   * availability already requires evaluating the state. Unavailable states are null.
+   */
+  stateWithAvailabilityAt?(et: number): { state: CartesianState | null; availability: StateAvailability };
 }

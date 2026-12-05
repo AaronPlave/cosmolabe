@@ -1,18 +1,17 @@
 <script lang="ts">
-  import { presentationControl } from '../lib/presentation-control';
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setFov, setLighting, setCameraMode, applyViewpoint, flyToTracked } from '../lib/viewer-state.svelte';
+  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
   import { getRenderer } from '../lib/viewer-state.svelte';
-  import { exportCameraView, importCameraViewFromFile } from '../lib/camera-view-io';
   import { takeScreenshot, isRecordingVideo, toggleVideoRecording } from '../lib/capture';
-  import { CameraModeName } from '@cosmolabe/three';
-  import { Save, Navigation, Download, Upload, Camera, Video, Square } from 'lucide-svelte';
+  import type { SensorFrustumMode, SensorFrustumOverride } from '@cosmolabe/three';
+  import { Camera, Video, Square } from 'lucide-svelte';
   import { toolDef, openTool, closeTool, isToolOpen } from '../lib/shell.svelte';
   import GeographicNames from './GeographicNames.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import Checkbox from '$lib/components/ui/checkbox/checkbox.svelte';
   import Separator from '$lib/components/ui/separator/separator.svelte';
+  import { shortcutFor } from '../lib/keymap';
 
   interface Props {
     onClose: () => void;
@@ -21,17 +20,11 @@
   }
   let { onClose, debugActive, onToggleDebug }: Props = $props();
 
-  let fov = $state(60);
-  let viewpoints = $state<{ name: string }[]>([]);
-  let selectedViewpoint = $state('');
-  let vpCounter = $state(0);
   let recording = $state(false);
 
   $effect(() => {
     const r = getRenderer();
-    if (!r) return;
-    viewpoints = r.cameraController.getViewpoints().map(v => ({ name: v.name }));
-    recording = isRecordingVideo(r);
+    if (r) recording = isRecordingVideo(r);
   });
 
   // Followed per frame like the Instrument view window, so a scene bound after
@@ -42,31 +35,73 @@
     return getRenderer()?.getSensorNames().join('\n') ?? '';
   });
   const sensors = $derived(sensorList ? sensorList.split('\n') : []);
+  const sensorGroups = $derived.by(() => {
+    const groups = new Map<string, string[]>();
+    for (const name of sensors) {
+      const body = vs.bodies.find(body => body.name === name);
+      const group = body?.role === 'instrument' ? body.parentName ?? 'Other instruments' : name;
+      const members = groups.get(group);
+      if (members) members.push(name);
+      else groups.set(group, [name]);
+    }
+    return [...groups];
+  });
+  let sensorPreferenceRevision = $state(0);
 
-  // A permalink or host can change FOV while this panel is already open.
-  // Read the same live projection the renderer uses, including wheel gestures.
-  $effect(() => {
+  function sensorOverride(name: string, _revision: number): SensorFrustumOverride {
+    return getRenderer()?.getSensorFrustumOverride(name) ?? 'auto';
+  }
+  const hasAcquiredImagery = $derived.by(() => {
     void vs.frameTick;
-    const r = getRenderer();
-    if (r) fov = r.camera.fov;
+    return getRenderer()?.hasAcquiredImagery ?? false;
   });
 
-  function onFovInput(e: Event) {
-    const val = Number((e.target as HTMLInputElement).value);
-    fov = val;
-    setFov(val);
-  }
-
+  // Terrain shadows (#205): shown whenever a loaded body has terrain with heights a shadow can be built from. The select
+  // is the viewer's choice when it has made one, else what the catalog configured (Off unless it sets `solarShadows`).
+  // Followed per frame: the terrain, and its clipmap, are created and filled after the scene loads.
+  const shadowSummary = $derived.by(() => {
+    void vs.frameTick;
+    const s = getRenderer()?.terrainShadowSummary() ?? null;
+    return s && JSON.stringify({ mode: s.mode, state: s.state, unknown: Math.round(s.unknownFraction * 100), coarse: Math.round(s.coarseFraction * 100), baked: s.bakedOnly });
+  });
+  const shadow = $derived(shadowSummary ? JSON.parse(shadowSummary) as { mode: 'off' | 'low' | 'medium' | 'high'; state: string | null; unknown: number; coarse: number; baked: boolean } : null);
+  const shadowStatusText = $derived.by(() => {
+    if (!shadow) return '';
+    if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
+    const original = shadow.baked && vs.imageryLightingMode === 'original';
+    if (shadow.mode === 'off') {
+      if (!original) return '';
+      return vs.lightingMode === 'shadow'
+        ? 'The simulated night side is brighter. Photographic shadows remain.'
+        : 'The simulated Sun moves the day/night boundary. Photographic shadows remain.';
+    }
+    // The finest clipmap level, around the view's centre.
+    if (shadow.coarse > 0 && (shadow.state === 'ready' || shadow.state === 'partial')) {
+      return `Terrain heights here are farther apart than the shadow detail${shadow.coarse < 100 ? ` (${shadow.coarse} %)` : ''}: shadows there are only as sharp as the heights support.`;
+    }
+    switch (shadow.state) {
+      case 'building': return 'Building terrain data…';
+      case 'partial': return original
+        ? 'Terrain shadows use loaded heights. Gaps use the reference-sphere horizon.'
+        : `Some terrain not loaded (${shadow.unknown} %). Simulated shadows may be incomplete.`;
+      case 'ready': return original
+        ? 'Simulated terrain shadows are layered over the photograph.'
+        : 'On, from the loaded terrain heights.';
+      case 'out-of-range': return original
+        ? 'Terrain shadows are out of range. Using the reference-sphere horizon.'
+        : 'Terrain shadows are out of range.';
+      default: return 'Starts when the camera is near the surface.';
+    }
+  });
 </script>
 
 <InstrumentPanel key="display" title="Display" width={toolDef('display').width} {onClose}>
 
     <!-- Toggle rows -->
     {#each [
-      { key: 'trajectories' as const, label: 'Trajectories', shortcut: 'T', value: vs.showTrajectories },
-      { key: 'grid' as const, label: 'Grid', shortcut: 'G', value: vs.showGrid },
-      { key: 'axes' as const, label: 'Axes', shortcut: 'X', value: vs.showAxes },
-      { key: 'sensors' as const, label: 'Sensors', shortcut: '', value: vs.showSensors },
+      { key: 'trajectories' as const, label: 'Trajectories', shortcut: shortcutFor('disp:traj'), value: vs.showTrajectories },
+      { key: 'grid' as const, label: 'Grid', shortcut: shortcutFor('disp:grid'), value: vs.showGrid },
+      { key: 'axes' as const, label: 'Axes', shortcut: shortcutFor('disp:axes'), value: vs.showAxes },
       { key: 'debug' as const, label: 'Debug stats', shortcut: '', value: debugActive },
     ] as opt}
       <label class="option-row ui-body flex items-center gap-2 px-3 py-1 cursor-pointer hover:bg-surface-3 transition-colors">
@@ -78,11 +113,58 @@
       </label>
     {/each}
 
+    {#if sensors.length}
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">
+        Live sensor frustums
+        <select class="ui-control bg-surface-3 rounded" value={vs.sensorFrustumMode} aria-label="Live sensor frustums"
+          onchange={e => setSensorFrustumMode(e.currentTarget.value as SensorFrustumMode)}>
+          <option value="off">Off</option><option value="auto">Auto</option><option value="all">All</option>
+        </select>
+      </label>
+      <details class="px-3 py-1">
+        <summary class="ui-body cursor-pointer">Instrument visibility</summary>
+        {#each sensorGroups as [craft, instruments] (craft)}
+          {#if instruments.length !== 1 || instruments[0] !== craft}
+            <div class="ui-section-label mt-2">{craft}</div>
+          {/if}
+          {#each instruments as name (name)}
+            <label class="ui-body flex items-center justify-between gap-2 py-0.5">
+              {name}
+              <select class="ui-control bg-surface-3 rounded" aria-label={`${name} frustum visibility`}
+                value={sensorOverride(name, sensorPreferenceRevision)} onchange={e => {
+                  getRenderer()?.setSensorFrustumOverride(name, e.currentTarget.value as SensorFrustumOverride);
+                  sensorPreferenceRevision++;
+                }}>
+                <option value="auto">Auto</option><option value="show">Show</option><option value="hide">Hide</option>
+              </select>
+            </label>
+          {/each}
+        {/each}
+      </details>
+    {/if}
+
+    {#if vs.sceneLoaded && getRenderer()?.hasObservations}
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1">
+        <Checkbox checked={vs.showObservations} onCheckedChange={() => setObservationDisplay({ visible: !vs.showObservations })} class="h-3.5 w-3.5" />
+        <span>Observation footprints</span>
+      </label>
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1">
+        <Checkbox checked={vs.accumulateObservations} disabled={!vs.showObservations}
+          onCheckedChange={() => setObservationDisplay({ accumulate: !vs.accumulateObservations })} class="h-3.5 w-3.5" />
+        <span>Accumulate past coverage</span>
+      </label>
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">
+        Footprint opacity
+        <input type="range" min="0" max="1" step="0.05" value={vs.observationOpacity} disabled={!vs.showObservations}
+          oninput={e => setObservationDisplay({ opacity: e.currentTarget.valueAsNumber })} />
+      </label>
+    {/if}
+
     <Separator class="my-1" />
     <div class="ui-section-label px-3 py-1">Labels</div>
     {#each [
-      { key: 'labels' as const, label: 'Body labels', shortcut: 'L', value: vs.showLabels },
-      { key: 'sensorLabels' as const, label: 'Sensor labels', shortcut: '', value: vs.showSensorLabels },
+      { key: 'labels' as const, label: 'Body labels', shortcut: shortcutFor('disp:labels'), value: vs.showLabels },
+      { key: 'sensorLabels' as const, label: 'Sensor labels', shortcut: undefined, value: vs.showSensorLabels },
     ] as opt}
       <label class="option-row ui-body flex items-center gap-2 px-3 py-1 cursor-pointer hover:bg-surface-3 transition-colors">
         <Checkbox checked={opt.value} onCheckedChange={() => setDisplayOption(opt.key, !opt.value)} class="h-3.5 w-3.5" />
@@ -102,7 +184,7 @@
       </label>
       <label class="ui-body flex items-center gap-2">
         <span>Opacity</span>
-        <input aria-label="Grid opacity" aria-describedby="grid-opacity-help" type="range" class="fov-slider flex-1 min-w-0"
+        <input aria-label="Grid opacity" aria-describedby="grid-opacity-help" type="range" class="appearance-slider flex-1 min-w-0" style:--slider-fill={`${vs.grid.opacity * 100}%`}
           min="0" max="100" step="1" value={Math.round(vs.grid.opacity * 100)}
           oninput={e => setGridSettings({ opacity: Number(e.currentTarget.value) / 100 })} />
         <span class="ui-readout min-w-8 text-right">{Math.round(vs.grid.opacity * 100)}%</span>
@@ -160,6 +242,7 @@
       <span class="flex-1 text-text-primary">Lighting</span>
       <select
         class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
+        aria-label="Lighting"
         value={vs.lightingMode}
         onchange={(e) => setLighting((e.target as HTMLSelectElement).value as 'natural' | 'shadow' | 'flood')}
       >
@@ -169,74 +252,39 @@
       </select>
     </div>
 
-    <!-- FOV -->
-    <div class="ui-body flex items-center gap-2 px-3 py-1">
-      <span class="text-text-primary">FOV</span>
-      <input type="range" class="fov-slider flex-1 min-w-15" min="1" max="120" value={fov} oninput={onFovInput} />
-      <span class="ui-readout text-text-secondary min-w-7 text-right">{fov}&deg;</span>
-    </div>
+    {#if hasAcquiredImagery}
+      <label class="ui-body flex flex-wrap items-center gap-2 px-3 py-1">
+        <span class="flex-1 text-text-primary" title="Simulated lighting adds slope shading to photography that already contains acquisition lighting. Flood always shows the source imagery.">Imagery lighting</span>
+        <select
+          class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none max-w-full"
+          value={vs.imageryLightingMode}
+          disabled={vs.lightingMode === 'flood'}
+          onchange={(e) => setImageryLighting(e.currentTarget.value === 'simulated' ? 'simulated' : 'original')}
+        >
+          <option value="original">Original photography</option>
+          <option value="simulated">Simulated (approximate)</option>
+        </select>
+      </label>
+    {/if}
 
-    <!-- Camera mode -->
-    <div class="ui-body flex items-center gap-2 px-3 py-1">
-      <span class="flex-1 text-text-primary">Camera</span>
-      <select
-        class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
-        value={vs.cameraMode}
-        onchange={(e) => setCameraMode((e.target as HTMLSelectElement).value as CameraModeName)}
-      >
-        <option value="free-orbit">Free Orbit</option>
-        <option value="sc-fixed">Locked</option>
-        <option value="body-fixed">Body Fixed</option>
-        <option value="lvlh">LVLH</option>
-        <option value="chase">Chase</option>
-        <option value="surface">Surface Flight</option>
-        <option value="surface-explorer">Surface Explorer</option>
-        <option value="instrument">Instrument</option>
-      </select>
-    </div>
-
-    <!-- Viewpoints -->
-    {#if viewpoints.length > 0}
-      <Separator class="my-1" />
-      <div class="px-3 py-1">
-        <div class="ui-section-label mb-1">Viewpoint</div>
-        <div class="mb-1">
-          <select
-            class="ui-control w-full bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
-            bind:value={selectedViewpoint}
-            onchange={() => {
-              // Also seeks the clock when the viewpoint declares a `time`.
-              if (selectedViewpoint) applyViewpoint(selectedViewpoint, { animate: true });
-            }}
-          >
-            <option value="">-- select --</option>
-            {#each viewpoints as vp}<option value={vp.name}>{vp.name}</option>{/each}
-          </select>
-        </div>
-        <div class="grid grid-cols-4 gap-1">
-          <button class="ui-control flex items-center justify-center h-6 text-text-secondary bg-surface-3 border border-border rounded cursor-pointer hover:bg-border-active hover:text-text-primary transition-colors" title="Save current view to session" onclick={() => {
-            const r = getRenderer();
-            if (r) {
-              vpCounter++;
-              const name = `Saved ${vpCounter}`;
-              presentationControl.saveBookmark(name);
-              viewpoints = r.cameraController.getViewpoints().map(v => ({ name: v.name }));
-              selectedViewpoint = name;
-            }
-          }}><Save size={12} /></button>
-          <button class="ui-control flex items-center justify-center h-6 text-text-secondary bg-surface-3 border border-border rounded cursor-pointer hover:bg-border-active hover:text-text-primary transition-colors" title="Fly to tracked body" onclick={() => flyToTracked()}><Navigation size={12} /></button>
-          <button class="ui-control flex items-center justify-center h-6 text-text-secondary bg-surface-3 border border-border rounded cursor-pointer hover:bg-border-active hover:text-text-primary transition-colors" title="Download current view as JSON" onclick={() => {
-            const r = getRenderer();
-            if (r) exportCameraView(r);
-          }}><Download size={12} /></button>
-          <button class="ui-control flex items-center justify-center h-6 text-text-secondary bg-surface-3 border border-border rounded cursor-pointer hover:bg-border-active hover:text-text-primary transition-colors" title="Load view from JSON file" onclick={async () => {
-            const r = getRenderer();
-            if (!r) return;
-            await importCameraViewFromFile(r);
-            viewpoints = r.cameraController.getViewpoints().map(v => ({ name: v.name }));
-          }}><Upload size={12} /></button>
-        </div>
+    {#if shadow}
+      <div class="ui-body flex items-center gap-2 px-3 py-1">
+        <span class="flex-1 text-text-primary" title="Uses loaded heights to estimate current Sun visibility. On photographs, simulated shadows are layered over the original acquisition shadows. Higher quality costs more GPU time.">Terrain shadows</span>
+        <select
+          class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
+          aria-label="Terrain shadows"
+          aria-describedby={shadowStatusText ? 'terrain-shadow-status' : undefined}
+          data-testid="terrain-shadow-mode"
+          value={shadow.mode}
+          onchange={(e) => setTerrainShadowMode((e.target as HTMLSelectElement).value as 'off' | 'low' | 'medium' | 'high')}
+        >
+          <option value="off">Off</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
       </div>
+      {#if shadowStatusText}<p class="ui-meta text-text-secondary px-3 pb-1" id="terrain-shadow-status" data-testid="terrain-shadow-status">{shadowStatusText}</p>{/if}
     {/if}
 
     <!-- Capture -->
@@ -285,40 +333,5 @@
 <style>
   .option-row:focus-within {
     background: var(--color-selected);
-  }
-  .fov-slider {
-    height: 16px;
-    appearance: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .fov-slider::-webkit-slider-runnable-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .fov-slider::-webkit-slider-thumb {
-    width: 10px;
-    height: 10px;
-    margin-top: -3.5px;
-    appearance: none;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
-  }
-  .fov-slider:hover::-webkit-slider-thumb {
-    background: var(--color-text-primary);
-  }
-  .fov-slider::-moz-range-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .fov-slider::-moz-range-thumb {
-    width: 10px;
-    height: 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
   }
 </style>

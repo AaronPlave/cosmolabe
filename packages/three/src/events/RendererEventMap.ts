@@ -1,3 +1,4 @@
+import type { ObservationSelection } from '../plugins/ObservationsVisualizer.js';
 import type { UniverseEventMap } from '@cosmolabe/core';
 import type { AssetProgress, InitialAssetsSummary } from '../AssetLoadTracker.js';
 import type { SurfacePoint } from '../SceneHit.js';
@@ -20,7 +21,7 @@ export interface RendererEventMap extends UniverseEventMap {
    * picked — empty-space clicks produce no event.
    */
   'scene:click': Record<string, never>;
-  'body:click': { bodyName: string; et: number; screenX: number; screenY: number };
+  'body:click': { bodyName: string; et: number; screenX: number; screenY: number; observation?: ObservationSelection };
   /** A visible scene event marker was selected with a click or tap. */
   'event:click': { id: string; queryId: string; et: number };
   /**
@@ -29,9 +30,10 @@ export interface RendererEventMap extends UniverseEventMap {
    */
   'event:hover': { id: string; queryId: string; boundary?: 'start' | 'end'; et?: number } | null;
   /** Emitted on double-click of a body or label. Consumer decides what to do (flyTo, show info, etc.) */
-  'body:dblclick': { bodyName: string; et: number; screenX: number; screenY: number };
+  'body:dblclick': { bodyName: string; et: number; screenX: number; screenY: number; observation?: ObservationSelection };
   /** @deprecated Use 'body:dblclick' instead. Still emitted for backward compat. */
   'body:picked': { bodyName: string; et: number };
+  'observation:hover': { observation: ObservationSelection; x: number; y: number } | null;
   'body:hovered': { bodyName: string | null };
   /** Point Probe: the surface point under the pointer while probing, or null off any probeable surface. */
   'probe:hover': SurfacePoint | null;

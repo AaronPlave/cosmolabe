@@ -289,23 +289,54 @@ The bottom layer is the **base**: it should cover the whole body, and it is alwa
 | Field | Meaning |
 |---|---|
 | `url` | Tile URL template (`{z}`, `{y}`, `{x}`), or the GetCapabilities URL for `wmts-capabilities` |
-| `type` | `xyz` (default), `tms`, `wms`, `wmts`, `wmts-capabilities` |
+| `type` | `xyz` (default), `tms`, `wms`, `wmts`, `wmts-capabilities`, or `cube` (a preprocessed cube-face product; cube terrain only) |
 | `levels` | Number of zoom levels the source has (the deepest is `levels − 1`). Default 8 |
 | `dimension` | Tile size in pixels. Default 256 |
 | `projection` | `EPSG:4326` (default) or `EPSG:3857`, for `xyz`. The default applies to the base layer too. Web Mercator sources such as GIBS `GoogleMapsCompatible` need `EPSG:3857`. |
 | `bounds` | Coverage `[west, south, east, north]` in degrees. Tiles outside it are not requested |
+| `latitudeConvention` | `geodetic` (default) or `planetocentric`: the latitude of the source's grid and `bounds`. It matters over cube terrain on an ellipsoidal body, where the source is resampled into cube tiles: declare `planetocentric` for grids on a planetocentric datum (e.g. Mars 2000 sphere mosaics). Cube products are always planetocentric |
 | `minZoom` | First zoom level with data. Regional products have none below it |
 | `opacity`, `color` | Overlay opacity (0–1) and tint. Ignored on the base of an imagery-only Globe |
-| `time` | ISO date, or `"yesterday"`, for time-dimensioned services such as NASA GIBS |
+| `interpolation` | Initial pixel sampling on cube terrain. `smooth` (default) blends adjacent pixels. Use `nearest` for layers such as categorical maps to preserve source sample colors. The setting applies per layer. |
+| `time` | ISO date, or `"yesterday"`, for time-dimensioned services such as NASA GIBS. A fixed date; the same system as `temporal` below |
+| `temporal` | Time-indexed imagery: which observation day the layer depicts and how it is chosen. See [time-indexed imagery](#time-indexed-imagery) |
 | `layer`, `tileMatrixSet`, `crs`, `format`, `styles`, `version`, `transparent` | WMS/WMTS service parameters |
 | `id`, `name`, `attribution` | How the viewer's Imagery control identifies the layer. Defaults: `layer-<index>`, the product name in the URL path, the service host. Keep `name` short (`Jezero · HiRISE`) |
 | `description` | The full product name, shown in the layer's details |
 | `resolutionMeters` | Native ground resolution in m/px, as the provider advertises it. The control shows it under the name. The tile pyramid's pixel size is listed separately, in details, since providers often pad levels past the data |
 | `visible` | `false` makes an overlay start switched off. It requests nothing until it is switched on |
+| `illumination` | `reflectance`, `baked` or `unknown` (default). What the pixels mean for relighting: `baked` imagery is shown as-is where the layer draws (never lit by the Sun a second time), `reflectance` and `unknown` are lit. Applied per pixel, weighted by the layer's own alpha, so layers of different provenance can be stacked. Cube imagery is declared as `terrain.imagery[]` layers with `type: cube`. This is **not** `temporal.illumination`, which only labels a dated image's acquisition lighting. See [surface-illumination.md](surface-illumination.md) |
+
+**Over cube terrain.** When `terrain.cubeSphere` is set, every layer of the stack is drawn by the cube imagery renderer, with one texture budget, one request limit and the same controls. `type: cube` products are used as built. `xyz`, `tms`, `wmts` and `wmts-capabilities` layers are **virtual cube sources**: the viewer resamples their tiles into registered cube tiles on demand, in a worker, at the detail the view needs, independently of terrain depth and with no preprocessing or extra service (issue #136). Their availability is computed from the source's levels and coverage, never listed, so any valid upstream location can be browsed at the source's native resolution. A declared gap (HTTP 404/204) stays transparent; a failed tile is drawn from its true parent and reported as *Lower res*, never from another day or source. Dated layers keep the `temporal` contract below: a day change replaces the layer's tiles atomically. Geographic (`EPSG:4326`, or a WMTS `CRS84` matrix set) and Web Mercator (`EPSG:3857`) sources are supported. Any other `projection` or matrix-set CRS is refused with an error, as is `wms`. `color` tints a layer as elsewhere. Web Mercator polar caps beyond 85.05° are transparent (as with `endCaps: false`). Web Mercator sources go deeper toward the poles, where their pixels are finer. Declared `bounds` are in the layer's `latitudeConvention`. A native `cube` product may sit over a virtual base (for example a mission region over global CTX). It must share the terrain body and the virtual tile geometry, 256 px with a 4 px gutter by default (`cubeSphere.imagery.virtualTileSize` / `virtualGutter`). See [the validation notes](validation/virtual-cube-imagery/README.md).
 
 **Distance transition.** From far away the Globe draws its static `baseMap`. Streaming starts once the body is `preloadAtPixels` (default 40) tall on screen, behind the static map. At `showAtPixels` (default 80) the streamed surface replaces it, but only once the coarsest tiles in view (the level-0 tiles of an imagery-only Globe) have loaded, and then once the request queue has drained, or after 1.5 s of continuous loading if the camera keeps moving. Backing out returns to the static map. If the stream fails outright (the base layer cannot be set up, the root tileset or one of those coarsest tiles fails, or tiles fail before any loads and nothing else is loading), the static map stays for the rest of the session and nothing more is requested. A failed overlay never triggers this, because the layers beneath it still render.
 
 **Imagery control.** Selecting a body (or a spacecraft on it) shows an *Imagery* section in its info panel. It lists the layers top first, one row each: a checkbox (a lock for the base, which is always on), the name, and the source and native resolution beneath. A row's expander holds its opacity, order and details: the full product name, coverage, the source's resolution next to the finest its tile pyramid offers, what the view is drawing, and the session's request counts. A badge appears only when it explains why an enabled layer is not showing, or is showing worse than it can, judged against the tiles on screen (in the main camera's frustum and facing it): *Out of view* (none of its coverage is on screen), *Zoom in* (too far out for its data), *Cache full* (close enough, but the tile cache is full so finer tiles cannot load; raise `maxCacheBytes`), *Gaps* (tiles in view could not load it, so the layers beneath show through), *Lower res* (failed source tiles in view are drawn from coarser ones) and *Unavailable* (the source failed). These settings last for the session and do not change the catalog. Switching a layer off stops its requests; opacity and order changes do not refetch tiles. Hovering a regional layer outlines its footprint, faint where it lies past the horizon, and its crosshair button flies the camera over it in free orbit. At most ten layers can be shown at once.
+
+#### Time-indexed imagery
+
+A layer may depict one **observation (acquisition) day**, which is not the simulation epoch the Sun, bodies and spacecraft are drawn at. `time` fixes that day; `temporal` also lets it follow simulation time. Both go through one date substitution (a `/default/YYYY-MM-DD/` path segment, or a WMTS `{Time}` dimension), so existing `time` layers behave as before. Daily products are only as old as their publication, so nothing is ever shown for a day later than the clock allows.
+
+```json
+{
+  "id": "modis-daily", "name": "MODIS daily true colour",
+  "url": "https://…/MODIS_Terra_CorrectedReflectance_TrueColor/default/2024-06-01/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpeg",
+  "levels": 9, "projection": "EPSG:3857",
+  "temporal": { "policy": "follow-simulation", "start": "2000-02-24", "end": "present", "latencyDays": 1 }
+}
+```
+
+| `temporal` field | Meaning |
+|---|---|
+| `policy` | `fixed` (the UTC `date`), `follow-simulation` (the simulation's UTC day) or `latest` (the newest day the provider declares; `wmts-capabilities` sources only, never guessed). Default `fixed` with a `date`, else `follow-simulation` |
+| `date` | The `fixed` day, `YYYY-MM-DD` |
+| `start`, `end` | First and last day the source has; `end: "present"` leaves it to the clock. A `wmts-capabilities` source fills in what the catalog leaves out from its time dimension, including the gaps between runs of days (a day in a gap is *No data*) |
+| `latencyDays` | Days between acquisition and publication; the newest day shown is today (UTC) minus this. Default 0 |
+| `outOfRange` | For `follow-simulation` outside `[start, end]`: `hide` (default; the layers beneath show) or `nearest` (the closest available day, labelled as such). An explicit `fixed` date is never swapped |
+| `semantics`, `cadence` | `acquisition` and `day`, the only values so far |
+| `illumination` | `baked` (default): the image carries its acquisition-time Sun, and the viewer still shades the globe by the simulated Sun, so the two stack (nothing un-lights the image); `reflectance` when the product has no baked lighting |
+
+Following is throttled to the source cadence: a new day must hold 0.4 s, no two changes are less than 1 s apart, and one is forced after 3 s of continuous change, so fast playback or scrubbing asks for a handful of days, not one per frame. A day change replaces the layer's overlay: the old day's fetches are aborted and its textures released before the new day's loads, so two days never share a layer. The base layer can only be `fixed` (put a daily layer above a static backdrop). `Imagery` shows the acquisition day under the layer's name, with date mode, a date picker, cadence, range and the lighting note in the expander, and badges for *Before data*, *After data*, *No data*, *Not published*, *Nearest day* and *No imagery*. Full notes and the Earth GIBS pilot: [time-indexed imagery](time-indexed-imagery.md).
 
 `terrain.imagery` (below) is still accepted. When both are present, `imagery` wins and a warning is logged. Tuning fields for an imagery-only Globe (`showAtPixels`, `preloadAtPixels`, `overlayResolution`, `errorTarget`, …) go in a `terrain` block of `"type": "imagery"` with no layers of its own; it then takes the sibling stack:
 
@@ -359,6 +390,27 @@ The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 Cosmographia's own spelling, `{ "type": "DSK", "kernel": "..." }`, is accepted
 and means the same thing, so ESA's and NAIF's published Cosmographia
 configurations load unchanged.
+
+### `Observations` surface placement
+
+Computed footprints retain their body-fixed SPICE intercepts. Ellipsoid coverage is tessellated on its reference surface. The viewer corrects the depth of the rendered chords in perspective views while keeping the vertex coordinates fixed. DSK coverage uses straight segments and triangles between its intercepts. Relief between samples can occlude this geometry.
+
+Supplied longitude and latitude polygons, including holes, use the target's catalog reference ellipsoid. This represents reference-surface coverage. It supplies no terrain elevations.
+
+`footprintOpacity` and `fillInObservations` retain their authored meanings. The viewer's **Display** controls can hide coverage, multiply its opacity, or retain earlier coverage. The main view draws footprints on the analytical overlay layer. Instrument cameras show their independent scene imagery. Observation scenes default to **Auto** frustums when there is no saved visibility preference. An optional `recordId` on a group identifies a single exposure. `exposureTime` specifies its geometry epoch inside the group and defaults to the midpoint. The group's `intendedTarget` and `archiveTarget` preserve the archive description and target name. `geometryReferences` lists reference bodies from archive geometry tables. Those records can nominate surface bodies for intersection at the exposure epoch. Multiple surface components share one timeline mark, and the component marked `primary` opens from that mark regardless of camera tracking. Selecting a Cassini campaign span frames its full time window and opens the primary component of its earliest exposure.
+
+For ellipsoids, the sampled contour follows the FOV edge and the acquisition-time limb, including an off-axis disk wholly inside the FOV. Each contour vertex is a SPICE surface intercept. Contours are sampled, so extremely small near-tangent overlaps can be unresolved. When a swath crosses a clipped contour, the viewer draws the individual footprints because their boundaries have no ray-for-ray correspondence. DSK limb closure and terrain or foreground-body occultation within the acquisition FOV are outside this coverage model. Reference-surface coverage can be occluded by displaced terrain above it or appear above depressions. At very shallow angles the faceted display globe and the reference ellipsoid can have different silhouettes. [Continuous clipped swath follow-up](https://github.com/AaronPlave/cosmolabe/issues/409)
+
+**Cassini at Saturn** in the public Examples browser opens the observation replay on Titan at 09:45:24.608 UTC on July 2, 2004 (NAC exposure `co-iss-n1467454230`). Expand the timeline using the exposure count. Select **ISS_000TI_SPOLEB001_PRIME** to frame the south-pole campaign, then select individual exposures to inspect their coverage and open Instrument View for the reconstructed pointing. Use **Iapetus · ISS NAC exposure** for an off-axis full-disk acquisition or **Saturn · SOI ring scan** for the archived scan and the view of Saturn and its rings. The footprint solver tests solid reference bodies. Ring intersections and ring-surface coverage are unsupported. The original `?catalog=test-catalogs/cassini-soi` link still opens the base tour.
+
+The developer catalogs include these replay scenes.
+
+| Catalog query | Replay |
+|---|---|
+| `?catalog=test-catalogs/observation-validation` | Start paused at 12:02:00 UTC on January 1, 2000. Use **Wide orbital**, **Local overhead**, **Low altitude · 100 m**, **Grazing · 100 m**, **Overlap**, **Hole and concave edges**, **Antimeridian**, and **South pole**. Flood lighting helps compare the far side and the polar texture. Scrub to 12:04:00 UTC for the gap and 12:06:00 UTC for the second window. |
+| `?catalog=test-catalogs/observation-validation-swath` | **Lunar swath** uses a 4 KiB synthetic SPK and a fixed camera frame. On January 1, 2000 inspect the leading edge at 12:02:07 UTC, the ephemeris gap at 12:03:05 UTC and the resumed acquisition at 12:04:07 UTC. |
+
+For the Cassini optics comparison on July 2, 2004, use NAC at 01:58:32.775 UTC for a partial Titan limb and 04:54:24.706 UTC for a frame with four valid corners. At 03:34:09.715 UTC WAC (`co-iss-w1467431905`) encloses the complete Titan disk while its center and perimeter miss the surface. At 09:45:24.608 UTC NAC sees Titan and its rays miss Saturn. On July 3 at 11:22:33.392 UTC, NAC (`co-iss-n1467546410`) encloses Iapetus off-axis and the archive identifies Iapetus as the intended target. Use the [COISS_2004 image index](https://pds-rings.seti.org/holdings/volumes/COISS_2xxx/COISS_2004/index/index.tab) to refresh the committed index extract with `node scripts/generate-observation-catalog.mjs --index /path/to/index.tab`. Without `--index`, the generator uses the committed extract.
 
 ### `TimeSwitched`
 
@@ -423,6 +475,14 @@ Policy:
 - Do not use 1024.
 
 To check a scene, use the debug panel. The *Composite* control switches 256/512/1024 live for one body. When *Cache* reaches its limit, the setting is too high for that scene. *GPU est.* and *Imagery* show texture memory and request counts to compare.
+
+#### `solarShadows`
+
+`"solarShadows": true` enables terrain-cast Sun shadows and horizon occlusion from resident source heights (#205). It is off by default. On relit terrain it attenuates the direct Sun term. On baked imagery it applies current-Sun visibility over the source photograph, whose acquisition shadows remain. Missing height coverage on baked imagery falls back to the reference-sphere horizon. Flood disables both simulated terrain shadows and the photographic day/night gate. Nearby modeled vehicles use their own point visibility in the near clipmap.
+
+The viewer's Display panel has an Off / Low / Medium / High control that turns it on for any terrain with CPU heights, whatever the catalog says. An object tunes it: `levels` (`[{ "halfKm": 8, "size": 256 }, …]`, finest first, at most four, `size` a power of two; default 8 / 24 / 80 / 320 km at 256²), `quality` (`high` default, `medium`, `low`), `budgetMs` (CPU per frame while a level fills, default 3), `biasKm`, `maxAltitudeKm`, `unknownReliefKm`. Design, accuracy, cost and limits: [terrain-solar-visibility.md](terrain-solar-visibility.md).
+
+`"orbitalSolarShadows": { "halfKm": 1500, "size": 256, "maxAltitudeKm": 1150 }` adds an optional coarse level for validated cube terrain above the near range. It does not enable shadows by itself. The active tier uses the same quality selector. The viewer blends through the reference horizon at tier changes and at the outer range.
 
 The other tuning keys (`errorTarget`, `referenceRadiusOffsetKm`, `skirtScale`, `fadeDurationMs`, …) are listed with the rest of the accepted keys in `packages/core/src/catalog/CatalogSchema.ts`.
 
@@ -659,11 +719,11 @@ An unknown trajectory or rotation `type` is reported the same way, unless a cust
 
 ## More examples
 
-The `apps/viewer/test-catalogs/` directory contains end-to-end catalogs you can copy from. They are listed on the viewer's home screen and catalog browser by `test-catalogs/index.json`; see [catalog-sources.md](catalog-sources.md) for how a deployment chooses which catalogs it offers.
+The `apps/viewer/test-catalogs/` directory contains end-to-end catalogs you can copy from. The curated public experiences are listed on the viewer's home screen and catalog browser by `test-catalogs/index.json`; technical examples and regression fixtures have a separate opt-in `dev-index.json` (see [the fixture guide](../apps/viewer/test-catalogs/README.md)); see [catalog-sources.md](catalog-sources.md) for how a deployment chooses which catalogs it offers.
 
 | File | What it shows |
 |---|---|
-| `iss.json` | Minimal TLE-driven Earth + ISS — no SPICE kernels needed |
+| `iss.json` | Earth from Orbit: NOAA-20 VIIRS daily imagery over Blue Marble plus a TLE-driven ISS — no SPICE kernels needed |
 | `lro-moon.json` | LRO at the Moon with high-res Moon textures |
 | `cassini-soi.json` | Cassini at Saturn-Orbit-Insertion with rings, sensor frustums, multiple viewpoints |
 | `europa-clipper.json` | Multi-body Jupiter system + Galilean moons |

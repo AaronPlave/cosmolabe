@@ -11,12 +11,15 @@ import { TDSLoader } from 'three/examples/jsm/loaders/TDSLoader.js';
 import { DDSLoader } from 'three/examples/jsm/loaders/DDSLoader.js';
 import { parseCmod, type CmodTextureResolver } from './CmodLoader.js';
 import type { AssetLoadTracker } from './AssetLoadTracker.js';
+import type { SolarShadowDebugMode, SolarShadowFrame, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
 import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type TerrainPerformanceMetrics } from './TerrainManager.js';
 import { geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSampler, type TerrainSamplerDiagnostics } from './TerrainSampler.js';
 import type { CubeCoverage } from './surface/CubeSphereGrids.js';
 import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
-import type { ImageryLayerInfo, ImageryLatitudeConvention } from './ImageryLayers.js';
+import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
+import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
+import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
 
 /**
  * Which surface a Globe with a streamed surface is drawing:
@@ -126,6 +129,10 @@ export class BodyMesh extends THREE.Object3D {
   scaleFactor = 1;
   /** Streaming terrain manager (3D Tiles). Null if no terrain configured. */
   private terrainManager: TerrainManager | null = null;
+  /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
+  private lightingMode: LightingMode = 'natural';
+  private imageryLightingMode: ImageryLightingMode = 'original';
+  private readonly lunarGlobeLighting;
   /** Whether terrain tiles are currently visible (vs static sphere fallback) */
   private terrainVisible = false;
   /** Surface tile overlays (local-frame tilesets positioned on the globe) */
@@ -300,6 +307,16 @@ export class BodyMesh extends THREE.Object3D {
 
     this.sunVisual = body.name === 'Sun' ? new SunVisual() : null;
     this.mesh = new THREE.Mesh(geometry, this.sunVisual?.material ?? material);
+    this.lunarGlobeLighting = isGlobe && body.name === 'Moon' ? createSurfaceAsIsUniforms() : null;
+    if (this.lunarGlobeLighting) {
+      const lighting = this.lunarGlobeLighting;
+      lighting.nightFloor.value = LUNAR_NATURAL_NIGHT_FLOOR;
+      material.onBeforeCompile = shader => injectAsIsDisplayIntoShader(shader, lighting, true);
+      material.customProgramCacheKey = () => '_lunar_globe';
+      this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
+        lighting.centerView.value.setFromMatrixPosition(this.mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      };
+    }
     if (this.sunVisual) {
       material.dispose();
       this.mesh.layers.set(SOLAR_LAYER);
@@ -736,7 +753,7 @@ export class BodyMesh extends THREE.Object3D {
       prevOBC?.(shader, renderer);
       injectShadowIntoShader(shader, su);
     };
-    mat.customProgramCacheKey = () => '_shadow_v1';
+    mat.customProgramCacheKey = () => this.lunarGlobeLighting ? '_lunar_globe_shadow_v1' : '_shadow_v1';
     mat.needsUpdate = true;
 
     // Also enable on terrain tiles if already initialized
@@ -1014,7 +1031,11 @@ export class BodyMesh extends THREE.Object3D {
     }
   }
 
+  /** A `Point` body has a position and no physical extent: only its glyph marks it. */
+  get isPoint(): boolean { return this.body.geometryType === 'Point'; }
+
   private getDisplayRadius(): number {
+    if (this.isPoint) return 0;
     if (this.body.radii) {
       return Math.max(this.body.radii[0], this.body.radii[1], this.body.radii[2]);
     }
@@ -1175,6 +1196,45 @@ export class BodyMesh extends THREE.Object3D {
 
   /** Whether this body has streaming terrain active */
   get hasTerrain(): boolean { return this.terrainManager !== null; }
+  /** Terrain-cast solar shadows (#205): per-frame update, status, toggle and debug view. Inert unless `terrain.solarShadows` is set. */
+  updateSolarShadow(frame: SolarShadowFrame): void { this.terrainManager?.updateSolarShadow(frame); }
+  /** Sun fraction this body's terrain leaves a scene point (a vehicle), this frame; 1 without terrain shadows. */
+  solarSunFractionAt(scenePos: THREE.Vector3): number { return this.terrainManager?.solarSunFractionAt(scenePos) ?? 1; }
+  /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
+  setTerrainSunVisibility(fraction: number): void { this.shadowUniforms.uTerrainSunVisibility.value = fraction; }
+  get hasSolarShadow(): boolean { return this.terrainManager?.hasSolarShadow ?? false; }
+  get solarShadowStatus(): SolarShadowStatus | null { return this.terrainManager?.solarShadowStatus ?? null; }
+  // Kept here as well, so a choice made before the terrain exists (it is created lazily) applies when it does.
+  private solarShadowMode: 'off' | SolarShadowQuality | null = null;
+  /** The viewer's terrain-shadow choice: `null` follows the catalog; `off`, or a quality that also turns it on. */
+  setSolarShadowMode(mode: 'off' | SolarShadowQuality | null): void { this.solarShadowMode = mode; this.terrainManager?.applySolarShadowMode(mode); }
+  /** Whether this body's terrain has heights a shadow can be built from, and the effective mode. */
+  get solarShadowSupport(): { supported: boolean; mode: 'off' | SolarShadowQuality; bakedOnly: boolean } | null {
+    const t = this.terrainManager;
+    return t ? {
+      supported: t.supportsSolarShadow,
+      mode: t.solarShadowMode,
+      bakedOnly: this.visible && this.terrainVisible && t.surfaceStatus.tiles.drawn > 0 && t.surfaceIllumination === 'baked',
+    } : null;
+  }
+  setSolarShadowDebug(mode: SolarShadowDebugMode): void { this.terrainManager?.setSolarShadowDebug(mode); }
+  get hasAcquiredImagery(): boolean { return this.terrainManager?.hasAcquiredImagery ?? false; }
+
+  setImageryLightingMode(mode: ImageryLightingMode): void {
+    this.imageryLightingMode = mode;
+    this.terrainManager?.setImageryLightingMode(mode);
+  }
+
+  setSurfaceLightingMode(mode: LightingMode): void {
+    this.lightingMode = mode;
+    const globe = this.lunarGlobeLighting;
+    if (globe) {
+      globe.natural.value = mode === 'natural';
+      globe.nightFloor.value = mode === 'natural' ? LUNAR_NATURAL_NIGHT_FLOOR : LIGHTING_MODES[mode].bakedNightFloor;
+      globe.surfaceAsIs.value = mode === 'flood' ? 1 : 0;
+    }
+    this.terrainManager?.setLightingMode(mode);
+  }
 
   get surfaceAppearance(): SurfaceAppearanceSettings | null { return this.terrainManager?.surfaceAppearance ?? null; }
   get surfaceContourIntervalKm(): number | null { return this.terrainManager?.surfaceContourIntervalKm ?? null; }
@@ -1194,6 +1254,11 @@ export class BodyMesh extends THREE.Object3D {
   /** Get the terrain tile group for raycasting (null if no terrain or not visible) */
   get terrainTileGroup(): THREE.Object3D | null {
     return this.terrainManager?.group ?? null;
+  }
+
+  /** Conservative terrain interior, in scene units. Zero if unavailable. */
+  get terrainInnerRadius(): number {
+    return (this.terrainManager?.occlusionInnerRadiusKm ?? 0) * this.scaleFactor;
   }
 
   /** Draw every selected terrain tile until the next update (before rendering with a non-main camera). */
@@ -1230,7 +1295,7 @@ export class BodyMesh extends THREE.Object3D {
   private imagerySettingsRevision = 0;
   private surfaceViewKey(camera: THREE.Camera, renderer: THREE.WebGLRenderer, et: number): string {
     return JSON.stringify([et, camera.position.toArray(), camera.quaternion.toArray(), camera.projectionMatrix.elements,
-      renderer.domElement.width, renderer.domElement.height, this.position.toArray(), this.mesh.quaternion.toArray(), this.visible, this.surfaceTransitionState, this.imagerySettingsRevision]);
+      renderer.domElement.width, renderer.domElement.height, this.position.toArray(), this.mesh.quaternion.toArray(), this.visible, this.surfaceTransitionState, this.imagerySettingsRevision, this.terrainManager?.imageryTimeRevision ?? 0]);
   }
   /** Record the camera/configuration used by the main view's actual streaming update. */
   observeSurfaceView(camera: THREE.Camera, renderer: THREE.WebGLRenderer, et: number): void {
@@ -1258,8 +1323,8 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /** Async source analysis; never depends on renderer zoom or substitutes a sphere. */
-  async requestTerrainAnalysisSample(latDeg: number, lonDeg: number): Promise<TerrainSample | null> {
-    return await this.terrainManager?.requestAnalysisSample(latDeg, lonDeg) ?? null;
+  async requestTerrainAnalysisSample(latDeg: number, lonDeg: number, signal?: { readonly aborted: boolean }): Promise<TerrainSample | null> {
+    return await this.terrainManager?.requestAnalysisSample(latDeg, lonDeg, signal) ?? null;
   }
 
   sampleTerrainBodyFixed(point: BodyFixedCartesian, deriveNormal = false): TerrainSample | null {
@@ -1370,6 +1435,9 @@ export class BodyMesh extends THREE.Object3D {
       throw new Error(`Terrain frame ${config.frame} does not match ${this.body.name} attitude ${frame}`);
     }
     this.terrainManager = new TerrainManager({ ...config, frame: config.frame ?? ((frame?.startsWith('MOON_') || frame === 'IAU_MOON') ? frame : undefined), bodyId: this.body.name }, bodyRadii, renderer);
+    this.terrainManager.setLightingMode(this.lightingMode);
+    this.terrainManager.setImageryLightingMode(this.imageryLightingMode);
+    this.terrainManager.applySolarShadowMode(this.solarShadowMode);
     this.terrainManager.tiles.addEventListener('load-model', () => this.graticule?.invalidateSurface());
     this.terrainManager.tiles.addEventListener('dispose-model', () => this.graticule?.invalidateSurface());
     if (this.graticule) {
@@ -1501,13 +1569,49 @@ export class BodyMesh extends THREE.Object3D {
   // Imagery layers (#123) — see TerrainManager for the semantics
   // ---------------------------------------------------------------------------
 
+  /** Bind runtime mutations to the current surface for this body. */
+  get runtimeImageryTarget() {
+    const manager = this.terrainManager;
+    if (!manager?.runtimeImagerySupported) return undefined;
+    return {
+      frame: this.bodyFixedFrame,
+      naifId: this.body.naifId,
+      layers: () => this.imageryLayers,
+      add: async (...args: Parameters<TerrainManager['addRuntimeImagery']>) => {
+        const layer = await manager.addRuntimeImagery(...args);
+        this.imagerySettingsRevision++;
+        return layer;
+      },
+      remove: (id: string) => {
+        const changed = manager.removeRuntimeImagery(id);
+        if (changed) this.imagerySettingsRevision++;
+        return changed;
+      },
+    };
+  }
+
+  get activeImageryLayerLimit(): number | null {
+    return this.terrainManager?.activeImageryLayerLimit ?? null;
+  }
+
   /** This body's streamed imagery stack, bottom → top; empty without one. */
   get imageryLayers(): ImageryLayerInfo[] {
     return this.terrainManager?.imageryLayers ?? [];
   }
 
+  /** The configured WMTS URL for the local inspector. */
+  getImageryLayerServiceUrl(id: string): string | null {
+    return this.terrainManager?.getImageryLayerServiceUrl(id) ?? null;
+  }
+
   setImageryLayerVisible(id: string, visible: boolean): boolean {
     const changed = this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
+    if (changed) this.imagerySettingsRevision++;
+    return changed;
+  }
+
+  setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
+    const changed = this.terrainManager?.setImageryLayerInterpolation(id, interpolation) ?? false;
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }
@@ -1520,6 +1624,23 @@ export class BodyMesh extends THREE.Object3D {
 
   moveImageryLayer(id: string, toIndex: number): boolean {
     const changed = this.terrainManager?.moveImageryLayer(id, toIndex) ?? false;
+    if (changed) this.imagerySettingsRevision++;
+    return changed;
+  }
+
+  /** Whether any imagery layer's day follows the simulation clock, so it needs `updateImageryTime` each frame. */
+  get followsImageryTime(): boolean {
+    return this.terrainManager?.followsSimulationTime ?? false;
+  }
+
+  /** Offer the simulation instant (UTC ms) to time-following imagery layers (#214). */
+  updateImageryTime(simulationMs: number): void {
+    this.terrainManager?.updateImageryTime(simulationMs);
+  }
+
+  /** Fix a time-indexed imagery layer to a UTC day, or switch how it follows time. */
+  setImageryLayerTime(id: string, patch: { policy?: ImageryTimePolicy; date?: string }): boolean {
+    const changed = this.terrainManager?.setImageryLayerTime(id, patch) ?? false;
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }
@@ -1552,7 +1673,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /** One coordinate/visible-surface resolver shared by imagery highlighting and navigation. */
-  private imageryProjection(latitudeConvention: ImageryLatitudeConvention) {
+  private imageryProjection(latitudeConvention: ImageryLatitudeConvention, drape = true) {
     const datum = this.terrainDatum;
     if (!datum) return null;
     // Cube imagery is registered to body-centred directions; other imagery
@@ -1571,6 +1692,9 @@ export class BodyMesh extends THREE.Object3D {
       const radius = 1 / Math.hypot(d.x / radii[0], d.y / radii[2], d.z / radii[1]);
       return d.multiplyScalar(radius);
     };
+    const normal = (point: THREE.Vector3) => planetocentric ? point.clone().normalize()
+      : new THREE.Vector3(point.x / radii[0] ** 2, point.y / radii[2] ** 2, point.z / radii[1] ** 2).normalize();
+    if (!drape) return { at, project: (point: THREE.Vector3) => point, normal, revision: '' };
     const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
     const caster = new THREE.Raycaster(), meshes: THREE.Object3D[] = [];
     caster.firstHitOnly = true;
@@ -1587,8 +1711,6 @@ export class BodyMesh extends THREE.Object3D {
       }
       meshes.push(o);
     });
-    const normal = (point: THREE.Vector3) => planetocentric ? point.clone().normalize()
-      : new THREE.Vector3(point.x / radii[0] ** 2, point.y / radii[2] ** 2, point.z / radii[1] ** 2).normalize();
     const project = (point: THREE.Vector3) => {
       direction.copy(normal(point));
       origin.copy(point).addScaledVector(direction, reachKm).applyMatrix4(frame);
@@ -1615,9 +1737,11 @@ export class BodyMesh extends THREE.Object3D {
 
   /** Overhead imagery view in unscaled mesh-frame km, centred on the same surface as its outline. */
   imageryRegionView(bounds: readonly [number, number, number, number], aspect: number, fovDeg: number, latitudeConvention: ImageryLatitudeConvention = 'geodetic') {
+    const coverage = classifyImageryCoverage(bounds);
+    if (!coverage?.localized) return null;
     const projection = this.imageryProjection(latitudeConvention);
     if (!projection) return null;
-    const [w, s, e0, n] = bounds, e = e0 < w ? e0 + 360 : e0;
+    const [w, s, , n] = bounds, e = coverage.eastUnwrapped;
     const lat = (s + n) / 2, lon = (w + e) / 2, rad = Math.PI / 180;
     const reference = projection.at(lat, lon), normal = projection.normal(reference);
     const target = projection.project(reference);
@@ -1628,14 +1752,13 @@ export class BodyMesh extends THREE.Object3D {
     return { position: target.clone().addScaledVector(normal, rangeKm), target, up };
   }
 
-  /**
-   * Outline an imagery lat/lon box `[west, south, east, north]` (degrees) on
-   * the surface, with a dot at its centre that stays visible from afar; null
-   * clears it. Drawn over the surface so terrain never hides it, and faint
-   * where it lies past the horizon, so a region on the far side still reads
-   * as there but behind.
-   */
+  private imageryFootprintKey: string | null = null;
+
+  /** Drape advertised coverage boundaries on the displayed terrain. */
   showImageryFootprint(bounds: readonly [number, number, number, number] | null, latitudeConvention: ImageryLatitudeConvention = 'geodetic'): void {
+    const key = bounds ? JSON.stringify([bounds, latitudeConvention]) : null;
+    if (key === this.imageryFootprintKey) return;
+    this.imageryFootprintKey = key;
     if (this.imageryFootprint) {
       this.remove(this.imageryFootprint);
       this.imageryFootprint.traverse((o) => {
@@ -1646,18 +1769,20 @@ export class BodyMesh extends THREE.Object3D {
       });
       this.imageryFootprint = null;
     }
-    const datum = this.terrainDatum;
-    if (!bounds || !datum) return;
-    const [w, s, e0, n] = bounds;
-    const e = e0 < w ? e0 + 360 : e0;
-    const projection = this.imageryProjection(latitudeConvention)!;
-    const at = projection.at;
-    const steps = 32;
-    const pts: THREE.Vector3[] = [];
-    for (let i = 0; i < steps; i++) pts.push(at(s, w + (e - w) * i / steps));
-    for (let i = 0; i < steps; i++) pts.push(at(s + (n - s) * i / steps, e));
-    for (let i = 0; i < steps; i++) pts.push(at(n, e - (e - w) * i / steps));
-    for (let i = 0; i < steps; i++) pts.push(at(n - (n - s) * i / steps, w));
+    const coverage = classifyImageryCoverage(bounds);
+    if (!bounds || !coverage || coverage.nearGlobal || !this.terrainDatum) return;
+    const [w, s, , n] = bounds;
+    const { eastUnwrapped: e, fullLongitude, localized, southPole, northPole } = coverage;
+    const { at } = this.imageryProjection(latitudeConvention, false)!;
+    const parallels = (latitude: number, from: number, to: number) => {
+      const steps = Math.max(32, Math.ceil(Math.abs(to - from) / 2));
+      return Array.from({ length: steps }, (_, i) => at(latitude, from + (to - from) * i / steps));
+    };
+    const meridians = (longitude: number, from: number, to: number) =>
+      Array.from({ length: 32 }, (_, i) => at(from + (to - from) * i / 32, longitude));
+    const paths = fullLongitude
+      ? [...(southPole ? [] : [parallels(s, w, w + 360)]), ...(northPole ? [] : [parallels(n, w, w + 360)])]
+      : [[...parallels(s, w, e), ...meridians(e, s, n), ...parallels(n, e, w), ...meridians(w, n, s)]];
     const color = new THREE.Color(0xffcc33);
     const style = { vertexColors: true, depthTest: false, depthWrite: false, transparent: true };
     const withAlpha = (points: THREE.Vector3[]) => {
@@ -1666,67 +1791,72 @@ export class BodyMesh extends THREE.Object3D {
       for (let i = 0; i < points.length; i++) color.toArray(rgba, i * 4);
       return g.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
     };
-    const outline = new THREE.LineLoop(withAlpha(pts), new THREE.LineBasicMaterial(style));
-    const dot = new THREE.Points(
-      withAlpha([at((s + n) / 2, (w + e) / 2)]),
-      new THREE.PointsMaterial({ ...style, size: 7, sizeAttenuation: false }),
-    );
+    const outlines = paths.map(points => {
+      const line = new THREE.LineLoop(withAlpha(points), new THREE.LineBasicMaterial(style));
+      line.geometry.setDrawRange(0, points.length);
+      return line;
+    });
+    const marker = localized ? at((s + n) / 2, (w + e) / 2) : null;
+    const dot = marker ? new THREE.Points(
+      withAlpha([marker]), new THREE.PointsMaterial({ ...style, size: 7, sizeAttenuation: false }),
+    ) : null;
     const group = new THREE.Group();
     const centre = new THREE.Vector3(), v = new THREE.Vector3(), toCamera = new THREE.Vector3();
-    const reference = [pts, [at((s + n) / 2, (w + e) / 2)]];
+    const points = paths.flat();
+    if (marker) points.push(marker);
     const frame = new THREE.Matrix4();
+    // Draw on the ellipsoid first, then refine on subsequent frames.
+    let firstFrame = true;
     let updatedAt = -Infinity;
     let drapedRevision: string | null = null;
     let pending: { projection: NonNullable<ReturnType<BodyMesh['imageryProjection']>>; next: number; positions: Float32Array } | null = null;
-    // Keep the center responsive; finish the detailed outline in small batches
-    // instead of doing 128 triangle casts in one animation frame.
-    outline.visible = false;
     const refresh = () => {
       if (performance.now() - updatedAt >= 250) {
         updatedAt = performance.now();
         const current = this.imageryProjection(latitudeConvention)!;
         if (current.revision !== drapedRevision) {
           drapedRevision = current.revision;
-          const center = current.project(reference[1][0]);
-          const position = dot.geometry.getAttribute('position') as THREE.BufferAttribute;
-          position.setXYZ(0, center.x, center.y, center.z);
-          position.needsUpdate = true;
-          pending = { projection: current, next: 0, positions: new Float32Array(pts.length * 3) };
+          pending = { projection: current, next: 0, positions: new Float32Array(points.length * 3) };
         }
       }
+      // Retain the last complete drape while projecting new samples in small batches.
       const deadline = performance.now() + 2;
-      while (pending && performance.now() < deadline) {
-        const point = pending.projection.project(pts[pending.next]);
-        point.toArray(pending.positions, pending.next * 3);
+      while (pending && pending.next < points.length && performance.now() < deadline) {
+        pending.projection.project(points[pending.next]).toArray(pending.positions, pending.next * 3);
         pending.next++;
-        if (pending.next === pts.length) {
-          // Publish the whole outline together; never show partly updated edges.
+      }
+      if (pending?.next === points.length) {
+        let offset = 0;
+        for (const outline of dot ? [...outlines, dot] : outlines) {
           const position = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
-          position.array.set(pending.positions);
+          position.array.set(pending.positions.subarray(offset, offset + position.array.length));
+          offset += position.array.length;
           position.needsUpdate = true;
-          outline.visible = true;
-          pending = null;
+          outline.geometry.setDrawRange(0, position.count);
         }
+        pending = null;
       }
     };
-    for (const o of [outline, dot]) {
+    for (const o of dot ? [...outlines, dot] : outlines) {
       o.renderOrder = 999;
       o.frustumCulled = false;
       o.onBeforeRender = (_r, _s, camera) => {
-        // Use the unflattened terrain frame: the positions already include
-        // the physical ellipsoid shape and the displayed terrain relief.
+        if (o === (dot ?? outlines[0])) {
+          if (!firstFrame) refresh();
+          firstFrame = false;
+        }
+        // Vertices use the ellipsoid plus any completed terrain drape.
         if (this.terrainTileGroup) frame.copy(this.terrainTileGroup.matrixWorld);
         else frame.copy(this.mesh.matrixWorld).scale(new THREE.Vector3(...this.ellipsoidRatios.map(r => 1 / r)));
         o.matrixWorld.copy(frame);
-        if (o === dot) refresh();
         centre.setFromMatrixPosition(o.matrixWorld);
         const position = o.geometry.getAttribute('position');
         const rgba = o.geometry.getAttribute('color') as THREE.BufferAttribute;
         for (let i = 0; i < position.count; i++) {
           v.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld);
           toCamera.subVectors(camera.position, v);
-          // ponytail: sphere horizon (normal ≈ radial); flattening and relief shift it slightly.
-          rgba.setW(i, toCamera.dot(v.sub(centre)) > 0 ? 1 : 0.25);
+          // Retain a faint far-side cue only for products with a localized footprint.
+          rgba.setW(i, toCamera.dot(v.sub(centre)) > 0 ? 1 : 0);
         }
         rgba.needsUpdate = true;
       };

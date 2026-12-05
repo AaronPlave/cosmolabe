@@ -10,11 +10,12 @@
  * workers, WASM and data assets. Run after `npm run build:embed`.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = (name) => path.join(ROOT, 'node_modules/.bin', name);
@@ -31,9 +32,31 @@ try {
   const shipped = readdirSync(path.join(target, 'dist-embed'));
   if (!shipped.includes('cosmolabe.js') || !shipped.includes('cosmolabe.d.ts')) throw new Error(`tarball lacks the build: ${shipped}`);
 
-  writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><body><h1>Consumer</h1><div id="v" style="width:800px;height:500px"></div><script type="module" src="./main.ts"></script></body></html>');
+  const output = path.join(target, 'dist-embed');
+  const seen = new Set();
+  function verifyCoreEntry(file) {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const js = readFileSync(file, 'utf8');
+    if (/trek\.nasa\.gov|gibs\.earthdata\.nasa\.gov|imagery-providers\.js/.test(js)) {
+      throw new Error(`Optional imagery provider code in the generic embed entry: ${file}`);
+    }
+    for (const pathMatch of js.matchAll(/(?:^|[;}])(?:import|export)[^;]*?from\s*["'](\.\/[^"']+\.js)["']/g)) {
+      verifyCoreEntry(path.resolve(path.dirname(file), pathMatch[1]));
+    }
+  }
+  verifyCoreEntry(path.join(output, 'cosmolabe.js'));
+  const kernels = ['naif0012.tls', 'de440s-inner-cassini.bsp'];
+  const publicDir = path.join(dir, 'public');
+  mkdirSync(publicDir);
+  const referenceTile = new PNG({ width: 256, height: 256 });
+  referenceTile.data.fill(255);
+  writeFileSync(path.join(publicDir, 'reference.png'), PNG.sync.write(referenceTile));
+  for (const kernel of kernels) copyFileSync(path.join(ROOT, 'kernels/fixtures', kernel), path.join(publicDir, kernel));
+
+  writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><head><link rel="icon" href="data:,"></head><body><h1>Consumer</h1><div id="v" style="width:800px;height:500px"></div><script type="module" src="./main.ts"></script></body></html>');
   writeFileSync(path.join(dir, 'main.ts'), `
-import { mountCosmolabe, HostDataAdapter, type MissionStateSource } from '@cosmolabe/viewer';
+import { mountCosmolabe, HostDataAdapter, type ImageryProvider, type MissionStateSource } from '@cosmolabe/viewer';
 
 const adapter = new HostDataAdapter('consumer');
 // A spacecraft parked 7000 km along J2000 +X from Earth, with a known attitude.
@@ -46,15 +69,53 @@ const source: MissionStateSource = {
     return adapter.supply({ window: { start: w.start, end: w.end }, samples }, { id: 'parked', kind: 'trajectory', classification: 'synthetic' });
   },
 };
-const viewer = await mountCosmolabe(document.getElementById('v')!, { missionState: [source] });
-await viewer.loadCatalog({ json: { name: 'Consumer', defaultTime: '2026-01-01T00:00:00Z', items: [
+const imageryProvider: ImageryProvider = {
+  id: 'consumer-imagery',
+  label: 'Consumer imagery',
+  async search({ signal }) { signal.throwIfAborted(); return []; },
+  async resolve() { throw new Error('No products in this fixture'); },
+};
+const container = document.getElementById('v')!;
+const blank = await mountCosmolabe(container);
+const template = new URL('reference.png?tile={z}/{x}/{y}', location.href).href;
+await blank.loadCatalog({ json: { name: 'Clean embed', defaultTime: '2004-07-01T00:00:00Z', items: [
+  { name: 'Earth', naifId: 399, trajectory: { type: 'FixedPoint', position: [0, 0, 0] },
+    rotationModel: { type: 'Builtin', name: 'IAU_EARTH' },
+    geometry: { type: 'Globe', radius: 6378, imagery: [{ id: 'base', url: template, levels: 1 }] } },
+] } });
+if (blank.control.listImageryProviders?.().length) throw new Error('Clean embed installed imagery adapters');
+for (const kind of ['xyz', 'tms'] as const) {
+  const added = await blank.control.addImagery!('Earth', { kind, template, body: 'Earth', projection: 'geographic',
+    latitudeConvention: 'geodetic', levels: 1, tileSize: 256 });
+  if (!blank.control.removeImagery!('Earth', added.id)) throw new Error('Could not remove custom imagery in the clean embed');
+}
+blank.dispose();
+const { createTrekImageryProvider, createGibsImageryProvider, createCtxImageryProvider } = await import('@cosmolabe/viewer/imagery-providers');
+const viewer = await mountCosmolabe(container, {
+  missionState: [source],
+  imageryProviders: [imageryProvider, createTrekImageryProvider(), createGibsImageryProvider(), createCtxImageryProvider()],
+});
+const catalog = { name: 'Consumer', defaultTime: '2004-07-01T00:00:00Z',
+  spiceKernels: ${JSON.stringify(kernels)}, items: [
   { name: 'Sun', trajectory: { type: 'FixedPoint', position: [0, 0, 0] } },
   { name: 'Earth', center: 'Sun', trajectory: { type: 'FixedPoint', position: [1.5e8, 0, 0] }, geometry: { type: 'Globe', radius: 6378 } },
   { name: 'Probe', center: 'Earth', class: 'spacecraft', trajectory: { type: 'MissionState', source: 'probe' } },
-] } });
+  { name: 'Saturn barycenter', center: 'Sun', trajectoryFrame: 'J2000',
+    trajectory: { type: 'Spice', target: '6', center: '10' } },
+] } satisfies import('@cosmolabe/viewer').CatalogInput['json'];
+await viewer.loadCatalog({ json: catalog });
+const initialProviders = JSON.stringify(viewer.control.listImageryProviders?.());
+await viewer.loadCatalog({ json: catalog });
+if (initialProviders !== JSON.stringify(viewer.control.listImageryProviders?.())) throw new Error('Provider list changed on reload');
 viewer.control.setPlaying(false);
 for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i++) await new Promise((r) => setTimeout(r, 25));
-(window as unknown as { result: unknown }).result = viewer.control.getObjectState('Probe', { frame: 'J2000', center: 'Earth' });
+(window as unknown as { result: unknown }).result = {
+  probe: viewer.control.getObjectState('Probe', { frame: 'J2000', center: 'Earth' }),
+  imageryProviders: viewer.control.listImageryProviders?.(),
+  saturn: viewer.control.getObjectState('Saturn barycenter', {
+    frame: 'J2000', center: 'Sun', time: { kind: 'calendar', text: '2004-183T00:00:00Z' },
+  }),
+};
 `);
   writeFileSync(path.join(dir, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', lib: ['ES2022', 'DOM', 'DOM.Iterable'], strict: true, noEmit: true, skipLibCheck: false, types: [] },
@@ -73,20 +134,53 @@ for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i+
       server.stdout.on('data', (d) => String(d).includes(String(PORT)) && resolve());
       server.on('exit', (code) => reject(new Error(`vite preview exited ${code}`)));
     });
-    const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    const browser = await chromium.launch({ executablePath: process.env.CL_CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     try {
       const page = await browser.newPage();
+      await page.addInitScript(() => {
+        window.spiceWorkerKernelCount = 0;
+        const BrowserWorker = window.Worker;
+        window.Worker = class extends BrowserWorker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener('message', (event) => {
+              if (event.data?.type === 'kernelLoaded') window.spiceWorkerKernelCount++;
+            });
+          }
+        };
+      });
       const errors = [];
+      const providerRequests = [];
+      page.on('request', request => {
+        if (/trek\.nasa\.gov|gibs\.earthdata\.nasa\.gov|astro\.arcgis\.com/.test(request.url())) providerRequests.push(request.url());
+      });
       page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('requestfailed', (r) => errors.push(`request failed: ${r.url()}`));
+      const wasmResponse = page.waitForResponse(response => response.ok()
+        && new URL(response.url()).pathname.endsWith('.wasm')
+        && new URL(response.url()).pathname.includes('cspice'));
       await page.goto(`http://localhost:${PORT}/`);
+      const wasm = await (await wasmResponse).body();
+      if (!wasm.equals(readFileSync(path.join(ROOT, 'packages/cspice-wasm/wasm/cspice.wasm')))) {
+        throw new Error('the consumer served different CSPICE WASM bytes');
+      }
       await page.waitForFunction(() => window.result !== undefined, null, { timeout: 60_000 });
+      await page.waitForFunction(count => window.spiceWorkerKernelCount >= count, kernels.length, { timeout: 30_000 });
       const result = await page.evaluate(() => window.result);
-      const p = result?.position;
+      const providers = result?.imageryProviders?.map(({ id }) => id).join(',');
+      if (providers !== 'consumer-imagery,nasa-trek,nasa-gibs,murray-lab-ctx') {
+        throw new Error(`Unexpected embedded imagery providers: ${providers}`);
+      }
+      const p = result?.probe?.position;
       if (!p || Math.hypot(p[0] - 7000, p[1], p[2]) > 1e-9) throw new Error(`state ${JSON.stringify(result)}`);
+      // de440s reference at 2004-07-01T00:00:00 UTC, as in spice.test.ts.
+      const saturn = result?.saturn?.position;
+      if (!saturn || Math.hypot(saturn[0] + 384016039.3242731, saturn[1] - 1192912618.287345,
+        saturn[2] - 509243085.7438889) > 1e-3) throw new Error(`SPICE state ${JSON.stringify(result?.saturn)}`);
       const fonts = await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family));
       if (!fonts.some((f) => /Public Sans/.test(f))) throw new Error(`workspace fonts not loaded: ${fonts}`);
+      if (providerRequests.length) throw new Error(`Provider network requests on scene setup: ${providerRequests.join(', ')}`);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log('  ✓ mounts from the installed package; workers, WASM, fonts and state work');
     } finally {

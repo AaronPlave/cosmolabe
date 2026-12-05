@@ -131,6 +131,50 @@ describe('validateCatalog', () => {
     expect(ds[0].suggestion).toBe('levels');
   });
 
+  it('accepts a Sensor mounting, and checks its fields', () => {
+    const sensor = (mounting: object) => withItem({
+      class: 'instrument',
+      geometry: { type: 'Sensor', target: 'Earth', horizontalFov: 10, verticalFov: 10, mounting },
+    });
+    expect(validateCatalog(sensor({ boresight: [0, 0, 1], up: [0, 1, 0] }))).toEqual([]);
+    const ds = validateCatalog(sensor({ boresight: [0, 0, 1], upp: [0, 1, 0] }));
+    expect(ds.map((d) => d.path)).toEqual(['$.items[0].geometry.mounting.upp']);
+    expect(ds[0].suggestion).toBe('up');
+  });
+
+  it('accepts per-layer interpolation in either imagery declaration', () => {
+    const layer = { url: 'x', interpolation: 'nearest' };
+    for (const geometry of [
+      { type: 'Globe', imagery: [layer] },
+      { type: 'Globe', terrain: { type: 'imagery', imagery: [layer] } },
+    ]) expect(validateCatalog(withItem({ geometry }))).toEqual([]);
+  });
+
+  it('accepts the imagery illumination contract on terrain and on each imagery layer (#204)', () => {
+    expect(validateCatalog(withItem({
+      geometry: {
+        type: 'Globe', radius: 1737.4,
+        imagery: [{ url: 'x', illumination: 'baked' }],
+        terrain: { type: '3dtiles', url: 'y', illumination: 'reflectance', imagery: [{ url: 'x', illumination: 'unknown' }] },
+      },
+    }))).toEqual([]);
+  });
+
+  it('accepts terrain.solarShadows as a flag or a clipmap config, and catches a misspelt key (#205)', () => {
+    const terrain = (solarShadows: unknown) => withItem({ geometry: { type: 'Globe', radius: 1737.4, terrain: { type: '3dtiles', url: 'y', solarShadows } } });
+    expect(validateCatalog(terrain(true))).toEqual([]);
+    expect(validateCatalog(terrain({ levels: [{ halfKm: 8, size: 256 }, { halfKm: 64, size: 256 }], budgetMs: 2, biasKm: 0.002, maxAltitudeKm: 300 }))).toEqual([]);
+    const ds = validateCatalog(terrain({ levels: [{ halfKm: 8, sise: 256 }] }));
+    expect(ds.map((d) => d.suggestion)).toEqual(['size']);
+  });
+
+  it('accepts the optional orbital terrain shadow level', () => {
+    const catalog = withItem({ geometry: { type: 'Globe', radius: 1737.4, terrain: {
+      type: '3dtiles', url: 'y', orbitalSolarShadows: { halfKm: 1500, size: 256, maxAltitudeKm: 1150 },
+    } } });
+    expect(validateCatalog(catalog)).toEqual([]);
+  });
+
   it('reports an unknown trajectory or rotation type, and its nearest spelling', () => {
     const ds = validateCatalog(withItem({
       trajectory: { type: 'Keplerain' },

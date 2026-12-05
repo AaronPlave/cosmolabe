@@ -1,0 +1,145 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ImageryProduct, ImageryProviderContext } from '@cosmolabe/control';
+import { createTrekImageryProvider } from './trek';
+import { createCtxImageryProvider, createGibsImageryProvider } from './independent';
+
+const signal = new AbortController().signal;
+const uuid = 'a109393f-17a9-4a19-9bd2-af01255ad04e';
+const title = 'Orbiter Reflectance Mosaic';
+const path = 'https://trek.nasa.gov/tiles/Moon/EQ/Orbiter_mosaic';
+const doc = { item_UUID: uuid, itemType: 'product', title, productCat1: 'Imagery', productCat2: 'Mosaic',
+  trekBbox: '-28,-10,10,20', thumbnailURLDir: path + '/thumbnail/Orbiter_mosaic-120.png' };
+const choice = { matrixSet: 'default028mm', format: 'image/png', crs: 'urn:ogc:def:crs:EPSG::104903',
+  levels: 9, finestGridMeters: 1 };
+const product: ImageryProduct = {
+  id: 'Orbiter_mosaic', title, choices: [choice], license: null, attribution: null, description: null,
+  wmtsGrids: [{ matrixSet: choice.matrixSet, crs: choice.crs, formats: [choice.format], unavailable: null,
+    fullWorldAngularGrid: { axisOrder: 'east-north', scaleReferenceRadiusMeters: 6371000 } }],
+  bounds: [-28, -10, 10, 20], resolutionMeters: null, time: null, dimensions: [], unavailable: null,
+};
+const solr = (start: number, total: number, docs: unknown[]) =>
+  Response.json({ responseHeader: { status: 0 }, response: { numFound: total, start, docs } });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Trek imagery provider', () => {
+  it('paginates live products and resolves a single service with the shared WMTS parser', async () => {
+    const fetch = vi.fn((url: URL) => {
+      if (url.pathname.endsWith('getLayerServices')) return Promise.resolve(solr(0, 1, [{
+        item_UUID: uuid, protocol: 'WMTS', wmts_mode: 'rest', endPoint: path, layerId: product.id,
+      }]));
+      const exact = url.searchParams.get('facetKeys') === 'item_UUID';
+      return Promise.resolve(exact ? solr(0, 1, [doc]) : solr(Number(url.searchParams.get('start')), 10, [doc]));
+    });
+    vi.stubGlobal('fetch', fetch);
+    const discoverWmts = vi.fn<ImageryProviderContext['discoverWmts']>().mockResolvedValue({ products: [product], more: false, nextOffset: null, total: 1 });
+    const context = { discoverWmts, frame: 'MOON_ME_DE421' };
+    const provider = createTrekImageryProvider();
+    const request = { body: 'Moon', query: 'orbiter', limit: 2, offset: 3, refresh: false, signal };
+    expect(await provider.search(request, context)).toMatchObject({
+      total: 10, more: true, products: [{ id: uuid, title, requiresInspection: true, thumbnailUrl: doc.thumbnailURLDir }],
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0].searchParams.get('key')).toBe('orbiter');
+    expect(fetch.mock.calls[0][0].searchParams.get('rows')).toBe('2');
+    expect(discoverWmts).not.toHaveBeenCalled();
+
+    const selected = { body: 'Moon', product: uuid, signal };
+    expect(await provider.resolve(selected, context)).toMatchObject({
+      source: { layer: product.id, kind: 'wmts' },
+      metadata: { id: uuid, assumedFrame: context.frame, bounds: product.bounds },
+    });
+    expect(discoverWmts).toHaveBeenCalledWith({
+      kind: 'wmts', url: path + '/1.0.0/WMTSCapabilities.xml',
+      registration: { body: 'Moon', frame: context.frame, crs: choice.crs, matrixSet: choice.matrixSet,
+        radiusMeters: 1737400, scaleReferenceRadiusMeters: 6371000, projection: 'geographic', units: 'degrees',
+        axisOrder: 'east-north', longitudeConvention: 'east-positive-180', latitudeConvention: 'planetocentric' },
+    }, { query: product.id });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await provider.resolve(selected, context);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await provider.search({ ...request, refresh: true }, context);
+    await provider.resolve(selected, context);
+    expect(fetch).toHaveBeenCalledTimes(6);
+  });
+
+  it('refreshes each inspected WMTS once per generation, including concurrent products', async () => {
+    const provider = createTrekImageryProvider();
+    const productsByTitle = new Map([
+      ['MRO CTX, 22n048w Mosaic', 'b21_017819_2025_xn_22n048w'],
+      ['MRO CTX, Arcadia Mosaic', 'Arcadia_CTX_BlockAdj_dd'],
+    ]);
+    const crs = 'urn:ogc:def:crs:EPSG::104905';
+    const discoverWmts = vi.fn<ImageryProviderContext['discoverWmts']>(async (_source, options) => ({
+      products: [{ ...product, id: options!.query!, choices: [{ ...choice, crs }],
+        wmtsGrids: [{ ...product.wmtsGrids![0], crs }] }],
+      more: false, nextOffset: null, total: 1,
+    }));
+    const context = { discoverWmts, frame: 'IAU_MARS' };
+    const request = { body: 'Mars', query: 'mro ctx', offset: 0, limit: 40, refresh: false, signal };
+    const result = await provider.search(request, context);
+    const ids = ('products' in result ? result.products : result).filter(row => productsByTitle.has(row.title)).map(row => row.id);
+    expect(ids).toHaveLength(2);
+    const resolve = () => Promise.all(ids.map(product => provider.resolve({ body: 'Mars', product, signal }, context)));
+    await resolve();
+    await provider.search({ ...request, refresh: true }, context);
+    await resolve();
+    await resolve();
+    expect(discoverWmts.mock.calls.filter(([, options]) => options?.refresh).map(([source]) => source.url).sort())
+      .toEqual([...productsByTitle.values()].map(path => `https://trek.nasa.gov/tiles/Mars/EQ/${path}/1.0.0/WMTSCapabilities.xml`).sort());
+  });
+
+  it('rejects a changed live schema and reports the dated Mars index without fetching endpoints', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ unexpected: true }));
+    vi.stubGlobal('fetch', fetch);
+    const context = { discoverWmts: vi.fn() };
+    const provider = createTrekImageryProvider();
+    const request = { query: 'alluvial fans', limit: 4, offset: 0, refresh: false, signal };
+    await expect(provider.search({ ...request, body: 'Moon' }, context)).rejects.toThrow(/schema/);
+    expect(await provider.search({ ...request, body: 'Mars' }, context)).toMatchObject({
+      catalog: { date: expect.any(String), indexedProducts: expect.any(Number) },
+      products: [{ title: 'Alluvial Fans', unavailable: expect.stringContaining('vector'),
+        details: { index: expect.stringContaining('Bounded NASA Trek index') } }],
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(context.discoverWmts).not.toHaveBeenCalled();
+  });
+});
+
+describe('independent imagery providers', () => {
+  it('uses generic WMTS discovery for GIBS and preserves temporal selections', async () => {
+    const gibsLayer = { ...product, time: { start: '2024-01-01', end: '2024-12-31', defaultDate: null } };
+    const discoverWmts = vi.fn<ImageryProviderContext['discoverWmts']>()
+      .mockResolvedValue({ products: [gibsLayer], more: true, nextOffset: 2, total: 400 });
+    const provider = createGibsImageryProvider();
+    const context = { discoverWmts };
+    expect(await provider.search({ body: 'Earth', query: 'orbiter', limit: 41, offset: 40, refresh: true, signal }, context)).toMatchObject({
+      products: [{ thumbnailUrl: expect.stringContaining('TIME=2024-12-31') }],
+    });
+    expect(discoverWmts).toHaveBeenCalledWith({ kind: 'wmts', url: expect.stringContaining('gibs.earthdata.nasa.gov') },
+      { query: 'orbiter', offset: 40, limit: 40, refresh: true });
+    const time = { policy: 'fixed' as const, date: '2024-06-01' };
+    expect(await provider.resolve({ body: 'Earth', product: gibsLayer.id, time, signal }, context)).toMatchObject({
+      source: { layer: gibsLayer.id, time },
+    });
+  });
+
+  it('rejects a changed CTX matrix instead of emitting an XYZ template for it', async () => {
+    const tileInfo = {
+      cols: 512, rows: 512, format: 'PNG', spatialReference: { wkid: 104971 },
+      origin: { x: -180, y: 90 },
+      lods: [0.3515625, 0.17578125, 0.087890625, 0.043945312].map((resolution, level) => ({ level, resolution })),
+    };
+    const fullExtent = { xmin: -180, xmax: 180, ymin: -90, ymax: 90 };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ tileInfo, fullExtent }))
+      .mockResolvedValueOnce(Response.json({ tileInfo: { ...tileInfo, origin: { x: 0, y: 90 } }, fullExtent }));
+    vi.stubGlobal('fetch', fetch);
+    const provider = createCtxImageryProvider();
+    const context = { discoverWmts: vi.fn(), frame: 'IAU_MARS' };
+    const request = { body: 'Mars', product: 'ctx', signal };
+    expect(await provider.resolve(request, context)).toMatchObject({
+      source: { kind: 'xyz', tileSize: 512, template: expect.stringMatching(/\/tile\/\{z\}\/\{y\}\/\{x\}$/) },
+    });
+    await expect(provider.resolve(request, context)).rejects.toThrow(/geographic tile grid/);
+  });
+});

@@ -1,3 +1,4 @@
+import type { SensorFrustumMode } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
  * Layout & display settings persistence via localStorage.
@@ -12,8 +13,11 @@ export interface ViewerPrefs {
   grid: GridSettings;
   showAxes: boolean;
   showSensors: boolean;
+  sensorFrustumMode: SensorFrustumMode | null;
   showSensorLabels: boolean;
   lightingMode: 'natural' | 'shadow' | 'flood';
+  /** Terrain-cast solar shadows (#205): the viewer's choice. `null` follows each catalog (off unless it sets `solarShadows`). */
+  terrainShadowMode: 'off' | 'low' | 'medium' | 'high' | null;
   fov: number;
 }
 
@@ -24,8 +28,10 @@ const DEFAULTS: ViewerPrefs = {
   grid: normalizeGridSettings(),
   showAxes: false,
   showSensors: true,
+  sensorFrustumMode: null,
   showSensorLabels: true,
   lightingMode: 'natural',
+  terrainShadowMode: null,
   fov: 60,
 };
 

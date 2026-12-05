@@ -1,4 +1,7 @@
 import type { TerrainConfig, TerrainImageryConfig } from './TerrainManager.js';
+import { DEFAULT_IMAGERY_ILLUMINATION, type ImageryIllumination } from './SurfaceIllumination.js';
+import type { RuntimeImageryProvenance } from './RuntimeImagery.js';
+import type { ImageryLayerTime } from './ImageryTime.js';
 
 /**
  * Streamed surface imagery as a Globe capability (#123).
@@ -30,9 +33,20 @@ export type ImageryLayerRole = 'base' | 'overlay';
  */
 export type ImageryLayerStatus = 'idle' | 'ok' | 'partial' | 'failed';
 
+export type ImageryInterpolation = 'smooth' | 'nearest';
+
+export interface DisplayedSourceMatrices {
+  finest: string;
+  requested: readonly string[];
+  displayed: readonly string[];
+  readBudgetTiles: number;
+  fallbackTiles: number;
+}
+
 /** One layer of a body's imagery stack, as the viewer controls see it. */
 export interface ImageryLayerInfo {
   id: string;
+  runtime?: RuntimeImageryProvenance;
   name: string;
   /** Who serves the data, for provenance. Defaults to the service host. */
   attribution: string;
@@ -41,6 +55,8 @@ export interface ImageryLayerInfo {
   optional: boolean;
   visible: boolean;
   opacity: number;
+  /** Present on cube terrain, which supports per-layer sampling. */
+  interpolation?: ImageryInterpolation;
   /** Coverage `[west, south, east, north]` in degrees; null for global layers. */
   bounds: [number, number, number, number] | null;
   /** Latitude convention of this source, independent of its supporting terrain. */
@@ -58,10 +74,16 @@ export interface ImageryLayerInfo {
   resolutionMeters: number | null;
   /** The full product name, for details. Null when the catalog gives none. */
   description: string | null;
+  /** Whether the image may be relit by the simulated Sun (#204). `unknown` when the catalog declares nothing. */
+  illumination?: ImageryIllumination;
   /** Provider origin and explicit service identifiers; never a raw resource location. */
   source: ImageryLayerSource;
   /** What the layer adds to the current view; null while it is not drawn, and for an imagery-only base. */
   view: ImageryLayerView | null;
+  /** Why the layer could not be set up (shown with a `failed` status); absent or null otherwise. */
+  setupError?: string | null;
+  /** Source-time state of a time-indexed layer (#214); absent or null for time-independent imagery. */
+  temporal?: ImageryLayerTime | null;
 }
 
 /**
@@ -77,20 +99,33 @@ export interface ImageryLayerSource {
   /** The service's layer identifier (WMS, WMTS); null when the config has none. */
   readonly layer: string | null;
   readonly tileMatrixSet: string | null;
+  readonly crs?: string;
+  readonly frame?: string;
+  readonly frameRegistration?: NonNullable<RuntimeImageryProvenance['registration']>['status'];
 }
 
 /** One overlay against the tiles in view, rather than the session's request counters. */
 export interface ImageryLayerView {
+  /** Observed binding with data in view for runtime layers. */
+  drawn?: boolean;
   /** Some tile in view lies inside the layer's coverage. Always true for a global layer. */
   inCoverage: boolean;
   /** Deepest source zoom those tiles ask for. Below `minZoom` the layer draws nothing there. */
   zoomLevel: number | null;
   /** Tiles in view drawn without this layer, because its source tiles failed. */
   missingTiles: number;
-  /** Source tiles in view that failed and are drawn from a coarser tile instead. */
+  /** Tiles using coarser imagery because of a source failure or read limit. */
   degradedTiles: number;
-  /** The tile cache is full, so the renderer has stopped refining: zoom levels in view are capped by memory, not the camera. */
+  /** Virtual source matrices behind the currently resident cover. */
+  sourceMatrices?: DisplayedSourceMatrices;
+  /** View targets still waiting for finer detail. */
+  refiningTiles?: number;
+  /** Displayed detail has reached the offered source cap. */
+  atSourceLimit?: boolean;
+  /** Admission of finer imagery for this layer was blocked by the page budget. */
   cacheFull: boolean;
+  /** An imagery GPU upload has failed and new imagery uploads are paused. */
+  gpuUnavailable?: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -194,7 +229,7 @@ export function describeImageryLayers(configs: TerrainImageryConfig[], equatoria
       visible: base || cfg.visible !== false,
       opacity: clampOpacity(cfg.opacity ?? 1),
       bounds: cfg.bounds ?? null,
-      latitudeConvention: cfg.type === 'cube' ? 'planetocentric' : 'geodetic',
+      latitudeConvention: cfg.type === 'cube' ? 'planetocentric' : cfg.latitudeConvention ?? 'geodetic',
       minZoom: cfg.minZoom ?? 0,
       maxLevel: (cfg.levels ?? 8) - 1,
       metersPerPixel: nativeMetersPerPixel(cfg, equatorialRadiusKm),
@@ -203,7 +238,9 @@ export function describeImageryLayers(configs: TerrainImageryConfig[], equatoria
       failedTiles: 0,
       resolutionMeters: cfg.resolutionMeters ?? null,
       description: cfg.description ?? null,
-      source: { type: cfg.type ?? 'xyz', endpoint: publicEndpoint(cfg.url), layer: cfg.layer ?? null, tileMatrixSet: cfg.tileMatrixSet ?? null },
+      illumination: cfg.illumination ?? DEFAULT_IMAGERY_ILLUMINATION,
+      source: { type: cfg.type ?? 'xyz', endpoint: publicEndpoint(cfg.url), layer: cfg.layer ?? null, tileMatrixSet: cfg.tileMatrixSet ?? null,
+        ...(cfg.planetaryWmts ? { crs: cfg.planetaryWmts.crs, frame: cfg.planetaryWmts.frame } : {}) },
       view: null,
     };
   });
@@ -249,4 +286,29 @@ export function reorderedLayers<T extends { role: ImageryLayerRole }>(layers: re
   const [moved] = next.splice(fromIndex, 1);
   next.splice(to, 0, moved);
   return next;
+}
+
+
+/** Classify advertised bounds for previews and navigation. Angles are in degrees. */
+export function classifyImageryCoverage(bounds: readonly [number, number, number, number] | null | undefined) {
+  if (!bounds) return null;
+  const [west, south, east, north] = bounds;
+  const epsilon = 1e-7; // Ignore floating-point noise without dropping an actual gap.
+  const eastUnwrapped = east < west ? east + 360 : east;
+  const longitudeSpan = eastUnwrapped - west;
+  const fullLongitude = longitudeSpan >= 360 - epsilon;
+  const southPole = south <= -90 + epsilon;
+  const northPole = north >= 90 - epsilon;
+  // Capabilities rounded through projected grids can miss seams or poles by
+  // fractions of a degree. Keep that tolerance out of the outline geometry.
+  const metadataTolerance = 0.01;
+  const areaFraction = longitudeSpan / 360
+    * (Math.sin(north * Math.PI / 180) - Math.sin(south * Math.PI / 180)) / 2;
+  return {
+    eastUnwrapped, fullLongitude, southPole, northPole,
+    global: longitudeSpan >= 360 - metadataTolerance && south <= -90 + metadataTolerance && north >= 90 - metadataTolerance,
+    nearGlobal: areaFraction >= 0.9,
+    // Overhead framing and centre markers are useful for a localized product.
+    localized: longitudeSpan < 180 - epsilon && north - south < 150 - epsilon,
+  };
 }

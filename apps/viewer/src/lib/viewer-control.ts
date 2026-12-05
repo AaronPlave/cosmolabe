@@ -1,12 +1,16 @@
+import { getUniverse } from './loader';
+import { placeDistance } from './place-distance';
 import { spatialControl } from './spatial-control';
 import { validateViewState } from '@cosmolabe/control';
 import { presentationControl } from './presentation-control';
+import { profileControl } from './profile-control';
 import { eventControl, snapshotEventQueries } from './event-control';
 import { definitionEndpoints } from './measurement-link-state';
 import { setPlaceSourceEnabled, showPlaceDataset, selectPlace } from './places';
 import { analysisControl } from './analysis-control';
+import { getViewComposition } from './composition-control';
 import { getReadiness, waitUntilReady } from './readiness-control';
-import { getSurfaceAppearance, setSurfaceAppearance, setImageryVisible, setImageryOpacity, moveImageryLayer } from './appearance-control';
+import { getSurfaceAppearance, setSurfaceAppearance, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, discoverImagery, addImagery, removeImagery, listImageryProviders } from './appearance-control';
 /**
  * The viewer's implementation of `ViewerControl`.
  *
@@ -28,14 +32,16 @@ import { getSurfaceAppearance, setSurfaceAppearance, setImageryVisible, setImage
  * the line number; the interpreter does, and turns the `false` into a located
  * error with a suggestion drawn from the scene actually loaded.
  */
+import { getViewpointInfo, getObjectContext } from './viewpoint-control';
 import { surfaceData } from './surface-data';
-import { findViewerTrajectoryExtrema, navigateToAnalysisResult } from './trajectory-analysis.svelte';
+import { findViewerTrajectoryExtrema, navigateToAnalysisResult, analyzeTrajectoryExtrema, getTrajectoryAnalysisOptions } from './trajectory-analysis.svelte';
 import { listActivities, getActivity, getSelectedActivity, selectActivity, seekActivity, navigateActivity } from './activity-control';
 import { etFromCalendarString } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { CameraModeName } from '@cosmolabe/three';
 import {
   snapshotScript,
+  findClosestApproach,
   type ScriptCamera,
   type ScriptEventMap,
   type ScriptEventName,
@@ -59,6 +65,7 @@ import {
   displayNote,
   flyToBody,
   frameBody,
+  frameBodyPair,
   getRenderer,
   noteIsTimed,
   gotoObject,
@@ -120,7 +127,7 @@ export interface ViewerControlDeps {
 const PLAYBACK_TIME_EVENT_MS = 250;
 
 const availabilityOf = (a: StateAvailability): ScriptAvailability => ({
-  available: a.available, reason: a.reason, message: a.message, sourceId: a.sourceId, classification: a.classification,
+  available: a.available, coverage: a.coverage, reason: a.reason, message: a.message, sourceId: a.sourceId, classification: a.classification,
 });
 
 /**
@@ -181,10 +188,16 @@ function scriptImagery(bm: BodyMesh): ScriptImagery {
     surface: bm.surfaceTransitionState,
     imageryOnly: bm.isImageryOnlySurface,
     layers: bm.imageryLayers.map((l) => ({
-      id: l.id, name: l.name, attribution: l.attribution, description: l.description,
+      id: l.id, runtime: l.runtime, name: l.name, attribution: l.attribution, description: l.description,
       role: l.role, optional: l.optional, visible: l.visible, opacity: l.opacity,
+      ...(l.interpolation ? { interpolation: l.interpolation } : {}),
       bounds: l.bounds ? [...l.bounds] as [number, number, number, number] : null,
-      resolutionMeters: l.resolutionMeters, source: { ...l.source }, status: l.status,
+      resolutionMeters: l.resolutionMeters, illumination: l.illumination, source: { ...l.source }, status: l.status,
+      ...(l.temporal ? { time: {
+        policy: l.temporal.policy, cadence: l.temporal.cadence, semantics: l.temporal.semantics, date: l.temporal.date,
+        requestedDate: l.temporal.requestedDate, state: l.temporal.state, offsetDays: l.temporal.offsetDays, pending: l.temporal.pending,
+        rangeStart: l.temporal.range.start, rangeEnd: l.temporal.range.end, illumination: l.temporal.illumination,
+      } } : {}),
       view: l.view ? { ...l.view, minZoom: l.minZoom } : null,
     })),
   };
@@ -239,7 +252,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       instrument: getRenderer()?.activeInstrumentView,
       omitted: allMeasurements.length > portable.length ? ['Measurements with captured terrain sample provenance require the original product; omitted from portable snapshots.'] : [],
       placeSources: [...new Map((vs.places?.places ?? []).filter(p => p.layer.source.kind === 'catalog').map(p => [p.layer.id, { id: p.layer.id, enabled: !vs.excludedPlaceLayers.includes(p.layer.id), labelsVisible: !vs.hiddenPlaceLayers.includes(p.layer.id) }])).values()],
-      imagery: bodyNames().flatMap(body => getRenderer()?.getBodyMesh(body)?.imageryLayers?.map((l, index) => ({ body, id: l.id, visible: l.visible, opacity: l.opacity, index })) ?? []),
+      imagery: bodyNames().flatMap(body => getRenderer()?.getBodyMesh(body)?.imageryLayers?.filter(l => !l.runtime).map((l, index) => ({ body, id: l.id, visible: l.visible, opacity: l.opacity, index })) ?? []),
       geographic: analysisControl.listGeographicLayers().filter(l => !l.editable && getSceneUniverse()?.geographicLayers.get(l.id)?.source.kind === 'catalog').map(l => ({ id: l.id, visible: l.visible, style: l.style })),
       appearance: bodyNames().flatMap(body => { const settings = getSurfaceAppearance(body)?.settings; return settings ? [{ body, settings }] : []; }),
       layers: {
@@ -263,7 +276,9 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
     }
   };
 
-  return {
+  const port: Required<ViewerControl> = {
+    getTrajectoryAnalysisOptions,
+    analyzeTrajectoryExtrema,
     findTrajectoryExtrema: findViewerTrajectoryExtrema,
     navigateToAnalysisResult: id => navigateToAnalysisResult(id, deps.host),
     selectPlace: (ref, opts) => {
@@ -286,7 +301,8 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       if (typeof visible !== 'boolean' || !getRenderer() || !vs.places?.places.some(p => p.layer.id === id)) return false;
       showPlaceDataset(id, visible); return true;
     },
-    ...analysisControl, ...spatialControl, ...eventControl, ...presentationControl, getReadiness, waitUntilReady, getSurfaceAppearance, setSurfaceAppearance,
+    findClosestApproach: (request, opts) => findClosestApproach(port, request, opts, frameBodyPair),
+    ...profileControl, ...analysisControl, ...spatialControl, ...eventControl, ...presentationControl, getReadiness, waitUntilReady, getSurfaceAppearance, setSurfaceAppearance,
     listActivities: filter => JSON.parse(JSON.stringify(listActivities(filter))),
     getActivity: id => { const a = getActivity(id); return a ? JSON.parse(JSON.stringify(a)) : undefined; },
     getSelectedActivity: () => { const a = getSelectedActivity(); return a ? JSON.parse(JSON.stringify(a)) : undefined; },
@@ -505,6 +521,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       return flight ? { id: flight.id, target: flight.destination?.body.name ?? null, path: flight.path } : null;
     },
     getCamera: camera,
+    getViewComposition,
     getCameraReference: () => getRenderer()?.cameraController.originBody?.body.name ?? null,
     setCameraReference: (name) => {
       const r = getRenderer();
@@ -527,6 +544,10 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       const matches = (vs.places?.places ?? []).filter(p => p.layer.body === query.body &&
         (query.layer === undefined || p.layer.id === query.layer) && p.feature.id === query.feature).map(scriptPlace);
       return { status: matches.length === 0 ? 'missing' : matches.length > 1 ? 'ambiguous' : matches[0].unavailable ? 'unlinked' : 'available', matches };
+    },
+    getPlaceDistance: (object, ref) => {
+      const place = placeByRef(ref), universe = getSceneUniverse();
+      return place && universe && getUniverse() === universe ? placeDistance(universe, object, place, getRenderer()?.timeController.et ?? vs.et) : null;
     },
     getPlace: (ref) => {
       const place = placeByRef(ref);
@@ -556,11 +577,25 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       const bm = getRenderer()?.getBodyMesh(name);
       return bm ? scriptImagery(bm) : { body: name, surface: null, imageryOnly: false, layers: [] };
     },
-    setImageryVisible, setImageryOpacity, moveImageryLayer,
+    setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer,
+    listImageryProviders, discoverImagery, removeImagery,
+    addImagery: async (body, selection, opts) => {
+      const added = await addImagery(body, selection, opts);
+      const mesh = getRenderer()?.getBodyMesh(body);
+      const layer = mesh && scriptImagery(mesh).layers.find(layer => layer.id === added.id);
+      if (!layer) throw new Error('The scene changed before the layer could be inspected');
+      return layer;
+    },
 
     listObjects: () => bodyNames(),
+    getViewpointInfo: name => getViewpointInfo(name, camera()),
+    getObjectContext,
     listViewpoints: () => getRenderer()?.cameraController.getViewpoints().map((v) => v.name) ?? [],
     snapshot: () => snapshotScript(snapshotState()),
+    getViewerState: () => {
+      const r = getRenderer();
+      return { ...snapshotState(), objects: bodyNames().map(name => ({ name, trajectory: r?.isTrajectoryVisible(name) ?? null, label: r?.isLabelVisible(name) ?? null })) };
+    },
     getViewState: async () => (await import('./view-link')).captureViewState(),
     restoreViewState: async (input, opts = {}) => {
       inScene(opts.scene);
@@ -654,4 +689,5 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       }
     },
   };
+  return port;
 }

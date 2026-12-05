@@ -1,5 +1,5 @@
-import type { ScriptSurfaceAppearance } from '@cosmolabe/control';
-import { type BodyMesh, normalizeSurfaceAppearance } from '@cosmolabe/three';
+import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
+import { type BodyMesh, type ImageryInterpolation, type ImageryViewSnapshot, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
 
 export function getSurfaceAppearance(body: string) {
@@ -45,13 +45,30 @@ export function setImageryOpacity(body: string, id: string, opacity: number, opt
     return bm.setImageryLayerOpacity(id, opacity) || bm.imageryLayers.find(l => l.id === id)?.opacity === opacity;
   });
 }
+export function setImageryInterpolation(body: string, id: string, interpolation: ImageryInterpolation, opts?: { scene?: number }): boolean {
+  if (interpolation !== 'smooth' && interpolation !== 'nearest') return false;
+  return imageryAction(body, opts, bm =>
+    bm.setImageryLayerInterpolation(id, interpolation) || bm.imageryLayers.find(l => l.id === id)?.interpolation === interpolation,
+  );
+}
 export function moveImageryLayer(body: string, id: string, index: number, opts?: { scene?: number }): boolean {
   if (!Number.isInteger(index)) return false;
   return imageryAction(body, opts, bm => {
-    const from = bm.imageryLayers.findIndex(l => l.id === id);
-    if (from < 0 || index < 0 || index >= bm.imageryLayers.length || (from === 0) !== (index === 0)) return false;
-    return from === index || bm.moveImageryLayer(id, index);
+    const layers = bm.imageryLayers;
+    const from = layers.findIndex(l => l.id === id);
+    const firstOverlay = layers[0]?.optional === false ? 1 : 0;
+    if (from < 0 || index < 0 || index >= layers.length) return false;
+    if (from === index) return true;
+    return from >= firstOverlay && index >= firstOverlay && bm.moveImageryLayer(id, index);
   });
+}
+/**
+ * Fix a time-indexed imagery layer to a UTC day (`{ date }`), or switch how it
+ * picks one (`{ policy }`: fixed, follow-simulation, latest). Changes apply at
+ * once; only simulation-following is throttled to the source cadence.
+ */
+export function setImageryTime(body: string, id: string, patch: { policy?: ImageryTimePolicy; date?: string }, opts?: { scene?: number }): boolean {
+  return imageryAction(body, opts, bm => bm.setImageryLayerTime(id, patch));
 }
 function imageryAction(body: string, opts: { scene?: number } | undefined, action: (bm: BodyMesh) => boolean): boolean {
   if (opts?.scene !== undefined && opts.scene !== sceneId()) throw new Error('the scene changed since this was read');
@@ -59,4 +76,56 @@ function imageryAction(body: string, opts: { scene?: number } | undefined, actio
   if (!bm || !action(bm)) return false;
   emit('surface', { body });
   return true;
+}
+
+
+function runtimeRenderer(opts?: { scene?: number }) {
+  if (opts?.scene !== undefined && opts.scene !== sceneId()) throw new Error('The scene changed since this was read');
+  const renderer = getRenderer();
+  if (!renderer) throw new Error('There is no active scene');
+  return renderer;
+}
+
+export function listImageryProviders(body?: string) {
+  return getRenderer()?.runtimeImagery.listProviders(body) ?? [];
+}
+
+async function imageryRequest<T>(signal: ScriptCancelSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort);
+  try {
+    return await run(controller.signal);
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+export async function discoverImagery(body: string, source: ImageryDiscovery, opts?: ImageryDiscoveryOptions & { scene?: number; signal?: ScriptCancelSignal }) {
+  const renderer = runtimeRenderer(opts);
+  const result = await imageryRequest(opts?.signal, signal => renderer.runtimeImagery.discover(body, source, { ...opts, signal }));
+  if (getRenderer() !== renderer) throw new Error('The scene changed during discovery');
+  return result;
+}
+
+export async function addImagery(body: string, selection: ImagerySelection, opts?: { scene?: number; signal?: ScriptCancelSignal }) {
+  const renderer = runtimeRenderer(opts);
+  const result = await imageryRequest(opts?.signal, signal => renderer.runtimeImagery.add(body, selection, signal));
+  if (getRenderer() !== renderer) throw new Error('The scene changed during imagery setup');
+  emit('surface', { body });
+  return result;
+}
+
+export function removeImagery(body: string, id: string, opts?: { scene?: number }) {
+  const renderer = runtimeRenderer(opts);
+  const changed = renderer.runtimeImagery.remove(body, id);
+  if (changed) emit('surface', { body });
+  return changed;
+}
+
+export function imageryViewFilter(body: string, previous?: ImageryViewSnapshot | null): ImageryViewSnapshot | null {
+  const renderer = getRenderer();
+  const mesh = renderer?.getBodyMesh(body);
+  return mesh && renderer ? imageryInView(mesh, renderer.camera, previous) : null;
 }

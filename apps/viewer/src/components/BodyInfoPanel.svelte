@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
   import type { StateAvailability } from '@cosmolabe/core';
@@ -8,6 +8,10 @@
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
 
+  const observationCoverage = $derived.by(() => {
+    void vs.frameTick;
+    return vs.selectedObservation ? getRenderer()?.getObservationCoverageStatus(vs.selectedObservation) : null;
+  });
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
 
@@ -29,9 +33,9 @@
     return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.terrainFrameAvailability : null;
   });
 
-  // Compute live distance from camera (re-derives each frame via vs.et)
+  // Camera and mesh positions can change while the clock is paused.
   let distance = $derived.by(() => {
-    void vs.et; // trigger reactivity each frame
+    void vs.frameTick;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -90,6 +94,14 @@
     if (!bm || !bm.body.parentName) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
     const parentBm = r.getBodyMesh(bm.body.parentName);
     if (!parentBm) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
+    // The mesh keeps its last drawn position when state is missing, so
+    // measuring it would report a height the body does not have now.
+    const parentBmName = bm.body.parentName;
+    const u = getUniverse();
+    if (u && (!u.stateAvailability(vs.selectedBodyName, vs.et).position.available
+      || !u.stateAvailability(parentBmName, vs.et).position.available)) {
+      return { aboveTerrain: null, aboveRef: null, parentBmName };
+    }
     const dist = bm.position.distanceTo(parentBm.position) / r.scaleFactor;
     // Compute the subpoint latitude on the parent body so radii (sphere or
     // oblate) work correctly for both readouts.
@@ -115,12 +127,20 @@
         aboveTerrain = terrainPosition.heightKm - sample.elevationKm;
       }
     }
-    return { aboveTerrain, aboveRef, parentBmName: bm.body.parentName };
+    return { aboveTerrain, aboveRef, parentBmName };
+  });
+
+  let selectedStateAvailability = $derived.by(() => {
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
+    const u = getUniverse();
+    const name = vs.selectedBodyName;
+    return name && u?.getBody(name) ? u.stateAvailability(name, vs.et) : null;
   });
 
   // Compute live state vector
   let stateInfo = $derived.by(() => {
-    void vs.et;
+    if (!selectedStateAvailability?.position.available) return null;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -142,12 +162,11 @@
    * the scene draws from, so the panel says why the model or marker is absent.
    */
   let stateStatus = $derived.by(() => {
-    void vs.et;
+    const s = selectedStateAvailability;
     const u = getUniverse();
     const name = vs.selectedBodyName;
     const body = name ? u?.getBody(name) : undefined;
-    if (!u || !name || !body) return null;
-    const s = u.stateAvailability(name, vs.et);
+    if (!s || !body) return null;
     const aware = !!body.trajectory.availabilityAt || !!body.rotation?.availabilityAt;
     if (!aware && s.position.available && s.attitude?.available !== false) return null;
     return s;
@@ -161,7 +180,8 @@
 
   // SPE angle (Sun-Probe-Earth) — comm geometry, independent of target body
   let speAngle = $derived.by(() => {
-    void vs.et;
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     try {
@@ -191,7 +211,8 @@
 
   // Collect plugin info sections for the selected body
   let pluginSections = $derived.by((): ResolvedSection[] => {
-    void vs.et;
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return [];
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -268,6 +289,29 @@
       <p class="text-xs text-text-muted mb-3">{description}</p>
     {/if}
 
+    {#if vs.selectedObservation}
+      {@const observation = vs.selectedObservation}
+      <div class="ui-section-label mt-2 mb-1">Surface observation</div>
+      {#if observation.exposure?.recordId}
+        <div class="ui-data-row"><span class="ui-label">Intended target</span><span class="ui-readout">{observation.exposure.intendedTarget ?? 'Unknown'}</span></div>
+      {/if}
+      <div class="ui-data-row"><span class="ui-label">Surface body</span><span class="ui-readout">{observation.target}</span></div>
+      {#if observationCoverage}
+        <div class="ui-data-row"><span class="ui-label">Coverage</span><span class="ui-readout">{observationCoverage}</span></div>
+      {/if}
+      {#if observation.sensor}
+        <div class="ui-data-row"><span class="ui-label">Instrument</span><span class="ui-readout">{observation.sensor}</span></div>
+      {/if}
+      {#if observation.exposure}
+        <div class="ui-data-row">
+          <span class="ui-label">Exposure time</span>
+          <span class="ui-readout">{etToUtcString(observation.exposure.et, true)}</span>
+        </div>
+        {#if observation.exposure.recordId}
+          <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout">{observation.exposure.recordId}</span></div>
+        {/if}
+      {/if}
+    {:else}
     <!-- CAMERA: camera-relative -->
     <div class="ui-section-label mb-1">Camera</div>
     <div class="flex flex-col gap-0.5">
@@ -339,10 +383,11 @@
 
     <ImageryLayersSection />
 
-    <!-- Plugin-contributed info sections -->
     {#key vs.selectedBodyName}
       <SurfaceAppearanceControls bodyName={vs.selectedBodyName} />
     {/key}
+    {/if}
+    <!-- Plugin-contributed info sections -->
     {#each pluginSections as section (section.id)}
       <div class="mt-2 pt-2 border-t border-border">
         <div class="ui-section-label mb-1">{section.label}</div>

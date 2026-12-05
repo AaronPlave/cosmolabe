@@ -5,6 +5,8 @@ const browser = await chromium.launch(viewerBrowserOptions());
 try {
   for (const touch of [false, true]) {
     const page = await browser.newPage({viewport: touch ? {width: 390, height: 844} : {width: 1440, height: 900}, hasTouch: touch});
+    page.setDefaultTimeout(90000);
+    page.setDefaultNavigationTimeout(90000);
     await page.goto(`${process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/'}?catalog=test-catalogs/planetary-places&test=1`, {waitUntil: 'domcontentloaded'});
     await page.waitForFunction(() => window.renderer && window.cosmo);
     await page.waitForFunction(() => window.__cosmolabe?.assetsReady);

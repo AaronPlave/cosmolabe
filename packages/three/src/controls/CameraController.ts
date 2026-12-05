@@ -22,6 +22,7 @@ import { SurfaceMode } from './modes/SurfaceMode.js';
 import { InstrumentMode } from './modes/InstrumentMode.js';
 import { SurfaceExplorerMode } from './modes/SurfaceExplorerMode.js';
 import { surfaceEntryPose } from './surfaceEntry.js';
+import type { CameraFrameFault } from './modes/FrameLockedMode.js';
 
 /** A camera pose in scene coordinates. */
 export interface ViewpointPose {
@@ -456,6 +457,11 @@ export class CameraController {
   /** Current camera mode name */
   get mode(): CameraModeName { return this._activeMode.name; }
 
+  /** Exact fault from a locked frame, or null when the active camera mode is healthy. */
+  get frameFault(): CameraFrameFault | null {
+    return (this._activeMode as ICameraMode & { frameFault?: CameraFrameFault | null }).frameFault ?? null;
+  }
+
   /** Bound event handlers (for cleanup) */
   private readonly _detachPointerInput: () => void;
   private readonly _onWheel: (e: WheelEvent) => void;
@@ -591,7 +597,8 @@ export class CameraController {
    * portrait viewport stands further back, so the body still fits across.
    */
   framingDistance(bodyMesh: BodyMesh, scaleFactor = 1e-6): number {
-    const radius = bodyMesh.displayRadius * scaleFactor;
+    // A point has no extent to fit; frame the ground around it instead.
+    const radius = (bodyMesh.isPoint ? CameraController.POINT_FRAMING_KM : bodyMesh.displayRadius) * scaleFactor;
     const halfV = THREE.MathUtils.degToRad(this.camera.fov) / 2;
     const halfH = Math.atan(Math.tan(halfV) * (this.camera.aspect || 1));
     return (radius * CameraController.FRAME_PADDING) / Math.sin(Math.min(halfV, halfH));
@@ -599,6 +606,8 @@ export class CameraController {
 
   /** Bounding-sphere padding `framingDistance` fits. */
   static readonly FRAME_PADDING = 1.5;
+  /** The radius, km, `framingDistance` fits around a `Point` body. */
+  static readonly POINT_FRAMING_KM = 10;
 
   /**
    * Focus: make `bodyMesh` the camera's anchor — the body it orbits, and the
@@ -1154,7 +1163,13 @@ export class CameraController {
     this.camera.up.copy(pose.up);
     this._prevTargetPos.copy(pose.target);
     this.camera.lookAt(pose.target);
-    this.syncOrbitTargetFromCamera();
+    // The pose is already expressed in the new origin. Its mesh may still
+    // hold last frame's coordinates after a seek/origin switch; subtracting
+    // those creates a false orbit offset which displaces the target next frame.
+    if (opts.track && opts.track === opts.origin) {
+      this._clearSurfacePivot();
+      this._orbitOffset = pose.target.lengthSq() > 1e-30 ? { body: opts.track, offset: pose.target.clone() } : null;
+    } else this.syncOrbitTargetFromCamera();
   }
 
   /** Preserve an explicitly authored orbit target across the next tracking update.
@@ -1778,6 +1793,17 @@ export class CameraController {
    */
   crane(distance: number, duration = 0): boolean {
     return this._startMove('crane', distance, duration);
+  }
+
+  /** Whether the active camera mode takes dolly and crane moves (not placed by a locked frame). */
+  get acceptsOrbitMoves(): boolean { return this._activeMode.allowsOrbitControls; }
+
+  /**
+   * Scene units per second of a held dolly or crane: the keyboard translation
+   * policy, so near a surface it follows altitude, not the orbit-centre range.
+   */
+  get moveSpeedReference(): number {
+    return this.keyboard.speedReference(this.camera.position.distanceTo(this.controls.target));
   }
 
   /** Whether a scripted camera move (swing, dolly or crane) is still playing. */

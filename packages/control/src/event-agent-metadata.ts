@@ -1,7 +1,13 @@
 /** Allowlisted Event Finder transport. Solver fault text and arbitrary parameters stay local. */
 import { agentMetadata } from './agent-metadata.js';
-import { builtinEventKinds, EVENT_ROLES, etToDate } from '@cosmolabe/core';
+import { builtinEventKinds, classifyApproach, EVENT_ROLES, etToDate } from '@cosmolabe/core';
 import type { ScriptEventQueryInfo, ScriptEventResultPage, ScriptEventVisualization } from './contracts.js';
+export const eventReferenceSchema = {
+  type: 'object', additionalProperties: false, required: ['scene', 'query', 'id', 'revision'],
+  properties: { scene: { type: 'number' }, query: { type: 'string' }, id: { type: 'string' }, revision: { type: 'number' } },
+  description: 'Complete structured run reference returned by getEventResultPage.',
+} as const satisfies import('./agent.js').AgentJsonSchema;
+
 const kinds = builtinEventKinds();
 const corrections = ['NONE', 'LT', 'LT+S', 'CN', 'CN+S', 'XLT', 'XLT+S', 'XCN', 'XCN+S'];
 export function eventQueryMetadata(info: ScriptEventQueryInfo, publicText: (s: string | null | undefined) => string | null) {
@@ -21,18 +27,23 @@ export function eventQueryMetadata(info: ScriptEventQueryInfo, publicText: (s: s
     provenance: info.provenance ? { source: info.provenance.source, kernelRevision: info.provenance.kernelRevision, kernelCount: info.provenance.kernelCount,
       contextFrame: publicText(info.provenance.contextFrame), calculationFrames: info.provenance.calculationFrames.map(f => publicText(f)),
       timeUnit: 'ET seconds past J2000', stepUnit: 's', abcorr: corrections.includes(info.provenance.abcorr) ? info.provenance.abcorr : null,
-      limitations: info.provenance.source === 'authoritative-trajectories' ? 'Authoritative trajectories and physical terrain; sampled and locally refined candidates, not certified global extrema. Incomplete searches cannot establish an overall winner. Unapproved source and frame text is withheld.' : 'Loaded kernels and window only; step limits completeness. Rendered geometry is explanatory. Unapproved frame names are withheld.' } : null };
+      limitations: info.provenance.source === 'authoritative-trajectories' ? 'Authoritative trajectories and physical terrain; sampled and locally refined candidates, not certified global extrema. Incomplete searches cannot establish an overall winner. Unapproved source and frame text is withheld.' : 'Loaded kernels and window only; step limits completeness. Prediction/reconstruction/observation classification is unknown unless separately declared; these results do not establish telemetry or completed science observations. Rendered geometry is explanatory. Unapproved frame names are withheld.' } : null };
 }
 export function eventPageMetadata(page: ScriptEventResultPage, publicText: (s: string | null | undefined) => string | null) {
   return { ...(page.ranking ? { ranking: page.ranking } : {}), status: page.status, total: page.total, offset: page.offset, nextOffset: page.nextOffset,
     query: eventQueryMetadata(page.query, publicText), items: page.items.slice(0, 100).map(({ reference: r, event: e }) => ({
       reference: { scene: r.scene, query: r.query, id: r.id, revision: r.revision },
       kind: kinds.get(e.kind)?.kind ?? null, temporality: e.temporality,
+      state: e.kind === 'occultation' && ['full', 'partial', 'annular'].includes(e.state ?? '') ? e.state : null,
+      rangeLocation: e.state === 'coverage-boundary' ? 'coverage-boundary' as const
+        : e.state === 'interval-boundary' ? 'interval-boundary' as const : 'interior' as const,
       ...(e.temporality === 'instant' ? { et: e.et, utc: etToDate(e.et).toISOString() } : { start: e.start, end: e.end, startUtc: etToDate(e.start).toISOString(), endUtc: etToDate(e.end).toISOString() }),
       bodies: Object.fromEntries(EVENT_ROLES.flatMap(role => e.bodies[role] ? [[role, e.bodies[role]]] : [])),
       ...(e.trajectoryAnalysis ? { trajectoryAnalysis: agentMetadata({ publicValue: value => publicText(value) === value }).trajectoryExtremum(e.trajectoryAnalysis) } : {}),
       metrics: (e.metrics ?? []).filter(m => ['range', 'altitude', 'duration', 'radialHeightAboveReferenceSphere', 'heightAboveReferenceEllipsoid', 'heightAbovePhysicalTerrain'].includes(m.key) && ['km', 's'].includes(m.unit ?? '') && Number.isFinite(m.value))
         .map(m => ({ key: m.key, value: m.value, unit: m.unit })),
+      // A range minimum is not by itself a flyby: say which criterion applies and whether this one meets it.
+      ...(e.kind === 'closest-approach' && e.bodies.target ? { encounter: classifyApproach([e.bodies.observer, e.bodies.target], e.metrics?.find(m => m.key === 'range')?.value) } : {}),
     })) };
 }
 export function eventVisualizationMetadata(v: ScriptEventVisualization) {

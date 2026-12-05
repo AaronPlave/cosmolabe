@@ -16,8 +16,9 @@
  * non-browser client can send an `Origin` header, and whoever reaches this
  * endpoint spends the key's budget on inference. Before exposing it, put your
  * own caller authentication and per-user quotas in front of it. What it does
- * enforce itself: a fixed model and token cap (the client chooses neither),
- * limits on the request's size, a total token budget for the process (every
+ * enforce itself: a fixed model and token cap (the client chooses neither; it
+ * can only ask for the configured escalation model, `escalated` on the wire),
+ * limits on the request's size, an opt-in token budget for the process (every
  * token processed, cached or not), and a
  * usage line per request that names the model asked for and the model the
  * provider says answered (`unknown` when it does not say), whether the
@@ -37,17 +38,21 @@
  *   OPENAI_API_KEY     required for openai
  *   ALLOW_ORIGIN       required; comma-separated origins allowed to call
  *   PORT               default 8787
- *   ASK_MODEL          default claude-sonnet-5-5 (anthropic) or gpt-5.1 (openai)
+ *   ASK_MODEL          default claude-haiku-5-5 (anthropic) or gpt-5.1 (openai)
+ *   ASK_ESCALATION_MODEL  answers requests the viewer's routing policy escalates
+ *                      (before their first change); default claude-sonnet-5-5
+ *                      (anthropic) or ASK_MODEL (openai); empty for ASK_MODEL
  *   MAX_TOKENS         per reply; default 4096
- *   ASK_REASONING_EFFORT  openai only; passed as `reasoning.effort` when set
+ *   ASK_REASONING_EFFORT  passed as `output_config.effort` (anthropic) or `reasoning.effort`
+ *                      (openai) when set; otherwise the model's default
  *   ASK_ANTHROPIC_FALLBACK  anthropic only; 1 enables the API's server-side
  *                      model fallback (a beta); default off
  *   RATE_PER_MINUTE    requests per client address per minute; default 20
  *   ASK_PROMPT_CACHE   anthropic only; 0 turns prompt caching off; default on
  *   TOKEN_BUDGET       tokens this process will process (uncached input + cache
  *                      reads + cache writes + output) before it answers 429
- *                      with code budget_exhausted; default 2000000, 0 for none
- *   COST_BUDGET_USD    optional process estimated-USD guard, default 0 (off).
+ *                      with code budget_exhausted; default 0 (off)
+ *   COST_BUDGET_USD    process estimated-USD guard, default 1, 0 for none.
  *                      Stops subsequent requests after reaching the estimate;
  *                      concurrent/in-flight work can exceed either guard. Use
  *                      provider workspace spending limits for account enforcement.
@@ -63,6 +68,8 @@ export { anthropicProvider, fromAnthropicMessage, toAnthropicRequest, fromOpenAI
 const MAX_BODY_BYTES = 2_000_000;
 
 /** A fixed-window counter per client address. */
+export const DEFAULT_PROXY_GUARDS = { tokenBudget: 0, costBudgetUsd: 1 };
+
 export function rateLimiter(perMinute, now = () => Date.now()) {
   const windows = new Map();
   return (key) => {
@@ -94,7 +101,7 @@ function readBody(req) {
 }
 
 export function createProxy({
-  apiKey, origins, model, maxTokens, perMinute, provider = anthropicProvider, reasoningEffort, fallback = false, cache = true,
+  apiKey, origins, model, escalationModel = model, maxTokens, perMinute, provider = anthropicProvider, reasoningEffort, fallback = false, cache = true,
   tokenBudget = 0, costBudgetUsd = 0, onUsage = () => {}, fetchImpl = fetch,
 }) {
   const allow = rateLimiter(perMinute);
@@ -130,7 +137,7 @@ export function createProxy({
     if (tokenBudget > 0 && spent >= tokenBudget) return fail(429, 'the proxy has reached its raw-token safety cap (includes cached tokens; not a billing amount)', 'budget_exhausted');
 
     if (costBudgetUsd > 0 && (!costKnown || estimatedSpentUsd >= costBudgetUsd)) return fail(429, 'the proxy estimated-cost guard is reached or pricing is unavailable; check provider spending limits', 'cost_budget_exhausted');
-    if (costBudgetUsd > 0 && estimatedCostUsd(provider.name, { model, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 }) === null) return fail(503, 'no reviewed pricing for this model; estimated-cost guard cannot authorize requests', 'cost_budget_exhausted');
+    if (costBudgetUsd > 0 && [model, escalationModel].some(m => estimatedCostUsd(provider.name, { model: m, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 }) === null)) return fail(503, 'no reviewed pricing for this model; estimated-cost guard cannot authorize requests', 'cost_budget_exhausted');
 
     let parsed;
     try {
@@ -138,7 +145,9 @@ export function createProxy({
     } catch (err) {
       return fail(400, err instanceof Error ? err.message : 'invalid JSON');
     }
-    const request = provider.toRequest(parsed, { model, maxTokens, reasoningEffort, fallback, cache });
+    // The client may ask for escalation, never name a model.
+    const chosen = parsed?.escalated === true ? escalationModel : model;
+    const request = provider.toRequest(parsed, { model: chosen, maxTokens, reasoningEffort, fallback, cache });
     if (request.error) return fail(400, request.error);
 
     // The client going away (the viewer's Stop) ends the upstream call too.
@@ -173,8 +182,9 @@ export function createProxy({
     const estimatedUsd = estimatedCostUsd(provider.name, usage);
     if (estimatedUsd === null) costKnown = false;
     else estimatedSpentUsd += estimatedUsd;
-    onUsage({ requestedModel: model, ...usage, model: usage.model ?? 'unknown', spent, estimatedUsd, estimatedSpentUsd: costKnown ? estimatedSpentUsd : null });
-    send(200, wire);
+    onUsage({ requestedModel: chosen, ...usage, model: usage.model ?? 'unknown', spent, estimatedUsd, estimatedSpentUsd: costKnown ? estimatedSpentUsd : null });
+    // What this round processed, so the viewer can show per-request cost (#345). Counts only; no billing claim.
+    send(200, { ...wire, usage: { inputTokens: usage.inputTokens, cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens, outputTokens: usage.outputTokens } });
   });
 }
 
@@ -198,13 +208,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     origins,
     provider,
     model: process.env.ASK_MODEL ?? provider.defaultModel,
+    escalationModel: (process.env.ASK_ESCALATION_MODEL ?? provider.defaultEscalationModel) || (process.env.ASK_MODEL ?? provider.defaultModel),
     maxTokens: Number(process.env.MAX_TOKENS ?? 4096),
     reasoningEffort: process.env.ASK_REASONING_EFFORT || undefined,
     fallback: process.env.ASK_ANTHROPIC_FALLBACK === '1',
     cache: process.env.ASK_PROMPT_CACHE !== '0',
     perMinute: Number(process.env.RATE_PER_MINUTE ?? 20),
-    tokenBudget: Number(process.env.TOKEN_BUDGET ?? 2_000_000),
-    costBudgetUsd: Number(process.env.COST_BUDGET_USD ?? 0),
+    tokenBudget: Number(process.env.TOKEN_BUDGET ?? DEFAULT_PROXY_GUARDS.tokenBudget),
+    costBudgetUsd: Number(process.env.COST_BUDGET_USD ?? DEFAULT_PROXY_GUARDS.costBudgetUsd),
     onUsage: (u) => console.log(
       `usage requested=${u.requestedModel} answered=${u.model} fallback=${u.fallback === undefined || u.fallback === null ? 'unknown' : u.fallback ? 'served' : 'no'}: `
       + `uncached ${u.inputTokens} in, cache ${u.cacheReadTokens} read / ${u.cacheWriteTokens} written, ${u.outputTokens} out (${u.spent} raw tokens processed this run); estimated USD request=${u.estimatedUsd === null ? 'unknown' : u.estimatedUsd.toFixed(6)} process=${u.estimatedSpentUsd === null ? 'unknown' : u.estimatedSpentUsd.toFixed(6)} (estimate, not billing) stop=${u.stop}`,

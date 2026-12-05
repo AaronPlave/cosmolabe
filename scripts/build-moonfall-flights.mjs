@@ -47,6 +47,7 @@ import { parseArgs } from 'node:util';
 import { bakeFlight, validateFlight, terrainSource, terrainDigest, sha256 } from './lib/moonfall-clearance.mjs';
 import { hoppers } from './moonfall-schedule.mjs';
 import { moonfallActivities } from './mission-activities.mjs';
+import { lunarOpticalImagery } from './lib/lunar-optical-imagery.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT = join(__dirname, '..', 'apps', 'viewer', 'test-catalogs', 'moonfall-shackleton.json');
@@ -55,7 +56,6 @@ const CACHE_FILE = join(CACHE_DIR, 'moon-elevations-cube.json');
 const ROOT = join(__dirname, '..');
 const DATASETS = JSON.parse(readFileSync(join(__dirname, 'data-hosting', 'datasets.json'), 'utf8')).datasets;
 const TERRAIN = DATASETS['cube-terrain/moon-terrain-cube'];
-const IMAGERY = DATASETS['cube-imagery/moon-imagery-cube-wac-nac'];
 const { values: opt } = parseArgs({ options: { grids: { type: 'string' } } });
 
 const MISSION = {
@@ -260,7 +260,7 @@ const catalog = {
   // Real ephemeris and DE421 mean-Earth orientation (de440s, lunar binary PCK): where the Sun and Earth
   // sit in the polar sky — grazing sun, Earth dipping below the horizon — is
   // the point of a south-pole mission.
-  require: ['base/naif.json', 'base/lunar-surface.json', 'places/moon.json', 'places/moonfall-sites.json'],
+  require: ['base/naif.json', 'base/lunar-surface.json', 'places/moon.json', 'places/moonfall-sites.json', 'moonfall-science.json'],
   defaultGeographicNames: ['Moon'],
   items: [
     surfaceView('Shackleton Overview', -89.6, 0, 60),
@@ -285,6 +285,8 @@ const catalog = {
       class: 'planet',
       center: 'Sun',
       trajectory: { type: 'Builtin', name: 'Earth' },
+      bodyFrame: 'EquatorJ2000',
+      rotationModel: { type: 'Builtin' },
       trajectoryPlot: { visible: false },
       geometry: {
         type: 'Globe',
@@ -317,6 +319,7 @@ const catalog = {
           type: '3dtiles',
           frame: 'MOON_ME_DE421',
           url: `${TERRAIN.catalogPrefix}tileset.json`,
+          orbitalSolarShadows: { halfKm: 1500, size: 256, maxAltitudeKm: 1150 },
           errorTarget: 2,
           fadeDurationMs: 0,
           datum: { verticalDatum: 'reference-sphere', heightConvention: 'radial' },
@@ -324,11 +327,12 @@ const catalog = {
             id: 'moon-lola-118m+south-pole-lola-10m-residual (scripts/build-moon-terrain/cube.sh)',
             kind: 'height-grid',
           },
+          imagery: lunarOpticalImagery(),
           cubeSphere: {
             cpuGrids: `${TERRAIN.catalogPrefix}cpu-grids.json`,
             // Measured Retina tilt/zoom history needs more than the generic
             // 160 MiB single-source target, including usable parent pages.
-            imagery: { url: `${IMAGERY.catalogPrefix}imagery.json`, maxTextureBytes: 512 * 1024 * 1024 },
+            imagery: { maxTextureBytes: 512 * 1024 * 1024 },
           },
         },
       },

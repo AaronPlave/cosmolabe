@@ -23,7 +23,7 @@
     EVENT_KINDS, isSelectedEvent,
   } from '../../lib/event-finder.svelte';
   import {
-    activeEventsAtTime, eventContainsTime, eventTimelineFractions, formatSeconds,
+    activeEventsAtTime, eventContainsTime, eventLaneTitle, eventTimelineFractions, formatSeconds,
   } from '../../lib/event-query';
   import { timeline, eventKey, ghostEt, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import { openTool } from '../../lib/shell.svelte';
@@ -66,21 +66,7 @@
     if (b.front && b.back) return b.observer ? `${b.front} / ${b.back} from ${b.observer}` : `${b.front} / ${b.back}`;
     return '';
   });
-  // The timeline favours scanability: a default label's kind name gets its
-  // short form here ("Range", not "Distance / range"); the Event Finder keeps
-  // the explicit one. A label the user wrote is left alone.
-  const SHORT_KIND: Record<string, string> = {
-    'distance-range': 'Range',
-    occultation: 'Occultation',
-  };
-  const title = $derived.by(() => {
-    const cut = item.label.indexOf(': ');
-    const suffix = cut > 0 ? item.label.slice(cut + 2) : '';
-    const bodies = Object.values(item.query.bodies ?? {}).join(' / ');
-    const base = cut > 0 && suffix === bodies ? item.label.slice(0, cut) : item.label;
-    const kindLabel = EVENT_KINDS.find((k) => k.kind === item.query.kind)?.label;
-    return base === kindLabel ? SHORT_KIND[item.query.kind] ?? base : base;
-  });
+  const title = $derived(eventLaneTitle(item, EVENT_KINDS.find(k => k.kind === item.query.kind)?.label));
 
   const isSelected = isSelectedEvent;
   const isPreviewed = (event: GeometryEvent) =>
@@ -154,7 +140,7 @@
   </div>
 
   {#if item.visible}
-    <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{item.label} events">
+    <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{relation ? `${title} · ${relation}` : title} events">
       {#each marks as mark (eventKey(mark.event))}
         <button
           type="button"

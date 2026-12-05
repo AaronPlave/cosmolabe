@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentTransportError, type AgentRequest, type AgentResponse, type AgentTransport, type ViewerControl, type ScriptCancelSignal } from '@cosmolabe/control';
 import { resolveAskDeployment, resolveDevAskToolMode } from '../deployment';
 import { createHttpTransport, parseWireResponse } from '../ask/http-transport';
-import { ask, askApproval, answerAskApproval, askAvailable, clearAsk, disposeAsk, endNote, MAX_TURNS, setHostAskTransport, stopAsk, submitAsk, tally } from '../ask/ask.svelte';
+import { plainFailure, presentTurn } from '../ask/result';
+import { ask, askApproval, answerAskApproval, askAvailable, clearAsk, disposeAsk, endNote, type AskTurn, MAX_TURNS, setHostAskTransport, stopAsk, submitAsk, tally } from '../ask/ask.svelte';
 import { availableTools, enableTool, isToolAvailable, isToolOpen, openTool, closeTool } from '../shell.svelte';
 import { resetStores } from '../session.svelte';
 import * as loader from '../loader';
@@ -141,6 +142,18 @@ describe('the Ask session', () => {
     expect(transport.requests[0].tools.map((t) => t.name)).toContain('listCapabilities');
   });
 
+  it.each([['fixed', 10], ['discovery', 20]] as const)('bounds %s requests independently of the shared discovery bridge', async (mode, rounds) => {
+    let sequence = 0;
+    const transport = new MockTransport(() => ({ stop: 'tool_use', content: [{ type: 'tool_use', id: String(++sequence), name: 'describeScene', input: {} }] }));
+    setHostAskTransport(transport, {}, mode);
+    await submitAsk('inspect forever');
+    expect(transport.requests[0].tools.some(t => t.name === 'listCapabilities')).toBe(true);
+    expect(transport.requests).toHaveLength(rounds);
+    expect(ask.turns.at(-1)?.status).toBe('step-limit');
+    expect(ask.turns.at(-1)?.reply).toBe('');
+    expect(endNote(ask.turns.at(-1)!)?.text).toContain('Stopped after too many steps');
+  });
+
   it('applies the embedding host capability omissions to Ask discovery and execution', async () => {
     let round = 0;
     const transport = new MockTransport(() => ++round === 1
@@ -172,17 +185,20 @@ describe('the Ask session', () => {
     const host = { getScene: () => ({ id: 1, catalog: 'test', ready: true }), on: () => () => {}, removeBookmark: vi.fn(() => true) } as unknown as ViewerControl;
     vi.spyOn(loader, 'getCosmo').mockReturnValue(host);
     const saved = vi.spyOn(host, 'removeBookmark');
-    let round = 0;
-    vi.stubGlobal('fetch', async () => {
-      const reply: AgentResponse = ++round % 3 === 1
-        ? { stop: 'tool_use', content: [{ type: 'tool_use', id: 'desc', name: 'describeCapabilities', input: { ids: ['bookmarks.removeBookmark'] } }] }
-        : round % 3 === 2
-          ? { stop: 'tool_use', content: [{ type: 'tool_use', id: 'write', name: 'invokeCapability', input: { id: 'bookmarks.removeBookmark', input: { name: 'approved-view' } } }] }
-          : textReply('Finished.');
+    // Replies by what the request holds: a deletion is first proposed unescalated, dropped, and proposed again escalated (#345).
+    const escalations: boolean[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      const request = JSON.parse(init.body) as AgentRequest;
+      const last = JSON.stringify(request.messages.at(-1));
+      const reply: AgentResponse = last.includes('"toolUseId":"write"') ? textReply('Finished.')
+        : last.includes('"toolUseId":"desc"')
+          ? (escalations.push(request.escalated === true), { stop: 'tool_use', content: [{ type: 'tool_use', id: 'goal', name: 'checkGoal', input: { require: [] } }, { type: 'tool_use', id: 'write', name: 'invokeCapability', input: { id: 'bookmarks.removeBookmark', input: { name: 'approved-view' } } }] })
+          : { stop: 'tool_use', content: [{ type: 'tool_use', id: 'desc', name: 'describeCapabilities', input: { ids: ['bookmarks.removeBookmark'] } }] };
       return new Response(JSON.stringify({ version: 1, ...reply }));
     });
     const denied = submitAsk('Delete this view');
     await until(() => !!askApproval.pending);
+    expect(escalations).toEqual([false, true]);
     expect(saved).not.toHaveBeenCalled();
     expect(askApproval.pending).toMatchObject({ kind: 'authoring', operation: 'bookmarks.removeBookmark' });
     answerAskApproval(false);
@@ -208,7 +224,7 @@ describe('the Ask session', () => {
     const transport = new MockTransport(() => ++round % 3 === 1
       ? { stop: 'tool_use', content: [{ type: 'tool_use', id: 'desc', name: 'describeCapabilities', input: { ids: ['bookmarks.saveBookmark'] } }] }
       : round % 3 === 2
-        ? { stop: 'tool_use', content: [{ type: 'tool_use', id: 'write', name: 'invokeCapability', input: { id: 'bookmarks.saveBookmark', input: { name: 'once' } } }] }
+        ? { stop: 'tool_use', content: [{ type: 'tool_use', id: 'goal', name: 'checkGoal', input: { require: [] } }, { type: 'tool_use', id: 'write', name: 'invokeCapability', input: { id: 'bookmarks.saveBookmark', input: { name: 'once' } } }] }
         : textReply('Finished.'));
     setHostAskTransport(transport, { allowAuthoring: true, confirmAuthoring: async () => true });
     await submitAsk('Save');
@@ -220,7 +236,7 @@ describe('the Ask session', () => {
     expect(transport.requests[3].messages).toHaveLength(1);
   });
 
-  it.each(['budget_exhausted', 'rate_limited'] as const)('stops futile retries after %s without another provider call or repeated write', async code => {
+  it.each(['budget_exhausted', 'cost_budget_exhausted', 'rate_limited'] as const)('stops futile retries after %s without another provider call or repeated write', async code => {
     vi.useFakeTimers();
     const transport: AgentTransport = { send: vi.fn(async () => { throw new AgentTransportError('Service limit', code, 429); }) };
     setHostAskTransport(transport);
@@ -234,18 +250,53 @@ describe('the Ask session', () => {
       expect(ask.serviceBlocked).toBeNull();
     } else {
       expect(endNote(ask.turns[0])?.text).not.toMatch(/TOKEN_BUDGET|restart the proxy/i);
+      expect(endNote(ask.turns[0])?.text).not.toMatch(/Press Clear/i);
       clearAsk();
       expect(ask.serviceBlocked).toBeNull();
     }
     vi.useRealTimers();
   });
 
+  it('on a budget stop, names exactly what is already applied, once, in the action list\'s words (#345)', () => {
+    const outcome = { writes: ['camera' as const], expected: [], report: null, unobservable: null };
+    const ok = (name: string, input: unknown = {}, write = false) => ({ id: name, name, input, result: { ok: true as const, summary: 'Done', ...(write ? { outcome } : {}) } });
+    // Writes are known by their contract's outcome, not by their names.
+    const steps = [ok('describeScene'), ok('invokeCapability', { id: 'camera.composeView', input: { anchor: 'Psyche', target: 'Mars' } }, true), ok('checkGoal'), { id: 'x', name: 'dolly', input: {}, result: { ok: false as const, code: 'refused' as const, error: 'no' } }];
+    const note = endNote({ id: 1, prompt: '', fresh: null, steps, reply: '', notes: [], status: 'error', error: 'cap', errorCode: 'budget_exhausted', stats: { rounds: 3, rawTokens: 30000 }, result: null }, s => s.name === 'invokeCapability' ? 'Rotated around Psyche to show Mars' : s.name)!;
+    expect(note.text).toContain('Already applied: Rotated around Psyche to show Mars. 1 step refused.');
+    expect(note.text).not.toMatch(/receipt|readback|unverified/i);
+  });
+
+  it('keeps intermediate facts out of the answer and only reports observed viewer updates', () => {
+    const turn = (result: Partial<NonNullable<AskTurn['result']>>): AskTurn => ({
+      id: 1, prompt: '', fresh: null, steps: [], reply: 'Mars is in view.', notes: [], status: 'done', error: null, errorCode: null, stats: null,
+      result: { status: 'verified', report: null, unobservable: [], changes: [], facts: [], answerIssues: [], intentStated: true, escalated: null, ...result },
+    });
+    const fact = { kind: 'event-result' as const, query: 'far', id: 'far-0', extremum: 'maximum' as const, observer: 'Cassini', target: 'Saturn', utc: '2004-08-27T02:07:43.000Z', rangeKm: 9.1e6, altitudeKm: null, encounter: null, criterion: null, criterionBody: null, thresholdKm: null };
+    expect(presentTurn(turn({ status: 'no-change', facts: [fact] }))).toEqual({ viewerUpdate: null, limitation: null, diagnostics: [] });
+    const checks = [{ slot: 'event', ok: true, detail: 'result far-0 selected', soft: false }, { slot: 'playing', ok: true, detail: 'paused', soft: false }, { slot: 'clock', ok: true, detail: 'clock at the event', soft: false }];
+    expect(presentTurn(turn({ report: { status: 'met', checks }, facts: [fact] })).viewerUpdate).toBe('Viewer paused at the result');
+    const unmet = { status: 'unmet' as const, checks: [{ slot: 'view:Mars', ok: false, detail: 'Mars out of frame', soft: false }] };
+    expect(presentTurn(turn({ status: 'failed', report: unmet }))).toMatchObject({ viewerUpdate: null, limitation: 'Mars is not in view (Mars out of frame)' });
+    expect(presentTurn(turn({ status: 'failed', report: unmet, facts: [fact], eventScope: {
+      scene: 1, status: 'unresolved', reason: 'No phase boundary', intent: { phase: 'insertion', relation: 'after', pair: ['Cassini', 'Saturn'], extremum: 'farthest', present: true },
+    } }))).toMatchObject({ viewerUpdate: null, limitation: null });
+    expect(plainFailure('clock', 'ET 5 (wanted 7)')).toBe('The clock is not at the requested time (ET 5 (wanted 7))');
+    expect(plainFailure('eventFramed:q', 'Titan out of view')).toBe("The result's objects are not both in view (Titan out of view)");
+  });
+
+  it('passes a proxy\'s per-round usage through, and ignores a malformed one', () => {
+    const usage = { inputTokens: 10, cacheReadTokens: 9000, cacheWriteTokens: 0, outputTokens: 50 };
+    expect(parseWireResponse({ version: 1, stop: 'end', content: [], usage }).usage).toEqual(usage);
+    expect(parseWireResponse({ version: 1, stop: 'end', content: [], usage: { inputTokens: 'lots' } }).usage).toBeUndefined();
+  });
+
   it('counts capability lookups separately from completed viewer steps', () => {
     const steps = ['listCapabilities', 'describeCapabilities', 'getOperationResult', 'describeScene'].map(name => ({ id: name, name, input: {}, result: { ok: true as const, summary: 'Read' } }));
     expect(tally({ steps })).toMatchObject({ inspected: 3, done: 1, partial: 0 });
-    const note = endNote({ id: 1, prompt: '', fresh: null, steps: steps.slice(0, 3), reply: '', notes: [], status: 'cancelled', error: null, errorCode: null });
-    expect(note?.text).toContain('3 capability lookups completed');
-    expect(note?.text).not.toContain('changes already made');
+    const note = endNote({ id: 1, prompt: '', fresh: null, steps: steps.slice(0, 3), reply: '', notes: [], status: 'cancelled', error: null, errorCode: null, stats: null, result: null });
+    // Lookups change nothing, so they are not reported as applied.
+    expect(note?.text).toBe('Stopped.');
   });
 
   it('uses the normal proxy with the dev URL mode and resets history when it changes', async () => {
@@ -353,7 +404,7 @@ describe('the Ask session', () => {
       expect(turn).toMatchObject({ status: 'error', errorCode: 'budget_exhausted', reply: '' });
       expect(turn.steps).toHaveLength(0);
       const note = endNote(turn)!;
-      expect(note.text).toContain('raw-token safety cap (including cached tokens) is exhausted');
+      expect(note.text).toContain('raw-token safety cap (cached tokens included) is used up');
       expect(note.text).not.toContain('actions ran');
       expect(note.tone).toBe('warning');
     });
@@ -367,8 +418,8 @@ describe('the Ask session', () => {
       expect(turn.steps.map((s) => [s.name, s.result?.ok])).toEqual([['describeScene', true], ['select', false], ['describeScene', true], ['select', false]]);
       expect(turn.reply).toBe(''); // the planning remark of a round that never got its answer
       const note = endNote(turn)!;
-      expect(note.text).toContain('4 steps ran (2 done, 2 refused)');
-      expect(note.text).toContain('changes already made to the view remain');
+      // Reads are not changes; the refused writes are counted, not claimed.
+      expect(note.text).toContain('Nothing changed; 2 steps refused.');
       // No retry is offered, and nothing ran after the failure.
       expect(note.text).not.toMatch(/try again|retry/i);
       expect(transport.requests).toHaveLength(3);

@@ -53,6 +53,8 @@ import { geometryScopeForWindow, getGeometryWorker, getSpice, getUniverse } from
 import {
   activeEventAtTime,
   buildQuery,
+  eventQueryKindLabel,
+  isDefaultEventLabel,
   eventCalloutLines,
   eventSceneAnnotationLines,
   formForKind,
@@ -82,6 +84,7 @@ import {
 import { matchSharedEvent, validateEventLinkState, type EventLinkState, type SharedEventQuery } from './event-link-state';
 import { ViewStateError, type ScriptEventSearch } from '@cosmolabe/control';
 import { faultMessage } from './event-query';
+import { recordViewerLog } from './viewer-log.svelte';
 import { getActivity, selectActivity, seekActivity } from './activity-control';
 import { emit, etToUtcString, getRenderer, highlightBodies, onViewerEvent, selectBody, setTime, vs } from './viewer-state.svelte';
 import { resettable } from './session.svelte';
@@ -722,7 +725,7 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
   };
 }
 
-function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery): CoverageAssessment | null {
+function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
   const spice = getSpice();
   if (!spice) return null;
   const geometry = geometryForBodies(kind, bodies, abcorr, query);
@@ -730,6 +733,7 @@ function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = s
   try {
     return assessEventCoverage(geometry, spiceCoverageSource(spice), {
       formatEt: (et) => etToUtcString(et),
+      edgeMargin,
     });
   } catch {
     // An assessment that fails is not an assessment of "none": fall back to
@@ -885,11 +889,21 @@ function syncConfiguredQuery(persist = false): ConfiguredEventQuery | undefined 
   const kind = currentKind();
   const concrete = buildQuery(kind, ef.form, ef.configuredId ?? 'draft');
   const previous = currentConfiguredQuery();
+  // Opening/running an existing numerical query must retain richer typed scopes
+  // (multiple vehicles/windows) and its work cap. Only a changed form replaces
+  // that definition. Compare through the same form normalization used on open.
+  if (previous?.query.trajectoryAnalysis && kind.engine==='trajectory-analysis') {
+    const restored=buildQuery(kind,configuredQueryForm(kind,previous),concrete.id);
+    if (eventQuerySignature(concrete)===eventQuerySignature(restored))
+      concrete.trajectoryAnalysis=previous.query.trajectoryAnalysis;
+  }
   if (kind.engine === 'trajectory-analysis') concrete.abcorr = 'NONE';
   else if (previous?.query.abcorr !== undefined) concrete.abcorr = previous.query.abcorr;
   if (previous?.query.label !== undefined) concrete.label = previous.query.label;
   const { id: _id, ...query } = concrete;
-  const label = concrete.label ?? `${kind.label}: ${Object.values(concrete.bodies).join(' / ')}`;
+  const previousKind = previous && registry.get(previous.query.kind);
+  const customLabel = previous && previousKind && !isDefaultEventLabel(previous, previousKind.label) ? previous.label : undefined;
+  const label = concrete.label ?? customLabel ?? `${eventQueryKindLabel(query, kind.label)}: ${Object.values(concrete.bodies).join(' / ')}`;
 
   let item = ef.configuredId
     ? updateConfiguredEventQuery(
@@ -1018,15 +1032,7 @@ export function createNewSearch() {
 }
 
 /** Reopen a configured search and its cached results for browsing or editing. */
-function openQuery(id: string) {
-  const item = configuredItem(id);
-  if (!item || item.type !== 'event-query') return;
-  const kind = registry.get(item.query.kind);
-  if (!kind) return;
-
-  cancelSearch();
-  inFlight++;
-  ef.kind = kind.kind;
+function configuredQueryForm(kind: EventKind<never>, item: ConfiguredEventQuery): EventQueryForm {
   const window = item.query.window ?? catalogWindow();
   const form = formForKind(kind, window);
   form.bodies = { ...(item.query.bodies ?? {}) };
@@ -1037,6 +1043,18 @@ function openQuery(id: string) {
     if (form.params[key] === undefined) form.params[key] = String(value);
   }
   form.step = item.query.step ?? kind.defaultStep;
+  return form;
+}
+function openQuery(id: string) {
+  const item = configuredItem(id);
+  if (!item || item.type !== 'event-query') return;
+  const kind = registry.get(item.query.kind);
+  if (!kind) return;
+
+  cancelSearch();
+  inFlight++;
+  ef.kind = kind.kind;
+  const form=configuredQueryForm(kind,item);
   ef.form = form;
   ef.configuredId = id;
   ef.events = [...(analysis.eventResults[id] ?? [])];
@@ -1163,6 +1181,7 @@ export async function runSearch() {
     ef.events = [];
     ef.searched = false;
     ef.fault = unavailable ?? { code: 'unavailable', message: NO_KERNELS_MESSAGE };
+    recordViewerLog('error', 'Event search', faultMessage(ef.fault), { showStatus: false });
     if (ef.configuredId) recordEventSearchOutcome(ef.configuredId, ++inFlight, 'failed');
 
     if (ef.configuredId) { setEventResults(ef.configuredId, [], false); dropSelectionIn(ef.configuredId); }
@@ -1209,7 +1228,11 @@ export async function runSearch() {
     const query = resolveEventQuery(item, analysisContext());
     const kernels = vs.kernelRevision;
     const contextFrame = analysis.reference.frame;
-    const result = await search.run(query);
+    // The regular coverage check insets edges for GF. Use the unpadded
+    // assessment only to identify source endpoints; it does not admit searches.
+    const source = query.kind === 'closest-approach' && query.params?.extremum === 'maximum'
+      ? assessFor(currentKind(), query.bodies, query.abcorr, query, 0) : null;
+    const result = await search.run(query, source?.exact ? source.windows : undefined);
     if (kernels !== vs.kernelRevision || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveEventQuery(item, analysisContext()))) return;
     // A later search already answered, or this one was abandoned. Either way
     // there is nothing to show — and a cancelled search's provider error is
@@ -1226,6 +1249,7 @@ export async function runSearch() {
       ef.events = [];
       setEventResults(item.id, [], false);
       ef.fault = result.fault;
+      recordViewerLog('error', 'Event search', faultMessage(result.fault), { showStatus: false });
       ef.hint = null;
     }
     ef.searched = result.ok;

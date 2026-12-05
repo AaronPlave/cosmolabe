@@ -73,8 +73,8 @@
   --color-muted: #14161a;
   --color-muted-foreground: #9b9ea6;
 
-  /* Accent (shadcn sense) = hover/active highlight */
-  --color-accent-foreground: #e7e8ea;
+  /* Foreground for controls filled with the bright blue accent. */
+  --color-accent-foreground: #0c0d10;
 
   --color-destructive: #f87171;
 
@@ -169,6 +169,9 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* Native select popups follow the viewer palette under either OS preference. */
+  select { color-scheme: dark; }
+
   /* Scrollbar */
   ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
@@ -247,6 +250,51 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--color-text-muted);
+  }
+
+  .appearance-slider {
+    height: 16px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  .appearance-slider:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .appearance-slider::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--color-text-secondary) var(--slider-fill), var(--color-border-strong) var(--slider-fill));
+  }
+  .appearance-slider::-webkit-slider-thumb {
+    width: 10px;
+    height: 10px;
+    margin-top: -3.5px;
+    appearance: none;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 50%;
+    background: var(--color-text-secondary);
+  }
+  .appearance-slider:hover::-webkit-slider-thumb {
+    background: var(--color-text-primary);
+  }
+  .appearance-slider::-moz-range-track {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--color-border-strong);
+  }
+  .appearance-slider::-moz-range-progress {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--color-text-secondary);
+  }
+  .appearance-slider::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 50%;
+    background: var(--color-text-secondary);
   }
 
   .ui-readout,

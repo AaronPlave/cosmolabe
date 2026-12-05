@@ -6,8 +6,9 @@
  * refuse a scene they were not planned for) and the next request starts a new
  * conversation, so nothing said about one catalog's objects is applied to the
  * next. Bounded: a conversation holds `MAX_TURNS` requests, then the next one
- * starts a new conversation — history is never trimmed in place, because a
- * provider validates a replayed conversation against what it sent. What the
+ * starts a new conversation. Earlier requests are replayed condensed — the
+ * person's words, the answer and what the viewer did (`compactHistory`) — so a
+ * long conversation does not resend every tool result on every round. What the
  * person sees is not reset by either: earlier requests stay in the panel, and
  * the first request of a new conversation says why the model starts without
  * them.
@@ -17,7 +18,7 @@
  * the viewer offers no prompt at all.
  */
 import {
-  createCapabilityTools, runAgent, type AgentMessage, type AgentOutcome, type AgentTask, type AgentToolResult, type AgentTools, type AgentTransport, type CapabilityToolsOptions,
+  createCapabilityTools, runAgent, type AskExample, type AskHelp, type CapabilityTools, type Predicate, type RequestResult, type AgentMessage, type AgentOutcome, type AgentTask, type AgentToolResult, type AgentTransport, type CapabilityToolsOptions,
 } from '@cosmolabe/control';
 import { builtInAgentMetadata } from './public-metadata';
 import { askDeployment, resolveDevAskToolMode, type AskDeployment } from '../deployment';
@@ -45,6 +46,8 @@ export interface AskTurn {
   /** Set on the first request of a conversation the model started over: why it does not remember the ones above. */
   readonly fresh: string | null;
   steps: AskStep[];
+  /** Current native search work; completed intervals can still have numerical limits. */
+  progress?: { operation: string; fraction: number; completedIntervals?: number; totalIntervals?: number; evaluations?: number };
   /** The model's answer: the text of its last message, not its narration while it worked. */
   reply: string;
   /** That narration, kept for the Details view and out of the answer. */
@@ -53,6 +56,10 @@ export interface AskTurn {
   error: string | null;
   /** The transport's reason for an `error`, when it gave one (`budget_exhausted`, `rate_limited`, …). */
   errorCode: string | null;
+  /** Model round trips and tokens processed, once the request ends (tokens null when the proxy does not report them). */
+  stats: { rounds: number; rawTokens: number | null } | null;
+  /** The viewer's own verdict on this request's changes, and the facts its answer was checked against; null while running. */
+  result: RequestResult | null;
 }
 
 /** What the viewer did for a request, counted from the steps' own results. */
@@ -86,27 +93,32 @@ const ENDINGS: Partial<Record<AskStatus, string>> = {
  * ended with its answer. Never suggests a retry: a view change is not undone by
  * stopping, and retrying a request that ran out of budget only fails again.
  */
-export function endNote(turn: AskTurn): { text: string; tone: 'warning' | 'error' } | null {
+export function endNote(turn: AskTurn, label: (step: AskStep) => string = (s) => s.name): { text: string; tone: 'warning' | 'error' } | null {
   if (turn.status === 'running' || turn.status === 'done') return null;
-  const t = tally(turn);
-  const ran = t.done + t.refused + t.partial;
-  const inspections = t.inspected ? ` ${plural(t.inspected, 'capability lookup')} completed.` : '';
-  const account = inspections + (ran === 0 ? '' : ` ${plural(ran, 'step')} ran${t.refused || t.partial ? ` (${t.done} done, ${t.refused} refused${t.partial ? `, ${t.partial} unverified` : ''})` : ''}; changes already made to the view remain.`);
+  // What the view now holds from this request, in the words the action list uses: writes, by their own contracts.
+  const applied = turn.steps.filter(wrote).map(label);
+  const failed = tally(turn).refused;
+  const account = applied.length ? ` Already applied: ${applied.join('; ')}.${failed ? ` ${plural(failed, 'step')} refused.` : ''}` : failed ? ` Nothing changed; ${plural(failed, 'step')} refused.` : '';
+  if (turn.reply && ['step-limit', 'max-tokens'].includes(turn.status)) return null;
   if (turn.status === 'error') {
     if (turn.errorCode === 'budget_exhausted') {
-      return { tone: 'warning', text: `Request stopped: this proxy's raw-token safety cap (including cached tokens) is exhausted, so no answer was written.${account} No further steps were sent. Completed view changes remain; inspect the action list before starting a new request.` };
+      return { tone: 'warning', text: `The model proxy's raw-token safety cap (cached tokens included) is used up. Its operator can reset or change the limit.${turn.reply ? '' : account}` };
     }
     if (turn.errorCode === 'cost_budget_exhausted') {
-      return { tone: 'warning', text: `Request stopped: the proxy's estimated-cost guard was reached or pricing is unavailable.${account} No further steps were sent. This estimate is not a billing record.` };
+      return { tone: 'warning', text: `The model proxy reached its estimated spending limit or lacks pricing for this model. Its operator can check the configuration.${turn.reply ? '' : account}` };
     }
     if (turn.errorCode === 'rate_limited') {
-      return { tone: 'warning', text: `Request stopped: the proxy's rate limit was reached; no further steps were sent. Prior changes remain; inspect the action list.${account}` };
+      return { tone: 'warning', text: `Stopped: the model proxy's rate limit was reached; requests resume in a minute.${account}` };
     }
+    if (turn.reply) return null;
     return { tone: 'error', text: `${turn.error ?? 'The request failed.'}${account}` };
   }
   const ending = ENDINGS[turn.status];
   return ending ? { tone: 'warning', text: `${ending}${account}` } : null;
 }
+
+/** A step that changed the viewer: its result carries its contract's outcome. */
+const wrote = (s: AskStep) => !!s.result?.ok && !!s.result.outcome && s.result.outcome.writes.length > 0;
 
 /** Requests the panel keeps showing; older ones scroll away for good. */
 const MAX_SHOWN = 50;
@@ -126,6 +138,11 @@ function resetServiceBlock() {
   if (serviceTimer !== null) clearTimeout(serviceTimer);
   serviceTimer = null;
   ask.serviceBlocked = null;
+}
+
+/** Re-enable the composer after the proxy operator has reset or changed the limit. */
+export function resumeAskService() {
+  if (ask.serviceBlocked && serviceTimer === null) resetServiceBlock();
 }
 
 let hostTransport: AgentTransport | null = null;
@@ -169,15 +186,28 @@ function currentTransport(): AgentTransport | null {
 
 // ── The conversation ──
 
-let tools: AgentTools | null = null;
+let tools: CapabilityTools | null = null;
 const agentTools = () => (tools ??= createCapabilityTools(getCosmo(), {
   ...(embedded ? hostCapabilities : {
     allowAuthoring: true, allowExternal: true,
     confirmAuthoring: (operation: string, input: unknown) => requestApproval('authoring', operation, input),
     confirmExternal: (operation: string, input: unknown) => requestApproval('external', operation, input),
   }),
+  onProgress: (taskId, operation, fraction, work) => {
+    const turn = ask.turns.at(-1);
+    if (task?.id !== taskId || task.signal.aborted || turn?.status !== 'running') return;
+    turn.progress = { operation, fraction, ...work };
+  },
   surface: ask.toolMode, formatTime: etToUtcString, metadata: builtInAgentMetadata,
 }));
+
+/** Opening examples performs local reads only. Selection, rather than default
+ * camera tracking, supplies the subject of a possible distance investigation. */
+export function askHelp(): AskHelp {
+  const observed = agentTools().inspect?.();
+  return observed?.ok ? (observed.data as { askHelp: AskHelp }).askHelp : { categories:[], examples:[], authority:'Scene data is unavailable.' };
+}
+export function askExamples(): AskExample[] { return askHelp().examples; }
 
 /** Exact-call approval owned by the visible Ask UI, never by model/catalog text. */
 export const askApproval = $state({ pending: null as null | { kind: 'authoring' | 'external'; operation: string; input: string } });
@@ -195,6 +225,8 @@ export function answerAskApproval(approved: boolean) {
 }
 
 let history: AgentMessage[] = [];
+/** End states this conversation committed to; the loop holds later requests to them. */
+let goals: readonly Predicate[] = [];
 let historyScene = -1;
 /** Requests in the conversation the model currently remembers. */
 let conversationTurns = 0;
@@ -229,6 +261,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 function startOver() {
   conversation++;
   history = [];
+  goals = [];
   historyScene = sceneId();
   conversationTurns = 0;
 }
@@ -262,7 +295,7 @@ export async function submitAsk(prompt: string): Promise<void> {
 
   const mineConversation = conversation;
   conversationTurns++;
-  const turn: AskTurn = { id: ++turnSeq, prompt: text, fresh, steps: [], reply: '', notes: [], status: 'running', error: null, errorCode: null };
+  const turn: AskTurn = { id: ++turnSeq, prompt: text, fresh, steps: [], reply: '', notes: [], status: 'running', error: null, errorCode: null, stats: null, result: null };
   ask.turns.push(turn);
   if (ask.turns.length > MAX_SHOWN) ask.turns.splice(0, ask.turns.length - MAX_SHOWN);
   const live = () => ask.turns.find((x) => x.id === turn.id);
@@ -273,7 +306,10 @@ export async function submitAsk(prompt: string): Promise<void> {
     tools: toolkit,
     task: mine,
     history,
+    goals,
     prompt: text,
+    // Both surfaces expose listCapabilities; its presence does not identify mode.
+    maxSteps: ask.toolMode === 'fixed' ? 10 : 20,
     onEvent: (e) => {
       const view = live();
       if (!view) return;
@@ -291,18 +327,20 @@ export async function submitAsk(prompt: string): Promise<void> {
     },
   });
   running = run;
-  const { messages, outcome } = await run;
+  const { messages, outcome, stats, result, answer, goals: held } = await run;
   mine.finish();
-  if (conversation === mineConversation && historyScene === sceneId()) history = [...messages];
+  if (conversation === mineConversation && historyScene === sceneId()) { history = [...messages]; goals = held; }
   const view = live();
   if (view) {
     view.status = outcome.kind;
+    view.stats = { rounds: stats.rounds, rawTokens: stats.rawTokens };
+    view.result = result;
+    view.reply = answer;
     view.error = outcome.kind === 'error' ? outcome.message : null;
     view.errorCode = outcome.kind === 'error' ? outcome.code ?? null : null;
     if (outcome.kind === 'error' && ['budget_exhausted', 'cost_budget_exhausted', 'rate_limited'].includes(outcome.code ?? '')) {
-      ask.serviceBlocked = outcome.code === 'rate_limited'
-        ? 'The model service is rate-limited. Requests are paused for one minute; earlier view changes remain.'
-        : 'The model service stopped this conversation. Earlier view changes remain; inspect the action list before starting a new conversation.';
+      // The turn's own note explains it; this only gates the input box.
+      ask.serviceBlocked = outcome.code === 'rate_limited' ? 'Requests resume in a minute.' : 'The proxy operator must reset or change the current process limit.';
       if (outcome.code === 'rate_limited') serviceTimer = setTimeout(resetServiceBlock, 60000);
     }
   }
@@ -346,6 +384,7 @@ export function disposeAsk() {
   embedded = false;
   conversation++;
   history = [];
+  goals = [];
   historyScene = -1;
   task = null;
   running = null;

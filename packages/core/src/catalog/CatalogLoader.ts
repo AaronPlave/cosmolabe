@@ -1,3 +1,4 @@
+import type { SurfaceRasterDefinition } from './SurfaceRaster.js';
 import { parseMissionActivities, type MissionActivity, type MissionActivitySpec } from '../MissionActivity.js';
 import { validateSurfaceTrajectoryProvenance, type SurfaceTrajectoryProvenance } from '../geometry/surface-trajectory.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
@@ -10,7 +11,7 @@ import { SpiceTrajectory } from '../trajectories/SpiceTrajectory.js';
 import { CompositeTrajectory } from '../trajectories/CompositeTrajectory.js';
 import { InterpolatedStatesTrajectory, type StateRecord } from '../trajectories/InterpolatedStates.js';
 import { parseOem } from '@cosmolabe/interop';
-import { oemToStateRecords, checkOemFrame, oemFrameName, refineOemFrame } from '../trajectories/OemAdapter.js';
+import { oemCoverage, oemToStateRecords, checkOemFrame, oemFrameName, refineOemFrame } from '../trajectories/OemAdapter.js';
 import { parseXyzv } from '../trajectories/XyzvParser.js';
 import { etFromCalendarString } from '../time.js';
 import { parseViewpoint as parseViewpointItem, type ViewpointDefinition } from '../viewpoint.js';
@@ -78,6 +79,7 @@ export interface CatalogJson {
   /** Planetary GeoJSON conventions, inherited only by this catalog's layers. */
   geographicCoordinates?: GeographicCoordinates;
   geographicLayers?: GeographicLayerDefinition[];
+  surfaceRasters?: SurfaceRasterDefinition[];
   /** Viewer: geographic names initially enabled on these bodies (otherwise opt-in). */
   defaultGeographicNames?: string[];
   name?: string;
@@ -1090,6 +1092,9 @@ export class CatalogLoader {
 
   private buildTrajectory(spec: TrajectorySpec | undefined, item: CatalogItem): Trajectory {
     if (!spec) {
+      // A Cosmographia observation item names no trajectory: it is a body on
+      // its target, at the target's centre, and SPICE has never heard of it.
+      if (item.geometry?.type === 'Observations') return new FixedPointTrajectory([0, 0, 0]);
       if (this.spice) {
         return new SpiceTrajectory(this.spice, item.name, item.center ?? 'SUN', this.spiceFrame(frameName(item.trajectoryFrame), item.center ?? 'SUN'));
       }
@@ -1204,19 +1209,18 @@ export class CatalogLoader {
         // renderable arc. Needs SPICE, and says so — OEM epochs are calendar
         // strings in a declared time system, so converting them without leap
         // seconds would offset the whole ephemeris by tens of seconds.
-        if (!spec.source || !this.resolveFile) return new FixedPointTrajectory([0, 0, 0]);
+        if (!spec.source || !this.resolveFile) return new FixedPointTrajectory([NaN, NaN, NaN]);
         if (!this.spice) {
           console.warn(
             `OEM trajectory for "${item.name}" needs SPICE for epoch conversion ` +
-              `(leap seconds); no instance was supplied, so the body is placed at its ` +
-              `parent's origin. Load an LSK and pass a Spice instance to CatalogLoader.`,
+              `(leap seconds); no instance was supplied, so the body has no available position. Load an LSK and pass a Spice instance to CatalogLoader.`,
           );
-          return new FixedPointTrajectory([0, 0, 0]);
+          return new FixedPointTrajectory([NaN, NaN, NaN]);
         }
         const text = this.resolveFile(spec.source);
         if (!text) {
           console.warn(`OEM trajectory for "${item.name}": could not resolve ${spec.source}.`);
-          return new FixedPointTrajectory([0, 0, 0]);
+          return new FixedPointTrajectory([NaN, NaN, NaN]);
         }
         try {
           const oem = parseOem(text);
@@ -1244,14 +1248,14 @@ export class CatalogLoader {
               `OEM trajectory for "${item.name}": ${spec.source} has ${records.length} ` +
                 `state(s); at least 2 are needed to interpolate.`,
             );
-            return new FixedPointTrajectory([0, 0, 0]);
+            return new FixedPointTrajectory([NaN, NaN, NaN]);
           }
-          return new InterpolatedStatesTrajectory(records, { frame: oemFrame });
+          return new InterpolatedStatesTrajectory(records, { frame: oemFrame, coverage: oemCoverage(oem, t => this.spice!.str2et(t)) });
         } catch (e) {
           console.warn(
             `OEM trajectory for "${item.name}": ${e instanceof Error ? e.message : String(e)}`,
           );
-          return new FixedPointTrajectory([0, 0, 0]);
+          return new FixedPointTrajectory([NaN, NaN, NaN]);
         }
       }
 

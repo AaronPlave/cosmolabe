@@ -21,9 +21,12 @@ vendor/
 apps/viewer/test-screenshots/atmosphere-surface/
 
 # SPICE kernels — see scripts/fetch-*.sh for downloads.
-# Tier rule: anything > ~5 MB lives behind a fetch script, not in the repo.
+# Viewer binary mission kernels are fetched locally or served from pinned R2.
+apps/viewer/test-catalogs/kernels/**/*.bsp
+apps/viewer/test-catalogs/kernels/**/*.bc
+apps/viewer/test-catalogs/kernels/**/*.bpc
+!apps/viewer/test-catalogs/kernels/de440s.bsp
 *.gz
-apps/viewer/test-catalogs/kernels/de440s.bsp
 apps/viewer/test-catalogs/kernels/codes_300ast_20100725.bsp
 apps/viewer/test-catalogs/kernels/mar099s.bsp
 apps/viewer/test-catalogs/kernels/jup348.bsp
@@ -61,6 +64,7 @@ work/curiosity-247/
 work/moonfall-jank/
 work/cube-terrain/
 work/cube-imagery/
+work/lunar-optical/
 work/cube-surface-appearance/
 work/issue-183/
 scripts/build-moon-terrain/data/
@@ -114,3 +118,15 @@ __pycache__/
 /docs/validation/issue-329/acceptance.json
 /docs/validation/issue-329/ingenuity-acceptance.json
 /docs/validation/issue-329/trajectory-extrema.json
+/work/position-glyphs/
+
+# Generated and content-addressed lunar science products.
+apps/viewer/test-catalogs/data/moon-science/
+
+# Local #136 virtual cube imagery fixtures and evidence work (scripts/terrain/coarse_cube_fixture.py)
+apps/viewer/test-catalogs/data/mars-coarse-cube/
+apps/viewer/test-catalogs/data/earth-coarse-cube/
+apps/viewer/test-catalogs/data/earth-bluemarble-cube/
+/work/virtual-cube-imagery*/
+/work/vci-*
+/work/gate/
