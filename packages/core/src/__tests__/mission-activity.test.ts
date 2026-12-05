@@ -14,6 +14,7 @@ describe('versioned mission activity metadata', () => {
     { temporality: 'point' }, { start: NaN }, { end: 9 }, { end: 10 }, { provenance: {} },
     { timeSystem: 'UTC', start: '2014-02-06', end: '2014-02-07' }, { timeSystem: 'TAI' }, { timeSystem: 'UTC', start: '2028-02-30T00:00:00Z', end: '2028-03-02T00:00:00Z' },
     { references: { objects: [1] } }, { provenance: { ...spec().provenance, uncertaintySeconds: -1 } },
+    { showInSummary: 'false' }, { target: ' ' }, { target: 42 },
   ])('rejects invalid or missing metadata: %j', patch => {
     expect(() => parseMissionActivities([{ ...spec(), ...patch }])).toThrow(/activity/);
   });
@@ -39,11 +40,11 @@ describe('versioned mission activity metadata', () => {
     expect(u.activities.available).toBe(false);
     u.loadCatalog({ name: 'base' });
     expect(u.activities.available).toBe(false);
-    u.loadCatalog({ name: 'ops', activities: [spec()] });
+    u.loadCatalog({ name: 'ops', activities: [{ ...spec(), showInSummary: false, target: 'Site', references: { objects: ['Relay', 'Site'] } }] });
     expect(u.activities.available).toBe(true);
     expect(u.getAllBodies()).toHaveLength(0);
     expect(u.getTimeRange()).toEqual([10, 20]);
-    expect(u.activities.get('a')?.kind).toBe('drive');
+    expect(u.activities.get('a')).toMatchObject({ kind: 'drive', showInSummary: false, target: 'Site', references: { objects: ['Relay', 'Site'] } });
     expect(Object.isFrozen(u.activities.get('a')?.provenance)).toBe(true);
     u.loadCatalog({ name: 'other', activities: [spec('other')] });
     expect(() => u.loadCatalog({ name: 'collision', activities: [spec()] })).toThrow(/duplicate/);
