@@ -89,6 +89,37 @@ describe('Trek imagery provider', () => {
       .toEqual([...productsByTitle.values()].map(path => `https://trek.nasa.gov/tiles/Mars/EQ/${path}/1.0.0/WMTSCapabilities.xml`).sort());
   });
 
+  it('inspects multiple Europa rasters against the shared grid and rejects one with different axes', async () => {
+    const provider = createTrekImageryProvider();
+    const crs = 'urn:ogc:def:crs:EPSG::104915';
+    const context = {
+      frame: 'IAU_EUROPA',
+      discoverWmts: vi.fn<ImageryProviderContext['discoverWmts']>(async (_source, options) => ({
+        products: [{ ...product, id: options!.query!, choices: [{ ...choice, crs }],
+          wmtsGrids: [{ ...product.wmtsGrids![0], crs }] }],
+        more: false, nextOffset: null, total: 1,
+      })),
+    };
+    const page = await provider.search({ body: 'Europa', query: '', offset: 0, limit: 4, refresh: false, signal }, context);
+    const products = 'products' in page ? page.products : page;
+    const rasters = products.filter(row => row.requiresInspection && !row.unavailable);
+    expect(rasters.length).toBeGreaterThanOrEqual(2);
+    const resolve = (id: string) => provider.resolve({ body: 'Europa', product: id, signal }, context);
+    for (const raster of rasters.slice(0, 2)) {
+      expect(await resolve(raster.id)).toMatchObject({
+        source: { kind: 'wmts', registration: { crs, latitudeConvention: 'planetocentric' } },
+        metadata: { assumedFrame: 'IAU_EUROPA' },
+      });
+    }
+    const badGrid = { ...product.wmtsGrids![0], crs,
+      fullWorldAngularGrid: { axisOrder: 'north-east' as const, scaleReferenceRadiusMeters: 6371000 } };
+    context.discoverWmts.mockImplementationOnce(async (_source, options) => ({
+      products: [{ ...product, id: options!.query!, wmtsGrids: [badGrid] }],
+      more: false, nextOffset: null, total: 1,
+    }));
+    await expect(resolve(rasters[0].id)).rejects.toThrow(/full-world angular WMTS grid/);
+  });
+
   it('rejects a changed live schema and reports the dated Mars index without fetching endpoints', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ unexpected: true }));
     vi.stubGlobal('fetch', fetch);

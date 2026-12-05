@@ -129,6 +129,9 @@ export class BodyMesh extends THREE.Object3D {
   scaleFactor = 1;
   /** Streaming terrain manager (3D Tiles). Null if no terrain configured. */
   private terrainManager: TerrainManager | null = null;
+  private runtimeGlobe = false;
+  private disposed = false;
+  private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
   private lightingMode: LightingMode = 'natural';
   private imageryLightingMode: ImageryLightingMode = 'original';
@@ -275,7 +278,7 @@ export class BodyMesh extends THREE.Object3D {
    *  universe positions it. Falls back to the built-in frames when unset. */
   readonly frames?: FrameRegistry;
 
-  constructor(body: Body, frames?: FrameRegistry) {
+  constructor(body: Body, frames?: FrameRegistry, private readonly imageryRenderer?: THREE.WebGLRenderer) {
     super();
     this.body = body;
     this.frames = frames;
@@ -1435,21 +1438,7 @@ export class BodyMesh extends THREE.Object3D {
       throw new Error(`Terrain frame ${config.frame} does not match ${this.body.name} attitude ${frame}`);
     }
     this.terrainManager = new TerrainManager({ ...config, frame: config.frame ?? ((frame?.startsWith('MOON_') || frame === 'IAU_MOON') ? frame : undefined), bodyId: this.body.name }, bodyRadii, renderer);
-    this.terrainManager.setLightingMode(this.lightingMode);
-    this.terrainManager.setImageryLightingMode(this.imageryLightingMode);
-    this.terrainManager.applySolarShadowMode(this.solarShadowMode);
-    this.terrainManager.tiles.addEventListener('load-model', () => this.graticule?.invalidateSurface());
-    this.terrainManager.tiles.addEventListener('dispose-model', () => this.graticule?.invalidateSurface());
-    if (this.graticule) {
-      const coordinates = this.surfaceCoordinates;
-      if (coordinates) this.graticule.setCoordinates(coordinates);
-      this.terrainManager.enableGraticule(this.graticule.uniforms, this.graticule.bodyFromWorld);
-    }
-
-    if (this.shadowEnabled) this.terrainManager.enableShadowReceiving(this.shadowUniforms);
-    this.add(this.terrainManager.group);
-    // Terrain starts hidden; updateTerrain will show it based on camera distance
-    this.terrainManager.group.visible = false;
+    this.attachTerrainManager(this.terrainManager);
 
     // Downgrade the static sphere — it's now just a distant fallback.
     // Remove displacement map (invisible at distance, causes z-fighting with terrain).
@@ -1465,6 +1454,25 @@ export class BodyMesh extends THREE.Object3D {
     const oldGeo = this.mesh.geometry;
     this.mesh.geometry = new THREE.SphereGeometry(this.displayRadius, 64, 48);
     oldGeo.dispose();
+  }
+
+  private attachTerrainManager(manager: TerrainManager): void {
+    manager.setLightingMode(this.lightingMode);
+    manager.setImageryLightingMode(this.imageryLightingMode);
+    manager.applySolarShadowMode(this.solarShadowMode);
+    manager.tiles.addEventListener('load-model', () => this.graticule?.invalidateSurface());
+    manager.tiles.addEventListener('dispose-model', () => this.graticule?.invalidateSurface());
+    if (this.graticule) {
+      const coordinates = this.surfaceCoordinates;
+      if (coordinates) this.graticule.setCoordinates(coordinates);
+      manager.enableGraticule(this.graticule.uniforms, this.graticule.bodyFromWorld);
+    }
+
+    if (this.aerialPerspectiveUniforms) manager.enableAerialPerspective(this.aerialPerspectiveUniforms);
+    if (this.shadowEnabled) manager.enableShadowReceiving(this.shadowUniforms);
+    this.add(manager.group);
+    // Terrain starts hidden; updateTerrain will show it based on camera distance
+    manager.group.visible = false;
   }
 
   /**
@@ -1483,6 +1491,12 @@ export class BodyMesh extends THREE.Object3D {
   updateTerrain(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number, labelObstacles: readonly ScreenRect[] | null = []): void {
     const tm = this.terrainManager;
     if (!tm) return;
+
+    if (this.runtimeGlobe && (!this.visible || !this.attitudeAvailable || !tm.hasVisibleImageryLayers)) {
+      this.showStaticSurface();
+      this._surfaceState = 'static';
+      return;
+    }
 
     if (tm.hasStreamFailed()) {
       if (this._surfaceState !== 'fallback') {
@@ -1569,25 +1583,69 @@ export class BodyMesh extends THREE.Object3D {
   // Imagery layers (#123) — see TerrainManager for the semantics
   // ---------------------------------------------------------------------------
 
-  /** Bind runtime mutations to the current surface for this body. */
+  private get runtimeGlobeRadii(): [number, number, number] | undefined {
+    const { radii, geometryType, geometryData, classification, rotation } = this.body;
+    if (this.disposed || geometryType !== 'Globe' || !rotation?.bodyFixedFrame || !radii || classification === 'star'
+      || classification === 'asteroid' || classification === 'comet' || geometryData?.emissive
+      || geometryData?.displacementMap || geometryData?.surfaceTiles || !radii.every(r => Number.isFinite(r) && r > 0)) return;
+    return [radii[0], radii[1], radii[2]];
+  }
+
+  get canAddRuntimeImagery(): boolean {
+    return this.terrainManager?.runtimeImagerySupported ?? (!!this.imageryRenderer && !!this.runtimeGlobeRadii);
+  }
+
+  /** Discovery exposes the reference frame without creating a streaming surface. */
   get runtimeImageryTarget() {
-    const manager = this.terrainManager;
-    if (!manager?.runtimeImagerySupported) return undefined;
+    if (!this.canAddRuntimeImagery) return undefined;
+    const frame = this.bodyFixedFrame;
     return {
-      frame: this.bodyFixedFrame,
+      frame,
       naifId: this.body.naifId,
       layers: () => this.imageryLayers,
       add: async (...args: Parameters<TerrainManager['addRuntimeImagery']>) => {
-        const layer = await manager.addRuntimeImagery(...args);
-        this.imagerySettingsRevision++;
-        return layer;
+        if (this.disposed || this.bodyFixedFrame !== frame) throw new Error('The imagery surface changed during setup');
+        if (!this.terrainManager) {
+          const radii = this.runtimeGlobeRadii;
+          const renderer = this.imageryRenderer;
+          if (!radii || !renderer) throw new Error('This globe has no supported reference surface');
+          this.terrainManager = new TerrainManager({
+            type: 'imagery', frame, bodyId: this.body.name, maxCacheBytes: 64 * 1024 * 1024,
+          }, radii, renderer, {
+            material: this.mesh.material as THREE.MeshStandardMaterial, radii,
+          });
+          this.runtimeGlobe = true;
+          this.attachTerrainManager(this.terrainManager);
+        }
+        const manager = this.terrainManager;
+        try {
+          const layer = await manager.addRuntimeImagery(args[0], args[1], args[2],
+            this.runtimeGlobe ? `runtime-${++this.nextGlobeImageryId}` : undefined);
+          this.imagerySettingsRevision++;
+          return layer;
+        } finally {
+          this.releaseRuntimeGlobeIfEmpty();
+        }
       },
       remove: (id: string) => {
-        const changed = manager.removeRuntimeImagery(id);
+        const changed = this.terrainManager?.removeRuntimeImagery(id) ?? false;
         if (changed) this.imagerySettingsRevision++;
+        this.releaseRuntimeGlobeIfEmpty();
         return changed;
       },
     };
+  }
+
+  private releaseRuntimeGlobeIfEmpty(): void {
+    const manager = this.terrainManager;
+    if (!this.runtimeGlobe || !manager || manager.hasImageryLayers) return;
+    this.showStaticSurface();
+    this.remove(manager.group);
+    manager.dispose();
+    this.terrainManager = null;
+    this.runtimeGlobe = false;
+    this._surfaceState = 'static';
+    this.graticule?.invalidateSurface();
   }
 
   get activeImageryLayerLimit(): number | null {
@@ -2309,6 +2367,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.showImageryFootprint(null);
     for (const overlay of this.surfaceOverlays) overlay.dispose();
     this.surfaceOverlays.length = 0;

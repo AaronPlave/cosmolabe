@@ -51,7 +51,7 @@ function validBounds(bounds: unknown): bounds is Bounds {
   return w >= -180 && e <= 180 && w < e && s >= -90 && n <= 90 && s < n;
 }
 
-async function request(url: string, signal: AbortSignal): Promise<Response> {
+async function request(url: string, signal: AbortSignal, acceptMissingTile = false): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(url, { signal, credentials: 'omit', mode: 'cors' });
@@ -59,7 +59,7 @@ async function request(url: string, signal: AbortSignal): Promise<Response> {
     signal.throwIfAborted();
     throw new Error('The imagery service is unreachable or does not allow browser CORS');
   }
-  if (!response.ok) {
+  if (!response.ok && !(acceptMissingTile && response.status === 404)) {
     void response.body?.cancel().catch(() => {});
     throw new Error(`Imagery service returned HTTP ${response.status}`);
   }
@@ -495,7 +495,7 @@ export class RuntimeImagery {
 
   async discover(body: string, source: ImageryDiscovery, options: ImageryDiscoveryOptions & { signal?: AbortSignal } = {}): Promise<ImageryDiscoveryPage> {
     const target = this.target(body);
-    if (!target) throw new Error('Select a body with a streamed surface');
+    if (!target) throw new Error('Select a globe with a supported reference surface or a streamed surface');
     const signal = this.signal(options.signal);
     signal.throwIfAborted();
     const offset = options.offset ?? 0, limit = options.limit ?? LIMIT;
@@ -595,7 +595,7 @@ export class RuntimeImagery {
 
   async add(body: string, selection: ImagerySelection, cancellation?: AbortSignal): Promise<ImageryLayerInfo> {
     const target = this.target(body);
-    if (!target) throw new Error('Select a body with a streamed surface');
+    if (!target) throw new Error('Select a globe with a supported reference surface or a streamed surface');
     if (this.adding.has(body) || this.adding.size >= MAX_DOCUMENTS) throw new Error('An imagery layer is already being validated. Try again when it finishes.');
     const signal = this.signal(cancellation);
     signal.throwIfAborted();
@@ -625,8 +625,7 @@ export class RuntimeImagery {
     signal: AbortSignal, provider: string | null = null, metadata?: ImageryProviderProduct): Promise<ImageryLayerInfo> {
     let config: TerrainImageryConfig;
     let capabilities: WMTSCapabilitiesResult | undefined;
-    let probe: string;
-    let size: { tileWidth: number; tileHeight: number };
+    let probes: TileProbe[];
     let provenance: RuntimeImageryProvenance;
     const declaredResolution = metadata?.resolutionMeters;
     const resolutionMeters = typeof declaredResolution === 'number' && Number.isFinite(declaredResolution) && declaredResolution > 0
@@ -702,14 +701,24 @@ export class RuntimeImagery {
         temporal: selection.time && { ...selection.time, semantics: metadata?.timeSemantics ?? 'unspecified', illumination: metadata?.illumination ?? 'unknown' },
       };
       const { grid, url: spec } = capabilitiesGrid(capabilities, config, config.latitudeConvention ?? 'geodetic');
-      const samples = grid.matrices.flatMap(matrix => {
-        const tile = sampleTile(grid, matrix, bounds);
-        return tile ? [{ matrix, tile }] : [];
-      });
-      const sample = samples[0];
-      if (!sample) throw new Error('The declared coverage does not intersect a permitted WMTS tile matrix');
-      size = sample.matrix;
-      probe = buildTileUrl(spec, sample.matrix, ...sample.tile, date);
+      const candidates = grid.matrices.filter(matrix => sampleTile(grid, matrix, bounds));
+      const preferred = bounds && grid.projection === 'geographic'
+        ? candidates.findIndex(matrix => matrix.dx * matrix.tileWidth <= bounds[2] - bounds[0]
+          && matrix.dy * matrix.tileHeight <= bounds[3] - bounds[1]) : 0;
+      const index = preferred === -1 ? candidates.length - 1 : preferred;
+      const matrices = [...new Set([candidates[index], candidates[index + 1] ?? candidates[index - 1], candidates.at(-1)])]
+        .filter(matrix => matrix !== undefined);
+      const locations = [[0.5, 0.5], [0.2, 0.2], [0.8, 0.8], [0.2, 0.8], [0.8, 0.2]];
+      const unique = new Map<string, TileProbe>();
+      for (const [u, v] of locations) for (const matrix of matrices) {
+        const tile = sampleTile(grid, matrix, bounds, u, v);
+        if (tile) {
+          const url = buildTileUrl(spec, matrix, ...tile, date);
+          if (!unique.has(url)) unique.set(url, { url, width: matrix.tileWidth, height: matrix.tileHeight });
+        }
+      }
+      probes = [...unique.values()].slice(0, 8);
+      if (!probes.length) throw new Error('The declared coverage does not intersect a permitted WMTS tile matrix');
       provenance = { provider, product: metadata?.id ?? product.id, license: clampText(metadata?.license) ?? product.license,
         ...(registration ? { registration: { frame: registration.frame, status: registrationStatus } } : {}) };
     } else {
@@ -738,11 +747,11 @@ export class RuntimeImagery {
       const grid = xyzSourceGrid({ projection: selection.projection === 'web-mercator' ? 'mercator' : 'geographic',
         latitudeConvention: selection.latitudeConvention, levels: selection.levels, minZoom, tileSize: selection.tileSize });
       const matrix = grid.matrices[grid.minMatrix];
-      size = matrix;
       const tile = sampleTile(grid, matrix, selection.bounds ?? null);
       if (!tile) throw new Error('The declared coverage does not intersect the sample tile matrix');
       const [col, row] = tile;
-      probe = buildTileUrl({ template, tms: selection.kind === 'tms', dimensions: {} }, matrix, col, row, undefined);
+      probes = [{ width: matrix.tileWidth, height: matrix.tileHeight,
+        url: buildTileUrl({ template, tms: selection.kind === 'tms', dimensions: {} }, matrix, col, row, undefined) }];
       const assumedFrame = metadata?.assumedFrame;
       if (assumedFrame !== undefined && (typeof assumedFrame !== 'string' || assumedFrame.toUpperCase() !== target.frame?.toUpperCase())) {
         throw new Error('The provider’s assumed source frame does not match the selected surface');
@@ -750,20 +759,7 @@ export class RuntimeImagery {
       provenance = { provider, product: metadata?.id ?? new URL(template).origin, license: clampText(metadata?.license),
         ...(assumedFrame && { registration: { frame: assumedFrame, status: 'assumed' } }) };
     }
-    const response = await request(httpUrl(probe), signal);
-    const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-    if (!imageFormats.has(mime)) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error('The sample tile did not return a supported raster image');
-    }
-    const bytes = await boundedBody(response, MAX_SAMPLE_BYTES, 'Imagery sample tile');
-    signal.throwIfAborted();
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: mime })).catch(() => {
-      throw new Error('The sample tile could not be decoded as a raster image');
-    });
-    const { width, height } = bitmap;
-    bitmap.close();
-    if (width !== size.tileWidth || height !== size.tileHeight) throw new Error(`The sample tile dimensions do not match the declared grid (${width}×${height} received, ${size.tileWidth}×${size.tileHeight} expected)`);
+    await validateTileProbes(probes, signal, selection.kind === 'wmts');
     signal.throwIfAborted();
     const added = await target.add(config, provenance, capabilities);
     if (signal.aborted) target.remove(added.id);
@@ -799,7 +795,60 @@ export class RuntimeImagery {
   }
 }
 
-function sampleTile(grid: ReturnType<typeof xyzSourceGrid>, matrix: ReturnType<typeof xyzSourceGrid>['matrices'][number], bounds: Bounds | null): [number, number] | null {
+interface TileProbe { url: string; width: number; height: number }
+
+async function validateTileProbes(probes: TileProbe[], signal: AbortSignal, checkCoverage: boolean): Promise<void> {
+  let error: unknown;
+  let missing = false;
+  for (const probe of probes) {
+    try {
+      signal.throwIfAborted();
+      const response = await request(httpUrl(probe.url), signal, checkCoverage);
+      if (checkCoverage && (response.status === 204 || response.status === 404)) {
+        void response.body?.cancel().catch(() => {});
+        missing = true;
+        continue;
+      }
+      const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
+      if (!imageFormats.has(mime)) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error('The sample tile did not return a supported raster image');
+      }
+      const bytes = await boundedBody(response, MAX_SAMPLE_BYTES, 'Imagery sample tile');
+      signal.throwIfAborted();
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: mime })).catch(() => {
+        throw new Error('The sample tile could not be decoded as a raster image');
+      });
+      try {
+        const { width, height } = bitmap;
+        if (width !== probe.width || height !== probe.height) {
+          throw new Error(`The sample tile dimensions do not match the declared grid (${width}×${height} received, ${probe.width}×${probe.height} expected)`);
+        }
+        if (checkCoverage && mime !== 'image/jpeg' && !hasRasterPixels(bitmap)) { missing = true; continue; }
+        return;
+      } finally {
+        bitmap.close();
+      }
+    } catch (cause) {
+      signal.throwIfAborted();
+      error ??= cause;
+    }
+  }
+  if (missing) throw new Error('No usable raster coverage was found in the sampled tiles. The product may have gaps or be temporarily unavailable.');
+  throw error ?? new Error('Imagery tile validation failed');
+}
+
+function hasRasterPixels(bitmap: ImageBitmap): boolean {
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('The browser could not inspect raster coverage');
+  context.drawImage(bitmap, 0, 0);
+  const rgba = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+  for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > 0) return true;
+  return false;
+}
+
+function sampleTile(grid: ReturnType<typeof xyzSourceGrid>, matrix: ReturnType<typeof xyzSourceGrid>['matrices'][number], bounds: Bounds | null, u = 0.5, v = 0.5): [number, number] | null {
   const [w, s, e, n] = bounds ?? [-180, -90, 180, 90];
   const latitude = grid.projection === 'mercator' ? mercatorLatitude : (value: number) => value;
   const { minCol = 0, minRow = 0, maxCol = matrix.cols - 1, maxRow = matrix.rows - 1 } = matrix.limits ?? {};
@@ -807,7 +856,7 @@ function sampleTile(grid: ReturnType<typeof xyzSourceGrid>, matrix: ReturnType<t
   const west = Math.max(w, matrix.x0 + minCol * dx), east = Math.min(e, matrix.x0 + (maxCol + 1) * dx);
   const south = Math.max(s, latitude(matrix.y0 - (maxRow + 1) * dy)), north = Math.min(n, latitude(matrix.y0 - minRow * dy));
   if (west >= east || south >= north) return null;
-  const [x, y] = sourcePosition(grid, matrix, [(west + east) / 2, (south + north) / 2]);
+  const [x, y] = sourcePosition(grid, matrix, [west + (east - west) * u, south + (north - south) * v]);
   return [Math.max(minCol, Math.min(maxCol, Math.floor(x / matrix.tileWidth))),
     Math.max(minRow, Math.min(maxRow, Math.floor(y / matrix.tileHeight)))];
 }
