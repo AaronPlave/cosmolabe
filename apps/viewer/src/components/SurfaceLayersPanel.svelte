@@ -33,7 +33,7 @@
   interface Props { onClose: () => void; }
   let { onClose }: Props = $props();
 
-  interface Group { body: string; imagery: number; layers: GeographicLayer[]; deferred: GeographicLayerLoad[]; rasters: SurfaceRasterDefinition[] }
+  interface Group { body: string; imagery: number; canAddImagery: boolean; layers: GeographicLayer[]; deferred: GeographicLayerLoad[]; rasters: SurfaceRasterDefinition[] }
   let requests = $state<Record<string, string>>({});
 
   async function enableLayer(load: GeographicLayerLoad, browse = false) {
@@ -56,7 +56,7 @@
     const byBody = new Map<string, Group>();
     const group = (body: string) => {
       let g = byBody.get(body);
-      if (!g) { g = { body, imagery: 0, layers: [], deferred: [], rasters: [] }; byBody.set(body, g); }
+      if (!g) { g = { body, imagery: 0, canAddImagery: false, layers: [], deferred: [], rasters: [] }; byBody.set(body, g); }
       return g;
     };
     for (const load of geographicLoads()) {
@@ -66,8 +66,10 @@
     }
     for (const definition of rasterDefinitions()) group(definition.body).rasters.push(definition);
     for (const { name } of vs.bodies) {
-      const n = r?.getBodyMesh(name)?.imageryLayers.length ?? 0;
+      const mesh = r?.getBodyMesh(name);
+      const n = mesh?.imageryLayers.length ?? 0;
       if (n > 0) group(name).imagery = n;
+      if (name === vs.selectedBodyName && mesh?.canAddRuntimeImagery) group(name).canAddImagery = true;
     }
     return [...byBody.values()].sort((a, b) => a.body.localeCompare(b.body));
   });
@@ -231,12 +233,12 @@
             {#each group.rasters as definition (definition.id)}
               <li><SurfaceRasterRow {definition} /></li>
             {/each}
-            {#if group.imagery}
+            {#if group.imagery || group.canAddImagery}
               <li class="layer">
                 <span class="icon-action static" aria-hidden="true"><Images size={14} /></span>
                 <button class="layer-name" onclick={() => openImagery(group.body)} aria-label="{group.body} imagery">
                   <span class="label">Imagery</span>
-                  <span class="ui-meta count">{group.imagery}</span>
+                  {#if group.imagery}<span class="ui-meta count">{group.imagery}</span>{/if}
                   <ChevronRight size={13} />
                 </button>
               </li>

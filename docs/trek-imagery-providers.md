@@ -2,6 +2,8 @@
 
 In a scene with an imagery-capable surface, open the body’s **Imagery** stack in **Surface layers** and choose **Add imagery**. The body inspector’s Add imagery button opens the same browser. Visible rows check compatibility as needed. Open a product for its advertised footprint, source details, or required configuration. Add a compatible product from its row or details. Adding checks a raster tile before changing the stack. Remove the same runtime layer from either view, or return to the stack to change visibility, opacity, or order. The standalone host opts applicable scenes into the adapters through the renderer plugin lifecycle. Embed hosts can import the factories for Trek, GIBS, or CTX from `@cosmolabe/viewer/imagery-providers` and pass the selected adapters in `mountCosmolabe(..., { imageryProviders: [...] })`.
 
+Ordinary globes with catalog radii and a known fixed frame can browse and add imagery. The first validated addition starts an imagery-only ellipsoid using the existing globe map under the runtime layers. Discovery and failed validation leave the static globe in place. Removing the last layer disposes the streamed surface. Custom layers on a nonspherical reference ellipsoid need a geodetic source grid. Shape models and displacement-mapped globes need a separate validated surface mapping.
+
 ## Trek discovery and registration
 
 - JPL’s 2019 workshop describes `searchItems` with paging, facets, and geometry. The current Moon endpoint returned 9,391 unfiltered entries (including nonproducts), 1,256 with the `itemType=product` facet, and 20 matches for the `key=WAC` query. Offsets 0 and 5 produced different UUIDs with the same total. A nonsense key returned zero. The observed query is a combined title/product-label phrase and full-text prefix. Faceting on `item_UUID` retrieved the same single record for Moon and Enceladus. [JPL 2019 workshop, slide 6](https://pds-engineering.jpl.nasa.gov/wp-content/uploads/documents/Data%20Service%20Initiative/Solar%20System%20Treks.pdf#page=6)
@@ -46,6 +48,12 @@ HTTP probes used a local viewer Origin. In the table, `200 + CORS` means the rep
 | Phoebe | Grouped directory; no standalone search observed. | `:::60900`, Cassini, 200 + CORS. Registration pending. | No terrain endpoint established |
 | Rhea | Grouped directory; no standalone search observed. | `:::60500`, Cassini/Voyager, 200 + CORS. Registration pending. | No terrain endpoint established |
 | Tethys | Grouped directory; no standalone search observed. | `:::60300`, Cassini/Voyager, 200 + CORS. Registration pending. | No terrain endpoint established |
+
+### December 4 follow-up for bare globes
+
+The Cloud environment rejected HTTPS connections to `trek.nasa.gov` at its outbound proxy (CONNECT HTTP 403). The live response and browser CORS could not be measured from that environment. The saved Europa index remains browseable, and the Europa, Ganymede, Callisto, and other pending registrations retain their existing compatibility gates. The previous audit above records which capabilities and representative tiles were reachable at that time.
+
+For Europa, the 6 m/px Galileo SSI mottled-terrain mosaic and 9 m/px chaos mosaic are regional candidates. The next live audit needs to check nonblank tiles inside their advertised footprints at the actual matrix levels, confirm the longitude and latitude conventions against identifiable features, and determine which coarser matrices can be requested. Ganymede’s advertised Earth-style CRS remains ambiguous. Callisto’s global Voyager/Galileo mosaic is the strongest alternate test candidate from the prior audit.
 
 ## Browser smoke
 

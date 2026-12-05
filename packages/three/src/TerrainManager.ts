@@ -415,6 +415,75 @@ function originalDebugMaterial(mesh: THREE.Mesh): THREE.Material | undefined {
  */
 const SKIP_TILE_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
+/** The ellipsoid plugin needs image content to instantiate each reference tile.
+ * Its local pixel is replaced by the globe's existing material map in the shader.
+ */
+const REFERENCE_TILE_URL = 'https://cosmolabe.invalid/reference/{z}/{x}/{y}.png';
+
+export interface GlobeImageryBase {
+  material: THREE.MeshStandardMaterial;
+  radii: [number, number, number];
+}
+
+class GlobeBasemap {
+  private readonly bodyFromWorld = { value: new THREE.Matrix4() };
+  private readonly sourceMap = { value: null as THREE.Texture | null };
+  private readonly mapTransform = { value: new THREE.Matrix3() };
+  private readonly color: { value: THREE.Color };
+  private readonly hasMap = { value: false };
+  private readonly inverseRadii: { value: THREE.Vector3 };
+
+  constructor(private readonly base: GlobeImageryBase) {
+    this.color = { value: base.material.color };
+    this.inverseRadii = { value: new THREE.Vector3(1 / base.radii[0], 1 / base.radii[1], 1 / base.radii[2]) };
+  }
+
+  update(matrixWorld: THREE.Matrix4): void {
+    this.bodyFromWorld.value.copy(matrixWorld).invert();
+    const map = this.base.material.map;
+    this.hasMap.value = !!map;
+    this.sourceMap.value = map;
+    if (map) {
+      if (map.matrixAutoUpdate) map.updateMatrix();
+      this.mapTransform.value.copy(map.matrix);
+    }
+  }
+
+  apply(shader: Parameters<THREE.Material['onBeforeCompile']>[0]): void {
+    Object.assign(shader.uniforms, {
+      globeBodyFromWorld: this.bodyFromWorld, globeMap: this.sourceMap, globeMapTransform: this.mapTransform,
+      globeColor: this.color, globeHasMap: this.hasMap, globeInverseRadii: this.inverseRadii,
+    });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform mat4 globeBodyFromWorld; varying vec3 globePosition;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nglobePosition = (globeBodyFromWorld * modelMatrix * vec4(position, 1.0)).xyz;');
+    // The original Globe's UVs use the parametric latitude of the scaled
+    // sphere. Transform the UV with the original map matrix (including DDS V).
+    // Wrap the longitude derivatives so the date line uses the local mip level.
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D globeMap;
+        uniform mat3 globeMapTransform;
+        uniform vec3 globeColor;
+        uniform bool globeHasMap;
+        uniform vec3 globeInverseRadii;
+        varying vec3 globePosition;`)
+      .replace('#include <map_fragment>', `
+        vec3 parametric = globePosition * globeInverseRadii;
+        vec2 globeUv = vec2(0.5 + atan(parametric.y, parametric.x) / (2.0 * PI),
+          0.5 + atan(parametric.z, length(parametric.xy)) / PI);
+        vec2 globeDx = dFdx(globeUv);
+        vec2 globeDy = dFdy(globeUv);
+        globeDx.x -= round(globeDx.x);
+        globeDy.x -= round(globeDy.x);
+        diffuseColor.rgb = globeColor;
+        if (globeHasMap) {
+          diffuseColor.rgb *= textureGrad(globeMap, (globeMapTransform * vec3(globeUv, 1.0)).xy,
+            (globeMapTransform * vec3(globeDx, 0.0)).xy, (globeMapTransform * vec3(globeDy, 0.0)).xy).rgb;
+        }`);
+  }
+}
+
 /** Resolve a `time` config value to an ISO date string `YYYY-MM-DD`.
  *  Supports the literal `'yesterday'` to mean today-UTC minus one day —
  *  matches the 24h publishing lag of daily GIBS reflectance products.
@@ -747,6 +816,7 @@ export class TerrainManager {
   /** Group to add to the scene. Positioned at body center, transforms meters→km and Z-up→Y-up. */
   readonly group: THREE.Group;
   private readonly isImageryOnly: boolean;
+  private readonly globeBasemap: GlobeBasemap | null;
   /** What a pixel no imagery draws is (#204): the tileset's own texture. */
   private readonly noImageryIllumination: ImageryIllumination;
   /**
@@ -781,7 +851,7 @@ export class TerrainManager {
   /** Weight of a pixel no layer draws: the base map of an imagery-only body, else the tileset's own texture. */
   private refreshIllumination(): void {
     // A bare height mesh has no measured colour; preserve its shared Flood material.
-    const uncovered = this.isImageryOnly ? this.layers[0]?.illumination : this.config.illumination;
+    const uncovered = this.isImageryOnly && !this.globeBasemap ? this.layers[0]?.illumination : this.config.illumination;
     this.asIs.surfaceAsIs.value = imageryAsIsWeight(uncovered, this.lightingMode, this.imageryLightingMode);
   }
 
@@ -1095,7 +1165,9 @@ export class TerrainManager {
     private readonly config: TerrainConfig,
     bodyRadii: number | [number, number, number],
     private readonly renderer: THREE.WebGLRenderer,
+    globeBase?: GlobeImageryBase,
   ) {
+    this.globeBasemap = globeBase ? new GlobeBasemap(globeBase) : null;
     const [rxKm, ryKm, rzKm] = typeof bodyRadii === 'number'
       ? [bodyRadii, bodyRadii, bodyRadii]
       : bodyRadii;
@@ -1224,7 +1296,16 @@ export class TerrainManager {
       // tiles.update() until everything is registered (calling update() on a
       // TilesRenderer with no plugin crashes inside fetch(null)).
       this._pluginReady = false;
-      const baseImg = imageryConfigs[0];
+      const baseImg = globeBase ? { url: REFERENCE_TILE_URL, levels: 10, projection: 'CRS:84' } : imageryConfigs[0];
+      if (globeBase) {
+        const pixel = fetch(SKIP_TILE_DATA_URL).then(response => response.arrayBuffer());
+        this.tiles.registerPlugin({
+          name: 'COSMOLABE_REFERENCE_PIXEL',
+          fetchData: (url: string) => url.startsWith('https://cosmolabe.invalid/reference/')
+            ? pixel.then(bytes => new Response(bytes))
+            : null,
+        });
+      }
       if (!baseImg) throw new Error('TerrainManager: type "imagery" needs at least one imagery layer with a `url`.');
 
       const basePluginOpts = {
@@ -1271,7 +1352,8 @@ export class TerrainManager {
       // tile URLs — so registering a plain plugin object with a preprocessURL
       // is enough. ImageOverlayPlugin uses its OWN per-overlay preprocessURL
       // (not this chain), so this hook never affects overlay URLs.
-      const baseTime = this.temporal.get(this.layers[0].id)?.follower.current?.date ?? undefined;
+      const base = this.layers[0];
+      const baseTime = base && this.temporal.get(base.id)?.follower.current?.date;
       if (baseTime) {
         this.tiles.registerPlugin({
           preprocessURL: (url: string) => timeSubstitutedURL(url, baseTime),
@@ -1289,13 +1371,14 @@ export class TerrainManager {
       const overlaysReady = this.layers.slice(1).filter((l) => l.visible).map((l) => this.prepareOverlay(l.id));
 
       Promise.all([baseReady, Promise.all(overlaysReady)]).then(([registerBase, overlays]) => {
+        if (this.disposed) return;
         registerBase();
         overlays.forEach((o) => this.attachOverlay(o));
         this._pluginReady = true;
       }).catch((err) => {
         // Only the base can reject (overlay setup failures are per layer).
         // Without it there is no geometry: the body keeps its static map.
-        this.setupFailed.add(this.layers[0].id);
+        if (this.layers[0]) this.setupFailed.add(this.layers[0].id);
         console.error('[TerrainManager] Failed to set up base imagery layer; keeping the static map:', err);
       });
     } else {
@@ -1440,7 +1523,7 @@ export class TerrainManager {
     this.tiles.addEventListener('tile-download-start', () => {
       this.requestCount++;
       // Imagery-only: the base layer's images are the geometry tiles.
-      if (this.isImageryOnly && this.layers[0]) this.layers[0].requests++;
+      if (this.isImageryOnly && !this.globeBasemap && this.layers[0]) this.layers[0].requests++;
     });
     // Attribute failures to the layer that owns them. ImageOverlayPlugin tags
     // overlay failures with the overlay; anything else is a geometry tile (the
@@ -1455,7 +1538,7 @@ export class TerrainManager {
       if (!event.tile) this.rootFailed = true;
       this.geometryFailures++;
       this.lastGeometryFailureAt = performance.now();
-      if (this.isImageryOnly && this.layers[0]) this.layers[0].failedTiles++;
+      if (this.isImageryOnly && !this.globeBasemap && this.layers[0]) this.layers[0].failedTiles++;
     });
 
     // Log tile load errors — rate-limited to avoid flooding the console.
@@ -1503,6 +1586,7 @@ export class TerrainManager {
       this.tiles.errorTarget = 2;
     }
     this.tiles.lruCache.maxBytesSize = config.maxCacheBytes ?? 512 * 1024 * 1024;
+    if (this.globeBasemap) this.tiles.lruCache.minBytesSize = this.tiles.lruCache.maxBytesSize * 0.75;
     this.tiles.downloadQueue.maxJobs = 12;
     this.tiles.parseQueue.maxJobs = 6;
 
@@ -1631,6 +1715,7 @@ export class TerrainManager {
     // plane (three.js planes 5 and 4): the main camera's own reach far beyond both.
     const group = this.tiles.group;
     group.updateMatrixWorld();
+    this.globeBasemap?.update(group.matrixWorld);
     const mv = this.mainView ??= { frustum: new THREE.Frustum(), eye: new THREE.Vector3() };
     const top = terrainNear * Math.tan(THREE.MathUtils.DEG2RAD * 0.5 * mainCam.fov);
     _viewMat.makePerspective(-top * mainCam.aspect, top * mainCam.aspect, top, -top, terrainNear, terrainFar)
@@ -2060,17 +2145,17 @@ export class TerrainManager {
     return !this.disposed && (!this.config.cubeSphere || !!this.cubeImagery);
   }
 
-  async addRuntimeImagery(config: TerrainImageryConfig, provenance: RuntimeImageryProvenance, capabilities?: WMTSCapabilitiesResult): Promise<ImageryLayerInfo> {
+  async addRuntimeImagery(config: TerrainImageryConfig, provenance: RuntimeImageryProvenance, capabilities?: WMTSCapabilitiesResult, runtimeId?: string): Promise<ImageryLayerInfo> {
     if (!this.runtimeImagerySupported) throw new Error('This surface needs a configured cube imagery base');
-    if (!this.cubeImagery && this.layers.length >= (this.isImageryOnly ? 11 : 10)) {
+    if (!this.cubeImagery && this.layers.length >= (this.isImageryOnly && !this.globeBasemap ? 11 : 10)) {
       throw new Error('The imagery stack is full. Remove a runtime layer to free a slot.');
     }
     if (!this.cubeImagery && config.latitudeConvention === 'planetocentric') {
       const shape = this.sampler.datum.referenceShape;
       if (shape.kind !== 'sphere') throw new Error('This ellipsoid overlay requires a geodetic latitude grid');
     }
-    let id: string;
-    do { id = `runtime-${++this.nextRuntimeLayer}`; } while (this.layerConfigs.has(id));
+    let id = runtimeId;
+    while (!id || this.layerConfigs.has(id)) id = `runtime-${++this.nextRuntimeLayer}`;
     const cfg = { ...config, id };
     const [info] = describeImageryLayers([cfg], this.bodyRadiusKm);
     info.role = 'overlay';
@@ -2086,7 +2171,7 @@ export class TerrainManager {
       if (this.cubeImagery) {
         await this.cubeImagery.addLayer(cfg, info, this.displayedDate(id));
       } else {
-        if (!this.overlayPlugin) this.registerOverlayPlugin(this.renderer, false);
+        if (!this.overlayPlugin) this.registerOverlayPlugin(this.renderer, !!this.globeBasemap);
         const prepared = await this.prepareOverlay(id);
         if (!prepared && this.setupFailed.has(id)) throw new Error('The imagery overlay could not be initialized');
         this.attachOverlay(prepared);
@@ -2130,6 +2215,9 @@ export class TerrainManager {
     const config = this.layerConfigs.get(id);
     return config?.type === 'wmts-capabilities' ? config.url : null;
   }
+
+  get hasImageryLayers(): boolean { return this.layers.length > 0; }
+  get hasVisibleImageryLayers(): boolean { return this.layers.some(layer => layer.visible && layer.opacity > 0); }
 
   /** The imagery stack, bottom → top, with each layer's current load health. */
   get imageryLayers(): ImageryLayerInfo[] {
@@ -2236,8 +2324,17 @@ export class TerrainManager {
     }
     const layer = this.layer(id);
     if (!layer || (layer.role === 'base' && this.isImageryOnly)) return false;
+    const previous = layer.opacity;
     layer.opacity = clampOpacity(opacity);
     this.refreshIllumination();
+    if (this.globeBasemap && layer.visible && previous !== layer.opacity) {
+      if (layer.opacity === 0) {
+        this.overlayGeneration.set(id, (this.overlayGeneration.get(id) ?? 0) + 1);
+        this.detachOverlay(id);
+      } else if (previous === 0) {
+        void this.prepareOverlay(id).then(prepared => this.attachOverlay(prepared));
+      }
+    }
     const overlay = this.activeOverlays.get(id);
     if (overlay) (overlay as unknown as OverlayInternals).opacity = layer.opacity;
     return true;
@@ -2485,7 +2582,7 @@ export class TerrainManager {
    * Overlay failures never count here — the layers beneath them still render.
    */
   hasStreamFailed(now = performance.now()): boolean {
-    if (this.isImageryOnly && this.layers[0] && this.setupFailed.has(this.layers[0].id)) return true;
+    if (this.isImageryOnly && !this.globeBasemap && this.layers[0] && this.setupFailed.has(this.layers[0].id)) return true;
     // A hole in the coarsest surface (one of two level-0 imagery tiles, say)
     // never fills: nothing else covers that part of the globe.
     if (this.coverageTiles().some((t) => t.internal?.loadingState === FAILED)) return true;
@@ -2740,7 +2837,8 @@ export class TerrainManager {
     if (!prepared || this.disposed || !this.overlayPlugin) return;
     const { id, overlay, generation } = prepared;
     const layer = this.layer(id);
-    if (!layer?.visible || this.overlayGeneration.get(id) !== generation || this.activeOverlays.has(id)) return;
+    if (!layer?.visible || (this.globeBasemap && layer.opacity === 0)
+      || this.overlayGeneration.get(id) !== generation || this.activeOverlays.has(id)) return;
     if (this.activeOverlays.size >= 10) {
       // ImageOverlayPlugin's shader composites at most ten layers.
       this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most 10 imagery layers can be shown at once; "${layer.name}" stays off.`);
@@ -3330,7 +3428,8 @@ export class TerrainManager {
     const asIs = this.asIs;
     const solar = this.solarMaterialUniforms;
     const lunarMatte = this.lunarMatte;
-    const cacheKey = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarMatte ? '_lunar_matte' : '');
+    const globeBasemap = this.globeBasemap;
+    const cacheKey = (globeBasemap ? '_globe_basemap' : '') + (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarMatte ? '_lunar_matte' : '');
 
     scene.traverse((child) => {
       if (!isMesh(child) || !child.material) return;
@@ -3385,6 +3484,7 @@ export class TerrainManager {
           if (hasOverlayWrap && overlayOnBeforeCompile) {
             (overlayOnBeforeCompile as (s: typeof shader, r: typeof renderer) => void)(shader, renderer);
           }
+          globeBasemap?.apply(shader);
           injectOverlayAsIsIntoShader(shader);
           injectAsIsDisplayIntoShader(shader, asIs, lunarMatte);
           if (solar) injectSolarShadowIntoShader(shader, solar);
@@ -3429,6 +3529,7 @@ export class TerrainManager {
         const prevOBC = (mat as any).onBeforeCompile;
         (mat as any).onBeforeCompile = (shader: any) => {
           prevOBC?.(shader);
+          globeBasemap?.apply(shader);
           injectOverlayAsIsIntoShader(shader);
           injectAsIsDisplayIntoShader(shader, asIs, lunarMatte);
           if (solar) injectSolarShadowIntoShader(shader, solar);

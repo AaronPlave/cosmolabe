@@ -495,7 +495,7 @@ export class RuntimeImagery {
 
   async discover(body: string, source: ImageryDiscovery, options: ImageryDiscoveryOptions & { signal?: AbortSignal } = {}): Promise<ImageryDiscoveryPage> {
     const target = this.target(body);
-    if (!target) throw new Error('Select a body with a streamed surface');
+    if (!target) throw new Error('Select a globe with a supported reference surface or a streamed surface');
     const signal = this.signal(options.signal);
     signal.throwIfAborted();
     const offset = options.offset ?? 0, limit = options.limit ?? LIMIT;
@@ -595,7 +595,7 @@ export class RuntimeImagery {
 
   async add(body: string, selection: ImagerySelection, cancellation?: AbortSignal): Promise<ImageryLayerInfo> {
     const target = this.target(body);
-    if (!target) throw new Error('Select a body with a streamed surface');
+    if (!target) throw new Error('Select a globe with a supported reference surface or a streamed surface');
     if (this.adding.has(body) || this.adding.size >= MAX_DOCUMENTS) throw new Error('An imagery layer is already being validated. Try again when it finishes.');
     const signal = this.signal(cancellation);
     signal.throwIfAborted();

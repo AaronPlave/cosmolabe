@@ -87,15 +87,15 @@
     const target = bodyName ?? vs.selectedBodyName;
     if (!r || !target) return null;
     let bm = r.getBodyMesh(target);
-    if (!bodyName && bm && bm.imageryLayers.length === 0 && !bm.runtimeImageryTarget && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
-    if (!bm || (!bm.runtimeImageryTarget && bm.imageryLayers.length === 0)) return null;
+    if (!bodyName && bm && bm.imageryLayers.length === 0 && !bm.canAddRuntimeImagery && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
+    if (!bm || (!bm.canAddRuntimeImagery && bm.imageryLayers.length === 0)) return null;
     return {
       body: bm.body.name,
       frame: bm.bodyFixedFrame,
       layers: bm.imageryLayers,
       state: bm.surfaceTransitionState,
       activeLimit: bm.activeImageryLayerLimit,
-      canAdd: !!bm.runtimeImageryTarget,
+      canAdd: !!bm.canAddRuntimeImagery,
     };
   });
 
