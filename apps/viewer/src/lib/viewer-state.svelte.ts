@@ -338,8 +338,16 @@ export function closeBodyInfo() {
   vs.bodyInfoOpen = false;
   if (shell.activeSheet === 'info') shell.activeSheet = null;
 }
+/** The active tool owns the compact sheet. Otherwise prefer a pinned probe readout. */
+export function effectiveCompactSheet() {
+  if (shell.activeSheet !== null) return shell.activeSheet;
+  if (vs.probePin && !isMinimized('probe')) return 'probe';
+  if (vs.bodyInfoOpen && !isMinimized('info')) return 'info';
+  return null;
+}
+
 export function bodyInfoVisible() {
-  return vs.bodyInfoOpen && !isMinimized('info') && (shell.layout !== 'compact' || shell.activeSheet === 'info');
+  return vs.bodyInfoOpen && !isMinimized('info') && (shell.layout !== 'compact' || effectiveCompactSheet() === 'info');
 }
 export function toggleBodyInfo() {
   if (bodyInfoVisible()) closeBodyInfo();

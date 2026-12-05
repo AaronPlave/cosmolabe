@@ -52,6 +52,37 @@ try {
       await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: point.x, y: point.y}, {x: point.x + 40, y: point.y}]});
       await cdp.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
       assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), 'Moon');
+
+      // Chrome's touchEnd with a contact releases just that contact.
+      const before = await page.evaluate(() => {
+        window.touchReleases = [];
+        window.addEventListener('pointerup', event => {
+          if (event.pointerType === 'touch') window.touchReleases.push(event.clientX);
+        }, true);
+        return window.clicks.length;
+      });
+      const pinch = [{...point, id: 1}, {x: point.x + 40, y: point.y, id: 2}];
+      for (const first of [0, 1]) {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: pinch});
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: [pinch[first]]});
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        const released = await page.evaluate(() => window.touchReleases.splice(0));
+        assert.deepEqual(released, [pinch[first].x, pinch[1 - first].x]);
+        assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), 'Moon');
+        assert.equal(await page.evaluate(() => window.clicks.length), before);
+      }
+
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: pinch});
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [
+        {...pinch[0], x: pinch[0].x - 20}, {...pinch[1], x: pinch[1].x + 20},
+      ]});
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+      assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), 'Moon');
+      assert.equal(await page.evaluate(() => window.clicks.length), before);
+      await page.touchscreen.tap(point.x, point.y);
+      assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), 'Mars');
+      assert.equal(await page.evaluate(() => window.clicks.length), before + 1);
+      await page.evaluate(() => window.s.selectBody('Moon'));
     }
     await page.evaluate(() => window.s.openBodyInfo());
     assert.equal(await page.getByLabel('Body info', {exact: true}).getAttribute('aria-pressed'), 'true');
@@ -89,7 +120,18 @@ try {
       await page.getByLabel('Body info', {exact: true}).click();
       await page.getByLabel('Close Mars', {exact: true}).waitFor({state: 'visible'});
     }
-    await page.getByLabel('Close Mars', {exact: true}).click();
+    if (!touch) {
+      await page.setViewportSize({width: 390, height: 844});
+      await page.locator('.compact-dock').waitFor({state: 'visible'});
+      await page.getByLabel('Close Mars', {exact: true}).waitFor({state: 'visible'});
+      const info = page.getByLabel('Body info', {exact: true});
+      assert.equal(await info.getAttribute('aria-pressed'), 'true');
+      await info.click();
+      await page.getByLabel('Close Mars', {exact: true}).waitFor({state: 'hidden'});
+      assert.equal(await info.getAttribute('aria-pressed'), 'false');
+    } else {
+      await page.getByLabel('Close Mars', {exact: true}).click();
+    }
     assert.equal(await page.evaluate(() => window.s.vs.selectedBodyName), 'Mars');
     await page.evaluate(() => window.s.selectBody('Moon'));
     assert.equal(await page.getByLabel('Close Moon', {exact: true}).count(), 0);

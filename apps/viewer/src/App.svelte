@@ -23,9 +23,9 @@
   import TimelineDock from './components/shell/TimelineDock.svelte';
   import KeyboardHelp from './components/shell/KeyboardHelp.svelte';
   import ProbePanel from './components/ProbePanel.svelte';
-  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
+  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
-    shell, toggleTool, closeTool, watchLayout, isMinimized,
+    shell, toggleTool, closeTool, watchLayout,
     reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
     isToolOpen, openTool, setLayout, COMPACT_MAX_WIDTH, enableTool,
   } from './lib/shell.svelte';
@@ -108,19 +108,7 @@
     return `${railOverride} --size-bottom-chrome: ${shell.chromeBottom}px; --size-dock-base: ${dockBase}px`;
   });
 
-  /**
-   * Which panel the compact layout shows, when no tool has claimed the sheet.
-   *
-   * The selection-driven panels do not open through the rail, so they fall back
-   * into the sheet rather than competing for it: whatever the user last did —
-   * opened a tool, probed a point, selected a body — is what is on screen.
-   */
-  const fallbackSheet = $derived.by(() => {
-    if (shell.activeSheet != null) return null;
-    if (vs.probePin && !isMinimized('probe')) return 'probe';
-    if (vs.bodyInfoOpen && !isMinimized('info')) return 'info';
-    return null;
-  });
+  const compactSheet = $derived(effectiveCompactSheet());
 
   /**
    * One condition for the whole load, so there is one loading screen rather than
@@ -766,10 +754,10 @@
       {#if compact}
         <PanelDock side="sheet">
           <ToolPanels dock="all" />
-          {#if shell.activeSheet === 'info' || fallbackSheet === 'info'}
+          {#if compactSheet === 'info'}
             <BodyInfoPanel />
           {/if}
-          {#if shell.activeSheet === 'probe' || fallbackSheet === 'probe'}
+          {#if compactSheet === 'probe'}
             <ProbePanel />
           {/if}
         </PanelDock>

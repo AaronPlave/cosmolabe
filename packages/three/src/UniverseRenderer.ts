@@ -1430,7 +1430,7 @@ export class UniverseRenderer {
         isPinned: (name) => name === this._selectedBodyName,
         selectionActive: !!this._selectedBodyName,
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
-        hoveredName: this._hoveredBody,
+        hoveredName: this.effectiveHoveredBody(),
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
         anchorVisibility,
       });
@@ -5557,9 +5557,9 @@ export class UniverseRenderer {
   };
 
   private _onPickLostCapture = (event: PointerEvent): void => {
-    // Normal capture release follows pointerup. An earlier loss cancels the press.
+    // Losing capture cancels the press. The window still tracks the contact
+    // until its release or cancellation so it can never arm another tap.
     if (!this._activePickPointers.has(event.pointerId)) return;
-    this._activePickPointers.delete(event.pointerId);
     if (this._pickPress) this._pickPress.dragged = true;
     this._tapCandidate = null;
     this._doubleClickValid = false;
@@ -5662,9 +5662,10 @@ export class UniverseRenderer {
   private _onTouchPointerDown = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
     this._doubleClickValid = false;
-    this._tapCandidate = this._tapCandidate
-      ? null
-      : { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
+    // Capture already registered this pointer and invalidated the candidate
+    // if another contact is down. Only a new, single-contact press can arm it.
+    if (this._activePickPointers.size !== 1) return;
+    this._tapCandidate = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
   };
 
   /**
@@ -5687,8 +5688,8 @@ export class UniverseRenderer {
     this._lastTapMs = performance.now();
     this._trackTapCandidate(event);
     const candidate = this._tapCandidate;
+    if (!candidate || candidate.id !== event.pointerId) return;
     this._tapCandidate = null;
-    if (!candidate) return;
 
     if (performance.now() - candidate.t > UniverseRenderer._tapMaxMs) return; // a press, not a tap
 
@@ -5922,13 +5923,18 @@ export class UniverseRenderer {
     this.setGeographicHover(hit?.kind === 'geographic-feature' ? { layerId: hit.layerId, featureId: hit.featureId, bodyName: hit.bodyName } : null);
   }
 
-  /**
-   * Apply the hover highlight: emphasize the hovered body's trajectory line(s)
-   * via opacity (and its label), with every other line at the reduced rest
-   * opacity so the hovered one stands out. Single-slot — one body at a time.
-   * Public hosts can also drive this via `setHoveredBody`.
-   */
+  private effectiveHoveredBody(): string | null {
+    return this._programmaticHoveredBody ?? this._hoveredBody ?? null;
+  }
+
+  private emitHoverChange(previous: string | null): void {
+    const bodyName = this.effectiveHoveredBody();
+    if (bodyName !== previous) this.events.emit('body:hovered', { bodyName });
+  }
+
+  /** Apply pointer hover while preserving selection and programmatic emphasis. */
   private _applyHover(next: string | null): void {
+    const previous = this.effectiveHoveredBody();
     this._hoveredBody = next;
 
     // A body's trajectory may be split into `${name}__arc{i}` lines, so match on
@@ -5940,7 +5946,7 @@ export class UniverseRenderer {
 
     this.labelManager?.setLabelHighlighted(next);
     this.renderer.domElement.style.cursor = next ? 'pointer' : '';
-    this.events.emit('body:hovered', { bodyName: next });
+    this.emitHoverChange(previous);
   }
 
   /** Persistent user selection, independent of host pins and pointer hover. */
@@ -5959,12 +5965,14 @@ export class UniverseRenderer {
   }
 
   /**
-   * Programmatically set the hovered/highlighted body (e.g. from a body-list or
-   * context-menu hover in the host app). Pass null to clear.
+   * Programmatic hover takes precedence in glyph readouts and body:hovered.
+   * It survives pointer hover cleanup. Pass null to hand hover back to the pointer.
    */
   setHoveredBody(name: string | null): void {
+    const previous = this.effectiveHoveredBody();
     this._programmaticHoveredBody = name;
     this.refreshBodyEmphasis();
+    this.emitHoverChange(previous);
   }
 
   private renderLoop = (): void => {

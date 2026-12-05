@@ -181,10 +181,15 @@ describe('independent body emphasis owners', () => {
     pointer._applyHover(null);
     expect(lines.get('Earth')!.setEmphasis).toHaveBeenLastCalledWith('rest');
     expect(lines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    const listener = vi.mocked(renderer.events.emit);
+    listener.mockClear();
     renderer.setHoveredBody('Earth');
+    pointer._applyHover('Mars');
     pointer._applyHover(null);
+    expect(listener.mock.calls).toEqual([['body:hovered', {bodyName: 'Earth'}]]);
     expect(lines.get('Earth')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
     renderer.setHoveredBody(null);
+    expect(listener).toHaveBeenLastCalledWith('body:hovered', {bodyName: null});
     renderer.setSelectedBody(null);
     for (const line of lines.values()) expect(line.setEmphasis).toHaveBeenLastCalledWith('rest');
   });

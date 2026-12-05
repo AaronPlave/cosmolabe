@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { vs, selectBody, openBodyInfo, closeBodyInfo } from '../viewer-state.svelte';
-import { shell, setLayout } from '../shell.svelte';
+import { vs, selectBody, openBodyInfo, closeBodyInfo, bodyInfoVisible, effectiveCompactSheet, toggleBodyInfo } from '../viewer-state.svelte';
+import { shell, setLayout, minimizePanel } from '../shell.svelte';
 
 beforeEach(() => { closeBodyInfo(); selectBody(null); vs.trackedBodyName = 'Moon'; });
 describe('explicit body inspection', () => {
@@ -28,9 +28,7 @@ describe('explicit body inspection', () => {
   });
 });
 
-it('restores minimized and compact-stowed inspection and releases its active sheet on close', async () => {
-  const { toggleBodyInfo, bodyInfoVisible } = await import('../viewer-state.svelte');
-  const { minimizePanel } = await import('../shell.svelte');
+it('restores minimized and compact-stowed inspection and releases its active sheet on close', () => {
   setLayout('compact');
   openBodyInfo('Mars');
   selectBody(null);
@@ -47,4 +45,16 @@ it('restores minimized and compact-stowed inspection and releases its active she
   toggleBodyInfo();
   expect(shell.activeSheet).toBeNull();
   expect(vs.bodyInfoOpen).toBe(false);
+});
+
+it('uses the compact fallback for an inspector opened before resizing', () => {
+  setLayout('desktop');
+  openBodyInfo('Mars');
+  setLayout('compact');
+  expect(shell.activeSheet).toBeNull();
+  expect(effectiveCompactSheet()).toBe('info');
+  expect(bodyInfoVisible()).toBe(true);
+  toggleBodyInfo();
+  expect(effectiveCompactSheet()).toBeNull();
+  expect(vs.selectedBodyName).toBe('Mars');
 });
