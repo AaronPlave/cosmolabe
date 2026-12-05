@@ -23,8 +23,8 @@ vi.mock('@cosmolabe/three', async (importOriginal) => {
     plugins: any[] = [];
     use = vi.fn((plugin: any) => this.plugins.push(plugin));
     getBodyMesh = vi.fn(() => ({}));
-    assets!: () => void;
-    waitForInitialAssets = vi.fn(() => new Promise<void>((resolve) => (this.assets = resolve)));
+    assets!: (summary?: unknown) => void;
+    waitForInitialAssets = vi.fn(() => new Promise<unknown>((resolve) => (this.assets = resolve)));
     listeners: ((et: number) => void)[] = [];
     timeController = {
       et: 0, rate: 0,
@@ -248,15 +248,39 @@ describe('Home hero', () => {
     expect(ready).toHaveBeenCalledOnce();
   });
 
-  it('leaves the plain home screen when the asset cannot be loaded', async () => {
+  // These two leave the backdrop marked unavailable for the session, so each
+  // takes a fresh copy of the module.
+  it('leaves the plain home screen, and does not retry, when the ephemeris cannot be loaded', async () => {
+    vi.resetModules();
+    const fresh = await import('../hero');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fetchMock.mockImplementation(async () => ({ ok: false, status: 404, statusText: 'Not Found' }));
     const ready = vi.fn();
-    startHero(canvas(), ready);
+    fresh.startHero(canvas(), ready);
     await flush();
     expect(instances).toHaveLength(0);
     expect(ready).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalled();
+    fresh.startHero(canvas(), ready);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it('gives the canvas back, unshown, when a texture fails', async () => {
+    vi.resetModules();
+    const fresh = await import('../hero');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ready = vi.fn();
+    fresh.startHero(canvas(), ready);
+    await flush();
+    const hero = instances[0];
+    hero.assets({ failures: [{ url: 'dione-2048.jpg' }], timedOut: false });
+    await flush();
+    expect(ready).not.toHaveBeenCalled();
+    expect(hero.dispose).toHaveBeenCalledOnce();
+    fresh.startHero(canvas(), ready);
+    await flush();
+    expect(instances).toHaveLength(1);
     warn.mockRestore();
   });
 });

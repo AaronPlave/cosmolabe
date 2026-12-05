@@ -80,10 +80,13 @@ export interface HeroInfo {
 /** Where the look direction lands, as a fraction of the viewport, and the zoom, for each shape of it. */
 function framing(width: number, height: number): { x: number; y: number; zoom: number } {
   const aspect = width / height;
-  // A phone: the planet above the title, the moon coming off it to the left.
+  // A phone: the planet's corner above the title, the moon falling behind the copy.
   if (aspect < 0.8) return { x: 0.62, y: 0.17, zoom: 0.5 };
   // Tablets and narrow windows.
   if (aspect < 1.45) return { x: 0.74, y: 0.36, zoom: 0.8 };
+  // A small landscape window: the copy column takes more of it, so the planet
+  // moves further right and the view widens.
+  if (width < 1280) return { x: 0.8, y: 0.47, zoom: 0.8 };
   return { x: 0.74, y: 0.47, zoom: 1 };
 }
 
@@ -223,6 +226,8 @@ let generation = 0;
 /** The generation whose asset fetch is still in flight, or 0. */
 let pending = 0;
 let paused = false;
+/** Its assets failed this session: keep the plain home screen, and do not keep retrying. */
+let unavailable = false;
 
 function reducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -241,7 +246,7 @@ function shouldAnimate(): boolean {
  * background.
  */
 export function startHero(canvas: HTMLCanvasElement, onReady: (info: HeroInfo) => void): void {
-  if (hero || pending) return;
+  if (hero || pending || unavailable) return;
   const mine = ++generation;
   pending = mine;
   const url = new URL(`${import.meta.env.BASE_URL}hero/encounter.json`, location.href).href;
@@ -258,6 +263,7 @@ export function startHero(canvas: HTMLCanvasElement, onReady: (info: HeroInfo) =
     .catch((err) => {
       if (mine !== generation) return;
       pending = 0;
+      unavailable = true;
       console.warn('[Cosmolabe] Home backdrop unavailable:', err);
     });
 }
@@ -362,8 +368,15 @@ function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: (info: 
   // Draw (unless hidden) until the assets are in, whatever the motion
   // setting: a still frame has to be drawn with its textures.
   sync();
-  void renderer.waitForInitialAssets().then(() => {
+  void renderer.waitForInitialAssets().then((summary) => {
     if (hero?.renderer !== renderer) return;
+    // A missing map would show a blank moon: better the plain home screen.
+    if (summary?.failures?.length || summary?.timedOut) {
+      console.warn('[Cosmolabe] Home backdrop unavailable: assets failed to load', summary.failures);
+      unavailable = true;
+      stopHero();
+      return;
+    }
     ready = true;
     sync();
     onReady({ title: encounter.title });

@@ -68,6 +68,8 @@ the rings are always nearly edge-on. Composition and ring shadow therefore
 decided it. Four candidates were rendered in the real viewer, all with the
 same framing, before any tuning:
 
+![Candidates, rows top to bottom: Dione 2015, Dione 2005, Dione 2011, Rhea 2005](images/issue-421/candidates.jpg)
+
 | Candidate | What it shows | Verdict |
 |---|---|---|
 | **Dione D-5, 2015-08-17 (inbound)** | Dione comes clear of Saturn's limb and swells toward the empty lower right. The Sun is 25° above the rings, giving a broad ring shadow; phase is 26–34°. Tethys and Enceladus are in frame | **Chosen.** The motion runs away from the copy, the opening is a reveal, the approach arrives, and it was Cassini's last Dione flyby |
@@ -137,7 +139,9 @@ and the scene's origin is Dione instead of Saturn.
 
 The home actions do not wait on any of this. The asset is fetched only after the
 home screen is up, and the screen stays usable and opaque until the backdrop
-has drawn. If the asset fails, the plain home screen stays.
+has drawn. If the ephemeris or any map or star file fails to load (or the
+initial-asset deadline passes), the backdrop is released without being shown
+and is not retried for the session; the plain home screen stays.
 
 ## Lifecycle
 
