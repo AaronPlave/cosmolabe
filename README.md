@@ -1,17 +1,16 @@
 # Cosmolabe
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Node.js: 20+](https://img.shields.io/badge/node-20%2B-brightgreen)](https://nodejs.org/)
+[![Node.js: 24+](https://img.shields.io/badge/node-24%2B-brightgreen)](https://nodejs.org/)
 
-**An interactive 3D viewer for spacecraft missions, built for the browser.**
-Explore trajectories, instrument fields of view, planetary surfaces and mission
-events; move through mission time and inspect eclipses or close approaches in 3D
-and on a shared timeline. Cosmolabe loads SPICE kernels, TLEs and sampled trajectory
-data through JSON catalogs, with a standalone viewer and reusable TypeScript libraries.
+**Open-source spacecraft mission visualization and spatial analysis for the browser.**
+Explore trajectories, instrument geometry, observations and planetary surfaces
+on a shared mission clock. Use the hosted viewer, embed the same workspace in a
+mission application, or build on the TypeScript libraries.
 
 **[Try the viewer](https://aaronplave.com/cosmolabe/)** ·
-**[Get started](#getting-started)** · **[Catalog format](docs/catalog-format.md)** ·
-**[Architecture](#architecture-and-embedding)**
+**[Capabilities](CAPABILITIES.md)** · **[Viewer guide](docs/viewer-overview.md)** ·
+**[Embed Cosmolabe](docs/embedding.md)**
 
 <a href="https://pub-45f254f8b4eb457cbb976eef69d77878.r2.dev/showcase/readme/clipper-a1822b324dc14e3c/index.html"><img src="docs/img/mission-flyby.png" width="640" alt="Play the Europa Clipper flyby: instrument cones, a rendered wide-angle instrument view and Jupiter emerging behind Europa"></a>
 
@@ -24,18 +23,17 @@ illustrative and target-facing, without CK attitude coverage.*
 
 ## What you can do
 
-- **Explore a mission:** load an example or your own catalog; follow spacecraft
-  and planets, and inspect trajectories, instruments and terrain.
-- **Find and visualize events:** search for closest approaches, eclipses,
-  occultations and distance windows. Explore results in 3D, with event intervals and geometry plots on the timeline.
-- **Measure geometry:** distances, directions and angles between spacecraft,
-  bodies and chosen locations.
-- **Share and automate views:** [share supported viewer states](docs/view-state.md),
-  [script camera and time changes](docs/scripting.md), or drive the renderer from a host application.
+- **Replay a mission.** Follow a spacecraft, inspect its instruments and scrub
+  activities or browse archived exposures in the Cassini example.
+- **Analyze geometry.** Find encounters and eclipses, compare timeline profiles,
+  and measure distances, angles and supported surface clearances.
+- **Inspect a site.** Explore Moon and Mars terrain, add supported external
+  imagery, or combine places and editable geographic layers with science products.
+- **Share or integrate the view.** Copy a view link, script a replay, or supply
+  mission state and activities from a host application.
 
-Select a spacecraft or body to inspect or follow it. Tools open in movable panels,
-while the bottom timeline shows time, event windows and geometry plots.
-See [workflow details and data requirements](docs/viewer-overview.md#workflows).
+See [Capabilities](CAPABILITIES.md) for which workflows need a specific renderer,
+catalog, kernel or dataset.
 
 ## Getting started
 
@@ -66,9 +64,10 @@ See [asset prerequisites](docs/viewer-overview.md#local-setup-and-assets) and
 | Example | Explore |
 | --- | --- |
 | Europa Clipper | Europa encounters, spacecraft model and instrument FOVs |
-| Cassini Saturn Tour | Saturn orbit insertion, Titan and Enceladus encounters |
+| Cassini at Saturn | Saturn orbit insertion and 299 archived camera exposures |
 | LRO at the Moon | Lunar orbit, terrain and imagery |
-| ISS | Satellite propagation without SPICE |
+| Earth from Orbit | NASA daily imagery with the ISS in orbit |
+| MoonFall at Shackleton | Fictional lunar surface operations and south-pole science |
 | Psyche | An interplanetary cruise trajectory |
 | Earth–Moon Scripted Tour | Scripted camera, time and display changes |
 
@@ -78,30 +77,10 @@ Browse the [12 public experiences](apps/viewer/test-catalogs/index.json),
 
 ## Gallery
 
-| LRO — lunar terrain and imagery | Cassini — Saturn orbit insertion |
-| --- | --- |
-| [![Oblique crater relief beneath LRO's orbit](docs/img/mission-lro.jpg)](docs/img/mission-lro.jpg) | [![Saturn rings and Cassini's trajectory](docs/img/mission-cassini.jpg)](docs/img/mission-cassini.jpg) |
-| **Clipper — instrument FOV** | **Measurements — Clipper to Europa** |
-| [![Europa Clipper, Europa, Jupiter and an EIS field of view](docs/img/mission-clipper.jpg)](docs/img/mission-clipper.jpg) | [![Clipper to Europa distance and Measurements panel](docs/img/mission-measurements.png)](docs/img/mission-measurements.png) |
-
-**Event Finder — closest approach and distance profiles**
-
-[![Cassini closest approach, distance windows and range-rate plots on the timeline](docs/img/mission-events.png)](docs/img/mission-events.png)
-
-<details>
-<summary>Experimental Mars surface</summary>
-
-<img src="docs/img/mission-mars.jpg" width="480" alt="Ingenuity over Jezero terrain in the experimental Mars surface viewer">
-
-Ingenuity at Jezero; requires a locally generated fused terrain product.
-
-[Plan surface data fidelity and estimate storage offline](docs/surface-data-plans.md)
-with versioned planetary GeoJSON plans, independent imagery/elevation targets and
-local source metadata.
-
-</details>
-
-[Capture recipes, the scripted Moon tour and video recreation](docs/readme-media.md).
+See the [viewer gallery](docs/gallery.md) for real captures of planetary terrain,
+science layers, Earth imagery and mission analysis. The
+[capture guide](docs/readme-media.md) records how the original README graphics
+and flyby were produced.
 
 ## Architecture and embedding
 
@@ -116,7 +95,7 @@ and a renderer; core and control have no rendering or DOM dependencies.
 | --- | --- |
 | Mission data and host control | [Core](packages/core/README.md), [Control](packages/control/README.md) |
 | Rendering | [Three.js](packages/three/README.md), [Cesium](packages/cesium/README.md), [Cesium adapter](packages/cesium-adapter/README.md) |
-| Geometry and formats | [CSPICE WASM](packages/cspice-wasm/README.md), [Interop](packages/interop/README.md) |
+| Geometry and formats | [Frames](packages/frames/README.md), [CSPICE WASM](packages/cspice-wasm/README.md), [Interop](packages/interop/README.md) |
 
 Catalogs support a subset of Cosmographia definitions plus Cosmolabe extensions;
 CCSDS format support is scoped to the implementations in Interop.

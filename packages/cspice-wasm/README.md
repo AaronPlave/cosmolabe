@@ -4,6 +4,11 @@ A typed, promise-based API over CSPICE compiled to WebAssembly. It runs the SPIC
 toolkit either in-process or in a Web Worker so the renderer and geometry layers
 can query ephemerides, frames, and geometry events off the main thread. Core layer.
 
+The runtime is based on NAIF N0067. This guide covers the low-level WASM
+bindings and reproducible build. Viewer and host code generally use the typed
+[frames layer](../frames/README.md); catalog selection and hosted data are
+documented in the [viewer guide](../../docs/viewer-overview.md).
+
 ## Public API
 
 Engine factories:

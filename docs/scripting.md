@@ -660,7 +660,7 @@ The `ViewerControl` boundary omits raw imagery resource locations and place sour
 
 ### Session imagery
 
-Open **Imagery → Add imagery** on a body with a streamed surface. Connect to a WMTS service and search the listed products by name or description. The dialog selects a supported grid and raster format by default. Choose a date policy for layers that advertise daily dates. The viewer checks one sample tile for browser access, decoding and grid dimensions before adding the layer. The same controls manage catalog and session overlays.
+Open **Imagery → Add imagery** on a body with a streamed surface. Browse an installed imagery provider or connect to a custom WMTS service and search its products. Select an advertised grid and raster format. See the [provider guide](trek-imagery-providers.md) for body, frame and browser-access limits. Choose a date policy for layers that advertise daily dates. The viewer checks one sample tile for browser access, decoding and grid dimensions before adding the layer. The same controls manage catalog and session overlays.
 
 ```js
 const source = { kind: 'wmts', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml' };
@@ -681,7 +681,7 @@ WMTS discovery lists advertised planetary products before their registration is 
 
 Custom XYZ and TMS templates take explicit body, projection, latitude convention, level count and tile size. A planetary `geographic` grid uses angular coordinates in that body's fixed frame. TMS templates use south-origin rows. Web Mercator applies to Earth. Set `minZoom` to the first available source zoom for a regional product and provide its coverage as `bounds: [west, south, east, north]`. The sample tile comes from that zoom and coverage.
 
-Runtime overlays use the body's existing streamed terrain or imagery-only surface. Bare textured globes need a configured streamed baseline first ([#401](https://github.com/AaronPlave/cosmolabe/issues/401)). Cube stacks can store more than four layers and compose up to four at once, including their configured base. An addition at capacity starts with visibility off. Disable an active overlay before enabling it. The imagery panel offers that choice when enabling a layer at capacity. The ellipsoid overlay on an oblate body requires geodetic latitude. Runtime IDs are scoped to the body and scene. Reloading the scene clears runtime layers, and snapshots omit them. The typed methods are shared by embedding and Ask, and `.cosmo` scripts can use `addImagery <body> <quoted JSON>` and `removeImagery <body> <layer ID>`.
+Runtime overlays use the body's existing streamed terrain or imagery-only surface. Bare textured globes need a configured streamed baseline first ([#407](https://github.com/AaronPlave/cosmolabe/issues/407)). Cube stacks can store more than four layers and compose up to four at once, including their configured base. An addition at capacity starts with visibility off. Disable an active overlay before enabling it. The imagery panel offers that choice when enabling a layer at capacity. The ellipsoid overlay on an oblate body requires geodetic latitude. Runtime IDs are scoped to the body and scene. Reloading the scene clears runtime layers, and snapshots omit them. Embeds call the same typed methods and can opt into [trusted provider registration](embedding.md#host-imagery-providers). Ask exposes only registered, permitted operations, and `.cosmo` scripts can use `addImagery <body> <quoted JSON>` and `removeImagery <body> <layer ID>`.
 
 ## Mission activities
 
