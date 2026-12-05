@@ -1,3 +1,4 @@
+import { installPlanetocentricOverlayProjection } from './PlanetocentricOverlay.js';
 import { applyGraticuleToScene, type GraticuleUniforms } from './GraticuleShader.js';
 import { capabilitiesGrid } from './VirtualCubeImagery.js';
 import { sourceTileAllowed, type SourceMatrix } from './surface/ProjectedImagery.js';
@@ -447,6 +448,51 @@ class GlobeBasemap {
       if (map.matrixAutoUpdate) map.updateMatrix();
       this.mapTransform.value.copy(map.matrix);
     }
+  }
+
+  makeMaterial(mesh: THREE.Mesh, scene: THREE.Object3D): THREE.MeshStandardMaterial {
+    const material = this.base.material.clone();
+    // The globe owns the source maps. Tile disposal releases the material and
+    // the tileset's local pixel, while the original textures remain resident.
+    material.map = null;
+    scene.updateWorldMatrix(true, true);
+    const bodyFromMesh = mesh.matrixWorld.clone();
+    if (scene.parent) bodyFromMesh.premultiply(scene.parent.matrixWorld.clone().invert());
+    const vertices = mesh.geometry.getAttribute('position');
+    const point = new THREE.Vector3();
+    const inverseRadii = this.inverseRadii.value;
+    const uv = new Float32Array(2 * vertices.count);
+    mesh.geometry.computeBoundingBox();
+    const anchor = mesh.geometry.boundingBox!.getCenter(point).applyMatrix4(bodyFromMesh).multiply(inverseRadii);
+    const centerU = 0.5 + Math.atan2(anchor.y, anchor.x) / (2 * Math.PI);
+    for (let i = 0; i < vertices.count; i++) {
+      point.fromBufferAttribute(vertices, i).applyMatrix4(bodyFromMesh).multiply(inverseRadii);
+      const horizontal = Math.hypot(point.x, point.y);
+      const u = horizontal < 1e-10 ? centerU : 0.5 + Math.atan2(point.y, point.x) / (2 * Math.PI);
+      uv[2 * i] = u - Math.round(u - centerU);
+      uv[2 * i + 1] = 0.5 + Math.atan2(point.z, horizontal) / Math.PI;
+    }
+    mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    // Texture loads can complete while a host is adding imagery.
+    const beforeRender = mesh.onBeforeRender;
+    mesh.onBeforeRender = (...args) => {
+      beforeRender.apply(mesh, args);
+      const source = this.base.material;
+      if (material.normalMap !== source.normalMap || material.bumpMap !== source.bumpMap) {
+        material.normalMap = source.normalMap;
+        material.bumpMap = source.bumpMap;
+        material.needsUpdate = true;
+      }
+      material.normalScale.copy(source.normalScale);
+      material.bumpScale = source.bumpScale;
+    };
+    return material;
+  }
+
+  get programKey(): string { return this.base.material.customProgramCacheKey(); }
+
+  applyLighting(shader: Parameters<THREE.Material['onBeforeCompile']>[0], renderer: THREE.WebGLRenderer): void {
+    this.base.material.onBeforeCompile(shader, renderer);
   }
 
   apply(shader: Parameters<THREE.Material['onBeforeCompile']>[0]): void {
@@ -1052,7 +1098,7 @@ export class TerrainManager {
   /** Overlays currently in the plugin, by layer id. Switched-off layers have none and request nothing. */
   private readonly activeOverlays = new Map<string, ImageryOverlay>();
   private readonly overlayLayerIds = new WeakMap<object, string>();
-  private readonly planetocentricOverlays = new WeakSet<ImageryOverlay>();
+  private readonly planetocentricOverlays = new WeakSet<object>();
   /** Bumped on every enable/disable so a slow setup cannot attach a stale overlay. */
   private readonly overlayGeneration = new Map<string, number>();
   /** Layers whose source could not be set up (capabilities fetch, init). */
@@ -2705,48 +2751,8 @@ export class TerrainManager {
       });
       updateLayers(tile);
     };
-    if (this.globeBasemap) this.projectPlanetocentricOverlays(this.overlayPlugin);
+    if (this.globeBasemap) installPlanetocentricOverlayProjection(this.overlayPlugin, overlay => this.planetocentricOverlays.has(overlay));
     this.tiles.registerPlugin(this.overlayPlugin);
-  }
-
-  /** The upstream overlay projection defaults to geodetic angles. For a
-   * planetocentric layer, derive UVs from body-fixed rays on the same mesh.
-   * Only the synchronous projection uses the alternative angle function.
-   */
-  private projectPlanetocentricOverlays(overlayPlugin: ImageOverlayPlugin): void {
-    type Tile = { boundingVolume: { region?: number[] } };
-    type Overlay = ImageryOverlay & { isReady: boolean };
-    const plugin = overlayPlugin as unknown as {
-      _initTileOverlayInfo(tile: Tile, overlay?: Overlay): void;
-      _initTileSceneOverlayInfo(scene: THREE.Object3D, tile: Tile, overlay?: Overlay): Promise<void>;
-    };
-    const initTile = plugin._initTileOverlayInfo.bind(plugin);
-    const initScene = plugin._initTileSceneOverlayInfo.bind(plugin);
-    plugin._initTileOverlayInfo = (tile, overlay) => {
-      if (!overlay || !this.planetocentricOverlays.has(overlay)) return initTile(tile, overlay);
-      // The bounding volume stores geodetic angles. Let the mesh projection
-      // establish the actual range instead of prefetching from that envelope.
-      const volume = tile.boundingVolume;
-      tile.boundingVolume = { ...volume, region: undefined };
-      try { initTile(tile, overlay); }
-      finally { tile.boundingVolume = volume; }
-    };
-    plugin._initTileSceneOverlayInfo = (scene, tile, overlay) => {
-      if (!overlay || !this.planetocentricOverlays.has(overlay)) return initScene(scene, tile, overlay);
-      // Runtime overlays are initialized before attachment. With a ready
-      // overlay, upstream projects the vertices before its first await.
-      if (!overlay.isReady) throw new Error('Planetocentric overlay is not initialized');
-      const ellipsoid = this.tiles.ellipsoid;
-      const project = ellipsoid.getPositionToCartographic;
-      ellipsoid.getPositionToCartographic = (position, target) => {
-        const angles = project.call(ellipsoid, position, target);
-        angles.lon = Math.atan2(position.y, position.x);
-        angles.lat = Math.atan2(position.z, Math.hypot(position.x, position.y));
-        return angles;
-      };
-      try { return initScene(scene, tile, overlay); }
-      finally { ellipsoid.getPositionToCartographic = project; }
-    };
   }
 
   /** One capabilities fetch per URL, so layers sharing a GIBS endpoint share its tile grid. */
@@ -3522,7 +3528,7 @@ export class TerrainManager {
         const overlayDefines = basic.defines ? { ...basic.defines } : null;
         const hasOverlayWrap = this.hasOverlays && overlayDefines && 'LAYER_COUNT' in overlayDefines;
 
-        const mat = new THREE.MeshStandardMaterial({
+        const mat = globeBasemap?.makeMaterial(child, scene) ?? new THREE.MeshStandardMaterial({
           map: basic.map,
           transparent: false,
           side: this.cubeConfigured ? THREE.DoubleSide : basic.side,
@@ -3545,12 +3551,24 @@ export class TerrainManager {
           }
           globeBasemap?.apply(shader);
           injectOverlayAsIsIntoShader(shader);
+          if (globeBasemap) {
+            // Preserve the globe's eclipse, atmosphere, ring and lunar lighting hooks.
+            if (!lunarMatte) injectAsIsDisplayIntoShader(shader, asIs);
+            globeBasemap.applyLighting(shader, renderer);
+            if (lunarMatte) shader.uniforms.uSurfaceCenterView = asIs.centerView;
+            return;
+          }
           injectAsIsDisplayIntoShader(shader, asIs, lunarMatte);
           if (solar) injectSolarShadowIntoShader(shader, solar);
           if (su) injectShadowIntoShader(shader, su);
           if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
         };
-        mat.customProgramCacheKey = () => cacheKey + cacheKeySuffix;
+        mat.customProgramCacheKey = () => cacheKey + cacheKeySuffix + (globeBasemap?.programKey ?? '');
+        if (globeBasemap && tile.engineData?.materials) {
+          const materials = tile.engineData.materials as THREE.Material[];
+          const slot = materials.indexOf(basic);
+          if (slot !== -1) materials[slot] = mat;
+        }
         // Keep ImageOverlayPlugin's wrap marker, so it never wraps the swapped
         // material a second time: the chain above already carries its shader.
         for (const sym of Object.getOwnPropertySymbols(basic)) {

@@ -10,13 +10,19 @@ const SNAPSHOT_BODIES = new Set([
 const tilePath = /^\/tiles\/([a-z]+)\/(EQ|NP|SP)\/([\w.-]+)$/i;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
-const auditedEuropaPaths = new Set(['/tiles/Europa/EQ/12ESCHAOS_01_GalileoSSI_Equi']);
 const scalar = /^(?:DEM|DTM|DSM|Elevation|Slope|ConfidenceRaw)$/i;
 
 // Only angular grids audited against actual WMTS matrices are enabled here.
-const angularGrids: Record<string, { crs: string; radius: number; frame: RegExp; latitude: PlanetaryWmtsRegistration['latitudeConvention'] }> = {
+const angularGrids: Record<string, { crs: string; radius: number; frame: RegExp; latitude: PlanetaryWmtsRegistration['latitudeConvention']; metadataCrs?: string }> = {
   europa: { crs: 'urn:ogc:def:crs:EPSG::104915', radius: 1560800, frame: /^IAU_EUROPA$/i, latitude: 'planetocentric' },
   callisto: { crs: 'urn:ogc:def:crs:IAU2000::50400', radius: 2410300, frame: /^IAU_CALLISTO$/i, latitude: 'planetocentric' },
+  dione: { crs: 'urn:ogc:def:crs:::60400', radius: 562000, frame: /^IAU_DIONE$/i, latitude: 'planetocentric' },
+  io: { crs: 'urn:ogc:def:crs:IAU2000::50100', radius: 1821600, frame: /^IAU_IO$/i, latitude: 'planetocentric' },
+  venus: { crs: 'urn:ogc:def:crs:EPSG::104902', radius: 6051800, frame: /^IAU_VENUS$/i, latitude: 'planetocentric' },
+  mimas: { crs: 'urn:ogc:def:crs:::60100', radius: 198200, frame: /^IAU_MIMAS$/i, latitude: 'planetocentric' },
+  rhea: { crs: 'urn:ogc:def:crs:::60500', radius: 763800, frame: /^IAU_RHEA$/i, latitude: 'planetocentric' },
+  tethys: { crs: 'urn:ogc:def:crs:::60300', radius: 531100, frame: /^IAU_TETHYS$/i, latitude: 'planetocentric' },
+  ganymede: { crs: 'urn:ogc:def:crs:OGC:2:84', radius: 2631200, frame: /^IAU_GANYMEDE$/i, latitude: 'planetocentric', metadataCrs: 'urn:ogc:def:crs:IAU2015::50300' },
   moon: { crs: 'urn:ogc:def:crs:EPSG::104903', radius: 1737400, frame: /^(MOON_ME(?:_DE\d+)?|IAU_MOON)$/i, latitude: 'planetocentric' },
   mars: { crs: 'urn:ogc:def:crs:EPSG::104905', radius: 3396190, frame: /^IAU_MARS$/i, latitude: 'planetocentric' },
   mercury: { crs: 'urn:ogc:def:crs:IAU2000::19900', radius: 2439400, frame: /^IAU_MERCURY$/i, latitude: 'planetocentric' },
@@ -60,7 +66,9 @@ function describe(doc: Record<string, unknown>, body: string, path: string | und
   const crs = text(doc.trekProjection) || text(doc.dataProjection);
   const categories = [doc.productCat1, doc.productCat2, doc.productType].map(text).filter(Boolean);
   const shaded = /hill.?shad|shaded.?relief|colori[sz]ed|color.?slope/i.test([title, ...categories].join(' '));
-  const nativeScalar = !shaded && (categories.some(category => scalar.test(category))
+  const scalarVisualization = /\bColor\b|Colorized/i.test(title);
+  const scalarFamily = categories.some(category => /^(?:Gravity|Reflectivity|Emissivity)$/i.test(category));
+  const nativeScalar = !shaded && (categories.some(category => scalar.test(category)) || (scalarFamily && !scalarVisualization)
     || /\b(?:DEM|DTM|DSM)(?:\s+(?:Global|\d+mpp))?$/i.test(title));
   const vector = Array.isArray(doc.serviceTypes) && doc.serviceTypes.includes('Feature');
   const polar = /\/(NP|SP)\//.test(path ?? '') || /(?:northpole|southpole)$/i.test(crs);
@@ -75,11 +83,12 @@ function describe(doc: Record<string, unknown>, body: string, path: string | und
       : /\b(?:SAR|radar|Mini-RF|Magellan)\b/i.test([instrument, title].join(' ')) ? 'radar'
         : /^(CTX|HiRISE|LROC|WAC|NAC|Viking Orbiter Visual Imaging Subsystem|ISS|MDIS|MOC|HRSC|SSI|Solid State Imaging)$/i.test(instrument) ? 'optical' : undefined;
   const attribution = [...new Set(['NASA/JPL Solar System Treks', ...[doc.ProducerFullName, doc.mission, doc.instrument].map(text).filter(Boolean)])].join(' · ');
+  const grid = angularGrids[body];
   const unavailable = polar ? 'Polar stereographic imagery is unsupported. Choose an equatorial product.'
     : nativeScalar ? 'This product is elevation or another scalar grid. Choose a display-ready image or hillshade.'
       : vector ? 'This product advertises vector features. Choose a raster imagery product.'
-        : !angularGrids[body] ? 'This body’s Trek grid and fixed-frame alignment have not been established for display.'
-          : body === 'europa' && (!path || !auditedEuropaPaths.has(path)) ? 'This Europa raster has no feature-checked Trek registration yet.'
+        : !grid ? 'This body’s Trek grid and fixed-frame alignment have not been established for display.'
+          : grid.metadataCrs && crs !== grid.metadataCrs ? 'Trek has not identified a body-specific coordinate system for this raster.'
           : date && !path ? 'The dated index has no REST raster service path for this product. Try another product or an explicit WMTS URL.' : null;
   return {
     id, title, description: text(doc.description), attribution, resolutionMeters,

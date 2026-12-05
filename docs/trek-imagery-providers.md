@@ -53,12 +53,38 @@ HTTP probes used a local viewer Origin. In the table, `200 + CORS` means the rep
 
 - **Europa.** Galileo SSI observation E12ESCHAOS01 uses `EPSG::104915` with an east-positive planetocentric grid. Its bounds are 85.3908213°–86.8861354°E, 8.5275194°–9.1403801°N. NASA places Conamara Chaos at about 86°E (274°W), 9°N. The matrix set is `default028mm`, with an origin of −180°, +90°, top-origin rows, 256×256 PNGs, and no published matrix limits. Matrices 0–11 returned HTTP 200 with CORS. The root tile contained a few mostly transparent pixels, while row 923, column 3028 at matrix 11 contained a full image with contrast. The viewer probes a matrix that resolves the footprint and samples the overlay by body-fixed direction on Europa’s triaxial PCK ellipsoid. Chromium drew the mosaic through matrix 11, about 9.4 m/px, in the standard Solar System catalog. The fixed-frame realization is labeled assumed. [NASA Conamara Chaos](https://science.nasa.gov/missions/europa-clipper/europa-clipper-resources/a-closer-look-at-chaos-on-europa/)
 - **Callisto.** The 1 km Galileo/Voyager mosaic uses `IAU2000::50400` and the same angular origin and tile structure, with PNG matrices 0–5. Sampled matrices returned HTTP 200 and CORS and contained nonblank imagery. Valhalla’s rings appear around 14.7°N, 56°W in the rendered view. The mapping uses planetocentric longitude and latitude with an assumed `IAU_CALLISTO` realization. [USGS Valhalla](https://planetarynames.wr.usgs.gov/Feature/6284) · [USGS global mosaic](https://astrogeology.usgs.gov/search/map/callisto_galileo_voyager_global_mosaic_1km)
-- **Still gated.** Europa’s 6 m/px mottled-terrain raster returned nonblank imagery at matrix 12. Its feature alignment remains unverified. Ganymede’s 359 m mosaic returned nonblank imagery through matrix 6, but it still advertises an Earth-style CRS and needs a body-specific registration. Dione’s 154 m mosaic returned nonblank JPEGs through matrix 5 under `:::60400`, pending a feature and frame check.
 - **Browser verification.** Headless Chromium rendered the live NASA rasters. A test-only transport forwarded the original upstream bytes and CORS headers through the Cloud proxy with TLS verification, because Chromium did not trust that proxy’s CA. The viewer itself uses direct requests.
+
+### December 5 indexed service audit
+
+`python3 scripts/audit-trek-imagery-index.py` checks the dated index, which contained 504 records. Of these, 318 passed the audit’s capabilities checks for a body-scoped equatorial REST service, browser CORS, a raster format, and a consistent angular grid. Service checks establish the grid and advertised format. Add separately probes up to eight tiles spread across the footprint and multiple matrix levels, skipping missing and fully transparent samples. Uniform opaque imagery can pass. Moon and other live search results beyond the snapshot are outside these counts.
+
+The 186 exclusions comprised 113 scalar products, 32 polar products, 23 records without a REST path, 15 vector products, one grid with incompatible angular dimensions, and two failing capabilities endpoints (HTTP 403 and 404).
+
+| Body | Matching indexed rasters | Registered WMTS CRS suffix |
+| --- | ---: | --- |
+| Europa | 44 | `EPSG::104915` |
+| Callisto | 1 | `IAU2000::50400` |
+| Venus | 14 | `EPSG::104902` |
+| Io | 7 | `IAU2000::50100` |
+| Ganymede | 4 | `OGC:2:84`, with portal metadata `IAU2015::50300` |
+| Dione | 2 | `:::60400` |
+| Tethys | 2 | `:::60300` |
+| Mimas | 1 | `:::60100` |
+| Rhea | 1 | `:::60500` |
+| Mars | 145 | `EPSG::104905` |
+| Mercury | 20 | `IAU2000::19900` |
+| Enceladus | 2 | `:::104929` |
+
+Europa registration applies to matching services across the grid family. Samples from Galileo SSI observations E12ESCHAOS01 and E12ESMOTTLE01 contained imagery at matrices 11 and 12, respectively. For the newly registered bodies, the two root tiles of a representative global mosaic were assembled at 512×256 and compared with the viewer’s existing globe map. High-pass luminance correlation away from the poles favored east-positive longitude over mirrored and half-turn alternatives for all seven bodies. Correlations ranged from 0.34 for Venus to 0.72 for Ganymede. Original Io and Dione product documentation describes west-positive source coordinates. The served Trek mosaics align in east-positive coordinates. The exact fixed-frame realization remains assumed for each family. [USGS Venus mosaic](https://astrogeology.usgs.gov/search/map/venus_magellan_sar_fmap_left_look_global_mosaic_75m) · [USGS Io mosaic](https://astrogeology.usgs.gov/search/map/io_voyager_galileo_ssi_global_mosaic_1km) · [USGS Dione mosaic](https://astrogeology.usgs.gov/search/map/dione_cassini_voyager_global_mosaic_154m) · [Cassini mapping conventions](https://planetarydata.jpl.nasa.gov/img/data/carto/coiss_3006/document/mapping_iss.html)
+
+Iapetus had ambiguous alignment. Ceres and Titan still need registration evidence, and Phobos, Vesta, Phoebe, Bennu, and Ryugu need surface-specific validation. The alternative Venus `TREK::104902` identifier remains outside the audited registration. The audit script reports counts by body, format and exclusion reason.
 
 ## Browser smoke
 
 Serve the viewer and run `node scripts/test-imagery-providers.mjs http://127.0.0.1:5187`. It checks a real Moon product through the Surface layers imagery browser, then exercises the same runtime through the viewer API for Mars, Enceladus, GIBS, Murray Lab CTX, and custom XYZ. The test scene supplies reference spheres for Moon and Mars and a published quantized-mesh terrain source for Enceladus. It checks the drawn state and checks that the terrain manager survives adding and removing layers.
+
+Run `node scripts/test-reference-globe-imagery.mjs http://127.0.0.1:5187` against the same server for a synthetic triaxial globe. The test covers mixed geodetic and planetocentric layers near the pole and antimeridian, alpha blending, uncovered basemap shading, sparse WMTS validation, cancellation, and layer removal and re-addition.
 
 ## Terrain browser checks
 
