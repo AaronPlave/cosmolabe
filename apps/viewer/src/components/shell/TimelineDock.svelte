@@ -34,7 +34,7 @@
   import PluginTrackLane from './PluginTrackLane.svelte';
   import { resolvePluginTracks, sameExposure } from '../../lib/plugin-tracks';
   import MissionActivityTimeline from './MissionActivityTimeline.svelte';
-  import { activitySeries, summaryActivities } from '../../lib/mission-activities';
+  import { activitySeries } from '../../lib/mission-activities';
   import AddProfile from './AddProfile.svelte';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
   import RangeControl from '../RangeControl.svelte';
@@ -165,9 +165,15 @@
   // Exact distinctions are the lanes'. Past three families, bands get too
   // thin to read and the overview becomes a density instead.
   const MAX_BANDS = 3;
+  const overviewEvents = $derived.by(() => {
+    const events = visibleTimelineEvents();
+    if (expanded) return events;
+    const omitted = new Set(vs.activities.filter(a => a.showInSummary === false).map(a => a.id));
+    return events.filter(event => event.kind !== 'mission-activity' || !omitted.has(event.id));
+  });
   const eventGeometry = $derived.by(() => {
     const range = { start: vs.scrubMin, end: vs.scrubMax };
-    const drawn = visibleTimelineEvents().flatMap((event) => {
+    const drawn = overviewEvents.flatMap((event) => {
       // Events outside the window are dropped rather than clamped to an edge,
       // where they would read as happening at a time they do not.
       const span = eventTimelineFractions(event, range);
@@ -462,7 +468,7 @@
   //
   // Collapsed, the lanes that show activity are gone; a small count says
   // something is active and opens them. Never a card per active event.
-  const activeCount = $derived(expanded ? 0 : activeEventsAtTime(visibleTimelineEvents(), vs.et).length);
+  const activeCount = $derived(expanded ? 0 : activeEventsAtTime(overviewEvents, vs.et).length);
   const fitOptions = $derived.by(() => {
     const events = visibleTimelineEvents();
     const options: { label: string; onSelect: () => void }[] = [];
@@ -826,7 +832,7 @@
   </div>
 
   {#if !expanded && vs.activities.length}
-    <MissionActivityTimeline items={summaryActivities(vs.activities)} label="activity" {expanded} wide={wideLanes} {axis} />
+    <MissionActivityTimeline items={vs.activities} label="activity" {expanded} wide={wideLanes} {axis} />
   {/if}
 
   {#if expanded}

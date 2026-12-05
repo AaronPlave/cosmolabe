@@ -35,11 +35,6 @@ export function activitySeries(records: readonly MissionActivity[]) {
   return [...vehicles.values()].flatMap(lanes => [...lanes.values()]);
 }
 
-/** Keep every activity in the collapsed picker by default. */
-export function summaryActivities(records: readonly MissionActivity[]): MissionActivity[] {
-  return records.filter(a => a.showInSummary !== false);
-}
-
 const LANE_COLORS = ['#b69bd3', '#72b7d8', '#e0b86a', '#71b896', '#d88c72'];
 /** Continuous phases read as muted context; each operations lane keeps one color wherever it appears. */
 export function laneColor(items: readonly MissionActivity[], label: string): string {

@@ -23,7 +23,7 @@ Activities are versioned metadata, independent of bodies, trajectory samples, li
 
 `enabled: false` retains records for discovery but disables selection, seeking and previous/next participation.
 
-Set `showInSummary: false` to omit a record from the collapsed timeline picker. The expanded lanes and host API still expose it. By default the picker includes every kind, including phases.
+Set `showInSummary: false` to omit the mark from the collapsed timeline overview. Every activity kind, including phases, appears in the overview by default. The picker, previous/next navigation, expanded lanes and host API all use the full activity list.
 
 An optional `target` names the scene object to highlight alongside the vehicle on selection. Use the scene object's exact name. Object references remain metadata and their order has no effect on selection.
 

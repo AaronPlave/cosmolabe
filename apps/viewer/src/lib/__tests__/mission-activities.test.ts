@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMissionActivities, adjacentActivity } from '@cosmolabe/core';
 import { readFileSync } from 'node:fs';
 import { eventCalloutLines, eventSceneAnnotationLines } from '../event-query';
-import { activityEvent, activitySeries, activityLayout, laneColor, summaryActivities, visibleActivityMarks } from '../mission-activities';
+import { activityEvent, activitySeries, activityLayout, laneColor, visibleActivityMarks } from '../mission-activities';
 const catalog = (name: string) => JSON.parse(readFileSync(new URL(`../../../test-catalogs/${name}.json`, import.meta.url), 'utf8'));
 
 describe('mission activities independent of trajectory storage', () => {
@@ -87,18 +87,6 @@ describe('mission activities independent of trajectory storage', () => {
     expect(laneColor(payload.items, payload.label)).not.toBe(laneColor(attitude.items, attitude.label));
     expect(laneColor(payload.items, payload.label)).toBe(laneColor(payload.items, 'Payload'));
     expect(laneColor(comms.items, comms.label)).not.toBe(laneColor(payload.items, payload.label));
-  });
-  it('keeps phases from mixed and phase-only vehicles in the summary by default', () => {
-    const [flight, drive, descent, landing] = parseMissionActivities(catalog('fixtures/mission-activities').activities);
-    const records = [
-      flight,
-      { ...drive, vehicle: flight.vehicle, kind: 'phase' as const, showInSummary: true },
-      { ...descent, vehicle: drive.vehicle, kind: 'phase' as const },
-      { ...landing, showInSummary: false },
-    ];
-    expect(summaryActivities(records)).toEqual(records.slice(0, 3));
-    expect(summaryActivities(records.slice(1, 3))).toEqual(records.slice(1, 3));
-    expect(activitySeries(records).flatMap(s => s.items)).toContain(records[3]);
   });
   it('uses a declared target independently of contextual object references', () => {
     const [flight] = parseMissionActivities(catalog('fixtures/mission-activities').activities);

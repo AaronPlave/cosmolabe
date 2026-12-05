@@ -63,12 +63,26 @@ try {
   const collapse = page.getByRole('button', { name: 'Collapse timeline', exact: true });
   await collapse.or(page.getByRole('button', { name: 'Expand timeline', exact: true })).waitFor();
   if (await collapse.count()) await collapse.click();
+  const mixedStateUrl = await liveModule('viewer-state.svelte.ts');
+  await page.evaluate(async url => {
+    const { setScrubberWindow } = await import(url);
+    setScrubberWindow(672089480, 672089600);
+  }, mixedStateUrl);
+  const overview = page.locator('.transport-axis');
+  const omittedMark = overview.getByRole('button', { name: /Manually authored descent/ });
+  await overview.getByRole('button', { name: 'Rover Rover phase', exact: true }).waitFor();
+  assert.equal(await omittedMark.count(), 0);
   await page.getByRole('button', { name: 'Choose activity', exact: true }).click();
   const summary = page.getByRole('dialog', { name: 'Choose activity', exact: true });
   assert.deepEqual(await summary.locator('.picker-result').evaluateAll(nodes => nodes.map(n => n.dataset.activityId)),
-    [flight.id, drive.id]);
+    [flight.id, drive.id, descent.id]);
+  await summary.getByRole('button', { name: /Rover phase/ }).click();
+  await page.getByRole('button', { name: 'Next activity', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.cosmo.getSelectedActivity().id), descent.id);
+  await page.getByRole('button', { name: 'Previous activity', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.cosmo.getSelectedActivity().id), drive.id);
+  await page.getByRole('button', { name: 'Choose activity', exact: true }).click();
   await summary.getByRole('button', { name: /Concurrent flight/ }).click();
-  const mixedStateUrl = await liveModule('viewer-state.svelte.ts');
   const mixedSelection = await page.evaluate(async ({ url, phaseId }) => {
     const { vs } = await import(url);
     const { cosmo, renderer } = window;
@@ -79,17 +93,27 @@ try {
     const shown = renderer.isLabelVisible('Rover');
     cosmo.showLabel('Rover', false);
     const after = renderer.isLabelVisible('Rover');
+    cosmo.setLayer('labels', false);
+    cosmo.setLayer('labels', true);
+    const hiddenAfterToggle = renderer.isLabelVisible('Rover');
+    cosmo.setLayer('labels', false);
+    cosmo.showLabel('Rover', true);
+    const masked = renderer.isLabelVisible('Rover');
+    cosmo.setLayer('labels', true);
+    const restored = renderer.isLabelVisible('Rover');
     const time = cosmo.getTime();
     cosmo.selectActivity(phaseId);
     return {
       selected: selected.id, references: selected.references.objects, target: selected.target,
-      highlights, before, shown, after, phaseSelected: cosmo.getSelectedActivity().id,
+      highlights, before, shown, after, hiddenAfterToggle, masked, restored,
+      phaseSelected: cosmo.getSelectedActivity().id,
       highlightsAfter: [...vs.highlightedBodies], timeUnchanged: time === cosmo.getTime(),
     };
   }, { url: mixedStateUrl, phaseId: drive.id });
   assert.deepEqual(mixedSelection, {
     selected: flight.id, references: ['Relay', 'Rover'], target: 'Rover',
     highlights: ['Aircraft', 'Rover'], before: null, shown: true, after: false,
+    hiddenAfterToggle: false, masked: false, restored: true,
     phaseSelected: drive.id, highlightsAfter: [], timeUnchanged: true,
   });
   await expanded();

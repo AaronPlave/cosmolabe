@@ -59,4 +59,21 @@ describe('LabelManager.isLabelPinnedByHost', () => {
     labels.setLabelVisible('Site', false, body('Site'));
     expect(labels.isLabelVisible('Site')).toBe(false);
   });
+
+  it('preserves individual hide and show requests across global toggles', () => {
+    stubCanvas();
+    const labels = new LabelManager(undefined as unknown as HTMLElement);
+    labels.addLabel(body('Hidden'));
+    labels.addLabel(body('Ordinary'));
+    labels.setLabelVisible('Hidden', false);
+    labels.setAllVisible(false);
+    labels.setLabelVisible('Site', true, body('Site'));
+    expect(labels.isLabelVisible('Site')).toBe(false);
+    expect(labels.getLabelState('Site')?.enabled).toBe(false);
+    labels.setAllVisible(true);
+    expect(labels.isLabelVisible('Hidden')).toBe(false);
+    expect(labels.isLabelVisible('Ordinary')).toBe(true);
+    expect(labels.isLabelVisible('Site')).toBe(true);
+    expect(labels.getLabelState('Site')?.enabled).toBe(true);
+  });
 });

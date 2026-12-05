@@ -29,7 +29,7 @@ export interface MissionActivity {
   site?: string;
   parent?: string;
   group?: string;
-  /** Include in the collapsed timeline picker by default. */
+  /** Set to false to omit the activity mark from the collapsed timeline overview. */
   showInSummary?: boolean;
   /** Scene object to highlight alongside the vehicle when selected. */
   target?: string;
