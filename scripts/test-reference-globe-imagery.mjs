@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
+import { NearestFilter } from 'three';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:4174';
 const radii = [150, 115, 85];
@@ -144,6 +145,7 @@ try {
       latitudeConvention: 'planetocentric', longitudeConvention: 'east-positive-180',
     } });
   assert.ok(probes >= 3, 'WMTS validation must retry a missing tile and a fully transparent tile');
+  assert.equal(sparse.interpolation, 'smooth');
   assert.ok(await page.evaluate(({ body, id }) => window.cosmo.removeImagery(body, id), { body, id: sparse.id }));
 
   const waitForPixels = async (accept, label) => {
@@ -162,6 +164,7 @@ try {
     'radial registration missed the reference point');
   const blue = at(withRadial, withRadial.width / 2, withRadial.height / 2)[2];
   const upper = await add(source('normal', 'geodetic'));
+  assert.equal(upper.interpolation, 'smooth');
   await waitForLayer(upper.id);
   const mixed = await waitForPixels((red, green, channel) =>
     red > 15 && red > green * 1.8 && channel > green * 1.8 && channel > blue + 20,
@@ -177,6 +180,29 @@ try {
     assert.ok(meanDifference < 9, `normal-mapped basemap pixels outside the overlays changed: ${meanDifference}`);
   };
   assertBasemap(mixed);
+  const setInterpolation = mode => page.evaluate(({ body, id, mode }) =>
+    window.cosmo.setImageryInterpolation(body, id, mode), { body, id: upper.id, mode });
+  const waitForSampling = nearest => page.waitForFunction(({ body, id, nearest, filter }) => {
+    const manager = window.renderer.getBodyMesh(body).terrainManager;
+    const overlay = manager.activeOverlays.get(id);
+    const info = manager.overlayPlugin.overlayInfo.get(overlay);
+    if (!info) return false;
+    const targets = [...info.tileInfo].filter(([, region]) => region.target);
+    // Aligned visible tiles can use the single-image fast path. Nearby
+    // composed regions exercise the canvas filter on the same overlay.
+    return targets.some(([tile]) => manager.tiles.visibleTiles.has(tile))
+      && targets.some(([, region]) => region.target.image instanceof HTMLCanvasElement)
+      && overlay.regionImageSource.tileComposer.context?.imageSmoothingEnabled === !nearest
+      && targets.every(([, { target }]) => nearest
+        ? target.minFilter === filter && target.magFilter === filter
+        : target.minFilter !== filter && target.magFilter !== filter);
+  }, { body, id: upper.id, nearest, filter: NearestFilter }, { timeout: 90_000 });
+  assert.ok(await setInterpolation('nearest'));
+  await waitForSampling(true);
+  assert.equal(await page.evaluate(({ body, id }) => window.cosmo.getImagery(body).layers.find(l => l.id === id).interpolation,
+    { body, id: upper.id }), 'nearest');
+  assert.ok(await setInterpolation('smooth'));
+  await waitForSampling(false);
   assert.ok(await page.evaluate(({ body, id }) => window.cosmo.setImageryOpacity(body, id, 0), { body, id: upper.id }));
   const withHiddenUpper = await waitForPixels((red, green, channel) => red > green * 1.8 && channel <= blue + 5,
     'zero opacity did not uncover the lower layer');
@@ -190,7 +216,7 @@ try {
   assert.notEqual(again.id, radial.id);
   assert.ok(await remove(again.id));
   assert.deepEqual(errors, []);
-  console.log('Verified mixed triaxial projection near the pole and date line, alpha, shading, cancellation and remove/re-add.');
+  console.log('Verified mixed triaxial projection, alpha, shading, overlay interpolation, cancellation and remove/re-add.');
 } finally {
   await browser.close();
 }

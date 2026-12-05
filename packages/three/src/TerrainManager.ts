@@ -1,6 +1,7 @@
 import { imageryBoundsInBody } from '@cosmolabe/control';
 import { DisplacedGlobeTiles, type GlobeRelief } from './DisplacedGlobeTiles.js';
 import { installPlanetocentricOverlayProjection } from './PlanetocentricOverlay.js';
+import { useNearestOverlaySampling } from './OverlaySampling.js';
 import { applyGraticuleToScene, type GraticuleUniforms } from './GraticuleShader.js';
 import { capabilitiesGrid } from './VirtualCubeImagery.js';
 import { sourceTileAllowed, type SourceMatrix } from './surface/ProjectedImagery.js';
@@ -33,7 +34,7 @@ import { CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from 
 import { needsNearSurfaceDetail, radialCellRadius, radialCubeCoordinates, renderedCubeRadius, type NearSurfaceDetail } from './surface/CubeNavigation.js';
 
 export interface TerrainImageryConfig {
-  /** Initial pixel interpolation over cube terrain. Defaults to smooth. */
+  /** Initial pixel interpolation on supporting surfaces. Defaults to smooth. */
   interpolation?: ImageryInterpolation;
   /** Whether this image may be relit by the simulated Sun (#204).
    *
@@ -2237,6 +2238,7 @@ export class TerrainManager {
     info.role = 'overlay';
     info.optional = true;
     info.runtime = { ...provenance };
+    info.interpolation = cfg.interpolation === 'nearest' ? 'nearest' : 'smooth';
     if (provenance.registration) info.source = { ...info.source, frameRegistration: provenance.registration.status };
     this.layers.push(info);
     this.layerConfigs.set(id, cfg);
@@ -2384,7 +2386,17 @@ export class TerrainManager {
   }
 
   setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
-    return this.cubeImagery?.setLayerInterpolation(id, interpolation) ?? false;
+    if (this.cubeImagery) return this.cubeImagery.setLayerInterpolation(id, interpolation);
+    const layer = this.layer(id);
+    if (!layer?.runtime || !layer.interpolation || interpolation === layer.interpolation
+      || (interpolation !== 'smooth' && interpolation !== 'nearest')) return false;
+    layer.interpolation = interpolation;
+    if (layer.visible && (!this.globeBasemap || layer.opacity > 0)) {
+      // Regional textures already contain samples from the old mode.
+      this.detachOverlay(id);
+      void this.prepareOverlay(id).then(prepared => this.attachOverlay(prepared));
+    }
+    return true;
   }
 
   /**
@@ -2892,6 +2904,9 @@ export class TerrainManager {
         };
       }
       await o.init();
+      if (layer.interpolation === 'nearest' && (overlay instanceof XYZTilesOverlay || overlay instanceof WMTSTilesOverlay)) {
+        useNearestOverlaySampling(overlay);
+      }
       const centralMeridian = cfg.planetaryWmts?.centralMeridian;
       if (this.globeBasemap && cfg.latitudeConvention === 'planetocentric'
         && (centralMeridian || this.sampler.datum.referenceShape.kind === 'ellipsoid')) {
