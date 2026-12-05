@@ -92,6 +92,9 @@ try {
     assert.ok(product, `Missing compatible ${body} product: ${JSON.stringify(results.products.map(({ title, unavailable }) => [title, unavailable]))}`);
     console.log(`${body}: discovered ${product.title}`);
     await capture(`${body.toLowerCase()}-before`);
+    const preview = await page.evaluate(({ body, id, trek }) => window.cosmo.discoverImagery(body, { ...trek, product: id }),
+      { body, id: product.id, trek });
+    assert.ok(preview.products[0]?.choices.length, `No compatible service for ${product.title}`);
     const layer = await page.evaluate(({ body, id, trek }) => window.cosmo.addImagery(body, { ...trek, product: id }), { body, id: product.id, trek });
     assert.equal(layer.runtime?.registration?.status, 'assumed');
     await page.waitForFunction(({ body, id }) => window.cosmo.getImagery(body).layers.some(item => item.id === id && item.view?.drawn),
