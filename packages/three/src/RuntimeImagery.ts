@@ -332,15 +332,22 @@ function angularGrid(set: MatrixSet, matrixElements: Element[]) {
     } catch { return false; }
   }));
   if (!axisOrder || matrices.length !== set.tileMatrices.length) return;
-  const scaleRadii = set.tileMatrices.flatMap((matrix, index) => {
+  const scales = set.tileMatrices.flatMap((matrix, index) => {
     const pixel = Number(nodeText(matrices[index], 'ScaleDenominator')) * 0.00028;
-    return [pixel * matrix.matrixWidth * matrix.tileWidth! / (2 * Math.PI),
-      pixel * matrix.matrixHeight * matrix.tileHeight! / Math.PI];
+    const width = matrix.matrixWidth * matrix.tileWidth!;
+    const height = matrix.matrixHeight * matrix.tileHeight!;
+    return [{ radius: pixel * width / (2 * Math.PI), pixels: width },
+      { radius: pixel * height / Math.PI, pixels: height }];
   });
-  const scaleReferenceRadiusMeters = scaleRadii[0];
+  const scaleReferenceRadiusMeters = scales[0].radius;
   if (!Number.isFinite(scaleReferenceRadiusMeters) || scaleReferenceRadiusMeters <= 0) return;
+  // ArcGIS rounds the scales for some published world grids. The tolerated
+  // discrepancy must be small in relative units and remain subpixel at every level.
   return { axisOrder, scaleReferenceRadiusMeters,
-    consistent: scaleRadii.every(value => Math.abs(value / scaleReferenceRadiusMeters - 1) < 1e-9) };
+    consistent: scales.every(({ radius, pixels }) => {
+      const error = Math.abs(radius / scaleReferenceRadiusMeters - 1);
+      return error <= 5e-8 && error * pixels <= 0.125;
+    }) };
 }
 
 function knownGrid(body: string, set: MatrixSet, grid: ReturnType<typeof angularGrid>): ImageryWmtsGrid['registration'] {
@@ -376,6 +383,10 @@ function normalizeMatrixSet(document: DocumentEntry, registration: NonNullable<I
   const radians = Math.PI / 180;
   const metresToLatitude = 1 / ((registration.scaleReferenceRadiusMeters ?? radiusMeters) * radians);
   const metresToLongitude = metresToLatitude / Math.cos(standardParallel * radians);
+  const angular = registration.units === 'degrees' && registration.scaleReferenceRadiusMeters !== undefined
+    ? angularGrid(set, document.matrixElements) : undefined;
+  const fullWorld = angular?.consistent && angular.axisOrder === axisOrder
+    && Math.abs(angular.scaleReferenceRadiusMeters / registration.scaleReferenceRadiusMeters! - 1) <= 5e-8;
   return { ...set, supportedCRS: crs, [NORMALIZED_PLANETARY_WMTS]: true as const, tileMatrices: set.tileMatrices.map((matrix, i) => {
     const raw = matrices[i];
     if (nodeText(raw, 'Identifier') !== matrix.identifier) throw new Error('Invalid registered WMTS matrix identifier');
@@ -387,7 +398,8 @@ function normalizeMatrixSet(document: DocumentEntry, registration: NonNullable<I
     const pixelMetres = scaleDenominator * 0.00028;
     const right = west + pixelMetres * metresToLongitude * (matrix.tileWidth ?? NaN) * matrix.matrixWidth;
     const bottom = top - pixelMetres * metresToLatitude * (matrix.tileHeight ?? NaN) * matrix.matrixHeight;
-    const bounds = [west, bottom, right, top].map(value => value * radians);
+    const bounds = fullWorld ? [-Math.PI, -Math.PI / 2, Math.PI, Math.PI / 2]
+      : [west, bottom, right, top].map(value => value * radians);
     return { ...matrix, scaleDenominator, bounds, tileBounds: bounds };
   }) };
 }

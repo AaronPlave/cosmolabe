@@ -39,12 +39,18 @@ try {
   page.on('console', message => { if (/Shader Error|GL_INVALID/.test(message.text())) errors.push(message.text()); });
   if (captureDir) await mkdir(captureDir, { recursive: true });
   const capture = async name => {
-    if (captureDir) await page.locator('canvas').first().screenshot({ path: `${captureDir}/${name}.png` });
+    if (!captureDir) return;
+    const clip = await page.locator('canvas').first().boundingBox();
+    if (clip) await page.screenshot({ clip, path: `${captureDir}/${name}.png` });
   };
   const load = async () => {
     await page.goto(`${base}/?test=1&catalog=test-catalogs/base/solarsys`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 120_000 });
-    await page.evaluate(() => { window.cosmo.setPlaying(false); window.renderer.setLightingMode('flood'); });
+    await page.evaluate(() => {
+      window.cosmo.setPlaying(false);
+      window.renderer.setLightingMode('flood');
+      window.renderer.setBloom({ enabled: false });
+    });
   };
   await load();
   console.log('Standard Solar System catalog ready');

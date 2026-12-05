@@ -85,14 +85,21 @@ def audit(row):
         levels = matrices.findall("{*}TileMatrix")
         if not levels:
             return body, "empty matrix set"
+        reference_radius = None
         for matrix in levels:
             origin = tuple(map(float, matrix.findtext("{*}TopLeftCorner").split()))
             scale = float(matrix.findtext("{*}ScaleDenominator")) * 0.00028
             cols, rows, width, height = (float(matrix.findtext("{*}" + field))
                                          for field in ("MatrixWidth", "MatrixHeight", "TileWidth", "TileHeight"))
-            if origin != (-180, 90) or any(abs(value - 6371000) > 50 for value in
-                                         (scale * cols * width / (2 * math.pi), scale * rows * height / math.pi)):
+            pixel_width, pixel_height = cols * width, rows * height
+            radii = (scale * pixel_width / (2 * math.pi), scale * pixel_height / math.pi)
+            reference_radius = radii[0] if reference_radius is None else reference_radius
+            if origin != (-180, 90) or not math.isfinite(reference_radius) or abs(reference_radius - 6371000) > 50:
                 return body, "incompatible angular grid"
+            for radius, pixels in zip(radii, (pixel_width, pixel_height)):
+                error = abs(radius / reference_radius - 1)
+                if not math.isfinite(error) or error > 5e-8 or error * pixels > 0.125:
+                    return body, "incompatible angular grid"
         formats = sorted({node.get("format") for node in layer.findall("{*}ResourceURL")
                           if node.get("resourceType") == "tile" and node.get("format") in RASTER_FORMATS})
         if not formats:
