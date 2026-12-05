@@ -280,7 +280,10 @@ try {
     // --- Whole-glyph terrain/plate occlusion ---
     // A reconstructed-surface plate between the camera and the selected spacecraft's
     // anchor must hide the whole symbol (dot and ring), and releasing it brings it back.
-    r.setLabelVisible('Lone Probe', false); // keep the only drawn glyph in this section the one under test
+    // Isolate the Clipper glyph from the other visible spacecraft. Rover Near
+    // still supplies the physical occluder even with its label and glyph hidden.
+    r.setLabelVisible('Lone Probe', false);
+    r.setLabelVisible('Rover Near', false);
     r.setSelectedBody('Europa Clipper');
     out.occ = { before: (await ring2())?.occluded ?? null };
     const rover = r.getBodyMesh('Rover Near');
@@ -302,6 +305,7 @@ try {
     out.occ.after = (await ring2())?.occluded ?? null;
     r.setSelectedBody(null);
     r.setLabelVisible('Lone Probe', true);
+    r.setLabelVisible('Rover Near', true);
     return out;
   });
   console.log('states', JSON.stringify(states));
