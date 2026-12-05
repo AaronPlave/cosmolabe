@@ -246,8 +246,9 @@ export interface PositionGlyphContext {
   /** Device-pixel backing store, for texel-exact sizing. */
   device: { width: number; height: number; pixelRatio: number };
   isEligible: (bm: BodyMesh) => boolean;
-  /** Host-pinned (selected / highlighted); a transient hover pin must not count. */
+  /** User selection only; analysis/host pins and pointer hover do not count. */
   isPinned: (name: string) => boolean;
+  selectionActive?: boolean;
   trackedName: string | null;
   hoveredName: string | null;
   /**
@@ -407,7 +408,7 @@ export class PositionGlyphs {
         continue;
       }
 
-      const ring: GlyphRing = ctx.trackedName === name ? 'tracked' : ctx.isPinned(name) ? 'selected' : 'none';
+      const ring: GlyphRing = ctx.isPinned(name) ? 'selected' : !ctx.selectionActive && ctx.trackedName === name ? 'tracked' : 'none';
       const hovered = ctx.hoveredName === name;
 
       // Natural bodies are drawn at real scale and explained by their label: no

@@ -5,6 +5,7 @@ import type { SceneHit } from '../SceneHit.js';
 const feature = { layerId: 'science', featureId: 'string:target', bodyName: 'Mars' };
 function harness(featureCount = 0) {
   const state = {
+    previewObservation: vi.fn(),
     placeNames: { pick: vi.fn(() => null as typeof feature | null) },
     geographicVectors: { featureCount, pick: vi.fn(() => null as typeof feature | null), setHovered: vi.fn(), setSelected: vi.fn() },
     hoveredGeographicFeature: null, _hoveredBody: null, _hoveredSceneEvent: null, _lastPointer: { x: 40, y: 50 },
@@ -54,18 +55,26 @@ describe('geographic and rendered-surface picking integration', () => {
 });
 
 describe('geographic hover and body fallback', () => {
-  it.each([0, 1])('highlights the body mesh when %s vector batches miss, and clears on empty space', count => {
+  it('preserves observation footprint hover while suppressing ordinary mesh hover', () => {
+    const h = harness();
+    const observation = { name: 'Survey', target: 'Mars', sensor: 'Camera' };
+    h.state._discoverEntity.mockReturnValue({kind: 'entity', bodyName: 'Survey', via: 'mesh', observation});
+    h.internal.updateObjectHover();
+    expect(h.state.previewObservation).toHaveBeenCalledWith(observation);
+    expect(h.state.renderer.domElement.style.cursor).toBe('pointer');
+  });
+  it('ignores an already queued hover callback during camera manipulation', () => {
+    const h = harness();
+    Object.assign(h.renderer, {_activePickPointers: new Set([1])});
+    h.internal.updateObjectHover();
+    expect(h.state._discoverEntity).not.toHaveBeenCalled();
+    expect(h.state.events.emit).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1])('does not hover globe meshes with %s vector batches', count => {
     const h = harness(count);
     h.internal.updateObjectHover();
-    expect(h.state._discoverEntity).toHaveBeenCalledWith(-0.9, 5 / 6);
-    expect(h.state.labelManager.setLabelHighlighted).toHaveBeenLastCalledWith('Mars');
-    expect(h.state.trajectoryLines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
-    expect(h.state.events.emit).toHaveBeenCalledWith('body:hovered', { bodyName: 'Mars' });
-    expect(h.state.renderer.domElement.style.cursor).toBe('pointer');
-    h.state._discoverEntity.mockReturnValue(null);
-    h.internal.updateObjectHover();
-    expect(h.state.labelManager.setLabelHighlighted).toHaveBeenLastCalledWith(null);
-    expect(h.state.trajectoryLines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('rest');
+    expect(h.state.events.emit).not.toHaveBeenCalledWith('body:hovered', { bodyName: 'Mars' });
     expect(h.state.renderer.domElement.style.cursor).toBe('');
   });
 
@@ -83,6 +92,17 @@ describe('geographic hover and body fallback', () => {
 });
 
 describe('geographic selection lifetime', () => {
+  it('emits empty-space deselection only for an ordinary completed scene pick', () => {
+    const h = harness();
+    vi.spyOn(h.renderer, 'pickScene').mockReturnValue(null);
+    h.internal._selectAt(40, 50);
+    expect(h.state.events.emit).toHaveBeenCalledWith('scene:click', {});
+    h.state.events.emit.mockClear();
+    Object.assign(h.renderer, {_probeActive: true});
+    h.internal._selectAt(40, 50);
+    expect(h.state.events.emit).not.toHaveBeenCalledWith('scene:click', {});
+  });
+
   it.each([null, { kind: 'event', eventId: 'event', queryId: 'query', et: 123 },
     { kind: 'entity', bodyName: 'Mars', via: 'mesh' }, { kind: 'entity', bodyName: 'Moon', via: 'label' }] as (SceneHit | null)[])('clears geographic highlight when selecting %j', hit => {
     const h = harness(1);
@@ -138,5 +158,34 @@ describe('geographic double-click navigation routing', () => {
     if(mode==='recent measurement') Object.assign(h.renderer,{lastSpatialPickMs:performance.now()});
     if(mode==='event') h.state.pickSceneEvent.mockReturnValue({marker:{id:'event',queryId:'query'},et:123});
     h.internal._onDblClick(event());expect(h.state.events.emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('independent body emphasis owners', () => {
+  it('preserves selection and host emphasis through pointer hover cleanup', () => {
+    const lines = new Map(['Earth', 'Mars'].map(name => [name, {body: {name}, setEmphasis: vi.fn()}]));
+    const labels = {setLabelPinned: vi.fn(), setPersistentHighlights: vi.fn(), setLabelHighlighted: vi.fn()};
+    const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
+      trajectoryLines: lines, labelManager: labels, _highlightedBodyNames: new Set(),
+      renderer: {domElement: {style: {cursor: ''}}}, events: {emit: vi.fn()},
+    }) as UniverseRenderer;
+    const pointer = renderer as unknown as {_applyHover(name: string | null): void};
+    renderer.setLabelPinned('Earth', true);
+    renderer.setSelectedBody('Earth');
+    renderer.setSelectedBody('Mars');
+    pointer._applyHover(null);
+    for (const line of lines.values()) expect(line.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    renderer.setLabelPinned('Earth', false);
+    pointer._applyHover('Earth');
+    expect(lines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    pointer._applyHover(null);
+    expect(lines.get('Earth')!.setEmphasis).toHaveBeenLastCalledWith('rest');
+    expect(lines.get('Mars')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    renderer.setHoveredBody('Earth');
+    pointer._applyHover(null);
+    expect(lines.get('Earth')!.setEmphasis).toHaveBeenLastCalledWith('highlight');
+    renderer.setHoveredBody(null);
+    renderer.setSelectedBody(null);
+    for (const line of lines.values()) expect(line.setEmphasis).toHaveBeenLastCalledWith('rest');
   });
 });

@@ -426,6 +426,9 @@ export class UniverseRenderer {
   // Hover highlight (NASA-Eyes style). Pointer picks are coalesced to ≤1/frame
   // via rAF; only a *change* in hovered body does any work.
   private _hoveredBody: string | null = null;
+  private _selectedBodyName: string | null = null;
+  private _programmaticHoveredBody: string | null = null;
+  private _highlightedBodyNames = new Set<string>();
   private _hoveredObservation: ObservationSelection | null = null;
   private _observationHoverView = '';
   private _observationHoverCost = 0;
@@ -458,6 +461,10 @@ export class UniverseRenderer {
   private readonly _probe: PointProbeOverlay;
   private _probeActive = false;
   /** Track the whole press: orbiting out and back is still a drag, not a point pick. */
+  private _activePickPointers = new Set<number>();
+  private _hoverBlockedUntil = 0;
+  private _lastClickValid = false;
+  private _doubleClickValid = false;
   private _pickPress: { id: number; x: number; y: number; dragged: boolean } | null = null;
   /** A hovering (mouse or pen) pointer is over the canvas: the probe re-picks under it. */
   private _hoverPointerInside = false;
@@ -786,7 +793,11 @@ export class UniverseRenderer {
     canvas.addEventListener('pointerdown', this._onTouchPointerDown);
     canvas.addEventListener('pointerup', this._onTouchPointerUp);
     canvas.addEventListener('pointercancel', this._onTouchPointerCancel);
-    canvas.addEventListener('pointerdown', this._onPickPointerDown);
+    canvas.addEventListener('lostpointercapture', this._onPickLostCapture);
+    canvas.addEventListener('pointerdown', this._onPickPointerDown, true);
+    canvas.addEventListener('wheel', this._onSceneWheel, { passive: true, capture: true });
+    window.addEventListener('pointerup', this._onPickPointerUp, true);
+    window.addEventListener('pointercancel', this._onPickPointerUp, true);
 
     // Hover highlight: emphasize the hovered body's trajectory line + label.
     canvas.addEventListener('pointermove', this._onPointerMove);
@@ -1416,7 +1427,8 @@ export class UniverseRenderer {
         viewport: { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         device: { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
         isEligible: (bm) => glyphDrawn(bm, this._positionGlyphsEnabled, this._customVisuals.has(bm.body.name)),
-        isPinned: (name) => this.labelManager?.isLabelPinnedByHost(name) ?? false,
+        isPinned: (name) => name === this._selectedBodyName,
+        selectionActive: !!this._selectedBodyName,
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
         hoveredName: this._hoveredBody,
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
@@ -2984,6 +2996,9 @@ export class UniverseRenderer {
    */
   setLabelPinned(name: string, pinned: boolean): void {
     this.labelManager?.setLabelPinned(name, pinned);
+    if (pinned) this._highlightedBodyNames.add(name);
+    else this._highlightedBodyNames.delete(name);
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -3005,6 +3020,8 @@ export class UniverseRenderer {
   /** Unpin all labels (e.g. on selection clear). */
   clearPinnedLabels(): void {
     this.labelManager?.clearPinnedLabels();
+    this._highlightedBodyNames.clear();
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -4332,7 +4349,11 @@ export class UniverseRenderer {
     this.renderer.domElement.removeEventListener('pointerdown', this._onTouchPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this._onTouchPointerUp);
     this.renderer.domElement.removeEventListener('pointercancel', this._onTouchPointerCancel);
-    this.renderer.domElement.removeEventListener('pointerdown', this._onPickPointerDown);
+    this.renderer.domElement.removeEventListener('lostpointercapture', this._onPickLostCapture);
+    this.renderer.domElement.removeEventListener('pointerdown', this._onPickPointerDown, true);
+    this.renderer.domElement.removeEventListener('wheel', this._onSceneWheel, true);
+    window.removeEventListener('pointerup', this._onPickPointerUp, true);
+    window.removeEventListener('pointercancel', this._onPickPointerUp, true);
     this.renderer.domElement.removeEventListener('pointermove', this._onPointerMove);
     this.renderer.domElement.removeEventListener('pointerleave', this._onPointerLeave);
     if (this._hoverPickTimer) clearTimeout(this._hoverPickTimer);
@@ -5518,12 +5539,14 @@ export class UniverseRenderer {
       if (this.lastTapConsumed) { event.preventDefault(); event.stopImmediatePropagation(); }
       return;
     }
-    // Point-picking tools and geographic selection leave camera drags alone. Remember the
+    // Every scene pick leaves camera drags alone. Remember the
     // maximum excursion, including a drag that returns to its starting pixel.
     const press = this._pickPress;
     this._pickPress = null;
-    if ((this.pointerTool || this._probeActive || this.spatialInteraction?.picking() || this.geographicVectors.featureCount > 0) && press &&
-      (press.dragged || (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25)) {
+    this._lastClickValid = !!press && !press.dragged && event.button === 0 &&
+      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 <= 25;
+    this._doubleClickValid = event.detail < 2 ? this._lastClickValid : this._doubleClickValid && this._lastClickValid;
+    if (!this._lastClickValid) {
       event.preventDefault(); event.stopImmediatePropagation();
       return;
     }
@@ -5533,8 +5556,38 @@ export class UniverseRenderer {
     }
   };
 
+  private _onPickLostCapture = (event: PointerEvent): void => {
+    // Normal capture release follows pointerup. An earlier loss cancels the press.
+    if (!this._activePickPointers.has(event.pointerId)) return;
+    this._activePickPointers.delete(event.pointerId);
+    if (this._pickPress) this._pickPress.dragged = true;
+    this._tapCandidate = null;
+    this._doubleClickValid = false;
+    this._onPointerLeave();
+  };
+
+  private _onSceneWheel = (): void => {
+    this._hoverBlockedUntil = performance.now() + 150;
+    this._onPointerLeave();
+  };
+
   private _onPickPointerDown = (event: PointerEvent): void => {
-    if (event.button === 0) this._pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false };
+    this._activePickPointers.add(event.pointerId);
+    if (this._activePickPointers.size > 1) {
+      if (this._pickPress) this._pickPress.dragged = true;
+      this._tapCandidate = null;
+    } else {
+      this._pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: event.button !== 0 };
+    }
+    this._lastClickValid = false;
+    this._onPointerLeave();
+  };
+
+  private _onPickPointerUp = (event: PointerEvent): void => {
+    this._activePickPointers.delete(event.pointerId);
+    const press = this._pickPress;
+    if (press?.id === event.pointerId && (event.type === 'pointercancel' ||
+      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25)) press.dragged = true;
   };
 
   /**
@@ -5580,6 +5633,7 @@ export class UniverseRenderer {
       this.events.emit('event:click', { id: hit.eventId, queryId: hit.queryId, et: hit.et });
       return false;
     }
+    if (!hit) this.events.emit('scene:click', {});
     if (hit?.kind !== 'entity') return false;
 
     const et = this.universe.time;
@@ -5607,6 +5661,7 @@ export class UniverseRenderer {
    */
   private _onTouchPointerDown = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
+    this._doubleClickValid = false;
     this._tapCandidate = this._tapCandidate
       ? null
       : { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
@@ -5629,6 +5684,7 @@ export class UniverseRenderer {
 
   private _onTouchPointerUp = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
+    this._lastTapMs = performance.now();
     this._trackTapCandidate(event);
     const candidate = this._tapCandidate;
     this._tapCandidate = null;
@@ -5637,6 +5693,7 @@ export class UniverseRenderer {
     if (performance.now() - candidate.t > UniverseRenderer._tapMaxMs) return; // a press, not a tap
 
     const rect = this.renderer.domElement.getBoundingClientRect();
+    this._doubleClickValid = true;
     this.lastTapConsumed = this._selectAt(event.clientX - rect.left, event.clientY - rect.top, 14);
     this._lastTapMs = performance.now();
   };
@@ -5645,6 +5702,7 @@ export class UniverseRenderer {
     if (this._pickPress?.id === event.pointerId) this._pickPress.dragged = true;
     if (event.pointerType !== 'touch') return;
     this._tapCandidate = null;
+    this._lastTapMs = performance.now();
   };
 
   /**
@@ -5652,7 +5710,7 @@ export class UniverseRenderer {
    * The consumer (viewer app) decides what to do — flyTo, show info, etc.
    */
   private _onDblClick(event: MouseEvent): void {
-    if (this.pointerTool || this.spatialInteraction?.picking() || performance.now() - this.lastSpatialPickMs < 800) {
+    if (this._doubleClickValid === false || this.pointerTool || this.spatialInteraction?.picking() || performance.now() - this.lastSpatialPickMs < 800) {
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
     // Probing nearby points in quick succession is not a request to fly away.
@@ -5697,6 +5755,7 @@ export class UniverseRenderer {
     const press = this._pickPress;
     if (press?.id === event.pointerId && (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25) press.dragged = true;
     if (event.pointerType === 'touch') this._trackTapCandidate(event);
+    if (event.buttons || this._activePickPointers.size) { this._onPointerLeave(); return; }
     this._pointerInside = true;
     // A touch has no hover to keep up; only a resting mouse or pen does.
     this._hoverPointerInside = event.pointerType !== 'touch';
@@ -5721,10 +5780,10 @@ export class UniverseRenderer {
     }, wait);
   };
 
-  /** Higher-priority glyphs/features win; a body mesh remains the fallback. */
+  /** Hover uses discrete labels and annotations, never globe meshes. */
   private updateObjectHover(): void {
     // Probe mode may have started while this pick was queued.
-    if (this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
+    if (this._activePickPointers?.size || performance.now() < this._hoverBlockedUntil || this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
       this.setObservationHover(null);
       return;
     }
@@ -5753,7 +5812,8 @@ export class UniverseRenderer {
     const observation = sceneHit?.kind === 'entity' ? sceneHit.observation ?? null : null;
     this.setObservationHover(observation);
     this._observationHoverCost = performance.now() - started;
-    const next = sceneHit?.kind === 'entity' ? observation?.target ?? sceneHit.bodyName : null;
+    const next = sceneHit?.kind === 'entity' && (sceneHit.via === 'label' || observation || this._customVisuals?.has(sceneHit.bodyName))
+      ? observation?.target ?? sceneHit.bodyName : null;
     if (next !== this._hoveredBody) this._applyHover(next);
     this.renderer.domElement.style.cursor =
       this.spatialInteraction?.picking() ? 'crosshair' : measurement || eventHit || geographic || next ? 'pointer' : '';
@@ -5820,7 +5880,9 @@ export class UniverseRenderer {
     this._sceneEventHit = hit?.span ? { id: hit.marker.id, queryId: hit.marker.queryId, et: hit.et } : null;
   }
 
-  private _onPointerLeave = (): void => {
+  private _onPointerLeave = (event?: PointerEvent): void => {
+    if (event && this._pickPress) this._pickPress.dragged = true;
+    if (event) this._tapCandidate = null;
     this.setObservationHover(null);
     this.setGeographicHover(null);
     this._pointerInside = false; this._pickViewKey = '';
@@ -5873,7 +5935,7 @@ export class UniverseRenderer {
     // the line's own body name rather than the map key — this emphasizes every
     // arc of the hovered body.
     for (const tl of this.trajectoryLines.values()) {
-      tl.setEmphasis(next != null && tl.body.name === next ? 'highlight' : 'rest');
+      tl.setEmphasis((tl.body.name === next || tl.body.name === this._selectedBodyName || tl.body.name === this._programmaticHoveredBody || this._highlightedBodyNames?.has(tl.body.name)) ? 'highlight' : 'rest');
     }
 
     this.labelManager?.setLabelHighlighted(next);
@@ -5881,13 +5943,28 @@ export class UniverseRenderer {
     this.events.emit('body:hovered', { bodyName: next });
   }
 
+  /** Persistent user selection, independent of host pins and pointer hover. */
+  setSelectedBody(name: string | null): void {
+    this._selectedBodyName = name;
+    this.refreshBodyEmphasis();
+  }
+
+  private refreshBodyEmphasis(): void {
+    const names = new Set(this._highlightedBodyNames);
+    if (this._selectedBodyName) names.add(this._selectedBodyName);
+    if (this._programmaticHoveredBody) names.add(this._programmaticHoveredBody);
+    this.labelManager?.setPersistentHighlights(names);
+    for (const tl of this.trajectoryLines.values()) tl.setEmphasis(
+      names.has(tl.body.name) || tl.body.name === this._hoveredBody ? 'highlight' : 'rest');
+  }
+
   /**
    * Programmatically set the hovered/highlighted body (e.g. from a body-list or
    * context-menu hover in the host app). Pass null to clear.
    */
   setHoveredBody(name: string | null): void {
-    if (name === this._hoveredBody) return;
-    this._applyHover(name);
+    this._programmaticHoveredBody = name;
+    this.refreshBodyEmphasis();
   }
 
   private renderLoop = (): void => {

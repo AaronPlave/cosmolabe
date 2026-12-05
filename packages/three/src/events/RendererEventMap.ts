@@ -20,6 +20,7 @@ export interface RendererEventMap extends UniverseEventMap {
    * extra click events don't matter. Only emitted when a body is actually
    * picked — empty-space clicks produce no event.
    */
+  'scene:click': Record<string, never>;
   'body:click': { bodyName: string; et: number; screenX: number; screenY: number; observation?: ObservationSelection };
   /** A visible scene event marker was selected with a click or tap. */
   'event:click': { id: string; queryId: string; et: number };

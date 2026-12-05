@@ -713,10 +713,11 @@ function initScene(
   installBuiltInMissionPlugins(renderer, universe);
   if (hooks.rendererPlugins) installMissionPlugins(renderer, universe, hooks.rendererPlugins);
 
-  // Double-click a body → select it for the info panel and fly there: the
+  // Double-click a body → select it and fly there: the
   // same "go to this body" the body browser and the palette mean, through the
   // navigation verbs every surface shares (docs/navigation.md).
   const r = renderer;
+  r.events.on('scene:click', () => selectBody(null));
   r.events.on('body:click', ({ bodyName, observation }) => selectBody(bodyName, observation));
   r.events.on('body:dblclick', ({ bodyName, observation }) => {
     if (observation) selectBody(bodyName, observation);
