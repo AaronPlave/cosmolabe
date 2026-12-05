@@ -46,6 +46,36 @@ describe('UniverseRenderer physical Sun illumination (#204)', () => {
   const AU = 1.496e8 * SCALE;
   const sun = body(0, 0, 0, 695700, false);
 
+  it('keeps the fallback globe reflectance variant when receiving eclipse shadows', () => {
+    const u = new Universe();
+    u.loadCatalog({ items: [
+      { name: 'Mars', geometry: { type: 'Globe', radius: 3396.19 } },
+      { name: 'Earth', geometry: { type: 'Globe', radius: 6378.14 } },
+    ].map(item => ({ ...item, trajectory: { type: 'FixedPoint', position: [0, 0, 0] } })) });
+    const results = ['Mars', 'Earth'].map(name => {
+      const mesh = new BodyMesh(u.getBody(name)!);
+      try {
+        mesh.enableShadowReceiving();
+        const material = mesh.mesh.material as THREE.Material;
+        const shader = {
+          vertexShader: THREE.ShaderLib.standard.vertexShader,
+          fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+          uniforms: {},
+        };
+        material.onBeforeCompile(shader as Parameters<THREE.Material['onBeforeCompile']>[0], {} as THREE.WebGLRenderer);
+        return {
+          key: material.customProgramCacheKey(),
+          matte: shader.fragmentShader.includes('vec3 totalSpecular = vec3(0.0);'),
+        };
+      } finally {
+        mesh.dispose();
+      }
+    });
+    expect(results.map(result => result.matte)).toEqual([true, false]);
+    expect(results[0].key).not.toBe(results[1].key);
+    expect(results.every(result => result.key.endsWith('_shadow_v1'))).toBe(true);
+  });
+
   it('aims the shared Sun light at the streamed surface being viewed, not the scene origin', () => {
     // Scene origin is the Earth (0,0,0 — the camera's origin body); the camera is at a
     // Mars-like body 1.5 AU away that has streamed terrain.
