@@ -24,7 +24,7 @@ type TileInfo = { range: Range | null; meshInfo: Map<Mesh, { attribute: BufferAt
  */
 export function installPlanetocentricOverlayProjection(
   overlayPlugin: ImageOverlayPlugin,
-  isPlanetocentric: (overlay: object) => boolean,
+  centralMeridian: (overlay: object) => number | undefined,
 ): void {
   const plugin = overlayPlugin as unknown as {
     tiles: { group: { matrixWorldInverse: Matrix4 } };
@@ -40,7 +40,7 @@ export function installPlanetocentricOverlayProjection(
     throw new Error('ImageOverlayPlugin projection lifecycle changed');
   }
   plugin._initTileOverlayInfo = (tile, overlay) => {
-    if (!overlay || !isPlanetocentric(overlay)) return initTile(tile, overlay);
+    if (!overlay || centralMeridian(overlay) === undefined) return initTile(tile, overlay);
     // The upstream bounding volume stores geodetic angles. Start with no
     // preload range so the projection below can establish the actual bounds.
     const volume = tile.boundingVolume;
@@ -49,7 +49,8 @@ export function installPlanetocentricOverlayProjection(
     finally { tile.boundingVolume = volume; }
   };
   plugin._initTileSceneOverlayInfo = async (scene, tile, overlay) => {
-    if (!overlay || !isPlanetocentric(overlay)) return initScene(scene, tile, overlay);
+    const offset = overlay ? centralMeridian(overlay) : undefined;
+    if (!overlay || offset === undefined) return initScene(scene, tile, overlay);
     const entry = plugin.overlayInfo.get(overlay);
     const controller = plugin.tileControllers.get(tile);
     const info = entry?.tileInfo.get(tile);
@@ -68,12 +69,13 @@ export function installPlanetocentricOverlayProjection(
       const vertices = mesh.geometry.getAttribute('position');
       mesh.geometry.computeBoundingBox();
       mesh.geometry.boundingBox!.getCenter(point).applyMatrix4(bodyFromMesh);
-      const center = Math.atan2(point.y, point.x);
+      const centerLongitude = Math.atan2(point.y, point.x) - offset;
+      const center = centerLongitude - 2 * Math.PI * Math.round(centerLongitude / (2 * Math.PI));
       const uvw = new Float32Array(vertices.count * 3);
       for (let i = 0; i < vertices.count; i++) {
         point.fromBufferAttribute(vertices, i).applyMatrix4(bodyFromMesh);
         const horizontal = Math.hypot(point.x, point.y);
-        let lon = horizontal < 1e-5 ? center : Math.atan2(point.y, point.x);
+        let lon = horizontal < 1e-5 ? center : Math.atan2(point.y, point.x) - offset;
         lon -= 2 * Math.PI * Math.round((lon - center) / (2 * Math.PI));
         const lat = Math.atan2(point.z, horizontal);
         bounds[0] = Math.min(bounds[0], lon); bounds[1] = Math.min(bounds[1], lat);

@@ -700,7 +700,7 @@
           {#if snapshot}
             <details>
               <summary class="cursor-pointer">Showing products from a saved NASA catalog</summary>
-              <p>Retrieved {snapshot.date}. The catalog contains {snapshot.indexedProducts} indexed layers and may omit products. Recheck services to verify compatibility against the current WMTS metadata.</p>
+              <p>Retrieved {snapshot.date}. The inventory contains {snapshot.indexedProducts} layers. {#if snapshot.source}{snapshot.source}.{/if} Recheck services to verify compatibility against the current WMTS metadata.</p>
             </details>
           {/if}
           {#if spatialScope === 'view' && !bodyInView}

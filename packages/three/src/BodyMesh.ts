@@ -1587,7 +1587,10 @@ export class BodyMesh extends THREE.Object3D {
     const { radii, geometryType, geometryData, classification, rotation } = this.body;
     if (this.disposed || geometryType !== 'Globe' || !rotation?.bodyFixedFrame || !radii || classification === 'star'
       || classification === 'asteroid' || classification === 'comet' || geometryData?.emissive
-      || geometryData?.displacementMap || geometryData?.surfaceTiles || !radii.every(r => Number.isFinite(r) && r > 0)) return;
+      || geometryData?.surfaceTiles || !radii.every(r => Number.isFinite(r) && r > 0)) return;
+    // A spherical Globe displaces along its radial normals. Triaxial Globe
+    // scaling instead transforms displaced positions along each mesh axis.
+    if (geometryData?.displacementMap && !radii.every(radius => radius === radii[0])) return;
     return [radii[0], radii[1], radii[2]];
   }
 
@@ -1609,10 +1612,18 @@ export class BodyMesh extends THREE.Object3D {
           const radii = this.runtimeGlobeRadii;
           const renderer = this.imageryRenderer;
           if (!radii || !renderer) throw new Error('This globe has no supported reference surface');
+          const geometry = this.body.geometryData;
+          const height = typeof geometry?.displacementScale === 'number' ? geometry.displacementScale : 10;
+          const bias = typeof geometry?.displacementBias === 'number' ? geometry.displacementBias : 0;
+          const relief = geometry?.displacementMap && this.mesh.geometry instanceof THREE.SphereGeometry ? {
+            minHeight: Math.min(bias, bias + height) * 1000,
+            maxHeight: Math.max(bias, bias + height) * 1000,
+            segments: [this.mesh.geometry.parameters.widthSegments, this.mesh.geometry.parameters.heightSegments] as const,
+          } : undefined;
           this.terrainManager = new TerrainManager({
             type: 'imagery', frame, bodyId: this.body.name, maxCacheBytes: 64 * 1024 * 1024,
           }, radii, renderer, {
-            material: this.mesh.material as THREE.MeshStandardMaterial, radii,
+            material: this.mesh.material as THREE.MeshStandardMaterial, radii, relief,
           });
           this.runtimeGlobe = true;
           this.attachTerrainManager(this.terrainManager);

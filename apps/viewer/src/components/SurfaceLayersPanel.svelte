@@ -77,6 +77,11 @@
   let view = $derived(surfacePanelView());
   let lastBrowserBody = $state<string>();
   $effect(() => {
+    if ((view.kind === 'imagery' || view.kind === 'imagery-browser')
+      && geo.imagerySelection && vs.selectedBodyName !== geo.imagerySelection) {
+      showLayerList();
+      return;
+    }
     if (view.kind === 'imagery-browser') lastBrowserBody = view.body;
     else if (view.kind !== 'imagery' || view.body !== lastBrowserBody) lastBrowserBody = undefined;
   });
@@ -129,7 +134,7 @@
       {#if view.kind === 'imagery-browser' || lastBrowserBody === body}
         <div class="imagery-browser-slot" hidden={view.kind !== 'imagery-browser'}>
           <AddImagery {body} frame={getRenderer()?.getBodyMesh(body)?.bodyFixedFrame ?? ''}
-            active={view.kind === 'imagery-browser'} onback={() => openImagery(body)} />
+            active={view.kind === 'imagery-browser'} onback={() => openImagery(body, false, geo.imagerySelection)} />
         </div>
       {/if}
     {/key}

@@ -12,17 +12,25 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as XML
 
-INDEX = Path(__file__).resolve().parents[1] / "apps/viewer/src/imagery-providers/trek-index.json"
+INDEX = Path(__file__).resolve().parents[1] / "apps/viewer/src/imagery-providers/trek-index"
 ORIGIN = "http://localhost:5173"
 MAX_XML_BYTES = 12 * 1024 * 1024
 NASA = "https://trek.nasa.gov"
 RASTER_FORMATS = {"image/png", "image/jpeg", "image/webp"}
+REGISTERED = {
+    "callisto": {"IAU2000::50400"}, "dione": {"::60400"}, "europa": {"EPSG::104915"},
+    "ganymede": {"OGC:2:84"}, "io": {"IAU2000::50100"}, "mars": {"EPSG::104905"},
+    "mercury": {"IAU2000::19900"}, "mimas": {"::60100"}, "rhea": {"::60500"},
+    "tethys": {"::60300"}, "titan": {"IAU2000::60600", "EPSG::104943"}, "venus": {"EPSG::104902"},
+}
+SURFACE_MAPPING_PENDING = {"bennu", "phobos", "vesta", "ryugu", "phoebe"}
+METADATA_CRS = {"titan": "IAU2000::60600", "ganymede": "IAU2015::50300"}
 
 
 def excluded(body, record):
     path = record.get("tilePath") or ""
     crs = record.get("trekProjection") or record.get("dataProjection") or ""
-    if re.search(r"/(?:NP|SP)/|(?:northpole|southpole)$", path + " " + crs, re.I):
+    if re.search(r"/(?:NP|SP)/|(?:northpole|southpole|::504(?:30|35))$", path + " " + crs, re.I):
         return "polar"
     tags = [str(record.get(key) or "") for key in ("productCat1", "productCat2", "productType")]
     title = record["title"]
@@ -35,7 +43,14 @@ def excluded(body, record):
     if "Feature" in (record.get("serviceTypes") or []):
         return "vector"
     if not re.fullmatch(rf"/tiles/{re.escape(body)}/EQ/[\w.-]+", path, re.I | re.ASCII):
-        return "no REST path"
+        protocols = record.get("protocols") or []
+        return "unsupported service (" + ", ".join(protocols) + ")" if protocols else "unresolved service"
+    if body in SURFACE_MAPPING_PENDING:
+        return "surface mapping pending"
+    if body not in REGISTERED:
+        return "body registration pending"
+    if body in METADATA_CRS and crs != "urn:ogc:def:crs:" + METADATA_CRS[body]:
+        return "body-specific source metadata missing"
     return None
 
 
@@ -61,7 +76,7 @@ def audit(row):
             return body, "unsupported XML"
         root = XML.fromstring(raw)
         layer = next(node for node in root.findall(".//{*}Contents/{*}Layer")
-                     if node.findtext("{*}Identifier") == path.rsplit("/", 1)[-1])
+                     if node.findtext("{*}Identifier") == record["layerId"])
         matrices = next(node for node in root.findall(".//{*}Contents/{*}TileMatrixSet")
                         if node.findtext("{*}Identifier") == "default028mm")
         links = layer.findall("{*}TileMatrixSetLink/{*}TileMatrixSet")
@@ -82,7 +97,10 @@ def audit(row):
                           if node.get("resourceType") == "tile" and node.get("format") in RASTER_FORMATS})
         if not formats:
             return body, "no REST raster format"
-        return body, f'{matrices.findtext("{*}SupportedCRS")} ({", ".join(formats)})'
+        crs = matrices.findtext("{*}SupportedCRS")
+        if crs not in {"urn:ogc:def:crs:" + suffix for suffix in REGISTERED[body]}:
+            return body, "unregistered CRS (" + str(crs) + ")"
+        return body, f'{crs} ({", ".join(formats)})'
     except (XML.ParseError, AttributeError, TypeError, ValueError, StopIteration):
         return body, "incompatible capabilities"
 
@@ -91,14 +109,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--body", action="append", help="Body to audit, repeat to select several")
     args = parser.parse_args()
-    bodies = json.loads(INDEX.read_text())["bodies"]
-    selected = {body.lower() for body in args.body or bodies}
-    rows = [(body, record) for body, products in bodies.items() if body in selected for record in products]
-    with ThreadPoolExecutor(max_workers=8) as workers:
-        totals = {body: Counter() for body in bodies if body in selected}
+    selected = set(args.body or ())
+    bodies = {path.stem: json.loads(path.read_text()) for path in sorted(INDEX.glob("*.json"))
+              if not selected or path.stem in selected}
+    rows = [(body, doc) for body, index in bodies.items() for doc in index["products"]]
+    with ThreadPoolExecutor(max_workers=10) as workers:
+        totals = {body: Counter() for body in bodies}
         for body, result in workers.map(audit, rows):
             totals[body][result] += 1
-    print(json.dumps(totals, indent=2))
+    summaries = {}
+    for body, index in bodies.items():
+        products = index["products"]
+        status = Counter(doc.get("serviceStatus", "REST WMTS") for doc in products)
+        summaries[body] = {"source": index["source"], "upstreamRecords": index["upstreamRecords"],
+                           "indexed": len(products), "services": status,
+                           "compatibleRasters": sum(count for label, count in totals[body].items() if label.startswith("urn:")),
+                           "compatibility": totals[body]}
+    print(json.dumps(summaries, indent=2))
 
 
 if __name__ == "__main__":

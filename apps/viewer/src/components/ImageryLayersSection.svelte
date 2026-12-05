@@ -87,7 +87,7 @@
     const target = bodyName ?? vs.selectedBodyName;
     if (!r || !target) return null;
     let bm = r.getBodyMesh(target);
-    if (!bodyName && bm && bm.imageryLayers.length === 0 && !bm.canAddRuntimeImagery && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
+    if (!bodyName && bm?.body.classification === 'spacecraft' && bm.imageryLayers.length === 0 && !bm.canAddRuntimeImagery && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
     if (!bm || (!bm.canAddRuntimeImagery && bm.imageryLayers.length === 0)) return null;
     return {
       body: bm.body.name,
@@ -97,6 +97,13 @@
       activeLimit: bm.activeImageryLayerLimit,
       canAdd: !!bm.canAddRuntimeImagery,
     };
+  });
+
+  let unsupportedBody = $derived.by(() => {
+    void tick;
+    const target = bodyName ?? vs.selectedBodyName;
+    const body = target ? getRenderer()?.getBodyMesh(target)?.body : undefined;
+    return body && ['planet', 'moon', 'asteroid', 'comet'].includes(body.classification ?? '') ? body.name : null;
   });
 
   let context = $derived(JSON.stringify([sceneId(), bodyName ?? vs.selectedBodyName, surface?.body]));
@@ -335,7 +342,7 @@
     </details>
     {#if surface.canAdd}
       <button type="button" class="row-action add-action focus-visible:outline-ring" bind:this={addButton} aria-label="Add imagery" title="Add imagery"
-        onclick={() => openImagery(surface.body, true)}><Plus size={15} /></button>
+        onclick={() => openImagery(surface.body, true, bodyName ? null : vs.selectedBodyName)}><Plus size={15} /></button>
     {/if}
   </div>
 
@@ -510,6 +517,8 @@
       </Dialog.Root>
     {/key}
   {/if}
+{:else if unsupportedBody}
+  <p class="ui-meta">Imagery is unavailable for {unsupportedBody}’s current surface.</p>
 {/if}
 
 <style>

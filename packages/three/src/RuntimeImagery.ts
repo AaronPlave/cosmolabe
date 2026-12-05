@@ -273,6 +273,8 @@ function validateRegistration(body: string, frame: string | undefined, registrat
     || (r.scaleReferenceRadiusMeters !== undefined && (r.units !== 'degrees'
       || !Number.isFinite(r.scaleReferenceRadiusMeters) || r.scaleReferenceRadiusMeters <= 0))
     || !['east-north', 'north-east'].includes(r.axisOrder) || r.longitudeConvention !== 'east-positive-180'
+    || (r.centralMeridian !== undefined && (r.centralMeridian !== 180 || r.projection !== 'geographic'
+      || r.latitudeConvention !== 'planetocentric'))
     || !['geodetic', 'planetocentric'].includes(r.latitudeConvention)
     || (r.bounds !== undefined && !validBounds(r.bounds))) throw new Error('Invalid planetary WMTS coordinate registration');
   const incompatible = incompatibleCrs(r.crs, body, frame, naifId);

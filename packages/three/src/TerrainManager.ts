@@ -1,3 +1,5 @@
+import { imageryBoundsInBody } from '@cosmolabe/control';
+import { DisplacedGlobeTiles, type GlobeRelief } from './DisplacedGlobeTiles.js';
 import { installPlanetocentricOverlayProjection } from './PlanetocentricOverlay.js';
 import { applyGraticuleToScene, type GraticuleUniforms } from './GraticuleShader.js';
 import { capabilitiesGrid } from './VirtualCubeImagery.js';
@@ -424,6 +426,7 @@ const REFERENCE_TILE_URL = 'https://cosmolabe.invalid/reference/{z}/{x}/{y}.png'
 export interface GlobeImageryBase {
   material: THREE.MeshStandardMaterial;
   radii: [number, number, number];
+  relief?: GlobeRelief;
 }
 
 class GlobeBasemap {
@@ -478,13 +481,17 @@ class GlobeBasemap {
     mesh.onBeforeRender = (...args) => {
       beforeRender.apply(mesh, args);
       const source = this.base.material;
-      if (material.normalMap !== source.normalMap || material.bumpMap !== source.bumpMap) {
+      if (material.normalMap !== source.normalMap || material.bumpMap !== source.bumpMap
+        || material.displacementMap !== source.displacementMap) {
         material.normalMap = source.normalMap;
         material.bumpMap = source.bumpMap;
+        material.displacementMap = source.displacementMap;
         material.needsUpdate = true;
       }
       material.normalScale.copy(source.normalScale);
       material.bumpScale = source.bumpScale;
+      material.displacementScale = source.displacementScale * 1000;
+      material.displacementBias = source.displacementBias * 1000;
     };
     return material;
   }
@@ -1098,7 +1105,7 @@ export class TerrainManager {
   /** Overlays currently in the plugin, by layer id. Switched-off layers have none and request nothing. */
   private readonly activeOverlays = new Map<string, ImageryOverlay>();
   private readonly overlayLayerIds = new WeakMap<object, string>();
-  private readonly planetocentricOverlays = new WeakSet<object>();
+  private readonly planetocentricOverlays = new WeakMap<object, number>();
   /** Bumped on every enable/disable so a slow setup cannot attach a stale overlay. */
   private readonly overlayGeneration = new Map<string, number>();
   /** Layers whose source could not be set up (capabilities fetch, init). */
@@ -1303,7 +1310,7 @@ export class TerrainManager {
     if (this.globeBasemap) {
       // Generated reference patches have at most four degrees between vertices.
       // Keep a sphere conservatively below their chords for traversal culling.
-      const innerRadius = Math.min(rxKm, ryKm, rzKm) * 990;
+      const innerRadius = Math.max(0, Math.min(rxKm, ryKm, rzKm) * 990 + Math.min(0, globeBase?.relief?.minHeight ?? 0));
       this.tiles.registerPlugin({
         name: 'COSMOLABE_REFERENCE_HORIZON',
         calculateTileViewError: (tile: { engineData?: { boundingVolume?: TileVolume } }, target: { inView: boolean }) => {
@@ -1396,7 +1403,7 @@ export class TerrainManager {
             } as unknown as ConstructorParameters<typeof WMTSTilesPlugin>[0]));
           })
         : Promise.resolve(() => {
-            this.tiles.registerPlugin(new XYZTilesPlugin({
+            const options = {
               url: baseImg.url,
               levels: baseImg.levels ?? 8,
               // The same default as overlays. Upstream's is Web Mercator, which
@@ -1404,7 +1411,9 @@ export class TerrainManager {
               // Supported at runtime, missing from the shipped typings.
               projection: baseImg.projection ?? 'EPSG:4326',
               ...basePluginOpts,
-            } as ConstructorParameters<typeof XYZTilesPlugin>[0]));
+            } as ConstructorParameters<typeof XYZTilesPlugin>[0];
+            this.tiles.registerPlugin(globeBase?.relief
+              ? new DisplacedGlobeTiles(options, globeBase.relief) : new XYZTilesPlugin(options));
           });
 
       // Base layer time substitution. The WMTSTilesPlugin / XYZTilesPlugin
@@ -2208,6 +2217,9 @@ export class TerrainManager {
 
   async addRuntimeImagery(config: TerrainImageryConfig, provenance: RuntimeImageryProvenance, capabilities?: WMTSCapabilitiesResult, runtimeId?: string): Promise<ImageryLayerInfo> {
     if (!this.runtimeImagerySupported) throw new Error('This surface needs a configured cube imagery base');
+    if (config.planetaryWmts?.centralMeridian && !this.globeBasemap) {
+      throw new Error('This source’s shifted longitude grid requires a reference globe surface.');
+    }
     if (!this.cubeImagery && this.layers.length >= (this.isImageryOnly && !this.globeBasemap ? 11 : 10)) {
       throw new Error('The imagery stack is full. Remove a runtime layer to free a slot.');
     }
@@ -2289,7 +2301,7 @@ export class TerrainManager {
     return this.layers.map((l) => ({
       ...l,
       runtime: l.runtime && { ...l.runtime, ...(l.runtime.registration ? { registration: { ...l.runtime.registration } } : {}) },
-      bounds: l.bounds ? [...l.bounds] as [number, number, number, number] : null,
+      bounds: imageryBoundsInBody(l.bounds ? [...l.bounds] : null, this.layerConfigs.get(l.id)?.planetaryWmts?.centralMeridian),
       status: layerStatus(l.requests, l.failedTiles, this.setupFailed.has(l.id)),
       view: this.overlayView(l),
       temporal: this.temporalInfo(l.id),
@@ -2751,7 +2763,7 @@ export class TerrainManager {
       });
       updateLayers(tile);
     };
-    if (this.globeBasemap) installPlanetocentricOverlayProjection(this.overlayPlugin, overlay => this.planetocentricOverlays.has(overlay));
+    if (this.globeBasemap) installPlanetocentricOverlayProjection(this.overlayPlugin, overlay => this.planetocentricOverlays.get(overlay));
     this.tiles.registerPlugin(this.overlayPlugin);
   }
 
@@ -2877,8 +2889,10 @@ export class TerrainManager {
         };
       }
       await o.init();
-      if (this.globeBasemap && cfg.latitudeConvention === 'planetocentric' && this.sampler.datum.referenceShape.kind === 'ellipsoid') {
-        this.planetocentricOverlays.add(overlay);
+      const centralMeridian = cfg.planetaryWmts?.centralMeridian;
+      if (this.globeBasemap && cfg.latitudeConvention === 'planetocentric'
+        && (centralMeridian || this.sampler.datum.referenceShape.kind === 'ellipsoid')) {
+        this.planetocentricOverlays.set(overlay, (centralMeridian ?? 0) * Math.PI / 180);
       }
       // Fail closed: a dated layer whose URL cannot carry the date would show one unlabelled image under a dated name.
       if (date) {
