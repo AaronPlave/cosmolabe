@@ -1,7 +1,8 @@
 /** Live regression against the unmodified Solar System catalog. */
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import sharp from 'sharp';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5187';
 const captureDir = process.env.CL_IMAGERY_CAPTURES;
@@ -58,6 +59,9 @@ try {
   const picker = body => page.getByRole('region', { name: `Browse imagery for ${body}` });
   const open = async body => {
     await page.evaluate(body => window.cosmo.select(body), body);
+    const summary = page.locator('.imagery-section summary').first();
+    await summary.waitFor();
+    if (!await summary.evaluate(element => element.parentElement.open)) await summary.click();
     await page.getByRole('button', { name: 'Add imagery', exact: true }).first().click();
     await picker(body).waitFor();
   };
@@ -75,6 +79,106 @@ try {
   await picker('Moon').getByLabel('Search layers').fill('WAC');
   await picker('Moon').locator('.product-row').filter({ hasText: /WAC/ }).first().waitFor();
   await page.keyboard.press('Escape');
+
+  const lunarViews = [
+    { name: 'apennines', view: 'overhead', rangeKm: 110 },
+    { name: 'apennines-close', view: 'overhead', rangeKm: 24 },
+    { name: 'apennines-horizon', view: 'surface', rangeKm: 15 },
+  ];
+  const checkLunarViews = async (stage) => {
+    const streamed = stage === 'streamed';
+    const results = [];
+    for (const { name, view, rangeKm } of lunarViews) {
+      await page.evaluate(({ view, rangeKm }) => window.cosmo.gotoCoordinates('Moon', 19.5, -4, { view, rangeKm }), { view, rangeKm });
+      await page.waitForFunction(streamed => {
+        const moon = window.renderer.getBodyMesh('Moon');
+        const coverage = moon.terrainManager?.viewCoverage;
+        return streamed ? !moon.mesh.visible && coverage?.drawn > 0 && !coverage.missing : moon.mesh.visible;
+      }, streamed, { timeout: 120_000 });
+      const frame = await page.evaluate(async streamed => {
+        const frames = [];
+        for (let i = 0; i < 8; i++) frames.push(await new Promise(requestAnimationFrame));
+        const moon = window.renderer.getBodyMesh('Moon');
+        const levels = new Set();
+        let triangles = moon.mesh.geometry.index.count / 3;
+        if (streamed) {
+          triangles = 0;
+          for (const tile of moon.terrainManager.tiles.visibleTiles) {
+            const mesh = tile.engineData.scene;
+            if (!mesh?.visible) continue;
+            levels.add(tile.internal.depth);
+            triangles += mesh.geometry.index.count / 3;
+          }
+        }
+        const picks = [[0, 0], [-0.45, -0.5], [0.45, -0.5], [0, -0.8]].map(([x, y]) => {
+          const hit = window.renderer.pickSurface(x, y);
+          return hit?.bodyName === 'Moon' ? { point: hit.bodyFixedHitKm, physical: hit.physical ?? null } : null;
+        });
+        return { camera: window.cosmo.getCamera(), epoch: window.cosmo.getTime(), picks, triangles, levels: [...levels].sort(),
+          frameMs: (frames.at(-1) - frames[0]) / (frames.length - 1) };
+      }, streamed);
+      const png = await page.evaluate(() => window.__cosmolabe.capture());
+      const screenshot = Buffer.from(png.split(',')[1], 'base64');
+      if (captureDir) await writeFile(`${captureDir}/moon-${name}-${stage}.png`, screenshot);
+      results.push({ ...frame, screenshot });
+    }
+    return results;
+  };
+
+  const compareMoon = async (baseViews, views, stage) => {
+    for (const [i, before] of baseViews.entries()) {
+      const after = views[i];
+      const { name } = lunarViews[i];
+      assert.equal(after.epoch, before.epoch);
+      for (const key of ['position', 'target', 'up']) {
+        assert.ok(after.camera[key].every((value, axis) => Math.abs(value - before.camera[key][axis]) < 1e-6), `${name} camera ${key} changed`);
+      }
+      let pickDeltaKm = 0;
+      for (const [j, hit] of before.picks.entries()) {
+        const other = after.picks[j];
+        assert.equal(!!other, !!hit, `${name} changed Moon pick ${j}`);
+        if (!hit) continue;
+        assert.deepEqual(other.physical, hit.physical);
+        const distance = Math.hypot(...hit.point.map((value, k) => value - other.point[k]));
+        pickDeltaKm = Math.max(pickDeltaKm, distance);
+      }
+      assert.ok(pickDeltaKm < 0.15, `${name} moved a reference pick by ${pickDeltaKm} km`);
+      const [a, b] = await Promise.all([before, after].map(frame => sharp(frame.screenshot).removeAlpha().raw().toBuffer()));
+      assert.equal(a.length, b.length);
+      let changed = 0;
+      for (let p = 0; p < a.length; p += 3) {
+        if (Math.max(Math.abs(a[p] - b[p]), Math.abs(a[p + 1] - b[p + 1]), Math.abs(a[p + 2] - b[p + 2])) > 24) changed++;
+      }
+      const changedPercent = 300 * changed / a.length;
+      assert.ok(changedPercent < 1, `${name} ${stage} changed ${changedPercent.toFixed(2)}% of the frame`);
+      console.log(`Moon ${name} ${stage}: ${changedPercent.toFixed(2)}% changed pixels, ${pickDeltaKm.toFixed(3)} km pick delta, `
+        + `${before.triangles} → ${after.triangles} visible triangles, tile depths ${after.levels.join('/') || 'none'}, `
+        + `${before.frameMs.toFixed(0)} → ${after.frameMs.toFixed(0)} ms per frame`);
+    }
+  };
+
+  await page.waitForFunction(() => {
+    const material = window.renderer.getBodyMesh('Moon').mesh.material;
+    return material.map && material.normalMap && material.displacementMap;
+  });
+  const lunarBase = await checkLunarViews('static');
+  // Serve a local raster to exercise relief refinement independently of Trek latency.
+  const reliefUrl = `${base}/lunar-relief/{z}/{x}/{y}.png`;
+  const reliefTile = await sharp({ create: { width: 256, height: 256, channels: 3, background: '#808080' } }).png().toBuffer();
+  await page.route('**/lunar-relief/**', route => route.fulfill({ contentType: 'image/png', body: reliefTile }));
+  const reliefLayer = await page.evaluate(async template => {
+    const layer = await window.cosmo.addImagery('Moon', { kind: 'xyz', template, body: 'Moon',
+      projection: 'geographic', latitudeConvention: 'planetocentric', levels: 10, tileSize: 256 });
+    // Positive opacity keeps the surface active while leaving the original basemap visible.
+    if (!window.cosmo.setImageryOpacity('Moon', layer.id, 0.0001)) throw new Error('Could not set lunar comparison opacity');
+    return layer.id;
+  }, reliefUrl);
+  const streamed = await checkLunarViews('streamed');
+  assert.ok(new Set(streamed.flatMap(frame => frame.levels)).size > 1, 'Lunar zoom should exercise multiple tile depths');
+  await compareMoon(lunarBase, streamed, 'streamed');
+  assert.ok(await page.evaluate(id => window.cosmo.removeImagery('Moon', id)
+    && window.cosmo.getImagery('Moon').surface === null, reliefLayer));
+  await compareMoon(lunarBase, await checkLunarViews('removed'), 'removed');
 
   const cases = [
     { body: 'Moon', query: 'WAC', title: /LRO LROC WAC Image Mosaic/, point: [20, -30], range: 640 },

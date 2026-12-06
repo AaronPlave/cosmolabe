@@ -1,14 +1,13 @@
 import type { ScriptCancelSignal } from './contracts.js';
 
 export type ImageryBounds = [number, number, number, number];
-/** Convert a source envelope to body longitude. A seam-crossing envelope needs two boxes. */
+/** Convert an ordered source-grid envelope to body longitude, where west > east wraps. */
 export function imageryBoundsInBody(bounds: ImageryBounds | null, centralMeridian?: 180): ImageryBounds | null {
   if (!bounds || !centralMeridian) return bounds;
   const [west, south, east, north] = bounds;
-  if (west === -180 && east === 180) return bounds;
-  if (west < 0 && east > 0) return null;
-  const offset = west < 0 ? 180 : -180;
-  return [west + offset, south, east + offset, north];
+  // Match the advertised-coverage classification tolerance for metadata rounded at the seam.
+  if (east - west >= 359.99) return [-180, south, 180, north];
+  return [west + (west < 0 ? 180 : -180), south, east + (east <= 0 ? 180 : -180), north];
 }
 
 export type ImageryDateSelection = { policy: 'fixed' | 'latest' | 'follow-simulation'; date?: string };
@@ -73,6 +72,7 @@ export interface ImageryProduct {
   attribution: string | null;
   thumbnailUrl?: string;
   license: string | null;
+  /** Provider coverage is in body coordinates, with west > east wrapping across the antimeridian. */
   bounds: ImageryBounds | null;
   advertisedBounds?: ImageryAdvertisedBounds[];
   wmtsGrids?: ImageryWmtsGrid[];

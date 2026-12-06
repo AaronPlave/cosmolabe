@@ -45,10 +45,11 @@ function templateUrl(template: string, base?: string): string {
   return url;
 }
 
-function validBounds(bounds: unknown): bounds is Bounds {
+function validBounds(bounds: unknown, allowWrap = false): bounds is Bounds {
   if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) return false;
   const [w, s, e, n] = bounds;
-  return w >= -180 && e <= 180 && w < e && s >= -90 && n <= 90 && s < n;
+  return w >= -180 && w <= 180 && e >= -180 && e <= 180
+    && (w < e || (allowWrap && w > e && w - e < 360)) && s >= -90 && n <= 90 && s < n;
 }
 
 async function request(url: string, signal: AbortSignal, acceptMissingTile = false): Promise<Response> {
@@ -447,7 +448,7 @@ function providerProduct(p: ImageryProviderProduct): ImageryProduct {
     id: p.id, title: clampText(p.title) ?? p.id,
     description: clampText(p.description), attribution: clampText(p.attribution), license: clampText(p.license),
     ...(thumbnailUrl && { thumbnailUrl }),
-    bounds: validBounds(p.bounds) ? [...p.bounds] : null,
+    bounds: validBounds(p.bounds, true) ? [...p.bounds] : null,
     time: p.time && dayNumber(p.time.start) !== null && dayNumber(p.time.end) !== null && p.time.start <= p.time.end
       ? { ...p.time, defaultDate: p.time.defaultDate && dayNumber(p.time.defaultDate) !== null
         && p.time.defaultDate >= p.time.start && p.time.defaultDate <= p.time.end ? p.time.defaultDate : null } : null,
