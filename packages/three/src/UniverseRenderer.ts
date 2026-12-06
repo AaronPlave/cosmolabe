@@ -67,7 +67,7 @@ import { PointProbeOverlay } from './PointProbe.js';
 import { pointerResolution, resolveSceneHit, resolveSurfaceAltitude, type HitLayer, type PickIntent, type PointerResolution, type SceneHit, type SurfaceDatum, type SurfacePoint } from './SceneHit.js';
 import { OccultationGeometry } from './OccultationGeometry.js';
 import { AtmosphereMesh, resolveAtmosphereParams } from './AtmosphereMesh.js';
-import { makeAerialPerspectiveUniforms, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
 import { PositionGlyphs, glyphDrawn, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
@@ -328,6 +328,8 @@ const OVERLAY_MIN_GRAZING_SINE = 0.03;
  * height tolerance) along the line of sight, so a real ridge still hides it.
  */
 const OVERLAY_FADING_PROBE_KM = 1;
+const _modelAtmP = new THREE.Vector3();
+const _modelAtmSun = new THREE.Vector3();
 
 /** Whether the ray's first `length` units pass through the sphere. */
 function segmentHitsSphere(ray: THREE.Ray, length: number, center: THREE.Vector3, radius: number): boolean {
@@ -1382,6 +1384,8 @@ export class UniverseRenderer {
     // surface clamping, and refreshed eclipse occluders.
     const maxSkyBrightness = this.updateAtmospheres(this.camera);
     this.starField?.setSkyBrightness(maxSkyBrightness);
+    // After the atmosphere uniforms are current: selection reads their geometry.
+    for (const bm of this.bodyMeshes.values()) if (bm.hasModel) bm.setModelAtmosphere(this.modelAtmosphere(bm));
     this.spatialRelationships.setVisible(!(this.cameraController.mode === CameraModeName.INSTRUMENT && this.instrumentView?.active));
     this.spatialCalloutRects = this.spatialRelationships.update(et, this._lastOriginAbsPos);
     this.applyReservedRects();
@@ -2838,6 +2842,47 @@ export class UniverseRenderer {
    * - `'shadow'`: Enhanced — brighter ambient so dark-side detail is visible, softer sun
    * - `'flood'`: Uniform — full ambient, no directional shadows
    */
+  private _atmosphereLightingTerms: AtmosphereLightingTerms = 'total';
+
+  /**
+   * Debug decomposition of atmosphere-lit surfaces and models (#209): only the
+   * transmitted direct Sun, only diffuse sky irradiance, or both (default).
+   * Only these incident terms change: the generic ambient light and aerial
+   * perspective (haze in front of the surface) remain in every mode.
+   */
+  setAtmosphereLightingTerms(terms: AtmosphereLightingTerms): void {
+    this._atmosphereLightingTerms = terms;
+    for (const apu of this.aerialPerspectiveUniforms.values()) setAtmosphereLightingTerms(apu, terms);
+  }
+
+  get atmosphereLightingTerms(): AtmosphereLightingTerms { return this._atmosphereLightingTerms; }
+
+  /**
+   * The atmosphere on a model's solar path (#209), by physical position, not
+   * catalog ancestry (a lunar rover is not in Earth's air): one the model is
+   * inside, else one its Sun ray crosses from outside (limb, eclipse). Mirrors
+   * the shader's planet-space test in atmRayTransmittance. The current choice
+   * is kept within two shell radii, so an orbit crossing the terminator does
+   * not recompile the model twice a revolution; out there the shader's own
+   * shell tests leave the Sun unattenuated and add no sky.
+   */
+  private modelAtmosphere(bm: BodyMesh): AerialPerspectiveUniforms | null {
+    let best: AerialPerspectiveUniforms | null = null, bestRatio = Infinity;
+    for (const apu of this.aerialPerspectiveUniforms.values()) {
+      if (apu.uAPStrength.value <= 0) continue;
+      const toPlanet = apu.uAPWorldToPlanet.value, k = apu.uAPModelUnitScale.value, shell = apu.uAPShellRadius.value;
+      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k);
+      const sun = _modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k).sub(p).normalize();
+      const r = p.length(), b = p.dot(sun);
+      const onPath = r < shell || (b < 0 && r * r - b * b < shell * shell);
+      if ((onPath || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
+        best = apu;
+        bestRatio = r / shell;
+      }
+    }
+    return best;
+  }
+
   setLightingMode(mode: 'natural' | 'shadow' | 'flood'): void {
     this._lightingMode = mode;
     // One definition of each mode (SurfaceIllumination.ts) for every surface:
@@ -4664,6 +4709,9 @@ export class UniverseRenderer {
           // Share the parent atmosphere's LUT so MS lookups stay consistent.
           const apu = makeAerialPerspectiveUniforms(atm.model, radius, this.scaleFactor, atm.transmittanceLUT);
           apu.uAPMultiScatterLUT.value = atm.multiScatterLUT;
+          apu.uAPSkyIrradianceLUT.value = atm.skyIrradianceLUT;
+          apu.uAPHasSkyIrradiance.value = atm.skyIrradianceLUT !== null;
+          setAtmosphereLightingTerms(apu, this._atmosphereLightingTerms);
           this.aerialPerspectiveUniforms.set(body.name, apu);
           bm.enableAerialPerspective(apu);
         }

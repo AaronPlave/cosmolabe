@@ -54,7 +54,15 @@ varying vec3 vShadowWorldPos;
 // Sun fraction a body's terrain leaves this object (#205): 1 except for vehicles near terrain with solar shadows.
 uniform float uTerrainSunVisibility;
 ${ECLIPSE_VISIBILITY_GLSL}
-float computeEclipseShadow() { return computeEclipseVisibility(vShadowWorldPos) * uTerrainSunVisibility; }
+// One definition: ring injections splice their code in ahead of it.
+float computeEclipseShadow() {
+#ifdef COSMOLABE_TERRAIN_VISIBILITY_DIRECT
+  // A model lit by its body's atmosphere applies terrain visibility to the direct Sun only (#209).
+  return computeEclipseVisibility(vShadowWorldPos);
+#else
+  return computeEclipseVisibility(vShadowWorldPos) * uTerrainSunVisibility;
+#endif
+}
 `;
 
 export type ShadowUniforms = {
