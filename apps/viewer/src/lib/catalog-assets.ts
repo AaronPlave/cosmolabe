@@ -63,7 +63,8 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 
 /**
  * Rewrite a catalog's asset paths as absolute URLs against `catalogUrl`, in
- * place. The fields are the ones the renderer loads: a Mesh's or Dsk's `source`, a
+ * place. The fields are the ones the renderer loads: a Mesh's or Dsk's `source` (and
+ * a Dsk's `baseMap` / `uvAtlas`), a
  * Globe's texture maps and tile templates, its terrain and imagery endpoints
  * and surface tilesets, and a ring system's `texture`.
  *
@@ -96,6 +97,8 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
       case 'Dsk':
         fix(node, 'source');
         fix(node, 'kernel');
+        fix(node, 'baseMap');
+        fix(node, 'uvAtlas');
         break;
       case 'Globe': {
         if (typeof node.baseMap === 'string') fix(node, 'baseMap');

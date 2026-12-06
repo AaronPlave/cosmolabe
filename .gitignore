@@ -27,6 +27,7 @@ apps/viewer/test-catalogs/kernels/**/*.bc
 apps/viewer/test-catalogs/kernels/**/*.bpc
 !apps/viewer/test-catalogs/kernels/de440s.bsp
 *.gz
+!apps/viewer/test-catalogs/models/67p/uv-atlas.bin.gz
 apps/viewer/test-catalogs/kernels/codes_300ast_20100725.bsp
 apps/viewer/test-catalogs/kernels/mar099s.bsp
 apps/viewer/test-catalogs/kernels/jup348.bsp

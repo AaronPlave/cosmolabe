@@ -4560,7 +4560,15 @@ export class UniverseRenderer {
             'reading a DSK needs a SPICE engine, and this scene has none',
           );
         } else {
-          this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
+          // Optional appearance: a texture plus the UV atlas of these same plates.
+          const geo = body.geometryData;
+          const resolveTexture = this.options.textureResolver ?? this.options.modelResolver;
+          const texture = typeof geo.baseMap === 'string' ? resolveTexture?.(geo.baseMap) : undefined;
+          const uvAtlas = typeof geo.uvAtlas === 'string' ? resolveTexture?.(geo.uvAtlas) : undefined;
+          if ((geo.baseMap || geo.uvAtlas) && !(texture && uvAtlas)) {
+            console.warn(`[Cosmolabe] ${body.name}: a DSK base map needs both baseMap and uvAtlas resolved; drawing the shaded shape`);
+          }
+          this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source, texture && uvAtlas ? { texture, uvAtlas } : undefined));
         }
       }
 

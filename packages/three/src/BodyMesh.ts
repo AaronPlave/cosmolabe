@@ -43,7 +43,7 @@ import { AdaptiveGraticule } from './AdaptiveGraticule.js';
 import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
-import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
+import { applyUvAtlas, dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
 
 const DEFAULT_BODY_COLORS: Record<string, number> = {
   star: 0xffdd44,
@@ -57,6 +57,12 @@ const DEFAULT_BODY_COLORS: Record<string, number> = {
 
 /** Resolve a model source path to a URL or blob URL for loading */
 export type ModelResolver = (source: string) => string | undefined;
+
+/** Resolved URLs of a DSK's base map texture and the UV atlas that maps its plates onto it. */
+export interface DskBaseMapUrls {
+  texture: string;
+  uvAtlas: string;
+}
 
 /** Check if an ArrayBuffer starts with the DDS magic bytes "DDS " (0x44445320) */
 function isDDSMagic(buffer: ArrayBuffer): boolean {
@@ -495,10 +501,10 @@ export class BodyMesh extends THREE.Object3D {
    * does; a mismatch is reported rather than silently drawn in the wrong
    * orientation.
    */
-  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string): Promise<void> {
+  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string, baseMap?: DskBaseMapUrls): Promise<void> {
     if (this.loadedModel) return;
     this.loadedModel = true;
-    const load = this.buildDskObject(url, provider, sourcePath, this.body.geometryData ?? {});
+    const load = this.buildDskObject(url, provider, sourcePath, this.body.geometryData ?? {}, baseMap);
     this.assets?.track({ kind: 'model', owner: this.body.name, role: 'model:dsk', url }, load);
     let object: THREE.Object3D;
     try {
@@ -510,21 +516,47 @@ export class BodyMesh extends THREE.Object3D {
     this.installModel(object, scaleFactor, true);
   }
 
-  /** Fetch, read and mesh one DSK; `geo` is the geometry spec it came from (for `color`). */
+  /**
+   * Fetch, read and mesh one DSK; `geo` is the geometry spec it came from (for `color`).
+   * With `baseMap`, the same plates are drawn textured through the UV atlas;
+   * if the texture or atlas fails, the shaded DSK is drawn as before.
+   */
   private async buildDskObject(
     url: string,
     provider: DskShapeProvider,
     sourcePath: string | undefined,
     geo: Record<string, unknown>,
+    baseMap?: DskBaseMapUrls,
   ): Promise<THREE.Object3D> {
     const name = (sourcePath ?? url).split(/[?#]/)[0]!.split('/').pop()!.replace(/\.gz$/i, '') || 'shape.bds';
+    // Started with the DSK fetch; handled at once so a failure is a warning, not an unhandled rejection.
+    const appearance = baseMap
+      ? this.loadDskBaseMap(baseMap).catch((e) => {
+        console.warn(`[Cosmolabe] ${this.body.name}: DSK base map not applied, drawing the shaded shape: ${e instanceof Error ? e.message : e}`);
+        return undefined;
+      })
+      : undefined;
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
     const bytes = await gunzipIfNeeded(new Uint8Array(await resp.arrayBuffer()));
     const shape = provider.readDsk(name, bytes);
     this.checkDskFrame(name, shape.centerId, shape.frame);
     const material = new THREE.MeshStandardMaterial({ color: this.dskColor(geo), roughness: 1, metalness: 0 });
-    const mesh = new THREE.Mesh(dskToBufferGeometry(shape), material);
+    let geometry = dskToBufferGeometry(shape);
+    const textured = await appearance;
+    if (textured) {
+      try {
+        const uvGeometry = applyUvAtlas(geometry, textured.uvAtlas);
+        geometry.dispose();
+        geometry = uvGeometry;
+        material.map = textured.texture;
+        material.color.set(0xffffff);   // the texture carries the display albedo
+      } catch (e) {
+        textured.texture.dispose();
+        console.warn(`[Cosmolabe] ${this.body.name}: DSK UV atlas rejected, drawing the shaded shape: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    const mesh = new THREE.Mesh(geometry, material);
     // Accelerate this authoritative surface only; preserve native plate/index
     // order for probe normals and provenance. Other scene meshes are untouched.
     mesh.geometry.boundsTree = new MeshBVH(mesh.geometry, { indirect: true });
@@ -535,6 +567,24 @@ export class BodyMesh extends THREE.Object3D {
     const group = new THREE.Group();
     group.add(mesh);
     return group;
+  }
+
+  /** Fetch a DSK base map texture and its UV atlas sidecar together. */
+  private async loadDskBaseMap(urls: DskBaseMapUrls): Promise<{ texture: THREE.Texture; uvAtlas: Uint8Array }> {
+    const uvLoad = fetch(urls.uvAtlas).then(async (r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status} for ${urls.uvAtlas}`);
+      return gunzipIfNeeded(new Uint8Array(await r.arrayBuffer()));
+    });
+    this.assets?.track({ kind: 'texture', owner: this.body.name, role: 'uvAtlas', url: urls.uvAtlas }, uvLoad);
+    const textureLoad = this.trackTexture('baseMap', urls.texture).catch((e) => {
+      throw e instanceof Error ? e : new Error(`could not load image ${urls.texture}`);   // TextureLoader rejects with a DOM Event
+    });
+    const [texture, uvAtlas] = await Promise.all([textureLoad, uvLoad]);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.flipY = false;             // atlas v runs down the image rows
+    texture.anisotropy = 8;
+    texture.needsUpdate = true;
+    return { texture, uvAtlas };
   }
 
   /** The TimeSwitched entries, when the body's geometry is one; see `applyTimeSwitch`. */

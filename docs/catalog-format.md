@@ -199,7 +199,7 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 |---|---|---|
 | `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `atmosphere`, `imagery`, `terrain` |
 | `Mesh` | A 3D model (GLTF/GLB, OBJ, CMOD, 3DS) | `source`, `size`, `meshRotation` |
-| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`; `"DSK"` is accepted for the type |
+| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, optional `baseMap` + `uvAtlas`; `"DSK"` is accepted for the type |
 | `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `frustumColor`, `frustumOpacity` |
 | `Rings` | Planetary rings | `innerRadius`, `outerRadius`, `texture` |
 | `Axes` | Reference frame axes (no renderer yet) | `length` |
@@ -233,7 +233,7 @@ its own geometry type, [`Dsk`](#dsk).
 
 ### Asset paths
 
-Relative paths in `Mesh.source`, `Dsk.source`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap` and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
+Relative paths in `Mesh.source`, `Dsk.source`, `Dsk.baseMap`/`uvAtlas`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap` and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
 
 #### Fixed mission-site meshes (`Globe.surfaceTiles`)
 
@@ -384,6 +384,16 @@ ellipsoid-plus-heightfield cannot represent.
 - **Transport gzip is undone** by magic bytes, so `.bds.gz` works.
 - `color` is optional (`[r, g, b]` in 0–1 or a CSS colour); the default follows
   the body's `class`.
+- **Optional base map: `baseMap` + `uvAtlas`.** A DSK has no texture
+  coordinates, so a texture needs a UV atlas built for *that* DSK: `uvAtlas`
+  names a `CLUV` v1 sidecar (optionally gzipped) mapping every plate corner into
+  `baseMap`, an ordinary image. The same plates are drawn, in the same order, with
+  the DSK's own positions and normals, so picking, surface queries and plate IDs
+  are unchanged; only seam vertices are duplicated. The texture replaces `color`.
+  If either file is missing or the atlas does not match the DSK's plates, the
+  shaded shape is drawn and a warning is logged. Omit both for the shape-only
+  surface. Both paths resolve like `source`. The format and the 67P build are
+  described in [docs/validation/issue-423](validation/issue-423/README.md).
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 

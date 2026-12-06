@@ -58,3 +58,5 @@ docs/validation/curiosity-gale/evidence/*.gz -filter -diff -merge -text
 docs/validation/curiosity-gale/evidence/*.tif -filter -diff -merge -text
 # Preserve byte-exact public PDS evidence, including its original whitespace.
 docs/validation/ingenuity-jezero/evidence/flight-12-pds-label.xml -text -whitespace
+# 67P OSIRIS base map (#423), 3.5 MB.
+apps/viewer/test-catalogs/models/67p/basemap.jpg filter=lfs diff=lfs merge=lfs -text

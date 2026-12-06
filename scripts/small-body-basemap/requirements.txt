@@ -1,0 +1,5 @@
+numpy==2.5.5
+scipy==1.18.1
+spiceypy==8.4.0
+xatlas==0.0.11
+pillow==13.0.0

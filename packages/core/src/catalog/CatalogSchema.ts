@@ -177,8 +177,8 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
   // A position with no physical extent (a ground station, a waypoint), drawn as its glyph.
   Point: keys('type', 'surfaceLock', 'group'),
   // `kernel` is Cosmographia's name for `source`; the loader renames it.
-  Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color'),
-  // `color` is the fallback colour of Dsk entries.
+  Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color', 'baseMap', 'uvAtlas'),
+  // `color` is the fallback colour of Dsk entries; `baseMap` + `uvAtlas` texture the same plates.
   TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color'),
 };
 

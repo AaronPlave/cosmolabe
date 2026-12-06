@@ -106,7 +106,7 @@
           "trajectory": { "type": "Spice", "target": "1000012", "center": "SUN" }
         }
       ],
-      "geometry": { "type": "Dsk", "source": "kernels/rosetta/ROS_CG_K200_OSPGDLR_N_V1.BDS.gz", "color": [0.36, 0.34, 0.32] },
+      "geometry": { "type": "Dsk", "source": "kernels/rosetta/ROS_CG_K200_OSPGDLR_N_V1.BDS.gz", "color": [0.36, 0.34, 0.32], "baseMap": "models/67p/basemap.jpg", "uvAtlas": "models/67p/uv-atlas.bin.gz" },
       "label": { "color": [0.7, 0.85, 0.95] },
       "trajectoryPlot": { "color": "#88ccdd", "duration": "6.45y", "fade": 0.4 }
     },

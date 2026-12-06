@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { createHeritageSpice, type HeritageSpice } from '@cosmolabe/frames';
 import { Body, FixedRotation, SpiceRotation, UniformRotation, type SpiceInstance } from '@cosmolabe/core';
 import { BodyMesh } from '../BodyMesh.js';
-import { dskShapeProviderOf, dskToBufferGeometry, gunzipIfNeeded, type DskShape } from '../DskShapeProvider.js';
+import { applyUvAtlas, dskShapeProviderOf, dskToBufferGeometry, gunzipIfNeeded, type DskShape } from '../DskShapeProvider.js';
 import { AssetLoadTracker } from '../AssetLoadTracker.js';
 import { UniverseRenderer } from '../UniverseRenderer.js';
 import { LabelManager } from '../LabelManager.js';
@@ -44,6 +44,51 @@ describe('dskToBufferGeometry', () => {
 
   it('rejects a plate that points past the vertex list', () => {
     expect(() => dskToBufferGeometry({ vertices: [0, 0, 0], plates: [0, 0, 1], centerId: 0, frame: '' })).toThrow(/outside/);
+  });
+});
+
+describe('applyUvAtlas', () => {
+  const shape: DskShape = {
+    vertices: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+    plates: [0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0],
+    centerId: 499,
+    frame: 'IAU_MARS',
+  };
+  // Vertex 0 is split along a seam: atlas vertex 4 is a second copy of it.
+  const vmap = [0, 1, 2, 3, 0];
+  const index = [0, 1, 2, 4, 3, 1, 1, 3, 2, 2, 3, 0];
+  const cluv = (plates = 4, idx = index) => {
+    const b = new ArrayBuffer(16 + vmap.length * 8 + plates * 12);
+    const v = new DataView(b);
+    [0x43, 0x4c, 0x55, 0x56].forEach((c, i) => v.setUint8(i, c));
+    v.setUint32(4, 1, true); v.setUint32(8, vmap.length, true); v.setUint32(12, plates, true);
+    let o = 16;
+    for (const m of vmap) { v.setUint32(o, m, true); o += 4; }
+    vmap.forEach((_, i) => { v.setUint16(o, i * 1000, true); v.setUint16(o + 2, 65535, true); o += 4; });
+    for (const k of idx.slice(0, plates * 3)) { v.setUint32(o, k, true); o += 4; }
+    return new Uint8Array(b);
+  };
+
+  it('keeps plate order, positions and smooth normals, adding seam-split UVs', () => {
+    const src = dskToBufferGeometry(shape);
+    const g = applyUvAtlas(src, cluv());
+    const pos = g.getAttribute('position'), nrm = g.getAttribute('normal'), uv = g.getAttribute('uv');
+    expect(pos.count).toBe(5);
+    // Split copy shares position and normal with DSK vertex 0: no shading seam.
+    expect([pos.getX(4), pos.getY(4), pos.getZ(4)]).toEqual([1, 0, 0]);
+    expect(nrm.getX(4)).toBeCloseTo(src.getAttribute('normal').getX(0), 6);
+    expect(uv.getX(4)).toBeCloseTo(4000 / 65535, 6);
+    expect(uv.getY(0)).toBe(1);
+    // Face i is still plate i, corner for corner.
+    const idx = g.getIndex()!;
+    for (let k = 0; k < 12; k++) expect(vmap[idx.getX(k)]).toBe(shape.plates[k]);
+  });
+
+  it('rejects an atlas made for other plates', () => {
+    const src = dskToBufferGeometry(shape);
+    expect(() => applyUvAtlas(src, cluv(3))).toThrow(/3 plates, the DSK 4/);
+    expect(() => applyUvAtlas(src, cluv(4, [1, 0, 2, ...index.slice(3)]))).toThrow(/does not match DSK plate 1/);
+    expect(() => applyUvAtlas(src, new Uint8Array(16))).toThrow(/CLUV/);
   });
 });
 
