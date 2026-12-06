@@ -1,21 +1,25 @@
 # Viewer gallery
 
-[Launch Cosmolabe](https://aaronplave.com/cosmolabe/) or read the
-[viewer workflow guide](viewer-overview.md). These are captures from public
-examples, not illustrations of planned features. The links below open the
-catalogs; the camera and layer choices may differ from the images.
+[Launch Cosmolabe](https://aaronplave.com/cosmolabe/) or browse the
+[viewer workflow guide](viewer-overview.md). These are captures from real
+Cosmolabe scenes using the public catalogs. The links open the catalogs; see
+[gallery camera and display settings](readme-media.md#showcase-gallery) to match
+the scenes pictured.
 
-| Terrain and science | Mission replay |
+| Scene | Scene |
 | --- | --- |
-| **[Ingenuity at Jezero](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/ingenuity-jezero)**<br>![Jezero relief and CTX imagery in an oblique view](img/gallery/mars-ctx.webp)<br>Mars terrain and Jezero CTX imagery. Catalog imagery resolution varies with the product and location. | **[Cassini at Saturn](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-observations)**<br>![Camera footprint against Titan and the exposure timeline](img/gallery/cassini-exposures.webp)<br>Reconstructed coverage of a Cassini exposure. The archive image is not projected onto Titan. |
-| **[MoonFall science](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/moonfall-shackleton)**<br>![Permanently shadowed regions near the lunar south pole](img/gallery/moonfall-science.webp)<br>Lunar south-pole terrain and permanently shadowed regions. See [science sources and units](validation/moonfall-science-integration.md). | **[MoonFall surface operations](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/moonfall-shackleton)**<br>![MoonFall hopper scene with an expanded mission timeline](img/gallery/moonfall-activities.webp)<br>Authored hopper activities and milestones. The demo is fictional, not a flight schedule. |
-| **[Earth from Orbit](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/iss)**<br>![Two views of Earth showing daily imagery from different dates](img/gallery/earth-daily.webp)<br>Two dates of NASA GIBS imagery. The images come from a weather satellite, not the ISS. | **[Event Finder](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-soi)**<br>![Cassini closest approach and range-rate plots in the timeline](img/mission-events.png)<br>Closest approach, distance windows and geometry profiles in the native viewer. |
+| **[Europa Clipper flyby](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/europa-clipper)**<br>[![Europa Clipper’s EIS NAC field of view toward Europa, with Jupiter beyond](img/mission-clipper.jpg)](img/mission-clipper.jpg)<br>A planned Europa encounter. The archive capture uses the kernel-defined EIS NAC field of view with illustrative pointing toward Europa, not spacecraft attitude from a CK. | **[Cassini’s Saturn tour](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-soi)**<br>[![Cassini and moon orbit arcs around Saturn and its shadowed rings](img/gallery/cassini-saturn-tour.webp)](img/gallery/cassini-saturn-tour.webp)<br>Cassini’s path and the orbits of several moons around Saturn; ring shadows cross the planet. |
+| **[Shadows at Shackleton](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/moonfall-shackleton)**<br>[![Low simulated sunlight and terrain-cast shadows at Shackleton crater](img/gallery/shackleton-moonfall.webp)](img/gallery/shackleton-moonfall.webp)<br>Low Sun at Shackleton in MoonFall, with LROC NAC detail over WAC context and terrain shadows computed from LOLA elevation data. Simulated slope lighting is approximate because the source photos retain acquisition shading. | **[Lunar south-pole temperatures](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/moonfall-shackleton)**<br>[![Diviner’s polar temperature map over the Moon, with a probe readout](img/gallery/moonfall-diviner.webp)](img/gallery/moonfall-diviner.webp)<br>LRO Diviner maximum summer brightness temperatures over south-pole terrain. Colors show measured temperatures, not the simulated Sun angle. |
+| **[Event Finder](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-soi)**<br>[![Cassini close approach and range-rate plots in the timeline](img/mission-events.png)](img/mission-events.png)<br>Cassini closest approach, distance windows and range profiles in the native viewer. | **[Earth from orbit](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/iss)**<br>[![Two views of Earth using NASA daily imagery](img/gallery/earth-daily.webp)](img/gallery/earth-daily.webp)<br>Different days of NASA GIBS imagery. The imagery comes from a weather satellite, not the ISS. |
 
-The Cassini exposure and MoonFall science images are from the hosted viewer.
-The other Mars, MoonFall and Earth images are resized copies of public browser
-captures retained with the
-[Jezero tests](validation/ingenuity-jezero/captures/mission-ctx-tilted.png),
-[MoonFall timeline tests](validation/issue-298-moonfall/moonfall-timeline.png) and
-[date-aware imagery tests](validation/virtual-cube-imagery/earth-gibs-two-days.jpg).
-See [capture recipes](readme-media.md) for the Event Finder image and the
-Clipper flyby.
+The Earth image is a resized [date-aware imagery capture](validation/virtual-cube-imagery/earth-gibs-two-days.jpg).
+
+For more on lunar science layers and terrain, see the [MoonFall science notes](validation/moonfall-science-integration.md) and [Jezero imagery validation](validation/ingenuity-jezero/captures/mission-ctx-tilted.png).
+
+## Cassini observing Titan
+
+[Open the Titan campaign](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-observations). The blue volume is the live ISS NAC field of view at this epoch; the light outline on Titan is the archived exposure coverage. The archive photograph itself is not projected onto the globe.
+
+| Orbit context | Footprint detail |
+| --- | --- |
+| [![Cassini’s trajectory and camera cone viewed from outside the line of sight to Titan.](img/gallery/cassini-titan-oblique.webp)](img/gallery/cassini-titan-oblique.webp) | [![A side view of the blue ISS NAC field of view terminating at Titan, beside the outline of an archived exposure.](img/gallery/cassini-titan-footprint.webp)](img/gallery/cassini-titan-footprint.webp) |

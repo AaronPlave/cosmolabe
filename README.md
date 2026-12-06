@@ -77,15 +77,13 @@ Browse the [12 public experiences](apps/viewer/test-catalogs/index.json),
 
 ## Gallery
 
-| Mars terrain and CTX imagery | Lunar south-pole science |
+| **Europa Clipper flyby** | **Cassini’s Saturn tour** |
 | --- | --- |
-| [![Jezero terrain with CTX imagery](docs/img/gallery/mars-ctx.webp)](docs/img/gallery/mars-ctx.webp) | [![MoonFall with the permanent-shadow layer enabled](docs/img/gallery/moonfall-science.webp)](docs/img/gallery/moonfall-science.webp) |
-| **Cassini observation footprints** | **Event Finder and timeline** |
-| [![Cassini camera footprint on Titan](docs/img/gallery/cassini-exposures.webp)](docs/img/gallery/cassini-exposures.webp) | [![Cassini geometry search and profiles](docs/img/mission-events.png)](docs/img/mission-events.png) |
+| [![Europa Clipper’s illustrative EIS NAC field of view toward Europa, with Jupiter beyond](docs/img/mission-clipper.jpg)](docs/img/mission-clipper.jpg) | [![Cassini and moon orbit arcs around Saturn and its shadowed rings](docs/img/gallery/cassini-saturn-tour.webp)](docs/img/gallery/cassini-saturn-tour.webp) |
+| **Shadows at Shackleton** | **Lunar south-pole temperatures** |
+| [![Low simulated sunlight and terrain-cast shadows at Shackleton crater](docs/img/gallery/shackleton-moonfall.webp)](docs/img/gallery/shackleton-moonfall.webp) | [![Diviner’s polar temperature map over the Moon, with a probe readout](docs/img/gallery/moonfall-diviner.webp)](docs/img/gallery/moonfall-diviner.webp) |
 
-See the [full viewer gallery](docs/gallery.md) for more examples and replay links. The
-[capture guide](docs/readme-media.md) records how the original README graphics
-and flyby were produced.
+See the [full viewer gallery](docs/gallery.md) for replay links and more workflows.
 
 ## Architecture and embedding
 
