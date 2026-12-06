@@ -5,31 +5,46 @@ workflow limits, local assets and embedding options.
 
 ## Workflows
 
-1. **Load a mission.** Choose a catalog in the browser, configure another
-   [catalog source](catalog-sources.md), or drop in a catalog and its files.
-   Inputs include SPICE kernels, TLEs, Keplerian elements, tabulated states and
-   CCSDS OEM ephemerides; SPICE is optional for visualization.
-2. **Follow the spacecraft.** Pick bodies in 3D, track a spacecraft or target,
-   change camera frames, and inspect instrument geometry and sensor views.
-3. **Find an encounter.** Run Event Finder for closest approaches, distance
-   windows, eclipses or occultations. Select a result to see its geometry in 3D;
-   scrub the shared timeline through event lanes and geometry profiles.
-   Searches require the appropriate SPICE kernels and coverage.
-4. **Measure the scene.** Create distances, directions and angles between
-   entities, surface picks or explicit coordinates, with live panel readouts.
-5. **Return to a view.** [Copy a view link](view-state.md) to share catalog,
-   epoch, camera, selection, supported display layers, searches and measurements.
-   Recipients need access to the same catalog and assets; local file uploads and
-   some camera modes cannot be shared. Panel arrangements are session state.
-6. **Capture or script a workflow.** Save screenshots and WebGL video, or drive
-   the viewer with [ViewerControl and scripts](scripting.md), including the
-   Earth–Moon tour. Browser-viewport recording also captures the analysis UI;
-   the built-in video recorder captures the WebGL canvas only.
+- **Load and follow a mission.** Open an example, configure a [catalog source](catalog-sources.md),
+  or drop in a catalog and its files. Pick and track bodies, change camera
+  frames, and open Instrument View to inspect modeled pointing. SPICE is
+  optional for visualization; unavailable position and attitude depend on the
+  supplied coverage.
+- **Inspect a site.** Use Navigate for a named place or coordinates on the
+  body. Open Surface Layers to browse imagery and geographic layers. Use
+  [Draw](geographic-editing.md) for editable features and Point Probe for
+  available native measurements and terrain information. A raster's colors are
+  not elevation; check the layer metadata, frame and units.
+- **Add imagery.** With an eligible streamed surface selected, use **Imagery →
+  Add imagery**. Browse a provider or enter a custom WMTS, XYZ or TMS service.
+  Choose a product, review coverage and compatibility, and add or remove it
+  from the session. For daily Earth imagery, inspect the date policy before
+  assuming the date is the mission epoch. A product can be discoverable but not
+  supported for rendering. See [provider limits](trek-imagery-providers.md).
+- **Explore lunar science.** In **MoonFall at Shackleton**, inspect permanently
+  shadowed regions, Diviner brightness temperature and regional Mini-RF
+  delta-CPR alongside the authored hopper timeline. The datasets have different
+  coverage, resolution and physical meanings. [Source and units](validation/moonfall-science-integration.md).
+- **Inspect observations.** In **Cassini at Saturn**, expand the exposure count
+  on the timeline, select a campaign or exposure, and inspect the footprint in
+  3D. Archive target, available surface coverage and instrument pointing are
+  related but distinct. Instrument View reconstructs the pointing from the
+  available data; it does not show the archived image. [Cassini replay and geometry limits](catalog-format.md#observations-surface-placement).
+- **Analyze an encounter.** Run Event Finder for closest approaches, range
+  windows, eclipses or occultations. Inspect candidates on the timeline, add
+  continuous profiles or make measurements between objects and surface points.
+  Search results and sampled plots answer different questions; check coverage
+  and the selected metric. [Analysis context](analysis-context.md).
+- **Return to or automate a view.** [Copy a view link](view-state.md),
+  take a screenshot, record the WebGL canvas, or use the [Script tool](scripting.md).
+  The recipient of a view link needs access to the same catalog and assets. A
+  viewport recorder is needed to include the panels in a video. Deployment or
+  host configuration is required for optional [Ask](agent-tools.md#ask-cosmolabe-in-the-viewer).
 
-The Svelte viewer keeps 3D at the center: a thin tool rail opens analysis panels
-that can dock, float, resize or minimize. Picking and tracking establish context;
-the bottom timeline combines playback, event intervals and temporal analysis.
-See the [viewer shell guide](ui-shell.md).
+The tool rail opens panels that can dock, float, resize or minimize. The
+timeline combines playback with activities, observations, searches and
+profiles as available. See the [viewer shell](ui-shell.md) and
+[renderer and availability inventory](../CAPABILITIES.md).
 
 ## Local setup and assets
 
@@ -84,7 +99,7 @@ cosmolabe/
 ├── packages/
 │   ├── core/             Universe, catalogs, trajectories and geometry
 │   ├── control/          ViewerControl, scripts and portable view state
-│   ├── interop/          CCSDS parsing/writing, CSV and CZML export
+│   ├── interop/          CCSDS subsets, PDS archive adapters, CSV/CZML export
 │   ├── frames/           State/frame contracts and heritage SPICE adapter
 │   ├── cspice-wasm/      Runtime CSPICE WASM and bindings
 │   ├── three/            Three.js renderer and renderer plugins
@@ -101,7 +116,8 @@ cosmolabe/
 - **[Three.js](../packages/three/README.md)** renders trajectories, instrument FOVs,
   event markers, textured globes, terrain, atmospheres, eclipses, rings and ring
   shadows. Surface Explorer and Mars surface workflows remain experimental.
-  Catalog data and kernel coverage bound the geometry shown.
+  Catalog data and kernel coverage bound the geometry shown. Ordinary textured
+  globes do not yet accept arbitrary runtime imagery overlays.
 - **[Control](../packages/control/README.md)** provides host time, selection and camera
   control, scripting and observation hooks. Renderer plugins add custom overlays.
 - **[Interop](../packages/interop/README.md)** parses/writes KVN OEM and quaternion

@@ -4,7 +4,7 @@ A **catalog** is a JSON file that describes a 3D mission scene — which bodies 
 
 You write a catalog once; the viewer renders it. There is no code path to wire up bodies, trajectories, or instruments in TypeScript unless you want to.
 
-> **Background.** The format originated with NASA JPL's [Cosmographia](https://naif.jpl.nasa.gov/naif/cosmographia.html), a desktop visualization app. Cosmolabe reimplements it for the browser, so existing Cosmographia catalogs (for example the ones shipped with Cassini, Dawn, MRO mission packages) load unmodified — but you do **not** need any prior Cosmographia knowledge to write one. This document covers everything you need.
+> **Background.** The format originated with NASA JPL's [Cosmographia](https://naif.jpl.nasa.gov/naif/cosmographia.html), a desktop visualization app. Cosmolabe implements a subset with its own extensions. Check the trajectory, frame, geometry and asset types below before adapting a third-party catalog; neither full catalog parity nor compatibility with Cosmographia Python scripts is assumed.
 
 ## A 30-second example
 
@@ -388,8 +388,8 @@ ellipsoid-plus-heightfield cannot represent.
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 
 Cosmographia's own spelling, `{ "type": "DSK", "kernel": "..." }`, is accepted
-and means the same thing, so ESA's and NAIF's published Cosmographia
-configurations load unchanged.
+and means the same thing for this geometry spelling; other parts of a third-party
+catalog may still need adaptation.
 
 ### `Observations` surface placement
 

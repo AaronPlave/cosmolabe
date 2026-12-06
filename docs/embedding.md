@@ -21,6 +21,10 @@ resizing, scene switching and remounting.
 
 ## Build and install
 
+Build with Node.js 24 or newer from the repository root, after installing its
+workspace dependencies. The viewer is a private workspace package; build and
+pack it locally rather than assuming a registry release.
+
 ```sh
 npm run build:embed          # → apps/viewer/dist-embed/
 (cd apps/viewer && npm pack) # → cosmolabe-viewer-<version>.tgz, installable anywhere
@@ -268,7 +272,7 @@ bound bodies' trails, coalesced. The playback range is the timeline's: it starts
 loaded data) and grows as live coverage extends or the host seeks beyond it
 (`setTimelineWindow` navigates it explicitly) — the scene is never rebuilt.
 
-A Yamcs (or other ground-system) adapter is host code implementing `request`
+A ground-system adapter is host code implementing `request`
 and `subscribe` over its archive and live APIs; the reference host's
 `TelemetryArchive` shows the seam.
 
@@ -317,6 +321,6 @@ The core entry includes the generic imagery browser and custom WMTS, XYZ, and TM
 
 Pass trusted imagery providers in `mountCosmolabe(container, { imageryProviders })`. Each provider has an ID and label, implements `search({ body, query, offset, limit, refresh, signal })`, and resolves a selected product with `resolve({ body, product, choice, time, signal })`. Return a stable slice starting at `offset` with up to `limit` products. Return `{ products, more, total }` to report whether more are available and, when known, the total count. An array is also accepted and signals another page when it fills the requested limit. Search can advertise matrix and format choices, dimensions, and a date range. Resolve returns a generic WMTS selection or explicit XYZ/TMS grid plus product metadata, honoring the user's choice and date policy when supplied. Pass through attribution, license, and illumination. If the provider independently verified the WMTS source’s exact fixed frame, supply it as `metadata.verifiedFrame`. Consumers can inspect the returned layer’s `runtime.registration` and `source.frameRegistration`. A new catalog gets fresh runtime imagery state and the same host provider registrations.
 
-Providers appear beside the custom service and template inputs in **Imagery → Add imagery**. Embedding hosts can use `viewer.control.listImageryProviders()`, `discoverImagery`, `addImagery`, `getImagery`, and `removeImagery` through the same typed workspace interface. See [session imagery](scripting.md#session-imagery) for request examples.
+Providers appear beside the custom service and template inputs in **Imagery → Add imagery** on eligible configured surfaces. Discovery does not establish rendering compatibility. Runtime additions are scoped to the current body and scene; an ordinary globe without a configured streamed surface cannot accept overlays yet. See the [capability inventory](../CAPABILITIES.md). Embedding hosts can use `viewer.control.listImageryProviders()`, `discoverImagery`, `addImagery`, `getImagery`, and `removeImagery` through the same typed workspace interface. See [session imagery](scripting.md#session-imagery) for request examples.
 
 Use `viewer.control.setImageryInterpolation(body, layer, 'nearest', { scene })` to change sampling in the current scene. Pass `'smooth'` to blend adjacent pixels. Surfaces with fixed interpolation omit the setting in `getImagery` and return `false` on a valid setter call.
