@@ -77,8 +77,13 @@ Browse the [12 public experiences](apps/viewer/test-catalogs/index.json),
 
 ## Gallery
 
-See the [viewer gallery](docs/gallery.md) for real captures of planetary terrain,
-science layers, Earth imagery and mission analysis. The
+| Mars terrain and CTX imagery | Lunar south-pole science |
+| --- | --- |
+| [![Jezero terrain with CTX imagery](docs/img/gallery/mars-ctx.webp)](docs/img/gallery/mars-ctx.webp) | [![MoonFall with the permanent-shadow layer enabled](docs/img/gallery/moonfall-science.webp)](docs/img/gallery/moonfall-science.webp) |
+| **Cassini observation footprints** | **Event Finder and timeline** |
+| [![Cassini camera footprint on Titan](docs/img/gallery/cassini-exposures.webp)](docs/img/gallery/cassini-exposures.webp) | [![Cassini geometry search and profiles](docs/img/mission-events.png)](docs/img/mission-events.png) |
+
+See the [full viewer gallery](docs/gallery.md) for more examples and replay links. The
 [capture guide](docs/readme-media.md) records how the original README graphics
 and flyby were produced.
 
