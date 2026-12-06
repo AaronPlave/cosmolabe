@@ -18,8 +18,8 @@
  *
  * Playback is frozen, viewpoints are applied once, streamed terrain is waited
  * for by coverage, and each capture records its epoch, Sun elevation, eye
- * position and exposure. GPU frame time per variant uses timer queries at the
- * capture resolution.
+ * position and exposure. Frame time per variant is synchronized throughput at
+ * the capture resolution (timer queries are unreliable on ANGLE Metal).
  *
  *   npm --prefix apps/viewer run dev -- --host 127.0.0.1 --port 5296
  *   node scripts/capture-sky-irradiance.mjs http://127.0.0.1:5296 /tmp/sky-irradiance-captures
@@ -138,8 +138,23 @@ function installHelpers() {
         m.onBeforeCompile = function (shader, renderer) {
           compile.call(this, shader, renderer);
           if (!shader.fragmentShader.includes('computeSkyIrradiance(vAPWorldPos')) return;
-          if (variant === 'main') shader.fragmentShader = shader.fragmentShader.replace(/irradiance \+= computeSkyIrradiance\([^;]*;/, '');
+          if (variant === 'main') shader.fragmentShader = shader.fragmentShader.replace(/irradiance \+= computeSkyIrradiance\([^;]*;/, ';');
           if (variant === 'isotropic') shader.fragmentShader = '#define COSMOLABE_SKY_ISOTROPIC\n' + shader.fragmentShader;
+          // Profiling only: the sky term evaluated four times (distinct inputs, so not merged), or without its LUT fetches.
+          if (variant === 'x4') shader.fragmentShader = shader.fragmentShader.replace(/irradiance \+= (computeSkyIrradiance\(vAPWorldPos)([^;]*);/,
+            (_, call, rest) => `irradiance += 0.25 * (${[0, 1, 2, 3].map(k => `${call} + vec3(${k}e-9)${rest}`).join(' + ')});`);
+          if (variant === 'nofetch') shader.fragmentShader = 'vec4 skyNoFetch(sampler2D s, vec2 p) { return vec4(p * 1e-3, 1e-3, 1.0); }\n'
+            + shader.fragmentShader.replace(/texture2D\(lut, /g, 'skyNoFetch(lut, ');
+          // The frame-constant Sun and camera transformed on the CPU. Exact only while the
+          // frame is frozen (values taken at compile time), which is all profiling needs.
+          if (variant === 'pretransformed') {
+            const u = shader.uniforms, toPlanet = u.uAPWorldToPlanet.value;
+            u.uAPSunPlanetPos = { value: u.uAPSunWorldPos.value.clone().applyMatrix4(toPlanet) };
+            u.uAPCameraPlanetPos = { value: u.uAPCameraWorldPos.value.clone().applyMatrix4(toPlanet) };
+            shader.fragmentShader = 'uniform vec3 uAPSunPlanetPos;\nuniform vec3 uAPCameraPlanetPos;\n' + shader.fragmentShader
+              .replace(/\(uAPWorldToPlanet \* vec4\(uAPSunWorldPos, 1\.0\)\)\.xyz/g, 'uAPSunPlanetPos')
+              .replace(/\(uAPWorldToPlanet \* vec4\(uAPCameraWorldPos, 1\.0\)\)\.xyz/g, 'uAPCameraPlanetPos');
+          }
         };
         m.needsUpdate = true;
       }
@@ -155,22 +170,21 @@ function installHelpers() {
       }
       return { programs: programs.size, sky, isotropic };
     },
-    async gpuMs() {
-      const gl = r.getContext().webglRenderer.getContext(), timing = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-      if (!timing) return null;
-      const queries = [];
-      for (let i = 0; i < 15; i++) {
-        const q = gl.createQuery();
-        gl.beginQuery(timing.TIME_ELAPSED_EXT, q);
-        r.renderFrame();
-        gl.endQuery(timing.TIME_ELAPSED_EXT);
-        queries.push(q);
-      }
-      await new Promise(resolve => setTimeout(resolve, 150));
-      const ok = !gl.getParameter(timing.GPU_DISJOINT_EXT) && queries.every(q => gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE));
-      const ms = ok ? queries.map(q => gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6).sort((a, b) => a - b)[7] : null;
-      queries.forEach(q => gl.deleteQuery(q));
-      return ms;
+    /**
+     * Synchronized wall time per whole frame over 30 back-to-back
+     * frames. Timer queries on this Metal/ANGLE stack swing by 3-10x between
+     * identical batches, so throughput is the steadier measure here; the CPU
+     * share is identical across shader variants.
+     */
+    frameMs() {
+      const gl = r.getContext().webglRenderer.getContext(), px = new Uint8Array(4);
+      const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (let i = 0; i < 10; i++) r.renderFrame();
+      sync();
+      const t0 = performance.now();
+      for (let i = 0; i < 30; i++) r.renderFrame();
+      sync();
+      return (performance.now() - t0) / 30;
     },
     state(name) {
       const gl = r.getContext().webglRenderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info');
@@ -179,7 +193,8 @@ function installHelpers() {
         et: r.timeController.et, sunElevationDeg: helpers.sunElevation(name), camera: helpers.saveCamera(name),
         exposure: window.__cosmolabe.getExposureMetadata(), canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight],
         gpu: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
-        terrain: m ? { transition: b.surfaceTransitionState, baseUncoveredBlocks: m.cubeImageryStats?.baseUncoveredBlocks } : null,
+        terrain: m ? { visible: m.group.visible, transition: b.surfaceTransitionState, baseUncoveredBlocks: m.cubeImageryStats?.baseUncoveredBlocks } : null,
+        draws: { calls: r.getContext().webglRenderer.info.render.calls, triangles: r.getContext().webglRenderer.info.render.triangles },
       };
     },
   };
@@ -191,7 +206,8 @@ async function settle(page, body) {
   await page.waitForFunction(body => {
     const b = window.renderer.getBodyMesh(body), m = b?.terrainManager;
     window.renderer.renderFrame();
-    if (!m || !m.group.visible) return true;
+    if (body !== 'Mars') return !m || !m.group.visible;
+    if (!m?.group.visible) return false;
     const s = m.cubeImageryStats, network = m.metrics.network;
     return b.surfaceTransitionState === 'streamed' && (s?.baseUncoveredBlocks ?? 0) === 0
       && !s?.inFlight && !s?.queued && !network.downloading && !network.parsing;
@@ -242,7 +258,10 @@ const report = { variants: VARIANTS, rows: [], timing: {} };
 async function captureRow(page, body, label, { timing = false } = {}) {
   await settle(page, body);
   const state = await page.evaluate(body => window.skyCap.state(body), body);
-  const shots = {}, hits = {}, gpuMs = {};
+  if (body === 'Mars') { // the #417 poses must show streamed terrain, fully covered
+    assert.deepEqual(state.terrain, { visible: true, transition: 'streamed', baseUncoveredBlocks: 0 }, `${label}: terrain not streamed`);
+  }
+  const shots = {}, hits = {}, frameMs = {};
   const check = async variant => {
     const after = await page.evaluate(body => window.skyCap.state(body), body);
     assert.equal(after.et, state.et, `${label}: epoch moved (${variant})`);
@@ -258,12 +277,12 @@ async function captureRow(page, body, label, { timing = false } = {}) {
   assert.equal(hits.directional.isotropic, 0, `${label}: directional variant is isotropic`);
   assert.equal(hits.isotropic.isotropic, hits.directional.sky, `${label}: isotropic variant missed programs`);
   if (timing) { // interleaved rounds, so drift and warm-up hit every variant alike
-    for (const v of VARIANTS) gpuMs[v] = [];
+    for (const v of VARIANTS) frameMs[v] = [];
     for (let round = 0; round < 5; round++) for (const variant of VARIANTS) {
       await page.evaluate(v => window.skyCap.setVariant(v), variant);
-      gpuMs[variant].push(await page.evaluate(() => window.skyCap.gpuMs()));
+      frameMs[variant].push(await page.evaluate(() => window.skyCap.frameMs()));
     }
-    for (const v of VARIANTS) gpuMs[v] = gpuMs[v].sort((a, b) => a - b)[2];
+    for (const v of VARIANTS) frameMs[v] = frameMs[v].sort((a, b) => a - b)[2];
     await check('timing');
   }
   const file = label.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
@@ -274,11 +293,11 @@ async function captureRow(page, body, label, { timing = false } = {}) {
   }
   const identical = shots.main.equals(shots.directional) && shots.main.equals(shots.isotropic);
   rows.push({ label: `${label} · Sun ${state.sunElevationDeg.toFixed(1)}°`, shots });
-  const row = { label, body, ...state, skyPrograms: hits.directional.sky, drawnPrograms: hits.directional.programs, identicalAcrossVariants: identical, measured, gpuMs: timing ? gpuMs : undefined };
+  const row = { label, body, ...state, skyPrograms: hits.directional.sky, drawnPrograms: hits.directional.programs, identicalAcrossVariants: identical, measured, frameMs: timing ? frameMs : undefined };
   report.rows.push(row);
   console.log(label, `Sun ${state.sunElevationDeg.toFixed(1)}°`, 'sky programs', hits.directional.sky, identical ? 'identical' : '',
     VARIANTS.map(v => `${v} ground ${measured[v].lower.median} p10 ${measured[v].lower.p10} sky ${measured[v].upper.median}`).join(' | '),
-    timing ? JSON.stringify(gpuMs) : '');
+    timing ? JSON.stringify(frameMs) : '');
   return row;
 }
 
@@ -302,7 +321,73 @@ async function findEpochs(page, body, pose, baseEt, targets) {
   return found;
 }
 
+/**
+ * SKY_PROFILE=1: incremental GPU cost of the sky term at fixed resident
+ * terrain, camera and epoch, at two resolutions. Variants: main (no sky line),
+ * directional, directional with the sky weight zeroed at run time (uniform
+ * early-out), x4 (four evaluations: the per-evaluation slope), nofetch (LUT
+ * fetches replaced by arithmetic), pretransformed (upper bound of moving the
+ * frame-constant Sun/camera transforms to the CPU). Rounds rotate the order.
+ */
+async function profile() {
+  const PROFILE_VARIANTS = ['main', 'directional', 'sky-weight-0', 'x4', 'nofetch', 'pretransformed'];
+  const result = [];
+  const measure = async (page, body, label) => {
+    for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await settle(page, body);
+      const samples = Object.fromEntries(PROFILE_VARIANTS.map(v => [v, []]));
+      for (let round = 0; round < 9; round++) {
+        for (let i = 0; i < PROFILE_VARIANTS.length; i++) {
+          const v = PROFILE_VARIANTS[(i + round) % PROFILE_VARIANTS.length];
+          await page.evaluate(v => {
+            window.renderer.setAtmosphereLightingTerms(v === 'sky-weight-0' ? 'direct' : 'total');
+            window.skyCap.setVariant(v === 'sky-weight-0' ? 'directional' : v);
+          }, v);
+          samples[v].push(await page.evaluate(() => window.skyCap.frameMs()));
+        }
+      }
+      await page.evaluate(() => window.renderer.setAtmosphereLightingTerms('total'));
+      const state = await page.evaluate(body => window.skyCap.state(body), body);
+      const summary = Object.fromEntries(Object.entries(samples).map(([v, a]) => {
+        a.sort((x, y) => x - y);
+        return [v, { median: +a[4].toFixed(3), min: +a[0].toFixed(3), max: +a[8].toFixed(3) }];
+      }));
+      const row = { label, resolution: [w, h], gpu: state.gpu, draws: state.draws, terrain: state.terrain, frameMs: summary };
+      result.push(row);
+      console.log(label, `${w}x${h}`, JSON.stringify(state.draws), PROFILE_VARIANTS.map(v => `${v} ${summary[v].median} [${summary[v].min}-${summary[v].max}]`).join(' | '));
+    }
+  };
+  {
+    const { page } = await openPage(galeCatalog, galeView);
+    await settle(page, 'Mars');
+    await measure(page, 'Mars', 'Gale #417 pose (catalog epoch)');
+    await page.close();
+  }
+  {
+    const { page } = await openPage(jezeroCatalog);
+    await page.evaluate(() => window.cosmo.viewpoint('Wright Brothers Field'));
+    await page.evaluate(() => window.skyCap.freeze());
+    await settle(page, 'Mars');
+    await page.evaluate(placeJezeroCamera);
+    await measure(page, 'Mars', 'Jezero #417 pose (catalog epoch)');
+    await page.close();
+  }
+  {
+    const { page } = await openPage('test-catalogs/atmosphere-earth-textured');
+    const pose = await page.evaluate(() => window.skyCap.eyeLevel('Earth', 30, 'sunward', 0.002));
+    await page.evaluate(p => window.skyCap.applyCamera('Earth', p), pose);
+    await measure(page, 'Earth', 'Earth eye level, sunward');
+    await page.close();
+  }
+  await writeFile(join(out, 'profile.json'), JSON.stringify(result, null, 2) + '\n');
+}
+
 const errorsBySite = {};
+if (process.env.SKY_PROFILE) {
+  try { await profile(); } finally { await browser.close(); }
+  process.exit(0);
+}
 try {
   // ---- Gale: #417 pose, body-fixed, through one afternoon; then the rover ----
   if (!process.env.SKY_SKIP_MARS) {

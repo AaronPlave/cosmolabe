@@ -328,6 +328,8 @@ const OVERLAY_MIN_GRAZING_SINE = 0.03;
  * height tolerance) along the line of sight, so a real ridge still hides it.
  */
 const OVERLAY_FADING_PROBE_KM = 1;
+const _modelAtmP = new THREE.Vector3();
+const _modelAtmSun = new THREE.Vector3();
 
 /** Whether the ray's first `length` units pass through the sphere. */
 function segmentHitsSphere(ray: THREE.Ray, length: number, center: THREE.Vector3, radius: number): boolean {
@@ -1370,7 +1372,6 @@ export class UniverseRenderer {
       if (!bm.hasModel) continue;
       const parent = bm.body.parentName ? this.bodyMeshes.get(bm.body.parentName) : undefined;
       bm.setTerrainSunVisibility(parent?.hasSolarShadow ? parent.solarSunFractionAt(bm.position) : 1);
-      bm.setModelAtmosphere(this.enclosingAtmosphere(bm.body.parentName));
     }
     if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false })) {
       const distance = this.camera.position.distanceTo(this.cameraController.controls.target);
@@ -1383,6 +1384,8 @@ export class UniverseRenderer {
     // surface clamping, and refreshed eclipse occluders.
     const maxSkyBrightness = this.updateAtmospheres(this.camera);
     this.starField?.setSkyBrightness(maxSkyBrightness);
+    // After the atmosphere uniforms are current: selection reads their geometry.
+    for (const bm of this.bodyMeshes.values()) if (bm.hasModel) bm.setModelAtmosphere(this.modelAtmosphere(bm));
     this.spatialRelationships.setVisible(!(this.cameraController.mode === CameraModeName.INSTRUMENT && this.instrumentView?.active));
     this.spatialCalloutRects = this.spatialRelationships.update(et, this._lastOriginAbsPos);
     this.applyReservedRects();
@@ -2854,14 +2857,30 @@ export class UniverseRenderer {
 
   get atmosphereLightingTerms(): AtmosphereLightingTerms { return this._atmosphereLightingTerms; }
 
-  /** Atmosphere uniforms of the nearest ancestor body with an atmosphere, for a model's incident light. */
-  private enclosingAtmosphere(name: string | undefined): AerialPerspectiveUniforms | null {
-    for (let depth = 0; name && depth < 8; depth++) {
-      const apu = this.aerialPerspectiveUniforms.get(name);
-      if (apu) return apu;
-      name = this.bodyMeshes.get(name)?.body.parentName;
+  /**
+   * The atmosphere on a model's solar path (#209), by physical position, not
+   * catalog ancestry (a lunar rover is not in Earth's air): one the model is
+   * inside, else one its Sun ray crosses from outside (limb, eclipse). Mirrors
+   * the shader's planet-space test in atmRayTransmittance. The current choice
+   * is kept within two shell radii, so an orbit crossing the terminator does
+   * not recompile the model twice a revolution; out there the shader's own
+   * shell tests leave the Sun unattenuated and add no sky.
+   */
+  private modelAtmosphere(bm: BodyMesh): AerialPerspectiveUniforms | null {
+    let best: AerialPerspectiveUniforms | null = null, bestRatio = Infinity;
+    for (const apu of this.aerialPerspectiveUniforms.values()) {
+      if (apu.uAPStrength.value <= 0) continue;
+      const toPlanet = apu.uAPWorldToPlanet.value, k = apu.uAPModelUnitScale.value, shell = apu.uAPShellRadius.value;
+      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k);
+      const sun = _modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k).sub(p).normalize();
+      const r = p.length(), b = p.dot(sun);
+      const onPath = r < shell || (b < 0 && r * r - b * b < shell * shell);
+      if ((onPath || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
+        best = apu;
+        bestRatio = r / shell;
+      }
     }
-    return null;
+    return best;
   }
 
   setLightingMode(mode: 'natural' | 'shadow' | 'flood'): void {

@@ -85,17 +85,18 @@ vec3 atmSkyRadiance(vec3 p, vec3 dir, vec3 sunDir) {
  * (1 + cos tilt)/2, for A/B validation only.
  */
 export const SKY_IRRADIANCE_EVAL_GLSL = /* glsl */ `
-vec3 skyIrradianceTile(sampler2D lut, float tile, vec2 uv) {
+vec2 skyIrradianceTexel(vec2 uv) {
   // Columns crowd towards the horizon, where twilight light changes fastest.
   float c = uv.x * 2.0 - 1.0;
   float u = clamp(0.5 + 0.5 * sign(c) * sqrt(abs(c)), ${0.5 / SKY_IRRADIANCE_LUT_WIDTH}, ${1 - 0.5 / SKY_IRRADIANCE_LUT_WIDTH});
   // Rows sit on the ground and on the shell top, where the sky reaches zero.
-  float v = (uv.y * ${SKY_IRRADIANCE_LUT_HEIGHT - 1}.0 + 0.5) / ${SKY_IRRADIANCE_LUT_HEIGHT}.0;
-  return texture2D(lut, vec2((tile + u) / ${SKY_IRRADIANCE_LUT_TILES}.0, v)).rgb;
+  return vec2(u / ${SKY_IRRADIANCE_LUT_TILES}.0, (uv.y * ${SKY_IRRADIANCE_LUT_HEIGHT - 1}.0 + 0.5) / ${SKY_IRRADIANCE_LUT_HEIGHT}.0);
 }
 vec3 skyIrradianceSH(sampler2D lut, vec2 uv, vec3 n) {
-  vec3 k0 = skyIrradianceTile(lut, 0.0, uv), ky = skyIrradianceTile(lut, 1.0, uv), kx = skyIrradianceTile(lut, 2.0, uv);
-  vec3 k20 = skyIrradianceTile(lut, 3.0, uv), kxy = skyIrradianceTile(lut, 4.0, uv), k22 = skyIrradianceTile(lut, 5.0, uv);
+  // One atlas coordinate, six tiles side by side.
+  vec2 t = skyIrradianceTexel(uv), tileStep = vec2(1.0 / ${SKY_IRRADIANCE_LUT_TILES}.0, 0.0);
+  vec3 k0 = texture2D(lut, t).rgb, ky = texture2D(lut, t + tileStep).rgb, kx = texture2D(lut, t + 2.0 * tileStep).rgb;
+  vec3 k20 = texture2D(lut, t + 3.0 * tileStep).rgb, kxy = texture2D(lut, t + 4.0 * tileStep).rgb, k22 = texture2D(lut, t + 5.0 * tileStep).rgb;
 #ifdef COSMOLABE_SKY_ISOTROPIC
   return (k0 + ky + 2.0 * k20) * (0.5 + 0.5 * n.y);
 #else

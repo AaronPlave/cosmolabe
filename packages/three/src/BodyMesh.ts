@@ -721,7 +721,7 @@ export class BodyMesh extends THREE.Object3D {
 
   /**
    * Model material shaders: art models leave logarithmic depth for the tight
-   * model pass; every model receives eclipse shadows, and, inside a body's
+   * model pass; every model receives eclipse shadows, and, in or near a body's
    * atmosphere, that body's incident Sun extinction and sky light (#209).
    * Re-run when the atmosphere changes; `needsUpdate` recompiles.
    */
@@ -754,10 +754,11 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   private modelAtmosphere: AerialPerspectiveUniforms | null = null;
+  get modelAtmosphereUniforms(): AerialPerspectiveUniforms | null { return this.modelAtmosphere; }
 
   /**
-   * Light this body's model with the atmosphere of the body it is inside
-   * (normally its parent), or none. Cheap when unchanged; call every frame.
+   * Light this body's model with the atmosphere on its solar path, or none.
+   * Cheap when unchanged; call every frame.
    */
   setModelAtmosphere(uniforms: AerialPerspectiveUniforms | null): void {
     if (uniforms === this.modelAtmosphere) return;

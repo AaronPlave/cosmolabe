@@ -22,12 +22,14 @@ The table gives each receiver's sky light as a fraction of the light on flat gro
 
 | Receiver | Earth, Sun 30° | Mars, Sun 10° | Titan, Sun 10° |
 | --- | --- | --- | --- |
-| Slope 30°, sunward | 1.23 / 1.22 / 1.00 | 1.66 / 1.65 / 0.97 | 1.28 / 1.27 / 0.94 |
-| Slope 30°, anti-Sun | 1.07 / 1.06 / 1.00 | 0.56 / 0.57 / 0.97 | 0.73 / 0.73 / 0.94 |
-| Wall, sunward | 1.17 / 1.19 / 0.54 | 1.78 / 1.85 / 0.52 | 1.09 / 1.11 / 0.50 |
-| Wall, anti-Sun | 0.98 / 1.01 / 0.54 | 0.30 / 0.32 / 0.52 | 0.39 / 0.40 / 0.50 |
+| Slope 30°, sunward | 1.23 / 1.22 / 1.01 | 1.66 / 1.64 / 0.97 | 1.28 / 1.27 / 0.94 |
+| Slope 30°, anti-Sun | 1.07 / 1.07 / 1.01 | 0.56 / 0.57 / 0.97 | 0.73 / 0.73 / 0.94 |
+| Wall, sunward | 1.17 / 1.19 / 0.54 | 1.78 / 1.82 / 0.52 | 1.09 / 1.10 / 0.50 |
+| Wall, anti-Sun | 0.98 / 1.01 / 0.54 | 0.30 / 0.32 / 0.52 | 0.39 / 0.39 / 0.50 |
 | Wall, cross-Sun | 0.94 / 0.94 / 0.54 | 0.69 / 0.70 / 0.52 | 0.60 / 0.60 / 0.50 |
-| Overhang 120°, sunward | 0.78 / 0.77 / 0.27 | 1.19 / 1.20 / 0.26 | 0.66 / 0.66 / 0.25 |
+| Overhang 120°, sunward | 0.78 / 0.76 / 0.27 | 1.19 / 1.17 / 0.26 | 0.66 / 0.65 / 0.25 |
+
+Both ratios are taken against the reference integral's flat-ground value. An earlier revision of this table showed 1.85 for the Mars sunward wall, copied from an earlier build. The current build gives 1.82, which is consistent with the reported worst Mars error of 0.05.
 
 The largest error tested is measured as a fraction of the light on flat ground, across 11 orientations and Sun elevations from 60° to −3°:
 
@@ -44,7 +46,7 @@ The worst remaining cases are on Earth:
 
 Neither affects how a sunward surface ranks against an anti-sunward one. Extra fitting terms would add texture reads for these few percent.
 
-The isotropic and directional variants cost the same GPU time to within measurement noise (see Cost below), so the directional term is the default.
+The directional term is the default. Its cost is measured under Cost below.
 
 ## Altitude and what is left out
 
@@ -66,6 +68,26 @@ Three sources of light are deliberately left out:
 - light reflected by the planet onto spacecraft above the shell.
 
 These belong together. Adding only the atmospheric part would make a vehicle's underside glow while leaving out the larger ground reflection. Ground reflection remains a follow-up.
+
+## Which atmosphere lights a model
+
+A model is lit by an atmosphere chosen by where it physically is, not by catalog ancestry:
+
+- **Inside a shell:** that atmosphere. A landed rover gets Mars, day and night.
+- **Outside every shell:** an atmosphere only if the model's straight ray to the Sun passes through that shell. This covers a spacecraft behind Earth's limb, and the Moon during a lunar eclipse.
+- **Otherwise:** none. A lunar orbiter is no longer lit through Earth's atmosphere just because the Moon's parent is Earth.
+
+Once chosen, an atmosphere is kept while the model stays within two shell radii of the planet. An orbit that crosses the terminator therefore recompiles the model's shaders at most once, not twice per revolution. While the model is outside the shell, the shader still leaves the Sun unattenuated wherever the solar ray misses the gas, and adds no sky light.
+
+For models, the direct Sun gets extinction only, including limb paths that start outside the shell. Whether the planet blocks the Sun is left to the model's existing eclipse shadow, which models the finite Sun and its penumbra. The binary reference-sphere test that surfaces use no longer overrides it.
+
+[UniverseRenderer.ts](../../packages/three/src/UniverseRenderer.ts) `modelAtmosphere` makes the selection. [scripts/test-model-atmosphere.mjs](../../scripts/test-model-atmosphere.mjs) checks it in the live viewer, and the vitest suite checks the geometry, including an Earth spacecraft crossing the shell boundary:
+
+| Case | Result |
+| --- | --- |
+| Curiosity at Gale, catalog epoch and half a sol later | Mars, both times |
+| ISS over one 93-minute orbit, sampled each minute | none on the dayside, Earth from the limb crossing onward; 1 recompile |
+| LRO over 2 hours in a scene where Earth has an atmosphere | none; 0 recompiles |
 
 ## Shadows, eclipses and baked imagery
 
@@ -162,27 +184,63 @@ The haze in front of distant ground is correct, but in these frames it hides mos
 
 ## Cost
 
-GPU time comes from timer queries at 1920×1080, as the median of five interleaved rounds of 15 frames, on an Apple M4 Max (Chrome, ANGLE Metal).
+### Method
 
-| Ground view | No sky light | Uniform sky | This PR |
-| --- | ---: | ---: | ---: |
-| Gale #417 pose, midday | 12.6 ms | 13.9 ms | 15.3 ms |
-| Jezero #417 pose, midday | 3.14 ms | 3.78 ms | 3.85 ms |
-| Earth eye level, sunward | 4.75 ms | 5.49 ms | 4.62 ms |
+Each scene holds the camera, epoch, resident terrain and imagery fixed. The figure is synchronized frame throughput: 30 back-to-back whole frames after 10 warm-up frames, ended by a 1-pixel `readPixels`.
 
-The sky term adds roughly 0.6 to 2.6 ms of whole-frame time at 1920×1080. The run-to-run spread is about 1 ms, which is larger than any consistent difference between the two sky models: the directional model was slower at Gale and faster at Earth.
+The timings are the median of nine rounds, with the variant order rotated each round; the range across rounds is in brackets. The run is on an Apple M4 Max with Chrome and ANGLE Metal, reproduced with `SKY_PROFILE=1` (see Reproduce).
 
-The synthetic 1920×1080 surface quad in the WebGL test adds 0.04 ms on the GPU (0.84 vs 0.80 ms). Under SwiftShader, the constrained software configuration, it adds 12 ms to a 170 ms frame; a second run that shared the CPU with another browser measured 33 ms.
+Timer queries are not used. On this stack, identical batches of the main body pass measured anywhere from 15 to 135 ms, and the Gale whole-frame median moved from 9.5 to 17.7 ms between runs. The timer-query table in the previous revision (Gale 12.6 → 15.3 ms) therefore overstated both the frame time and the increment. A throughput figure still bounds GPU time from above, and the CPU share is identical across shader variants.
 
-Building the lookup table costs, per atmosphere:
+### Results
 
-| Configuration | Build time |
+| Scene (draws, triangles) | Resolution | No sky line | This PR | Increment | Sky evaluated 4× |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Gale #417 pose (66, 0.70 M) | 1920×1080 | 3.69 [3.47–4.23] | 4.21 [4.08–4.91] | +0.52 | 5.48 |
+| Gale #417 pose | 1280×720 | 2.82 [2.52–3.32] | 3.12 [2.85–3.65] | +0.30 | 4.04 |
+| Jezero #417 pose (105, 0.73 M) | 1920×1080 | 9.36 [8.96–9.78] | 9.50 [9.07–9.84] | +0.14 | 9.87 |
+| Jezero #417 pose | 1280×720 | 8.84 [8.58–9.25] | 9.05 [8.77–10.06] | +0.21 | 9.12 |
+| Earth eye level, sunward (2, 0.09 M) | 1920×1080 | 0.253 | 0.290 | +0.04 | 0.377 |
+| Earth eye level, sunward | 1280×720 | 0.183 | 0.210 | +0.03 | 0.253 |
+
+All times are in ms per frame.
+
+The worst case is Gale at 1080p: +0.52 ms, a 14% increase, with the whole frame at 4.2 ms. Jezero's frame is about 9 ms and bound by other work, so the sky term barely shows. The Earth view matches the synthetic quad in the WebGL test: +0.04 ms at 1080p.
+
+### Why Gale costs more than the quad
+
+The sky term's cost scales with the number of lit fragments shaded, not with draws or setup. Two measurements show it:
+
+- **Per evaluation:** the 4× variant adds about 0.42 ms per extra evaluation at Gale and 0.03 ms at Earth eye level, at the same resolution.
+- **Texture reads:** a variant with the six LUT reads replaced by arithmetic measured 4.22 ms at Gale, the same as the full term.
+
+So Gale shades many more lit fragments per pixel than a single full-screen quad, in a heavier shader. Its 66 draws include terrain LOD overlap and the globe beneath the terrain. Each sky evaluation there costs about 14 times what it costs on the quad. The cost falls with resolution (+0.30 ms at 720p), as fragment work should.
+
+### Changes made
+
+- **Sky weight zero:** when the sky weight is zero (the `direct` debug mode), the shader now returns before any lookup. When no Sun light reaches the fragment (Flood, Sun off), the lookup is skipped by a uniform-coherent branch.
+- **Fully acquisition-lit fragments:** the lookup is skipped where the fragment is fully acquisition-lit (as-is imagery, or layered overlays with no relit share). Partly baked or partly transparent overlays still evaluate it.
+- **One atlas coordinate:** the six atlas reads now share one computed coordinate.
+
+The early return measured 4.13 ms at Gale against 4.21 ms for the full term, which is within the spread. No Sun-elevation cutoff was added, so twilight is not clipped.
+
+### Evaluated and not adopted
+
+- **Pretransforming the Sun and camera on the CPU:** this would move the frame-constant Sun and camera into planet space on the CPU. An exact in-page variant measured no gain: Earth 0.287 vs 0.290 ms, and Gale was slower (4.84 ms), probably from the extra uniforms. It would also change the uniform contract that six GPU harnesses set directly.
+- **Sharing the surface point and Sun geometry across the three functions:** compilers inline these functions, and a separate evaluation costs 0.42 ms at most (the 4× slope, whose inputs are deliberately distinct). There is no evidence that sharing would pay off.
+- **Per-vertex or per-tile coefficients:** not warranted at +0.3 to 0.5 ms with frames of 4 to 9 ms. The final per-fragment SH evaluation is kept for normal maps and steep slopes.
+
+### Lookup-table build and other configurations
+
+| Configuration | Build time per atmosphere |
 | --- | ---: |
-| M4 Max, after shader compilation | 5 to 6 ms |
+| M4 Max, after the build shader is compiled | 5 to 9 ms |
 | M4 Max, first build including shader compilation | 140 to 240 ms |
 | SwiftShader | 150 ms |
 
-No mobile GPU was available for this run.
+The build program is compiled once and shared by every atmosphere. A scene with several atmospheres therefore pays one compilation, plus about 5 ms per atmosphere. The solar-system catalog has five, so about 25 ms after compilation. Building lazily for inactive atmospheres was not warranted at that cost.
+
+Under SwiftShader, the constrained software configuration, the 1920×1080 quad goes from 170 to 182 ms. No mobile or other constrained real GPU was available, so mobile cost remains unmeasured.
 
 ## Reproduce
 
@@ -190,4 +248,6 @@ No mobile GPU was available for this run.
 npm run test:sky-irradiance:webgl                 # SwiftShader; CL_SKY_GPU=1 for the local GPU
 npm --prefix apps/viewer run dev -- --host 127.0.0.1 --port 5296
 node scripts/capture-sky-irradiance.mjs http://127.0.0.1:5296 /tmp/sky-irradiance-captures
+SKY_PROFILE=1 node scripts/capture-sky-irradiance.mjs http://127.0.0.1:5296 /tmp/sky-profile   # cost table above
+node scripts/test-model-atmosphere.mjs http://127.0.0.1:5296                                     # model atmosphere selection
 ```

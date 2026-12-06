@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, setAtmosphereLightingTerms } from '../AerialPerspective.js';
+import { injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms } from '../AerialPerspective.js';
+import { getAtmospherePreset } from '../AtmosphereMesh.js';
+import { normalizeAtmosphere } from '../AtmosphereModel.js';
+import { UniverseRenderer } from '../UniverseRenderer.js';
 
 function stockShader(name: 'lambert' | 'phong' | 'standard' | 'physical' | 'basic') {
   return {
@@ -48,7 +51,7 @@ describe('incident solar shader injection', () => {
 });
 
 describe('atmospheric sky irradiance injection (#209)', () => {
-  const skyLine = 'irradiance += computeSkyIrradiance(vAPWorldPos, inverseTransformDirection(geometryNormal, viewMatrix)) * directionalLights[ 0 ].color;';
+  const skyLine = 'if (any(greaterThan(apSkyLight, vec3(0.0)))) irradiance += computeSkyIrradiance(vAPWorldPos, inverseTransformDirection(geometryNormal, viewMatrix)) * apSkyLight;';
 
   it.each(['lambert', 'phong', 'standard', 'physical'] as const)('adds sky light to %s indirect diffuse before it is applied', name => {
     const shader = stockShader(name);
@@ -72,7 +75,9 @@ describe('atmospheric sky irradiance injection (#209)', () => {
     expect(shader.uniforms.uAtmPlanetR).toEqual({ value: 2 });
     expect(shader.fragmentShader).toContain(skyLine);
     expect(shader.fragmentShader).toContain('directLight.color *= computeSurfaceSunTransmittance(vAPWorldPos) * uTerrainSunVisibility;');
-    expect(shader.fragmentShader.startsWith('#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n')).toBe(true);
+    expect(shader.fragmentShader.startsWith('#define AP_MODEL_RECEIVER\n#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n')).toBe(true);
+    // The eclipse injection owns planet visibility; models take extinction only.
+    expect(shader.fragmentShader).toMatch(/#ifdef AP_MODEL_RECEIVER\s*\/\/[^]*?atmRayTransmittance\(point[^]*?#else\s*vec3 transmittance = atmSunTransmittance/);
     expect(shader.fragmentShader).not.toContain('computeAerialPerspective(vAPWorldPos)');
   });
 
@@ -105,4 +110,49 @@ describe('atmospheric sky irradiance injection (#209)', () => {
     expect(source.indexOf('k22 * (n.x * n.x - zz)')).toBeGreaterThan(iso); // the #else branch
   });
 
+
+  // Renderer selection by physical position, in km (scene scale 1).
+  describe('model atmosphere selection', () => {
+    const atmosphere = (name: string, radius: number, center: THREE.Vector3) => {
+      const model = normalizeAtmosphere(getAtmospherePreset(name)!);
+      const u = makeAerialPerspectiveUniforms(model, radius, 1, null);
+      u.uAPShellRadius.value = radius + model.heightKm;
+      u.uAPWorldToPlanet.value.makeTranslation(center.clone().negate());
+      u.uAPStrength.value = 1;
+      return u;
+    };
+    const earth = atmosphere('Earth', 6371, new THREE.Vector3());
+    const mars = atmosphere('Mars', 3389.5, new THREE.Vector3(2e8, 0, 0));
+    const state = { aerialPerspectiveUniforms: new Map([['Earth', earth], ['Mars', mars]]) };
+    const select = (UniverseRenderer.prototype as unknown as {
+      modelAtmosphere: (bm: unknown) => AerialPerspectiveUniforms | null }).modelAtmosphere;
+    const pick = (sun: THREE.Vector3, position: THREE.Vector3, current: AerialPerspectiveUniforms | null = null) => {
+      for (const u of [earth, mars]) u.uAPSunWorldPos.value.copy(sun);
+      return select.call(state, { position, modelAtmosphereUniforms: current });
+    };
+    const noonY = new THREE.Vector3(0, 1.5e8, 0);
+
+    it('lights a landed Mars vehicle with Mars, day or night', () => {
+      expect(pick(noonY, new THREE.Vector3(2e8, 3389.51, 0))).toBe(mars);
+      expect(pick(noonY, new THREE.Vector3(2e8, -3389.51, 0))).toBe(mars);
+    });
+
+    it('follows an Earth spacecraft across the shell without flip-flopping', () => {
+      const inside = new THREE.Vector3(0, 6371 + 50, 0);
+      const leo = new THREE.Vector3(0, 6371 + 400, 0);
+      expect(pick(noonY, inside)).toBe(earth);
+      expect(pick(noonY, leo)).toBeNull(); // dayside, solar ray misses the gas
+      expect(pick(noonY, leo, earth)).toBe(earth); // kept near the shell: no recompile
+      expect(pick(noonY, new THREE.Vector3(0, 6371 * 3, 0), earth)).toBeNull();
+      // Behind Earth the solar ray grazes or crosses the atmosphere (limb path).
+      expect(pick(noonY, new THREE.Vector3(6371 + 50, -2000, 0))).toBe(earth);
+    });
+
+    it('does not give a lunar vehicle Earth\'s air except through it, in eclipse', () => {
+      const moon = new THREE.Vector3(384400, 1737.5, 0);
+      expect(pick(noonY, moon, null)).toBeNull();
+      expect(pick(noonY, moon, earth)).toBeNull();
+      expect(pick(new THREE.Vector3(-1.5e8, 0, 0), moon)).toBe(earth);
+    });
+  });
 });

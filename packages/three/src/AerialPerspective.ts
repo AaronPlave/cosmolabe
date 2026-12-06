@@ -67,14 +67,21 @@ vec3 computeSurfaceSunTransmittance(vec3 fragWorldPos) {
   if (uAPStrength <= 0.0) return vec3(uAPLightingTerms.x);
   vec3 point = apSurfacePoint(fragWorldPos);
   vec3 sun = (uAPWorldToPlanet * vec4(uAPSunWorldPos, 1.0)).xyz * uAPModelUnitScale;
-  return mix(vec3(1.0), atmSunTransmittance(point, normalize(sun - point)), uAPStrength) * uAPLightingTerms.x;
+#ifdef AP_MODEL_RECEIVER
+  // Models: their eclipse injection owns the planet's (finite-Sun, penumbral)
+  // visibility, so only extinction here, including limb paths from outside.
+  vec3 transmittance = atmRayTransmittance(point, normalize(sun - point));
+#else
+  vec3 transmittance = atmSunTransmittance(point, normalize(sun - point));
+#endif
+  return mix(vec3(1.0), transmittance, uAPStrength) * uAPLightingTerms.x;
 }
 
 // Diffuse sky irradiance per unit solar irradiance on a surface with this
 // world-space normal, from the directional (order-2 SH) LUT. Nothing above
 // the shell, where the upper-hemisphere sky has already faded to zero.
 vec3 computeSkyIrradiance(vec3 fragWorldPos, vec3 worldNormal) {
-  if (uAPStrength <= 0.0 || !uAPHasSkyIrradiance) return vec3(0.0);
+  if (uAPStrength <= 0.0 || !uAPHasSkyIrradiance || uAPLightingTerms.y <= 0.0) return vec3(0.0);
   vec3 point = apSurfacePoint(fragWorldPos);
   float r = length(point);
   if (r >= uAPShellRadius) return vec3(0.0);
@@ -287,7 +294,15 @@ function injectIncidentLight(shader: { fragmentShader: string }, directFactor: s
     .replace(begin, lights.replace(solarHook, `${solarHook}\ndirectLight.color *= ${directFactor};`))
     .replace(maps, `${maps}
 #if defined( RE_IndirectDiffuse ) && NUM_DIR_LIGHTS > 0
-irradiance += computeSkyIrradiance(vAPWorldPos, inverseTransformDirection(geometryNormal, viewMatrix)) * directionalLights[ 0 ].color;
+{
+  vec3 apSkyLight = directionalLights[ 0 ].color;
+#ifdef SURFACE_BAKED_DISPLAY
+  // A fully acquisition-lit fragment shows none of its lit diffuse share.
+  if (surfaceLayered > 0.5 ? all(lessThanEqual(surfaceRelitRgb, vec3(0.0))) : surfaceAsIs >= 1.0) apSkyLight = vec3(0.0);
+#endif
+  // Skip the lookups where nothing would show (Sun light off, as-is imagery).
+  if (any(greaterThan(apSkyLight, vec3(0.0)))) irradiance += computeSkyIrradiance(vAPWorldPos, inverseTransformDirection(geometryNormal, viewMatrix)) * apSkyLight;
+}
 #endif`);
 }
 
@@ -328,9 +343,10 @@ export function injectAerialPerspectiveIntoShader(
 }
 
 /**
- * Incident atmospheric light only, for vehicles and models inside a body's
+ * Incident atmospheric light only, for vehicles and models in or near a body's
  * atmosphere (#209): the same Sun extinction and sky irradiance as that body's
- * terrain, without view transport. Only the `uAP*` / `uAtm*` uniforms are
+ * terrain, without view transport. Planet visibility stays with the model's
+ * eclipse injection, so the direct Sun gets extinction only. Only the `uAP*` / `uAtm*` uniforms are
  * taken: the body's eclipse uniforms must not overwrite the model's own.
  *
  * With `terrainVisibility`, the model's terrain-cast Sun fraction (#205,
@@ -349,6 +365,6 @@ export function injectAtmosphericLightingIntoShader(
   }
   injectWorldPosition(shader);
   injectIncidentLight(shader, 'computeSurfaceSunTransmittance(vAPWorldPos)' + (terrainVisibility ? ' * uTerrainSunVisibility' : ''));
-  shader.fragmentShader = (terrainVisibility ? '#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n' : '')
+  shader.fragmentShader = '#define AP_MODEL_RECEIVER\n' + (terrainVisibility ? '#define COSMOLABE_TERRAIN_VISIBILITY_DIRECT\n' : '')
     + ATMOSPHERE_INCIDENT_LIGHT_GLSL + shader.fragmentShader;
 }
