@@ -32,7 +32,7 @@ import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface
  */
 export type SurfaceTransitionState = 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback';
 import { injectShadowIntoShader, makeShadowUniforms, MAX_SHADOW_OCCLUDERS, type ShadowUniforms } from './EclipseShadow.js';
-import { injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
@@ -829,7 +829,7 @@ export class BodyMesh extends THREE.Object3D {
     };
     // Bump cache key so the program is recompiled with both injections combined.
     const prevKey = (mat.customProgramCacheKey ?? (() => ''))();
-    mat.customProgramCacheKey = () => prevKey + '_ap_v4';
+    mat.customProgramCacheKey = () => prevKey + '_ap_v4' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
     mat.needsUpdate = true;
 
     // Forward to terrain tiles if already initialized (or queued for future tiles).
@@ -920,7 +920,7 @@ export class BodyMesh extends THREE.Object3D {
       if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
     };
     const suffix = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_child';
-    mat.customProgramCacheKey = () => suffix;
+    mat.customProgramCacheKey = () => suffix + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
   }
 
   /** Update ring-on-body frame in world space (per-frame). */

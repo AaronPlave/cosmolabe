@@ -10,7 +10,7 @@ import type { ScreenRect } from './EventCallout.js';
 import * as TilesThree from '3d-tiles-renderer/three';
 import { TilesRenderer } from '3d-tiles-renderer/three';
 import { injectShadowIntoShader, type ShadowUniforms } from './EclipseShadow.js';
-import { injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { isMesh, isMeshBasicMaterial } from './internal/three-typeguards.js';
 import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
 import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface, type SurfaceMaterial } from './SurfaceMaterial.js';
@@ -3336,7 +3336,8 @@ export class TerrainManager {
     const marsTerrain = this.config.bodyId === 'Mars'
       && (this.cubeConfigured || this.config.type === 'quantized-mesh' || this.isImageryOnly);
     const matte = usesMatteSurface(this.config.surfaceMaterial, lunarHorizon || marsTerrain);
-    const cacheKey = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '');
+    const cacheKey = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '')
+      + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
 
     scene.traverse((child) => {
       if (!isMesh(child) || !child.material) return;

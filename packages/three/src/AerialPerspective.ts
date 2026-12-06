@@ -333,13 +333,23 @@ export function injectAerialPerspectiveIntoShader(
   // EclipseShadow first scales outgoingLight by shadow factor; AP then folds in
   // inscatter and view-transmittance. Order is determined by which onBeforeCompile
   // runs second (composed via the prevOBC pattern).
-  shader.fragmentShader = (projectGlobe ? '#define AP_PROJECT_GLOBE\n' : '') + AERIAL_PERSPECTIVE_FRAG_PARS +
+  // Every texture unit counts here: terrain with imagery and #205 shadows sits at the 16-unit limit.
+  shader.fragmentShader = (aerialPerspectiveCacheKey(uniforms) ? '' : '#define COSMOLABE_NO_RING_MAP\n')
+    + (projectGlobe ? '#define AP_PROJECT_GLOBE\n' : '') + AERIAL_PERSPECTIVE_FRAG_PARS +
     shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       'AerialPerspectiveResult _ap = computeAerialPerspective(vAPWorldPos);\n' +
       'outgoingLight = outgoingLight * _ap.transmittance + _ap.inscatter;\n' +
       '#include <opaque_fragment>',
     );
+}
+
+/**
+ * Program-cache suffix for an aerial-perspective injection: Three keys programs by
+ * this, not by the injected source, and a ringless body compiles out the ring lookup.
+ */
+export function aerialPerspectiveCacheKey(uniforms: Record<string, { value: unknown }>): string {
+  return uniforms.uRingMap?.value ? '_ring' : '';
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms } from '../AerialPerspective.js';
+import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms } from '../AerialPerspective.js';
 import { getAtmospherePreset } from '../AtmosphereMesh.js';
 import { normalizeAtmosphere } from '../AtmosphereModel.js';
 import { UniverseRenderer } from '../UniverseRenderer.js';
@@ -33,6 +33,16 @@ describe('incident solar shader injection', () => {
     injectAerialPerspectiveIntoShader(shader, {});
     expect(shader.fragmentShader).not.toContain('directLight.color *=');
     expect(shader.fragmentShader).toContain('computeAerialPerspective(vAPWorldPos)');
+  });
+
+  it('compiles out the ring lookup (and its texture unit) on a ringless body, and keys the program by it', () => {
+    const ringless = stockShader('standard'), ringed = stockShader('standard');
+    const ring = { uRingMap: { value: new THREE.Texture() } };
+    injectAerialPerspectiveIntoShader(ringless, {});
+    injectAerialPerspectiveIntoShader(ringed, ring);
+    expect(ringless.fragmentShader.startsWith('#define COSMOLABE_NO_RING_MAP\n')).toBe(true);
+    expect(ringed.fragmentShader).not.toContain('#define COSMOLABE_NO_RING_MAP');
+    expect(aerialPerspectiveCacheKey({})).not.toBe(aerialPerspectiveCacheKey(ring));
   });
 
   it('fails explicitly if a Three.js update removes the directional-light hook', () => {
