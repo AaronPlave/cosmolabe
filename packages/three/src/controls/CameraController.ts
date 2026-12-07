@@ -1084,7 +1084,10 @@ export class CameraController {
   private _updateMinDistance(body: BodyMesh | null): void {
     if (body) {
       const sf = body.scaleFactor;
-      if (body.hasTerrain) {
+      if (body.hasDskNavigationSurface) {
+        // The DSK radial guard owns the floor. Its radius varies by direction.
+        this.controls.minDistance = 1e-10;
+      } else if (body.hasTerrain) {
         // With terrain configured, the renderer's per-frame
         // `clampCameraAboveSurfaces` owns the actual ground floor: it samples
         // real terrain at the camera's lat/lon and only pushes the camera up
@@ -2264,8 +2267,9 @@ export class CameraController {
     // About a pivot the camera may stand on the ground: an absolute eye-height
     // floor (the renderer's terrain clamp margin), not a fraction of the
     // radius, which is hundreds of metres on a planet.
-    const minR = aboutPivot
-      ? renderedRadiusToward(body, offset) + SURFACE_PIVOT_CLEARANCE_KM * body.scaleFactor
+    const dskRadius = body.hasDskNavigationSurface ? body.dskNavigationRadiusKm(offset) : null;
+    const minR = dskRadius !== null ? (dskRadius + SURFACE_PIVOT_CLEARANCE_KM) * body.scaleFactor
+      : aboutPivot ? renderedRadiusToward(body, offset) + SURFACE_PIVOT_CLEARANCE_KM * body.scaleFactor
       : body.displayRadius * body.scaleFactor * 1.0001;
     if (dist >= minR) return;
     offset.multiplyScalar(minR / dist);

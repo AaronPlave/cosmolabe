@@ -141,7 +141,6 @@ export class BodyMesh extends THREE.Object3D {
   private deferredDsk: { url: string; source: string; provider: DskShapeProvider } | null = null;
   private dskRequest: AbortController | null = null;
   private dskOutsideSince: number | null = null;
-  private dskRefinementOutsideSince: number | null = null;
   private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number } | null = null;
   private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
@@ -543,9 +542,13 @@ export class BodyMesh extends THREE.Object3D {
     if (config.frame !== this.bodyFixedFrame || typeof config.url !== 'string'
       || (config.interiorRadiusMeters !== undefined
         && (!Number.isFinite(config.interiorRadiusMeters) || config.interiorRadiusMeters <= 0))
+      || (config.outerRadiusMeters !== undefined && (!Number.isFinite(config.outerRadiusMeters)
+        || config.outerRadiusMeters <= (config.interiorRadiusMeters ?? 0)))
       || !config.sourceVersion || !Array.isArray(config.imagery) || config.imagery.length > 5
       || !config.imagery.every(layer => typeof layer?.id === 'string' && layer.id.length > 0
-        && typeof layer.url === 'string' && ['{x}', '{y}', '{z}'].every(token => layer.url.includes(token))
+        && typeof layer.url === 'string' && layer.url.length > 0
+        && (layer.type === 'cube' || ((layer.type === undefined || layer.type === 'xyz')
+          && ['{x}', '{y}', '{z}'].every(token => layer.url.includes(token))))
         && typeof layer.name === 'string' && typeof layer.attribution === 'string'
         && Number.isInteger(layer.maxLevel) && layer.maxLevel >= 0 && layer.maxLevel <= 8
         && Number.isFinite(layer.resolutionMeters) && layer.resolutionMeters > 0
@@ -566,10 +569,36 @@ export class BodyMesh extends THREE.Object3D {
 
   get hasViewDependentDsk(): boolean { return this.deferredDsk !== null || this.dskTileConfig !== null; }
 
+  get hasDskNavigationSurface(): boolean {
+    return this.dskTileConfig !== null && this.dskPhysical !== null;
+  }
+
+  /** Authoritative radial navigation floor in the requested world direction.
+   * The camera follows the pinned DSK; visual meshes never become physical data. */
+  dskNavigationRadiusKm(worldOffset: THREE.Vector3): number | null {
+    const shape = this.dskPhysical;
+    if (!shape || !this.dskTileConfig) return null;
+    const direction = worldOffset.clone().applyQuaternion(this.bodyToWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+    const outside = Math.max(this.displayRadius * 2, (this.dskTileConfig.outerRadiusMeters ?? 0) / 1000);
+    const ray = new THREE.Ray(direction.clone().multiplyScalar(outside), direction.negate());
+    const hit = shape.tree.raycastFirst(ray, THREE.DoubleSide, 0, outside);
+    return hit ? hit.point.length() : null;
+  }
+
+  get suspendedDskRefinementAt(): number | null {
+    return this.dskTiles?.suspendedAt ?? null;
+  }
+
+  releaseDskRefinement(): void {
+    this.dskTiles?.dispose();
+    this.dskTiles = null;
+  }
+
   get dskRefinementStats() {
     const tiles = this.dskTiles?.tiles;
     const cache = tiles?.lruCache as ({ cachedBytes?: number } & { maxBytesSize: number }) | undefined;
-    return tiles ? { visibleTiles: tiles.visibleTiles.size, activeTiles: tiles.activeTiles.size,
+    return tiles ? { visibleTiles: this.dskTiles!.committedTiles, activeTiles: tiles.activeTiles.size,
+      imagery: this.dskTiles!.imagery?.stats ?? null,
       cachedBytes: cache?.cachedBytes ?? null, cacheLimitBytes: cache?.maxBytesSize,
       sourceVersion: this.dskTileConfig!.sourceVersion } : null;
   }
@@ -597,13 +626,16 @@ export class BodyMesh extends THREE.Object3D {
   updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
-    if (!config || !object) return;
+    if (!config || !object) {
+      this.dskTiles?.suspend();
+      return;
+    }
     const material = this.dskDisplayMaterial;
     if (!material) return;
-    if (inView && this.isModelVisible && projectedRadius >= 24) {
-      this.dskRefinementOutsideSince = null;
+    if (inView && this.isModelVisible && projectedRadius >= (this.dskTiles ? 18 : 24)) {
       if (!this.dskTiles) {
-        this.dskTiles = new DskVisualTiles(config, renderer);
+        this.dskTiles = new DskVisualTiles(config, this.displayRadius, this.body.name,
+          id => this.dskImagery.get(id)?.opacity.value ?? 1);
         this.add(this.dskTiles.tiles.group);
         this.updateDskImagery();
       }
@@ -615,15 +647,7 @@ export class BodyMesh extends THREE.Object3D {
       tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor);
       material.visible = !tiles.visible;
     } else {
-      if (this.dskTiles) {
-        this.dskTiles.tiles.group.visible = false;
-        const now = performance.now();
-        this.dskRefinementOutsideSince ??= now;
-        if (now - this.dskRefinementOutsideSince >= 2000) {
-          this.dskTiles.dispose();
-          this.dskTiles = null;
-        }
-      }
+      this.dskTiles?.suspend();
       material.visible = true;
     }
   }
@@ -656,8 +680,7 @@ export class BodyMesh extends THREE.Object3D {
     this.dskRequest = null;
     this.loadedModel = false;
     this.dskPhysical = null;
-    this.dskTiles?.dispose();
-    this.dskTiles = null;
+    this.dskTiles?.suspend();
     if (this.modelContainer) {
       this.disposeModel(this.modelContainer);
       this.remove(this.modelContainer);
@@ -1918,7 +1941,8 @@ export class BodyMesh extends THREE.Object3D {
       const layer = this.dskImagery.get(details.id);
       if (!layer) continue;
       const status = this.dskTiles?.info(details.id);
-      const info: ImageryLayerInfo = { ...layer.info, ...(status?.requests ? status : {}), id: details.id,
+      const info: ImageryLayerInfo = { ...layer.info, ...(status ? { status: status.status, requests: status.requests, failedTiles: status.failedTiles,
+          view: status.view, setupError: status.setupError } : {}), id: details.id,
         name: details.name, attribution: details.attribution, maxLevel: details.maxLevel,
         resolutionMeters: details.resolutionMeters, illumination: details.illumination };
       const index = layers.findIndex(row => row.id === details.id);

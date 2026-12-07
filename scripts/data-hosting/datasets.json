@@ -417,6 +417,20 @@
       "localDir": "apps/viewer/test-catalogs/data/moon-imagery-cube-psr-nac-stretch",
       "catalogPrefix": "data/moon-imagery-cube-psr-nac-stretch/",
       "build": "cube-imagery-raster-997ebce1d5066c40"
+    },
+    "cube-imagery/bennu-cube-photo": {
+      "kind": "cube-imagery",
+      "name": "bennu-cube-photo",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-cube-photo",
+      "catalogPrefix": "data/bennu-cube-photo/",
+      "build": "ocams-registered-v1"
+    },
+    "cube-imagery/bennu-cube-albedo": {
+      "kind": "cube-imagery",
+      "name": "bennu-cube-albedo",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-cube-albedo",
+      "catalogPrefix": "data/bennu-cube-albedo/",
+      "build": "ocams-registered-v1"
     }
   }
 }

@@ -397,14 +397,19 @@ ellipsoid-plus-heightfield cannot represent.
 - `refinement` supplies optional visual detail. Set its `url` to a Cartesian
   3D Tiles tileset with body-fixed coordinates in metres, `frame` to the DSK's
   body-fixed frame, and `sourceVersion` to the visual shape's product version.
-  Its `imagery` entries declare `id`, `name`, a geographic XYZ `url` template
-  with `{z}/{x}/{y}`, `attribution`, `maxLevel`, native `resolutionMeters`,
-  and `illumination` (`reflectance`, `baked`, or `unknown`). XYZ rows start
-  in the north, with two 256-pixel columns and one row at level zero.
-  Transparent pixels reveal lower layers in catalog order. The optional
-  `interiorRadiusMeters` is for horizon culling and must be verified to fit
-  entirely inside the closed visual mesh at every level of detail.
-  Visual depth uses the selected tiles. Physical rays remain tied to the DSK.
+  Its `imagery` entries declare `id`, `name`, `url`, `attribution`, `maxLevel`,
+  native `resolutionMeters` and `illumination` (`reflectance`, `baked`, or
+  `unknown`). `type: "cube"` points at a registered cube imagery manifest.
+  The default `type: "xyz"` uses `{z}/{x}/{y}` for a north-origin geographic
+  grid with two 256-pixel columns and one row at level zero. The viewer maps
+  both sources from body-fixed fragment positions and streams imagery
+  independently of geometry. Transparent pixels reveal lower layers in
+  catalog order.
+  `interiorRadiusMeters` is used for horizon culling and must fit inside the
+  closed visual mesh at every level. `outerRadiusMeters` should bound the
+  entire visual surface for conservative imagery visibility.
+  Visual depth uses the selected tiles. Physical rays and the radial orbit
+  floor use the resident DSK and its declared source.
   Refinement asset URLs resolve relative to the declaring catalog. Use
   versioned URLs for production tiles so revisits can reuse cached responses,
   and a renderable root that covers the entire body during refinement.

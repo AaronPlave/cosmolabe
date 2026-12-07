@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { BufferAttribute, BufferGeometry } from 'three';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
-const [source, destination] = process.argv.slice(2);
-if (!source || !destination) throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory');
+const [source, destination, version = 'bennu-ola-v20-ptm-1', mode] = process.argv.slice(2);
+if (!source || !destination || (mode && mode !== 'full')) {
+  throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory [version] [full]');
+}
 const input = readFileSync(source);
 assert.equal(input.toString('ascii', 0, 4), 'glTF');
 const jsonLength = input.readUInt32LE(12);
@@ -145,7 +147,7 @@ const remap = new Int32Array(positions.length / 3).fill(-1);
 let tileCount = 0;
 function tile(indices, name, depth) {
   const { box, center } = boundsFor(indices);
-  const children = indices.length > 72000 && depth < 8
+  const children = mode !== 'full' && indices.length > 72000 && depth < 8
     ? partition(indices, center).flatMap((part, i) => part.length ? [tile(part, name + i, depth + 1)] : [])
     : [];
   // Lock every exterior edge of a partition. A child and a coarser adjacent
@@ -175,14 +177,13 @@ function tile(indices, name, depth) {
   tileCount++;
   const geometricError = children.length
     ? Math.max(0.08, 2 * error, ...children.map(child => 1.1 * child.geometricError))
-    // The overlay plugin can further subdivide a leaf for imagery SSE.
-    : 0.08;
+    : 0;
   return { boundingVolume: { box }, geometricError, refine: 'REPLACE',
     content: { uri: `mesh/${name}.glb` }, ...(children.length ? { children } : {}) };
 }
 const root = tile(sourceIndices, 'r', 0);
 writeFileSync(join(destination, 'tileset.json'), JSON.stringify({
-  asset: { version: '1.1', tilesetVersion: 'bennu-ola-v20-ptm-1' },
+  asset: { version: '1.1', tilesetVersion: version },
   geometricError: root.geometricError, root,
 }) + '\n');
 console.log({ sourceTriangles: sourceIndices.length / 3, tileCount, rootErrorMetres: root.geometricError });

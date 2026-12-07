@@ -138,7 +138,9 @@ export interface SurfacePickResult {
 
 export type PhysicalPickSummary =
   | { kind: 'hit'; detail: 'sufficient' | 'coarse'; tileId?: string; bodyFixedKm: readonly [number, number, number];
-      normal: readonly [number, number, number]; renderedOffsetKm: number | null; sourceVersion?: string }
+      normal: readonly [number, number, number]; renderedOffsetKm: number | null; sourceVersion?: string;
+      /** For DSKs, this bound measures Float32 rounding of the named source plates. */
+      dskAccuracy?: { representationErrorKm: number | null; sourceUncertaintyKm: number | null } }
   | { kind: 'miss' | 'unavailable'; reason?: string };
 
 export interface UniverseRendererOptions {
@@ -1365,6 +1367,7 @@ export class UniverseRenderer {
     // we must explicitly update its world matrix).
     this.camera.updateMatrixWorld();
     let dskFrustumReady = false;
+    let dormantDsk: { body: BodyMesh; since: number } | null = null;
     // Streaming can expose a coarse triangle above the previous selection.
     // Account for that newly selected surface before this frame is drawn, and
     // before view-dependent transport/labels consume the final camera.
@@ -1386,6 +1389,15 @@ export class UniverseRenderer {
           const inView = bm.visible && bm.attitudeAvailable && this.dskFrustum.intersectsSphere(this.dskBounds);
           bm.updateDeferredDsk(inView, screenPx);
           bm.updateDskRefinement(this.camera, this.renderer, inView, screenPx);
+          // Keep one bounded dormant visual working set across orbit changes.
+          // Physical DSKs have their own lifetime and do not pin the page pool.
+          const since = bm.suspendedDskRefinementAt;
+          if (since !== null) {
+            if (!dormantDsk || since > dormantDsk.since) {
+              dormantDsk?.body.releaseDskRefinement();
+              dormantDsk = { body: bm, since };
+            } else bm.releaseDskRefinement();
+          }
         }
         if (bm.hasTerrain) {
           // Time-indexed imagery follows the simulation's UTC day (#214).
@@ -3613,6 +3625,8 @@ export class UniverseRenderer {
         ? bm.dskVisualOffset(this.camera.position, this._surfaceRaycaster.ray.direction, result.distanceKm)
         : Math.hypot(p.xKm - hitKm[0], p.yKm - hitKm[1], p.zKm - hitKm[2]),
       sourceVersion: result.metadata.source.version,
+      ...(dsk ? { dskAccuracy: { representationErrorKm: result.accuracy.meshDeviationBoundKm,
+        sourceUncertaintyKm: result.accuracy.sourceUncertaintyKm ?? null } } : {}),
     };
   }
 

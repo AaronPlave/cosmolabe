@@ -71,15 +71,15 @@ validation before they could replace parts of that mesh.
 [PDS product directories](https://sbnarchive.psi.edu/pds4/orex/orex.altimetry/data_derived_altimetry_lidar_tileset_models/global_tileset_models/)
 [Mission LIDAR cross-calibration](https://ntrs.nasa.gov/api/citations/20220000390/downloads/20220000390%20OSIRIS_REx_GNC_OLA_LiDAR_Cross_Calibration_final.pdf)
 
-Both imagery pyramids preserve the published planetocentric projection and
-NoData masks. At the finest level, the map grid has 4.79 cm spacing on the
-250 m reference sphere. The input samples are 6.25 cm normal albedo and 5 cm
-photography. Their masks cover 79.4% and 99.81% of center directions weighted
-by solid angle, respectively. These are display samples. USGS describes a
-mean photo spatial accuracy near 30 cm and a source orthorectification mesh
-with roughly 80 cm mean facet spacing. The rendered appearance can therefore
-be more detailed than the physical terrain model supports.
-[USGS photographic mosaic](https://astrogeology.usgs.gov/search/map/bennu_osiris_rex_ocams_global_pan_mosaic_5cm)
+Bennu's streamed imagery uses guttered 256-pixel cube pages baked from the
+two source rasters, with a WebP pyramid through level 5. The largest level-5
+texels are about 6.1 cm across at the face center on the 250 m reference
+sphere. The input samples are 6.25 cm normal albedo and 5 cm photography.
+Their masks cover 79.4% and 99.81% of center directions weighted by solid
+angle, respectively, on the registered geographic reference grid. These
+are display samples. USGS describes a mean photo spatial accuracy near
+30 cm and a source orthorectification mesh with roughly 80 cm mean facet
+spacing. [USGS photographic mosaic](https://astrogeology.usgs.gov/search/map/bennu_osiris_rex_ocams_global_pan_mosaic_5cm)
 
 Both mosaics use the same planetocentric axes. A local gradient cross-correlation
 near Roc Saxum and Nightingale peaked within a few pixels on a 19 cm comparison
@@ -103,56 +103,153 @@ with its original shading.
 
 ![Same close view with normal albedo on the left and PolyCam photography on the right](bennu-close.webp)
 
-## Reproduction and cost
+## Streaming and coverage
+
+The shared cube page scheduler uses the actual body-fixed position of each
+drawn triangle fragment to address imagery. A page upload can sharpen
+unchanged geometry. Mesh replacement can reuse the same pages. The loaded
+root mesh gives the imagery selector a static distance estimate. The
+conservative 210–300 m shell still controls culling, so the estimate can
+only affect detail and priority. Radial mapping uses one direction per
+fragment. Deeply concave surfaces with overlapping directions may need a
+different chart.
+
+Geometry streaming establishes the closed root before requesting children.
+When the upstream 3D Tiles traversal proposes a replacement, the viewer
+checks every relevant branch and draws the nearest available ancestor if a
+branch would leave a gap. It commits parent or child surfaces as a cut,
+with the same boundary vertices on either side. The root remains resident.
+Imagery retains pinned photographic roots, keeps previously displayed
+ancestors in the GPU budget, and skips photo refinement under ready opaque
+albedo. Source alpha and page residency are distinct. An explicit
+fully transparent albedo page can replace a coarser mixed page and let
+photography show through.
+
+The camera follows the physical DSK's radial floor on Bennu. The three-metre
+Nightingale test checks the realized eye position in the DSK frame. The
+probe reports Float32 representation error, source uncertainty when known,
+and a separate rendered-to-physical offset for that ray. The 3.15M-plate
+physical DSK is about 108 MiB uncompressed before building a CPU BVH.
+A proximity query path could load validated physical subsets on demand
+through `SurfaceQueryLoader`. It would need an independent source-coverage
+index and conservative bounds for the nearest hit. The current synchronous
+probe and camera use the pinned 196k-plate source, whose empirical
+disagreement with the finer DSK reaches metres.
+
+The browser test reads geometry coverage and shader residency separately
+over interior silhouette pixels on rapid turns and when all non-root GLBs
+fail. It also reads six synthetic fragment colors for longitude sign,
+latitude orientation, both sides of 180°, and photographic fallback through
+an albedo hole. The cold root outage uses the original DSK. One bounded
+visual cache can remain dormant after the physical shape leaves the view.
+
+## Reproduction
 
 ```sh
 bash scripts/fetch-near-earth-surfaces.sh
-bash scripts/fetch-near-earth-surfaces.sh --maps       # GDAL 3.13 with WebP
+bash scripts/fetch-near-earth-surfaces.sh --maps
 bash scripts/fetch-near-earth-surfaces.sh --references
 bash scripts/fetch-near-earth-surfaces.sh --refinement
-npm run build
+python3 scripts/pack-bennu-imagery.py .cache/near-earth-surfaces apps/viewer/test-catalogs/data --cube
 node scripts/compare-asteroid-shapes.mjs
 node scripts/validate-irregular-mesh.mjs
-CL_VIEWER_URL=http://localhost:5173 node scripts/test-asteroid-basemaps.mjs
+CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+CL_VIEWER_URL=http://localhost:5174 ASTEROID_PROFILE=1 ASTEROID_TRACE=/tmp/bennu-network.json node scripts/test-asteroid-basemaps.mjs
 ```
 
-The five orientation and shape kernels total 6.36 MB on the wire. The fallback
-maps add 900,056 bytes for Bennu and 346,020 bytes for Ryugu. The two decoded
-RGBA8 textures with mipmaps account for about 24 and 33 MiB, respectively.
-Baseline positions, normals and indices add 4.54 and 4.58 MiB. These estimates
-exclude the CPU BVH, temporary decode buffers and shared scene resources.
+Use `ASTEROID_MODEST=1 ASTEROID_THROTTLE=1 ASTEROID_PRESSURE=1` for the
+800 × 600 viewport, 20 Mbit/s down, 80 ms delay and reduced texture budget.
+The profile runs both a cold and warm full orbit at two radii, zoom
+reversals, oblique flight and site jumps. It records all request attempts
+and bytes observed by Chrome DevTools, including worker requests.
+Reported draw calls and triangles cover the entire viewer. The full-frame
+coverage comparisons use a separate render target outside the timed path.
 
-With Chrome and ANGLE Metal on an Apple M4 Max at 1280 × 800, the Solar System
-assets were ready after about 2.1 s with zero asteroid shapes, maps or
-tilesets requested. The first settled Bennu orbital view had 47 visible
-tiles, about 33 MiB in the tile cache and 6.8 ms median synchronous render
-and readback. Nightingale at 3 m radial clearance drew level 5 at the center
-(9.6 cm nominal map grid), with a 6 cm visual-to-DSK ray offset, roughly
-62–80 MiB in the tile cache and about 20 ms render and readback. A zoom from
-orbit toward 59.017°E, 29.405°S replaced level 3 with level 6 at the center.
-In the 1408 × 1050 capture of that direction, the selected level-6 patch
-composed to about 8 cm per texel at the 250 m map reference radius.
-The complete path, including fast moves across Bennu and a visit to Ryugu,
-transferred 46–49 MB of asteroid assets in two runs. After returning to the
-distant view, the asteroid tiles and DSK were released. The 128 MiB tile
-cache target excludes source image caches and temporary decode memory.
+The two cube products are pinned under `cube-imagery/bennu-cube-photo/`
+and `cube-imagery/bennu-cube-albedo/`, both at build `ocams-registered-v1`.
+Their combined stored size is about 325 MB. The shipped viewer requests
+pages proportional to the view. Geometry continues to use the pinned
+`irregular-surface/bennu/ola-v20-ptm-v1/` tileset. Both asteroid DSKs use
+the `kernels/near-earth-surfaces-423-baseline-v1/` products. The shared
+catalog and source inventory preserve the paths and frames for mission
+catalogs with separate trajectories.
+[Shared asteroid catalog](../../../apps/viewer/test-catalogs/base/near-earth-asteroids.json),
+[Source URLs and digests](../../../scripts/data-hosting/sources/bennu-surface.json)
 
-Tilting at a fixed position uses the same screen-space error target as a
-stationary view. The browser check tracks a rendered patch through the tilt
-and verifies that it keeps the same mesh. A separate cache keeps up to
-40 MiB of encoded imagery and GLBs while refinement is active. In a local
-Chrome close-orbit check, revisiting the first side of Bennu after viewing
-the opposite side issued 32 browser requests, down from 469. Both runs drew
-131 tiles once the revisited view settled.
+## Performance measurements
 
-The browser check also reads six synthetic color samples through the fragment
-shader, covering longitude sign, latitude orientation, both sides of ±180°
-and photographic fallback through an albedo hole.
+Chromium with ANGLE Metal on Apple M4 Max, 1280 × 800 at DPR 1.
+A fresh browser context ran the same camera path against the reviewed
+renderer and the shared pager. Asteroid assets are broken out from the
+rest of the Solar System startup. Wire totals include response overhead
+where Chrome reports it. Browser cache hits and duplicate paths are
+still counted as requests.
 
-Shared asset paths and frame kernels are declared in
-[`base/near-earth-asteroids.json`](../../../apps/viewer/test-catalogs/base/near-earth-asteroids.json).
-A mission catalog can reference the same paths with its own SPK trajectory.
-The pinned kernel set is served by the existing #137 data host under
-`kernels/near-earth-surfaces-423-baseline-v1/`. The Bennu refinement is pinned
-under `irregular-surface/bennu/ola-v20-ptm-v1/`. Product URLs and digests are in
-[`bennu-surface.json`](../../../scripts/data-hosting/sources/bennu-surface.json).
+| Phase | Reviewed requests | Shared pager requests | Reviewed wire | Shared pager wire |
+| --- | ---: | ---: | ---: | ---: |
+| First orbital arrival | 335 | 119 | 13.70 MB | 8.94 MB |
+| Second orbital revolution | 0 | 0 | 0 MB | 0 MB |
+| First close revolution | 1,023 | 981 | 46.86 MB | 46.65 MB |
+| Second close revolution | 1,026 | 532 | 3.73 MB | 0.17 MB |
+| Full route | 4,015 | 2,856 | 101.10 MB | 63.79 MB |
+
+The shared pager started 364 fewer mesh requests over the route and made
+no further GLB requests after the first close revolution. The warm close run still started 532
+page requests. Chrome served 527 from disk, so rebuilding evicted GPU
+pages still costs decode and uploads. The first orbital photo cover
+appeared at about 0.30 s and the first finer page at 0.38 s. The moving
+close orbit reached level 4 after 2.76 s. The 800 × 600 test at 80 ms latency
+and 20 Mbit/s reached the orbital cover after 2.07 s, and the six-second
+cold close revolution did not reach level 4. This misses the proposed
+one-to-two-second target in those conditions.
+
+Frame times on the desktop were about 16.7 ms at p50 and 16.8 ms at p95
+and p99 on most legs. The reviewed cold arrival reached 100 ms at p99.
+The shared path still registered occasional long tasks on cold loads.
+It peaked at 167 draws and 2.72 million submitted triangles for the
+whole scene. The texture pool allocated about 97.1 MiB including the page
+table, with about 72.9 MiB of decoded retained pixels. Mesh buffers in
+the geometry cache peaked at 55.6 MiB. These counters exclude browser
+process overhead, CPU BVHs and transient decoder or driver allocations.
+The full path summed about 5.6 s of asynchronous image-decode elapsed
+time and 2.4 s of upload calls over all pages. These are cumulative work,
+including concurrent decode waits, so they cannot be added to frame time.
+
+The coverage check found zero streaming holes across 1,182,624 interior
+silhouette samples from the two rapid turns and forced child outage. At
+Nightingale the measured 3 m radial camera clearance reached level 5,
+with a 6 cm physical-to-rendered ray offset at the sampled location. The
+25 m reference direction drew level 4 after level 1 in orbit.
+
+An offline 512-pixel stack (global level 2) and 256-pixel stack (global
+level 3) have the same maximum angular resolution. Sample builds of the
+two rasters occupied 30.3 and 32.3 MB respectively. At the same GPU
+budget the 512 layout holds roughly one quarter as many independently
+evictable pages. The pilot uses 256. A compact RG8 experiment passed one
+rendered run but intermittently failed staging framebuffer completeness
+in the same browser, so the shipped array uses RGBA8. KTX2 would require
+an array-compatible compressed upload path and per-device fallback.
+
+On 27 sampled GLBs, packing attributes on a shared centimetre lattice
+and storing signed-byte normals reduced Meshopt position and normal
+streams from 2.18 to 0.79 MB. The largest sampled position displacement
+was 8.6 mm and normal change 0.39°. Index data was excluded. This encoding
+experiment did not establish bounds, mixed-LOD seam behavior, decode
+latency or a production GLB format. The shipped mesh retains its validated
+Float32 triangles and compression.
+
+A fixed v20 full-mesh control with the same imagery used 32.6 MB for its
+initial GLB and 77 MiB of geometry buffers. It reached the first textured
+view at 1.10 s and submitted up to 8.46 million triangles across the view's
+passes. The streamed v21 control requested 6.07 MB of mesh data during
+orbital arrival and 74.23 MB during its first close revolution. The
+corresponding v20 totals were 2.82 and 29.26 MB. The measured registration
+differences and orbit cost favor the shipped v20 surface. Both controls
+can be packed with `scripts/pack-irregular-mesh.mjs`; pass the result via
+`ASTEROID_MESH_CONTROL` to the browser profile.
+
+Nine sampled level-5 directions per source, including both sides of
+180°, a normal-albedo gap, Nightingale and Roc Saxum, agreed with the
+original raster coverage at those points. Median absolute DN differences
+were 6 for albedo and 2 for photography. The check compares nearest
+stored pixels and includes resampling and WebP differences.

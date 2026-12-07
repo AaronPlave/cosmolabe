@@ -13,7 +13,7 @@ await MeshoptDecoder.ready;
 const vertices = new Map();
 let checked = 0;
 let leafPlates = 0;
-let minimumSurfaceRadiusMeters = Infinity;
+let minimumSurfaceRadiusMeters = Infinity, maximumSurfaceRadiusMeters = 0;
 const origin = new Vector3(), closest = new Vector3(), triangle = new Triangle();
 
 function getBoundary(path, leaf) {
@@ -35,7 +35,9 @@ function getBoundary(path, leaf) {
   if (leaf) leafPlates += indices.length / 3;
   const local = new Uint32Array(position.length / 3);
   for (let i = 0; i < local.length; i++) {
-    const key = `${position[3 * i]},${position[3 * i + 1]},${position[3 * i + 2]}`;
+    const x = position[3 * i], y = position[3 * i + 1], z = position[3 * i + 2];
+    maximumSurfaceRadiusMeters = Math.max(maximumSurfaceRadiusMeters, Math.hypot(x, y, z));
+    const key = `${x},${y},${z}`;
     if (!vertices.has(key)) vertices.set(key, vertices.size);
     local[i] = vertices.get(key);
   }
@@ -82,6 +84,7 @@ const exterior = visit(tileset.root);
 assert.equal(leafPlates, spec.mesh.sourceTriangleCount);
 assert.equal(exterior.size, 0);
 const catalog = JSON.parse(readFileSync(new URL('../apps/viewer/test-catalogs/base/near-earth-asteroids.json', import.meta.url)));
-const interiorRadiusMeters = catalog.items.find(item => item.name === 'Bennu').geometry.refinement.interiorRadiusMeters;
+const { interiorRadiusMeters, outerRadiusMeters } = catalog.items.find(item => item.name === 'Bennu').geometry.refinement;
 assert.ok(interiorRadiusMeters < minimumSurfaceRadiusMeters);
-console.log({ tiles: checked, leafPlates, sourceBoundaryEdges: exterior.size, minimumSurfaceRadiusMeters, interiorRadiusMeters });
+if (outerRadiusMeters !== undefined) assert.ok(maximumSurfaceRadiusMeters < outerRadiusMeters);
+console.log({ tiles: checked, leafPlates, sourceBoundaryEdges: exterior.size, minimumSurfaceRadiusMeters, maximumSurfaceRadiusMeters, interiorRadiusMeters, outerRadiusMeters });

@@ -104,22 +104,25 @@
           "frame": "IAU_BENNU",
           "sourceVersion": "OLA v20 PTM",
           "interiorRadiusMeters": 210,
+          "outerRadiusMeters": 300,
           "imagery": [
             {
               "id": "dsk-photography",
               "name": "PolyCam photographic mosaic",
-              "url": "../data/bennu-surface/photo/{z}/{x}/{y}.webp",
+              "type": "cube",
+              "url": "../data/bennu-cube-photo/imagery.json",
               "attribution": "NASA/Goddard/University of Arizona, OSIRIS-REx",
-              "maxLevel": 6,
+              "maxLevel": 5,
               "resolutionMeters": 0.05,
               "illumination": "baked"
             },
             {
               "id": "dsk-basemap",
               "name": "Normal albedo",
-              "url": "../data/bennu-surface/albedo/{z}/{x}/{y}.webp",
+              "type": "cube",
+              "url": "../data/bennu-cube-albedo/imagery.json",
               "attribution": "NASA and the OSIRIS-REx team, OCAMS v6",
-              "maxLevel": 6,
+              "maxLevel": 5,
               "resolutionMeters": 0.0625,
               "illumination": "reflectance"
             }

@@ -45,7 +45,7 @@ export interface CubeImageryManifest {
   };
   tileSize: number;
   gutter: number;
-  encoding: 'png' | 'jpeg';
+  encoding: 'png' | 'jpeg' | 'webp';
   /** `srgb`: texel bytes are sRGB-encoded reflectance for display. `linear`: data (e.g. a coordinate fixture), never converted. */
   colorSpace: 'srgb' | 'linear';
   minLevel: number;
@@ -75,7 +75,7 @@ export function validateCubeImageryManifest(manifest: CubeImageryManifest): Cube
   const { tileSize, gutter, minLevel, maxLevel } = manifest;
   if (!Number.isSafeInteger(tileSize) || tileSize < 1 || !Number.isSafeInteger(gutter) || gutter < 0) throw new Error('Malformed cube imagery tile size/gutter');
   if (!Number.isSafeInteger(minLevel) || !Number.isSafeInteger(maxLevel) || minLevel < 0 || maxLevel > MAX_LEVEL || minLevel > maxLevel) throw new Error('Malformed cube imagery level range');
-  if (manifest.encoding !== 'png' && manifest.encoding !== 'jpeg') throw new Error(`Unsupported cube imagery encoding ${String(manifest.encoding)}`);
+  if (manifest.encoding !== 'png' && manifest.encoding !== 'jpeg' && manifest.encoding !== 'webp') throw new Error(`Unsupported cube imagery encoding ${String(manifest.encoding)}`);
   if (manifest.colorSpace !== 'srgb' && manifest.colorSpace !== 'linear') throw new Error(`Unsupported cube imagery color space ${String(manifest.colorSpace)}`);
   if (typeof manifest.uri !== 'string' || !Array.isArray(manifest.tiles)) throw new Error('Malformed cube imagery manifest');
   const ids = new Set(manifest.tiles);
