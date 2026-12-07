@@ -14,7 +14,7 @@ import type { ScreenRect } from './EventCallout.js';
 import * as TilesThree from '3d-tiles-renderer/three';
 import { TilesRenderer } from '3d-tiles-renderer/three';
 import { injectShadowIntoShader, type ShadowUniforms } from './EclipseShadow.js';
-import { injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { isMesh, isMeshBasicMaterial } from './internal/three-typeguards.js';
 import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
 import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface, type SurfaceMaterial } from './SurfaceMaterial.js';
@@ -1024,6 +1024,7 @@ export class TerrainManager {
     if (!this.solarShadow) {
       if (!this.supportsSolarShadow) return;
       this.createSolarShadow({});
+      this.trimOverlays();
       this.addSolarShadowToLoadedTiles();
     }
     this.solarShadow!.setQuality(mode);
@@ -2936,15 +2937,41 @@ export class TerrainManager {
     const layer = this.layer(id);
     if (!layer?.visible || (this.globeBasemap && layer.opacity === 0)
       || this.overlayGeneration.get(id) !== generation || this.activeOverlays.has(id)) return;
-    if (this.activeOverlays.size >= 10) {
-      // ImageOverlayPlugin's shader composites at most ten layers.
-      this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most 10 imagery layers can be shown at once; "${layer.name}" stays off.`);
+    if (this.activeOverlays.size >= this.overlayCapacity) {
+      this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer.name}" stays off.`);
       layer.visible = false;
       return;
     }
     this.activeOverlays.set(id, overlay);
     this.overlayLayerIds.set(overlay, id);
     this.overlayPlugin.addOverlay(overlay, this.layers.indexOf(layer));
+  }
+
+  /**
+   * Overlays shown at once: ImageOverlayPlugin composites at most ten, one fragment sampler each, so
+   * the cap is also what the rest of the tile program leaves of the device's units (#209 review).
+   * ponytail: a fixed tally of the other samplers (verified by scripts/test-texture-units.mjs);
+   * count the linked program instead if materials grow more optional samplers.
+   */
+  get overlayCapacity(): number {
+    const apu = this.aerialPerspectiveUniforms as { uRingMap?: { value: unknown } } | null;
+    const reserved = 3 // tile map, dfgLUT, the Sun's shadow map
+      + (apu ? 3 + (apu.uRingMap?.value ? 1 : 0) : 0) // transmittance, multi-scatter, sky irradiance (+ ring)
+      + (this.solarMaterialUniforms ? 9 : 0); // #205 clipmap: 4 heights, 4 horizons, previous horizon
+    const units = this.renderer?.capabilities?.maxTextures ?? 16; // WebGL 2's guaranteed minimum
+    return Math.max(0, Math.min(10, units - reserved));
+  }
+
+  /** Hide the last-attached overlays past the capacity (it shrinks when #205 shadows are added). */
+  private trimOverlays(): void {
+    const over = [...this.activeOverlays.keys()].slice(this.overlayCapacity);
+    for (const id of over) {
+      const layer = this.layer(id);
+      this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer?.name ?? id}" was turned off.`);
+      if (layer) layer.visible = false;
+      this.overlayGeneration.set(id, (this.overlayGeneration.get(id) ?? 0) + 1);
+      this.detachOverlay(id);
+    }
   }
 
   private detachOverlay(id: string): void {
@@ -3529,7 +3556,8 @@ export class TerrainManager {
       && (this.cubeConfigured || this.config.type === 'quantized-mesh' || this.isImageryOnly);
     const matte = usesMatteSurface(this.config.surfaceMaterial, lunarHorizon || marsTerrain);
     const globeBasemap = this.globeBasemap;
-    const cacheKey = (globeBasemap ? '_globe_basemap' : '') + (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '');
+    const cacheKey = (globeBasemap ? '_globe_basemap' : '') + (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '')
+      + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
 
     scene.traverse((child) => {
       if (!isMesh(child) || !child.material) return;
