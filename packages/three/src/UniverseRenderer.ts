@@ -5536,6 +5536,7 @@ export class UniverseRenderer {
     // A tap we already handled also arrives here as a synthetic click; picking
     // twice would emit `body:click` twice for the one gesture.
     if (performance.now() - this._lastTapMs < 700) {
+      this.clearBodyHover();
       if (this.lastTapConsumed) { event.preventDefault(); event.stopImmediatePropagation(); }
       return;
     }
@@ -5547,11 +5548,16 @@ export class UniverseRenderer {
       (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 <= 25;
     this._doubleClickValid = event.detail < 2 ? this._lastClickValid : this._doubleClickValid && this._lastClickValid;
     if (!this._lastClickValid) {
+      this.clearBodyHover();
       event.preventDefault(); event.stopImmediatePropagation();
       return;
     }
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (this._selectAt(event.clientX - rect.left, event.clientY - rect.top)) {
+    // Selection listeners run synchronously. Let selection take ownership of
+    // the label and trajectory before releasing the temporary hover emphasis.
+    const consumed = this._selectAt(event.clientX - rect.left, event.clientY - rect.top);
+    this.clearBodyHover();
+    if (consumed) {
       event.preventDefault(); event.stopImmediatePropagation();
     }
   };
@@ -5580,14 +5586,25 @@ export class UniverseRenderer {
       this._pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: event.button !== 0 };
     }
     this._lastClickValid = false;
-    this._onPointerLeave();
+    this.clearPointerHover(this.canHoldBodyHover(event) && !this._hoveredObservation &&
+      !this._customVisuals?.has(this._hoveredBody ?? '') && !this._surfaceCursorOwnsPointer() &&
+      !this.spatialInteraction?.picking() && !this.instrumentView?.fullScreen);
   };
+
+  /** A single primary mouse or pen press can hold the existing hover until click. */
+  private canHoldBodyHover(event: PointerEvent): boolean {
+    const press = this._pickPress;
+    return this._activePickPointers.size === 1 && press?.id === event.pointerId && !press.dragged &&
+      event.isPrimary && event.pointerType !== 'touch' && event.buttons === 1;
+  }
 
   private _onPickPointerUp = (event: PointerEvent): void => {
     this._activePickPointers.delete(event.pointerId);
     const press = this._pickPress;
-    if (press?.id === event.pointerId && (event.type === 'pointercancel' ||
-      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25)) press.dragged = true;
+    if (press?.id !== event.pointerId) return;
+    if (event.type === 'pointercancel' ||
+      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25) press.dragged = true;
+    if (press.dragged) this.clearBodyHover();
   };
 
   /**
@@ -5756,7 +5773,10 @@ export class UniverseRenderer {
     const press = this._pickPress;
     if (press?.id === event.pointerId && (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25) press.dragged = true;
     if (event.pointerType === 'touch') this._trackTapCandidate(event);
-    if (event.buttons || this._activePickPointers.size) { this._onPointerLeave(); return; }
+    if (event.buttons || this._activePickPointers.size) {
+      if (!this.canHoldBodyHover(event)) this.clearPointerHover();
+      return;
+    }
     this._pointerInside = true;
     // A touch has no hover to keep up; only a resting mouse or pen does.
     this._hoverPointerInside = event.pointerType !== 'touch';
@@ -5884,6 +5904,14 @@ export class UniverseRenderer {
   private _onPointerLeave = (event?: PointerEvent): void => {
     if (event && this._pickPress) this._pickPress.dragged = true;
     if (event) this._tapCandidate = null;
+    this.clearPointerHover();
+  };
+
+  private clearBodyHover(): void {
+    if (this._hoveredBody) this._applyHover(null);
+  }
+
+  private clearPointerHover(keepBodyHover = false): void {
     this.setObservationHover(null);
     this.setGeographicHover(null);
     this._pointerInside = false; this._pickViewKey = '';
@@ -5896,13 +5924,13 @@ export class UniverseRenderer {
       this._hoverPickTimer = 0;
     }
     this._setProbeHover(null);
-    if (this._hoveredBody) this._applyHover(null);
+    if (!keepBodyHover) this.clearBodyHover();
     if (this._hoveredSceneEvent) {
       this._hoveredSceneEvent = null;
       this.events.emit('event:hover', null);
     }
-    this.renderer.domElement.style.cursor = '';
-  };
+    this.renderer.domElement.style.cursor = keepBodyHover && this._hoveredBody ? 'pointer' : '';
+  }
 
   private setGeographicHover(feature: GeographicFeatureRef | null): void {
     if (sameGeographicFeature(feature, this.hoveredGeographicFeature)) return;

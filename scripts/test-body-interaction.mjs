@@ -2,12 +2,105 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 const browser = await chromium.launch(viewerBrowserOptions());
+const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/';
+const hoverFixture = {
+  name: 'Trajectory hover handoff',
+  defaultViewpoint: 'Orbit view',
+  items: [
+    {type: 'Viewpoint', name: 'Orbit view', center: 'Earth', distance: 36000, latitude: 75, longitude: 0},
+    {
+      name: 'Earth', class: 'planet',
+      trajectory: {type: 'FixedPoint', position: [0, 0, 0]},
+      geometry: {type: 'Globe', radius: 6371},
+      items: [{
+        name: 'Test spacecraft', class: 'spacecraft', center: 'Earth',
+        trajectory: {type: 'Keplerian', semiMajorAxis: 14000, eccentricity: 0.01, period: '4h'},
+        geometry: {type: 'Point'},
+        label: {color: [0.5, 0.8, 1]},
+        trajectoryPlot: {color: [0.5, 0.8, 1]},
+      }],
+    },
+  ],
+};
+
+async function checkTrajectoryHandoff() {
+  const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+  try {
+    page.setDefaultTimeout(90000);
+    page.setDefaultNavigationTimeout(90000);
+    await page.route('**/hover-handoff.json', route => route.fulfill({json: hoverFixture}));
+    await page.goto(`${base}?catalog=hover-handoff&test=1`, {waitUntil: 'domcontentloaded'});
+    await page.waitForFunction(() => window.__cosmolabe?.assetsReady);
+    const name = 'Test spacecraft';
+    await page.evaluate(name => {
+      window.cosmo.setPlaying(false);
+      window.cosmo.select('Earth');
+      const line = window.renderer.getTrajectoryLine(name);
+      if (!line) throw Error('Fixture did not create a spacecraft trajectory');
+      window.emphasisTargets = [];
+      const original = line.setEmphasis.bind(line);
+      line.setEmphasis = target => {
+        window.emphasisTargets.push(target);
+        original(target);
+      };
+    }, name);
+
+    async function hoverLabel() {
+      const handle = await page.waitForFunction(name => {
+        const r = window.renderer;
+        const label = r.labelManager.getScreenRects().find(rect => rect.name === name);
+        if (!label || !r.getTrajectoryLine(name).visibleTimeRange(r.timeController.et)) return null;
+        const canvas = r.renderer.domElement;
+        const rect = canvas.getBoundingClientRect();
+        const x = (label.x0 + label.x1) / 2;
+        const y = (label.y0 + label.y1) / 2;
+        const hit = r.pickScene(x, y, 'select', {labelSlopPx: 3});
+        if (hit?.via !== 'label' || hit.bodyName !== name || document.elementFromPoint(rect.left + x, rect.top + y) !== canvas) return null;
+        return {x: rect.left + x, y: rect.top + y};
+      }, name);
+      const point = await handle.jsonValue();
+      await handle.dispose();
+      await page.mouse.move(point.x, point.y);
+      await page.waitForFunction(name => window.renderer._hoveredBody === name, name);
+      assert.equal(await page.evaluate(() => window.emphasisTargets.at(-1)), 'highlight');
+      await page.evaluate(() => { window.emphasisTargets.length = 0; });
+      return point;
+    }
+
+    for (const dx of [0, 2]) {
+      const point = await hoverLabel();
+      await page.mouse.down();
+      if (dx) await page.mouse.move(point.x + dx, point.y);
+      await page.waitForTimeout(200); // Allow several frames of a held, valid press.
+      assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Earth');
+      assert.equal(await page.evaluate(() => window.renderer._hoveredBody), name);
+      await page.mouse.up();
+      assert.equal(await page.evaluate(() => window.cosmo.getSelected()), name);
+      assert.deepEqual(await page.evaluate(() => [...new Set(window.emphasisTargets)]), ['highlight']);
+      await page.evaluate(() => window.cosmo.select('Earth'));
+    }
+
+    const point = await hoverLabel();
+    await page.mouse.down();
+    await page.mouse.move(point.x + 2, point.y);
+    assert.equal(await page.evaluate(() => window.renderer._hoveredBody), name);
+    await page.mouse.move(point.x + 40, point.y + 20);
+    assert.equal(await page.evaluate(() => window.renderer._hoveredBody), null);
+    assert.equal(await page.evaluate(() => window.emphasisTargets.at(-1)), 'rest');
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Earth');
+    console.log('Trajectory hover stays highlighted through click and clears when a drag starts');
+  } finally {
+    await page.close();
+  }
+}
 try {
+  await checkTrajectoryHandoff();
   for (const touch of [false, true]) {
     const page = await browser.newPage({viewport: touch ? {width: 390, height: 844} : {width: 1440, height: 900}, hasTouch: touch});
     page.setDefaultTimeout(90000);
     page.setDefaultNavigationTimeout(90000);
-    await page.goto(`${process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5188/'}?catalog=test-catalogs/planetary-places&test=1`, {waitUntil: 'domcontentloaded'});
+    await page.goto(`${base}?catalog=test-catalogs/planetary-places&test=1`, {waitUntil: 'domcontentloaded'});
     await page.waitForFunction(() => window.renderer && window.cosmo);
     await page.waitForFunction(() => window.__cosmolabe?.assetsReady);
     await page.evaluate(async () => {
