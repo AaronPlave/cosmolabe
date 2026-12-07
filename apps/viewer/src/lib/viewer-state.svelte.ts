@@ -674,6 +674,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   vs.assetSummary = null;
   setPhaseProgress('assets', 0, { label: 'Loading models and textures', detail: '', count: '', figures: '' });
   _unsubscribers.push(renderer.events.on('assets:progress', (p) => {
+    if (vs.assetsReady) return; // A late asset can finish after the initial deadline.
     // `total` still grows as nested assets are discovered, so this is a floor on
     // real progress, not a countdown — which is why setPhaseProgress clamps the
     // bar monotonic and nothing here claims 100% before 'assets:ready'.
@@ -1248,6 +1249,8 @@ export function flyToRegion(bodyName: string, bounds: readonly [number, number, 
   if (!bm) return false;
   const view = bm.imageryRegionView(bounds, _renderer.camera.aspect, _renderer.camera.fov, latitudeConvention);
   if (!view) return false;
+  _terrainAnchor = null;
+  clearSurfaceTargetPresentation();
   // Preserve the imagery coordinate convention and rendered surface height;
   // land with the regional image as the orbit pivot, rather than the body centre.
   _renderer.cameraController.flyToSurface(bm, {
