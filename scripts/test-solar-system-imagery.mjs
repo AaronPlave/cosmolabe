@@ -100,6 +100,7 @@ try {
     assert.ok(await page.evaluate(isStatic));
     await row.click();
     await dialog.getByRole('button', { name: 'Go to coverage' }).click();
+    await page.getByRole('button', { name: 'Clear surface target' }).waitFor({ state: 'hidden' });
     await page.waitForFunction(() => {
       const r = window.renderer, pivot = r.cameraController.surfacePivot;
       if (pivot?.body !== r.getBodyMesh('Callisto')) return false;

@@ -1248,6 +1248,8 @@ export function flyToRegion(bodyName: string, bounds: readonly [number, number, 
   if (!bm) return false;
   const view = bm.imageryRegionView(bounds, _renderer.camera.aspect, _renderer.camera.fov, latitudeConvention);
   if (!view) return false;
+  _terrainAnchor = null;
+  clearSurfaceTargetPresentation();
   // Preserve the imagery coordinate convention and rendered surface height;
   // land with the regional image as the orbit pivot, rather than the body centre.
   _renderer.cameraController.flyToSurface(bm, {
