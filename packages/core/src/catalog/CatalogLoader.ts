@@ -1456,6 +1456,7 @@ export class CatalogLoader {
             builtin.poleRaDeg * Math.PI / 180,
             builtin.poleDecDeg * Math.PI / 180,
             'EquatorJ2000',
+            bodyFixedFrameName(item.name),
           );
         }
         return undefined;

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Body, FixedPointTrajectory, FixedRotation } from '@cosmolabe/core';
+import { BodyMesh } from '../BodyMesh.js';
 import { WMTSCapabilitiesLoader } from '3d-tiles-renderer/three/plugins';
 import { TerrainManager, type TerrainConfig, type TerrainImageryConfig } from '../TerrainManager.js';
 import type { ImageryTemporalConfig } from '../ImageryTime.js';
@@ -40,6 +42,41 @@ it.each(['xyz', 'tms'] as const)('adds the first regional %s overlay above an im
     expect(plugin(tm).overlays).toHaveLength(0);
   } finally {
     tm.dispose();
+  }
+});
+
+it('lazily adds and releases a reference globe surface without replacing its static mesh', async () => {
+  const body = new Body({
+    name: 'Test globe',
+    geometryType: 'Globe',
+    radii: [100, 100, 95],
+    trajectory: new FixedPointTrajectory([0, 0, 0]),
+    rotation: new FixedRotation([1, 0, 0, 0], 'EquatorJ2000', 'TEST_FIXED'),
+  });
+  const mesh = new BodyMesh(body, undefined, {} as THREE.WebGLRenderer);
+  const { geometry, material } = mesh.mesh;
+  const target = mesh.runtimeImageryTarget!;
+  const config = { type: 'xyz', url: BACKDROP, projection: 'CRS:84' } as const;
+  const provenance = { product: 'test', provider: null, license: null };
+  try {
+    expect(target.frame).toBe('TEST_FIXED');
+    expect(target.layers()).toEqual([]);
+    expect(mesh.terrainTileGroup).toBeNull();
+    const first = await target.add({ ...config, latitudeConvention: 'planetocentric' }, provenance);
+    expect(mesh.isImageryOnlySurface).toBe(true);
+    expect(target.layers()).toMatchObject([{ id: first.id, role: 'overlay', optional: true }]);
+    expect(target.remove(first.id)).toBe(true);
+    expect(mesh.terrainTileGroup).toBeNull();
+    expect(mesh.mesh.geometry).toBe(geometry);
+    expect(mesh.mesh.material).toBe(material);
+    expect(mesh.mesh.visible).toBe(true);
+
+    const second = await target.add(config, provenance);
+    expect(second.id).not.toBe(first.id);
+    expect(target.remove(first.id)).toBe(false);
+    expect(target.remove(second.id)).toBe(true);
+  } finally {
+    mesh.dispose();
   }
 });
 

@@ -100,4 +100,4 @@ export type { AskExample, AskHelp, GuidanceScene, GuidancePair } from './ask-gui
 
 export type { ImageryFrameRegistration, ImageryAdvertisedBounds, ImageryCatalogSnapshot, ImageryWmtsGrid, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImageryBounds, ImageryDateSelection, ImageryMatrixChoice, ImageryTimeChoice, ImageryDiscovery, ImageryProduct, ImageryProvider, ImageryProviderContext, ImageryProviderDetails, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from './imagery.js';
 
-export { ImageryCompatibilityError } from './imagery.js';
+export { ImageryCompatibilityError, imageryBoundsInBody } from './imagery.js';

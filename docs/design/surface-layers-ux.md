@@ -119,7 +119,12 @@ capacity warnings stay visible when they need attention.
 ### Pixel interpolation and raster detail
 
 Open a layer’s details in the imagery stack to choose **Smooth** or
-**Nearest** on cube terrain. Smooth is the default. Nearest picks one source
+**Nearest** for cube-terrain imagery and for raster layers added through the
+imagery browser. Smooth is the default. On globe and terrain overlays,
+Nearest applies both when composing tiles and when drawing the result.
+Those overlays rebuild their textures when the setting changes.
+
+On cube terrain, Nearest picks one source
 sample during virtual reprojection and one registered texel when drawing the
 page. Existing cube products use the samples already in their published
 pages. Smooth layers keep their trilinear mipmaps. Nearest uses the renderer’s

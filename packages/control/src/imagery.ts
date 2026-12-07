@@ -1,6 +1,15 @@
 import type { ScriptCancelSignal } from './contracts.js';
 
 export type ImageryBounds = [number, number, number, number];
+/** Convert an ordered source-grid envelope to body longitude, where west > east wraps. */
+export function imageryBoundsInBody(bounds: ImageryBounds | null, centralMeridian?: 180): ImageryBounds | null {
+  if (!bounds || !centralMeridian) return bounds;
+  const [west, south, east, north] = bounds;
+  // Match the advertised-coverage classification tolerance for metadata rounded at the seam.
+  if (east - west >= 359.99) return [-180, south, 180, north];
+  return [west + (west < 0 ? 180 : -180), south, east + (east <= 0 ? 180 : -180), north];
+}
+
 export type ImageryDateSelection = { policy: 'fixed' | 'latest' | 'follow-simulation'; date?: string };
 export interface PlanetaryWmtsRegistration {
   body: string;
@@ -15,6 +24,8 @@ export interface PlanetaryWmtsRegistration {
   units: 'degrees' | 'metres';
   axisOrder: 'east-north' | 'north-east';
   longitudeConvention: 'east-positive-180';
+  /** Physical east longitude represented by coordinate zero of a geographic raster. */
+  centralMeridian?: 180;
   latitudeConvention: 'geodetic' | 'planetocentric';
   /** Equirectangular origin (longitude, latitude), with zero false easting/northing. */
   origin?: [number, number];
@@ -37,14 +48,14 @@ export type ImageryWmtsGrid = {
 };
 export interface ImageryDiscoveryPage {
   products: ImageryProduct[];
-  /** A dated subset, independent of this query’s match count. */
+  /** A dated inventory, independent of this query’s match count. */
   catalog?: ImageryCatalogSnapshot;
   more: boolean;
   nextOffset: number | null;
   /** Total matches, when supplied by the source. */
   total: number | null;
 }
-export type ImageryCatalogSnapshot = { date: string; indexedProducts: number };
+export type ImageryCatalogSnapshot = { date: string; indexedProducts: number; source?: string };
 
 export interface ImageryDiscoveryOptions {
   query?: string;
@@ -61,6 +72,7 @@ export interface ImageryProduct {
   attribution: string | null;
   thumbnailUrl?: string;
   license: string | null;
+  /** Provider coverage is in body coordinates, with west > east wrapping across the antimeridian. */
   bounds: ImageryBounds | null;
   advertisedBounds?: ImageryAdvertisedBounds[];
   wmtsGrids?: ImageryWmtsGrid[];

@@ -130,6 +130,9 @@ export class BodyMesh extends THREE.Object3D {
   scaleFactor = 1;
   /** Streaming terrain manager (3D Tiles). Null if no terrain configured. */
   private terrainManager: TerrainManager | null = null;
+  private runtimeGlobe = false;
+  private disposed = false;
+  private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
   private lightingMode: LightingMode = 'natural';
   private imageryLightingMode: ImageryLightingMode = 'original';
@@ -276,7 +279,7 @@ export class BodyMesh extends THREE.Object3D {
    *  universe positions it. Falls back to the built-in frames when unset. */
   readonly frames?: FrameRegistry;
 
-  constructor(body: Body, frames?: FrameRegistry) {
+  constructor(body: Body, frames?: FrameRegistry, private readonly imageryRenderer?: THREE.WebGLRenderer) {
     super();
     this.body = body;
     this.frames = frames;
@@ -1473,21 +1476,7 @@ export class BodyMesh extends THREE.Object3D {
       throw new Error(`Terrain frame ${config.frame} does not match ${this.body.name} attitude ${frame}`);
     }
     this.terrainManager = new TerrainManager({ ...config, frame: config.frame ?? ((frame?.startsWith('MOON_') || frame === 'IAU_MOON') ? frame : undefined), bodyId: this.body.name }, bodyRadii, renderer);
-    this.terrainManager.setLightingMode(this.lightingMode);
-    this.terrainManager.setImageryLightingMode(this.imageryLightingMode);
-    this.terrainManager.applySolarShadowMode(this.solarShadowMode);
-    this.terrainManager.tiles.addEventListener('load-model', () => this.graticule?.invalidateSurface());
-    this.terrainManager.tiles.addEventListener('dispose-model', () => this.graticule?.invalidateSurface());
-    if (this.graticule) {
-      const coordinates = this.surfaceCoordinates;
-      if (coordinates) this.graticule.setCoordinates(coordinates);
-      this.terrainManager.enableGraticule(this.graticule.uniforms, this.graticule.bodyFromWorld);
-    }
-
-    if (this.shadowEnabled) this.terrainManager.enableShadowReceiving(this.shadowUniforms);
-    this.add(this.terrainManager.group);
-    // Terrain starts hidden; updateTerrain will show it based on camera distance
-    this.terrainManager.group.visible = false;
+    this.attachTerrainManager(this.terrainManager);
 
     // Downgrade the static sphere — it's now just a distant fallback.
     // Remove displacement map (invisible at distance, causes z-fighting with terrain).
@@ -1503,6 +1492,25 @@ export class BodyMesh extends THREE.Object3D {
     const oldGeo = this.mesh.geometry;
     this.mesh.geometry = new THREE.SphereGeometry(this.displayRadius, 64, 48);
     oldGeo.dispose();
+  }
+
+  private attachTerrainManager(manager: TerrainManager): void {
+    manager.setLightingMode(this.lightingMode);
+    manager.setImageryLightingMode(this.imageryLightingMode);
+    manager.applySolarShadowMode(this.solarShadowMode);
+    manager.tiles.addEventListener('load-model', () => this.graticule?.invalidateSurface());
+    manager.tiles.addEventListener('dispose-model', () => this.graticule?.invalidateSurface());
+    if (this.graticule) {
+      const coordinates = this.surfaceCoordinates;
+      if (coordinates) this.graticule.setCoordinates(coordinates);
+      manager.enableGraticule(this.graticule.uniforms, this.graticule.bodyFromWorld);
+    }
+
+    if (this.aerialPerspectiveUniforms) manager.enableAerialPerspective(this.aerialPerspectiveUniforms);
+    if (this.shadowEnabled) manager.enableShadowReceiving(this.shadowUniforms);
+    this.add(manager.group);
+    // Terrain starts hidden; updateTerrain will show it based on camera distance
+    manager.group.visible = false;
   }
 
   /**
@@ -1521,6 +1529,12 @@ export class BodyMesh extends THREE.Object3D {
   updateTerrain(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number, labelObstacles: readonly ScreenRect[] | null = []): void {
     const tm = this.terrainManager;
     if (!tm) return;
+
+    if (this.runtimeGlobe && (!this.visible || !this.attitudeAvailable || !tm.hasVisibleImageryLayers)) {
+      this.showStaticSurface();
+      this._surfaceState = 'static';
+      return;
+    }
 
     if (tm.hasStreamFailed()) {
       if (this._surfaceState !== 'fallback') {
@@ -1607,25 +1621,80 @@ export class BodyMesh extends THREE.Object3D {
   // Imagery layers (#123) — see TerrainManager for the semantics
   // ---------------------------------------------------------------------------
 
-  /** Bind runtime mutations to the current surface for this body. */
+  private get runtimeGlobeRadii(): [number, number, number] | undefined {
+    const { radii, geometryType, geometryData, classification, rotation } = this.body;
+    if (this.disposed || geometryType !== 'Globe' || !rotation?.bodyFixedFrame || !radii || classification === 'star'
+      || classification === 'asteroid' || classification === 'comet' || geometryData?.emissive
+      || geometryData?.surfaceTiles || !radii.every(r => Number.isFinite(r) && r > 0)) return;
+    // A spherical Globe displaces along its radial normals. Triaxial Globe
+    // scaling instead transforms displaced positions along each mesh axis.
+    if (geometryData?.displacementMap && !radii.every(radius => radius === radii[0])) return;
+    return [radii[0], radii[1], radii[2]];
+  }
+
+  get canAddRuntimeImagery(): boolean {
+    return this.terrainManager?.runtimeImagerySupported ?? (!!this.imageryRenderer && !!this.runtimeGlobeRadii);
+  }
+
+  /** Discovery exposes the reference frame without creating a streaming surface. */
   get runtimeImageryTarget() {
-    const manager = this.terrainManager;
-    if (!manager?.runtimeImagerySupported) return undefined;
+    if (!this.canAddRuntimeImagery) return undefined;
+    const frame = this.bodyFixedFrame;
     return {
-      frame: this.bodyFixedFrame,
+      frame,
       naifId: this.body.naifId,
       layers: () => this.imageryLayers,
       add: async (...args: Parameters<TerrainManager['addRuntimeImagery']>) => {
-        const layer = await manager.addRuntimeImagery(...args);
-        this.imagerySettingsRevision++;
-        return layer;
+        if (this.disposed || this.bodyFixedFrame !== frame) throw new Error('The imagery surface changed during setup');
+        if (!this.terrainManager) {
+          const radii = this.runtimeGlobeRadii;
+          const renderer = this.imageryRenderer;
+          if (!radii || !renderer) throw new Error('This globe has no supported reference surface');
+          const geometry = this.body.geometryData;
+          const height = typeof geometry?.displacementScale === 'number' ? geometry.displacementScale : 10;
+          const bias = typeof geometry?.displacementBias === 'number' ? geometry.displacementBias : 0;
+          const relief = geometry?.displacementMap && this.mesh.geometry instanceof THREE.SphereGeometry ? {
+            minHeight: Math.min(bias, bias + height) * 1000,
+            maxHeight: Math.max(bias, bias + height) * 1000,
+            segments: [this.mesh.geometry.parameters.widthSegments, this.mesh.geometry.parameters.heightSegments] as const,
+          } : undefined;
+          this.terrainManager = new TerrainManager({
+            type: 'imagery', frame, bodyId: this.body.name, maxCacheBytes: 64 * 1024 * 1024,
+          }, radii, renderer, {
+            material: this.mesh.material as THREE.MeshStandardMaterial, radii, relief,
+          });
+          this.runtimeGlobe = true;
+          this.attachTerrainManager(this.terrainManager);
+        }
+        const manager = this.terrainManager;
+        try {
+          const layer = await manager.addRuntimeImagery(args[0], args[1], args[2],
+            this.runtimeGlobe ? `runtime-${++this.nextGlobeImageryId}` : undefined);
+          this.imagerySettingsRevision++;
+          return layer;
+        } finally {
+          this.releaseRuntimeGlobeIfEmpty();
+        }
       },
       remove: (id: string) => {
-        const changed = manager.removeRuntimeImagery(id);
+        const changed = this.terrainManager?.removeRuntimeImagery(id) ?? false;
         if (changed) this.imagerySettingsRevision++;
+        this.releaseRuntimeGlobeIfEmpty();
         return changed;
       },
     };
+  }
+
+  private releaseRuntimeGlobeIfEmpty(): void {
+    const manager = this.terrainManager;
+    if (!this.runtimeGlobe || !manager || manager.hasImageryLayers) return;
+    this.showStaticSurface();
+    this.remove(manager.group);
+    manager.dispose();
+    this.terrainManager = null;
+    this.runtimeGlobe = false;
+    this._surfaceState = 'static';
+    this.graticule?.invalidateSurface();
   }
 
   get activeImageryLayerLimit(): number | null {
@@ -1712,35 +1781,33 @@ export class BodyMesh extends THREE.Object3D {
 
   /** One coordinate/visible-surface resolver shared by imagery highlighting and navigation. */
   private imageryProjection(latitudeConvention: ImageryLatitudeConvention, drape = true) {
-    const datum = this.terrainDatum;
-    if (!datum) return null;
-    // Cube imagery is registered to body-centred directions; other imagery
-    // uses geodetic latitude. Never reinterpret a cube footprint as geodetic.
+    const shape = this.terrainDatum?.referenceShape;
+    const radii = shape?.kind === 'sphere' ? [shape.radiusKm, shape.radiusKm, shape.radiusKm]
+      : shape?.radiiKm ?? this.runtimeGlobeRadii;
+    if (!radii) return null;
     const planetocentric = latitudeConvention === 'planetocentric';
-    const shape = datum.referenceShape;
-    const radii = shape.kind === 'sphere' ? [shape.radiusKm, shape.radiusKm, shape.radiusKm] : shape.radiiKm;
-    const reachKm = Math.max(...radii) * 2;
+    // Radii are Z-up in the body's fixed frame and the globe mesh is Y-up.
+    const [a, b, c] = radii;
     const at = (latDeg: number, lonDeg: number) => {
-      if (!planetocentric) {
-        const p = geodeticToBodyFixed({ latDeg, lonDeg }, datum);
-        return new THREE.Vector3(p.xKm, p.zKm, -p.yKm);
-      }
       const lat = latDeg * Math.PI / 180, lon = lonDeg * Math.PI / 180;
       const d = new THREE.Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon));
-      const radius = 1 / Math.hypot(d.x / radii[0], d.y / radii[2], d.z / radii[1]);
-      return d.multiplyScalar(radius);
+      if (planetocentric) return d.divideScalar(Math.hypot(d.x / a, d.y / c, d.z / b));
+      // The geodetic direction is the surface normal, including on triaxial globes.
+      const normalLength = Math.hypot(a * d.x, c * d.y, b * d.z);
+      return d.set(a * a * d.x, c * c * d.y, b * b * d.z).divideScalar(normalLength);
     };
     const normal = (point: THREE.Vector3) => planetocentric ? point.clone().normalize()
-      : new THREE.Vector3(point.x / radii[0] ** 2, point.y / radii[2] ** 2, point.z / radii[1] ** 2).normalize();
-    if (!drape) return { at, project: (point: THREE.Vector3) => point, normal, revision: '' };
-    const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
+      : new THREE.Vector3(point.x / a ** 2, point.y / c ** 2, point.z / b ** 2).normalize();
+    const terrain = this.terrainTileGroup;
+    // Static globe displacement is a shader effect. Preview against the reference
+    // figure, without claiming to know the height shown by the displacement map.
+    if (!drape || !terrain?.visible) return { at, project: (point: THREE.Vector3) => point, normal, revision: '' };
+    const reachKm = Math.max(...radii) * 2;
+    const frame = terrain.matrixWorld, inverse = new THREE.Matrix4();
     const caster = new THREE.Raycaster(), meshes: THREE.Object3D[] = [];
     caster.firstHitOnly = true;
     const origin = new THREE.Vector3(), direction = new THREE.Vector3();
-    if (this.terrainTileGroup) frame.copy(this.terrainTileGroup.matrixWorld);
-    else frame.copy(this.mesh.matrixWorld).scale(new THREE.Vector3(...this.ellipsoidRatios.map(r => 1 / r)));
-    inverse.copy(frame).invert();
-    this.terrainTileGroup?.traverse(o => {
+    terrain.traverse(o => {
       if (!isMesh(o) || o.name.startsWith('cube-imagery-block')) return;
       // #272 hides the original when clipped imagery blocks draw its same
       // surface. Reuse the shared picking contract for that original only.
@@ -1755,14 +1822,14 @@ export class BodyMesh extends THREE.Object3D {
       direction.negate().transformDirection(frame);
       caster.set(origin, direction);
       const hit = caster.intersectObjects(meshes, false)[0];
-      return hit ? hit.point.clone().applyMatrix4(inverse) : point.clone();
+      return hit ? hit.point.clone().applyMatrix4(inverse.copy(frame).invert()) : point;
     };
     // Body/camera motion changes world matrices but not a footprint's local
     // drape. Only selected geometry, draw ranges and tile-local transforms do.
     const revision = meshes.map(mesh => {
       const m = mesh as THREE.Mesh;
       const transforms: string[] = [];
-      for (let parent: THREE.Object3D | null = m; parent && parent !== this.terrainTileGroup; parent = parent.parent) {
+      for (let parent: THREE.Object3D | null = m; parent && parent !== terrain; parent = parent.parent) {
         transforms.push(parent.uuid, parent.matrix.elements.join(','));
       }
       const position = m.geometry.getAttribute('position');
@@ -1792,11 +1859,11 @@ export class BodyMesh extends THREE.Object3D {
 
   private imageryFootprintKey: string | null = null;
 
-  /** Drape advertised coverage boundaries on the displayed terrain. */
+  /** Outline advertised coverage on the reference figure or the terrain in view. */
   showImageryFootprint(bounds: readonly [number, number, number, number] | null, latitudeConvention: ImageryLatitudeConvention = 'geodetic'): void {
     const key = bounds ? JSON.stringify([bounds, latitudeConvention]) : null;
     if (key === this.imageryFootprintKey) return;
-    this.imageryFootprintKey = key;
+    this.imageryFootprintKey = null;
     if (this.imageryFootprint) {
       this.remove(this.imageryFootprint);
       this.imageryFootprint.traverse((o) => {
@@ -1808,10 +1875,12 @@ export class BodyMesh extends THREE.Object3D {
       this.imageryFootprint = null;
     }
     const coverage = classifyImageryCoverage(bounds);
-    if (!bounds || !coverage || coverage.nearGlobal || !this.terrainDatum) return;
+    if (!bounds || !coverage || coverage.nearGlobal) return;
+    const projection = this.imageryProjection(latitudeConvention, false);
+    if (!projection) return;
     const [w, s, , n] = bounds;
     const { eastUnwrapped: e, fullLongitude, localized, southPole, northPole } = coverage;
-    const { at } = this.imageryProjection(latitudeConvention, false)!;
+    const { at } = projection;
     const parallels = (latitude: number, from: number, to: number) => {
       const steps = Math.max(32, Math.ceil(Math.abs(to - from) / 2));
       return Array.from({ length: steps }, (_, i) => at(latitude, from + (to - from) * i / steps));
@@ -1842,17 +1911,38 @@ export class BodyMesh extends THREE.Object3D {
     const centre = new THREE.Vector3(), v = new THREE.Vector3(), toCamera = new THREE.Vector3();
     const points = paths.flat();
     if (marker) points.push(marker);
+    const referencePositions = new Float32Array(points.length * 3);
+    points.forEach((point, i) => point.toArray(referencePositions, i * 3));
+    const drawables = dot ? [...outlines, dot] : outlines;
+    const setPositions = (positions: Float32Array) => {
+      let offset = 0;
+      for (const outline of drawables) {
+        const position = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
+        position.array.set(positions.subarray(offset, offset + position.array.length));
+        offset += position.array.length;
+        position.needsUpdate = true;
+      }
+    };
     const frame = new THREE.Matrix4();
     // Draw on the ellipsoid first, then refine on subsequent frames.
     let firstFrame = true;
     let updatedAt = -Infinity;
     let drapedRevision: string | null = null;
+    let drapedTerrain: THREE.Object3D | null = null;
     let pending: { projection: NonNullable<ReturnType<BodyMesh['imageryProjection']>>; next: number; positions: Float32Array } | null = null;
-    const refresh = () => {
+    const refresh = (terrain: THREE.Object3D | null) => {
+      if (terrain !== drapedTerrain) {
+        if (drapedTerrain) setPositions(referencePositions);
+        drapedTerrain = terrain;
+        drapedRevision = null;
+        updatedAt = -Infinity;
+        pending = null;
+      }
+      if (!terrain) return;
       if (performance.now() - updatedAt >= 250) {
         updatedAt = performance.now();
-        const current = this.imageryProjection(latitudeConvention)!;
-        if (current.revision !== drapedRevision) {
+        const current = this.imageryProjection(latitudeConvention);
+        if (current && current.revision !== drapedRevision) {
           drapedRevision = current.revision;
           pending = { projection: current, next: 0, positions: new Float32Array(points.length * 3) };
         }
@@ -1864,27 +1954,22 @@ export class BodyMesh extends THREE.Object3D {
         pending.next++;
       }
       if (pending?.next === points.length) {
-        let offset = 0;
-        for (const outline of dot ? [...outlines, dot] : outlines) {
-          const position = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
-          position.array.set(pending.positions.subarray(offset, offset + position.array.length));
-          offset += position.array.length;
-          position.needsUpdate = true;
-          outline.geometry.setDrawRange(0, position.count);
-        }
+        setPositions(pending.positions);
         pending = null;
       }
     };
-    for (const o of dot ? [...outlines, dot] : outlines) {
+    for (const o of drawables) {
       o.renderOrder = 999;
       o.frustumCulled = false;
       o.onBeforeRender = (_r, _s, camera) => {
+        const group = this.terrainTileGroup;
+        const terrain = group?.visible ? group : null;
         if (o === (dot ?? outlines[0])) {
-          if (!firstFrame) refresh();
+          if (!firstFrame) refresh(terrain);
           firstFrame = false;
         }
         // Vertices use the ellipsoid plus any completed terrain drape.
-        if (this.terrainTileGroup) frame.copy(this.terrainTileGroup.matrixWorld);
+        if (terrain) frame.copy(terrain.matrixWorld);
         else frame.copy(this.mesh.matrixWorld).scale(new THREE.Vector3(...this.ellipsoidRatios.map(r => 1 / r)));
         o.matrixWorld.copy(frame);
         centre.setFromMatrixPosition(o.matrixWorld);
@@ -1900,6 +1985,7 @@ export class BodyMesh extends THREE.Object3D {
       };
       group.add(o);
     }
+    this.imageryFootprintKey = key;
     this.imageryFootprint = group;
     this.add(group);
   }
@@ -2347,6 +2433,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.showImageryFootprint(null);
     for (const overlay of this.surfaceOverlays) overlay.dispose();
     this.surfaceOverlays.length = 0;

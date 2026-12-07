@@ -20,6 +20,7 @@ export interface RendererEventMap extends UniverseEventMap {
    * extra click events don't matter. Only emitted when a body is actually
    * picked — empty-space clicks produce no event.
    */
+  'scene:click': Record<string, never>;
   'body:click': { bodyName: string; et: number; screenX: number; screenY: number; observation?: ObservationSelection };
   /** A visible scene event marker was selected with a click or tap. */
   'event:click': { id: string; queryId: string; et: number };
@@ -33,6 +34,7 @@ export interface RendererEventMap extends UniverseEventMap {
   /** @deprecated Use 'body:dblclick' instead. Still emitted for backward compat. */
   'body:picked': { bodyName: string; et: number };
   'observation:hover': { observation: ObservationSelection; x: number; y: number } | null;
+  /** Effective body hover changed. Programmatic hover takes precedence over pointer hover. */
   'body:hovered': { bodyName: string | null };
   /** Point Probe: the surface point under the pointer while probing, or null off any probeable surface. */
   'probe:hover': SurfacePoint | null;

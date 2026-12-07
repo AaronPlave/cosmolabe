@@ -340,6 +340,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('keeps the scene visible when an asset settles after initial readiness', () => {
+  const progress = renderer.events.on.mock.calls.find(([event]) => event === 'assets:progress')![1];
+  const ready = renderer.events.on.mock.calls.find(([event]) => event === 'assets:ready')![1];
+  progress({ total: 2, settled: 1 });
+  expect(vs.showLoading).toBe(true);
+  ready({ total: 2, settled: 2, failed: 0, timedOut: false, failures: [] });
+  expect(vs.showLoading).toBe(false);
+  progress({ total: 3, settled: 3 });
+  expect(vs.assetsReady).toBe(true);
+  expect(vs.showLoading).toBe(false);
+});
+
 // ── The vocabulary pin ──
 //
 // `@cosmolabe/control` restates these two lists rather than importing them,
@@ -1197,7 +1209,7 @@ describe('shared activity host and script operations', () => {
     expect(vs.highlightedBodies).toEqual([]);
     expect(renderer.setLabelPinned).toHaveBeenCalledWith('Cassini', false);
     expect(renderer.setLabelPinned).toHaveBeenCalledWith('Titan', false);
-    expect(renderer.setHoveredBody).toHaveBeenLastCalledWith(null);
+    expect(renderer.setHoveredBody).not.toHaveBeenCalled();
     expect(renderer.setEventResults).toHaveBeenCalled();
     expect(renderer.timeController.et).toBe(time);
     expect(vs.selectedBodyName).toBe(selectedBody);
