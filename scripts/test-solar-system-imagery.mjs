@@ -11,8 +11,10 @@ const browser = await chromium.launch({
   executablePath: process.env.CL_CHROMIUM,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
+const errors = [];
+let page;
 try {
-  const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+  page = await browser.newPage({ viewport: { width: 900, height: 600 } });
   page.setDefaultTimeout(45_000);
   // Forward the live responses with Node's verified TLS in environments where
   // Chromium cannot trust the development proxy's certificate.
@@ -35,7 +37,6 @@ try {
   // Keep the authored surfaces being tested and skip unrelated texture downloads.
   await page.route('**/textures/**', route => /\/(?:earth-5k|moon-4k|moon-normal-16k|moon-displacement-2k|callisto|mars[^/]*|titan)\./i.test(new URL(route.request().url()).pathname)
     ? route.continue() : route.abort());
-  const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (/Shader Error|GL_INVALID/.test(message.text())) errors.push(message.text()); });
   if (captureDir) await mkdir(captureDir, { recursive: true });
@@ -58,12 +59,62 @@ try {
 
   const picker = body => page.getByRole('region', { name: `Browse imagery for ${body}` });
   const open = async body => {
-    await page.evaluate(body => window.cosmo.select(body), body);
-    const summary = page.locator('.imagery-section summary').first();
+    await page.getByRole('progressbar', { name: /^Loading / }).waitFor({ state: 'hidden', timeout: 120_000 });
+    assert.ok(await page.evaluate(body => window.cosmo.select(body), body));
+    const panel = page.locator('.instrument').filter({ has: page.getByRole('heading', { name: body, exact: true }) });
+    const summary = panel.locator('.imagery-section summary');
     await summary.waitFor();
     if (!await summary.evaluate(element => element.parentElement.open)) await summary.click();
-    await page.getByRole('button', { name: 'Add imagery', exact: true }).first().click();
+    await panel.getByRole('button', { name: 'Add imagery', exact: true }).click();
     await picker(body).waitFor();
+  };
+
+  let callistoTileRequests = 0;
+  page.on('request', request => {
+    if (/\/GLL_SSI_Imagery_154mpp_5513r\/1\.0\.0\/.*\.png$/i.test(new URL(request.url()).pathname)) callistoTileRequests++;
+  });
+  const checkCallistoCoverage = async stage => {
+    const requestsBefore = callistoTileRequests;
+    const isStatic = () => {
+      const mesh = window.renderer.getBodyMesh('Callisto');
+      return !mesh.terrainManager && mesh.mesh.visible && window.cosmo.getImagery('Callisto').layers.length === 0;
+    };
+    assert.ok(await page.evaluate(isStatic));
+    await page.evaluate(() => window.cosmo.gotoCoordinates('Callisto', -4, -5.5, { view: 'overhead', rangeKm: 120 }));
+    await open('Callisto');
+    const dialog = picker('Callisto');
+    const source = dialog.getByLabel('Source', { exact: true });
+    if (!/NASA Solar System Treks/.test(await source.innerText())) {
+      await source.click();
+      await page.locator('[role="listbox"][data-state="open"] [data-value="nasa-trek"]').click();
+    }
+    await dialog.getByLabel('Search layers').fill('5513');
+    const row = dialog.locator('.product-row').filter({ hasText: /154mpp, 5513/ });
+    await row.hover();
+    await page.waitForFunction(() => {
+      const r = window.renderer, mesh = r.getBodyMesh('Callisto');
+      const outline = mesh.imageryFootprint?.children.find(object => object.isLineLoop);
+      const colors = outline?.geometry.getAttribute('color');
+      return outline?.parent.parent === mesh && colors && colors.getW(0) > 0;
+    });
+    assert.ok(await page.evaluate(isStatic));
+    await row.click();
+    await dialog.getByRole('button', { name: 'Go to coverage' }).click();
+    await page.waitForFunction(() => {
+      const r = window.renderer, pivot = r.cameraController.surfacePivot;
+      if (pivot?.body !== r.getBodyMesh('Callisto')) return false;
+      const { x, y, z } = pivot.local;
+      const lat = Math.atan2(y, Math.hypot(x, z)) * 180 / Math.PI;
+      const lon = Math.atan2(-z, x) * 180 / Math.PI;
+      // Midpoint of the advertised SSI 5513 bounding box in the body's fixed frame.
+      return Math.abs(lat + 4.8257155) < 0.01 && Math.abs(lon + 4.894109) < 0.01;
+    });
+    assert.ok(await page.evaluate(isStatic));
+    assert.equal(callistoTileRequests, requestsBefore, 'Preview should leave the raster tile request count unchanged');
+    await capture(`callisto-coverage-${stage}`);
+    await dialog.getByRole('button', { name: 'Browse imagery', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Callisto imagery', exact: true }).click();
+    console.log(`Callisto: outlined and framed SSI 5513 ${stage} without starting a tile stream`);
   };
   await open('Earth');
   console.log('Earth picker opened');
@@ -195,6 +246,7 @@ try {
     const product = results.products.find(item => !item.unavailable && title.test(item.title));
     assert.ok(product, `Missing compatible ${body} product: ${JSON.stringify(results.products.map(({ title, unavailable }) => [title, unavailable]))}`);
     console.log(`${body}: discovered ${product.title}`);
+    if (body === 'Callisto') await checkCallistoCoverage('before-add');
     await capture(`${body.toLowerCase()}-before`);
     const preview = await page.evaluate(({ body, id, trek }) => window.cosmo.discoverImagery(body, { ...trek, product: id }),
       { body, id: product.id, trek });
@@ -222,6 +274,7 @@ try {
     assert.ok(await page.evaluate(({ body, id }) => window.cosmo.removeImagery(body, id)
       && window.cosmo.getImagery(body).surface === null, { body, id: layer.id }));
     console.log(`${body}: drew and removed ${layer.name}`);
+    if (body === 'Callisto') await checkCallistoCoverage('after-removal');
   }
   await open('Callisto');
   const scene = await page.evaluate(() => {
@@ -239,6 +292,10 @@ try {
   await picker('Callisto').waitFor({ state: 'hidden' });
   await open('Earth');
   assert.deepEqual(errors, []);
+} catch (error) {
+  if (captureDir && page) await page.screenshot({ path: `${captureDir}/solar-system-failure.png`, timeout: 10_000 }).catch(() => {});
+  if (errors.length) console.error(errors);
+  throw error;
 } finally {
   await browser.close();
 }
