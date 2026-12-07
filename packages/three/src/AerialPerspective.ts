@@ -70,6 +70,10 @@ vec3 computeSurfaceSunTransmittance(vec3 fragWorldPos) {
 #ifdef AP_MODEL_RECEIVER
   // Models: their eclipse injection owns the planet's (finite-Sun, penumbral)
   // visibility, so only extinction here, including limb paths from outside.
+  // Central-ray approximation: extinction follows the ray to the Sun's centre. Below the
+  // limb that ray integrates through the solid planet at ground density, so it falls
+  // continuously to ~0 (scripts/test-sky-irradiance-webgl.mjs sweeps it); in the penumbra
+  // the upper limb's light, which passes higher, is underestimated.
   vec3 transmittance = atmRayTransmittance(point, normalize(sun - point));
 #else
   vec3 transmittance = atmSunTransmittance(point, normalize(sun - point));

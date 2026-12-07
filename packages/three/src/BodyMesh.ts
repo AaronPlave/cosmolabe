@@ -848,14 +848,14 @@ export class BodyMesh extends THREE.Object3D {
    * No-op for stars and emissive bodies.
    */
   enableRingShadowReceiving(texture: THREE.Texture, innerRadius: number, outerRadius: number): void {
-    if (this.ringShadowEnabled) return;
     if (this.body.classification === 'star' || this.body.geometryData?.emissive === true) return;
-    this.ringShadowEnabled = true;
-
     const u = this.ringShadowUniforms;
     u.uRingMap.value = texture;
     u.uRingInnerRadius.value = innerRadius;
     u.uRingOuterRadius.value = outerRadius;
+    // A later call (the loaded texture replacing RING_TEXTURE_PENDING) keeps the ring program variant.
+    if (this.ringShadowEnabled) return;
+    this.ringShadowEnabled = true;
 
     const mat = this.mesh.material as THREE.Material & {
       onBeforeCompile?: (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }, renderer: unknown) => void;

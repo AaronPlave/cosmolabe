@@ -4,6 +4,9 @@ import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtm
 import { getAtmospherePreset } from '../AtmosphereMesh.js';
 import { normalizeAtmosphere } from '../AtmosphereModel.js';
 import { UniverseRenderer } from '../UniverseRenderer.js';
+import { BodyMesh } from '../BodyMesh.js';
+import { RING_TEXTURE_PENDING } from '../RingShadow.js';
+import { Body, FixedPointTrajectory } from '@cosmolabe/core';
 
 function stockShader(name: 'lambert' | 'phong' | 'standard' | 'physical' | 'basic') {
   return {
@@ -43,6 +46,27 @@ describe('incident solar shader injection', () => {
     expect(ringless.fragmentShader.startsWith('#define COSMOLABE_NO_RING_MAP\n')).toBe(true);
     expect(ringed.fragmentShader).not.toContain('#define COSMOLABE_NO_RING_MAP');
     expect(aerialPerspectiveCacheKey({})).not.toBe(aerialPerspectiveCacheKey(ring));
+  });
+
+  it('keeps a ring receiver\'s program variant when its texture arrives after compile', () => {
+    const bm = new BodyMesh(new Body({ name: 'Saturn', trajectory: new FixedPointTrajectory([0, 0, 0]), geometryType: 'Globe' }));
+    bm.enableShadowReceiving();
+    const apu = makeAerialPerspectiveUniforms(normalizeAtmosphere(getAtmospherePreset('Earth')!), 1, 1, null);
+    bm.enableAerialPerspective(apu);
+    bm.enableRingShadowReceiving(RING_TEXTURE_PENDING, 1.2, 2.3); // structural, at scene build
+    const globe = bm.mesh.material as THREE.Material, child = new THREE.MeshStandardMaterial();
+    bm.applyAtmosphericsToChildMaterial(child);
+    const compile = (m: THREE.Material) => {
+      const shader = stockShader('standard');
+      m.onBeforeCompile(shader as never, null as never);
+      return [m.customProgramCacheKey(), shader.fragmentShader];
+    };
+    const before = [compile(globe), compile(child)];
+    expect(before[0][0]).toContain('_ring');
+    expect(before[1][0]).toContain('_ring');
+    bm.enableRingShadowReceiving(new THREE.Texture(), 1.2, 2.3); // the loaded texture
+    expect([compile(globe), compile(child)]).toEqual(before);
+    expect(apu.uRingMap.value).not.toBe(RING_TEXTURE_PENDING);
   });
 
   it('fails explicitly if a Three.js update removes the directional-light hook', () => {

@@ -44,6 +44,7 @@ import {
   resolveSolarDisplayExposure, solarExposureMetadata, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
 import { RingMesh } from './RingMesh.js';
+import { RING_TEXTURE_PENDING } from './RingShadow.js';
 import { selectShadowOccluders } from './EclipseShadow.js';
 import {
   AssetLoadTracker,
@@ -4514,14 +4515,9 @@ export class UniverseRenderer {
                 // so the initial-asset summary carries it as a failure rather
                 // than as a texture that quietly never arrived.
                 if (!tex) throw new Error(`ring texture failed to load: ${url}`);
-                const parentBm = this.bodyMeshes.get(parentName);
-                if (parentBm) {
-                  parentBm.enableRingShadowReceiving(
-                    tex,
-                    inner * this.scaleFactor,
-                    outer * this.scaleFactor,
-                  );
-                }
+                // The receiver's programs already have the ring variant (below): a uniform swap.
+                this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
+                  tex, inner * this.scaleFactor, outer * this.scaleFactor);
               });
               this.assets.track(
                 { kind: 'texture', owner: body.name, role: 'ringTexture', url },
@@ -4815,6 +4811,13 @@ export class UniverseRenderer {
         }
       }
 
+    }
+
+    // Ring receivers are structural: compile the ring variant now, with a transparent
+    // stand-in, so programs keyed and built before the ring texture lands stay valid.
+    for (const [, { ring, parentName }] of this.ringMeshes) {
+      this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
+        RING_TEXTURE_PENDING, ring.innerRadius * this.scaleFactor, ring.outerRadius * this.scaleFactor);
     }
 
     // Sun light. Directional rather than point because (a) the sun is far

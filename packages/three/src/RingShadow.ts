@@ -65,6 +65,10 @@ export type RingShadowUniforms = {
   uRingOuterRadius: { value: number };
 };
 
+/** Fully transparent ring: receivers compile the ring variant before the real texture loads (or if it fails). */
+export const RING_TEXTURE_PENDING = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+RING_TEXTURE_PENDING.needsUpdate = true;
+
 export function makeRingShadowUniforms(): RingShadowUniforms {
   return {
     uRingMap:         { value: null },

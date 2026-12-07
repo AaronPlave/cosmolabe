@@ -16,6 +16,8 @@
  *    incident Sun and sky light: additive, equal to the LUT for horizontal and
  *    sunward/anti-sunward walls, absent from illumination-baked pixels. Models:
  *    terrain visibility 0 removes only the direct Sun, eclipse removes both.
+ *    A model 10 km up through sunset behind the planet: the direct Sun (eclipse
+ *    penumbra × central-ray extinction) falls continuously and monotonically to 0.
  * 5. Reports LUT build time (synchronized) and the cost of the sky lookup on a
  *    1920x1080 target.
  *
@@ -250,7 +252,7 @@ try {
     };
     const asIs = T.createSurfaceAsIsUniforms('flood');
     // Scene units are km. Camera on the plane's normal 0.6 m away: no aerial perspective path to speak of.
-    function shade({ elevation, tilt = 0, terms = 'total', baked = 0, kind = 'surface', terrainVisibility = 1, eclipse = false }) {
+    function shade({ elevation, tilt = 0, terms = 'total', baked = 0, kind = 'surface', terrainVisibility = 1, eclipse = false, at = ground, occluder = null }) {
       const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.5, 0.5, 0.5), roughness: 1, metalness: 0 });
       const shadow = T.makeShadowUniforms();
       material.onBeforeCompile = shader => {
@@ -267,28 +269,32 @@ try {
       const sun = new THREE.DirectionalLight(0xffffff, 2);
       const e = elevation * Math.PI / 180;
       const sunDir = new THREE.Vector3(Math.cos(e), Math.sin(e), 0);
-      sun.position.copy(sunDir).multiplyScalar(1e5).add(ground);
-      sun.target.position.copy(ground);
+      sun.position.copy(sunDir).multiplyScalar(1e5).add(at);
+      sun.target.position.copy(at);
       apu.uAPSunWorldPos.value.copy(sun.position);
       shadow.uSunWorldPos.value.copy(sun.position);
       shadow.uSunRadius.value = 400;
       shadow.uTerrainSunVisibility.value = terrainVisibility;
-      if (eclipse) {
-        shadow.uShadowOccluderPos.value[0].copy(sunDir).multiplyScalar(10).add(ground);
+      if (occluder) {
+        shadow.uShadowOccluderPos.value[0].copy(occluder.pos);
+        shadow.uShadowOccluderRadius.value[0] = occluder.radius;
+        shadow.uShadowOccluderCount.value = 1;
+      } else if (eclipse) {
+        shadow.uShadowOccluderPos.value[0].copy(sunDir).multiplyScalar(10).add(at);
         shadow.uShadowOccluderRadius.value[0] = 1;
         shadow.uShadowOccluderCount.value = 1;
       }
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
-      mesh.position.copy(ground);
+      mesh.position.copy(at);
       mesh.rotation.x = -Math.PI / 2;           // normal +Y = local up
       mesh.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), tilt * Math.PI / 180); // +tilt leans away from the Sun
       mesh.updateMatrixWorld();
       scene.add(sun, sun.target, mesh);
       const n = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
       const camera = new THREE.PerspectiveCamera(40, 1, 1e-5, 1);
-      camera.position.copy(ground).addScaledVector(n, 0.0006);
+      camera.position.copy(at).addScaledVector(n, 0.0006);
       camera.up.set(0, 0, 1);
-      camera.lookAt(ground);
+      camera.lookAt(at);
       apu.uAPCameraWorldPos.value.copy(camera.position);
       if (terms === 'none') apu.uAPLightingTerms.value.set(0, 0);
       else T.setAtmosphereLightingTerms(apu, terms);
@@ -317,6 +323,16 @@ try {
       terrainShadowedDirect: shade({ elevation: el, kind: 'model', terrainVisibility: 0, terms: 'direct' }),
       eclipsedTotal: shade({ elevation: el, kind: 'model', eclipse: true }),
     };
+    // A model 10 km up as the Sun sets behind the planet (eclipse occluder = the planet). The
+    // direct Sun's extinction follows the ray to the Sun's centre; this sweeps the penumbra
+    // across the limb, where that central ray starts passing through the solid planet.
+    const high = new THREE.Vector3(0, radius + 10, 0), dip = -Math.acos(radius / (radius + 10)) * 180 / Math.PI;
+    out.render.penumbra = Array.from({ length: 41 }, (_, i) => {
+      const elevation = dip + 1 - i * 0.05;
+      return { elevation, direct: shade({ elevation, kind: 'model', terms: 'direct', tilt: -90, at: high, // a sunward wall
+        occluder: { pos: new THREE.Vector3(), radius } }) };
+    });
+    out.render.penumbraDip = dip;
 
     // ---- Cost: a 1920x1080 ground-like quad with and without the sky lookup ----
     const big = new THREE.WebGLRenderTarget(1920, 1080, { type: THREE.HalfFloatType });
@@ -455,6 +471,14 @@ try {
     `terrain shadow removes the model's direct Sun and keeps its sky fill: ${JSON.stringify(m)}`);
   assert.ok(m.eclipsedTotal < 1e-3 * m.total, `eclipse darkens Sun and sky light together: ${m.eclipsedTotal}`);
   assert.ok(r.night < 1e-4, 'no sky light at night');
+  const p = r.penumbra, peak = Math.max(...p.map(x => x.direct));
+  console.log('model penumbra (Sun elevation from the limb, direct):', p.filter((_, i) => i % 2 === 0)
+    .map(x => `${(x.elevation - r.penumbraDip).toFixed(2)}°:${(x.direct / peak).toFixed(3)}`).join(' '));
+  for (let i = 1; i < p.length; i++) {
+    assert.ok(p[i].direct <= p[i - 1].direct * 1.001 + 1e-7, `penumbra monotonic at ${p[i].elevation}°`);
+    assert.ok(p[i - 1].direct - p[i].direct < 0.25 * peak, `penumbra continuous at ${p[i].elevation}°`);
+  }
+  assert.ok(p.at(-1).direct < 1e-4 * peak, 'umbra is dark');
   console.log(`OK — JSON in ${output}`);
 } finally {
   await browser?.close();

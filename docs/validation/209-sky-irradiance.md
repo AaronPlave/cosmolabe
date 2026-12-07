@@ -100,6 +100,29 @@ The WebGL test renders a plane and a model through the production shader hooks. 
 - **Eclipse:** a planetary eclipse removes Sun and sky light together.
 - **Night:** there is no sky light at night.
 - **Baked pixels:** illumination-baked pixels are unchanged.
+- **Model penumbra:** a model 10 km up while the Sun sets behind the planet. The eclipse shadow is the planet, and the receiver is a sunward wall. Its direct Sun falls continuously and monotonically to zero. Relative to 1° above the limb it is 0.17 at 0.5°, 0.004 at the limb and 0 by 0.2° below. Extinction follows the ray to the Sun's centre. Below the limb that ray integrates through the solid planet at ground density, so the penumbra's upper limb, which passes higher, is underestimated. This is a documented approximation, not an exact penumbral extinction.
+
+## Texture units
+
+The sky table is one more fragment sampler. Mars terrain with imagery and #205 shadows was already at 16, the limit on this GPU (and WebGL 2's minimum), so the sky table pushed it to 17:
+
+- Ingenuity failed to link.
+- Gale terrain lost its shadows.
+
+The fix: a body without rings compiles the ring lookup out (`COSMOLABE_NO_RING_MAP`), and the program cache key includes this. A ringed body sets its ring up when the scene is built: it compiles the ring variant with a transparent 1×1 stand-in, and the loaded texture later replaces the stand-in's uniform value. Materials compiled before the texture arrives therefore stay valid, and no material needs invalidating when it does.
+
+[scripts/test-texture-units.mjs](../../scripts/test-texture-units.mjs) reads every linked program in the live viewer. It counts active sampler elements (arrays per element) against `MAX_TEXTURE_IMAGE_UNITS` and fails on any link or shader error. It also checks that the programs draw:
+
+| Scene | Most units in one program | Also checked |
+| --- | ---: | --- |
+| Gale, #205 shadows on | 15 / 16 | Shadows draw at a 1.6° Sun (visibility debug view), before and after toggling |
+| Jezero + Ingenuity, shadows on | 16 / 16 | The same at 2.5° |
+| Saturn | 6 / 16 | The ring variant is compiled with AP, and the loaded ring texture is bound |
+| Earth, GIBS overlays | 6 / 16 | Room remains for a full overlay stack |
+
+**Gale shadows.** At the #417 Gale pose, terrain shadows are absent on `main` as well until the Sun is about 4° above the horizon. At 2°, `main` darkens 30% of the frame's pixels by more than 30%; this branch darkens 0.75%. The cause is the sky light: on Mars at that Sun, sky light on the ground is several times the direct Sun, so shadowed ground stays visible. The overall change the shadows make to the frame is about the same in both (0.7–0.8 grey levels on average).
+
+**Overlays.** On terrain that is not a cube sphere, each imagery overlay is one sampler. The overlay limit is now the lower of 10 and what the rest of the tile program leaves free: map, dfgLUT, the Sun shadow map, the three atmosphere tables (+ ring), and the nine #205 clipmap samplers. Turning #205 shadows on at run time hides the overlays added last that no longer fit, with a warning. The count of reserved samplers is a fixed tally, and the script checks that it is never below the measured count. Cube-sphere imagery pages layers through one texture array, so it is unaffected. Jezero has no headroom left: general sampler budgeting, and packing the static atmosphere tables into one atlas, are follow-up work (#428).
 
 ## Ground-level captures
 
@@ -250,4 +273,5 @@ npm --prefix apps/viewer run dev -- --host 127.0.0.1 --port 5296
 node scripts/capture-sky-irradiance.mjs http://127.0.0.1:5296 /tmp/sky-irradiance-captures
 SKY_PROFILE=1 node scripts/capture-sky-irradiance.mjs http://127.0.0.1:5296 /tmp/sky-profile   # cost table above
 node scripts/test-model-atmosphere.mjs http://127.0.0.1:5296                                     # model atmosphere selection
+node scripts/test-texture-units.mjs http://127.0.0.1:5296                                        # linked sampler budget, shadows, rings
 ```
