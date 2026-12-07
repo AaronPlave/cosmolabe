@@ -220,8 +220,32 @@ try {
     await albedo.check();
   }
 
-  // Flip across the body during refinement and leave it long enough to release.
-  for (const [lon, lat] of [[-179, 7], [91, -20], [178, 10]]) await pointAt(page, 'Bennu', lon, lat, 0.31);
+  // Warm one hemisphere, then inspect the visible surface during a turn to
+  // the other side and back, while higher resolution tiles are still arriving.
+  await pointAt(page, 'Bennu', 90, -20, 0.36);
+  await waitForBennuTiles(page);
+  for (const lon of [-90, 90]) {
+    await pointAt(page, 'Bennu', lon, -20, 0.36);
+    const coverage = await page.evaluate(async () => {
+      const renderer = window.renderer;
+      const body = renderer.getBodyMesh('Bennu');
+      const tiles = body.dskTiles.tiles;
+      const ray = renderer._surfaceRaycaster;
+      let hits = 0;
+      for (let frame = 0; frame < 8; frame++) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const meshes = body.getDskDepthMeshes();
+        for (const x of [-0.15, 0, 0.15]) for (const y of [-0.15, 0, 0.15]) {
+          ray.setFromCamera({ x, y }, tiles.cameras[0]);
+          ray.far = Infinity;
+          if (ray.intersectObjects(meshes, false).length) hits++;
+        }
+      }
+      return { hits, rootResident: tiles.lruCache.has(tiles.root) };
+    });
+    assert.deepEqual(coverage, { hits: 72, rootResident: true }, `Bennu coverage during turn to ${lon}°`);
+  }
+  // Leave Bennu distant long enough to release the resident parent as well.
   await pointAt(page, 'Bennu', 42, 55, 2500);
   await page.waitForFunction(() => !window.renderer.getBodyMesh('Bennu').hasModel);
   assert.equal(await page.evaluate(() => window.renderer.getBodyMesh('Bennu').dskRefinementStats), null);

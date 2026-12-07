@@ -29,6 +29,7 @@ export interface DskVisualTilesConfig {
 }
 
 const IMAGERY_PATCH_SIZE = 256;
+const GEOMETRY_ERROR_PIXELS = 2.5;
 type TileViewError = { inView: boolean; error: number };
 type TileWithBounds = Tile & { engineData: { boundingVolume: { getSphere(target: THREE.Sphere): void } } };
 
@@ -36,6 +37,9 @@ class IrregularImageryOverlay extends XYZTilesOverlay {
   asIs = 0;
   constructor(url: string, maxLevel: number, readonly longitudePhase: number) {
     super({ url, levels: maxLevel + 1, tileDimension: 256, projection: 'EPSG:4326' });
+    // Published raster versions never change in place. A new patch can reuse
+    // its source bytes even after the previous patch and bitmap were evicted.
+    this.fetchOptions = { cache: 'force-cache' };
   }
 
   setRegionVisible(range: number[] | null, visible: boolean): void {
@@ -58,24 +62,29 @@ export class DskVisualTiles {
   private readonly tileSphere = new THREE.Sphere();
   private readonly viewport = new THREE.Vector2();
   private readonly eye = new THREE.Vector3();
+  private readonly previousEye = new THREE.Vector3();
+  private readonly previousDirection = new THREE.Vector3();
+  private readonly viewDirection = new THREE.Vector3();
   private readonly horizonAxis = new THREE.Vector3();
   private readonly eyeToTile = new THREE.Vector3();
+  private rootShown = false;
+  private lastMoveTime = -Infinity;
   private readonly mapLayers: Map<string, { overlays: IrregularImageryOverlay[]; requests: number; failures: number }>;
 
   constructor(readonly config: DskVisualTilesConfig, renderer: THREE.WebGLRenderer) {
     const tiles = this.tiles = new TilesRenderer(config.url);
-    tiles.fetchOptions = { signal: this.abort.signal };
+    tiles.fetchOptions = { signal: this.abort.signal, cache: 'force-cache' };
     tiles.group.scale.setScalar(0.001); // Cartesian source metres in the DSK's km frame.
     tiles.ellipsoid.radius.setScalar(250); // Spherical normal guides imagery subdivisions only.
-    tiles.errorTarget = 2.5;
+    tiles.errorTarget = GEOMETRY_ERROR_PIXELS;
     tiles.loadSiblings = false;
     tiles.maxTilesProcessed = 96;
     tiles.downloadQueue.maxJobs = 4;
     tiles.parseQueue.maxJobs = 2;
     tiles.lruCache.maxSize = 208;
-    tiles.lruCache.minSize = 96;
+    tiles.lruCache.minSize = 184;
     tiles.lruCache.maxBytesSize = 128 * 1024 ** 2;
-    tiles.lruCache.minBytesSize = 64 * 1024 ** 2;
+    tiles.lruCache.minBytesSize = 112 * 1024 ** 2;
     tiles.registerPlugin(new GLTFExtensionsPlugin({ meshoptDecoder: MeshoptDecoder }));
     const traversal = tiles as TilesRenderer & {
       calculateTileViewError(tile: TileWithBounds, target: TileViewError): void;
@@ -95,7 +104,7 @@ export class DskVisualTiles {
         const texelMeters = 2 * this.tileSphere.radius / IMAGERY_PATCH_SIZE;
         const pixelsPerMetre = this.viewport.y * this.camera.projectionMatrix.elements[5]
           / (2 * this.eye.distanceTo(this.tileSphere.center));
-        target.error = Math.max(target.error, tiles.errorTarget * texelMeters * pixelsPerMetre / 1.6);
+        target.error = Math.max(target.error, GEOMETRY_ERROR_PIXELS * texelMeters * pixelsPerMetre / 1.6);
       }
     };
     this.mapLayers = new Map(config.imagery.map(layer => {
@@ -222,12 +231,25 @@ export class DskVisualTiles {
     this.tiles.setCamera(this.camera);
     renderer.getSize(this.viewport);
     this.tiles.setResolution(this.camera, this.viewport.x, this.viewport.y);
+    this.viewDirection.set(0, 0, -1).transformDirection(this.bodyFromView.value);
+    const moved = this.eye.distanceToSquared(this.previousEye) > this.eye.lengthSq() * 0.002 ** 2
+      || this.viewDirection.dot(this.previousDirection) < 0.999998;
+    this.previousEye.copy(this.eye);
+    this.previousDirection.copy(this.viewDirection);
+    const now = performance.now();
+    if (moved) this.lastMoveTime = now;
+    const moving = now - this.lastMoveTime < 120;
+    const { root, lruCache } = this.tiles;
+    // Keep a coarse cover during fast turns and avoid downloading fine tiles
+    // for a view the camera is about to leave.
+    this.tiles.loadAncestors = moving || !this.rootShown;
+    this.tiles.errorTarget = moving ? 3 * GEOMETRY_ERROR_PIXELS : GEOMETRY_ERROR_PIXELS;
     this.tiles.update();
-    const hasVisualCover = this.tiles.visibleTiles.size > 0;
-    // Start with a parent to cover a cold view. Once it is on screen,
-    // keep scheduling focused on the in-view children that can replace it.
-    if (hasVisualCover) this.tiles.loadAncestors = false;
-    return hasVisualCover;
+    if (root) {
+      this.rootShown ||= this.tiles.visibleTiles.has(root);
+      if (this.rootShown) lruCache.markUsed(root);
+    }
+    return this.tiles.visibleTiles.size > 0;
   }
 
   setLighting(mode: LightingMode, imagery: ImageryLightingMode): void {

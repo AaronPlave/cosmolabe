@@ -405,7 +405,9 @@ ellipsoid-plus-heightfield cannot represent.
   `interiorRadiusMeters` is for horizon culling and must be verified to fit
   entirely inside the closed visual mesh at every level of detail.
   Visual depth uses the selected tiles. Physical rays remain tied to the DSK.
-  Refinement asset URLs resolve relative to the declaring catalog.
+  Refinement asset URLs resolve relative to the declaring catalog. Use
+  versioned URLs for production tiles so revisits can reuse cached responses,
+  and a renderable root that covers the entire body during refinement.
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 
