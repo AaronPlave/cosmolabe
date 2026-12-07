@@ -15,7 +15,7 @@ import type { SolarShadowDebugMode, SolarShadowFrame, SolarShadowQuality, SolarS
 import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type TerrainPerformanceMetrics } from './TerrainManager.js';
 import { geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSampler, type TerrainSamplerDiagnostics } from './TerrainSampler.js';
 import type { CubeCoverage } from './surface/CubeSphereGrids.js';
-import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
+import { normalizedRay, type PhysicalSurfaceMetadata, type SurfaceIntersection, type SurfaceQueryOptions, type SurfaceRay } from './surface/PhysicalSurface.js';
 import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
 import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
@@ -44,7 +44,8 @@ import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
-import { injectDskBaseMap } from './DskBaseMap.js';
+import { DskBaseMap, injectDskBaseMap } from './DskBaseMap.js';
+import { DskVisualTiles, type DskVisualTilesConfig } from './DskVisualTiles.js';
 
 const DEFAULT_BODY_COLORS: Record<string, number> = {
   star: 0xffdd44,
@@ -133,17 +134,15 @@ export class BodyMesh extends THREE.Object3D {
   private terrainManager: TerrainManager | null = null;
   private runtimeGlobe = false;
   private disposed = false;
-  private readonly dskBaseMapEnabled = { value: 1 };
-  private dskBaseMapLoaded = false;
-
-  /** Null until a registered map is available for this shape. */
-  get dskBaseMapVisible(): boolean | null {
-    return this.dskBaseMapLoaded ? this.dskBaseMapEnabled.value === 1 : null;
-  }
-
-  setDskBaseMapVisible(visible: boolean): void {
-    this.dskBaseMapEnabled.value = visible ? 1 : 0;
-  }
+  private dskBaseMap: DskBaseMap | null = null;
+  private readonly dskImagery = new Map<string, DskBaseMap>();
+  private dskTileConfig: DskVisualTilesConfig | null = null;
+  private dskTiles: DskVisualTiles | null = null;
+  private deferredDsk: { url: string; source: string; provider: DskShapeProvider } | null = null;
+  private dskRequest: AbortController | null = null;
+  private dskOutsideSince: number | null = null;
+  private dskRefinementOutsideSince: number | null = null;
+  private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number } | null = null;
   private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
   private lightingMode: LightingMode = 'natural';
@@ -252,6 +251,31 @@ export class BodyMesh extends THREE.Object3D {
     caster.far = distance * (1 - 1e-7);
     caster.firstHitOnly = true;
     return caster.intersectObjects(meshes, false).length > 0;
+  }
+
+  /** The pinned source plates in Cartesian body-fixed kilometres. */
+  intersectDskRay(query: SurfaceRay, options: SurfaceQueryOptions): SurfaceIntersection | null {
+    const source = this.body.geometryData?.source;
+    if (this.body.geometryType !== 'Dsk' || typeof source !== 'string') return null;
+    const direction = normalizedRay(query, options);
+    const shape = this.dskPhysical;
+    if (!shape) return { kind: 'unavailable', reason: 'not-resident', metadata: this.dskMetadata(source) };
+    const { origin } = query;
+    const ray = new THREE.Ray(new THREE.Vector3(origin.xKm, origin.yKm, origin.zKm), new THREE.Vector3(...direction));
+    const result = shape.tree.raycastFirst(ray, THREE.DoubleSide, query.nearKm, query.farKm);
+    const accuracy = { meshDeviationBoundKm: shape.deviationKm };
+    const detail = shape.deviationKm <= options.maxMeshErrorKm ? 'sufficient' : 'coarse';
+    const metadata = shape.metadata;
+    if (!result?.face || result.faceIndex == null) return { kind: 'miss', metadata, accuracy, detail };
+    const { x, y, z } = result.point;
+    return { kind: 'hit', position: { xKm: x, yKm: y, zKm: z }, normal: result.face.normal.toArray(),
+      distanceKm: result.distance, triangleIndex: result.faceIndex, metadata, accuracy, detail };
+  }
+
+  private dskMetadata(source: string): PhysicalSurfaceMetadata {
+    const version = source.split(/[?#]/)[0]!.split('/').pop()!.replace(/\.gz$/i, '');
+    return { bodyId: this.body.name, frame: this.bodyFixedFrame, source: { id: version, version, kind: 'triangle-mesh' },
+      shape: { kind: 'mesh' }, coverage: this.dskPhysical ? 'complete-product' : 'partial-product' };
   }
   get hasShadowReceiving(): boolean { return this.shadowEnabled; }
   /** True when `displayRadius` reflects real geometry rather than a classification fallback. */
@@ -510,41 +534,175 @@ export class BodyMesh extends THREE.Object3D {
    * does; a mismatch is reported rather than silently drawn in the wrong
    * orientation.
    */
-  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string, baseMapUrl?: string): Promise<void> {
+  configureDskBaseMap(url: string): void {
+    this.dskBaseMap = new DskBaseMap(url, this.body.description ?? '');
+    this.dskImagery.set('dsk-basemap', this.dskBaseMap);
+  }
+
+  configureDskRefinement(config: DskVisualTilesConfig): void {
+    if (config.frame !== this.bodyFixedFrame || typeof config.url !== 'string'
+      || (config.interiorRadiusMeters !== undefined
+        && (!Number.isFinite(config.interiorRadiusMeters) || config.interiorRadiusMeters <= 0))
+      || !config.sourceVersion || !Array.isArray(config.imagery) || config.imagery.length > 5
+      || !config.imagery.every(layer => typeof layer?.id === 'string' && layer.id.length > 0
+        && typeof layer.url === 'string' && ['{x}', '{y}', '{z}'].every(token => layer.url.includes(token))
+        && typeof layer.name === 'string' && typeof layer.attribution === 'string'
+        && Number.isInteger(layer.maxLevel) && layer.maxLevel >= 0 && layer.maxLevel <= 8
+        && Number.isFinite(layer.resolutionMeters) && layer.resolutionMeters > 0
+        && ['reflectance', 'baked', 'unknown'].includes(layer.illumination))
+      || new Set(config.imagery.map(layer => layer.id)).size !== config.imagery.length) {
+      console.warn(`[Cosmolabe] Ignoring unregistered DSK refinement for ${this.body.name}`);
+      return;
+    }
+    this.dskTileConfig = config;
+    for (const layer of config.imagery) {
+      if (!this.dskImagery.has(layer.id)) this.dskImagery.set(layer.id, new DskBaseMap(layer.url, layer.attribution));
+    }
+  }
+
+  deferDsk(url: string, source: string, provider: DskShapeProvider): void {
+    this.deferredDsk = { url, source, provider };
+  }
+
+  get hasViewDependentDsk(): boolean { return this.deferredDsk !== null || this.dskTileConfig !== null; }
+
+  get dskRefinementStats() {
+    const tiles = this.dskTiles?.tiles;
+    const cache = tiles?.lruCache as ({ cachedBytes?: number } & { maxBytesSize: number }) | undefined;
+    return tiles ? { visibleTiles: tiles.visibleTiles.size, activeTiles: tiles.activeTiles.size,
+      cachedBytes: cache?.cachedBytes ?? null, cacheLimitBytes: cache?.maxBytesSize,
+      sourceVersion: this.dskTileConfig!.sourceVersion } : null;
+  }
+
+  private get dskDisplayMaterial(): THREE.Material | undefined {
+    const mesh = this.modelContainer?.children[0];
+    return mesh && isMesh(mesh) && !Array.isArray(mesh.material) ? mesh.material : undefined;
+  }
+
+  /** Selected visual plates for depth passes. Physical raycasts use getDskMeshes. */
+  getDskDepthMeshes(): THREE.Mesh[] {
+    if (!this.dskTiles?.tiles.group.visible || !this.isModelVisible) return this.getDskMeshes();
+    const meshes: THREE.Mesh[] = [];
+    this.dskTiles.tiles.group.traverseVisible(object => { if (isMesh(object)) meshes.push(object); });
+    return meshes;
+  }
+
+  dskVisualOffset(origin: THREE.Vector3, direction: THREE.Vector3, physicalDistanceKm: number): number | null {
+    if (!this.dskTiles?.tiles.group.visible) return 0;
+    const ray = new THREE.Raycaster(origin, direction);
+    const hit = ray.intersectObjects(this.getDskDepthMeshes(), false)[0];
+    return hit ? Math.abs(hit.distance / this.scaleFactor - physicalDistanceKm) : null;
+  }
+
+  updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number): void {
+    const config = this.dskTileConfig;
+    const object = this.modelContainer;
+    if (!config || !object) return;
+    const material = this.dskDisplayMaterial;
+    if (!material) return;
+    if (inView && this.isModelVisible && projectedRadius >= 24) {
+      this.dskRefinementOutsideSince = null;
+      if (!this.dskTiles) {
+        this.dskTiles = new DskVisualTiles(config, renderer);
+        this.add(this.dskTiles.tiles.group);
+        this.updateDskImagery();
+      }
+      const tiles = this.dskTiles.tiles.group;
+      tiles.quaternion.copy(object.quaternion);
+      tiles.position.copy(object.position);
+      tiles.scale.copy(object.scale).multiplyScalar(0.001);
+      tiles.updateWorldMatrix(true, true);
+      tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor);
+      material.visible = !tiles.visible;
+    } else {
+      if (this.dskTiles) {
+        this.dskTiles.tiles.group.visible = false;
+        const now = performance.now();
+        this.dskRefinementOutsideSince ??= now;
+        if (now - this.dskRefinementOutsideSince >= 2000) {
+          this.dskTiles.dispose();
+          this.dskTiles = null;
+        }
+      }
+      material.visible = true;
+    }
+  }
+
+  private updateDskImagery(): void {
+    this.dskTiles?.setLighting(this.lightingMode, this.imageryLightingMode);
+    for (const [id, layer] of this.dskImagery) this.dskTiles?.setLayer(id, layer.opacity.value);
+  }
+
+  updateDeferredDsk(inView: boolean, projectedRadius: number, now = performance.now()): void {
+    const source = this.deferredDsk;
+    if (!source) return;
+    if (inView && projectedRadius >= 12) {
+      this.dskOutsideSince = null;
+      if (!this.dskRequest) {
+        this.dskRequest = new AbortController();
+        void this.loadDsk(source.url, this.scaleFactor, source.provider, source.source, this.dskRequest.signal);
+      }
+      return;
+    }
+    if (!this.dskRequest || (inView && projectedRadius >= 6)) {
+      this.dskOutsideSince = null;
+      return;
+    }
+    this.dskOutsideSince ??= now;
+    // Cancel pending work as soon as its view is lost. Keep a resident shape
+    // briefly across camera moves so a turn back does not refetch it.
+    if (this.modelContainer && now - this.dskOutsideSince < 2000) return;
+    this.dskRequest.abort();
+    this.dskRequest = null;
+    this.loadedModel = false;
+    this.dskPhysical = null;
+    this.dskTiles?.dispose();
+    this.dskTiles = null;
+    if (this.modelContainer) {
+      this.disposeModel(this.modelContainer);
+      this.remove(this.modelContainer);
+      this.modelContainer = null;
+      this.modelLocalBox = null;
+      this.mesh.visible = true;
+    }
+    this.dskBaseMap?.release();
+  }
+
+  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string, deferredSignal?: AbortSignal): Promise<void> {
     if (this.loadedModel) return;
     this.loadedModel = true;
-    const load = this.buildDskObject(url, provider, sourcePath, this.body.geometryData ?? {});
-    this.assets?.track({ kind: 'model', owner: this.body.name, role: 'model:dsk', url }, load);
+    const signal = deferredSignal ?? (this.dskRequest = new AbortController()).signal;
+    const load = this.buildDskObject(url, provider, sourcePath, this.body.geometryData ?? {}, signal);
+    if (!deferredSignal) this.assets?.track({ kind: 'model', owner: this.body.name, role: 'model:dsk', url }, load);
     let object: THREE.Object3D;
     try {
       object = await load;
     } catch (e) {
-      console.warn(`[Cosmolabe] Failed to load DSK for ${this.body.name}: ${e instanceof Error ? e.message : e}`);
+      if (!signal.aborted) console.warn(`[Cosmolabe] Failed to load DSK for ${this.body.name}: ${e instanceof Error ? e.message : e}`);
       return;
     }
-    if (this.disposed) {
+    if (this.disposed || signal.aborted) {
       this.disposeModel(object);
       return;
     }
-    this.installModel(object, scaleFactor, true);
-    if (baseMapUrl) {
+    this.installModel(object, deferredSignal ? this.scaleFactor : scaleFactor, true);
+    const mesh = object.children[0] as THREE.Mesh;
+    this.dskPhysical = {
+      tree: mesh.geometry.boundsTree as MeshBVH, deviationKm: mesh.userData.dskRoundingKm,
+      metadata: { ...this.dskMetadata(sourcePath ?? url), coverage: 'complete-product' },
+    };
+    const baseMap = this.dskBaseMap;
+    if (baseMap) {
       try {
-        const texture = await this.trackTexture('baseMap', baseMapUrl);
-        if (this.disposed) {
-          texture.dispose();
-          return;
-        }
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.wrapS = THREE.RepeatWrapping;
-        // Source rasters start at the north pole and run south in image rows.
-        texture.flipY = false;
-        texture.needsUpdate = true;
+        const loadMap = baseMap.load(signal);
+        if (!deferredSignal) this.assets?.track({ kind: 'texture', owner: this.body.name, role: 'baseMap', url: baseMap.url }, loadMap);
+        const texture = await loadMap;
+        if (signal.aborted) return;
         const material = (object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material;
         material.map = texture;
-        this.dskBaseMapLoaded = true;
         this.applyModelShaders(object, true);
       } catch (e) {
-        console.warn(`[Cosmolabe] Failed to load DSK base map for ${this.body.name}:`, e);
+        if (!signal.aborted) console.warn(`[Cosmolabe] Failed to load DSK base map for ${this.body.name}:`, e);
       }
     }
   }
@@ -555,15 +713,24 @@ export class BodyMesh extends THREE.Object3D {
     provider: DskShapeProvider,
     sourcePath: string | undefined,
     geo: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<THREE.Object3D> {
     const name = (sourcePath ?? url).split(/[?#]/)[0]!.split('/').pop()!.replace(/\.gz$/i, '') || 'shape.bds';
-    const resp = await fetch(url);
+    const resp = await fetch(url, { signal });
     if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
     const bytes = await gunzipIfNeeded(new Uint8Array(await resp.arrayBuffer()));
+    signal?.throwIfAborted();
     const shape = provider.readDsk(name, bytes);
     this.checkDskFrame(name, shape.centerId, shape.frame);
     const material = new THREE.MeshStandardMaterial({ color: this.dskColor(geo), roughness: 1, metalness: 0 });
     const mesh = new THREE.Mesh(dskToBufferGeometry(shape), material);
+    const stored = mesh.geometry.getAttribute('position').array;
+    let roundingKm = 0;
+    for (let i = 0; i < stored.length; i++) roundingKm = Math.max(roundingKm, Math.abs(stored[i]! - shape.vertices[i]!));
+    // Coordinate-wise maximum bounds the displacement of every point on
+    // its corresponding source triangle (convex weights). Source accuracy
+    // and discrepancy from other mission meshes are separate quantities.
+    mesh.userData.dskRoundingKm = roundingKm * Math.sqrt(3);
     // Accelerate this authoritative surface only; preserve native plate/index
     // order for probe normals and provenance. Other scene meshes are untouched.
     mesh.geometry.boundsTree = new MeshBVH(mesh.geometry, { indirect: true });
@@ -773,9 +940,9 @@ export class BodyMesh extends THREE.Object3D {
       const dskSurface = child.userData.dskSurface === true;
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       for (const mat of mats) {
-        const dskBaseMap = dskSurface && mat instanceof THREE.MeshStandardMaterial && mat.map;
+        const dskBaseMap = dskSurface && mat instanceof THREE.MeshStandardMaterial && mat.map && this.dskBaseMap;
         mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
-          if (dskBaseMap) injectDskBaseMap(shader, this.dskBaseMapEnabled);
+          if (dskBaseMap) injectDskBaseMap(shader, dskBaseMap.opacity);
           if (!dskSurface) {
             shader.vertexShader = shader.vertexShader
               .replace('#include <logdepthbuf_pars_vertex>', '')
@@ -1297,11 +1464,14 @@ export class BodyMesh extends THREE.Object3D {
     } : null;
   }
   setSolarShadowDebug(mode: SolarShadowDebugMode): void { this.terrainManager?.setSolarShadowDebug(mode); }
-  get hasAcquiredImagery(): boolean { return this.terrainManager?.hasAcquiredImagery ?? false; }
+  get hasAcquiredImagery(): boolean {
+    return this.terrainManager?.hasAcquiredImagery ?? this.dskTileConfig?.imagery.some(layer => layer.illumination === 'baked') ?? false;
+  }
 
   setImageryLightingMode(mode: ImageryLightingMode): void {
     this.imageryLightingMode = mode;
     this.terrainManager?.setImageryLightingMode(mode);
+    this.updateDskImagery();
   }
 
   setSurfaceLightingMode(mode: LightingMode): void {
@@ -1313,6 +1483,7 @@ export class BodyMesh extends THREE.Object3D {
       globe.surfaceAsIs.value = mode === 'flood' ? 1 : 0;
     }
     this.terrainManager?.setLightingMode(mode);
+    this.updateDskImagery();
   }
 
   get surfaceAppearance(): SurfaceAppearanceSettings | null { return this.terrainManager?.surfaceAppearance ?? null; }
@@ -1741,7 +1912,20 @@ export class BodyMesh extends THREE.Object3D {
 
   /** This body's streamed imagery stack, bottom → top; empty without one. */
   get imageryLayers(): ImageryLayerInfo[] {
-    return this.terrainManager?.imageryLayers ?? [];
+    if (this.terrainManager) return this.terrainManager.imageryLayers;
+    const layers: ImageryLayerInfo[] = this.dskBaseMap ? [this.dskBaseMap.info] : [];
+    for (const details of this.dskTileConfig?.imagery ?? []) {
+      const layer = this.dskImagery.get(details.id);
+      if (!layer) continue;
+      const status = this.dskTiles?.info(details.id);
+      const info: ImageryLayerInfo = { ...layer.info, ...(status?.requests ? status : {}), id: details.id,
+        name: details.name, attribution: details.attribution, maxLevel: details.maxLevel,
+        resolutionMeters: details.resolutionMeters, illumination: details.illumination };
+      const index = layers.findIndex(row => row.id === details.id);
+      if (index >= 0) layers[index] = info;
+      else layers.unshift(info);
+    }
+    return layers;
   }
 
   /** The configured WMTS URL for the local inspector. */
@@ -1750,7 +1934,9 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   setImageryLayerVisible(id: string, visible: boolean): boolean {
-    const changed = this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
+    const layer = this.dskImagery.get(id);
+    const changed = layer?.setVisible(visible) ?? this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
+    if (layer && changed) this.updateDskImagery();
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }
@@ -1762,7 +1948,9 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   setImageryLayerOpacity(id: string, opacity: number): boolean {
-    const changed = this.terrainManager?.setImageryLayerOpacity(id, opacity) ?? false;
+    const layer = this.dskImagery.get(id);
+    const changed = layer?.setOpacity(opacity) ?? this.terrainManager?.setImageryLayerOpacity(id, opacity) ?? false;
+    if (layer && changed) this.updateDskImagery();
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }
@@ -2472,6 +2660,10 @@ export class BodyMesh extends THREE.Object3D {
 
   dispose(): void {
     this.disposed = true;
+    this.dskRequest?.abort();
+    this.dskBaseMap?.release();
+    this.dskTiles?.dispose();
+    this.dskPhysical = null;
     this.showImageryFootprint(null);
     for (const overlay of this.surfaceOverlays) overlay.dispose();
     this.surfaceOverlays.length = 0;
@@ -2492,7 +2684,6 @@ export class BodyMesh extends THREE.Object3D {
       child.geometry.dispose();
       const materials = Array.isArray(child.material) ? child.material : [child.material];
       for (const material of materials) {
-        if (child.userData.dskSurface && material instanceof THREE.MeshStandardMaterial) material.map?.dispose();
         material.dispose();
       }
     });

@@ -60,6 +60,7 @@ import type { FovBoundaryShape } from './surface/FovClipper.js';
 import { SensorFovClipping } from './SensorFovClipping.js';
 import { InstrumentView, type InstrumentViewOptions } from './InstrumentView.js';
 import { dskShapeProviderOf } from './DskShapeProvider.js';
+import type { DskVisualTilesConfig } from './DskVisualTiles.js';
 import { instrumentFovProviderOf, FOV_MAX_BOUNDS } from './InstrumentFovProvider.js';
 import { EventMarkers, eventAnchorOpacityAtSphere, eventMarkerColor, pickEventMarkerGroups } from './EventMarkers.js';
 import { EventCallout, type CalloutObstacles, type ScreenRect } from './EventCallout.js';
@@ -137,7 +138,7 @@ export interface SurfacePickResult {
 
 export type PhysicalPickSummary =
   | { kind: 'hit'; detail: 'sufficient' | 'coarse'; tileId?: string; bodyFixedKm: readonly [number, number, number];
-      normal: readonly [number, number, number]; renderedOffsetKm: number; sourceVersion?: string }
+      normal: readonly [number, number, number]; renderedOffsetKm: number | null; sourceVersion?: string }
   | { kind: 'miss' | 'unavailable'; reason?: string };
 
 export interface UniverseRendererOptions {
@@ -479,6 +480,9 @@ export class UniverseRenderer {
   /** BVH line of sight for overlays (`projectGeographicPositions` with `occlusion`). */
   private readonly overlayOcclusion = new ContourOcclusion();
   private readonly entityOcclusion = new EntityOcclusion(body => this.drawnSurfaceMeshes(body));
+  private readonly dskFrustum = new THREE.Frustum();
+  private readonly dskViewProjection = new THREE.Matrix4();
+  private readonly dskBounds = new THREE.Sphere();
   private readonly _pinOcclusion = {
     point: null as SurfacePoint | null,
     view: new THREE.Matrix4(),
@@ -1360,15 +1364,29 @@ export class UniverseRenderer {
     // all three are current-frame values (camera is not in the scene graph, so
     // we must explicitly update its world matrix).
     this.camera.updateMatrixWorld();
+    let dskFrustumReady = false;
     // Streaming can expose a coarse triangle above the previous selection.
     // Account for that newly selected surface before this frame is drawn, and
     // before view-dependent transport/labels consume the final camera.
     for (const bm of this.bodyMeshes.values()) {
-      if (bm.hasTerrain || bm.hasSurfaceTiles) {
+      if (bm.hasTerrain || bm.hasSurfaceTiles || bm.hasViewDependentDsk) {
         bm.updateMatrixWorld(true);
         const dist = bm.position.distanceTo(this.camera.position);
         const realSceneRadius = bm.displayRadius * this.scaleFactor;
         const screenPx = dist > 0 ? (realSceneRadius / dist) * canvasHeight / (2 * halfFovTan) : 1000;
+        if (bm.hasViewDependentDsk) {
+          if (!dskFrustumReady) {
+            this.dskFrustum.setFromProjectionMatrix(this.dskViewProjection.multiplyMatrices(
+              this.camera.projectionMatrix, this.camera.matrixWorldInverse,
+            ));
+            dskFrustumReady = true;
+          }
+          this.dskBounds.center.copy(bm.position);
+          this.dskBounds.radius = realSceneRadius;
+          const inView = bm.visible && bm.attitudeAvailable && this.dskFrustum.intersectsSphere(this.dskBounds);
+          bm.updateDeferredDsk(inView, screenPx);
+          bm.updateDskRefinement(this.camera, this.renderer, inView, screenPx);
+        }
         if (bm.hasTerrain) {
           // Time-indexed imagery follows the simulation's UTC day (#214).
           if (bm.followsImageryTime) bm.updateImageryTime(etToDate(et).getTime());
@@ -1631,7 +1649,7 @@ export class UniverseRenderer {
             if ((object as THREE.Mesh).isMesh) foreground.push(object as THREE.Mesh);
           });
           if (bm.mesh.visible) collect(bm.mesh);
-          for (const mesh of bm.getDskMeshes()) if (mesh.visible) collect(mesh);
+          for (const mesh of bm.getDskDepthMeshes()) if (mesh.visible) collect(mesh);
           if (bm.terrainTileGroup?.visible) collect(bm.terrainTileGroup);
         }
         this.siteForegroundDepth.clipDistance.value = foregroundLimit;
@@ -1697,7 +1715,7 @@ export class UniverseRenderer {
 
       // Visual reconstructions occlude models with their actual selected
       // triangles, while remaining excluded from every physical query API.
-      const modelOccluders = [...this.bodyMeshes.values()].flatMap(bm => bm.getDskMeshes());
+      const modelOccluders = [...this.bodyMeshes.values()].flatMap(bm => bm.getDskDepthMeshes());
       for (const bm of this.bodyMeshes.values()) {
         for (const overlay of bm.getSurfaceOverlays()) {
           if (!overlay.group.visible) continue;
@@ -3574,20 +3592,26 @@ export class UniverseRenderer {
 
   /** Answer a pick ray with the body's CPU surface (#148), from the camera through the rendered hit. */
   private physicalPick(bm: BodyMesh, bodyCenter: THREE.Vector3, hitKm: readonly [number, number, number], distanceKm: number): PhysicalPickSummary | null {
+    const dsk = bm.body.geometryType === 'Dsk';
+    const rotation = dsk ? bm.bodyToWorldQuaternion(new THREE.Quaternion()) : bm.mesh.quaternion.clone();
     const cam = this.camera.position.clone().sub(bodyCenter).divideScalar(this.scaleFactor)
-      .applyQuaternion(bm.mesh.quaternion.clone().invert());
-    const origin = { xKm: cam.x, yKm: -cam.z, zKm: cam.y };
+      .applyQuaternion(rotation.invert());
+    const origin = dsk ? { xKm: cam.x, yKm: cam.y, zKm: cam.z } : { xKm: cam.x, yKm: -cam.z, zKm: cam.y };
     const direction = [hitKm[0] - origin.xKm, hitKm[1] - origin.yKm, hitKm[2] - origin.zKm] as const;
     if (Math.hypot(...direction) === 0) return null;
     // Twice the rendered distance: a coarser CPU surface may lie behind the rendered one.
-    const result = bm.intersectTerrainRay({ origin, direction, nearKm: 0, farKm: distanceKm * 2 }, { maxMeshErrorKm: 0.001 });
+    const ray = { origin, direction, nearKm: 0, farKm: distanceKm * 2 };
+    const options = { maxMeshErrorKm: 0.001 };
+    const result = dsk ? bm.intersectDskRay(ray, options) : bm.intersectTerrainRay(ray, options);
     if (!result) return null;
     if (result.kind !== 'hit') return { kind: result.kind, ...(result.kind === 'unavailable' ? { reason: result.reason } : {}) };
     const p = result.position;
     return {
       kind: 'hit', detail: result.detail, tileId: result.tileId, normal: result.normal,
       bodyFixedKm: [p.xKm, p.yKm, p.zKm],
-      renderedOffsetKm: Math.hypot(p.xKm - hitKm[0], p.yKm - hitKm[1], p.zKm - hitKm[2]),
+      renderedOffsetKm: dsk
+        ? bm.dskVisualOffset(this.camera.position, this._surfaceRaycaster.ray.direction, result.distanceKm)
+        : Math.hypot(p.xKm - hitKm[0], p.yKm - hitKm[1], p.zKm - hitKm[2]),
       sourceVersion: result.metadata.source.version,
     };
   }
@@ -4628,7 +4652,11 @@ export class UniverseRenderer {
           if (typeof baseMap === 'string' && !textureUrl) {
             this.assets.fail({ kind: 'texture', owner: body.name, role: 'baseMap', url: baseMap }, 'DSK base map did not resolve to a URL');
           }
-          this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source, textureUrl));
+          if (textureUrl) bm.configureDskBaseMap(textureUrl);
+          const refinement = body.geometryData.refinement as DskVisualTilesConfig | undefined;
+          if (refinement) bm.configureDskRefinement(refinement);
+          if (body.geometryData.deferLoad === true && body.radii) bm.deferDsk(url, source, provider);
+          else this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
         }
       }
 

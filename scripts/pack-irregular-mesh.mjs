@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+// Convert a registered, indexed, body-fixed triangle source into 3D Tiles.
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BufferAttribute, BufferGeometry } from 'three';
+import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
+
+const [source, destination] = process.argv.slice(2);
+if (!source || !destination) throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory');
+const input = readFileSync(source);
+assert.equal(input.toString('ascii', 0, 4), 'glTF');
+const jsonLength = input.readUInt32LE(12);
+const header = JSON.parse(input.subarray(20, 20 + jsonLength));
+const primitive = header.meshes[0].primitives[0];
+
+function sourceArray(index, ArrayType, type, width) {
+  const accessor = header.accessors[index];
+  const view = header.bufferViews[accessor.bufferView];
+  assert.equal(accessor.componentType, type);
+  assert.ok(!view.byteStride && !accessor.sparse && view.buffer === 0);
+  return new ArrayType(input.buffer, input.byteOffset + 28 + jsonLength + (view.byteOffset ?? 0) +
+    (accessor.byteOffset ?? 0), accessor.count * width);
+}
+
+// The raw SVS positions (before the glTF display-node rotation) have been
+// checked against the IAU_BENNU DSK. Work in Cartesian Z-up metres throughout.
+const positions = Float32Array.from(sourceArray(primitive.attributes.POSITION, Float32Array, 5126, 3), km => km * 1000);
+const sourceIndices = sourceArray(primitive.indices, Uint32Array, 5125, 1);
+const geometry = new BufferGeometry();
+geometry.setAttribute('position', new BufferAttribute(positions, 3));
+geometry.setIndex(new BufferAttribute(sourceIndices, 1));
+geometry.computeVertexNormals();
+const normals = geometry.getAttribute('normal').array;
+await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
+mkdirSync(join(destination, 'mesh'), { recursive: true });
+
+function writeGlb(name, indices, coords, normal) {
+  const remap = MeshoptEncoder.reorderMesh(indices, true, true)[0];
+  const points = new Float32Array(coords.length), directions = new Float32Array(normal.length);
+  const min = [Infinity, Infinity, Infinity], max = min.map(() => -Infinity);
+  for (let i = 0; i < remap.length; i++) {
+    const j = remap[i] * 3;
+    // glTF Y-up; the 3D Tiles loader reverses this rotation for the Cartesian tileset.
+    const x = coords[i * 3], y = coords[i * 3 + 2], z = -coords[i * 3 + 1];
+    points.set([x, y, z], j);
+    directions.set([normal[i * 3], normal[i * 3 + 2], -normal[i * 3 + 1]], j);
+    for (let axis = 0; axis < 3; axis++) {
+      min[axis] = Math.min(min[axis], points[j + axis]);
+      max[axis] = Math.max(max[axis], points[j + axis]);
+    }
+  }
+  const IndexArray = remap.length <= 65535 ? Uint16Array : Uint32Array;
+  const indexData = new IndexArray(indices);
+  const attributeCount = points.length / 3;
+  const chunks = [];
+  let compressedOffset = 0, fallbackOffset = 0;
+  function compress(data, count, stride, mode) {
+    const compressed = MeshoptEncoder.encodeGltfBuffer(new Uint8Array(data.buffer), count, stride, mode);
+    const view = {
+      buffer: 1, byteOffset: fallbackOffset, byteLength: data.byteLength,
+      extensions: { EXT_meshopt_compression: {
+        buffer: 0, byteOffset: compressedOffset, byteLength: compressed.byteLength, byteStride: stride, count, mode,
+      } },
+    };
+    const chunk = Buffer.alloc((compressed.byteLength + 3) & ~3);
+    chunk.set(compressed);
+    chunks.push(chunk);
+    compressedOffset += chunk.length;
+    fallbackOffset += (data.byteLength + 3) & ~3;
+    return view;
+  }
+  const bufferViews = [
+    compress(points, attributeCount, 12, 'ATTRIBUTES'),
+    compress(directions, attributeCount, 12, 'ATTRIBUTES'),
+    compress(indexData, indexData.length, indexData.BYTES_PER_ELEMENT, 'TRIANGLES'),
+  ];
+  const doc = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    extensionsUsed: ['EXT_meshopt_compression'], extensionsRequired: ['EXT_meshopt_compression'],
+    buffers: [{ byteLength: compressedOffset }, {
+      byteLength: fallbackOffset, extensions: { EXT_meshopt_compression: { fallback: true } },
+    }],
+    bufferViews,
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: attributeCount, type: 'VEC3', min, max },
+      { bufferView: 1, componentType: 5126, count: attributeCount, type: 'VEC3' },
+      { bufferView: 2, componentType: IndexArray === Uint16Array ? 5123 : 5125, count: indices.length, type: 'SCALAR' },
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2 }] }],
+  };
+  let json = JSON.stringify(doc);
+  json = json.padEnd((Buffer.byteLength(json) + 3) & ~3, ' ');
+  const glb = Buffer.alloc(20);
+  glb.write('glTF');
+  glb.writeUInt32LE(2, 4);
+  glb.writeUInt32LE(28 + Buffer.byteLength(json) + compressedOffset, 8);
+  glb.writeUInt32LE(Buffer.byteLength(json), 12);
+  glb.write('JSON', 16);
+  const bin = Buffer.alloc(8);
+  bin.writeUInt32LE(compressedOffset);
+  bin.write('BIN\0', 4);
+  writeFileSync(join(destination, 'mesh', name + '.glb'), Buffer.concat([glb, Buffer.from(json), bin, ...chunks]));
+}
+
+function boundsFor(indices) {
+  const min = [Infinity, Infinity, Infinity], max = min.map(() => -Infinity);
+  for (const index of indices) {
+    for (let axis = 0; axis < 3; axis++) {
+      const value = positions[index * 3 + axis];
+      min[axis] = Math.min(value, min[axis]);
+      max[axis] = Math.max(value, max[axis]);
+    }
+  }
+  const center = min.map((value, axis) => (value + max[axis]) / 2);
+  const half = max.map((value, axis) => (value - min[axis]) / 2 + 0.001);
+  return { center, box: [...center, half[0], 0, 0, 0, half[1], 0, 0, 0, half[2]] };
+}
+
+function partition(indices, center) {
+  const bins = new Uint8Array(indices.length / 3);
+  const count = new Uint32Array(8);
+  for (let i = 0; i < bins.length; i++) {
+    const a = indices[3 * i] * 3, b = indices[3 * i + 1] * 3, c = indices[3 * i + 2] * 3;
+    let bin = 0;
+    for (let axis = 0; axis < 3; axis++) {
+      if (positions[a + axis] + positions[b + axis] + positions[c + axis] >= center[axis] * 3) bin |= 1 << axis;
+    }
+    bins[i] = bin;
+    count[bin] += 3;
+  }
+  const result = Array.from(count, n => new Uint32Array(n));
+  count.fill(0);
+  for (let i = 0; i < bins.length; i++) {
+    const bin = bins[i], offset = count[bin];
+    result[bin][offset] = indices[i * 3];
+    result[bin][offset + 1] = indices[i * 3 + 1];
+    result[bin][offset + 2] = indices[i * 3 + 2];
+    count[bin] += 3;
+  }
+  return result;
+}
+
+const remap = new Int32Array(positions.length / 3).fill(-1);
+let tileCount = 0;
+function tile(indices, name, depth) {
+  const { box, center } = boundsFor(indices);
+  const children = indices.length > 72000 && depth < 8
+    ? partition(indices, center).flatMap((part, i) => part.length ? [tile(part, name + i, depth + 1)] : [])
+    : [];
+  // Lock every exterior edge of a partition. A child and a coarser adjacent
+  // tile keep the same original vertices and edges along their shared seam.
+  const [simplified, error] = children.length
+    ? MeshoptSimplifier.simplify(indices, positions, 3, depth === 0 ? 24000 : 12000, 4,
+      ['LockBorder', 'Sparse', 'ErrorAbsolute'])
+    : [indices, 0];
+  const compact = Uint32Array.from(simplified);
+  const distinct = [];
+  for (let i = 0; i < compact.length; i++) {
+    const original = compact[i];
+    if (remap[original] === -1) {
+      remap[original] = distinct.length;
+      distinct.push(original);
+    }
+    compact[i] = remap[original];
+  }
+  const coords = new Float32Array(distinct.length * 3), directions = new Float32Array(coords.length);
+  for (const original of distinct) {
+    const from = original * 3, to = remap[original] * 3;
+    coords.set(positions.subarray(from, from + 3), to);
+    directions.set(normals.subarray(from, from + 3), to);
+    remap[original] = -1;
+  }
+  writeGlb(name, compact, coords, directions);
+  tileCount++;
+  const geometricError = children.length
+    ? Math.max(0.08, 2 * error, ...children.map(child => 1.1 * child.geometricError))
+    // The overlay plugin can further subdivide a leaf for imagery SSE.
+    : 0.08;
+  return { boundingVolume: { box }, geometricError, refine: 'REPLACE',
+    content: { uri: `mesh/${name}.glb` }, ...(children.length ? { children } : {}) };
+}
+const root = tile(sourceIndices, 'r', 0);
+writeFileSync(join(destination, 'tileset.json'), JSON.stringify({
+  asset: { version: '1.1', tilesetVersion: 'bennu-ola-v20-ptm-1' },
+  geometricError: root.geometricError, root,
+}) + '\n');
+console.log({ sourceTriangles: sourceIndices.length / 3, tileCount, rootErrorMetres: root.geometricError });

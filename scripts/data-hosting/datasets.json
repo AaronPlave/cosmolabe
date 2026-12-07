@@ -2,6 +2,13 @@
   "$comment": "Deployment data manifest (issue #137). Each entry is a large static product that is served from the data host instead of the Pages artifact. `build` is null until `node scripts/publish-data.mjs <kind>/<name> --build <id>` has published and verified it; the publisher then records the build id here, and that is what hosted catalogs pin. Remote layout: terrain/<name>/<build>/..., kernels/<name>-<build>/.... Local-only experiments declare localOnly plus their catalog paths and are omitted from deployment bundles. See docs/data-hosting.md.",
   "version": 1,
   "datasets": {
+    "irregular-surface/bennu": {
+      "kind": "irregular-surface",
+      "name": "bennu",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-surface",
+      "catalogPrefix": "data/bennu-surface/",
+      "build": "ola-v20-ptm-v1"
+    },
     "science-raster/moon-minirf-south-pole": {
       "kind": "science-raster",
       "name": "moon-minirf-south-pole",

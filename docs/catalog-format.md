@@ -199,7 +199,7 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 |---|---|---|
 | `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `atmosphere`, `imagery`, `terrain` |
 | `Mesh` | A 3D model (GLTF/GLB, OBJ, CMOD, 3DS) | `source`, `size`, `meshRotation` |
-| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`; `"DSK"` is accepted for the type |
+| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`; `"DSK"` is accepted for the type |
 | `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `frustumColor`, `frustumOpacity` |
 | `Rings` | Planetary rings | `innerRadius`, `outerRadius`, `texture` |
 | `Axes` | Reference frame axes (no renderer yet) | `length` |
@@ -389,8 +389,23 @@ ellipsoid-plus-heightfield cannot represent.
   frame. Its left edge is 0°E, longitude increases eastward and latitude is
   planetocentric. Use transparent pixels for missing observations. The map
   supplies the lit material's diffuse color where present. Neutral relief uses
-  `color` and is available in the object's info panel. Picking and occlusion
-  use the same DSK plates in either appearance.
+  `color`. The map can be hidden under **Surface layers**.
+- `deferLoad: true` with a catalog `radius` in kilometres loads the plates and
+  base map when the body is in view and large enough on screen. The radius
+  supplies the distant display marker. Physical rays report an unavailable
+  shape while the DSK is absent.
+- `refinement` supplies optional visual detail. Set its `url` to a Cartesian
+  3D Tiles tileset with body-fixed coordinates in metres, `frame` to the DSK's
+  body-fixed frame, and `sourceVersion` to the visual shape's product version.
+  Its `imagery` entries declare `id`, `name`, a geographic XYZ `url` template
+  with `{z}/{x}/{y}`, `attribution`, `maxLevel`, native `resolutionMeters`,
+  and `illumination` (`reflectance`, `baked`, or `unknown`). XYZ rows start
+  in the north, with two 256-pixel columns and one row at level zero.
+  Transparent pixels reveal lower layers in catalog order. The optional
+  `interiorRadiusMeters` is for horizon culling and must be verified to fit
+  entirely inside the closed visual mesh at every level of detail.
+  Visual depth uses the selected tiles. Physical rays remain tied to the DSK.
+  Refinement asset URLs resolve relative to the declaring catalog.
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 

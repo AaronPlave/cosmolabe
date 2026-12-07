@@ -2,6 +2,7 @@
 # Fetch the pinned Bennu and Ryugu shape and rotation kernels.
 # --maps rebuilds display textures (GDAL with WebP support).
 # --references downloads finer models for the geometry comparison.
+# --refinement builds Bennu's Cartesian 3D Tiles and both imagery pyramids.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,18 +47,37 @@ for i in "${!kernels[@]}"; do
   fi
 done
 
-if [[ "${1:-}" == --references ]]; then
+if [[ "${1:-}" == --references || "${1:-}" == --refinement ]]; then
   fetch_checked "$BASE/orex/orex_spice/spice_kernels/dsk/bennu_g_00880mm_alt_obj_0000n00000_v020.bds" \
     44c61fc119fe547c03cb05f8cf9cd1e274b0f1824fb40827433870dc62170fc3 "$CACHE/bennu-reference.bds"
   fetch_checked "$BASE/hyb2/hyb2_spice/spice_kernels/dsk/ryugu_shape_sfm_800k_v20200815.bds" \
     e69cf767e54a71e3d7c32b4926de345b3d57ade8d0e9d72ca6e71ee3d6c61ff8 "$CACHE/ryugu-reference.bds"
 fi
-if [[ "${1:-}" != --maps ]]; then exit 0; fi
+SVS='https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069'
+PTM='g_00880mm_alt_ptm_0000n00000_v020.glb'
+if [[ "${1:-}" == --references || "${1:-}" == --refinement ]]; then
+  fetch_checked "$SVS/$PTM" bd580d0d01ee7e93b25e0262b5c986cacb21ff240a8600158fa570c7d085b95f "$CACHE/$PTM"
+fi
+if [[ "${1:-}" == --references ]]; then
+  HIGH='bennu_OLA_v21_PTM_very-high.glb'
+  fetch_checked "$SVS/$HIGH" 3fb1ab134535ccba6aba92dc33331d6fd6f6a2785ca9f87e89c04f223cca92bb "$CACHE/$HIGH"
+fi
+if [[ "${1:-}" != --maps && "${1:-}" != --refinement ]]; then exit 0; fi
 
 fetch_checked 'https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069/Bennu_global_ShapeV20_GndControl_ROLOphase_ALBEDO_8bit_v6.tif' \
   71bfeecce5615a5602d16d176c4cc17cc2550b2dc8c7cdac1332dea8d9f3da36 "$CACHE/bennu-map.tif"
 fetch_checked 'https://data.darts.isas.jaxa.jp/pub/hayabusa2/map_product/05_ONC_Normal_Albedo_v-band/v-band_Normal_albedo_map.tif' \
   6ef3be520c09466c03e8bcb489eae0670b6a0615f35b3734d318f5b6a75eefa7 "$CACHE/ryugu-map.tif"
+
+if [[ "${1:-}" == --refinement ]]; then
+  PHOTO='Bennu_global_FB34_FB56_ShapeV28_GndControl_MinnaertPhase30_PAN_8bit.tif'
+  fetch_checked "$SVS/$PHOTO" 7bab2d349967ea0b31021f93c37411e4be48147cb8ad4c1612b9e7e1371445bd "$CACHE/$PHOTO"
+  OUTPUT="$ROOT/apps/viewer/test-catalogs/data/bennu-surface"
+  node "$ROOT/scripts/pack-irregular-mesh.mjs" "$CACHE/$PTM" "$OUTPUT"
+  python3 "$ROOT/scripts/pack-bennu-imagery.py" "$CACHE" "$OUTPUT"
+  cp "$ROOT/scripts/data-hosting/sources/bennu-surface.json" "$OUTPUT/surface-product.json"
+  exit 0
+fi
 
 # Bennu's native map extends slightly past the poles and wrap longitude.
 # Crop to ±pi*250 metres and ±pi*250/2 in the source projection. Both outputs

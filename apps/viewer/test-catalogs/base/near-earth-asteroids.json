@@ -66,6 +66,8 @@
       "rotationModel": { "type": "Spice", "bodyFrame": "RYUGU_FIXED" },
       "geometry": {
         "type": "Dsk",
+        "radius": 0.5,
+        "deferLoad": true,
         "source": "../kernels/near-earth-surfaces/ryugu_shape_sfm_200k_v20200815.bds.gz",
         "baseMap": "../textures/ryugu-normal-albedo.webp",
         "color": "#777777"
@@ -75,7 +77,7 @@
     },
     {
       "name": "Bennu",
-      "description": "OSIRIS-REx OLA v20 shape and OCAMS PolyCam v6 normal albedo, NASA and the OSIRIS-REx team. Unmapped areas show neutral relief.",
+      "description": "OSIRIS-REx OLA v20 relief with OCAMS PolyCam v6 normal albedo. At close range, the photographic mosaic fills gaps in the albedo where it has coverage. Physical queries use the pinned OLA v20 DSK.",
       "naifId": 2101955,
       "class": "asteroid",
       "center": "Sun",
@@ -93,8 +95,36 @@
       "rotationModel": { "type": "Spice", "bodyFrame": "IAU_BENNU" },
       "geometry": {
         "type": "Dsk",
+        "radius": 0.3,
+        "deferLoad": true,
         "source": "../kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz",
         "baseMap": "../textures/bennu-normal-albedo.webp",
+        "refinement": {
+          "url": "../data/bennu-surface/tileset.json",
+          "frame": "IAU_BENNU",
+          "sourceVersion": "OLA v20 PTM",
+          "interiorRadiusMeters": 210,
+          "imagery": [
+            {
+              "id": "dsk-photography",
+              "name": "PolyCam photographic mosaic",
+              "url": "../data/bennu-surface/photo/{z}/{x}/{y}.webp",
+              "attribution": "NASA/Goddard/University of Arizona, OSIRIS-REx",
+              "maxLevel": 6,
+              "resolutionMeters": 0.05,
+              "illumination": "baked"
+            },
+            {
+              "id": "dsk-basemap",
+              "name": "Normal albedo",
+              "url": "../data/bennu-surface/albedo/{z}/{x}/{y}.webp",
+              "attribution": "NASA and the OSIRIS-REx team, OCAMS v6",
+              "maxLevel": 6,
+              "resolutionMeters": 0.0625,
+              "illumination": "reflectance"
+            }
+          ]
+        },
         "color": "#777777"
       },
       "label": { "color": [0.5, 0.45, 0.4] },

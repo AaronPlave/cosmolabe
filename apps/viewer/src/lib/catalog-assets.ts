@@ -97,6 +97,10 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
         fix(node, 'source');
         fix(node, 'kernel');
         fix(node, 'baseMap');
+        if (isObj(node.refinement)) {
+          fix(node.refinement, 'url');
+          fixUrls(node.refinement.imagery);
+        }
         break;
       case 'Globe': {
         if (typeof node.baseMap === 'string') fix(node, 'baseMap');
