@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { vs, selectBody, getRenderer, flyToBody, etToUtcString } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
   import type { StateAvailability } from '@cosmolabe/core';
@@ -260,9 +260,10 @@
   }
 </script>
 
-{#if vs.selectedBodyName}
-  <InstrumentPanel key="info" title={vs.selectedBodyName} width={320} onClose={() => selectBody(null)}>
+{#if vs.bodyInfoOpen}
+  <InstrumentPanel key="info" title={vs.selectedBodyName ?? "Body Info"} width={320} onClose={closeBodyInfo}>
     {#snippet actions()}
+      {#if vs.selectedBodyName}
       <button
         class="flex h-7 w-7 items-center justify-center rounded text-text-muted transition-colors hover:text-text-primary"
         onclick={flyTo}
@@ -271,8 +272,12 @@
       >
         <Navigation size={13} />
       </button>
+      {/if}
     {/snippet}
 
+    {#if !vs.selectedBodyName}
+      <p class="text-xs text-text-muted">Select a body</p>
+    {:else}
     {#if bodyEntry?.classification}
       <div class="body-kind">{classificationLabel(bodyEntry.classification)}</div>
     {/if}
@@ -406,6 +411,7 @@
         {/if}
       </div>
     {/each}
+    {/if}
   </InstrumentPanel>
 {/if}
 
