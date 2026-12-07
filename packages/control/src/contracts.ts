@@ -226,9 +226,12 @@ export type SurfaceView = 'overhead' | 'oblique' | 'surface';
 /** Renderer-independent activity projection; all bounds are shared-clock ET. */
 export interface ScriptActivity {
   readonly enabled?: boolean;
+  readonly showInSummary?: boolean;
   readonly id: string; readonly name: string; readonly kind: string;
   readonly vehicle: string; readonly body: string;
   readonly mission?: string;
+  readonly group?: string;
+  readonly target?: string;
   /** The named place the catalog says the activity happened at (a flight's airfield, say); a name, not a link. */
   readonly site?: string;
   /**

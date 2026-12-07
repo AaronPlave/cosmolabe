@@ -1335,7 +1335,7 @@ export function selectEvent(event: GeometryEvent, anchor: 'start' | 'end' | 'mid
 export function selectEventForInspection(event: GeometryEvent) {
   if (event.trajectoryAnalysis && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return;
   setSelection(event);
-  highlightBodies(event.kind === 'mission-activity' ? [] : focusForEvent(event).bodies);
+  highlightBodies(event.kind === 'mission-activity' && !event.bodies.target ? [] : focusForEvent(event).bodies);
   syncEventResultsInScene();
   syncOccultationGeometryAtTime();
 }

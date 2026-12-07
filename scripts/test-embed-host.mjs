@@ -12,6 +12,7 @@
  *
  *   node scripts/test-embed-host.mjs
  */
+import { deepEqual } from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -406,6 +407,34 @@ try {
     const r = await inPage(() => ({ events: window.host.seen.activitySelect.slice(-1), time: window.host.seen.time.at(-1) }));
     assert(r.events.length && r.events[0].id && (await inPage(() => window.host.seen.activitySelect.length)) > n, JSON.stringify(r));
     assert(r.time.cause === 'viewer', `seek cause: ${JSON.stringify(r.time)}`);
+  });
+  await check('host activity targets and contextual references survive parsing and selection', async () => {
+    const result = await inPage(() => {
+      const { viewer, missionPlan } = window.host;
+      const [activity] = missionPlan();
+      const references = { objects: ['Relay', 'Ground station', 'Instrument'] };
+      const withTarget = { ...activity, id: 'with-target', references, target: 'Ground station' };
+      const withoutTarget = { ...activity, id: 'without-target', references };
+      try {
+        viewer.activities.replace('target-test', [withTarget, withoutTarget]);
+        const selected = [withTarget, withoutTarget].map(({ id }) => {
+          viewer.control.selectActivity(id);
+          const record = viewer.control.getSelectedActivity();
+          return { id: record.id, target: record.target ?? null, objects: record.references.objects };
+        });
+        return { selected, objects: references.objects };
+      } finally {
+        viewer.activities.replace('target-test', []);
+      }
+    });
+    const objects = ['Relay', 'Ground station', 'Instrument'];
+    deepEqual(result, {
+      objects,
+      selected: [
+        { id: 'with-target', target: 'Ground station', objects },
+        { id: 'without-target', target: null, objects },
+      ],
+    });
   });
   await check('replacing a host source never touches catalog records nor reselects a removed ID', async () => {
     const r = await inPage(() => {

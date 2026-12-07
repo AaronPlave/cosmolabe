@@ -58,6 +58,7 @@ export interface LabelDeviceViewport {
 
 interface LabelEntry {
   sprite: THREE.Sprite;
+  requestedVisible: boolean;
   bodyMesh: BodyMesh;
   priority: number;
   // Device-pixel ratio this entry's canvas texture was rasterized for. The
@@ -183,6 +184,7 @@ export class LabelManager {
       sizeAttenuation: false,
     });
     const sprite = new THREE.Sprite(material);
+    sprite.visible = this._globalVisible;
 
     // Placeholder scale — update() rewrites this every frame with the formula
     // that maps fontSize px to NDC for the current viewport + FOV.
@@ -196,6 +198,7 @@ export class LabelManager {
 
     this.labels.set(name, {
       sprite,
+      requestedVisible: true,
       bodyMesh,
       priority: priorityFor(bodyMesh.body),
       texPixelRatio: this._pixelRatio,
@@ -220,12 +223,20 @@ export class LabelManager {
     });
   }
 
-  setLabelVisible(name: string, visible: boolean): void {
+  /**
+   * Show or hide one label. A label the catalog hid at load was never created,
+   * so showing it creates it from `bodyMesh` when one is given.
+   */
+  setLabelVisible(name: string, visible: boolean, bodyMesh?: BodyMesh): void {
+    if (visible && !this.labels.has(name) && bodyMesh) this.addLabel(bodyMesh);
     const entry = this.labels.get(name);
-    if (entry) entry.sprite.visible = visible && this._globalVisible;
+    if (entry) {
+      entry.requestedVisible = visible;
+      entry.sprite.visible = visible && this._globalVisible;
+    }
   }
 
-  /** The show/hide choice for one object's label; null when it has none. */
+  /** A label's visibility after the global switch; null when it has none. */
   isLabelVisible(name: string): boolean | null {
     const entry = this.labels.get(name);
     return entry ? entry.sprite.visible : null;
@@ -281,7 +292,7 @@ export class LabelManager {
   setAllVisible(visible: boolean): void {
     this._globalVisible = visible;
     for (const entry of this.labels.values()) {
-      entry.sprite.visible = visible;
+      entry.sprite.visible = visible && entry.requestedVisible;
     }
   }
 
