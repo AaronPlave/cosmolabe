@@ -42,6 +42,13 @@ async function openScene(page) {
   });
 }
 
+function waitForBennuTiles(page) {
+  return page.waitForFunction(() => {
+    const tiles = window.renderer?.getBodyMesh('Bennu')?.dskTiles?.tiles;
+    return tiles?.visibleTiles.size > 1 && !tiles.stats.queued && !tiles.stats.downloading && !tiles.stats.parsing;
+  });
+}
+
 async function pointAt(page, target, lon, lat, range) {
   await page.evaluate(({ target, lon, lat, range }) => {
     if (window.__asteroidName !== target) {
@@ -151,10 +158,7 @@ try {
   assert.equal(requests.size, 0, 'the solar system starts without asteroid shapes, imagery or tilesets');
 
   await pointAt(page, 'Bennu', 25.36, -23.46, 1);
-  await page.waitForFunction(() => {
-    const tiles = window.renderer?.getBodyMesh('Bennu')?.dskTiles?.tiles;
-    return tiles?.visibleTiles.size > 1 && !tiles.stats.queued && !tiles.stats.downloading && !tiles.stats.parsing;
-  });
+  await waitForBennuTiles(page);
   const bennu = await sample(page, 'Bennu');
   assert.equal(bennu.frame, 'IAU_BENNU');
   assert.equal(bennu.plates, 196608);
@@ -209,6 +213,7 @@ try {
   await page.waitForFunction(`(${displayedAlbedoLevel.toString()})() >= ${minimumLevel}`, null, { timeout: 60000 });
   console.log('Bennu shared direction refinement', { orbitalLevel, closeLevel: await page.evaluate(displayedAlbedoLevel) });
   if (captures) {
+    await waitForBennuTiles(page);
     await capture(page, 'bennu-close-albedo');
     await albedo.uncheck();
     await capture(page, 'bennu-close-photography');

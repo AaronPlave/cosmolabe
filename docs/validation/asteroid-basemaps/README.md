@@ -130,6 +130,8 @@ and readback. Nightingale at 3 m radial clearance drew level 5 at the center
 (9.6 cm nominal map grid), with a 6 cm visual-to-DSK ray offset, roughly
 62–80 MiB in the tile cache and about 20 ms render and readback. A zoom from
 orbit toward 59.017°E, 29.405°S replaced level 3 with level 6 at the center.
+In the 1408 × 1050 capture of that direction, the selected level-6 patch
+composed to about 8 cm per texel at the 250 m map reference radius.
 The complete path, including fast moves across Bennu and a visit to Ryugu,
 transferred 46–49 MB of asteroid assets in two runs. After returning to the
 distant view, the asteroid tiles and DSK were released. The 128 MiB tile
