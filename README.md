@@ -77,7 +77,7 @@ Browse the [12 public experiences](apps/viewer/test-catalogs/index.json),
 
 ## Gallery
 
-| **Europa Clipper flyby** | **Cassini’s Saturn tour** |
+| **Europa Clipper flyby** (archival still, illustrative pointing) | **Cassini’s Saturn tour** |
 | --- | --- |
 | [![Europa Clipper’s illustrative EIS NAC field of view toward Europa, with Jupiter beyond](docs/img/mission-clipper.jpg)](docs/img/mission-clipper.jpg) | [![Cassini and moon orbit arcs around Saturn and its shadowed rings](docs/img/gallery/cassini-saturn-tour.webp)](docs/img/gallery/cassini-saturn-tour.webp) |
 | **Shadows at Shackleton** | **Lunar south-pole temperatures** |
