@@ -4622,7 +4622,13 @@ export class UniverseRenderer {
             'reading a DSK needs a SPICE engine, and this scene has none',
           );
         } else {
-          this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
+          const baseMap = body.geometryData.baseMap;
+          const resolveTexture = this.options.textureResolver ?? this.options.modelResolver;
+          const textureUrl = typeof baseMap === 'string' ? resolveTexture?.(baseMap) : undefined;
+          if (typeof baseMap === 'string' && !textureUrl) {
+            this.assets.fail({ kind: 'texture', owner: body.name, role: 'baseMap', url: baseMap }, 'DSK base map did not resolve to a URL');
+          }
+          this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source, textureUrl));
         }
       }
 

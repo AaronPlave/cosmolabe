@@ -14,6 +14,10 @@
   });
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
+  let dskBaseMap = $derived.by(() => {
+    void vs.frameTick;
+    return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.dskBaseMapVisible ?? null : null;
+  });
 
   let surfaceProvenance = $derived.by(() => {
     void vs.frameTick;
@@ -387,6 +391,15 @@
     {/if}
 
     <ImageryLayersSection />
+
+    {#if dskBaseMap !== null}
+      <label class="ui-data-row mt-2 pt-2 border-t border-border">
+        <span class="ui-label">Surface basemap</span>
+        <input type="checkbox" checked={dskBaseMap} onchange={(event) => {
+          if (vs.selectedBodyName) getRenderer()?.getBodyMesh(vs.selectedBodyName)?.setDskBaseMapVisible(event.currentTarget.checked);
+        }} />
+      </label>
+    {/if}
 
     {#key vs.selectedBodyName}
       <SurfaceAppearanceControls bodyName={vs.selectedBodyName} />

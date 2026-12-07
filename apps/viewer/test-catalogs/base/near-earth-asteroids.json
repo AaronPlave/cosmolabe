@@ -2,6 +2,11 @@
   "name": "Near-Earth Asteroids",
   "version": "1.0",
   "require": ["sun.json"],
+  "spiceKernels": [
+    "../kernels/near-earth-surfaces/bennu_v16.tpc",
+    "../kernels/near-earth-surfaces/hyb2_ryugu_v01.tf",
+    "../kernels/near-earth-surfaces/ryugu_v10.tpc"
+  ],
   "items": [
     {
       "name": "Eros",
@@ -43,6 +48,8 @@
     },
     {
       "name": "Ryugu",
+      "description": "Hayabusa2 SfM shape and JLPEDA ONC-T 550 nm normal albedo, ISAS/JAXA. The display map is contrast-scaled. Unmapped areas show neutral relief.",
+      "naifId": 2162173,
       "class": "asteroid",
       "center": "Sun",
       "trajectoryFrame": "EclipticJ2000",
@@ -56,12 +63,20 @@
         "meanAnomaly": 339.52,
         "epoch": "2000-01-01T12:00:00Z"
       },
-      "geometry": { "type": "Globe", "radius": 0.432 },
+      "rotationModel": { "type": "Spice", "bodyFrame": "RYUGU_FIXED" },
+      "geometry": {
+        "type": "Dsk",
+        "source": "../kernels/near-earth-surfaces/ryugu_shape_sfm_200k_v20200815.bds.gz",
+        "baseMap": "../textures/ryugu-normal-albedo.webp",
+        "color": "#777777"
+      },
       "label": { "color": [0.55, 0.5, 0.45] },
       "trajectoryPlot": { "color": "#776666", "duration": "1.30y", "fade": 0.4, "visible": true }
     },
     {
       "name": "Bennu",
+      "description": "OSIRIS-REx OLA v20 shape and OCAMS PolyCam v6 normal albedo, NASA and the OSIRIS-REx team. Unmapped areas show neutral relief.",
+      "naifId": 2101955,
       "class": "asteroid",
       "center": "Sun",
       "trajectoryFrame": "EclipticJ2000",
@@ -75,7 +90,13 @@
         "meanAnomaly": 101.70,
         "epoch": "2000-01-01T12:00:00Z"
       },
-      "geometry": { "type": "Globe", "radius": 0.245 },
+      "rotationModel": { "type": "Spice", "bodyFrame": "IAU_BENNU" },
+      "geometry": {
+        "type": "Dsk",
+        "source": "../kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz",
+        "baseMap": "../textures/bennu-normal-albedo.webp",
+        "color": "#777777"
+      },
       "label": { "color": [0.5, 0.45, 0.4] },
       "trajectoryPlot": { "color": "#665544", "duration": "1.20y", "fade": 0.4, "visible": true }
     }

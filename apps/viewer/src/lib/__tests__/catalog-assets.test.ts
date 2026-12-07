@@ -65,7 +65,7 @@ describe('absolutizeCatalogAssets', () => {
         },
         {
           name: 'Comet',
-          geometry: { type: 'Dsk', source: '../shapes/comet.bds' },
+          geometry: { type: 'Dsk', source: '../shapes/comet.bds', baseMap: '../textures/comet.webp' },
         },
         {
           // Cosmographia's spelling, inside a TimeSwitched sequence.
@@ -103,6 +103,7 @@ describe('absolutizeCatalogAssets', () => {
     expect(planet.geometry.surfaceTiles[0].url).toBe('https://mission.example/catalogs/scenes/site/tileset.json');
     expect(planet.items[0].geometry.texture).toBe('https://mission.example/catalogs/textures/rings.png');
     expect(comet.geometry.source).toBe('https://mission.example/catalogs/shapes/comet.bds');
+    expect(comet.geometry.baseMap).toBe('https://mission.example/catalogs/textures/comet.webp');
     expect(orbiter.geometry.sequence[0].geometry.kernel).toBe('https://mission.example/catalogs/shapes/bus.bds');
     expect(tiled.geometry.baseMap.template).toBe('https://mission.example/catalogs/scenes/tex/t_%level_%column_%row.dds');
     expect(imaged.geometry.imagery.map((i: any) => i.url)).toEqual([
@@ -151,7 +152,10 @@ describe('the repository catalogs', () => {
       const o = node as Record<string, unknown>;
       const take = (v: unknown) => typeof v === 'string' && out.push(v);
       if (o.type === 'Mesh' || o.type === 'Dsk') take(o.source);
-      if (typeof o.type === 'string' && o.type.toUpperCase() === 'DSK') take(o.kernel);
+      if (typeof o.type === 'string' && o.type.toUpperCase() === 'DSK') {
+        take(o.kernel);
+        take(o.baseMap);
+      }
       if (o.type === 'Globe') ['baseMap', 'normalMap', 'displacementMap', 'bumpMap'].forEach((k) => take(o[k]));
       if (o.type === 'Rings') take(o.texture);
       Object.values(o).forEach((v) => assetUrls(v, out));

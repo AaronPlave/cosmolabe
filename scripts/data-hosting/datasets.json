@@ -58,6 +58,16 @@
       ],
       "build": "2026-10-02"
     },
+    "kernels/near-earth-surfaces": {
+      "kind": "kernels",
+      "name": "near-earth-surfaces",
+      "localDir": "apps/viewer/test-catalogs/kernels/near-earth-surfaces",
+      "catalogPrefix": "kernels/near-earth-surfaces/",
+      "fetchScripts": [
+        "scripts/fetch-near-earth-surfaces.sh"
+      ],
+      "build": "423-baseline-v1"
+    },
     "kernels/cassini": {
       "kind": "kernels",
       "name": "cassini",

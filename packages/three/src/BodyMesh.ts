@@ -44,6 +44,7 @@ import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
+import { injectDskBaseMap } from './DskBaseMap.js';
 
 const DEFAULT_BODY_COLORS: Record<string, number> = {
   star: 0xffdd44,
@@ -132,6 +133,17 @@ export class BodyMesh extends THREE.Object3D {
   private terrainManager: TerrainManager | null = null;
   private runtimeGlobe = false;
   private disposed = false;
+  private readonly dskBaseMapEnabled = { value: 1 };
+  private dskBaseMapLoaded = false;
+
+  /** Null until a registered map is available for this shape. */
+  get dskBaseMapVisible(): boolean | null {
+    return this.dskBaseMapLoaded ? this.dskBaseMapEnabled.value === 1 : null;
+  }
+
+  setDskBaseMapVisible(visible: boolean): void {
+    this.dskBaseMapEnabled.value = visible ? 1 : 0;
+  }
   private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
   private lightingMode: LightingMode = 'natural';
@@ -498,7 +510,7 @@ export class BodyMesh extends THREE.Object3D {
    * does; a mismatch is reported rather than silently drawn in the wrong
    * orientation.
    */
-  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string): Promise<void> {
+  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string, baseMapUrl?: string): Promise<void> {
     if (this.loadedModel) return;
     this.loadedModel = true;
     const load = this.buildDskObject(url, provider, sourcePath, this.body.geometryData ?? {});
@@ -510,7 +522,31 @@ export class BodyMesh extends THREE.Object3D {
       console.warn(`[Cosmolabe] Failed to load DSK for ${this.body.name}: ${e instanceof Error ? e.message : e}`);
       return;
     }
+    if (this.disposed) {
+      this.disposeModel(object);
+      return;
+    }
     this.installModel(object, scaleFactor, true);
+    if (baseMapUrl) {
+      try {
+        const texture = await this.trackTexture('baseMap', baseMapUrl);
+        if (this.disposed) {
+          texture.dispose();
+          return;
+        }
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.wrapS = THREE.RepeatWrapping;
+        // Source rasters start at the north pole and run south in image rows.
+        texture.flipY = false;
+        texture.needsUpdate = true;
+        const material = (object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material;
+        material.map = texture;
+        this.dskBaseMapLoaded = true;
+        this.applyModelShaders(object, true);
+      } catch (e) {
+        console.warn(`[Cosmolabe] Failed to load DSK base map for ${this.body.name}:`, e);
+      }
+    }
   }
 
   /** Fetch, read and mesh one DSK; `geo` is the geometry spec it came from (for `color`). */
@@ -737,7 +773,9 @@ export class BodyMesh extends THREE.Object3D {
       const dskSurface = child.userData.dskSurface === true;
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       for (const mat of mats) {
+        const dskBaseMap = dskSurface && mat instanceof THREE.MeshStandardMaterial && mat.map;
         mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
+          if (dskBaseMap) injectDskBaseMap(shader, this.dskBaseMapEnabled);
           if (!dskSurface) {
             shader.vertexShader = shader.vertexShader
               .replace('#include <logdepthbuf_pars_vertex>', '')
@@ -750,7 +788,7 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}`;
+        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}`;
         if (recompile) mat.needsUpdate = true;
       }
     });
@@ -2445,18 +2483,19 @@ export class BodyMesh extends THREE.Object3D {
       (this.axesHelper.material as THREE.Material).dispose();
     }
     this.graticule?.dispose();
-    if (this.modelContainer) {
-      this.modelContainer.traverse((child) => {
-        if (isMesh(child)) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) {
-            child.material.forEach(m => m.dispose());
-          } else {
-            child.material.dispose();
-          }
-        }
-      });
-    }
+    if (this.modelContainer) this.disposeModel(this.modelContainer);
+  }
+
+  private disposeModel(object: THREE.Object3D): void {
+    object.traverse((child) => {
+      if (!isMesh(child)) return;
+      child.geometry.dispose();
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        if (child.userData.dskSurface && material instanceof THREE.MeshStandardMaterial) material.map?.dispose();
+        material.dispose();
+      }
+    });
   }
 }
 
