@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InterpolatedStatesTrajectory, Universe, builtinCatalogs } from '@cosmolabe/core';
 import type { Encounter } from '../hero';
-const canonicalSaturn = builtinCatalogs.saturn;
+const canonicalJupiter = builtinCatalogs.jupiter;
 
 const encounter: Encounter & Record<string, any> = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../../public/hero/encounter.json', import.meta.url)), 'utf8'),
@@ -19,44 +19,46 @@ vi.mock('@cosmolabe/three', async (importOriginal) => {
       controls: { enabled: true, target: new THREE.Vector3() },
       keyboard: { enabled: true }, track: vi.fn(),
     };
-    start = vi.fn(); stop = vi.fn(); dispose = vi.fn(); resize = vi.fn(); renderFrame = vi.fn();
+    start = vi.fn(() => this.timeController.play());
+    stop = vi.fn(() => this.timeController.pause());
+    dispose = vi.fn(() => this.timeController.dispose());
+    resize = vi.fn();
+    renderFrame = vi.fn(() => this.timeController.et);
     plugins: any[] = [];
     use = vi.fn((plugin: any) => this.plugins.push(plugin));
     getBodyMesh = vi.fn(() => ({}));
     assets!: (summary?: unknown) => void;
     waitForInitialAssets = vi.fn(() => new Promise<unknown>((resolve) => (this.assets = resolve)));
-    listeners: ((et: number) => void)[] = [];
-    timeController = {
-      et: 0, rate: 0,
-      setTime: (et: number) => {
-        this.timeController.et = et;
-        this.universe.setTime(et);
-        for (const listener of this.listeners) listener(et);
-      },
-      setRate: (rate: number) => { this.timeController.rate = rate; },
-      onTimeChange: (listener: (et: number) => void) => {
-        this.listeners.push(listener);
-        return () => { this.listeners = this.listeners.filter((l) => l !== listener); };
-      },
-    };
-    constructor(public canvas: HTMLCanvasElement, public universe: Universe) { instances.push(this); }
+    timeController = new actual.TimeController();
+    constructor(public canvas: HTMLCanvasElement, public universe: Universe) {
+      this.timeController.onTimeChange((et) => universe.setTime(et));
+      instances.push(this);
+    }
   }
   return { ...actual, UniverseRenderer: Renderer };
 });
 import { resizeHero, setHeroPaused, startHero, stopHero } from '../hero';
 
 let doc: EventTarget & { hidden: boolean };
-let reduce = false;
+let motion: EventTarget & { matches: boolean };
+let frames: Map<number, FrameRequestCallback>;
+let nextFrame: number;
 const fetchMock = vi.fn();
 beforeEach(() => {
   instances.length = 0;
-  reduce = false;
+  motion = Object.assign(new EventTarget(), { matches: false });
+  frames = new Map();
+  nextFrame = 0;
   doc = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', { innerWidth: 1440, innerHeight: 900 });
   vi.stubGlobal('location', { href: 'https://viewer.example/' });
-  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { cb(); return 1; });
-  vi.stubGlobal('matchMedia', () => ({ matches: reduce, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    frames.set(++nextFrame, cb);
+    return nextFrame;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
+  vi.stubGlobal('matchMedia', () => motion);
   fetchMock.mockReset();
   fetchMock.mockImplementation(async () => ({ ok: true, json: async () => structuredClone(encounter) }));
   vi.stubGlobal('fetch', fetchMock);
@@ -64,6 +66,9 @@ beforeEach(() => {
 afterEach(() => { stopHero(); setHeroPaused(false); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const canvas = () => ({ style: {} }) as unknown as HTMLCanvasElement;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+function drawFrame() {
+  for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(performance.now());
+}
 
 /** Start the hero and wait for its renderer (not its assets). */
 async function started(ready = vi.fn()) {
@@ -79,31 +84,30 @@ const trajectory = (name: string) => new InterpolatedStatesTrajectory(
 describe('Home flyby asset', () => {
   it('covers the played window for every body, with the poster frame inside it', () => {
     const { start, end } = encounter.window;
-    expect(end - start).toBeGreaterThan(40 * 60);
-    expect(encounter.shot.posterEt).toBeGreaterThan(start);
-    expect(encounter.shot.posterEt).toBeLessThan(end);
+    expect(end - start).toBe(160);
+    expect(encounter.shot.posterEt).toBe(start);
     for (const body of Object.values(encounter.bodies)) {
       expect(body.samples[0][0]).toBeLessThanOrEqual(start);
       expect(body.samples[body.samples.length - 1][0]).toBeGreaterThanOrEqual(end);
     }
-    expect(encounter.source.kind).toBe('reconstructed');
-    expect(encounter.interpolation.maxErrorStoredKm).toBeLessThan(0.01);
+    expect(encounter.source.kind).toBe('predicted');
+    expect(encounter.interpolation.maxErrorStoredKm).toBeLessThan(0.00001);
   });
 
   it('reproduces the SPICE ranges and apparent sizes it records, through the viewer interpolator', () => {
-    const cassini = trajectory('Cassini');
-    const dione = trajectory('Dione');
+    const clipper = trajectory('Europa Clipper');
+    const europa = trajectory('Europa');
     for (const at of ['start', 'end'] as const) {
       const et = encounter.window[at];
-      const c = cassini.stateAt(et).position;
-      const d = dione.stateAt(et).position;
-      const toDione = Math.hypot(d[0] - c[0], d[1] - c[1], d[2] - c[2]);
-      const toSaturn = Math.hypot(...c);
+      const c = clipper.stateAt(et).position;
+      const e = europa.stateAt(et).position;
+      const toEuropa = Math.hypot(e[0] - c[0], e[1] - c[1], e[2] - c[2]);
+      const toJupiter = Math.hypot(...c);
       const recorded = encounter.geometry[at];
-      expect(toDione).toBeCloseTo(recorded.Dione.rangeKm, 0);
-      expect(toSaturn).toBeCloseTo(recorded.Saturn.rangeKm, 0);
-      // Dione's true size (the library's 562 km) as seen from Cassini.
-      expect(Math.asin(562 / toDione) * 180 / Math.PI).toBeCloseTo(recorded.Dione.radiusDeg, 1);
+      expect(toEuropa).toBeCloseTo(recorded.Europa.rangeKm, 0);
+      expect(toJupiter).toBeCloseTo(recorded.Jupiter.rangeKm, 0);
+      // Europa's true size (the library's 1560.8 km) as seen from Clipper.
+      expect(Math.asin(1560.8 / toEuropa) * 180 / Math.PI).toBeCloseTo(recorded.Europa.radiusDeg, 1);
     }
   });
 });
@@ -114,28 +118,25 @@ describe('Home hero', () => {
     const asset = (name: string) => new URL(`${import.meta.env.BASE_URL}hero/${name}`, location.href).href;
     expect(fetchMock).toHaveBeenCalledWith(asset('encounter.json'));
     const universe = hero.universe as Universe;
-    expect(universe.getBody('Saturn')?.geometryData?.baseMap).toBe(asset('saturn.jpg'));
-    expect(universe.getBody('Saturn Rings')?.geometryData?.texture).toBe(asset('saturn-rings.png'));
-    expect(universe.getBody('Dione')?.geometryData?.baseMap).toBe(asset('dione-2048.jpg'));
-    expect(universe.getBody('Tethys')?.geometryData?.baseMap).toBe(asset('tethys-512.jpg'));
-    // Omitted moons are not invented.
-    for (const name of Object.keys(encounter.omitted)) expect(universe.getBody(name)).toBeUndefined();
+    expect(universe.getBody('Jupiter')?.geometryData?.baseMap).toBe(asset('jupiter-1024.jpg'));
+    expect(universe.getBody('Europa')?.geometryData?.baseMap).toBe(asset('europa-2048.jpg'));
+    expect(universe.getBody('Io')?.geometryData?.baseMap).toBe(asset('io-256.jpg'));
   });
 
-  it('places bodies where the asset puts them and shares canonical Saturn orientation', async () => {
+  it('places bodies where the asset puts them and shares canonical Jupiter orientation', async () => {
     const hero = await started();
-    const et = encounter.window.start + 600;
-    const dione = hero.universe.getBody('Dione').stateAt(et).position;
-    expect(dione).toEqual(trajectory('Dione').stateAt(et).position);
+    const et = (encounter.window.start + encounter.window.end) / 2;
+    const europa = hero.universe.getBody('Europa').stateAt(et).position;
+    expect(europa).toEqual(trajectory('Europa').stateAt(et).position);
     const ordinary = new Universe();
-    ordinary.loadCatalog(canonicalSaturn as never);
-    expect(hero.universe.bodyToWorldQuat('Saturn', et)).toEqual(ordinary.bodyToWorldQuat('Saturn', et));
+    ordinary.loadCatalog(canonicalJupiter as never);
+    expect(hero.universe.bodyToWorldQuat('Jupiter', et)).toEqual(ordinary.bodyToWorldQuat('Jupiter', et));
     expect(hero.cameraController.controls.enabled).toBe(false);
     expect(hero.cameraController.keyboard.enabled).toBe(false);
     ordinary.dispose();
   });
 
-  it('puts the camera at Cassini, looking one fixed inertial way, every frame', async () => {
+  it('puts the camera at Clipper, looking one fixed inertial way, every frame', async () => {
     const hero = await started();
     const plugin = hero.plugins.find((p: any) => p.name === 'home-shot-camera');
     const look = (et: number) => {
@@ -145,10 +146,10 @@ describe('Home hero', () => {
     };
     const { start, end } = encounter.window;
     for (const et of [start, (start + end) / 2, end]) {
-      const c = trajectory('Cassini').stateAt(et).position;
-      const d = trajectory('Dione').stateAt(et).position;
+      const c = trajectory('Europa Clipper').stateAt(et).position;
+      const d = trajectory('Europa').stateAt(et).position;
       const { pos } = look(et);
-      // Scene origin is Dione: the camera is Cassini relative to it, at 1e-6 scale.
+      // Scene origin is Europa: the camera is Clipper relative to it, at 1e-6 scale.
       expect(pos.x).toBeCloseTo((c[0] - d[0]) * 1e-6, 9);
       expect(pos.y).toBeCloseTo((c[1] - d[1]) * 1e-6, 9);
       expect(pos.z).toBeCloseTo((c[2] - d[2]) * 1e-6, 9);
@@ -164,22 +165,27 @@ describe('Home hero', () => {
     hero.assets();
     await flush();
     expect(hero.timeController.rate).toBe(encounter.shot.rate);
-    expect(ready).toHaveBeenCalledWith({ title: encounter.title });
+    expect(ready).toHaveBeenCalledOnce();
   });
 
-  it('fades out at the end of the pass and restarts it, without a new renderer', async () => {
+  it('clamps an oversized animation step and restarts the clock after the fade', async () => {
     const hero = await started();
     hero.assets();
     await flush();
-    vi.useFakeTimers();
-    hero.timeController.setTime(encounter.window.end - 1);
-    expect(hero.canvas.style.opacity).toBeUndefined();
-    hero.timeController.setTime(encounter.window.end);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    // Reset the wall-time baseline, then simulate a tab or main thread stall.
+    hero.timeController.pause();
+    hero.timeController.play();
+    vi.advanceTimersByTime(120_000);
+    drawFrame();
+    expect(hero.timeController.et).toBe(encounter.window.end);
+    expect(hero.timeController.playing).toBe(false);
     expect(hero.canvas.style.opacity).toBe('0');
     expect(hero.timeController.rate).toBe(0);
     vi.advanceTimersByTime(1200);
     expect(hero.timeController.et).toBe(encounter.window.start);
     expect(hero.timeController.rate).toBe(encounter.shot.rate);
+    expect(hero.timeController.playing).toBe(true);
     expect(hero.canvas.style.opacity).toBe('');
     expect(instances).toHaveLength(1);
     stopHero();
@@ -187,15 +193,58 @@ describe('Home hero', () => {
   });
 
   it('shows the poster frame, still, when motion is reduced', async () => {
-    reduce = true;
+    motion.matches = true;
     const hero = await started();
     expect(hero.timeController.et).toBe(encounter.shot.posterEt);
     hero.assets();
     await flush();
+    drawFrame();
     expect(hero.timeController.rate).toBe(0);
     expect(hero.stop).toHaveBeenCalled();
     expect(hero.renderFrame).toHaveBeenCalled();
   });
+
+  it.each(['pause', 'reduced motion', 'hidden', 'disposed'] as const)(
+    'settles an in-progress fade when %s takes precedence',
+    async (interruption) => {
+      const hero = await started();
+      hero.assets();
+      await flush();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      hero.timeController.setTime(encounter.window.end);
+      expect(hero.canvas.style.opacity).toBe('0');
+      let stillEt = encounter.window.end;
+      if (interruption === 'pause') setHeroPaused(true);
+      if (interruption === 'reduced motion') {
+        motion.matches = true;
+        motion.dispatchEvent(new Event('change'));
+        stillEt = encounter.shot.posterEt;
+      }
+      if (interruption === 'hidden') {
+        doc.hidden = true;
+        doc.dispatchEvent(new Event('visibilitychange'));
+      }
+      if (interruption === 'disposed') stopHero();
+      vi.advanceTimersByTime(2400);
+      drawFrame();
+      expect(hero.canvas.style.opacity).toBe('');
+      expect(hero.canvas.style.transition).toBe('');
+      expect(hero.timeController.et).toBe(stillEt);
+      if (interruption === 'pause' || interruption === 'reduced motion') {
+        expect(hero.renderFrame).toHaveLastReturnedWith(stillEt);
+        expect(hero.timeController.playing).toBe(false);
+      } else {
+        expect(hero.renderFrame).not.toHaveBeenCalled();
+      }
+      if (interruption === 'hidden') {
+        doc.hidden = false;
+        doc.dispatchEvent(new Event('visibilitychange'));
+        vi.advanceTimersByTime(1200);
+        expect(hero.timeController.et).toBe(encounter.window.start);
+        expect(hero.timeController.playing).toBe(true);
+      }
+    },
+  );
 
   it('pauses and resumes on request', async () => {
     const hero = await started();
@@ -274,7 +323,7 @@ describe('Home hero', () => {
     fresh.startHero(canvas(), ready);
     await flush();
     const hero = instances[0];
-    hero.assets({ failures: [{ url: 'dione-2048.jpg' }], timedOut: false });
+    hero.assets({ failures: [{ url: 'europa-2048.jpg' }], timedOut: false });
     await flush();
     expect(ready).not.toHaveBeenCalled();
     expect(hero.dispose).toHaveBeenCalledOnce();

@@ -1,122 +1,69 @@
 /**
- * The home screen's backdrop (issues #94, #421): the view from Cassini as it
- * closes on Dione on 17 August 2015, its last close flyby of the moon, drawn by
- * the real renderer on the viewer's own canvas while no catalog is up.
+ * The home screen's presentation-only backdrop (#94, #421) uses the shared
+ * canvas and ordinary renderer. It never loads a viewer catalog or changes
+ * viewer state. The loader takes the canvas as soon as a real scene loads.
  *
- * Real, not staged. Where everything is comes from the reconstructed Cassini
- * SPK, cut offline into a small sampled ephemeris (`hero/encounter.json`,
- * scripts/build-home-encounter.py, docs/home-encounter.md): Saturn about the
- * Sun, the moons and Cassini about Saturn, interpolated by the ordinary
- * `InterpolatedStates` trajectory. The camera sits where Cassini was, at the
- * same simulation time, so every bit of motion is the spacecraft's own:
- * Dione slides off the face of Saturn and swells as Cassini closes in, Saturn
- * and Tethys barely move, and the stars do not move at all. Bodies are at their
- * true sizes (minBodyPixels 0), lit by the actual Sun, with the renderer's
- * normal materials, ring shadows and atmosphere.
- *
- * The pointing is authored, not Cassini's attitude: one fixed inertial
- * direction for the whole pass (a spacecraft holding still while it falls past
- * the moon), with no roll beyond Saturn's north up. The asset carries it, so
- * the shot and the geometry it was chosen for travel together.
- *
- * Presentation only. It is not a catalog load: nothing here goes through the
- * loader, touches viewer state, the URL or the window title, or binds the
- * renderer the UI drives, so the home screen above it still means "no scene".
- * Its camera takes no input — pointer and keyboard controls are switched off
- * (the keyboard ones listen on the window, so this matters even with the home
- * screen covering the canvas).
- *
- * Cheap on purpose: no SPICE or WASM, a ~25 KB ephemeris, about 0.5 MB of
- * texture and the star catalog every scene already loads. The loader stops it
- * before a real scene takes the canvas (`initScene`), and the app stops it as
- * soon as a load begins, so the two never render at once.
+ * The observer follows Europa Clipper's predicted trajectory through the
+ * December 2031 Europa flyby. The asset contains offline-sampled SPICE states
+ * and a fixed, authored pointing. See docs/home-encounter.md for provenance.
  */
 import * as THREE from 'three';
 import { InterpolatedStatesTrajectory, Universe, builtinCatalogs } from '@cosmolabe/core';
 import { UniverseRenderer, type RendererPlugin } from '@cosmolabe/three';
 
 const SCALE = 1e-6;
-const canonicalSaturn = builtinCatalogs.saturn.items![0];
-const canonicalMoons = builtinCatalogs.saturnMajorMoons.items!;
+const FADE_SECONDS = 1.2;
 
-/** One sampled state: `[et, x, y, z, vx, vy, vz]` (TDB s, km, km/s, ECLIPJ2000). */
+/** TDB seconds past J2000, then ECLIPJ2000 position (km) and velocity (km/s). */
 type Sample = [number, number, number, number, number, number, number];
+type Vector = [number, number, number];
 
-/** The asset scripts/build-home-encounter.py writes (only the parts used here). */
+interface BodySamples {
+  samples: Sample[];
+  texture?: string;
+}
+
 export interface Encounter {
-  /** The one line of caption the home screen may show. */
-  title: string;
-  /** The moon Cassini is flying past. */
-  target: string;
-  closestApproach: { et: number; utc: string };
-  /** The stretch the backdrop plays, in ET. */
   window: { start: number; end: number };
-  bodies: Record<string, { center: string; samples: Sample[]; texture?: string }>;
-  shot: Shot;
+  bodies: Record<string, BodySamples>;
+  shot: {
+    direction: Vector;
+    up: Vector;
+    fovDeg: number;
+    rate: number;
+    posterEt: number;
+  };
 }
 
-/** The authored part: how the camera looks and how the clock runs. */
-interface Shot {
-  /** Look direction: from Cassini's line of sight to Saturn's centre at the
-   *  window's start, turned this far right (yaw) and up (pitch), in degrees,
-   *  in a frame with Saturn's north up. Fixed in inertial space thereafter. */
-  yawDeg: number;
-  pitchDeg: number;
-  /** Turn of the picture about the look direction, degrees (0: Saturn's north up). */
-  rollDeg: number;
-  /** Vertical field of view, degrees, at zoom 1. */
-  fovDeg: number;
-  /** Simulated seconds per real second. */
-  rate: number;
-  /** The frame shown when motion is reduced, as ET. */
-  posterEt: number;
-}
-
-/** What the home screen is told once the backdrop has drawn. */
-export interface HeroInfo {
-  title: string;
-}
-
-/** Where the look direction lands, as a fraction of the viewport, and the zoom, for each shape of it. */
+/** Where the look direction lands in the viewport and how tightly it is cropped. */
 function framing(width: number, height: number): { x: number; y: number; zoom: number } {
   const aspect = width / height;
-  // A phone: the planet's corner above the title, the moon falling behind the copy.
-  if (aspect < 0.8) return { x: 0.62, y: 0.17, zoom: 0.5 };
-  // Tablets and narrow windows.
-  if (aspect < 1.45) return { x: 0.74, y: 0.36, zoom: 0.8 };
-  // A small landscape window: the copy column takes more of it, so the planet
-  // moves further right and the view widens.
-  if (width < 1280) return { x: 0.8, y: 0.47, zoom: 0.8 };
-  return { x: 0.74, y: 0.47, zoom: 1 };
+  // On phones the clipped limb sits beside the title, with Jupiter above it.
+  if (aspect < 0.8) return { x: 1.02, y: 0.23, zoom: 0.5 };
+  if (aspect < 1.45) return { x: 0.79, y: 0.43, zoom: 0.8 };
+  if (width < 1280) return { x: 0.84, y: 0.52, zoom: 0.8 };
+  return { x: 0.82, y: 0.52, zoom: 1 };
 }
 
-/** Hold briefly on the last frame, fade out, then start again. In real seconds. */
-const FADE = 1.2;
+function samples(body: BodySamples) {
+  return body.samples.map(([et, x, y, z, vx, vy, vz]) => ({
+    et, position: [x, y, z] as Vector, velocity: [vx, vy, vz] as Vector,
+  }));
+}
 
-const vec = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
-
-function heroCatalog(encounter: Encounter): Record<string, unknown> {
-  const asset = (path: string) => new URL(`${import.meta.env.BASE_URL}hero/${path}`, location.href).href;
-  const states = (name: string) => ({
-    type: 'InterpolatedStates',
-    samples: encounter.bodies[name].samples.map(([et, x, y, z, vx, vy, vz]) => ({
-      et, position: [x, y, z], velocity: [vx, vy, vz],
-    })),
+function heroCatalog(encounter: Encounter) {
+  const planets = builtinCatalogs.jupiter.items!;
+  const moons = builtinCatalogs.jupiterGalilean.items!;
+  const items = [...planets, ...moons].flatMap((item) => {
+    const body = encounter.bodies[item.name as string];
+    if (!body?.texture) return [];
+    const baseMap = new URL(`${import.meta.env.BASE_URL}hero/${body.texture}`, location.href).href;
+    return [{
+      ...item,
+      trajectory: { type: 'InterpolatedStates', samples: samples(body) },
+      geometry: { ...(item.geometry as object), baseMap },
+    }];
   });
-  // The library's own moons (base/saturn-major-moons): their sizes, rotation
-  // models and atmosphere, with a map sized for this view and positions from
-  // the encounter.
-  const moons = canonicalMoons
-    .filter((item) => encounter.bodies[item.name as string]?.texture)
-    .map((item) => {
-      const name = item.name as string;
-      return {
-        ...item,
-        center: 'Saturn',
-        trajectory: states(name),
-        geometry: { ...(item.geometry as object), baseMap: asset(encounter.bodies[name].texture!) },
-      };
-    });
   return {
     name: 'Home',
     items: [
@@ -126,89 +73,33 @@ function heroCatalog(encounter: Encounter): Record<string, unknown> {
         trajectory: { type: 'FixedPoint', position: [0, 0, 0] },
         geometry: { type: 'Globe', radius: 695000, emissive: true },
       },
-      {
-        name: 'Saturn',
-        class: 'planet',
-        center: 'Sun',
-        trajectory: states('Saturn'),
-        // Share the ordinary catalog's frame and IAU rotation semantics.
-        bodyFrame: canonicalSaturn.bodyFrame,
-        rotationModel: canonicalSaturn.rotationModel,
-        geometry: {
-          ...(canonicalSaturn.geometry as object),
-          baseMap: asset('saturn.jpg'),
-          atmosphere: 'Saturn',
-        },
-        items: [
-          {
-            name: 'Saturn Rings',
-            class: 'other',
-            center: 'Saturn',
-            geometry: {
-              type: 'Rings',
-              innerRadius: 74660,
-              outerRadius: 140220,
-              texture: asset('saturn-rings.png'),
-            },
-          },
-        ],
-      },
-      ...moons,
+      ...items,
     ],
   };
 }
 
-/** Saturn's north pole in world space. */
-function saturnPole(universe: Universe, et: number): THREE.Vector3 {
-  const q = universe.bodyToWorldQuat('Saturn', et)!;
-  return new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(q[1], q[2], q[3], q[0]));
-}
-
-/** The fixed look direction and up vector, in world space. */
-export function planShot(universe: Universe, cassini: InterpolatedStatesTrajectory, encounter: Encounter) {
-  const { shot, window } = encounter;
-  const et = window.start;
-  // Cassini's line of sight to Saturn's centre (Cassini's states are Saturn-centred).
-  const forward = vec(cassini.stateAt(et).position).negate().normalize();
-  const pole = saturnPole(universe, et);
-  const up = pole.clone().addScaledVector(forward, -pole.dot(forward)).normalize();
-  const right = forward.clone().cross(up).normalize();
-  const look = forward
-    .clone()
-    .applyAxisAngle(up, THREE.MathUtils.degToRad(-shot.yawDeg))
-    .applyAxisAngle(right, THREE.MathUtils.degToRad(shot.pitchDeg))
-    .normalize();
-  const lookUp = up.clone().addScaledVector(look, -up.dot(look)).normalize()
-    .applyAxisAngle(look, THREE.MathUtils.degToRad(shot.rollDeg));
-  return { look, up: lookUp };
-}
-
-/**
- * Each frame, after the camera controller and before drawing, put the camera
- * where Cassini is at the renderer's time, looking the shot's fixed way. The
- * scene's origin is the target moon (the tracked body), so the camera's place
- * is Cassini's Saturn-centred position less the moon's.
- */
+/** The renderer tracks Europa as the origin. Place the camera at Clipper with fixed inertial pointing. */
 function shotCamera(
   renderer: UniverseRenderer,
   universe: Universe,
-  cassini: InterpolatedStatesTrajectory,
-  target: string,
-  shot: ReturnType<typeof planShot>,
+  observer: InterpolatedStatesTrajectory,
+  shot: Encounter['shot'],
 ): RendererPlugin {
-  const moon = universe.getBody(target)!;
+  const europa = universe.getBody('Europa')!;
   const position = new THREE.Vector3();
+  const moonPosition = new THREE.Vector3();
+  const look = new THREE.Vector3(...shot.direction);
   return {
     name: 'home-shot-camera',
     onBeforeRender(et) {
       const cam = renderer.camera;
-      position.copy(vec(cassini.stateAt(et).position)).sub(vec(moon.stateAt(et).position));
+      position.set(...observer.stateAt(et).position).sub(moonPosition.set(...europa.stateAt(et).position));
       cam.position.copy(position).multiplyScalar(SCALE);
-      cam.up.copy(shot.up);
-      // The orbit target only sets the near plane's scale: keep it ahead, at the moon's range.
-      const range = position.length() * SCALE;
-      renderer.cameraController.controls.target.copy(cam.position).addScaledVector(shot.look, range);
-      cam.lookAt(renderer.cameraController.controls.target);
+      cam.up.set(...shot.up);
+      // The orbit target sets the scale of the near plane.
+      const target = renderer.cameraController.controls.target;
+      target.copy(cam.position).addScaledVector(look, position.length() * SCALE);
+      cam.lookAt(target);
     },
   };
 }
@@ -245,7 +136,7 @@ function shouldAnimate(): boolean {
  * the assets are unavailable, which leaves the home screen on its plain
  * background.
  */
-export function startHero(canvas: HTMLCanvasElement, onReady: (info: HeroInfo) => void): void {
+export function startHero(canvas: HTMLCanvasElement, onReady: () => void): void {
   if (hero || pending || unavailable) return;
   const mine = ++generation;
   pending = mine;
@@ -267,19 +158,14 @@ export function startHero(canvas: HTMLCanvasElement, onReady: (info: HeroInfo) =
       console.warn('[Cosmolabe] Home backdrop unavailable:', err);
     });
 }
-function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: (info: HeroInfo) => void): void {
+function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: () => void): void {
   let renderer: UniverseRenderer;
   let universe: Universe;
   const { window: span, shot } = encounter;
   try {
     universe = new Universe();
     universe.loadCatalog(heroCatalog(encounter) as never);
-    const cassini = new InterpolatedStatesTrajectory(
-      encounter.bodies.Cassini.samples.map(([et, x, y, z, vx, vy, vz]) => ({
-        et, position: [x, y, z], velocity: [vx, vy, vz],
-      })),
-    );
-    const plan = planShot(universe, cassini, encounter);
+    const observer = new InterpolatedStatesTrajectory(samples(encounter.bodies['Europa Clipper']));
     const opening = reducedMotion() ? shot.posterEt : span.start;
     universe.setTime(opening);
 
@@ -302,10 +188,11 @@ function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: (info: 
     controller.keyboard.enabled = false;
     // Tracking the moon makes it the scene's origin, close to the camera; the
     // shot plugin then places the camera itself every frame.
-    const moon = renderer.getBodyMesh(encounter.target);
+    const moon = renderer.getBodyMesh('Europa');
     if (moon) controller.track(moon);
     renderer.camera.fov = shot.fovDeg;
-    renderer.use(shotCamera(renderer, universe, cassini, encounter.target, plan));
+    renderer.use(shotCamera(renderer, universe, observer, shot));
+    renderer.timeController.setBounds(span.start, span.end);
     renderer.timeController.setTime(opening);
     // Held until the assets are in: the pass starts when it can be seen.
     renderer.timeController.setRate(0);
@@ -314,40 +201,56 @@ function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: (info: 
     return;
   }
 
-  // At the end of the pass: hold, fade the canvas out, start again, fade in.
-  // Simulation time only ever runs forward at the shot's rate; the fade is
-  // the one thing that is not physical, and it is only the canvas's opacity.
+  const clock = renderer.timeController;
   let restarting: ReturnType<typeof setTimeout> | undefined;
-  /** The assets are in and the backdrop has been shown. */
   let ready = false;
-  const fadeMs = FADE * 1000;
-  canvas.style.transition = `opacity ${FADE}s ease`;
-  const removeTime = renderer.timeController.onTimeChange((et) => {
-    if (et < span.end || restarting !== undefined) return;
-    renderer.timeController.setRate(0);
+  const fadeMs = FADE_SECONDS * 1000;
+  const cancelRestart = () => {
+    clearTimeout(restarting);
+    restarting = undefined;
+    canvas.style.transition = '';
+    canvas.style.opacity = '';
+  };
+  const fadeAtEnd = (et: number) => {
+    if (!ready || !shouldAnimate() || et < span.end || restarting !== undefined) return;
+    clock.setRate(0);
+    canvas.style.transition = `opacity ${FADE_SECONDS}s ease`;
     canvas.style.opacity = '0';
     restarting = setTimeout(() => {
-      renderer.timeController.setTime(span.start);
-      renderer.timeController.setRate(ready && shouldAnimate() ? shot.rate : 0);
-      canvas.style.opacity = '';
+      if (!shouldAnimate()) {
+        cancelRestart();
+        return;
+      }
       restarting = undefined;
+      clock.setTime(span.start);
+      renderer.renderFrame();
+      canvas.style.opacity = '';
+      clock.setRate(shot.rate);
+      // The clock can pause itself at the bound while rendering continues.
+      clock.play();
     }, fadeMs);
-  });
+  };
+  const removeTime = clock.onTimeChange(fadeAtEnd);
 
   const sync = () => {
-    if (document.hidden) renderer.stop();
-    else if (!ready) renderer.start();
-    else if (shouldAnimate()) {
-      if (restarting === undefined) renderer.timeController.setRate(shot.rate);
+    if (document.hidden) {
+      cancelRestart();
+      renderer.stop();
+    } else if (!ready) {
       renderer.start();
-    } else {
-      renderer.timeController.setRate(0);
+    } else if (!shouldAnimate()) {
+      cancelRestart();
+      clock.setRate(0);
       stillFrame(renderer);
+    } else {
+      if (clock.et === span.end) fadeAtEnd(clock.et);
+      if (restarting === undefined) clock.setRate(shot.rate);
+      renderer.start();
     }
   };
   const motion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   const onMotion = () => {
-    if (reducedMotion()) renderer.timeController.setTime(shot.posterEt);
+    if (reducedMotion()) clock.setTime(shot.posterEt);
     sync();
   };
   document.addEventListener('visibilitychange', sync);
@@ -357,10 +260,8 @@ function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: (info: 
     dispose: () => {
       document.removeEventListener('visibilitychange', sync);
       motion?.removeEventListener?.('change', onMotion);
-      removeTime?.();
-      clearTimeout(restarting);
-      canvas.style.transition = '';
-      canvas.style.opacity = '';
+      removeTime();
+      cancelRestart();
     },
   };
   syncHero = sync;
@@ -379,7 +280,7 @@ function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: (info: 
     }
     ready = true;
     sync();
-    onReady({ title: encounter.title });
+    onReady();
   });
 }
 
@@ -390,7 +291,7 @@ let syncHero: () => void = () => {};
 function stillFrame(renderer: UniverseRenderer): void {
   renderer.stop();
   requestAnimationFrame(() => {
-    if (hero?.renderer === renderer && !shouldAnimate()) renderer.renderFrame();
+    if (hero?.renderer === renderer && !document.hidden && !shouldAnimate()) renderer.renderFrame();
   });
 }
 

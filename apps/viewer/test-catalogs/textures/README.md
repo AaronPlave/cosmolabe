@@ -21,17 +21,17 @@ was a 1.1 MiB download and 230 MiB on the GPU).
 | File | Pixels | Format | File MiB | GPU MiB | Provenance | Used by |
 |---|---|---|--:|--:|---|---|
 | `ariel.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/ariel.dds`, rotated 180° ([Orientation](#orientation)) | base/uranus-system |
-| `callisto.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/callisto.dds` | base/jupiter-galilean, europa-clipper |
+| `callisto.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/callisto.dds` | base/jupiter-galilean, europa-clipper, [home backdrop](../../../../docs/home-encounter.md) |
 | `ceres.jpg` | 2048×1024 | JPG (grey) | 0.9 | 11 | **USGS / DLR Dawn FC HAMO global mosaic**, see [below](#ceresjpg) | base/dwarf-planets, base/main-belt-named, solar-system |
 | `charon.jpg` | 4096×2048 | JPG | 1.1 | 43 | **USGS New Horizons global mosaic** + **PDS MVIC colour**, see [below](#charonjpg) | base/pluto-system |
-| `dione.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/dione.dds` | base/saturn-major-moons, cassini-soi; source of the home-screen hero's `public/hero/dione-2048.jpg` (#421, [docs/home-encounter.md](../../../../docs/home-encounter.md)) |
+| `dione.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/dione.dds` | base/saturn-major-moons, cassini-soi |
 | `earth-5k.jpg` | 5400×2700 | JPG | 2.2 | 74 | **NASA Blue Marble NG** July 2004 topo-bathy, NASA's own 5400 release, see [below](#earth-5kjpg) | base/earth-system, solar-system, iss, lro-moon, moonfall-shackleton, atmosphere-earth-* |
 | `enceladus.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/enceladus.dds` | base/saturn-major-moons, cassini-soi |
-| `europa.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/europa.dds` | base/jupiter-galilean, europa-clipper |
-| `ganymede.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/ganymede.dds` | base/jupiter-galilean, europa-clipper |
+| `europa.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/europa.dds` | base/jupiter-galilean, europa-clipper, [home backdrop](../../../../docs/home-encounter.md) |
+| `ganymede.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/ganymede.dds` | base/jupiter-galilean, europa-clipper, [home backdrop](../../../../docs/home-encounter.md) |
 | `iapetus.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/iapetus.dds` | base/saturn-major-moons, cassini-soi |
-| `io.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/io.dds` | base/jupiter-galilean, europa-clipper |
-| `jupiter.jpg` | 4096×2048 | JPG | 0.9 | 43 | **Cassini PIA07782** lossless original, see [below](#jupiterjpg) | base/jupiter, europa-clipper, solar-system |
+| `io.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/io.dds` | base/jupiter-galilean, europa-clipper, [home backdrop](../../../../docs/home-encounter.md) |
+| `jupiter.jpg` | 4096×2048 | JPG | 0.9 | 43 | **Cassini PIA07782** lossless original, see [below](#jupiterjpg) | base/jupiter, europa-clipper, solar-system, [home backdrop](../../../../docs/home-encounter.md) |
 | `mars.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | **USGS Viking colour × MDIM 2.1 detail**, see [below](#marsdds) | base/mars, solar-system, ingenuity-jezero, msl-dingo-gap, atmosphere-mars-textured |
 | `mercury.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | **USGS MESSENGER LOI + BDR, MD3 tint**, see [below](#mercurydds) | base/mercury, solar-system |
 | `mimas.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/mimas.dds` (a newer DLR basemap was tried; see [Tried and not adopted](#tried-and-not-adopted)) | base/saturn-major-moons, cassini-soi |

@@ -21,23 +21,19 @@
   import { shell } from '../lib/shell.svelte';
   import { browseLabel, featuredEntries } from '../lib/catalog-nav';
   import type { CatalogEntry } from '../lib/catalog-sources';
-  import { ChevronRight } from 'lucide-svelte';
+  import { ChevronRight, Pause, Play } from 'lucide-svelte';
   import { heroPaused, setHeroPaused } from '../lib/hero';
 
   interface Props {
     /** The renderer's backdrop scene is drawn and can show through (lib/hero.ts). */
     backdrop?: boolean;
-    /** The backdrop's one line of caption: what the view is (lib/hero.ts). */
-    caption?: string;
     onSelect: (sourceId: string, entry: CatalogEntry) => void;
     onDrop: (dt: DataTransfer) => void;
     onFiles: (files: File[]) => void;
   }
 
-  let { backdrop = false, caption, onSelect, onDrop, onFiles }: Props = $props();
+  let { backdrop = false, onSelect, onDrop, onFiles }: Props = $props();
 
-  // The backdrop moves for as long as the home screen is up; this stops it
-  // (WCAG 2.2.2). Out of sight until focused, so it is no player chrome.
   let motionPaused = $state(heroPaused());
   function toggleMotion() {
     motionPaused = !motionPaused;
@@ -142,12 +138,10 @@
   </main>
 
   {#if backdrop}
-    <div class="backdrop-note">
-      {#if caption}<p class="caption">{caption}</p>{/if}
-      <button class="motion" aria-pressed={motionPaused} onclick={toggleMotion}>
-        {motionPaused ? 'Play background motion' : 'Pause background motion'}
-      </button>
-    </div>
+    {@const motionLabel = motionPaused ? 'Play background motion' : 'Pause background motion'}
+    <button type="button" class="motion" aria-label={motionLabel} title={motionLabel} onclick={toggleMotion}>
+      {#if motionPaused}<Play size={16} aria-hidden="true" />{:else}<Pause size={16} aria-hidden="true" />{/if}
+    </button>
   {/if}
 </div>
 
@@ -394,53 +388,31 @@
     color: var(--color-text-secondary);
   }
 
-  /* The backdrop's caption: one quiet line in the corner, on wide screens only. */
-  .backdrop-note {
-    position: fixed;
-    right: 1.25rem;
-    bottom: 1rem;
-    z-index: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.25rem;
-    pointer-events: none;
-  }
-  .caption {
-    font-size: 11px;
-    letter-spacing: 0.02em;
-    color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
-  }
-  @media (max-width: 719px) {
-    .caption {
-      display: none;
-    }
-  }
-  /* Visually hidden until it has keyboard focus. */
   .motion {
-    position: absolute;
-    bottom: 0;
-    right: 0;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-    padding: 0;
-    background: transparent;
+    position: fixed;
+    right: max(0.75rem, env(safe-area-inset-right));
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid rgb(255 255 255 / 20%);
+    border-radius: 50%;
+    background: rgb(0 0 0 / 60%);
     color: var(--color-text-secondary);
-    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .motion:hover {
+    background: rgb(0 0 0 / 85%);
+    color: var(--color-text-primary);
   }
   .motion:focus-visible {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
-    padding: 2px 6px;
-    border-radius: 2px;
-    pointer-events: auto;
     outline: none;
     box-shadow: var(--focus-chrome);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .motion { display: none; }
+    .home::before { transition: none; }
   }
 </style>

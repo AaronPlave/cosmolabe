@@ -36,8 +36,6 @@ apps/viewer/test-catalogs/kernels/msl/mar099s.bsp
 apps/viewer/test-catalogs/kernels/psyche/
 apps/viewer/test-catalogs/kernels/voyager/
 apps/viewer/test-catalogs/kernels/rosetta/
-# Reconstructed Cassini kernels the home backdrop asset is cut from — scripts/build-home-encounter.py
-kernels/home-encounter/
 # Archive downloads the Rosetta set is rebuilt from — scripts/fetch-rosetta-kernels.sh
 .cache/
 
