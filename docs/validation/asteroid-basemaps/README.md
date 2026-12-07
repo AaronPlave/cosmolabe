@@ -137,6 +137,14 @@ transferred 46–49 MB of asteroid assets in two runs. After returning to the
 distant view, the asteroid tiles and DSK were released. The 128 MiB tile
 cache target excludes source image caches and temporary decode memory.
 
+Tilting at a fixed position uses the same screen-space error target as a
+stationary view. The browser check tracks a rendered patch through the tilt
+and verifies that it keeps the same mesh. A separate cache keeps up to
+40 MiB of encoded imagery and GLBs while refinement is active. In a local
+Chrome close-orbit check, revisiting the first side of Bennu after viewing
+the opposite side issued 32 browser requests, down from 469. Both runs drew
+131 tiles once the revisited view settled.
+
 The browser check also reads six synthetic color samples through the fragment
 shader, covering longitude sign, latitude orientation, both sides of ±180°
 and photographic fallback through an albedo hole.

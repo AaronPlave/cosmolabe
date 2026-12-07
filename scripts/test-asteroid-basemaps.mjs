@@ -220,6 +220,32 @@ try {
     await albedo.check();
   }
 
+  // A tilt can reveal new tiles, but a patch that stays in view should keep
+  // its rendered mesh while the camera pivots at the same position.
+  await pointAt(page, 'Bennu', 0, Math.atan2(0.1, 0.46) * 180 / Math.PI, Math.hypot(0.46, 0.1));
+  await waitForBennuTiles(page);
+  const stablePatch = await page.evaluate(async () => {
+    const renderer = window.renderer;
+    const body = renderer.getBodyMesh('Bennu');
+    const tiles = body.dskTiles.tiles;
+    const ray = renderer._surfaceRaycaster;
+    const camera = tiles.cameras[0];
+    ray.setFromCamera({ x: 0, y: 0 }, camera);
+    ray.far = Infinity;
+    const patch = ray.intersectObjects(body.getDskDepthMeshes(), false)[0];
+    if (!patch) return false;
+    for (let step = 0; step < 20; step++) {
+      const offset = Math.sin(2 * Math.PI * step / 20) * 0.16;
+      window.cosmo.setCamera([0.46, 0, 0.1], [0, offset, offset * 0.5], [0, 0, 1]);
+      await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      ray.setFromCamera(patch.point.clone().project(camera), camera);
+      ray.far = Infinity;
+      if (ray.intersectObjects(body.getDskDepthMeshes(), false)[0]?.object !== patch.object) return false;
+    }
+    return true;
+  });
+  assert.ok(stablePatch, 'Bennu retains the same visible patch during a tilt');
+
   // Warm one hemisphere, then inspect the visible surface during a turn to
   // the other side and back, while higher resolution tiles are still arriving.
   await pointAt(page, 'Bennu', 90, -20, 0.36);

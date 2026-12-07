@@ -30,16 +30,20 @@ export interface DskVisualTilesConfig {
 
 const IMAGERY_PATCH_SIZE = 256;
 const GEOMETRY_ERROR_PIXELS = 2.5;
+const DOWNLOAD_CACHE_BYTES = 40 * 1024 ** 2;
+const DOWNLOAD_CACHE_ENTRIES = 1600;
 type TileViewError = { inView: boolean; error: number };
 type TileWithBounds = Tile & { engineData: { boundingVolume: { getSphere(target: THREE.Sphere): void } } };
 
 class IrregularImageryOverlay extends XYZTilesOverlay {
   asIs = 0;
-  constructor(url: string, maxLevel: number, readonly longitudePhase: number) {
+  constructor(url: string, maxLevel: number, readonly longitudePhase: number,
+    private readonly fetchAsset: (url: string, options: RequestInit) => Promise<Response>) {
     super({ url, levels: maxLevel + 1, tileDimension: 256, projection: 'EPSG:4326' });
-    // Published raster versions never change in place. A new patch can reuse
-    // its source bytes even after the previous patch and bitmap were evicted.
-    this.fetchOptions = { cache: 'force-cache' };
+  }
+
+  fetch(url: string, options: RequestInit = {}): Promise<Response> {
+    return this.fetchAsset(this.preprocessURL?.(url) ?? url, options);
   }
 
   setRegionVisible(range: number[] | null, visible: boolean): void {
@@ -68,7 +72,9 @@ export class DskVisualTiles {
   private readonly horizonAxis = new THREE.Vector3();
   private readonly eyeToTile = new THREE.Vector3();
   private rootShown = false;
-  private lastMoveTime = -Infinity;
+  private lastJumpTime = -Infinity;
+  private readonly downloads = new Map<string, Blob>();
+  private downloadBytes = 0;
   private readonly mapLayers: Map<string, { overlays: IrregularImageryOverlay[]; requests: number; failures: number }>;
 
   constructor(readonly config: DskVisualTilesConfig, renderer: THREE.WebGLRenderer) {
@@ -85,6 +91,12 @@ export class DskVisualTiles {
     tiles.lruCache.minSize = 184;
     tiles.lruCache.maxBytesSize = 128 * 1024 ** 2;
     tiles.lruCache.minBytesSize = 112 * 1024 ** 2;
+    tiles.registerPlugin({
+      name: 'dsk-mesh-fetch',
+      fetchData: (url: string, options: RequestInit) => new URL(url).pathname.endsWith('.glb')
+        ? this.fetchAsset(url, options)
+        : null,
+    });
     tiles.registerPlugin(new GLTFExtensionsPlugin({ meshoptDecoder: MeshoptDecoder }));
     const traversal = tiles as TilesRenderer & {
       calculateTileViewError(tile: TileWithBounds, target: TileViewError): void;
@@ -108,11 +120,12 @@ export class DskVisualTiles {
       }
     };
     this.mapLayers = new Map(config.imagery.map(layer => {
-      const state = { overlays: [0, 0.5].map(phase => new IrregularImageryOverlay(layer.url, layer.maxLevel, phase)),
-        requests: 0, failures: 0 };
+      const state = { overlays: [] as IrregularImageryOverlay[], requests: 0, failures: 0 };
+      const countRequest = () => { state.requests++; };
+      const fetchImagery = (url: string, options: RequestInit) => this.fetchAsset(url, options, countRequest);
+      state.overlays = [0, 0.5].map(phase => new IrregularImageryOverlay(layer.url, layer.maxLevel, phase, fetchImagery));
       for (const overlay of state.overlays) {
         overlay.preprocessURL = url => {
-          state.requests++;
           // A half-turn changes only the column address, so both sampling
           // phases use the same versioned geographic source objects.
           if (overlay.longitudePhase === 0) return url;
@@ -161,6 +174,33 @@ export class DskVisualTiles {
       }
     });
   }
+
+  // Keep encoded products separately from the rendered tile cache. Revisiting
+  // an evicted patch can rebuild it without sending the same asset through fetch.
+  private readonly fetchAsset = async (url: string, options: RequestInit, onRequest?: () => void): Promise<Response> => {
+    options.signal?.throwIfAborted();
+    this.abort.signal.throwIfAborted();
+    const cached = this.downloads.get(url);
+    if (cached) {
+      this.downloads.delete(url);
+      this.downloads.set(url, cached);
+      return new Response(cached);
+    }
+    onRequest?.();
+    const response = await fetch(url, { cache: 'force-cache', ...options });
+    if (response.status !== 200 || response.headers.get('cache-control')?.includes('no-store')) return response;
+    const blob = await response.blob();
+    if (blob.size <= DOWNLOAD_CACHE_BYTES && !options.signal?.aborted && !this.abort.signal.aborted && !this.downloads.has(url)) {
+      this.downloads.set(url, blob);
+      this.downloadBytes += blob.size;
+      while (this.downloadBytes > DOWNLOAD_CACHE_BYTES || this.downloads.size > DOWNLOAD_CACHE_ENTRIES) {
+        const oldest = this.downloads.entries().next().value!;
+        this.downloads.delete(oldest[0]);
+        this.downloadBytes -= oldest[1].size;
+      }
+    }
+    return new Response(blob);
+  };
 
   private isBeyondHorizon(sphere: THREE.Sphere): boolean {
     const radius = this.config.interiorRadiusMeters;
@@ -232,18 +272,16 @@ export class DskVisualTiles {
     renderer.getSize(this.viewport);
     this.tiles.setResolution(this.camera, this.viewport.x, this.viewport.y);
     this.viewDirection.set(0, 0, -1).transformDirection(this.bodyFromView.value);
-    const moved = this.eye.distanceToSquared(this.previousEye) > this.eye.lengthSq() * 0.002 ** 2
-      || this.viewDirection.dot(this.previousDirection) < 0.999998;
+    const jumped = this.eye.distanceToSquared(this.previousEye) > this.eye.lengthSq() * 0.15 ** 2
+      || this.viewDirection.dot(this.previousDirection) < 0.96;
     this.previousEye.copy(this.eye);
     this.previousDirection.copy(this.viewDirection);
     const now = performance.now();
-    if (moved) this.lastMoveTime = now;
-    const moving = now - this.lastMoveTime < 120;
+    if (jumped) this.lastJumpTime = now;
     const { root, lruCache } = this.tiles;
-    // Keep a coarse cover during fast turns and avoid downloading fine tiles
-    // for a view the camera is about to leave.
-    this.tiles.loadAncestors = moving || !this.rootShown;
-    this.tiles.errorTarget = moving ? 3 * GEOMETRY_ERROR_PIXELS : GEOMETRY_ERROR_PIXELS;
+    // A continuous pan keeps its detail. Request a coarse cover first when
+    // a camera jump can land outside the previously covered surface.
+    this.tiles.loadAncestors = !this.rootShown || now - this.lastJumpTime < 120;
     this.tiles.update();
     if (root) {
       this.rootShown ||= this.tiles.visibleTiles.has(root);
@@ -274,6 +312,8 @@ export class DskVisualTiles {
 
   dispose(): void {
     this.abort.abort();
+    this.downloads.clear();
+    this.downloadBytes = 0;
     this.tiles.group.removeFromParent();
     this.tiles.dispose();
   }
