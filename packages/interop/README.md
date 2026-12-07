@@ -1,14 +1,10 @@
 # @cosmolabe/interop
 
 Standard-format ingest and export for analysis products: CCSDS message parsing
-and writing (OEM, CDM, AEM) plus CSV and CZML serialization. Pure and headless
-string transforms with no rendering or SPICE dependency. Part of the core layer.
-Harvested from bessel; see the repository NOTICE.
-
-Not included: CCSDS **OMM** parsing. Upstream it lives in bessel's propagator
-package, next to the TLE ingest it feeds, and that package was not harvested —
-this tree's TLE path is satellite.js inside `@cosmolabe/core`. Adding OMM here
-would be the natural home for it if a need appears.
+and writing (OEM and quaternion AEM), a CDM summary reader, CSV/CZML
+serialization and OPUS/ODE archive adapters. No renderer or SPICE runtime
+dependency. CCSDS OMM is not implemented; TLE propagation lives in
+`@cosmolabe/core`. See the repository NOTICE for upstream provenance.
 
 ## Public API
 
@@ -57,10 +53,22 @@ const back = writeOem(oem);          // round-trippable KVN
 const csv = seriesToCsv(et, [alt], ['altitude_km']);
 ```
 
+Planetary archives:
+
+- `opus.search(query, fetch?)` and `ode.search(query, fetch?)` map supported
+  archive results to `ArchiveObservation`. `parseWktPolygons` reads the supported
+  footprint subset, including holes. Archive times are retained as source strings;
+  the [core observation adapter](../core/src/observations/ArchiveAdapter.ts)
+  requires explicit conversion before creating ET-based observation records.
+- These are library adapters, not a general catalog URL importer, an image search
+  UI or a surface image projector. Coverage and authoritative fields vary by
+  archive. An archive's target or reference geometry does not imply visible
+  surface coverage. See the [observation model](../../docs/catalog-format.md#observations-surface-placement).
+
 ## Dependency rule
 
-Depends on: nothing at runtime. Pure string and array transforms — no SPICE, no
-renderer; epoch-to-ET conversion is the caller's concern. `@cosmolabe/frames` and
+Depends on: nothing at runtime. CCSDS and export helpers are pure transforms. Archive clients use the supplied
+fetch interface (or the platform default). No SPICE or renderer; epoch-to-ET conversion is the caller's concern. `@cosmolabe/frames` and
 `cspice-wasm` are devDependencies only, used by the CCSDS round-trip suite to
 generate real engine states to push through the writers and read back.
 

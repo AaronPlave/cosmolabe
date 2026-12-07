@@ -4,17 +4,18 @@ Pure TypeScript universe model with **zero rendering dependencies**. Part of [Co
 
 Use this package server-side, in tests, or under any renderer. The companion packages [`@cosmolabe/three`](../three) and [`@cosmolabe/cesium`](../cesium) compose over it.
 
-## What's in here
+## Public surface
 
-- **`Universe`** — body registry, time state, `universe.getBody('LRO').stateAt(et)` API
-- **`CatalogLoader`** — parses [catalog JSON](https://github.com/AaronPlave/cosmolabe/blob/main/docs/catalog-format.md) in full: 10 trajectory types, 6 rotation models, 8 geometry types, 4 inertial frames + body-fixed + two-vector frames. The format is the primary way to configure a scene; existing Cosmographia catalogs load unmodified.
-- **Trajectories** — `FixedPoint`, `Keplerian`, `Spice`, `InterpolatedStates`, `Composite`, `Builtin` (JPL DE), `ChebyshevPoly`, `LinearCombination`, `TLE` (via [satellite.js](https://github.com/shashwatak/satellite-js)). Each implements `stateAt(et) → { position, velocity }`.
-- **Rotations** — `Uniform`, `Fixed`, `FixedEuler`, `Interpolated` (quaternion SLERP), `Spice`, `TrajectoryNadir`. Each implements `rotationAt(et) → Quaternion`.
-- **Frames** — `EclipticJ2000`, `ICRF`, `EquatorJ2000`, `EquatorB1950`, `BodyFixed`, `TwoVector`
-- **`GeometryCalculator`** — altitude, sub-spacecraft point, sun angles, orbital elements, eclipse/occultation detection
-- **`EventFinder`** — eclipse / occultation / conjunction window search via SPICE geometry finders
-- **Geometry/event finder model** — one query and result type for every geometry search, a registry of `EventKind`s, the SPICE GF boundary they run against, and the timeline/3D integration selecting an event drives. See [docs/event-model.md](https://github.com/AaronPlave/cosmolabe/blob/main/docs/event-model.md).
-- **Plugin system** — `SpiceScenePlugin` (data) and `RendererPlugin` (visual), with reactive `EventBus` and `StateStore`
+- Universe and catalog loading for documented [catalog types](../../docs/catalog-format.md):
+  a Cosmographia-derived subset plus Cosmolabe extensions.
+- SPICE and analytical trajectories, sampled states, rotations and frame transforms.
+- Geometry calculations, event searches and trajectory analysis.
+- Versioned mission activities, host state with explicit availability, and the
+  shared observation data model.
+- Geographic models, surface build planning and plugin data contracts.
+
+See the [exports](src/index.ts) for the full API. Use the renderer packages for
+visualization and Interop for archive and standard-format adapters.
 
 ## SPICE is optional
 
@@ -30,19 +31,16 @@ the viewer and the trajectory cache worker construct. That direction is delibera
 an interface and the frames tier satisfies it, so the engine underneath can be replaced without core
 changing.
 
-**It is transitional, and deliberately narrow.** It holds the 25 members core's own call sites use —
-not the heritage adapter's 47 — and it shrinks as those call sites migrate to the published M-0002
-contracts (`StateProvider`, `FramesService`), which is the heritage adapter's documented dissolution
-plan. A new capability belongs in a narrow contract owned by its consumer — the model is
+**It is transitional and deliberately narrow.** New code should use typed state and
+frame contracts where available. A new capability belongs in a narrow contract owned by its consumer — the model is
 `GeometryFinderProvider` in [`src/geometry/events/provider.ts`](src/geometry/events/provider.ts) —
 not here. Both implementations are pinned to it at compile time by
 [`src/__tests__/spice-injection-conformance.test.ts`](src/__tests__/spice-injection-conformance.test.ts).
 
 ## Install
 
-```bash
-npm install @cosmolabe/core @cosmolabe/frames
-```
+Use the source workspace and build it from the repository root. These are
+private workspace packages, not assumed npm registry releases.
 
 ## Quick example
 

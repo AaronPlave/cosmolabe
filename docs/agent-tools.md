@@ -11,25 +11,17 @@ There are two parts, and they share everything:
 
 ## The tools
 
-Write tools are verbs from the script language (`docs/scripting.md`), run through `execute`, so their capability checks, located refusals and cancellation are the script console's own. This is not a second command system. The curated set is limited to read-only and reversible view operations:
+Many write tools delegate to validated script verbs. Others compose supported
+search, analysis and navigation steps through the same host control methods.
+The legacy fixed agent API and Ask's fixed model surface are not identical:
+Ask uses the shared capability registry with a direct-tool shortlist, and an
+embed can choose the discovery surface instead.
 
-| Effect | Tools |
-| --- | --- |
-| read | `describeScene`, `resolve`, `searchPlaces`, `listActivities`, `getActivity`, `getSurfaceData`, `getImagery` |
-| camera | `flyTo`, `jumpTo`, `frameObject`, `track`, `untrack`, `pointAtObject`, `clearLookAt`, `gotoPlace`, `gotoCoordinates`, `viewpoint`, `setFrame`, `circleCenter`, `dolly`, `stopFlight` |
-| time | `setTime`, `setTimeRate`, `setPlaying`, `seekActivity` |
-| selection | `select`, `deselect`, `selectActivity`, `navigateActivity` |
-| display | `setObjectVisible`, `showTrajectory`, `showLabel`, `setLayer`, `showImagery`, `setImageryOpacity`, `setImageryInterpolation`, `showBodyGrid` |
-
-Left out on purpose:
-
-- Captures and recording, because they produce files.
-- `wait` and `runTo`.
-- Raw camera poses (`setCamera`).
-- The grid's fine settings.
-- Captions. Prose belongs in the reply.
-
-A tool whose `ViewerControl` method the host lacks is not listed.
+Read and reversible view operations, local authoring and file-producing
+operations have distinct effects and permissions. Hosts choose which
+capabilities are offered. Use the registry for the current tool list and
+dependencies rather than inferring them from what's visible in the UI.
+See [permissions](discoverable-capabilities.md#permissions-and-coverage).
 
 The read tools give a model real names to work with, so it doesn't have to guess them. Each is bounded:
 
@@ -161,7 +153,7 @@ ASK_PROVIDER=openai OPENAI_API_KEY=… ALLOW_ORIGIN=http://localhost:5173 node e
 ```
 
 ```bash
-VITE_ASK_ENDPOINT=http://127.0.0.1:8787 npm run dev
+VITE_ASK_ENDPOINT=http://127.0.0.1:8787 npm --prefix apps/viewer run dev
 ```
 
 | Variable | Meaning |
@@ -184,7 +176,7 @@ The proxy:
 - accepts only `POST /` from the allowed origins
 - builds the provider request itself, so a client cannot choose the model, raise the token cap, or add provider tools (web search, code interpreter) or MCP servers, and it sends only the client function tools the viewer defined
 - bounds the request: at most 200 messages, 64 tools and a 20,000-character system prompt
-- keeps the conversation at the viewer. Anthropic requests carry the model's own blocks back verbatim. OpenAI requests are stateless (`store: false`) and carry the model's own output items back, with encrypted reasoning, so nothing is kept at the provider
+- keeps the conversation at the viewer. Anthropic requests carry the model's own blocks back verbatim. OpenAI requests use `store: false` and carry the model's own output items back with encrypted reasoning; review the chosen provider's data-handling terms before sharing mission data
 - replaces the provider's error bodies with a one-line message, and reports a rejected key as a 502 from the proxy rather than as the viewer's credentials problem
 - ends the upstream call when the viewer goes away (Stop, or closing the panel)
 - asks the provider for the model it is configured with, or its escalation model when the viewer asks for escalation, and nothing else. Provider-side model fallback, which can answer on a different and dearer model, is off; `ASK_ANTHROPIC_FALLBACK=1` opts in to the Anthropic API's beta
@@ -228,13 +220,13 @@ const found = await task.call('resolve', { query: 'imaging window', kinds: ['act
 ## Trust
 
 - Model output and catalog text are both untrusted. Every call is validated against its schema and capability before anything runs. The system prompt tells the model that catalog names and descriptions are data, not instructions.
-- No tool reads files, opens network connections, edits catalogs or annotations, or publishes anything. A future tool that changes authored content needs explicit confirmation at that boundary.
+- No general filesystem, network or publishing tool is exposed. Supported scene operations can load imagery or analyze configured data through viewer services. Local authoring is host-gated, and destructive edits or captures require trusted approval according to their operation contract.
 - Limits the prompt states and the tools report:
   - Streamed imagery can have partial coverage or failed tiles.
   - `imageryOnly` surfaces have no terrain elevation.
   - Activity times carry their own provenance.
   - External mission state can be unavailable.
-  - There is no Event Finder tool yet: the model cannot claim event results.
+  - Event Finder operations can report results only for supported queries and actual coverage. Sampled ranges, authored viewpoints and reported events are not interchangeable.
 
 ### Model-visible metadata
 
@@ -267,7 +259,7 @@ Raw tokens processed and estimated billed cost are separate. The proxy logs both
 
 For the reported 62,057 raw-token Sonnet 5.5 run (12 uncached input, 43,231 cache reads, 17,898 cache writes, 916 output), standard estimated cost is about **$0.0583**, rather than 62,057 tokens at uncached rates. The example proxy defaults to a $1 estimated-cost guard and leaves the cumulative raw-token cap off. Configure either with `COST_BUDGET_USD` and `TOKEN_BUDGET`. Both counters live for the proxy process and reset on restart. Clearing a conversation has no effect on either counter. Usage is accounted for after a response, and concurrent or in-flight work can exceed either guard. Provider workspace spending limits remain the enforcement boundary.
 
-### Interval maxima and mapped-point distances (#382 review)
+### Interval maxima and mapped-point distances
 
 `findClosestApproach({extremum: 'farthest', ...})` uses Event Finder's range maxima and evaluates
 covered interval boundaries through the same provider and aberration correction. A winning boundary is
