@@ -125,16 +125,22 @@ albedo. Source alpha and page residency are distinct. An explicit
 fully transparent albedo page can replace a coarser mixed page and let
 photography show through.
 
-The camera follows the physical DSK's radial floor on Bennu. The three-metre
-Nightingale test checks the realized eye position in the DSK frame. The
-probe reports Float32 representation error, source uncertainty when known,
-and a separate rendered-to-physical offset for that ray. The 3.15M-plate
-physical DSK is about 108 MiB uncompressed before building a CPU BVH.
-A proximity query path could load validated physical subsets on demand
-through `SurfaceQueryLoader`. It would need an independent source-coverage
-index and conservative bounds for the nearest hit. The current synchronous
-probe and camera use the pinned 196k-plate source, whose empirical
-disagreement with the finer DSK reaches metres.
+Interactive orbit uses the greater of the pinned DSK and currently drawn
+mesh radial surfaces as an eye-height floor. The renderer rechecks the
+camera after a cut changes. The guard leaves frame-owned instrument poses
+and mission state alone. It limits visual penetration during navigation.
+The physical probe continues to report rounding, source uncertainty when
+known, and the actual rendered-to-physical intercept difference on the
+query ray. It reports unavailable while the pinned DSK is loading or
+retrying. The visual root and page requests can start independently. Both
+meshes use the same registered coarse albedo during an imagery outage
+when that map is available.
+
+The 3.15M-plate physical DSK is about 108 MiB uncompressed before building
+a CPU BVH. A future proximity query could load validated physical subsets
+with `SurfaceQueryLoader` and would need an independent coverage index and
+a conservative bound for the nearest hit. The synchronous probe uses the
+pinned 196k-plate source.
 
 The browser test reads geometry coverage and shader residency separately
 over interior silhouette pixels on rapid turns and when all non-root GLBs
@@ -150,11 +156,11 @@ bash scripts/fetch-near-earth-surfaces.sh
 bash scripts/fetch-near-earth-surfaces.sh --maps
 bash scripts/fetch-near-earth-surfaces.sh --references
 bash scripts/fetch-near-earth-surfaces.sh --refinement
-python3 scripts/pack-bennu-imagery.py .cache/near-earth-surfaces apps/viewer/test-catalogs/data --cube
 node scripts/compare-asteroid-shapes.mjs
 node scripts/validate-irregular-mesh.mjs
 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 CL_VIEWER_URL=http://localhost:5174 ASTEROID_PROFILE=1 ASTEROID_TRACE=/tmp/bennu-network.json node scripts/test-asteroid-basemaps.mjs
+CL_VIEWER_URL=http://localhost:5174 ASTEROID_REPORTED_VIEW=1 node scripts/test-asteroid-basemaps.mjs
 ```
 
 Use `ASTEROID_MODEST=1 ASTEROID_THROTTLE=1 ASTEROID_PRESSURE=1` for the
@@ -162,8 +168,17 @@ Use `ASTEROID_MODEST=1 ASTEROID_THROTTLE=1 ASTEROID_PRESSURE=1` for the
 The profile runs both a cold and warm full orbit at two radii, zoom
 reversals, oblique flight and site jumps. It records all request attempts
 and bytes observed by Chrome DevTools, including worker requests.
-Reported draw calls and triangles cover the entire viewer. The full-frame
-coverage comparisons use a separate render target outside the timed path.
+Reported draw calls and triangles cover the entire viewer. Add
+`ASTEROID_QUALITY=1` for 320 × 200 readbacks at 250 ms intervals. The
+shader reports the displayed level, a desired level derived from the
+least sampled direction at the actual viewport size, and page residency.
+The target is 1.5 pixels per texel, limited by the source pyramid. The
+trace reports 50% and 90% of the reference silhouette reaching target
+and a center-weighted fraction. Geometry differences, missing pages,
+the coarse map and transparent resident texels are reported separately.
+The readback run omits frame-time statistics. `ASTEROID_REPORTED_VIEW=1`
+opens the supplied Bennu permalink and applies two rounds of scroll and
+drag input.
 
 The two cube products are pinned under `cube-imagery/bennu-cube-photo/`
 and `cube-imagery/bennu-cube-albedo/`, both at build `ocams-registered-v1`.
@@ -230,23 +245,72 @@ rendered run but intermittently failed staging framebuffer completeness
 in the same browser, so the shipped array uses RGBA8. KTX2 would require
 an array-compatible compressed upload path and per-device fallback.
 
-On 27 sampled GLBs, packing attributes on a shared centimetre lattice
-and storing signed-byte normals reduced Meshopt position and normal
-streams from 2.18 to 0.79 MB. The largest sampled position displacement
-was 8.6 mm and normal change 0.39°. Index data was excluded. This encoding
-experiment did not establish bounds, mixed-LOD seam behavior, decode
-latency or a production GLB format. The shipped mesh retains its validated
-Float32 triangles and compression.
+### Quantized mesh and source bounds
 
-A fixed v20 full-mesh control with the same imagery used 32.6 MB for its
-initial GLB and 77 MiB of geometry buffers. It reached the first textured
-view at 1.10 s and submitted up to 8.46 million triangles across the view's
-passes. The streamed v21 control requested 6.07 MB of mesh data during
-orbital arrival and 74.23 MB during its first close revolution. The
-corresponding v20 totals were 2.82 and 29.26 MB. The measured registration
-differences and orbit cost favor the shipped v20 surface. Both controls
-can be packed with `scripts/pack-irregular-mesh.mjs`; pass the result via
-`ASTEROID_MESH_CONTROL` to the browser profile.
+The packer uses a common 1 cm lattice, signed-byte normals, glTF
+`KHR_mesh_quantization` and the existing Meshopt compression. Mesh tiles
+include quantization error in their geometric error and widen their
+bounds. The validator decodes every tile, checks its bounds and every
+mixed-LOD boundary, and optionally compares positions and normals to
+the corresponding Float32 pack.
+
+| Product | Tiles | GLB bytes | Decoded attribute and index bytes | Max position / normal change |
+| --- | ---: | ---: | ---: | ---: |
+| v20 Float32 | 421 | 37.2 MB | 67.2 MB | Reference |
+| v20 quantized | 421 | 16.7 MB | 44.4 MB | 8.62 mm / 0.388° |
+| v21 quantized control | 3,072 | 92.0 MB | 243.3 MB | 8.41 mm / 0.390° |
+
+V20 remains the selected source. Under the same close-orbit route, the
+quantized v21 control still transferred 33.8 MB of GLBs on the first
+revolution and 30.1 MB on the second. Quantized v20 transferred 13.1 MB
+and reused the meshes on the second revolution. The shared registration
+comparison above covers the two authored mesh sources.
+
+Cube-page radial bounds union the contributions of every triangle across
+the source leaves and all simplification cuts. A conservative face
+projection includes page crossings and all radial intersections. The
+result includes quantization and rounding margins. Page-distance and
+visibility tests use the resulting Cartesian box independently of the
+resident geometry. The validator checked 851,208 decoded v20 points
+and 4,634,676 v21 points against the page hierarchies.
+
+Using the local bounds with the full stationary detail target throughout
+motion pulled more high-resolution imagery into view. The final pager
+temporarily requests broader cover during fast turns and resumes the
+stationary target after the camera settles. An exact WebP alpha audit of
+the earlier run found five fully empty albedo pages totaling 2.2 kB on
+the wire. Every other requested albedo page had some partial coverage.
+Offline page-level opacity would therefore save little for this route.
+The pager retains exact alpha checks and a 96 MiB texture target.
+
+| Desktop phase | Shared pager before tuning | Quantized mesh and motion-aware paging |
+| --- | ---: | ---: |
+| First orbital arrival | 8.94 MB | 7.51 MB |
+| First close revolution | 46.65 MB | 25.60 MB |
+| Second close revolution | 0.17 MB | 0.13 MB |
+| Full route | 63.79 MB | 44.58 MB |
+
+The warm orbital revolution still made zero asteroid requests. The warm
+close run started 534 page requests and evicted 534 entries. Cumulative
+decode and upload elapsed time in that leg was 1.09 s and 0.49 s.
+The texture pool still allocated 97.1 MiB and retained up to about
+72.9 MiB of decoded imagery. The geometry cache peaked at 32.1 MiB.
+Close-orbit frames measured 16.7 ms at p50 and 16.8 ms at p95/p99,
+with pager updates at about 3.4 ms p50 and 4.4 ms p95 during the cold
+close revolution. Cold-start long tasks remain. The initial coarse
+orbital view appeared at 0.62 s in this desktop run.
+
+The 20 Mbit/s, 80 ms run reached the 1.5-pixel target on 50% of visible
+pixels at 1.06 s into the cold close revolution. It did not reach 90%
+within six seconds. The warm close revolution reached 90% at 5.14 s.
+No sampled pixels lacked a resident virtual page after orbital arrival.
+The root-silhouette test recorded 176 depth-coverage disagreements
+across the close, zoom and oblique phases out of about 5.25 million
+interior samples in those phases. A coarse root silhouette can differ
+from a mixed-LOD surface, so those samples do not certify continuous
+hole-free coverage. The supplied permalink and two rounds of mouse
+input produced five root-silhouette differences on the cold run and
+zero on the warm run, with resident imagery at every rendered sample.
 
 Nine sampled level-5 directions per source, including both sides of
 180°, a normal-albedo gap, Nightingale and Roc Saxum, agreed with the

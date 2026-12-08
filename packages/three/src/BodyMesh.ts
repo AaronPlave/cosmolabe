@@ -140,6 +140,7 @@ export class BodyMesh extends THREE.Object3D {
   private dskTiles: DskVisualTiles | null = null;
   private deferredDsk: { url: string; source: string; provider: DskShapeProvider } | null = null;
   private dskRequest: AbortController | null = null;
+  private dskRetry: { attempts: number; failedAt: number | null } | null = null;
   private dskOutsideSince: number | null = null;
   private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number } | null = null;
   private nextGlobeImageryId = 0;
@@ -570,19 +571,23 @@ export class BodyMesh extends THREE.Object3D {
   get hasViewDependentDsk(): boolean { return this.deferredDsk !== null || this.dskTileConfig !== null; }
 
   get hasDskNavigationSurface(): boolean {
-    return this.dskTileConfig !== null && this.dskPhysical !== null;
+    return this.dskTileConfig !== null && (this.dskPhysical !== null || this.dskTiles?.tiles.group.visible === true);
   }
 
-  /** Authoritative radial navigation floor in the requested world direction.
-   * The camera follows the pinned DSK; visual meshes never become physical data. */
+  get dskNavigationLimitKm(): number {
+    return Math.max(this.displayRadius, (this.dskTileConfig?.outerRadiusMeters ?? 0) / 1000) + 0.002;
+  }
+
+  /** Interactive eye-height floor, independent of source-qualified DSK queries. */
   dskNavigationRadiusKm(worldOffset: THREE.Vector3): number | null {
     const shape = this.dskPhysical;
-    if (!shape || !this.dskTileConfig) return null;
+    if (!this.dskTileConfig) return null;
     const direction = worldOffset.clone().applyQuaternion(this.bodyToWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
     const outside = Math.max(this.displayRadius * 2, (this.dskTileConfig.outerRadiusMeters ?? 0) / 1000);
     const ray = new THREE.Ray(direction.clone().multiplyScalar(outside), direction.negate());
-    const hit = shape.tree.raycastFirst(ray, THREE.DoubleSide, 0, outside);
-    return hit ? hit.point.length() : null;
+    const hit = shape?.tree.raycastFirst(ray, THREE.DoubleSide, 0, outside);
+    const visual = this.dskTiles?.navigationRadiusKm(ray);
+    return hit || visual != null ? Math.max(hit?.point.length() ?? 0, visual ?? 0) : null;
   }
 
   get suspendedDskRefinementAt(): number | null {
@@ -610,7 +615,7 @@ export class BodyMesh extends THREE.Object3D {
 
   /** Selected visual plates for depth passes. Physical raycasts use getDskMeshes. */
   getDskDepthMeshes(): THREE.Mesh[] {
-    if (!this.dskTiles?.tiles.group.visible || !this.isModelVisible) return this.getDskMeshes();
+    if (!this.visible || !this.dskTiles?.tiles.group.visible) return this.getDskMeshes();
     const meshes: THREE.Mesh[] = [];
     this.dskTiles.tiles.group.traverseVisible(object => { if (isMesh(object)) meshes.push(object); });
     return meshes;
@@ -626,29 +631,29 @@ export class BodyMesh extends THREE.Object3D {
   updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
-    if (!config || !object) {
+    if (!config) {
       this.dskTiles?.suspend();
       return;
     }
     const material = this.dskDisplayMaterial;
-    if (!material) return;
-    if (inView && this.isModelVisible && projectedRadius >= (this.dskTiles ? 18 : 24)) {
+    if (inView && projectedRadius >= (this.dskTiles ? 18 : 24)) {
       if (!this.dskTiles) {
         this.dskTiles = new DskVisualTiles(config, this.displayRadius, this.body.name,
-          id => this.dskImagery.get(id)?.opacity.value ?? 1);
+          id => this.dskImagery.get(id)?.opacity.value ?? 1, this.dskBaseMap);
         this.add(this.dskTiles.tiles.group);
         this.updateDskImagery();
       }
       const tiles = this.dskTiles.tiles.group;
-      tiles.quaternion.copy(object.quaternion);
-      tiles.position.copy(object.position);
-      tiles.scale.copy(object.scale).multiplyScalar(0.001);
+      this.bodyToWorldQuaternion(tiles.quaternion);
+      tiles.scale.setScalar(this.scaleFactor * 0.001);
       tiles.updateWorldMatrix(true, true);
       tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor);
-      material.visible = !tiles.visible;
+      if (!object) this.mesh.visible = !tiles.visible;
+      if (material) material.visible = !tiles.visible;
     } else {
       this.dskTiles?.suspend();
-      material.visible = true;
+      if (!object) this.mesh.visible = true;
+      if (material) material.visible = true;
     }
   }
 
@@ -662,13 +667,15 @@ export class BodyMesh extends THREE.Object3D {
     if (!source) return;
     if (inView && projectedRadius >= 12) {
       this.dskOutsideSince = null;
-      if (!this.dskRequest) {
-        this.dskRequest = new AbortController();
-        void this.loadDsk(source.url, this.scaleFactor, source.provider, source.source, this.dskRequest.signal);
-      }
+      const retry = this.dskRetry;
+      if (this.dskRequest || (retry?.failedAt != null && now - retry.failedAt < Math.min(8000, 500 * 2 ** (retry.attempts - 1)))) return;
+      const request = this.dskRequest = new AbortController();
+      this.dskRetry = { attempts: (retry?.attempts ?? 0) + 1, failedAt: null };
+      void this.loadDsk(source.url, this.scaleFactor, source.provider, source.source, request.signal);
       return;
     }
     if (!this.dskRequest || (inView && projectedRadius >= 6)) {
+      if (!inView || projectedRadius < 6) this.dskRetry = null;
       this.dskOutsideSince = null;
       return;
     }
@@ -678,6 +685,7 @@ export class BodyMesh extends THREE.Object3D {
     if (this.modelContainer && now - this.dskOutsideSince < 2000) return;
     this.dskRequest.abort();
     this.dskRequest = null;
+    this.dskRetry = null;
     this.loadedModel = false;
     this.dskPhysical = null;
     this.dskTiles?.suspend();
@@ -701,13 +709,20 @@ export class BodyMesh extends THREE.Object3D {
     try {
       object = await load;
     } catch (e) {
-      if (!signal.aborted) console.warn(`[Cosmolabe] Failed to load DSK for ${this.body.name}: ${e instanceof Error ? e.message : e}`);
+      if (!signal.aborted && !this.disposed && this.dskRequest?.signal === signal) {
+        if (deferredSignal && this.dskRetry) this.dskRetry.failedAt = performance.now();
+        this.dskRequest = null;
+        this.loadedModel = false;
+        console.warn(`[Cosmolabe] Failed to load DSK for ${this.body.name}: ${e instanceof Error ? e.message : e}`);
+      }
       return;
     }
     if (this.disposed || signal.aborted) {
       this.disposeModel(object);
       return;
     }
+    this.dskRetry = null;
+    if (deferredSignal) this.bodyToWorldQuaternion(object.quaternion);
     this.installModel(object, deferredSignal ? this.scaleFactor : scaleFactor, true);
     const mesh = object.children[0] as THREE.Mesh;
     this.dskPhysical = {

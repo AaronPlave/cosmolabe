@@ -14,6 +14,15 @@ const captures = process.env.ASTEROID_CAPTURE_DIR;
 const small = process.env.ASTEROID_MODEST === '1';
 const browser = await chromium.launch({ headless: true, ...viewerBrowserOptions() });
 const scene = new URL('?catalog=test-catalogs/base/solarsys&test=1', base).href;
+const reportedView = {
+  version: 1, catalog: { catalog: 'test-catalogs/base/solarsys' },
+  time: { kind: 'fixed', source: 'ET', et: 4.792999999999997 },
+  view: { kind: 'pose', version: 1, frame: 'ECLIPJ2000', origin: 'Bennu',
+    camera: { position: [0.6997839534506056, -0.3642362500499985, 0.4331681235925089], target: [0, 0, 0], up: [0, 1, 0], fov: 60 } },
+  navigation: { selected: 'Bennu', tracked: 'Bennu', lookAt: null, mode: 'free-orbit' },
+  playback: { playing: true, rate: 1 },
+  display: { trajectories: true, labels: true, grid: false, axes: false, sensors: true, sensorLabels: true },
+};
 const network = /\/near-earth-surfaces(?:\/|-[^/]+\/).*\.bds(?:\.gz)?$|\/bennu(?:-surface\/|-cube-(?:photo|albedo)\/|-normal-albedo)|\/ryugu-normal-albedo|\/irregular-surface\/bennu\//;
 const fromDataUrl = url => Buffer.from(url.split(',')[1], 'base64');
 
@@ -221,6 +230,11 @@ async function profileOrbit(page, { records, throttle }) {
   console.log('Profile startup', await openScene(page));
   if (process.env.ASTEROID_THROTTLE === '1') await throttle();
   await pointAt(page, 'Bennu', 25.36, -23.46, 0.95);
+  if (process.env.ASTEROID_TEXEL_ERROR) {
+    await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskTiles?.imagery);
+    await page.evaluate(error => window.renderer.getBodyMesh('Bennu').dskTiles.imagery
+      .setOptions({ maxScreenTexelError: error }), Number(process.env.ASTEROID_TEXEL_ERROR));
+  }
   const legs = [
     ['orbital-arrival', 0.95, 0.95, 0, 0, 3500], ['orbital-cold', 0.95, 0.95, 0, 360, 6000],
     ['orbital-warm', 0.95, 0.95, 0, 360, 6000], ['close-cold', 0.38, 0.38, 0, 360, 6000],
@@ -229,6 +243,8 @@ async function profileOrbit(page, { records, throttle }) {
     ['jump-back', 0.30, 0.30, -100, -100, 3500], ['return', 0.315, 0.315, 85, 85, 3500],
   ];
   const selected = process.env.ASTEROID_PROFILE_LEGS?.split(',');
+  const diagnostics = process.env.ASTEROID_QUALITY === '1'
+    ? await page.evaluateHandle(prepareFrameReadback, { width: 320, height: 200 }) : null;
   for (const [name, from, to, west, east, span] of legs) {
     if (selected && !selected.includes(name)) continue;
     if (name === 'zoom-out' && process.env.ASTEROID_PRESSURE === '1') {
@@ -237,13 +253,14 @@ async function profileOrbit(page, { records, throttle }) {
       }));
     }
     const observed = new Set(records.keys());
-    const metrics = await page.evaluate(async ({ name, from, to, west, east, span }) => {
+    const metrics = await page.evaluate(async ({ name, from, to, west, east, span, diagnostics }) => {
       const renderer = window.renderer, body = renderer.getBodyMesh('Bennu');
       const long = [];
       const observer = new PerformanceObserver(list => long.push(...list.getEntries().map(entry => entry.duration)));
       observer.observe({ type: 'longtask' });
       const frames = [], start = performance.now();
-      let stamp = start, firstCoarseMs = null, firstUsefulMs = null, maxDraws = 0, maxTriangles = 0;
+      const quality = [], selectionTimes = [];
+      let stamp = start, firstCoarseMs = null, maxDraws = 0, maxTriangles = 0;
       let maxQueued = 0, maxUncovered = 0, maxGeometryBytes = 0, last;
       while (stamp - start < span) {
         const t = Math.min(1, (stamp - start) / span);
@@ -254,12 +271,15 @@ async function profileOrbit(page, { records, throttle }) {
         window.cosmo.setCamera(position, [-tangent * Math.sin(lon), tangent * Math.cos(lon), tangent * 0.1], [0, 0, 1]);
         const time = await new Promise(resolve => requestAnimationFrame(now => setTimeout(() => resolve(now), 0)));
         frames.push(time - stamp); stamp = time;
+        if (diagnostics && (!quality.length || stamp - start - quality.at(-1).ms >= 250)) {
+          quality.push({ ms: stamp - start, ...diagnostics.read('detail') });
+        }
         const stats = body.dskRefinementStats;
         if (!stats || !body.dskTiles.tiles.group.visible) continue;
         const images = stats.imagery;
         if (images) {
           if (!images.baseUncoveredBlocks && images.maxDisplayedLevel >= 0) firstCoarseMs ??= stamp - start;
-          if (images.maxDisplayedLevel >= (range < 0.5 ? 4 : 1)) firstUsefulMs ??= stamp - start;
+          selectionTimes.push(images.updateMs);
           maxQueued = Math.max(maxQueued, images.queued + images.inFlight);
           maxUncovered = Math.max(maxUncovered, images.baseUncoveredBlocks);
         }
@@ -271,81 +291,163 @@ async function profileOrbit(page, { records, throttle }) {
       }
       observer.disconnect();
       frames.sort((a, b) => a - b);
+      selectionTimes.sort((a, b) => a - b);
       return { p50: frames[Math.floor(frames.length * .50)], p95: frames[Math.floor(frames.length * .95)],
         p99: frames[Math.floor(frames.length * .99)], longTasks: long.length, maxLongTask: Math.max(0, ...long),
-        firstCoarseMs, firstUsefulMs, maxDraws, maxTriangles, maxQueued, maxUncovered, maxGeometryBytes, last };
-    }, { name, from, to, west, east, span });
+        firstCoarseMs, pagerP50Ms: selectionTimes[Math.floor(selectionTimes.length * 0.5)],
+        pagerP95Ms: selectionTimes[Math.floor(selectionTimes.length * 0.95)], maxDraws, maxTriangles, maxQueued, maxUncovered, maxGeometryBytes, last,
+        ...(diagnostics ? { p50: null, p95: null, p99: null, longTasks: null, maxLongTask: null,
+          first50PercentMs: quality.find(f => f.referencePixels > 1000 && f.meetingTarget / (f.referencePixels - f.residentTransparent) >= .5)?.ms ?? null,
+          first90PercentMs: quality.find(f => f.referencePixels > 1000 && f.meetingTarget / (f.referencePixels - f.residentTransparent) >= .9)?.ms ?? null,
+          quality } : {}) };
+    }, { name, from, to, west, east, span, diagnostics });
     console.log(JSON.stringify({ name, ...metrics, network: categorized([...records].filter(([k]) => !observed.has(k)).map(([, r]) => r)) }));
   }
+  await diagnostics?.evaluate(reader => reader.dispose());
+  await diagnostics?.dispose();
   if (process.env.ASTEROID_TRACE) writeFileSync(process.env.ASTEROID_TRACE, JSON.stringify([...records.values()]));
   console.log('Profile total', categorized([...records.values()]));
 }
 
-async function frameCoverage(page) {
-  return page.evaluate(async () => {
-    const threeUrl = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name))?.name;
-    const { Scene, Group, Mesh, MeshBasicMaterial, WebGLRenderTarget } = await import(threeUrl);
-    const viewer = window.renderer;
-    const renderer = viewer.renderer;
-    const body = viewer.getBodyMesh('Bennu');
-    const visual = body.dskTiles, tiles = visual.tiles, camera = tiles.cameras[0];
-    const [width, height] = [240, 150];
-    const target = new WebGLRenderTarget(width, height, { depthBuffer: true });
-    const silhouette = new MeshBasicMaterial({ color: 0xffffff });
-    const reference = new Uint8Array(width * height * 4), actual = new Uint8Array(reference.length);
-    const referenceScene = new Scene(), surface = new Scene(), referenceGroup = new Group();
-    const root = visual.models.get(tiles.root);
-    referenceGroup.matrixAutoUpdate = false;
-    referenceGroup.matrix.copy(tiles.group.matrixWorld);
-    referenceGroup.add(root.clone(true));
-    referenceGroup.children[0].visible = true;
-    referenceScene.add(referenceGroup);
-    referenceScene.overrideMaterial = silhouette;
+async function exerciseReportedView(page, { records, throttle }) {
+  if (process.env.ASTEROID_THROTTLE === '1') await throttle();
+  const url = new URL(scene);
+  url.searchParams.set('view', JSON.stringify(reportedView));
+  await page.goto(url.href, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.renderer?.cameraController.trackedBody?.body.name === 'Bennu', null, { timeout: 120000 });
+  const reader = await page.evaluateHandle(prepareFrameReadback, { width: 320, height: 200 });
+  const { width, height } = page.viewportSize();
+  const x = width / 2, y = height / 2;
+  try {
+    await page.mouse.move(x, y);
+    for (const round of ['cold', 'warm']) {
+      const seen = new Set(records.keys()), quality = [];
+      for (const [dx, dy, wheel] of [[0, 0, -440], [-.21, .07, 0], [.33, -.15, 0], [-.17, -.14, 0], [0, 0, 330]]) {
+        if (wheel) await page.mouse.wheel(0, wheel);
+        else {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + dx * width, y + dy * height, { steps: 12 });
+          await page.mouse.up();
+        }
+        for (let sample = 0; sample < 3; sample++) {
+          quality.push(await reader.evaluate(async value => {
+            await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+            return value.read('detail');
+          }));
+        }
+      }
+      console.log(JSON.stringify({ round, quality, network: categorized([...records].filter(([k]) => !seen.has(k)).map(([, r]) => r)) }));
+    }
+  } finally {
+    await reader.evaluate(value => value.dispose());
+    await reader.dispose();
+  }
+}
+
+async function prepareFrameReadback({ width, height }) {
+  const threeUrl = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name))?.name;
+  const { Scene, Group, Mesh, MeshBasicMaterial, WebGLRenderTarget, Vector2 } = await import(threeUrl);
+  const viewer = window.renderer, renderer = viewer.renderer;
+  const body = viewer.getBodyMesh('Bennu');
+  const target = new WebGLRenderTarget(width, height, { depthBuffer: true });
+  const silhouette = new MeshBasicMaterial({ color: 0xffffff });
+  const reference = new Uint8Array(width * height * 4), actual = new Uint8Array(reference.length);
+  const referenceScene = new Scene(), surface = new Scene(), referenceGroup = new Group();
+  referenceGroup.matrixAutoUpdate = false;
+  referenceScene.add(referenceGroup);
+  referenceScene.overrideMaterial = silhouette;
+  const size = renderer.getDrawingBufferSize(new Vector2());
+  let referenceRoot;
+  function read(mode) {
+    const visual = body.dskTiles, tiles = visual?.tiles, camera = viewer.camera;
+    const root = visual?.models.get(tiles.root);
+    const result = { referencePixels: 0, missingGeometry: 0, missingPages: 0 };
+    if (!root || !visual.imagery || !tiles.group.visible) return result;
+    if (root !== referenceRoot) {
+      referenceRoot = root;
+      referenceGroup.clear();
+      const referenceMesh = root.clone(true);
+      referenceMesh.visible = true;
+      referenceGroup.add(referenceMesh);
+    }
     const previousColor = renderer.getClearColor(silhouette.color.clone());
     const previousAlpha = renderer.getClearAlpha(), previousTarget = renderer.getRenderTarget();
+    const previousDebug = visual.imagery.debug;
     const draw = (scene, data) => {
-      renderer.setRenderTarget(target);
-      renderer.setClearColor(0, 0);
       renderer.clear();
       renderer.render(scene, camera);
       renderer.readRenderTargetPixels(target, 0, 0, width, height, data);
     };
-    let referencePixels = 0, missingGeometry = 0, missingPages = 0;
     try {
-      visual.imagery.debug = 'residency';
-      for (let frame = 0; frame < 12; frame++) {
-        await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
-        surface.clear();
-        for (const original of body.getDskDepthMeshes()) {
-          const mesh = new Mesh(original.geometry, original.material);
-          mesh.matrixAutoUpdate = false;
-          mesh.matrix.copy(original.matrixWorld);
-          mesh.frustumCulled = false;
-          surface.add(mesh);
-        }
-        referenceGroup.matrix.copy(tiles.group.matrixWorld);
-        referenceGroup.matrixWorldNeedsUpdate = true;
-        draw(referenceScene, reference);
-        draw(surface, actual);
-        // Ignore the two-pixel silhouette margin where genuine simplification
-        // may change the outline. White/red/yellow are debug output only.
-        for (let y = 2; y < height - 2; y++) for (let x = 2; x < width - 2; x++) {
-          const pixel = (y * width + x) * 4;
-          if (![-2 * width, -2, 0, 2, 2 * width].every(offset => reference[pixel + 4 * offset + 3])) continue;
-          referencePixels++;
-          if (!actual[pixel + 3]) missingGeometry++;
-          else if (actual[pixel] > 200 && actual[pixel + 1] < 40) missingPages++;
-        }
+      visual.imagery.debug = mode;
+      visual.imagery.debugDetailPixelScale.set(width / size.x, height / size.y);
+      surface.clear();
+      for (const original of body.getDskDepthMeshes()) {
+        const mesh = new Mesh(original.geometry, original.material);
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(original.matrixWorld);
+        mesh.frustumCulled = false;
+        surface.add(mesh);
       }
+      referenceGroup.matrix.copy(tiles.group.matrixWorld);
+      referenceGroup.matrixWorldNeedsUpdate = true;
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(0, 0);
+      draw(referenceScene, reference);
+      draw(surface, actual);
+      const detail = mode === 'detail', deltas = {}, levels = {};
+      let residentTransparent = 0, coarseFallback = 0, meetingTarget = 0, centerWeight = 0, centerMeeting = 0;
+      // Ignore the two-pixel silhouette margin affected by simplification.
+      for (let y = 2; y < height - 2; y++) for (let x = 2; x < width - 2; x++) {
+        const pixel = (y * width + x) * 4;
+        if (![-2 * width, -2, 0, 2, 2 * width].every(offset => reference[pixel + 4 * offset + 3])) continue;
+        result.referencePixels++;
+        if (!actual[pixel + 3]) { result.missingGeometry++; continue; }
+        if (!detail) {
+          if (actual[pixel] > 200 && actual[pixel + 1] < 40) result.missingPages++;
+          continue;
+        }
+        const displayed = actual[pixel] - 1, wanted = actual[pixel + 1] - 1;
+        if (displayed < 0 && actual[pixel + 2] === 2) { residentTransparent++; continue; }
+        const r = Math.hypot(2 * x / width - 1, 2 * y / height - 1);
+        const weight = Math.exp(-4 * r * r);
+        centerWeight += weight;
+        if (displayed < 0 && actual[pixel + 2] === 3) { coarseFallback++; continue; }
+        if (displayed < 0) { result.missingPages++; continue; }
+        const delta = wanted - displayed;
+        deltas[delta] = (deltas[delta] ?? 0) + 1;
+        levels[displayed] = (levels[displayed] ?? 0) + 1;
+        if (delta <= 0) { meetingTarget++; centerMeeting += weight; }
+      }
+      return detail ? { ...result, residentTransparent, coarseFallback, levels, deltas, meetingTarget,
+        centerFraction: centerWeight ? centerMeeting / centerWeight : null } : result;
     } finally {
-      visual.imagery.debug = 'none';
+      visual.imagery.debug = previousDebug;
+      visual.imagery.debugDetailPixelScale.set(1, 1);
       renderer.setRenderTarget(previousTarget);
       renderer.setClearColor(previousColor, previousAlpha);
-      silhouette.dispose();
-      target.dispose();
     }
-    return { referencePixels, missingGeometry, missingPages };
-  });
+  }
+  return { read, dispose() { silhouette.dispose(); target.dispose(); } };
+}
+
+async function frameCoverage(page) {
+  const diagnostics = await page.evaluateHandle(prepareFrameReadback, { width: 240, height: 150 });
+  try {
+    return await diagnostics.evaluate(async reader => {
+      const total = { referencePixels: 0, missingGeometry: 0, missingPages: 0 };
+      for (let frame = 0; frame < 12; frame++) {
+        await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+        const sample = reader.read('residency');
+        for (const key of Object.keys(total)) total[key] += sample[key];
+      }
+      return total;
+    });
+  } finally {
+    await diagnostics.evaluate(reader => reader.dispose());
+    await diagnostics.dispose();
+  }
 }
 
 async function acceptAsteroids(page, errors, requests) {
@@ -418,6 +520,35 @@ async function acceptAsteroids(page, errors, requests) {
     clearanceMeters: (eyeRadius - radius) * 1000,
     albedoLevel: await page.evaluate(displayedImageryLevel), ...await cost(page),
   });
+
+  // Move below the expected visual eye-height floor, then let newly committed
+  // geometry replace the coarse cut. Check both representations independently.
+  const approaches = [[25.36, -23.46], [-104.394115, -31.247623], [-8.190904, -58.602844], [131.288977, -48.059170]];
+  let raisedByVisual = 0;
+  for (const [az, elevation] of approaches) {
+    await pointAt(page, 'Bennu', az, elevation, 0.95);
+    const surface = await sample(page, 'Bennu');
+    await pointAt(page, 'Bennu', az, elevation, Math.hypot(...surface.hitKm) + 0.001);
+    await waitForBennuTiles(page);
+    const clearances = await page.evaluate(async () => {
+      const threeUrl = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name))?.name;
+      const { Raycaster } = await import(threeUrl);
+      const viewer = window.renderer, body = viewer.getBodyMesh('Bennu');
+      const offset = viewer.camera.position.clone().sub(body.position);
+      const eyeKm = offset.length() / body.scaleFactor;
+      const outward = offset.normalize();
+      const outsideKm = 0.6;
+      const ray = new Raycaster(body.position.clone().addScaledVector(outward, outsideKm * body.scaleFactor),
+        outward.clone().negate());
+      const hit = ray.intersectObjects(body.getDskDepthMeshes(), false)[0];
+      const query = viewer.pickSurface(0, 0)?.physical;
+      return { eyeKm, renderedKm: hit ? outsideKm - hit.distance / body.scaleFactor : null, physical: query };
+    });
+    assert.ok(clearances.renderedKm != null && clearances.eyeKm >= clearances.renderedKm + 0.00199, JSON.stringify(clearances));
+    if (clearances.renderedKm - Math.hypot(...surface.hitKm) > 0.001) raisedByVisual++;
+    console.log('Bennu interactive clearance', { az, elevation, ...clearances });
+  }
+  assert.ok(raisedByVisual >= 2, 'multiple loaded sites place the rendered surface at least a metre above the pinned DSK');
 
   // Select the terrain in the reported blurry view, then zoom in along the
   // same ray. A downloaded finer map elsewhere must not satisfy this check.
@@ -579,12 +710,43 @@ async function acceptAsteroids(page, errors, requests) {
   assert.equal(fallback.physical.kind, 'hit');
   assert.equal(fallback.tiles?.visibleTiles ?? 0, 0);
   assert.deepEqual(synthetic.errors, []);
+
+  const retry = await makePage();
+  let attempts = 0, releaseRetry;
+  const allowRetry = new Promise(resolve => { releaseRetry = resolve; });
+  await retry.page.route(/bennu_g_03250mm[^/]+\.bds(?:\.gz)?$/, async route => {
+    if (++attempts === 1) return route.fulfill({ status: 503 });
+    await allowRetry;
+    return route.continue();
+  });
+  await retry.page.route(/\/bennu-cube-(?:photo|albedo)\/.*\.webp$/, route => route.fulfill({ status: 503 }));
+  try {
+    await openScene(retry.page);
+    await pointAt(retry.page, 'Bennu', 25.36, -23.46, 1);
+    await retry.page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskTiles?.tiles.group.visible);
+    assert.equal(await retry.page.evaluate(() => window.renderer.getBodyMesh('Bennu').hasModel), false);
+    releaseRetry();
+    await retry.page.waitForFunction(() => {
+      const body = window.renderer.getBodyMesh('Bennu');
+      return body.hasModel && body.dskTiles.tiles.group.visible && body.dskTiles.fallbackOpacity.value > 0;
+    });
+    assert.equal(attempts, 2);
+    assert.equal((await sample(retry.page, 'Bennu')).physical.kind, 'hit');
+    assert.deepEqual(retry.errors, []);
+    console.log('Bennu visual root precedes transient DSK recovery. Streamed relief shares the coarse albedo during imagery outages.');
+  } finally {
+    releaseRetry();
+    await retry.page.close();
+  }
 }
 
 try {
   const { page, errors } = await makePage();
   const trace = await networkTrace(page);
-  if (process.env.ASTEROID_PROFILE === '1') {
+  if (process.env.ASTEROID_REPORTED_VIEW === '1') {
+    await exerciseReportedView(page, trace);
+    assert.deepEqual(errors, []);
+  } else if (process.env.ASTEROID_PROFILE === '1') {
     await profileOrbit(page, trace);
     assert.deepEqual(errors, []);
   } else await acceptAsteroids(page, errors, trace.records);

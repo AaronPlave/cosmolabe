@@ -5,11 +5,15 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BufferAttribute, BufferGeometry } from 'three';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
+import { buildIrregularPageBounds } from './irregular-page-bounds.mjs';
 
-const [source, destination, version = 'bennu-ola-v20-ptm-1', mode] = process.argv.slice(2);
-if (!source || !destination || (mode && mode !== 'full')) {
-  throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory [version] [full]');
+const [source, destination, version = 'ola-v20-ptm-cm-v1', ...options] = process.argv.slice(2);
+if (!source || !destination || options.some(option => !['full', 'float32'].includes(option))) {
+  throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory [version] [full] [float32]');
 }
+const quantized = !options.includes('float32');
+const centimetre = 0.01;
+const positionError = quantized ? Math.sqrt(3) * centimetre / 2 : 0;
 const input = readFileSync(source);
 assert.equal(input.toString('ascii', 0, 4), 'glTF');
 const jsonLength = input.readUInt32LE(12);
@@ -28,6 +32,9 @@ function sourceArray(index, ArrayType, type, width) {
 // The raw SVS positions (before the glTF display-node rotation) have been
 // checked against the IAU_BENNU DSK. Work in Cartesian Z-up metres throughout.
 const positions = Float32Array.from(sourceArray(primitive.attributes.POSITION, Float32Array, 5126, 3), km => km * 1000);
+if (quantized) for (const value of positions) {
+  assert.ok(Math.abs(value) <= 327.67, 'This product does not fit the common centimetre lattice');
+}
 const sourceIndices = sourceArray(primitive.indices, Uint32Array, 5125, 1);
 const geometry = new BufferGeometry();
 geometry.setAttribute('position', new BufferAttribute(positions, 3));
@@ -39,14 +46,17 @@ mkdirSync(join(destination, 'mesh'), { recursive: true });
 
 function writeGlb(name, indices, coords, normal) {
   const remap = MeshoptEncoder.reorderMesh(indices, true, true)[0];
-  const points = new Float32Array(coords.length), directions = new Float32Array(normal.length);
+  const points = quantized ? new Int16Array(remap.length * 4) : new Float32Array(coords.length);
+  const directions = quantized ? new Int8Array(remap.length * 4) : new Float32Array(normal.length);
+  const width = quantized ? 4 : 3;
   const min = [Infinity, Infinity, Infinity], max = min.map(() => -Infinity);
   for (let i = 0; i < remap.length; i++) {
-    const j = remap[i] * 3;
+    const j = remap[i] * width;
     // glTF Y-up; the 3D Tiles loader reverses this rotation for the Cartesian tileset.
     const x = coords[i * 3], y = coords[i * 3 + 2], z = -coords[i * 3 + 1];
-    points.set([x, y, z], j);
-    directions.set([normal[i * 3], normal[i * 3 + 2], -normal[i * 3 + 1]], j);
+    const n = [normal[i * 3], normal[i * 3 + 2], -normal[i * 3 + 1]];
+    points.set(quantized ? [x, y, z].map(v => Math.round(v / centimetre)) : [x, y, z], j);
+    directions.set(quantized ? n.map(v => Math.round(v * 127)) : n, j);
     for (let axis = 0; axis < 3; axis++) {
       min[axis] = Math.min(min[axis], points[j + axis]);
       max[axis] = Math.max(max[axis], points[j + axis]);
@@ -54,7 +64,7 @@ function writeGlb(name, indices, coords, normal) {
   }
   const IndexArray = remap.length <= 65535 ? Uint16Array : Uint32Array;
   const indexData = new IndexArray(indices);
-  const attributeCount = points.length / 3;
+  const attributeCount = remap.length;
   const chunks = [];
   let compressedOffset = 0, fallbackOffset = 0;
   function compress(data, count, stride, mode) {
@@ -73,20 +83,26 @@ function writeGlb(name, indices, coords, normal) {
     return view;
   }
   const bufferViews = [
-    compress(points, attributeCount, 12, 'ATTRIBUTES'),
-    compress(directions, attributeCount, 12, 'ATTRIBUTES'),
+    compress(points, attributeCount, width * points.BYTES_PER_ELEMENT, 'ATTRIBUTES'),
+    compress(directions, attributeCount, width * directions.BYTES_PER_ELEMENT, 'ATTRIBUTES'),
     compress(indexData, indexData.length, indexData.BYTES_PER_ELEMENT, 'TRIANGLES'),
   ];
+  if (quantized) {
+    bufferViews[0].byteStride = 8;
+    bufferViews[1].byteStride = 4;
+  }
+  const extensions = ['EXT_meshopt_compression', ...(quantized ? ['KHR_mesh_quantization'] : [])];
   const doc = {
-    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
-    extensionsUsed: ['EXT_meshopt_compression'], extensionsRequired: ['EXT_meshopt_compression'],
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, ...(quantized ? { scale: [centimetre, centimetre, centimetre] } : {}) }],
+    extensionsUsed: extensions, extensionsRequired: extensions,
     buffers: [{ byteLength: compressedOffset }, {
       byteLength: fallbackOffset, extensions: { EXT_meshopt_compression: { fallback: true } },
     }],
     bufferViews,
     accessors: [
-      { bufferView: 0, componentType: 5126, count: attributeCount, type: 'VEC3', min, max },
-      { bufferView: 1, componentType: 5126, count: attributeCount, type: 'VEC3' },
+      { bufferView: 0, componentType: quantized ? 5122 : 5126, count: attributeCount, type: 'VEC3', min, max },
+      { bufferView: 1, componentType: quantized ? 5120 : 5126, count: attributeCount, type: 'VEC3', ...(quantized ? { normalized: true } : {}) },
       { bufferView: 2, componentType: IndexArray === Uint16Array ? 5123 : 5125, count: indices.length, type: 'SCALAR' },
     ],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2 }] }],
@@ -115,7 +131,7 @@ function boundsFor(indices) {
     }
   }
   const center = min.map((value, axis) => (value + max[axis]) / 2);
-  const half = max.map((value, axis) => (value - min[axis]) / 2 + 0.001);
+  const half = max.map((value, axis) => (value - min[axis]) / 2 + positionError + 0.001);
   return { center, box: [...center, half[0], 0, 0, 0, half[1], 0, 0, 0, half[2]] };
 }
 
@@ -144,10 +160,11 @@ function partition(indices, center) {
 }
 
 const remap = new Int32Array(positions.length / 3).fill(-1);
+const radialBounds = quantized ? buildIrregularPageBounds(positions, positionError + 0.001) : null;
 let tileCount = 0;
 function tile(indices, name, depth) {
   const { box, center } = boundsFor(indices);
-  const children = mode !== 'full' && indices.length > 72000 && depth < 8
+  const children = !options.includes('full') && indices.length > 72000 && depth < 8
     ? partition(indices, center).flatMap((part, i) => part.length ? [tile(part, name + i, depth + 1)] : [])
     : [];
   // Lock every exterior edge of a partition. A child and a coarser adjacent
@@ -156,6 +173,7 @@ function tile(indices, name, depth) {
     ? MeshoptSimplifier.simplify(indices, positions, 3, depth === 0 ? 24000 : 12000, 4,
       ['LockBorder', 'Sparse', 'ErrorAbsolute'])
     : [indices, 0];
+  radialBounds?.add(simplified);
   const compact = Uint32Array.from(simplified);
   const distinct = [];
   for (let i = 0; i < compact.length; i++) {
@@ -176,8 +194,8 @@ function tile(indices, name, depth) {
   writeGlb(name, compact, coords, directions);
   tileCount++;
   const geometricError = children.length
-    ? Math.max(0.08, 2 * error, ...children.map(child => 1.1 * child.geometricError))
-    : 0;
+    ? Math.max(0.08, 2 * error + positionError, ...children.map(child => 1.1 * child.geometricError))
+    : positionError;
   return { boundingVolume: { box }, geometricError, refine: 'REPLACE',
     content: { uri: `mesh/${name}.glb` }, ...(children.length ? { children } : {}) };
 }
@@ -185,5 +203,6 @@ const root = tile(sourceIndices, 'r', 0);
 writeFileSync(join(destination, 'tileset.json'), JSON.stringify({
   asset: { version: '1.1', tilesetVersion: version },
   geometricError: root.geometricError, root,
+  ...(radialBounds ? { extras: { radialPageBounds: radialBounds.serialize() } } : {}),
 }) + '\n');
 console.log({ sourceTriangles: sourceIndices.length / 3, tileCount, rootErrorMetres: root.geometricError });

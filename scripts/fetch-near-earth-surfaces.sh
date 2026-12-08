@@ -73,9 +73,21 @@ if [[ "${1:-}" == --refinement ]]; then
   PHOTO='Bennu_global_FB34_FB56_ShapeV28_GndControl_MinnaertPhase30_PAN_8bit.tif'
   fetch_checked "$SVS/$PHOTO" 7bab2d349967ea0b31021f93c37411e4be48147cb8ad4c1612b9e7e1371445bd "$CACHE/$PHOTO"
   OUTPUT="$ROOT/apps/viewer/test-catalogs/data/bennu-surface"
-  node "$ROOT/scripts/pack-irregular-mesh.mjs" "$CACHE/$PTM" "$OUTPUT"
-  python3 "$ROOT/scripts/pack-bennu-imagery.py" "$CACHE" "$OUTPUT"
-  cp "$ROOT/scripts/data-hosting/sources/bennu-surface.json" "$OUTPUT/surface-product.json"
+  VERSION='ola-v20-ptm-cm-v1'
+  node "$ROOT/scripts/pack-irregular-mesh.mjs" "$CACHE/$PTM" "$OUTPUT" "$VERSION"
+  python3 "$ROOT/scripts/pack-bennu-imagery.py" "$CACHE" "$ROOT/apps/viewer/test-catalogs/data" --cube
+  python3 - "$ROOT/scripts/data-hosting/sources/bennu-surface.json" "$OUTPUT/surface-product.json" "$VERSION" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+source, destination, version = sys.argv[1:]
+inventory = json.loads(Path(source).read_text())
+metadata = {key: inventory[key] for key in ('frame', 'mesh')}
+metadata['version'] = version
+metadata['registration'] = 'Raw SVS Cartesian coordinates registered to the NAIF OLA v20 DSK, encoded on a common 1 cm lattice.'
+Path(destination).write_text(json.dumps(metadata, indent=2) + '\n')
+PY
   exit 0
 fi
 

@@ -246,6 +246,12 @@ export function blockBoundingBox(a: ImageryAddress, radiusRangeKm: readonly [num
   return { min, max };
 }
 
+export function distanceToBlockBox(box: ReturnType<typeof blockBoundingBox>, eye: Vec3): number {
+  return Math.hypot(Math.max(0, box.min[0] - eye[0], eye[0] - box.max[0]),
+    Math.max(0, box.min[1] - eye[1], eye[1] - box.max[1]),
+    Math.max(0, box.min[2] - eye[2], eye[2] - box.max[2]));
+}
+
 /** A box is occulted only if every corner is behind a known inner sphere.
  * The shadow region is convex. A zero/unknown inner radius culls nothing.
  */

@@ -76,6 +76,30 @@ describe('BodyMesh.loadDsk', () => {
     expect(dskShapeProviderOf(undefined)).toBeNull();
   });
 
+  it('backs off and recovers a deferred physical DSK while it remains in view', async () => {
+    const fetchDsk = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(fixture('dsk-two-segments.bds') as BodyInit));
+    vi.stubGlobal('fetch', fetchDsk);
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const body = new BodyMesh(new Body({ name: 'Shape', trajectory: fixedPoint,
+      geometryType: 'Dsk', geometryData: { source: 'shape.bds' } }));
+    body.deferDsk('shape.bds', 'shape.bds', spice);
+    const ray = { origin: { xKm: 0.1, yKm: 0.1, zKm: 2 }, direction: [0, 0, -1] as const, nearKm: 0, farKm: 4 };
+    const options = { maxMeshErrorKm: 1e-6 };
+    body.updateDeferredDsk(true, 40, 1000);
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringContaining('HTTP 503')));
+    expect(body.intersectDskRay(ray, options)).toMatchObject({ kind: 'unavailable', reason: 'not-resident' });
+    body.updateDeferredDsk(true, 40, 1499);
+    expect(fetchDsk).toHaveBeenCalledTimes(1);
+    body.updateDeferredDsk(true, 40, 1500);
+    body.updateDeferredDsk(true, 40, 1510);
+    await vi.waitFor(() => expect(body.intersectDskRay(ray, options)).toMatchObject({ kind: 'hit' }));
+    expect(fetchDsk).toHaveBeenCalledTimes(2);
+    body.dispose();
+  });
+
   it('answers bounded body-fixed rays from the source plates even when their display material is hidden', async () => {
     serve(fixture('dsk-two-segments.bds'));
     const bm = new BodyMesh(new Body({ name: 'Shape', trajectory: fixedPoint,

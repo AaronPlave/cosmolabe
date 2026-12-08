@@ -5,6 +5,7 @@ import type { Tile } from '3d-tiles-renderer';
 import { TilesRenderer } from '3d-tiles-renderer/three';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/three/plugins';
 import { CubeImageryLayer } from './CubeImageryLayer.js';
+import { DskBaseMap, injectDskBaseMap } from './DskBaseMap.js';
 import { imageryTileRect, type ImageryAddress } from './surface/CubeImagery.js';
 import { cubeFaceToDirection, cubeTileId } from './surface/CubeSphere.js';
 import { isMesh } from './internal/three-typeguards.js';
@@ -47,6 +48,9 @@ export class DskVisualTiles {
   private readonly bodyFromView = new THREE.Matrix4();
   private readonly viewport = new THREE.Vector2();
   private readonly eye = new THREE.Vector3();
+  private readonly previousEye = new THREE.Vector3();
+  private readonly previousRotation = new THREE.Quaternion();
+  private movingUntil = 0;
   private readonly horizonAxis = new THREE.Vector3();
   private readonly eyeToTile = new THREE.Vector3();
   private readonly tileSphere = new THREE.Sphere();
@@ -58,12 +62,17 @@ export class DskVisualTiles {
   private readonly fallback = new THREE.Group();
   private readonly candidateBranches = new Set<Tile>();
   private readonly committed: Tile[] = [];
+  private readonly navigationMeshes = new WeakMap<THREE.Mesh, {
+    bodyToMesh: THREE.Matrix4; meshToBody: THREE.Matrix4; bounds: THREE.Box3; tree?: MeshBVH;
+  }>();
+  private readonly fallbackMap = { value: null as THREE.Texture | null };
+  private readonly fallbackOpacity = { value: 0 };
   private readonly measureTile: (tile: Tile, result: TileViewError) => void;
   private active = false;
   lastActiveAt = 0;
 
   constructor(readonly config: DskVisualTilesConfig, outerRadiusKm: number, bodyId: string,
-    layerOpacity: (id: string) => number) {
+    layerOpacity: (id: string) => number, private readonly baseMap: DskBaseMap | null) {
     const tiles = this.tiles = new TilesRenderer(config.url);
     tiles.fetchOptions = { signal: this.abort.signal, cache: 'force-cache' };
     tiles.group.scale.setScalar(0.001); // Cartesian source metres in the DSK's km frame.
@@ -118,6 +127,22 @@ export class DskVisualTiles {
     void this.imagery?.ready.catch(error => {
       if (!this.abort.signal.aborted) console.warn('[Cosmolabe] Irregular surface imagery failed', error);
     });
+    tiles.addEventListener('load-tileset', ({ tileset }) => {
+      if (tileset !== tiles.rootTileset) return;
+      const metadata = (tileset as { extras?: { radialPageBounds?: { version: number; limitsCm?: Record<string, number[][]> } } })
+        .extras?.radialPageBounds;
+      const limits = metadata?.version === 1 ? metadata.limitsCm : undefined;
+      if (!limits) return;
+      this.imagery?.setRadialPageBounds(({ face, level, x, y }) => {
+        const pyramid = limits[face];
+        if (!Array.isArray(pyramid) || pyramid.length === 0) return null;
+        const useLevel = Math.min(level, pyramid.length - 1);
+        const divisor = 2 ** (level - useLevel);
+        const i = 2 * (Math.floor(y / divisor) * 2 ** useLevel + Math.floor(x / divisor));
+        const lo = pyramid[useLevel]?.[i], hi = pyramid[useLevel]?.[i + 1];
+        return Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi >= lo ? [lo / 100000, hi / 100000] : null;
+      });
+    });
 
     tiles.addEventListener('load-model', ({ scene, tile }) => {
       // GLTF nodes are in tileset metres. Capture their registered Cartesian
@@ -127,6 +152,11 @@ export class DskVisualTiles {
       scene.traverse(mesh => {
         if (!isMesh(mesh) || (mesh.geometry.getAttribute('position')?.count ?? 0) < 3) return;
         renderable = true;
+        const meshToBody = mesh.matrixWorld.clone();
+        mesh.geometry.computeBoundingBox();
+        this.navigationMeshes.set(mesh, {
+          bodyToMesh: meshToBody.clone().invert(), meshToBody, bounds: mesh.geometry.boundingBox!,
+        });
         if (!(mesh.material instanceof THREE.MeshStandardMaterial)) return;
         let material = mesh.material;
         if (this.boundMaterials.has(material)) {
@@ -139,8 +169,12 @@ export class DskVisualTiles {
         material.color.set(0x777777);
         material.roughness = 1;
         material.metalness = 0;
-        material.onBeforeCompile = shader => injectAsIsDisplayIntoShader(shader, this.asIs);
-        this.imagery?.bindRadialMaterial(material, mesh.matrixWorld);
+        material.onBeforeCompile = shader => {
+          injectAsIsDisplayIntoShader(shader, this.asIs);
+          if (this.baseMap) injectDskBaseMap(shader, this.fallbackOpacity, { meshToBody, texture: this.fallbackMap });
+        };
+        material.customProgramCacheKey = () => this.baseMap ? 'dsk_visual_basemap' : 'dsk_visual';
+        this.imagery?.bindRadialMaterial(material, meshToBody);
       });
       if (!renderable) return;
       this.models.set(tile, scene);
@@ -209,6 +243,27 @@ export class DskVisualTiles {
     return axial * sin - radial * Math.sqrt(1 - sin * sin) > sphere.radius;
   }
 
+  navigationRadiusKm(rayKm: THREE.Ray): number | null {
+    if (!this.tiles.group.visible) return null;
+    const ray = rayKm.clone();
+    ray.origin.multiplyScalar(1000);
+    const localRay = new THREE.Ray();
+    let farthest = 0;
+    const test = (tile: Tile) => this.models.get(tile)?.traverse(mesh => {
+      if (!isMesh(mesh)) return;
+      const nav = this.navigationMeshes.get(mesh);
+      if (!nav) return;
+      localRay.copy(ray).applyMatrix4(nav.bodyToMesh);
+      if (!localRay.intersectsBox(nav.bounds)) return;
+      nav.tree ??= new MeshBVH(mesh.geometry, { indirect: true });
+      const hit = nav.tree.raycastFirst(localRay, THREE.DoubleSide);
+      if (hit) farthest = Math.max(farthest, hit.point.applyMatrix4(nav.meshToBody).dot(ray.direction) * -0.001);
+    });
+    for (const tile of this.committed) test(tile);
+    if (!farthest && this.tiles.root) test(this.tiles.root);
+    return farthest || null;
+  }
+
   private collectCover(tile: Tile): boolean {
     if (this.tiles.visibleTiles.has(tile) && this.models.has(tile)) {
       this.committed.push(tile);
@@ -270,13 +325,22 @@ export class DskVisualTiles {
   }
 
   update(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, bodyRadius: number): boolean {
+    const now = performance.now();
+    const elapsed = now - this.lastActiveAt;
+    const continuous = this.active && elapsed > 0 && elapsed < 150;
     this.active = true;
-    this.lastActiveAt = performance.now();
+    this.lastActiveAt = now;
     const center = this.tiles.group.getWorldPosition(this.center);
     const distance = center.distanceTo(camera.position);
     this.asIs.centerView.value.copy(center).applyMatrix4(camera.matrixWorldInverse);
     this.bodyFromView.copy(this.tiles.group.matrixWorld).invert().multiply(camera.matrixWorld);
     this.eye.setFromMatrixPosition(this.bodyFromView);
+    // During fast navigation, spend raster work first on broader coverage.
+    // Cached fine pages remain usable and the ordinary target resumes at rest.
+    if (continuous && (this.eye.distanceTo(this.previousEye) > Math.max(1, this.eye.length()) * elapsed * 0.00045
+      || this.previousRotation.angleTo(camera.quaternion) > elapsed * 0.00045)) this.movingUntil = now + 180;
+    this.previousEye.copy(this.eye);
+    this.previousRotation.copy(camera.quaternion);
     this.horizonAxis.copy(this.eye).normalize().negate();
     this.camera.copy(camera, false);
     this.camera.near = Math.max(1e-13, (distance - bodyRadius) * 0.01);
@@ -290,7 +354,11 @@ export class DskVisualTiles {
     this.tiles.update();
     const covered = this.commitCover();
     const pixelAngle = 2 / (this.viewport.y * this.camera.projectionMatrix.elements[5]);
-    this.imagery?.update(this.camera, this.tiles.group.matrixWorld, pixelAngle, renderer);
+    this.imagery?.update(this.camera, this.tiles.group.matrixWorld, pixelAngle, renderer, true, now < this.movingUntil ? 5 / 3 : 1);
+    const stats = this.imagery?.stats;
+    this.fallbackMap.value = this.baseMap?.texture ?? null;
+    this.fallbackOpacity.value = this.fallbackMap.value && (!stats || stats.maxDisplayedLevel < 0 || stats.baseUncoveredBlocks)
+      ? this.baseMap!.opacity.value : 0;
     return covered;
   }
 

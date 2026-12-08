@@ -7,7 +7,8 @@ export function validateIrregularSurface(entries, dir) {
   const paths = new Set(entries.map(entry => entry.path));
   const product = JSON.parse(readFileSync(join(dir, IRREGULAR_SURFACE_PRODUCT), 'utf8'));
   const tileset = JSON.parse(readFileSync(join(dir, 'tileset.json'), 'utf8'));
-  if (product.version !== tileset.asset?.tilesetVersion || !product.frame || !product.rasters?.length) {
+  if (product.version !== tileset.asset?.tilesetVersion || !product.frame
+    || (!product.rasters?.length && (!product.mesh?.source || !product.mesh?.sha256 || !product.mesh?.sourceTriangleCount))) {
     throw new Error('Irregular surface tileset and source metadata disagree');
   }
   const meshes = new Set();
@@ -20,7 +21,7 @@ export function validateIrregularSurface(entries, dir) {
     for (const child of tile.children ?? []) walk(child);
   }
   walk(tileset.root);
-  for (const { id, maxLevel } of product.rasters) {
+  for (const { id, maxLevel } of product.rasters ?? []) {
     if (!/^[a-z]+$/.test(id) || !Number.isInteger(maxLevel) || maxLevel < 0 || maxLevel > 8) {
       throw new Error(`Invalid geographic pyramid declaration ${id}`);
     }
@@ -40,7 +41,7 @@ export function irregularSurfaceManifest({ dataset, build, entries, inventorySha
   const { product, meshes } = validateIrregularSurface(entries, srcDir);
   const samples = [
     IRREGULAR_SURFACE_PRODUCT, 'tileset.json', meshes[0], meshes.at(-1),
-    ...product.rasters.flatMap(({ id, maxLevel }) => [`${id}/0/0/0.webp`, `${id}/${maxLevel}/1/1.webp`]),
+    ...(product.rasters ?? []).flatMap(({ id, maxLevel }) => [`${id}/0/0/0.webp`, `${id}/${maxLevel}/1/1.webp`]),
   ];
   const byPath = new Map(entries.map(entry => [entry.path, entry]));
   return {

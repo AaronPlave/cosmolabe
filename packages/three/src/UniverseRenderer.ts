@@ -1367,6 +1367,7 @@ export class UniverseRenderer {
     // we must explicitly update its world matrix).
     this.camera.updateMatrixWorld();
     let dskFrustumReady = false;
+    let dskCameraMoved = false;
     let dormantDsk: { body: BodyMesh; since: number } | null = null;
     // Streaming can expose a coarse triangle above the previous selection.
     // Account for that newly selected surface before this frame is drawn, and
@@ -1389,6 +1390,7 @@ export class UniverseRenderer {
           const inView = bm.visible && bm.attitudeAvailable && this.dskFrustum.intersectsSphere(this.dskBounds);
           bm.updateDeferredDsk(inView, screenPx);
           bm.updateDskRefinement(this.camera, this.renderer, inView, screenPx);
+          if (this.cameraController.guardRefinedDsk(bm)) dskCameraMoved = true;
           // Keep one bounded dormant visual working set across orbit changes.
           // Physical DSKs have their own lifetime and do not pin the page pool.
           const since = bm.suspendedDskRefinementAt;
@@ -1415,7 +1417,7 @@ export class UniverseRenderer {
       const parent = bm.body.parentName ? this.bodyMeshes.get(bm.body.parentName) : undefined;
       bm.setTerrainSunVisibility(parent?.hasSolarShadow ? parent.solarSunFractionAt(bm.position) : 1);
     }
-    if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false })) {
+    if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false }) || dskCameraMoved) {
       const distance = this.camera.position.distanceTo(this.cameraController.controls.target);
       this.camera.near = Math.max(1e-12, distance * 1e-8);
       this.camera.far = Math.max(1e6, distance * 1e6);
