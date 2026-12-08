@@ -46,6 +46,9 @@ import type { LabelManager } from './LabelManager.js';
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
 import { DskBaseMap, injectDskBaseMap } from './DskBaseMap.js';
 import { DskVisualTiles, type DskVisualTilesConfig } from './DskVisualTiles.js';
+import { IrregularSolarShadow, type IrregularShadowCaster } from './IrregularSolarShadow.js';
+
+const DSK_KM_TO_METERS = new THREE.Matrix4().makeScale(1000, 1000, 1000);
 
 const DEFAULT_BODY_COLORS: Record<string, number> = {
   star: 0xffdd44,
@@ -136,6 +139,11 @@ export class BodyMesh extends THREE.Object3D {
   private disposed = false;
   private dskBaseMap: DskBaseMap | null = null;
   private readonly dskImagery = new Map<string, DskBaseMap>();
+  private dskBasemapId: string | null = null;
+  private dskSolarShadow: IrregularSolarShadow | null = null;
+  private dskShadowCasters: readonly IrregularShadowCaster[] | null = null;
+  private readonly dskSun = new THREE.Vector3();
+  private readonly dskSunRotation = new THREE.Quaternion();
   private dskTileConfig: DskVisualTilesConfig | null = null;
   private dskTiles: DskVisualTiles | null = null;
   private deferredDsk: { url: string; source: string; provider: DskShapeProvider } | null = null;
@@ -546,6 +554,8 @@ export class BodyMesh extends THREE.Object3D {
       || (config.outerRadiusMeters !== undefined && (!Number.isFinite(config.outerRadiusMeters)
         || config.outerRadiusMeters <= (config.interiorRadiusMeters ?? 0)))
       || !config.sourceVersion || !Array.isArray(config.imagery) || config.imagery.length > 5
+      || (config.defaultBasemap !== undefined && (!config.imagery.some(layer => layer?.basemap === true && layer.id === config.defaultBasemap)
+        || config.imagery.some(layer => layer?.type !== 'cube')))
       || !config.imagery.every(layer => typeof layer?.id === 'string' && layer.id.length > 0
         && typeof layer.url === 'string' && layer.url.length > 0
         && (layer.type === 'cube' || ((layer.type === undefined || layer.type === 'xyz')
@@ -559,8 +569,11 @@ export class BodyMesh extends THREE.Object3D {
       return;
     }
     this.dskTileConfig = config;
+    if (config.solarShadows) this.dskSolarShadow = new IrregularSolarShadow(config.outerRadiusMeters ?? this.displayRadius * 1000);
+    this.dskBasemapId = config.defaultBasemap ?? null;
     for (const layer of config.imagery) {
       if (!this.dskImagery.has(layer.id)) this.dskImagery.set(layer.id, new DskBaseMap(layer.url, layer.attribution));
+      if (layer.basemap) this.dskImagery.get(layer.id)!.setVisible(layer.id === this.dskBasemapId);
     }
   }
 
@@ -597,6 +610,8 @@ export class BodyMesh extends THREE.Object3D {
   releaseDskRefinement(): void {
     this.dskTiles?.dispose();
     this.dskTiles = null;
+    this.dskSolarShadow?.release();
+    if (this.modelContainer && this.dskTileConfig?.defaultBasemap !== undefined) this.applyModelShaders(this.modelContainer, true);
   }
 
   get dskRefinementStats() {
@@ -628,7 +643,8 @@ export class BodyMesh extends THREE.Object3D {
     return hit ? Math.abs(hit.distance / this.scaleFactor - physicalDistanceKm) : null;
   }
 
-  updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number): void {
+  updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number,
+    sunPosition?: THREE.Vector3): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
     if (!config) {
@@ -636,22 +652,30 @@ export class BodyMesh extends THREE.Object3D {
       return;
     }
     const material = this.dskDisplayMaterial;
-    if (inView && projectedRadius >= (this.dskTiles ? 18 : 24)) {
+    const threshold = config.defaultBasemap !== undefined ? 12 : this.dskTiles ? 18 : 24;
+    if (inView && projectedRadius >= threshold) {
       if (!this.dskTiles) {
         this.dskTiles = new DskVisualTiles(config, this.displayRadius, this.body.name,
-          id => this.dskImagery.get(id)?.opacity.value ?? 1, this.dskBaseMap);
+          id => this.dskImagery.get(id)?.opacity.value ?? 1, this.dskBaseMap, this.dskSolarShadow);
         this.add(this.dskTiles.tiles.group);
         this.updateDskImagery();
+        if (object && config.defaultBasemap !== undefined) this.applyModelShaders(object, true);
       }
       const tiles = this.dskTiles.tiles.group;
       this.bodyToWorldQuaternion(tiles.quaternion);
       tiles.scale.setScalar(this.scaleFactor * 0.001);
       tiles.updateWorldMatrix(true, true);
       tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor);
+      if (sunPosition && this.dskSolarShadow) {
+        const sun = this.dskSun.subVectors(sunPosition, this.position)
+          .applyQuaternion(this.bodyToWorldQuaternion(this.dskSunRotation).invert()).normalize();
+        this.dskSolarShadow.update(renderer, sun, this.dskShadowCasters ?? this.dskTiles.rootCasters, this.solarShadowMode ?? 'medium');
+      }
       if (!object) this.mesh.visible = !tiles.visible;
       if (material) material.visible = !tiles.visible;
     } else {
       this.dskTiles?.suspend();
+      this.dskSolarShadow?.suspend();
       if (!object) this.mesh.visible = true;
       if (material) material.visible = true;
     }
@@ -688,8 +712,12 @@ export class BodyMesh extends THREE.Object3D {
     this.dskRetry = null;
     this.loadedModel = false;
     this.dskPhysical = null;
+    this.dskShadowCasters = null;
+    this.dskSolarShadow?.release();
     this.dskTiles?.suspend();
     if (this.modelContainer) {
+      const material = this.dskDisplayMaterial;
+      if (material) this.dskTiles?.unbindCoarseMaterial(material);
       this.disposeModel(this.modelContainer);
       this.remove(this.modelContainer);
       this.modelContainer = null;
@@ -729,6 +757,7 @@ export class BodyMesh extends THREE.Object3D {
       tree: mesh.geometry.boundsTree as MeshBVH, deviationKm: mesh.userData.dskRoundingKm,
       metadata: { ...this.dskMetadata(sourcePath ?? url), coverage: 'complete-product' },
     };
+    if (this.dskSolarShadow) this.dskShadowCasters = [{ geometry: mesh.geometry, meshToBody: DSK_KM_TO_METERS }];
     const baseMap = this.dskBaseMap;
     if (baseMap) {
       try {
@@ -979,8 +1008,13 @@ export class BodyMesh extends THREE.Object3D {
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       for (const mat of mats) {
         const dskBaseMap = dskSurface && mat instanceof THREE.MeshStandardMaterial && mat.map && this.dskBaseMap;
+        const cube = dskSurface && this.dskTileConfig?.defaultBasemap !== undefined ? this.dskTiles : null;
+        const solar = dskSurface ? this.dskSolarShadow : null;
+        cube?.unbindCoarseMaterial(mat);
         mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
           if (dskBaseMap) injectDskBaseMap(shader, dskBaseMap.opacity);
+          cube?.applyDisplay(shader);
+          solar?.inject(shader, DSK_KM_TO_METERS);
           if (!dskSurface) {
             shader.vertexShader = shader.vertexShader
               .replace('#include <logdepthbuf_pars_vertex>', '')
@@ -993,7 +1027,8 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}`;
+        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? '_irregular_sun' : ''}${cube ? '_baked_display' : ''}`;
+        cube?.bindCoarseMaterial(mat);
         if (recompile) mat.needsUpdate = true;
       }
     });
@@ -1491,7 +1526,11 @@ export class BodyMesh extends THREE.Object3D {
   // Kept here as well, so a choice made before the terrain exists (it is created lazily) applies when it does.
   private solarShadowMode: 'off' | SolarShadowQuality | null = null;
   /** The viewer's terrain-shadow choice: `null` follows the catalog; `off`, or a quality that also turns it on. */
-  setSolarShadowMode(mode: 'off' | SolarShadowQuality | null): void { this.solarShadowMode = mode; this.terrainManager?.applySolarShadowMode(mode); }
+  setSolarShadowMode(mode: 'off' | SolarShadowQuality | null): void {
+    this.solarShadowMode = mode;
+    this.terrainManager?.applySolarShadowMode(mode);
+    if (mode === 'off') this.dskSolarShadow?.release();
+  }
   /** Whether this body's terrain has heights a shadow can be built from, and the effective mode. */
   get solarShadowSupport(): { supported: boolean; mode: 'off' | SolarShadowQuality; bakedOnly: boolean } | null {
     const t = this.terrainManager;
@@ -1499,9 +1538,18 @@ export class BodyMesh extends THREE.Object3D {
       supported: t.supportsSolarShadow,
       mode: t.solarShadowMode,
       bakedOnly: this.visible && this.terrainVisible && t.surfaceStatus.tiles.drawn > 0 && t.surfaceIllumination === 'baked',
+    } : this.dskSolarShadow ? {
+      supported: true,
+      mode: this.solarShadowMode ?? 'medium',
+      bakedOnly: this.imageryLightingMode === 'original'
+        && this.dskTileConfig?.imagery.some(layer => layer.id === this.dskBasemapId && layer.illumination === 'baked') === true,
     } : null;
   }
-  setSolarShadowDebug(mode: SolarShadowDebugMode): void { this.terrainManager?.setSolarShadowDebug(mode); }
+  get irregularShadowReady(): boolean | null { return this.dskSolarShadow?.ready ?? null; }
+  setSolarShadowDebug(mode: SolarShadowDebugMode): void {
+    this.terrainManager?.setSolarShadowDebug(mode);
+    this.dskSolarShadow?.setDebug(mode);
+  }
   get hasAcquiredImagery(): boolean {
     return this.terrainManager?.hasAcquiredImagery ?? this.dskTileConfig?.imagery.some(layer => layer.illumination === 'baked') ?? false;
   }
@@ -1973,6 +2021,10 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   setImageryLayerVisible(id: string, visible: boolean): boolean {
+    if (this.dskBasemaps?.choices.some(choice => choice.id === id)) {
+      if (visible) return this.setDskBasemap(id);
+      return this.dskBasemapId === id && this.setDskBasemap(null);
+    }
     const layer = this.dskImagery.get(id);
     const changed = layer?.setVisible(visible) ?? this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
     if (layer && changed) this.updateDskImagery();
@@ -1987,11 +2039,29 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   setImageryLayerOpacity(id: string, opacity: number): boolean {
+    if (this.dskBasemaps?.choices.some(choice => choice.id === id)) return false;
     const layer = this.dskImagery.get(id);
     const changed = layer?.setOpacity(opacity) ?? this.terrainManager?.setImageryLayerOpacity(id, opacity) ?? false;
     if (layer && changed) this.updateDskImagery();
     if (changed) this.imagerySettingsRevision++;
     return changed;
+  }
+
+  get dskBasemaps(): { selected: string | null; choices: { id: string; name: string }[] } | null {
+    const config = this.dskTileConfig;
+    if (config?.defaultBasemap === undefined) return null;
+    return { selected: this.dskBasemapId, choices: config.imagery.filter(layer => layer.basemap).map(({ id, name }) => ({ id, name })) };
+  }
+
+  setDskBasemap(id: string | null): boolean {
+    const basemaps = this.dskBasemaps;
+    if (!basemaps || (id !== null && !basemaps.choices.some(choice => choice.id === id))) return false;
+    if (id === this.dskBasemapId) return true;
+    this.dskBasemapId = id;
+    for (const choice of basemaps.choices) this.dskImagery.get(choice.id)!.setVisible(choice.id === id);
+    this.updateDskImagery();
+    this.imagerySettingsRevision++;
+    return true;
   }
 
   moveImageryLayer(id: string, toIndex: number): boolean {
@@ -2702,6 +2772,8 @@ export class BodyMesh extends THREE.Object3D {
     this.dskRequest?.abort();
     this.dskBaseMap?.release();
     this.dskTiles?.dispose();
+    this.dskSolarShadow?.dispose();
+    this.dskShadowCasters = null;
     this.dskPhysical = null;
     this.showImageryFootprint(null);
     for (const overlay of this.surfaceOverlays) overlay.dispose();

@@ -1,11 +1,11 @@
 {
-  "version": "bennu-ola-v20-ptm-1",
+  "version": "bennu-ola-v21-ptm-1",
   "frame": "IAU_BENNU",
   "registration": "Raw SVS Cartesian coordinates in body-fixed kilometres, verified against the NAIF OLA v20 DSK. Rasters are planetocentric, north-up and east-positive on the 250 m map reference sphere.",
   "mesh": {
-    "source": "https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069/g_00880mm_alt_ptm_0000n00000_v020.glb",
-    "sha256": "bd580d0d01ee7e93b25e0262b5c986cacb21ff240a8600158fa570c7d085b95f",
-    "sourceTriangleCount": 3366134,
+    "source": "https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069/bennu_OLA_v21_PTM_very-high.glb",
+    "sha256": "3fb1ab134535ccba6aba92dc33331d6fd6f6a2785ca9f87e89c04f223cca92bb",
+    "sourceTriangleCount": 17866836,
     "attribution": "NASA's Scientific Visualization Studio and the OSIRIS-REx Laser Altimeter Team"
   },
   "rasters": [

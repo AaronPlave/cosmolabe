@@ -55,11 +55,11 @@ if [[ "${1:-}" == --references || "${1:-}" == --refinement ]]; then
 fi
 SVS='https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069'
 PTM='g_00880mm_alt_ptm_0000n00000_v020.glb'
-if [[ "${1:-}" == --references || "${1:-}" == --refinement ]]; then
+if [[ "${1:-}" == --references ]]; then
   fetch_checked "$SVS/$PTM" bd580d0d01ee7e93b25e0262b5c986cacb21ff240a8600158fa570c7d085b95f "$CACHE/$PTM"
 fi
-if [[ "${1:-}" == --references ]]; then
-  HIGH='bennu_OLA_v21_PTM_very-high.glb'
+HIGH='bennu_OLA_v21_PTM_very-high.glb'
+if [[ "${1:-}" == --references || "${1:-}" == --refinement ]]; then
   fetch_checked "$SVS/$HIGH" 3fb1ab134535ccba6aba92dc33331d6fd6f6a2785ca9f87e89c04f223cca92bb "$CACHE/$HIGH"
 fi
 if [[ "${1:-}" != --maps && "${1:-}" != --refinement ]]; then exit 0; fi
@@ -72,9 +72,9 @@ fetch_checked 'https://data.darts.isas.jaxa.jp/pub/hayabusa2/map_product/05_ONC_
 if [[ "${1:-}" == --refinement ]]; then
   PHOTO='Bennu_global_FB34_FB56_ShapeV28_GndControl_MinnaertPhase30_PAN_8bit.tif'
   fetch_checked "$SVS/$PHOTO" 7bab2d349967ea0b31021f93c37411e4be48147cb8ad4c1612b9e7e1371445bd "$CACHE/$PHOTO"
-  OUTPUT="$ROOT/apps/viewer/test-catalogs/data/bennu-surface"
-  VERSION='ola-v20-ptm-cm-v1'
-  node "$ROOT/scripts/pack-irregular-mesh.mjs" "$CACHE/$PTM" "$OUTPUT" "$VERSION"
+  OUTPUT="$ROOT/apps/viewer/test-catalogs/data/bennu-surface-v21"
+  VERSION='ola-v21-ptm-cm-dense-v1'
+  node "$ROOT/scripts/pack-irregular-mesh.mjs" "$CACHE/$HIGH" "$OUTPUT" "$VERSION" dense-parents
   python3 "$ROOT/scripts/pack-bennu-imagery.py" "$CACHE" "$ROOT/apps/viewer/test-catalogs/data" --cube
   python3 - "$ROOT/scripts/data-hosting/sources/bennu-surface.json" "$OUTPUT/surface-product.json" "$VERSION" <<'PY'
 import json
@@ -85,7 +85,7 @@ source, destination, version = sys.argv[1:]
 inventory = json.loads(Path(source).read_text())
 metadata = {key: inventory[key] for key in ('frame', 'mesh')}
 metadata['version'] = version
-metadata['registration'] = 'Raw SVS Cartesian coordinates registered to the NAIF OLA v20 DSK, encoded on a common 1 cm lattice.'
+metadata['registration'] = 'Raw SVS Cartesian coordinates compared in IAU_BENNU with the NAIF OLA v20 DSK and encoded on a common 1 cm lattice.'
 Path(destination).write_text(json.dumps(metadata, indent=2) + '\n')
 PY
   exit 0

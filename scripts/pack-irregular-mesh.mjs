@@ -8,10 +8,11 @@ import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import { buildIrregularPageBounds } from './irregular-page-bounds.mjs';
 
 const [source, destination, version = 'ola-v20-ptm-cm-v1', ...options] = process.argv.slice(2);
-if (!source || !destination || options.some(option => !['full', 'float32'].includes(option))) {
-  throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory [version] [full] [float32]');
+if (!source || !destination || options.some(option => !['full', 'float32', 'dense-parents'].includes(option))) {
+  throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory [version] [full] [float32] [dense-parents]');
 }
 const quantized = !options.includes('float32');
+const denseParents = options.includes('dense-parents');
 const centimetre = 0.01;
 const positionError = quantized ? Math.sqrt(3) * centimetre / 2 : 0;
 const input = readFileSync(source);
@@ -169,8 +170,9 @@ function tile(indices, name, depth) {
     : [];
   // Lock every exterior edge of a partition. A child and a coarser adjacent
   // tile keep the same original vertices and edges along their shared seam.
+  const target = denseParents ? (depth === 0 ? 96000 : depth <= 2 ? 48000 : 24000) : (depth === 0 ? 24000 : 12000);
   const [simplified, error] = children.length
-    ? MeshoptSimplifier.simplify(indices, positions, 3, depth === 0 ? 24000 : 12000, 4,
+    ? MeshoptSimplifier.simplify(indices, positions, 3, target, 4,
       ['LockBorder', 'Sparse', 'ErrorAbsolute'])
     : [indices, 0];
   radialBounds?.add(simplified);

@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
+  import { setDskBasemap, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
   /**
    * The selected body's streamed imagery stack (#123): which sources it has,
    * which are on, their opacity and order. The settings are transient, scoped
@@ -78,6 +78,7 @@
     state: SurfaceTransitionState | null;
     activeLimit: number | null;
     canAdd: boolean;
+    basemaps: BodyMesh['dskBasemaps'];
   }
 
   let surface = $derived.by((): Surface | null => {
@@ -96,6 +97,7 @@
       state: bm.surfaceTransitionState,
       activeLimit: bm.activeImageryLayerLimit,
       canAdd: !!bm.canAddRuntimeImagery,
+      basemaps: bm.dskBasemaps,
     };
   });
 
@@ -120,7 +122,8 @@
   });
 
   /** Top of the stack first, as layer lists usually read. */
-  let topFirst = $derived(surface ? [...surface.layers].reverse() : []);
+  let topFirst = $derived(surface ? [...surface.layers].reverse().filter(layer =>
+    !surface?.basemaps?.choices.some(choice => choice.id === layer.id)) : []);
   let enabledCount = $derived(surface ? surface.layers.filter(l => l.visible).length : 0);
   let activeCount = $derived(surface?.layers.filter(l => !l.optional || (l.visible && l.opacity > 0)).length ?? 0);
   let full = $derived(surface?.activeLimit != null && activeCount >= surface.activeLimit);
@@ -285,6 +288,26 @@
         Imagery{#if surface.body !== (bodyName ?? vs.selectedBodyName)}&nbsp;&middot; {surface.body}{/if}
         <span class="ui-meta ms-1 normal-case tracking-normal font-normal">{enabledCount} enabled</span>
       </summary>
+      {#if surface.basemaps}
+        {@const basemaps = surface.basemaps}
+        {@const selected = surface.layers.find(layer => layer.id === basemaps.selected)}
+        {@const status = selected ? badge(selected, surface) : null}
+        <label class="flex items-center justify-between gap-2 py-2">
+          <span class="ui-body">Basemap</span>
+          <select class="ui-control" value={basemaps.selected ?? ''} onchange={event => {
+            if (surface) setDskBasemap(surface.body, event.currentTarget.value || null);
+            rev++;
+          }}>
+            {#each basemaps.choices as choice (choice.id)}
+              <option value={choice.id}>{choice.name}</option>
+            {/each}
+            <option value="">Neutral relief</option>
+          </select>
+        </label>
+        {#if status}
+          <p class="ui-meta" role="status" title={status.title}>{status.text}</p>
+        {/if}
+      {/if}
       <ul class="flex flex-col" aria-label="Imagery layers, top first">
         {#each topFirst as layer (layer.id)}
           {@const b = badge(layer, surface)}

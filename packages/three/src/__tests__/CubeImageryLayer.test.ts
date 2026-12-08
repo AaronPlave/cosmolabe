@@ -130,6 +130,26 @@ describe('CubeImageryLayer paged imagery', () => {
     layer.dispose();
   });
 
+  it('loads an alternate native basemap independently after the default manifest fails', async () => {
+    const fetchManifest = vi.fn(async (url: string) => {
+      if (url.includes('/photo/')) throw new Error('HTTP 503');
+      return manifest(1);
+    });
+    const config = { url: 'http://test/photo/imagery.json', independentNativeSources: true, layers: [
+      { type: 'cube' as const, id: 'photo', url: 'http://test/photo/imagery.json' },
+      { type: 'cube' as const, id: 'albedo', url: 'http://test/albedo/imagery.json', opacity: 0 },
+    ] };
+    const layer = new CubeImageryLayer(config, { fetchManifest, loadTexture: controlledLoader().loadTexture, bodyId: 'Moon' });
+    await layer.ready;
+    expect(fetchManifest.mock.calls.map(([url]) => url)).toEqual([config.url]);
+    expect(layer.imageryLayers[0].status).toBe('failed');
+    layer.setLayerOpacity('photo', 0);
+    layer.setLayerOpacity('albedo', 1);
+    await vi.waitFor(() => expect(layer.stats.ready).toBe(true));
+    expect(layer.imageryLayers[1].setupError).toBeNull();
+    layer.dispose();
+  });
+
   it('accepts only audited legacy lunar imagery in the declared DE421 terrain frame', async () => {
     const m = manifest(1), loader = controlledLoader();
     const unknown = new CubeImageryLayer({ url: 'http://test/imagery.json' }, { frame: 'MOON_ME_DE421', fetchManifest: async () => m, loadTexture: loader.loadTexture });
@@ -333,6 +353,20 @@ describe('CubeImageryLayer paged imagery', () => {
     for(let i=0;i<40;i++){s.tick(camera(i%2?5100:5000));await s.loader.settle();}
     expect(s.layer.sampleAt(southPole).map(x=>x.level)).toEqual(before.map(x=>x.level));
     expect(s.layer.stats.evicted).toBe(state.evicted);
+    s.layer.dispose();
+  });
+
+  it('keeps an evictable page if releasing it cannot fund the complete sibling group', async () => {
+    const s = await setup({ residentLevel: 0, maxTextureBytes: 6 * 264 * 264 * 4 * 4 / 3 });
+    const layer = s.layer as unknown as { schedule(groups: string[][], protectedIds: Set<string>): { blockedSources: Set<number> } };
+    const resident = ['0:nz/1/0/0', '0:nz/1/1/0', '0:nz/1/0/1'];
+    await s.loader.settle();
+    layer.schedule(resident.map(id => [id]), new Set());
+    await s.loader.settle();
+    const before = s.layer.stats;
+    const replacement = ['0:px/1/0/0', '0:px/1/1/0', '0:px/1/0/1', '0:px/1/1/1'];
+    expect(layer.schedule([replacement], new Set(resident.slice(1))).blockedSources).toEqual(new Set([0]));
+    expect(s.layer.stats).toMatchObject({ requests: before.requests, evicted: before.evicted, textures: before.textures });
     s.layer.dispose();
   });
   it('reports page pressure for the blocked layer and reclaims pages when it is removed', async () => {

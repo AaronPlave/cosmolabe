@@ -23,7 +23,7 @@ const reportedView = {
   playback: { playing: true, rate: 1 },
   display: { trajectories: true, labels: true, grid: false, axes: false, sensors: true, sensorLabels: true },
 };
-const network = /\/near-earth-surfaces(?:\/|-[^/]+\/).*\.bds(?:\.gz)?$|\/bennu(?:-surface\/|-cube-(?:photo|albedo)\/|-normal-albedo)|\/ryugu-normal-albedo|\/irregular-surface\/bennu\//;
+const network = /\/near-earth-surfaces(?:\/|-[^/]+\/).*\.bds(?:\.gz)?$|\/bennu(?:-surface(?:-v21)?\/|-cube-(?:photo|albedo)\/|-normal-albedo)|\/ryugu-normal-albedo|\/irregular-surface\/bennu\//;
 const fromDataUrl = url => Buffer.from(url.split(',')[1], 'base64');
 
 async function makePage() {
@@ -88,11 +88,12 @@ async function sample(page, name) {
 }
 
 // Resource timing alone also counts tiles that never replace a visible parent.
-function displayedImageryLevel(layerId = 'dsk-basemap') {
+function displayedImageryLevel(layerId) {
   const renderer = window.renderer;
   const body = renderer?.getBodyMesh('Bennu');
   const direction = renderer?.pickSurface(0, 0)?.bodyFixedHitKm;
   if (!direction || !body?.dskTiles?.tiles.group.visible) return -1;
+  layerId ??= body.dskBasemaps?.selected ?? 'dsk-basemap';
   return body.dskTiles.imagery?.sampleAt(direction).find(layer => layer.id === layerId && layer.enabled)?.level ?? -1;
 }
 
@@ -218,8 +219,8 @@ async function profileOrbit(page, { records, throttle }) {
       await route.fulfill({ response, json: catalog });
     });
   }
-  if (productPath) await page.route(/\/bennu-surface\/(tileset\.json|mesh\/[^/]+\.glb)$/, route => {
-    const path = /\/bennu-surface\/(.*)$/.exec(route.request().url())[1];
+  if (productPath) await page.route(/\/bennu-surface(?:-v21)?\/(tileset\.json|mesh\/[^/]+\.glb)$/, route => {
+    const path = /\/bennu-surface(?:-v21)?\/(.*)$/.exec(route.request().url())[1];
     return route.fulfill({ path: join(productPath, path), headers: { 'cache-control': 'public, max-age=31536000, immutable' } });
   });
   if (cubePath) await page.route(/\/bennu-surface\/cube-(photo|albedo)\/(.*)$/, route => {
@@ -241,12 +242,19 @@ async function profileOrbit(page, { records, throttle }) {
     ['close-warm', 0.38, 0.38, 0, 360, 6000], ['zoom-out', 0.38, 25, 0, 0, 3000],
     ['zoom-return', 25, 0.38, 0, 0, 3000], ['oblique', 0.315, 0.315, 25, 85, 6200],
     ['jump-back', 0.30, 0.30, -100, -100, 3500], ['return', 0.315, 0.315, 85, 85, 3500],
+    ['surface-hold', 0, 0, 59.017, 59.017, 6500],
   ];
   const selected = process.env.ASTEROID_PROFILE_LEGS?.split(',');
   const diagnostics = process.env.ASTEROID_QUALITY === '1'
     ? await page.evaluateHandle(prepareFrameReadback, { width: 320, height: 200 }) : null;
-  for (const [name, from, to, west, east, span] of legs) {
+  for (let [name, from, to, west, east, span] of legs) {
     if (selected && !selected.includes(name)) continue;
+    if (name === 'surface-hold') {
+      if (!selected) continue;
+      await pointAt(page, 'Bennu', west, -23.46, 0.95);
+      await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').hasModel);
+      from = to = Math.hypot(...(await sample(page, 'Bennu')).hitKm) + 0.003;
+    }
     if (name === 'zoom-out' && process.env.ASTEROID_PRESSURE === '1') {
       await page.evaluate(() => window.renderer.getBodyMesh('Bennu').dskTiles?.imagery?.setOptions({
         maxTextureBytes: 32 * 2 ** 20,
@@ -296,6 +304,11 @@ async function profileOrbit(page, { records, throttle }) {
         p99: frames[Math.floor(frames.length * .99)], longTasks: long.length, maxLongTask: Math.max(0, ...long),
         firstCoarseMs, pagerP50Ms: selectionTimes[Math.floor(selectionTimes.length * 0.5)],
         pagerP95Ms: selectionTimes[Math.floor(selectionTimes.length * 0.95)], maxDraws, maxTriangles, maxQueued, maxUncovered, maxGeometryBytes, last,
+        geometryCut: {
+          tiles: body.dskTiles.committed.length,
+          declaredErrorsMeters: body.dskTiles.committed.map(tile => tile.geometricError).sort((a, b) => a - b),
+          version: body.dskTiles.tiles.rootTileset.asset.tilesetVersion,
+        },
         ...(diagnostics ? { p50: null, p95: null, p99: null, longTasks: null, maxLongTask: null,
           first50PercentMs: quality.find(f => f.referencePixels > 1000 && f.meetingTarget / (f.referencePixels - f.residentTransparent) >= .5)?.ms ?? null,
           first90PercentMs: quality.find(f => f.referencePixels > 1000 && f.meetingTarget / (f.referencePixels - f.residentTransparent) >= .9)?.ms ?? null,
@@ -450,6 +463,255 @@ async function frameCoverage(page) {
   }
 }
 
+async function solarShadowBennu(page) {
+  await openScene(page);
+  await pointAt(page, 'Bennu', 25.36, -23.46, 0.95);
+  await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow?.renders > 0);
+  await waitForBennuTiles(page);
+  const synthetic = await page.evaluate(async () => {
+    const threeUrl = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name))?.name;
+    const THREE = await import(threeUrl);
+    const viewer = window.renderer, renderer = viewer.renderer;
+    const shadow = new (viewer.getBodyMesh('Bennu').dskSolarShadow.constructor)(4);
+    const sun = new THREE.Vector3(1, 0, 1).normalize();
+    const receiver = new THREE.PlaneGeometry(4, 4), caster = new THREE.BoxGeometry(0.6, 1, 1);
+    const matrix = new THREE.Matrix4().makeTranslation(0.8, 0, 0.9);
+    const identity = new THREE.Matrix4();
+    const casters = [{ geometry: receiver, meshToBody: identity }, { geometry: caster, meshToBody: matrix }];
+    const bounds = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(0.8, 0, 0.9), new THREE.Vector3(0.6, 1, 1));
+    const scene = new THREE.Scene(), size = 128;
+    const target = new THREE.WebGLRenderTarget(size, size);
+    const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 1, 8);
+    camera.position.z = 5;
+    const material = new THREE.MeshStandardMaterial();
+    material.onBeforeCompile = shader => shadow.inject(shader, identity);
+    scene.add(new THREE.Mesh(receiver, material), new THREE.DirectionalLight());
+    const pixels = new Uint8Array(size * size * 4), ray = new THREE.Ray(new THREE.Vector3(), sun);
+    const samplePoint = new THREE.Vector3(), hit = new THREE.Vector3();
+    const before = renderer.getRenderTarget();
+    const gl = renderer.getContext();
+    shadow.setDebug(1);
+    gl.finish();
+    const start = performance.now();
+    shadow.update(renderer, sun, casters, 'medium');
+    gl.finish();
+    const synchronizedMs = performance.now() - start;
+    shadow.update(renderer, sun, casters, 'medium');
+    let occluded = 0, disagreements = 0, clear = 0;
+    try {
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+      for (let y = 4; y < size - 4; y++) for (let x = 4; x < size - 4; x++) {
+        samplePoint.set(4 * (x + 0.5) / size - 2, 4 * (y + 0.5) / size - 2, 0);
+        ray.origin.copy(samplePoint);
+        const blocked = ray.intersectBox(bounds, hit) !== null;
+        if (blocked) occluded++;
+        else clear++;
+        if ((pixels[(y * size + x) * 4] < 128) !== blocked) disagreements++;
+      }
+    } finally {
+      renderer.setRenderTarget(before);
+      target.dispose(); material.dispose(); receiver.dispose(); caster.dispose(); shadow.dispose();
+    }
+    return { clear, occluded, disagreements, renders: shadow.renders, synchronizedMs };
+  });
+  assert.ok(synthetic.occluded > 500 && synthetic.clear > 500 && synthetic.disagreements < 70, JSON.stringify(synthetic));
+  assert.equal(synthetic.renders, 1, 'An unchanged Sun and caster set produce one depth pass');
+  console.log('Detached synthetic occluder', synthetic);
+
+  const poses = await page.evaluate(() => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    const sun = body.dskSun.clone().normalize();
+    const tangent = sun.clone().set(-sun.y, sun.x, 0).normalize();
+    return [['day', sun], ['grazing', tangent.clone().addScaledVector(sun, 0.08).normalize()],
+      ['terminator', tangent], ['night', sun.clone().negate()]].map(([site, dir]) =>
+      [site, Math.atan2(dir.y, dir.x) * 180 / Math.PI, Math.asin(dir.z) * 180 / Math.PI]);
+  });
+  const comparisons = [];
+  for (const [site, lon, lat] of poses) {
+    for (const range of [0.95, 0.33]) {
+      await pointAt(page, 'Bennu', lon, lat, range);
+      await waitForBennuTiles(page);
+      const metrics = await page.evaluate(async () => {
+        const threeUrl = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name))?.name;
+        const THREE = await import(threeUrl);
+        const viewer = window.renderer, body = viewer.getBodyMesh('Bennu'), renderer = viewer.renderer;
+        const physical = body.getDskMeshes()[0];
+        const shadow = body.dskSolarShadow;
+        const solarRay = new THREE.Ray(new THREE.Vector3(), body.dskSun.clone().normalize());
+        const scene = new THREE.Scene(), material = new THREE.MeshStandardMaterial(), size = 96;
+        material.onBeforeCompile = shader => shadow.inject(shader, new THREE.Matrix4().makeScale(1000, 1000, 1000));
+        const mesh = new THREE.Mesh(physical.geometry, material);
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(physical.matrixWorld);
+        scene.add(mesh, new THREE.DirectionalLight());
+        const target = new THREE.WebGLRenderTarget(size, size);
+        const pixels = new Uint8Array(size * size * 4), previous = renderer.getRenderTarget();
+        const clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
+        const toLocal = physical.matrixWorld.clone().invert(), ray = new THREE.Raycaster();
+        const ndc = new THREE.Vector2();
+        const result = { lit: 0, blocked: 0, disagreements: 0, partial: 0, passes: shadow.renders, submitMs: shadow.renderMs };
+        try {
+          shadow.setDebug(1);
+          renderer.setRenderTarget(target);
+          renderer.setClearColor(0x000000, 0);
+          renderer.render(scene, viewer.camera);
+          renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+          for (let y = 13; y < size - 13; y += 4) for (let x = 13; x < size - 13; x += 4) {
+            const i = (y * size + x) * 4;
+            if (!pixels[i + 3]) continue;
+            ndc.set(2 * (x + 0.5) / size - 1, 2 * (y + 0.5) / size - 1);
+            ray.setFromCamera(ndc, viewer.camera);
+            const local = ray.ray.clone().applyMatrix4(toLocal);
+            const hit = physical.geometry.boundsTree.raycastFirst(local, THREE.DoubleSide);
+            if (!hit) continue;
+            solarRay.origin.copy(hit.point).addScaledVector(solarRay.direction, 0.000001);
+            const blocker = physical.geometry.boundsTree.raycastFirst(solarRay, THREE.DoubleSide);
+            const blocked = blocker !== null;
+            if (blocked) result.blocked++;
+            else result.lit++;
+            if (pixels[i] !== 0 && pixels[i] !== 255) result.partial++;
+            if ((pixels[i] < 128) !== blocked) result.disagreements++;
+          }
+        } finally {
+          shadow.setDebug(0);
+          material.dispose(); target.dispose();
+          renderer.setRenderTarget(previous); renderer.setClearColor(clear, alpha);
+        }
+        return result;
+      });
+      comparisons.push({ site, range, ...metrics });
+    }
+  }
+  console.log('Bennu mask vs DSK triangle BVH', comparisons);
+  const dark = comparisons.filter(entry => entry.site === 'night');
+  assert.ok(dark.every(({ blocked, disagreements }) => blocked > 40 && disagreements === 0), JSON.stringify(dark));
+  assert.ok(comparisons.filter(entry => entry.site === 'grazing').some(({ lit, blocked }) => lit > 10 && blocked > 10));
+  assert.ok(comparisons.every(entry => entry.disagreements < (entry.lit + entry.blocked) * 0.18), JSON.stringify(comparisons));
+
+  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
+  const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
+  await pointAt(page, 'Bennu', poses[1][1], poses[1][2], 0.33);
+  const display = page.getByRole('button', { name: 'Display', exact: true });
+  await display.click();
+  const shadowQuality = page.getByRole('combobox', { name: 'Terrain shadows', exact: true });
+  for (const name of ['Original photography', 'Normal albedo', 'Neutral relief']) {
+    await basemap.selectOption({ label: name });
+    if (name !== 'Neutral relief') await page.waitForFunction(`(${displayedImageryLevel.toString()})() >= 0`);
+    await waitForBennuTiles(page);
+    await page.waitForFunction(() => {
+      const stats = window.renderer.getBodyMesh('Bennu').dskRefinementStats.imagery;
+      return stats && stats.inFlight + stats.queued === 0;
+    });
+    await shadowQuality.selectOption('off');
+    assert.equal(await shadowQuality.inputValue(), 'off');
+    await shadowQuality.selectOption('medium');
+    assert.equal(await shadowQuality.inputValue(), 'medium');
+    await page.waitForTimeout(750);
+    const pair = await page.evaluate(() => {
+      const viewer = window.renderer;
+      viewer.stop();
+      try {
+        viewer.setTerrainShadowMode('off');
+        const off = window.__cosmolabe.capture();
+        viewer.setTerrainShadowMode('medium');
+        return [off, window.__cosmolabe.capture()];
+      } finally {
+        viewer.start();
+      }
+    });
+    const [off, on] = pair.map(fromDataUrl);
+    if (captures) {
+      const prefix = join(captures, `bennu-${name.split(' ').at(-1)}-shadow`);
+      writeFileSync(prefix + '-off.png', off);
+      writeFileSync(prefix + '-on.png', on);
+    }
+    const a = await sharp(off).removeAlpha().raw().toBuffer(), b = await sharp(on).removeAlpha().raw().toBuffer();
+    let changed = 0;
+    for (let i = 0; i < a.length; i += 3) if (Math.abs(a[i] - b[i]) >= 3) changed++;
+    console.log('Natural, terrain shadows on/off', { basemap: name, changedPixels: changed });
+    if (name === 'Original photography') assert.ok(changed < a.length / 3 * 0.005,
+      'Only the small neutral fallback areas should respond in this photograph pose');
+    else assert.ok(changed > 1000, 'Current sunlight changes the relit surface');
+  }
+}
+
+async function stationaryBennu(page, records) {
+  const url = new URL(scene);
+  url.searchParams.set('view', JSON.stringify({ ...reportedView, playback: { playing: false, rate: 1 } }));
+  await page.goto(url.href, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__cosmolabe?.assetsReady && window.renderer.getBodyMesh('Bennu').dskTiles?.imagery,
+    null, { timeout: 120000 });
+  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
+  const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
+  const [lon, lat] = [59.017, -29.405];
+  await pointAt(page, 'Bennu', lon, lat, 0.9);
+  await waitForBennuTiles(page);
+  const radius = Math.hypot(...(await sample(page, 'Bennu')).hitKm);
+  const steady = () => page.evaluate(() => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    const stats = body.dskRefinementStats;
+    const images = stats.imagery;
+    const tiles = body.dskTiles.tiles.stats;
+    return { geometryPending: tiles.queued + tiles.downloading + tiles.parsing,
+      requests: Object.fromEntries(body.imageryLayers.map(layer => [layer.id, layer.requests])),
+      evicted: images.evicted, decodeMs: images.nativeDecodeMs, uploadMs: images.uploadMs,
+      inFlight: images.inFlight, queued: images.queued, displayedLevels: images.displayedLevels,
+      budgetLimited: images.budgetLimited, missing: images.baseUncoveredBlocks };
+  });
+  for (const [basemapName, megabytes] of [['Original photography', 96], ['Normal albedo', 96],
+    ['Original photography', 12], ['Normal albedo', 12]]) {
+    await basemap.selectOption({ label: basemapName });
+    await page.evaluate(megabytes => window.renderer.getBodyMesh('Bennu').dskTiles.imagery.setOptions({ maxTextureBytes: megabytes * 2 ** 20 }), megabytes);
+    await pointAt(page, 'Bennu', lon, lat, 0.95);
+    await page.waitForFunction(`(${displayedImageryLevel.toString()})() >= 0`);
+    await pointAt(page, 'Bennu', lon, lat, radius + 0.003);
+    const startup = performance.now();
+    let previous = await steady(), unchanged = 0;
+    while (unchanged < 3 && performance.now() - startup < 30_000) {
+      await page.waitForTimeout(500);
+      const state = await steady();
+      unchanged = state.geometryPending === 0 && state.inFlight === 0 && state.queued === 0 && JSON.stringify(state) === JSON.stringify(previous) ? unchanged + 1 : 0;
+      previous = state;
+    }
+    assert.equal(unchanged, 3, JSON.stringify({ basemapName, megabytes, previous }));
+    const settledMs = performance.now() - startup;
+    if (megabytes === 12) assert.equal(previous.budgetLimited, true);
+    const seen = new Set(records.keys());
+    const series = [previous];
+    for (let interval = 0; interval < 3; interval++) {
+      await page.waitForTimeout(10_000);
+      series.push(await steady());
+    }
+    for (const state of series) assert.deepEqual(state, previous, 'No work resumes at the held close pose');
+    const duringHold = categorized([...records].filter(([key]) => !seen.has(key)).map(([, r]) => r));
+    assert.equal(duringHold.mesh.requests + duringHold.imagery.requests, 0);
+    console.log(JSON.stringify({ basemapName, megabytes, settledMs, series, duringHold }));
+  }
+  await basemap.selectOption({ label: 'Original photography' });
+  await pointAt(page, 'Bennu', lon, lat, 0.34);
+  await page.waitForFunction(`(${displayedImageryLevel.toString()})() >= 0`);
+  const beforeMove = await steady();
+  for (let offset = 5; offset <= 45; offset += 5) {
+    await pointAt(page, 'Bennu', lon + offset, lat, 0.34);
+    await page.waitForTimeout(300);
+  }
+  assert.ok((await steady()).requests['dsk-photography'] > beforeMove.requests['dsk-photography']);
+  const shadowPasses = () => page.evaluate(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow.renders);
+  const priorPasses = await shadowPasses();
+  await page.evaluate(() => { window.cosmo.setTimeRate(60); window.cosmo.setPlaying(true); });
+  await page.waitForFunction(prior => window.renderer.getBodyMesh('Bennu').dskSolarShadow.renders > prior, priorPasses);
+  await page.evaluate(() => window.cosmo.setPlaying(false));
+  await basemap.selectOption({ label: 'Normal albedo' });
+  const selection = await basemap.inputValue();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 120000 });
+  assert.equal(await page.evaluate(() => window.renderer.getBodyMesh('Bennu').dskBasemaps.selected), selection);
+}
+
 async function acceptAsteroids(page, errors, requests) {
   const hosted = process.env.ASTEROID_HOSTED_BASE_URL;
   if (hosted) {
@@ -469,11 +731,10 @@ async function acceptAsteroids(page, errors, requests) {
   await waitForBennuTiles(page);
   await page.waitForFunction(`(${displayedImageryLevel.toString()})() >= 0`);
   const bennu = await sample(page, 'Bennu');
+  assert.deepEqual(bennu.layers.filter(l => l.visible).map(l => l.id), ['dsk-photography']);
+  assert.ok(!asteroidRequests().some(r => /bennu-cube-albedo|bennu-normal-albedo/.test(r.url)), 'the default never requests albedo');
   if (hosted) {
-    for (const source of ['bennu-cube-photo', 'bennu-cube-albedo']) {
-      assert.ok(asteroidRequests().some(r => r.url.startsWith(hosted) && r.url.includes('/' + source + '/') && r.url.endsWith('.webp')),
-        `loaded actual public pages for ${source}`);
-    }
+    assert.ok(asteroidRequests().some(r => r.url.startsWith(hosted) && r.url.includes('/bennu-cube-photo/') && r.url.endsWith('.webp')));
     const build = loadDatasets().datasets['irregular-surface/bennu'].build;
     assert.ok(asteroidRequests().some(r => r.url === `${hosted}/irregular-surface/bennu/${build}/mesh/r.glb` && !r.failed));
     const encoding = await page.evaluate(() => {
@@ -498,21 +759,24 @@ async function acceptAsteroids(page, errors, requests) {
 
   await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
   await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
-  const albedo = page.getByRole('checkbox', { name: 'Show Normal albedo', exact: true });
-  const photo = page.getByRole('checkbox', { name: 'Show PolyCam photographic mosaic', exact: true });
-  await albedo.uncheck();
+  const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
+  assert.equal(await basemap.inputValue(), 'dsk-photography');
   await page.waitForFunction(() => {
     const { dskTiles } = window.renderer.getBodyMesh('Bennu');
     return dskTiles?.imagery.stats.baseUncoveredBlocks === 0 && dskTiles.imagery.stats.pinnedTextures >= 6;
   });
   const photography = await capture(page, 'bennu-roc-saxum-photo');
-  await photo.uncheck();
+  await basemap.selectOption({ label: 'Neutral relief' });
   const relief = await capture(page, 'bennu-roc-saxum-relief');
   assert.notDeepEqual(photography, relief);
   const neutralPick = await sample(page, 'Bennu');
   assert.deepEqual(neutralPick.hitKm, bennu.hitKm);
-  await photo.check();
-  await albedo.check();
+  await basemap.selectOption({ label: 'Normal albedo' });
+  await page.waitForFunction(`(${displayedImageryLevel.toString()})('dsk-basemap') >= 0`);
+  if (hosted) assert.ok(asteroidRequests().some(r =>
+    r.url.startsWith(hosted) && r.url.includes('/bennu-cube-albedo/') && r.url.endsWith('.webp')));
+  assert.deepEqual((await sample(page, 'Bennu')).layers.filter(l => l.visible).map(l => l.id), ['dsk-basemap']);
+  await basemap.selectOption({ label: 'Original photography' });
 
   // The Nightingale source tile centres near 56°N, 42°E. First locate the
   // DSK surface at this direction, then hold a repeatable 3 m radial range.
@@ -530,7 +794,7 @@ async function acceptAsteroids(page, errors, requests) {
   await capture(page, 'bennu-nightingale-3m');
   console.log('Bennu Nightingale', close.tiles, close.physical, {
     clearanceMeters: (eyeRadius - radius) * 1000,
-    albedoLevel: await page.evaluate(displayedImageryLevel), ...await cost(page),
+    photoLevel: await page.evaluate(displayedImageryLevel), ...await cost(page),
   });
 
   // Move below the expected visual eye-height floor, then let newly committed
@@ -575,11 +839,11 @@ async function acceptAsteroids(page, errors, requests) {
   console.log('Bennu shared direction refinement', { orbitalLevel, closeLevel: await page.evaluate(displayedImageryLevel) });
   if (captures) {
     await waitForBennuTiles(page);
-    await capture(page, 'bennu-close-albedo');
-    await albedo.uncheck();
-    await page.waitForFunction(`(${displayedImageryLevel.toString()})('dsk-photography') >= ${minimumLevel}`);
     await capture(page, 'bennu-close-photography');
-    await albedo.check();
+    await basemap.selectOption({ label: 'Normal albedo' });
+    await page.waitForFunction(`(${displayedImageryLevel.toString()})('dsk-basemap') >= ${minimumLevel}`);
+    await capture(page, 'bennu-close-albedo');
+    await basemap.selectOption({ label: 'Original photography' });
   }
 
   // A tilt can reveal new tiles, but a patch that stays in view should keep
@@ -646,8 +910,12 @@ async function acceptAsteroids(page, errors, requests) {
   await test.route(/\/base\/near-earth-asteroids(?:\.json)?$/, async route => {
     const response = await route.fetch();
     const catalog = await response.json();
-    const refinement = catalog.items.find(item => item.name === 'Bennu').geometry.refinement;
+    const geometry = catalog.items.find(item => item.name === 'Bennu').geometry;
+    geometry.baseMap = '../textures/bennu-normal-albedo.webp';
+    const refinement = geometry.refinement;
+    delete refinement.defaultBasemap;
     for (const layer of refinement.imagery) {
+      delete layer.basemap;
       const product = layer.id === 'dsk-photography' ? 'photo' : 'albedo';
       layer.type = 'xyz';
       layer.url = '../data/bennu-surface/' + product + '/{z}/{x}/{y}.webp';
@@ -712,7 +980,7 @@ async function acceptAsteroids(page, errors, requests) {
 
   // A cold geometry outage keeps the independent physical DSK. Both imagery
   // status and pixels fall back to neutral relief when the coarse map fails.
-  await test.route(/(?:bennu-surface|irregular-surface\/bennu)\/.*tileset\.json$/, route => route.abort());
+  await test.route(/(?:bennu-surface(?:-v21)?|irregular-surface\/bennu)\/.*tileset\.json$/, route => route.abort());
   await test.route(/\/bennu-normal-albedo\.webp$/, route => route.abort());
   await openScene(test);
   await pointAt(test, 'Bennu', 25.36, -23.46, 1);
@@ -740,12 +1008,12 @@ async function acceptAsteroids(page, errors, requests) {
     releaseRetry();
     await retry.page.waitForFunction(() => {
       const body = window.renderer.getBodyMesh('Bennu');
-      return body.hasModel && body.dskTiles.tiles.group.visible && body.dskTiles.fallbackOpacity.value > 0;
+      return body.hasModel && body.dskTiles.tiles.group.visible && body.dskTiles.imagery.stats.failedTiles > 0;
     });
     assert.equal(attempts, 2);
     assert.equal((await sample(retry.page, 'Bennu')).physical.kind, 'hit');
     assert.deepEqual(retry.errors, []);
-    console.log('Bennu visual root precedes transient DSK recovery. Streamed relief shares the coarse albedo during imagery outages.');
+    console.log('Bennu visual root precedes transient DSK recovery. Photo outage leaves neutral relief.');
   } finally {
     releaseRetry();
     await retry.page.close();
@@ -760,6 +1028,12 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.env.ASTEROID_PROFILE === '1') {
     await profileOrbit(page, trace);
+    assert.deepEqual(errors, []);
+  } else if (process.env.ASTEROID_SHADOW === '1') {
+    await solarShadowBennu(page);
+    assert.deepEqual(errors, []);
+  } else if (process.env.ASTEROID_STATIONARY === '1') {
+    await stationaryBennu(page, trace.records);
     assert.deepEqual(errors, []);
   } else await acceptAsteroids(page, errors, trace.records);
 } finally {

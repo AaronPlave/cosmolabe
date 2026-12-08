@@ -9,6 +9,7 @@ import { DskBaseMap, injectDskBaseMap } from './DskBaseMap.js';
 import { imageryTileRect, type ImageryAddress } from './surface/CubeImagery.js';
 import { cubeFaceToDirection, cubeTileId } from './surface/CubeSphere.js';
 import { isMesh } from './internal/three-typeguards.js';
+import type { IrregularShadowCaster, IrregularSolarShadow } from './IrregularSolarShadow.js';
 import {
   createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES,
   type ImageryIllumination, type ImageryLightingMode, type LightingMode,
@@ -16,6 +17,7 @@ import {
 
 export interface DskTileImagery {
   id: string;
+  basemap?: boolean;
   /** Cube-addressed product manifest, or the registered 2:1 geographic XYZ grid. */
   type?: 'cube' | 'xyz';
   name: string;
@@ -31,6 +33,8 @@ export interface DskVisualTilesConfig {
   sourceVersion: string;
   interiorRadiusMeters?: number;
   outerRadiusMeters?: number;
+  defaultBasemap?: string;
+  solarShadows?: boolean;
   imagery: DskTileImagery[];
 }
 
@@ -68,11 +72,13 @@ export class DskVisualTiles {
   private readonly fallbackMap = { value: null as THREE.Texture | null };
   private readonly fallbackOpacity = { value: 0 };
   private readonly measureTile: (tile: Tile, result: TileViewError) => void;
+  rootCasters: readonly IrregularShadowCaster[] | null = null;
   private active = false;
   lastActiveAt = 0;
 
   constructor(readonly config: DskVisualTilesConfig, outerRadiusKm: number, bodyId: string,
-    layerOpacity: (id: string) => number, private readonly baseMap: DskBaseMap | null) {
+    layerOpacity: (id: string) => number, private readonly baseMap: DskBaseMap | null,
+    private readonly solarShadow: IrregularSolarShadow | null) {
     const tiles = this.tiles = new TilesRenderer(config.url);
     tiles.fetchOptions = { signal: this.abort.signal, cache: 'force-cache' };
     tiles.group.scale.setScalar(0.001); // Cartesian source metres in the DSK's km frame.
@@ -120,6 +126,7 @@ export class DskVisualTiles {
       residentLevel: 0, maxTextureBytes: 96 * 2 ** 20,
       sourceCacheBytes: 48 * 2 ** 20, maxConcurrentRequests: 4, maxConcurrentSourceRequests: 6,
       maxUploadsPerFrame: 2, immutableTiles: true,
+      independentNativeSources: config.defaultBasemap !== undefined,
     }, {
       frame: config.frame, bodyId, radiusKm: outerRadiusKm,
       radialRangeKm: [innerRadiusKm, imageryRadiusKm], horizonRadiusKm: () => innerRadiusKm,
@@ -148,11 +155,13 @@ export class DskVisualTiles {
       // GLTF nodes are in tileset metres. Capture their registered Cartesian
       // transform once, before the tiles renderer inserts the world transform.
       scene.updateMatrixWorld(true);
+      const rootCasters: IrregularShadowCaster[] = [];
       let renderable = false;
       scene.traverse(mesh => {
         if (!isMesh(mesh) || (mesh.geometry.getAttribute('position')?.count ?? 0) < 3) return;
         renderable = true;
         const meshToBody = mesh.matrixWorld.clone();
+        if (tile === tiles.root && solarShadow) rootCasters.push({ geometry: mesh.geometry, meshToBody });
         mesh.geometry.computeBoundingBox();
         this.navigationMeshes.set(mesh, {
           bodyToMesh: meshToBody.clone().invert(), meshToBody, bounds: mesh.geometry.boundingBox!,
@@ -170,15 +179,17 @@ export class DskVisualTiles {
         material.roughness = 1;
         material.metalness = 0;
         material.onBeforeCompile = shader => {
-          injectAsIsDisplayIntoShader(shader, this.asIs);
+          this.applyDisplay(shader);
           if (this.baseMap) injectDskBaseMap(shader, this.fallbackOpacity, { meshToBody, texture: this.fallbackMap });
+          this.solarShadow?.inject(shader, meshToBody);
         };
-        material.customProgramCacheKey = () => this.baseMap ? 'dsk_visual_basemap' : 'dsk_visual';
+        material.customProgramCacheKey = () => `dsk_visual/${!!this.baseMap}/${!!this.solarShadow}/${config.defaultBasemap !== undefined}`;
         this.imagery?.bindRadialMaterial(material, meshToBody);
       });
       if (!renderable) return;
       this.models.set(tile, scene);
       if (tile === tiles.root) {
+        this.rootCasters = rootCasters;
         tiles.maxDepth = Infinity;
         this.installImageryDetailBounds(scene, tile.geometricError);
       }
@@ -190,6 +201,7 @@ export class DskVisualTiles {
         if (this.ownedMaterials.has(mesh.material)) mesh.material.dispose();
       });
       this.models.delete(tile);
+      if (tile === tiles.root) this.rootCasters = null;
       this.standbys.get(tile)?.removeFromParent();
       this.standbys.delete(tile);
     });
@@ -362,6 +374,18 @@ export class DskVisualTiles {
     return covered;
   }
 
+  bindCoarseMaterial(material: THREE.Material): void {
+    this.imagery?.bindRadialMaterial(material, new THREE.Matrix4().makeScale(1000, 1000, 1000));
+  }
+
+  unbindCoarseMaterial(material: THREE.Material): void {
+    this.imagery?.removeRadialMaterial(material);
+  }
+
+  applyDisplay(shader: Parameters<typeof injectAsIsDisplayIntoShader>[0]): void {
+    injectAsIsDisplayIntoShader(shader, this.asIs);
+  }
+
   suspend(): void {
     if (!this.active) return;
     this.active = false;
@@ -373,7 +397,7 @@ export class DskVisualTiles {
   get suspendedAt(): number | null { return this.active ? null : this.lastActiveAt; }
 
   setLighting(mode: LightingMode, imagery: ImageryLightingMode): void {
-    this.asIs.nightFloor.value = LIGHTING_MODES[mode].bakedNightFloor;
+    this.asIs.nightFloor.value = this.config.defaultBasemap !== undefined ? 1 : LIGHTING_MODES[mode].bakedNightFloor;
     if (this.imagery) {
       this.imagery.lightingMode = mode;
       this.imagery.imageryLightingMode = imagery;

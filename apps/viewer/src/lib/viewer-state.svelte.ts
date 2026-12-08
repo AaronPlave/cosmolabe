@@ -21,7 +21,7 @@ import {
 } from '@cosmolabe/three';
 import * as THREE from 'three';
 import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTargetHeight } from './surface-nav-debug';
-import { loadPrefs, savePrefs } from './persistence';
+import { dskBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
 import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
@@ -662,6 +662,14 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
 
   // Restore persisted display preferences
   const prefs = loadPrefs();
+  if (prefs.dskBasemaps && Object.keys(prefs.dskBasemaps).length) {
+    for (const body of universe.getAllBodies()) {
+      const mesh = renderer.getBodyMesh(body.name);
+      if (!mesh?.dskBasemaps) continue;
+      const choice = prefs.dskBasemaps[dskBasemapPreferenceKey(mesh)];
+      if (choice === null || typeof choice === 'string') mesh.setDskBasemap(choice);
+    }
+  }
   vs.showTrajectories = prefs.showTrajectories;
   vs.showLabels = prefs.showLabels;
   vs.showGrid = prefs.showGrid;

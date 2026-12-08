@@ -1,4 +1,4 @@
-import type { SensorFrustumMode } from '@cosmolabe/three';
+import type { BodyMesh, SensorFrustumMode } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
  * Layout & display settings persistence via localStorage.
@@ -18,6 +18,7 @@ export interface ViewerPrefs {
   lightingMode: 'natural' | 'shadow' | 'flood';
   /** Terrain-cast solar shadows (#205): the viewer's choice. `null` follows each catalog (off unless it sets `solarShadows`). */
   terrainShadowMode: 'off' | 'low' | 'medium' | 'high' | null;
+  dskBasemaps: Record<string, string | null>;
   fov: number;
 }
 
@@ -32,6 +33,7 @@ const DEFAULTS: ViewerPrefs = {
   showSensorLabels: true,
   lightingMode: 'natural',
   terrainShadowMode: null,
+  dskBasemaps: {},
   fov: 60,
 };
 
@@ -53,4 +55,8 @@ export function savePrefs(prefs: Partial<ViewerPrefs>): void {
   } catch {
     // localStorage unavailable — silently ignore
   }
+}
+
+export function dskBasemapPreferenceKey(mesh: BodyMesh): string {
+  return JSON.stringify([mesh.body.naifId ?? mesh.body.name, mesh.bodyFixedFrame]);
 }

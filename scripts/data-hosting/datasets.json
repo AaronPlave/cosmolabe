@@ -5,9 +5,9 @@
     "irregular-surface/bennu": {
       "kind": "irregular-surface",
       "name": "bennu",
-      "localDir": "apps/viewer/test-catalogs/data/bennu-surface",
-      "catalogPrefix": "data/bennu-surface/",
-      "build": "ola-v20-ptm-cm-v1"
+      "localDir": "apps/viewer/test-catalogs/data/bennu-surface-v21",
+      "catalogPrefix": "data/bennu-surface-v21/",
+      "build": "ola-v21-ptm-cm-dense-v1"
     },
     "science-raster/moon-minirf-south-pole": {
       "kind": "science-raster",

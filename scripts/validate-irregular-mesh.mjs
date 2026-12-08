@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { Box3, Triangle, Vector3 } from 'three';
 
-const [root = 'apps/viewer/test-catalogs/data/bennu-surface', control, expectedTriangles] = process.argv.slice(2);
+const [root = 'apps/viewer/test-catalogs/data/bennu-surface-v21', control, expectedTriangles] = process.argv.slice(2);
 const leafCount = expectedTriangles ? Number(expectedTriangles)
   : JSON.parse(readFileSync(join(root, 'surface-product.json'))).mesh.sourceTriangleCount;
 const tileset = JSON.parse(readFileSync(join(root, 'tileset.json')));

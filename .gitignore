@@ -40,6 +40,7 @@ apps/viewer/test-catalogs/kernels/near-earth-surfaces/
 # Archive downloads the Rosetta set is rebuilt from — scripts/fetch-rosetta-kernels.sh
 .cache/
 apps/viewer/test-catalogs/data/bennu-surface/
+apps/viewer/test-catalogs/data/bennu-surface-v21/
 apps/viewer/test-catalogs/data/bennu-cube-*/
 
 # Self-hosted Mars terrain — see scripts/build-mars-terrain/

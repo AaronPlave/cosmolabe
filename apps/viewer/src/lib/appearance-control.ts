@@ -1,6 +1,7 @@
 import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
 import { type BodyMesh, type ImageryInterpolation, type ImageryViewSnapshot, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
+import { dskBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 
 export function getSurfaceAppearance(body: string) {
   const bm = getRenderer()?.getBodyMesh(body);
@@ -36,6 +37,13 @@ export function setImageryVisible(body: string, id: string, visible: boolean, op
     const info = bm.imageryLayers.find(l => l.id === id);
     if (!info || (!visible && !info.optional)) return false;
     return bm.setImageryLayerVisible(id, visible) || info.visible === visible;
+  });
+}
+export function setDskBasemap(body: string, id: string | null): boolean {
+  return imageryAction(body, undefined, bm => {
+    if (!bm.setDskBasemap(id)) return false;
+    savePrefs({ dskBasemaps: { ...loadPrefs().dskBasemaps, [dskBasemapPreferenceKey(bm)]: id } });
+    return true;
   });
 }
 export function setImageryOpacity(body: string, id: string, opacity: number, opts?: { scene?: number }): boolean {

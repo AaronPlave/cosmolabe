@@ -2,12 +2,13 @@
 
 The Solar System catalog loads the mission DSK as each asteroid comes into view.
 Both asteroids retain their catalog Keplerian trajectories and use mission
-kernels for body orientation. Bennu streams a denser 3D Tiles mesh and two
-registered imagery pyramids as the camera approaches. Under **Surface layers**,
-hide **Normal albedo** to see the original PolyCam photography. Hide both to
-inspect neutral relief. The normal albedo uses scene illumination. The photo
-fills holes in the albedo and preserves its original slope shading in **Original**
-imagery lighting. Where both maps have gaps, the viewer draws neutral relief.
+kernels for body orientation. In **Surface layers** → **Bennu imagery**,
+choose **Original photography** (default), **Normal albedo**, or **Neutral
+relief**. The choice is saved in the viewer. Each raster uses its own
+coarse cube pages on the streamed surface and fallback DSK. Unmapped pixels
+show neutral relief. Geographic overlays remain independent. In Original
+imagery lighting, photographs retain their acquisition shading. Simulated
+photographic lighting is approximate.
 
 ## Sources and registration
 
@@ -52,11 +53,10 @@ The raw NASA SVS Cartesian meshes use body-fixed kilometres. Against the finer
 Bennu DSK, 16,384 sampled vertices gave nearest-surface deviations of
 0.065 / 0.280 / 4.294 m for the OLA v20 PTM (3,366,134 triangles) and
 0.081 / 0.301 / 3.265 m for the v21 PTM (17,866,836 triangles). Rotating either
-mesh by 90° substantially worsened the fit. The pilot uses v20 because the
-sampled typical deviation was smaller and the source GLB is 60.6 MB,
-compared with 321.6 MB for v21. The maximum difference remains site-dependent.
-The mesh audit checks matching edges across all 421 tiles and every replacement
-boundary. The nearest triangle to the center in the entire hierarchy is over
+mesh by 90° substantially worsened the fit. This test establishes approximate registration to the same body-fixed
+frame. It compares both sources with the v20 reference and does not
+rank their absolute accuracy. The mesh audit checks matching edges
+across all tiles and every replacement boundary. The nearest triangle to the center in the entire hierarchy is over
 214 m away. The renderer uses a 210 m interior sphere to skip tile bounds that
 are fully behind the body. [NASA SVS products](https://svs.gsfc.nasa.gov/5069)
 
@@ -66,8 +66,16 @@ intended for global coverage, with FITS and OBJ products. A representative
 reports global DTM accuracy better than ±20 cm. The sampling intervals do
 not establish independent accuracy for any local tile. The pilot uses a
 single closed global mesh so its replacement boundaries can be checked directly.
-The PDS DTMs would require overlap selection, registration and boundary
-validation before they could replace parts of that mesh.
+The 20 cm tiles are suitable as a first regional integration. Read each
+tile's center-of-mass Cartesian registration and validity from its product
+label and FITS metadata, then audit overlap residuals against neighboring
+tiles and the global v21 mesh at boulder and terminator sites. Assign shared
+boundaries in the overlap to the better-supported reconstruction, preserve
+overhangs in the OBJ geometry, and stitch identical boundary edges before
+adding a 5 cm child. Keep the closed v21 surface across gaps. Include
+registration residuals, simplification displacement and quantization in
+geometric and visibility bounds. A regional pilot must validate watertight
+mixed cuts and measured coverage before selecting a global replacement.
 [PDS product directories](https://sbnarchive.psi.edu/pds4/orex/orex.altimetry/data_derived_altimetry_lidar_tileset_models/global_tileset_models/)
 [Mission LIDAR cross-calibration](https://ntrs.nasa.gov/api/citations/20220000390/downloads/20220000390%20OSIRIS_REx_GNC_OLA_LiDAR_Cross_Calibration_final.pdf)
 
@@ -119,11 +127,12 @@ When the upstream 3D Tiles traversal proposes a replacement, the viewer
 checks every relevant branch and draws the nearest available ancestor if a
 branch would leave a gap. It commits parent or child surfaces as a cut,
 with the same boundary vertices on either side. The root remains resident.
-Imagery retains pinned photographic roots, keeps previously displayed
-ancestors in the GPU budget, and skips photo refinement under ready opaque
-albedo. Source alpha and page residency are distinct. An explicit
-fully transparent albedo page can replace a coarser mixed page and let
-photography show through.
+Imagery retains the selected basemap's roots and protects displayed
+ancestors. A sibling replacement reserves its complete group before
+evicting anything. Image selection coarsens until the visible working set,
+fallback ancestors and replacement pages fit the available slots. Source
+alpha and page residency are distinct. A resident transparent albedo page
+can replace a coarser mixed page and expose neutral relief.
 
 Interactive orbit uses the greater of the pinned DSK and currently drawn
 mesh radial surfaces as an eye-height floor. The renderer rechecks the
@@ -133,8 +142,8 @@ The physical probe continues to report rounding, source uncertainty when
 known, and the actual rendered-to-physical intercept difference on the
 query ray. It reports unavailable while the pinned DSK is loading or
 retrying. The visual root and page requests can start independently. Both
-meshes use the same registered coarse albedo during an imagery outage
-when that map is available.
+meshes share the selected basemap's registered pages during refinement.
+When every page for that source is unavailable the two meshes draw relief.
 
 The 3.15M-plate physical DSK is about 108 MiB uncompressed before building
 a CPU BVH. A future proximity query could load validated physical subsets
@@ -148,6 +157,69 @@ fail. It also reads six synthetic fragment colors for longitude sign,
 latitude orientation, both sides of 180°, and photographic fallback through
 an albedo hole. The cold root outage uses the original DSK. One bounded
 visual cache can remain dormant after the physical shape leaves the view.
+
+## Basemap and solar visibility review
+
+The USGS 25 cm MapCam science archive provides four separate Float32 I/F
+products with unit scale and zero offset. The ISIS3 label for the measured
+550 nm band gives a 250 m reference sphere, planetocentric latitude,
+east-positive longitude, and a 180° central meridian, matching the
+equirectangular convention of the PolyCam albedo grid. It has a 0.25 m
+sample step and an explicit Float32 NoData sentinel. Its valid data spans
+only ±64.945° latitude and covers 90.54% of directions by solid angle.
+Resampling v6 onto the same grid found 10.07 percentage points of additional
+coverage, all short of the poles. The shared projection establishes the
+sampling convention. It does not verify point-by-point control between the
+two reconstructions. MapCam's narrow 550 nm band measures a different
+spectral response from PolyCam panchromatic (approximately 300 nm wide,
+centered at 646 nm). Matching over an overlap would require the calibrated
+PolyCam data and a color correction. The Clark et al. 1064 nm OLA result
+is an infrared reflectance product scaled using MapCam x-band and an OVIRS
+spectral correction. Its nominal grid is 16 pixels/degree with 60 cm
+smoothing. The paper offers data on request, so we did not verify its
+raster coverage or registration. These products are not mixed into the
+viewer. [USGS MapCam archive](https://astrogeology.usgs.gov/search/map/bennu-osiris-rex-ocams-photometric-mosaics-25cm)
+[USGS Float32 source](https://planetarymaps.usgs.gov/mosaic/Bennu/Bennu_OSIRIS-REx_OCAMS_Photometric_Mosaics_25cm_v2.zip)
+[Clark et al., including PolyCam spectral response](https://doi.org/10.1016/j.icarus.2023.115563)
+
+Terrain shadows use a whole-body Sun-aligned orthographic depth map. The
+same map serves the coarse DSK and the streamed mesh, independent of the
+camera's tile cut. The pinned mission DSK casts shadows. The closed streamed
+root covers the time before the DSK arrives. At Medium, a 600 m width and
+2,048 texels give 29 cm map sampling, while Low and High use 1,024 and
+4,096 texels. Caster geometry and receiver mismatch limit shadow accuracy
+and the map cannot reconstruct relief absent from the DSK. The depth
+comparison uses a bounded receiver-plane bias and 3 × 3 filtering.
+It updates as the body-fixed Sun moves by half a texel or the caster changes.
+Natural multiplies direct solar lighting on albedo and neutral relief by
+visibility. Ambient and Flood remain available. Original photography
+keeps the source acquisition shading. The terrain-shadow setting controls
+the simulated solar term.
+
+The WebGL synthetic check samples a receiver with an occluder absent from
+the camera pass. The Bennu check compares a rendered mask with triangle-BVH
+Sun rays on the pinned DSK at day, grazing, terminator and night poses.
+The synthetic mask agreed on all 14,400 samples. The real mask agreed on
+all 383 night samples and 386 day samples. It differed on 65 of 765
+grazing and terminator samples. These checks measure the shadow map on the
+caster mesh. The streamed receiver can differ from those triangles.
+One paused medium pass took 2.3 ms to submit on the M4 Max run. The depth
+and color attachments allocate about 32 MiB at Medium, and the pass adds
+no transfer. This run did not time the isolated GPU work on real Bennu.
+
+The stationary regression holds a paused 3 m approach for 30 seconds
+per basemap and budget after settling. It checks page requests, decode,
+uploads, evictions, pending work, and displayed levels. The 12 MiB case
+uses a coarser attainable cut and reports its resolution limit. The four
+holds settled in 2.0–2.5 seconds with zero request, eviction, decode or
+upload deltas over the next 30 seconds. Pending geometry and imagery were
+zero. Moving the close view still requested detail. Body rotation advanced
+the shadow map, and the selected basemap survived a reload.
+
+```sh
+ASTEROID_STATIONARY=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+ASTEROID_SHADOW=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+```
 
 ## Reproduction
 
@@ -184,7 +256,7 @@ The two cube products are pinned under `cube-imagery/bennu-cube-photo/`
 and `cube-imagery/bennu-cube-albedo/`, both at build `ocams-registered-v1`.
 Their combined stored size is about 325 MB. The shipped viewer requests
 pages proportional to the view. Geometry uses the pinned
-`irregular-surface/bennu/ola-v20-ptm-cm-v1/` tileset. Both asteroid DSKs use
+`irregular-surface/bennu/ola-v21-ptm-cm-dense-v1/` tileset. Both asteroid DSKs use
 the `kernels/near-earth-surfaces-423-baseline-v1/` products. The shared
 catalog and source inventory preserve the paths and frames for mission
 catalogs with separate trajectories.
@@ -260,12 +332,44 @@ the corresponding Float32 pack.
 | v20 quantized | 421 | 16.7 MB | 44.4 MB | 8.62 mm / 0.388° |
 | v21 quantized control | 3,072 | 92.0 MB | 243.3 MB | 8.41 mm / 0.390° |
 
-V20 remains the selected source. The quantized v21 control requested
+The original quantized v21 control requested
 33.8 MB of GLBs on the first close revolution and 30.1 MB on the second.
 Playwright's route override disables the browser HTTP cache for that
 control. Quantized v20 requested 13.1 MB and reused the meshes on the
 second revolution. The registration comparison above covers the two
 authored mesh sources.
+
+The tuned v21 hierarchy targets 32,000 triangles in the root,
+16,000 through level two, and 8,000 at deeper parent levels. The root's
+declared geometric error fell from 8.81 to 3.60 m, so it opens fewer
+branches at orbital arrival. Quantization and mixed-seam validation
+cover all 3,072 GLBs and 5,164,004 sampled points in the radial bounds.
+The selected v21 product has 17,866,836 source triangles and
+102.36 MB of GLBs. Both candidates below used native Chromium HTTP cache,
+identical immutable response headers, photo only, a 1280 × 800 viewport
+and the same camera route. Geometry wire transfer is shown in MB.
+
+| Geometry phase | Quantized v20 | Tuned v21 |
+| --- | ---: | ---: |
+| Orbital arrival | 1.28 MB | 0.88 MB |
+| First orbital revolution | 0.14 MB | 1.59 MB |
+| Second orbital revolution | 0 | 0 |
+| First close revolution | 13.06 MB | 14.34 MB |
+| Second close revolution | 0 | 0.21 MB |
+| Oblique leg | 0 | 2.79 MB |
+
+Close-orbit p95 frame intervals were 16.7–16.8 ms for both, while the
+geometry cache reached 33.6 MB with v20 and 44.2 MB with v21. Coarse orbital
+imagery appeared in 194 ms and 205 ms. A separate run with GPU readbacks
+measured displayed imagery against the 1.5-pixel target. On the final
+frame of the 3 m hold, v21 met the target on 92.8% of pixels, compared
+with 79.8% for v20, with no absent pages in either sample. At the end of
+the warm moving close orbit, v21 reached 77.2% and v20 reached 82.9%.
+The lowest held-view declared geometry errors represent quantization
+and mesh simplification estimates, not absolute accuracy. V21 lowers
+the largest error in the 3 m cut from 3.74 m to 2.03 m. The v20 DSK
+continues to own scientific geometry queries and spacecraft trajectories
+are independent of which mesh is displayed.
 
 Cube-page radial bounds union the contributions of every triangle across
 the source leaves and all simplification cuts. A conservative face
