@@ -7,7 +7,7 @@
       "name": "bennu",
       "localDir": "apps/viewer/test-catalogs/data/bennu-surface",
       "catalogPrefix": "data/bennu-surface/",
-      "build": "ola-v20-ptm-v1"
+      "build": "ola-v20-ptm-cm-v1"
     },
     "science-raster/moon-minirf-south-pole": {
       "kind": "science-raster",

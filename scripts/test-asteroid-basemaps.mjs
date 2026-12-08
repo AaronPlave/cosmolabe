@@ -469,9 +469,21 @@ async function acceptAsteroids(page, errors, requests) {
   await waitForBennuTiles(page);
   await page.waitForFunction(`(${displayedImageryLevel.toString()})() >= 0`);
   const bennu = await sample(page, 'Bennu');
-  if (hosted) for (const source of ['bennu-cube-photo', 'bennu-cube-albedo']) {
-    assert.ok(asteroidRequests().some(r => r.url.startsWith(hosted) && r.url.includes('/' + source + '/') && r.url.endsWith('.webp')),
-      `loaded actual public pages for ${source}`);
+  if (hosted) {
+    for (const source of ['bennu-cube-photo', 'bennu-cube-albedo']) {
+      assert.ok(asteroidRequests().some(r => r.url.startsWith(hosted) && r.url.includes('/' + source + '/') && r.url.endsWith('.webp')),
+        `loaded actual public pages for ${source}`);
+    }
+    const build = loadDatasets().datasets['irregular-surface/bennu'].build;
+    assert.ok(asteroidRequests().some(r => r.url === `${hosted}/irregular-surface/bennu/${build}/mesh/r.glb` && !r.failed));
+    const encoding = await page.evaluate(() => {
+      const visual = window.renderer.getBodyMesh('Bennu').dskTiles;
+      const root = visual.models.get(visual.tiles.root);
+      const position = root.getObjectByProperty('isMesh', true).geometry.getAttribute('position');
+      return { version: visual.tiles.rootTileset.asset.tilesetVersion, position: position.array.constructor.name };
+    });
+    assert.deepEqual(encoding, { version: build, position: 'Int16Array' });
+    console.log('Bennu public geometry', encoding);
   }
   assert.equal(bennu.frame, 'IAU_BENNU');
   assert.equal(bennu.plates, 196608);

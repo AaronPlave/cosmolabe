@@ -183,8 +183,8 @@ drag input.
 The two cube products are pinned under `cube-imagery/bennu-cube-photo/`
 and `cube-imagery/bennu-cube-albedo/`, both at build `ocams-registered-v1`.
 Their combined stored size is about 325 MB. The shipped viewer requests
-pages proportional to the view. Geometry continues to use the pinned
-`irregular-surface/bennu/ola-v20-ptm-v1/` tileset. Both asteroid DSKs use
+pages proportional to the view. Geometry uses the pinned
+`irregular-surface/bennu/ola-v20-ptm-cm-v1/` tileset. Both asteroid DSKs use
 the `kernels/near-earth-surfaces-423-baseline-v1/` products. The shared
 catalog and source inventory preserve the paths and frames for mission
 catalogs with separate trajectories.
@@ -260,11 +260,12 @@ the corresponding Float32 pack.
 | v20 quantized | 421 | 16.7 MB | 44.4 MB | 8.62 mm / 0.388° |
 | v21 quantized control | 3,072 | 92.0 MB | 243.3 MB | 8.41 mm / 0.390° |
 
-V20 remains the selected source. Under the same close-orbit route, the
-quantized v21 control still transferred 33.8 MB of GLBs on the first
-revolution and 30.1 MB on the second. Quantized v20 transferred 13.1 MB
-and reused the meshes on the second revolution. The shared registration
-comparison above covers the two authored mesh sources.
+V20 remains the selected source. The quantized v21 control requested
+33.8 MB of GLBs on the first close revolution and 30.1 MB on the second.
+Playwright's route override disables the browser HTTP cache for that
+control. Quantized v20 requested 13.1 MB and reused the meshes on the
+second revolution. The registration comparison above covers the two
+authored mesh sources.
 
 Cube-page radial bounds union the contributions of every triangle across
 the source leaves and all simplification cuts. A conservative face
@@ -305,12 +306,17 @@ pixels at 1.06 s into the cold close revolution. It did not reach 90%
 within six seconds. The warm close revolution reached 90% at 5.14 s.
 No sampled pixels lacked a resident virtual page after orbital arrival.
 The root-silhouette test recorded 176 depth-coverage disagreements
-across the close, zoom and oblique phases out of about 5.25 million
+across the close, zoom and oblique phases out of about 4.51 million
 interior samples in those phases. A coarse root silhouette can differ
 from a mixed-LOD surface, so those samples do not certify continuous
 hole-free coverage. The supplied permalink and two rounds of mouse
 input produced five root-silhouette differences on the cold run and
 zero on the warm run, with resident imagery at every rendered sample.
+At three sites selected by a 16,384-ray source comparison, the browser
+test approached the coarse DSK from outside and checked the air gap
+against the actual committed triangles. The largest observed
+rendered-to-physical difference was 7.90 m. All approaches cleared the
+drawn surface by at least 2 m.
 
 Nine sampled level-5 directions per source, including both sides of
 180°, a normal-albedo gap, Nightingale and Roc Saxum, agreed with the
