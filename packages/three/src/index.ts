@@ -13,7 +13,7 @@ export type {
 
 // Scene components
 export { BodyMesh } from './BodyMesh.js';
-export type { ModelResolver } from './BodyMesh.js';
+export type { ModelResolver, SurfaceBasemapOptions, SurfaceBasemapSelection } from './BodyMesh.js';
 export { TrajectoryLine } from './TrajectoryLine.js';
 export type { TrajectoryLineOptions, PositionResolver, ColorSegment, DrawnTrail } from './TrajectoryLine.js';
 export { TrajectoryLead, resolveLeadWindows, leadFade } from './TrajectoryLead.js';

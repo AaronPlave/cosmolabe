@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { setDskBasemap, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
+  import { setSurfaceBasemap, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
   /**
    * The selected body's streamed imagery stack (#123): which sources it has,
    * which are on, their opacity and order. The settings are transient, scoped
@@ -78,7 +78,7 @@
     state: SurfaceTransitionState | null;
     activeLimit: number | null;
     canAdd: boolean;
-    basemaps: BodyMesh['dskBasemaps'];
+    basemaps: BodyMesh['surfaceBasemaps'];
   }
 
   let surface = $derived.by((): Surface | null => {
@@ -97,7 +97,7 @@
       state: bm.surfaceTransitionState,
       activeLimit: bm.activeImageryLayerLimit,
       canAdd: !!bm.canAddRuntimeImagery,
-      basemaps: bm.dskBasemaps,
+      basemaps: bm.surfaceBasemaps,
     };
   });
 
@@ -295,7 +295,7 @@
         <label class="flex items-center justify-between gap-2 py-2">
           <span class="ui-body">Basemap</span>
           <select class="ui-control" value={basemaps.selected ?? ''} onchange={event => {
-            if (surface) setDskBasemap(surface.body, event.currentTarget.value || null);
+            if (surface) setSurfaceBasemap(surface.body, event.currentTarget.value || null);
             rev++;
           }}>
             {#each basemaps.choices as choice (choice.id)}
@@ -304,8 +304,14 @@
             <option value="">Neutral relief</option>
           </select>
         </label>
-        {#if status}
-          <p class="ui-meta" role="status" title={status.title}>{status.text}</p>
+        {#if selected}
+          <div class="flex items-center gap-2 pb-1">
+            <button type="button" class="layer-name ui-meta text-text-primary" aria-haspopup="dialog"
+              aria-label="{selected.name} details" onclick={event => openDialog(event.currentTarget, selected.id)}>Source details</button>
+            {#if status}
+              <span class="badge" data-tone={status.tone} role="status" title={status.title}>{status.text}</span>
+            {/if}
+          </div>
         {/if}
       {/if}
       <ul class="flex flex-col" aria-label="Imagery layers, top first">
@@ -381,13 +387,14 @@
           </Dialog.Header>
           {#if selectedLayer}
             {@const layer = selectedLayer}
+            {@const basemap = surface.basemaps?.choices.some(choice => choice.id === layer.id)}
             {@const stackIndex = surface.layers.findIndex(item => item.id === layer.id)}
             {@const coverage = classifyImageryCoverage(layer.bounds)}
             {@const flyBounds = coverage?.localized ? layer.bounds : null}
             {@const serviceUrl = bodyMesh()?.getImageryLayerServiceUrl(layer.id) ?? layer.source.endpoint}
             <div class="grid gap-4 text-sm text-text-primary">
               <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-2">
-                {#if layer.optional}
+                {#if layer.optional && !basemap}
                   <label for="imagery-layer-visible">Visible</label>
                   <input id="imagery-layer-visible" type="checkbox" class="size-4 justify-self-end" checked={layer.visible}
                     onchange={(event) => setVisible(layer, event.currentTarget)} />
@@ -408,7 +415,7 @@
                     </Select.Content>
                   </Select.Root>
                 {/if}
-                {#if layer.role === 'overlay'}
+                {#if layer.role === 'overlay' && !basemap}
                   <label for="imagery-layer-opacity">Opacity</label>
                   <div class="grid grid-cols-[minmax(0,1fr)_4ch] items-center gap-3">
                     <input
@@ -435,7 +442,7 @@
                       onclick={() => move(layer, false)} title="Move layer down" aria-label="Move {layer.name} down"><ArrowDown /></Button>
                   </div>
                 {/if}
-                {#if !layer.optional}<span class="col-span-full text-text-secondary">Base layer · always visible</span>{/if}
+                {#if !layer.optional && !basemap}<span class="col-span-full text-text-secondary">Base layer · always visible</span>{/if}
                 {#if limitNotice === layer.id}<div class="col-span-full">{@render capacityNotice(surface.activeLimit)}</div>{/if}
               </div>
               {#if layer.temporal}
@@ -495,7 +502,7 @@
                   <dt>Source resolution</dt><dd>{formatResolution(layer.resolutionMeters)}</dd>
                 {/if}
                 {#if layer.illumination}
-                  <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance: lit by the simulated Sun' : layer.illumination === 'baked' ? 'Shading baked in: shown as-is where this layer draws, never lit by the Sun a second time (only the night side darkens)' : 'Not declared: lit by the simulated Sun (legacy), not asserted physical'}</dd>
+                  <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance, lit by the simulated Sun' : layer.illumination === 'baked' ? 'Includes acquisition shading. Original preserves it on the day side. Simulated (approximate) applies current sunlight over it.' : 'Undeclared. Uses simulated illumination.'}</dd>
                 {/if}
                 {#if layer.metersPerPixel != null}
                   <dt>Finest advertised grid</dt><dd>~{formatResolution(layer.metersPerPixel)}{#if layer.view?.sourceMatrices} · matrix {layer.view.sourceMatrices.finest}{:else} · zoom {layer.maxLevel}{/if}</dd>

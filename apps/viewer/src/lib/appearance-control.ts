@@ -1,7 +1,7 @@
 import type { ImageryDiscovery, ImageryDiscoveryOptions, ImagerySelection, ScriptCancelSignal, ScriptSurfaceAppearance } from '@cosmolabe/control';
 import { type BodyMesh, type ImageryInterpolation, type ImageryViewSnapshot, type ImageryTimePolicy, imageryInView, normalizeSurfaceAppearance } from '@cosmolabe/three';
 import { getRenderer, sceneId, emit } from './viewer-state.svelte';
-import { dskBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
+import { surfaceBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 
 export function getSurfaceAppearance(body: string) {
   const bm = getRenderer()?.getBodyMesh(body);
@@ -34,17 +34,27 @@ export function applySurfaceAppearance(bm: BodyMesh, patch: Partial<ScriptSurfac
 /** Shared imagery operations for UI and hosts. The manager enforces the base slot. */
 export function setImageryVisible(body: string, id: string, visible: boolean, opts?: { scene?: number }): boolean {
   return imageryAction(body, opts, bm => {
+    const basemaps = bm.surfaceBasemaps;
+    if (basemaps?.choices.some(choice => choice.id === id)) {
+      return visible || basemaps.selected === id ? applySurfaceBasemap(bm, visible ? id : null) : true;
+    }
     const info = bm.imageryLayers.find(l => l.id === id);
     if (!info || (!visible && !info.optional)) return false;
     return bm.setImageryLayerVisible(id, visible) || info.visible === visible;
   });
 }
-export function setDskBasemap(body: string, id: string | null): boolean {
-  return imageryAction(body, undefined, bm => {
-    if (!bm.setDskBasemap(id)) return false;
-    savePrefs({ dskBasemaps: { ...loadPrefs().dskBasemaps, [dskBasemapPreferenceKey(bm)]: id } });
-    return true;
-  });
+export function getSurfaceBasemaps(body: string) {
+  return getRenderer()?.getBodyMesh(body)?.surfaceBasemaps ?? null;
+}
+
+export function setSurfaceBasemap(body: string, id: string | null, opts?: { scene?: number }): boolean {
+  return imageryAction(body, opts, bm => applySurfaceBasemap(bm, id));
+}
+
+function applySurfaceBasemap(mesh: BodyMesh, id: string | null): boolean {
+  if (!mesh.setSurfaceBasemap(id)) return false;
+  savePrefs({ surfaceBasemaps: { ...loadPrefs().surfaceBasemaps, [surfaceBasemapPreferenceKey(mesh)]: id } });
+  return true;
 }
 export function setImageryOpacity(body: string, id: string, opacity: number, opts?: { scene?: number }): boolean {
   if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1) return false;

@@ -98,19 +98,21 @@
         "radius": 0.3,
         "deferLoad": true,
         "source": "../kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz",
+        "surfaceBasemaps": {
+          "default": "dsk-photography",
+          "choices": ["dsk-photography", "dsk-basemap"]
+        },
         "refinement": {
           "url": "../data/bennu-surface-v21/tileset.json",
           "frame": "IAU_BENNU",
           "sourceVersion": "OLA v21 PTM",
           "interiorRadiusMeters": 210,
           "outerRadiusMeters": 300,
-          "defaultBasemap": "dsk-photography",
           "solarShadows": true,
           "imagery": [
             {
               "id": "dsk-photography",
               "name": "Original photography",
-              "basemap": true,
               "type": "cube",
               "url": "../data/bennu-cube-photo/imagery.json",
               "attribution": "NASA/Goddard/University of Arizona, OSIRIS-REx",
@@ -121,7 +123,6 @@
             {
               "id": "dsk-basemap",
               "name": "Normal albedo",
-              "basemap": true,
               "type": "cube",
               "url": "../data/bennu-cube-albedo/imagery.json",
               "attribution": "NASA and the OSIRIS-REx team, OCAMS v6",

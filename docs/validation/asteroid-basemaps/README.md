@@ -182,43 +182,92 @@ viewer. [USGS MapCam archive](https://astrogeology.usgs.gov/search/map/bennu-osi
 [USGS Float32 source](https://planetarymaps.usgs.gov/mosaic/Bennu/Bennu_OSIRIS-REx_OCAMS_Photometric_Mosaics_25cm_v2.zip)
 [Clark et al., including PolyCam spectral response](https://doi.org/10.1016/j.icarus.2023.115563)
 
-Terrain shadows use a whole-body Sun-aligned orthographic depth map. The
-same map serves the coarse DSK and the streamed mesh, independent of the
-camera's tile cut. The pinned mission DSK casts shadows. The closed streamed
-root covers the time before the DSK arrives. At Medium, a 600 m width and
-2,048 texels give 29 cm map sampling, while Low and High use 1,024 and
-4,096 texels. Caster geometry and receiver mismatch limit shadow accuracy
-and the map cannot reconstruct relief absent from the DSK. The depth
-comparison uses a bounded receiver-plane bias and 3 × 3 filtering.
-It updates as the body-fixed Sun moves by half a texel or the caster changes.
-Natural multiplies direct solar lighting on albedo and neutral relief by
-visibility. Ambient and Flood remain available. Original photography
-keeps the source acquisition shading. The terrain-shadow setting controls
-the simulated solar term.
+### Interactive paging and solar visibility
 
-The WebGL synthetic check samples a receiver with an occluder absent from
-the camera pass. The Bennu check compares a rendered mask with triangle-BVH
-Sun rays on the pinned DSK at day, grazing, terminator and night poses.
-The synthetic mask agreed on all 14,400 samples. The real mask agreed on
-all 383 night samples and 386 day samples. It differed on 65 of 765
-grazing and terminator samples. These checks measure the shadow map on the
-caster mesh. The streamed receiver can differ from those triangles.
-One paused medium pass took 2.3 ms to submit on the M4 Max run. The depth
-and color attachments allocate about 32 MiB at Medium, and the pass adds
-no transfer. This run did not time the isolated GPU work on real Bennu.
+The December 8 recording showed cached WebP requests increasing during a
+visually steady hold. Chromium reproduced the cycle after lowering the
+texture target on a warm view and scrolling and dragging at DPR 2. During
+a ten-second body-fixed playback hold, the reviewed build requested two
+URLs 597 times and evicted 598 pages. The body-fixed eye remained fixed to
+floating-point precision. The complete imagery target also remained
+identical. Each frame loaded one missing sibling and evicted the ready
+sibling from the other group. The evictor ranked both pages oldest because
+neither was directly sampled in the drawn cut. Ready siblings now stay
+resident while an active replacement depends on them. The radial pager
+selects for a reduced budget immediately and retires its larger GPU
+allocation when the active cover fits.
 
-The stationary regression holds a paused 3 m approach for 30 seconds
-per basemap and budget after settling. It checks page requests, decode,
-uploads, evictions, pending work, and displayed levels. The 12 MiB case
-uses a coarser attainable cut and reports its resolution limit. The four
-holds settled in 2.0–2.5 seconds with zero request, eviction, decode or
-upload deltas over the next 30 seconds. Pending geometry and imagery were
-zero. Moving the close view still requested detail. Body rotation advanced
-the shadow map, and the selected basemap survived a reload.
+On the fixed DPR 2 run, the GPU pool returned to its 12 MiB target plus
+the existing transition headroom. The oblique drag requested 33 photo
+pages across 31 URLs and displayed level 5 on every sampled terrain pixel.
+The reviewed build requested 337 across 32 URLs and displayed level 3
+at its equivalent checkpoint. The body-fixed playback and surface-pivot
+holds recorded zero requests, evictions, decode or upload changes. The
+zoom reversal returned to level 5 with seven photo requests, each for a
+different URL. The default-budget DPR 1 run also reached level 5 and
+settled without additional imagery work on the same holds.
+
+The targeted browser harness records full URLs and cache status, per-page
+requests and releases, geometry loads and releases, GPU residency,
+reservations, wanted and displayed levels, and the camera in body-fixed
+coordinates. It drives real wheel events and drags, including slow
+movement, a zoom reversal and an optional surface pivot. The painted
+detail readback classifies screen pixels by displayed and desired level.
+The exact original December 7 permalink has a separate browser replay.
+The later recording supplies a range and visual landmarks but no exact
+shareable pose.
+
+Bennu uses a whole-body Sun-aligned orthographic shadow map with a coherent
+cut from the registered OLA v21 hierarchy. The root covers missing
+branches until every sibling in a replacement is resident. The traversal
+also requests coarse Sun-facing off-screen casters and reuses off-screen
+siblings near refined receivers. The depth map stores the caster tile
+and its simplification estimate so a different LOD has to clear that
+uncertainty before it can shadow a receiver. Same-tile samples use the
+receiver-plane bias. Medium spans 600 m with 2,048 texels, for 29 cm map
+sampling. With terrain shadows Off or a map unavailable, Natural still
+blocks direct rays intersecting the verified 210 m solid interior.
+Ambient and Flood retain their existing meanings.
+
+Original photography follows the shared acquisition imagery display
+rules. It keeps acquisition shading on the day side, with the existing
+night-side gate. Simulated (approximate) applies current lighting over
+that baked shading and can darken already shaded regions. Albedo and
+neutral relief show the simulated shadows directly. The catalog's
+surface basemap choices share the viewer's normal imagery source
+details and are selectable before lazy geometry or imagery requests.
+
+The browser test casts body-fixed rays against all 17,866,836 triangles
+of the digest-verified v21 source at day, grazing, terminator and night
+poses, at 950 m and 300 m from the center. It compares rendered v21
+receivers with the v21 caster, the earlier v20 caster, and terrain
+shadows Off. At night, the interior sphere covered every deep-night
+sample, including all 784 sampled pixels in the close view. The synthetic
+detached caster still agreed on all 14,400 samples. Close relief below
+the map resolution and near the limb can still differ from source rays.
+Among 3,721 sampled pixels, the v21 caster reduced false shadows from
+328 to 14 and missed shadows from 28 to 16. The Medium pass used between
+56 and 140 caster tiles. On Apple M4 Max, per-pose median warmed GPU
+times ranged from 0.26 to 1.24 ms and median CPU submission ranged
+from 0.1 to 0.2 ms. The Medium depth and metadata targets use about 32 MiB.
+
+The physical query qualification uses the same packed hierarchy without
+a camera. An offline prototype traverses candidate bounds front to back
+and builds CPU BVHs only for intersected source leaves. The 128 sampled
+radial rays needed a maximum of three new leaves (185 kB compressed)
+and differed from the full original v21 mesh by 1.1 mm median, 3.5 mm
+p95, and 6.7 mm maximum in intercept distance. These are sampled
+quantization effects. Qualification still needs grazing and arbitrary
+finite-interval rays, source uncertainty, and a bounded, shared async
+cache before this can supply scientific queries. The native mission DSK
+continues to own those queries, including the archived Rosetta
+workflows. Rendering and solar visibility already use the v21 product.
 
 ```sh
+ASTEROID_INTERACTIVE=1 ASTEROID_DPR=2 ASTEROID_BUDGET_MB=12 ASTEROID_PIVOT=1 ASTEROID_VALIDATE_TRACE=1 ASTEROID_TRACE=/tmp/bennu-interactive.json CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+ASTEROID_REPORTED_VIEW=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ASTEROID_STATIONARY=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
-ASTEROID_SHADOW=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+ASTEROID_SHADOW=1 ASTEROID_V21_QUERY=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ```
 
 ## Reproduction

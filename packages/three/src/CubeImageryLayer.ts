@@ -1201,18 +1201,28 @@ export class CubeImageryLayer {
     const start = performance.now(); this.frame++;
     const span = this.manifest.tileSize + 2 * this.manifest.gutter;
     const tileBytes = Math.round(span * span * 16 / 3);
-    if ((!this.pages && !this.gpuError) || this.pageBudget !== this.options.maxTextureBytes) {
+    const targetCapacity = Math.max(this.coarseWanted().length + 4, Math.floor(this.options.maxTextureBytes / tileBytes) + 4);
+    const retainEntry = (e: Entry) => (e.pinned && participates(e.source)) || this.cacheReferences.has(e.id);
+    const oversized = !!(this.radialRangeKm && this.pages && this.pages.capacity > targetCapacity);
+    const shrink = oversized && !this.gpuError && [...this.entries.values()]
+      .filter(e => e.state !== 'failed' && !e.transparent && retainEntry(e)).length <= targetCapacity;
+    // An active radial cover can briefly exceed a reduced budget. Select for
+    // the new target immediately, then resize once the coherent cut fits.
+    const budgetChanged = this.pageBudget !== this.options.maxTextureBytes;
+    if ((!this.pages && !this.gpuError) || (budgetChanged && !oversized) || shrink) {
       const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
       const layerLimit = gl ? gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number : 2048;
       // Bounded transition headroom allows a sibling group to complete without
       // evicting its displayed parent. The residency target is not a display cap.
-      for (const e of this.entries.values()) if (this.pages && (!e.pinned || !participates(e.source)) && e.state === 'ready' && !this.cacheReferences.has(e.id)) {
-        this.releaseTexture(e); this.entries.delete(e.id); this.counters.evicted++;
+      for (const e of this.entries.values()) if (this.pages && !retainEntry(e) && (e.state === 'ready' || (shrink && e.state === 'loading'))) {
+        if (e.state === 'loading') { e.controller?.abort(); this.counters.aborted++; }
+        else this.counters.evicted++;
+        this.releaseTexture(e); this.entries.delete(e.id);
       }
-      const capacity = Math.min(layerLimit, Math.max(this.coarseWanted().length + 4, Math.floor(this.options.maxTextureBytes / tileBytes) + 4,
+      const capacity = Math.min(layerLimit, Math.max(targetCapacity,
         // A live target reduction cannot destroy the committed cover. Retire
         // unreferenced history first; report the protected working set honestly.
-        this.pages ? [...this.entries.values()].filter(e => e.state !== 'failed').length : 0));
+        this.pages ? [...this.entries.values()].filter(e => e.state !== 'failed' && !e.transparent).length : 0));
       if (capacity !== this.pages?.capacity) {
         let candidateCapacity = capacity, allocationError = '';
         for (;;) {
@@ -1297,7 +1307,7 @@ export class CubeImageryLayer {
     const ranges = drawn.flatMap(t => t.meshes.map(m => m.radiusRangeKm));
     const radiusRangeKm: readonly [number, number] = this.radialRangeKm ?? (ranges.length ? [Math.min(...ranges.map(r => r[0])), Math.max(...ranges.map(r => r[1]))] : [0, 0]);
     const selectionError = this.options.maxScreenTexelError * refinementScale;
-    const selectionKey = [useImagery, pixelAngleRad, this.options.maxLevel, selectionError, pages.capacity,
+    const selectionKey = [useImagery, pixelAngleRad, this.options.maxLevel, selectionError, pages.capacity, targetCapacity,
       ...cameraKm, innerRadiusKm, ..._bodyFrustum.planes.flatMap(p => [p.normal.x, p.normal.y, p.normal.z, p.constant]),
       ...drawn.flatMap(t => [cubeTileId(t.address), ...t.meshes.flatMap(m => m.radiusRangeKm)])].join(',');
     if (selectionKey !== this.selectionKey) {
@@ -1385,7 +1395,8 @@ export class CubeImageryLayer {
         if (this.radialRangeKm) {
           // The target cut must fit with its ancestors and roots, which stay
           // resident for complete sibling swaps and fast zoom-out feedback.
-          const allowance = Math.max(0, Math.floor((pages.capacity - 4 - this.coarseWanted().length) / activeSources.length));
+          const budget = Math.min(pages.capacity, targetCapacity);
+          const allowance = Math.max(0, Math.floor((budget - 4 - this.coarseWanted().length) / activeSources.length));
           const cost = (cut: ImageryAddress[]) => {
             const keys = new Set<string>();
             const splits = new Set<string>();
@@ -1454,6 +1465,11 @@ export class CubeImageryLayer {
         if (source.refinement.ancestor(root) && !usable(root)) groups.push([id(root)]);
       }
       for (const group of frame.loading) groups.push(group.map(id));
+      for (const page of frame.support) {
+        const key = id(page);
+        protectedIds.add(key);
+        this.entries.get(key)!.lastUsed = this.frame;
+      }
       // Base roots also service culled terrain in an instrument view. Optional
       // roots are retained by actual page references, never assumed opaque.
       const cover = [...source.cover];

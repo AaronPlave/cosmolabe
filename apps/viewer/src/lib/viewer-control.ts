@@ -10,7 +10,7 @@ import { setPlaceSourceEnabled, showPlaceDataset, selectPlace } from './places';
 import { analysisControl } from './analysis-control';
 import { getViewComposition } from './composition-control';
 import { getReadiness, waitUntilReady } from './readiness-control';
-import { getSurfaceAppearance, setSurfaceAppearance, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, discoverImagery, addImagery, removeImagery, listImageryProviders } from './appearance-control';
+import { getSurfaceAppearance, setSurfaceAppearance, getSurfaceBasemaps, setSurfaceBasemap, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, discoverImagery, addImagery, removeImagery, listImageryProviders } from './appearance-control';
 /**
  * The viewer's implementation of `ViewerControl`.
  *
@@ -303,6 +303,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
     },
     findClosestApproach: (request, opts) => findClosestApproach(port, request, opts, frameBodyPair),
     ...profileControl, ...analysisControl, ...spatialControl, ...eventControl, ...presentationControl, getReadiness, waitUntilReady, getSurfaceAppearance, setSurfaceAppearance,
+    getSurfaceBasemaps, setSurfaceBasemap,
     listActivities: filter => JSON.parse(JSON.stringify(listActivities(filter))),
     getActivity: id => { const a = getActivity(id); return a ? JSON.parse(JSON.stringify(a)) : undefined; },
     getSelectedActivity: () => { const a = getSelectedActivity(); return a ? JSON.parse(JSON.stringify(a)) : undefined; },

@@ -35,7 +35,7 @@ import {
   isSupportedGeodeticDatum,
   etToDate,
 } from '@cosmolabe/core';
-import { BodyMesh } from './BodyMesh.js';
+import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
@@ -4670,7 +4670,7 @@ export class UniverseRenderer {
           }
           if (textureUrl) bm.configureDskBaseMap(textureUrl);
           const refinement = body.geometryData.refinement as DskVisualTilesConfig | undefined;
-          if (refinement) bm.configureDskRefinement(refinement);
+          if (refinement) bm.configureDskRefinement(refinement, body.geometryData.surfaceBasemaps as SurfaceBasemapOptions | undefined);
           if (body.geometryData.deferLoad === true && body.radii) bm.deferDsk(url, source, provider);
           else this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
         }

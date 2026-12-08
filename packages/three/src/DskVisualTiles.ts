@@ -53,6 +53,8 @@ export class DskVisualTiles {
   private readonly viewport = new THREE.Vector2();
   private readonly eye = new THREE.Vector3();
   private readonly previousEye = new THREE.Vector3();
+  private readonly rotationMatrix = new THREE.Matrix4();
+  private readonly rotation = new THREE.Quaternion();
   private readonly previousRotation = new THREE.Quaternion();
   private movingUntil = 0;
   private readonly horizonAxis = new THREE.Vector3();
@@ -72,13 +74,18 @@ export class DskVisualTiles {
   private readonly fallbackMap = { value: null as THREE.Texture | null };
   private readonly fallbackOpacity = { value: 0 };
   private readonly measureTile: (tile: Tile, result: TileViewError) => void;
-  rootCasters: readonly IrregularShadowCaster[] | null = null;
+  private readonly tileCasters = new Map<Tile, IrregularShadowCaster[]>();
+  private readonly casterIds = new WeakMap<Tile, number>();
+  private nextCasterId = 1;
+  private shadowDirection: THREE.Vector3 | null = null;
+  private shadowCut: Tile[] = [];
+  shadowCasters: readonly IrregularShadowCaster[] | null = null;
   private active = false;
   lastActiveAt = 0;
 
   constructor(readonly config: DskVisualTilesConfig, outerRadiusKm: number, bodyId: string,
     layerOpacity: (id: string) => number, private readonly baseMap: DskBaseMap | null,
-    private readonly solarShadow: IrregularSolarShadow | null) {
+    private readonly solarShadow: IrregularSolarShadow | null, independentBasemaps: boolean) {
     const tiles = this.tiles = new TilesRenderer(config.url);
     tiles.fetchOptions = { signal: this.abort.signal, cache: 'force-cache' };
     tiles.group.scale.setScalar(0.001); // Cartesian source metres in the DSK's km frame.
@@ -105,9 +112,12 @@ export class DskVisualTiles {
     this.measureTile = traversal.calculateTileViewError.bind(tiles);
     traversal.calculateTileViewError = (tile, target) => {
       this.measureTile(tile, target);
-      if (!target.inView) return;
       (tile as TileWithBounds).engineData.boundingVolume.getSphere(this.tileSphere);
-      if (this.isBeyondHorizon(this.tileSphere)) target.inView = false;
+      if (target.inView && this.isBeyondHorizon(this.tileSphere)) target.inView = false;
+      if (this.wantsGlobalCasterDetail(tile, this.tileSphere)) {
+        target.error = target.inView ? Math.max(target.error, tiles.errorTarget + 1) : tiles.errorTarget + 1;
+        target.inView = true;
+      }
     };
 
     const layers = config.imagery.map(layer => ({
@@ -126,7 +136,7 @@ export class DskVisualTiles {
       residentLevel: 0, maxTextureBytes: 96 * 2 ** 20,
       sourceCacheBytes: 48 * 2 ** 20, maxConcurrentRequests: 4, maxConcurrentSourceRequests: 6,
       maxUploadsPerFrame: 2, immutableTiles: true,
-      independentNativeSources: config.defaultBasemap !== undefined,
+      independentNativeSources: independentBasemaps,
     }, {
       frame: config.frame, bodyId, radiusKm: outerRadiusKm,
       radialRangeKm: [innerRadiusKm, imageryRadiusKm], horizonRadiusKm: () => innerRadiusKm,
@@ -155,13 +165,15 @@ export class DskVisualTiles {
       // GLTF nodes are in tileset metres. Capture their registered Cartesian
       // transform once, before the tiles renderer inserts the world transform.
       scene.updateMatrixWorld(true);
-      const rootCasters: IrregularShadowCaster[] = [];
+      const casters: IrregularShadowCaster[] = [];
+      const tileId = this.casterIds.get(tile) ?? this.nextCasterId++;
+      this.casterIds.set(tile, tileId);
       let renderable = false;
       scene.traverse(mesh => {
         if (!isMesh(mesh) || (mesh.geometry.getAttribute('position')?.count ?? 0) < 3) return;
         renderable = true;
         const meshToBody = mesh.matrixWorld.clone();
-        if (tile === tiles.root && solarShadow) rootCasters.push({ geometry: mesh.geometry, meshToBody });
+        if (solarShadow) casters.push({ geometry: mesh.geometry, meshToBody, tileId, errorMeters: tile.geometricError });
         mesh.geometry.computeBoundingBox();
         this.navigationMeshes.set(mesh, {
           bodyToMesh: meshToBody.clone().invert(), meshToBody, bounds: mesh.geometry.boundingBox!,
@@ -181,15 +193,15 @@ export class DskVisualTiles {
         material.onBeforeCompile = shader => {
           this.applyDisplay(shader);
           if (this.baseMap) injectDskBaseMap(shader, this.fallbackOpacity, { meshToBody, texture: this.fallbackMap });
-          this.solarShadow?.inject(shader, meshToBody);
+          this.solarShadow?.inject(shader, meshToBody, tileId);
         };
-        material.customProgramCacheKey = () => `dsk_visual/${!!this.baseMap}/${!!this.solarShadow}/${config.defaultBasemap !== undefined}`;
+        material.customProgramCacheKey = () => `dsk_visual/${!!this.baseMap}/${!!this.solarShadow}`;
         this.imagery?.bindRadialMaterial(material, meshToBody);
       });
       if (!renderable) return;
       this.models.set(tile, scene);
+      if (casters.length) this.tileCasters.set(tile, casters);
       if (tile === tiles.root) {
-        this.rootCasters = rootCasters;
         tiles.maxDepth = Infinity;
         this.installImageryDetailBounds(scene, tile.geometricError);
       }
@@ -201,7 +213,11 @@ export class DskVisualTiles {
         if (this.ownedMaterials.has(mesh.material)) mesh.material.dispose();
       });
       this.models.delete(tile);
-      if (tile === tiles.root) this.rootCasters = null;
+      this.tileCasters.delete(tile);
+      if (this.shadowCut.includes(tile)) {
+        this.shadowCut = [];
+        this.shadowCasters = null;
+      }
       this.standbys.get(tile)?.removeFromParent();
       this.standbys.delete(tile);
     });
@@ -253,6 +269,40 @@ export class DskVisualTiles {
     if (axial - sphere.radius <= eyeDistance * (1 - sin * sin)) return false;
     const radial = Math.sqrt(Math.max(0, this.eyeToTile.lengthSq() - axial * axial));
     return axial * sin - radial * Math.sqrt(1 - sin * sin) > sphere.radius;
+  }
+
+  private wantsGlobalCasterDetail(tile: Tile, sphere: THREE.Sphere): boolean {
+    // Establish an independent off-screen caster cut on the Sun-facing side.
+    // At finer scales, match the committed receiver branches and include their
+    // off-screen siblings before replacing any parent.
+    return this.shadowDirection !== null && tile.geometricError > 1.8
+      && sphere.center.dot(this.shadowDirection) + sphere.radius > 0;
+  }
+
+  private commitShadowCut(): void {
+    const cut: Tile[] = [];
+    const root = this.tiles.root;
+    if (this.shadowDirection && root && this.tileCasters.has(root)) {
+      const receiverAncestors = new Set<Tile>();
+      for (const tile of this.committed) {
+        for (let parent = tile.parent; parent && !receiverAncestors.has(parent); parent = parent.parent) {
+          receiverAncestors.add(parent);
+        }
+      }
+      const receivers = new Set(this.committed);
+      const visit = (tile: Tile) => {
+        (tile as TileWithBounds).engineData.boundingVolume.getSphere(this.tileSphere);
+        if (tile.children?.length && tile.children.every(child => this.tileCasters.has(child))
+          && (receiverAncestors.has(tile) || (!receivers.has(tile) && this.wantsGlobalCasterDetail(tile, this.tileSphere)))) {
+          for (const child of tile.children) visit(child);
+        } else cut.push(tile);
+      };
+      visit(root);
+      for (const tile of cut) this.tiles.lruCache.markUsed(tile);
+    }
+    if (cut.length === this.shadowCut.length && cut.every((tile, index) => tile === this.shadowCut[index])) return;
+    this.shadowCut = cut;
+    this.shadowCasters = cut.length ? cut.flatMap(tile => this.tileCasters.get(tile)!) : null;
   }
 
   navigationRadiusKm(rayKm: THREE.Ray): number | null {
@@ -336,7 +386,7 @@ export class DskVisualTiles {
     return this.committed.length > 0;
   }
 
-  update(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, bodyRadius: number): boolean {
+  update(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, bodyRadius: number, shadowDirection: THREE.Vector3 | null): boolean {
     const now = performance.now();
     const elapsed = now - this.lastActiveAt;
     const continuous = this.active && elapsed > 0 && elapsed < 150;
@@ -344,15 +394,18 @@ export class DskVisualTiles {
     this.lastActiveAt = now;
     const center = this.tiles.group.getWorldPosition(this.center);
     const distance = center.distanceTo(camera.position);
+    this.shadowDirection = shadowDirection;
+    this.tiles.loadSiblings = shadowDirection !== null;
     this.asIs.centerView.value.copy(center).applyMatrix4(camera.matrixWorldInverse);
     this.bodyFromView.copy(this.tiles.group.matrixWorld).invert().multiply(camera.matrixWorld);
     this.eye.setFromMatrixPosition(this.bodyFromView);
+    this.rotation.setFromRotationMatrix(this.rotationMatrix.extractRotation(this.bodyFromView));
     // During fast navigation, spend raster work first on broader coverage.
     // Cached fine pages remain usable and the ordinary target resumes at rest.
     if (continuous && (this.eye.distanceTo(this.previousEye) > Math.max(1, this.eye.length()) * elapsed * 0.00045
-      || this.previousRotation.angleTo(camera.quaternion) > elapsed * 0.00045)) this.movingUntil = now + 180;
+      || this.previousRotation.angleTo(this.rotation) > elapsed * 0.00045)) this.movingUntil = now + 180;
     this.previousEye.copy(this.eye);
-    this.previousRotation.copy(camera.quaternion);
+    this.previousRotation.copy(this.rotation);
     this.horizonAxis.copy(this.eye).normalize().negate();
     this.camera.copy(camera, false);
     this.camera.near = Math.max(1e-13, (distance - bodyRadius) * 0.01);
@@ -362,9 +415,10 @@ export class DskVisualTiles {
     this.tiles.setCamera(this.camera);
     renderer.getDrawingBufferSize(this.viewport);
     this.tiles.setResolution(this.camera, this.viewport.x, this.viewport.y);
-    for (const tile of this.committed) if (tile !== this.tiles.root) this.tiles.lruCache.markUnused(tile);
+    for (const tile of [...this.committed, ...this.shadowCut]) if (tile !== this.tiles.root) this.tiles.lruCache.markUnused(tile);
     this.tiles.update();
     const covered = this.commitCover();
+    this.commitShadowCut();
     const pixelAngle = 2 / (this.viewport.y * this.camera.projectionMatrix.elements[5]);
     this.imagery?.update(this.camera, this.tiles.group.matrixWorld, pixelAngle, renderer, true, now < this.movingUntil ? 5 / 3 : 1);
     const stats = this.imagery?.stats;
@@ -397,7 +451,7 @@ export class DskVisualTiles {
   get suspendedAt(): number | null { return this.active ? null : this.lastActiveAt; }
 
   setLighting(mode: LightingMode, imagery: ImageryLightingMode): void {
-    this.asIs.nightFloor.value = this.config.defaultBasemap !== undefined ? 1 : LIGHTING_MODES[mode].bakedNightFloor;
+    this.asIs.nightFloor.value = LIGHTING_MODES[mode].bakedNightFloor;
     if (this.imagery) {
       this.imagery.lightingMode = mode;
       this.imagery.imageryLightingMode = imagery;

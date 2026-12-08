@@ -154,7 +154,7 @@ const ROTATION_KEYS: Record<string, KeySet> = {
  *  Cesium renderer draws any geometry with `lat`/`lon` as a surface point. */
 const GEOMETRY_COMMON = [
   'type', 'radius', 'radii', 'emissive', 'castShadow', 'surfaceLock',
-  'lat', 'lon', 'alt', 'group',
+  'lat', 'lon', 'alt', 'group', 'surfaceBasemaps',
 ];
 
 /**

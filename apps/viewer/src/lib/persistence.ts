@@ -18,7 +18,7 @@ export interface ViewerPrefs {
   lightingMode: 'natural' | 'shadow' | 'flood';
   /** Terrain-cast solar shadows (#205): the viewer's choice. `null` follows each catalog (off unless it sets `solarShadows`). */
   terrainShadowMode: 'off' | 'low' | 'medium' | 'high' | null;
-  dskBasemaps: Record<string, string | null>;
+  surfaceBasemaps: Record<string, string | null>;
   fov: number;
 }
 
@@ -33,7 +33,7 @@ const DEFAULTS: ViewerPrefs = {
   showSensorLabels: true,
   lightingMode: 'natural',
   terrainShadowMode: null,
-  dskBasemaps: {},
+  surfaceBasemaps: {},
   fov: 60,
 };
 
@@ -42,7 +42,9 @@ export function loadPrefs(): ViewerPrefs {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULTS, grid: normalizeGridSettings() };
     const saved = JSON.parse(raw);
-    return { ...DEFAULTS, ...saved, grid: normalizeGridSettings(saved.grid) };
+    const { dskBasemaps, ...current } = saved;
+    return { ...DEFAULTS, ...current, grid: normalizeGridSettings(saved.grid),
+      surfaceBasemaps: { ...dskBasemaps, ...current.surfaceBasemaps } };
   } catch {
     return { ...DEFAULTS, grid: normalizeGridSettings() };
   }
@@ -57,6 +59,6 @@ export function savePrefs(prefs: Partial<ViewerPrefs>): void {
   }
 }
 
-export function dskBasemapPreferenceKey(mesh: BodyMesh): string {
+export function surfaceBasemapPreferenceKey(mesh: BodyMesh): string {
   return JSON.stringify([mesh.body.naifId ?? mesh.body.name, mesh.bodyFixedFrame]);
 }

@@ -634,6 +634,8 @@ export interface ViewerControl {
   editAnnotation?(layer: string, operation: GeographicEditOperation, opts?: ScriptSceneOptions): { featureId: string | number; ref: string } | false;
   getSurfaceAppearance?(body: string): { settings: ScriptSurfaceAppearance | null; unavailable: string | null } | undefined;
   setSurfaceAppearance?(body: string, patch: Partial<ScriptSurfaceAppearance>, opts?: ScriptSceneOptions): boolean;
+  getSurfaceBasemaps?(body: string): { readonly selected: string | null; readonly choices: readonly { id: string; name: string }[] } | null;
+  setSurfaceBasemap?(body: string, id: string | null, opts?: ScriptSceneOptions): boolean;
   getReadiness?(request: ScriptReadinessRequest, opts?: ScriptSceneOptions): ScriptReadiness;
   waitUntilReady?(request: ScriptReadinessRequest, opts?: ScriptSceneOptions & { timeoutMs?: number; signal?: ScriptCancelSignal }): Promise<ScriptReadiness>;
 
