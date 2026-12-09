@@ -221,6 +221,18 @@ outgoingLight += emission;                       // via totalEmissiveRadiance; o
   years as one-day intervals with a yearly period (`2016-01-01/2016-01-01/P1Y`);
   a one-day interval is read as that day, so the dated composites can be chosen
   like daily ones.
+- **Streaming.** A night page never proves the imagery beneath it hidden, even
+  when opaque, so cube imagery under city lights keeps loading and refining;
+  ordinary opaque overlays still suppress the work beneath them. The cube debug
+  views (`imagery-unlit`, `imagery-level`) stack night sources by coverage like
+  any other layer, so their texels and level can be inspected.
+- **Cost.** Loading does not depend on the Sun: a night layer streams and
+  samples like any overlay, including where it is daylit and adds nothing.
+  Scheduling by sunlight was rejected because it would reload tiles while time
+  is scrubbed. Measured on `earth-gibs-daily` with a fully daylit hemisphere in
+  view, Black Marble added the same 15 overlay requests and texture memory as an
+  ordinary GIBS overlay (`BlueMarble_ShadedRelief_Bathymetry`), and frame time
+  within noise of it (software WebGL, 2026-12-09).
 
 `scripts/test-surface-illumination-webgl.mjs` checks all of this in real WebGL,
 through both the library's overlay compositor and `CubeImageryLayer` with real
