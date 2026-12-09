@@ -346,6 +346,9 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
           if (!longitude || lonLat.y < b.y || lonLat.y > b.w) alpha = 0.0;
         }
         vec3 color = (layer.srgb > 0.5 ? cubeImagerySrgbToLinear(sampleValue.rgb) : sampleValue.rgb) * layer.tint;
+        // The imagery debug views show the source mosaic by coverage, lighting
+        // aside, so a night source reads there like any other layer.
+        float shownAlpha = alpha;
         if (layer.asIs > 1.5) {
           // Emitted light is added, in linear colour, and covers nothing beneath it.
           surfaceEmissionLayer(color * alpha);
@@ -355,9 +358,9 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
           surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layer.asIs, alpha);
           diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);
         }
-        cubeImageryTexel.rgb = mix(cubeImageryTexel.rgb, sampleValue.rgb, alpha);
-        cubeImageryTexel.a = alpha + cubeImageryTexel.a * (1.0 - alpha);
-        if (alpha > 0.0) shownLevel = float(page.y);
+        cubeImageryTexel.rgb = mix(cubeImageryTexel.rgb, sampleValue.rgb, shownAlpha);
+        cubeImageryTexel.a = shownAlpha + cubeImageryTexel.a * (1.0 - shownAlpha);
+        if (shownAlpha > 0.0) shownLevel = float(page.y);
       }
   `;
   // Keep the small, statically indexed shader for ordinary stacks. A wider
@@ -1198,7 +1201,7 @@ export class CubeImageryLayer {
     const gpuPages: ImageryPage[] = [], displayed: Record<number, number> = {}, wanted: Record<number, number> = {};
     let committedGroups = 0, waitingGroups = 0, baseUncoveredBlocks = 0, fallbackBlocks = 0, failedBlocks = 0;
     const sourceFrames: Array<{ source: Source; targets: ImageryAddress[] }> = [];
-    const coverageStyleKey = this.order.map(s => `${s.index}/${s.info.visible}/${s.info.opacity}`).join(';');
+    const coverageStyleKey = this.order.map(s => `${s.index}/${s.info.visible}/${s.info.opacity}/${s.info.illumination}`).join(';');
     if (coverageStyleKey !== this.coverageStyleKey || this.coverageCache.size > 8192) {
       this.coverageStyleKey = coverageStyleKey; this.coverageCache.clear();
     }
@@ -1411,12 +1414,14 @@ export class CubeImageryLayer {
 
   /** Suppress only provably hidden work: original decoded alpha must be 255
    * over the entire patch (including gutters), upper opacity exactly one, and
-   * declared bounds must contain it. Partial/unknown alpha never proves cover. */
+   * declared bounds must contain it. Partial/unknown alpha never proves cover.
+   * Night (emitted-light) sources never cover: they add to the surface beneath
+   * them at any alpha, so the lower imagery is still what is seen. */
   private coveredByUpperSource(address: ImageryAddress, source: Source): boolean {
     const cacheKey = `${source.index}:${cubeTileId(address)}`, cached = this.coverageCache.get(cacheKey);
     if (cached !== undefined) return cached;
     for (const upper of this.order.slice(this.order.indexOf(source) + 1)) {
-      if (!upper.info.visible || upper.info.opacity !== 1 || !cubeBlockInsideBounds(address, upper.renderBounds)) continue;
+      if (!upper.info.visible || upper.info.opacity !== 1 || upper.info.illumination === 'night' || !cubeBlockInsideBounds(address, upper.renderBounds)) continue;
       const complete = (a: ImageryAddress, candidates: ImageryCover[]): boolean => {
         const containing = candidates.find(c => containsAddress(c.patch, a));
         if (containing) return this.entries.get(`${upper.index}:${cubeTileId(containing.image)}`)?.opaque === true;

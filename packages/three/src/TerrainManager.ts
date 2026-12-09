@@ -311,6 +311,9 @@ export interface TerrainConfig {
  *   brighter with depth, alternate tiles shaded so tile and face edges show.
  * - `imagery-level` — cube imagery (#149): hue per displayed imagery level,
  *   modulated by the texel, independent of the geometry tiles' depth.
+ *   Both imagery views stack every source by its coverage, lighting aside: a
+ *   night (emitted-light) source shows its own texels and level over the
+ *   layers below it, though in the shaded view it only adds light.
  * - `imagery-unlit` — cube imagery texels written unlit, without tone mapping
  *   or colour conversion: what registration checks read back.
  * - `datum-height` — mean tile elevation relative to the terrain datum, blue

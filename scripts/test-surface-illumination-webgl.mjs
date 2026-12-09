@@ -485,6 +485,14 @@ try {
       c.cloudAbove = sub(shade(-20, mode), clouded);
       c.base = base;
     }
+    // The imagery debug views show the source mosaic by coverage, lighting aside: an opaque
+    // night layer reads there as its own texels and level, in daylight as at night.
+    await set({ lights: true, black: false, cloud: false });
+    l.debug = 'unlit';
+    out.debug = { unlit: { day: shade(30, 'natural'), night: shade(-20, 'natural') } };
+    await set({ lights: false });
+    out.debug.unlitBase = shade(30, 'natural');
+    l.debug = 'none';
     l.dispose();
     renderer.dispose();
     return out;
@@ -501,6 +509,10 @@ try {
       near(c.black, [0, 0, 0], 2e-3, `cube ${mode}: a black emission pixel leaves the surface beneath unchanged`);
       near(c.cloudAbove, LIGHTS_LINEAR.map(v => v * (1 - 128 / 255)), 0.01, `cube ${mode}: a half-transparent layer above covers its share of the light`);
     }
+    const { debug } = result.cubeNight;
+    near(debug.unlit.day, LIGHTS_LINEAR, 0.01, 'cube unlit debug view: a night layer shows its own texels by day');
+    near(debug.unlit.night, LIGHTS_LINEAR, 0.01, 'cube unlit debug view: and by night, lighting aside');
+    near(debug.unlitBase, [128 / 255, 128 / 255, 128 / 255], 0.01, 'cube unlit debug view: the base shows once the night layer is hidden');
   }
 
   // 8. Night layers add their light, faded across the terminator, and never cover the surface beneath them.

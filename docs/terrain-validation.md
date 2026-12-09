@@ -102,6 +102,8 @@ still toggles the bounding volumes independently.
 | `imagery-level` | cube imagery (#149): hue per displayed imagery level, modulated by the texel; independent of the geometry tile's depth, so one terrain tile can show several levels |
 | `imagery-unlit` | cube imagery texels written unlit, without tone mapping or colour conversion — what `scripts/capture-cube-imagery.mjs` reads back for registration |
 
+Both imagery views stack every source by its coverage, with lighting set aside. A night (emitted-light) layer therefore shows its own texels and level over the layers below it, as an ordinary overlay would, though in the shaded view it only adds light where the surface is dark. Hide it to inspect the imagery underneath.
+
 Base terrain, regional residual and source/coverage-boundary views need the
 coverage mask and residual metadata the fused products will emit (#50, #48);
 they are added with those products rather than faked from today's data.
