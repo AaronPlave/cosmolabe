@@ -673,65 +673,8 @@ async function qualifyLeafQueries(page, source) {
   assert.equal(report.miss.topologyDifferences, 0);
 }
 
-async function closeShadowSequence(page, source) {
-  await page.evaluate(() => window.cosmo.setSurfaceBasemap('Bennu', null));
-  const lon = 64.67 * Math.PI / 180, lat = -31.9 * Math.PI / 180;
-  const normal = new Vector3(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat));
-  const east = new Vector3(-Math.sin(lon), Math.cos(lon), 0);
-  const north = new Vector3().crossVectors(normal, east);
-  const size = 28;
-  const sample = [];
-  const span = 0.005;
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const direction = normal.clone().multiplyScalar(0.2378).addScaledVector(east, span * ((x + 0.5) / size - 0.5))
-      .addScaledVector(north, span * ((y + 0.5) / size - 0.5)).normalize();
-    const ray = new Ray(direction.clone().multiplyScalar(0.33), direction.negate());
-    const hit = source.raycastFirst(ray, DoubleSide);
-    assert.ok(hit?.face);
-    sample.push({ p: hit.point.toArray(), n: hit.face.normal.toArray() });
-  }
-  const target = normal.clone().multiplyScalar(0.2378);
-  const pose = (range, offset) => target.clone().addScaledVector(east, offset).normalize().multiplyScalar(range).toArray();
-  const setPose = async (range, offset) => page.evaluate(({ eye, target, up }) => {
-    window.cosmo.setCamera(eye, target, up);
-    window.renderer.renderFrame();
-  }, { eye: pose(range, offset), target: target.toArray(), up: north.toArray() });
-  await pointAt(page, 'Bennu', 64.67, -31.9, 0.35);
-  const instant = Date.parse('2000-01-01T12:48:43Z');
-  const seek = seconds => page.evaluate(utc => {
-    if (!window.__cosmolabe.seek(utc)) throw new Error('Could not set the recording epoch');
-    window.renderer.renderFrame();
-  }, new Date(instant + 1000 * seconds).toISOString());
-  await seek(0);
-  await setPose(0.247, -0.023);
-  const timeline = await page.evaluate(() => {
-    const viewer = window.renderer, body = viewer.getBodyMesh('Bennu');
-    const recording = Date.parse('2000-01-01T12:48:43Z');
-    return Array.from({ length: 37 }, (_, i) => (i - 18) * 300).map(seconds => {
-      window.__cosmolabe.seek(new Date(recording + seconds * 1000).toISOString());
-      viewer.renderFrame();
-      return { seconds, sun: body.dskSun.toArray() };
-    });
-  });
-  const ray = new Ray(new Vector3());
-  const isShadowed = p => {
-    ray.origin.fromArray(p).addScaledVector(ray.direction, 0.000001);
-    return source.raycastFirst(ray, DoubleSide) !== null;
-  };
-  const mixed = timeline.map(({ seconds, sun }) => {
-    ray.direction.fromArray(sun);
-    const count = sample.filter(({ p }) => isShadowed(p)).length;
-    return { seconds, count, score: Math.abs(count - sample.length / 2) };
-  }).sort((a, b) => a.score - b.score)[0];
-  assert.ok(mixed.count > 40 && mixed.count < sample.length - 40, JSON.stringify(mixed));
-  await seek(mixed.seconds);
-  await page.waitForFunction(() => {
-    const body = window.renderer.getBodyMesh('Bennu');
-    const visual = body.dskTiles;
-    return visual?.localShadowCasters?.length && body.dskSolarShadow?.stats.localReady
-      && !visual.tiles.stats.queued && !visual.tiles.stats.downloading && !visual.tiles.stats.parsing;
-  }, null, { timeout: 60000 });
-  const reader = await page.evaluateHandle(async ({ size, sample }) => {
+function shadowReceiverProbe(page, size, sample) {
+  return page.evaluateHandle(async ({ size, sample }) => {
     const url = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name)).name;
     const THREE = await import(url);
     const viewer = window.renderer, body = viewer.getBodyMesh('Bennu'), renderer = viewer.renderer;
@@ -809,17 +752,87 @@ async function closeShadowSequence(page, source) {
         return ms;
       } finally { viewer.start(); }
     }
-    return { timing, observe() { return { sun: body.dskSun.toArray(), mask: read(), global: read(true),
+    return { read, timing, observe() { return { sun: body.dskSun.toArray(), mask: read(), global: read(true),
       stats: shadow.stats, casters: body.dskTiles.localShadowCasters?.length, tiles: body.dskTiles.committedTiles }; },
     dispose() { material.dispose(); geometry.dispose(); target.dispose(); } };
   }, { size, sample });
+}
+
+async function closeShadowSequence(page, source) {
+  await page.evaluate(() => window.cosmo.setSurfaceBasemap('Bennu', null));
+  const lon = 64.67 * Math.PI / 180, lat = -31.9 * Math.PI / 180;
+  const normal = new Vector3(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat));
+  const east = new Vector3(-Math.sin(lon), Math.cos(lon), 0);
+  const north = new Vector3().crossVectors(normal, east);
+  const size = 28;
+  const sample = [];
+  const span = 0.005;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const direction = normal.clone().multiplyScalar(0.2378).addScaledVector(east, span * ((x + 0.5) / size - 0.5))
+      .addScaledVector(north, span * ((y + 0.5) / size - 0.5)).normalize();
+    const ray = new Ray(direction.clone().multiplyScalar(0.33), direction.negate());
+    const hit = source.raycastFirst(ray, DoubleSide);
+    assert.ok(hit?.face);
+    sample.push({ p: hit.point.toArray(), n: hit.face.normal.toArray() });
+  }
+  const target = normal.clone().multiplyScalar(0.2378);
+  const pose = (range, offset) => target.clone().addScaledVector(east, offset).normalize().multiplyScalar(range).toArray();
+  const setPose = async (range, offset) => page.evaluate(({ eye, target, up }) => {
+    window.cosmo.setCamera(eye, target, up);
+    window.renderer.renderFrame();
+  }, { eye: pose(range, offset), target: target.toArray(), up: north.toArray() });
+  await pointAt(page, 'Bennu', 64.67, -31.9, 0.35);
+  const instant = Date.parse('2000-01-01T12:48:43Z');
+  const seek = seconds => page.evaluate(utc => {
+    if (!window.__cosmolabe.seek(utc)) throw new Error('Could not set the recording epoch');
+    window.renderer.renderFrame();
+  }, new Date(instant + 1000 * seconds).toISOString());
+  await seek(0);
+  await setPose(0.247, -0.023);
+  const timeline = await page.evaluate(() => {
+    const viewer = window.renderer, body = viewer.getBodyMesh('Bennu');
+    const recording = Date.parse('2000-01-01T12:48:43Z');
+    return Array.from({ length: 37 }, (_, i) => (i - 18) * 300).map(seconds => {
+      window.__cosmolabe.seek(new Date(recording + seconds * 1000).toISOString());
+      viewer.renderFrame();
+      return { seconds, sun: body.dskSun.toArray() };
+    });
+  });
+  const ray = new Ray(new Vector3());
+  const isShadowed = p => {
+    ray.origin.fromArray(p).addScaledVector(ray.direction, 0.000001);
+    return source.raycastFirst(ray, DoubleSide) !== null;
+  };
+  const mixed = timeline.map(({ seconds, sun }) => {
+    ray.direction.fromArray(sun);
+    const count = sample.filter(({ p }) => isShadowed(p)).length;
+    return { seconds, count, score: Math.abs(count - sample.length / 2) };
+  }).sort((a, b) => a.score - b.score)[0];
+  assert.ok(mixed.count > 40 && mixed.count < sample.length - 40, JSON.stringify(mixed));
+  await seek(mixed.seconds);
+  await page.waitForFunction(() => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    const visual = body.dskTiles;
+    return visual?.localShadowCasters?.length && body.dskSolarShadow?.stats.localReady
+      && !visual.tiles.stats.queued && !visual.tiles.stats.downloading && !visual.tiles.stats.parsing;
+  }, null, { timeout: 60000 });
+  // A momentarily empty queue can occur between traversal batches. Wait for
+  // the caster cuts themselves to settle before comparing fixed geometry.
+  await page.waitForFunction(async () => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    const shadow = body.dskSolarShadow;
+    const { globalRenders, localRenders } = shadow.stats;
+    for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+    return shadow.stats.globalRenders === globalRenders && shadow.stats.localRenders === localRenders;
+  });
+  const reader = await shadowReceiverProbe(page, size, sample);
   const observe = () => reader.evaluate(value => value.observe());
   const series = {};
-  const budget = { low: 30, medium: 120, high: 192 };
+  const budget = { low: 14, medium: 56, high: 168 };
   let localGpuMs;
   let textureLimit;
   try {
-    series.fixed = [await observe(), await observe()];
+    series.fixed = await reader.evaluate(value => [value.observe(), value.observe()]);
     series.motion = [];
     for (const offset of [-0.021, -0.019, -0.025, -0.027, -0.023]) {
       await setPose(0.247, offset);
@@ -874,7 +887,7 @@ async function closeShadowSequence(page, source) {
       caps.maxTextureSize = 512;
       return previous;
     });
-    await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes === 12 * 2 ** 20);
+    await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes === 8 * 2 ** 20);
     await page.evaluate(() => window.renderer.setTerrainShadowMode('off'));
     await page.waitForFunction(() => !window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes);
     await page.evaluate(() => window.renderer.setTerrainShadowMode('medium'));
@@ -1018,6 +1031,212 @@ async function reportedShadowPlayback(page) {
   assert.ok(fast.reversals < 500, JSON.stringify(fast));
 }
 
+async function orbitalShadowPlayback(page, source) {
+  const epoch = 10236.18;
+  const eye = [0.223, 0.369, -0.243], up = [-0.154, -0.477, -0.865], target = [0, 0, 0];
+  const modes = await page.evaluate(({ epoch, eye, up, target }) => {
+    const viewer = window.renderer;
+    window.cosmo.setPlaying(false);
+    window.cosmo.setFrame('body-fixed', 'Bennu');
+    window.cosmo.setCamera(eye, target, up);
+    window.cosmo.setSurfaceBasemap('Bennu', null);
+    viewer.setLightingMode('natural');
+    viewer.setImageryLightingMode('simulated');
+    viewer.setTerrainShadowMode('high');
+    viewer.timeController.setTime(epoch);
+    viewer.renderFrame();
+    return window.cosmo.getSurfaceBasemaps('Bennu').choices.map(choice => choice.id);
+  }, { epoch, eye, up, target });
+  await waitForBennuTiles(page);
+
+  // Trace the same v21 receiver positions across time and camera motion.
+  // Keep neighboring grid points for estimating the boundary displacement.
+  const size = 24;
+  const forward = new Vector3(...target).sub(new Vector3(...eye)).normalize();
+  const right = forward.clone().cross(new Vector3(...up)).normalize();
+  const vertical = right.clone().cross(forward);
+  const sample = [];
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const direction = forward.clone().addScaledVector(right, 0.64 * (x / (size - 1) - 0.5))
+      .addScaledVector(vertical, 0.62 * (y / (size - 1) - 0.5)).normalize();
+    const hit = source.raycastFirst(new Ray(new Vector3(...eye), direction), DoubleSide);
+    assert.ok(hit?.face);
+    sample.push({ p: hit.point.toArray(), n: hit.face.normal.toArray() });
+  }
+  const probe = await shadowReceiverProbe(page, size, sample);
+  const report = {};
+  try {
+    for (const [path, distance] of [['global', Math.hypot(...eye)], ['blend', 0.330], ['local', 0.299]]) {
+      const camera = eye.map(x => x * distance / Math.hypot(...eye));
+      await page.evaluate(({ camera, target, up, epoch }) => {
+        window.renderer.timeController.setTime(epoch);
+        window.cosmo.setCamera(camera, target, up);
+        window.renderer.renderFrame();
+      }, { camera, target, up, epoch });
+      if (path !== 'global') await page.waitForFunction(() =>
+        window.renderer.getBodyMesh('Bennu').dskSolarShadow?.stats.localReady);
+      await waitForBennuTiles(page);
+      report[path] = await probe.evaluate(async (probe, { path, eye, up, target, epoch }) => {
+        const { renderer: viewer, cosmo } = window;
+        const body = viewer.getBodyMesh('Bennu'), shadow = body.dskSolarShadow, tiles = body.dskTiles;
+        const canvas = document.createElement('canvas');
+        canvas.width = 480; canvas.height = 280;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        const observations = {};
+        viewer.stop();
+        const cut = () => tiles.shadowCut.tiles.map(tile => tile.content?.uri).join(',');
+        try {
+          for (const rate of [0, 2, 30, 60]) {
+            const frames = rate === 0 ? 12 : 60;
+            viewer.timeController.setTime(epoch);
+            viewer.renderFrame();
+            const firstDraw = shadow.renders, beforeCut = cut();
+            const refs = [];
+            let previous, peak = 0, total = 0, changes = 0;
+            let active = 0, cutChanges = 0, minStrength = 1, maxStrength = 0;
+            for (let i = 0; i <= frames; i++) {
+              const time = epoch + i * rate / 60;
+              viewer.timeController.setTime(time);
+              if (path === 'global' && rate === 0) cosmo.setCamera(
+                eye.map((value, j) => value + (j === 1 ? 0.005 * Math.sin(i / 4) : 0)), target, up);
+              shadow.setDebug(1);
+              viewer.renderFrame();
+              context.drawImage(viewer.renderer.domElement, 0, 0, canvas.width, canvas.height);
+              const current = context.getImageData(35, 15, canvas.width - 70, canvas.height - 35).data;
+              if (previous) {
+                let step = 0;
+                for (let j = 0; j < current.length; j += 4) step += Math.abs(current[j] - previous[j]);
+                total += step;
+                peak = Math.max(peak, step);
+                changes += Number(step > 100);
+              }
+              previous = current;
+              const stats = shadow.stats;
+              minStrength = Math.min(minStrength, stats.localStrength);
+              maxStrength = Math.max(maxStrength, stats.localStrength);
+              active += Number(stats.localReady);
+              cutChanges += Number(cut() !== beforeCut);
+              if (i % (rate === 0 ? 4 : 15) === 0) refs.push({
+                et: time, sun: body.dskSun.toArray(), pixels: probe.read(), stats, weights: shadow.uniforms.irregularShadowTimeWeights.value.toArray(),
+                epochs: shadow.lightSamples.map(sample => sample.epoch),
+              });
+            }
+            observations[rate] = { active, cutChanges, minStrength, maxStrength, peak, total, changes, refs,
+              redraws: shadow.renders - firstDraw, casters: tiles.shadowCasters?.length };
+            cosmo.setCamera(eye, target, up);
+          }
+          return observations;
+        } finally {
+          shadow.setDebug(0);
+          viewer.start();
+        }
+      }, { path, eye: camera, up, target, epoch });
+    }
+
+    // The same projection and global map survive a dolly across the local
+    // cutoff in both directions, including while a local cut is streaming.
+    const transition = await page.evaluate(async ({ epoch, eye, target, up }) => {
+      const { renderer: viewer, cosmo } = window;
+      const body = viewer.getBodyMesh('Bennu'), shadow = body.dskSolarShadow;
+      const radius = shadow.radiusMeters / 1000;
+      const rows = [];
+      viewer.timeController.setTime(epoch);
+      for (const scale of [1.26, 1.225, 1.219, 1.20, 1.15, 1.08, 1.03, 1.08, 1.15, 1.20, 1.219, 1.225, 1.26]) {
+        cosmo.setCamera(eye.map(value => radius * scale * value / Math.hypot(...eye)), target, up);
+        await new Promise(requestAnimationFrame);
+        viewer.renderFrame();
+        rows.push({ scale, ...shadow.stats });
+      }
+      return rows;
+    }, { epoch, eye, target, up });
+    assert.ok(transition.every(row => row.globalSize === 3072));
+    assert.equal(transition[0].localSize, 0);
+    assert.equal(transition.at(-1).localSize, 0);
+    assert.ok(transition.some(row => row.localStrength > 0.1 && row.localStrength < 0.9));
+
+    const modesAtRange = [];
+    for (const [mode, size] of [['low', 1024], ['medium', 2048], ['high', 3072]]) {
+      await page.evaluate(({ eye, up, target, mode, id }) => {
+        window.cosmo.setCamera(eye, target, up);
+        window.cosmo.setSurfaceBasemap('Bennu', id);
+        window.renderer.setTerrainShadowMode(mode);
+        window.renderer.renderFrame();
+      }, { eye, up, target, mode, id: modes[modesAtRange.length] ?? null });
+      await page.waitForFunction(size => {
+        const shadow = window.renderer.getBodyMesh('Bennu').dskSolarShadow;
+        return shadow.stats.globalSize === size && shadow.stats.localSize === 0;
+      }, size);
+      await waitForBennuTiles(page);
+      modesAtRange.push(await page.evaluate(() => {
+        const body = window.renderer.getBodyMesh('Bennu');
+        return { ...body.dskSolarShadow.stats, count: body.dskTiles.shadowCasters.length };
+      }));
+    }
+    assert.deepEqual(modesAtRange.map(row => row.bytes / 2 ** 20), [8, 32, 72]);
+    assert.ok(modesAtRange[2].count >= modesAtRange[1].count);
+    console.log('Orbital Bennu zoom and global quality', JSON.stringify({ transition, modesAtRange }));
+  } finally {
+    await probe.evaluate(value => value.dispose());
+    await probe.dispose();
+  }
+
+  const ray = new Ray(new Vector3(), new Vector3());
+  const summary = {};
+  for (const [path, cases] of Object.entries(report)) {
+    summary[path] = {};
+    for (const [rate, result] of Object.entries(cases)) {
+      let falseShadows = 0, missedShadows = 0, unexpectedFlips = 0;
+      let previousReference, previousMask;
+      const errors = [];
+      for (const frame of result.refs) {
+        ray.direction.fromArray(frame.sun);
+        const blocked = sample.map(({ p }) => {
+          ray.origin.fromArray(p).addScaledVector(ray.direction, 0.000001);
+          return !!source.raycastFirst(ray, DoubleSide);
+        });
+        const mask = frame.pixels.map(value => value < 128);
+        const boundary = sample.filter((_, i) => i % size > 0 && blocked[i] !== blocked[i - 1]
+          || i >= size && blocked[i] !== blocked[i - size]);
+        for (let i = 0; i < sample.length; i++) {
+          if (blocked[i] !== mask[i]) {
+            if (mask[i]) falseShadows++;
+            else missedShadows++;
+            const p = new Vector3(...sample[i].p);
+            if (boundary.length) errors.push(Math.min(...boundary.map(point => p.distanceTo(new Vector3(...point.p)))) * 1000);
+          }
+          if (previousMask && mask[i] !== previousMask[i] && blocked[i] === previousReference[i]) unexpectedFlips++;
+        }
+        previousMask = mask;
+        previousReference = blocked;
+      }
+      errors.sort((a, b) => a - b);
+      const { refs, ...counts } = result;
+      summary[path][rate] = { ...counts, falseShadows, missedShadows, unexpectedFlips,
+        p95BoundaryMeters: errors[Math.floor(errors.length * 0.95)] ?? 0,
+        first: refs[0].stats, lastEpochs: refs.at(-1).epochs, lastWeights: refs.at(-1).weights };
+      if (path === 'global') {
+        assert.equal(result.active, 0);
+        assert.equal(result.maxStrength, 0);
+        assert.equal(result.cutChanges, 0);
+        if (rate === '0') {
+          assert.equal(result.redraws, 0);
+          assert.equal(unexpectedFlips, 0);
+        } else {
+          assert.equal(result.redraws, 60);
+          assert.ok(result.changes > 53);
+          assert.ok(result.peak < result.total * 0.065, JSON.stringify(counts));
+        }
+      } else if (path === 'blend') {
+        assert.ok(result.active > 0 && result.minStrength > 0 && result.maxStrength < 1, JSON.stringify(counts));
+      } else {
+        assert.equal(result.minStrength, 1);
+        assert.ok(result.active > 0);
+      }
+    }
+  }
+  console.log('Bennu shadow playback at the 08:39 recording epoch', JSON.stringify(summary));
+}
+
 async function solarShadowBennu(page) {
   await page.routeWebSocket('**/*', socket => socket.close());
   await openScene(page);
@@ -1104,10 +1323,12 @@ async function solarShadowBennu(page) {
   source.setIndex(new BufferAttribute(sourceArray(primitive.indices, Uint32Array, 5125, 1), 1));
   assert.equal(source.index.count / 3, 17_866_836);
   const sourceTree = new MeshBVH(source, { indirect: true, strategy: 0 });
+  if (process.env.ASTEROID_SHADOW_TEMPORAL === 'orbital') return orbitalShadowPlayback(page, sourceTree);
   if (process.env.ASTEROID_SHADOW_TEMPORAL === 'only') {
     if (process.env.ASTEROID_V21_QUERY === '1') await qualifyLeafQueries(page, sourceTree);
     await closeShadowSequence(page, sourceTree);
-    return reportedShadowPlayback(page);
+    await reportedShadowPlayback(page);
+    return orbitalShadowPlayback(page, sourceTree);
   }
   const comparisons = [];
   for (const [site, lon, lat] of poses) {

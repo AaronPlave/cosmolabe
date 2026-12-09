@@ -275,20 +275,25 @@ last complete cut continues drawing for its original window as the Sun
 moves. If the Sun outruns the padding, the covered region recedes from
 the edges and the downstream floor. Camera screen error selects the
 receiver cut. The local map filters nine depth comparisons with
-quadratic weights. The global map keeps four bilinearly weighted
-comparisons. Each comparison uses
-the caster ID and error from the same depth texel.
+quadratic weights. The global map uses the same filter and integrates
+over the projected pixel for footprints from one to two shadow texels.
+Each comparison uses the caster ID and error from the same depth texel.
 
-For close views, the shader blends visibility from three overlapping
+For close views, the shader blends local visibility from three overlapping
 samples, four simulated seconds apart. The quadratic weights maintain
 a continuous blend slope as the window advances. Sample directions
 use the catalog's ephemeris and body orientation. Main lighting uses
 the displayed epoch. The two overlapping maps are reused at the next
 interval. If sample data is missing or a direction differs from the
-current Sun direction by more than 3 milliradians, the renderer uses
-the current direction. The Low, Medium and High close-view allocations
-are 30, 120 and 192 MiB respectively, excluding geometry. The extra targets
-are released away from the close view. With a 48 m local window, Medium
+current Sun direction by more than 3 milliradians, the local map uses
+the current direction. The single global map uses the current Sun direction
+at every distance and is reused when its inputs are unchanged. Global
+map sizes are 1024, 2048 and 3072 for Low, Medium and High. Global-only
+allocations are 8, 32 and 72 MiB, and peak close-view allocations are
+14, 56 and 168 MiB, excluding geometry. Broad local windows reduce both
+raster and caster detail. A new window can use its coherent parent cut
+while finer tiles arrive. The extra targets are released away from the
+close view. With a 48 m local window, Medium
 samples at 4.7 cm. Acquisition-lit photography uses the global approximation
 for uncovered relief. Simulated photography, albedo and neutral relief
 can use the close map. Off releases the targets and retains the interior
@@ -351,10 +356,43 @@ was active throughout both replays. A shorter two-second interval
 increased total mask variation in this comparison. The benchmark uses
 the earlier permalink with the newer recording's speed and quality.
 
+The 08:39 recording shows stepped shadow motion at 2× before switching
+to faster playback. The comparison uses a separate fixed pose at the
+recording's epoch (2000-01-01 14:49:32 UTC) and a radius of about 494 m.
+The video shows the on-screen effect. Its exact camera pose could not be
+recovered. At DPR 2 on the previous High path, the global map redrew only
+three times in 120 changed-time frames at 2×. Those three redraws accounted
+for all the observed large mask changes. Keeping the same caster cut and
+rendering the current Sun direction on all 120 frames cut the largest
+mask change from 464,414 to 20,494 summed gray levels. The three-sample
+experiment reduced raster reversals further, but used 96 MiB and took
+4.03 ms median per rendered frame versus 2.37 ms for one current-time map
+at the same 2048 resolution on an Apple M4 Max. The test used the rendered
+scene at 3,456 × 1,992 and measured redraws as part of each frame.
+With the final High filter and caster cut, the same replay peaked at
+25,864 summed gray levels, 94% below the threshold-based renderer.
+The revised renderer changed on all 120 frames and the caster cut
+remained fixed. Full-frame GPU timing went from 2.30 ms median and
+2.74 ms p95 to 4.13 ms median and 5.87 ms p95, including redraws.
+The settled caster count went from 50 to 138. Geometry transferred on
+initial arrival went from 10.64 to 11.95 MB across 197 and 223 GLB
+requests respectively. The subsequent warm replay made no additional
+geometry requests in either version.
+
+The whole-body caster traversal uses the larger of three shadow texels
+or the projected receiver footprint, with hysteresis between footprint
+bands. The whole-body cut includes offscreen occluders and steady Sun
+motion cannot move tiles in and out of it. The linked basemap shader on
+this run used 10 fragment samplers, down from 14, on a context with 16
+fragment texture units. The orbital regression checks paused and moving
+playback at the same epoch in global, blend and local views. It compares
+fixed body-space samples to the v21 source rays, zooms across the local
+limit in both directions, and checks the three quality allocations.
+
 The warmed local Medium pass had a 0.21 ms median GPU timer result on
 Apple M4 Max at the oblique test pose. The Low, Medium and High
 allocation checks reached their stated budgets. Simulating a 512
-texture-size ceiling capped close-view allocations at 12 MiB. The DPR 2
+texture-size ceiling capped close-view allocations at 8 MiB. The DPR 2
 photo route also passed its 12 MiB page-pressure checks with zero
 geometry and imagery requests during each hold, including 60× playback.
 The imagery pager's measured update time at the route checkpoints was
@@ -432,6 +470,7 @@ ASTEROID_INTERACTIVE=1 ASTEROID_DPR=2 ASTEROID_BUDGET_MB=12 ASTEROID_PIVOT=1 AST
 ASTEROID_REPORTED_VIEW=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ASTEROID_STATIONARY=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ASTEROID_SHADOW=1 ASTEROID_V21_QUERY=1 ASTEROID_SHADOW_TEMPORAL=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+ASTEROID_SHADOW=1 ASTEROID_SHADOW_TEMPORAL=orbital ASTEROID_DPR=2 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ASTEROID_INTERPOLATION=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ```
 

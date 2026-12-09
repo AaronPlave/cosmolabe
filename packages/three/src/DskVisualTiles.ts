@@ -89,6 +89,8 @@ export class DskVisualTiles {
   private readonly casterIds = new WeakMap<Tile, number>();
   private nextCasterId = 1;
   private shadowDirection: THREE.Vector3 | null = null;
+  private globalCasterError = Infinity;
+  private globalReceiverError = 0;
   private readonly shadowCut = { tiles: [] as Tile[], casters: null as readonly IrregularShadowCaster[] | null };
   private readonly localShadowCut = { tiles: [] as Tile[], casters: null as readonly IrregularShadowCaster[] | null };
   get shadowCasters() { return this.shadowCut.casters; }
@@ -135,7 +137,7 @@ export class DskVisualTiles {
       (tile as TileWithBounds).engineData.boundingVolume.getSphere(this.tileSphere);
       if (target.inView && this.isBeyondHorizon(this.tileSphere)) target.inView = false;
       const inWindow = this.solarShadow?.intersectsLocalWindow(tile.boundingVolume.box, this.tileSphere) === true;
-      if (this.wantsGlobalCasterDetail(tile, this.tileSphere)
+      if (this.wantsGlobalCasterDetail(tile)
         || (inWindow && tile.geometricError > this.solarShadow!.localCasterErrorMeters)) {
         target.error = target.inView ? Math.max(target.error, tiles.errorTarget + 1) : tiles.errorTarget + 1;
         target.inView = true;
@@ -299,9 +301,10 @@ export class DskVisualTiles {
     return axial * sin - radial * Math.sqrt(1 - sin * sin) > sphere.radius;
   }
 
-  private wantsGlobalCasterDetail(tile: Tile, sphere: THREE.Sphere): boolean {
-    return this.shadowDirection !== null && tile.geometricError > 1.8
-      && sphere.center.dot(this.shadowDirection) + sphere.radius > 0;
+  private wantsGlobalCasterDetail(tile: Tile): boolean {
+    // Keep a complete body envelope so rotation cannot change the caster
+    // cut at a terminator and upstream blockers can be outside the view.
+    return tile.geometricError > this.globalCasterError;
   }
 
   private commitShadowCut(local: boolean): void {
@@ -311,14 +314,13 @@ export class DskVisualTiles {
     let complete = true;
     if (this.shadowDirection && root && this.tileCasters.has(root)) {
       const visit = (tile: Tile) => {
-        (tile as TileWithBounds).engineData.boundingVolume.getSphere(this.tileSphere);
         const children = local ? tile.children?.filter(child => {
           // The packed boxes describe all source triangles before simplification.
           // A sibling outside the padded light window cannot contribute.
           return !child.boundingVolume.box || this.solarShadow!.intersectsLocalWindow(child.boundingVolume.box, this.tileSphere);
         }) : tile.children;
         const refine = !!children?.length &&
-          (local ? tile.geometricError > this.solarShadow!.localCasterErrorMeters : this.wantsGlobalCasterDetail(tile, this.tileSphere));
+          (local ? tile.geometricError > this.solarShadow!.localCasterErrorMeters : this.wantsGlobalCasterDetail(tile));
         if (refine && children.every(child => this.tileCasters.has(child))) {
           for (const child of children) visit(child);
         } else {
@@ -330,7 +332,9 @@ export class DskVisualTiles {
       if (!local || this.solarShadow?.hasLocalWindow) visit(root);
       for (const tile of cut) this.tiles.lruCache.markUsed(tile);
     }
-    if (local && !complete) {
+    // A broad transition window can start with the coherent parent cut.
+    // A tighter window waits for the detailed cut or keeps its last one.
+    if (local && !complete && (previous.tiles.length || !this.solarShadow?.broadLocalWindow)) {
       for (const tile of previous.tiles) this.tiles.lruCache.markUsed(tile);
       previous.casters = null;
       return;
@@ -482,12 +486,27 @@ export class DskVisualTiles {
     this.tiles.setCamera(this.camera);
     renderer.getDrawingBufferSize(this.viewport);
     this.tiles.setResolution(this.camera, this.viewport.x, this.viewport.y);
+    const pixelAngle = 2 / (this.viewport.y * this.camera.projectionMatrix.elements[5]);
+    if (shadowDirection && this.solarShadow && shadowQuality !== 'off' && Number.isFinite(pixelAngle)) {
+      // Limit the whole-body cut by both the shadow map texel and the
+      // projected receiver footprint. Local casters have their own finer cut.
+      const minimum = 3 * this.solarShadow.globalTexelMeters('high', Infinity);
+      const footprint = this.eye.length() * pixelAngle;
+      let receiverError = this.globalReceiverError || minimum;
+      // Hysteresis keeps a coherent global cut on small zoom reversals.
+      while (receiverError * 1.5 < footprint) receiverError *= 2;
+      while (receiverError > minimum && footprint < receiverError * 0.6) receiverError /= 2;
+      this.globalReceiverError = receiverError;
+      this.globalCasterError = Math.max(receiverError, 3 * this.solarShadow.globalTexelMeters(shadowQuality, renderer.capabilities.maxTextureSize));
+    } else {
+      this.globalCasterError = Infinity;
+      this.globalReceiverError = 0;
+    }
     for (const tile of [...this.committed, ...this.shadowCut.tiles, ...this.localShadowCut.tiles]) if (tile !== this.tiles.root) this.tiles.lruCache.markUnused(tile);
     this.tiles.update();
     const covered = this.commitCover();
     this.commitShadowCut(false);
     this.commitShadowCut(true);
-    const pixelAngle = 2 / (this.viewport.y * this.camera.projectionMatrix.elements[5]);
     this.imagery?.update(this.camera, this.tiles.group.matrixWorld, pixelAngle, renderer, true, now < this.movingUntil ? 5 / 3 : 1);
     const stats = this.imagery?.stats;
     this.fallbackMap.value = this.baseMap?.texture ?? null;
