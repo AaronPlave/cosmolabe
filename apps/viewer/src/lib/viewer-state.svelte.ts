@@ -662,12 +662,17 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
 
   // Restore persisted display preferences
   const prefs = loadPrefs();
-  if (prefs.surfaceBasemaps && Object.keys(prefs.surfaceBasemaps).length) {
+  if (Object.keys(prefs.surfaceBasemaps ?? {}).length || Object.keys(prefs.surfaceInterpolation ?? {}).length) {
     for (const body of universe.getAllBodies()) {
       const mesh = renderer.getBodyMesh(body.name);
       if (!mesh?.surfaceBasemaps) continue;
-      const choice = prefs.surfaceBasemaps[surfaceBasemapPreferenceKey(mesh)];
+      const key = surfaceBasemapPreferenceKey(mesh);
+      const choice = prefs.surfaceBasemaps?.[key];
       if (choice === null || typeof choice === 'string') mesh.setSurfaceBasemap(choice);
+      for (const { id } of mesh.surfaceBasemaps.choices) {
+        const interpolation = prefs.surfaceInterpolation?.[key]?.[id];
+        if (interpolation === 'nearest' || interpolation === 'smooth') mesh.setImageryLayerInterpolation(id, interpolation);
+      }
     }
   }
   vs.showTrajectories = prefs.showTrajectories;

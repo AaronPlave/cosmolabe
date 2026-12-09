@@ -65,9 +65,16 @@ export function setImageryOpacity(body: string, id: string, opacity: number, opt
 }
 export function setImageryInterpolation(body: string, id: string, interpolation: ImageryInterpolation, opts?: { scene?: number }): boolean {
   if (interpolation !== 'smooth' && interpolation !== 'nearest') return false;
-  return imageryAction(body, opts, bm =>
-    bm.setImageryLayerInterpolation(id, interpolation) || bm.imageryLayers.find(l => l.id === id)?.interpolation === interpolation,
-  );
+  return imageryAction(body, opts, bm => {
+    if (!bm.setImageryLayerInterpolation(id, interpolation)
+      && bm.imageryLayers.find(l => l.id === id)?.interpolation !== interpolation) return false;
+    if (bm.surfaceBasemaps?.choices.some(choice => choice.id === id)) {
+      const saved = loadPrefs().surfaceInterpolation;
+      const key = surfaceBasemapPreferenceKey(bm);
+      savePrefs({ surfaceInterpolation: { ...saved, [key]: { ...saved?.[key], [id]: interpolation } } });
+    }
+    return true;
+  });
 }
 export function moveImageryLayer(body: string, id: string, index: number, opts?: { scene?: number }): boolean {
   if (!Number.isInteger(index)) return false;

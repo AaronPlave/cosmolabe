@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import type { ImageryLayerInfo } from './ImageryLayers.js';
+import type { ImageryInterpolation, ImageryLayerInfo } from './ImageryLayers.js';
 
 export class DskBaseMap {
   readonly opacity = { value: 1 };
+  readonly nearest = { value: false };
+  interpolationSupported = false;
   private visible = true;
   private configuredOpacity = 1;
   private status: ImageryLayerInfo['status'] = 'idle';
@@ -18,6 +20,7 @@ export class DskBaseMap {
       latitudeConvention: 'planetocentric', bounds: null, minZoom: 0, maxLevel: 0,
       metersPerPixel: null, resolutionMeters: null, status: this.status, requests: this.requests,
       failedTiles: this.status === 'failed' ? 1 : 0, description: null, illumination: 'reflectance',
+      ...(this.interpolationSupported ? { interpolation: this.nearest.value ? 'nearest' : 'smooth' } as const : {}),
       source: { type: 'registered raster', endpoint: null, layer: null, tileMatrixSet: null }, view: null,
     };
   }
@@ -35,6 +38,14 @@ export class DskBaseMap {
     if (opacity === this.configuredOpacity) return false;
     this.configuredOpacity = opacity;
     this.opacity.value = this.visible ? opacity : 0;
+    return true;
+  }
+
+  setInterpolation(interpolation: ImageryInterpolation): boolean {
+    if (!this.interpolationSupported || (interpolation !== 'smooth' && interpolation !== 'nearest')) return false;
+    const nearest = interpolation === 'nearest';
+    if (this.nearest.value === nearest) return false;
+    this.nearest.value = nearest;
     return true;
   }
 
@@ -80,9 +91,11 @@ export class DskBaseMap {
 export function injectDskBaseMap(
   shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> },
   enabled: { value: number },
+  nearest: { value: boolean },
   fallback?: { meshToBody: THREE.Matrix4; texture: { value: THREE.Texture | null } },
 ): void {
   shader.uniforms.dskBaseMapEnabled = enabled;
+  shader.uniforms.dskBaseMapNearest = nearest;
   const varying = 'varying vec3 vDskBodyPosition;\n';
   if (fallback) {
     shader.uniforms.dskFallbackMap = fallback.texture;
@@ -91,7 +104,8 @@ export function injectDskBaseMap(
   shader.vertexShader = varying + (fallback ? 'uniform mat4 dskMeshToBody;\n' : '') +
     shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvDskBodyPosition = ' +
       (fallback ? '(dskMeshToBody * vec4(position, 1.0)).xyz;' : 'position;'));
-  shader.fragmentShader = varying + 'uniform float dskBaseMapEnabled;\n' +
+  const map = fallback ? 'dskFallbackMap' : 'map';
+  shader.fragmentShader = varying + 'uniform float dskBaseMapEnabled;\nuniform bool dskBaseMapNearest;\n' +
     (fallback ? '#define CUBE_HAS_DSK_FALLBACK\nuniform sampler2D dskFallbackMap;\n' : '') + shader.fragmentShader.replace('#include <map_fragment>', `
     vec3 dskP = vDskBodyPosition;
     // GLSL's two-argument atan has undefined results for x = 0 on some GPUs.
@@ -103,7 +117,14 @@ export function injectDskBaseMap(
     vec2 dskDy = dFdy(dskUv);
     dskDx.x -= round(dskDx.x);
     dskDy.x -= round(dskDy.x);
-    vec4 dskSample = textureGrad(${fallback ? 'dskFallbackMap' : 'map'}, dskUv, dskDx, dskDy);
+    vec4 dskSample;
+    if (dskBaseMapNearest) {
+      vec2 size = vec2(textureSize(${map}, 0));
+      ivec2 pixel = ivec2(clamp(floor(vec2(fract(dskUv.x), dskUv.y) * size), vec2(0.0), size - 1.0));
+      dskSample = texelFetch(${map}, pixel, 0);
+    } else {
+      dskSample = textureGrad(${map}, dskUv, dskDx, dskDy);
+    }
     float dskCoverage = dskSample.a * dskBaseMapEnabled;
     diffuseColor.rgb = mix(diffuseColor.rgb, dskSample.rgb, dskCoverage);
     ${fallback ? '#include <map_fragment>' : ''}

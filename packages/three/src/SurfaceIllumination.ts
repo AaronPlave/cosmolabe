@@ -85,6 +85,55 @@ export function isPhysicallyRelit(illumination: SurfaceIlluminationSummary, mode
 export type LightingMode = 'natural' | 'shadow' | 'flood';
 export type ImageryLightingMode = 'original' | 'simulated';
 
+export interface AirlessPhotometry {
+  /** ROLO opposition amplitude and exponential rate, with phase in degrees. */
+  opposition: readonly [number, number];
+  phasePolynomial: readonly [number, number, number, number, number];
+  maxPhaseDeg: number;
+  maxDiskAngleDeg: number;
+}
+
+export function validAirlessPhotometry(model: AirlessPhotometry): boolean {
+  return Array.isArray(model.opposition) && model.opposition.length === 2
+    && Array.isArray(model.phasePolynomial) && model.phasePolynomial.length === 5
+    && [...model.opposition, ...model.phasePolynomial, model.maxPhaseDeg, model.maxDiskAngleDeg].every(Number.isFinite)
+    && model.opposition[0] >= 0 && model.opposition[1] >= 0
+    && model.opposition[0] + model.phasePolynomial[0] > 0
+    && model.maxPhaseDeg > 0 && model.maxPhaseDeg <= 180
+    && model.maxDiskAngleDeg > 0 && model.maxDiskAngleDeg < 90;
+}
+
+/** Use the normalized disk and phase response on direct diffuse light. */
+export function injectAirlessPhotometry(shader: { fragmentShader: string; uniforms: Record<string, unknown> },
+  model: AirlessPhotometry, active: { value: boolean }): void {
+  const [a0, a1, a2, a3, a4] = model.phasePolynomial;
+  shader.uniforms.airlessPhotometryActive = active;
+  shader.uniforms.airlessPhase = { value: new THREE.Vector4(a1, a2, a3, a4) };
+  shader.uniforms.airlessOpposition = { value: new THREE.Vector4(model.opposition[0], model.opposition[1], a0, model.maxPhaseDeg) };
+  shader.uniforms.airlessCosLimit = { value: Math.cos(THREE.MathUtils.degToRad(model.maxDiskAngleDeg)) };
+  shader.fragmentShader = `
+uniform bool airlessPhotometryActive;
+uniform vec4 airlessPhase;
+uniform vec4 airlessOpposition;
+uniform float airlessCosLimit;
+` + shader.fragmentShader.replace('#include <lights_fragment_end>', `
+#include <lights_fragment_end>
+#if NUM_DIR_LIGHTS > 0
+if (airlessPhotometryActive) {
+  vec3 sun = directionalLights[0].direction;
+  float phase = min(airlessOpposition.w, degrees(acos(clamp(dot(sun, geometryViewDir), -1.0, 1.0))));
+  float phaseValue = airlessOpposition.x * exp(-airlessOpposition.y * phase) + airlessOpposition.z
+    + phase * (airlessPhase.x + phase * (airlessPhase.y + phase * (airlessPhase.z + phase * airlessPhase.w)));
+  // Three already applies cos(i). Supply the Lommel–Seeliger denominator.
+  // Cap its growth below the angles used to fit the source calibration.
+  float disk = 2.0 / max(2.0 * airlessCosLimit, max(0.0, dot(normal, sun)) + max(0.0, dot(normal, geometryViewDir)));
+  reflectedLight.directDiffuse *= disk * max(0.0, phaseValue) / (airlessOpposition.x + airlessOpposition.z);
+  reflectedLight.directSpecular = vec3(0.0);
+}
+#endif
+`);
+}
+
 export interface LightingModeParams {
   /** Ambient colour. */
   ambientHex: number;

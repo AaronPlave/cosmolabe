@@ -180,6 +180,7 @@ export { CpuMeshSurface } from './surface/CpuMeshSurface.js';
 export type { CpuSurfaceMesh } from './surface/CpuMeshSurface.js';
 export { GlobeTileSurface } from './surface/GlobeTileSurface.js';
 export { requestSurfaceIntersection } from './surface/PhysicalSurface.js';
+export type { IrregularQueryResult, IrregularQueryFailure } from './surface/IrregularSurfaceQuery.js';
 export type {
   PhysicalSurface, PhysicalSurfaceMetadata, SurfaceRay, SurfaceVector, SurfaceQueryOptions,
   SurfaceAccuracy, SurfaceHit, SurfaceIntersection, SurfaceQueryLoader,

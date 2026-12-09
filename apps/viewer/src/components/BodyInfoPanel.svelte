@@ -325,7 +325,9 @@
       </div>
       {#if altitude != null}
         <div class="ui-data-row">
-          <span class="ui-label">{altitude.sampled ? 'Camera alt terrain' : 'Camera alt ref'}</span>
+          <span class="ui-label" title={altitude.sampled ? 'Height above the sampled terrain at the camera subpoint' : 'Height relative to the reference figure. Negative values place the camera inside that figure.'}>
+            {altitude.sampled ? 'Camera alt terrain' : 'Camera alt ref'}
+          </span>
           <span class="ui-readout">{formatDist(altitude.value)}</span>
         </div>
       {/if}

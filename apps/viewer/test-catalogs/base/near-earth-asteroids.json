@@ -77,7 +77,7 @@
     },
     {
       "name": "Bennu",
-      "description": "OSIRIS-REx OLA v21 visual relief with the near-global OCAMS PolyCam photographic mosaic or v6 normal albedo. Unmapped areas show neutral relief. Physical queries use the pinned OLA v20 DSK.",
+      "description": "OSIRIS-REx OLA v21 relief with near-global OCAMS PolyCam photography or v6 normal albedo. Unmapped areas show neutral relief. OLA v21 mesh queries and the pinned OLA v20 mission DSK are available separately.",
       "naifId": 2101955,
       "class": "asteroid",
       "center": "Sun",
@@ -106,6 +106,13 @@
           "url": "../data/bennu-surface-v21/tileset.json",
           "frame": "IAU_BENNU",
           "sourceVersion": "OLA v21 PTM",
+          "physicalProduct": { "version": "ola-v21-ptm-cm-dense-v1", "quantizationMeters": 0.01 },
+          "photometry": {
+            "opposition": [0.0101, 0.2729],
+            "phasePolynomial": [0.07936, -0.002191, 0.00003691, -0.0000003854, 0.000000001671],
+            "maxPhaseDeg": 85,
+            "maxDiskAngleDeg": 82
+          },
           "interiorRadiusMeters": 210,
           "outerRadiusMeters": 300,
           "solarShadows": true,

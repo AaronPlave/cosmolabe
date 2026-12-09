@@ -3,10 +3,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { Box3, BufferAttribute, BufferGeometry, DoubleSide, Matrix4, Ray, Vector3 } from 'three';
-import { estimateMemoryInBytes, MeshBVH } from 'three-mesh-bvh';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'meshoptimizer';
+import { BufferAttribute, BufferGeometry, DoubleSide, Ray, Vector3 } from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
@@ -588,72 +586,308 @@ async function frameCoverage(page) {
   }
 }
 
-async function qualifyLeafQueries(source) {
-  const directory = process.env.ASTEROID_V21_TILES ?? 'apps/viewer/test-catalogs/data/bennu-surface-v21';
-  const { root } = JSON.parse(readFileSync(join(directory, 'tileset.json')));
-  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const direction = new Vector3(), ray = new Ray(), entry = new Vector3();
-  const leaves = [];
-  let readBytes = 0, decodedBytes = 0;
-  const cache = new Map();
-  const zUp = new Matrix4().makeRotationX(Math.PI / 2);
-  function collect(tile) {
-    const [x, y, z, dx, , , , dy, , , , dz] = tile.boundingVolume.box;
-    const bounds = new Box3(new Vector3(x - dx, y - dy, z - dz), new Vector3(x + dx, y + dy, z + dz));
-    if (!ray.intersectBox(bounds, entry)) return;
-    if (tile.children) for (const child of tile.children) collect(child);
-    else leaves.push({ url: tile.content.uri, distance: ray.origin.distanceTo(entry) });
+async function qualifyLeafQueries(page, source) {
+  const rays = [];
+  const km = point => ({ xKm: point.x, yKm: point.y, zKm: point.z });
+  for (let i = 0; i < 96; i++) {
+    const z = 1 - 2 * (i + 0.5) / 96, lon = i * Math.PI * (3 - Math.sqrt(5));
+    const normal = new Vector3(Math.sqrt(1 - z * z) * Math.cos(lon), Math.sqrt(1 - z * z) * Math.sin(lon), z);
+    const tangent = new Vector3(-normal.y, normal.x, 0).normalize();
+    const mode = ['radial', 'oblique', 'grazing', 'miss'][i % 4];
+    const impact = { radial: 0, oblique: 0.18, grazing: 0.24, miss: 0.32 }[mode];
+    const start = normal.clone().multiplyScalar(0.33).addScaledVector(tangent, impact);
+    const direction = normal.clone().negate();
+    const ray = new Ray(start, direction);
+    const nearKm = i % 8 === 4 ? 0.2 : 0, farKm = i % 12 === 0 ? 0.2 : 0.66;
+    const expected = source.raycast(ray, DoubleSide, nearKm, farKm).map(hit => hit.distance).sort((a, b) => a - b)
+      .filter((distance, index, list) => index === 0 || distance - list[index - 1] > 1e-9);
+    rays.push({ mode, expected, ray: { origin: km(start), direction: direction.toArray(), nearKm, farKm } });
   }
-  const errors = [];
-  let maxNewLeaves = 0, maxNewBytes = 0, maxCandidates = 0;
-  for (let i = 0; i < 128; i++) {
-    const z = 1 - 2 * (i + 0.5) / 128, longitude = i * Math.PI * (3 - Math.sqrt(5));
-    direction.set(Math.sqrt(1 - z * z) * Math.cos(longitude), Math.sqrt(1 - z * z) * Math.sin(longitude), z);
-    ray.origin.copy(direction).multiplyScalar(320);
-    ray.direction.copy(direction).negate();
-    leaves.length = 0;
-    collect(root);
-    leaves.sort((a, b) => a.distance - b.distance);
-    const prevBytes = readBytes, prevLeaves = cache.size;
-    maxCandidates = Math.max(maxCandidates, leaves.length);
-    let nearest = Infinity;
-    for (const { url, distance } of leaves) {
-      if (distance > nearest) break;
-      let tree = cache.get(url);
-      if (!tree) {
-        const compressed = readFileSync(join(directory, url));
-        const { scene } = await loader.parseAsync(compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.length), '');
-        scene.updateMatrixWorld(true);
-        const mesh = scene.children[0], geometry = new BufferGeometry();
-        const positions = mesh.geometry.getAttribute('position');
-        const data = new Float32Array(3 * positions.count), point = new Vector3();
-        const transform = zUp.clone().multiply(mesh.matrixWorld);
-        for (let p = 0; p < positions.count; p++) point.fromBufferAttribute(positions, p).applyMatrix4(transform).toArray(data, p * 3);
-        geometry.setAttribute('position', new BufferAttribute(data, 3));
-        geometry.setIndex(mesh.geometry.index);
-        tree = new MeshBVH(geometry, { indirect: true });
-        cache.set(url, tree);
-        readBytes += compressed.length;
-        decodedBytes += estimateMemoryInBytes(tree);
-      }
-      const hit = tree.raycastFirst(ray, DoubleSide, 0, nearest);
-      if (hit) nearest = hit.distance;
+  const run = await page.evaluate(async rays => {
+    const viewer = window.renderer;
+    const body = viewer.getBodyMesh('Bennu'), options = { maxMeshErrorKm: 0.00001, allHits: true };
+    viewer.stop();
+    body.releaseDskRefinement();
+    // A camera-independent cold query must work even after the visual pager is released.
+    const signal = new AbortController().signal;
+    const aborted = new AbortController();
+    const cancelled = body.requestDskIntersections(rays[0], options, aborted.signal).catch(error => error.name);
+    const concurrent = rays.slice(0, 3).map(ray => body.requestDskIntersections(ray, options, signal));
+    const refused = await body.requestDskIntersections(rays[4], options, signal);
+    aborted.abort();
+    const first = await Promise.all(concurrent);
+    const results = [];
+    for (const ray of rays) {
+      const before = performance.now();
+      const answer = await body.requestDskIntersections(ray, options, signal);
+      const nearest = await body.requestDskIntersections(ray, { ...options, allHits: false }, signal);
+      results.push({ answer, nearest, elapsed: performance.now() - before });
     }
-    maxNewBytes = Math.max(maxNewBytes, readBytes - prevBytes);
-    maxNewLeaves = Math.max(maxNewLeaves, cache.size - prevLeaves);
-    const sourceRay = new Ray(ray.origin.clone().multiplyScalar(0.001), ray.direction);
-    const reference = source.raycastFirst(sourceRay, DoubleSide);
-    assert.ok(reference && Number.isFinite(nearest), 'The same v21 source must cover the sampled radial ray');
-    errors.push(Math.abs(nearest - reference.distance * 1000));
+    const warmBefore = body.dskQuery.residency;
+    const repeat = await body.requestDskIntersections(rays.at(-2), options, signal);
+    const warmAfter = body.dskQuery.residency;
+    const strict = await body.requestDskIntersections(rays[0], { maxMeshErrorKm: 0 }, signal);
+    viewer.start();
+    return { results, first, repeat, strict, refused, warmBefore, warmAfter, cancelled: await cancelled };
+  }, rays.map(probe => probe.ray));
+  assert.equal(run.cancelled, 'AbortError');
+  assert.equal(run.refused.reason, 'budget');
+  assert.equal(run.strict.reason, 'accuracy');
+  assert.ok(run.first.every(answer => answer.kind === 'hits' || answer.kind === 'miss'));
+  assert.deepEqual(run.repeat, run.results.at(-2).answer);
+  assert.deepEqual(run.warmBefore, run.warmAfter);
+  assert.ok(run.warmAfter.bytes <= 32 * 2 ** 20);
+  const measurements = Object.fromEntries(['radial', 'oblique', 'grazing', 'miss'].map(mode =>
+    [mode, { topologyDifferences: 0, errorsMeters: [], latencyMs: [] }]));
+  for (const [index, { answer, nearest, elapsed }] of run.results.entries()) {
+    const { expected, mode } = rays[index], measurement = measurements[mode];
+    assert.ok(answer?.kind === 'hits' || answer?.kind === 'miss', JSON.stringify({ index, answer }));
+    assert.equal(answer.metadata.frame, 'IAU_BENNU');
+    assert.equal(answer.metadata.coverage, 'complete-ray');
+    assert.equal(answer.metadata.source.version, 'ola-v21-ptm-cm-dense-v1');
+    assert.equal(nearest.kind, answer.kind);
+    if (answer.kind === 'hits') assert.ok(Math.abs(nearest.hits[0].distanceKm - answer.hits[0].distanceKm) < 1e-9);
+    if (answer.hits.length !== expected.length) measurement.topologyDifferences++;
+    if (answer.hits.length === expected.length) {
+      measurement.errorsMeters.push(...answer.hits.map((hit, i) => 1000 * Math.abs(hit.distanceKm - expected[i])));
+    }
+    measurement.latencyMs.push(elapsed);
   }
-  errors.sort((a, b) => a - b);
-  console.log('Camera-independent v21 leaf ray qualification', { rays: errors.length, medianMeters: errors[64],
-    p95Meters: errors[121], maxMeters: errors.at(-1), maxCandidates, maxNewLeaves, maxNewBytes,
-    retainedLeaves: cache.size, readBytes, decodedBytes });
-  assert.ok(errors.at(-1) < 0.04, 'Published leaf intercepts agree with source on the sampled radial rays');
+  const report = Object.fromEntries(Object.entries(measurements).map(([mode, data]) => {
+    const error = data.errorsMeters.sort((a, b) => a - b), latency = data.latencyMs.sort((a, b) => a - b);
+    return [mode, { count: error.length, topologyDifferences: data.topologyDifferences,
+      p95ErrorMeters: error[Math.floor(error.length * 0.95)] ?? null, maxErrorMeters: error.at(-1) ?? null, p95Ms: latency[22] }];
+  }));
+  console.log('Browser worker v21 rays vs original mesh', JSON.stringify({ ...report, residency: run.warmAfter }));
+  assert.ok(report.radial.p95ErrorMeters < 0.025 && report.oblique.p95ErrorMeters < 0.05);
+  assert.equal(report.miss.topologyDifferences, 0);
+}
+
+async function closeShadowSequence(page, source) {
+  await page.evaluate(() => window.cosmo.setSurfaceBasemap('Bennu', null));
+  const lon = 64.67 * Math.PI / 180, lat = -31.9 * Math.PI / 180;
+  const normal = new Vector3(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat));
+  const east = new Vector3(-Math.sin(lon), Math.cos(lon), 0);
+  const north = new Vector3().crossVectors(normal, east);
+  const size = 28;
+  const sample = [];
+  const span = 0.005;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const direction = normal.clone().multiplyScalar(0.2378).addScaledVector(east, span * ((x + 0.5) / size - 0.5))
+      .addScaledVector(north, span * ((y + 0.5) / size - 0.5)).normalize();
+    const ray = new Ray(direction.clone().multiplyScalar(0.33), direction.negate());
+    const hit = source.raycastFirst(ray, DoubleSide);
+    assert.ok(hit?.face);
+    sample.push({ p: hit.point.toArray(), n: hit.face.normal.toArray() });
+  }
+  const target = normal.clone().multiplyScalar(0.2378);
+  const pose = (range, offset) => target.clone().addScaledVector(east, offset).normalize().multiplyScalar(range).toArray();
+  const setPose = async (range, offset) => page.evaluate(({ eye, target, up }) => {
+    window.cosmo.setCamera(eye, target, up);
+    window.renderer.renderFrame();
+  }, { eye: pose(range, offset), target: target.toArray(), up: north.toArray() });
+  await pointAt(page, 'Bennu', 64.67, -31.9, 0.35);
+  const instant = Date.parse('2000-01-01T12:48:43Z');
+  const seek = seconds => page.evaluate(utc => {
+    if (!window.__cosmolabe.seek(utc)) throw new Error('Could not set the recording epoch');
+    window.renderer.renderFrame();
+  }, new Date(instant + 1000 * seconds).toISOString());
+  await seek(0);
+  await setPose(0.247, -0.023);
+  const timeline = await page.evaluate(() => {
+    const viewer = window.renderer, body = viewer.getBodyMesh('Bennu');
+    const recording = Date.parse('2000-01-01T12:48:43Z');
+    return Array.from({ length: 37 }, (_, i) => (i - 18) * 300).map(seconds => {
+      window.__cosmolabe.seek(new Date(recording + seconds * 1000).toISOString());
+      viewer.renderFrame();
+      return { seconds, sun: body.dskSun.toArray() };
+    });
+  });
+  const ray = new Ray(new Vector3());
+  const isShadowed = p => {
+    ray.origin.fromArray(p).addScaledVector(ray.direction, 0.000001);
+    return source.raycastFirst(ray, DoubleSide) !== null;
+  };
+  const mixed = timeline.map(({ seconds, sun }) => {
+    ray.direction.fromArray(sun);
+    const count = sample.filter(({ p }) => isShadowed(p)).length;
+    return { seconds, count, score: Math.abs(count - sample.length / 2) };
+  }).sort((a, b) => a.score - b.score)[0];
+  assert.ok(mixed.count > 40 && mixed.count < sample.length - 40, JSON.stringify(mixed));
+  await seek(mixed.seconds);
+  await page.waitForFunction(() => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    const visual = body.dskTiles;
+    return visual?.localShadowCasters?.length && body.dskSolarShadow?.stats.localReady
+      && !visual.tiles.stats.queued && !visual.tiles.stats.downloading && !visual.tiles.stats.parsing;
+  }, null, { timeout: 60000 });
+  const reader = await page.evaluateHandle(async ({ size, sample }) => {
+    const url = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name)).name;
+    const THREE = await import(url);
+    const viewer = window.renderer, body = viewer.getBodyMesh('Bennu'), renderer = viewer.renderer;
+    const shadow = body.dskSolarShadow, geometry = new THREE.BufferGeometry();
+    const material = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide });
+    const target = new THREE.WebGLRenderTarget(size, size);
+    const pixels = new Uint8Array(size * size * 4);
+    const positions = [], locations = [];
+    for (const [i, { p, n }] of sample.entries()) {
+      const point = new THREE.Vector3(...p).multiplyScalar(1000), normal = new THREE.Vector3(...n);
+      const tangent = new THREE.Vector3().crossVectors(normal, new THREE.Vector3(0, 0, 1)).normalize();
+      const bitangent = new THREE.Vector3().crossVectors(normal, tangent).normalize();
+      for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [1, 1], [-1, 1], [-1, -1]]) {
+        positions.push(...point.clone().addScaledVector(tangent, x * 0.003).addScaledVector(bitangent, y * 0.003).toArray());
+        locations.push(2 * ((i % size + 0.5 + x * 0.4) / size) - 1,
+          2 * ((Math.floor(i / size) + 0.5 + y * 0.4) / size) - 1);
+      }
+    }
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('sampleLocation', new THREE.Float32BufferAttribute(locations, 2));
+    geometry.computeVertexNormals();
+    material.onBeforeCompile = shader => {
+      shadow.inject(shader, new THREE.Matrix4(), 0);
+      shader.vertexShader = 'attribute vec2 sampleLocation;\n' + shader.vertexShader
+        .replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position = vec4(sampleLocation, 0.0, 1.0);');
+    };
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    const scene = new THREE.Scene();
+    scene.add(mesh, new THREE.DirectionalLight());
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.z = 500;
+    camera.updateMatrixWorld();
+    function read(globalOnly = false) {
+      const previous = renderer.getRenderTarget();
+      const enabled = shadow.local.enabled.value;
+      try {
+        shadow.setDebug(1);
+        if (globalOnly) shadow.local.enabled.value = false;
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+        return Array.from({ length: size * size }, (_, i) => pixels[i * 4]);
+      } finally {
+        shadow.setDebug(0);
+        shadow.local.enabled.value = enabled;
+        renderer.setRenderTarget(previous);
+      }
+    }
+    async function timing() {
+      const gl = renderer.getContext(), timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      if (!timer || !body.dskTiles.localShadowCasters) return [];
+      viewer.stop();
+      try {
+        const queries = [];
+        for (let i = 0; i < 5; i++) {
+          shadow.local.enabled.value = false;
+          const query = gl.createQuery();
+          gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+          shadow.update(renderer, body.dskSun, body.dskTiles.shadowCasters, 'medium', body.dskTiles.localShadowCasters);
+          gl.endQuery(timer.TIME_ELAPSED_EXT);
+          queries.push(query);
+        }
+        const ms = [];
+        for (const query of queries) {
+          const start = performance.now();
+          while (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE) && performance.now() - start < 1500) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+          }
+          if (!gl.getParameter(timer.GPU_DISJOINT_EXT) && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+            ms.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+          }
+          gl.deleteQuery(query);
+        }
+        return ms;
+      } finally { viewer.start(); }
+    }
+    return { timing, observe() { return { sun: body.dskSun.toArray(), mask: read(), global: read(true),
+      stats: shadow.stats, casters: body.dskTiles.localShadowCasters?.length, tiles: body.dskTiles.committedTiles }; },
+    dispose() { material.dispose(); geometry.dispose(); target.dispose(); } };
+  }, { size, sample });
+  const observe = () => reader.evaluate(value => value.observe());
+  const series = {};
+  const budget = { low: 10, medium: 40, high: 64 };
+  let localGpuMs;
+  let textureLimit;
+  try {
+    series.fixed = [await observe(), await observe()];
+    series.motion = [];
+    for (const offset of [-0.021, -0.019, -0.025, -0.027, -0.023]) {
+      await setPose(0.247, offset);
+      series.motion.push(await observe());
+    }
+    series.sun = [];
+    for (const seconds of [0, 15, 30, 45, 60, 90, 120]) {
+      await seek(mixed.seconds + seconds);
+      series.sun.push(await observe());
+    }
+    await seek(mixed.seconds);
+    series.lod = [];
+    for (const range of [0.3, 0.247, 0.37, 0.247]) {
+      await setPose(range, -0.023);
+      series.lod.push(await observe());
+      await waitForBennuTiles(page);
+      series.lod.push(await observe());
+    }
+    series.quality = [];
+    for (const mode of ['low', 'high', 'medium']) {
+      await page.evaluate(value => window.renderer.setTerrainShadowMode(value), mode);
+      await page.waitForFunction(bytes => window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes === bytes * 2 ** 20, budget[mode]);
+      series.quality.push(await observe());
+    }
+    localGpuMs = await reader.evaluate(value => value.timing());
+    textureLimit = await page.evaluate(() => {
+      const caps = window.renderer.renderer.capabilities;
+      const previous = caps.maxTextureSize;
+      caps.maxTextureSize = 512;
+      return previous;
+    });
+    await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes === 4 * 2 ** 20);
+    await page.evaluate(() => window.renderer.setTerrainShadowMode('off'));
+    await page.waitForFunction(() => !window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes);
+    await page.evaluate(() => window.renderer.setTerrainShadowMode('medium'));
+  } finally {
+    if (textureLimit !== undefined) {
+      await page.evaluate(limit => { window.renderer.renderer.capabilities.maxTextureSize = limit; }, textureLimit);
+    }
+    await reader.evaluate(value => value.dispose());
+    await reader.dispose();
+  }
+  const compare = series => {
+    let previous = null;
+    const flips = [0, 0];
+    const wrong = [0, 0];
+    const displacements = [[], []];
+    for (const row of series) {
+      ray.direction.fromArray(row.sun);
+      const truth = sample.map(({ p }) => isShadowed(p));
+      const values = [row.mask, row.global].map(mask => mask.map(value => value < 128));
+      for (let m = 0; m < values.length; m++) for (const [i, value] of values[m].entries()) {
+        if (previous && value !== previous.values[m][i] && truth[i] === previous.truth[i]) flips[m]++;
+        if (value === truth[i]) continue;
+        wrong[m]++;
+        const position = new Vector3(...sample[i].p);
+        let distance = Infinity;
+        for (const [j, expected] of truth.entries()) if (expected === value) {
+          distance = Math.min(distance, position.distanceTo(new Vector3(...sample[j].p)));
+        }
+        if (Number.isFinite(distance)) displacements[m].push(distance * 1000);
+      }
+      previous = { values, truth };
+    }
+    return { flips, wrong, displacedP95Meters: displacements.map(values => values.sort((a, b) => a - b)[Math.floor(values.length * 0.95)] ?? null),
+      activeLocal: series.filter(row => row.stats.localReady).length,
+      draws: series.map(row => [row.stats.globalRenders, row.stats.localRenders, row.casters, row.tiles]),
+      texelsMeters: [...new Set(series.map(row => row.stats.localTexelMeters))] };
+  };
+  const report = Object.fromEntries(Object.entries(series).map(([name, rows]) => [name, compare(rows)]));
+  console.log('Close Bennu fixed receiver masks, local versus global-only', JSON.stringify({ mixed, localGpuMs, ...report }));
+  assert.deepEqual(report.fixed.flips, [0, 0]);
+  assert.equal(report.motion.flips[0], 0);
+  assert.ok(report.motion.activeLocal === series.motion.length);
 }
 
 async function solarShadowBennu(page) {
+  await page.routeWebSocket('**/*', socket => socket.close());
   await openScene(page);
   await pointAt(page, 'Bennu', 25.36, -23.46, 0.95);
   await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow?.renders > 0);
@@ -718,6 +952,7 @@ async function solarShadowBennu(page) {
       ['terminator', tangent], ['night', sun.clone().negate()]].map(([site, dir]) =>
       [site, Math.atan2(dir.y, dir.x) * 180 / Math.PI, Math.asin(dir.z) * 180 / Math.PI]);
   });
+  await page.evaluate(() => window.cosmo.setSurfaceBasemap('Bennu', null));
   const sourcePath = process.env.ASTEROID_V21_SOURCE ?? '.cache/near-earth-surfaces/bennu_OLA_v21_PTM_very-high.glb';
   const input = readFileSync(sourcePath);
   assert.equal(createHash('sha256').update(input).digest('hex'),
@@ -737,6 +972,10 @@ async function solarShadowBennu(page) {
   source.setIndex(new BufferAttribute(sourceArray(primitive.indices, Uint32Array, 5125, 1), 1));
   assert.equal(source.index.count / 3, 17_866_836);
   const sourceTree = new MeshBVH(source, { indirect: true, strategy: 0 });
+  if (process.env.ASTEROID_SHADOW_TEMPORAL === 'only') {
+    if (process.env.ASTEROID_V21_QUERY === '1') await qualifyLeafQueries(page, sourceTree);
+    return closeShadowSequence(page, sourceTree);
+  }
   const comparisons = [];
   for (const [site, lon, lat] of poses) {
     for (const range of [0.95, 0.30]) {
@@ -863,7 +1102,8 @@ async function solarShadowBennu(page) {
   assert.ok(comparisons.filter(entry => entry.site === 'grazing').some(({ lit, blocked }) => lit > 10 && blocked > 10));
   const falseShadows = mode => comparisons.reduce((sum, row) => sum + row.results[mode].falseShadow, 0);
   assert.ok(falseShadows('v21') < falseShadows('v20'), JSON.stringify(comparisons));
-  if (process.env.ASTEROID_V21_QUERY === '1') await qualifyLeafQueries(sourceTree);
+  if (process.env.ASTEROID_V21_QUERY === '1') await qualifyLeafQueries(page, sourceTree);
+  if (process.env.ASTEROID_SHADOW_TEMPORAL === '1') await closeShadowSequence(page, sourceTree);
 
   await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
   await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
@@ -990,6 +1230,77 @@ async function stationaryBennu(page, records) {
   assert.equal(await page.evaluate(() => window.renderer.getBodyMesh('Bennu').surfaceBasemaps.selected), selection);
 }
 
+async function nativeInterpolation(page, records) {
+  const width = 264, stripes = Buffer.alloc(width * width * 4, 255);
+  for (let i = 0; i < width * width; i++) {
+    stripes.fill((i % width) % 2 ? 235 : 20, i * 4, i * 4 + 3);
+  }
+  const tile = await sharp(stripes, { raw: { width, height: width, channels: 4 } }).png().toBuffer();
+  await page.route(/\/bennu-cube-(?:albedo|photo)\/tiles\//, route => route.fulfill({ contentType: 'image/png', body: tile }));
+  await openScene(page);
+  const before = records.size;
+  await page.evaluate(() => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    if (body.dskTiles || !window.cosmo.setImageryInterpolation('Bennu', 'dsk-basemap', 'nearest')
+      || body.imageryLayers.find(layer => layer.id === 'dsk-basemap').interpolation !== 'nearest') {
+      throw new Error('Hidden-source preference was not accepted before the pager exists');
+    }
+  });
+  assert.equal([...records.values()].slice(before).filter(r => /bennu-cube-/.test(r.url)).length, 0);
+  await pointAt(page, 'Bennu', 64.67, -31.9, 0.247);
+  await waitForBennuTiles(page);
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Lighting', exact: true }).selectOption('flood');
+  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Bennu imagery', exact: true }).click();
+  const selector = page.getByRole('combobox', { name: 'Basemap', exact: true });
+  const report = [];
+  for (const [id, name, initial] of [['dsk-photography', 'Original photography', 'Smooth'], ['dsk-basemap', 'Normal albedo', 'Nearest']]) {
+    await selector.selectOption(id);
+    await page.waitForFunction(`(${displayedImageryLevel.toString()})('${id}') >= 4`);
+    await page.waitForTimeout(1000);
+    await page.getByRole('button', { name: name + ' details', exact: true }).click();
+    const control = page.getByRole('dialog', { name }).getByRole('button', { name: 'Pixel interpolation', exact: true });
+    assert.equal((await control.innerText()).trim(), initial);
+    const resourceCount = records.size;
+    const capturePixels = async () => {
+      const png = fromDataUrl(await page.evaluate(() => {
+        const imagery = window.renderer.getBodyMesh('Bennu').dskTiles.imagery;
+        imagery.debug = 'unlit';
+        const image = window.__cosmolabe.capture();
+        imagery.debug = 'none';
+        return image;
+      }));
+      const { width, height } = await sharp(png).metadata();
+      const pixels = await sharp(png).extract({ left: Math.floor(width / 2) - 40, top: Math.floor(height / 2) - 40,
+        width: 80, height: 80 }).ensureAlpha().raw().toBuffer();
+      return [...pixels].filter((value, i) => i % 4 === 0 && value > 35 && value < 220).length;
+    };
+    const first = await capturePixels();
+    const next = initial === 'Nearest' ? 'Smooth' : 'Nearest';
+    await control.click();
+    await page.getByRole('option', { name: next, exact: true }).click();
+    assert.equal((await control.innerText()).trim(), next);
+    const second = await capturePixels();
+    const imageryReads = [...records.values()].slice(resourceCount).filter(r => /bennu-cube-/.test(r.url)).length;
+    const [smooth, nearest] = initial === 'Smooth' ? [first, second] : [second, first];
+    report.push({ id, smooth, nearest, imageryReads });
+    assert.ok(smooth > nearest + 100, JSON.stringify(report));
+    assert.equal(imageryReads, 0, JSON.stringify(report));
+    await page.keyboard.press('Escape');
+  }
+  assert.equal(await page.evaluate(() => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    body.releaseDskRefinement();
+    return body.imageryLayers.find(layer => layer.id === 'dsk-photography').interpolation;
+  }), 'nearest');
+  await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskTiles?.info('dsk-photography')?.interpolation === 'nearest');
+  await openScene(page);
+  assert.deepEqual(await page.evaluate(() => window.renderer.getBodyMesh('Bennu').imageryLayers.map(layer => [layer.id, layer.interpolation])),
+    [['dsk-basemap', 'smooth'], ['dsk-photography', 'nearest']]);
+  console.log('Native cube interpolation readback', report);
+}
+
 async function acceptAsteroids(page, errors, requests) {
   const hosted = process.env.ASTEROID_HOSTED_BASE_URL;
   if (hosted) {
@@ -1044,6 +1355,15 @@ async function acceptAsteroids(page, errors, requests) {
   assert.match(bennu.physical.sourceVersion, /03250mm.*v020/);
   assert.ok(Math.abs(bennu.lat + 23.46) < 0.002 && Math.abs(bennu.lon - 25.36) < 0.002, JSON.stringify(bennu));
   assert.ok(bennu.physical.renderedOffsetKm !== null);
+  await page.evaluate(() => {
+    const renderer = window.renderer;
+    renderer.setProbePin(renderer.pickSurface(0, 0).point);
+  });
+  const querySource = page.getByLabel('Surface query source', { exact: true });
+  await page.getByText(/· OLA v21 PTM$/).waitFor();
+  await querySource.selectOption('native');
+  await page.getByText(/· bennu_g_03250mm_alt_obj_0000n00000_v020.bds$/).waitFor();
+  await page.evaluate(() => window.renderer.setProbePin(null));
   await capture(page, 'bennu-roc-saxum-orbital');
   console.log('Bennu orbital', bennu.tiles, await cost(page));
 
@@ -1330,6 +1650,9 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.env.ASTEROID_SHADOW === '1') {
     await solarShadowBennu(page);
+    assert.deepEqual(errors, []);
+  } else if (process.env.ASTEROID_INTERPOLATION === '1') {
+    await nativeInterpolation(page, trace.records);
     assert.deepEqual(errors, []);
   } else if (process.env.ASTEROID_STATIONARY === '1') {
     await stationaryBennu(page, trace.records);

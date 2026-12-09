@@ -1165,7 +1165,8 @@ export interface ViewerSnapshotState {
   /** Present => merge by stable ID; absent => preserve. No cached results or drafts. */
   readonly measurements?: { version: 1; items: MeasurementDefinition[]; selected?: string };
   /** Visibility, opacity and order only. A time-indexed layer's date policy and fixed day are not captured, so a replay does not restore a chosen date. */
-  readonly imagery?: readonly { body: string; id: string; visible: boolean; opacity: number; index?: number }[];
+  readonly imagery?: readonly { body: string; id: string; visible: boolean; opacity?: number; index?: number;
+    interpolation?: ScriptImageryLayer['interpolation'] }[];
   readonly geographic?: readonly { id: string; visible: boolean; style: GeographicLayerStyle }[];
   readonly appearance?: readonly { body: string; settings: ScriptSurfaceAppearance }[];
   /**

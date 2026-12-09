@@ -6,13 +6,17 @@ import { TilesRenderer } from '3d-tiles-renderer/three';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/three/plugins';
 import { CubeImageryLayer } from './CubeImageryLayer.js';
 import { DskBaseMap, injectDskBaseMap } from './DskBaseMap.js';
+import type { ImageryInterpolation } from './ImageryLayers.js';
+import type { IrregularPhysicalProduct } from './surface/IrregularSurfaceQuery.js';
+import type { IrregularTileAssets } from './surface/IrregularTileAssets.js';
 import { imageryTileRect, type ImageryAddress } from './surface/CubeImagery.js';
 import { cubeFaceToDirection, cubeTileId } from './surface/CubeSphere.js';
 import { isMesh } from './internal/three-typeguards.js';
+import type { SolarShadowQuality } from './SolarShadowClipmap.js';
 import type { IrregularShadowCaster, IrregularSolarShadow } from './IrregularSolarShadow.js';
 import {
-  createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES,
-  type ImageryIllumination, type ImageryLightingMode, type LightingMode,
+  createSurfaceAsIsUniforms, injectAirlessPhotometry, injectAsIsDisplayIntoShader, LIGHTING_MODES,
+  type AirlessPhotometry, type ImageryIllumination, type ImageryLightingMode, type LightingMode,
 } from './SurfaceIllumination.js';
 
 export interface DskTileImagery {
@@ -35,6 +39,8 @@ export interface DskVisualTilesConfig {
   outerRadiusMeters?: number;
   defaultBasemap?: string;
   solarShadows?: boolean;
+  physicalProduct?: IrregularPhysicalProduct;
+  photometry?: AirlessPhotometry;
   imagery: DskTileImagery[];
 }
 
@@ -47,11 +53,17 @@ export class DskVisualTiles {
   readonly imagery: CubeImageryLayer | null;
   private readonly abort = new AbortController();
   private readonly asIs = createSurfaceAsIsUniforms();
+  private readonly photometryActive = { value: false };
+  private localShadows = true;
   private readonly camera = new THREE.PerspectiveCamera();
   private readonly center = new THREE.Vector3();
   private readonly bodyFromView = new THREE.Matrix4();
+  private readonly worldToBody = new THREE.Matrix4();
   private readonly viewport = new THREE.Vector2();
   private readonly eye = new THREE.Vector3();
+  private readonly shadowReceiver = new THREE.Vector3();
+  private readonly shadowViewRay = new THREE.Ray();
+  private readonly shadowMeshRay = new THREE.Ray();
   private readonly previousEye = new THREE.Vector3();
   private readonly rotationMatrix = new THREE.Matrix4();
   private readonly rotation = new THREE.Quaternion();
@@ -66,7 +78,6 @@ export class DskVisualTiles {
   private readonly boundMaterials = new WeakSet<THREE.Material>();
   private readonly ownedMaterials = new WeakSet<THREE.Material>();
   private readonly fallback = new THREE.Group();
-  private readonly candidateBranches = new Set<Tile>();
   private readonly committed: Tile[] = [];
   private readonly navigationMeshes = new WeakMap<THREE.Mesh, {
     bodyToMesh: THREE.Matrix4; meshToBody: THREE.Matrix4; bounds: THREE.Box3; tree?: MeshBVH;
@@ -78,14 +89,16 @@ export class DskVisualTiles {
   private readonly casterIds = new WeakMap<Tile, number>();
   private nextCasterId = 1;
   private shadowDirection: THREE.Vector3 | null = null;
-  private shadowCut: Tile[] = [];
-  shadowCasters: readonly IrregularShadowCaster[] | null = null;
+  private readonly shadowCut = { tiles: [] as Tile[], casters: null as readonly IrregularShadowCaster[] | null };
+  private readonly localShadowCut = { tiles: [] as Tile[], casters: null as readonly IrregularShadowCaster[] | null };
+  get shadowCasters() { return this.shadowCut.casters; }
+  get localShadowCasters() { return this.localShadowCut.casters; }
   private active = false;
   lastActiveAt = 0;
 
   constructor(readonly config: DskVisualTilesConfig, outerRadiusKm: number, bodyId: string,
-    layerOpacity: (id: string) => number, private readonly baseMap: DskBaseMap | null,
-    private readonly solarShadow: IrregularSolarShadow | null, independentBasemaps: boolean) {
+    layerState: (id: string) => DskBaseMap | undefined, private readonly baseMap: DskBaseMap | null,
+    private readonly solarShadow: IrregularSolarShadow | null, independentBasemaps: boolean, assets?: IrregularTileAssets) {
     const tiles = this.tiles = new TilesRenderer(config.url);
     tiles.fetchOptions = { signal: this.abort.signal, cache: 'force-cache' };
     tiles.group.scale.setScalar(0.001); // Cartesian source metres in the DSK's km frame.
@@ -106,6 +119,13 @@ export class DskVisualTiles {
     tiles.lruCache.maxBytesSize = 128 * 1024 ** 2;
     tiles.lruCache.minBytesSize = 112 * 1024 ** 2;
     tiles.registerPlugin(new GLTFExtensionsPlugin({ meshoptDecoder: MeshoptDecoder }));
+    if (assets) tiles.registerPlugin({
+      fetchData: async (url: string, options: RequestInit) => {
+        const absolute = new URL(url, globalThis.location.href).href;
+        const bytes = await assets.read(absolute, options.signal ?? this.abort.signal);
+        return new URL(absolute).pathname.endsWith('.json') ? JSON.parse(new TextDecoder().decode(bytes)) : bytes;
+      },
+    });
     const traversal = tiles as TilesRenderer & {
       calculateTileViewError(tile: Tile, result: TileViewError): void;
     };
@@ -114,9 +134,14 @@ export class DskVisualTiles {
       this.measureTile(tile, target);
       (tile as TileWithBounds).engineData.boundingVolume.getSphere(this.tileSphere);
       if (target.inView && this.isBeyondHorizon(this.tileSphere)) target.inView = false;
-      if (this.wantsGlobalCasterDetail(tile, this.tileSphere)) {
+      const inWindow = this.solarShadow?.intersectsLocalWindow(tile.boundingVolume.box, this.tileSphere) === true;
+      if (this.wantsGlobalCasterDetail(tile, this.tileSphere)
+        || (inWindow && tile.geometricError > this.solarShadow!.localCasterErrorMeters)) {
         target.error = target.inView ? Math.max(target.error, tiles.errorTarget + 1) : tiles.errorTarget + 1;
         target.inView = true;
+      } else if (inWindow && !target.inView) {
+        target.inView = true;
+        target.error = 0;
       }
     };
 
@@ -127,7 +152,8 @@ export class DskVisualTiles {
         .replaceAll('%7B', '{').replaceAll('%7D', '}'),
       levels: layer.maxLevel + 1,
       latitudeConvention: 'planetocentric' as const,
-      opacity: layerOpacity(layer.id),
+      opacity: layerState(layer.id)?.opacity.value ?? 1,
+      interpolation: layerState(layer.id)?.info.interpolation,
     }));
     const innerRadiusKm = (config.interiorRadiusMeters ?? 0) / 1000;
     const imageryRadiusKm = config.outerRadiusMeters === undefined ? outerRadiusKm : config.outerRadiusMeters / 1000;
@@ -192,10 +218,10 @@ export class DskVisualTiles {
         material.metalness = 0;
         material.onBeforeCompile = shader => {
           this.applyDisplay(shader);
-          if (this.baseMap) injectDskBaseMap(shader, this.fallbackOpacity, { meshToBody, texture: this.fallbackMap });
+          if (this.baseMap) injectDskBaseMap(shader, this.fallbackOpacity, this.baseMap.nearest, { meshToBody, texture: this.fallbackMap });
           this.solarShadow?.inject(shader, meshToBody, tileId);
         };
-        material.customProgramCacheKey = () => `dsk_visual/${!!this.baseMap}/${!!this.solarShadow}`;
+        material.customProgramCacheKey = () => `dsk_visual/${!!this.baseMap}/${!!this.solarShadow}/${!!this.config.photometry}`;
         this.imagery?.bindRadialMaterial(material, meshToBody);
       });
       if (!renderable) return;
@@ -214,9 +240,10 @@ export class DskVisualTiles {
       });
       this.models.delete(tile);
       this.tileCasters.delete(tile);
-      if (this.shadowCut.includes(tile)) {
-        this.shadowCut = [];
-        this.shadowCasters = null;
+      for (const cut of [this.shadowCut, this.localShadowCut]) {
+        if (!cut.tiles.includes(tile)) continue;
+        cut.tiles = [];
+        cut.casters = null;
       }
       this.standbys.get(tile)?.removeFromParent();
       this.standbys.delete(tile);
@@ -272,37 +299,79 @@ export class DskVisualTiles {
   }
 
   private wantsGlobalCasterDetail(tile: Tile, sphere: THREE.Sphere): boolean {
-    // Establish an independent off-screen caster cut on the Sun-facing side.
-    // At finer scales, match the committed receiver branches and include their
-    // off-screen siblings before replacing any parent.
     return this.shadowDirection !== null && tile.geometricError > 1.8
       && sphere.center.dot(this.shadowDirection) + sphere.radius > 0;
   }
 
-  private commitShadowCut(): void {
+  private commitShadowCut(local: boolean): void {
+    const previous = local ? this.localShadowCut : this.shadowCut;
     const cut: Tile[] = [];
     const root = this.tiles.root;
+    let complete = true;
     if (this.shadowDirection && root && this.tileCasters.has(root)) {
-      const receiverAncestors = new Set<Tile>();
-      for (const tile of this.committed) {
-        for (let parent = tile.parent; parent && !receiverAncestors.has(parent); parent = parent.parent) {
-          receiverAncestors.add(parent);
-        }
-      }
-      const receivers = new Set(this.committed);
       const visit = (tile: Tile) => {
         (tile as TileWithBounds).engineData.boundingVolume.getSphere(this.tileSphere);
-        if (tile.children?.length && tile.children.every(child => this.tileCasters.has(child))
-          && (receiverAncestors.has(tile) || (!receivers.has(tile) && this.wantsGlobalCasterDetail(tile, this.tileSphere)))) {
-          for (const child of tile.children) visit(child);
-        } else cut.push(tile);
+        const children = local ? tile.children?.filter(child => {
+          // The packed boxes describe all source triangles before simplification.
+          // A sibling outside the padded light window cannot contribute.
+          return !child.boundingVolume.box || this.solarShadow!.intersectsLocalWindow(child.boundingVolume.box, this.tileSphere);
+        }) : tile.children;
+        const refine = !!children?.length &&
+          (local ? tile.geometricError > this.solarShadow!.localCasterErrorMeters : this.wantsGlobalCasterDetail(tile, this.tileSphere));
+        if (refine && children.every(child => this.tileCasters.has(child))) {
+          for (const child of children) visit(child);
+        } else {
+          complete &&= !refine;
+          cut.push(tile);
+        }
       };
-      visit(root);
+      // A missing local window must not draw a full-body duplicate.
+      if (!local || this.solarShadow?.hasLocalWindow) visit(root);
       for (const tile of cut) this.tiles.lruCache.markUsed(tile);
     }
-    if (cut.length === this.shadowCut.length && cut.every((tile, index) => tile === this.shadowCut[index])) return;
-    this.shadowCut = cut;
-    this.shadowCasters = cut.length ? cut.flatMap(tile => this.tileCasters.get(tile)!) : null;
+    if (local && !complete) {
+      for (const tile of previous.tiles) this.tiles.lruCache.markUsed(tile);
+      previous.casters = null;
+      return;
+    }
+    if (cut.length === previous.tiles.length && cut.every((tile, index) => tile === previous.tiles[index]) && previous.casters) return;
+    previous.tiles = cut;
+    previous.casters = cut.length ? cut.flatMap(tile => this.tileCasters.get(tile)!) : null;
+  }
+
+  /** Use the in-view surface pivot or the center ray against the stable root. */
+  private placeShadowReceiver(cameraTarget?: THREE.Vector3): number {
+    const radius = this.config.outerRadiusMeters;
+    const root = this.tiles.root;
+    this.shadowReceiver.copy(this.eye);
+    if (!radius || !root || this.eye.length() > radius * 1.22) return 0;
+    const ray = this.shadowViewRay;
+    ray.origin.copy(this.eye);
+    ray.direction.set(0, 0, -1).transformDirection(this.bodyFromView);
+    if (cameraTarget) {
+      this.shadowReceiver.copy(cameraTarget).applyMatrix4(this.worldToBody);
+      const r = this.shadowReceiver.length();
+      const distance = this.eye.distanceTo(this.shadowReceiver);
+      if (r > (this.config.interiorRadiusMeters ?? radius * 0.7) && r < radius && distance < radius * 0.5
+        && this.eyeToTile.subVectors(this.shadowReceiver, this.eye).dot(ray.direction) >= 0.95 * distance) return distance;
+    }
+    let distance = Infinity;
+    this.models.get(root)?.traverse(mesh => {
+      if (!isMesh(mesh)) return;
+      const nav = this.navigationMeshes.get(mesh);
+      if (!nav) return;
+      this.shadowMeshRay.copy(ray).applyMatrix4(nav.bodyToMesh);
+      if (!this.shadowMeshRay.intersectsBox(nav.bounds)) return;
+      nav.tree ??= new MeshBVH(mesh.geometry, { indirect: true });
+      const hit = nav.tree.raycastFirst(this.shadowMeshRay, THREE.DoubleSide);
+      if (hit) distance = Math.min(distance, hit.point.applyMatrix4(nav.meshToBody).distanceTo(this.eye));
+    });
+    if (!Number.isFinite(distance) || distance > radius * 0.5) {
+      this.shadowReceiver.copy(this.eye);
+      return Math.max(0, this.eye.length() - radius * 0.85);
+    }
+    ray.at(distance, this.shadowReceiver);
+    return distance;
   }
 
   navigationRadiusKm(rayKm: THREE.Ray): number | null {
@@ -327,14 +396,12 @@ export class DskVisualTiles {
   }
 
   private collectCover(tile: Tile): boolean {
-    if (this.tiles.visibleTiles.has(tile) && this.models.has(tile)) {
-      this.committed.push(tile);
-      return true;
-    }
+    this.measureTile(tile, this.viewError);
+    const refine = this.viewError.error > this.tiles.errorTarget;
     const start = this.committed.length;
-    if (this.candidateBranches.has(tile) && tile.children?.every(child => {
-      // Use the unmodified 3D Tiles visibility test for the coverage proof.
-      // Horizon optimisation can reduce requests but cannot certify coverage.
+    if (refine && tile.children?.length && tile.children.every(child => {
+      // Shadow demand only supplies geometry. The camera's original
+      // screen error and visibility decide what enters the visual cut.
       if (!(child as Partial<TileWithBounds>).engineData?.boundingVolume) return false;
       this.measureTile(child, this.viewError);
       return !this.viewError.inView || this.collectCover(child);
@@ -350,12 +417,6 @@ export class DskVisualTiles {
     this.committed.length = 0;
     if (root && this.models.has(root)) {
       lruCache.markUsed(root);
-      this.candidateBranches.clear();
-      for (const tile of visibleTiles) {
-        for (let parent = tile.parent; parent && !this.candidateBranches.has(parent); parent = parent.parent) {
-          this.candidateBranches.add(parent);
-        }
-      }
       this.collectCover(root);
     }
     // Commit either a parent or its complete visible child cover. Loaded
@@ -386,7 +447,8 @@ export class DskVisualTiles {
     return this.committed.length > 0;
   }
 
-  update(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, bodyRadius: number, shadowDirection: THREE.Vector3 | null): boolean {
+  update(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, bodyRadius: number, shadowDirection: THREE.Vector3 | null,
+    shadowQuality: 'off' | SolarShadowQuality, cameraTarget?: THREE.Vector3): boolean {
     const now = performance.now();
     const elapsed = now - this.lastActiveAt;
     const continuous = this.active && elapsed > 0 && elapsed < 150;
@@ -397,8 +459,12 @@ export class DskVisualTiles {
     this.shadowDirection = shadowDirection;
     this.tiles.loadSiblings = shadowDirection !== null;
     this.asIs.centerView.value.copy(center).applyMatrix4(camera.matrixWorldInverse);
-    this.bodyFromView.copy(this.tiles.group.matrixWorld).invert().multiply(camera.matrixWorld);
+    this.worldToBody.copy(this.tiles.group.matrixWorld).invert();
+    this.bodyFromView.multiplyMatrices(this.worldToBody, camera.matrixWorld);
     this.eye.setFromMatrixPosition(this.bodyFromView);
+    const localSun = this.localShadows ? shadowDirection : null;
+    this.solarShadow?.prepareLocal(this.eye, this.shadowReceiver, localSun, shadowQuality, renderer.capabilities.maxTextureSize,
+      localSun ? this.placeShadowReceiver(cameraTarget) : 0);
     this.rotation.setFromRotationMatrix(this.rotationMatrix.extractRotation(this.bodyFromView));
     // During fast navigation, spend raster work first on broader coverage.
     // Cached fine pages remain usable and the ordinary target resumes at rest.
@@ -415,10 +481,11 @@ export class DskVisualTiles {
     this.tiles.setCamera(this.camera);
     renderer.getDrawingBufferSize(this.viewport);
     this.tiles.setResolution(this.camera, this.viewport.x, this.viewport.y);
-    for (const tile of [...this.committed, ...this.shadowCut]) if (tile !== this.tiles.root) this.tiles.lruCache.markUnused(tile);
+    for (const tile of [...this.committed, ...this.shadowCut.tiles, ...this.localShadowCut.tiles]) if (tile !== this.tiles.root) this.tiles.lruCache.markUnused(tile);
     this.tiles.update();
     const covered = this.commitCover();
-    this.commitShadowCut();
+    this.commitShadowCut(false);
+    this.commitShadowCut(true);
     const pixelAngle = 2 / (this.viewport.y * this.camera.projectionMatrix.elements[5]);
     this.imagery?.update(this.camera, this.tiles.group.matrixWorld, pixelAngle, renderer, true, now < this.movingUntil ? 5 / 3 : 1);
     const stats = this.imagery?.stats;
@@ -436,8 +503,9 @@ export class DskVisualTiles {
     this.imagery?.removeRadialMaterial(material);
   }
 
-  applyDisplay(shader: Parameters<typeof injectAsIsDisplayIntoShader>[0]): void {
+  applyDisplay(shader: Parameters<typeof injectAirlessPhotometry>[0]): void {
     injectAsIsDisplayIntoShader(shader, this.asIs);
+    if (this.config.photometry) injectAirlessPhotometry(shader, this.config.photometry, this.photometryActive);
   }
 
   suspend(): void {
@@ -450,8 +518,12 @@ export class DskVisualTiles {
   get committedTiles(): number { return this.committed.length; }
   get suspendedAt(): number | null { return this.active ? null : this.lastActiveAt; }
 
-  setLighting(mode: LightingMode, imagery: ImageryLightingMode): void {
+  setLighting(mode: LightingMode, imagery: ImageryLightingMode, bakedSource: boolean): void {
     this.asIs.nightFloor.value = LIGHTING_MODES[mode].bakedNightFloor;
+    this.photometryActive.value = mode === 'natural' && !bakedSource;
+    // Acquisition-lit photography uses the baked day-side image. Its
+    // uncovered relief keeps the ordinary global shadow approximation.
+    this.localShadows = !bakedSource || imagery === 'simulated';
     if (this.imagery) {
       this.imagery.lightingMode = mode;
       this.imagery.imageryLightingMode = imagery;
@@ -464,6 +536,10 @@ export class DskVisualTiles {
 
   info(id: string) {
     return this.imagery?.imageryLayers.find(layer => layer.id === id);
+  }
+
+  setLayerInterpolation(id: string, interpolation: ImageryInterpolation): void {
+    this.imagery?.setLayerInterpolation(id, interpolation);
   }
 
   dispose(): void {

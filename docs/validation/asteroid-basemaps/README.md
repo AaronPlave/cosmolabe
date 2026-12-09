@@ -145,11 +145,27 @@ retrying. The visual root and page requests can start independently. Both
 meshes share the selected basemap's registered pages during refinement.
 When every page for that source is unavailable the two meshes draw relief.
 
-The 3.15M-plate physical DSK is about 108 MiB uncompressed before building
-a CPU BVH. A future proximity query could load validated physical subsets
-with `SurfaceQueryLoader` and would need an independent coverage index and
-a conservative bound for the nearest hit. The synchronous probe uses the
-pinned 196k-plate source.
+The detailed mesh query is asynchronous. It walks the published v21 bounds
+without camera input, reads only the necessary finest tiles, and builds
+worker BVHs. The worker uses a 32 MiB estimated BVH budget and allows
+four concurrent queries. Rendering and queries share pending downloads
+and a 12 MiB compressed byte cache keyed by immutable asset URL.
+Cancellation abandons the query and leaves shared reads available to other
+consumers. Finite nearest-hit and sorted multi-hit queries distinguish a
+miss from an asset error, an unachievable mesh tolerance, or a budget limit.
+Representation error is about 8.8 mm relative to the source triangles.
+A nearly tangent ray can incur a larger intercept-distance change. The
+bound says nothing about the scientific uncertainty of OLA or registration.
+
+Point Probe offers the v21 radial-intercept query and the exact pinned
+196k-plate mission DSK. The reported intercept is measured from Bennu's
+center. Bennu has no altitude datum for the probed mesh. A negative
+camera reference height means the camera lies inside the selected
+reference figure. Existing synchronous picks, measurements, instrument
+intersections, and frame-owned navigation continue to use their existing
+native or rendered geometry contracts. In particular, the radial camera
+guard is an interactive constraint and the published instrument poses
+keep their archived geometry and time semantics.
 
 The browser test reads geometry coverage and shader residency separately
 over interior silhouette pixels on rapid turns and when all non-root GLBs
@@ -220,8 +236,7 @@ shareable pose.
 Bennu uses a whole-body Sun-aligned orthographic shadow map with a coherent
 cut from the registered OLA v21 hierarchy. The root covers missing
 branches until every sibling in a replacement is resident. The traversal
-also requests coarse Sun-facing off-screen casters and reuses off-screen
-siblings near refined receivers. The depth map stores the caster tile
+also requests coarse Sun-facing off-screen casters. The depth map stores the caster tile
 and its simplification estimate so a different LOD has to clear that
 uncertainty before it can shadow a receiver. Same-tile samples use the
 receiver-plane bias. Medium spans 600 m with 2,048 texels, for 29 cm map
@@ -245,29 +260,131 @@ shadows Off. At night, the interior sphere covered every deep-night
 sample, including all 784 sampled pixels in the close view. The synthetic
 detached caster still agreed on all 14,400 samples. Close relief below
 the map resolution and near the limb can still differ from source rays.
-Among 3,721 sampled pixels, the v21 caster reduced false shadows from
-328 to 14 and missed shadows from 28 to 16. The Medium pass used between
-56 and 140 caster tiles. On Apple M4 Max, per-pose median warmed GPU
-times ranged from 0.26 to 1.24 ms and median CPU submission ranged
-from 0.1 to 0.2 ms. The Medium depth and metadata targets use about 32 MiB.
+Among 3,720 sampled pixels, the reviewed renderer reduced false shadows
+from 321 with v20 casters to 12 with v21. Missed shadows fell from 30
+to 14. The Medium global depth and metadata targets use about 32 MiB.
 
-The physical query qualification uses the same packed hierarchy without
-a camera. An offline prototype traverses candidate bounds front to back
-and builds CPU BVHs only for intersected source leaves. The 128 sampled
-radial rays needed a maximum of three new leaves (185 kB compressed)
-and differed from the full original v21 mesh by 1.1 mm median, 3.5 mm
-p95, and 6.7 mm maximum in intercept distance. These are sampled
-quantization effects. Qualification still needs grazing and arbitrary
-finite-interval rays, source uncertainty, and a bounded, shared async
-cache before this can supply scientific queries. The native mission DSK
-continues to own those queries, including the archived Rosetta
-workflows. Rendering and solar visibility already use the v21 product.
+### Close shadows and pixel interpolation
+
+The close shadow pass adds a body-fixed, texel-aligned light-space window
+over the global map. The surface pivot or the camera's center ray
+against the closed root positions the window. The anchor has a guard
+band and the width changes in discrete steps. A local replacement publishes after its intersecting
+children are available. The query volume extends upstream to the edge of
+the body, including terrain outside the camera view. Camera screen error
+selects the receiver cut. The shadow map filters four depth comparisons
+subtexel, with each comparison using the caster ID and error from the
+same texel. Those metadata values remain discrete.
+
+Low, Medium and High use up to 10, 40 and 64 MiB for the two attachments
+combined, excluding geometry. With a 48 m local window, Medium samples
+at 4.7 cm. Acquisition-lit photography uses the global approximation
+for uncovered relief. Simulated photography, albedo and neutral relief
+can use the close map. Off releases the targets and retains the interior
+occlusion test.
+
+The recording-based test uses a repeatable oblique pose, in
+`IAU_BENNU` kilometres. At 2000-01-01 12:48:43 UTC its eye is
+`[0.110790512, 0.178481858, -0.129918008]` and it looks at
+`[0.086372898, 0.182475928, -0.125662636]` with up
+`[0.226082397, 0.477633566, 0.848971688]`. The recording gives
+location and range. These coordinates reconstruct a nearby pose.
+The comparison varies the clock to find a mixture of illuminated and
+shadowed samples around the probe direction, then evaluates the same
+784 source surface positions during camera motion and Sun motion.
+
+With the settled 48 m Medium window and fixed Sun, small camera moves
+changed zero classifications and did not redraw the local map. Over
+the two-minute Sun sweep, local visibility had 357 unexpected flips
+against 948 for the separate global-only output. The p95 distance to
+a reference position on the matching side was 0.48 m for local
+disagreements and 0.59 m for global-only. Direct jumps across the
+local-window range and quality changes still switched some classifications.
+This replay isolates body-fixed samples under controlled motion. It is
+an approximation of the supplied recording.
+
+The warmed local Medium pass had a 0.21 ms median GPU timer result on
+Apple M4 Max at the oblique test pose. The Low, Medium and High
+allocation checks reached their stated budgets. Simulating a 512
+texture-size ceiling capped combined allocations at 4 MiB. The DPR 2
+photo route also passed its 12 MiB page-pressure checks with zero
+geometry and imagery requests during each hold, including 60× playback.
+The imagery pager's measured update time at the route checkpoints was
+0.2–0.7 ms, so no GPU feedback path was added.
+
+Smooth and Nearest are selectable for each basemap before the pager
+exists. The preference survives source switches, pager recreation and
+scene reload, and viewer snapshots replay it. The Chromium stripe test
+measured 6,391 interpolated pixels with Smooth and zero with Nearest in
+the 80×80 crop for each source. Switching the control issued zero raster
+requests.
+
+Bennu's Normal albedo and Neutral relief use the published panchromatic
+ROLO coefficients and normalized Lommel–Seeliger disk response in Natural
+lighting. The source fit excluded incidence and emission angles above
+82° and the 130° phase data. The display bounds the response outside
+the fitted ranges. The 8-bit display stretch supports relative angular
+photometry. It does not preserve absolute rendered I/F.
+Simulated acquisition photography keeps its separate approximate
+relighting. [Golish et al., Table 3](https://doi.org/10.1016/j.icarus.2020.113724)
+[USGS 8-bit source and stretch](https://astrogeology.usgs.gov/search/map/bennu_osiris_rex_ocams_global_albedo_mosaic_6_25cm)
+
+The Chromium worker matched intersection counts for 96 finite rays
+against the original v21 triangles, including misses, grazing rays and
+multi-hit rays. In the sampled radial, oblique and grazing classes the
+p95 intercept differences were 2.6, 4.3 and 7.1 mm, with a 20.2 mm
+maximum in the grazing class.
+
+### Native product and compact texture audit
+
+The PDS archive lists 800 native 5 cm DTMs and 200 native 20 cm DTMs.
+The OBJ labels give center-of-mass Cartesian kilometres. Four inspected
+FITS products contained finite Cartesian coordinates and over 99.98%
+of grid cells recorded contributing shots. On three source OBJs near
+the recording site, 8,192 radial samples per tile produced 0.28–0.33 m
+p95 difference from the closed global v21 mesh and up to 5.69 m.
+One 20 cm/5 cm pair agreed to 5.6 cm p95 in the sampled overlap, with
+a 3.16 m maximum. The two 20 cm OBJs disagreed by 13.3 cm p95 and
+6.18 m maximum. Radial discrepancies can grow at overhangs when the
+first intersection switches facets. A clipped replacement would need
+explicit boundary ownership, transition geometry and a watertightness
+check before it could safely replace a closed renderer or query branch.
+Run `node scripts/audit-bennu-dtm.mjs ORIGINAL_V21.glb LOCAL_DTM.obj …`
+with the files in the PDS collection.
+[PDS tilesets](https://sbnarchive.psi.edu/pds4/orex/orex.altimetry/data_derived_altimetry_lidar_tileset_models/global_tileset_models/)
+
+A six-site overlap check used 24 m windows resampled to 25 cm. Undoing
+the documented PolyCam display stretch for unclipped samples and
+searching offsets within two metres per axis found best sample correlations of
+0.22–0.72 and shifts that varied by site, from 0.5 to 2.7 m in magnitude.
+MapCam was roughly 9.5× the inverse-stretched values in those windows.
+This comparison does not identify the gain as a spectral conversion or
+validate a common control net. The calibrated Float32 PolyCam product
+was listed, but this endpoint returned HTTP 200 to the range probe for
+the 1.26 GB object, so the overlap check used the documented quantized
+stretch instead. OLA FITS plane 11 is a relative average of facet
+returns, and OLA L2A requires pulse range and angle screening before
+use as 1064 nm reflectance. Neither substitutes for calibrated
+panchromatic polar data. The albedo holes continue to draw neutral
+relief. [Calibrated PolyCam archive](https://sbnarchive.psi.edu/pds4/orex/orex.image_processing_v1.0/data_albedo/)
+[OLA SIS](https://sbnarchive.psi.edu/pds4/orex/orex.ola/document/ola_sis_7.0.pdf)
+[Altimetry SIS](https://sbnarchive.psi.edu/pds4/orex/orex.altimetry/document/altimetry_sis.pdf)
+
+Direct typed-array RG8 uploads avoided the staging framebuffer error
+in a detached 48-page trial on Apple M4 Max. The array used 8.5 MiB
+versus 17 MiB for RGBA8. Uploading the same pages took 71 ms cold
+and 25 ms warm for RG8, compared with 27 ms cold and 26 ms warm for
+RGBA8, excluding image decode and canvas readback. The tested source
+pages also included 31,374 non-gray valid pixels with up to 18 levels
+of channel difference. A luminance-plus-coverage format would discard
+those differences, so the renderer keeps RGBA8.
 
 ```sh
 ASTEROID_INTERACTIVE=1 ASTEROID_DPR=2 ASTEROID_BUDGET_MB=12 ASTEROID_PIVOT=1 ASTEROID_VALIDATE_TRACE=1 ASTEROID_TRACE=/tmp/bennu-interactive.json CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ASTEROID_REPORTED_VIEW=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ASTEROID_STATIONARY=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
-ASTEROID_SHADOW=1 ASTEROID_V21_QUERY=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+ASTEROID_SHADOW=1 ASTEROID_V21_QUERY=1 ASTEROID_SHADOW_TEMPORAL=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+ASTEROID_INTERPOLATION=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
 ```
 
 ## Reproduction

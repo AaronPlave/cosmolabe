@@ -1,4 +1,4 @@
-import type { BodyMesh, SensorFrustumMode } from '@cosmolabe/three';
+import type { BodyMesh, ImageryInterpolation, SensorFrustumMode } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
  * Layout & display settings persistence via localStorage.
@@ -19,6 +19,7 @@ export interface ViewerPrefs {
   /** Terrain-cast solar shadows (#205): the viewer's choice. `null` follows each catalog (off unless it sets `solarShadows`). */
   terrainShadowMode: 'off' | 'low' | 'medium' | 'high' | null;
   surfaceBasemaps: Record<string, string | null>;
+  surfaceInterpolation: Record<string, Record<string, ImageryInterpolation>>;
   fov: number;
 }
 
@@ -34,6 +35,7 @@ const DEFAULTS: ViewerPrefs = {
   lightingMode: 'natural',
   terrainShadowMode: null,
   surfaceBasemaps: {},
+  surfaceInterpolation: {},
   fov: 60,
 };
 
