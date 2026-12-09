@@ -834,6 +834,29 @@ async function closeShadowSequence(page, source) {
       await page.waitForFunction(bytes => window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes === bytes * 2 ** 20, budget[mode]);
       series.quality.push(await observe());
     }
+    // Withhold a replacement cut and advance the Sun during a re-anchor.
+    // The last complete window must keep drawing while its guard covers the light motion.
+    const pending = await page.evaluate(() => {
+      const viewer = window.renderer, body = viewer.getBodyMesh('Bennu');
+      const shadow = body.dskSolarShadow, renderer = viewer.renderer, sun = body.dskSun.clone();
+      const cut = body.dskTiles.shadowCasters;
+      const eye = body.dskTiles.eye.clone(), receiver = body.dskTiles.shadowReceiver.clone();
+      receiver.addScaledVector(shadow.lightRight, shadow.stats.localWidthMeters * 0.35);
+      const axis = shadow.lightUp.clone();
+      const before = shadow.stats.localRenders;
+      sun.applyAxisAngle(axis, 0.001);
+      shadow.prepareLocal(eye, receiver, sun, 'medium', renderer.capabilities.maxTextureSize, 30);
+      shadow.update(renderer, sun, cut, 'medium', null);
+      const close = shadow.stats;
+      sun.applyAxisAngle(axis, 0.1);
+      shadow.prepareLocal(eye, receiver, sun, 'medium', renderer.capabilities.maxTextureSize, 30);
+      shadow.update(renderer, sun, cut, 'medium', null);
+      const far = shadow.stats;
+      viewer.renderFrame();
+      return { before, close, far };
+    });
+    assert.ok(pending.close.localReady && pending.close.localRenders === pending.before + 1, JSON.stringify(pending));
+    assert.ok(!pending.far.localReady && pending.far.localRenders === pending.close.localRenders, JSON.stringify(pending));
     localGpuMs = await reader.evaluate(value => value.timing());
     textureLimit = await page.evaluate(() => {
       const caps = window.renderer.renderer.capabilities;

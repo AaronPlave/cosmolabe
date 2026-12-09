@@ -32,6 +32,32 @@ function shadowMap(prefix: string, radius: number) {
 }
 type ShadowMap = ReturnType<typeof shadowMap>;
 
+class LocalShadowCoverage {
+  readonly anchor = new THREE.Vector3();
+  readonly right = new THREE.Vector3();
+  readonly up = new THREE.Vector3();
+  readonly sun = new THREE.Vector3();
+  halfWidth = 0;
+  size = 0;
+
+  copy(other: LocalShadowCoverage): void {
+    this.anchor.copy(other.anchor);
+    this.right.copy(other.right);
+    this.up.copy(other.up);
+    this.sun.copy(other.sun);
+    this.halfWidth = other.halfWidth;
+    this.size = other.size;
+  }
+
+  drift(right: THREE.Vector3, up: THREE.Vector3, sun: THREE.Vector3, radius: number): number {
+    // Both the receiver anchor and any caster are within the outer body envelope.
+    return 2 * radius * Math.sqrt(Math.max(this.right.distanceToSquared(right),
+      this.up.distanceToSquared(up), this.sun.distanceToSquared(sun)));
+  }
+
+  get guard(): number { return this.halfWidth * 0.25; }
+}
+
 /** Body-fixed directional visibility with a close light-space window and an interior fallback. */
 export class IrregularSolarShadow {
   private readonly global: ShadowMap;
@@ -44,13 +70,13 @@ export class IrregularSolarShadow {
   });
   private readonly lightUp = new THREE.Vector3(0, 1, 0);
   private readonly lightRight = new THREE.Vector3();
-  private readonly lightSun = new THREE.Vector3();
   private readonly anchor = new THREE.Vector3();
   private readonly projected = new THREE.Vector2();
-  private readonly localBounds = new THREE.Vector2();
+  private readonly projectedAnchor = new THREE.Vector2();
+  private readonly desiredCoverage = new LocalShadowCoverage();
+  private readonly committedCoverage = new LocalShadowCoverage();
   private localSize = 0;
   private localHalfWidth = 0;
-  private localCasterFloor = 0;
   private renderedHalfWidth = 0;
   private readonly uniforms = {
     irregularShadowSun: { value: new THREE.Vector3() },
@@ -58,6 +84,7 @@ export class IrregularSolarShadow {
     irregularShadowDepthSpan: { value: 0 },
     irregularLocalDepthLimit: { value: 0 },
     irregularLocalStrength: { value: 0 },
+    irregularLocalFreshness: { value: 0 },
     irregularShadowDebug: { value: 0 },
   };
   renders = 0;
@@ -77,7 +104,7 @@ export class IrregularSolarShadow {
   get ready(): boolean { return this.global.enabled.value; }
   get stats() {
     return { globalRenders: this.renders, localRenders: this.localRenders, renderMs: this.renderMs,
-      localWidthMeters: this.localHalfWidth * 2, localReady: this.local.enabled.value,
+      localWidthMeters: this.localHalfWidth * 2, localReady: this.local.enabled.value && this.uniforms.irregularLocalFreshness.value > 0,
       localTexelMeters: this.localHalfWidth * 2 / (this.localSize || 1),
       bytes: 8 * ((this.global.target?.width ?? 0) ** 2 + (this.local.target?.width ?? 0) ** 2) };
   }
@@ -103,7 +130,6 @@ export class IrregularSolarShadow {
     }
     this.lightUp.normalize();
     this.lightRight.crossVectors(this.lightUp, sun).normalize();
-    this.lightSun.copy(sun);
   }
 
   prepareLocal(eyeMeters: THREE.Vector3, receiver: THREE.Vector3, sun: THREE.Vector3 | null, quality: 'off' | SolarShadowQuality,
@@ -125,18 +151,24 @@ export class IrregularSolarShadow {
     while (halfWidth * 1.45 < ideal) halfWidth *= 2;
     while (halfWidth > minimum && ideal <= halfWidth * 0.68) halfWidth /= 2;
     const size = Math.min(sizes[quality][1], maxTextureSize);
-    const texel = 2 * halfWidth / size;
     this.projected.set(receiver.dot(this.lightRight), receiver.dot(this.lightUp));
-    this.localBounds.set(this.anchor.dot(this.lightRight), this.anchor.dot(this.lightUp));
+    this.projectedAnchor.set(this.anchor.dot(this.lightRight), this.anchor.dot(this.lightUp));
     if (halfWidth !== this.localHalfWidth || size !== this.localSize
-      || this.localBounds.distanceTo(this.projected) > halfWidth * 0.28) {
+      || this.projectedAnchor.distanceTo(this.projected) > halfWidth * 0.28) {
       this.anchor.copy(receiver);
     }
-    this.localBounds.set(Math.round(this.anchor.dot(this.lightRight) / texel) * texel,
-      Math.round(this.anchor.dot(this.lightUp) / texel) * texel);
     this.localHalfWidth = halfWidth;
     this.localSize = size;
-    this.localCasterFloor = this.anchor.dot(sun) - halfWidth * 1.5;
+    const coverage = this.desiredCoverage;
+    if (!coverage.anchor.equals(this.anchor) || coverage.halfWidth !== halfWidth || coverage.size !== size
+      || coverage.drift(this.lightRight, this.lightUp, sun, this.radiusMeters) > coverage.guard * 0.5) {
+      coverage.anchor.copy(this.anchor);
+      coverage.right.copy(this.lightRight);
+      coverage.up.copy(this.lightUp);
+      coverage.sun.copy(sun);
+      coverage.halfWidth = halfWidth;
+      coverage.size = size;
+    }
   }
 
   get localCasterErrorMeters(): number { return Math.max(0.011, this.localHalfWidth / this.localSize); }
@@ -145,11 +177,12 @@ export class IrregularSolarShadow {
     if (!this.localSize) return false;
     // Includes the entire light-space column, including far upstream terrain
     // outside the view frustum and casters across a grazing limb.
-    const pad = 0.02 + 4 * this.localHalfWidth / this.localSize;
-    const reachesFloor = (center: number, extent: number) => center + extent + pad >= this.localCasterFloor;
-    if (!box) return reachesFloor(sphere.center.dot(this.lightSun), sphere.radius)
-      && Math.abs(sphere.center.dot(this.lightRight) - this.localBounds.x) <= this.localHalfWidth + sphere.radius + pad
-      && Math.abs(sphere.center.dot(this.lightUp) - this.localBounds.y) <= this.localHalfWidth + sphere.radius + pad;
+    const { anchor, right, up, sun, halfWidth, size, guard } = this.desiredCoverage;
+    const pad = guard + 0.02 + 4 * halfWidth / size;
+    const reachesFloor = (center: number, extent: number) => center + extent + pad >= anchor.dot(sun) - halfWidth * 1.5;
+    if (!box) return reachesFloor(sphere.center.dot(sun), sphere.radius)
+      && Math.abs(sphere.center.dot(right) - anchor.dot(right)) <= halfWidth + sphere.radius + pad
+      && Math.abs(sphere.center.dot(up) - anchor.dot(up)) <= halfWidth + sphere.radius + pad;
     const project = (axis: THREE.Vector3, test: (center: number, extent: number) => boolean) => {
       const d = box[0] * axis.x + box[1] * axis.y + box[2] * axis.z;
       const span = Math.abs(box[3] * axis.x + box[4] * axis.y + box[5] * axis.z)
@@ -157,9 +190,9 @@ export class IrregularSolarShadow {
         + Math.abs(box[9] * axis.x + box[10] * axis.y + box[11] * axis.z);
       return test(d, span);
     };
-    return project(this.lightSun, reachesFloor)
-      && project(this.lightRight, (center, extent) => Math.abs(center - this.localBounds.x) <= this.localHalfWidth + extent + pad)
-      && project(this.lightUp, (center, extent) => Math.abs(center - this.localBounds.y) <= this.localHalfWidth + extent + pad);
+    return project(sun, reachesFloor)
+      && project(right, (center, extent) => Math.abs(center - anchor.dot(right)) <= halfWidth + extent + pad)
+      && project(up, (center, extent) => Math.abs(center - anchor.dot(up)) <= halfWidth + extent + pad);
   }
 
   update(renderer: THREE.WebGLRenderer, sun: THREE.Vector3, casters: readonly IrregularShadowCaster[] | null,
@@ -175,19 +208,30 @@ export class IrregularSolarShadow {
     } else this.global.enabled.value = false;
     if (!this.localSize) {
       this.releaseMap(this.local);
-    } else if (localCasters?.length) {
-      const resized = this.localHalfWidth !== this.renderedHalfWidth;
-      if (this.draw(this.local, renderer, sun, localCasters, this.localSize, this.localHalfWidth,
-        this.localBounds.x, this.localBounds.y, resized)) {
+      return;
+    }
+    const coverage = this.committedCoverage;
+    if (localCasters?.length) coverage.copy(this.desiredCoverage);
+    if (coverage.size > this.localSize) {
+      this.releaseMap(this.local);
+      return;
+    }
+    const castersForWindow = localCasters?.length ? localCasters : this.local.casters;
+    if (!castersForWindow?.length) return;
+    const drift = coverage.drift(this.lightRight, this.lightUp, sun, this.radiusMeters);
+    // Keep the committed window moving with the Sun while the next cut
+    // loads. Fade towards global only if light motion outruns its guard.
+    this.uniforms.irregularLocalFreshness.value = 1 - THREE.MathUtils.smoothstep(drift, coverage.guard * 0.6, coverage.guard);
+    if (drift <= coverage.guard) {
+      const { anchor, halfWidth, size } = coverage;
+      const texel = 2 * halfWidth / size;
+      const x = Math.round(anchor.dot(this.lightRight) / texel) * texel;
+      const y = Math.round(anchor.dot(this.lightUp) / texel) * texel;
+      if (this.draw(this.local, renderer, sun, castersForWindow, size, halfWidth, x, y, halfWidth !== this.renderedHalfWidth)) {
         this.localRenders++;
-        this.uniforms.irregularLocalDepthLimit.value = 0.5 - this.localCasterFloor / (2 * this.radiusMeters);
+        this.uniforms.irregularLocalDepthLimit.value = 0.5 - (anchor.dot(sun) - halfWidth * 1.5) / (2 * this.radiusMeters);
       }
-      this.renderedHalfWidth = this.localHalfWidth;
-    } else if (this.local.direction.distanceToSquared(sun) > (this.localHalfWidth / (this.radiusMeters * this.localSize)) ** 2
-      || this.local.target?.width !== this.localSize) {
-      // A committed window can still shade its original region while a
-      // newly requested window loads, provided the light has not moved.
-      this.local.enabled.value = false;
+      this.renderedHalfWidth = halfWidth;
     }
   }
 
@@ -284,6 +328,12 @@ if (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5) outgoingLight = ve
     map.metadata.value = null;
   }
 
+  invalidateLocalCasters(): void {
+    this.local.casters = null;
+    this.local.scene.clear();
+    this.local.enabled.value = false;
+  }
+
   release(): void {
     this.releaseMap(this.global);
     this.releaseMap(this.local);
@@ -313,6 +363,7 @@ uniform float irregularLocalBias;
 uniform bool irregularLocalEnabled;
 uniform float irregularLocalDepthLimit;
 uniform float irregularLocalStrength;
+uniform float irregularLocalFreshness;
 uniform float irregularShadowDebug;
 uniform float irregularShadowReceiver;
 uniform vec3 irregularShadowSun;
@@ -331,43 +382,56 @@ float irregularCompare(sampler2D depthMap, sampler2D casterMap, ivec2 pixel, flo
   return step(receiverDepth, casterDepth);
 }
 
-float irregularFilteredVisibility(sampler2D depthMap, sampler2D casterMap, vec3 p, float texel, float bias) {
-  // Interpolate depth comparisons. Each caster identity and error is read
-  // from the same texel as its depth and is never interpolated.
+vec2 irregularReceiverSlope(vec3 p) {
   vec3 dx = dFdx(p), dy = dFdy(p);
   float det = dx.x * dy.y - dx.y * dy.x;
-  vec2 slope = abs(det) > 1e-14
+  return abs(det) > 1e-14
     ? clamp(vec2(dx.z * dy.y - dy.z * dx.y, dx.x * dy.z - dy.x * dx.z) / det, -3.0, 3.0)
     : vec2(0.0);
+}
+
+float irregularFilteredVisibility(sampler2D depthMap, sampler2D casterMap, vec3 p, vec2 slope, float texel, float bias, bool closeMap) {
+  // Filter comparison results on a continuous grid. Each comparison uses
+  // the same texel for depth, caster identity and geometric error.
   if (any(lessThan(p, vec3(0.0))) || any(greaterThanEqual(p, vec3(1.0)))) return 1.0;
   vec2 grid = p.xy / texel - 0.5;
   vec2 f = fract(grid);
   ivec2 base = ivec2(floor(grid));
   ivec2 last = textureSize(depthMap, 0) - 1;
   float visibility = 0.0;
-  for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+  // A two-texel tent damps close-up shimmer as small rocks move across
+  // the light-space grid. Whole-body shadows keep their narrower filter.
+  int pad = closeMap ? 1 : 0;
+  float radius = float(1 + pad);
+  for (int y = -pad; y <= 1 + pad; y++) for (int x = -pad; x <= 1 + pad; x++) {
     ivec2 pixel = clamp(base + ivec2(x, y), ivec2(0), last);
     vec2 uv = (vec2(pixel) + 0.5) * texel;
-    vec2 w = mix(1.0 - f, f, vec2(float(x), float(y)));
+    vec2 w = (1.0 - abs(vec2(x, y) - f) / radius) / radius;
     visibility += w.x * w.y * irregularCompare(depthMap, casterMap, pixel, p.z + dot(slope, uv - p.xy) - bias);
   }
   return visibility;
 }
 
 float irregularSolarVisibility() {
+  vec4 position = vec4(vIrregularShadowPosition, 1.0);
+  vec3 p = (irregularShadowView * position).xyz * 0.5 + 0.5;
+  vec3 q = (irregularLocalView * position).xyz * 0.5 + 0.5;
+  // Derivatives must run before per-fragment coverage and occlusion branches.
+  vec2 globalSlope = irregularReceiverSlope(p);
+  vec2 localSlope = irregularReceiverSlope(q);
   float towardSun = dot(vIrregularShadowPosition, irregularShadowSun);
   vec3 closest = vIrregularShadowPosition - towardSun * irregularShadowSun;
   if (towardSun < 0.0 && dot(closest, closest) < irregularShadowInterior * irregularShadowInterior) return 0.0;
   if (irregularShadowReceiver < 0.0) return 1.0;
-  vec4 position = vec4(vIrregularShadowPosition, 1.0);
-  vec3 p = (irregularShadowView * position).xyz * 0.5 + 0.5;
-  vec3 q = (irregularLocalView * position).xyz * 0.5 + 0.5;
   float edge = min(min(q.x, q.y), min(1.0 - q.x, 1.0 - q.y));
   float weight = irregularLocalEnabled
-    ? irregularLocalStrength * smoothstep(0.015, 0.1, edge) * smoothstep(0.0, 0.005, irregularLocalDepthLimit - q.z) : 0.0;
-  float local = weight > 0.0 ? irregularFilteredVisibility(irregularLocalDepth, irregularLocalCaster, q, irregularLocalTexel, irregularLocalBias) : 1.0;
+    ? irregularLocalStrength * irregularLocalFreshness * smoothstep(0.015, 0.1, edge)
+      * smoothstep(0.0, 0.005, irregularLocalDepthLimit - q.z) : 0.0;
+  float local = weight > 0.0
+    ? irregularFilteredVisibility(irregularLocalDepth, irregularLocalCaster, q, localSlope, irregularLocalTexel, irregularLocalBias, true) : 1.0;
   if (weight >= 1.0) return local;
-  float global = irregularShadowEnabled ? irregularFilteredVisibility(irregularShadowDepth, irregularShadowCaster, p, irregularShadowTexel, irregularShadowBias) : 1.0;
+  float global = irregularShadowEnabled
+    ? irregularFilteredVisibility(irregularShadowDepth, irregularShadowCaster, p, globalSlope, irregularShadowTexel, irregularShadowBias, false) : 1.0;
   return mix(global, local, weight);
 }
 `;

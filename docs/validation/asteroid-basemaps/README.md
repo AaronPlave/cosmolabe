@@ -268,13 +268,15 @@ to 14. The Medium global depth and metadata targets use about 32 MiB.
 
 The close shadow pass adds a body-fixed, texel-aligned light-space window
 over the global map. The surface pivot or the camera's center ray
-against the closed root positions the window. The anchor has a guard
-band and the width changes in discrete steps. A local replacement publishes after its intersecting
-children are available. The query volume extends upstream to the edge of
-the body, including terrain outside the camera view. Camera screen error
-selects the receiver cut. The shadow map filters four depth comparisons
-subtexel, with each comparison using the caster ID and error from the
-same texel. Those metadata values remain discrete.
+against the closed root positions the window. The width changes in
+discrete steps. Each caster cut covers a padded light-space volume that
+extends upstream to the edge of the body. While a replacement loads, the
+last complete cut continues drawing for its original window as the Sun
+moves within that padding. It fades towards the global map if the Sun
+outruns the guard. Camera screen error selects the receiver cut. The
+local map uses a two-texel tent filter over depth comparisons to reduce
+shimmer. The global map keeps bilinear weighting. Each comparison uses
+the caster ID and error from the same depth texel.
 
 Low, Medium and High use up to 10, 40 and 64 MiB for the two attachments
 combined, excluding geometry. With a 48 m local window, Medium samples
@@ -302,6 +304,18 @@ disagreements and 0.59 m for global-only. Direct jumps across the
 local-window range and quality changes still switched some classifications.
 This replay isolates body-fixed samples under controlled motion. It is
 an approximation of the supplied recording.
+
+The December 9 recording used High shadows and changed the playback rate
+from 1 to 3,600 simulated seconds per second. In a separate High-shadow
+flyby at the reconstructed site, advancing the clock by one second per
+frame, the original local window dropped out in 20 of 75 frames as the
+replacement cut loaded. The guarded window stayed active in all 75. In
+the fixed-camera shadow mask, single-frame reversals of more than 24
+gray levels with neighboring frames within 16 levels fell from 7,906 to
+2,570 pixel events across the sampled crop. Sustained changes in light
+direction still move the shadows. The browser regression also withholds
+a replacement cut and checks the local map inside and outside its
+coverage guard.
 
 The warmed local Medium pass had a 0.21 ms median GPU timer result on
 Apple M4 Max at the oblique test pose. The Low, Medium and High

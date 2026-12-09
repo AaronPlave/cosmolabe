@@ -242,6 +242,7 @@ export class DskVisualTiles {
       this.tileCasters.delete(tile);
       for (const cut of [this.shadowCut, this.localShadowCut]) {
         if (!cut.tiles.includes(tile)) continue;
+        if (cut === this.localShadowCut) this.solarShadow?.invalidateLocalCasters();
         cut.tiles = [];
         cut.casters = null;
       }
