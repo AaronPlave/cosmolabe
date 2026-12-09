@@ -52,7 +52,7 @@ export type {
   CatalogJson, MissionActivity, MissionActivitySpec, MissionStateSource, MissionStateSink, MissionStateChannel, MissionStateChange,
   PositionConvention, AttitudeConvention, PositionSample, AttitudeSample, StateBatch, PositionBatch, AttitudeBatch, SuppliedBatch,
   SampleTime, SourceStatus, ChannelCoverage, CoverageInterval, StateAvailability, UnavailableReason, DataProvenance, HostData,
-  ExploratoryData, PluginData,
+  ExploratoryData, PluginData, ContactWindow,
 } from '@cosmolabe/core';
 export type {
   ViewerControl, ScriptEventMap, ScriptEventName, ScriptTime, ScriptActivity, ScriptActivityFilter, ScriptObjectState, ScriptAvailability,

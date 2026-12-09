@@ -56,7 +56,7 @@ try {
 
   writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><head><link rel="icon" href="data:,"></head><body><h1>Consumer</h1><div id="v" style="width:800px;height:500px"></div><script type="module" src="./main.ts"></script></body></html>');
   writeFileSync(path.join(dir, 'main.ts'), `
-import { mountCosmolabe, HostDataAdapter, type ImageryProvider, type MissionStateSource } from '@cosmolabe/viewer';
+import { mountCosmolabe, HostDataAdapter, type ImageryProvider, type MissionStateSource, type RendererPluginRegistration } from '@cosmolabe/viewer';
 
 const adapter = new HostDataAdapter('consumer');
 // A spacecraft parked 7000 km along J2000 +X from Earth, with a known attitude.
@@ -91,9 +91,30 @@ for (const kind of ['xyz', 'tms'] as const) {
 }
 blank.dispose();
 const { createTrekImageryProvider, createGibsImageryProvider, createCtxImageryProvider } = await import('@cosmolabe/viewer/imagery-providers');
+const { createCommLinkRegistration } = await import('@cosmolabe/viewer/renderer-plugins');
+// Host contact state, set before any scene: each scene's fresh plugin draws it.
+const links = createCommLinkRegistration();
+links.setContactWindows(adapter.supply([{ spacecraft: 'Probe', station: 'Earth', startEt: 0, endEt: 1e9 }],
+  { id: 'consumer-contacts', kind: 'analysis', classification: 'authoritative' }));
+// A consumer's own plugin: counts scenes, and sees whether the link is drawn.
+const plugins = { setups: 0, disposals: 0, visibleLines: 0 };
+const probePlugin: RendererPluginRegistration = {
+  id: 'consumer-probe',
+  appliesTo: (scene) => scene.hasBody('Probe'),
+  create: () => ({
+    name: 'consumer-probe',
+    onSceneSetup() { plugins.setups++; },
+    onAfterRender(_et, context) {
+      const children = (context.scene as { children: { type: string; visible: boolean }[] }).children;
+      plugins.visibleLines = children.filter((c) => c.type === 'Line' && c.visible).length;
+    },
+    dispose() { plugins.disposals++; },
+  }),
+};
 const viewer = await mountCosmolabe(container, {
   missionState: [source],
   imageryProviders: [imageryProvider, createTrekImageryProvider(), createGibsImageryProvider(), createCtxImageryProvider()],
+  rendererPlugins: [links, probePlugin],
 });
 const catalog = { name: 'Consumer', defaultTime: '2004-07-01T00:00:00Z',
   spiceKernels: ${JSON.stringify(kernels)}, items: [
@@ -109,9 +130,11 @@ await viewer.loadCatalog({ json: catalog });
 if (initialProviders !== JSON.stringify(viewer.control.listImageryProviders?.())) throw new Error('Provider list changed on reload');
 viewer.control.setPlaying(false);
 for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i++) await new Promise((r) => setTimeout(r, 25));
+for (let i = 0; i < 100 && !plugins.visibleLines; i++) await new Promise((r) => setTimeout(r, 25));
 (window as unknown as { result: unknown }).result = {
   probe: viewer.control.getObjectState('Probe', { frame: 'J2000', center: 'Earth' }),
   imageryProviders: viewer.control.listImageryProviders?.(),
+  plugins: { ...plugins },
   saturn: viewer.control.getObjectState('Saturn barycenter', {
     frame: 'J2000', center: 'Sun', time: { kind: 'calendar', text: '2004-183T00:00:00Z' },
   }),
@@ -172,6 +195,11 @@ for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i+
       if (providers !== 'consumer-imagery,nasa-trek,nasa-gibs,murray-lab-ctx') {
         throw new Error(`Unexpected embedded imagery providers: ${providers}`);
       }
+      // Two scenes: a fresh plugin each, the first disposed with its scene.
+      const plugins = result?.plugins;
+      if (plugins?.setups !== 2 || plugins?.disposals !== 1 || plugins?.visibleLines !== 1) {
+        throw new Error(`Unexpected consumer renderer plugins: ${JSON.stringify(plugins)}`);
+      }
       const p = result?.probe?.position;
       if (!p || Math.hypot(p[0] - 7000, p[1], p[2]) > 1e-9) throw new Error(`state ${JSON.stringify(result)}`);
       // de440s reference at 2004-07-01T00:00:00 UTC, as in spice.test.ts.
@@ -182,7 +210,7 @@ for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i+
       if (!fonts.some((f) => /Public Sans/.test(f))) throw new Error(`workspace fonts not loaded: ${fonts}`);
       if (providerRequests.length) throw new Error(`Provider network requests on scene setup: ${providerRequests.join(', ')}`);
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log('  ✓ mounts from the installed package; workers, WASM, fonts and state work');
+      console.log('  ✓ mounts from the installed package; workers, WASM, fonts, state and renderer plugins work');
     } finally {
       await browser.close();
     }

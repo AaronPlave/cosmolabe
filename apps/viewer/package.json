@@ -19,6 +19,10 @@
     "./imagery-providers": {
       "types": "./dist-embed/imagery-providers.d.ts",
       "import": "./dist-embed/imagery-providers.js"
+    },
+    "./renderer-plugins": {
+      "types": "./dist-embed/renderer-plugins.d.ts",
+      "import": "./dist-embed/renderer-plugins.js"
     }
   },
   "files": [

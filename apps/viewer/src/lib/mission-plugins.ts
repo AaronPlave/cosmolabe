@@ -9,7 +9,8 @@
  * mission package still loads the same catalog as ordinary data.
  */
 import type { Universe } from '@cosmolabe/core';
-import { installMissionPlugins, type MissionPluginRegistration, type ImageryProvider, type UniverseRenderer } from '@cosmolabe/three';
+import { installMissionPlugins, type MissionPluginRegistration, type ImageryProvider, type RendererPlugin, type UniverseRenderer } from '@cosmolabe/three';
+import type { RendererPluginRegistration } from '../embed-api';
 
 const discovered = import.meta.glob<{ default: MissionPluginRegistration }>(
   '../../../../packages/mission-*/src/registration.ts',
@@ -40,5 +41,19 @@ export function imageryProviderRegistration(
         dispose() { unregister?.(); unregister = undefined; },
       };
     },
+  };
+}
+
+/**
+ * A host's registration (`MountOptions.rendererPlugins`) through the same
+ * scene lifecycle as the built-in ones. The registration sees only whether the
+ * scene has a body, not the universe itself.
+ */
+export function hostRendererPluginRegistration(registration: RendererPluginRegistration): MissionPluginRegistration {
+  return {
+    id: registration?.id,
+    appliesTo: (universe) => registration.appliesTo?.({ hasBody: (name) => !!universe.getBody(name) }) ?? true,
+    // The packaged types leave the plugin's context opaque; the renderer gives it the real one.
+    create: () => registration.create() as RendererPlugin,
   };
 }

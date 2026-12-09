@@ -840,10 +840,24 @@ export class UniverseRenderer {
     return this._initialAssetsSummary;
   }
 
+  /**
+   * Install a plugin for this scene. If its setup throws, it is removed and
+   * disposed (so whatever it added before failing is released) and the error
+   * is rethrown; the renderer is left as it was.
+   */
   use(plugin: RendererPlugin): void {
     this.plugins.push(plugin);
-    this.universe.use(plugin);
-    plugin.onSceneSetup?.(this._ctx);
+    try {
+      this.universe.use(plugin);
+      plugin.onSceneSetup?.(this._ctx);
+    } catch (error) {
+      this.plugins.splice(this.plugins.indexOf(plugin), 1);
+      this.universe.unuse(plugin);
+      try { plugin.dispose?.(); } catch (disposeError) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose after a failed setup:`, disposeError);
+      }
+      throw error;
+    }
   }
 
   /** Get all registered plugins (read-only). */
@@ -4450,7 +4464,18 @@ export class UniverseRenderer {
     this.siteForegroundDepth.dispose();
     this.renderer.dispose();
     this.events.dispose();
-    for (const plugin of this.plugins) plugin.dispose?.();
+    this.disposePlugins();
+  }
+
+  /**
+   * `use` installed each plugin on the universe too. The renderer disposes
+   * them once, here, so the universe (disposed after it) must not again.
+   */
+  private disposePlugins(): void {
+    for (const plugin of this.plugins.splice(0)) {
+      this.universe.unuse(plugin);
+      plugin.dispose?.();
+    }
   }
 
   private buildScene(): void {

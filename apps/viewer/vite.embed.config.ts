@@ -43,6 +43,7 @@ export default defineConfig({
       input: {
         cosmolabe: path.resolve(__dirname, 'src/embed.ts'),
         'imagery-providers': path.resolve(__dirname, 'src/imagery-providers/index.ts'),
+        'renderer-plugins': path.resolve(__dirname, 'src/renderer-plugins/index.ts'),
       },
       preserveEntrySignatures: 'strict',
       output: {

@@ -10,6 +10,43 @@ import type { AgentTools, AgentTransport, CapabilityTools, CapabilityToolsOption
 
 export type ImageryProvider = ControlImageryProvider<AbortSignal>;
 
+/**
+ * A renderer plugin for one scene. Its hooks receive the renderer's context
+ * (`RendererContext` in `@cosmolabe/three`, with the scene, camera and body
+ * meshes); the packaged types leave it opaque, since hosts do not install
+ * three.js. A custom plugin is written against `@cosmolabe/three`'s
+ * `RendererPlugin`, which fits this shape.
+ */
+export interface RendererPlugin {
+  readonly name: string;
+  onSceneSetup?(context: RendererPluginContext): void;
+  onBeforeRender?(et: number, context: RendererPluginContext): void;
+  onAfterRender?(et: number, context: RendererPluginContext): void;
+  dispose?(): void;
+}
+
+/** The renderer's context, as the packaged types see it. */
+export interface RendererPluginContext {
+  readonly scene: unknown;
+  readonly camera: unknown;
+}
+
+/** What a registration can ask of a scene before it is offered a plugin. */
+export interface RendererPluginScene {
+  /** Whether the loaded scene has a body of this name. */
+  hasBody(name: string): boolean;
+}
+
+/** A trusted plugin the host offers to each scene it loads. */
+export interface RendererPluginRegistration {
+  /** Stable identifier; a later registration with the same id is ignored. */
+  readonly id: string;
+  /** Whether this scene gets the plugin. Called once per scene. Omitted: every scene. */
+  appliesTo?(scene: RendererPluginScene): boolean;
+  /** A fresh plugin for one scene; the workspace owns it from here. */
+  create(): RendererPlugin;
+}
+
 /** Major workspace features a host can leave out. All on in the standalone app. */
 export interface WorkspaceUi {
   timeline: boolean;
@@ -36,6 +73,15 @@ export interface MountOptions {
   missionState?: readonly MissionStateSource[];
   /** Trusted providers installed in each scene of this workspace. */
   imageryProviders?: readonly ImageryProvider[];
+  /**
+   * Trusted renderer plugins offered to each scene this workspace loads, after
+   * the built-in ones. Each scene that a registration applies to gets a fresh
+   * plugin from `create`, disposed when the scene is replaced or the workspace
+   * unmounts; a registration that throws disables only itself. Catalogs stay
+   * data: they never name or load a plugin. Stock registrations are in
+   * `@cosmolabe/viewer/renderer-plugins`.
+   */
+  rendererPlugins?: readonly RendererPluginRegistration[];
   /**
    * The Ask Cosmolabe prompt (#311), through the host's own model transport.
    * Omitted: no prompt. A host can still drive `agentTools` from an agent of
