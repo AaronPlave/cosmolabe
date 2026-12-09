@@ -680,3 +680,66 @@ Nine sampled level-5 directions per source, including both sides of
 original raster coverage at those points. Median absolute DN differences
 were 6 for albedo and 2 for photography. The check compares nearest
 stored pixels and includes resampling and WebP differences.
+
+### Native replay of the 13:52 Bennu report
+
+The portable pose is replayed at ET 13872.593600014807 with Bennu selected
+and tracked in body-fixed navigation, 59° FOV, Natural lighting, Simulated
+imagery, Original photography, and High terrain shadows. The browser
+viewport is 984 × 540 CSS pixels at DPR 2, giving a native 1968 × 1080
+framebuffer. The review supplied the exact pose, speed, framebuffer size
+and shadow quality. The local recording was unavailable for independent
+confirmation of the remaining appearance settings.
+
+At this pose the camera is 328.19 m from the center. The global map is
+3072² and the local window is 192 m wide with three 1024² time samples.
+The maximum local contribution is 0.7842. With the actual streamed
+receiver meshes and caster cuts held fixed, neither a paused Sun nor
+shadows-off material lighting produced any brief reversals above 12
+grayscale levels. Advancing the Sun in the same fixed camera and terrain
+produced reversals in global-only and blended output. Disabling the
+cross-tile geometric error made them worse. A 6144² exact-current-time
+global raster improved spatial agreement with the source rays but did not
+remove the reversals. Raising the local window to 2048² improved the
+blended mask in an experiment, with 168 MiB of shadow textures versus
+96 MiB at the reported view. The experiment did not justify that
+allocation.
+
+Both paths integrate over the projected receiver footprint. The global
+map adds support along the depth gradient at grazing angles, fading the
+extra support out where a shadow texel already covers many display pixels.
+For footprints wider than two texels, the normalized taper keeps the
+filter continuous within four taps per axis. Bias, temporal sample count,
+caster cuts, and atlas sizes are unchanged.
+Tests use unscaled mask and color pixels from the viewer, and project a
+grid of body-fixed points into the actual image and local windows. The
+source reference uses the original OLA v21 mesh BVH and the diagnostic
+raster uses the same rendered geometry with a 6144² global map.
+
+```sh
+ASTEROID_SHADOW=1 ASTEROID_SHADOW_TEMPORAL=native ASTEROID_DPR=2 \
+  CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+```
+
+Set `ASTEROID_CAPTURE_DIR` to an existing directory to save native color,
+blended visibility, and reference visibility frames. An uncompressed
+two-second comparison at 60 simulated seconds per real second counted
+243 → 58 short color reversals on the same native crop and fixed cuts.
+Over 388 frames, the color count fell from 2,453 to 798 and the
+blended visibility count from 1,162,925 to 728,523.
+The mixed visibility mask still shows residual short reversals. The
+metric counts opposing pixel changes and includes some real edge motion,
+so it is used alongside comparisons with the source rays, the reference
+raster and fixed-Sun controls.
+
+At this view, independent GPU queries on an Apple M4 Max measured
+24.2 → 30.6 ms median and 43.7 → 64.6 ms p95 for the complete frame with
+shadow redraws. There were 10 fragment samplers, 96 MiB of shadow
+textures, and no additional warm geometry requests in either replay.
+The six-tap experiment cost about 43 ms at the median and was dropped.
+
+Across 17,864 source comparisons in the updated native replay, blended
+visibility disagreed with the source ray in 3.44% of samples. The 6144²
+current-time diagnostic disagreed in 3.36%. A fixed-Sun dolly crossed the
+local cutoff in both directions and changed at most 2.4% of the sampled
+body-fixed receiver classifications on any leg.

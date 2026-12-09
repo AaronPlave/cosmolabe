@@ -476,23 +476,45 @@ vec2 irregularTentIntegral(vec2 x) {
   return mix(area, 1.0 - area, step(0.0, x));
 }
 
+vec2 irregularProjectedFootprint(vec3 p, float texel) {
+  return (abs(dFdx(p.xy)) + abs(dFdy(p.xy))) / max(texel, 1e-10);
+}
+
+vec2 irregularGlobalFootprint(vec3 p, vec2 slope) {
+  vec2 screenPixel = irregularProjectedFootprint(p, irregularShadowTexel);
+  // On a grazing receiver, one texel spans a larger depth interval. Widen
+  // the comparison footprint along that gradient to suppress undersampled
+  // transitions without offsetting the depth test or widening flat surfaces.
+  // Fade the added support out on finer global maps and where one shadow
+  // texel already spans many display pixels.
+  float undersampling = smoothstep(0.05, 0.15, irregularShadowTexel * irregularShadowDepthSpan)
+    * smoothstep(0.04, 0.12, max(screenPixel.x, screenPixel.y));
+  vec2 grazingPixel = 1.0 + 0.9 * undersampling * smoothstep(0.15, 1.5, abs(slope));
+  return max(screenPixel, grazingPixel);
+}
+
 float irregularFilteredVisibility(sampler2D depthMap, sampler2D casterMap, vec3 p, vec2 slope, float texel, float bias, vec2 footprint) {
   // Filter comparison results on a continuous grid. Each comparison uses
   // the same texel for depth, caster identity and geometric error.
   if (any(lessThan(p, vec3(0.0))) || any(greaterThanEqual(p, vec3(1.0)))) return 1.0;
   vec2 grid = p.xy / texel - 0.5;
   ivec2 last = textureSize(depthMap, 0) - 1;
-  // Integrate the tent over the projected pixel when its footprint is wider
-  // than a texel. Bound the integral to four comparisons per axis.
+  // Integrating the tent over one texel gives the same quadratic kernel
+  // as magnification. Beyond two texels, taper and renormalize within
+  // the four-tap support so switching an outer tap cannot cause a jump.
   if (max(footprint.x, footprint.y) > 1.0) {
-    vec2 width = clamp(footprint, 1.0, 2.0);
+    vec2 width = clamp(footprint, 1.0, 4.0);
     vec2 halfWidth = 0.5 * width;
     ivec2 base = ivec2(floor(grid));
     vec2 offset = vec2(base) - grid;
     vec2 weights[4];
+    vec2 supportFade = max(0.5 * (width - 2.0), 1e-6);
+    vec2 sum = vec2(0.0);
     for (int i = 0; i < 4; i++) {
       vec2 d = offset + float(i - 1);
-      weights[i] = (irregularTentIntegral(d + halfWidth) - irregularTentIntegral(d - halfWidth)) / width;
+      vec2 mass = (irregularTentIntegral(d + halfWidth) - irregularTentIntegral(d - halfWidth)) / width;
+      weights[i] = mass * clamp((2.0 - abs(d)) / supportFade, 0.0, 1.0);
+      sum += weights[i];
     }
     float visibility = 0.0;
     for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
@@ -502,7 +524,7 @@ float irregularFilteredVisibility(sampler2D depthMap, sampler2D casterMap, vec3 
       vec2 uv = (vec2(pixel) + 0.5) * texel;
       visibility += weight * irregularCompare(depthMap, casterMap, pixel, p.z + dot(slope, uv - p.xy) - bias);
     }
-    return visibility;
+    return visibility / (sum.x * sum.y);
   }
   ivec2 base = ivec2(floor(grid + 0.5));
   vec2 f = grid - vec2(base);
@@ -523,10 +545,11 @@ vec2 irregularLocalSample(vec4 position, sampler2D depthMap, sampler2D casterMap
     float texel, float bias, float depthLimit) {
   vec3 q = (view * position).xyz * 0.5 + 0.5;
   vec2 slope = irregularReceiverSlope(q);
+  vec2 footprint = irregularProjectedFootprint(q, texel);
   float edge = min(min(q.x, q.y), min(1.0 - q.x, 1.0 - q.y));
   float weight = irregularLocalStrength * irregularLocalFreshness * smoothstep(0.015, 0.1, edge - irregularLocalInset)
     * smoothstep(0.0, 0.005, depthLimit - q.z - irregularLocalDepthInset);
-  float visibility = weight > 0.0 ? irregularFilteredVisibility(depthMap, casterMap, q, slope, texel, bias, vec2(1.0)) : 1.0;
+  float visibility = weight > 0.0 ? irregularFilteredVisibility(depthMap, casterMap, q, slope, texel, bias, footprint) : 1.0;
   return vec2(visibility * weight, weight);
 }
 
@@ -534,7 +557,7 @@ float irregularSolarVisibility() {
   vec4 position = vec4(vIrregularShadowPosition, 1.0);
   vec3 p = (irregularShadowView * position).xyz * 0.5 + 0.5;
   vec2 globalSlope = irregularReceiverSlope(p);
-  vec2 globalFootprint = (abs(dFdx(p.xy)) + abs(dFdy(p.xy))) / max(irregularShadowTexel, 1e-10);
+  vec2 globalFootprint = irregularGlobalFootprint(p, globalSlope);
   vec2 local = vec2(0.0);
   // Derivatives in each sample run before per-fragment coverage tests.
 ${timeSlots.map((slot, i) => `  if (irregularShadowTimeWeights[${i}] > 0.0 && irregularLocalEnabled && irregularLocal${slot}Enabled)

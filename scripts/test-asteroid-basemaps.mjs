@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { BufferAttribute, BufferGeometry, DoubleSide, Ray, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, DoubleSide, Matrix4, Ray, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
@@ -833,11 +833,25 @@ async function closeShadowSequence(page, source) {
   let textureLimit;
   try {
     series.fixed = await reader.evaluate(value => [value.observe(), value.observe()]);
-    series.motion = [];
-    for (const offset of [-0.021, -0.019, -0.025, -0.027, -0.023]) {
-      await setPose(0.247, offset);
-      series.motion.push(await observe());
-    }
+    // Hold the cut for the fixed-Sun camera test. The separate zoom
+    // sequence below allows cuts to change as geometry arrives.
+    series.motion = await reader.evaluate((value, { eyes, target, up }) => {
+      const viewer = window.renderer, tiles = viewer.getBodyMesh('Bennu').dskTiles;
+      const update = tiles.update;
+      tiles.update = () => true;
+      try {
+        const observations = [];
+        for (const eye of eyes) {
+          window.cosmo.setCamera(eye, target, up);
+          viewer.renderFrame();
+          observations.push(value.observe());
+        }
+        return observations;
+      } finally {
+        tiles.update = update;
+      }
+    }, { eyes: [-0.021, -0.019, -0.025, -0.027, -0.023].map(offset => pose(0.247, offset)),
+      target: target.toArray(), up: north.toArray() });
     series.sun = [];
     for (const seconds of [0, 15, 30, 45, 60, 90, 120]) {
       await seek(mixed.seconds + seconds);
@@ -1237,6 +1251,313 @@ async function orbitalShadowPlayback(page, source) {
   console.log('Bennu shadow playback at the 08:39 recording epoch', JSON.stringify(summary));
 }
 
+// Native framebuffer replay of the 13:52 report. The earlier visibility
+// probes still qualify geometric rays independently of the visible mesh.
+async function nativeBennuShadowPlayback(page, source) {
+  const et = 13872.593600014807;
+  const view = {
+    ...shadowReportedView,
+    time: { kind: 'fixed', source: 'ET', et },
+    view: { ...shadowReportedView.view, camera: {
+      position: [-0.18072650744448096, 0.07563127867817941, -0.2632990968691306],
+      target: [-0.03083726173648495, 0.021659416114750422, 0.023301966170465163],
+      up: [-0.8779745345569577, 0.05227311263408396, 0.47584476288495337],
+      fov: 59,
+    } },
+    playback: { playing: false, rate: 60 },
+    display: { trajectories: false, labels: false, grid: false, axes: false, sensors: false, sensorLabels: false },
+  };
+  const dpr = Number(process.env.ASTEROID_DPR ?? 1);
+  await page.setViewportSize({ width: Math.round(1968 / dpr), height: Math.round(1080 / dpr) });
+  const url = new URL(scene);
+  url.searchParams.set('view', JSON.stringify(view));
+  await page.goto(url.href);
+  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 90000 });
+  const appearance = await page.evaluate(basemap => {
+    window.cosmo.setPlaying(false);
+    window.cosmo.setSurfaceBasemap('Bennu', basemap);
+    window.renderer.setLightingMode('natural');
+    window.renderer.setTerrainShadowMode('high');
+    window.renderer.setImageryLightingMode('simulated');
+    return window.cosmo.getSurfaceBasemaps('Bennu').selected;
+  }, process.env.ASTEROID_BASEMAP === 'neutral' ? null : 'dsk-photography');
+  await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow?.stats.localReady, null, { timeout: 90000 });
+  await waitForBennuTiles(page);
+  const report = await page.evaluate(async ({ et, capture }) => {
+    const viewer = window.renderer, body = viewer.getBodyMesh('Bennu');
+    const { dskTiles: tiles, dskSolarShadow: shadow } = body;
+    const renderer = viewer.renderer, input = renderer.domElement;
+    const canvas = document.createElement('canvas');
+    const width = canvas.width = input.width, height = canvas.height = input.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    const x0 = Math.ceil(width * 0.06), y0 = Math.ceil(height * 0.1);
+    const w = Math.floor(width * 0.88), h = Math.floor(height * 0.82);
+    const read = () => {
+      context.drawImage(input, 0, 0);
+      return context.getImageData(x0, y0, w, h).data;
+    };
+    const id = list => list.map(tile => tile.content?.uri).join();
+    const cut = () => [id(tiles.committed), id(tiles.shadowCut.tiles), id(tiles.localShadowCut.tiles)].join('|');
+    const updateTiles = tiles.update, updateShadow = shadow.update, draw = shadow.draw;
+    const paths = {};
+    const aboveNative = Math.min(6144, renderer.capabilities.maxTextureSize);
+    const frames = 120;
+    viewer.stop();
+    try {
+      const eye = tiles.eye.toArray();
+      const camera = viewer.camera, projection = camera.projectionMatrixInverse.elements.slice();
+      const bodyFromView = tiles.bodyFromView.elements.slice();
+      const samplePoints = [];
+      for (let y = 13; y < h; y += 31) for (let x = 13; x < w; x += 31) {
+        samplePoints.push({ x: x0 + x, y: y0 + y, pixel: 4 * (y * w + x) });
+      }
+      const captures = {};
+      for (const [name, rate, quality, debug] of [
+        ['paused', 0, 'high', 1], ['off', 60, 'off', 0],
+        ['blended', 60, 'high', 1], ['global', 60, 'high', 1], ['local', 60, 'high', 1],
+        ['color', 60, 'high', 0], ['reference', 60, 'high', 1],
+        ['slow', 2, 'high', 1], ['medium', 30, 'medium', 1], ['low', 30, 'low', 1],
+      ]) {
+        const viewOnly = name === 'global' || name === 'reference';
+        viewer.setTerrainShadowMode(quality);
+        viewer.timeController.setTime(et);
+        viewer.renderFrame();
+        const preparedCut = cut();
+        // Hold exact visible meshes and occluders across the controlled passes.
+        tiles.update = () => true;
+        shadow.update = function (...args) {
+          const localSize = this.localSize;
+          if (viewOnly) this.localSize = 0;
+          try {
+            updateShadow.apply(this, args);
+            if (name === 'local') this.global.enabled.value = false;
+          } finally {
+            this.localSize = localSize;
+          }
+        };
+        shadow.draw = function (...args) {
+          if (name === 'reference' && args[0] === this.global) args[5] = aboveNative;
+          return draw.apply(this, args);
+        };
+        shadow.setDebug(debug);
+        let older, prior;
+        let reversals = 0, peakDelta = 0, localFrames = 0, cutChanges = 0;
+        const draws = [shadow.renders, shadow.localRenders], samples = [];
+        for (let frame = 0; frame <= frames; frame += name === 'reference' ? 12 : 1) {
+          viewer.timeController.setTime(et + frame * rate / 60);
+          viewer.renderFrame();
+          const current = read();
+          if (frame % 12 === 0 && debug) {
+            const { irregularShadowTimeWeights: weights, irregularLocalFreshness: freshness,
+              irregularLocalInset: inset, irregularLocalDepthInset: depthInset } = shadow.uniforms;
+            samples.push({ frame, sun: body.dskSun.toArray(), values: samplePoints.map(({ pixel }) => current[pixel]),
+              weights: weights.value.toArray(), epochs: shadow.lightSamples.map(sample => sample.epoch),
+              freshness: freshness.value, inset: inset.value, depthInset: depthInset.value,
+              windows: shadow.localMaps.map(map => map.enabled.value && {
+                projection: map.view.value.elements.slice(), depthLimit: map.depthLimit.value,
+              }) });
+          }
+          if (frame === frames && capture && ['color', 'blended', 'reference'].includes(name)) {
+            captures[name] = canvas.toDataURL('image/png');
+          }
+          const { localReady, localStrength } = shadow.stats;
+          localFrames += Number(localReady && localStrength > 0);
+          cutChanges += Number(cut() !== preparedCut);
+          if (prior) {
+            let delta = 0;
+            for (let i = 0; i < current.length; i += 4) {
+              const change = current[i] - prior[i];
+              delta += Math.abs(change);
+              if (older && Math.abs(change) > 12 && (older[i] - prior[i]) * Math.sign(change) > 12) reversals++;
+            }
+            peakDelta = Math.max(peakDelta, delta);
+          }
+          older = prior;
+          prior = current;
+        }
+        paths[name] = { reversals, peakDelta, localFrames, cutChanges, samples,
+          draws: [shadow.renders - draws[0], shadow.localRenders - draws[1]],
+          allocatedLocalSizes: shadow.localMaps.map(map => map.target?.width ?? 0), ...shadow.stats };
+        // Restore the same prepared local window before the next mode. An
+        // Off or Low pass may have released some cached shadow textures.
+        tiles.update = updateTiles;
+        shadow.update = updateShadow;
+        shadow.draw = draw;
+      }
+      return { width, height, eye, paths, captures, samplePoints, projection, bodyFromView };
+    } finally {
+      tiles.update = updateTiles;
+      shadow.update = updateShadow;
+      shadow.draw = draw;
+      viewer.setTerrainShadowMode('high');
+      shadow.setDebug(0);
+      viewer.start();
+    }
+  }, { et, capture: !!captures });
+
+  // Compare the same native pixel coordinates with full-resolution OLA
+  // rays. Skip camera rays that miss Bennu and report the remaining sample
+  // size. Ray visibility and raster visibility use different surfaces and
+  // filters, so compare classifications rather than requiring exact values.
+  const matrix = new Matrix4().fromArray(report.bodyFromView);
+  const projection = new Matrix4().fromArray(report.projection);
+  const eye = new Vector3(...report.eye).multiplyScalar(0.001);
+  const cameraRay = new Ray(eye);
+  const points = report.samplePoints.map(({ x, y }) => {
+    cameraRay.direction.set((x + 0.5) * 2 / report.width - 1, 1 - (y + 0.5) * 2 / report.height, 0)
+      .applyMatrix4(projection).transformDirection(matrix);
+    return source.raycastFirst(cameraRay, DoubleSide)?.point;
+  });
+  const lightRay = new Ray();
+  const accuracy = {};
+  for (const [name, path] of Object.entries(report.paths)) {
+    if (!['blended', 'global', 'reference'].includes(name)) continue;
+    let count = 0, mismatches = 0, boundarySamples = 0, missedMotion = 0, falseMotion = 0;
+    let previous;
+    for (const row of path.samples) {
+      lightRay.direction.fromArray(row.sun).normalize();
+      const current = points.map((point, index) => {
+        if (!point) return null;
+        lightRay.origin.copy(point).addScaledVector(lightRay.direction, 0.00006);
+        const lit = !source.raycastFirst(lightRay, DoubleSide);
+        const visible = row.values[index] >= 128;
+        count++;
+        mismatches += Number(lit !== visible);
+        const prior = previous?.[index];
+        if (prior) {
+          const boundaryMoved = lit !== prior.lit;
+          const rasterChanged = visible !== prior.visible;
+          boundarySamples += Number(boundaryMoved);
+          missedMotion += Number(boundaryMoved && !rasterChanged);
+          falseMotion += Number(!boundaryMoved && rasterChanged);
+        }
+        return { lit, visible };
+      });
+      previous = current;
+    }
+    accuracy[name] = { count, mismatch: mismatches / count, boundarySamples, missedMotion, falseMotion };
+  }
+  const { paths } = report;
+  const smoothstep = (value, lo, hi) => {
+    const t = Math.min(1, Math.max(0, (value - lo) / (hi - lo)));
+    return t * t * (3 - 2 * t);
+  };
+  // Project the source-qualified visible points into the actual committed
+  // windows to estimate where blending can contribute at each sample epoch.
+  const localCoverage = paths.blended.samples.map(row => {
+    const windows = row.windows.map(window => window && new Matrix4().fromArray(window.projection));
+    const position = new Vector3();
+    const values = points.flatMap(point => point ? [windows.reduce((sum, projection, slot) => {
+      if (!projection) return sum;
+      position.copy(point).multiplyScalar(1000).applyMatrix4(projection).multiplyScalar(0.5).addScalar(0.5);
+      const { x, y, z } = position;
+      const edge = Math.min(x, y, 1 - x, 1 - y);
+      return sum + row.weights[slot] * smoothstep(edge - row.inset, 0.015, 0.1) *
+        smoothstep(row.windows[slot].depthLimit - z - row.depthInset, 0, 0.005);
+    }, 0) * paths.blended.localStrength * row.freshness] : []);
+    return { epochs: row.epochs, weights: row.weights,
+      mean: values.reduce((a, b) => a + b, 0) / values.length, peak: Math.max(...values) };
+  });
+  const zoom = await page.evaluate(async ({ et, points, bodyFromView, eye, targetDistance }) => {
+    const url = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name)).name;
+    const THREE = await import(url);
+    const { renderer: viewer, cosmo } = window;
+    const body = viewer.getBodyMesh('Bennu'), { dskTiles: tiles, dskSolarShadow: shadow } = body;
+    const input = viewer.renderer.domElement;
+    const canvas = document.createElement('canvas');
+    canvas.width = input.width;
+    canvas.height = input.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    const basis = new THREE.Matrix4().fromArray(bodyFromView);
+    const direction = new THREE.Vector3(0, 0, -1).transformDirection(basis);
+    const target = new THREE.Vector3(...eye).multiplyScalar(0.001).addScaledVector(direction, targetDistance);
+    const up = new THREE.Vector3(0, 1, 0).transformDirection(basis);
+    const radial = new THREE.Vector3(...eye).normalize();
+    const bodyPoint = new THREE.Vector3();
+    const metersToWorld = tiles.tiles.group.matrixWorld;
+    const rows = [];
+    let previous, evictions = 0;
+    const evicted = () => evictions++;
+    tiles.tiles.addEventListener('dispose-model', evicted);
+    const start = performance.now();
+    const geometryRequest = entry => /\/mesh\/r[0-7]*\.glb(?:$|\?)/.test(entry.name);
+    viewer.stop();
+    try {
+      cosmo.setFrame('body-fixed', 'Bennu');
+      viewer.timeController.setTime(et);
+      viewer.setTerrainShadowMode('high');
+      shadow.setDebug(1);
+      for (const distance of [0.328, 0.346, 0.365, 0.385, 0.365, 0.346, 0.328, 0.31, 0.30, 0.31, 0.328]) {
+        cosmo.setCamera(radial.clone().multiplyScalar(distance).toArray(), target.toArray(), up.toArray());
+        const limit = performance.now() + 3000;
+        do {
+          viewer.renderFrame();
+          await new Promise(requestAnimationFrame);
+        } while (distance < 0.36 && !shadow.stats.localReady && performance.now() < limit);
+        viewer.renderFrame();
+        context.drawImage(input, 0, 0);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let comparable = 0, changed = 0;
+        const values = points.map((point, i) => {
+          bodyPoint.fromArray(point).multiplyScalar(1000).applyMatrix4(metersToWorld).project(viewer.camera);
+          if (Math.abs(bodyPoint.x) >= 0.98 || Math.abs(bodyPoint.y) >= 0.98) return null;
+          const x = Math.floor((1 + bodyPoint.x) * canvas.width / 2);
+          const y = Math.floor((1 - bodyPoint.y) * canvas.height / 2);
+          const visibility = pixels[4 * (y * canvas.width + x)];
+          if (previous?.[i] != null) {
+            comparable++;
+            changed += Number((visibility >= 128) !== (previous[i] >= 128));
+          }
+          return visibility;
+        });
+        previous = values;
+        rows.push({ distance, changed, comparable, ...shadow.stats,
+          globalCut: tiles.shadowCut.tiles.length, receiverCut: tiles.committed.length, evictions,
+          geometryRequests: performance.getEntriesByType('resource').filter(entry =>
+            entry.startTime >= start && geometryRequest(entry)).length });
+      }
+      return rows;
+    } finally {
+      tiles.tiles.removeEventListener('dispose-model', evicted);
+      shadow.setDebug(0);
+      viewer.start();
+    }
+  }, { et, bodyFromView: report.bodyFromView, eye: report.eye,
+    points: points.filter(Boolean).filter((_, index) => index % 3 === 0).map(point => point.toArray()),
+    targetDistance: new Vector3(...view.view.camera.position).distanceTo(new Vector3(...view.view.camera.target)) });
+  const { paused, off, blended, global, color, reference } = report.paths;
+  for (const [name, dataUrl] of Object.entries(report.captures)) {
+    writeFileSync(join(captures, `bennu-1352-${name}.png`), fromDataUrl(dataUrl));
+  }
+  console.log('Native Bennu terrain replay', JSON.stringify({ appearance, size: [report.width, report.height],
+    eye: report.eye, accuracy, localCoverage, zoom,
+    modes: Object.fromEntries(Object.entries(report.paths).map(([name, { samples, ...stats }]) => [name, stats])) }));
+  assert.ok(report.width >= 1967 && report.height >= 1079);
+  assert.ok(new Vector3(...report.eye).distanceTo(new Vector3(...view.view.camera.position).multiplyScalar(1000)) < 0.1);
+  assert.equal(paused.reversals, 0);
+  assert.ok(off.reversals < 20);
+  assert.ok(Object.values(report.paths).every(path => path.cutChanges === 0));
+  assert.equal(global.localFrames, 0);
+  assert.equal(blended.localFrames, 121);
+  assert.ok(color.peakDelta > off.peakDelta, 'Exercise real shadow motion in the color render');
+  // The previous shader produced about 256,000 reversals in this native
+  // crop at 60x. Keep margin for GPU raster differences and minor LOD changes.
+  assert.ok(blended.reversals < 190_000, 'Limit short visibility reversals at grazing incidence');
+  assert.ok(blended.reversals < global.reversals * 0.4, 'Keep the mixed window more stable than the global-only raster');
+  assert.ok(reference.globalSize >= global.globalSize && accuracy.reference.count > 1000);
+  assert.ok(accuracy.blended.mismatch < 0.05 &&
+    accuracy.blended.mismatch <= accuracy.reference.mismatch + 0.015, 'Stability must preserve source visibility');
+  assert.ok(accuracy.blended.boundarySamples > 10 && accuracy.blended.missedMotion < accuracy.blended.boundarySamples);
+  assert.ok(accuracy.blended.falseMotion <= accuracy.reference.falseMotion + 0.002 * accuracy.blended.count,
+    'Bound visibility changes where the source ray remains stable');
+  assert.ok(localCoverage.every(row => row.mean > 0.05 && row.peak <= 1));
+  assert.ok(report.paths.medium.localFrames > 0 && report.paths.low.localFrames > 0);
+  assert.ok(zoom.every(row => row.globalSize === 3072 && row.receiverCut > 0));
+  assert.equal(zoom.find(row => row.distance === 0.385).localSize, 0);
+  assert.ok(zoom.at(-1).localReady && zoom.slice(1).every(row => row.comparable > 100 && row.changed / row.comparable < 0.1),
+    'Dolly across the local cutoff without reclassifying a large fraction of the same receivers');
+}
+
 async function solarShadowBennu(page) {
   await page.routeWebSocket('**/*', socket => socket.close());
   await openScene(page);
@@ -1323,6 +1644,7 @@ async function solarShadowBennu(page) {
   source.setIndex(new BufferAttribute(sourceArray(primitive.indices, Uint32Array, 5125, 1), 1));
   assert.equal(source.index.count / 3, 17_866_836);
   const sourceTree = new MeshBVH(source, { indirect: true, strategy: 0 });
+  if (process.env.ASTEROID_SHADOW_TEMPORAL === 'native') return nativeBennuShadowPlayback(page, sourceTree);
   if (process.env.ASTEROID_SHADOW_TEMPORAL === 'orbital') return orbitalShadowPlayback(page, sourceTree);
   if (process.env.ASTEROID_SHADOW_TEMPORAL === 'only') {
     if (process.env.ASTEROID_V21_QUERY === '1') await qualifyLeafQueries(page, sourceTree);
