@@ -14,6 +14,7 @@ const bundle = await build({
     contents: `
       export * as THREE from 'three';
       export { AtmosphereMesh, getAtmospherePreset } from './packages/three/dist/AtmosphereMesh.js';
+      export { SkyViewLUT } from './packages/three/dist/SkyViewLUT.js';
       export { solarDisplayExposure, SOLAR_REFERENCE_DISTANCE_KM } from './packages/three/dist/SolarRadiometry.js';
     `,
     resolveDir: process.cwd(),
@@ -32,8 +33,8 @@ try {
     ? route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text })
     : route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Atmosphere twilight test</title>' }));
   await page.goto('http://twilight.test/');
-  const { gpu, samples, panels } = await page.evaluate(async capture => {
-    const { THREE, AtmosphereMesh, getAtmospherePreset, solarDisplayExposure, SOLAR_REFERENCE_DISTANCE_KM } =
+  const { gpu, samples, references, panels } = await page.evaluate(async capture => {
+    const { THREE, AtmosphereMesh, getAtmospherePreset, SkyViewLUT, solarDisplayExposure, SOLAR_REFERENCE_DISTANCE_KM } =
       await import('/bundle.js');
     const width = 360;
     const height = 201;
@@ -51,7 +52,22 @@ try {
     const scene = new THREE.Scene();
     const sunRadius = 695700;
     const samples = [];
+    const references = [];
     const panels = [];
+
+    function setSun(sun, distance, elevation, azimuth) {
+      const el = rad(elevation);
+      const az = rad(azimuth);
+      return sun.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).multiplyScalar(distance);
+    }
+
+    function readLUT(lut, eye) {
+      lut.update(renderer, eye);
+      const { width: w, height: h } = lut.target;
+      const half = new Uint16Array(w * h * 4);
+      renderer.readRenderTargetPixels(lut.target, 0, 0, w, h, half);
+      return Float32Array.from(half, THREE.DataUtils.fromHalfFloat);
+    }
 
     function lookAt(azimuth, elevation) {
       const az = rad(azimuth);
@@ -108,6 +124,66 @@ try {
             samples.push({ body, path, event, sky, umbra });
           }
 
+          if (path === 'lut') {
+            // The shipped table against a 1024-step reference built from the
+            // same equations, from the surface through a dense-haze altitude.
+            const u = shell.material.uniforms;
+            const shipped = new SkyViewLUT(u);
+            const reference = new SkyViewLUT(u, 1024);
+            for (const altitudeKm of [0.002, 30]) {
+              for (const solarElevation of [-4, -1, 1, 5, 20, 60]) {
+                camera.position.set(0, radius + altitudeKm, 0);
+                setSun(sun, distance, solarElevation, 0);
+                update([]);
+                const eye = camera.position.clone().divideScalar(shell.shellRadius);
+                const a = readLUT(shipped, eye);
+                const r = readLUT(reference, eye);
+                let error = 0;
+                let total = 0;
+                let zeros = 0;
+                for (let i = 0; i < a.length; i += 4) {
+                  for (let c = 0; c < 3; c++) {
+                    error += Math.abs(a[i + c] - r[i + c]);
+                    total += r[i + c];
+                    if (a[i + c] === 0 && r[i + c] > 0) zeros++;
+                  }
+                }
+                references.push({ body, altitudeKm, solarElevation, relativeError: error / total, zeros });
+              }
+            }
+            shipped.dispose();
+            reference.dispose();
+          }
+
+          if (capture) {
+            // Visual sweep: Sun elevation and view azimuth relative to the Sun.
+            for (const solarElevation of [-6, -3, 0, 3, 10, 30]) {
+              camera.position.set(0, radius + 0.002, 0);
+              setSun(sun, distance, solarElevation, 0);
+              update([]);
+              for (const viewAzimuth of [0, 45, 90, 180]) {
+                lookAt(viewAzimuth, 4);
+                renderer.setRenderTarget(null);
+                renderer.render(scene, camera);
+                panels.push({ name: `sweep/${body}-${path}-sun${solarElevation}-az${viewAzimuth}`, png: renderer.domElement.toDataURL() });
+              }
+            }
+            // Orbit: a side-lit disk, so the terminator crosses the limb.
+            setSun(sun, distance, 0, 0);
+            camera.position.set(0, 0, -1.6 * radius);
+            update([]);
+            const fov = camera.fov;
+            camera.fov = 80;
+            camera.updateProjectionMatrix();
+            camera.lookAt(origin);
+            renderer.setRenderTarget(null);
+            renderer.render(scene, camera);
+            panels.push({ name: `sweep/${body}-${path}-orbit-terminator`, png: renderer.domElement.toDataURL() });
+            camera.fov = fov;
+            camera.updateProjectionMatrix();
+            camera.position.set(0, 0, 0);
+          }
+
           // Aim at the same tangent altitude just inside and outside the shell.
           const limb = [-0.25, 0.25].map(offsetKm => {
             camera.position.y = shell.shellRadius + offsetKm;
@@ -122,7 +198,7 @@ try {
           shell.dispose();
         }
       }
-      return { gpu, samples, panels };
+      return { gpu, samples, references, panels };
     } finally {
       renderer.setRenderTarget(null);
       target.dispose();
@@ -131,9 +207,9 @@ try {
   }, Boolean(captureDir));
 
   if (captureDir) {
-    await mkdir(captureDir, { recursive: true });
+    await mkdir(join(captureDir, 'sweep'), { recursive: true });
     await Promise.all([
-      writeFile(join(captureDir, 'samples.json'), JSON.stringify({ gpu, samples }, null, 2) + '\n'),
+      writeFile(join(captureDir, 'samples.json'), JSON.stringify({ gpu, samples, references }, null, 2) + '\n'),
       ...panels.map(({ name, png }) => writeFile(join(captureDir, `${name}.png`), Buffer.from(png.split(',')[1], 'base64'))),
     ]);
   }
@@ -150,11 +226,22 @@ try {
     if (litRay) {
       assert.ok(Math.max(...litRay) > 1e-6, `Sunlit scattering is missing: ${JSON.stringify(sample)}`);
     }
+    // Absolute outer-system radiance once fell in the half-float subnormal
+    // range: posterized bands, zero blue, and black cross-Sun skies (#395).
+    if (sample.body === 'Titan' && sample.path === 'lut' && sample.sky) {
+      assert.ok(sample.sky.flat().every(channel => channel > 1e-4), `Quantized Titan sky: ${JSON.stringify(sample)}`);
+    }
     if (sample.body === 'Earth' && sample.event === 'sunrise') {
       assert.ok(Math.max(...sample.sky[2]) > 1e-3, `Broad antisolar twilight is missing: ${JSON.stringify(sample)}`);
     }
   }
+  for (const reference of references) {
+    assert.ok(reference.relativeError < 0.03 && reference.zeros === 0,
+      `Sky-view LUT departs from its high-sample reference: ${JSON.stringify(reference)}`);
+  }
+  const worst = Math.max(...references.map(({ relativeError }) => relativeError));
   console.log(`${gpu}\nEarth, Mars, and Titan twilight and limb probes pass for both atmosphere paths.`);
+  console.log(`Sky-view LUT within ${(100 * worst).toFixed(2)}% of its 1024-step reference.`);
 } finally {
   await browser.close();
 }
