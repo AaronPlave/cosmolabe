@@ -37,6 +37,7 @@ export const geo = $state({
   activeLayerId: null as string | null,
   /** The body whose imagery is shown, instead of a layer. */
   imageryBody: null as string | null,
+  imagerySelection: null as string | null,
   browsingImagery: false,
   /** Search across every layer, in the list of layers. */
   globalQuery: '',
@@ -85,9 +86,10 @@ export function openLayer(id: string, options: { about?: boolean } = {}): void {
   browseLayer(id);
 }
 
-export function openImagery(body: string, browse = false): void {
+export function openImagery(body: string, browse = false, selection: string | null = null): void {
   if (geo.selected) selectFeature(null);
   geo.imageryBody = body;
+  geo.imagerySelection = selection;
   geo.browsingImagery = browse;
   if (browse) openTool('layers');
 }
@@ -96,6 +98,7 @@ export function openImagery(body: string, browse = false): void {
 export function showLayerList(): void {
   if (geo.selected) selectFeature(null);
   geo.imageryBody = null;
+  geo.imagerySelection = null;
   geo.browsingImagery = false;
   browseLayer(null);
 }

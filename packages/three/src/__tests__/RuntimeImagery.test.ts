@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { imageryBoundsInBody, type ImageryBounds } from '@cosmolabe/control';
 import { RuntimeImagery, type ImagerySelection } from '../RuntimeImagery.js';
-import { describeImageryLayers } from '../ImageryLayers.js';
+import { classifyImageryCoverage, describeImageryLayers } from '../ImageryLayers.js';
+import { overlapsCubeBlockBounds } from '../CubeImageryLayer.js';
 import type { TerrainImageryConfig } from '../TerrainManager.js';
 
 const template: Extract<ImagerySelection, { kind: 'xyz' | 'tms' }> = {
@@ -26,6 +28,31 @@ beforeEach(() => vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('runtime imagery discovery and validation', () => {
+  it('keeps Titan Trek mosaic latitude extents and wrapped regional coverage in discovery', async () => {
+    const { imagery } = fixture();
+    const sourceBounds: ImageryBounds[] = [
+      [-179.9999889, -90, 180, 89.9999889], // Cassini VIMS color-ratio, 2- and 5-micron mosaics
+      [-180, -65.0034525, 179.9910756, 45.0077818], // Cassini controlled ISS mosaic
+      [-2, -10, 3, 20],
+    ];
+    imagery.register({ id: 'titan', label: 'Titan', resolve: vi.fn(), search: async () =>
+      sourceBounds.map((bounds, i) => ({ id: String(i), title: String(i), bounds: imageryBoundsInBody(bounds, 180) })) });
+    const { products } = await imagery.discover('Titan', { kind: 'provider', provider: 'titan' });
+    const [vims, iss, regional] = products.map(product => product.bounds);
+    expect(vims).toEqual([-180, -90, 180, 89.9999889]);
+    expect(iss).toEqual([-180, -65.0034525, 180, 45.0077818]);
+    expect(regional).toEqual([178, -10, -177, 20]);
+    expect(classifyImageryCoverage(vims)).toMatchObject({ global: true });
+    expect(classifyImageryCoverage(iss)).toMatchObject({ global: false, fullLongitude: true });
+    expect(classifyImageryCoverage(regional)).toMatchObject({ localized: true, eastUnwrapped: 183 });
+    expect(overlapsCubeBlockBounds([178, -1, 179, 1], regional!)).toBe(true);
+    expect(overlapsCubeBlockBounds([-179, -1, -178, 1], regional!)).toBe(true);
+    expect(overlapsCubeBlockBounds([-1, -1, 1, 1], regional!)).toBe(false);
+    expect(imageryBoundsInBody([-2, -10, 0, 20], 180)).toEqual([178, -10, 180, 20]);
+    expect(imageryBoundsInBody([0, -10, 3, 20], 180)).toEqual([-180, -10, -177, 20]);
+    imagery.dispose();
+  });
+
   it('deduplicates capabilities reads and evicts a rejected or oversized document', async () => {
     const fetch = vi.fn(async () => new Response('oversized', { headers: { 'Content-Length': '13000000' } }));
     vi.stubGlobal('fetch', fetch);

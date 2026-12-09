@@ -19,7 +19,7 @@ function fixture(cube = true) {
   Object.setPrototypeOf(body, BodyMesh.prototype);
   body.add(mesh, terrain);
   body.updateMatrixWorld(true);
-  return { body: body as unknown as BodyMesh, terrain, sampler };
+  return { body: body as unknown as BodyMesh, terrain, sampler, mesh };
 }
 
 function centre(body: BodyMesh) {
@@ -31,6 +31,60 @@ function centre(body: BodyMesh) {
 }
 
 describe('imagery region highlight and navigation', () => {
+  it('outlines and frames wrapped coverage on a rotated triaxial globe before streaming', () => {
+    const { body, mesh } = fixture();
+    Object.assign(body, { terrainManager: null, body: { geometryType: 'Globe', radii: [10, 7, 8],
+      rotation: { bodyFixedFrame: 'IAU_TEST' } }, ellipsoidRatios: [1, .8, .7] });
+    mesh.scale.set(2, 1.6, 1.4);
+    mesh.rotation.set(.3, .4, .5);
+    body.position.set(2, 3, 4);
+    body.updateMatrixWorld(true);
+    const bounds = [178, 29, -178, 31] as const;
+    for (const convention of ['planetocentric', 'geodetic'] as const) {
+      body.showImageryFootprint(bounds, convention);
+      const view = body.imageryRegionView(bounds, 1, 45, convention)!;
+      expect(view.target.x).toBeLessThan(0);
+      expect(view.target.z).toBeCloseTo(0, 8);
+      const latitude = convention === 'planetocentric' ? view.target : view.target.clone().divide(new THREE.Vector3(100, 64, 49));
+      expect(Math.atan2(latitude.y, -latitude.x) * 180 / Math.PI).toBeCloseTo(30, 8);
+      expect(centre(body).distanceTo(view.target.clone().multiplyScalar(2).applyQuaternion(mesh.quaternion).add(body.position))).toBeLessThan(1e-5);
+      const outline = body.children.at(-1)!.children[0] as THREE.LineLoop;
+      const vertices = outline.geometry.getAttribute('position');
+      for (let i = 0; i < vertices.count; i++) {
+        const x = vertices.getX(i) / (convention === 'geodetic' ? 100 : 1);
+        const z = vertices.getZ(i) / (convention === 'geodetic' ? 49 : 1);
+        expect(Math.abs(Math.atan2(-z, x) * 180 / Math.PI)).toBeGreaterThan(177.999);
+      }
+    }
+    body.showImageryFootprint([-180, -90, 180, 90]);
+    expect(body.children).toHaveLength(2);
+    expect(body.imageryRegionView([-180, -90, 180, 90], 1, 45)).toBeNull();
+    expect(body.imageryRegionView([-180, -60, 180, 60], 1, 45)).toBeNull();
+    expect(body.terrainDatum).toBeNull();
+  });
+
+  it('retries a previously unavailable preview and drops its cached drape when terrain is removed', () => {
+    const { body, sampler, terrain } = fixture();
+    const bounds = [-1, -1, 1, 1] as const;
+    const globe = { geometryType: 'Globe', radii: [10, 10, 8], rotation: { bodyFixedFrame: 'IAU_TEST' } };
+    Object.assign(body, { terrainManager: null, body: { ...globe, radii: undefined } });
+    body.showImageryFootprint(bounds);
+    expect(body.children).toHaveLength(2);
+    Object.assign(body, { body: globe });
+    body.showImageryFootprint(bounds);
+    expect(centre(body).x).toBeCloseTo(20);
+    const active = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial());
+    active.position.x = 8; active.lookAt(9, 0, 0);
+    terrain.add(active);
+    body.updateMatrixWorld(true);
+    Object.assign(body, { terrainManager: { sampler, group: terrain } });
+    for (let i = 0; i < 150; i++) centre(body);
+    expect(centre(body).x).toBeCloseTo(16);
+    Object.assign(body, { terrainManager: null });
+    expect(centre(body).x).toBeCloseTo(20);
+    expect(body.imageryRegionView(bounds, 1, 45)!.target.x).toBeCloseTo(10);
+  });
+
   it('preserves planetocentric cube latitude on an oblate reference shape', () => {
     const { body } = fixture();
     body.showImageryFootprint([-.1, 29.9, .1, 30.1], 'planetocentric');

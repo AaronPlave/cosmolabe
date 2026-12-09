@@ -47,4 +47,51 @@ describe('LabelManager.isLabelPinnedByHost', () => {
     expect(labels.isLabelPinnedByHost('Clipper')).toBe(false);
     expect(labels.isLabelPinnedByHost('Other')).toBe(false);
   });
+
+  it('shows a label the catalog hid at load, creating it on demand', () => {
+    stubCanvas();
+    const labels = new LabelManager(undefined as unknown as HTMLElement);
+    expect(labels.isLabelVisible('Site')).toBeNull();
+    labels.setLabelVisible('Site', true);
+    expect(labels.isLabelVisible('Site')).toBeNull();
+    labels.setLabelVisible('Site', true, body('Site'));
+    expect(labels.isLabelVisible('Site')).toBe(true);
+    labels.setLabelVisible('Site', false, body('Site'));
+    expect(labels.isLabelVisible('Site')).toBe(false);
+  });
+
+  it('preserves individual hide and show requests across global toggles', () => {
+    stubCanvas();
+    const labels = new LabelManager(undefined as unknown as HTMLElement);
+    labels.addLabel(body('Hidden'));
+    labels.addLabel(body('Ordinary'));
+    labels.setLabelVisible('Hidden', false);
+    labels.setAllVisible(false);
+    labels.setLabelVisible('Site', true, body('Site'));
+    expect(labels.isLabelVisible('Site')).toBe(false);
+    expect(labels.getLabelState('Site')?.enabled).toBe(false);
+    labels.setAllVisible(true);
+    expect(labels.isLabelVisible('Hidden')).toBe(false);
+    expect(labels.isLabelVisible('Ordinary')).toBe(true);
+    expect(labels.isLabelVisible('Site')).toBe(true);
+    expect(labels.getLabelState('Site')?.enabled).toBe(true);
+  });
+});
+
+it('keeps host, persistent selection and hover ownership separate in either order', () => {
+  stubCanvas();
+  const labels = new LabelManager(undefined as unknown as HTMLElement);
+  labels.addLabel(body('Earth'));
+  labels.setLabelHighlighted('Earth');
+  labels.setLabelPinned('Earth', true);
+  labels.setLabelHighlighted(null);
+  expect(labels.isLabelPinnedByHost('Earth')).toBe(true);
+  labels.setPersistentHighlights(['Earth']);
+  labels.setLabelPinned('Earth', false);
+  expect(labels.isFocused('Earth')).toBe(true);
+  expect(labels.isLabelPinnedByHost('Earth')).toBe(false);
+  labels.setLabelHighlighted('Earth');
+  labels.setPersistentHighlights([]);
+  expect(labels.isFocused('Earth')).toBe(false);
+  labels.setLabelHighlighted(null);
 });

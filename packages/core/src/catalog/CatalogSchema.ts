@@ -166,14 +166,16 @@ const GEOMETRY_COMMON = [
 const GEOMETRY_KEYS: Record<string, KeySet> = {
   Globe: keys(
     ...GEOMETRY_COMMON, 'baseMap', 'normalMap', 'displacementMap', 'displacementScale',
-    'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles',
+    'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles', 'surfaceMaterial',
   ),
   Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType'),
   Sensor: keys(
     ...GEOMETRY_COMMON, 'target', 'spiceId', 'shape', 'horizontalFov', 'verticalFov', 'range',
-    'orientation', 'frustumColor', 'frustumOpacity',
+    'orientation', 'frustumColor', 'frustumOpacity', 'mounting',
   ),
   Rings: keys(...GEOMETRY_COMMON, 'innerRadius', 'outerRadius', 'texture'),
+  // A position with no physical extent (a ground station, a waypoint), drawn as its glyph.
+  Point: keys('type', 'surfaceLock', 'group'),
   // `kernel` is Cosmographia's name for `source`; the loader renames it.
   Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color'),
   // `color` is the fallback colour of Dsk entries.
@@ -196,7 +198,7 @@ const canonicalGeometryType = (type: string): string => (type.toUpperCase() === 
 /** Every geometry type a renderer here draws or loads, field-checked or not:
  *  an unknown type near one of these is reported as its misspelling. */
 const BUILTIN_GEOMETRY_TYPES: readonly string[] = [
-  'Globe', 'Mesh', 'Sensor', 'Rings', 'Dsk', 'TimeSwitched',
+  'Globe', 'Mesh', 'Sensor', 'Rings', 'Dsk', 'TimeSwitched', 'Point',
   'Axes', 'KeplerianSwarm', 'ParticleSystem', 'Ellipsoid',
 ];
 
@@ -242,7 +244,7 @@ const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
         'maxCacheBytes', 'normalMapUrl', 'normalMapStrength', 'preloadAtPixels', 'showAtPixels',
         'referenceRadiusOffsetKm', 'samplerMaxTiles', 'skirtLength', 'skirtScale',
         'fadeDurationMs', 'overlayResolution', 'datum', 'sourceMetadata', 'drawCulling', 'cubeSphere', 'frame', 'bodyId',
-        'illumination', 'solarShadows', 'orbitalSolarShadows',
+        'illumination', 'solarShadows', 'orbitalSolarShadows', 'surfaceMaterial',
       ),
       children: {
         solarShadows: { keys: keys('levels', 'budgetMs', 'biasKm', 'maxAltitudeKm', 'quality', 'unknownReliefKm'), children: { levels: { keys: keys('halfKm', 'size') } } },
@@ -281,8 +283,10 @@ const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
     surfaceLock: SURFACE_LOCK,
   },
   Mesh: { surfaceLock: SURFACE_LOCK },
-  Sensor: { surfaceLock: SURFACE_LOCK },
+  // Read by SensorFrustum's parseSensorMounting.
+  Sensor: { surfaceLock: SURFACE_LOCK, mounting: { keys: keys('boresight', 'up') } },
   Rings: { surfaceLock: SURFACE_LOCK },
+  Point: { surfaceLock: SURFACE_LOCK },
 };
 
 // ── Geographic layers (core/geographic) ─────────────────────────────────────

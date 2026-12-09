@@ -17,6 +17,7 @@ const PM = [3.561, 0.1208, -0.0642, 0.0158, 0.0252, -0.0066, -0.0047, -0.0046, 0
 /** IAU_MOON for SPICE-free scenes: what CSPICE computes from pck00011. */
 export class IauMoonRotation implements RotationModel {
   readonly sourceFrame = 'EquatorJ2000';
+  readonly bodyFixedFrame = 'IAU_MOON';
 
   rotationAt(et: number): Quaternion {
     const d = et / 86400, T = d / 36525;

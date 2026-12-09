@@ -24,7 +24,7 @@ import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTarg
 import { loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
-import { openTool, closeTool, isToolOpen, isPanelVisible } from './shell.svelte';
+import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
 import { faultIdentity, clearViewerFault, recordViewerFault, recordViewerLog, setViewerFault } from './viewer-log.svelte';
 import { navigateToPlace, selectPlace, viewportPlace } from './places';
@@ -143,6 +143,10 @@ export const vs = $state({
   activityMetadataAvailable: false,
   kernelCount: 0,
   kernelRevision: 0,
+  /** Bumped when host-supplied mission state changes at any epoch. */
+  missionStateRevision: 0,
+  /** Throttled invalidation for profiles that sample the entire timeline window. */
+  missionStateProfileRevision: 0,
 
   // Display
   showTrajectories: true,
@@ -192,6 +196,7 @@ export const vs = $state({
 
   // Selected body (set on dblclick, cleared on dismiss)
   selectedBodyName: null as string | null,
+  bodyInfoOpen: false,
   observationHover: null as { observation: ObservationSelection; x: number; y: number } | null,
   selectedObservation: null as ObservationSelection | null,
   showObservations: true,
@@ -307,6 +312,7 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
 export function selectBody(name: string | null, observation?: ObservationSelection) {
   vs.selectedBodyName = name;
+  _renderer?.setSelectedBody?.(name);
   vs.selectedObservation = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
   // A selected observation stays drawn outside its own window (they are
   // contextual otherwise); selecting anything else releases it.
@@ -320,6 +326,33 @@ export function selectBody(name: string | null, observation?: ObservationSelecti
     }
   }
   emit('select', name);
+}
+
+/** Explicit inspection leaves navigation independent of panel visibility. */
+export function openBodyInfo(name = vs.selectedBodyName ?? vs.trackedBodyName) {
+  if (name && name !== vs.selectedBodyName) selectBody(name);
+  vs.bodyInfoOpen = true;
+  restorePanel('info');
+}
+export function closeBodyInfo() {
+  vs.bodyInfoOpen = false;
+  if (shell.activeSheet === 'info') shell.activeSheet = null;
+}
+/** The active tool owns the compact sheet. Otherwise prefer a pinned probe readout. */
+export function effectiveCompactSheet() {
+  if (shell.activeSheet !== null) return shell.activeSheet;
+  if (vs.probePin && !isMinimized('probe')) return 'probe';
+  if (vs.bodyInfoOpen && !isMinimized('info')) return 'info';
+  return null;
+}
+
+export function bodyInfoVisible() {
+  return vs.bodyInfoOpen && !isMinimized('info') && (shell.layout !== 'compact' || effectiveCompactSheet() === 'info');
+}
+export function toggleBodyInfo() {
+  if (bodyInfoVisible()) closeBodyInfo();
+  else if (vs.bodyInfoOpen) openBodyInfo(vs.selectedBodyName);
+  else openBodyInfo();
 }
 
 /** Enter or leave Point Probe mode. Leaving keeps the pinned point. */
@@ -355,8 +388,8 @@ export function clearProbePin() {
  *
  * Built from the renderer's existing emphasis surfaces rather than a new one:
  * every highlighted body's label is pinned so it survives collision arbitration
- * and the self-size fade, and the first one is set as the renderer's hovered
- * body, which brightens its trajectory the same way pointing at it would. Both
+ * and the self-size fade, with persistent trajectory emphasis independent of
+ * selection and transient pointer hover. These operations
  * are idempotent and reversible, so the previous highlight is unpinned before
  * the next is applied and a host that never highlights sees no change at all.
  *
@@ -373,7 +406,6 @@ export function highlightBodies(names: readonly string[]) {
   for (const name of next) _renderer?.setLabelPinned(name, true);
 
   _highlightedBodies = next;
-  _renderer?.setHoveredBody(next[0] ?? null);
   vs.highlightedBodies = next;
 }
 
@@ -670,6 +702,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   vs.assetSummary = null;
   setPhaseProgress('assets', 0, { label: 'Loading models and textures', detail: '', count: '', figures: '' });
   _unsubscribers.push(renderer.events.on('assets:progress', (p) => {
+    if (vs.assetsReady) return; // A late asset can finish after the initial deadline.
     // `total` still grows as nested assets are discovered, so this is a floor on
     // real progress, not a countdown — which is why setPhaseProgress clamps the
     // bar monotonic and nothing here claims 100% before 'assets:ready'.
@@ -711,6 +744,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
     vs.rate = renderer.timeController.rate;
     vs.rateText = rateLabel(renderer.timeController.rate);
     _timeCause = _hostTimeChange ? 'host' : renderer.timeController.playing ? 'playback' : 'viewer';
+    if (_timeCause === 'playback') keepPlayheadInWindow(newEt);
     notifyPlayback(vs.playing, vs.rate);
     emit('time', newEt);
     _timeCause = 'viewer';
@@ -766,6 +800,7 @@ export function unbindRenderer() {
   }
   _renderer = null;
   _universe = null;
+  closeBodyInfo();
   if (vs.selectedBodyName !== null) selectBody(null);
   vs.probePin = null;
   vs.instrumentSensor = null;
@@ -873,17 +908,27 @@ export function slower() {
 export function setTime(newEt: number) {
   if (!_renderer) return;
   _renderer.timeController.setTime(newEt);
+  keepPlayheadInWindow(newEt);
+}
+
+/**
+ * Move the timeline window to show `et` when it has left it — after a seek,
+ * and as playback runs off either end, so the timeline and the profiles
+ * sampled across it describe the time being shown.
+ */
+function keepPlayheadInWindow(et: number) {
+  if (et >= vs.scrubMin && et <= vs.scrubMax) return;
   const next = windowFollowing(
-    newEt,
+    et,
     { min: vs.scrubMin, max: vs.scrubMax },
     { min: vs.scrubBaseMin, max: vs.scrubBaseMax },
   );
   if (!next) {
     initScrubberRange();
-    // A seek outside everything the scene's data spans (a host following a
+    // A time outside everything the scene's data spans (a host following a
     // live feed, an activity beyond the trajectories) extends the timeline to
     // it rather than leaving the playhead off the end.
-    extendTimelineBase(newEt, newEt);
+    extendTimelineBase(et, et);
     return;
   }
   vs.scrubMin = next.min;
@@ -1233,6 +1278,8 @@ export function flyToRegion(bodyName: string, bounds: readonly [number, number, 
   if (!bm) return false;
   const view = bm.imageryRegionView(bounds, _renderer.camera.aspect, _renderer.camera.fov, latitudeConvention);
   if (!view) return false;
+  _terrainAnchor = null;
+  clearSurfaceTargetPresentation();
   // Preserve the imagery coordinate convention and rendered surface height;
   // land with the regional image as the orbit pivot, rather than the body centre.
   _renderer.cameraController.flyToSurface(bm, {

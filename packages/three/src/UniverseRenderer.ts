@@ -44,6 +44,7 @@ import {
   resolveSolarDisplayExposure, solarExposureMetadata, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
 import { RingMesh } from './RingMesh.js';
+import { RING_TEXTURE_PENDING } from './RingShadow.js';
 import { selectShadowOccluders } from './EclipseShadow.js';
 import {
   AssetLoadTracker,
@@ -67,10 +68,10 @@ import { PointProbeOverlay } from './PointProbe.js';
 import { pointerResolution, resolveSceneHit, resolveSurfaceAltitude, type HitLayer, type PickIntent, type PointerResolution, type SceneHit, type SurfaceDatum, type SurfacePoint } from './SceneHit.js';
 import { OccultationGeometry } from './OccultationGeometry.js';
 import { AtmosphereMesh, resolveAtmosphereParams } from './AtmosphereMesh.js';
-import { makeAerialPerspectiveUniforms, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
-import { PositionGlyphs, wantsGlyph, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
+import { PositionGlyphs, glyphDrawn, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
 import { CameraController } from './controls/CameraController.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
@@ -328,6 +329,8 @@ const OVERLAY_MIN_GRAZING_SINE = 0.03;
  * height tolerance) along the line of sight, so a real ridge still hides it.
  */
 const OVERLAY_FADING_PROBE_KM = 1;
+const _modelAtmP = new THREE.Vector3();
+const _modelAtmSun = new THREE.Vector3();
 
 /** Whether the ray's first `length` units pass through the sphere. */
 function segmentHitsSphere(ray: THREE.Ray, length: number, center: THREE.Vector3, radius: number): boolean {
@@ -399,6 +402,9 @@ export class UniverseRenderer {
   private readonly plugins: RendererPlugin[] = [];
   private readonly options: UniverseRendererOptions;
   private readonly cacheWorker?: SpiceCacheWorker;
+  private cacheGeneration = 0;
+  private readonly trajectoryCacheBuilders = new Map<TrajectoryLine, (useWorker: boolean, initial: boolean) => void>();
+  private readonly offKernelPoolChanged: () => void;
   private _ctx!: RendererContext;
 
   private labelManager: LabelManager | null = null;
@@ -423,6 +429,9 @@ export class UniverseRenderer {
   // Hover highlight (NASA-Eyes style). Pointer picks are coalesced to ≤1/frame
   // via rAF; only a *change* in hovered body does any work.
   private _hoveredBody: string | null = null;
+  private _selectedBodyName: string | null = null;
+  private _programmaticHoveredBody: string | null = null;
+  private _highlightedBodyNames = new Set<string>();
   private _hoveredObservation: ObservationSelection | null = null;
   private _observationHoverView = '';
   private _observationHoverCost = 0;
@@ -455,6 +464,10 @@ export class UniverseRenderer {
   private readonly _probe: PointProbeOverlay;
   private _probeActive = false;
   /** Track the whole press: orbiting out and back is still a drag, not a point pick. */
+  private _activePickPointers = new Set<number>();
+  private _hoverBlockedUntil = 0;
+  private _lastClickValid = false;
+  private _doubleClickValid = false;
   private _pickPress: { id: number; x: number; y: number; dragged: boolean } | null = null;
   /** A hovering (mouse or pen) pointer is over the canvas: the probe re-picks under it. */
   private _hoverPointerInside = false;
@@ -730,6 +743,14 @@ export class UniverseRenderer {
       }
     });
 
+    this.offKernelPoolChanged = universe.events.on('kernels:changed', () => {
+      this.cacheGeneration++;
+      for (const line of this.trajectoryLines.values()) {
+        this.trajectoryPlotFrames.get(line)?.refreshAnchor();
+        line.invalidateEphemeris();
+      }
+    });
+
     // Selective bloom / Sun glare. Constructed before buildScene so emissive
     // bodies can be routed onto BLOOM_LAYER as they're added.
     if (options.bloom?.enabled) {
@@ -775,7 +796,11 @@ export class UniverseRenderer {
     canvas.addEventListener('pointerdown', this._onTouchPointerDown);
     canvas.addEventListener('pointerup', this._onTouchPointerUp);
     canvas.addEventListener('pointercancel', this._onTouchPointerCancel);
-    canvas.addEventListener('pointerdown', this._onPickPointerDown);
+    canvas.addEventListener('lostpointercapture', this._onPickLostCapture);
+    canvas.addEventListener('pointerdown', this._onPickPointerDown, true);
+    canvas.addEventListener('wheel', this._onSceneWheel, { passive: true, capture: true });
+    window.addEventListener('pointerup', this._onPickPointerUp, true);
+    window.addEventListener('pointercancel', this._onPickPointerUp, true);
 
     // Hover highlight: emphasize the hovered body's trajectory line + label.
     canvas.addEventListener('pointermove', this._onPointerMove);
@@ -1031,7 +1056,10 @@ export class UniverseRenderer {
       const glyphActive = glyphReplacesPlaceholder(
         this._positionGlyphsEnabled, wantsPointMarker(bm, this._customVisuals.has(bm.body.name)), screenPixels);
 
-      if (bm.hasModel && !bm.attitudeAvailable) {
+      if (bm.isPoint) {
+        // Nothing physical to draw at any distance; the glyph is the whole representation.
+        bm.mesh.visible = false;
+      } else if (bm.hasModel && !bm.attitudeAvailable) {
         // Position known, attitude not: the marker, never a model at a held attitude.
         bm.setModelVisible(false);
         bm.mesh.visible = !glyphActive;
@@ -1368,6 +1396,8 @@ export class UniverseRenderer {
     // surface clamping, and refreshed eclipse occluders.
     const maxSkyBrightness = this.updateAtmospheres(this.camera);
     this.starField?.setSkyBrightness(maxSkyBrightness);
+    // After the atmosphere uniforms are current: selection reads their geometry.
+    for (const bm of this.bodyMeshes.values()) if (bm.hasModel) bm.setModelAtmosphere(this.modelAtmosphere(bm));
     this.spatialRelationships.setVisible(!(this.cameraController.mode === CameraModeName.INSTRUMENT && this.instrumentView?.active));
     this.spatialCalloutRects = this.spatialRelationships.update(et, this._lastOriginAbsPos);
     this.applyReservedRects();
@@ -1395,22 +1425,21 @@ export class UniverseRenderer {
       }
     }
 
-    // Position glyphs read the same final camera and the label manager's stable
-    // label decisions, so a marker is shown only while its label explains it
-    // (selected/tracked entities always keep both) and shares its anchor.
-    if (this._positionGlyphsEnabled) {
+    // Position glyphs use the final camera. Only optional markers follow label layout.
+    {
       const buffer = this.renderer.getDrawingBufferSize(this._labelBufferSize);
       this.positionGlyphs.update(bodyMeshArr, this.camera, {
         viewport: { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         device: { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
-        isEligible: (bm) => wantsGlyph(bm, this._customVisuals.has(bm.body.name)),
-        isPinned: (name) => this.labelManager?.isLabelPinnedByHost(name) ?? false,
+        isEligible: (bm) => glyphDrawn(bm, this._positionGlyphsEnabled, this._customVisuals.has(bm.body.name)),
+        isPinned: (name) => name === this._selectedBodyName,
+        selectionActive: !!this._selectedBodyName,
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
-        hoveredName: this._hoveredBody,
+        hoveredName: this.effectiveHoveredBody(),
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
         anchorVisibility,
       });
-    } else this.positionGlyphs.group.visible = false;
+    }
 
     // Solar optics use the final camera, physical body radius, and the same
     // transmittance LUT/profile as the visible atmosphere shell.
@@ -2826,6 +2855,47 @@ export class UniverseRenderer {
    * - `'shadow'`: Enhanced — brighter ambient so dark-side detail is visible, softer sun
    * - `'flood'`: Uniform — full ambient, no directional shadows
    */
+  private _atmosphereLightingTerms: AtmosphereLightingTerms = 'total';
+
+  /**
+   * Debug decomposition of atmosphere-lit surfaces and models (#209): only the
+   * transmitted direct Sun, only diffuse sky irradiance, or both (default).
+   * Only these incident terms change: the generic ambient light and aerial
+   * perspective (haze in front of the surface) remain in every mode.
+   */
+  setAtmosphereLightingTerms(terms: AtmosphereLightingTerms): void {
+    this._atmosphereLightingTerms = terms;
+    for (const apu of this.aerialPerspectiveUniforms.values()) setAtmosphereLightingTerms(apu, terms);
+  }
+
+  get atmosphereLightingTerms(): AtmosphereLightingTerms { return this._atmosphereLightingTerms; }
+
+  /**
+   * The atmosphere on a model's solar path (#209), by physical position, not
+   * catalog ancestry (a lunar rover is not in Earth's air): one the model is
+   * inside, else one its Sun ray crosses from outside (limb, eclipse). Mirrors
+   * the shader's planet-space test in atmRayTransmittance. The current choice
+   * is kept within two shell radii, so an orbit crossing the terminator does
+   * not recompile the model twice a revolution; out there the shader's own
+   * shell tests leave the Sun unattenuated and add no sky.
+   */
+  private modelAtmosphere(bm: BodyMesh): AerialPerspectiveUniforms | null {
+    let best: AerialPerspectiveUniforms | null = null, bestRatio = Infinity;
+    for (const apu of this.aerialPerspectiveUniforms.values()) {
+      if (apu.uAPStrength.value <= 0) continue;
+      const toPlanet = apu.uAPWorldToPlanet.value, k = apu.uAPModelUnitScale.value, shell = apu.uAPShellRadius.value;
+      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k);
+      const sun = _modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k).sub(p).normalize();
+      const r = p.length(), b = p.dot(sun);
+      const onPath = r < shell || (b < 0 && r * r - b * b < shell * shell);
+      if ((onPath || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
+        best = apu;
+        bestRatio = r / shell;
+      }
+    }
+    return best;
+  }
+
   setLightingMode(mode: 'natural' | 'shadow' | 'flood'): void {
     this._lightingMode = mode;
     // One definition of each mode (SurfaceIllumination.ts) for every surface:
@@ -2951,9 +3021,9 @@ export class UniverseRenderer {
     return this.labelManager?.isLabelVisible(name) ?? null;
   }
 
-  /** Show or hide **one object's** label. Silent when the object has none. */
+  /** Show or hide **one object's** label, creating it when the catalog hid it. */
   setLabelVisible(name: string, visible: boolean): void {
-    this.labelManager?.setLabelVisible(name, visible);
+    this.labelManager?.setLabelVisible(name, visible, this.bodyMeshes.get(name));
   }
 
   /** Show or hide all body labels. */
@@ -2972,6 +3042,9 @@ export class UniverseRenderer {
    */
   setLabelPinned(name: string, pinned: boolean): void {
     this.labelManager?.setLabelPinned(name, pinned);
+    if (pinned) this._highlightedBodyNames.add(name);
+    else this._highlightedBodyNames.delete(name);
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -2982,18 +3055,19 @@ export class UniverseRenderer {
    * callers must not read a listed entity as proof its pixels are visible.
    */
   getPositionGlyphReadout(): PositionGlyphReadout[] {
-    return this._positionGlyphsEnabled ? this.positionGlyphs.readout() : [];
+    return this.positionGlyphs.readout();
   }
 
   /** Turn position glyphs on or off at runtime. */
   setPositionGlyphsEnabled(enabled: boolean): void {
     this._positionGlyphsEnabled = enabled;
-    this.positionGlyphs.group.visible = enabled;
   }
 
   /** Unpin all labels (e.g. on selection clear). */
   clearPinnedLabels(): void {
     this.labelManager?.clearPinnedLabels();
+    this._highlightedBodyNames.clear();
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -3035,7 +3109,7 @@ export class UniverseRenderer {
   setSensorLabelsVisible(visible: boolean): void {
     this._sensorLabelsVisible = visible;
     for (const sf of this.sensorFrustums.values()) {
-      sf.labelSprite.visible = visible;
+      sf.labelSprite.visible = visible && sf.labelAllowed;
     }
   }
 
@@ -4311,6 +4385,9 @@ export class UniverseRenderer {
   }
 
   dispose(): void {
+    this.offKernelPoolChanged();
+    this.cacheGeneration++;
+    this.trajectoryCacheBuilders.clear();
     this.runtimeImagery.dispose();
     this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
@@ -4318,7 +4395,11 @@ export class UniverseRenderer {
     this.renderer.domElement.removeEventListener('pointerdown', this._onTouchPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this._onTouchPointerUp);
     this.renderer.domElement.removeEventListener('pointercancel', this._onTouchPointerCancel);
-    this.renderer.domElement.removeEventListener('pointerdown', this._onPickPointerDown);
+    this.renderer.domElement.removeEventListener('lostpointercapture', this._onPickLostCapture);
+    this.renderer.domElement.removeEventListener('pointerdown', this._onPickPointerDown, true);
+    this.renderer.domElement.removeEventListener('wheel', this._onSceneWheel, true);
+    window.removeEventListener('pointerup', this._onPickPointerUp, true);
+    window.removeEventListener('pointercancel', this._onPickPointerUp, true);
     this.renderer.domElement.removeEventListener('pointermove', this._onPointerMove);
     this.renderer.domElement.removeEventListener('pointerleave', this._onPointerLeave);
     if (this._hoverPickTimer) clearTimeout(this._hoverPickTimer);
@@ -4390,6 +4471,7 @@ export class UniverseRenderer {
         // If spiceId is present and SPICE is available, derive FOV params from the IK kernel
         const spiceFov = this.enrichSensorFromSpice(body);
         const sf = new SensorFrustum(body);
+        sf.labelSprite.visible = this._sensorLabelsVisible && sf.labelAllowed;
         if (spiceFov) {
           sf.spiceFovFrame = spiceFov.frame;
           sf.spiceFovBoundary = spiceFov.boundary;
@@ -4454,14 +4536,9 @@ export class UniverseRenderer {
                 // so the initial-asset summary carries it as a failure rather
                 // than as a texture that quietly never arrived.
                 if (!tex) throw new Error(`ring texture failed to load: ${url}`);
-                const parentBm = this.bodyMeshes.get(parentName);
-                if (parentBm) {
-                  parentBm.enableRingShadowReceiving(
-                    tex,
-                    inner * this.scaleFactor,
-                    outer * this.scaleFactor,
-                  );
-                }
+                // The receiver's programs already have the ring variant (below): a uniform swap.
+                this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
+                  tex, inner * this.scaleFactor, outer * this.scaleFactor);
               });
               this.assets.track(
                 { kind: 'texture', owner: body.name, role: 'ringTexture', url },
@@ -4488,7 +4565,7 @@ export class UniverseRenderer {
       }
 
       // Create body mesh (needed for click/track even for sensor bodies)
-      const bm = new BodyMesh(body, this.universe.frames);
+      const bm = new BodyMesh(body, this.universe.frames, this.renderer);
       bm.mesh.scale.setScalar(this.scaleFactor);
       // Hide placeholder sphere for instrument-class sensors (e.g. ISS NAC on Cassini)
       // but keep it for spacecraft-class sensors (e.g. WeatherSat in sensor demo)
@@ -4649,6 +4726,9 @@ export class UniverseRenderer {
           // Share the parent atmosphere's LUT so MS lookups stay consistent.
           const apu = makeAerialPerspectiveUniforms(atm.model, radius, this.scaleFactor, atm.transmittanceLUT);
           apu.uAPMultiScatterLUT.value = atm.multiScatterLUT;
+          apu.uAPSkyIrradianceLUT.value = atm.skyIrradianceLUT;
+          apu.uAPHasSkyIrradiance.value = atm.skyIrradianceLUT !== null;
+          setAtmosphereLightingTerms(apu, this._atmosphereLightingTerms);
           this.aerialPerspectiveUniforms.set(body.name, apu);
           bm.enableAerialPerspective(apu);
         }
@@ -4702,17 +4782,15 @@ export class UniverseRenderer {
           // Apply catalog fade fraction
           if (plotCfg?.fade != null) trajOpts.fadeFraction = plotCfg.fade;
 
-          // Clamp trail to trajectory time bounds (prevents extrapolation artifacts)
-          if (body.trajectory.startTime != null && trajOpts.minTime == null) {
-            trajOpts.minTime = body.trajectory.startTime;
-          }
-          if (body.trajectory.endTime != null && trajOpts.maxTime == null) {
-            trajOpts.maxTime = body.trajectory.endTime;
-          }
-          // ...and to the body's existence window: no trail before it exists
-          // or after it is gone.
-          if (body.existsFrom != null) trajOpts.minTime = Math.max(trajOpts.minTime ?? -Infinity, body.existsFrom);
-          if (body.existsUntil != null) trajOpts.maxTime = Math.min(trajOpts.maxTime ?? Infinity, body.existsUntil);
+          // Keep explicit limits and the body's existence window while re-reading
+          // ephemeris-derived bounds after changes to the live kernel pool.
+          const { minTime, maxTime } = trajOpts;
+          trajOpts.timeBounds = () => ({
+            minTime: body.existsFrom == null ? minTime ?? body.trajectory.startTime
+              : Math.max(body.existsFrom, minTime ?? body.trajectory.startTime ?? -Infinity),
+            maxTime: body.existsUntil == null ? maxTime ?? body.trajectory.endTime
+              : Math.min(body.existsUntil, maxTime ?? body.trajectory.endTime ?? Infinity),
+          });
 
           // Periodic orbits whose trail covers roughly one period are spatially
           // static — sample once at scene load, never resample. Critical for the
@@ -4723,7 +4801,7 @@ export class UniverseRenderer {
           }
 
           const plotFrame = plotCfg?.frame ? new TrajectoryPlotFrame(this.universe, body.frame, plotCfg.frame,
-            body.parentName, t => body.stateAt(t).position, body.trajectory.startTime ?? this.timeController.et) : null;
+            body.parentName, t => body.stateAt(t).position, () => body.trajectory.startTime ?? this.timeController.et) : null;
           if (plotFrame) trajOpts.fixedResolver = plotFrame.resolve;
           if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
           if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
@@ -4737,14 +4815,16 @@ export class UniverseRenderer {
           // Build trajectory cache for long-duration spacecraft trails.
           // Skip for natural bodies — their smooth orbits work fine with legacy sampling.
           if (this.shouldBuildCache(body, trajOpts)) {
-            if (this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
-              // Async: hide trail until cache is ready, build in worker
-              tl.setUserVisible(false);
-              this.dispatchAsyncCacheBuild(body, tl, trajOpts);
-            } else {
-              // Sync fallback: build on main thread (blocks but still works)
-              this.buildCacheSync(body, tl, trajOpts);
-            }
+            const build = (useWorker: boolean, initial: boolean) => {
+              if (useWorker && this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
+                if (initial) tl.setCachePending(true);
+                this.dispatchAsyncCacheBuild(body, tl, trajOpts, initial);
+              } else {
+                this.buildCacheSync(body, tl, trajOpts);
+              }
+            };
+            this.trajectoryCacheBuilders.set(tl, build);
+            build(true, true);
           }
 
           // Event markers (periapsis/apoapsis) disabled for now — revisit when
@@ -4752,6 +4832,13 @@ export class UniverseRenderer {
         }
       }
 
+    }
+
+    // Ring receivers are structural: compile the ring variant now, with a transparent
+    // stand-in, so programs keyed and built before the ring texture lands stay valid.
+    for (const [, { ring, parentName }] of this.ringMeshes) {
+      this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
+        RING_TEXTURE_PENDING, ring.innerRadius * this.scaleFactor, ring.outerRadius * this.scaleFactor);
     }
 
     // Sun light. Directional rather than point because (a) the sun is far
@@ -4937,7 +5024,7 @@ export class UniverseRenderer {
       const plotFrameName = plotCfg.frame ??
         (this.universe.frames.get(sourceFrame)?.kind === 'body-fixed' ? arcFrame : undefined);
       const plotFrame = plotFrameName ? new TrajectoryPlotFrame(this.universe, arcFrame, plotFrameName,
-        arcCenterBodyName, t => arc.trajectory.stateAt(t).position, Math.max(arc.startTime, arc.trajectory.startTime ?? -Infinity)) : null;
+        arcCenterBodyName, t => arc.trajectory.stateAt(t).position, () => Math.max(arc.startTime, arc.trajectory.startTime ?? -Infinity)) : null;
       const resolveArc = plotFrame?.resolve ?? ((_name: string, t: number): [number, number, number] => {
         const state = arc.trajectory.stateAt(t);
         return this.universe.toWorldFrame(
@@ -4983,9 +5070,11 @@ export class UniverseRenderer {
       const tl = new TrajectoryLine(body, {
         trailDuration: trailDur,
         leadDuration: 0,
-        minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
-        maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)
-          : isLastArc ? body.existsUntil : Math.min(arc.endTime, body.existsUntil ?? Infinity),
+        timeBounds: () => ({
+          minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
+          maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)
+            : isLastArc ? body.existsUntil : Math.min(arc.endTime, body.existsUntil ?? Infinity),
+        }),
         fixedResolver: arcResolver,
         sampleAvailable,
         activeOnly: !!plotFrame && this.universe.frames.get(plotFrame.frame)?.kind === 'body-fixed',
@@ -5016,50 +5105,54 @@ export class UniverseRenderer {
       // exactly what we want. `TrajectoryCache.build` uses the arc's
       // own bounds (not the routing-extended endTime) so we don't waste
       // vertices on a clamped-to-last-sample post-arc gap.
-      try {
-        // The arc's trajectory may cover far more than the arc: a Spice arc's
-        // bounds are the target's whole SPK coverage (Rosetta's comet-relative
-        // arc would otherwise spread its budget over 2004-2016). Inner edges
-        // are the arc's own; the outer ones stay open, since the body keeps
-        // using its first and last arcs beyond them.
-        const coverStart = arc.trajectory.startTime;
-        const coverEnd = arc.trajectory.endTime;
-        const trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
-        const trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
-        if (trajStart != null && trajEnd != null && trajEnd > trajStart) {
-          // Cached vertices and the live head must share coordinates: local
-          // anchored plot coordinates for framed paths, historical world
-          // coordinates otherwise. Reuse the exact runtime resolver.
-          const cacheResolver = (t: number): [number, number, number] => {
-            try {
-              return arcResolver(body.name, t);
-            } catch {
-              return [NaN, NaN, NaN];
+      const build = () => {
+        try {
+          // The arc's trajectory may cover far more than the arc: a Spice arc's
+          // bounds are the target's whole SPK coverage (Rosetta's comet-relative
+          // arc would otherwise spread its budget over 2004-2016). Inner edges
+          // are the arc's own; the outer ones stay open, since the body keeps
+          // using its first and last arcs beyond them.
+          const coverStart = arc.trajectory.startTime;
+          const coverEnd = arc.trajectory.endTime;
+          const trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
+          const trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
+          if (trajStart != null && trajEnd != null && trajEnd > trajStart) {
+            // Cached vertices and the live head must share coordinates: local
+            // anchored plot coordinates for framed paths, historical world
+            // coordinates otherwise. Reuse the exact runtime resolver.
+            const cacheResolver = (t: number): [number, number, number] => {
+              try {
+                return arcResolver(body.name, t);
+              } catch {
+                return [NaN, NaN, NaN];
+              }
+            };
+            const t0 = performance.now();
+            const cache = TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
+              maxPoints: 100_000,
+              ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
+              coverageWindows: [{ start: trajStart, end: trajEnd }],
+            });
+            if (cache.count > 0) {
+              tl.setCache(cache);
+              console.log(
+                `[Cosmolabe] Arc cache built for ${body.name} arc${i}: ` +
+                  `${cache.count} pts in ${(performance.now() - t0).toFixed(0)}ms`,
+              );
             }
-          };
-          const t0 = performance.now();
-          const cache = TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
-            maxPoints: 100_000,
-            ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
-            coverageWindows: [{ start: trajStart, end: trajEnd }],
-          });
-          if (cache.count > 0) {
-            tl.setCache(cache);
-            console.log(
-              `[Cosmolabe] Arc cache built for ${body.name} arc${i}: ` +
-                `${cache.count} pts in ${(performance.now() - t0).toFixed(0)}ms`,
-            );
           }
+        } catch (err) {
+          // Fall back to live sampling — the line works either way, just
+          // with the lower coarse cap.
+          console.warn(
+            `[Cosmolabe] Arc cache failed for ${body.name} arc${i}, ` +
+              `using live sampling:`,
+            err,
+          );
         }
-      } catch (err) {
-        // Fall back to live sampling — the line works either way, just
-        // with the lower coarse cap.
-        console.warn(
-          `[Cosmolabe] Arc cache failed for ${body.name} arc${i}, ` +
-            `using live sampling:`,
-          err,
-        );
-      }
+      };
+      this.trajectoryCacheBuilders.set(tl, build);
+      build();
     }
   }
 
@@ -5106,6 +5199,17 @@ export class UniverseRenderer {
   }
 
   // ─── Trajectory cache helpers ────────────────────────────────────────
+
+  /** Rebuild discarded caches after the host has synchronized its SPICE worker. */
+  rebuildTrajectoryCaches(useWorker: boolean): void {
+    for (const [line, build] of this.trajectoryCacheBuilders) {
+      try {
+        build(useWorker, false);
+      } catch (err) {
+        console.warn(`[Cosmolabe] Could not rebuild trajectory cache for ${line.body.name}:`, err);
+      }
+    }
+  }
 
   private static readonly CACHE_EXCLUDED = new Set(['planet', 'moon', 'star', 'barycenter', 'asteroid', 'dwarfPlanet', 'comet']);
   /** Classifications whose orbit ellipse is fixed in space — sample once, skip resamples.
@@ -5165,7 +5269,9 @@ export class UniverseRenderer {
    * a scene handed over mid-build is one where Cassini has no trail yet, the
    * same overclaim as a body still wearing its placeholder sphere.
    */
-  private dispatchAsyncCacheBuild(body: Body, tl: TrajectoryLine, trajOpts: TrajectoryLineOptions): void {
+  private dispatchAsyncCacheBuild(body: Body, tl: TrajectoryLine, trajOpts: TrajectoryLineOptions, initial: boolean): void {
+    const generation = this.cacheGeneration;
+    const current = () => this.cacheGeneration === generation && this.trajectoryLines.get(body.name) === tl;
     const spiceTraj = body.trajectory as SpiceTrajectory;
     const trailDur = trajOpts.trailDuration ?? 86400;
     const currentEt = this.timeController.et;
@@ -5187,15 +5293,14 @@ export class UniverseRenderer {
     // record — a `.catch()` chained after the success handler would swallow it.
     const build = this.cacheWorker!.buildCache(request).then(
       (cache) => {
-        // Guard: scene may have been disposed while we waited
-        if (!this.trajectoryLines.has(body.name)) return;
+        if (!current()) return;
         if (cache.count > 0) {
           // The worker sampled in the trajectory's SPICE frame (`request.frame`,
           // e.g. J2000-equatorial). Rotate the baked points into the world frame
           // so the cached trail lines up with the `absolutePositionOf` marker.
           this.alignCacheToWorldFrame(cache, body);
           tl.setCache(cache);
-          tl.setUserVisible(true);
+          tl.setCachePending(false);
           console.log(`[Cosmolabe] Async cache ready for ${body.name}: ${cache.count} points in ${(performance.now() - t0).toFixed(0)}ms`);
           this.events.emit('trajectory:cacheReady' as any, { bodyName: body.name });
           return;
@@ -5205,6 +5310,7 @@ export class UniverseRenderer {
         this.fallBackToSyncCache(body, tl, trajOpts, 'worker returned an empty cache');
       },
       (err) => {
+        if (!current()) return;
         console.warn(`[Cosmolabe] Worker cache failed for ${body.name}, falling back to sync:`, err);
         this.fallBackToSyncCache(
           body, tl, trajOpts,
@@ -5212,6 +5318,10 @@ export class UniverseRenderer {
         );
       },
     );
+    if (!initial) {
+      void build.catch(err => console.warn(`[Cosmolabe] Could not rebuild trajectory cache for ${body.name}:`, err));
+      return;
+    }
     this.assets.track(
       {
         kind: 'trajectory',
@@ -5236,9 +5346,11 @@ export class UniverseRenderer {
     trajOpts: TrajectoryLineOptions,
     reason: string,
   ): void {
-    const built = this.buildCacheSync(body, tl, trajOpts);
-    tl.setUserVisible(true);
-    if (!built) throw new Error(`${reason}; the sync fallback found no states either`);
+    try {
+      if (!this.buildCacheSync(body, tl, trajOpts)) throw new Error(`${reason}; the sync fallback found no states either`);
+    } finally {
+      tl.setCachePending(false);
+    }
   }
 
   /** Synchronous cache build on the main thread (fallback when no worker).
@@ -5376,13 +5488,12 @@ export class UniverseRenderer {
 
   /** Label discovery: screen-space label boxes, which are always in front. */
   private _discoverLabel(screenX: number, screenY: number, labelSlopPx: number): string | null {
-    if (!this.labelManager) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    return this.labelManager.pickNearest(
-      screenX, screenY, this.camera, rect.width, rect.height, labelSlopPx,
-    ) ?? (this._positionGlyphsEnabled
-      ? this.positionGlyphs.pickNearest(screenX, screenY, 6)
-      : null);
+    const label = this.labelManager?.pickNearest(screenX, screenY, this.camera, rect.width, rect.height, labelSlopPx);
+    if (label) return label;
+    const onlyPoints = this._positionGlyphsEnabled && this.labelManager ? undefined
+      : (name: string) => this.bodyMeshes.get(name)?.isPoint === true;
+    return this.positionGlyphs.pickNearest(screenX, screenY, 6, onlyPoints);
   }
 
   /**
@@ -5476,26 +5587,75 @@ export class UniverseRenderer {
     // A tap we already handled also arrives here as a synthetic click; picking
     // twice would emit `body:click` twice for the one gesture.
     if (performance.now() - this._lastTapMs < 700) {
+      this.clearBodyHover();
       if (this.lastTapConsumed) { event.preventDefault(); event.stopImmediatePropagation(); }
       return;
     }
-    // Point-picking tools and geographic selection leave camera drags alone. Remember the
+    // Every scene pick leaves camera drags alone. Remember the
     // maximum excursion, including a drag that returns to its starting pixel.
     const press = this._pickPress;
     this._pickPress = null;
-    if ((this.pointerTool || this._probeActive || this.spatialInteraction?.picking() || this.geographicVectors.featureCount > 0) && press &&
-      (press.dragged || (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25)) {
+    this._lastClickValid = !!press && !press.dragged && event.button === 0 &&
+      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 <= 25;
+    this._doubleClickValid = event.detail < 2 ? this._lastClickValid : this._doubleClickValid && this._lastClickValid;
+    if (!this._lastClickValid) {
+      this.clearBodyHover();
       event.preventDefault(); event.stopImmediatePropagation();
       return;
     }
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (this._selectAt(event.clientX - rect.left, event.clientY - rect.top)) {
+    // Selection listeners run synchronously. Let selection take ownership of
+    // the label and trajectory before releasing the temporary hover emphasis.
+    const consumed = this._selectAt(event.clientX - rect.left, event.clientY - rect.top);
+    this.clearBodyHover();
+    if (consumed) {
       event.preventDefault(); event.stopImmediatePropagation();
     }
   };
 
+  private _onPickLostCapture = (event: PointerEvent): void => {
+    // Losing capture cancels the press. The window still tracks the contact
+    // until its release or cancellation so it can never arm another tap.
+    if (!this._activePickPointers.has(event.pointerId)) return;
+    if (this._pickPress) this._pickPress.dragged = true;
+    this._tapCandidate = null;
+    this._doubleClickValid = false;
+    this._onPointerLeave();
+  };
+
+  private _onSceneWheel = (): void => {
+    this._hoverBlockedUntil = performance.now() + 150;
+    this._onPointerLeave();
+  };
+
   private _onPickPointerDown = (event: PointerEvent): void => {
-    if (event.button === 0) this._pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false };
+    this._activePickPointers.add(event.pointerId);
+    if (this._activePickPointers.size > 1) {
+      if (this._pickPress) this._pickPress.dragged = true;
+      this._tapCandidate = null;
+    } else {
+      this._pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: event.button !== 0 };
+    }
+    this._lastClickValid = false;
+    this.clearPointerHover(this.canHoldBodyHover(event) && !this._hoveredObservation &&
+      !this._customVisuals?.has(this._hoveredBody ?? '') && !this._surfaceCursorOwnsPointer() &&
+      !this.spatialInteraction?.picking() && !this.instrumentView?.fullScreen);
+  };
+
+  /** A single primary mouse or pen press can hold the existing hover until click. */
+  private canHoldBodyHover(event: PointerEvent): boolean {
+    const press = this._pickPress;
+    return this._activePickPointers.size === 1 && press?.id === event.pointerId && !press.dragged &&
+      event.isPrimary && event.pointerType !== 'touch' && event.buttons === 1;
+  }
+
+  private _onPickPointerUp = (event: PointerEvent): void => {
+    this._activePickPointers.delete(event.pointerId);
+    const press = this._pickPress;
+    if (press?.id !== event.pointerId) return;
+    if (event.type === 'pointercancel' ||
+      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25) press.dragged = true;
+    if (press.dragged) this.clearBodyHover();
   };
 
   /**
@@ -5541,6 +5701,7 @@ export class UniverseRenderer {
       this.events.emit('event:click', { id: hit.eventId, queryId: hit.queryId, et: hit.et });
       return false;
     }
+    if (!hit) this.events.emit('scene:click', {});
     if (hit?.kind !== 'entity') return false;
 
     const et = this.universe.time;
@@ -5568,9 +5729,11 @@ export class UniverseRenderer {
    */
   private _onTouchPointerDown = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
-    this._tapCandidate = this._tapCandidate
-      ? null
-      : { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
+    this._doubleClickValid = false;
+    // Capture already registered this pointer and invalidated the candidate
+    // if another contact is down. Only a new, single-contact press can arm it.
+    if (this._activePickPointers.size !== 1) return;
+    this._tapCandidate = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
   };
 
   /**
@@ -5590,14 +5753,16 @@ export class UniverseRenderer {
 
   private _onTouchPointerUp = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
+    this._lastTapMs = performance.now();
     this._trackTapCandidate(event);
     const candidate = this._tapCandidate;
+    if (!candidate || candidate.id !== event.pointerId) return;
     this._tapCandidate = null;
-    if (!candidate) return;
 
     if (performance.now() - candidate.t > UniverseRenderer._tapMaxMs) return; // a press, not a tap
 
     const rect = this.renderer.domElement.getBoundingClientRect();
+    this._doubleClickValid = true;
     this.lastTapConsumed = this._selectAt(event.clientX - rect.left, event.clientY - rect.top, 14);
     this._lastTapMs = performance.now();
   };
@@ -5606,6 +5771,7 @@ export class UniverseRenderer {
     if (this._pickPress?.id === event.pointerId) this._pickPress.dragged = true;
     if (event.pointerType !== 'touch') return;
     this._tapCandidate = null;
+    this._lastTapMs = performance.now();
   };
 
   /**
@@ -5613,7 +5779,7 @@ export class UniverseRenderer {
    * The consumer (viewer app) decides what to do — flyTo, show info, etc.
    */
   private _onDblClick(event: MouseEvent): void {
-    if (this.pointerTool || this.spatialInteraction?.picking() || performance.now() - this.lastSpatialPickMs < 800) {
+    if (this._doubleClickValid === false || this.pointerTool || this.spatialInteraction?.picking() || performance.now() - this.lastSpatialPickMs < 800) {
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
     // Probing nearby points in quick succession is not a request to fly away.
@@ -5658,6 +5824,10 @@ export class UniverseRenderer {
     const press = this._pickPress;
     if (press?.id === event.pointerId && (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25) press.dragged = true;
     if (event.pointerType === 'touch') this._trackTapCandidate(event);
+    if (event.buttons || this._activePickPointers.size) {
+      if (!this.canHoldBodyHover(event)) this.clearPointerHover();
+      return;
+    }
     this._pointerInside = true;
     // A touch has no hover to keep up; only a resting mouse or pen does.
     this._hoverPointerInside = event.pointerType !== 'touch';
@@ -5682,10 +5852,10 @@ export class UniverseRenderer {
     }, wait);
   };
 
-  /** Higher-priority glyphs/features win; a body mesh remains the fallback. */
+  /** Hover uses discrete labels and annotations, never globe meshes. */
   private updateObjectHover(): void {
     // Probe mode may have started while this pick was queued.
-    if (this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
+    if (this._activePickPointers?.size || performance.now() < this._hoverBlockedUntil || this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
       this.setObservationHover(null);
       return;
     }
@@ -5714,7 +5884,8 @@ export class UniverseRenderer {
     const observation = sceneHit?.kind === 'entity' ? sceneHit.observation ?? null : null;
     this.setObservationHover(observation);
     this._observationHoverCost = performance.now() - started;
-    const next = sceneHit?.kind === 'entity' ? observation?.target ?? sceneHit.bodyName : null;
+    const next = sceneHit?.kind === 'entity' && (sceneHit.via === 'label' || observation || this._customVisuals?.has(sceneHit.bodyName))
+      ? observation?.target ?? sceneHit.bodyName : null;
     if (next !== this._hoveredBody) this._applyHover(next);
     this.renderer.domElement.style.cursor =
       this.spatialInteraction?.picking() ? 'crosshair' : measurement || eventHit || geographic || next ? 'pointer' : '';
@@ -5781,7 +5952,17 @@ export class UniverseRenderer {
     this._sceneEventHit = hit?.span ? { id: hit.marker.id, queryId: hit.marker.queryId, et: hit.et } : null;
   }
 
-  private _onPointerLeave = (): void => {
+  private _onPointerLeave = (event?: PointerEvent): void => {
+    if (event && this._pickPress) this._pickPress.dragged = true;
+    if (event) this._tapCandidate = null;
+    this.clearPointerHover();
+  };
+
+  private clearBodyHover(): void {
+    if (this._hoveredBody) this._applyHover(null);
+  }
+
+  private clearPointerHover(keepBodyHover = false): void {
     this.setObservationHover(null);
     this.setGeographicHover(null);
     this._pointerInside = false; this._pickViewKey = '';
@@ -5794,13 +5975,13 @@ export class UniverseRenderer {
       this._hoverPickTimer = 0;
     }
     this._setProbeHover(null);
-    if (this._hoveredBody) this._applyHover(null);
+    if (!keepBodyHover) this.clearBodyHover();
     if (this._hoveredSceneEvent) {
       this._hoveredSceneEvent = null;
       this.events.emit('event:hover', null);
     }
-    this.renderer.domElement.style.cursor = '';
-  };
+    this.renderer.domElement.style.cursor = keepBodyHover && this._hoveredBody ? 'pointer' : '';
+  }
 
   private setGeographicHover(feature: GeographicFeatureRef | null): void {
     if (sameGeographicFeature(feature, this.hoveredGeographicFeature)) return;
@@ -5821,34 +6002,56 @@ export class UniverseRenderer {
     this.setGeographicHover(hit?.kind === 'geographic-feature' ? { layerId: hit.layerId, featureId: hit.featureId, bodyName: hit.bodyName } : null);
   }
 
-  /**
-   * Apply the hover highlight: emphasize the hovered body's trajectory line(s)
-   * via opacity (and its label), with every other line at the reduced rest
-   * opacity so the hovered one stands out. Single-slot — one body at a time.
-   * Public hosts can also drive this via `setHoveredBody`.
-   */
+  private effectiveHoveredBody(): string | null {
+    return this._programmaticHoveredBody ?? this._hoveredBody ?? null;
+  }
+
+  private emitHoverChange(previous: string | null): void {
+    const bodyName = this.effectiveHoveredBody();
+    if (bodyName !== previous) this.events.emit('body:hovered', { bodyName });
+  }
+
+  /** Apply pointer hover while preserving selection and programmatic emphasis. */
   private _applyHover(next: string | null): void {
+    const previous = this.effectiveHoveredBody();
     this._hoveredBody = next;
 
     // A body's trajectory may be split into `${name}__arc{i}` lines, so match on
     // the line's own body name rather than the map key — this emphasizes every
     // arc of the hovered body.
     for (const tl of this.trajectoryLines.values()) {
-      tl.setEmphasis(next != null && tl.body.name === next ? 'highlight' : 'rest');
+      tl.setEmphasis((tl.body.name === next || tl.body.name === this._selectedBodyName || tl.body.name === this._programmaticHoveredBody || this._highlightedBodyNames?.has(tl.body.name)) ? 'highlight' : 'rest');
     }
 
     this.labelManager?.setLabelHighlighted(next);
     this.renderer.domElement.style.cursor = next ? 'pointer' : '';
-    this.events.emit('body:hovered', { bodyName: next });
+    this.emitHoverChange(previous);
+  }
+
+  /** Persistent user selection, independent of host pins and pointer hover. */
+  setSelectedBody(name: string | null): void {
+    this._selectedBodyName = name;
+    this.refreshBodyEmphasis();
+  }
+
+  private refreshBodyEmphasis(): void {
+    const names = new Set(this._highlightedBodyNames);
+    if (this._selectedBodyName) names.add(this._selectedBodyName);
+    if (this._programmaticHoveredBody) names.add(this._programmaticHoveredBody);
+    this.labelManager?.setPersistentHighlights(names);
+    for (const tl of this.trajectoryLines.values()) tl.setEmphasis(
+      names.has(tl.body.name) || tl.body.name === this._hoveredBody ? 'highlight' : 'rest');
   }
 
   /**
-   * Programmatically set the hovered/highlighted body (e.g. from a body-list or
-   * context-menu hover in the host app). Pass null to clear.
+   * Programmatic hover takes precedence in glyph readouts and body:hovered.
+   * It survives pointer hover cleanup. Pass null to hand hover back to the pointer.
    */
   setHoveredBody(name: string | null): void {
-    if (name === this._hoveredBody) return;
-    this._applyHover(name);
+    const previous = this.effectiveHoveredBody();
+    this._programmaticHoveredBody = name;
+    this.refreshBodyEmphasis();
+    this.emitHoverChange(previous);
   }
 
   private renderLoop = (): void => {

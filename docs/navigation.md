@@ -27,10 +27,23 @@ under "Navigation verbs". The camera-side primitives they call are
 
 ### Select
 
-Changes what the info panel, the timeline and the other analytical views are
+Changes what the already-open info panel, the timeline and the other analytical views are
 about. The camera does not move, and nothing about tracking changes. Selecting
 an event result selects its primary body this way: the event's time and bodies
 come into view through the time seek and the highlight, not through the camera.
+
+Single-clicking a body mesh, label or position glyph selects it immediately;
+empty space clears body selection. Selection never opens or raises Body Info,
+including scripts, embedded control and event selections. Double-click selects
+and flies without opening it. Camera drags (including a drag returning to its
+start), touch pans and pinches do not select.
+
+Open Body Info explicitly from the rail or the body's context menu. The rail
+uses the selected body, falling back to the tracked body. Selecting another body
+updates an open inspector in place. Closing it with X, the rail or Escape keeps
+selection and navigation intact. These rules also apply to compact layouts.
+Ordinary globe meshes have no hover hotspot; discrete labels and annotation or
+tool previews retain their feedback. Scene hover pauses during camera gestures.
 
 ### Track (focus)
 

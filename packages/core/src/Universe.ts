@@ -4,6 +4,8 @@ import { StateUnavailableError, type StateAvailability, type UnavailableReason }
 import { surfaceTrajectoryAvailability, type SurfaceTrajectoryAvailability } from './geometry/surface-trajectory.js';
 import type { TerrainDatum } from './geographic/coordinates.js';
 import type { SpiceInstance } from './spice-injection.js';
+import { invalidateSpiceCoverage } from './trajectories/SpiceTrajectory.js';
+import type { CartesianState } from './trajectories/Trajectory.js';
 import { Body } from './Body.js';
 import { CatalogLoader } from './catalog/CatalogLoader.js';
 import type { CatalogJson, CatalogLoaderOptions, ViewpointDefinition, TrajectoryFactory, RotationFactory } from './catalog/CatalogLoader.js';
@@ -235,6 +237,13 @@ export class Universe {
   get time(): number { return this.currentEt; }
   get spiceInstance(): SpiceInstance | undefined { return this.spice; }
 
+  /** Notify the scene after furnishing or unloading kernels in its live SPICE pool. */
+  invalidateKernelPool(): void {
+    if (this.spice) invalidateSpiceCoverage(this.spice);
+    this.frames.invalidate();
+    this.events.emit('kernels:changed', {});
+  }
+
   setTime(et: number): void {
     this.currentEt = et;
     this.events.emit('time:change', { et });
@@ -428,10 +437,16 @@ export class Universe {
   stateAvailability(bodyName: string, et: number): { position: StateAvailability; attitude?: StateAvailability } {
     const body = this.getBody(bodyName);
     if (!body) return { position: { available: false, reason: 'unbound', message: `No body named ${bodyName}.` } };
-    let position = body.trajectory.availabilityAt?.(et)
+    const evaluated = body.trajectory.stateWithAvailabilityAt?.(et);
+    let position = evaluated?.availability ?? body.trajectory.availabilityAt?.(et)
       ?? (isNaN(body.stateAt(et).position[0]) ? { available: false, message: 'Ephemeris unavailable at this epoch.' } : { available: true });
-    if (position.available && isNaN(this.absolutePositionOf(bodyName, et)[0])) {
-      position = { ...position, available: false, reason: 'dependency', message: `${body.name}'s own state is available, but a body or frame it is placed relative to is not.` };
+    if (position.available) {
+      const absolute = evaluated?.state
+        ? this.resolveAbsolutePosition(bodyName, et, 'scientific', evaluated.state)
+        : this.absolutePositionOf(bodyName, et);
+      if (isNaN(absolute[0])) {
+        position = { ...position, available: false, reason: 'dependency', message: `${body.name}'s own state is available, but a body or frame it is placed relative to is not.` };
+      }
     }
     const rotation = body.rotation;
     let attitude: StateAvailability | undefined;
@@ -493,16 +508,27 @@ export class Universe {
    * rotation to ICRF comes from the parent's rotation model, so a ground
    * station turns with its planet with no special case.
    */
-  absolutePositionOf(bodyName: string, et: number, purpose: 'scientific' | 'display' = 'scientific'): [number, number, number] {
+  absolutePositionOf(bodyName: string, et: number, purpose: 'scientific' | 'display' = 'scientific'): Vec3 {
+    return this.resolveAbsolutePosition(bodyName, et, purpose);
+  }
+
+  private placementStateAt(body: Body, et: number, purpose: 'scientific' | 'display'): CartesianState | null {
+    const trajectory = body.trajectory;
+    if (purpose === 'display') return trajectory.displayStateAt?.(et) ?? body.stateAt(et);
+    if (trajectory.stateWithAvailabilityAt) return trajectory.stateWithAvailabilityAt(et).state;
+    if (trajectory.availabilityAt?.(et).available === false) return null;
+    return body.stateAt(et);
+  }
+
+  private resolveAbsolutePosition(bodyName: string, et: number, purpose: 'scientific' | 'display', ownState?: CartesianState): Vec3 {
     try {
       const body = this.getBody(bodyName);
       if (!body) return [NaN, NaN, NaN];
 
       if (!this.trajectoryPlacementAvailable(body, et)) return [NaN, NaN, NaN];
-      if (purpose === 'scientific' && body.trajectory.availabilityAt?.(et).available === false) return [NaN, NaN, NaN];
-      const state = purpose === 'display' && body.trajectory.displayStateAt ? body.trajectory.displayStateAt(et) : body.stateAt(et);
+      const state = ownState ?? this.placementStateAt(body, et, purpose);
+      if (!state || isNaN(state.position[0])) return [NaN, NaN, NaN];
       let pos: Vec3 = [state.position[0], state.position[1], state.position[2]];
-      if (isNaN(pos[0])) return [NaN, NaN, NaN];
 
       // For composite trajectories the ARC's centerName is the authoritative
       // parent for the body's current state — the arc's positions are
@@ -518,9 +544,8 @@ export class Universe {
         const parent = this.getBody(currentParent);
         if (!parent) break;
         if (!this.trajectoryPlacementAvailable(parent, et)) return [NaN, NaN, NaN];
-        if (purpose === 'scientific' && parent.trajectory.availabilityAt?.(et).available === false) return [NaN, NaN, NaN];
-        const ps = purpose === 'display' && parent.trajectory.displayStateAt ? parent.trajectory.displayStateAt(et) : parent.stateAt(et);
-        if (isNaN(ps.position[0])) return [NaN, NaN, NaN];
+        const ps = this.placementStateAt(parent, et, purpose);
+        if (!ps || isNaN(ps.position[0])) return [NaN, NaN, NaN];
 
         // Same rule at every level: a composite ancestor's active arc center
         // wins over its static parentName, so an instrument on a multi-phase

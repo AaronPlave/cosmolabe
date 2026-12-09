@@ -1,4 +1,4 @@
-import { ImageryCompatibilityError, type ImageryBounds, type ImageryProvider, type ImageryProviderProduct, type PlanetaryWmtsRegistration } from '@cosmolabe/control';
+import { ImageryCompatibilityError, imageryBoundsInBody, type ImageryBounds, type ImageryProvider, type ImageryProviderProduct, type PlanetaryWmtsRegistration } from '@cosmolabe/control';
 import { publicJson, record } from './public-json';
 
 const ROOT = 'https://trek.nasa.gov';
@@ -13,7 +13,18 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const scalar = /^(?:DEM|DTM|DSM|Elevation|Slope|ConfidenceRaw)$/i;
 
 // Only angular grids audited against actual WMTS matrices are enabled here.
-const angularGrids: Record<string, { crs: string; radius: number; frame: RegExp; latitude: PlanetaryWmtsRegistration['latitudeConvention'] }> = {
+const angularGrids: Record<string, { crs: string; radius: number; frame: RegExp; latitude: PlanetaryWmtsRegistration['latitudeConvention']; metadataCrs?: string; alternateCrs?: string; centralMeridian?: 180 }> = {
+  europa: { crs: 'urn:ogc:def:crs:EPSG::104915', radius: 1560800, frame: /^IAU_EUROPA$/i, latitude: 'planetocentric' },
+  callisto: { crs: 'urn:ogc:def:crs:IAU2000::50400', radius: 2410300, frame: /^IAU_CALLISTO$/i, latitude: 'planetocentric' },
+  dione: { crs: 'urn:ogc:def:crs:::60400', radius: 562000, frame: /^IAU_DIONE$/i, latitude: 'planetocentric' },
+  io: { crs: 'urn:ogc:def:crs:IAU2000::50100', radius: 1821600, frame: /^IAU_IO$/i, latitude: 'planetocentric' },
+  venus: { crs: 'urn:ogc:def:crs:EPSG::104902', radius: 6051800, frame: /^IAU_VENUS$/i, latitude: 'planetocentric' },
+  mimas: { crs: 'urn:ogc:def:crs:::60100', radius: 198200, frame: /^IAU_MIMAS$/i, latitude: 'planetocentric' },
+  rhea: { crs: 'urn:ogc:def:crs:::60500', radius: 763800, frame: /^IAU_RHEA$/i, latitude: 'planetocentric' },
+  titan: { crs: 'urn:ogc:def:crs:IAU2000::60600', alternateCrs: 'urn:ogc:def:crs:EPSG::104943',
+    metadataCrs: 'urn:ogc:def:crs:IAU2000::60600', centralMeridian: 180, radius: 2575000, frame: /^IAU_TITAN$/i, latitude: 'planetocentric' },
+  tethys: { crs: 'urn:ogc:def:crs:::60300', radius: 531100, frame: /^IAU_TETHYS$/i, latitude: 'planetocentric' },
+  ganymede: { crs: 'urn:ogc:def:crs:OGC:2:84', radius: 2631200, frame: /^IAU_GANYMEDE$/i, latitude: 'planetocentric', metadataCrs: 'urn:ogc:def:crs:IAU2015::50300' },
   moon: { crs: 'urn:ogc:def:crs:EPSG::104903', radius: 1737400, frame: /^(MOON_ME(?:_DE\d+)?|IAU_MOON)$/i, latitude: 'planetocentric' },
   mars: { crs: 'urn:ogc:def:crs:EPSG::104905', radius: 3396190, frame: /^IAU_MARS$/i, latitude: 'planetocentric' },
   mercury: { crs: 'urn:ogc:def:crs:IAU2000::19900', radius: 2439400, frame: /^IAU_MERCURY$/i, latitude: 'planetocentric' },
@@ -57,10 +68,16 @@ function describe(doc: Record<string, unknown>, body: string, path: string | und
   const crs = text(doc.trekProjection) || text(doc.dataProjection);
   const categories = [doc.productCat1, doc.productCat2, doc.productType].map(text).filter(Boolean);
   const shaded = /hill.?shad|shaded.?relief|colori[sz]ed|color.?slope/i.test([title, ...categories].join(' '));
-  const nativeScalar = !shaded && (categories.some(category => scalar.test(category))
+  const scalarVisualization = /\bColor\b|Colorized/i.test(title);
+  const scalarFamily = categories.some(category => /^(?:Gravity|Reflectivity|Emissivity)$/i.test(category));
+  const nativeScalar = !shaded && (categories.some(category => scalar.test(category)) || (scalarFamily && !scalarVisualization)
     || /\b(?:DEM|DTM|DSM)(?:\s+(?:Global|\d+mpp))?$/i.test(title));
   const vector = Array.isArray(doc.serviceTypes) && doc.serviceTypes.includes('Feature');
-  const polar = /\/(NP|SP)\//.test(path ?? '') || /(?:northpole|southpole)$/i.test(crs);
+  const polar = /\/(NP|SP)\//i.test(path ?? '') || /(?:northpole|southpole|::504(?:30|35))$/i.test(crs);
+  const protocols = Array.isArray(doc.protocols) ? doc.protocols.filter((item): item is string => typeof item === 'string') : [];
+  const missingService = doc.serviceStatus === 'unsupported'
+    ? (protocols.length ? `Trek advertises ${protocols.join(', ')} without a supported equatorial REST WMTS raster service.` : 'Trek advertises a service configuration unsupported by this viewer.')
+    : 'The indexed product’s raster service could not be resolved from Trek metadata.';
   const resolutionUnit = text(doc.resolutionUnit);
   const titleMetres = /\b(\d+(?:\.\d+)?)\s*(?:mpp|m\/px|m\/pixel)\b/i.exec(title);
   const resolutionMeters = /^(m|meter|metre)(s)?(?:\s*(?:\/|per)\s*(?:px|pixel))?$/i.test(resolutionUnit)
@@ -70,24 +87,26 @@ function describe(doc: Record<string, unknown>, body: string, path: string | und
   const category = shaded ? 'rendered-relief'
     : /^(THEMIS|Diviner)$/i.test(instrument) && /\b(?:IR|thermal|temperature)\b/i.test(title) ? 'thermal'
       : /\b(?:SAR|radar|Mini-RF|Magellan)\b/i.test([instrument, title].join(' ')) ? 'radar'
-        : /^(CTX|HiRISE|LROC|WAC|NAC|Viking Orbiter Visual Imaging Subsystem|ISS|MDIS|MOC|HRSC)$/i.test(instrument) ? 'optical' : undefined;
+        : /^(CTX|HiRISE|LROC|WAC|NAC|Viking Orbiter Visual Imaging Subsystem|ISS|MDIS|MOC|HRSC|SSI|Solid State Imaging)$/i.test(instrument) ? 'optical' : undefined;
   const attribution = [...new Set(['NASA/JPL Solar System Treks', ...[doc.ProducerFullName, doc.mission, doc.instrument].map(text).filter(Boolean)])].join(' · ');
+  const grid = angularGrids[body];
   const unavailable = polar ? 'Polar stereographic imagery is unsupported. Choose an equatorial product.'
     : nativeScalar ? 'This product is elevation or another scalar grid. Choose a display-ready image or hillshade.'
       : vector ? 'This product advertises vector features. Choose a raster imagery product.'
-        : !angularGrids[body] ? 'This body’s Trek grid and fixed-frame alignment have not been established for display.'
-          : date && !path ? 'The dated index has no REST raster service path for this product. Try another product or an explicit WMTS URL.' : null;
+        : !grid ? 'This body’s Trek grid and fixed-frame alignment have not been established for display.'
+          : grid.metadataCrs && crs !== grid.metadataCrs ? 'Trek has not identified a body-specific coordinate system for this raster.'
+            : date && !path ? missingService : null;
   return {
     id, title, description: text(doc.description), attribution, resolutionMeters,
     thumbnailUrl: thumbnailUrl(doc.thumbnailURLDir, body, path),
-    bounds: polar || !angularGrids[body] ? null : coverage(doc.trekBbox) ?? coverage(doc.bbox),
+    bounds: polar || !grid ? null : imageryBoundsInBody(coverage(doc.trekBbox) ?? coverage(doc.bbox), grid.centralMeridian),
     unavailable, requiresInspection: !unavailable,
     ...(shaded && { illumination: 'baked' }),
     details: {
       category, mission, instrument, latitudeConvention: angularGrids[body]?.latitude,
       productType: shaded ? 'Rendered visualization' : categories.join(' · '),
       projection: crs,
-      index: date ? `Bounded NASA Trek index from ${date}` : 'Live NASA Trek metadata',
+      index: date ? `NASA Trek inventory from ${date}` : 'Live NASA Trek metadata',
     },
   };
 }
@@ -109,10 +128,14 @@ function searchUrl(body: string, params: Record<string, string>, start: number, 
   return url;
 }
 
+type TrekSnapshot = { date: string; source: string; products: Record<string, unknown>[] };
+const snapshots = import.meta.glob<TrekSnapshot>('./trek-index/*.json', { import: 'default' });
+
 async function snapshot(body: string) {
-  const { default: index } = await import('./trek-index.json');
-  const bodies: Record<string, Record<string, unknown>[]> = index.bodies;
-  return { date: index.date, docs: Object.hasOwn(bodies, body) ? bodies[body] : [] };
+  const load = snapshots[`./trek-index/${body}.json`];
+  if (!load) return { date: undefined, source: undefined, docs: [] };
+  const { date, source, products } = await load();
+  return { date, source, docs: products };
 }
 
 export const trekSupportsBody = (body: string) => LIVE.has(body.toLowerCase()) || SNAPSHOT_BODIES.has(body.toLowerCase());
@@ -153,7 +176,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
         });
         return { products, total, more: offset + docs.length < total };
       }
-      const { date, docs } = await snapshot(key);
+      const { date, source, docs } = await snapshot(key);
       signal.throwIfAborted();
       const terms = query.split(/\s+/).filter(Boolean);
       const matches = docs.filter(doc => {
@@ -163,7 +186,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
       });
       return {
         products: matches.slice(offset, offset + limit).map(doc => describeForFrame(doc, servicePath(text(doc.tilePath), key), date)),
-        total: matches.length, more: offset + limit < matches.length, catalog: { date, indexedProducts: docs.length },
+        total: matches.length, more: offset + limit < matches.length, catalog: date ? { date, indexedProducts: docs.length, source } : undefined,
       };
     },
     async resolve({ body, product, choice, signal }, context) {
@@ -187,7 +210,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
         date = index.date;
         doc = index.docs.find(row => row.item_UUID === product);
         service = servicePath(text(doc?.tilePath), key);
-        layer = service?.split('/').at(-1);
+        layer = text(doc?.layerId);
       }
       if (!doc) throw new Error('This Trek product is no longer listed for the selected body. Refresh the source and search again.');
       const metadata = describe(doc, key, service ?? pathFromUrl(doc.thumbnailURLDir, key, true), date);
@@ -218,7 +241,7 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
         if (refreshedServices.size > 128) refreshedServices.delete(refreshedServices.keys().next().value!);
       }
       const matrix = advertised.products.find(row => row.id === layer)?.wmtsGrids
-        ?.find(row => row.crs === grid.crs && row.matrixSet === 'default028mm');
+        ?.find(row => (row.crs === grid.crs || row.crs === grid.alternateCrs) && row.matrixSet === 'default028mm');
       if (matrix?.unavailable) throw new ImageryCompatibilityError(matrix.unavailable);
       const angular = matrix?.fullWorldAngularGrid;
       if (!matrix || !angular || angular.axisOrder !== 'east-north'
@@ -226,7 +249,8 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
         throw new ImageryCompatibilityError('The Trek raster does not match its audited full-world angular WMTS grid.');
       }
       const registration: PlanetaryWmtsRegistration = {
-        body, frame, crs: grid.crs, matrixSet: matrix.matrixSet, radiusMeters: grid.radius,
+        body, frame, crs: matrix.crs, matrixSet: matrix.matrixSet, radiusMeters: grid.radius,
+        ...(grid.centralMeridian && { centralMeridian: grid.centralMeridian }),
         scaleReferenceRadiusMeters: angular.scaleReferenceRadiusMeters,
         projection: 'geographic', units: 'degrees', axisOrder: angular.axisOrder,
         longitudeConvention: 'east-positive-180', latitudeConvention: grid.latitude,
@@ -236,9 +260,11 @@ export function createTrekImageryProvider(): ImageryProvider<AbortSignal> {
       const choices = resolved?.choices ?? [];
       const selected = choice ? choices.find(c => c.matrixSet === choice.matrixSet && c.format === choice.format) : choices[0];
       if (!selected) throw new ImageryCompatibilityError(resolved?.unavailable ?? 'The Trek raster has no compatible image format on its audited grid.');
+      const sourceBounds = resolved?.bounds ?? coverage(doc.trekBbox) ?? coverage(doc.bbox);
       return {
-        source: { kind: 'wmts', url, layer, matrixSet: selected.matrixSet, format: selected.format, registration },
-        metadata: { ...metadata, bounds: resolved!.bounds ?? metadata.bounds, choices, dimensions: resolved!.dimensions, time: resolved!.time,
+        source: { kind: 'wmts', url, layer, matrixSet: selected.matrixSet, format: selected.format, registration,
+          ...(sourceBounds && { bounds: sourceBounds }) },
+        metadata: { ...metadata, bounds: imageryBoundsInBody(sourceBounds, grid.centralMeridian), choices, dimensions: resolved!.dimensions, time: resolved!.time,
           assumedFrame: frame, details: { ...metadata.details, projection: `${selected.crs} · geographic degrees · east-positive`,
             registration: `${frame} (assumed; exact source realization unspecified)` } },
       };

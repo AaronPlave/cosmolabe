@@ -89,6 +89,75 @@ describe('Trek imagery provider', () => {
       .toEqual([...productsByTitle.values()].map(path => `https://trek.nasa.gov/tiles/Mars/EQ/${path}/1.0.0/WMTSCapabilities.xml`).sort());
   });
 
+  it('inspects multiple Europa rasters against the shared grid and rejects one with different axes', async () => {
+    const provider = createTrekImageryProvider();
+    const crs = 'urn:ogc:def:crs:EPSG::104915';
+    const context = {
+      frame: 'IAU_EUROPA',
+      discoverWmts: vi.fn<ImageryProviderContext['discoverWmts']>(async (_source, options) => ({
+        products: [{ ...product, id: options!.query!, choices: [{ ...choice, crs }],
+          wmtsGrids: [{ ...product.wmtsGrids![0], crs }] }],
+        more: false, nextOffset: null, total: 1,
+      })),
+    };
+    const page = await provider.search({ body: 'Europa', query: '', offset: 0, limit: 4, refresh: false, signal }, context);
+    const products = 'products' in page ? page.products : page;
+    const rasters = products.filter(row => row.requiresInspection && !row.unavailable);
+    expect(rasters.length).toBeGreaterThanOrEqual(2);
+    const resolve = (id: string) => provider.resolve({ body: 'Europa', product: id, signal }, context);
+    for (const raster of rasters.slice(0, 2)) {
+      expect(await resolve(raster.id)).toMatchObject({
+        source: { kind: 'wmts', registration: { crs, latitudeConvention: 'planetocentric' } },
+        metadata: { assumedFrame: 'IAU_EUROPA' },
+      });
+    }
+    const badGrid = { ...product.wmtsGrids![0], crs,
+      fullWorldAngularGrid: { axisOrder: 'north-east' as const, scaleReferenceRadiusMeters: 6371000 } };
+    context.discoverWmts.mockImplementationOnce(async (_source, options) => ({
+      products: [{ ...product, id: options!.query!, wmtsGrids: [badGrid] }],
+      more: false, nextOffset: null, total: 1,
+    }));
+    await expect(resolve(rasters[0].id)).rejects.toThrow(/full-world angular WMTS grid/);
+  });
+
+  it.each([
+    ['Callisto', 'IAU_CALLISTO', '5513', 'GLL_SSI_Imagery_154mpp_5513r', 'urn:ogc:def:crs:IAU2000::50400', undefined],
+    ['Mars', 'IAU_MARS', 'global geology', 'SIM3292_Global_Geology', 'urn:ogc:def:crs:EPSG::104905', undefined],
+    ['Titan', 'IAU_TITAN', 'p19658', 'Titan_ISS_P19658_Mosaic_Global_4km', 'urn:ogc:def:crs:EPSG::104943', 180],
+  ] as const)('resolves %s from indexed service metadata', async (body, frame, query, layer, crs, centralMeridian) => {
+    const provider = createTrekImageryProvider();
+    const context = { frame, discoverWmts: vi.fn<ImageryProviderContext['discoverWmts']>().mockResolvedValue({
+      products: [{ ...product, id: layer, choices: [{ ...choice, crs }],
+        wmtsGrids: [{ ...product.wmtsGrids![0], crs }] }],
+      more: false, nextOffset: null, total: 1,
+    }) };
+    const page = await provider.search({ body, query, offset: 0, limit: 8, refresh: false, signal }, context);
+    const matching = ('products' in page ? page.products : page).find(item => item.requiresInspection);
+    expect(matching).toBeDefined();
+    const outcome = await provider.resolve({ body, product: matching!.id, signal }, context);
+    expect(outcome.source).toMatchObject({ layer, registration: { crs, frame } });
+    expect(outcome.source.kind === 'wmts' && outcome.source.registration?.centralMeridian).toBe(centralMeridian);
+  });
+
+  it('keeps the indexed Titan coverage in body coordinates and the requested raster in source coordinates', async () => {
+    const provider = createTrekImageryProvider();
+    const crs = 'urn:ogc:def:crs:IAU2000::60600';
+    const expected = [[-180, -90, 180, 89.9999889], [-180, -65.0034525, 180, 45.0077818]];
+    const context = { frame: 'IAU_TITAN', discoverWmts: vi.fn<ImageryProviderContext['discoverWmts']>(async (_source, options) => ({
+      products: [{ ...product, id: options!.query!, choices: [{ ...choice, crs }], bounds: null,
+        wmtsGrids: [{ ...product.wmtsGrids![0], crs }] }], more: false, nextOffset: null, total: 1,
+    })) };
+    const request = { body: 'Titan', offset: 0, limit: 8, refresh: false, signal };
+    const vims = await provider.search({ ...request, query: '32ppd' }, context);
+    const iss = await provider.search({ ...request, query: 'controlled iss global mosaic' }, context);
+    const mosaics = (result: typeof vims) => 'products' in result ? result.products : result;
+    expect(mosaics(vims).map(item => item.bounds)).toEqual(Array(3).fill(expected[0]));
+    expect(mosaics(iss).map(item => item.bounds)).toEqual([expected[1]]);
+    expect(await provider.resolve({ ...request, product: mosaics(iss)[0].id }, context)).toMatchObject({
+      source: { bounds: [-180, -65.0034525, 179.9910756, 45.0077818] }, metadata: { bounds: expected[1] },
+    });
+  });
+
   it('rejects a changed live schema and reports the dated Mars index without fetching endpoints', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ unexpected: true }));
     vi.stubGlobal('fetch', fetch);
@@ -99,7 +168,7 @@ describe('Trek imagery provider', () => {
     expect(await provider.search({ ...request, body: 'Mars' }, context)).toMatchObject({
       catalog: { date: expect.any(String), indexedProducts: expect.any(Number) },
       products: [{ title: 'Alluvial Fans', unavailable: expect.stringContaining('vector'),
-        details: { index: expect.stringContaining('Bounded NASA Trek index') } }],
+        details: { index: expect.stringContaining('NASA Trek inventory') } }],
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(context.discoverWmts).not.toHaveBeenCalled();
