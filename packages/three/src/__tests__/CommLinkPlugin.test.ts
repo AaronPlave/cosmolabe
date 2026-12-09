@@ -117,3 +117,43 @@ describe('CommLink strategies', () => {
     }
   });
 });
+
+describe('CommLink near the camera', () => {
+  const camera = (position: [number, number, number], target: [number, number, number]) => {
+    const c = new THREE.PerspectiveCamera(60, 1, 1e-12, 1e6);
+    c.position.set(...position);
+    c.lookAt(...target);
+    c.updateMatrixWorld();
+    return c;
+  };
+  const drawn = (scene: THREE.Scene) => {
+    const p = line(scene).geometry.attributes.position as THREE.BufferAttribute;
+    return [[p.getX(0), p.getY(0), p.getZ(0)], [p.getX(1), p.getY(1), p.getZ(1)]];
+  };
+
+  it('keeps a link that runs past the camera, clipped to just in front of it', () => {
+    const { plugin, ctx, scene } = fixture();
+    plugin.setContactWindows(supplied(windows));
+    // Looking at SC (-2,0,0) from beside it; the station (2,0,0) is behind the camera.
+    (ctx as { camera: THREE.Camera }).camera = camera([-1, 0, 0], [-2, 0, 0]);
+    plugin.onBeforeRender(15, ctx);
+    expect(line(scene).visible).toBe(true);
+    const [sc, station] = drawn(scene);
+    expect(sc).toEqual([-2, 0, 0]);
+    // On the segment, a thousandth of SC's depth in front of the camera.
+    expect(station[0]).toBeCloseTo(-1.001, 6); // float32 buffer
+    expect(station.slice(1)).toEqual([0, 0]);
+  });
+
+  it('hides a link entirely behind the camera, and leaves one in front alone', () => {
+    const { plugin, ctx, scene } = fixture();
+    plugin.setContactWindows(supplied(windows));
+    (ctx as { camera: THREE.Camera }).camera = camera([0, 0, 5], [0, 0, 10]);
+    plugin.onBeforeRender(15, ctx);
+    expect(line(scene).visible).toBe(false);
+    (ctx as { camera: THREE.Camera }).camera = camera([0, 0, 5], [0, 0, 0]);
+    plugin.onBeforeRender(15, ctx);
+    expect(line(scene).visible).toBe(true);
+    expect(drawn(scene)).toEqual([[-2, 0, 0], [2, 0, 0]]);
+  });
+});

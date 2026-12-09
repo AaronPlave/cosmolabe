@@ -39,7 +39,7 @@ export interface RendererPluginScene {
 
 /** A trusted plugin the host offers to each scene it loads. */
 export interface RendererPluginRegistration {
-  /** Stable identifier; a later registration with the same id is ignored. */
+  /** Stable identifier; a registration whose id a built-in plugin or an earlier registration has is ignored. */
   readonly id: string;
   /** Whether this scene gets the plugin. Called once per scene. Omitted: every scene. */
   appliesTo?(scene: RendererPluginScene): boolean;

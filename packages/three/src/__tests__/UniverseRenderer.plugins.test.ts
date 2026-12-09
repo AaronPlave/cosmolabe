@@ -36,4 +36,17 @@ describe('UniverseRenderer.use', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(r.getPlugins()).toEqual([]);
   });
+
+  it('keeps disposing the others when one plugin\'s disposer throws', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { r, universe } = harness();
+    const later = vi.fn();
+    r.use({ name: 'throws', dispose: () => { throw new Error('dispose'); } });
+    r.use({ name: 'later', dispose: later });
+    expect(() => (r as unknown as { disposePlugins(): void }).disposePlugins()).not.toThrow();
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(() => universe.dispose()).not.toThrow();
+    warn.mockRestore();
+  });
 });

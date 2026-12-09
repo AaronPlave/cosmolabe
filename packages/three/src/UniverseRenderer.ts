@@ -4400,10 +4400,13 @@ export class UniverseRenderer {
 
   dispose(): void {
     this.offKernelPoolChanged();
+    this.stop();
+    // Plugins first, while the scene, context, events and imagery registry
+    // they release into are still usable.
+    this.disposePlugins();
     this.cacheGeneration++;
     this.trajectoryCacheBuilders.clear();
     this.runtimeImagery.dispose();
-    this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
     this.renderer.domElement.removeEventListener('dblclick', this._onDblClick);
     this.renderer.domElement.removeEventListener('pointerdown', this._onTouchPointerDown);
@@ -4464,17 +4467,22 @@ export class UniverseRenderer {
     this.siteForegroundDepth.dispose();
     this.renderer.dispose();
     this.events.dispose();
-    this.disposePlugins();
   }
 
   /**
    * `use` installed each plugin on the universe too. The renderer disposes
-   * them once, here, so the universe (disposed after it) must not again.
+   * them once, here, so the universe (disposed after it) must not again. A
+   * disposer that throws is reported; the others, and the rest of teardown,
+   * still run.
    */
   private disposePlugins(): void {
     for (const plugin of this.plugins.splice(0)) {
       this.universe.unuse(plugin);
-      plugin.dispose?.();
+      try {
+        plugin.dispose?.();
+      } catch (error) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose:`, error);
+      }
     }
   }
 

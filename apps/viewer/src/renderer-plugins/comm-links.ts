@@ -21,9 +21,13 @@ export function createCommLinkRegistration(id = 'comm-links'): CommLinkRegistrat
       return current;
     },
     setContactWindows(next) {
-      // Validate before keeping: a plugin with no scene only checks and copies.
-      (current ?? new CommLinkPlugin()).setContactWindows(next);
-      contacts = next;
+      // Validate and snapshot first (a plugin with no scene only checks and
+      // copies): later changes to the host's objects reach neither this scene
+      // nor the next, and an invalid supply leaves both as they were.
+      const checked = new CommLinkPlugin();
+      checked.setContactWindows(next);
+      contacts = checked.contactWindows;
+      current?.setContactWindows(contacts);
     },
   };
 }

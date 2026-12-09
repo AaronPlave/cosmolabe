@@ -79,4 +79,32 @@ describe('createCommLinkRegistration', () => {
     install(registration, ctx).onBeforeRender(15, ctx);
     expect(lines().map(l => l.visible)).toEqual([true]);
   });
+
+  it('keeps its own copy: later changes to the host\'s objects reach neither this scene nor the next', () => {
+    const registration = createCommLinkRegistration();
+    const windows = [{ ...contact }];
+    const validity = { startEt: 0, endEt: 30 };
+    registration.setContactWindows(supply(windows, validity));
+    const first = scene();
+    const a = install(registration, first.ctx);
+    windows[0].endEt = 12;
+    windows.push({ ...contact, startEt: 0, endEt: 1e9 });
+    validity.endEt = 12;
+    a.onBeforeRender(15, first.ctx);
+    expect(first.lines().map(l => l.visible)).toEqual([true]);
+    a.dispose();
+    const second = scene();
+    install(registration, second.ctx).onBeforeRender(15, second.ctx);
+    expect(second.lines().map(l => l.visible)).toEqual([true]);
+  });
+
+  it('refuses invalid validity bounds and keeps what it had', () => {
+    const registration = createCommLinkRegistration();
+    registration.setContactWindows(supply([contact]));
+    const { ctx, lines } = scene();
+    const plugin = install(registration, ctx);
+    expect(() => registration.setContactWindows(supply([contact], { startEt: 20, endEt: 10 }))).toThrow('Invalid contact validity');
+    plugin.onBeforeRender(15, ctx);
+    expect(lines().map(l => l.visible)).toEqual([true]);
+  });
 });

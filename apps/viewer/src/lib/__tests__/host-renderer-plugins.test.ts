@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Body, FixedPointTrajectory, Universe } from '@cosmolabe/core';
 import { installMissionPlugins, type RendererPlugin } from '@cosmolabe/three';
-import { hostRendererPluginRegistration } from '../mission-plugins';
+import { hostRendererPluginRegistration, installScenePlugins } from '../mission-plugins';
 import type { RendererPluginRegistration } from '../../embed-api';
 
 const universe = new Universe();
@@ -33,5 +33,16 @@ describe('host renderer plugin registrations', () => {
     expect(ids).toEqual(['ok']);
     expect(warn).toHaveBeenCalledTimes(3);
     warn.mockRestore();
+  });
+
+  it('share one id policy with the built-in plugins, which come first', () => {
+    const used: RendererPlugin[] = [];
+    const builtIn = [{ id: 'iss-articulation', appliesTo: () => true, create: () => ({ name: 'built-in' }) }];
+    const host = [
+      { id: 'iss-articulation', create: () => ({ name: 'host-duplicate' }) },
+      { id: 'host', create: () => ({ name: 'host' }) },
+    ].map(hostRendererPluginRegistration);
+    expect(installScenePlugins({ use: (p) => { used.push(p); } }, universe, host, builtIn)).toEqual(['iss-articulation', 'host']);
+    expect(used.map((p) => p.name)).toEqual(['built-in', 'host']);
   });
 });

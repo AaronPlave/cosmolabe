@@ -111,10 +111,15 @@ const probePlugin: RendererPluginRegistration = {
     dispose() { plugins.disposals++; },
   }),
 };
+// A plugin whose disposer throws must not stop the others' teardown, or the scene's.
+const throwsOnDispose: RendererPluginRegistration = {
+  id: 'consumer-throws-on-dispose',
+  create: () => ({ name: 'throws-on-dispose', dispose() { throw new Error('consumer disposer'); } }),
+};
 const viewer = await mountCosmolabe(container, {
   missionState: [source],
   imageryProviders: [imageryProvider, createTrekImageryProvider(), createGibsImageryProvider(), createCtxImageryProvider()],
-  rendererPlugins: [links, probePlugin],
+  rendererPlugins: [links, throwsOnDispose, probePlugin],
 });
 const catalog = { name: 'Consumer', defaultTime: '2004-07-01T00:00:00Z',
   spiceKernels: ${JSON.stringify(kernels)}, items: [
@@ -131,7 +136,7 @@ if (initialProviders !== JSON.stringify(viewer.control.listImageryProviders?.())
 viewer.control.setPlaying(false);
 for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i++) await new Promise((r) => setTimeout(r, 25));
 for (let i = 0; i < 100 && !plugins.visibleLines; i++) await new Promise((r) => setTimeout(r, 25));
-(window as unknown as { result: unknown }).result = {
+const result = {
   probe: viewer.control.getObjectState('Probe', { frame: 'J2000', center: 'Earth' }),
   imageryProviders: viewer.control.listImageryProviders?.(),
   plugins: { ...plugins },
@@ -139,6 +144,13 @@ for (let i = 0; i < 100 && !plugins.visibleLines; i++) await new Promise((r) => 
     frame: 'J2000', center: 'Sun', time: { kind: 'calendar', text: '2004-183T00:00:00Z' },
   }),
 };
+// Unmount on request, once the page's other checks are done: every remaining
+// plugin is disposed, even after one disposer throws.
+(window as unknown as { unmount(): Promise<unknown> }).unmount = async () => {
+  await viewer.dispose();
+  return { ...plugins };
+};
+(window as unknown as { result: unknown }).result = result;
 `);
   writeFileSync(path.join(dir, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', lib: ['ES2022', 'DOM', 'DOM.Iterable'], strict: true, noEmit: true, skipLibCheck: false, types: [] },
@@ -209,6 +221,8 @@ for (let i = 0; i < 100 && !plugins.visibleLines; i++) await new Promise((r) => 
       const fonts = await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family));
       if (!fonts.some((f) => /Public Sans/.test(f))) throw new Error(`workspace fonts not loaded: ${fonts}`);
       if (providerRequests.length) throw new Error(`Provider network requests on scene setup: ${providerRequests.join(', ')}`);
+      const unmounted = await page.evaluate(() => window.unmount());
+      if (unmounted?.disposals !== 2) throw new Error(`Plugins not disposed on unmount: ${JSON.stringify(unmounted)}`);
       if (errors.length) throw new Error(errors.join('\n'));
       console.log('  ✓ mounts from the installed package; workers, WASM, fonts, state and renderer plugins work');
     } finally {

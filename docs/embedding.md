@@ -299,9 +299,13 @@ A host draws its own state in the scene with trusted renderer plugins, passed
 at mount. Each registration is offered every scene the workspace loads, after
 the built-in mission plugins; a scene it applies to gets a fresh plugin from
 `create`, which the workspace disposes when the scene is replaced or the
-workspace unmounts. A registration that throws, or a plugin whose setup throws,
-disables only itself (the plugin is removed and disposed) and the scene loads
-normally. Catalogs stay data: they never name or load a plugin.
+workspace unmounts. Ids are unique across the built-in and host plugins: a host
+registration whose id is already taken, by a built-in plugin or an earlier
+registration, is ignored. A registration that throws, or a plugin whose setup
+throws, disables only itself (the plugin is removed and disposed) and the scene
+loads normally; a plugin whose disposer throws is reported, and teardown goes on.
+Plugins are disposed before the rest of the scene, while what they release into
+still exists. Catalogs stay data: they never name or load a plugin.
 
 The stock communication-link plugin is in the optional
 `@cosmolabe/viewer/renderer-plugins` entry. It draws a line between two bodies
@@ -331,11 +335,15 @@ links.setContactWindows(adapter.supply(
   substitutes its own line-of-sight estimate for the host's schedule.
 - **Missing endpoints.** A body the scene lacks, or one with no state at the
   displayed time, hides that link only.
-- **Scenes.** The registration keeps the latest supply and gives it to each new
-  scene's plugin. An invalid window throws and changes nothing.
+- **Scenes.** The registration keeps a validated, frozen copy of the latest
+  supply and gives it to each new scene's plugin, so later changes to the
+  host's arrays, windows or validity bounds have no effect. An invalid window or
+  validity range throws and changes nothing.
 
-Links are drawn with the bodies and depth-tested against them, so a body in
-front hides them; they are not an always-on-top annotation. They are not
+Links are drawn with the bodies and depth-tested against them, so a body or
+streamed terrain in front hides them; they are not an always-on-top annotation.
+A link that runs past the camera (up from a site toward a spacecraft overhead,
+seen from above) is drawn up to just in front of the camera. They are not
 measurements: they add nothing to `listMeasurements`.
 
 A custom plugin implements `RendererPlugin` from `@cosmolabe/three` (its hooks
