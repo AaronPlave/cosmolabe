@@ -93,6 +93,7 @@ import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js'
 import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
 import { GeographicVectorLayer, sameGeographicFeature } from './geographic/GeographicVectorLayer.js';
+import { ObservationProjectionLayer } from './surface/ObservationProjectionLayer.js';
 import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
 import type { PlaceAnchor } from './geographic/PlaceSurface.js';
@@ -363,6 +364,8 @@ export class UniverseRenderer {
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
   readonly surfaceRasters: SouthPolarRasterLayer;
+  /** Acquisition-time observation images projected onto physical surfaces (#150). Instance-bound public API. */
+  readonly observationProjections: ObservationProjectionLayer;
   readonly placeNames: PlaceNames;
   private hoveredGeographicFeature: GeographicFeatureRef | null = null;
   private lastGeographicHoverMs = -Infinity;
@@ -695,6 +698,7 @@ export class UniverseRenderer {
     );
     this.spatialRelationships.attach(this.spatialScene);
     this.surfaceRasters = new SouthPolarRasterLayer(universe, this.scaleFactor);
+    this.observationProjections = new ObservationProjectionLayer(this.scaleFactor, { sameFrame: (a, b) => universe.frames.sameFrame(a, b) });
     this.geographicVectors = new GeographicVectorLayer(universe, this.scaleFactor, (feature) => this.events.emit('geographic:select', feature));
     this.placeNames = new PlaceNames(universe, this.labelContainer);
     this.geographicStatus = document.createElement('div');
@@ -1545,6 +1549,8 @@ export class UniverseRenderer {
 
     // --- Multi-pass rendering ---
     this.surfaceRasters.begin();
+    this.observationProjections.setTime(et);
+    this.observationProjections.begin();
     this.geographicVectors.begin();
     this.renderer.autoClear = false;
     this._renderDebugFrame++;
@@ -1562,6 +1568,7 @@ export class UniverseRenderer {
     this.renderer.render(this.scene, this.camera);
 
     this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values());
+    this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values());
     this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values());
 
     if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.scene, this.camera);
@@ -1675,6 +1682,7 @@ export class UniverseRenderer {
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
         this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
+        this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
 
@@ -1691,6 +1699,7 @@ export class UniverseRenderer {
     }
 
     this.surfaceRasters.end();
+    this.observationProjections.end();
     this.geographicVectors.end();
     const vectorText = geographicStatusText(this.geographicVectors.diagnostics.length);
     if (this.geographicStatus.textContent !== vectorText) {
@@ -4448,6 +4457,7 @@ export class UniverseRenderer {
     this.timeController.dispose();
     this.cameraController.dispose();
     this.surfaceRasters.dispose();
+    this.observationProjections.dispose();
     this.geographicVectors.dispose();
     for (const bm of this.bodyMeshes.values()) bm.dispose();
     for (const [, { ring }] of this.ringMeshes) ring.dispose();

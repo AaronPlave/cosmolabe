@@ -228,3 +228,11 @@ export type { ObservationSelection, ObservationExposure } from './plugins/Observ
 export { observationExposure } from './plugins/ObservationsVisualizer.js';
 
 export type { SensorFrustumMode, SensorFrustumOverride } from './UniverseRenderer.js';
+// Acquisition-time observation image projection (#150)
+export { ObservationProjectionLayer } from './surface/ObservationProjectionLayer.js';
+export type {
+  ProjectionSpec, ProjectionDisplay, ProjectionSurfaceKind, ProjectionSurfaceBody,
+  ObservationProjectionStatus, ObservationProjectionMetrics, ObservationProjectionOptions,
+} from './surface/ObservationProjectionLayer.js';
+export { ProjectionResidency, projectionImageBytes } from './surface/ProjectionResidency.js';
+export type { ProjectionImage, ProjectionImageSource, ProjectionState, ProjectionUnavailableReason, ResidencyOptions } from './surface/ProjectionResidency.js';
