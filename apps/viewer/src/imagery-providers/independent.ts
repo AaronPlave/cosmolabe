@@ -7,6 +7,18 @@ const CTX_TITLE = 'Murray Lab Global CTX Mosaic';
 const CTX_CREDIT = 'NASA/JPL/MSSS/Caltech Murray Lab/Esri';
 const CTX_COVERAGE: ImageryBounds = [-180, -88, 180, 88];
 
+/**
+ * GIBS night-light composites: VIIRS Day/Night Band radiance at night, which is
+ * light the surface emits (city lights, fires, gas flares), not reflected
+ * sunlight. Listed by exact identifier, checked against the EPSG:4326
+ * capabilities on 2026-12-09: `VIIRS_Black_Marble` (opaque 2012/2016
+ * composite, near-black where nothing emits), `VIIRS_Night_Lights` (the same
+ * years' lights on transparency) and `VIIRS_CityLights_2012`. Other products
+ * named for the night (thermal, soil moisture, raw Day/Night Band swaths with
+ * moonlight and clouds) are not emission maps and keep the default.
+ */
+export const GIBS_NIGHT_EMISSION = new Set(['VIIRS_Black_Marble', 'VIIRS_Night_Lights', 'VIIRS_CityLights_2012']);
+
 function gibsProduct(product: ImageryProduct) {
   const time = product.time?.defaultDate ?? product.time?.end;
   const bounds = product.bounds ?? [-180, -90, 180, 90];
@@ -17,7 +29,8 @@ function gibsProduct(product: ImageryProduct) {
     FORMAT: 'image/png', TRANSPARENT: 'TRUE', ...(time && { TIME: time }),
   }).toString();
   return { ...product, attribution: 'NASA Global Imagery Browse Services (GIBS)',
-    ...(product.choices.length && { thumbnailUrl: url.href }) };
+    ...(product.choices.length && { thumbnailUrl: url.href }),
+    ...(GIBS_NIGHT_EMISSION.has(product.id) && { illumination: 'night' as const }) };
 }
 
 export function createGibsImageryProvider(): ImageryProvider<AbortSignal> {

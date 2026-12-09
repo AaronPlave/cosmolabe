@@ -1,6 +1,7 @@
 /** Actual terrain-tile shader hook (#204) under real WebGL: neutral-albedo sloped
  * planes against analytic cos(incidence), illumination-baked imagery against
- * double-lighting, flood against slope shading, and program/variant counts.
+ * double-lighting, flood against slope shading, program/variant counts, and night
+ * (emitted-light) layers through the overlay and cube compositors.
  * CL_CHROMIUM=/usr/bin/chromium node scripts/test-surface-illumination-webgl.mjs
  * CL_ILLUM_OUTPUT=/tmp/surface-illumination selects the JSON/screenshot directory.
  * Software WebGL is repeatable acceptance evidence, not a hardware benchmark:
@@ -23,6 +24,10 @@ server.middlewares.use(async (req, res, next) => {
     import * as THREE from 'three';
     import { injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, declareSurfaceAsIs, createSurfaceAsIsUniforms, LIGHTING_MODES, applyLightingMode } from '/packages/three/src/SurfaceIllumination.ts';
     import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY } from '/packages/three/src/SurfaceMaterial.ts';
+    import { CubeImageryLayer } from '/packages/three/src/CubeImageryLayer.ts';
+    import { directionToTexel, imageryTileRect } from '/packages/three/src/surface/CubeImagery.ts';
+    import { cubeFaceToDirection, cubeTileId } from '/packages/three/src/surface/CubeSphere.ts';
+    window.cubeTest = { CubeImageryLayer, directionToTexel, imageryTileRect, cubeFaceToDirection, cubeTileId };
     // The installed library's own overlay compositor (an internal module, loaded from the package source).
     import { wrapOverlaysMaterial } from '/node_modules/3d-tiles-renderer/src/three/plugins/images/overlays/wrapOverlaysMaterial.js';
     window.illumTest = { THREE, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, wrapOverlaysMaterial, declareSurfaceAsIs, createSurfaceAsIsUniforms, LIGHTING_MODES, applyLightingMode, injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY };
@@ -315,25 +320,28 @@ try {
       nightShadow: gated(-20, 'shadow', true, 50),
       nightFlood: gated(-20, 'flood', true, 50),
     };
-    // 8. Night layer (city lights) over a relit base, through the real overlay compositor: absent where the Sun is
-    // up, shown as-is (unlit, ungated) where it is down, a ramp across the terminator.
-    const night = (elevationDeg, mode = 'natural') => {
+    // 8. Night layers (city lights) through the real overlay compositor: emitted light added, in linear colour, to the
+    // surface beneath it, never covering it. Plane on a body (centre at the origin, local up +Z) so the reference-
+    // sphere terminator is geometric; the Sun at `elevation` above the +X horizon. Layers bottom to top.
+    const nightStack = ({ layers, elevation, mode = 'natural', baseAsIs = 0 }) => {
       const uniforms = createSurfaceAsIsUniforms(mode);
+      uniforms.surfaceAsIs.value = baseAsIs;
       const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.5, 0.5, 0.5), roughness: 1, metalness: 0 });
       const params = wrapOverlaysMaterial(m, undefined);
       const wrapped = m.onBeforeCompile;
       m.onBeforeCompile = shader => { wrapped(shader); injectOverlayAsIsIntoShader(shader); injectAsIsDisplayIntoShader(shader, uniforms); };
-      m.defines.LAYER_COUNT = 1;
-      m.customProgramCacheKey = () => '_night_gl';
-      const lights = new THREE.DataTexture(new Uint8Array([255, 204, 102, 255]), 1, 1);
-      lights.colorSpace = THREE.LinearSRGBColorSpace; lights.needsUpdate = true;
-      params.layerMaps.value = [lights];
-      params.layerInfo.value = [{ color: new THREE.Color(1, 1, 1), opacity: 1, alphaMask: 0, alphaInvert: 0, asIs: 2 }];
+      m.defines.LAYER_COUNT = layers.length;
+      m.customProgramCacheKey = () => '_night_gl_' + layers.length;
+      params.layerMaps.value = layers.map(l => {
+        const t = new THREE.DataTexture(new Uint8Array([...l.color.map(v => Math.round(v * 255)), Math.round((l.alpha ?? 1) * 255)]), 1, 1);
+        t.needsUpdate = true; return t;
+      });
+      params.layerInfo.value = layers.map(l => ({ color: new THREE.Color(1, 1, 1), opacity: l.opacity ?? 1, alphaMask: 0, alphaInvert: 0, asIs: l.asIs }));
       const scene = new THREE.Scene();
       const ambient = new THREE.AmbientLight(), sun = new THREE.DirectionalLight();
       scene.add(ambient, sun, sun.target);
       applyLightingMode(mode, ambient, sun);
-      sun.position.set(Math.cos(deg(elevationDeg)), 0, Math.sin(deg(elevationDeg))).multiplyScalar(5);
+      sun.position.set(Math.cos(deg(elevation)), 0, Math.sin(deg(elevation))).multiplyScalar(5);
       const plane = new THREE.Mesh(stackGeometry, m);
       plane.position.set(0, 0, 100);
       scene.add(plane);
@@ -344,7 +352,34 @@ try {
       renderer.readRenderTargetPixels(target, 0, 0, 64, 64, px); renderer.setRenderTarget(null);
       return rgbOf(px, 24, 40);
     };
-    out.night = { day: night(30), night: night(-20), nightShadow: night(-20, 'shadow'), terminator: night(0) };
+    const LIGHTS = [1, 0.8, 0.4], NIGHT = 2;
+    const lights = (extra = {}) => ({ color: LIGHTS, asIs: NIGHT, ...extra });
+    const cloud = (alpha) => ({ color: [0.9, 0.9, 0.95], asIs: 0, alpha });
+    const sub = (a, b) => a.map((v, i) => v - b[i]);
+    out.night = { sweep: [], cases: {} };
+    // Time scrubbing through sunset and sunrise: the added light, per mode (Flood's Sun has no intensity, only a direction).
+    for (const mode of ['natural', 'shadow', 'flood']) for (let elevation = 14; elevation >= -14; elevation -= 2) {
+      const base = nightStack({ layers: [], elevation, mode });
+      out.night.sweep.push({ mode, elevation, base, added: sub(nightStack({ layers: [lights()], elevation, mode }), base) });
+    }
+    const c = out.night.cases;
+    for (const mode of ['natural', 'shadow', 'flood']) {
+      const base = nightStack({ layers: [], elevation: -20, mode });
+      c[mode] = {
+        base,
+        // An opaque black emission pixel (Black Marble where nothing glows) adds nothing and erases nothing.
+        black: sub(nightStack({ layers: [{ color: [0, 0, 0], asIs: NIGHT }], elevation: -20, mode }), base),
+        // Translucent emission: by coverage (texture alpha) and by layer opacity.
+        halfAlpha: sub(nightStack({ layers: [lights({ alpha: 0.5 })], elevation: -20, mode }), base),
+        halfOpacity: sub(nightStack({ layers: [lights({ opacity: 0.5 })], elevation: -20, mode }), base),
+        // Order with partially transparent ordinary imagery: a layer above covers the light by its alpha, one below does not.
+        cloudAbove: sub(nightStack({ layers: [lights(), cloud(0.5)], elevation: -20, mode }), nightStack({ layers: [cloud(0.5)], elevation: -20, mode })),
+        cloudBelow: sub(nightStack({ layers: [cloud(0.5), lights()], elevation: -20, mode }), nightStack({ layers: [cloud(0.5)], elevation: -20, mode })),
+        // Over a baked base the light is added whole, not weighted by the relit coverage.
+        bakedBase: sub(nightStack({ layers: [lights()], elevation: -20, mode, baseAsIs: 1 }), nightStack({ layers: [], elevation: -20, mode, baseAsIs: 1 })),
+        day: sub(nightStack({ layers: [lights()], elevation: 30, mode }), nightStack({ layers: [], elevation: 30, mode })),
+      };
+    }
         // 5. Software-GL timing, unrepresentative of any GPU: hook vs plain Standard material.
     const plain = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     const time = (material) => {
@@ -356,16 +391,139 @@ try {
     out.timing = { plainMs: time(plain), hookMs: time(a), note: 'software WebGL; no GPU/mobile claim' };
     return out;
   });
+  // 9. The cube compositor (CubeImageryLayer, real page uploads and its own shader) with the same night rules: a
+  // relit base, an ordinary layer and a night layer of the cube stack on a geometry tile at the south pole.
+  result.cubeNight = await page.evaluate(async () => {
+    const { THREE, injectAsIsDisplayIntoShader, createSurfaceAsIsUniforms, applyLightingMode, LIGHTING_MODES } = window.illumTest;
+    const { CubeImageryLayer, directionToTexel, imageryTileRect, cubeFaceToDirection, cubeTileId } = window.cubeTest;
+    const R = 1737.4e3, southPole = [0, 0, -1];
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping;
+    const target = new THREE.WebGLRenderTarget(64, 64, { type: THREE.FloatType });
+    const root = directionToTexel(southPole, 3, 256, 4).address;
+    const tiles = [];
+    for (const face of ['px', 'nx', 'py', 'ny', 'pz', 'nz']) for (let level = 0; level <= 1; level++) for (let x = 0; x < 2 ** level; x++) for (let y = 0; y < 2 ** level; y++) tiles.push(cubeTileId({ face, level, x, y }));
+    for (let level = 2; level <= 3; level++) { const k = level - 3; tiles.push(cubeTileId({ face: 'nz', level, x: k >= 0 ? root.x : root.x >> -k, y: k >= 0 ? root.y : root.y >> -k })); }
+    const manifest = { format: 'cosmolabe-cube-imagery-1', source: { id: 'test', kind: 'imagery', version: 'v1' }, bodyId: 'Moon',
+      registration: { crsId: 'cosmolabe:cube-gnomonic-1/IAU_MOON', pixelConvention: 'corner', registrationErrorKm: 0, resampling: 'test', footprint: 'test' },
+      tileSize: 256, gutter: 4, encoding: 'png', colorSpace: 'linear', minLevel: 0, maxLevel: 3, uri: 'tiles/{face}/{level}/{x}/{y}.png', tiles };
+    const colours = { base: [128, 128, 128, 255], cloud: [230, 230, 242, 128], lights: [255, 204, 102, 255], black: [0, 0, 0, 255] };
+    const loadTexture = async (url) => {
+      const rgba = colours[new URL(url).hostname], span = 264, data = new Uint8Array(span * span * 4);
+      for (let i = 0; i < span * span; i++) data.set(rgba, i * 4);
+      const texture = new THREE.DataTexture(data, span, span);
+      texture.generateMipmaps = true; texture.minFilter = THREE.LinearMipmapLinearFilter; texture.needsUpdate = true; // the page copy reads every level
+      return { texture, bytes: data.length, downloadBytes: data.length };
+    };
+    const layers = [
+      { type: 'cube', id: 'base', url: 'http://base/imagery.json', illumination: 'reflectance' },
+      { type: 'cube', id: 'black', url: 'http://black/imagery.json', illumination: 'night', visible: false },
+      { type: 'cube', id: 'lights', url: 'http://lights/imagery.json', illumination: 'night' },
+      { type: 'cube', id: 'cloud', url: 'http://cloud/imagery.json', illumination: 'reflectance', visible: false },
+    ];
+    const l = new CubeImageryLayer({ url: layers[0].url, layers, residentLevel: 0, maxTextureBytes: 4 * 1024 * 1024 }, { fetchManifest: async () => manifest, loadTexture });
+    await l.ready;
+    // A geometry tile like the cube product's: a lattice about its centre, the centre as the mesh translation.
+    const { u0, v0, size } = imageryTileRect(root), n = 17, abs = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) abs.push([...cubeFaceToDirection(root.face, u0 + size * i / (n - 1), v0 + size * j / (n - 1))].map(c => c * R));
+    const centre = [0, 1, 2].map(c => abs.reduce((sum, p) => sum + p[c], 0) / abs.length);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(abs.flatMap(p => p.map((c, k) => c - centre[k]))), 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(abs.flatMap(p => p.map(c => c / R))), 3));
+    const index = [];
+    for (let j = 0; j + 1 < n; j++) for (let i = 0; i + 1 < n; i++) { const k = j * n + i; index.push(k, k + 1, k + n + 1, k, k + n + 1, k + n); }
+    geometry.setIndex(index);
+    const uniforms = createSurfaceAsIsUniforms('natural');
+    const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+    material.onBeforeCompile = shader => injectAsIsDisplayIntoShader(shader, uniforms); // as TerrainManager chains it
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(...centre);
+    const tileScene = new THREE.Group(); tileScene.add(mesh);
+    const world = new THREE.Scene(); world.add(tileScene);
+    l.addTile(tileScene, tileScene, root);
+    const camera = new THREE.PerspectiveCamera(10, 1, 1, 1e8);
+    // The tile's own centre (the south pole is one of its corners): local up there, and a horizontal direction.
+    const up = new THREE.Vector3(...centre).normalize();
+    const horizontal = new THREE.Vector3(1, 0, 0).addScaledVector(up, -up.x).normalize();
+    camera.position.copy(up).multiplyScalar(R + 5000); camera.up.copy(horizontal); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+    const pixelAngle = 2 * Math.tan(Math.PI / 6) / 800;
+    const settle = async () => { for (let i = 0; i < 30; i++) { l.update(camera, world.matrixWorld, pixelAngle, renderer); await new Promise(r => setTimeout(r, 0)); } };
+    await settle();
+    const ambient = new THREE.AmbientLight(), sun = new THREE.DirectionalLight();
+    world.add(ambient, sun, sun.target);
+    const shade = (elevation, mode) => {
+      applyLightingMode(mode, ambient, sun);
+      l.lightingMode = mode;
+      // The Sun `elevation` above the tile centre's horizon; the gates use the reference sphere about the origin.
+      const e = elevation * Math.PI / 180;
+      sun.position.copy(horizontal).multiplyScalar(Math.cos(e)).addScaledVector(up, Math.sin(e)).multiplyScalar(1e7);
+      uniforms.nightFloor.value = LIGHTING_MODES[mode].bakedNightFloor;
+      uniforms.centerView.value.set(0, 0, 0).applyMatrix4(camera.matrixWorldInverse);
+      l.update(camera, world.matrixWorld, pixelAngle, renderer);
+      renderer.setRenderTarget(target); renderer.render(world, camera);
+      const px = new Float32Array(64 * 64 * 4);
+      renderer.readRenderTargetPixels(target, 0, 0, 64, 64, px); renderer.setRenderTarget(null);
+      const m = [0, 0, 0]; let count = 0;
+      for (let y = 24; y < 40; y++) for (let x = 24; x < 40; x++) { for (let c = 0; c < 3; c++) m[c] += px[(y * 64 + x) * 4 + c]; count++; }
+      return m.map(v => v / count);
+    };
+    const set = async (visible) => { for (const [id, v] of Object.entries(visible)) l.setLayerVisible(id, v); await settle(); };
+    const sub = (a, b) => a.map((v, i) => v - b[i]);
+    const out = { stats: l.stats, cases: {} };
+    for (const mode of ['natural', 'shadow', 'flood']) {
+      const c = out.cases[mode] = {};
+      await set({ lights: false, black: false, cloud: false });
+      const base = { day: shade(30, mode), dusk: shade(0, mode), night: shade(-20, mode) };
+      await set({ lights: true });
+      c.added = { day: sub(shade(30, mode), base.day), dusk: sub(shade(0, mode), base.dusk), night: sub(shade(-20, mode), base.night) };
+      await set({ lights: false, black: true });
+      c.black = sub(shade(-20, mode), base.night);
+      await set({ black: false, cloud: true });
+      const clouded = shade(-20, mode);
+      await set({ lights: true });
+      c.cloudAbove = sub(shade(-20, mode), clouded);
+      c.base = base;
+    }
+    l.dispose();
+    renderer.dispose();
+    return out;
+  });
   assert.deepEqual(errors, [], 'no page or console errors');
   await writeFile(`${output}/result.json`, JSON.stringify(result, null, 2));
-
-  // 8. Night layer: the lights' own colour past the terminator in any mode, nothing of them by day.
-  const nl = result.night;
-  for (const [k, v] of [['night', nl.night], ['nightShadow', nl.nightShadow]]) {
-    assert.ok(Math.abs(v[0] - 1) < 0.02 && Math.abs(v[1] - 0.8) < 0.02 && Math.abs(v[2] - 0.4) < 0.02, `night layer is shown as-is at night (${k}): ${v}`);
+  {
+    const LIGHTS_LINEAR = [1, 0.8, 0.4];
+    const near = (got, want, tol, what) => assert.ok(got.every((v, i) => Math.abs(v - want[i]) < tol), `${what}: ${got.map(v => v.toFixed(4))} vs ${want.map(v => v.toFixed(4))}`);
+    for (const [mode, c] of Object.entries(result.cubeNight.cases)) {
+      near(c.added.night, LIGHTS_LINEAR, 0.01, `cube ${mode}: night light added whole past the terminator`);
+      near(c.added.dusk, LIGHTS_LINEAR.map(v => v / 2), 0.01, `cube ${mode}: half the light at the terminator`);
+      near(c.added.day, [0, 0, 0], 2e-3, `cube ${mode}: no light by day`);
+      near(c.black, [0, 0, 0], 2e-3, `cube ${mode}: a black emission pixel leaves the surface beneath unchanged`);
+      near(c.cloudAbove, LIGHTS_LINEAR.map(v => v * (1 - 128 / 255)), 0.01, `cube ${mode}: a half-transparent layer above covers its share of the light`);
+    }
   }
-  assert.ok(Math.abs(nl.day[0] - nl.day[2]) < 0.02, `night layer is absent by day (relit grey base only): ${nl.day}`);
-  assert.ok(nl.terminator[0] > 0.4 && nl.terminator[0] < 0.7, `night layer ramps in across the terminator: ${nl.terminator}`);
+
+  // 8. Night layers add their light, faded across the terminator, and never cover the surface beneath them.
+  const near = (got, want, tol, what) => assert.ok(got.every((v, i) => Math.abs(v - want[i]) < tol), `${what}: ${got.map(v => v.toFixed(4))} vs ${want.map(v => v.toFixed(4))}`);
+  const LIGHTS = [1, 0.8, 0.4];
+  const fade = el => { const x = Math.min(1, Math.max(0, (Math.sin(el * Math.PI / 180) + 0.1) / 0.2)); return 1 - x * x * (3 - 2 * x); };
+  for (const mode of ['natural', 'shadow', 'flood']) {
+    const sweep = result.night.sweep.filter(r => r.mode === mode);
+    for (const r of sweep) near(r.added, LIGHTS.map(v => v * fade(r.elevation)), 0.01, `${mode} light added at Sun elevation ${r.elevation}`);
+    for (let i = 1; i < sweep.length; i++) assert.ok(sweep[i].added[0] >= sweep[i - 1].added[0] - 1e-4, `${mode}: the light grows monotonically through sunset`);
+    const c = result.night.cases[mode];
+    near(c.black, [0, 0, 0], 2e-3, `${mode}: a black emission pixel leaves the surface beneath unchanged`);
+    near(c.halfAlpha, LIGHTS.map(v => v / 2), 0.01, `${mode}: half coverage emits half`);
+    near(c.halfOpacity, LIGHTS.map(v => v / 2), 0.01, `${mode}: half opacity emits half`);
+    near(c.cloudAbove, LIGHTS.map(v => v / 2), 0.01, `${mode}: a half-transparent layer above covers half the light`);
+    near(c.cloudBelow, LIGHTS, 0.01, `${mode}: a layer beneath does not dim the light`);
+    near(c.bakedBase, LIGHTS, 0.01, `${mode}: light over a baked base is added whole`);
+    near(c.day, [0, 0, 0], 2e-3, `${mode}: no light by day`);
+  }
+  // Natural keeps its dark unlit surface; Shadow keeps the dark-side detail it exists to show.
+  const { natural: nn, shadow: ns } = result.night.cases;
+  assert.ok(nn.base[0] < 2e-3, `natural night surface stays dark: ${nn.base}`);
+  assert.ok(ns.base[0] > 10 * nn.base[0], `shadow mode's brighter night surface stays beneath the lights: ${ns.base} vs ${nn.base}`);
 
   // 1. Analytic incidence. Tolerance covers the roughness-1 specular floor.
   for (const c of result.cases) {

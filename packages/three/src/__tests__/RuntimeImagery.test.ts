@@ -193,6 +193,21 @@ describe('runtime imagery discovery and validation', () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith('runtime-1');
   });
 
+  it('draws a provider\'s emitted-light raster as night, passing only declared values', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => bitmap()));
+    const { imagery, add } = fixture();
+    const metadata = { id: 'lights', title: 'Night lights', illumination: 'night' as const };
+    const unregister = imagery.register({ id: 'host', label: 'Host', search: async () => [metadata, { id: 'odd', title: 'Odd', illumination: 'glow' as never }],
+      resolve: async ({ product }) => ({ source: template, metadata: product === 'odd' ? { id: 'odd', title: 'Odd', illumination: 'glow' as never } : metadata }) });
+    const found = await imagery.discover('Mars', { kind: 'provider', provider: 'host' });
+    expect(found.products.map(p => p.illumination)).toEqual(['night', undefined]);
+    await imagery.add('Mars', { kind: 'provider', provider: 'host', product: 'lights' });
+    await imagery.add('Mars', { kind: 'provider', provider: 'host', product: 'odd' });
+    expect(add.mock.calls.map(([config]) => config.illumination)).toEqual(['night', undefined]);
+    unregister();
+    imagery.dispose();
+  });
+
   it('resolves a host provider lazily and normalizes its raster through the same add path', async () => {
     const fetch = vi.fn(async () => bitmap());
     vi.stubGlobal('fetch', fetch);

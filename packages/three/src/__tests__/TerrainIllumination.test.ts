@@ -42,7 +42,7 @@ const compile = (mat: THREE.Material) => {
   (mat.onBeforeCompile as unknown as (s: typeof shader, r: unknown) => void)(shader, undefined);
   return shader;
 };
-const mixLine = 'diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate;';
+const mixLine = 'diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate + surfaceEmission;';
 
 describe('surface illumination provenance resolution', () => {
   it('defaults to the legacy `unknown` path when a catalog declares nothing', () => {
@@ -63,6 +63,14 @@ describe('surface illumination provenance resolution', () => {
     expect(make({ imagery: [imagery('baked'), imagery('night')] }).hasAcquiredImagery).toBe(true);
     expect(make({ imagery: [imagery('reflectance'), imagery('night')] }).hasAcquiredImagery).toBe(false);
     expect(make({ type: '3dtiles', url: 'https://example.invalid/t.json', illumination: 'baked' }).surfaceIllumination).toBe('baked');
+  });
+
+  it('refuses emitted light with no surface beneath it, naming the fix', () => {
+    expect(() => make({ imagery: [imagery('night'), imagery('reflectance')] })).toThrow(/day base map first/);
+    expect(() => make({ type: '3dtiles', url: 'https://example.invalid/t.json', illumination: 'night' })).toThrow(/imagery overlay/);
+    // Over a day base, or over terrain's own texture, it is an ordinary overlay.
+    expect(() => make({ imagery: [imagery('reflectance'), imagery('night')] })).not.toThrow();
+    expect(() => make({ type: '3dtiles', url: 'https://example.invalid/t.json', imagery: [imagery('baked'), imagery('night')] })).not.toThrow();
   });
 
   it('keeps a declaration on imagery from turning pixels it does not draw into a flat as-is surface', () => {

@@ -145,8 +145,9 @@ export function parseTimeExtent(values: readonly string[]): ImageryAvailability 
       const [a, b, period] = part.trim().split('/');
       const first = dayNumber(a?.slice(0, 10));
       if (first === null) continue;
-      // A coarser period than a day is a different cadence; its gaps are not daily data.
-      if (b !== undefined && period !== undefined && period !== 'P1D') continue;
+      // A coarser period than a day is a different cadence; its gaps are not daily data. A one-day
+      // interval is one day whatever its period (GIBS lists yearly composites as `2016-01-01/2016-01-01/P1Y`).
+      if (b !== undefined && period !== undefined && period !== 'P1D' && b.slice(0, 10) !== a.slice(0, 10)) continue;
       const last = b === undefined ? first : dayNumber(b.slice(0, 10));
       if (last === null || last < first) continue;
       runs.push([first, last]);

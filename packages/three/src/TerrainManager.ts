@@ -16,7 +16,7 @@ import { TilesRenderer } from '3d-tiles-renderer/three';
 import { injectShadowIntoShader, type ShadowUniforms } from './EclipseShadow.js';
 import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { isMesh, isMeshBasicMaterial } from './internal/three-typeguards.js';
-import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
+import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, nightImageryBaseError, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
 import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface, type SurfaceMaterial } from './SurfaceMaterial.js';
 import { QuantizedMeshPlugin, ImageOverlayPlugin, XYZTilesOverlay, WMSTilesOverlay, WMTSTilesOverlay, TMSTilesOverlay, TilesFadePlugin, DebugTilesPlugin, XYZTilesPlugin, WMTSTilesPlugin, WMTSCapabilitiesLoader, CesiumIonAuthPlugin, type WMTSCapabilitiesResult } from '3d-tiles-renderer/three/plugins';
 import { TerrainSampler, bodyFixedToGeodetic, geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSamplerDiagnostics, type TerrainSourceMetadata } from './TerrainSampler.js';
@@ -44,8 +44,9 @@ export interface TerrainImageryConfig {
    *    relit, so it is not double-lit and its source albedo is not misrepresented.
    *  - `'unknown'` (default when omitted): legacy path, relit as before and not
    *    asserted to be physically relightable.
-   *  - `'night'`: emitted light such as city lights; drawn as-is on the night
-   *    side only, fading in across the terminator. Use it on an overlay.
+   *  - `'night'`: emitted light such as city lights; added to the lit surface
+   *    on the night side only, fading in across the terminator, covering
+   *    nothing beneath it. Only for an overlay: a night base layer is refused.
    *
    *  Applied per pixel, weighted by the layer's own alpha: a baked overlay is shown
    *  as-is inside its footprint, and the layers beneath it keep their own behaviour
@@ -911,8 +912,8 @@ export class TerrainManager {
   private refreshIllumination(): void {
     // A bare height mesh has no measured colour; preserve its shared Flood material.
     const uncovered = this.isImageryOnly && !this.globeBasemap ? this.layers[0]?.illumination : this.config.illumination;
-    // A night base has nothing beneath it to fade to, so it is shown as-is like a baked one.
-    this.asIs.surfaceAsIs.value = Math.min(1, imageryAsIsWeight(uncovered, this.lightingMode, this.imageryLightingMode));
+    // A night base is refused at construction (nightImageryBaseError), so this is 0 or 1.
+    this.asIs.surfaceAsIs.value = imageryAsIsWeight(uncovered, this.lightingMode, this.imageryLightingMode);
   }
 
   /**
@@ -1275,6 +1276,9 @@ export class TerrainManager {
     this.drawCulling = config.drawCulling ?? !!config.cubeSphere;
     this.isImageryOnly = config.type === 'imagery';
     const imageryConfigs = imageryList(config.imagery);
+    // Emitted light is added over a surface; a stack whose bottom emits has none to add it to.
+    const nightBase = nightImageryBaseError(imageryConfigs[0], config.illumination);
+    if (nightBase) throw new Error(nightBase);
     // What a pixel no imagery draws is: the tileset's own texture, never the imagery's declaration.
     this.noImageryIllumination = config.illumination ?? (config.type === 'quantized-mesh' ? 'reflectance' : DEFAULT_IMAGERY_ILLUMINATION);
     const cubeSources = imageryConfigs.some(c => c.type === 'cube');

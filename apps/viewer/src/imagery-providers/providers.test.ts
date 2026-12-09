@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImageryProduct, ImageryProviderContext } from '@cosmolabe/control';
 import { createTrekImageryProvider } from './trek';
-import { createCtxImageryProvider, createGibsImageryProvider } from './independent';
+import { createCtxImageryProvider, createGibsImageryProvider, GIBS_NIGHT_EMISSION } from './independent';
 
 const signal = new AbortController().signal;
 const uuid = 'a109393f-17a9-4a19-9bd2-af01255ad04e';
@@ -191,6 +191,26 @@ describe('independent imagery providers', () => {
     expect(await provider.resolve({ body: 'Earth', product: gibsLayer.id, time, signal }, context)).toMatchObject({
       source: { layer: gibsLayer.id, time },
     });
+  });
+
+  it('classifies only the verified GIBS night-light composites as emitted light', async () => {
+    const marble = { ...product, id: 'VIIRS_Black_Marble', title: 'Black Marble (VIIRS, Suomi NPP)',
+      time: { start: '2012-01-01', end: '2016-01-01', defaultDate: '2016-01-01' } };
+    const lookalikes = ['VIIRS_SNPP_DayNightBand_ENCC', 'MODIS_Terra_Land_Surface_Temp_Night', 'BlueMarble_ShadedRelief']
+      .map(id => ({ ...product, id }));
+    const discoverWmts = vi.fn<ImageryProviderContext['discoverWmts']>()
+      .mockResolvedValue({ products: [marble, ...lookalikes], more: false, nextOffset: null, total: 4 });
+    const provider = createGibsImageryProvider();
+    const found = await provider.search({ body: 'Earth', query: 'night', limit: 40, offset: 0, refresh: false, signal }, { discoverWmts });
+    const products = 'products' in found ? found.products : found;
+    expect(products.map(p => [p.id, p.illumination])).toEqual([
+      ['VIIRS_Black_Marble', 'night'], ...lookalikes.map(p => [p.id, undefined]),
+    ]);
+    // Date handling is unchanged: an undated request still asks for the newest composite.
+    const { source, metadata } = await provider.resolve({ body: 'Earth', product: marble.id, signal }, { discoverWmts });
+    expect(metadata.illumination).toBe('night');
+    expect(source).toMatchObject({ kind: 'wmts', layer: marble.id, time: { policy: 'latest' } });
+    expect([...GIBS_NIGHT_EMISSION].sort()).toEqual(['VIIRS_Black_Marble', 'VIIRS_CityLights_2012', 'VIIRS_Night_Lights']);
   });
 
   it('rejects a changed CTX matrix instead of emitting an XYZ template for it', async () => {
