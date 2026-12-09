@@ -117,7 +117,8 @@ Image sources:
 
 - `url` loads with `fetch` and `createImageBitmap`.
 - `image` takes host pixels (an `ImageBitmap`, canvas, `ImageData` or raw RGBA8
-  rows). Pass `owned: true` to have the layer close the image on removal.
+  rows). With `owned: true` the layer closes the image exactly once: when it is
+  refused (`calibration-mismatch`) or removed. A borrowed image is never closed.
 - `loader` leaves retrieval and conversion to the host, which receives an
   `AbortSignal`.
 
@@ -128,8 +129,14 @@ The status distinguishes the reasons a projection does not appear:
 - **Load state:** `loading`, `ready`, `evicted`, or `unavailable` with reason
   `image-failed`, `calibration-mismatch` or `budget`.
 - **This frame's `display`:** `hidden`, `outside-display-window`, `not-ready`,
-  `no-target-body`, `frame-mismatch`, `missing-surface`, `outside-view` or
-  `draw-budget`.
+  `no-target-body`, `frame-mismatch`, `missing-surface`, `outside-view`,
+  `draw-budget` or `occlusion-pending` (its occlusion map is out of date and
+  waits for the per-frame depth budget).
+- **`occlusion`:** `depth-map`, `resident-geometry` (streamed terrain or site
+  tiles), `pending`, or `unsupported` (more than four site overlays in view;
+  the image is not draped on them).
+- **Memory:** `imageBytes` (decoded, CPU), `textureBytes` and `depthBytes`
+  (GPU, zero when the projection is not being drawn).
 
 An image whose size differs from its calibrated detector is refused, never
 stretched.
@@ -151,26 +158,58 @@ Facing triangles alone would paint image onto the hidden side of a concavity,
 so step 3 is required.
 
 The depth map does not change with the replay clock or the body's motion. It is
-re-rendered only when the resident surface geometry changes (for example terrain
-LOD or a DSK finishing loading), and at most `maxDepthRendersPerFrame` per
-frame. The image is drawn unlit, because it already carries acquisition-time
+re-rendered only when the in-view surface geometry changes: terrain LOD, a DSK
+finishing loading, or a displacement map, its version, scale or bias. At most
+`maxDepthRendersPerFrame` maps are re-rendered per frame, least recently
+refreshed first, so every projection progresses under continuous LOD changes.
+A projection whose map is out of date is **not drawn** until it is refreshed
+(`occlusion-pending`): a stale map can paint occluded ground or hide visible
+ground. The image is drawn unlit, because it already carries acquisition-time
 illumination.
+
+**Site overlays.** High-resolution site tiles are display-only meshes that
+replace the globe inside their coverage box. They are draped in the overlay
+pass against a separate map built from the site tiles plus the globe *outside*
+each coverage box, so a crater floor lying below the coarse globe is occluded by
+its own rim, not by the globe it replaces. Up to four site overlays per body are
+composited; beyond that the status says `unsupported` rather than drawing an
+unverified drape.
+
+**Geometry groups.** Only streamed terrain tiles treat later geometry groups
+as skirts or caps. DSK, model and site meshes drape and occlude with every
+group, so a multi-material shape model keeps all its faces.
 
 Bounded resources (constructor options):
 
 | Option | Default | Limits |
 | --- | --- | --- |
 | `maxProjections` | 32 | Descriptors held. |
-| `maxResidentBytes` | 256 MiB | Decoded RGBA8 images, with mips. |
+| `maxResidentBytes` | 256 MiB | Decoded RGBA8 images, with mips (CPU). |
 | `maxDepthSize` | 1024 | Depth texels on the longest side (8 bytes per texel). |
-| `maxDrawnProjections` | 8 | Projections drawn per frame. |
+| `maxDrawnProjections` | 8 | Projections drawn per frame, and so GPU copies held. |
 | `maxDepthRendersPerFrame` | 2 | Depth maps re-rendered per frame. |
 
-Eviction:
+Memory is held in two places, bounded separately:
 
-- Only hidden, unpinned images are evicted, least recently shown first.
-- A visible image is never evicted to make room. A newcomer that does not fit is
-  marked `unavailable: budget` and retried when space frees.
+- **CPU:** decoded images, by `maxResidentBytes`.
+- **GPU:** an image texture (with mips) and one or two depth maps per
+  projection, held only while it is drawn. They are freed when it is hidden,
+  leaves its display window or view, loses its draw slot, or is evicted. So GPU
+  memory is bounded by `maxDrawnProjections` × (texture + depth maps).
+
+Residency:
+
+- A projection is **active** when it is visible *and* inside its display
+  window. Only active projections load; inactive ones are evictable, so a set of
+  historical observations with disjoint windows needs budget for the ones on
+  screen, not all of them.
+- The calibrated detector size fixes the bytes before fetching. A load starts
+  only if it fits beside resident images and other loads in flight, which bounds
+  concurrent fetch and decode work by the same budget.
+- Only inactive, unpinned images are evicted, least recently shown first. An
+  active image is never evicted to make room. A newcomer that does not fit is
+  `unavailable: budget` and is retried when space frees: on removal,
+  deactivation or unpinning.
 - Map-imagery and terrain caches are independent of this budget.
 
 ### Technique choice
@@ -192,7 +231,8 @@ projection, regardless of how much of the projection is visible.
 ## Acceptance evidence
 
 `npm run test:image-projection:webgl` runs the real shaders in headless
-Chromium (SwiftShader). The scene uses scale 1e-6, a rotated and offset body and
+Chromium (SwiftShader); `CL_PROJECTION_GPU=hardware` runs them on the machine's
+GPU. Both pass with the same numbers within a few pixels. The scene uses scale 1e-6, a rotated and offset body and
 a logarithmic depth buffer. The projected image encodes each pixel's own
 `(sample, line)`, so reading the framebuffer back measures registration in image
 pixels against CPU ground truth.
@@ -204,7 +244,13 @@ pixels against CPU ground truth.
 | Playback: body moved and rotated, clock advanced | Identical registration. The depth map was not re-rendered (1 render in total). |
 | Display window | Outside the window, 0 pixels are drawn and the status reads `outside-display-window`. |
 | Several observations, budget of 3 images | The 4th is `unavailable: budget`. Hiding one evicts it and the 4th loads. Removing during load aborts the loader. A wrong-size image is reported as `calibration-mismatch`. After teardown: 0 image bytes, 0 depth bytes, 0 textures. |
-| Cost (SwiftShader, 256² canvas) | 3 visible projections: 3 proxy draws. Image bytes: 256²·4·4/3 each. Depth: 1024²·8 bytes each. Steady view: 0 depth renders per frame. Frame time 6.7 ms with no projections and 35.6 ms with four (software rasterizer; not a hardware or mobile claim). |
+| Eviction releases GPU memory | The evicted projection reports 0 texture and 0 depth bytes; 3 textures and 3 depth maps remain for the 3 drawn. Four hide/show/replace cycles leave the renderer's own texture count unchanged (6 before, 6 after). |
+| Display windows drive loading | A projection outside its window is never fetched (0 loader calls); advancing the clock into the window loads it. |
+| Stale occlusion | New surface geometry with three projections and 1 depth render per frame: frame 1 draws 1 and gates 2 (`occlusion-pending`), frame 2 draws 2, frame 3 draws all 3. |
+| Multi-group mesh | The concave fixture split into ground and wall groups: still 0 image on occluded ground. Control: with the old first-group-only rule, 12,943 occluded pixels are painted. |
+| Site overlay crater below the globe | A 2 km-deep crater in site tiles under a coarse globe, oblique acquisition. 3,969 sampled crater pixels lie below the globe sphere and 220 are hidden by the near rim. 40 false and 1 missing among 33,330; registration p95 0.65 px. Control: without the site clip, 13,787 crater pixels are missing. |
+| Cost, Apple M4 Max (Metal), ~1M-triangle globe, 1024² images, 256² canvas | Median frame 0.6 / 0.7 / 1.4 / 2.2 ms with 0 / 1 / 4 / 8 projections; one proxy draw each; 0 depth renders in a steady view. Per projection: 5.3 MiB image (CPU), 5.3 MiB texture and 8 MiB depth (GPU). A frame re-rendering two depth maps after a geometry swap took 47 ms, including uploading the new 1M-triangle geometry. The small canvas does not measure fill rate; a full-resolution measurement on streamed terrain in the viewer is still to do. |
+| Cost, SwiftShader, same scene | 53 / 103 / 258 / 460 ms (software rasterizer; repeatable, not a hardware claim). |
 
 The scientific check is separate from the GPU check. `controlPointResiduals`
 casts pixel rays through any intersector (an ellipsoid, `CpuMeshSurface`, or

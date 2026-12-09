@@ -12,9 +12,15 @@
  *      image, judged by CpuMeshSurface ray casts (the PhysicalSurface contract);
  *   3. stable placement: rotating and moving the body (playback advancing) and changing the simulation clock leaves
  *      the image on the same body-fixed points; a display window hides it without moving it;
- *   4. several observations: budgeted residency, eviction, in-flight cancellation, opacity/visibility, teardown;
- *   5. cost: texture and depth bytes, draw calls, frame time with 0 and 4 projections.
- * Software WebGL is repeatable acceptance evidence, not a hardware benchmark.
+ *   4. several observations: budgeted residency, eviction (GPU copies freed, checked against the renderer's own
+ *      allocation counts over repeated cycles), in-flight cancellation, display windows driving loads, teardown;
+ *   5. stale occlusion: a geometry change beyond the per-frame depth budget gates the drape (`occlusion-pending`)
+ *      and refreshes least-recently-refreshed first;
+ *   6. a multi-group (multi-material) irregular mesh keeps every group as an occluder;
+ *   7. a site overlay (display-only high-resolution tiles) whose crater lies below the coarse globe is draped and
+ *      occluded against its own surface, not the globe it replaces;
+ *   8. cost: texture and depth bytes, draw calls, frame time with 0/1/4/8 projections on a detailed globe.
+ * Software WebGL (default) is repeatable acceptance evidence; CL_PROJECTION_GPU=hardware runs on the machine's GPU.
  */
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -45,7 +51,11 @@ server.middlewares.use(async (req, res, next) => {
 let browser;
 try {
   await server.listen();
-  browser = await chromium.launch({ executablePath: process.env.CL_CHROMIUM || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const hardware = process.env.CL_PROJECTION_GPU === 'hardware';
+  browser = await chromium.launch({
+    executablePath: process.env.CL_CHROMIUM || undefined, headless: !hardware,
+    args: hardware ? ['--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -240,6 +250,10 @@ try {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
+      // Two groups, as a multi-material model would have: the wall must still occlude (only terrain tiles
+      // treat later groups as skirts).
+      geometry.addGroup(0, N * N * 6, 0);
+      geometry.addGroup(N * N * 6, indices.length - N * N * 6, 1);
       const meta = { bodyId: 'BOWL', frame: 'BOWL_FIXED', source: { id: 'fixture', kind: 'mesh' }, shape: { kind: 'mesh' }, coverage: 'complete-product' };
       const cpu = new CpuMeshSurface(meta, { positionsKm: new Float64Array(positions), indices: new Uint32Array(indices) }, { meshDeviationBoundKm: 0 });
       const cast = (o, d, far = 1e6) => {
@@ -276,7 +290,7 @@ try {
         const q = projectTargetPoint(projection, h);
         if (q && q.onDetector && !visible(h)) occludedInView++;
       }
-      results.concave = { ...s, occludedInViewSampled: occludedInView, status: layer.status('bowl') };
+      results.concave = { ...s, occludedInViewSampled: occludedInView, groups: geometry.groups.length, status: layer.status('bowl') };
       results.concavePng = canvas.toDataURL('image/png');
       layer.dispose();
     }
@@ -313,6 +327,48 @@ try {
       layer.setVisible('obs0', false);
       await flush();
       const afterHide = layer.statuses().map(s => [s.id, s.state, s.reason ?? null]);
+      draw(layer, body, scene, cam);
+      const evictedGpu = (({ textureBytes, depthBytes }) => ({ textureBytes, depthBytes }))(layer.status('obs0'));
+      const gpuAfterEvict = { ...layer.metrics, rendererTextures: renderer.info.memory.textures };
+
+      // Stale occlusion: new surface geometry, one depth render per frame for three drawn projections.
+      const staleLayer = new ObservationProjectionLayer(SCALE, { maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
+      for (let i = 0; i < 3; i++) staleLayer.add({ projection: make(`s${i}`, (i - 1) * 0.25), image: { kind: 'image', image: codedImage() } });
+      await flush();
+      for (let i = 0; i < 3; i++) draw(staleLayer, body, scene, cam); // all three maps built
+      const oldGeometry = body.root.geometry;
+      body.root.geometry = new THREE.SphereGeometry(R, 200, 100).rotateX(Math.PI / 2);
+      const staleFrames = [];
+      for (let f = 0; f < 3; f++) {
+        draw(staleLayer, body, scene, cam);
+        staleFrames.push(staleLayer.statuses().map(s => s.display));
+      }
+      oldGeometry.dispose();
+      staleLayer.dispose();
+
+      // Repeated hide / show / replace / remove cycles return the renderer to the same allocations.
+      draw(layer, body, scene, cam);
+      const texturesBeforeCycles = renderer.info.memory.textures;
+      for (let c = 0; c < 4; c++) {
+        layer.setVisible('obs1', false); draw(layer, body, scene, cam);
+        layer.setVisible('obs1', true); await flush(); draw(layer, body, scene, cam);
+        layer.replace({ projection: make('obs2', -0.125), image: { kind: 'image', image: codedImage() }, opacity: 0.6 });
+        await flush(); draw(layer, body, scene, cam);
+      }
+      const texturesAfterCycles = renderer.info.memory.textures;
+
+      // Display windows govern loading: an observation outside its window is not fetched.
+      let windowLoads = 0;
+      layer.remove('obs3');
+      layer.add({ projection: make('later', 0.3), display: { startEt: 5e8 }, image: { kind: 'loader', load: async () => { windowLoads++; return codedImage(); } } });
+      await flush();
+      const windowBefore = [layer.status('later').state, windowLoads];
+      layer.setTime(6e8);
+      await flush();
+      const windowAfter = [layer.status('later').state, windowLoads];
+      layer.setTime(0);
+      layer.remove('later');
+
       // In-flight cancellation on removal.
       let aborted = false, release;
       layer.add({ projection: make('slow', 0), image: { kind: 'loader', load: (signal) => new Promise((resolve) => { release = resolve; signal.addEventListener('abort', () => { aborted = true; }); }) } });
@@ -328,10 +384,159 @@ try {
       const metricsBefore = layer.metrics;
       layer.dispose();
       results.multi = {
-        afterAdd, afterHide, slowState, abortedOnRemove: aborted, wrong: [wrong.state, wrong.reason],
+        afterAdd, afterHide, evictedGpu, gpuAfterEvict, staleFrames, texturesBeforeCycles, texturesAfterCycles, windowBefore, windowAfter, slowState, abortedOnRemove: aborted, wrong: [wrong.state, wrong.reason],
         drawCalls, steadyDepthRenders: steady, metricsBefore, metricsAfterDispose: layer.metrics,
         frameMs: { baseline, fourProjections: loaded }, texturesAfterDispose: renderer.info.memory.textures,
       };
+    }
+
+    // ── 7. Site overlay: a high-resolution crater lying below the coarse globe ─
+    {
+      const R = 1000;
+      const body = makeBody('TESTWORLD', 'Globe', new THREE.SphereGeometry(R, 256, 128).rotateX(Math.PI / 2), 'IAU_TESTWORLD');
+      body.place(new THREE.Vector3(2, 1, -1), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, 0.2, -0.4)));
+      // Site local frame in metres: z up along body +X, origin on the sphere (a SiteMeshConfig-style rigid m→km transform).
+      const siteToBody = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))
+        .scale(new THREE.Vector3(0.001, 0.001, 0.001)).setPosition(R, 0, 0);
+      // Crater bowl, 2 km deep and 8 km in radius, in a 20 km patch: its floor is far below the globe sphere.
+      const M = 80, H = 10000, pos = [], idx = [];
+      for (let j = 0; j <= M; j++) for (let i = 0; i <= M; i++) {
+        const x = -H + 2 * H * i / M, y = -H + 2 * H * j / M, rho = Math.hypot(x, y) / 8000;
+        pos.push(x, y, rho < 1 ? -2000 * (1 - rho * rho) : 0);
+      }
+      for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+        const a = j * (M + 1) + i, b = a + 1, c = a + M + 1, d = c + 1;
+        idx.push(a, b, d, a, d, c);
+      }
+      const siteGeometry = new THREE.BufferGeometry();
+      siteGeometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      siteGeometry.setIndex(idx);
+      const coverage = { min: [-H, -H, -2500], max: [H, H, 500] };
+      const tilesGroup = new THREE.Group();
+      tilesGroup.matrixAutoUpdate = false;
+      tilesGroup.matrix.copy(siteToBody);
+      tilesGroup.add(new THREE.Mesh(siteGeometry, new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide })));
+      const siteGroup = new THREE.Group();
+      siteGroup.add(tilesGroup);
+      siteGroup.position.copy(body.position); siteGroup.quaternion.copy(body.rotation); siteGroup.scale.setScalar(SCALE);
+      siteGroup.updateMatrixWorld(true);
+      const siteScene = new THREE.Scene();
+      siteScene.add(siteGroup);
+      body.getSurfaceOverlays = () => [{ group: siteGroup, tiles: { group: tilesGroup }, coverage }];
+
+      // CPU truth: the site mesh in body-fixed km; the globe counts only outside the coverage box.
+      const bodyPos = [];
+      for (let k = 0; k < pos.length; k += 3) bodyPos.push(...new THREE.Vector3(pos[k], pos[k + 1], pos[k + 2]).applyMatrix4(siteToBody).toArray());
+      const site = new CpuMeshSurface({ bodyId: 'TESTWORLD', frame: 'IAU_TESTWORLD', source: { id: 'site', kind: 'mesh' }, shape: { kind: 'mesh' }, coverage: 'complete-product' },
+        { positionsKm: new Float64Array(bodyPos), indices: new Uint32Array(idx) }, { meshDeviationBoundKm: 0 });
+      const castSite = (o, d) => {
+        const r = site.intersectRay({ origin: { xKm: o[0], yKm: o[1], zKm: o[2] }, direction: d, nearKm: 0, farKm: 1e6 }, { maxMeshErrorKm: 0 });
+        return r.kind === 'hit' ? [r.position.xKm, r.position.yKm, r.position.zKm] : null;
+      };
+      const bodyToSite = siteToBody.clone().invert();
+      const inCoverage = (p) => {
+        const l = new THREE.Vector3(...p).applyMatrix4(bodyToSite);
+        return l.x >= coverage.min[0] && l.x <= coverage.max[0] && l.y >= coverage.min[1] && l.y <= coverage.max[1] && l.z >= coverage.min[2] && l.z <= coverage.max[2];
+      };
+      const castGlobe = (o, d) => {
+        const b = o[0] * d[0] + o[1] * d[1] + o[2] * d[2], c = o[0] ** 2 + o[1] ** 2 + o[2] ** 2 - R * R, disc = b * b - c;
+        if (disc < 0) return null;
+        const t = -b - Math.sqrt(disc);
+        return t < 0 ? null : [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+      };
+      const local = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(siteToBody).toArray();
+      // Oblique acquisition from the −y side, 20° above the horizon: the near rim hides part of the floor.
+      const C = local(0, -60000 * Math.cos(0.35), 60000 * Math.sin(0.35));
+      const projection = createImageProjection({
+        id: 'site', provenance: 'simulated', camera: camera(700),
+        pose: { target: 'TESTWORLD', frame: 'IAU_TESTWORLD', acquisitionEt: 0, targetEpochEt: 0, positionKm: C,
+          cameraToTarget: lookAtCameraToTarget(C, local(0, 1000, -1500), [1, 0, 0]), correction: 'NONE', source: 'explicit' },
+      });
+      const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      const visible = (p) => {
+        const n = dist(p, C), d = [(p[0] - C[0]) / n, (p[1] - C[1]) / n, (p[2] - C[2]) / n];
+        const hits = [castSite(C, d)];
+        const g = castGlobe(C, d);
+        if (g && !inCoverage(g)) hits.push(g);
+        const nearest = hits.filter(Boolean).sort((a, b) => dist(a, C) - dist(b, C))[0];
+        return !!nearest && dist(nearest, p) < 1e-4 * n;
+      };
+      const layer = new ObservationProjectionLayer(SCALE);
+      layer.add({ projection, image: { kind: 'image', image: codedImage() } });
+      await flush();
+      // Viewer from the +y side, above the far rim.
+      const toBodyKm = (l) => local(...l);
+      const { scene, cam } = setup(body, toBodyKm([0, 25000, 20000]), toBodyKm([0, -1000, -1000]));
+      cam.up.copy(new THREE.Vector3(1, 0, 0).applyQuaternion(body.rotation)); cam.lookAt(new THREE.Vector3(...toBodyKm([0, -1000, -1000])).applyQuaternion(body.rotation).multiplyScalar(SCALE).add(body.position)); cam.updateMatrixWorld(true);
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear(true, true, true);
+      renderer.render(scene, cam);
+      layer.begin();
+      layer.render(renderer, cam, [body]);
+      renderer.clearDepth();
+      renderer.render(siteScene, cam);
+      layer.render(renderer, cam, [body], true, new THREE.Vector3());
+      layer.end();
+      const px = new Uint8Array(SIZE * SIZE * 4);
+      gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      // Not vacuous: count crater pixels the globe sphere would wrongly hide from the acquisition camera.
+      let globeWouldOcclude = 0, rimOccluded = 0;
+      for (let y = 0; y < SIZE; y += 2) for (let x = 0; x < SIZE; x += 2) {
+        const { o, d } = screenRay(body, cam, x, y);
+        const h = castSite([o.x, o.y, o.z], [d.x, d.y, d.z]);
+        const q = h && projectTargetPoint(projection, h);
+        if (!q || !q.onDetector) continue;
+        const n = dist(h, C), g = castGlobe(C, [(h[0] - C[0]) / n, (h[1] - C[1]) / n, (h[2] - C[2]) / n]);
+        if (g && dist(g, C) < n - 0.01) globeWouldOcclude++;
+        if (!visible(h)) rimOccluded++;
+      }
+      results.site = { ...score(px, body, cam, projection, castSite, visible), globeWouldOccludeSampled: globeWouldOcclude, rimOccludedSampled: rimOccluded, status: layer.status('site') };
+      results.sitePng = canvas.toDataURL('image/png');
+      layer.dispose();
+    }
+
+    // ── 8. Cost on a detailed globe (~1M triangles), 1024² images: 0/1/4/8 projections ─
+    {
+      const body = makeBody('TESTWORLD', 'Globe', new THREE.SphereGeometry(1000, 1024, 512).rotateX(Math.PI / 2), 'IAU_TESTWORLD');
+      body.place(new THREE.Vector3(), new THREE.Quaternion());
+      const { scene, cam } = setup(body, [3000, 600, 900], [0, 0, 0]);
+      const layer = new ObservationProjectionLayer(SCALE, { maxResidentBytes: 1 << 30 });
+      const BIG = 1024;
+      const big = { kind: 'pinhole', widthPx: BIG, heightPx: BIG, focalLengthPx: [1000, 1000], principalPointPx: [BIG / 2, BIG / 2] };
+      const make = (id, lon) => {
+        const C = [2500 * Math.cos(lon), 2500 * Math.sin(lon), 300 + 100 * lon];
+        return createImageProjection({ id, provenance: 'simulated', camera: big,
+          pose: { target: 'TESTWORLD', frame: 'IAU_TESTWORLD', acquisitionEt: 0, targetEpochEt: 0, positionKm: C,
+            cameraToTarget: lookAtCameraToTarget(C, [0, 0, 0], [0, 0, 1]), correction: 'NONE', source: 'explicit' } });
+      };
+      const frame = () => {
+        renderer.setRenderTarget(null);
+        renderer.clear(true, true, true);
+        renderer.render(scene, cam);
+        layer.begin(); layer.render(renderer, cam, [body]); layer.end();
+      };
+      const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      const bench = [];
+      for (const n of [0, 1, 4, 8]) {
+        while (layer.ids().length < n) { const i = layer.ids().length; layer.add({ projection: make(`b${i}`, (i - 3.5) * 0.12), image: { kind: 'image', image: codedImage(BIG, BIG) }, opacity: 0.5 }); }
+        await flush();
+        for (let i = 0; i < 3; i++) frame(); // uploads and depth maps
+        sync();
+        const samples = [];
+        for (let i = 0; i < 20; i++) { const t0 = performance.now(); frame(); sync(); samples.push(performance.now() - t0); }
+        samples.sort((a, b) => a - b);
+        const m = layer.metrics;
+        bench.push({ projections: n, medianMs: samples[10], p90Ms: samples[18], drawCalls: m.drawCalls, depthRendersInSteadyFrame: m.depthRenders,
+          imageMiB: m.residentImageBytes / 2 ** 20, gpuTextureMiB: m.textureBytes / 2 ** 20, depthMiB: m.depthBytes / 2 ** 20, rendererTextures: renderer.info.memory.textures });
+      }
+      // One depth-map refresh, e.g. a terrain LOD change, costs this much per projection:
+      body.root.geometry = new THREE.SphereGeometry(1000, 1024, 512).rotateX(Math.PI / 2);
+      sync();
+      const t0 = performance.now(); frame(); sync();
+      bench.push({ refreshFrameMs: performance.now() - t0, depthRenders: layer.metrics.depthRenders });
+      results.bench = bench;
+      layer.dispose();
     }
     return results;
   });
@@ -339,7 +544,8 @@ try {
   const write = async (name, dataUrl) => writeFile(`${output}/${name}`, Buffer.from(dataUrl.split(',')[1], 'base64'));
   await write('globe.png', result.globePng);
   await write('concave.png', result.concavePng);
-  delete result.globePng; delete result.concavePng;
+  await write('site.png', result.sitePng);
+  delete result.globePng; delete result.concavePng; delete result.sitePng;
   await writeFile(`${output}/results.json`, JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result, null, 2));
 
@@ -370,6 +576,32 @@ try {
   assert.equal(multi.steadyDepthRenders, 0);
   assert.equal(multi.metricsAfterDispose.residentImageBytes, 0);
   assert.equal(multi.metricsAfterDispose.depthBytes, 0);
+  assert.equal(multi.metricsAfterDispose.textureBytes, 0);
+  assert.equal(multi.texturesAfterDispose, 0, 'no textures left with the renderer after dispose');
+  // Eviction releases the GPU copies, not just the accounting; cycles leak nothing.
+  assert.deepEqual(multi.evictedGpu, { textureBytes: 0, depthBytes: 0 });
+  assert.equal(multi.gpuAfterEvict.gpuTextures, 3);
+  assert.equal(multi.gpuAfterEvict.depthTargets, 3);
+  assert.equal(multi.texturesAfterCycles, multi.texturesBeforeCycles, 'repeated hide/show/replace leaks no textures');
+  // Display windows decide loading.
+  assert.deepEqual(multi.windowBefore, ['idle', 0]);
+  assert.deepEqual(multi.windowAfter, ['ready', 1]);
+  // 5. Stale occlusion is gated and refreshed fairly.
+  assert.deepEqual(multi.staleFrames, [
+    ['drawn', 'occlusion-pending', 'occlusion-pending'],
+    ['drawn', 'drawn', 'occlusion-pending'],
+    ['drawn', 'drawn', 'drawn'],
+  ]);
+  // 6. Multi-group mesh: the second group (the wall) still occludes — covered by the concave check above.
+  assert.equal(concave.groups, 2);
+  // 7. Site overlay
+  const { site } = result;
+  assert.ok(site.globeWouldOccludeSampled > 200, `the coarse globe lies over the crater (${site.globeWouldOccludeSampled})`);
+  assert.ok(site.rimOccludedSampled > 50, `the near rim hides some floor (${site.rimOccludedSampled})`);
+  assert.ok(site.projected > 2000, `site: a substantial draped area (${site.projected})`);
+  assert.ok(site.falseImage <= 0.003 * site.checked, `site: image on occluded crater floor (${site.falseImage})`);
+  assert.ok(site.missingImage <= 0.003 * site.checked, `site: gaps on visible crater (${site.missingImage})`);
+  assert.ok(site.registrationPx.p95 < 1.5, `site registration p95 ${site.registrationPx.p95} px`);
   console.log(`\nimage projection WebGL acceptance passed (${result.gpu}); output in ${output}`);
 } finally {
   await browser?.close();
