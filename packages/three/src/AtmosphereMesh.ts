@@ -219,29 +219,18 @@ void main() {
   float tEnter = max(-bHalf - sqrtDiscAtm, 0.0);
   float tExit  = -bHalf + sqrtDiscAtm;
 
-  // Cap at planet hit so samples don't traverse the planet's interior.
-  // Use a smoothstep blend across the silhouette so the path length varies
-  // continuously between "ray misses planet" (full atm path → bright limb)
-  // and "ray hits planet" (truncated path → dimmer). Without this, adjacent
-  // proxy vertices straddling the silhouette have wildly different path
-  // lengths and the linear interpolation produces visible blob artifacts.
-  // The fudged blend region only affects fragments inside the body silhouette
-  // which the body mesh occludes anyway.
+  // Cap at the planet hit so samples never traverse the planet's interior.
+  // Vertex colors are used only while the camera is inside the shell (outside
+  // views ray-march per fragment), where an old smoothstep silhouette blend
+  // marched below-horizon rays through the solid body at surface density and
+  // smeared that radiance across horizon triangles.
   float effectivePlanetR = max(0.0, planetR - planetCapBias);
   float cPlanet = dot(eyePos, eyePos) - effectivePlanetR * effectivePlanetR;
   float discPlanet = bHalf * bHalf - cPlanet;
   float tEnd = tExit;
   if (discPlanet > 0.0) {
     float tPlanet = -bHalf - sqrt(discPlanet);
-    if (tPlanet > tEnter) {
-      // Wider blend (0.0..0.1) than before — the transition spreads further
-      // around the silhouette so adjacent vertices have closer path lengths
-      // and the linear-interpolated triangles look smoother. The transition
-      // region is body-occluded by the body mesh at the fragment level, so
-      // the fudged intermediate path lengths aren't directly visible.
-      float blendT = smoothstep(0.0, 0.1, discPlanet);
-      tEnd = mix(tExit, tPlanet, blendT);
-    }
+    if (tPlanet > tEnter) tEnd = tPlanet;
   }
   float pathLen = tEnd - tEnter;
   if (pathLen <= 0.0) {
@@ -391,7 +380,7 @@ void main() {
       gl_FragColor = texture2D(uSkyViewLUT, vec2(
         (azimuth + 3.14159265358979) / (2.0 * 3.14159265358979),
         skyVFromTheta(theta, skyHorizonTheta(eye, capR))));
-      gl_FragColor.rgb = radianceToDisplay(gl_FragColor.rgb);
+      gl_FragColor.rgb = radianceToDisplay(lightColor * gl_FragColor.rgb);
       #include <colorspace_fragment>
       return;
     }
