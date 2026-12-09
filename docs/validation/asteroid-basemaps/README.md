@@ -272,15 +272,23 @@ against the closed root positions the window. The width changes in
 discrete steps. Each caster cut covers a padded light-space volume that
 extends upstream to the edge of the body. While a replacement loads, the
 last complete cut continues drawing for its original window as the Sun
-moves within that padding. It fades towards the global map if the Sun
-outruns the guard. Camera screen error selects the receiver cut. The
-local map uses a two-texel tent filter over depth comparisons to reduce
+moves. If the Sun outruns the padding, the covered region recedes from
+the edges and the downstream floor. Camera screen error selects the
+receiver cut. The local map uses a two-texel tent filter over depth comparisons to reduce
 shimmer. The global map keeps bilinear weighting. Each comparison uses
 the caster ID and error from the same depth texel.
 
-Low, Medium and High use up to 10, 40 and 64 MiB for the two attachments
-combined, excluding geometry. With a 48 m local window, Medium samples
-at 4.7 cm. Acquisition-lit photography uses the global approximation
+For close views, the shader interpolates visibility between maps sampled
+at the two bracketing simulation epochs, four simulated seconds apart.
+The endpoint directions use the catalog's ephemeris and body orientation.
+The main lighting uses the displayed epoch. The renderer reuses one
+endpoint when crossing into an adjacent interval. If a bracket has
+missing data or an endpoint differs from the current Sun direction by
+more than 3 milliradians, the renderer uses the current direction.
+The two samples raise the Low, Medium and High close-view allocations to
+20, 80 and 128 MiB respectively, excluding geometry. The extra targets
+are released away from the close view. With a 48 m local window, Medium
+samples at 4.7 cm. Acquisition-lit photography uses the global approximation
 for uncovered relief. Simulated photography, albedo and neutral relief
 can use the close map. Off releases the targets and retains the interior
 occlusion test.
@@ -297,15 +305,15 @@ shadowed samples around the probe direction, then evaluates the same
 
 With the settled 48 m Medium window and fixed Sun, small camera moves
 changed zero classifications and did not redraw the local map. Over
-the two-minute Sun sweep, local visibility had 357 unexpected flips
-against 948 for the separate global-only output. The p95 distance to
-a reference position on the matching side was 0.48 m for local
-disagreements and 0.59 m for global-only. Direct jumps across the
+the two-minute Sun sweep, local visibility had 189 unexpected flips
+against 595 for the separate global-only output. The p95 distance to
+a reference position on the matching side was 0.40 m for local
+disagreements and 0.54 m for global-only. Direct jumps across the
 local-window range and quality changes still switched some classifications.
 This replay isolates body-fixed samples under controlled motion. It is
 an approximation of the supplied recording.
 
-The December 9 recording used High shadows and changed the playback rate
+The 06:58 recording used High shadows and changed the playback rate
 from 1 to 3,600 simulated seconds per second. In a separate High-shadow
 flyby at the reconstructed site, advancing the clock by one second per
 frame, the original local window dropped out in 20 of 75 frames as the
@@ -317,10 +325,24 @@ direction still move the shadows. The browser regression also withholds
 a replacement cut and checks the local map inside and outside its
 coverage guard.
 
+The 07:07 recording used Medium shadows and kept its camera in the
+Bennu-fixed frame. Replaying the supplied permalink reproduced the
+same terrain. With the receiver geometry fixed, the 2× replay had 11
+local shadow redraws over 120 frames on the previous renderer. The
+shadow mask stayed nearly constant between redraws and changed sharply
+at each redraw. With epoch interpolation, the largest frame-to-frame
+change in a 1,360 × 850 shadow-mask crop dropped by 99% at 2× and 85%
+at 60× (two simulated seconds per render at 30 fps). The 60×
+replay used the local window in every frame, including 11 frames
+awaiting a caster cut. Fast playback still changes the visible cast
+shadows as the light direction advances. At 1,728 × 996 on an M4 Max,
+median GPU time to draw the settled scene rose from 1.65 ms with one
+shadow sample to 2.41 ms with interpolation, excluding shadow map redraws.
+
 The warmed local Medium pass had a 0.21 ms median GPU timer result on
 Apple M4 Max at the oblique test pose. The Low, Medium and High
 allocation checks reached their stated budgets. Simulating a 512
-texture-size ceiling capped combined allocations at 4 MiB. The DPR 2
+texture-size ceiling capped close-view allocations at 8 MiB. The DPR 2
 photo route also passed its 12 MiB page-pressure checks with zero
 geometry and imagery requests during each hold, including 60× playback.
 The imagery pager's measured update time at the route checkpoints was

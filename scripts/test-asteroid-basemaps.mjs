@@ -26,6 +26,16 @@ const reportedView = {
   playback: { playing: true, rate: 1 },
   display: { trajectories: true, labels: true, grid: false, axes: false, sensors: true, sensorLabels: true },
 };
+const shadowReportedView = {
+  ...reportedView,
+  time: { kind: 'fixed', source: 'ET', et: 667.6587999999015 },
+  view: { ...reportedView.view, camera: {
+    position: [0.13491941911125324, 0.22353270636757172, -0.14711686204673693],
+    target: [0, 0, 0], up: [-0.1536790855536998, -0.4768363389580083, -0.8654535484429549], fov: 60,
+  } },
+  navigation: { ...reportedView.navigation, mode: 'sc-fixed' },
+  playback: { playing: true, rate: 2 },
+};
 const network = /\/near-earth-surfaces(?:\/|-[^/]+\/).*\.bds(?:\.gz)?$|\/bennu(?:-surface(?:-v21)?\/|-cube-(?:photo|albedo)\/|-normal-albedo)|\/ryugu-normal-albedo|\/irregular-surface\/bennu\//;
 const fromDataUrl = url => Buffer.from(url.split(',')[1], 'base64');
 
@@ -805,7 +815,7 @@ async function closeShadowSequence(page, source) {
   }, { size, sample });
   const observe = () => reader.evaluate(value => value.observe());
   const series = {};
-  const budget = { low: 10, medium: 40, high: 64 };
+  const budget = { low: 20, medium: 80, high: 128 };
   let localGpuMs;
   let textureLimit;
   try {
@@ -864,7 +874,7 @@ async function closeShadowSequence(page, source) {
       caps.maxTextureSize = 512;
       return previous;
     });
-    await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes === 4 * 2 ** 20);
+    await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes === 8 * 2 ** 20);
     await page.evaluate(() => window.renderer.setTerrainShadowMode('off'));
     await page.waitForFunction(() => !window.renderer.getBodyMesh('Bennu').dskSolarShadow.stats.bytes);
     await page.evaluate(() => window.renderer.setTerrainShadowMode('medium'));
@@ -907,6 +917,63 @@ async function closeShadowSequence(page, source) {
   assert.deepEqual(report.fixed.flips, [0, 0]);
   assert.equal(report.motion.flips[0], 0);
   assert.ok(report.motion.activeLocal === series.motion.length);
+}
+
+async function reportedShadowPlayback(page) {
+  const url = new URL(scene);
+  url.searchParams.set('view', JSON.stringify(shadowReportedView));
+  await page.goto(url.href);
+  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 90000 });
+  await page.evaluate(() => {
+    window.cosmo.setPlaying(false);
+    window.renderer.setTerrainShadowMode('medium');
+    window.renderer.setImageryLightingMode('simulated');
+    window.renderer.timeController.setTime(603);
+  });
+  await page.waitForFunction(() => window.renderer.getBodyMesh('Bennu').dskSolarShadow?.stats.localReady);
+  await waitForBennuTiles(page);
+  const report = await page.evaluate(() => {
+    const viewer = window.renderer;
+    const shadow = viewer.getBodyMesh('Bennu').dskSolarShadow;
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 400;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    const read = () => {
+      viewer.renderFrame();
+      context.drawImage(viewer.renderer.domElement, 0, 0, canvas.width, canvas.height);
+      return context.getImageData(0, 0, canvas.width, canvas.height).data;
+    };
+    const difference = (a, b) => {
+      let sum = 0;
+      for (let i = 0; i < a.length; i += 4) sum += Math.abs(a[i] - b[i]);
+      return sum;
+    };
+    shadow.setDebug(1);
+    viewer.stop();
+    try {
+      let previous = read(), peak = 0, total = 0, active = 0;
+      const before = shadow.stats.localRenders;
+      for (let i = 1; i <= 120; i++) {
+        viewer.timeController.setTime(603 + i / 30);
+        const current = read();
+        const step = difference(previous, current);
+        peak = Math.max(peak, step);
+        total += step;
+        active += Number(shadow.stats.localReady);
+        previous = current;
+      }
+      return { peak, total, active, draws: shadow.stats.localRenders - before, paused: difference(previous, read()) };
+    } finally {
+      shadow.setDebug(0);
+      viewer.start();
+    }
+  });
+  console.log('Reported Bennu pose at 2× playback', report);
+  assert.equal(report.active, 120);
+  assert.ok(report.paused < 100, JSON.stringify(report));
+  assert.ok(report.draws <= 2, JSON.stringify(report));
+  assert.ok(report.total > 1_000 && report.peak < report.total * 0.04, JSON.stringify(report));
 }
 
 async function solarShadowBennu(page) {
@@ -997,7 +1064,8 @@ async function solarShadowBennu(page) {
   const sourceTree = new MeshBVH(source, { indirect: true, strategy: 0 });
   if (process.env.ASTEROID_SHADOW_TEMPORAL === 'only') {
     if (process.env.ASTEROID_V21_QUERY === '1') await qualifyLeafQueries(page, sourceTree);
-    return closeShadowSequence(page, sourceTree);
+    await closeShadowSequence(page, sourceTree);
+    return reportedShadowPlayback(page);
   }
   const comparisons = [];
   for (const [site, lon, lat] of poses) {

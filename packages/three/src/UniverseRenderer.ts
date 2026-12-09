@@ -1390,7 +1390,7 @@ export class UniverseRenderer {
           const inView = bm.visible && bm.attitudeAvailable && this.dskFrustum.intersectsSphere(this.dskBounds);
           bm.updateDeferredDsk(inView, screenPx);
           bm.updateDskRefinement(this.camera, this.renderer, inView, screenPx, this.bodyMeshes.get('Sun')?.position,
-            this.cameraController.controls.target);
+            this.cameraController.controls.target, this.universe);
           if (this.cameraController.guardRefinedDsk(bm)) dskCameraMoved = true;
           // Keep one bounded dormant visual working set across orbit changes.
           // Physical DSKs have their own lifetime and do not pin the page pool.

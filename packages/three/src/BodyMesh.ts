@@ -37,7 +37,7 @@ import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUnif
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
 import { SurfaceTileOverlay, type SurfaceTileConfig } from './SurfaceTileOverlay.js';
-import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQuat, SpiceRotation, StateUnavailableError, type Body, type FrameRegistry, type SurfaceCoordinates } from '@cosmolabe/core';
+import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQuat, SpiceRotation, StateUnavailableError, type Body, type FrameRegistry, type SurfaceCoordinates, type Universe } from '@cosmolabe/core';
 
 import { AdaptiveGraticule } from './AdaptiveGraticule.js';
 import type { GridSettings } from '@cosmolabe/control';
@@ -707,7 +707,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number,
-    sunPosition?: THREE.Vector3, cameraTarget?: THREE.Vector3): void {
+    sunPosition?: THREE.Vector3, cameraTarget?: THREE.Vector3, universe?: Universe): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
     if (!config) {
@@ -735,8 +735,24 @@ export class BodyMesh extends THREE.Object3D {
       tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor,
         shadowMode === 'off' || this.lightingMode === 'flood' ? null : sun, shadowMode, cameraTarget);
       if (sun && this.dskSolarShadow) {
+        const et = this.lastEt;
         this.dskSolarShadow.update(renderer, sun, this.dskTiles.shadowCasters,
-          this.lightingMode === 'flood' ? 'off' : shadowMode, this.dskTiles.localShadowCasters);
+          this.lightingMode === 'flood' ? 'off' : shadowMode, this.dskTiles.localShadowCasters, universe && et !== undefined ? {
+            et,
+            sunAt: (epoch, out) => {
+              try {
+                const rotation = universe.bodyToWorldQuat(this.body, epoch);
+                if (!rotation) return false;
+                const body = universe.absolutePositionOf(this.body.name, epoch, 'display');
+                const light = universe.absolutePositionOf('Sun', epoch, 'display');
+                out.set(light[0] - body[0], light[1] - body[1], light[2] - body[2])
+                  .applyQuaternion(this.dskSunRotation.set(rotation[1], rotation[2], rotation[3], rotation[0]).invert()).normalize();
+                return Number.isFinite(out.lengthSq()) && out.lengthSq() > 0;
+              } catch {
+                return false;
+              }
+            },
+          } : undefined);
       }
       if (!object) this.mesh.visible = !tiles.visible;
       if (material) material.visible = !tiles.visible;
