@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { exploratoryData, hasLineOfSight, PLUGIN_DATA_COLORS, type ContactWindow, type ExploratoryData, type HostData } from '@cosmolabe/core';
 import type { RendererPlugin } from '../RendererPlugin.js';
+import { SURFACE_TILE_HOLDOUT_LAYER } from '../../SurfaceTileHoldout.js';
 import type { RendererContext } from '../RendererContext.js';
 
 /** A communication link between two bodies during a time window. */
@@ -141,6 +142,8 @@ export class CommLinkPlugin implements RendererPlugin {
       const line = new THREE.Line(geometry, material);
       line.visible = false;
       line.renderOrder = -1;
+      // Keep the link in front of streamed surface tiles, which draw in a later pass.
+      line.layers.enable(SURFACE_TILE_HOLDOUT_LAYER);
       this.ctx.scene.add(line);
       this.lines.push({ link, line });
     }

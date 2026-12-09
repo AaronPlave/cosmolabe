@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
 import { Universe } from '@cosmolabe/core';
 import { UniverseRenderer } from '../UniverseRenderer.js';
 import type { RendererPlugin } from '../plugins/RendererPlugin.js';
+import { SURFACE_TILE_HOLDOUT_LAYER } from '../SurfaceTileHoldout.js';
 
 // Only the members `use` touches.
 const harness = () => {
@@ -48,5 +50,45 @@ describe('UniverseRenderer.use', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(() => universe.dispose()).not.toThrow();
     warn.mockRestore();
+  });
+});
+
+describe('UniverseRenderer surface tile holdouts', () => {
+  // Only the members renderSurfaceTileHoldouts touches.
+  const holdoutHarness = () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    camera.layers.set(0);
+    const calls: Array<{ position: number[]; mask: number; override: THREE.Material | null }> = [];
+    const renderer = { render: vi.fn(() => calls.push({ position: camera.position.toArray(), mask: camera.layers.mask, override: scene.overrideMaterial })) };
+    const material = new THREE.MeshBasicMaterial({ colorWrite: false });
+    const r = Object.assign(Object.create(UniverseRenderer.prototype), { scene, camera, renderer, surfaceTileHoldoutMaterial: material });
+    const run = (cameraPosition: THREE.Vector3) => (r as unknown as { renderSurfaceTileHoldouts(p: THREE.Vector3): void }).renderSurfaceTileHoldouts(cameraPosition);
+    return { scene, camera, renderer, material, calls, run };
+  };
+
+  it('writes holdout depth from the real camera position, then restores the tile pass state', () => {
+    const { scene, camera, material, calls, run } = holdoutHarness();
+    const link = new THREE.Line();
+    link.layers.enable(SURFACE_TILE_HOLDOUT_LAYER);
+    scene.add(link);
+    run(new THREE.Vector3(1, 2, 3));
+    expect(calls).toEqual([{ position: [1, 2, 3], mask: 1 << SURFACE_TILE_HOLDOUT_LAYER, override: material }]);
+    // The tile pass's camera-relative state is back for the tiles.
+    expect(camera.position.toArray()).toEqual([0, 0, 0]);
+    expect(camera.matrixWorld.elements[12]).toBe(0);
+    expect(camera.layers.mask).toBe(1);
+    expect(scene.overrideMaterial).toBeNull();
+  });
+
+  it('skips the render when nothing visible is on the holdout layer', () => {
+    const { scene, renderer, run } = holdoutHarness();
+    scene.add(new THREE.Line());
+    const hidden = new THREE.Line();
+    hidden.layers.enable(SURFACE_TILE_HOLDOUT_LAYER);
+    hidden.visible = false;
+    scene.add(hidden);
+    run(new THREE.Vector3(1, 2, 3));
+    expect(renderer.render).not.toHaveBeenCalled();
   });
 });

@@ -82,6 +82,7 @@ import type { TerrainDebugMode } from './TerrainManager.js';
 import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
+import { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
 import type { RendererPlugin } from './plugins/RendererPlugin.js';
 import type { RendererContext } from './plugins/RendererContext.js';
@@ -372,6 +373,8 @@ export class UniverseRenderer {
   private readonly minBodyPixels: number;
   private readonly modelSurfaceDepth = new ModelSurfaceDepth();
   private readonly overlaySurfaceDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false });
+  /** Depth-only stand-in for objects on SURFACE_TILE_HOLDOUT_LAYER in the tile pass. */
+  private readonly surfaceTileHoldoutMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, side: THREE.DoubleSide });
   private readonly siteForegroundDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false, clipAtDistance: true });
   private readonly bodyMeshes = new Map<string, BodyMesh>();
   readonly runtimeImagery = new RuntimeImagery(body => this.getBodyMesh(body)?.runtimeImageryTarget);
@@ -1651,6 +1654,7 @@ export class UniverseRenderer {
         this.siteForegroundDepth.clipDistance.value = foregroundLimit;
         this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
         this.renderer.render(this.siteForegroundDepth.scene, this.camera);
+        this.renderSurfaceTileHoldouts(savedPos);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
@@ -4465,6 +4469,7 @@ export class UniverseRenderer {
     this.modelSurfaceDepth.dispose();
     this.overlaySurfaceDepth.dispose();
     this.siteForegroundDepth.dispose();
+    this.surfaceTileHoldoutMaterial.dispose();
     this.renderer.dispose();
     this.events.dispose();
   }
@@ -4475,6 +4480,36 @@ export class UniverseRenderer {
    * disposer that throws is reported; the others, and the rest of teardown,
    * still run.
    */
+  /**
+   * Write the depth of main-scene objects on SURFACE_TILE_HOLDOUT_LAYER into the
+   * surface tile pass, so tiles behind them do not paint over what Pass 1 drew.
+   * The camera returns to its real position for this render: view-space depth,
+   * and so the depth written, is the same as in the camera-relative tile render,
+   * which uses the same near/far.
+   */
+  private renderSurfaceTileHoldouts(cameraPosition: THREE.Vector3): void {
+    let any = false;
+    this.scene.traverseVisible(object => {
+      if (!any && object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) any = true;
+    });
+    if (!any) return;
+    const savedMask = this.camera.layers.mask;
+    const savedOverride = this.scene.overrideMaterial;
+    const tilePassPosition = this.camera.position.clone();
+    try {
+      this.camera.position.copy(cameraPosition);
+      this.camera.updateMatrixWorld(true);
+      this.camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      this.scene.overrideMaterial = this.surfaceTileHoldoutMaterial;
+      this.renderer.render(this.scene, this.camera);
+    } finally {
+      this.scene.overrideMaterial = savedOverride;
+      this.camera.layers.mask = savedMask;
+      this.camera.position.copy(tilePassPosition);
+      this.camera.updateMatrixWorld(true);
+    }
+  }
+
   private disposePlugins(): void {
     for (const plugin of this.plugins.splice(0)) {
       this.universe.unuse(plugin);

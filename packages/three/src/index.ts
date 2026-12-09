@@ -131,7 +131,7 @@ export type {
   ControlPointLayerValue, ControlPointReport, SamplingCostRow, QuantizedMeshLayerJson, QuantizedMeshTilesetOptions,
 } from './TerrainValidation.js';
 export type { TerrainDatum, TerrainSourceMetadata, TerrainSample, TerrainHeightTile, TerrainMeshTile, TerrainTile, BodyFixedPosition, BodyFixedCartesian } from './TerrainSampler.js';
-export { SurfaceTileOverlay, SURFACE_TILE_LAYER } from './SurfaceTileOverlay.js';
+export { SurfaceTileOverlay, SURFACE_TILE_LAYER, SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileOverlay.js';
 export type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
 export type { SiteMeshConfig, SiteMeshRegistration } from './SiteMeshPlacement.js';
 

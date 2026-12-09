@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Body, FixedPointTrajectory, Universe, HostDataAdapter, PLUGIN_DATA_COLORS, type HostData, type ContactWindow } from '@cosmolabe/core';
 import { CommLinkPlugin } from '../plugins/stock/CommLinkPlugin.js';
+import { SURFACE_TILE_HOLDOUT_LAYER } from '../SurfaceTileHoldout.js';
 import type { RendererContext } from '../plugins/RendererContext.js';
 
 function fixture(blocked = false) {
@@ -143,6 +144,12 @@ describe('CommLink near the camera', () => {
     // On the segment, a thousandth of SC's depth in front of the camera.
     expect(station[0]).toBeCloseTo(-1.001, 6); // float32 buffer
     expect(station.slice(1)).toEqual([0, 0]);
+  });
+
+  it('stays in Pass 1 and holds out surface tiles drawn after it', () => {
+    const { scene } = fixture();
+    expect(line(scene).layers.isEnabled(0)).toBe(true);
+    expect(line(scene).layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)).toBe(true);
   });
 
   it('hides a link entirely behind the camera, and leaves one in front alone', () => {

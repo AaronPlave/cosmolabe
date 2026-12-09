@@ -342,6 +342,10 @@ links.setContactWindows(adapter.supply(
 
 Links are drawn with the bodies and depth-tested against them, so a body or
 streamed terrain in front hides them; they are not an always-on-top annotation.
+That includes streamed site meshes (surface tiles), which draw in a later pass
+of their own: tiles in front of a link hide it, and tiles behind it leave it
+visible. A custom plugin's object gets the same treatment when it enables
+`SURFACE_TILE_HOLDOUT_LAYER` from `@cosmolabe/three` on its layers.
 A link that runs past the camera (up from a site toward a spacecraft overhead,
 seen from above) is drawn up to just in front of the camera. They are not
 measurements: they add nothing to `listMeasurements`.
