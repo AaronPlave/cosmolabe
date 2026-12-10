@@ -18,6 +18,15 @@ import type { ImageProjection } from '@cosmolabe/core';
  *    make room; a newcomer that cannot fit is `unavailable: budget` and is
  *    retried whenever budget frees (removal, deactivation, unpinning).
  *  - An evicted projection keeps its descriptor and reloads when active again.
+ *    When a load finishes into a projection that is no longer active, budget
+ *    it reserved may now be evictable, so refused active entries are retried.
+ *  - Host pixels (`kind: 'image'`) cannot be reloaded, so they are never
+ *    evicted; eviction would free nothing the host does not still hold.
+ *    An `owned` image is the layer's from `add` to `remove`: it counts in
+ *    `residentBytes` throughout (whether or not active), and `add` throws —
+ *    ownership staying with the caller — when it cannot fit. A borrowed image
+ *    stays the host's: it is reported as `borrowedBytes`, outside the budget.
+ *    Use a `url` or `loader` source for pixels that should be evictable.
  *  - A decoded image whose size differs from the calibrated detector is
  *    refused (`calibration-mismatch`), never stretched to fit.
  *  - Ownership: an `owned` host image is closed exactly once (on refusal or
@@ -67,6 +76,8 @@ export interface ResidencyEntry {
   controller: AbortController | null;
   /** An owned host image has been closed (exactly once). */
   ownedClosed: boolean;
+  /** A borrowed host image: its bytes are the host's, reported but not budgeted. */
+  borrowed: boolean;
 }
 
 export interface ResidencyOptions {
@@ -110,16 +121,22 @@ export class ProjectionResidency {
     this.fetchImage = options.fetchImage ?? defaultFetchImage;
   }
 
-  /** Decoded image bytes resident now (excludes loads in flight). */
+  /** Image bytes the layer holds now: decoded images and owned host images (excludes loads in flight). */
   get residentBytes(): number {
     let n = 0;
-    for (const e of this.entries.values()) n += e.bytes;
+    for (const e of this.entries.values()) if (!e.borrowed) n += e.bytes;
     return n;
   }
   /** Resident bytes plus the calibrated bytes of loads in flight. */
   get committedBytes(): number {
     let n = 0;
-    for (const e of this.entries.values()) n += e.state === 'loading' ? expectedBytes(e) : e.bytes;
+    for (const e of this.entries.values()) if (!e.borrowed) n += e.state === 'loading' ? expectedBytes(e) : e.bytes;
+    return n;
+  }
+  /** Borrowed host images the layer reads but does not hold or budget. */
+  get borrowedBytes(): number {
+    let n = 0;
+    for (const e of this.entries.values()) if (e.borrowed) n += e.bytes;
     return n;
   }
   get size(): number { return this.entries.size; }
@@ -129,11 +146,26 @@ export class ProjectionResidency {
   add(projection: ImageProjection, source: ProjectionImageSource, options: { active?: boolean; pinned?: boolean } = {}): ResidencyEntry {
     if (this.entries.has(projection.id)) throw new Error(`Projection "${projection.id}" already exists; remove it before replacing`);
     if (this.entries.size >= this.maxProjections) throw new Error(`At most ${this.maxProjections} projections can be held at once`);
+    if (source.kind === 'image' && (source.image?.source == null || !(source.image.width > 0) || !(source.image.height > 0))) {
+      throw new TypeError(`Projection "${projection.id}": a host image needs width, height and source pixels`);
+    }
     const entry: ResidencyEntry = {
       projection, source, state: 'idle', image: null, bytes: 0,
       active: options.active ?? true, pinned: options.pinned ?? false,
       lastShown: 0, generation: 0, controller: null, ownedClosed: false,
+      borrowed: source.kind === 'image' && !source.owned,
     };
+    if (source.kind === 'image') {
+      // Host pixels are held from now on, active or not: admit (or refuse) them at once.
+      const bytes = expectedBytes(entry);
+      if (source.owned && !this.makeRoom(bytes, entry)) {
+        throw new Error(`Owned image needs ${bytes} bytes; ${this.maxResidentBytes - this.committedBytes} of ${this.maxResidentBytes} free after evicting inactive, unpinned projections (ownership stays with the caller)`);
+      }
+      this.entries.set(projection.id, entry);
+      entry.lastShown = ++this.clock;
+      this.admit(entry, source.image);
+      return entry;
+    }
     this.entries.set(projection.id, entry);
     if (entry.active) this.want(entry);
     return entry;
@@ -178,11 +210,10 @@ export class ProjectionResidency {
     entry.lastShown = ++this.clock;
     if (entry.state === 'loading' || entry.state === 'ready') return;
     if (entry.state === 'unavailable' && entry.reason !== 'budget') return;
+    if (entry.source.kind === 'image') return; // admitted at add; never evicted
     const bytes = expectedBytes(entry);
     if (!this.makeRoom(bytes, entry)) { this.refuseBudget(entry, bytes); return; }
     const s = entry.source;
-    // Host pixels: nothing to fetch, admit now (bytes are already reserved by makeRoom).
-    if (s.kind === 'image') { this.admit(entry, s.image); return; }
     const controller = new AbortController();
     entry.controller = controller;
     entry.state = 'loading';
@@ -223,6 +254,8 @@ export class ProjectionResidency {
     entry.reason = undefined; entry.message = undefined;
     entry.generation++;
     this.onChange(entry.projection.id);
+    // It may have been deactivated while loading: its bytes are evictable now.
+    if (!entry.active && !entry.pinned) this.retryBudget();
   }
 
   private refuseBudget(entry: ResidencyEntry, bytes: number): void {
@@ -238,7 +271,7 @@ export class ProjectionResidency {
     let free = this.maxResidentBytes - this.committedBytes;
     if (free >= bytes) return true;
     const evictable = [...this.entries.values()]
-      .filter(e => e !== newcomer && e.bytes > 0 && !e.active && !e.pinned)
+      .filter(e => e !== newcomer && e.bytes > 0 && !e.active && !e.pinned && e.source.kind !== 'image')
       .sort((a, b) => a.lastShown - b.lastShown);
     const reclaimable = evictable.reduce((n, e) => n + e.bytes, 0);
     if (free + reclaimable < bytes) return false;

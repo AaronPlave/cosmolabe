@@ -931,6 +931,20 @@ export interface ViewerControl {
   focusEventResult?(reference: ScriptEventReference, anchor?: 'inspect' | 'start' | 'middle' | 'end', opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): ScriptEventFocusReceipt;
   selectEventResult?(query: string, id: string, anchor?: 'inspect' | 'start' | 'middle' | 'end', opts?: ScriptSceneOptions): boolean;
   resolvePlace?(query: { body: string; layer?: string; feature: string | number }, opts?: ScriptSceneOptions): { status: 'available' | 'missing' | 'ambiguous' | 'unlinked'; matches: ScriptPlace[] };
+  // ── Observation image projections (#150) ──
+
+  /** Acquisition-time images draped on their targets, each linked to its observation (#28) record. */
+  listObservationProjections?(): readonly ScriptObservationProjection[];
+  /**
+   * Trusted host operation: project one recorded exposure of an observation
+   * record. The record supplies identity, target, epoch and provenance; the
+   * host vouches for the image URL and the calibrated camera.
+   */
+  projectObservationImage?(request: ScriptObservationImageRequest, opts?: ScriptSceneOptions): ScriptObservationProjection;
+  /** Show/hide, fade or pin one projection. False when there is no such projection. */
+  setObservationProjection?(id: string, patch: { visible?: boolean; opacity?: number; pinned?: boolean }, opts?: ScriptSceneOptions): boolean;
+  removeObservationProjection?(id: string, opts?: ScriptSceneOptions): boolean;
+
   listInstruments?(): readonly string[];
   getInstrument?(): ScriptInstrument | null;
   selectInstrument?(name: string | null, opts?: ScriptSceneOptions): boolean;
@@ -1097,6 +1111,41 @@ export interface ScriptEventSearch {
   progress: number | null;
   error: { code: string; message: string } | null;
   selected: { query: string; id: string } | null;
+}
+/** One projected observation image: what it is (from its record) and why it is or is not on screen. */
+export interface ScriptObservationProjection {
+  id: string;
+  /** The observation (#28) record and exposure it belongs to; null for a projection added without one. */
+  observation: string | null;
+  recordId: string | null;
+  productId: string | null;
+  target: string;
+  acquisitionEt: number;
+  provenance: 'observed' | 'planned' | 'simulated';
+  correction: 'NONE' | 'LT' | 'LT+S';
+  poseSource: 'spice' | 'mission-state' | 'explicit';
+  state: 'idle' | 'loading' | 'ready' | 'evicted' | 'unavailable';
+  reason: string | null;
+  visible: boolean;
+  opacity: number;
+  pinned: boolean;
+  /** Why it did or did not draw last frame (`drawn`, `outside-display-window`, `occlusion-pending`, …). */
+  display: string;
+  surface: string | null;
+  occlusion: string;
+}
+export interface ScriptObservationImageRequest {
+  observation: string;
+  recordId: string;
+  /** Image in detector order (row 0 = line 1), exactly the calibrated size. */
+  imageUrl: string;
+  camera: { widthPx: number; heightPx: number; focalLengthPx: [number, number]; principalPointPx: [number, number]; calibrationSource: string };
+  observer: string;
+  instrumentFrame: string;
+  /** Scalar-first quaternion, detector camera axes → instrument frame. */
+  cameraToInstrument?: [number, number, number, number];
+  abcorr?: 'NONE' | 'LT' | 'LT+S';
+  productId?: string;
 }
 export interface ScriptInstrument {
   sensor: string; spacecraft: string | null; target: string | null;

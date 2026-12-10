@@ -17,6 +17,7 @@ import { recordViewerLog } from './viewer-log.svelte';
 import { geo, clearGeographicSelection, findFeature, goToFeature } from './geographic-layers.svelte';
 import { drawBody, startDrawing } from './geographic-editing.svelte';
 import { geographicFeatureName } from '@cosmolabe/core';
+import { observationProjectionControl, projectPackagedObservationImage } from './observation-projection-control';
 
 export interface Command {
   id: string;
@@ -27,6 +28,12 @@ export interface Command {
 }
 
 const r0 = getRenderer;
+
+/** Recorded frames packaged under test-catalogs/observations, with the observation record each belongs to. */
+const PACKAGED_FRAMES = [
+  { observation: 'ISS_000TI_SPOLEB001_PRIME (ISS NAC → Titan)', recordId: 'co-iss-n1467453843', product: 'N1467453843', target: 'Titan',
+    sidecar: 'test-catalogs/observations/N1467453843_2.json' },
+];
 
 /** Built-in commands */
 function getBuiltinCommands(): Command[] {
@@ -73,6 +80,18 @@ function getBuiltinCommands(): Command[] {
       const v = r.getObservationsVisualizer();
       setObservationDisplay({ accumulate: !v.showingAll });
     }},
+
+    // Recorded frames packaged with the test catalogs, draped on their observation records (#150).
+    ...PACKAGED_FRAMES.filter(f => r0()?.getObservation(f.observation)).map((f): Command => {
+      const shown = observationProjectionControl.listObservationProjections().find(p => p.observation === f.observation && p.recordId === f.recordId);
+      return shown
+        ? { id: `obs:image:${f.recordId}`, label: `Remove recorded image ${f.product}`, category: 'Display', execute: () => { observationProjectionControl.removeObservationProjection(shown.id); } }
+        : { id: `obs:image:${f.recordId}`, label: `Drape recorded image ${f.product} on ${f.target}`, category: 'Display', execute: () => {
+          projectPackagedObservationImage(f.sidecar).then(
+            p => recordViewerLog('info', 'observations', `Projected ${f.product} (${p.state}); shown while the clock is inside its observation`),
+            (e: unknown) => recordViewerLog('error', 'observations', `Could not project ${f.product}: ${e instanceof Error ? e.message : String(e)}`));
+        } };
+    }),
 
     // Inspect
     { id: 'probe:toggle', label: vs.probeActive ? 'Stop probing' : 'Probe point', shortcut: shortcutFor('probe:toggle'), category: 'Inspect', execute: () => toggleProbe() },

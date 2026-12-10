@@ -144,14 +144,68 @@ describe('ProjectionResidency', () => {
     expect(mismatch.closes).toBe(1); // refused: closed at once
     r.remove('hidden'); r.remove('mismatch'); r.remove('borrowed');
     expect([hidden.closes, mismatch.closes, borrowedMismatch.closes]).toEqual([1, 1, 0]);
-    // An owned image refused for budget is kept for a retry, then closed once on removal.
+    // An owned image that cannot fit is refused at add: ownership stays with the caller (not closed).
     const tight = new ProjectionResidency({ maxResidentBytes: BYTES });
     const first = counted(), second = counted();
     tight.add(projection('a'), { kind: 'image', image: first, owned: true });
-    tight.add(projection('b'), { kind: 'image', image: second, owned: true });
-    expect(tight.get('b')).toMatchObject({ state: 'unavailable', reason: 'budget' });
+    expect(() => tight.add(projection('b'), { kind: 'image', image: second, owned: true })).toThrow(/ownership stays with the caller/);
+    expect(tight.get('b')).toBeUndefined();
     tight.dispose();
-    expect([first.closes, second.closes]).toEqual([1, 1]);
+    expect([first.closes, second.closes]).toEqual([1, 0]);
+  });
+
+  it('holds owned host images in the budget for their lifetime and never evicts host pixels', async () => {
+    const r = new ProjectionResidency({ maxResidentBytes: 2 * BYTES, fetchImage: async () => image() });
+    const owned = image(), borrowed = image();
+    // Inactive from the start: still held, so still counted.
+    r.add(projection('owned'), { kind: 'image', image: owned, owned: true }, { active: false });
+    r.add(projection('borrowed'), { kind: 'image', image: borrowed }, { active: false });
+    expect(r.get('owned')!.state).toBe('ready');
+    expect(r.residentBytes).toBe(BYTES);
+    expect(r.borrowedBytes).toBe(BYTES); // reported, outside the budget
+    // A URL image fits beside the owned one; a second does not, and the inactive owned image is not evicted.
+    r.add(projection('u1'), { kind: 'url', url: 'u1' });
+    await flush();
+    r.add(projection('u2'), { kind: 'url', url: 'u2' });
+    expect(r.get('u2')).toMatchObject({ state: 'unavailable', reason: 'budget' });
+    expect(r.get('owned')!.state).toBe('ready');
+    expect(owned.closed).toBe(false);
+    // Deactivating the URL image makes it the one evicted.
+    r.setActive('u1', false);
+    await flush();
+    expect(r.get('u1')!.state).toBe('evicted');
+    expect(r.get('u2')!.state).toBe('ready');
+    expect(r.residentBytes).toBe(2 * BYTES);
+    r.dispose();
+    expect([owned.closed, borrowed.closed]).toEqual([true, false]);
+  });
+
+  it('retries a budget-blocked entry when a load completes into an inactive projection', async () => {
+    // Playback leaves A's window while A loads and enters B's; B is refused while A's bytes are reserved.
+    const r = new ProjectionResidency({ maxResidentBytes: BYTES });
+    const loader = deferredLoader();
+    r.add(projection('a'), loader.source);
+    r.setActive('a', false);
+    r.add(projection('b'), loader.source);
+    expect(r.get('b')).toMatchObject({ state: 'unavailable', reason: 'budget' });
+    expect(loader.calls).toHaveLength(1);
+    loader.calls[0]!.resolve(image()); // A lands inactive and unpinned: evictable, so B goes ahead
+    await flush();
+    expect(r.get('a')!.state).toBe('evicted');
+    expect(r.get('b')!.state).toBe('loading');
+    loader.calls[1]!.resolve(image());
+    await flush();
+    expect(r.get('b')!.state).toBe('ready');
+    // Rapid back-and-forth with a load in flight settles with the active one resident.
+    r.setActive('b', false); r.setActive('a', true); r.setActive('a', false); r.setActive('b', true);
+    expect(r.get('b')).toMatchObject({ state: 'unavailable', reason: 'budget' }); // A's reload holds the budget
+    loader.calls[2]!.resolve(image());
+    await flush();
+    expect(r.get('a')!.state).toBe('evicted');
+    loader.calls[3]!.resolve(image());
+    await flush();
+    expect(r.get('b')!.state).toBe('ready');
+    expect(r.committedBytes).toBeLessThanOrEqual(BYTES);
   });
 
   it('decides admission before fetching, so loads in flight are bounded by the budget', async () => {

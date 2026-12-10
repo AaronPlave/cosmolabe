@@ -22,6 +22,14 @@ import {
   catalogTimeParser,
   catalogObjectRole,
   observationFromSensorActive,
+  imageProjectionForObservation,
+  observationExposure,
+  observationShutterEt,
+  observationSpan,
+  resolveSpiceAcquisitionPose,
+  type AcquisitionCorrection,
+  type PinholeCamera,
+  type Quaternion,
   type Observation,
   type Universe,
   type Body,
@@ -93,7 +101,8 @@ import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js'
 import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
 import { GeographicVectorLayer, sameGeographicFeature } from './geographic/GeographicVectorLayer.js';
-import { ObservationProjectionLayer } from './surface/ObservationProjectionLayer.js';
+import { ObservationProjectionLayer, type ObservationProjectionStatus } from './surface/ObservationProjectionLayer.js';
+import type { ProjectionImageSource } from './surface/ProjectionResidency.js';
 import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
 import type { PlaceAnchor } from './geographic/PlaceSurface.js';
@@ -879,6 +888,49 @@ export class UniverseRenderer {
   get hasObservations(): boolean {
     return this._sensorObservations.size > 0 ||
       [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
+  }
+
+  /** The observation (#28) record an `Observations` item or a sensor's active windows draw. */
+  getObservation(name: string): Observation | null {
+    const visual = this._customVisuals.get(name) ?? this._sensorObservations.get(name);
+    return visual ? this._observations.observation(visual) : null;
+  }
+
+  /**
+   * Project one recorded exposure of an observation (#28) record onto its
+   * target (#150). The record supplies identity, target, shutter epoch and
+   * provenance; the host supplies the pixels and the calibrated camera, and
+   * names the observer and instrument frame SPICE resolves the frozen pose
+   * from at the shutter epoch. Shown, by default, while the simulation clock
+   * is inside the record's span. Returns the projection's status; throws when
+   * the record, exposure or geometry is not there.
+   */
+  projectObservationImage(request: {
+    observation: string; recordId: string; image: ProjectionImageSource; camera: PinholeCamera;
+    observer: string; instrumentFrame: string; cameraToInstrument?: Quaternion; abcorr?: AcquisitionCorrection;
+    productId?: string; visible?: boolean; opacity?: number; pinned?: boolean; display?: { startEt?: number; endEt?: number } | null;
+  }): ObservationProjectionStatus {
+    const observation = this.getObservation(request.observation);
+    if (!observation) throw new Error(`No observation "${request.observation}" in the scene`);
+    const group = observationExposure(observation, request.recordId);
+    const spice = this.universe.spiceInstance;
+    if (!spice) throw new Error('Projecting an observation by its record needs SPICE for the acquisition pose');
+    const target = this.bodyMeshes.get(observation.target);
+    const fixref = target?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
+    if (!fixref) throw new Error(`No body-fixed frame for ${observation.target}`);
+    const resolved = resolveSpiceAcquisitionPose(spice, {
+      observer: request.observer, target: observation.target.toUpperCase(), fixref, instrumentFrame: request.instrumentFrame,
+      et: observationShutterEt(group), abcorr: request.abcorr ?? 'LT+S', cameraToInstrument: request.cameraToInstrument,
+    });
+    if (resolved.status !== 'resolved') throw new Error(`${resolved.reason}: ${resolved.message}`);
+    const projection = imageProjectionForObservation({
+      observation, recordId: request.recordId, camera: request.camera, productId: request.productId,
+      pose: { ...resolved.pose, target: observation.target },
+    });
+    return this.observationProjections.replace({
+      projection, image: request.image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
+      display: request.display === null ? undefined : request.display ?? observationSpan(observation),
+    });
   }
 
   describeObservation(name: string): ObservationSelection | null {

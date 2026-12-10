@@ -38,6 +38,7 @@
 import type { AberrationCorrection, RotationMatrix, Vec3 } from '../spice-injection.js';
 import type { Quaternion } from '../rotations/RotationModel.js';
 import { mat3Mul, mat3ToQuat, mat3Transpose, mat3Vec, quatToMat3 } from '../frames/mat3.js';
+import { ObservationError, type Observation, type ObservationGroup } from './Observation.js';
 
 /** A calibrated short-exposure pinhole camera. */
 export interface PinholeCamera {
@@ -458,4 +459,71 @@ export function controlPointResiduals(
     const reprojectionErrorPx = back ? Math.hypot(back.sample - cp.sample, back.line - cp.line) : null;
     return { id: cp.id, interceptKm, errorKm, reprojectionErrorPx };
   });
+}
+
+// ── Association with observation (#28) records ───────────────────────────────
+
+/**
+ * The record a projected image belongs to. The observation (#28) stays the one
+ * source of truth for acquisition identity, target, exposure time and
+ * provenance; a projection adds only what the record cannot hold — the
+ * calibrated camera and the frozen pose — and a product reference.
+ */
+export interface ObservationImageRequest {
+  readonly observation: Observation;
+  /** The record's exposure: `ObservationGroup.recordId`. */
+  readonly recordId: string;
+  readonly camera: PinholeCamera;
+  readonly pose: AcquisitionPose;
+  /** The image product (an archive product ID); identity of the pixels, not of the acquisition. */
+  readonly productId?: string;
+  /** Defaults to `observed` for a recorded exposure (a group with `exposureEt`); required otherwise. */
+  readonly provenance?: AcquisitionProvenance;
+}
+
+/** The exposure group of an observation record, or an `ObservationError`. */
+export function observationExposure(observation: Observation, recordId: string): ObservationGroup {
+  const group = observation.groups.find(g => g.recordId === recordId);
+  if (!group) throw new ObservationError(`Observation "${observation.name}" has no exposure ${JSON.stringify(recordId)}`);
+  return group;
+}
+
+/** Stable projection id for a record's exposure: `<observation>#<recordId>`. */
+export const observationProjectionId = (observation: string, recordId: string) => `${observation}#${recordId}`;
+
+/**
+ * Build the projection of one exposure of an observation record. Identity,
+ * target and epoch come from the record; the pose must agree with them (same
+ * target, acquisition inside the exposure group's window, within 1 ms), so a
+ * projection cannot silently describe a different acquisition than its record.
+ */
+export function imageProjectionForObservation(request: ObservationImageRequest): ImageProjection {
+  const { observation, recordId, camera, pose } = request;
+  const group = observationExposure(observation, recordId);
+  if (pose.target.toUpperCase() !== observation.target.toUpperCase()) {
+    throw new ImageProjectionError(`Pose target ${pose.target} is not the record's target ${observation.target}`, 'invalid-geometry');
+  }
+  const slack = 1e-3;
+  if (pose.acquisitionEt < group.startEt - slack || pose.acquisitionEt > group.endEt + slack) {
+    throw new ImageProjectionError(`Pose epoch ${pose.acquisitionEt} is outside exposure ${recordId} [${group.startEt}, ${group.endEt}]`, 'invalid-geometry');
+  }
+  const provenance = request.provenance ?? (group.exposureEt !== undefined ? 'observed' : undefined);
+  if (!provenance) throw new ImageProjectionError(`Exposure ${recordId} is not a recorded exposure; give its provenance`, 'invalid-geometry');
+  return createImageProjection({
+    id: observationProjectionId(observation.name, recordId), camera, pose, provenance,
+    observation: observation.name, recordId, ...(request.productId ? { productId: request.productId } : {}),
+  });
+}
+
+/** The record's shutter epoch: `exposureEt`, else the group's midpoint. */
+export function observationShutterEt(group: ObservationGroup): number {
+  return group.exposureEt ?? (group.startEt + group.endEt) / 2;
+}
+
+/** Simulation-time span of an observation record (all its groups): a default display window. */
+export function observationSpan(observation: Observation): { startEt: number; endEt: number } {
+  return {
+    startEt: Math.min(...observation.groups.map(g => g.startEt)),
+    endEt: Math.max(...observation.groups.map(g => g.endEt)),
+  };
 }

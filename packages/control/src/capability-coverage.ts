@@ -13,9 +13,11 @@ const UI: Readonly<Record<string, string>> = {
   measurements: 'MeasurementPanel', geographic: 'SurfaceLayersPanel / DrawToolbar', readiness: 'Scene loading / SurfaceLayersPanel',
   events: 'EventFinder / EventDetails / TimelineDock', instruments: 'InstrumentViewPanel', bookmarks: 'DisplaySettings / view-link',
   display: 'BodyDrawer / ScriptConsole', capture: 'Command palette / ScriptConsole',
+  observations: 'Command palette (Drape recorded image …) / ScriptConsole',
 };
 /** Existing port methods which have no catalog operation. A new method must be classified here or registered. */
 export const CONTROL_CONTRACT_GAPS = {
+  projectObservationImage: 'Trusted host operation (#150): the host vouches for the image product URL and the calibrated camera; agents list, show, hide and remove projections. Product resolution from archives belongs to #408.',
   resolvePlace: 'Trusted exact body/layer/feature resolver. Agents resolve through bounded searchPlaces and exact refs, which withhold private source identities.',
   getViewState: 'Trusted portable export through existing ViewState v1. Raw catalog/resource state is withheld from agent transport; snapshot/restore uses typed host operations.',
   getSurfaceBasemaps: 'Viewer control for reading exclusive basemap choices and the current selection.',

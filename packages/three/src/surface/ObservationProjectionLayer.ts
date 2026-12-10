@@ -23,19 +23,28 @@ import {
  *     rendered once *from the acquisition camera* over the same surface meshes,
  *     in body-fixed coordinates, so it does not change with the replay clock.
  *
- * The image is unlit: it already holds acquisition-time illumination. The
- * depth map is re-rendered only when the in-view surface geometry changes
- * (terrain LOD, a DSK loading, a displacement map or its scale), at most a
- * bounded number per frame, least recently refreshed first. A projection
- * whose map is out of date is not drawn (`occlusion-pending`) until refreshed:
- * a stale map could paint occluded ground or hide visible ground.
+ * The image is unlit: it already holds acquisition-time illumination.
  *
- * Site overlays (camera-relative, display-only high-resolution tiles) are
- * draped in the overlay pass against their own map: the site tiles plus the
- * globe surface *outside* each site's coverage box. Inside the box the globe
- * is not the displayed surface, so it neither occludes nor is occluded there.
+ * One acquisition surface per projection: its depth map covers the base
+ * surface (globe, terrain tiles, DSK or model) *outside* every site overlay's
+ * coverage box, plus the site overlays' own tiles (camera-relative,
+ * display-only high-resolution meshes, placed body-fixed here independently of
+ * the overlay pass's origin). The main pass drapes the base surface and the
+ * overlay pass drapes the site tiles, both against that same map, so a site
+ * ridge hides base terrain beyond it and the coarse globe never hides a crater
+ * floor below it. Camera-relative passes are a precision detail, not different
+ * physical surfaces.
  *
- * GPU memory: a projection holds an image texture and depth maps only while it
+ * The map is current only while its key — every occluder's geometry revision
+ * (see `revisionKey`) and body-fixed placement, and the site boxes — matches
+ * this frame's surface. A projection whose map is not current is not drawn
+ * (`occlusion-pending`): a stale map could paint occluded ground or hide
+ * visible ground. Out-of-date maps are re-rendered at most
+ * `maxDepthRendersPerFrame` per frame across all bodies, least recently
+ * refreshed first, so every projection makes progress under continuous LOD
+ * changes; a surface that reverts to the mapped one needs no refresh.
+ *
+ * GPU memory: a projection holds an image texture and its depth map only while it
  * is being drawn; both are freed when it is not (hidden, outside its window or
  * view, evicted). GPU memory is therefore bounded by `maxDrawnProjections`;
  * decoded CPU images by the residency budget.
@@ -112,8 +121,9 @@ export interface ObservationProjectionStatus {
   /**
    * `resident-geometry`: occlusion uses the streamed surface meshes resident
    * when the map was drawn (off-screen occluders may be coarse or absent).
-   * `unsupported`: more site overlays in view than the occlusion pass handles;
-   * the projection is not draped on those sites.
+   * `unsupported`: more site overlays in the acquisition view than the
+   * composite map handles; the base surface is draped against itself alone
+   * and the sites are not draped.
    */
   readonly occlusion: 'depth-map' | 'resident-geometry' | 'pending' | 'unsupported';
   /** Decoded image held by residency (CPU). */
@@ -152,20 +162,18 @@ export interface ObservationProjectionOptions extends ResidencyOptions {
   sameFrame?: (a: string, b: string) => boolean;
 }
 
-type Pass = 'main' | 'overlay';
-
 interface DepthMap {
   target: THREE.WebGLRenderTarget;
+  /** Revision of the acquisition surface it was rendered from; current only while it matches. */
   key: string;
   nearFar: [number, number];
-  /** The in-view geometry changed and the map has not been re-rendered yet. */
-  stale: boolean;
 }
 
 interface Gpu {
   texture: THREE.Texture | null;
   generation: number;
-  depth: Record<Pass, DepthMap | null>;
+  /** One composite acquisition-surface map, shared by the main and site-overlay passes. */
+  depth: DepthMap | null;
   /** Frame of the last depth render, for least-recently-refreshed-first scheduling. */
   depthFrame: number;
   drape: THREE.ShaderMaterial;
@@ -184,6 +192,10 @@ interface Item {
   lastDisplay: ProjectionDisplay;
   lastSurface: ProjectionSurfaceKind | null;
   occlusion: ObservationProjectionStatus['occlusion'];
+  /** Its map matched this frame's acquisition surface (set in the main pass, read by the overlay pass). */
+  mapCurrent: boolean;
+  /** Site overlays in its view are within what the composite map handles. */
+  sitesDrawable: boolean;
 }
 
 interface Proxy {
@@ -196,11 +208,27 @@ interface Proxy {
   /** Body-fixed bounding sphere, for frustum rejection and depth range. */
   sphere: THREE.Sphere;
   seen: boolean;
+  /** Terrain tile: only the first geometry group (ground) is surface. */
+  groundOnly: boolean;
+  /** Position-attribute version the bounds were computed at. */
+  boundsVersion: number;
 }
 
 /** An occluder in a depth render; `clip` drops its fragments inside site coverage boxes. */
 interface Occluder { proxy: Proxy; clip: boolean }
 interface Site { bodyToSite: THREE.Matrix4; min: THREE.Vector3; max: THREE.Vector3 }
+interface SiteOccluders { site: Site; sphere: THREE.Sphere; draws: Proxy[] }
+interface Plan {
+  item: Item;
+  /** Viewer position in body-fixed km. */
+  anchor: THREE.Vector3;
+  /** Base-surface meshes to drape in the main pass. */
+  inView: Proxy[];
+  occluders: Occluder[];
+  sites: Site[];
+  key: string;
+  occlusion: ObservationProjectionStatus['occlusion'];
+}
 
 /** Site overlays per body the overlay-pass occlusion can composite. */
 const MAX_SITES = 4;
@@ -336,6 +364,8 @@ const depthUniforms = () => ({
   projSiteMax: { value: Array.from({ length: MAX_SITES }, () => new THREE.Vector3()) },
 });
 
+const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
 function sourceMaterial(mesh: THREE.Mesh): THREE.MeshStandardMaterial {
   return (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
 }
@@ -351,14 +381,39 @@ function copyDisplacement(uniforms: Record<string, THREE.IUniform>, source: THRE
   }
 }
 
-/** Everything in a source mesh's material that moves its displaced surface. */
+/** Version of an attribute's data; interleaved attributes carry it on their buffer. */
+function attributeVersion(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined): number {
+  if (!attribute) return -1;
+  return 'isInterleavedBufferAttribute' in attribute && attribute.isInterleavedBufferAttribute
+    ? (attribute as THREE.InterleavedBufferAttribute).data.version : (attribute as THREE.BufferAttribute).version;
+}
+
+function isDrawable(mesh: THREE.Mesh): boolean {
+  return !!mesh.isMesh && mesh.geometry instanceof THREE.BufferGeometry && !!mesh.geometry.getAttribute('position');
+}
+
+/** Everything in a source mesh's material that moves its displaced surface, including the map's UV transform. */
 function displacementKey(source: THREE.Mesh): string {
   const material = sourceMaterial(source);
   const map = material.displacementMap;
-  return map ? `${map.uuid}@${map.version}*${material.displacementScale}+${material.displacementBias}` : '-';
+  if (!map) return '-';
+  if (map.matrixAutoUpdate) map.updateMatrix();
+  return `${map.uuid}@${map.version}*${material.displacementScale}+${material.displacementBias}[${map.matrix.elements.map(round6).join(',')}]`;
 }
 
-const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+/**
+ * Geometry revision contract: a surface changes through a new geometry or material (identity), or an
+ * in-place edit that bumps an attribute/index version (`needsUpdate`, which three.js needs to upload it
+ * anyway), a ground-group change, or a displacement map, its version, UV transform, scale or bias.
+ */
+function revisionKey(proxy: Proxy): string {
+  const g = proxy.source.geometry;
+  const v = (name: string) => attributeVersion(g.getAttribute(name));
+  const ground = proxy.groundOnly ? g.groups[0] : undefined;
+  return `${g.uuid}.${v('position')}.${v('normal')}.${v('uv')}.${g.index?.version ?? -1}` +
+    `${ground ? `[${ground.start}+${ground.count}]` : ''}:${displacementKey(proxy.source)}`;
+}
+
 
 /** Frozen-pose matrices, double precision on the CPU. */
 function poseMatrices(projection: ImageProjection): { bodyToCamera: THREE.Matrix3; bodyToCamera4: THREE.Matrix4; position: THREE.Vector3 } {
@@ -444,7 +499,7 @@ export class ObservationProjectionLayer {
     const display = { ...spec.display };
     const entry = this.residency.add(spec.projection, spec.image, { active: visible && this.inWindow(display), pinned: spec.pinned });
     const gpu: Gpu = {
-      texture: null, generation: -1, depth: { main: null, overlay: null }, depthFrame: -1,
+      texture: null, generation: -1, depth: null, depthFrame: -1,
       drape: new THREE.ShaderMaterial({
         uniforms: drapeUniforms(), vertexShader: SURFACE_DRAPE_VERTEX, fragmentShader: DRAPE_FRAGMENT,
         transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
@@ -456,6 +511,7 @@ export class ObservationProjectionLayer {
     };
     this.items.set(spec.projection.id, {
       entry, visible, opacity, display, gpu, eligible: false, lastDisplay: 'not-ready', lastSurface: null, occlusion: 'pending',
+      mapCurrent: false, sitesDrawable: true,
     });
     return this.status(spec.projection.id)!;
   }
@@ -525,7 +581,7 @@ export class ObservationProjectionLayer {
     for (const { gpu } of this.items.values()) {
       tex += textureBytes(gpu); depth += depthBytes(gpu);
       if (gpu.texture) gpuTextures++;
-      depthTargets += (gpu.depth.main ? 1 : 0) + (gpu.depth.overlay ? 1 : 0);
+      depthTargets += gpu.depth ? 1 : 0;
     }
     return {
       projections: this.items.size, residentImageBytes: this.residency.residentBytes, textureBytes: tex, depthBytes: depth,
@@ -557,6 +613,7 @@ export class ObservationProjectionLayer {
     for (const item of this.items.values()) {
       if (!overlays) {
         item.lastSurface = null;
+        item.mapCurrent = false;
         const blocked = this.precheck(item, byName);
         item.eligible = !blocked;
         item.lastDisplay = blocked ?? 'not-ready';
@@ -567,7 +624,8 @@ export class ObservationProjectionLayer {
       list.push(item);
       wanted.set(bm, list);
     }
-    for (const [bm, list] of wanted) this.renderBody(renderer, camera, bm, list, overlays ? 'overlay' : 'main', origin);
+    if (overlays) this.renderOverlay(renderer, camera, wanted, origin);
+    else this.renderMain(renderer, camera, wanted);
   }
 
   end(): void {
@@ -607,10 +665,7 @@ export class ObservationProjectionLayer {
   }
 
   /** Roots to drape in a pass. `groundOnly`: terrain tiles whose later geometry groups are skirts/caps. */
-  private surfaceRoots(bm: ProjectionSurfaceBody, pass: Pass): { roots: { object: THREE.Object3D; groundOnly: boolean }[]; kind: ProjectionSurfaceKind | null } {
-    if (pass === 'overlay') {
-      return { roots: bm.body.geometryType === 'Globe' ? bm.getSurfaceOverlays().map(o => ({ object: o.group, groundOnly: false })) : [], kind: null };
-    }
+  private surfaceRoots(bm: ProjectionSurfaceBody): { roots: { object: THREE.Object3D; groundOnly: boolean }[]; kind: ProjectionSurfaceKind | null } {
     if (bm.body.geometryType === 'Globe') {
       const terrain = bm.terrainTileGroup;
       let tiles = false;
@@ -624,132 +679,201 @@ export class ObservationProjectionLayer {
     return { roots: bm.modelContainer ? [{ object: bm.modelContainer, groundOnly: false }] : [], kind: bm.modelContainer ? 'mesh' : null };
   }
 
-  /** Site coverage boxes in body-fixed terms, for the overlay pass's composite occlusion. */
-  private sites(bm: ProjectionSurfaceBody, toBody: THREE.Matrix4): Site[] {
-    const sites: Site[] = [];
-    for (const overlay of bm.getSurfaceOverlays()) {
-      if (!overlay.group.visible) continue;
-      overlay.tiles.group.updateWorldMatrix(true, false);
-      const siteToBody = new THREE.Matrix4().multiplyMatrices(toBody, overlay.tiles.group.matrixWorld);
-      sites.push({
-        bodyToSite: siteToBody.invert(),
-        min: new THREE.Vector3().fromArray(overlay.coverage.min as number[]),
-        max: new THREE.Vector3().fromArray(overlay.coverage.max as number[]),
-      });
-    }
-    return sites;
-  }
-
-  private renderBody(renderer: THREE.WebGLRenderer, camera: THREE.Camera, bm: ProjectionSurfaceBody, items: Item[], pass: Pass, origin: THREE.Vector3): void {
-    const main = pass === 'main';
-    const rotation = bm.bodyToWorldQuaternion(new THREE.Quaternion());
-    const bodyMatrix = new THREE.Matrix4().compose(bm.position.clone().sub(origin), rotation, new THREE.Vector3().setScalar(this.scaleFactor));
-    const toBody = bodyMatrix.clone().invert();
-    const anchor = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(toBody);
-    const { roots, kind } = this.surfaceRoots(bm, pass);
+  /** Collect a root's drawable meshes as proxies, body-fixed via `toBody` (drawn transform). */
+  private collect(roots: { object: THREE.Object3D; groundOnly: boolean }[], toBody: THREE.Matrix4): Proxy[] {
     const draws: Proxy[] = [];
     for (const { object: root, groundOnly } of roots) {
       root.updateWorldMatrix(true, true);
       root.traverseVisible(object => {
         const mesh = object as THREE.Mesh;
-        if (!mesh.isMesh || !(mesh.geometry instanceof THREE.BufferGeometry) || !mesh.geometry.getAttribute('position')) return;
+        if (!isDrawable(mesh)) return;
         const proxy = this.proxyFor(mesh, groundOnly);
-        proxy.seen = true;
         proxy.localToBody.multiplyMatrices(toBody, mesh.matrixWorld);
-        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-        proxy.sphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(proxy.localToBody);
+        this.placeProxy(proxy);
         proxy.mesh.matrix.copy(mesh.matrixWorld);
         proxy.mesh.matrixWorld.copy(mesh.matrixWorld);
         draws.push(proxy);
       });
     }
-    if (main) {
-      this.mainDraws.set(bm, draws);
-      for (const item of items) item.lastSurface = kind;
-      if (!draws.length) { for (const item of items) item.lastDisplay = 'missing-surface'; return; }
-    } else if (!draws.length) return;
+    return draws;
+  }
 
-    // Overlay pass: site tiles plus the globe outside the sites' coverage occlude.
-    const sites = main ? [] : this.sites(bm, toBody);
-    const base = main ? [] : this.mainDraws.get(bm) ?? [];
-    if (sites.length > MAX_SITES) {
-      for (const item of items) item.occlusion = 'unsupported';
-      return;
+  /** Refresh a proxy's revision-dependent state after its `localToBody` is set. */
+  private placeProxy(proxy: Proxy): void {
+    proxy.seen = true;
+    const geometry = proxy.source.geometry;
+    const version = attributeVersion(geometry.getAttribute('position'));
+    // In-place edits bump the attribute version (three.js's own upload contract): re-derive bounds.
+    if (!geometry.boundingSphere || proxy.boundsVersion !== version) {
+      geometry.computeBoundingSphere();
+      proxy.boundsVersion = version;
     }
+    if (proxy.groundOnly) {
+      const ground = geometry.groups[0];
+      proxy.mesh.geometry.setDrawRange(ground?.start ?? 0, ground?.count ?? Infinity);
+    }
+    proxy.sphere.copy(geometry.boundingSphere!).applyMatrix4(proxy.localToBody);
+  }
 
-    // Who draws: in view of the acquisition camera, within the per-frame draw budget.
-    const plans: { item: Item; inView: Proxy[]; occluders: Occluder[]; key: string }[] = [];
+  /**
+   * Site overlays as body-fixed occluders, independent of the overlay pass's camera-relative origin:
+   * site → body is the body's mesh rotation (relative to body-fixed axes) times the site placement,
+   * and each tile mesh is placed relative to the site root.
+   */
+  private siteOccluders(bm: ProjectionSurfaceBody, rotation: THREE.Quaternion): SiteOccluders[] {
+    if (bm.body.geometryType !== 'Globe') return [];
+    const meshToBody = new THREE.Matrix4().makeRotationFromQuaternion(rotation.clone().invert().multiply(bm.mesh.quaternion));
+    const out: SiteOccluders[] = [];
+    for (const overlay of bm.getSurfaceOverlays()) {
+      if (!overlay.group.visible) continue;
+      const root = overlay.tiles.group;
+      root.updateWorldMatrix(true, true);
+      const siteToBody = new THREE.Matrix4().multiplyMatrices(meshToBody, root.matrix);
+      const worldToSite = root.matrixWorld.clone().invert();
+      const draws: Proxy[] = [];
+      root.traverseVisible(object => {
+        const mesh = object as THREE.Mesh;
+        if (!isDrawable(mesh)) return;
+        const proxy = this.proxyFor(mesh, false);
+        proxy.localToBody.multiplyMatrices(siteToBody, new THREE.Matrix4().multiplyMatrices(worldToSite, mesh.matrixWorld));
+        this.placeProxy(proxy);
+        draws.push(proxy);
+      });
+      const min = new THREE.Vector3().fromArray(overlay.coverage.min as number[]);
+      const max = new THREE.Vector3().fromArray(overlay.coverage.max as number[]);
+      out.push({
+        site: { bodyToSite: siteToBody.clone().invert(), min, max },
+        // Box3 keeps its arguments by reference: clone, or applyMatrix4 rewrites the site box in body km.
+        sphere: new THREE.Box3(min.clone(), max.clone()).applyMatrix4(siteToBody).getBoundingSphere(new THREE.Sphere()),
+        draws,
+      });
+    }
+    return out;
+  }
+
+  /** Main pass: what each item would draw and the composite occlusion map it needs. */
+  private planBody(bm: ProjectionSurfaceBody, camera: THREE.Camera, items: Item[]): Plan[] {
+    const rotation = bm.bodyToWorldQuaternion(new THREE.Quaternion());
+    const bodyMatrix = new THREE.Matrix4().compose(bm.position, rotation, new THREE.Vector3().setScalar(this.scaleFactor));
+    const toBody = bodyMatrix.clone().invert();
+    const anchor = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(toBody);
+    const { roots, kind } = this.surfaceRoots(bm);
+    const draws = this.collect(roots, toBody);
+    for (const item of items) item.lastSurface = kind;
+    if (!draws.length) { for (const item of items) item.lastDisplay = 'missing-surface'; return []; }
+    const allSites = this.siteOccluders(bm, rotation);
+
+    const plans: Plan[] = [];
     for (const item of items) {
       const p = item.entry.projection;
       const { bodyToCamera4 } = poseMatrices(p);
       const inView = draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4));
-      if (!inView.length) { if (main) item.lastDisplay = 'outside-view'; continue; }
+      const sitesInView = allSites.filter(s => sphereInView(p, s.sphere, bodyToCamera4));
+      if (!inView.length && !sitesInView.length) { item.lastDisplay = 'outside-view'; continue; }
       if (!this.usedThisFrame.has(p.id)) {
-        if (this.usedThisFrame.size >= this.maxDrawn) { if (main) item.lastDisplay = 'draw-budget'; continue; }
+        if (this.usedThisFrame.size >= this.maxDrawn) { item.lastDisplay = 'draw-budget'; continue; }
         this.usedThisFrame.add(p.id);
       }
-      const occluders: Occluder[] = inView.map(proxy => ({ proxy, clip: false }));
-      for (const proxy of base) if (sphereInView(p, proxy.sphere, bodyToCamera4)) occluders.push({ proxy, clip: true });
-      const siteKey = sites.map(s => s.bodyToSite.elements.map(round6).join(',') + s.min.toArray() + s.max.toArray()).join('/');
-      const key = occluders.map(({ proxy: d, clip }) =>
-        `${clip ? 'c' : ''}${d.sourceGeometry.uuid}:${displacementKey(d.source)}:${d.localToBody.elements.map(round6).join(',')}`,
-      ).sort().join('|') + '#' + siteKey;
-      plans.push({ item, inView, occluders, key });
+      // One acquisition surface for both passes: the base surface outside site coverage, plus the sites.
+      // Beyond MAX_SITES the map is the base alone and the sites are not draped ('unsupported').
+      item.sitesDrawable = sitesInView.length <= MAX_SITES;
+      const sites = item.sitesDrawable ? sitesInView : [];
+      const occluders: Occluder[] = inView.map(proxy => ({ proxy, clip: sites.length > 0 }));
+      for (const s of sites) for (const proxy of s.draws) if (sphereInView(p, proxy.sphere, bodyToCamera4)) occluders.push({ proxy, clip: false });
+      const siteKey = sites.map(({ site: s }) => `${s.bodyToSite.elements.map(round6).join(',')}[${s.min.toArray()}][${s.max.toArray()}]`).join('/');
+      const key = occluders.map(({ proxy, clip }) => `${clip ? 'c' : ''}${revisionKey(proxy)}:${proxy.localToBody.elements.map(round6).join(',')}`)
+        .sort().join('|') + '#' + siteKey;
+      plans.push({
+        item, anchor, inView, occluders, sites: sites.map(s => s.site), key,
+        occlusion: !item.sitesDrawable ? 'unsupported' : kind === 'terrain' || sites.length ? 'resident-geometry' : 'depth-map',
+      });
     }
+    return plans;
+  }
 
-    // Refresh changed maps, least recently refreshed first (fair under continuous LOD changes).
-    const stale = plans.filter(({ item, key }) => { const d = item.gpu.depth[pass]; return !d || d.key !== key; })
-      .sort((a, b) => a.item.gpu.depthFrame - b.item.gpu.depthFrame);
-    for (const plan of stale) {
-      const depth = plan.item.gpu.depth[pass];
-      if (this.depthRenders >= this.maxDepthRenders) { if (depth) depth.stale = true; continue; }
-      this.renderDepth(renderer, plan.item, pass, plan.occluders, sites, plan.key);
-      plan.item.occlusion = kind === 'terrain' || !main ? 'resident-geometry' : 'depth-map';
-    }
-
+  /** Drape one projection over `draws` with the current camera. */
+  private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3, side: THREE.Side): boolean {
+    const { gpu, entry } = item;
+    const depth = gpu.depth!;
+    this.ensureTexture(item);
+    if (!gpu.texture) return false;
+    const p = entry.projection;
+    const { bodyToCamera, position } = poseMatrices(p);
+    gpu.drape.side = side;
+    const u = gpu.drape.uniforms;
+    u.projImage.value = gpu.texture;
+    u.projDepth.value = depth.target.texture;
+    u.projBodyToCamera.value.copy(bodyToCamera);
+    u.projAnchorInCamera.value.copy(anchor).sub(position).applyMatrix3(bodyToCamera);
+    u.projIntrinsics.value.set(p.camera.focalLengthPx[0], p.camera.focalLengthPx[1], p.camera.principalPointPx[0], p.camera.principalPointPx[1]);
+    u.projSize.value.set(p.camera.widthPx, p.camera.heightPx);
+    u.projNearFar.value.set(...depth.nearFar);
+    u.projTexelAngle.value = (p.camera.widthPx / depth.target.width) / Math.min(...p.camera.focalLengthPx);
+    u.projOpacity.value = item.opacity;
+    u.vectorAnchor.value.copy(anchor);
+    if (item.opacity <= 0 || !draws.length) return true;
     const scissorTest = renderer.getScissorTest();
     renderer.setScissorTest(false);
     try {
-      for (const { item, inView } of plans) {
-        const { gpu, entry } = item;
-        const depth = gpu.depth[pass];
-        if (!depth || depth.stale) {
-          if (main) item.lastDisplay = 'occlusion-pending';
-          item.occlusion = 'pending';
-          continue;
-        }
-        this.ensureTexture(item);
-        if (!gpu.texture) { if (main) item.lastDisplay = 'not-ready'; continue; }
-        const p = entry.projection;
-        const { bodyToCamera, position } = poseMatrices(p);
-        // Site tiles are double-sided display meshes of either winding; the shader orients normals itself.
-        gpu.drape.side = main ? THREE.FrontSide : THREE.DoubleSide;
-        const u = gpu.drape.uniforms;
-        u.projImage.value = gpu.texture;
-        u.projDepth.value = depth.target.texture;
-        u.projBodyToCamera.value.copy(bodyToCamera);
-        u.projAnchorInCamera.value.copy(anchor).sub(position).applyMatrix3(bodyToCamera);
-        u.projIntrinsics.value.set(p.camera.focalLengthPx[0], p.camera.focalLengthPx[1], p.camera.principalPointPx[0], p.camera.principalPointPx[1]);
-        u.projSize.value.set(p.camera.widthPx, p.camera.heightPx);
-        u.projNearFar.value.set(...depth.nearFar);
-        u.projTexelAngle.value = (p.camera.widthPx / depth.target.width) / Math.min(...p.camera.focalLengthPx);
-        u.projOpacity.value = item.opacity;
-        u.vectorAnchor.value.copy(anchor);
-        this.scene.clear();
-        for (const proxy of inView) {
-          proxy.mesh.material = gpu.drape;
-          this.scene.add(proxy.mesh);
-        }
-        if (item.opacity > 0) {
-          renderer.render(this.scene, camera);
-          this.drawCalls += inView.length;
-        }
-        item.lastDisplay = 'drawn';
-        this.drawnThisFrame.add(p.id);
+      this.scene.clear();
+      for (const proxy of draws) {
+        proxy.mesh.material = gpu.drape;
+        this.scene.add(proxy.mesh);
       }
+      renderer.render(this.scene, camera);
+      this.drawCalls += draws.length;
     } finally {
       this.scene.clear();
       renderer.setScissorTest(scissorTest);
+    }
+    return true;
+  }
+
+  /** Main pass: plan every body, refresh stale maps globally least-recently-refreshed first, draw. */
+  private renderMain(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>): void {
+    const plans: Plan[] = [];
+    for (const [bm, list] of wanted) plans.push(...this.planBody(bm, camera, list));
+    // A map is current exactly when its key matches the geometry now: no separate stale flag, so a
+    // geometry change that reverts to the mapped surface needs no refresh.
+    const stale = plans.filter(({ item, key }) => item.gpu.depth?.key !== key)
+      .sort((a, b) => a.item.gpu.depthFrame - b.item.gpu.depthFrame || (a.item.entry.projection.id < b.item.entry.projection.id ? -1 : 1));
+    for (const plan of stale) {
+      if (this.depthRenders >= this.maxDepthRenders) break;
+      this.renderDepth(renderer, plan);
+    }
+    for (const plan of plans) {
+      const { item } = plan;
+      item.mapCurrent = item.gpu.depth?.key === plan.key;
+      if (!item.mapCurrent) {
+        item.lastDisplay = 'occlusion-pending';
+        item.occlusion = 'pending';
+        continue;
+      }
+      item.occlusion = plan.occlusion;
+      if (!this.drawDrape(renderer, camera, item, plan.inView, plan.anchor, THREE.FrontSide)) { item.lastDisplay = 'not-ready'; continue; }
+      item.lastDisplay = 'drawn';
+      this.drawnThisFrame.add(item.entry.projection.id);
+    }
+  }
+
+  /** Overlay pass: drape site tiles (camera-relative, scene origin `origin`) against the same maps. */
+  private renderOverlay(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>, origin: THREE.Vector3): void {
+    for (const [bm, items] of wanted) {
+      if (bm.body.geometryType !== 'Globe') continue;
+      const ready = items.filter(i => i.mapCurrent && i.sitesDrawable && this.usedThisFrame.has(i.entry.projection.id));
+      if (!ready.length) continue;
+      const rotation = bm.bodyToWorldQuaternion(new THREE.Quaternion());
+      const bodyMatrix = new THREE.Matrix4().compose(bm.position.clone().sub(origin), rotation, new THREE.Vector3().setScalar(this.scaleFactor));
+      const toBody = bodyMatrix.clone().invert();
+      const anchor = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(toBody);
+      const draws = this.collect(bm.getSurfaceOverlays().filter(o => o.group.visible).map(o => ({ object: o.group, groundOnly: false })), toBody);
+      if (!draws.length) continue;
+      for (const item of ready) {
+        const p = item.entry.projection;
+        const { bodyToCamera4 } = poseMatrices(p);
+        // Site tiles are double-sided display meshes of either winding; the shader orients normals itself.
+        this.drawDrape(renderer, camera, item, draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4)), anchor, THREE.DoubleSide);
+      }
     }
   }
 
@@ -761,8 +885,9 @@ export class ObservationProjectionLayer {
     gpu.generation = entry.generation;
   }
 
-  /** Render a pass's occlusion map from the acquisition camera over `occluders`. */
-  private renderDepth(renderer: THREE.WebGLRenderer, item: Item, pass: Pass, occluders: Occluder[], sites: Site[], key: string): void {
+  /** Render a projection's composite occlusion map from the acquisition camera over the plan's occluders. */
+  private renderDepth(renderer: THREE.WebGLRenderer, plan: Plan): void {
+    const { item, occluders, sites, key } = plan;
     const { gpu, entry } = item;
     const p = entry.projection;
     const { bodyToCamera4 } = poseMatrices(p);
@@ -771,7 +896,7 @@ export class ObservationProjectionLayer {
     // edges, and the comparison bias scales with one texel's angular size.
     const width = aspect > 1 ? Math.max(1, Math.round(this.maxDepthSize / aspect)) : this.maxDepthSize;
     const height = Math.max(1, Math.round(width * aspect));
-    let depth = gpu.depth[pass];
+    let depth = gpu.depth;
     if (!depth || depth.target.width !== width || depth.target.height !== height) {
       depth?.target.dispose();
       const target = new THREE.WebGLRenderTarget(width, height, {
@@ -779,7 +904,7 @@ export class ObservationProjectionLayer {
         type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: true,
       });
       target.texture.colorSpace = THREE.NoColorSpace;
-      depth = gpu.depth[pass] = { target, key: '', nearFar: [0, 1], stale: false };
+      depth = gpu.depth = { target, key: '', nearFar: [0, 1] };
     }
     // Depth range from the occluders' body-fixed spheres, in camera Z.
     let near = Infinity, far = 0;
@@ -825,7 +950,6 @@ export class ObservationProjectionLayer {
       renderer.setScissorTest(scissorTest);
     }
     depth.key = key;
-    depth.stale = false;
     gpu.depthFrame = this.frame;
     this.depthRenders++;
     this.depthRendersTotal++;
@@ -849,7 +973,7 @@ export class ObservationProjectionLayer {
 
   private proxyFor(source: THREE.Mesh, groundOnly: boolean): Proxy {
     const cached = this.proxies.get(source);
-    if (cached?.sourceGeometry === source.geometry) return cached;
+    if (cached?.sourceGeometry === source.geometry && cached.groundOnly === (groundOnly && !!source.geometry.groups[0])) return cached;
     if (cached) this.dropProxy(source, cached);
     const ground = groundOnly ? source.geometry.groups[0] : undefined;
     let geometry = source.geometry;
@@ -859,12 +983,12 @@ export class ObservationProjectionLayer {
       geometry = new THREE.BufferGeometry();
       for (const [name, attribute] of Object.entries(source.geometry.attributes)) geometry.setAttribute(name, attribute);
       geometry.setIndex(source.geometry.index);
-      geometry.setDrawRange(ground.start, ground.count);
     }
     const mesh = new THREE.Mesh(geometry);
     const depthMesh = new THREE.Mesh(geometry);
     for (const m of [mesh, depthMesh]) { m.matrixAutoUpdate = false; m.frustumCulled = false; }
-    const proxy: Proxy = { mesh, depthMesh, source, sourceGeometry: source.geometry, localToBody: new THREE.Matrix4(), sphere: new THREE.Sphere(), seen: false };
+    const proxy: Proxy = { mesh, depthMesh, source, sourceGeometry: source.geometry, localToBody: new THREE.Matrix4(), sphere: new THREE.Sphere(), seen: false,
+      groundOnly: !!ground, boundsVersion: -1 };
     mesh.onBeforeRender = () => {
       const material = mesh.material as THREE.ShaderMaterial;
       const u = material.uniforms;
@@ -914,11 +1038,10 @@ export class ObservationProjectionLayer {
     gpu.texture?.dispose();
     gpu.texture = null;
     gpu.generation = -1;
-    for (const pass of ['main', 'overlay'] as const) {
-      gpu.depth[pass]?.target.dispose();
-      gpu.depth[pass] = null;
-    }
+    gpu.depth?.target.dispose();
+    gpu.depth = null;
     item.occlusion = 'pending';
+    item.mapCurrent = false;
   }
 
   private checkWindow(display: { startEt?: number; endEt?: number } | undefined): void {
@@ -942,7 +1065,7 @@ function textureBytes(gpu: Gpu): number {
 
 function depthBytes(gpu: Gpu): number {
   let n = 0;
-  for (const d of [gpu.depth.main, gpu.depth.overlay]) if (d) n += d.target.width * d.target.height * 8;
+  if (gpu.depth) n += gpu.depth.target.width * gpu.depth.target.height * 8;
   return n;
 }
 

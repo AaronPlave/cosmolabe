@@ -46,6 +46,11 @@ export {
   resolveSpiceAcquisitionPose,
   resolveMissionStateAcquisitionPose,
   controlPointResiduals,
+  imageProjectionForObservation,
+  observationExposure,
+  observationProjectionId,
+  observationShutterEt,
+  observationSpan,
   ImageProjectionError,
   MAX_PROJECTION_IMAGE_PX,
   type PinholeCamera,
@@ -63,4 +68,5 @@ export {
   type MissionStatePoseRequest,
   type ControlPoint,
   type ControlPointResidual,
+  type ObservationImageRequest,
 } from './ImageProjection.js';

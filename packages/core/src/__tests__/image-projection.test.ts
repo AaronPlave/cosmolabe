@@ -17,7 +17,8 @@ import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import {
   createImageProjection, controlPointResiduals, lookAtCameraToTarget, pixelRayInTarget, pixelToCameraDirection,
   projectTargetPoint, resolveMissionStateAcquisitionPose, resolveSpiceAcquisitionPose, ImageProjectionError,
-  quatMultiply, type ImageProjectionInput, type PinholeCamera, type AcquisitionPose,
+  quatMultiply, imageProjectionForObservation, observationSpan, type ImageProjectionInput, type PinholeCamera, type AcquisitionPose,
+  type Observation,
 } from '../observations/index.js';
 import { quatToMat3, mat3Vec } from '../frames/mat3.js';
 
@@ -259,5 +260,34 @@ describe('SPICE acquisition pose (Cassini ISS NAC, Titan, SOI, reconstructed CK)
     expect(noFrame).toMatchObject({ status: 'unavailable', reason: 'missing-attitude' });
     expect(resolveSpiceAcquisitionPose(spice, { observer: 'CASSINI', target: 'TITAN', fixref: 'IAU_TITAN', instrumentFrame: 'CASSINI_ISS_NAC', et, abcorr: 'CN+S' as 'LT' }))
       .toMatchObject({ status: 'unavailable', reason: 'unsupported-correction' });
+  });
+});
+
+describe('projection of an observation (#28) record', () => {
+  const observation: Observation = {
+    name: 'ISS NAC → Titan', target: 'Titan', coverage: { kind: 'sensor', sensor: 'ISS NAC' }, sensor: 'ISS NAC',
+    groups: [
+      { startEt: 100, endEt: 146, obsRate: 0, recordId: 'co-iss-n1', exposureEt: 123 },
+      { startEt: 500, endEt: 510, obsRate: 0, recordId: 'planned-1' },
+    ],
+  };
+  const pose = (et: number, target = 'TITAN'): AcquisitionPose => ({
+    target, frame: 'IAU_TITAN', acquisitionEt: et, targetEpochEt: et, positionKm: [3000, 0, 0],
+    cameraToTarget: lookAtCameraToTarget([3000, 0, 0], [0, 0, 0], [0, 0, 1]), correction: 'NONE', source: 'explicit',
+  });
+
+  it('takes identity, target, epoch and provenance from the record', () => {
+    const p = imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(123), productId: 'N1_2' });
+    expect(p).toMatchObject({ id: 'ISS NAC → Titan#co-iss-n1', observation: 'ISS NAC → Titan', recordId: 'co-iss-n1', productId: 'N1_2', provenance: 'observed' });
+    expect(observationSpan(observation)).toEqual({ startEt: 100, endEt: 510 });
+  });
+
+  it('refuses a pose that describes a different acquisition than its record', () => {
+    expect(() => imageProjectionForObservation({ observation, recordId: 'nope', camera: CAMERA, pose: pose(123) })).toThrow(/no exposure/);
+    expect(() => imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(200) })).toThrow(/outside exposure/);
+    expect(() => imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(123, 'ENCELADUS') })).toThrow(/target/);
+    // Not a recorded exposure: provenance must be stated, never assumed observed.
+    expect(() => imageProjectionForObservation({ observation, recordId: 'planned-1', camera: CAMERA, pose: pose(505) })).toThrow(/provenance/);
+    expect(imageProjectionForObservation({ observation, recordId: 'planned-1', camera: CAMERA, pose: pose(505), provenance: 'planned' }).provenance).toBe('planned');
   });
 });

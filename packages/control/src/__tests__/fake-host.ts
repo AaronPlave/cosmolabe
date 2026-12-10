@@ -45,6 +45,25 @@ export class FakeViewer implements ViewerControl {
   clearProbePoint() { this.log('clearProbePoint'); }
   restoreViewState(_input: unknown) { return Promise.resolve(true); }
   selectInstrument(name: string | null) { this.log('selectInstrument', name); return true; }
+  projections: import('../contracts.js').ScriptObservationProjection[] = [{
+    id: 'ISS NAC → Titan#co-iss-n1', observation: 'ISS NAC → Titan', recordId: 'co-iss-n1', productId: 'N1_2', target: 'Titan', acquisitionEt: 0,
+    provenance: 'observed', correction: 'LT+S', poseSource: 'spice', state: 'ready', reason: null, visible: true, opacity: 1, pinned: false,
+    display: 'drawn', surface: 'globe', occlusion: 'depth-map',
+  }];
+  listObservationProjections() { return this.projections.map(p => ({ ...p })); }
+  setObservationProjection(id: string, patch: { visible?: boolean; opacity?: number }) {
+    this.log('setObservationProjection', id, patch);
+    const p = this.projections.find(q => q.id === id);
+    if (!p) return false;
+    Object.assign(p, patch);
+    return true;
+  }
+  removeObservationProjection(id: string) {
+    this.log('removeObservationProjection', id);
+    const n = this.projections.length;
+    this.projections = this.projections.filter(q => q.id !== id);
+    return this.projections.length < n;
+  }
   saveBookmark(name: string) { this.log('saveBookmark', name); return true; }
   upsertBookmark(input: import('../contracts.js').ScriptBookmark) { this.log('upsertBookmark', input.name); return true; }
   removeBookmark(name: string) { this.log('removeBookmark', name); return true; }

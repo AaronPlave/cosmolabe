@@ -600,6 +600,19 @@ export const VERB_LIST: readonly VerbSpec[] = [
     invoke: (host, a, signal) => host.restoreViewState!(data(a[0]), { signal }),
   },
   {
+    name: 'setObservationProjection', category: 'Display', method: 'setObservationProjection',
+    params: [{ name: 'id', type: 'text' }, { name: 'visible', type: 'boolean' }, { name: 'opacity', type: 'number', optional: true }],
+    contract: { namespace: 'observations', writes: ['observations'], idempotent: true, observes: ['listObservationProjections'],
+      expect: a => [state('listObservationProjections', [], `[id=${s(a.id)}].visible`, a.visible), ...(typeof a.opacity === 'number' ? [state('listObservationProjections', [], `[id=${s(a.id)}].opacity`, a.opacity)] : [])] },
+    help: 'Show or hide one projected observation image by its exact id from listObservationProjections, optionally with an opacity 0–1. Never moves time or camera; a shown image still draws only inside its display window.',
+    invoke: (h, a) => h.setObservationProjection!(str(a[0]), { visible: bool(a[1]), ...(a[2] === undefined ? {} : { opacity: Number(a[2]) }) }),
+  },
+  {
+    name: 'removeObservationProjection', category: 'Display', method: 'removeObservationProjection', params: [{ name: 'id', type: 'text' }],
+    contract: { namespace: 'observations', writes: ['observations'], destructive: () => true, observes: ['listObservationProjections'], expect: a => [state('listObservationProjections', [], `[id=${s(a.id)}].id`, null)] },
+    help: 'Remove one projected observation image by its exact id; its observation record is untouched.', invoke: (h, a) => h.removeObservationProjection!(str(a[0])),
+  },
+  {
     name: 'selectInstrument', contract: { namespace: 'instruments', writes: ['instruments'], idempotent: true, observes: ['getInstrument'], expect: a => [state('getInstrument', [], 'sensor', s(a.name) || null)] }, params: [{ name: 'name', type: 'instrument' }], category: 'Display', method: 'selectInstrument',
     help: 'Open an existing synthetic instrument feed; empty name closes it. Does not manufacture pointing or observations.',
     invoke: (host, a) => host.selectInstrument!(str(a[0]) || null),

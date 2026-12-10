@@ -154,6 +154,7 @@ const READ_OUTPUTS: Readonly<Record<string, AgentJsonSchema>> = {
   getEventQueryInfo: { type: 'object' }, getEventResultPage: objectSchema({ status: TEXT, total: NUMBER, offset: NUMBER, nextOffset: { type: ['number', 'null'] }, items: RECORDS, query: { type: 'object' } }), getEventVisualization: { type: 'object' },
   listEventQueries: objectSchema({ items: RECORDS }), getEventSearch: { type: 'object' },
   listEventResults: objectSchema({ total: NUMBER, items: RECORDS }),
+  listObservationProjections: objectSchema({ items: { type: 'array', items: { type: 'object' } } }),
   listInstruments: objectSchema({ items: STRINGS }), getInstrument: NULLABLE_RECORD,
   listBookmarks: objectSchema({ items: RECORDS }),
   listPlaceSources: objectSchema({ total: NUMBER, offset: NUMBER, sources: RECORDS }),
