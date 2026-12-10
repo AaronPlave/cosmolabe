@@ -51,6 +51,7 @@ import { IrregularTileAssets } from './surface/IrregularTileAssets.js';
 import { IrregularSolarShadow, type IrregularShadowCaster } from './IrregularSolarShadow.js';
 
 const DSK_KM_TO_METERS = new THREE.Matrix4().makeScale(1000, 1000, 1000);
+const GLTF_TO_BODY_FIXED = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
 const DEFAULT_BODY_COLORS: Record<string, number> = {
   star: 0xffdd44,
@@ -161,6 +162,7 @@ export class BodyMesh extends THREE.Object3D {
   private dskTileAssets?: IrregularTileAssets;
   private dskQuery?: IrregularSurfaceQuery;
   private deferredDsk: { url: string; source: string; provider: DskShapeProvider } | null = null;
+  private dskProxy: THREE.Object3D | null = null;
   private dskRequest: AbortController | null = null;
   private dskRetry: { attempts: number; failedAt: number | null } | null = null;
   private dskOutsideSince: number | null = null;
@@ -246,6 +248,14 @@ export class BodyMesh extends THREE.Object3D {
 
   get hasModel(): boolean { return this.modelContainer !== null; }
   get isModelVisible(): boolean { return this.modelContainer?.visible ?? false; }
+  get visibleDskProxy(): THREE.Object3D | null {
+    return this.visible && this.dskProxy?.visible ? this.dskProxy : null;
+  }
+  /** Keep entity selection available if a visual cut arrives before the native DSK. */
+  get dskProxyPickTarget(): THREE.Object3D | null {
+    if (!this.visible || !this.attitudeAvailable || this.modelContainer) return null;
+    return this.visibleDskProxy ?? (this.dskTiles?.tiles.group.visible ? this.dskProxy : null);
+  }
 
   /** Visible authoritative meshes, including the active TimeSwitched entry. */
   getDskMeshes(): THREE.Mesh[] {
@@ -654,6 +664,40 @@ export class BodyMesh extends THREE.Object3D {
     this.deferredDsk = { url, source, provider };
   }
 
+  /** Prefetch a small, self-contained GLB in metres with the glTF Y-up convention. */
+  async loadDskProxy(url: string): Promise<void> {
+    // Match the relief's color even while the small proxy is in flight.
+    (this.mesh.material as THREE.MeshPhongMaterial).color.set(this.dskColor({}));
+    try {
+      const proxy = await this.fetchModel('glb', url);
+      if (this.disposed) {
+        this.disposeModel(proxy);
+        return;
+      }
+      proxy.name = `${this.body.name} visual proxy`;
+      proxy.visible = false;
+      proxy.traverse(child => { if (isMesh(child)) child.userData.dskProxy = true; });
+      this.applyModelShaders(proxy);
+      this.dskProxy = proxy;
+      this.add(proxy);
+    } catch (error) {
+      if (!this.disposed) console.warn(`[Cosmolabe] Failed to load DSK visual proxy for ${this.body.name}:`, error);
+    }
+  }
+
+  private showDskFallback(show: boolean): void {
+    const proxy = this.dskProxy;
+    if (proxy) {
+      proxy.visible = show && this.attitudeAvailable;
+      if (this.attitudeAvailable) {
+        this.bodyToWorldQuaternion(proxy.quaternion).multiply(GLTF_TO_BODY_FIXED);
+        proxy.scale.setScalar(this.scaleFactor * 0.001);
+        proxy.updateWorldMatrix(true, true);
+      }
+    }
+    this.mesh.visible = show && !proxy?.visible;
+  }
+
   get hasViewDependentDsk(): boolean { return this.deferredDsk !== null || this.dskTileConfig !== null || this.staticDskCasters !== null; }
 
   get hasDskNavigationSurface(): boolean {
@@ -702,11 +746,13 @@ export class BodyMesh extends THREE.Object3D {
     return mesh && isMesh(mesh) && !Array.isArray(mesh.material) ? mesh.material : undefined;
   }
 
-  /** Selected visual plates for depth passes. Physical raycasts use getDskMeshes. */
+  /** Selected visual meshes for depth passes. Physical raycasts use getDskMeshes. */
   getDskDepthMeshes(): THREE.Mesh[] {
-    if (!this.visible || !this.dskTiles?.tiles.group.visible) return this.getDskMeshes();
+    const proxy = this.visibleDskProxy;
+    const group = this.visible && this.dskTiles?.tiles.group.visible ? this.dskTiles.tiles.group : proxy;
+    if (!group) return this.getDskMeshes();
     const meshes: THREE.Mesh[] = [];
-    this.dskTiles.tiles.group.traverseVisible(object => { if (isMesh(object)) meshes.push(object); });
+    group.traverseVisible(object => { if (isMesh(object)) meshes.push(object); });
     return meshes;
   }
 
@@ -730,6 +776,7 @@ export class BodyMesh extends THREE.Object3D {
       if (shadow && sun && inView && projectedRadius >= 12 && shadowMode !== 'off') {
         shadow.update(renderer, sun, this.staticDskCasters, shadowMode);
       } else shadow?.suspend();
+      if (this.dskProxy && !object) this.showDskFallback(true);
       return;
     }
     const material = this.dskDisplayMaterial;
@@ -768,12 +815,12 @@ export class BodyMesh extends THREE.Object3D {
             },
           } : undefined);
       } else shadow?.release();
-      if (!object) this.mesh.visible = !tiles.visible;
+      if (!object) this.showDskFallback(!tiles.visible);
       if (material) material.visible = !tiles.visible;
     } else {
       this.dskTiles?.suspend();
       this.dskSolarShadow?.suspend();
-      if (!object) this.mesh.visible = true;
+      if (!object) this.showDskFallback(true);
       if (material) material.visible = true;
     }
   }
@@ -819,11 +866,12 @@ export class BodyMesh extends THREE.Object3D {
     if (this.modelContainer) {
       const material = this.dskDisplayMaterial;
       if (material) this.dskTiles?.unbindCoarseMaterial(material);
+      this.mesh.quaternion.copy(this.modelContainer.quaternion);
       this.disposeModel(this.modelContainer);
       this.remove(this.modelContainer);
       this.modelContainer = null;
       this.modelLocalBox = null;
-      this.mesh.visible = true;
+      this.showDskFallback(true);
     }
     this.dskBaseMap?.release();
   }
@@ -1098,6 +1146,7 @@ export class BodyMesh extends THREE.Object3D {
 
     // Replace placeholder sphere with loaded model
     this.mesh.visible = false;
+    if (this.dskProxy) this.dskProxy.visible = false;
     this.modelContainer = object;
     this.add(object);
 
@@ -1116,6 +1165,7 @@ export class BodyMesh extends THREE.Object3D {
     object.traverse((child) => {
       if (!isMesh(child)) return;
       const dskSurface = child.userData.dskSurface === true;
+      const logDepth = dskSurface || child.userData.dskProxy === true;
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       for (const mat of mats) {
         const dskBaseMap = dskSurface && mat instanceof THREE.MeshStandardMaterial && mat.map && this.dskBaseMap;
@@ -1126,7 +1176,7 @@ export class BodyMesh extends THREE.Object3D {
           if (dskBaseMap) injectDskBaseMap(shader, dskBaseMap.opacity, dskBaseMap.nearest);
           cube?.applyDisplay(shader);
           solar?.inject(shader, DSK_KM_TO_METERS, this.staticDskCasters ? 0 : null);
-          if (!dskSurface) {
+          if (!logDepth) {
             shader.vertexShader = shader.vertexShader
               .replace('#include <logdepthbuf_pars_vertex>', '')
               .replace('#include <logdepthbuf_vertex>', '');
@@ -1138,7 +1188,7 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
         cube?.bindCoarseMaterial(mat);
         if (recompile) mat.needsUpdate = true;
       }
@@ -1156,6 +1206,7 @@ export class BodyMesh extends THREE.Object3D {
     if (uniforms === this.modelAtmosphere) return;
     this.modelAtmosphere = uniforms;
     if (this.modelContainer) this.applyModelShaders(this.modelContainer, true);
+    if (this.dskProxy) this.applyModelShaders(this.dskProxy, true);
   }
 
   /**
@@ -2898,6 +2949,7 @@ export class BodyMesh extends THREE.Object3D {
     }
     this.graticule?.dispose();
     if (this.modelContainer) this.disposeModel(this.modelContainer);
+    if (this.dskProxy) this.disposeModel(this.dskProxy);
   }
 
   private disposeModel(object: THREE.Object3D): void {

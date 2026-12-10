@@ -102,6 +102,188 @@ async function sample(page, name) {
   }, name);
 }
 
+async function proxySilhouettes(page, name) {
+  const images = await page.evaluate(async name => {
+    const threeUrl = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name))?.name;
+    const { Scene, Mesh, MeshBasicMaterial, WebGLRenderTarget } = await import(threeUrl);
+    const viewer = window.renderer, renderer = viewer.renderer, body = viewer.getBodyMesh(name);
+    const size = 320, scene = new Scene(), material = new MeshBasicMaterial({ color: 0xffffff });
+    const target = new WebGLRenderTarget(size, size);
+    const camera = viewer.camera.clone();
+    camera.aspect = 1;
+    camera.updateProjectionMatrix();
+    const color = renderer.getClearColor(material.color.clone()), alpha = renderer.getClearAlpha();
+    const previousTarget = renderer.getRenderTarget();
+    const buffer = new Uint8Array(size * size * 4);
+    const read = object => {
+      scene.clear();
+      object.updateWorldMatrix(true, true);
+      object.traverse(original => {
+        if (!original.isMesh) return;
+        const mesh = new Mesh(original.geometry, material);
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(original.matrixWorld);
+        scene.add(mesh);
+      });
+      renderer.clear();
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(target, 0, 0, size, size, buffer);
+      const mask = new Uint8Array(size * size);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        mask[y * size + x] = buffer[((size - 1 - y) * size + x) * 4 + 3];
+      }
+      return { size, mask: Array.from(mask) };
+    };
+    try {
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(0, 0);
+      const proxy = body.dskProxy;
+      // At this pose both objects use the actual renderer's body-fixed transform.
+      return [read(proxy), read(body.modelContainer)];
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      renderer.setClearColor(color, alpha);
+      target.dispose();
+      material.dispose();
+    }
+  }, name);
+  const [{ size, mask: proxy }, { mask: dsk }] = images;
+  let intersection = 0, union = 0;
+  for (let i = 0; i < proxy.length; i++) {
+    if (proxy[i] && dsk[i]) intersection++;
+    if (proxy[i] || dsk[i]) union++;
+  }
+  assert.ok(union > 2000 && intersection / union > 0.96, `${name} silhouette overlap ${intersection}/${union}`);
+  if (captures) {
+    const color = Buffer.alloc(proxy.length * 3);
+    for (let i = 0; i < proxy.length; i++) color.set([proxy[i], dsk[i], proxy[i]], i * 3);
+    await sharp(color, { raw: { width: size, height: size, channels: 3 } })
+      .png().toFile(join(captures, `${name.toLowerCase()}-proxy-silhouette.png`));
+  }
+  return intersection / union;
+}
+
+async function acceptDskProxies(page) {
+  const bodies = [
+    { name: 'Bennu', lon: 25.36, lat: -23.46, native: /bennu_g_.*\.bds\.gz$/ },
+    { name: 'Ryugu', lon: 92.5, lat: -8.3, native: /ryugu_shape_.*\.bds\.gz$/ },
+  ];
+  const requests = [];
+  page.on('request', request => requests.push(request.url()));
+  let releaseTiles;
+  const tilesReady = new Promise(resolve => { releaseTiles = resolve; });
+  await page.route(/(?:bennu-surface-v21|irregular-surface\/bennu\/[^/]+)\/tileset\.json$/, async route => {
+    await tilesReady;
+    await route.continue();
+  });
+  try {
+    await openScene(page);
+    await page.waitForFunction(() => ['Bennu', 'Ryugu'].every(name => window.renderer.getBodyMesh(name).dskProxy));
+    assert.equal(requests.filter(url => url.endsWith('-dsk-proxy.glb')).length, 2);
+    assert.equal(requests.filter(url => network.test(url)).length, 0, 'opening the scene fetches only the small proxies');
+    for (const { name, lon, lat, native } of bodies) {
+      const approach = async pixels => {
+        const range = await page.evaluate(({ name, pixels }) => {
+          const viewer = window.renderer;
+          const focalPx = viewer.renderer.domElement.clientHeight / (2 * Math.tan(viewer.camera.fov * Math.PI / 360));
+          return viewer.getBodyMesh(name).displayRadius * focalPx / pixels;
+        }, { name, pixels });
+        await pointAt(page, name, lon, lat, range);
+      };
+      const check = (representation, physical) => page.waitForFunction(({ name, representation, physical }) => {
+        const viewer = window.renderer, body = viewer.getBodyMesh(name);
+        viewer.renderFrame();
+        const shown = [body.mesh.visible && 'sphere', body.visibleDskProxy && 'proxy',
+          body.isModelVisible && body.dskDisplayMaterial?.visible && 'native',
+          body.dskTiles?.tiles.group.visible && 'tiles'].filter(Boolean);
+        if (shown.length !== 1) throw new Error(`${name} should draw one surface, got ${shown.join()}`);
+        if (shown[0] !== representation) return false;
+        const ray = { origin: { xKm: 0, yKm: 0, zKm: 1 }, direction: [0, 0, -1], nearKm: 0, farKm: 2 };
+        const hit = body.intersectDskRay(ray, { maxMeshErrorKm: 0.001 });
+        if (hit?.kind !== physical) return false;
+        if (physical === 'unavailable' && viewer.pickSurface(0, 0)?.bodyName === name) {
+          throw new Error('Visual geometry produced a scientific surface pick');
+        }
+        if (physical === 'unavailable' && viewer._discoverBodyMesh(0, 0) !== name) {
+          throw new Error('Proxy is missing from entity picking');
+        }
+        return true;
+      }, { name, representation, physical }, { polling: 100 }).catch(async error => {
+        const state = await page.evaluate(name => {
+          const viewer = window.renderer, body = viewer.getBodyMesh(name);
+          return { rangeKm: viewer.camera.position.distanceTo(body.position) / body.scaleFactor,
+            sphere: body.mesh.visible, proxy: !!body.visibleDskProxy, native: body.hasModel,
+            tiles: body.dskTiles?.tiles.group.visible, outsideSince: body.dskOutsideSince, now: performance.now() };
+        }, name);
+        throw new Error(`${name} expected ${representation}/${physical}: ${JSON.stringify(state)}`, { cause: error });
+      });
+      let releaseNative;
+      const nativeReady = new Promise(resolve => { releaseNative = resolve; });
+      let attempts = 0;
+      await page.route(native, async route => {
+        if (++attempts === 1) return route.fulfill({ status: 503 });
+        await nativeReady;
+        await route.continue();
+      });
+      try {
+        await approach(8);
+        await check('proxy', 'unavailable');
+        assert.equal(attempts, 0);
+        const retryAsset = page.waitForRequest(request => native.test(request.url()) && attempts === 1);
+        await approach(150);
+        await check('proxy', 'unavailable');
+        await retryAsset;
+        await capture(page, `${name.toLowerCase()}-proxy-cold`);
+        await approach(9); // Reverse below the request threshold, within residency hysteresis.
+        await check('proxy', 'unavailable');
+        await approach(150);
+        await check('proxy', 'unavailable');
+        assert.equal(attempts, 2);
+        releaseNative();
+        await check('native', 'hit');
+        const overlap = await proxySilhouettes(page, name);
+        await capture(page, `${name.toLowerCase()}-proxy-replacement`);
+        await approach(9);
+        await check('native', 'hit');
+        await approach(150);
+        await check('native', 'hit');
+        assert.equal(attempts, 2, 'a warm reversal retains the measured DSK');
+        await approach(4);
+        await check('proxy', 'unavailable');
+        if (name === 'Bennu') {
+          // The streamed visual cut can replace the proxy independently of the native DSK.
+          let resume;
+          const revisiting = new Promise(resolve => { resume = resolve; });
+          await page.unroute(native);
+          await page.route(native, async route => {
+            await revisiting;
+            await route.continue();
+          });
+          try {
+            releaseTiles();
+            await approach(150);
+            await check('tiles', 'unavailable');
+          } finally {
+            resume();
+          }
+          await check('tiles', 'hit');
+        } else {
+          await approach(150);
+          await check('native', 'hit');
+          assert.equal(attempts, 3);
+        }
+        assert.equal(requests.filter(url => url.endsWith(`/${name.toLowerCase()}-dsk-proxy.glb`)).length, 1);
+        console.log(name, { proxySilhouetteIoU: overlap, proxyRequests: 1, coldFailure: 503, warmReversal: 'resident', eviction: 'proxy' });
+      } finally {
+        releaseNative();
+        await page.unroute(native);
+      }
+    }
+  } finally {
+    releaseTiles();
+  }
+}
+
 async function ryuguBaseline(page) {
   await openScene(page);
   await pointAt(page, 'Ryugu', 92.5, -8.3, 1.8);
@@ -2817,6 +2999,9 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.env.ASTEROID_SHADOW === '1') {
     await solarShadowBennu(page);
+    assert.deepEqual(errors, []);
+  } else if (process.env.ASTEROID_PROXY === '1') {
+    await acceptDskProxies(page);
     assert.deepEqual(errors, []);
   } else if (process.env.ASTEROID_RYUGU === '1') {
     await ryuguBaseline(page);

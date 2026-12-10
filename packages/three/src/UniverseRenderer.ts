@@ -2604,7 +2604,7 @@ export class UniverseRenderer {
     const discs: Array<{ x: number; y: number; r: number }> = [];
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const distance = bm.position.distanceTo(this.camera.position);
       if (!(distance > 0)) continue;
       const r = bm.displayRadius * this.scaleFactor * focalLengthPx / distance;
@@ -2627,7 +2627,7 @@ export class UniverseRenderer {
     const point = new THREE.Vector3();
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const distance = bm.position.distanceTo(this.camera.position);
       if (!(distance > 0)) continue;
       const r = bm.displayRadius * this.scaleFactor * focalLengthPx / distance;
@@ -2645,7 +2645,7 @@ export class UniverseRenderer {
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     let opacity = 1;
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const dskHidden = bm.dskOccludes(this.camera.position, anchor);
       if (dskHidden !== null) {
         if (dskHidden) return 0;
@@ -4675,8 +4675,15 @@ export class UniverseRenderer {
           if (textureUrl) bm.configureDskBaseMap(textureUrl, body.geometryData.baseMapDetails as DskBaseMapDetails | undefined,
             refinement ? undefined : basemaps);
           if (refinement) bm.configureDskRefinement(refinement, basemaps);
-          if (body.geometryData.deferLoad === true && body.radii) bm.deferDsk(url, source, provider);
-          else this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
+          if (body.geometryData.deferLoad === true && body.radii) {
+            bm.deferDsk(url, source, provider);
+            const proxy = body.geometryData.visualProxy;
+            if (typeof proxy === 'string') {
+              const proxyUrl = this.options.modelResolver?.(proxy);
+              if (proxyUrl) void bm.loadDskProxy(proxyUrl);
+              else console.warn(`[Cosmolabe] DSK visual proxy did not resolve for ${body.name}: ${proxy}`);
+            }
+          } else this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
         }
       }
 
@@ -5570,6 +5577,8 @@ export class UniverseRenderer {
       if (bm.mesh.visible) {
         meshTargets.push(bm.mesh);
       } else {
+        const proxy = bm.dskProxyPickTarget;
+        if (proxy) meshTargets.push(proxy);
         meshTargets.push(...bm.getDskMeshes());
         const terrain = bm.terrainTileGroup;
         if (terrain && terrain.visible) {
@@ -5601,6 +5610,7 @@ export class UniverseRenderer {
       obj = obj.parent;
     }
     if (!bodyName) return null;
+    if (hits[0].object.userData.dskProxy) return { kind: 'entity', bodyName, via: 'mesh' };
     // A footprint drawn on that body at the hit point selects its observation
     // rather than the ground under it.
     return this._surfaceVisualAt(bodyName, hits[0].point) ?? { kind: 'entity', bodyName, via: 'mesh' };

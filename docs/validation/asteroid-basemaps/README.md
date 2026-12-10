@@ -426,6 +426,37 @@ catalogs with separate trajectories.
 [Shared asteroid catalog](../../../apps/viewer/test-catalogs/base/near-earth-asteroids.json),
 [Source URLs and digests](../../../scripts/data-hosting/sources/bennu-surface.json)
 
+### Distant shape proxies
+
+Deferred `Dsk` entries can set `visualProxy` to a self-contained GLB. The
+viewer prefetches it with the catalog and keeps it for that scene. The GLB
+uses Y-up metres relative to the DSK origin. The viewer restores the
+body-fixed axes and uses the same attitude as the mission shape.
+
+The proxy draws while the detailed surface is pending and returns after
+eviction. The native DSK still starts at a 12 CSS pixel projected radius and
+uses its existing 6-pixel eviction threshold and grace period. Bennu can
+also replace its proxy with a ready streamed cut before the native DSK
+arrives. The proxy supports entity selection. Surface picks, clearance and
+scientific intersections use their existing sources.
+
+| Body | Measured source simplified for the proxy | Triangles | GLB bytes | Gzip bytes | Silhouette overlap |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Bennu | OLA v20 DSK in `IAU_BENNU` | 1,096 | 21,148 | 18,188 | 98.90% |
+| Ryugu | Hayabusa2 SfM 200k DSK in `RYUGU_FIXED` | 1,094 | 21,104 | 18,150 | 98.85% |
+
+Overlap is intersection over union against each pinned DSK in a matched
+320 × 320 browser render at the test's representative viewing angle. The
+browser check also covers cold approach with an injected HTTP 503, a warm
+zoom reversal, eviction, and revisit. It checks that only one representation
+draws, only one proxy is fetched per body, and native queries stay unavailable
+until the DSK arrives. Set `ASTEROID_CAPTURE_DIR` to save the captures locally.
+
+```sh
+node scripts/build-asteroid-proxies.mjs
+ASTEROID_PROXY=1 CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+```
+
 ## Performance measurements
 
 Chromium with ANGLE Metal on Apple M4 Max, 1280 × 800 at DPR 1.

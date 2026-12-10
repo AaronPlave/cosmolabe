@@ -68,6 +68,7 @@
         "type": "Dsk",
         "radius": 0.5,
         "deferLoad": true,
+        "visualProxy": "../models/ryugu-dsk-proxy.glb",
         "source": "../kernels/near-earth-surfaces/ryugu_shape_sfm_200k_v20200815.bds.gz",
         "baseMap": "../textures/ryugu-normal-albedo.webp",
         "baseMapDetails": {
@@ -104,6 +105,7 @@
         "type": "Dsk",
         "radius": 0.3,
         "deferLoad": true,
+        "visualProxy": "../models/bennu-dsk-proxy.glb",
         "source": "../kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz",
         "surfaceBasemaps": {
           "default": "dsk-photography",
