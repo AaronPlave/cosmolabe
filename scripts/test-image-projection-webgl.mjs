@@ -302,6 +302,48 @@ try {
       }
       results.concave = { ...s, occludedInViewSampled: occludedInView, groups: geometry.groups.length, status: layer.status('bowl') };
       results.concavePng = canvas.toDataURL('image/png');
+
+      // ── 2b. The same shape as an imported art model, drawn the way UniverseRenderer draws models: layer 1,
+      // after a depth clear, standard depth with a tight near/far and no logarithmic-depth chunks. The drape
+      // must be drawn in that pass (renderModels); drawn in the main pass, the model would paint over it.
+      const modelMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
+      modelMaterial.onBeforeCompile = (shader) => {
+        for (const k of ['vertexShader', 'fragmentShader']) {
+          shader[k] = shader[k].replace('#include <logdepthbuf_pars_vertex>', '').replace('#include <logdepthbuf_vertex>', '')
+            .replace('#include <logdepthbuf_pars_fragment>', '').replace('#include <logdepthbuf_fragment>', '');
+        }
+      };
+      modelMaterial.customProgramCacheKey = () => 'test-model-nologdepth';
+      body.root.traverse(o => { if (o.isMesh) { o.layers.set(1); o.material = modelMaterial; } });
+      const modelFrame = (modelPass) => {
+        renderer.setRenderTarget(null);
+        renderer.setClearColor(0x000000, 0);
+        renderer.clear(true, true, true);
+        cam.layers.set(0);
+        renderer.render(scene, cam);
+        layer.begin();
+        layer.render(renderer, cam, [body]);
+        const [near, far] = [cam.near, cam.far];
+        cam.near = 1e-6; cam.far = 1e-3; cam.updateProjectionMatrix();
+        cam.layers.set(1);
+        renderer.clearDepth();
+        renderer.render(scene, cam);
+        if (modelPass) layer.renderModels(renderer, cam);
+        cam.near = near; cam.far = far; cam.updateProjectionMatrix();
+        cam.layers.enableAll();
+        layer.end();
+        const out = new Uint8Array(SIZE * SIZE * 4);
+        gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, out);
+        return out;
+      };
+      const pxModel = modelFrame(true);
+      const sm = score(pxModel, body, cam, projection, (o, d) => cast(o, d), visible, 2);
+      const statusModel = layer.status('bowl');
+      let controlDrawn = 0;
+      const pxControl = modelFrame(false);
+      for (let i = 0; i < SIZE * SIZE; i++) if (pxControl[4 * i + 2] > 128) controlDrawn++;
+      results.concaveModel = { ...sm, display: statusModel.display, controlDrawnWithoutModelPass: controlDrawn };
+      results.concaveModelPng = canvas.toDataURL('image/png');
       layer.dispose();
     }
 
@@ -683,7 +725,29 @@ try {
         fairness.push(frame(fair, [A, B]).displays);
       }
       fair.dispose();
-      results.revision = { ...revision, fairness };
+
+      // More site overlays in the acquisition view than one map composites: suppressed, not half-occluded.
+      const crowded = new ObservationProjectionLayer(SCALE, { maxDepthSize: 256 });
+      crowded.add({ projection: make('crowd', 'ALPHA', 0), image: { kind: 'image', image: codedImage() } });
+      await flush();
+      const overlays = [];
+      for (let k = 0; k < 5; k++) {
+        const tiles = new THREE.Group();
+        tiles.matrixAutoUpdate = false;
+        tiles.matrix.makeScale(0.001, 0.001, 0.001).setPosition(R, (k - 2) * 50, 0);
+        const group = new THREE.Group();
+        group.add(tiles);
+        overlays.push({ group, tiles: { group: tiles }, coverage: { min: [-1000, -1000, -1000], max: [1000, 1000, 1000] } });
+      }
+      A.getSurfaceOverlays = () => overlays;
+      const five = frame(crowded, [A]);
+      const fiveStatus = crowded.status('crowd');
+      A.getSurfaceOverlays = () => overlays.slice(0, 4);
+      frame(crowded, [A]);
+      const four = frame(crowded, [A]);
+      A.getSurfaceOverlays = () => [];
+      crowded.dispose();
+      results.revision = { ...revision, fairness, crowded: { five: five.displays, fiveOcclusion: fiveStatus.occlusion, four: four.displays } };
     }
 
     console.info('[section] 8. Cost');
@@ -733,8 +797,8 @@ try {
   }, sections);
 
   const write = async (name, dataUrl) => writeFile(`${output}/${name}`, Buffer.from(dataUrl.split(',')[1], 'base64'));
-  for (const name of ['globe', 'concave', 'site', 'ridge']) if (result[`${name}Png`]) await write(`${name}.png`, result[`${name}Png`]);
-  delete result.globePng; delete result.concavePng; delete result.sitePng; delete result.ridgePng;
+  for (const name of ['globe', 'concave', 'concaveModel', 'site', 'ridge']) if (result[`${name}Png`]) await write(`${name}.png`, result[`${name}Png`]);
+  delete result.globePng; delete result.concavePng; delete result.concaveModelPng; delete result.sitePng; delete result.ridgePng;
   await writeFile(`${output}/results.json`, JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result, null, 2));
 
@@ -759,6 +823,14 @@ try {
   assert.ok(concave.falseImage <= 0.003 * concave.checked, `concave: image on occluded ground (${concave.falseImage})`);
   assert.ok(concave.missingImage <= 0.003 * concave.checked, `concave: gaps on visible ground (${concave.missingImage})`);
   assert.ok(concave.registrationPx.p95 < 1.5, `concave registration p95 ${concave.registrationPx.p95} px`);
+  // 2b. Imported art model (layer-1 model pass)
+  const { concaveModel } = result;
+  assert.equal(concaveModel.display, 'drawn', 'an art model is draped in the model pass');
+  assert.ok(concaveModel.projected > 1000, `model pass: a substantial draped area (${concaveModel.projected}, every 2nd px)`);
+  assert.ok(concaveModel.falseImage <= 0.003 * concaveModel.checked, `model pass: image on occluded ground (${concaveModel.falseImage})`);
+  assert.ok(concaveModel.missingImage <= 0.003 * concaveModel.checked, `model pass: gaps on visible ground (${concaveModel.missingImage})`);
+  assert.ok(concaveModel.registrationPx.p95 < 1.5, `model pass registration p95 ${concaveModel.registrationPx.p95} px`);
+  assert.ok(concaveModel.controlDrawnWithoutModelPass < 50, `control: nothing drawn under the model without its pass (${concaveModel.controlDrawnWithoutModelPass})`);
   assert.equal(concave.groups, 2);
   }
   if (ran('4')) {
@@ -816,6 +888,7 @@ try {
   assert.deepEqual(revision.reverted, { displays: ['drawn', 'drawn'], depthRenders: 1 }, 'a map whose surface came back is current again');
   assert.ok(revision.fairness.slice(0, 2).some(d => d[1] === 'drawn'), `BETA refreshed despite ALPHA's continuous changes: ${JSON.stringify(revision.fairness)}`);
   assert.ok(revision.fairness.filter(d => d[0] === 'drawn').length >= 2, 'ALPHA keeps making progress too');
+  assert.deepEqual(revision.crowded, { five: ['unsupported-surface'], fiveOcclusion: 'unsupported', four: ['drawn'] }, 'beyond four sites the projection is suppressed');
   }
   console.log(`\nimage projection WebGL acceptance passed${sections ? ` (sections ${sections.join(', ')})` : ''} (${result.gpu}); output in ${output}`);
 } finally {

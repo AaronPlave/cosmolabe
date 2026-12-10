@@ -6,6 +6,7 @@
  */
 import type { ScriptObservationImageRequest, ScriptObservationProjection, ScriptSceneOptions, ViewerControl } from '@cosmolabe/control';
 import type { ObservationProjectionStatus, UniverseRenderer } from '@cosmolabe/three';
+import { observationProjectionId } from '@cosmolabe/core';
 import { getRenderer, sceneId } from './viewer-state.svelte';
 
 const guard = (opts?: ScriptSceneOptions): UniverseRenderer => {
@@ -26,20 +27,35 @@ function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObserv
 }
 
 export const observationProjectionControl: Pick<Required<ViewerControl>,
-  'listObservationProjections' | 'projectObservationImage' | 'setObservationProjection' | 'removeObservationProjection'> = {
+  'listObservationProjections' | 'listObservationImages' | 'showObservationImage' | 'projectObservationImage'
+  | 'setObservationProjection' | 'removeObservationProjection'> = {
   listObservationProjections: () => {
     const r = getRenderer();
     return r ? r.observationProjections.statuses().map(s => view(r, s)) : [];
   },
+  listObservationImages: () => {
+    const r = getRenderer();
+    if (!r) return [];
+    return r.listObservationImages().map(i => ({ ...i, projected: !!r.observationProjections.status(i.projectionId) }));
+  },
+  showObservationImage: (observation, recordId, opts) => {
+    const r = guard(opts);
+    const existing = r.observationProjections.status(observationProjectionId(observation, recordId));
+    if (existing) return view(r, existing);
+    if (!r.listObservationImages().some(i => i.observation === observation && i.recordId === recordId)) {
+      throw new Error(`Exposure ${recordId} of ${observation} declares no image product`);
+    }
+    return view(r, r.projectObservationImage({ observation, recordId }));
+  },
   projectObservationImage: (request: ScriptObservationImageRequest, opts) => {
     const r = guard(opts);
-    const { camera } = request;
+    const { camera, acquisition } = request;
     const status = r.projectObservationImage({
-      observation: request.observation, recordId: request.recordId, productId: request.productId,
-      image: { kind: 'url', url: new URL(request.imageUrl, document.baseURI).href },
-      camera: { kind: 'pinhole', widthPx: camera.widthPx, heightPx: camera.heightPx, focalLengthPx: camera.focalLengthPx,
+      observation: request.observation, recordId: request.recordId, productId: request.productId, provenance: request.provenance,
+      image: request.imageUrl === undefined ? undefined : { kind: 'url', url: new URL(request.imageUrl, document.baseURI).href },
+      camera: camera && { kind: 'pinhole', widthPx: camera.widthPx, heightPx: camera.heightPx, focalLengthPx: camera.focalLengthPx,
         principalPointPx: camera.principalPointPx, calibration: { source: camera.calibrationSource } },
-      observer: request.observer, instrumentFrame: request.instrumentFrame, cameraToInstrument: request.cameraToInstrument, abcorr: request.abcorr,
+      acquisition,
     });
     return view(r, status);
   },
@@ -54,10 +70,3 @@ export const observationProjectionControl: Pick<Required<ViewerControl>,
   },
   removeObservationProjection: (id, opts) => guard(opts).observationProjections.remove(id),
 };
-
-/** Developer action: drape a packaged recorded frame (`test-catalogs/observations/*.json`) on its record. */
-export async function projectPackagedObservationImage(sidecarUrl: string): Promise<ScriptObservationProjection> {
-  const base = new URL(sidecarUrl, document.baseURI);
-  const sidecar = await (await fetch(base)).json() as ScriptObservationImageRequest;
-  return observationProjectionControl.projectObservationImage({ ...sidecar, imageUrl: new URL(sidecar.imageUrl, new URL('..', base)).href });
-}

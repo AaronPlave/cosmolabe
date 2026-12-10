@@ -97,6 +97,20 @@ describe('Cosmographia observations', () => {
     expect(() => observationFromCosmographia('Obs', '', geometry, parseNumber)).toThrow(/`center`/);
   });
 
+  it('reads an exposure\'s declared image product and refuses an incomplete one', () => {
+    const camera = { widthPx: 1024, heightPx: 1024, focalLengthPx: [166953, 166953], principalPointPx: [512, 512], calibrationSource: 'IK' };
+    const image = { url: 'f.png', productId: 'N1', camera, acquisition: { source: 'spice', observer: 'CASSINI', instrumentFrame: 'CASSINI_ISS_NAC', cameraToInstrument: [0, 0, 0, 1], abcorr: 'LT+S' } };
+    const obs = observationFromCosmographia('Obs', 'Titan', { sensor: 'S', groups: [{ startTime: 1, endTime: 2, recordId: 'r', image }] }, parseNumber);
+    expect(obs.groups[0]!.image).toEqual({ ...image, camera: { ...camera } });
+    const bad = (img: Record<string, unknown>) => () => observationFromCosmographia('Obs', 'Titan', { sensor: 'S', groups: [{ startTime: 1, endTime: 2, image: { ...image, ...img } }] }, parseNumber);
+    expect(bad({ url: '' })).toThrow(/groups\[0\]\.image\.url/);
+    expect(bad({ camera: { ...camera, focalLengthPx: [0, 1] } })).toThrow(/image\.camera/);
+    expect(bad({ acquisition: { source: 'guess' } })).toThrow(/acquisition\.source/);
+    expect(bad({ acquisition: { source: 'explicit', positionKm: [1, 2, 3], cameraToTarget: [1, 1, 0, 0] } })).toThrow(/unit cameraToTarget/);
+    expect(bad({ acquisition: { source: 'mission-state', observer: 'D' } })).toThrow(/mission-state/);
+    expect(bad({ provenance: 'maybe' })).toThrow(/provenance/);
+  });
+
   it('takes a given footprint through the same item (cosmolabe extension)', () => {
     const ring = [[10, -88], [11, -88], [11, -89]];
     const obs = observationFromCosmographia(

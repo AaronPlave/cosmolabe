@@ -22,14 +22,14 @@ import {
   catalogTimeParser,
   catalogObjectRole,
   observationFromSensorActive,
-  imageProjectionForObservation,
   observationExposure,
   observationShutterEt,
   observationSpan,
-  resolveSpiceAcquisitionPose,
-  type AcquisitionCorrection,
+  resolveObservationImageProjection,
+  observationProjectionId,
+  type AcquisitionProvenance,
+  type ObservationAcquisitionGeometry,
   type PinholeCamera,
-  type Quaternion,
   type Observation,
   type Universe,
   type Body,
@@ -252,6 +252,26 @@ export function selectEventTrajectoryBody(candidates: readonly Body[], primary?:
     if (b.name === primary) return 1;
     return 0;
   })[0];
+}
+
+/** `UniverseRenderer.projectObservationImage`: a record's exposure, plus anything its data does not declare. */
+export interface ObservationImageProjectionRequest {
+  readonly observation: string;
+  readonly recordId: string;
+  /** Default: the exposure's declared image URL. */
+  readonly image?: ProjectionImageSource;
+  /** Default: the declared calibrated camera. */
+  readonly camera?: PinholeCamera;
+  /** Default: the declared acquisition geometry. */
+  readonly acquisition?: ObservationAcquisitionGeometry;
+  readonly productId?: string;
+  /** Default: the declared provenance, else `observed` for a recorded exposure; required otherwise. */
+  readonly provenance?: AcquisitionProvenance;
+  readonly visible?: boolean;
+  readonly opacity?: number;
+  readonly pinned?: boolean;
+  /** Default: the record's span. `null`: always (no window). */
+  readonly display?: { startEt?: number; endEt?: number } | null;
 }
 
 /**
@@ -897,40 +917,54 @@ export class UniverseRenderer {
   }
 
   /**
-   * Project one recorded exposure of an observation (#28) record onto its
-   * target (#150). The record supplies identity, target, shutter epoch and
-   * provenance; the host supplies the pixels and the calibrated camera, and
-   * names the observer and instrument frame SPICE resolves the frozen pose
-   * from at the shutter epoch. Shown, by default, while the simulation clock
-   * is inside the record's span. Returns the projection's status; throws when
-   * the record, exposure or geometry is not there.
+   * Project one exposure of an observation record (#28) at its acquisition-time pose (#150).
+   * Identity, target, shutter epoch and default display window come from the record; the image,
+   * calibrated camera and acquisition geometry come from the exposure's declared `image` product
+   * unless the request supplies them. The geometry is one of SPICE (observer + instrument frame),
+   * MissionState (observer entity + camera mounting) or an explicit resolved pose — no kernels or
+   * synthetic spacecraft are needed for the latter two. Throws when the geometry cannot be resolved.
    */
-  projectObservationImage(request: {
-    observation: string; recordId: string; image: ProjectionImageSource; camera: PinholeCamera;
-    observer: string; instrumentFrame: string; cameraToInstrument?: Quaternion; abcorr?: AcquisitionCorrection;
-    productId?: string; visible?: boolean; opacity?: number; pinned?: boolean; display?: { startEt?: number; endEt?: number } | null;
-  }): ObservationProjectionStatus {
+  projectObservationImage(request: ObservationImageProjectionRequest): ObservationProjectionStatus {
     const observation = this.getObservation(request.observation);
     if (!observation) throw new Error(`No observation "${request.observation}" in the scene`);
     const group = observationExposure(observation, request.recordId);
-    const spice = this.universe.spiceInstance;
-    if (!spice) throw new Error('Projecting an observation by its record needs SPICE for the acquisition pose');
-    const target = this.bodyMeshes.get(observation.target);
-    const fixref = target?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
-    if (!fixref) throw new Error(`No body-fixed frame for ${observation.target}`);
-    const resolved = resolveSpiceAcquisitionPose(spice, {
-      observer: request.observer, target: observation.target.toUpperCase(), fixref, instrumentFrame: request.instrumentFrame,
-      et: observationShutterEt(group), abcorr: request.abcorr ?? 'LT+S', cameraToInstrument: request.cameraToInstrument,
-    });
-    if (resolved.status !== 'resolved') throw new Error(`${resolved.reason}: ${resolved.message}`);
-    const projection = imageProjectionForObservation({
-      observation, recordId: request.recordId, camera: request.camera, productId: request.productId,
-      pose: { ...resolved.pose, target: observation.target },
-    });
+    const declared = group.image;
+    const image: ProjectionImageSource | undefined = request.image
+      ?? (declared ? { kind: 'url', url: this.resolveObservationImageUrl(declared.url) } : undefined);
+    if (!image) throw new Error(`Exposure ${request.recordId} of "${observation.name}" declares no image product; supply its image`);
+    const frame = this.bodyMeshes.get(observation.target)?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
+    if (!frame) throw new Error(`No body-fixed frame for ${observation.target}`);
+    const projection = resolveObservationImageProjection({
+      observation, recordId: request.recordId, frame, camera: request.camera, acquisition: request.acquisition,
+      productId: request.productId, provenance: request.provenance,
+    }, { spice: this.universe.spiceInstance, universe: this.universe });
     return this.observationProjections.replace({
-      projection, image: request.image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
+      projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
       display: request.display === null ? undefined : request.display ?? observationSpan(observation),
     });
+  }
+
+  /** Every exposure in the scene whose record declares an image product, and its projection id. */
+  listObservationImages(): { observation: string; recordId: string; target: string; productId: string | null;
+    provenance: 'observed' | 'planned' | 'simulated' | null; acquisition: 'spice' | 'mission-state' | 'explicit'; exposureEt: number; projectionId: string }[] {
+    const out: ReturnType<UniverseRenderer['listObservationImages']> = [];
+    for (const name of new Set([...this._customVisuals.keys(), ...this._sensorObservations.keys()])) {
+      const observation = this.getObservation(name);
+      if (!observation) continue;
+      for (const g of observation.groups) {
+        if (!g.image || !g.recordId) continue;
+        out.push({
+          observation: observation.name, recordId: g.recordId, target: observation.target, productId: g.image.productId ?? null,
+          provenance: g.image.provenance ?? (g.exposureEt !== undefined ? 'observed' as const : null),
+          acquisition: g.image.acquisition.source, exposureEt: observationShutterEt(g), projectionId: observationProjectionId(observation.name, g.recordId),
+        });
+      }
+    }
+    return out;
+  }
+
+  private resolveObservationImageUrl(url: string): string {
+    return this.options.textureResolver?.(url) ?? this.options.modelResolver?.(url) ?? url;
   }
 
   describeObservation(name: string): ObservationSelection | null {
@@ -1751,7 +1785,6 @@ export class UniverseRenderer {
     }
 
     this.surfaceRasters.end();
-    this.observationProjections.end();
     this.geographicVectors.end();
     const vectorText = geographicStatusText(this.geographicVectors.diagnostics.length);
     if (this.geographicStatus.textContent !== vectorText) {
@@ -1812,6 +1845,8 @@ export class UniverseRenderer {
       this.renderer.clearDepth();
       this.renderer.render(this.modelSurfaceDepth.scene, this.camera);
       this.renderer.render(this.scene, this.camera);
+      // Observation drapes on art models share this pass's depth convention and near/far.
+      this.observationProjections.renderModels(this.renderer, this.camera);
 
       // Restore camera
       this.camera.near = savedNear;
@@ -1819,6 +1854,8 @@ export class UniverseRenderer {
       this.camera.updateProjectionMatrix();
     }
 
+    // After the model pass, which may drape art models.
+    this.observationProjections.end();
     this.camera.layers.enableAll();
     // Dedicated annotation pass after terrain and models. Measurements never draw
     // in the main/model passes; instrument/PiP composition stays above this pass.

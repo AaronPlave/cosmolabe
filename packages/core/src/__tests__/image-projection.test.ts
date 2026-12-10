@@ -16,7 +16,7 @@ import { furnishKernels } from './_harness/kernels.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import {
   createImageProjection, controlPointResiduals, lookAtCameraToTarget, pixelRayInTarget, pixelToCameraDirection,
-  projectTargetPoint, resolveMissionStateAcquisitionPose, resolveSpiceAcquisitionPose, ImageProjectionError,
+  projectTargetPoint, resolveMissionStateAcquisitionPose, resolveSpiceAcquisitionPose, ImageProjectionError, resolveObservationImageProjection,
   quatMultiply, imageProjectionForObservation, observationSpan, type ImageProjectionInput, type PinholeCamera, type AcquisitionPose,
   type Observation,
 } from '../observations/index.js';
@@ -284,10 +284,65 @@ describe('projection of an observation (#28) record', () => {
 
   it('refuses a pose that describes a different acquisition than its record', () => {
     expect(() => imageProjectionForObservation({ observation, recordId: 'nope', camera: CAMERA, pose: pose(123) })).toThrow(/no exposure/);
-    expect(() => imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(200) })).toThrow(/outside exposure/);
+    expect(() => imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(200) })).toThrow(/shutter epoch/);
+    // Inside the group's window but not its recorded shutter time: still a different acquisition.
+    expect(() => imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(130) })).toThrow(/shutter epoch/);
+    expect(imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(123.0005) }).pose.acquisitionEt).toBe(123.0005);
+    // Without a recorded shutter time the window still applies.
+    expect(() => imageProjectionForObservation({ observation, recordId: 'planned-1', camera: CAMERA, pose: pose(520), provenance: 'planned' })).toThrow(/outside exposure/);
     expect(() => imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(123, 'ENCELADUS') })).toThrow(/target/);
     // Not a recorded exposure: provenance must be stated, never assumed observed.
     expect(() => imageProjectionForObservation({ observation, recordId: 'planned-1', camera: CAMERA, pose: pose(505) })).toThrow(/provenance/);
     expect(imageProjectionForObservation({ observation, recordId: 'planned-1', camera: CAMERA, pose: pose(505), provenance: 'planned' }).provenance).toBe('planned');
+  });
+});
+
+describe('record-associated projection from declared or supplied acquisition geometry', () => {
+  const camera = { widthPx: 512, heightPx: 512, focalLengthPx: [700, 700] as [number, number], principalPointPx: [256, 256] as [number, number], calibrationSource: 'synthetic' };
+  const explicit = { source: 'explicit' as const, positionKm: [400, 0, 0] as const, cameraToTarget: [0.5, -0.5, -0.5, 0.5] as const };
+  const observation: Observation = {
+    name: 'Sim → Phoebe', target: 'Phoebe', coverage: { kind: 'disk', subObsLatLon: [0, 0], distanceKm: 400 },
+    groups: [
+      { startEt: 0, endEt: 120, obsRate: 0, recordId: 'sim-1', image: { url: 'a.png', productId: 'sim-1-img', camera, acquisition: explicit, provenance: 'simulated' } },
+      { startEt: 200, endEt: 260, obsRate: 0, recordId: 'drone-1', exposureEt: 230,
+        image: { url: 'b.png', camera, acquisition: { source: 'mission-state', observer: 'DRONE', cameraToObserver: [1, 0, 0, 0] } } },
+      { startEt: 300, endEt: 310, obsRate: 0, recordId: 'nac-1', exposureEt: 305,
+        image: { url: 'c.png', camera, acquisition: { source: 'spice', observer: 'CASSINI', instrumentFrame: 'CASSINI_ISS_NAC' } } },
+      { startEt: 400, endEt: 410, obsRate: 0, recordId: 'bare' },
+    ],
+  };
+
+  it('resolves an explicit pose from the record alone, at the record epoch, with no SPICE', () => {
+    const p = resolveObservationImageProjection({ observation, recordId: 'sim-1', frame: 'IAU_PHOEBE' }, {});
+    expect(p).toMatchObject({ id: 'Sim → Phoebe#sim-1', productId: 'sim-1-img', provenance: 'simulated', camera: { focalLengthPx: [700, 700] } });
+    expect(p.pose).toMatchObject({ target: 'Phoebe', frame: 'IAU_PHOEBE', acquisitionEt: 60, source: 'explicit', correction: 'NONE', positionKm: [400, 0, 0] });
+    // Boresight (+Z) looks back at the body centre.
+    const z = mat3Vec(quatToMat3(p.pose.cameraToTarget), [0, 0, 1]);
+    expect(z[0]).toBeCloseTo(-1, 12);
+  });
+
+  it('resolves a MissionState acquisition at the recorded shutter epoch, observed by default', () => {
+    const calls: { body: string; et: number; frame?: string }[] = [];
+    const universe = { stateIn: (body: string, et: number, o: { frame?: string }) => {
+      calls.push({ body, et, frame: o.frame });
+      return { position: [0, 0, 500] as Vec3, attitude: [1, 0, 0, 0] as [number, number, number, number], availability: { position: { available: true }, attitude: { available: true } } };
+    } };
+    const p = resolveObservationImageProjection({ observation, recordId: 'drone-1', frame: 'IAU_PHOEBE' }, { universe });
+    expect(calls).toEqual([{ body: 'DRONE', et: 230, frame: 'IAU_PHOEBE' }]);
+    expect(p).toMatchObject({ provenance: 'observed', pose: { source: 'mission-state', acquisitionEt: 230, positionKm: [0, 0, 500] } });
+    // Unavailable state is an error, never a substituted pose.
+    const none = { stateIn: () => ({ position: null, attitude: null, availability: { position: { available: false, message: 'no telemetry' } } }) };
+    expect(() => resolveObservationImageProjection({ observation, recordId: 'drone-1', frame: 'IAU_PHOEBE' }, { universe: none })).toThrow(/no telemetry/);
+  });
+
+  it('refuses a SPICE acquisition without an engine instead of fabricating one', () => {
+    expect(() => resolveObservationImageProjection({ observation, recordId: 'nac-1', frame: 'IAU_PHOEBE' }, { universe: null })).toThrow(/no SPICE engine/);
+  });
+
+  it('takes supplied geometry for an exposure that declares none, and still needs its provenance', () => {
+    const req = { observation, recordId: 'bare', frame: 'IAU_PHOEBE', camera: CAMERA, acquisition: explicit };
+    expect(() => resolveObservationImageProjection({ observation, recordId: 'bare', frame: 'IAU_PHOEBE' }, {})).toThrow(/declares no image product/);
+    expect(() => resolveObservationImageProjection(req, {})).toThrow(/provenance/);
+    expect(resolveObservationImageProjection({ ...req, provenance: 'planned' }, {})).toMatchObject({ provenance: 'planned', pose: { acquisitionEt: 405 } });
   });
 });

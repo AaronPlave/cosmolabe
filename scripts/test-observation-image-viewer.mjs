@@ -2,9 +2,9 @@
 /**
  * A real recorded frame in the real viewer (#150): Cassini ISS NAC
  * N1467453843_2 draped on Titan through the observation (#28) record
- * `ISS_000TI_SPOLEB001_PRIME (ISS NAC → Titan)` / `co-iss-n1467453843`, via
- * ViewerControl (`window.cosmo`) — the same path as the command palette's
- * "Drape recorded image N1467453843 on Titan".
+ * `ISS_000TI_SPOLEB001_PRIME (ISS NAC → Titan)` / `co-iss-n1467453843`, from
+ * the `image` block that record declares in the catalog, via ViewerControl
+ * (`window.cosmo.showObservationImage`) — the path the data-driven palette action takes.
  *
  *   CL_VIEWER_URL=http://localhost:5173 node scripts/test-observation-image-viewer.mjs
  *   (start the viewer first: npm --workspace apps/viewer run dev; Cassini kernels from scripts/fetch-cassini-kernels.sh)
@@ -29,7 +29,8 @@ const output = process.env.CL_CAPTURE_DIR ?? '/tmp/observation-image-viewer';
 mkdirSync(output, { recursive: true });
 const hardware = process.env.CL_PROJECTION_GPU === 'hardware';
 const SIZE = 512; // capture viewport; the 1024² detector is compared at half resolution
-const sidecar = JSON.parse(readFileSync(new URL('../apps/viewer/test-catalogs/observations/N1467453843_2.json', import.meta.url), 'utf8'));
+// The exposure record whose catalog `image` block declares the frame: nothing else is passed to the viewer.
+const record = { observation: 'ISS_000TI_SPOLEB001_PRIME (ISS NAC → Titan)', recordId: 'co-iss-n1467453843', productId: 'N1467453843_2', exposureMidUtc: '2004-07-02T09:39:24.630Z' };
 const recorded = PNG.sync.read(readFileSync(new URL('../apps/viewer/test-catalogs/observations/N1467453843_2.png', import.meta.url)));
 
 const browser = await chromium.launch({
@@ -45,20 +46,24 @@ try {
   await page.waitForFunction(() => window.__cosmolabe?.assetsReady && window.cosmo, null, { timeout: 300000 });
   const save = (name, dataUrl) => writeFileSync(join(output, name), Buffer.from(dataUrl.split(',')[1], 'base64'));
 
-  // ── Project through the control API, exactly as the palette action does ──
-  const projected = await page.evaluate(async (sidecar) => {
+  // ── Project the record's declared image through the control API, as the palette action does ──
+  const projected = await page.evaluate(async (record) => {
     const r = window.renderer;
     r.timeController.pause();
-    window.__cosmolabe.seek(sidecar.exposureMidUtc);
-    const status = window.cosmo.projectObservationImage({ ...sidecar, imageUrl: new URL(`test-catalogs/${sidecar.imageUrl}`, document.baseURI).href });
+    window.__cosmolabe.seek(record.exposureMidUtc);
+    const declared = window.cosmo.listObservationImages();
+    const status = window.cosmo.showObservationImage(record.observation, record.recordId);
     for (let i = 0; i < 200 && window.cosmo.listObservationProjections()[0]?.state !== 'ready'; i++) await new Promise(res => setTimeout(res, 50));
-    return { status, list: window.cosmo.listObservationProjections() };
-  }, sidecar);
+    return { declared, status, list: window.cosmo.listObservationProjections() };
+  }, record);
+  console.log('declared:', JSON.stringify(projected.declared));
+  assert.deepEqual(projected.declared.map(d => [d.observation, d.recordId, d.acquisition, d.provenance, d.projected]),
+    [[record.observation, record.recordId, 'spice', 'observed', false]]);
   console.log('projected:', JSON.stringify(projected.list[0]));
   assert.equal(projected.list.length, 1);
-  assert.equal(projected.list[0].observation, sidecar.observation);
-  assert.equal(projected.list[0].recordId, sidecar.recordId);
-  assert.equal(projected.list[0].productId, sidecar.productId);
+  assert.equal(projected.list[0].observation, record.observation);
+  assert.equal(projected.list[0].recordId, record.recordId);
+  assert.equal(projected.list[0].productId, record.productId);
   assert.equal(projected.list[0].provenance, 'observed');
   assert.equal(projected.list[0].state, 'ready');
 
@@ -165,7 +170,7 @@ try {
   assert.ok(flipped < best.r - 0.2, 'the comparison distinguishes a turned frame');
 
   // ── 2. Context and control: catalog viewpoint, hide/show, display window, removal ──
-  const context = await page.evaluate(async (sidecar) => {
+  const context = await page.evaluate(async (record) => {
     const cosmo = window.cosmo, id = cosmo.listObservationProjections()[0].id;
     const out = {};
     const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(res => requestAnimationFrame(() => setTimeout(res, 25))); };
@@ -173,7 +178,7 @@ try {
     // seen in place on the globe at the exposure time.
     const r = window.renderer;
     r.timeController.pause();
-    window.__cosmolabe.seek(sidecar.exposureMidUtc);
+    window.__cosmolabe.seek(record.exposureMidUtc);
     r.setLabelsVisible(false);
     const p = r.observationProjections.residency.get(id).projection;
     const bm = r.bodyMeshes.get(p.pose.target);
@@ -200,12 +205,12 @@ try {
     window.__cosmolabe.seek('2004-07-03T09:39:24Z');
     window.__cosmolabe.capture();
     out.dayLater = cosmo.listObservationProjections()[0].display;
-    window.__cosmolabe.seek(sidecar.exposureMidUtc);
+    window.__cosmolabe.seek(record.exposureMidUtc);
     out.removed = cosmo.removeObservationProjection(id);
     out.after = cosmo.listObservationProjections().length;
     out.metrics = window.renderer.observationProjections.metrics;
     return out;
-  }, sidecar);
+  }, record);
   save('titan-context-with-image.png', context.withImage);
   save('titan-context-without-image.png', context.without);
   console.log('in context:', JSON.stringify(context.atViewpoint));

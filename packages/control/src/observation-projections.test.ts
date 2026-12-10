@@ -20,4 +20,19 @@ describe('observation image projections (#150) through the control API', () => {
     expect(host.projections).toHaveLength(0);
     tools.dispose();
   });
+
+  it('lists declared image products and projects one from its record alone, with its provenance and pose source', async () => {
+    const host = new FakeViewer();
+    const tools = createCapabilityTools(host, { allowAuthoring: true, confirmAuthoring: async () => true });
+    const task = tools.begin();
+    await task.call('describeCapabilities', { ids: ['observations.listObservationImages', 'observations.showObservationImage'] });
+    const listed = await task.call('invokeCapability', { id: 'observations.listObservationImages', input: {} });
+    expect(listed).toMatchObject({ ok: true, data: { items: [{ observation: 'Sim → Phoebe', recordId: 'sim-1', provenance: 'simulated', acquisition: 'explicit', projected: false }] } });
+    const shown = await task.call('invokeCapability', { id: 'observations.showObservationImage', input: { observation: 'Sim → Phoebe', recordId: 'sim-1' } });
+    expect(shown).toMatchObject({ ok: true, receipt: { verification: 'observed', status: 'completed' } });
+    expect(host.projections.find(p => p.id === 'Sim → Phoebe#sim-1')).toMatchObject({ provenance: 'simulated', poseSource: 'explicit', surface: 'mesh' });
+    const missing = await task.call('invokeCapability', { id: 'observations.showObservationImage', input: { observation: 'Sim → Phoebe', recordId: 'nope' } });
+    expect(missing).toMatchObject({ ok: false });
+    tools.dispose();
+  });
 });

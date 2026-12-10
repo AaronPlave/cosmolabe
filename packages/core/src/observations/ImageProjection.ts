@@ -38,7 +38,7 @@
 import type { AberrationCorrection, RotationMatrix, Vec3 } from '../spice-injection.js';
 import type { Quaternion } from '../rotations/RotationModel.js';
 import { mat3Mul, mat3ToQuat, mat3Transpose, mat3Vec, quatToMat3 } from '../frames/mat3.js';
-import { ObservationError, type Observation, type ObservationGroup } from './Observation.js';
+import { ObservationError, type Observation, type ObservationAcquisitionGeometry, type ObservationGroup, type ObservationImageCamera } from './Observation.js';
 
 /** A calibrated short-exposure pinhole camera. */
 export interface PinholeCamera {
@@ -488,13 +488,23 @@ export function observationExposure(observation: Observation, recordId: string):
   return group;
 }
 
+/** The pinhole camera an observation's declared image product describes. */
+export function observationImageCamera(c: ObservationImageCamera): PinholeCamera {
+  return { kind: 'pinhole', widthPx: c.widthPx, heightPx: c.heightPx, focalLengthPx: [c.focalLengthPx[0], c.focalLengthPx[1]],
+    principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]], calibration: { source: c.calibrationSource } };
+}
+
+/** How far (s) a pose epoch may differ from the record's shutter epoch or window. */
+export const OBSERVATION_EPOCH_TOLERANCE_S = 1e-3;
+
 /** Stable projection id for a record's exposure: `<observation>#<recordId>`. */
 export const observationProjectionId = (observation: string, recordId: string) => `${observation}#${recordId}`;
 
 /**
  * Build the projection of one exposure of an observation record. Identity,
  * target and epoch come from the record; the pose must agree with them (same
- * target, acquisition inside the exposure group's window, within 1 ms), so a
+ * target, acquisition at the recorded shutter epoch when there is one, else
+ * inside the exposure group's window, within 1 ms), so a
  * projection cannot silently describe a different acquisition than its record.
  */
 export function imageProjectionForObservation(request: ObservationImageRequest): ImageProjection {
@@ -503,8 +513,13 @@ export function imageProjectionForObservation(request: ObservationImageRequest):
   if (pose.target.toUpperCase() !== observation.target.toUpperCase()) {
     throw new ImageProjectionError(`Pose target ${pose.target} is not the record's target ${observation.target}`, 'invalid-geometry');
   }
-  const slack = 1e-3;
-  if (pose.acquisitionEt < group.startEt - slack || pose.acquisitionEt > group.endEt + slack) {
+  const slack = OBSERVATION_EPOCH_TOLERANCE_S;
+  if (group.exposureEt !== undefined) {
+    // A recorded shutter time is the acquisition: the pose must be that epoch, not merely inside the group.
+    if (Math.abs(pose.acquisitionEt - group.exposureEt) > slack) {
+      throw new ImageProjectionError(`Pose epoch ${pose.acquisitionEt} is not exposure ${recordId}'s recorded shutter epoch ${group.exposureEt} (±${slack} s)`, 'invalid-geometry');
+    }
+  } else if (pose.acquisitionEt < group.startEt - slack || pose.acquisitionEt > group.endEt + slack) {
     throw new ImageProjectionError(`Pose epoch ${pose.acquisitionEt} is outside exposure ${recordId} [${group.startEt}, ${group.endEt}]`, 'invalid-geometry');
   }
   const provenance = request.provenance ?? (group.exposureEt !== undefined ? 'observed' : undefined);
@@ -512,6 +527,72 @@ export function imageProjectionForObservation(request: ObservationImageRequest):
   return createImageProjection({
     id: observationProjectionId(observation.name, recordId), camera, pose, provenance,
     observation: observation.name, recordId, ...(request.productId ? { productId: request.productId } : {}),
+  });
+}
+
+/**
+ * A record-associated projection request: the exposure, plus whatever its data does not declare.
+ * Each of `camera`, `acquisition`, `productId` and `provenance` defaults to the exposure's declared
+ * image product (`ObservationGroup.image`).
+ */
+export interface ObservationAcquisitionRequest {
+  readonly observation: Observation;
+  readonly recordId: string;
+  readonly camera?: PinholeCamera;
+  readonly acquisition?: ObservationAcquisitionGeometry;
+  readonly productId?: string;
+  readonly provenance?: AcquisitionProvenance;
+  /** The target's body-fixed frame name (the pose's frame). */
+  readonly frame: string;
+}
+
+/** Where the pose of each acquisition source comes from. SPICE is needed only for a `spice` acquisition. */
+export interface ObservationAcquisitionSources {
+  readonly spice?: SpicePoseProvider | null;
+  readonly universe?: UniverseStateSource | null;
+}
+
+/**
+ * Resolve a record-associated projection from one of three acquisition sources, all at the record's
+ * shutter epoch: SPICE (observer + instrument frame, aberration-corrected), MissionState (an observer
+ * entity's own state and attitude composed with the camera mounting, geometric), or an explicit pose in
+ * the target's body-fixed frame. Nothing is fabricated: a SPICE acquisition without an engine, or an
+ * unavailable state, is an error, and a non-recorded exposure needs its provenance stated or declared.
+ */
+export function resolveObservationImageProjection(request: ObservationAcquisitionRequest, sources: ObservationAcquisitionSources): ImageProjection {
+  const { observation, recordId, frame } = request;
+  const group = observationExposure(observation, recordId);
+  const declared = group.image;
+  const camera = request.camera ?? (declared ? observationImageCamera(declared.camera) : undefined);
+  const acquisition = request.acquisition ?? declared?.acquisition;
+  if (!camera || !acquisition) {
+    throw new ImageProjectionError(`Exposure ${recordId} of "${observation.name}" declares no image product; give its camera and acquisition`, 'invalid-calibration');
+  }
+  const et = observationShutterEt(group);
+  let resolved: PoseResolution;
+  if (acquisition.source === 'spice') {
+    if (!sources.spice) throw new ImageProjectionError('This acquisition is resolved through SPICE, and no SPICE engine is loaded', 'invalid-geometry');
+    resolved = resolveSpiceAcquisitionPose(sources.spice, {
+      observer: acquisition.observer, target: observation.target.toUpperCase(), fixref: frame, instrumentFrame: acquisition.instrumentFrame,
+      et, abcorr: acquisition.abcorr ?? 'LT+S', cameraToInstrument: acquisition.cameraToInstrument && [...acquisition.cameraToInstrument] as Quaternion,
+    });
+  } else if (acquisition.source === 'mission-state') {
+    if (!sources.universe) throw new ImageProjectionError('This acquisition is resolved from mission state, and no state source is given', 'invalid-geometry');
+    resolved = resolveMissionStateAcquisitionPose(sources.universe, {
+      observer: acquisition.observer, target: observation.target, frame, et, cameraToObserver: [...acquisition.cameraToObserver] as Quaternion,
+    });
+  } else {
+    resolved = { status: 'resolved', pose: {
+      target: observation.target, frame, acquisitionEt: et, targetEpochEt: et,
+      positionKm: [...acquisition.positionKm] as Vec3, cameraToTarget: [...acquisition.cameraToTarget] as Quaternion,
+      correction: 'NONE', source: 'explicit',
+    } };
+  }
+  if (resolved.status !== 'resolved') throw new ImageProjectionError(`${resolved.reason}: ${resolved.message}`, 'invalid-geometry');
+  const productId = request.productId ?? declared?.productId;
+  return imageProjectionForObservation({
+    observation, recordId, camera, pose: { ...resolved.pose, target: observation.target },
+    ...(productId ? { productId } : {}), provenance: request.provenance ?? declared?.provenance,
   });
 }
 

@@ -8,13 +8,15 @@ to the body as the replay clock advances. This is the surface-draping path of
 footprints and instrument-view comparison (#28, #192–#194), from map imagery
 (#123, #136) and from scalar rasters (#285).
 
-Status: **first slice.** The projector is available on
+Status: **first slice, not a finished workflow.** The projector is available on
 `UniverseRenderer.observationProjections` for hosts and trusted plugins. A
-projection can be built from an existing #28 observation record
-(`imageProjectionForObservation`, `UniverseRenderer.projectObservationImage`),
-and `ViewerControl` lists, shows, hides and removes projections (see
-[Integration](#integration-with-28-and-107)). There is no catalog field and no
-archive product resolution (#408).
+projection is built from an existing #28 observation record: an exposure group
+can declare its image product in data (`image`, see
+[Declaring an image on a record](#declaring-an-image-on-a-record)), and
+`ViewerControl` lists declared images, projects one from its record, and shows,
+hides and removes projections (see [Integration](#integration-with-28-and-107)).
+There is no archive product resolution, and the command-palette entry is a
+generic stopgap until the observation browser (#408).
 
 ## What a projection is
 
@@ -63,6 +65,46 @@ get it, not a requirement.
 
 Missing ephemeris, frame or attitude data returns `{ status: 'unavailable', reason, message }`.
 The resolvers never substitute the present-day pose or predicted pointing.
+
+### Declaring an image on a record
+
+An observation group (#28, Cosmographia `Observations` geometry) can declare
+the image product of its exposure. Identity, target, shutter epoch and
+provenance stay the record's; the block adds only what the record cannot hold:
+
+```json
+{ "startTime": "…", "endTime": "…", "recordId": "co-iss-n1467453843", "exposureTime": "2004-07-02T09:39:24.630Z",
+  "image": {
+    "url": "observations/N1467453843_2.png",
+    "productId": "N1467453843_2",
+    "camera": { "widthPx": 1024, "heightPx": 1024, "focalLengthPx": [166953.3, 166953.3],
+                "principalPointPx": [512, 512], "calibrationSource": "cas_iss_v10.ti …" },
+    "acquisition": { "source": "spice", "observer": "CASSINI", "instrumentFrame": "CASSINI_ISS_NAC",
+                     "cameraToInstrument": [0, 0, 0, 1], "abcorr": "LT+S" },
+    "provenance": "observed",
+    "credit": "…"
+  } }
+```
+
+`acquisition` is one of:
+
+- `{ "source": "spice", observer, instrumentFrame, cameraToInstrument?, abcorr? }`;
+- `{ "source": "mission-state", observer, cameraToObserver }`: the observer
+  entity's own state and attitude in the Universe (SPICE or MissionState),
+  composed with the camera mounting, geometric;
+- `{ "source": "explicit", positionKm, cameraToTarget }`: a resolved pose in the
+  target's body-fixed frame.
+
+`url` is catalog-relative, like other catalog assets. `provenance` defaults to
+`observed` for a group with a recorded `exposureTime` and is required
+otherwise. Quaternions must be unit length.
+
+`resolveObservationImageProjection` (core) turns a record plus anything it does
+not declare into a projection, always at the record's shutter epoch: the
+recorded `exposureTime` when there is one, else the group midpoint. A pose
+must be at the recorded shutter epoch (±1 ms), not merely inside the group's
+window; a group without one keeps the window check. A SPICE acquisition with no
+SPICE engine, or unavailable mission state, is an error, never a fabricated pose.
 
 ## Registration convention
 
@@ -143,8 +185,10 @@ The status distinguishes the reasons a projection does not appear:
   `draw-budget` or `occlusion-pending` (its occlusion map is out of date and
   waits for the per-frame depth budget).
 - **`occlusion`:** `depth-map`, `resident-geometry` (streamed terrain or site
-  tiles), `pending`, or `unsupported` (more than four site overlays in view;
-  the image is not draped on them).
+  tiles), `pending`, or `unsupported`. With more than four site overlays in its
+  acquisition view, no depth map holds the true acquisition surface, so the
+  projection is not drawn at all (`display: 'unsupported-surface'`,
+  `occlusion: 'unsupported'`).
 - **Memory:** `imageBytes` (decoded, CPU), `textureBytes` and `depthBytes`
   (GPU, zero when the projection is not being drawn).
 
@@ -196,8 +240,15 @@ coverage box, plus the site tiles placed body-fixed. The main pass drapes the
 base surface and the overlay pass drapes the site tiles, both against that map.
 So a crater floor lying below the coarse globe is occluded by its own rim, not
 by the globe it replaces, and a site ridge hides base terrain beyond the site.
-Up to four site overlays per body are composited; beyond that the status says
-`unsupported` rather than drawing an unverified drape.
+Up to four site overlays per body are composited; beyond that the projection
+is suppressed (`unsupported-surface`) rather than draped on a surface its map
+does not describe.
+
+**Imported shape models.** Art models (an imported `Mesh` such as Phoebe's
+`.cmod`) are drawn after the surface pass, in the model pass, with standard
+depth and a tight near/far range. Their drape is drawn in that same pass, after
+the models, with a matching standard-depth material, so the model cannot paint
+over it. DSK shapes are drawn in the surface pass and drape there.
 
 **Geometry groups.** Only streamed terrain tiles treat later geometry groups
 as skirts or caps. DSK, model and site meshes drape and occlude with every
@@ -292,6 +343,7 @@ reprojected pixels. The Cassini registration table above comes from
 
 ![Cassini N1467453843 draped on Titan, seen from the acquisition camera, beside the recorded frame](images/observation-image-projection/cassini-titan-registration.png)
 ![The drape inside the ISS NAC footprint of the #28 observation layer](images/observation-image-projection/cassini-titan-context.png)
+![Simulated coded image on Phoebe's imported model: through the acquisition camera, obliquely, and hidden](images/observation-image-projection/phoebe-imported-model.png)
 ![Simulated acquisition on streamed Gale terrain, regional to very close](images/observation-image-projection/mars-gale-streamed-terrain.png)
 ![WebGL acceptance: site crater below the coarse globe, and a site ridge shadowing base globe](images/observation-image-projection/webgl-site-and-ridge.png)
 
@@ -313,6 +365,16 @@ reprojected pixels. The Cassini registration table above comes from
   the view and the projector share the pose. From a wider view, the drape sits
   inside the ISS NAC footprint drawn independently by the observation layer.
   Hide, show, display window and removal are checked through the control API.
+  Nothing but the record is passed: the frame, camera and SPICE acquisition
+  are the `image` block the record declares in `cassini-observations.json`.
+- **Imported shape model** (`npm run test:observation-image:imported-shape`).
+  The fixture catalog `observation-image-imported-shape.json` declares a
+  *simulated* coded checkerboard on a Phoebe observation record, with an
+  explicit body-fixed pose (no SPICE). Phoebe is an imported `.cmod` drawn in
+  the model pass. Seen through the acquisition camera, 100 % of 23,126 samples
+  land on their own checker cells (0 % for a one-cell shift), and the drape is
+  drawn from an oblique view too. Control: with the model-pass drape disabled,
+  the projection is not drawn and the check fails.
 - **Streamed Mars terrain** (`npm run test:observation-image:terrain`, Gale
   crater, quantized-mesh terrain plus WMTS imagery, network required). A
   simulated pinhole acquisition is frozen at a close viewpoint, then the view
@@ -352,16 +414,20 @@ Recommendations:
   - the id is `${observation}#${recordId}`;
   - provenance is `observed` only when the record has an exposure epoch.
 
-  `UniverseRenderer.projectObservationImage` resolves the SPICE pose at the
+  `UniverseRenderer.projectObservationImage` resolves the pose from the
+  declared or supplied acquisition (SPICE, mission state or explicit) at the
   shutter epoch, and the display window defaults to the record's span.
-  `ViewerControl` exposes `listObservationProjections`,
+  `ViewerControl` exposes `listObservationImages`, `showObservationImage`
+  (project a declared image from its record), `listObservationProjections`,
   `setObservationProjection` and `removeObservationProjection` to agents and
-  scripts. `projectObservationImage` is a trusted host operation: the host
-  vouches for the image URL and the calibrated camera. The command palette has
-  "Drape recorded image N1467453843 on Titan".
+  scripts. `projectObservationImage` is a trusted host operation for images the
+  data does not declare: the host vouches for the image URL, the calibrated
+  camera and the acquisition geometry. The command palette lists one generic
+  "Project … image … onto …" entry per declared image; there is no
+  mission-specific code.
 - **#408.** Archive product resolution (finding the product and its
-  calibration) belongs to the observation browser. It can call
-  `projectObservationImage` unchanged.
+  calibration) and the real UX belong to the observation browser. It can emit
+  the same `image` block, or call `projectObservationImage`, unchanged.
 - **#107 (Rosetta), #425/#426.** The projector already accepts DSK and mesh
   bodies (`surface: 'dsk' | 'mesh'`). A real calibrated Bennu (OCAMS) or Ryugu
   (ONC) acquisition is still to do: those PDS products are served by

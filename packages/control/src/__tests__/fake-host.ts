@@ -51,6 +51,25 @@ export class FakeViewer implements ViewerControl {
     display: 'drawn', surface: 'globe', occlusion: 'depth-map',
   }];
   listObservationProjections() { return this.projections.map(p => ({ ...p })); }
+  images: Omit<import('../contracts.js').ScriptObservationImage, 'projected'>[] = [{
+    observation: 'Sim → Phoebe', recordId: 'sim-1', target: 'Phoebe', productId: 'checker', provenance: 'simulated',
+    acquisition: 'explicit', exposureEt: 60, projectionId: 'Sim → Phoebe#sim-1',
+  }];
+  listObservationImages() { return this.images.map(i => ({ ...i, projected: this.projections.some(p => p.id === i.projectionId) })); }
+  showObservationImage(observation: string, recordId: string) {
+    this.log('showObservationImage', observation, recordId);
+    const i = this.images.find(d => d.observation === observation && d.recordId === recordId);
+    if (!i) throw new Error(`Exposure ${recordId} of ${observation} declares no image product`);
+    const existing = this.projections.find(p => p.id === i.projectionId);
+    if (existing) return { ...existing };
+    const p: import('../contracts.js').ScriptObservationProjection = {
+      id: i.projectionId, observation, recordId, productId: i.productId, target: i.target, acquisitionEt: i.exposureEt,
+      provenance: i.provenance ?? 'observed', correction: 'NONE', poseSource: i.acquisition, state: 'ready', reason: null, visible: true, opacity: 1,
+      pinned: false, display: 'drawn', surface: 'mesh', occlusion: 'depth-map',
+    };
+    this.projections.push(p);
+    return { ...p };
+  }
   setObservationProjection(id: string, patch: { visible?: boolean; opacity?: number }) {
     this.log('setObservationProjection', id, patch);
     const p = this.projections.find(q => q.id === id);

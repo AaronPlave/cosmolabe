@@ -600,6 +600,14 @@ export const VERB_LIST: readonly VerbSpec[] = [
     invoke: (host, a, signal) => host.restoreViewState!(data(a[0]), { signal }),
   },
   {
+    name: 'showObservationImage', category: 'Display', method: 'showObservationImage',
+    params: [{ name: 'observation', type: 'text' }, { name: 'recordId', type: 'text' }],
+    contract: { namespace: 'observations', writes: ['observations'], idempotent: true, observes: ['listObservationImages'],
+      expect: a => [state('listObservationImages', [], `[recordId=${s(a.recordId)}].projected`, true)] },
+    help: 'Project one exposure\'s declared image product (from listObservationImages) at its acquisition-time pose. Shown while the clock is inside its observation; never moves time or camera.',
+    invoke: (h, a) => h.showObservationImage!(str(a[0]), str(a[1])),
+  },
+  {
     name: 'setObservationProjection', category: 'Display', method: 'setObservationProjection',
     params: [{ name: 'id', type: 'text' }, { name: 'visible', type: 'boolean' }, { name: 'opacity', type: 'number', optional: true }],
     contract: { namespace: 'observations', writes: ['observations'], idempotent: true, observes: ['listObservationProjections'],

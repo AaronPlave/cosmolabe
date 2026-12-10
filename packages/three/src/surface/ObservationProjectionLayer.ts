@@ -98,7 +98,12 @@ export type ProjectionDisplay =
   | 'drawn' | 'hidden' | 'outside-display-window' | 'not-ready' | 'no-target-body'
   | 'frame-mismatch' | 'missing-surface' | 'outside-view' | 'draw-budget'
   /** In view, but its occlusion map is out of date and waits for the per-frame render budget. */
-  | 'occlusion-pending';
+  | 'occlusion-pending'
+  /**
+   * Not drawn: its acquisition view holds more site overlays than one occlusion map composites
+   * (`MAX_SITES`). Drawing the base surface alone could paint ground a site hides.
+   */
+  | 'unsupported-surface';
 
 export type ProjectionSurfaceKind = 'globe' | 'terrain' | 'dsk' | 'mesh';
 
@@ -122,8 +127,7 @@ export interface ObservationProjectionStatus {
    * `resident-geometry`: occlusion uses the streamed surface meshes resident
    * when the map was drawn (off-screen occluders may be coarse or absent).
    * `unsupported`: more site overlays in the acquisition view than the
-   * composite map handles; the base surface is draped against itself alone
-   * and the sites are not draped.
+   * composite map handles; nothing is drawn (`display: unsupported-surface`).
    */
   readonly occlusion: 'depth-map' | 'resident-geometry' | 'pending' | 'unsupported';
   /** Decoded image held by residency (CPU). */
@@ -177,6 +181,8 @@ interface Gpu {
   /** Frame of the last depth render, for least-recently-refreshed-first scheduling. */
   depthFrame: number;
   drape: THREE.ShaderMaterial;
+  /** The drape for the model pass: standard depth, sharing `drape`'s uniforms. Created on first use. */
+  drapeModel: THREE.ShaderMaterial | null;
   depthMaterial: THREE.ShaderMaterial;
 }
 
@@ -189,13 +195,13 @@ interface Item {
   gpu: Gpu;
   /** Passed this frame's precheck: may draw in either pass. */
   eligible: boolean;
+  /** Art-model triangles to drape in this frame's model pass, with the viewer anchor. */
+  modelDraws: { draws: Proxy[]; anchor: THREE.Vector3 } | null;
   lastDisplay: ProjectionDisplay;
   lastSurface: ProjectionSurfaceKind | null;
   occlusion: ObservationProjectionStatus['occlusion'];
   /** Its map matched this frame's acquisition surface (set in the main pass, read by the overlay pass). */
   mapCurrent: boolean;
-  /** Site overlays in its view are within what the composite map handles. */
-  sitesDrawable: boolean;
 }
 
 interface Proxy {
@@ -212,6 +218,11 @@ interface Proxy {
   groundOnly: boolean;
   /** Position-attribute version the bounds were computed at. */
   boundsVersion: number;
+  /**
+   * Art model (layer 1 only): the renderer draws it in its separate model pass, after a depth clear and
+   * with standard (not logarithmic) depth, so its drape must be drawn there too (`renderModels`).
+   */
+  modelPass: boolean;
 }
 
 /** An occluder in a depth render; `clip` drops its fragments inside site coverage boxes. */
@@ -222,7 +233,7 @@ interface Plan {
   item: Item;
   /** Viewer position in body-fixed km. */
   anchor: THREE.Vector3;
-  /** Base-surface meshes to drape in the main pass. */
+  /** Base-surface meshes to drape in the main pass (art models are deferred to `renderModels`). */
   inView: Proxy[];
   occluders: Occluder[];
   sites: Site[];
@@ -323,7 +334,7 @@ const DRAPE_FRAGMENT = /* glsl */`
     float alpha = color.a * projOpacity;
     if (alpha <= 0.0) discard;
     #include <logdepthbuf_fragment>
-    #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+    #if defined(USE_LOGARITHMIC_DEPTH_BUFFER) && !defined(PROJ_MODEL_PASS)
       gl_FragDepth = max(0.0, gl_FragDepth - 1.0 / 16777216.0);
     #endif
     gl_FragColor = vec4(color.rgb, alpha);
@@ -504,14 +515,15 @@ export class ObservationProjectionLayer {
         uniforms: drapeUniforms(), vertexShader: SURFACE_DRAPE_VERTEX, fragmentShader: DRAPE_FRAGMENT,
         transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
       }),
+      drapeModel: null,
       depthMaterial: new THREE.ShaderMaterial({
         uniforms: depthUniforms(), vertexShader: DEPTH_VERTEX, fragmentShader: DEPTH_FRAGMENT,
         side: THREE.DoubleSide, depthTest: true, depthWrite: true,
       }),
     };
     this.items.set(spec.projection.id, {
-      entry, visible, opacity, display, gpu, eligible: false, lastDisplay: 'not-ready', lastSurface: null, occlusion: 'pending',
-      mapCurrent: false, sitesDrawable: true,
+      entry, visible, opacity, display, gpu, eligible: false, modelDraws: null, lastDisplay: 'not-ready', lastSurface: null, occlusion: 'pending',
+      mapCurrent: false,
     });
     return this.status(spec.projection.id)!;
   }
@@ -524,6 +536,7 @@ export class ObservationProjectionLayer {
     this.residency.remove(id);
     this.freeGpu(item);
     item.gpu.drape.dispose();
+    item.gpu.drapeModel?.dispose();
     item.gpu.depthMaterial.dispose();
     if (!this.items.size) this.dropAllProxies();
     return true;
@@ -614,6 +627,8 @@ export class ObservationProjectionLayer {
       if (!overlays) {
         item.lastSurface = null;
         item.mapCurrent = false;
+        item.modelDraws = null;
+        if (item.occlusion === 'unsupported') item.occlusion = 'pending'; // re-decided this frame
         const blocked = this.precheck(item, byName);
         item.eligible = !blocked;
         item.lastDisplay = blocked ?? 'not-ready';
@@ -628,7 +643,29 @@ export class ObservationProjectionLayer {
     else this.renderMain(renderer, camera, wanted);
   }
 
+  /**
+   * Model pass: drape art models (imported shape models on layer 1) that the renderer draws after a
+   * depth clear with standard depth and its own near/far. Call with that pass's camera, after the
+   * models are drawn. Uses the map the main pass made current this frame.
+   */
+  renderModels(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    for (const item of this.items.values()) {
+      const pending = item.modelDraws;
+      item.modelDraws = null;
+      if (!pending || !item.mapCurrent || !this.usedThisFrame.has(item.entry.projection.id)) continue;
+      if (this.drawDrape(renderer, camera, item, pending.draws, pending.anchor, THREE.FrontSide, true)) {
+        item.lastDisplay = 'drawn';
+        this.drawnThisFrame.add(item.entry.projection.id);
+      }
+    }
+  }
+
   end(): void {
+    for (const item of this.items.values()) {
+      // Art models planned but no model pass ran (the renderer drew no models this frame).
+      if (item.modelDraws && item.lastDisplay === 'not-ready') item.lastDisplay = 'outside-view';
+      item.modelDraws = null;
+    }
     for (const [source, proxy] of this.proxies) if (!proxy.seen) this.dropProxy(source, proxy);
     for (const id of this.drawnThisFrame) this.residency.touch(id);
     // Not drawing it: free its GPU copy (re-uploaded when it draws again).
@@ -688,6 +725,8 @@ export class ObservationProjectionLayer {
         const mesh = object as THREE.Mesh;
         if (!isDrawable(mesh)) return;
         const proxy = this.proxyFor(mesh, groundOnly);
+        // Art models live on layer 1 only (BodyMesh); DSKs and every other surface share layer 0.
+        proxy.modelPass = !mesh.layers.isEnabled(0) && mesh.layers.isEnabled(1);
         proxy.localToBody.multiplyMatrices(toBody, mesh.matrixWorld);
         this.placeProxy(proxy);
         proxy.mesh.matrix.copy(mesh.matrixWorld);
@@ -770,14 +809,15 @@ export class ObservationProjectionLayer {
       const inView = draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4));
       const sitesInView = allSites.filter(s => sphereInView(p, s.sphere, bodyToCamera4));
       if (!inView.length && !sitesInView.length) { item.lastDisplay = 'outside-view'; continue; }
+      // Beyond MAX_SITES no map holds the true acquisition surface: suppress rather than draw a drape
+      // whose occlusion is knowingly incomplete.
+      if (sitesInView.length > MAX_SITES) { item.lastDisplay = 'unsupported-surface'; item.occlusion = 'unsupported'; continue; }
       if (!this.usedThisFrame.has(p.id)) {
         if (this.usedThisFrame.size >= this.maxDrawn) { item.lastDisplay = 'draw-budget'; continue; }
         this.usedThisFrame.add(p.id);
       }
       // One acquisition surface for both passes: the base surface outside site coverage, plus the sites.
-      // Beyond MAX_SITES the map is the base alone and the sites are not draped ('unsupported').
-      item.sitesDrawable = sitesInView.length <= MAX_SITES;
-      const sites = item.sitesDrawable ? sitesInView : [];
+      const sites = sitesInView;
       const occluders: Occluder[] = inView.map(proxy => ({ proxy, clip: sites.length > 0 }));
       for (const s of sites) for (const proxy of s.draws) if (sphereInView(p, proxy.sphere, bodyToCamera4)) occluders.push({ proxy, clip: false });
       const siteKey = sites.map(({ site: s }) => `${s.bodyToSite.elements.map(round6).join(',')}[${s.min.toArray()}][${s.max.toArray()}]`).join('/');
@@ -785,14 +825,14 @@ export class ObservationProjectionLayer {
         .sort().join('|') + '#' + siteKey;
       plans.push({
         item, anchor, inView, occluders, sites: sites.map(s => s.site), key,
-        occlusion: !item.sitesDrawable ? 'unsupported' : kind === 'terrain' || sites.length ? 'resident-geometry' : 'depth-map',
+        occlusion: kind === 'terrain' || sites.length ? 'resident-geometry' : 'depth-map',
       });
     }
     return plans;
   }
 
   /** Drape one projection over `draws` with the current camera. */
-  private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3, side: THREE.Side): boolean {
+  private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3, side: THREE.Side, modelPass = false): boolean {
     const { gpu, entry } = item;
     const depth = gpu.depth!;
     this.ensureTexture(item);
@@ -816,8 +856,10 @@ export class ObservationProjectionLayer {
     renderer.setScissorTest(false);
     try {
       this.scene.clear();
+      const material = modelPass ? this.modelDrape(gpu) : gpu.drape;
+      material.side = side;
       for (const proxy of draws) {
-        proxy.mesh.material = gpu.drape;
+        proxy.mesh.material = material;
         this.scene.add(proxy.mesh);
       }
       renderer.render(this.scene, camera);
@@ -850,7 +892,12 @@ export class ObservationProjectionLayer {
         continue;
       }
       item.occlusion = plan.occlusion;
-      if (!this.drawDrape(renderer, camera, item, plan.inView, plan.anchor, THREE.FrontSide)) { item.lastDisplay = 'not-ready'; continue; }
+      const models = plan.inView.filter(d => d.modelPass);
+      const surface = models.length ? plan.inView.filter(d => !d.modelPass) : plan.inView;
+      if (models.length) item.modelDraws = { draws: models, anchor: plan.anchor };
+      if (!this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide)) { item.lastDisplay = 'not-ready'; continue; }
+      // Only art models in view: drawn (or not) in the model pass.
+      if (!surface.length) continue;
       item.lastDisplay = 'drawn';
       this.drawnThisFrame.add(item.entry.projection.id);
     }
@@ -860,7 +907,7 @@ export class ObservationProjectionLayer {
   private renderOverlay(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>, origin: THREE.Vector3): void {
     for (const [bm, items] of wanted) {
       if (bm.body.geometryType !== 'Globe') continue;
-      const ready = items.filter(i => i.mapCurrent && i.sitesDrawable && this.usedThisFrame.has(i.entry.projection.id));
+      const ready = items.filter(i => i.mapCurrent && this.usedThisFrame.has(i.entry.projection.id));
       if (!ready.length) continue;
       const rotation = bm.bodyToWorldQuaternion(new THREE.Quaternion());
       const bodyMatrix = new THREE.Matrix4().compose(bm.position.clone().sub(origin), rotation, new THREE.Vector3().setScalar(this.scaleFactor));
@@ -875,6 +922,23 @@ export class ObservationProjectionLayer {
         this.drawDrape(renderer, camera, item, draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4)), anchor, THREE.DoubleSide);
       }
     }
+  }
+
+  /** The drape with the model pass's depth convention: no logarithmic depth, offset toward the viewer. */
+  private modelDrape(gpu: Gpu): THREE.ShaderMaterial {
+    if (gpu.drapeModel) return gpu.drapeModel;
+    const strip = (src: string) => src.replace('#include <logdepthbuf_pars_vertex>', '').replace('#include <logdepthbuf_vertex>', '')
+      .replace('#include <logdepthbuf_pars_fragment>', '').replace('#include <logdepthbuf_fragment>', '');
+    const material = new THREE.ShaderMaterial({
+      uniforms: gpu.drape.uniforms, vertexShader: strip(SURFACE_DRAPE_VERTEX), fragmentShader: strip(DRAPE_FRAGMENT),
+      defines: { PROJ_MODEL_PASS: '' },
+      transparent: true, depthTest: true, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.FrontSide,
+      // Same triangles as the model, through a different program: pull the drape onto the drawn surface.
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+    });
+    material.customProgramCacheKey = () => 'observation-projection-model-pass';
+    gpu.drapeModel = material;
+    return material;
   }
 
   private ensureTexture(item: Item): void {
@@ -986,9 +1050,10 @@ export class ObservationProjectionLayer {
     }
     const mesh = new THREE.Mesh(geometry);
     const depthMesh = new THREE.Mesh(geometry);
-    for (const m of [mesh, depthMesh]) { m.matrixAutoUpdate = false; m.frustumCulled = false; }
+    // Drawn with whichever camera the pass uses, including the model pass's layer-1 camera.
+    for (const m of [mesh, depthMesh]) { m.matrixAutoUpdate = false; m.frustumCulled = false; m.layers.enableAll(); }
     const proxy: Proxy = { mesh, depthMesh, source, sourceGeometry: source.geometry, localToBody: new THREE.Matrix4(), sphere: new THREE.Sphere(), seen: false,
-      groundOnly: !!ground, boundsVersion: -1 };
+      groundOnly: !!ground, boundsVersion: -1, modelPass: false };
     mesh.onBeforeRender = () => {
       const material = mesh.material as THREE.ShaderMaterial;
       const u = material.uniforms;
@@ -1040,7 +1105,8 @@ export class ObservationProjectionLayer {
     gpu.generation = -1;
     gpu.depth?.target.dispose();
     gpu.depth = null;
-    item.occlusion = 'pending';
+    // Keep a reason that is not about the map ('unsupported'): it says why nothing is drawn.
+    if (item.occlusion !== 'unsupported') item.occlusion = 'pending';
     item.mapCurrent = false;
   }
 

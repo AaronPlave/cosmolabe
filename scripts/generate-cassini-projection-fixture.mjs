@@ -10,7 +10,9 @@
 // Output: apps/viewer/test-catalogs/observations/N1467453843_2.png — 8-bit
 // grayscale in detector order (line 1 is the first PNG row, sample 1 the first
 // column; nothing flipped or rotated), I/F stretched linearly from 0 to the
-// 99.9th percentile, which the sidecar JSON records with the provenance.
+// 99.9th percentile (printed; filters CL1/CB3, 46 s exposure). The record's
+// `image` block in the catalog declares the product: its URL, the IK-calibrated
+// camera and the SPICE acquisition geometry; this script rewrites that block.
 //
 // Run: node scripts/generate-cassini-projection-fixture.mjs path/to/N1467453843_2_CALIB.IMG
 // PDS data are public domain.
@@ -42,29 +44,32 @@ for (let i = 0; i < iof.length; i++) {
 }
 mkdirSync(OUT_DIR, { recursive: true });
 writeFileSync(resolve(OUT_DIR, 'N1467453843_2.png'), PNG.sync.write(png, { colorType: 0, inputColorType: 0 }));
-writeFileSync(resolve(OUT_DIR, 'N1467453843_2.json'), JSON.stringify({
+// Declare the product on its #28 exposure record: identity, target, shutter epoch and provenance stay the record's.
+const CATALOG = resolve(repoRoot, 'apps/viewer/test-catalogs/cassini-observations.json');
+const image = {
+  url: 'observations/N1467453843_2.png',
   productId: 'N1467453843_2',
-  recordId: 'co-iss-n1467453843',
-  // The #28 record (cassini-observations.json) this frame is one exposure of: identity, target,
-  // shutter epoch and provenance come from it, not from this file.
-  observation: 'ISS_000TI_SPOLEB001_PRIME (ISS NAC → Titan)',
-  // What the record cannot hold: the calibrated camera and how SPICE resolves the frozen pose.
   camera: {
     widthPx: SAMPLES, heightPx: LINES, focalLengthPx: [2003.44 / 0.012, 2003.44 / 0.012], principalPointPx: [512, 512],
     calibrationSource: 'cas_iss_v10.ti INS-82360_FOCAL_LENGTH 2003.44 mm, _PIXEL_SIZE 12 um, _CCD_CENTER 512.5 (1-based); no distortion model',
   },
-  observer: 'CASSINI',
-  instrumentFrame: 'CASSINI_ISS_NAC',
   // IK: samples and lines increase with decreasing X and Y — 180° about the boresight.
-  cameraToInstrument: [0, 0, 0, 1],
-  abcorr: 'LT+S',
-  imageUrl: 'observations/N1467453843_2.png',
-  filters: ['CL1', 'CB3'],
-  exposureMidUtc: '2004-07-02T09:39:24.630Z',
-  exposureSeconds: 46,
-  detector: { lines: LINES, samples: SAMPLES, order: 'PNG row 0 = line 1, column 0 = sample 1 (PDS display order, unflipped)' },
-  values: { units: 'I/F', calibration: 'CISSCAL stage 10 (PDS calibrated product)', stretch: { black: 0, white: high } },
-  source: 'https://pds-rings.seti.org/holdings/calibrated/COISS_2xxx/COISS_2004/data/1467431905_1467495142/N1467453843_2_CALIB.IMG',
-  license: 'Public domain (NASA PDS)',
-}, null, 2) + '\n');
-console.log(`wrote ${OUT_DIR}/N1467453843_2.png (I/F 0–${high.toFixed(4)})`);
+  acquisition: { source: 'spice', observer: 'CASSINI', instrumentFrame: 'CASSINI_ISS_NAC', cameraToInstrument: [0, 0, 0, 1], abcorr: 'LT+S' },
+  provenance: 'observed',
+  credit: 'Cassini ISS, NASA/JPL/SSI; CISSCAL-calibrated I/F from the PDS Ring-Moon Systems Node (https://pds-rings.seti.org/holdings/calibrated/COISS_2xxx/COISS_2004/data/1467431905_1467495142/N1467453843_2_CALIB.IMG), public domain',
+};
+// The Titan observation's row for this exposure (the catalog keeps one group per line).
+const lines = readFileSync(CATALOG, 'utf8').split('\n');
+let titan = false, done = false;
+for (let i = 0; i < lines.length && !done; i++) {
+  if (lines[i].includes('"name"')) titan = lines[i].includes('ISS_000TI_SPOLEB001_PRIME (ISS NAC → Titan)');
+  if (!titan || !lines[i].includes('"recordId":"co-iss-n1467453843"')) continue;
+  const trail = lines[i].trimEnd().endsWith(',') ? ',' : '';
+  const group = JSON.parse(lines[i].trim().replace(/,$/, ''));
+  group.image = image;
+  lines[i] = lines[i].match(/^\s*/)[0] + JSON.stringify(group) + trail;
+  done = true;
+}
+if (!done) throw new Error('co-iss-n1467453843 not found in the Titan observation');
+writeFileSync(CATALOG, lines.join('\n'));
+console.log(`wrote ${OUT_DIR}/N1467453843_2.png (I/F 0–${high.toFixed(4)}) and its image block in ${CATALOG}`);
