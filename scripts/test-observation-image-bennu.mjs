@@ -3,8 +3,8 @@
  * Observation images on Bennu's actual streamed surface (#150 on #429's renderer).
  *
  * `test-catalogs/bennu-observations.json` reuses the Solar System Bennu (deferred OLA v20 DSK,
- * OLA v21 streamed visual tiles, PolyCam/albedo cube imagery) and declares a deterministic simulated
- * checkerboard acquisition. Nothing but the record is passed: `showObservationImage(observation, recordId)`.
+ * OLA v21 streamed visual tiles, PolyCam/albedo cube imagery) and declares three real PolyCam acquisitions
+ * plus a deterministic simulated checkerboard acquisition. Nothing but the record is passed: `showObservationImage(observation, recordId)`.
  *
  *   CL_VIEWER_URL=http://localhost:5173 node scripts/test-observation-image-bennu.mjs
  *   (hosted Bennu products are used when the local ones are absent; CL_GPU=software for SwiftShader)
@@ -23,6 +23,12 @@
  *     Control: selecting the authoritative plates (hidden under the tiles) reports missing-surface.
  *  5. Time display: `timeDisplay: 'always'` keeps the image a day later, unpinned; `observation` drops it.
  *  6. Remove releases its GPU texture and depth map.
+ *  7. Real acquisitions: three OCAMS PolyCam frames of Benben Saxum (scripts/generate-bennu-polycam-fixtures.mjs)
+ *     are declared with `show: always` and shown on load. Through each acquisition camera, the drape is
+ *     cross-correlated (band-passed NCC) against (a) the viewer's own Bennu photography basemap, the
+ *     independently registered PolyCam mosaic of #429, and (b) each overlapping frame inside the area both
+ *     detectors cover. Reported in image pixels and metres; asserted: a distinct match within 2 m of the
+ *     mosaic, overlapping frames within 0.5 m. Independent visibility/opacity, and still drawn a day later.
  * Captures and results.json go to CL_CAPTURE_DIR.
  */
 import assert from 'node:assert/strict';
@@ -64,7 +70,7 @@ try {
       while (performance.now() - t0 < timeoutMs) { await settle(4); if (tilesIdle()) break; }
       await settle(20);
     };
-    const status = () => cosmo.listObservationProjections()[0];
+    const status = () => cosmo.listObservationProjections().find(p => p.recordId === 'sim-bennu-checker');
     const view = (position) => { cosmo.setCamera(position, [0, 0, 0], [0, 0, 1]); };
     /**
      * Ray-cast a grid of screen pixels against the selected visual meshes; return each hit's
@@ -106,7 +112,7 @@ try {
   const placeholder = await page.evaluate(async (record) => {
     const r = window.renderer, cosmo = window.cosmo, h = window.__bennuHarness;
     r.timeController.pause();
-    window.__cosmolabe.seek('2019-04-25T12:00:00Z');
+    window.__cosmolabe.seek('2019-03-21T18:00:00Z');
     r.setLabelsVisible(false);
     cosmo.setLayer('trajectories', false);
     const declared = cosmo.listObservationImages();
@@ -263,7 +269,7 @@ try {
   const time = await page.evaluate(async () => {
     const cosmo = window.cosmo, h = window.__bennuHarness, r = window.renderer;
     const id = h.status().id;
-    window.__cosmolabe.seek('2019-04-26T12:00:00Z');
+    window.__cosmolabe.seek('2019-03-22T18:00:00Z');
     await h.settle(10);
     const later = h.status().display;
     cosmo.setObservationProjection(id, { timeDisplay: 'always' });
@@ -274,19 +280,160 @@ try {
     const back = h.status().display;
     cosmo.setObservationProjection(id, { timeDisplay: 'always' });
     await h.settle(10);
+    const own = r.observationProjections.status(id);
+    const before = r.observationProjections.metrics;
     const removed = cosmo.removeObservationProjection(id);
     await h.settle(4);
-    return { later, always: { display: always.display, pinned: always.pinned, timeDisplay: always.timeDisplay }, back, removed, metrics: r.observationProjections.metrics };
+    const after = r.observationProjections.metrics;
+    return { later, always: { display: always.display, pinned: always.pinned, timeDisplay: always.timeDisplay }, back, removed,
+      released: (before.textureBytes + before.depthBytes) - (after.textureBytes + after.depthBytes), held: own.textureBytes + own.depthBytes, gone: !r.observationProjections.status(id) };
   });
   console.log('time display:', JSON.stringify(time));
   assert.equal(time.later, 'outside-display-window');
   assert.deepEqual(time.always, { display: 'drawn', pinned: false, timeDisplay: 'always' });
   assert.equal(time.back, 'outside-display-window');
   assert.equal(time.removed, true);
-  assert.equal(time.metrics.textureBytes + time.metrics.depthBytes, 0, 'removal releases GPU resources');
+  assert.ok(time.gone && time.held > 0 && time.released === time.held, 'removal releases its GPU texture and depth map');
+
+  // ── 7. Real PolyCam acquisitions: declared, shown on load, registered against independent data ──
+  const real = await page.evaluate(async () => {
+    const r = window.renderer, cosmo = window.cosmo, h = window.__bennuHarness, layer = r.observationProjections;
+    const declared = cosmo.listObservationImages().filter(d => d.observation === 'OCAMS PolyCam → Bennu');
+    const shown = cosmo.listObservationProjections().filter(p => p.observation === 'OCAMS PolyCam → Bennu');
+    const bm = h.bennu();
+    const V = r.camera.position.constructor;
+    // Compare at the acquisition epoch (the mosaic's photography lighting is closest there).
+    window.__cosmolabe.seek('2019-03-21T19:27:34Z');
+    await h.settle(5);
+    const q = bm.bodyToWorldQuaternion(bm.mesh.quaternion.clone());
+    const through = async (projection) => {
+      const m = projection.cameraToTargetMatrix, col = i => new V(m[i], m[3 + i], m[6 + i]).applyQuaternion(q);
+      const pos = new V(...projection.pose.positionKm).applyQuaternion(q).multiplyScalar(r.scaleFactor);
+      r.cameraController.establishView({ position: pos, target: pos.clone().add(col(2).multiplyScalar(3.6 * r.scaleFactor)), up: col(1).negate() }, { origin: bm });
+      r.camera.fov = 2 * Math.atan(projection.camera.heightPx / 2 / projection.camera.focalLengthPx[1]) * 180 / Math.PI;
+      r.camera.aspect = 1; r.camera.updateProjectionMatrix();
+      await h.waitTiles();
+      const caster = new (r._surfaceRaycaster.constructor)();
+      caster.setFromCamera({ x: 0, y: 0 }, r.camera);
+      const hit = caster.intersectObjects(bm.getDskDepthMeshes(), false)[0];
+      return hit ? hit.distance / r.scaleFactor : null;
+    };
+    const only = (id) => { for (const p of shown) layer.setVisible(p.id, p.id === id); };
+    const frames = [];
+    for (const p of shown) {
+      const projection = layer.residency.get(p.id).projection;
+      only(null);
+      const rangeKm = await through(projection);
+      const bare = window.__cosmolabe.capture();
+      only(p.id);
+      await h.settle(10);
+      const status = layer.status(p.id);
+      const drape = window.__cosmolabe.capture();
+      // The other frames through this camera, one at a time (overlap consistency), with where each one's
+      // detector covers this view (4×4-pixel cells, ray-cast against the selected surface; occlusion ignored).
+      const others = {}, coverage = {};
+      const canvas = r.renderer.domElement, W = canvas.width, Hh = canvas.height, cells = [];
+      const caster = new (r._surfaceRaycaster.constructor)();
+      const inv = q.clone().invert();
+      for (let y = 0; y < Hh / 4; y++) for (let x = 0; x < W / 4; x++) {
+        caster.setFromCamera({ x: ((4 * x + 2) / W) * 2 - 1, y: 1 - ((4 * y + 2) / Hh) * 2 }, r.camera);
+        const hit = caster.intersectObjects(bm.getDskDepthMeshes(), false)[0];
+        cells.push(hit ? hit.point.clone().sub(bm.position).applyQuaternion(inv).divideScalar(r.scaleFactor) : null);
+      }
+      for (const o of shown) if (o.id !== p.id) {
+        only(o.id); await h.settle(10); others[o.recordId] = window.__cosmolabe.capture();
+        const op = layer.residency.get(o.id).projection, m = op.cameraToTargetMatrix, [px, py, pz] = op.pose.positionKm;
+        const { focalLengthPx: [fx, fy], principalPointPx: [cx, cy], widthPx, heightPx } = op.camera;
+        coverage[o.recordId] = cells.map(b => {
+          if (!b) return 0;
+          const d = [b.x - px, b.y - py, b.z - pz];
+          const X = m[0] * d[0] + m[3] * d[1] + m[6] * d[2], Y = m[1] * d[0] + m[4] * d[1] + m[7] * d[2], Z = m[2] * d[0] + m[5] * d[1] + m[8] * d[2];
+          const u = cx + fx * X / Z, v = cy + fy * Y / Z;
+          return Z > 0 && u >= 0 && v >= 0 && u < widthPx && v < heightPx ? 1 : 0;
+        });
+      }
+      frames.push({ id: p.id, recordId: p.recordId, rangeKm, focalPx: projection.camera.focalLengthPx[1], widthPx: projection.camera.widthPx,
+        status: { display: status.display, surface: status.surface, occlusion: status.occlusion, pinned: status.pinned }, timeDisplay: p.timeDisplay, bare, drape, others, coverage });
+    }
+    for (const p of shown) layer.setVisible(p.id, true);
+    // A day later from the close viewpoint: `show: always` keeps them, unpinned.
+    window.__cosmolabe.seek('2019-03-22T19:27:34Z');
+    cosmo.viewpoint('Benben Saxum: registration (acquisition direction)');
+    window.__cosmolabe.seek('2019-03-22T19:27:34Z');
+    await h.settle(30); await h.waitTiles();
+    const dayLater = layer.statuses().filter(s => shown.some(p => p.id === s.id)).map(s => ({ display: s.display, pinned: s.pinned }));
+    window.__dayLater = window.__cosmolabe.capture();
+    // Independent visibility and opacity through the public controls.
+    cosmo.setObservationProjection(shown[0].id, { opacity: 0.5 });
+    cosmo.setObservationProjection(shown[1].id, { visible: false });
+    await h.settle(5);
+    const controls = cosmo.listObservationProjections().filter(p => p.observation === 'OCAMS PolyCam → Bennu').map(p => ({ recordId: p.recordId, visible: p.visible, opacity: p.opacity, display: p.display }));
+    cosmo.setObservationProjection(shown[0].id, { opacity: 1 });
+    cosmo.setObservationProjection(shown[1].id, { visible: true });
+    return { dayLater, dayLaterShot: window.__dayLater, declared, shown: shown.map(p => ({ recordId: p.recordId, timeDisplay: p.timeDisplay, provenance: p.provenance, poseSource: p.poseSource })), frames, controls };
+  });
+
+  // Normalised cross-correlation of band-passed images over integer shifts (screen px).
+  const gray = (url) => { const p = decode(url); const g = new Float64Array(p.width * p.height); for (let i = 0; i < g.length; i++) g[i] = p.data[4 * i] + p.data[4 * i + 1] + p.data[4 * i + 2]; return { w: p.width, h: p.height, g }; };
+  const down = (im, k) => { const w = im.w / k | 0, h = im.h / k | 0, g = new Float64Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let t = 0; for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) t += im.g[(y * k + j) * im.w + x * k + i]; g[y * w + x] = t; } return { w, h, g }; };
+  const box = (im, r) => { const { w, h } = im; let a = im.g; for (const horizontal of [true, false]) { const b = new Float64Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let t = 0, n = 0; for (let d = -r; d <= r; d++) { const xx = horizontal ? x + d : x, yy = horizontal ? y : y + d; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; t += a[yy * w + xx]; n++; } b[y * w + x] = t / n; } a = b; } return { w, h, g: a }; };
+  const band = (im) => { const a = box(im, 1), b = box(im, 8); return { w: im.w, h: im.h, g: a.g.map((v, i) => v - b.g[i]) }; };
+  const ncc = (A, B, dx, dy, margin, mask) => { let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0; const { w, h } = A;
+    for (let y = margin; y < h - margin; y++) for (let x = margin; x < w - margin; x++) { if (mask && !mask[y * w + x]) continue; const a = A.g[y * w + x], b = B.g[(y + dy) * w + x + dx]; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; n++; }
+    return (sab - sa * sb / n) / Math.sqrt((saa - sa * sa / n) * (sbb - sb * sb / n)); };
+  /** Shift of `b` relative to `a` (screen px, at 1/4 resolution then refined at 1/2), with peak and zero-shift correlation. */
+  const offset = (aUrl, bUrl, cover) => {
+    const A = gray(aUrl), B = gray(bUrl);
+    // Optional: only where `b`'s detector covers the view (4-px cells), eroded past the search range.
+    let m4 = null, m2 = null;
+    if (cover) {
+      const w4 = A.w / 4 | 0, h4 = A.h / 4 | 0;
+      const eroded = box({ w: w4, h: h4, g: Float64Array.from(cover) }, 13).g.map(v => v > 0.999);
+      m4 = eroded;
+      m2 = new Array((A.w / 2 | 0) * (A.h / 2 | 0)).fill(false).map((_, i) => eroded[((i / (A.w / 2 | 0) | 0) >> 1) * w4 + ((i % (A.w / 2 | 0)) >> 1)]);
+    }
+    let best = { r: -2, dx: 0, dy: 0 };
+    const a4 = band(down(A, 4)), b4 = band(down(B, 4));
+    for (let dy = -12; dy <= 12; dy++) for (let dx = -12; dx <= 12; dx++) { const r = ncc(a4, b4, dx, dy, 14, m4); if (r > best.r) best = { r, dx, dy }; }
+    const a2 = band(down(A, 2)), b2 = band(down(B, 2));
+    let fine = { r: -2, dx: 0, dy: 0 };
+    for (let dy = 2 * best.dy - 3; dy <= 2 * best.dy + 3; dy++) for (let dx = 2 * best.dx - 3; dx <= 2 * best.dx + 3; dx++) { const r = ncc(a2, b2, dx, dy, 32, m2); if (r > fine.r) fine = { r, dx, dy }; }
+    // Second-best peak outside ±3 of the best: how distinct the match is.
+    let second = -2;
+    for (let dy = -12; dy <= 12; dy++) for (let dx = -12; dx <= 12; dx++) if (Math.max(Math.abs(dx - best.dx), Math.abs(dy - best.dy)) > 3) second = Math.max(second, ncc(a4, b4, dx, dy, 14, m4));
+    return { dxScreen: fine.dx * 2, dyScreen: fine.dy * 2, r: +fine.r.toFixed(3), secondPeak: +second.toFixed(3), zeroShiftR: +ncc(a2, b2, 0, 0, 32, m2).toFixed(3), comparedFraction: m2 ? +(m2.filter(Boolean).length / m2.length).toFixed(3) : 1 };
+  };
+  const realResults = real.frames.map(f => {
+    const W = decode(f.drape).width;
+    const imagePxPerScreenPx = f.widthPx / W, metresPerImagePx = (f.rangeKm * 1000) / f.focalPx;
+    const toPhysical = (o) => ({ ...o, imagePx: [+(o.dxScreen * imagePxPerScreenPx).toFixed(1), +(o.dyScreen * imagePxPerScreenPx).toFixed(1)],
+      metres: +(Math.hypot(o.dxScreen, o.dyScreen) * imagePxPerScreenPx * metresPerImagePx).toFixed(2) });
+    save(`polycam-${f.recordId}-drape.png`, f.drape);
+    save(`polycam-${f.recordId}-mosaic.png`, f.bare);
+    return { recordId: f.recordId, status: f.status, timeDisplay: f.timeDisplay, slantRangeKm: +f.rangeKm.toFixed(4), metresPerImagePx: +metresPerImagePx.toFixed(4),
+      vsMosaic: toPhysical(offset(f.drape, f.bare)),
+      vsOverlapping: Object.fromEntries(Object.entries(f.others).map(([id, url]) => [id, toPhysical(offset(f.drape, url, f.coverage[id]))])) };
+  });
+  console.log('real acquisitions:', JSON.stringify(realResults, null, 1));
+  console.log('controls:', JSON.stringify(real.controls));
+  assert.equal(real.declared.length, 3, 'three real PolyCam acquisitions are declared');
+  assert.ok(real.shown.every(p => p.timeDisplay === 'always' && p.provenance === 'observed' && p.poseSource === 'explicit'), 'shown on load, observed, always');
+  save('polycam-day-later.png', real.dayLaterShot);
+  assert.deepEqual(real.dayLater, real.shown.map(() => ({ display: 'drawn', pinned: false })), 'a day later all three are still drawn, unpinned');
+  for (const f of realResults) {
+    assert.deepEqual(f.status, { display: 'drawn', surface: 'dsk', occlusion: 'resident-geometry', pinned: false }, `${f.recordId}: drawn through its own camera`);
+    assert.ok(f.vsMosaic.r > 0.2 && f.vsMosaic.r > f.vsMosaic.secondPeak + 0.05, `${f.recordId}: a distinct match with the independent mosaic (${JSON.stringify(f.vsMosaic)})`);
+    assert.ok(f.vsMosaic.metres < 2, `${f.recordId}: within 2 m of the independently registered mosaic`);
+    // Pairs whose common area holds a distinct match must agree closely; weak overlaps are reported, not asserted.
+    for (const [id, o] of Object.entries(f.vsOverlapping)) if (o.r > 0.3 && o.r > o.secondPeak + 0.1) assert.ok(o.metres < 0.5, `${f.recordId} vs ${id}: overlapping acquisitions agree (${JSON.stringify(o)})`);
+  }
+  const byId = Object.fromEntries(real.controls.map(c => [c.recordId, c]));
+  assert.equal(byId[real.shown[0].recordId].opacity, 0.5);
+  assert.equal(byId[real.shown[1].recordId].display, 'hidden');
+  assert.equal(byId[real.shown[2].recordId].display !== 'hidden', true);
 
   assert.deepEqual(errors.filter(e => !/GPU stall|swiftshader|Automatic fallback|favicon/i.test(e)), [], 'no console errors');
-  writeFileSync(join(output, 'results.json'), JSON.stringify({ placeholder: placeholder.seen, registration, invalidation, control, time }, null, 2));
+  writeFileSync(join(output, 'results.json'), JSON.stringify({ placeholder: placeholder.seen, registration, invalidation, control, time, real: realResults, realControls: real.controls, dayLater: real.dayLater }, null, 2));
   console.log(`\nBennu streamed-surface observation image check passed; captures in ${output}`);
 } finally {
   await browser.close();

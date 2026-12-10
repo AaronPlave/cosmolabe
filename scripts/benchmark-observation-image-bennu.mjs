@@ -99,7 +99,7 @@ try {
       const gl = r.renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       const stats = (a) => { const s = [...a].sort((x, y) => x - y); return { median: +(s[Math.floor(s.length / 2)] ?? 0).toFixed(3), p95: +(s[Math.floor(s.length * 0.95)] ?? 0).toFixed(3), n: s.length }; };
       /** Time `frames` frames, calling `step(i)` before each. */
-      const measure = async (frames, step) => {
+const measure = async (frames, step) => {
         const queries = [], gpu = [], cpu = [];
         let disjoint = false, depthRenders = 0, drawCalls = 0, notDrawn = 0, maxDepthPerFrame = 0;
         const reasons = {};
@@ -127,7 +127,10 @@ try {
         try {
           for (let i = 0; i < frames; i++) { step?.(i); await new Promise(requestAnimationFrame); }
           for (let i = 0; i < 30 && queries.length; i++) { await new Promise(requestAnimationFrame); poll(); }
-        } finally { r.renderFrame = render; for (const q of queries) gl.deleteQuery(q); }
+        } finally {
+          r.renderFrame = render;
+          for (const q of queries) gl.deleteQuery(q);
+        }
         const m = layer.metrics;
         return { raw: { gpu: ext && !disjoint ? gpu : [], cpu }, gpuMs: ext && !disjoint && gpu.length ? stats(gpu) : null, cpuMs: stats(cpu), frames,
           depthRenders, maxDepthPerFrame, drawCallsPerFrame: +(drawCalls / frames).toFixed(1), notDrawnProjectionFrames: notDrawn, reasons,

@@ -109,6 +109,9 @@ describe('Cosmographia observations', () => {
     expect(bad({ acquisition: { source: 'explicit', positionKm: [1, 2, 3], cameraToTarget: [1, 1, 0, 0] } })).toThrow(/unit cameraToTarget/);
     expect(bad({ acquisition: { source: 'mission-state', observer: 'D' } })).toThrow(/mission-state/);
     expect(bad({ provenance: 'maybe' })).toThrow(/provenance/);
+    expect(bad({ show: 'sometimes' })).toThrow(/image\.show/);
+    const shown = observationFromCosmographia('Obs', 'Titan', { sensor: 'S', groups: [{ startTime: 1, endTime: 2, recordId: 'r', image: { ...image, show: 'always' } }] }, parseNumber);
+    expect(shown.groups[0]!.image?.show).toBe('always');
   });
 
   it('takes a given footprint through the same item (cosmolabe extension)', () => {

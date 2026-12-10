@@ -37,6 +37,25 @@ function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObserv
   };
 }
 
+/**
+ * Project every declared image whose record asks to be shown on load (`image.show`), with its time
+ * display, through the same public controls. A failure is logged and leaves the others shown.
+ */
+export function showDeclaredObservationImages(): void {
+  const r = getRenderer();
+  if (!r) return;
+  for (const i of r.listObservationImages()) {
+    const show = r.getObservation(i.observation)?.groups.find(g => g.recordId === i.recordId)?.image?.show;
+    if (!show) continue;
+    try {
+      observationProjectionControl.showObservationImage(i.observation, i.recordId);
+      observationProjectionControl.setObservationProjection(i.projectionId, { timeDisplay: show });
+    } catch (error) {
+      console.warn(`[Cosmolabe] Could not show the declared image of ${i.observation} / ${i.recordId}:`, error);
+    }
+  }
+}
+
 export const observationProjectionControl: Pick<Required<ViewerControl>,
   'listObservationProjections' | 'listObservationImages' | 'showObservationImage' | 'projectObservationImage'
   | 'setObservationProjection' | 'removeObservationProjection'> = {

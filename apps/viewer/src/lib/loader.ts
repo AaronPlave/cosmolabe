@@ -58,6 +58,7 @@ import {
   formatBytes,
 } from './viewer-state.svelte';
 import { createViewerControl } from './viewer-control';
+import { showDeclaredObservationImages } from './observation-projection-control';
 import { absolutizeCatalogAssets, catalogsUseDsk } from './catalog-assets';
 import { textKernelFrameNames } from './geometry-frames';
 import { stopHero, resizeHero } from './hero';
@@ -736,6 +737,8 @@ function initScene(
   // own `time` or at the current time, through core's `resolveViewpoint`.
   renderer.addCatalogViewpoints();
   renderer.cameraController.saveViewpoint('Default');
+  // Declared observation images marked `show` (#150).
+  showDeclaredObservationImages();
 
   // Apply default viewpoint. Also seeks the clock if that viewpoint declares a
   // `time`, which is why `catalogEt` below is read after this and not before.

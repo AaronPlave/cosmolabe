@@ -86,6 +86,11 @@ export interface ObservationImageProduct {
   readonly provenance?: 'observed' | 'planned' | 'simulated';
   /** Short credit or license line for the pixels. */
   readonly credit?: string;
+  /**
+   * Project it when the scene loads, with this time display: `observation` (inside the record's
+   * window) or `always` (at any simulation time). Absent: listed, projected only on request.
+   */
+  readonly show?: 'observation' | 'always';
 }
 
 /** How the observed area is known. */
@@ -294,8 +299,10 @@ function parseImageProduct(raw: unknown, at: string): ObservationImageProduct {
   if (o.provenance !== undefined && o.provenance !== 'observed' && o.provenance !== 'planned' && o.provenance !== 'simulated') {
     throw new ObservationError(`${at}.provenance must be observed, planned or simulated`);
   }
+  if (o.show !== undefined && o.show !== 'observation' && o.show !== 'always') throw new ObservationError(`${at}.show must be observation or always`);
   return {
     url: o.url,
+    ...(o.show ? { show: o.show as 'observation' | 'always' } : {}),
     ...(typeof o.productId === 'string' ? { productId: o.productId } : {}),
     camera: { widthPx: c.widthPx as number, heightPx: c.heightPx as number, focalLengthPx: [c.focalLengthPx[0], c.focalLengthPx[1]],
       principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]], calibrationSource: c.calibrationSource },
