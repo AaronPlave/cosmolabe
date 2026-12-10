@@ -66,6 +66,8 @@ try {
   const started = Date.now();
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => window.projectionTest, null, { timeout: 60_000 });
+  // Sections other than the globe check exact occlusion geometry, including grazing walls, so their layers
+  // turn the grazing gate off (`minAcquisitionFacing: 0`); the globe section checks the gate itself.
   // CL_SECTIONS=7,9 runs only those sections (1, 2, 4 = 3–6, 7, 8, 9, 10); default all.
   const sections = process.env.CL_SECTIONS?.split(',').map(x => x.trim()) ?? null;
   const result = await page.evaluate(async (sections) => {
@@ -151,7 +153,8 @@ try {
 
     /** Compare a frame against CPU truth: `truth(o, d)` returns the body-fixed hit, `visibleFromAcq(p)` the occlusion verdict. */
     // stride > 1 samples every stride-th pixel on each axis (for CPU truth from large meshes).
-    function score(px, body, cam, projection, hitOf, visibleFromAcq, stride = 1) {
+    // `ambiguous(p)`, optional: hits whose expected answer is a matter of degree (the grazing gate's fade band), skipped.
+    function score(px, body, cam, projection, hitOf, visibleFromAcq, stride = 1, ambiguous = null) {
       let projected = 0, falseImage = 0, missingImage = 0, checked = 0, edge = 0;
       const regErrors = [];
       for (let y = 0; y < SIZE; y += stride) for (let x = 0; x < SIZE; x += stride) {
@@ -159,7 +162,7 @@ try {
         const drawn = px[i + 2] > 128;
         const { o, d } = screenRay(body, cam, x, y);
         const hit = hitOf([o.x, o.y, o.z], [d.x, d.y, d.z]);
-        if (!hit) continue;
+        if (!hit || ambiguous?.(hit)) continue;
         const proj = projectTargetPoint(projection, hit);
         const onImage = !!proj && proj.onDetector;
         const expected = onImage && visibleFromAcq(hit);
@@ -215,15 +218,30 @@ try {
       const layer = new ObservationProjectionLayer(SCALE, { maxDepthSize: 1024 });
       layer.add({ projection, image: { kind: 'image', image: codedImage() } });
       await flush();
-      const visible = (p) => { // nearest sphere hit from the acquisition camera is p itself
+      // Cosine of the emission angle at p from the acquisition camera.
+      const facing = (p) => { const d = [C[0] - p[0], C[1] - p[1], C[2] - p[2]], n = Math.hypot(...d); return (p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / (R * n); };
+      const gate = layer.minAcquisitionFacing;
+      const visible = (p) => { // nearest sphere hit from the acquisition camera is p itself, and not too grazing
         const d = [p[0] - C[0], p[1] - C[1], p[2] - C[2]], n = Math.hypot(...d);
         const h = sphere(C, d.map(v => v / n));
-        return !!h && Math.hypot(h[0] - p[0], h[1] - p[1], h[2] - p[2]) < 1e-3;
+        return !!h && Math.hypot(h[0] - p[0], h[1] - p[1], h[2] - p[2]) < 1e-3 && facing(p) > gate;
       };
+      // The gate's fade band (and the tessellated sphere's facet normals near it) is neither drawn nor gated outright.
+      const fading = (p) => { const f = facing(p); return f > gate - 0.02 && f < gate + 0.12; };
       // Viewer well off the acquisition direction, so the acquisition limb is in view.
       const { scene, cam } = setup(body, [1500, 2600, 1200], [400, 300, 100]);
       const px = draw(layer, body, scene, cam);
-      results.globe = { ...score(px, body, cam, projection, sphere, visible), status: layer.status('globe'), metrics: layer.metrics };
+      results.globe = { ...score(px, body, cam, projection, sphere, visible, 1, fading), status: layer.status('globe'), metrics: layer.metrics };
+      // The grazing gate: an annulus inside the acquisition limb that is visible but not drawn.
+      results.globe.gated = (() => { let n = 0, drawnThere = 0;
+        for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+          const { o, d } = screenRay(body, cam, x, y), h = sphere([o.x, o.y, o.z], [d.x, d.y, d.z]);
+          if (!h) continue;
+          const q = projectTargetPoint(projection, h), f = facing(h);
+          if (!q?.onDetector || !(f > 0.02 && f < gate - 0.02)) continue;
+          n++; if (px[4 * (y * SIZE + x) + 2] > 128) drawnThere++;
+        }
+        return { pixels: n, drawn: drawnThere }; })();
       results.globePng = canvas.toDataURL('image/png');
 
       // ── 3. Stable placement: move/rotate the body and advance the clock ──
@@ -231,7 +249,7 @@ try {
       layer.setTime(1e9);
       const moved = setup(body, [1500, 2600, 1200], [400, 300, 100]);
       const px2 = draw(layer, body, moved.scene, moved.cam);
-      results.globeMoved = { ...score(px2, body, moved.cam, projection, sphere, visible), depthRendersTotal: layer.metrics.depthRendersTotal };
+      results.globeMoved = { ...score(px2, body, moved.cam, projection, sphere, visible, 1, fading), depthRendersTotal: layer.metrics.depthRendersTotal };
       layer.setDisplayWindow('globe', { startEt: 0, endEt: 1e8 });
       const px3 = draw(layer, body, moved.scene, moved.cam);
       let blue = 0;
@@ -279,7 +297,7 @@ try {
         pose: { target: 'BOWL', frame: 'BOWL_FIXED', acquisitionEt: 0, targetEpochEt: 0, positionKm: C,
           cameraToTarget: lookAtCameraToTarget(C, [3, 0, 0], [0, 0, 1]), correction: 'NONE', source: 'explicit' },
       });
-      const layer = new ObservationProjectionLayer(SCALE);
+      const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0 });
       layer.add({ projection, image: { kind: 'image', image: codedImage() } });
       await flush();
       const visible = (p) => {
@@ -355,7 +373,7 @@ try {
       body.place(new THREE.Vector3(0, 0, 0), new THREE.Quaternion());
       const { scene, cam } = setup(body, [3000, 600, 900], [0, 0, 0]);
       const bytes = IMG * IMG * 4 * 4 / 3;
-      const layer = new ObservationProjectionLayer(SCALE, { maxResidentBytes: Math.ceil(3 * bytes) + 16, maxDepthSize: 512 });
+      const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxResidentBytes: Math.ceil(3 * bytes) + 16, maxDepthSize: 512 });
       const make = (id, lon) => {
         const C = [2500 * Math.cos(lon), 2500 * Math.sin(lon), 300];
         return createImageProjection({ id, provenance: 'simulated', camera: camera(250),
@@ -387,7 +405,7 @@ try {
       const gpuAfterEvict = { ...layer.metrics, rendererTextures: renderer.info.memory.textures };
 
       // Stale occlusion: new surface geometry, one depth render per frame for three drawn projections.
-      const staleLayer = new ObservationProjectionLayer(SCALE, { maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
+      const staleLayer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
       for (let i = 0; i < 3; i++) staleLayer.add({ projection: make(`s${i}`, (i - 1) * 0.25), image: { kind: 'image', image: codedImage() } });
       await flush();
       for (let i = 0; i < 3; i++) draw(staleLayer, body, scene, cam); // all three maps built
@@ -517,7 +535,7 @@ try {
         const nearest = hits.filter(Boolean).sort((a, b) => dist(a, C) - dist(b, C))[0];
         return !!nearest && dist(nearest, p) < 1e-4 * n;
       };
-      const layer = new ObservationProjectionLayer(SCALE);
+      const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0 });
       layer.add({ projection, image: { kind: 'image', image: codedImage() } });
       await flush();
       // Viewer from the +y side, above the far rim.
@@ -627,7 +645,7 @@ try {
         const h = castDisplayed(C, [(p[0] - C[0]) / n, (p[1] - C[1]) / n, (p[2] - C[2]) / n]);
         return !!h && dist(h, p) < 1e-4 * n;
       };
-      const layer = new ObservationProjectionLayer(SCALE);
+      const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0 });
       layer.add({ projection, image: { kind: 'image', image: codedImage() } });
       await flush();
       const eye = local(0, 32000, 22000), look = local(0, 10000, 0);
@@ -686,7 +704,7 @@ try {
         layer.begin(); layer.render(renderer, cam, bodies); layer.end();
         return { displays: layer.statuses().map(st => st.display), depthRenders: layer.metrics.depthRenders };
       };
-      const layer = new ObservationProjectionLayer(SCALE, { maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
+      const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
       layer.add({ projection: make('a0', 'ALPHA', -0.1), image: { kind: 'image', image: codedImage() } });
       layer.add({ projection: make('a1', 'ALPHA', 0.1), image: { kind: 'image', image: codedImage() } });
       await flush();
@@ -713,7 +731,7 @@ try {
       layer.dispose();
 
       // Fairness across bodies: ALPHA's surface changes every frame; BETA's map must still be refreshed.
-      const fair = new ObservationProjectionLayer(SCALE, { maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
+      const fair = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxDepthSize: 256, maxDepthRendersPerFrame: 1 });
       fair.add({ projection: make('alpha', 'ALPHA', 0), image: { kind: 'image', image: codedImage() } });
       fair.add({ projection: make('beta', 'BETA', 0), image: { kind: 'image', image: codedImage() } });
       await flush();
@@ -727,7 +745,7 @@ try {
       fair.dispose();
 
       // More site overlays in the acquisition view than one map composites: suppressed, not half-occluded.
-      const crowded = new ObservationProjectionLayer(SCALE, { maxDepthSize: 256 });
+      const crowded = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxDepthSize: 256 });
       crowded.add({ projection: make('crowd', 'ALPHA', 0), image: { kind: 'image', image: codedImage() } });
       await flush();
       const overlays = [];
@@ -756,7 +774,7 @@ try {
       const body = makeBody('TESTWORLD', 'Globe', new THREE.SphereGeometry(1000, 1024, 512).rotateX(Math.PI / 2), 'IAU_TESTWORLD');
       body.place(new THREE.Vector3(), new THREE.Quaternion());
       const { scene, cam } = setup(body, [3000, 600, 900], [0, 0, 0]);
-      const layer = new ObservationProjectionLayer(SCALE, { maxResidentBytes: 1 << 30 });
+      const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxResidentBytes: 1 << 30 });
       const BIG = 1024;
       const big = { kind: 'pinhole', widthPx: BIG, heightPx: BIG, focalLengthPx: [1000, 1000], principalPointPx: [BIG / 2, BIG / 2] };
       const make = (id, lon) => {
@@ -810,6 +828,7 @@ try {
   assert.ok(globe.projected > 2000, 'globe: a substantial projected area');
   assert.ok(globe.falseImage <= 0.002 * globe.checked, `globe: image beyond the limb (${globe.falseImage})`);
   assert.ok(globe.missingImage <= 0.002 * globe.checked, `globe: gaps on the visible side (${globe.missingImage})`);
+  assert.ok(globe.gated.pixels > 500 && globe.gated.drawn <= 0.002 * globe.gated.pixels, `globe: grazing receivers left undrawn (${JSON.stringify(globe.gated)})`);
   assert.ok(globe.registrationPx.p95 < 1.5, `globe registration p95 ${globe.registrationPx.p95} px`);
   // 3. Stable placement
   assert.ok(globeMoved.registrationPx.p95 < 1.5 && globeMoved.falseImage <= 0.002 * globeMoved.checked, 'placement is body-fixed');

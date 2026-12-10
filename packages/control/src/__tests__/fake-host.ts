@@ -46,7 +46,7 @@ export class FakeViewer implements ViewerControl {
   restoreViewState(_input: unknown) { return Promise.resolve(true); }
   selectInstrument(name: string | null) { this.log('selectInstrument', name); return true; }
   projections: import('../contracts.js').ScriptObservationProjection[] = [{
-    id: 'ISS NAC → Titan#co-iss-n1', observation: 'ISS NAC → Titan', recordId: 'co-iss-n1', productId: 'N1_2', target: 'Titan', acquisitionEt: 0,
+    id: 'ISS NAC → Titan#co-iss-n1', observation: 'ISS NAC → Titan', recordId: 'co-iss-n1', productId: 'N1_2', target: 'Titan', frame: 'IAU_TITAN', acquisitionEt: 0, targetEpochEt: -0.004, derivation: null,
     provenance: 'observed', correction: 'LT+S', poseSource: 'spice', state: 'ready', reason: null, visible: true, opacity: 1, pinned: false,
     display: 'drawn', surface: 'globe', occlusion: 'depth-map', timeDisplay: 'observation', displayWindow: { startEt: -10, endEt: 10 },
   }];
@@ -63,7 +63,7 @@ export class FakeViewer implements ViewerControl {
     const existing = this.projections.find(p => p.id === i.projectionId);
     if (existing) { existing.visible = true; return { ...existing }; }
     const p: import('../contracts.js').ScriptObservationProjection = {
-      id: i.projectionId, observation, recordId, productId: i.productId, target: i.target, acquisitionEt: i.exposureEt,
+      id: i.projectionId, observation, recordId, productId: i.productId, target: i.target, frame: `IAU_${i.target.toUpperCase()}`, acquisitionEt: i.exposureEt, targetEpochEt: i.exposureEt, derivation: null,
       provenance: i.provenance ?? 'observed', correction: 'NONE', poseSource: i.acquisition, state: 'ready', reason: null, visible: true, opacity: 1,
       pinned: false, display: 'drawn', surface: 'mesh', occlusion: 'depth-map', timeDisplay: 'observation', displayWindow: { startEt: 0, endEt: 120 },
     };

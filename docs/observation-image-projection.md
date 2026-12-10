@@ -93,8 +93,23 @@ provenance stay the record's; the block adds only what the record cannot hold:
 - `{ "source": "mission-state", observer, cameraToObserver }`: the observer
   entity's own state and attitude in the Universe (SPICE or MissionState),
   composed with the camera mounting, geometric;
-- `{ "source": "explicit", positionKm, cameraToTarget }`: a resolved pose in the
-  target's body-fixed frame.
+- `{ "source": "explicit", positionKm, cameraToTarget, frame?, correction?, targetEpoch?, derivation? }`:
+  a resolved pose in the target's body-fixed frame, kept with the convention it
+  was derived with:
+  - `frame` names the frame the pose is in. It must be the frame the target is
+    drawn in; a pose in another frame is refused, never reinterpreted or
+    transformed.
+  - `correction` is `NONE` (the default: geometric, target epoch = shutter
+    epoch), `LT` or `LT+S`. `LT`/`LT+S` need `targetEpoch`, the epoch the target
+    frame was evaluated at; it must equal the shutter epoch minus the one-way
+    light time of the pose's own range (within 2 µs, or 0.1 % of it). Give it as
+    ET seconds (TDB) where sub-millisecond precision matters.
+  - `derivation` records how the pose was obtained (for example the SPICE
+    observer, frame, convention and epoch). It is reported with the projection.
+
+  Projections and `listObservationProjections` report the pose's `frame`,
+  `correction`, `targetEpochEt` and `derivation`, so a pose produced by SPICE and
+  delivered as an explicit pose is distinguishable from a geometric one.
 
 `url` is catalog-relative, like other catalog assets. `show: "observation"` or `"always"` makes the viewer project the image when the catalog loads, with that time display (`setObservationProjection`'s `timeDisplay`); without `show` it is only listed. `provenance` defaults to
 `observed` for a group with a recorded `exposureTime` and is required
@@ -287,7 +302,8 @@ Bounded resources (constructor options):
 | `maxResidentBytes` | 256 MiB | Decoded RGBA8 images, with mips (CPU). |
 | `maxDepthSize` | 1024 | Depth texels on the longest side (8 bytes per texel). |
 | `maxDrawnProjections` | 8 | Projections drawn per frame, and so GPU copies held. |
-| `maxDepthRendersPerFrame` | 2 | Depth maps re-rendered per frame. |
+| `maxDepthRendersPerFrame` | 4 | Depth maps re-rendered per frame. |
+| `minAcquisitionFacing` | 0.25 | Least cosine of the emission angle from the acquisition camera for a receiver to be drawn (≈ 75.5°, 4× stretch). Also a public field. |
 
 Memory is held in two places, bounded separately:
 
@@ -370,10 +386,13 @@ reprojected pixels. The Cassini registration table above comes from
 System Bennu (deferred OLA v20 DSK, OLA v21 streamed tiles, original
 photography / normal albedo / neutral relief) and adds one observation, *OCAMS
 PolyCam → Bennu*, with three real calibrated frames of Benben Saxum from the
-Detailed Survey on 2019-03-21, plus three named viewpoints: a whole-body
-overview, a close view along the acquisition direction, and an oblique surface
-view. The frames declare `show: "always"`, so opening the catalog shows them
-with no product ID, palette action or seeking:
+Detailed Survey on 2019-03-21, plus four named viewpoints. The default,
+*three PolyCam frames*, frames the boulder and the images' area from 260 m along
+the acquisition direction. *Close-up at image resolution* is at 110 m, where one
+screen pixel is about one image pixel. *Oblique surface view* looks across the
+boulder, and *whole body* shows all of Bennu. The frames declare
+`show: "always"`, so opening the catalog shows them with no product ID, palette
+action or seeking:
 
 ```
 ?catalog=test-catalogs/bennu-observations
@@ -398,36 +417,91 @@ reproducible from the public archives it names):
   distortion is not modelled: it is at most about 1.2 px at the corners and
   0.45 px at edge midpoints. All three frames are at focus 16650; the script
   refuses any other.
-- **Pose.** LT+S at the label's mid-exposure epoch, from NAIF's archived
+  Each label's secondary IK is `ORX_OCAMS_POLYCAM_16650` (−64589). That IK
+  entry's ground focal length, 627.68 ± 5 mm, differs from the in-flight value
+  by 0.08 % (at most 0.43 px at the detector edge).
+- **Optical origin.** The PolyCam aperture, `ORX_OCAMS_POLYCAM` (−64360 in
+  `orx_struct_v04.bsp`), not the spacecraft origin (−64). In the instrument frame
+  the aperture is (−0.59, 0.84, 1.13) m from the spacecraft origin: a 1.03 m
+  offset across the boresight, about (16.6, 11.8) image px at 3.72 km.
+- **Pose.** LT+S at the label's `mid_obs_et`, from NAIF's archived
   reconstructed CK (`orx_sc_rel_190318_190324_v02.bc` with
   `orx_struct_polycam_v01.bc`), OD125 SPK, `orx_v14.tf` and `bennu_v17.tpc`,
   through the same `resolveSpiceAcquisitionPose` the viewer uses, then declared
   as an explicit body-fixed pose so the viewer loads none of those kernels
-  (about 90 MB). The CK boresight differs from SPOC's own label pointing by
-  24 µrad (1.8 px) in all three frames.
+  (about 90 MB). The declaration keeps `frame: IAU_BENNU`, `correction: LT+S`,
+  the target epoch (shutter − 12.4 µs) and a `derivation` note, and the
+  record's `exposureTime` is the archive's ET. A core test round-trips the
+  generated pose and refuses it in another frame or with a wrong target epoch.
+  The CK boresight differs from SPOC's own label pointing by 24 µrad (1.8 px)
+  in all three frames.
+- **Coverage.** The observation's given coverage is each frame's detector
+  outline intersected with the v21 DSK (64 edge rays, planetocentric lon/lat).
+  Given polygons are drawn on the reference ellipsoid, tens of metres off
+  Bennu's relief here, so the catalog keeps them as data with
+  `footprintOpacity: 0`. The coverage cue on the drawn surface is the drape's own
+  detector edge (below).
 
 Acceptance (`npm run test:observation-image:bennu`, M4 Max, Metal):
 
 - **Against independent data.** Through each acquisition camera, the drape is
   cross-correlated (band-passed) with the viewer's photography basemap, which
   is #429's PolyCam mosaic, orthorectified and controlled independently of
-  this pose. All three frames match distinctly (peak r 0.41–0.50, next peak
-  0.14–0.19) at a consistent offset of 1.16–1.32 m (24–27 image px), almost
-  entirely along image rows. Because the offset is the same in all three
-  frames, it is a bulk difference between the reconstructed pose and the
-  mosaic's control, not scatter. It is consistent with metre-level
-  spacecraft-position reconstruction error, and is not corrected here.
+  this pose. All three frames match distinctly (peak r 0.41–0.51, next peak
+  0.17–0.21). With the aperture as optical origin the offset is 0.83–0.91 m:
+  (−12.5, 14.0), (−13.4, 11.3) and (−13.3, 11.0) image px, from a sub-sample
+  peak. A matched run with the spacecraft origin, all else equal, gave
+  1.15–1.28 m: (4.4, 26.1), (3.4, 23.9), (3.5, 23.6) px. The change,
+  (−16.8, −12.4) px in each frame, is the computed aperture offset, so the
+  structure kernel accounts for about 1 m of the earlier offset. The residual
+  is the same in all three frames: a bulk difference between the reconstructed
+  pose and the mosaic's control, not scatter. OD125 spacecraft-position error
+  and the mosaic's own control are both candidates. It is reported, not fitted
+  or corrected.
+- **Against the archive's geometry.** The labels' `boresight_lat/lon` come
+  from SPOC's processing-time shape model, which the label does not name. They
+  lie 3.7–5.1 m from the boresight's v21 DSK intercept (4.2–5.6 m with the
+  spacecraft origin), mostly in latitude, so they are no metre-level reference.
 - **Between overlapping acquisitions.** Each frame is compared with each other
   frame inside the area both detectors cover (41–68 % of the view): 0–0.18 m
   (0–2.7 image px, the 2-screen-px search step), peak r 0.65–0.92. These are
   separate shutter epochs and separate CK/SPK samples.
+- **Visual acceptance** (`scripts/capture-observation-image-bennu.mjs`, native
+  1904×1080). The script follows whole body → three frames → close-up →
+  oblique → closer zoom → orbit. At each view it captures all projections off,
+  each alone and all on, with view, cut, basemap, time and Medium shadows held.
+  It then repeats the views on neutral relief and with shadows off, as
+  diagnostics only. Findings:
+  - Seen along the acquisition direction, the drape is a sharp, registered
+    photograph of the boulder, clearly sharper than the basemap. Over neutral
+    relief its extent and the three frames' overlap are obvious.
+  - Most streaks on boulder faces in oblique views are #429's photography
+    basemap: they are present with the projections off.
+  - **Projection-induced:** on faces nearly parallel to the acquisition rays,
+    one image pixel was smeared over a large area. Saw-tooth triangles of
+    drape and basemap appeared where such faces met. The causes were the
+    per-triangle facing of the drawn tiles, and a depth bias that grows with
+    slope (up to 50 depth texels at grazing incidence) and let the drape bleed
+    near silhouettes.
+  - The drape now leaves receivers seen at more than 75.5° emission from the
+    acquisition camera to the surface beneath (`minAcquisitionFacing`, 0.25,
+    i.e. one image pixel over more than 4× its nadir footprint). It fades over
+    the next 0.1 of cosine. The gate also caps the depth bias at 4.9 texels.
+  - Regions the acquisition camera could not see (behind the boulder) stay
+    undraped. They show the basemap, and look black on neutral relief where
+    that relief is in shadow.
+  - Settled captures have no `occlusion-pending` frames.
 - **Controls and lifecycle.** Opacity and visibility are independent per frame.
   A day later, with the clock advanced, all three are still drawn and unpinned
   (`timeDisplay: 'always'`).
 - **Streamed geometry** (simulated checkerboard on the same Bennu, see *How it
-  renders*). At least 99.9 % of samples land on their own cells, against less
-  than 0.1 % for a one-cell shift, at every cut: far (1 tile), mid (8),
-  near (62), oblique close (85), zoomed back out, and the coarse-DSK fallback.
+  renders*). Samples whose receiver triangle is within the grazing gate or its
+  fade band are skipped. 98.6–99.9 % of the rest land on their own cells,
+  against under 1 % for a one-cell shift, at every cut: far (1 tile), mid (38),
+  near (64), oblique close (63), zoomed back out, and the coarse-DSK fallback.
+  With the gate off (`CL_MIN_FACING=0`, a control) the figure is 99.6–100 %. The
+  difference is partly faded pixels at the band's edge: the oracle takes the mesh
+  triangle's normal, and the shader takes the normal of the surface it draws.
   Each pixel is ray-cast against the selected meshes and re-projected, so this
   is independent of the view. A settled view or an imagery-only basemap switch
   re-renders 0 depth maps; a cut change does. Selecting the hidden coarse DSK
@@ -437,43 +511,56 @@ Acceptance (`npm run test:observation-image:bennu`, M4 Max, Metal):
 ### Bennu performance
 
 `node scripts/benchmark-observation-image-bennu.mjs` (viewer running; hardware
-GPU by default). Apple M4 Max, Chrome/ANGLE Metal, 1920×1080 drawing buffer,
-default appearance, Medium terrain shadows unchanged throughout. 1 and 3 are
-the real PolyCam frames; 8 adds the simulated frame and copies of the real
-ones under distinct ids. Every scenario is measured with the same projections
-shown and hidden, alternated twice, at the same time and view; "+" is the
-difference of the medians.
+GPU by default; `BENCH_DEPTH_BUDGETS=2,4` compares depth budgets). Apple M4 Max,
+Chrome/ANGLE Metal, 1920×1080 drawing buffer, default appearance, Medium terrain
+shadows unchanged throughout. 1 and 3 are the real PolyCam frames; 8 adds the
+simulated frame and copies of the real ones under distinct ids. Each scenario
+runs with the same projections shown and hidden, alternated twice, at the same
+time and view.
 
-| Projections | Settled | Orbit | Zoom 2 → 0.35 → 2 km | Basemap switch | 3600× playback |
+Timer queries and counts cover only the measured frames: the instrumented
+render is removed before outstanding queries are drained, rates use the frames
+actually rendered, and every rendered frame returned a GPU sample (240–480 per
+configuration and state, none lost or disjoint). Whole-frame GPU time, median /
+p95 ms, at the new default budget of 4:
+
+| Projections | Settled shown / hidden | Orbit shown / hidden | Zoom 2 → 0.35 → 2 km | Basemap switch | 3600× playback |
 | --- | --- | --- | --- | --- | --- |
-| 0 (whole frame, median / p95 ms) | 5.5 / 9.0 | 5.7 / 10.8 | 3.8 / 8.4 | 6.7 / 10.3 | 5.4 / 8.6 |
-| 1: + median ms | +0.38 | −0.26 | −0.37 | −0.55 | +0.08 |
-| 3: + median ms | +0.78 | −0.01 | −0.33 | −0.11 | +0.01 |
-| 8: + median ms | −0.06 | +0.05 | +0.03 | +0.43 | −0.66 |
+| 1 | 6.3 / 10.1 vs 6.4 / 10.7 | 6.5 / 11.8 vs 6.9 / 12.7 | 3.7 / 8.5 vs 4.1 / 8.6 | 6.4 / 7.8 vs 6.6 / 9.6 | 5.2 / 8.6 vs 5.1 / 8.3 |
+| 3 | 6.4 / 7.8 vs 6.3 / 7.8 | 6.4 / 7.7 vs 6.6 / 7.7 | 4.1 / 8.1 vs 4.3 / 7.9 | 5.8 / 9.9 vs 6.3 / 9.2 | 5.7 / 8.0 vs 5.7 / 8.1 |
+| 8 | 6.6 / 9.3 vs 6.5 / 10.5 | 6.1 / 8.7 vs 7.3 / 9.5 | 4.4 / 9.2 vs 4.5 / 9.0 | 5.7 / 7.3 vs 6.4 / 10.5 | 4.6 / 6.6 vs 5.4 / 8.5 |
 
-- **GPU cost.** No configuration costs more than the frame-to-frame
-  variation of these whole-frame timer queries: every increment is within
-  ±0.8 ms of medians that vary by about ±1.5 ms between identical runs. Timer
-  queries around the layer's own passes are not reported: on ANGLE/Metal they
-  include pipeline gaps and read 3–6 ms even for one projection.
-- **CPU.** Render-call medians grow from 2.8 to 3.8 ms (settled) and 4.0 to 5.4
-  ms (orbit) between 0 and 8 projections.
-- **Draw calls.** One per selected tile in view per projection: 10, 30 and
-  398 per frame in the settled view.
+Gaps, where a visible projection is not drawn (`occlusion-pending`, waiting for
+its depth map), as projection-frames not drawn out of those rendered, with the
+longest consecutive run:
+
+| Projections | Budget 2: orbit | Budget 2: zoom | Budget 4: orbit | Budget 4: zoom |
+| --- | --- | --- | --- | --- |
+| 1 | 0 / 360 | 0 / 480 | 0 / 360 | 0 / 480 |
+| 3 | 14 / 1,080 (1 frame) | 52 / 1,440 (1 frame) | 0 / 1,080 | 0 / 1,440 |
+| 8 | 168 / 2,880 (3 frames) | 616 / 3,840 (3 frames) | 56 / 2,880 (1 frame) | 248 / 3,840 (1 frame) |
+
+- **GPU cost.** Shown and hidden medians differ by less than run-to-run
+  variation (about ±1 ms here) in every configuration. That does not make the
+  projections free: the cost is in the draw calls and memory below, below what
+  these whole-frame queries resolve on this GPU. Timer queries around the layer's
+  own passes are not reported: on ANGLE/Metal they include pipeline gaps and
+  read 3–6 ms even for one projection.
+- **Depth budget.** 4 maps per frame (was 2) removes every gap for the 1–3
+  images of the demo at no measurable GPU cost. With 8 it leaves 2 % (orbit)
+  and 6 % (zoom) of projection-frames undrawn, never two frames in a row.
+  Depth refreshes in the 3-image zoom: 160 at budget 2, 180 at 4. A stale map is
+  never drawn.
+- **Draw calls.** One per selected tile in view per projection: 8, 23 and 316
+  per frame in the settled view (up to 313 while orbiting with 8).
 - **Depth refreshes.** 0 while settled, during the basemap switch (imagery
   only) and during playback (Bennu rotates; its body-fixed cut does not
-  change). With 8 projections: 168 while orbiting and 184 while zooming, at
-  most 2 per frame, the default budget.
-- **Temporary disappearance.** A projection whose map waits for that budget
-  is not drawn (`occlusion-pending`). Out of all projection-frames: 0 for one
-  projection; 7 of 540 (orbit) and 28 of 720 (zoom) for 3; 92 of 1,440 and
-  320 of 1,920 (17 %) for 8. Raise `maxDepthRendersPerFrame` to trade frame
-  time for fewer gaps.
+  change).
 - **Memory.** Per real frame: 5.3 MiB decoded image with mips (CPU), 5.3 MiB
   texture and 8 MiB depth map (GPU), so 13.3, 40.0 and 98.7 MiB GPU for 1, 3 and 8.
 - **Requests.** One image fetch per projection shown. Hide and show-again make
-  no request and take under 0.1 ms. Replacing re-fetches the image (30 ms, 2
-  frames), and a cold show takes 45 ms, also 2 frames. Removal takes 0.3 ms and
+  no request and take under 0.1 ms. Replacing re-fetches the image (31 ms, 2
+  frames), and a cold show takes 47 ms, also 2 frames. Removal takes 0.3 ms and
   frees the GPU memory.
 
 ### Real data
@@ -537,11 +624,13 @@ difference of the medians.
   cannot occlude. The depth map has a finite resolution, and its comparison bias
   grows at grazing incidence.
 - **Streamed irregular bodies.** The drape is a display of the resident visual
-  cut (OLA v21 tiles), not of the scientific products. A steep face nearly
-  parallel to the acquisition rays (a boulder's side seen obliquely) receives
-  a few stretched image pixels. Faces the acquisition camera could not see stay
-  undraped. The 1.2 m offset against the Bennu mosaic is reported, not
-  corrected.
+  cut (OLA v21 tiles), not of the scientific products. Receivers more grazing
+  than `minAcquisitionFacing` are left undraped. The test uses the flat normal
+  of each drawn triangle, so the edge of the gated area follows tile
+  triangles. Between 75° and 0° of emission, pixels are still stretched up to
+  4×. Faces the acquisition camera could not see stay undraped. The 0.83–0.91 m
+  residual against the Bennu mosaic, after the aperture correction, is
+  reported, not corrected.
 - **Display only.** It does not certify a footprint, and it never bakes into
   terrain or map imagery.
 - Geo-referenced rasters belong in the imagery layers, and footprint-only
@@ -574,12 +663,21 @@ Recommendations:
   host operation for images the data does not declare: the host vouches for the
   image URL, the calibrated camera and the acquisition geometry. The command
   palette offers one "Project … image … onto …" action for the selected
-  exposure only; #408's browser replaces it. There is no mission-specific code.
+  exposure only; #408's browser replaces it. The selected body's info panel
+  lists the images projected on it, with *Observation images*: each one's
+  visibility and opacity, an all-on/off toggle for comparing with the surface
+  beneath, and, while a row is hovered, its detector edge outlined on the drawn
+  surface in the observation footprints' highlight colour (the layer's
+  `highlighted`). It uses the same public controls. There is no mission-specific code.
 - **#408.** Archive product resolution (finding the product and its
   calibration) and the real UX belong to the observation browser. It can emit
   the same `image` block, or call `projectObservationImage`, unchanged.
 - **#107 (Rosetta), #425/#426.** The projector already accepts DSK and mesh
-  bodies (`surface: 'dsk' | 'mesh'`). A real calibrated Bennu (OCAMS) or Ryugu
+  bodies (`surface: 'dsk' | 'mesh'`). Bennu now has real PolyCam acquisitions
+  (above); the OSIRIS-REx mission replay (#444) is meant to become their public
+  showcase, with `bennu-observations.json` kept as a standalone regression.
+  SamCam TAG frames are not draped: they show the spacecraft arm and ejecta,
+  and the post-TAG surface differs from the shape model. A Ryugu
   (ONC) acquisition is still to do: those PDS products are served by
   sbnarchive.psi.edu, which the environment used for this slice could not
   reach.

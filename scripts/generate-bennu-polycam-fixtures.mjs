@@ -12,12 +12,19 @@
  *      lsk/naif0012.tls sclk/orx_sclkscet_00093.tsc fk/orx_v14.tf ik/orx_ocams_v07.ti pck/bennu_v17.tpc
  *      ck/orx_struct_polycam_v01.bc ck/orx_sc_rel_190318_190324_v02.bc
  *      spk/orx_190301_190424_190412_od125_v1.bsp spk/orx_struct_v04.bsp spk/de424.bsp
+ *      dsk/bennu_g_03250mm_alt_obj_0000n00000_v021a.bds (footprint outlines only)
  *
  * Run: node scripts/generate-bennu-polycam-fixtures.mjs <dir with the .fits/.xml> <kernel dir>
  *
  * Camera (Golish et al. 2020, Space Sci. Rev. 216:12, Table 7a, in-flight calibration at focus 16650):
  * f = 628.21 mm, 8.5 µm pixels, 1024², pinhole. Its radial distortion (p2 = 5.97e-5, p3 = 3.19e-5,
  * ρ in mm) is at most ~1.2 px at the corners and ~0.45 px at edge midpoints; it is not modelled.
+ * Each label's secondary IK must be ORX_OCAMS_POLYCAM_16650 (-64589); that IK entry's ground value,
+ * 627.68 ± 5 mm, differs by 0.08 % (≤ 0.43 px at the detector edge).
+ *
+ * Optical origin: the ORX_OCAMS_POLYCAM structure point (-64360, orx_struct_v04.bsp), not the
+ * spacecraft origin (-64). PolyCam sits ~1.0 m off the boresight axis through the spacecraft origin,
+ * which at 3.7 km is ~20 detector pixels; the script reports that translation per frame.
  * Detector axes (orx_ocams_v07.ti SPOC_FITS_NAXIS1/2): samples increase toward instrument +Y, FITS
  * lines toward +X, and the label's display direction is lines bottom to top. The JPEG is written in that
  * display orientation (FITS line 1024 first), so image x = +Y and image y (down) = −X: 90° about the
@@ -42,10 +49,13 @@ if (!dataDir || !kernelDir) throw new Error('usage: generate-bennu-polycam-fixtu
 
 const STEMS = ['20190321T192345S952', '20190321T192734S090', '20190321T192929S812'];
 const KERNELS = ['naif0012.tls', 'orx_sclkscet_00093.tsc', 'orx_v14.tf', 'orx_ocams_v07.ti', 'bennu_v17.tpc',
-  'orx_struct_polycam_v01.bc', 'orx_sc_rel_190318_190324_v02.bc', 'orx_190301_190424_190412_od125_v1.bsp', 'orx_struct_v04.bsp', 'de424.bsp'];
+  'orx_struct_polycam_v01.bc', 'orx_sc_rel_190318_190324_v02.bc', 'orx_190301_190424_190412_od125_v1.bsp', 'orx_struct_v04.bsp', 'de424.bsp',
+  'bennu_g_03250mm_alt_obj_0000n00000_v021a.bds'];
 const SIZE = 1024, PIXEL_MM = 0.0085, FOCAL_MM = 628.21, F_PX = FOCAL_MM / PIXEL_MM;
 const H = Math.SQRT1_2;
 const DETECTOR_TO_POLYCAM = [H, 0, 0, H];
+const OBSERVER = '-64360'; // ORX_OCAMS_POLYCAM aperture
+const ABCORR = 'LT+S';
 
 const spice = await createHeritageSpice();
 const kernels = [];
@@ -83,8 +93,10 @@ for (const stem of STEMS) {
   const xml = readFileSync(join(dataDir, `${stem}_pol_iofL2pan.xml`), 'utf8');
   const fits = readFileSync(join(dataDir, `${stem}_pol_iofL2pan.fits`));
   if (tag(xml, 'orex:motor_pos') !== '16650') throw new Error(`${stem}: focus ${tag(xml, 'orex:motor_pos')} is not the calibrated 16650`);
+  if (tag(xml, 'orex:secondary_ik_num') !== '-64589') throw new Error(`${stem}: secondary IK ${tag(xml, 'orex:secondary_ik_num')} is not ORX_OCAMS_POLYCAM_16650`);
   const midUtc = tag(xml, 'orex:mid_obs');
-  const midEtLabel = Number(tag(xml, 'orex:mid_obs_et'));
+  // The archive's shutter-midpoint ET (TDB); the UTC string is rounded to 1 ms.
+  const et = Number(tag(xml, 'orex:mid_obs_et'));
   // FITS: 11520-byte header, then NAXIS2 lines × NAXIS1 samples of big-endian float32 I/F, line 1 first.
   const offset = 11520;
   if (fits.length < offset + SIZE * SIZE * 4) throw new Error(`${stem}: too short`);
@@ -102,12 +114,16 @@ for (const stem of STEMS) {
   }
   await sharp(gray, { raw: { width: SIZE, height: SIZE, channels: 1 } }).jpeg({ quality: 90 }).toFile(join(OUT_DIR, `${stem}.jpg`));
 
-  const et = spice.str2et(midUtc);
   const r = resolveSpiceAcquisitionPose(spice, {
-    observer: '-64', target: '2101955', fixref: 'IAU_BENNU', instrumentFrame: 'ORX_OCAMS_POLYCAM',
-    et, abcorr: 'LT+S', cameraToInstrument: DETECTOR_TO_POLYCAM,
+    observer: OBSERVER, target: '2101955', fixref: 'IAU_BENNU', instrumentFrame: 'ORX_OCAMS_POLYCAM',
+    et, abcorr: ABCORR, cameraToInstrument: DETECTOR_TO_POLYCAM,
   });
   if (r.status !== 'resolved') throw new Error(`${stem}: ${r.message}`);
+  // The aperture's offset from the spacecraft origin, in the instrument frame, and the footprint shift it
+  // makes in detector pixels at this range (instrument X → image −y, instrument Y → image +x).
+  const aperture = spice.spkpos(OBSERVER, et, 'ORX_OCAMS_POLYCAM', 'NONE', '-64').position;
+  const rangeM = Math.hypot(...r.pose.positionKm) * 1000;
+  const apertureOffset = { instrumentM: aperture.map(v => v * 1000), imagePx: [aperture[1] * 1000 / rangeM * F_PX, -aperture[0] * 1000 / rangeM * F_PX] };
   // Consistency: the archived CK boresight against SPOC's label pointing (R_J2000→inst = q2m(q)ᵀ, so its
   // third row, the boresight in J2000, is q2m(q)'s third column).
   const toJ2000 = spice.pxform('ORX_OCAMS_POLYCAM', 'J2000', et);
@@ -116,8 +132,19 @@ for (const stem of STEMS) {
   const label = [m[2], m[5], m[8]];
   const boresightUrad = angle(ck, label) * 1e6;
   const [x, y, z] = r.pose.positionKm;
-  records.push({ stem, midUtc, et, etLabelDeltaMs: (et - midEtLabel) * 1000, high, rangeKm: Math.hypot(x, y, z), boresightVsLabel: { urad: boresightUrad, px: boresightUrad * 1e-6 * F_PX }, pose: r.pose });
-  console.log(JSON.stringify(records.at(-1), (k, v) => (typeof v === 'number' ? +v.toPrecision(10) : v)));
+  // Coverage: the detector outline (pixel edges, 16 samples a side) intersected with the archived DSK.
+  const outline = [];
+  for (let i = 0; i < 64; i++) {
+    const side = i >> 4, t = (i % 16) / 16 * SIZE;
+    const [u, v] = [[t, 0], [SIZE, t], [SIZE - t, SIZE], [0, SIZE - t]][side];
+    const c = [(u - 512) / F_PX, (v - 512) / F_PX, 1]; // camera: x samples, y lines (display order), z boresight
+    const s = spice.sincpt('DSK/UNPRIORITIZED', '2101955', et, 'IAU_BENNU', ABCORR, OBSERVER, 'ORX_OCAMS_POLYCAM', [-c[1], c[0], c[2]]);
+    if (!s.found) continue;
+    const [px, py, pz] = s.point;
+    outline.push([+(Math.atan2(py, px) * 180 / Math.PI).toFixed(5), +(Math.atan2(pz, Math.hypot(px, py)) * 180 / Math.PI).toFixed(5)]);
+  }
+  records.push({ stem, midUtc, et, high, rangeKm: Math.hypot(x, y, z), apertureOffset, boresightVsLabel: { urad: boresightUrad, px: boresightUrad * 1e-6 * F_PX }, outline, pose: r.pose });
+  console.log(JSON.stringify({ ...records.at(-1), outline: `${records.at(-1).outline.length} of 64 edge rays on the DSK` }, (k, v) => (typeof v === 'number' ? +v.toPrecision(10) : v)));
 }
 
 // Declare each frame on its own exposure record.
@@ -126,10 +153,17 @@ const catalog = JSON.parse(readFileSync(CATALOG, 'utf8'));
 const item = catalog.items.find(i => i.name === 'OCAMS PolyCam → Bennu');
 if (!item) throw new Error('catalog has no "OCAMS PolyCam → Bennu" observation');
 const iso = (et) => spice.et2utc(et, 'ISOC', 3) + 'Z';
+// Given coverage: each frame's outline on the DSK (planetocentric lon east, lat), not a whole-disk view.
+// Given polygons are drawn on the reference ellipsoid, tens of metres off Bennu's relief here, so they
+// are kept as data but not drawn (footprintOpacity 0); the drape outlines its own detector edge on the
+// drawn surface when highlighted.
+item.geometry.coverage = { kind: 'footprint', polygonLonLat: records.map(r => r.outline) };
+item.geometry.footprintOpacity = 0;
 item.geometry.groups = records.map(r => ({
   startTime: iso(r.et - 1), endTime: iso(r.et + 1),
   recordId: `orx-polycam-${r.stem.toLowerCase()}`,
-  exposureTime: r.midUtc,
+  // ET (TDB seconds): the label's mid_obs_et, to keep the light-time target epoch below a millisecond.
+  exposureTime: r.et,
   image: {
     url: `observations/${r.stem}.jpg`,
     productId: `${r.stem}_pol_iofL2pan`,
@@ -139,13 +173,17 @@ item.geometry.groups = records.map(r => ({
     },
     acquisition: {
       source: 'explicit',
+      frame: r.pose.frame,
+      correction: r.pose.correction,
+      targetEpoch: +r.pose.targetEpochEt.toFixed(9),
       positionKm: r.pose.positionKm.map(v => +v.toFixed(9)),
       cameraToTarget: r.pose.cameraToTarget.map(v => +v.toFixed(12)),
+      derivation: `SPICE ${ABCORR}, observer ORX_OCAMS_POLYCAM aperture (${OBSERVER}), instrument frame ORX_OCAMS_POLYCAM, at mid_obs ${r.midUtc} (ET ${r.et})`,
     },
     provenance: 'observed',
     // Shown on load and kept at any time, so the demo needs no product IDs or seeking.
     show: 'always',
-    credit: `NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam ${r.stem}_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose: LT+S at mid_obs from NAIF orex_spice ${KERNELS.slice(1).join(', ')}.`,
+    credit: `NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam ${r.stem}_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice ${KERNELS.slice(1, -1).join(', ')}.`,
   },
 }));
 writeFileSync(CATALOG, JSON.stringify(catalog, null, 2) + '\n');

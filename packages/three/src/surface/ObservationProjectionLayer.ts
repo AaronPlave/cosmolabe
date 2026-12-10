@@ -123,9 +123,13 @@ export interface ObservationProjectionStatus {
   readonly target: string;
   readonly frame: string;
   readonly acquisitionEt: number;
+  /** Epoch the target frame is evaluated at: the shutter epoch for `NONE`, less the light time otherwise. */
+  readonly targetEpochEt: number;
   readonly provenance: ImageProjection['provenance'];
   readonly correction: ImageProjection['pose']['correction'];
   readonly poseSource: ImageProjection['pose']['source'];
+  /** How an explicit pose was derived, as its record declares. */
+  readonly derivation?: string;
   readonly state: ProjectionState;
   readonly reason?: ProjectionUnavailableReason;
   readonly message?: string;
@@ -173,8 +177,14 @@ export interface ObservationProjectionOptions extends ResidencyOptions {
   maxDepthSize?: number;
   /** Most projections drawn in one frame. Default 8. */
   maxDrawnProjections?: number;
-  /** Most depth maps re-rendered in one frame. Default 2. */
+  /** Most depth maps re-rendered in one frame. Default 4. */
   maxDepthRendersPerFrame?: number;
+  /**
+   * Least cosine of the emission angle (drawn surface normal vs. the direction to the acquisition
+   * camera) a receiver needs to be drawn; one image pixel covers 1/cosine times its nadir footprint
+   * along the slope. Grazing receivers are left to the surface beneath. Default 0.25 (≈ 75.5°, 4×).
+   */
+  minAcquisitionFacing?: number;
   /** Frame equivalence; defaults to case-insensitive name equality. */
   sameFrame?: (a: string, b: string) => boolean;
 }
@@ -318,7 +328,9 @@ const DRAPE_FRAGMENT = /* glsl */`
   uniform vec2 projSize;
   uniform vec2 projNearFar;
   uniform float projTexelAngle;
+  uniform float projMinFacing;
   uniform float projOpacity;
+  uniform vec4 projOutline;
   uniform float vectorFadeIn, vectorFadeOut;
   varying vec3 vectorOffset;
   ${SURFACE_DRAPE_FADE}
@@ -334,7 +346,10 @@ const DRAPE_FRAGMENT = /* glsl */`
     vec2 pix = vec2(projIntrinsics.x * q.x / q.z + projIntrinsics.z, projIntrinsics.y * q.y / q.z + projIntrinsics.w);
     if (any(lessThan(pix, vec2(0.0))) || any(greaterThan(pix, projSize))) discard;
     float facing = dot(normalize(projBodyToCamera * n), -normalize(q));
-    if (facing <= 0.0) discard;
+    // Too grazing from the acquisition camera to be sampled: the surface beneath shows, faded in over
+    // a short band so the gate does not cut hard triangle edges.
+    if (facing <= max(projMinFacing, 0.0)) discard;
+    float sampled = projMinFacing > 0.0 ? smoothstep(projMinFacing, projMinFacing + 0.1, facing) : 1.0;
     vec2 uv = pix / projSize;
     float stored = unpackRGBAToDepth(texture2D(projDepth, uv));
     float range = projNearFar.y - projNearFar.x;
@@ -344,7 +359,12 @@ const DRAPE_FRAGMENT = /* glsl */`
     float bias = q.z * projTexelAngle * (1.0 + slope) + range * 4.0 / 16777216.0;
     if (q.z > mapped + bias) discard;
     vec4 color = texture2D(projImage, uv);
-    float alpha = color.a * projOpacity;
+    float alpha = color.a * projOpacity * sampled;
+    // Highlight: the detector's edge, about two screen pixels wide, where the image is drawn.
+    if (projOutline.a > 0.0) {
+      vec2 edge = min(pix, projSize - pix) / max(fwidth(pix), vec2(1e-6));
+      if (min(edge.x, edge.y) < 2.0) { color.rgb = projOutline.rgb; alpha = projOutline.a; }
+    }
     if (alpha <= 0.0) discard;
     #include <logdepthbuf_fragment>
     #if defined(USE_LOGARITHMIC_DEPTH_BUFFER) && !defined(PROJ_MODEL_PASS)
@@ -364,7 +384,9 @@ const drapeUniforms = () => ({
   projSize: { value: new THREE.Vector2() },
   projNearFar: { value: new THREE.Vector2(0, 1) },
   projTexelAngle: { value: 0 },
+  projMinFacing: { value: 0 },
   projOpacity: { value: 1 },
+  projOutline: { value: new THREE.Vector4(0, 0, 0, 0) },
   vectorAnchor: { value: new THREE.Vector3() },
   vectorLocalToAnchor: { value: new THREE.Matrix4() },
   vectorDisplacement: { value: new THREE.Vector3() },
@@ -488,6 +510,12 @@ export class ObservationProjectionLayer {
   private readonly maxDrawn: number;
   private readonly maxDepthRenders: number;
   private readonly sameFrame: (a: string, b: string) => boolean;
+  /** See `ObservationProjectionOptions.minAcquisitionFacing`; 0 draws every front-facing receiver. */
+  minAcquisitionFacing: number;
+  /** A projection whose detector edge is outlined where it is drawn (a selection cue), or null. */
+  highlighted: string | null = null;
+  /** The observation footprints' selection highlight colour. */
+  readonly highlightColor = new THREE.Color(0xffe8a6);
   private et = 0;
   private frame = 0;
   private drawCalls = 0;
@@ -511,8 +539,9 @@ export class ObservationProjectionLayer {
     };
     this.maxDepthSize = options.maxDepthSize ?? 1024;
     this.maxDrawn = options.maxDrawnProjections ?? 8;
-    this.maxDepthRenders = options.maxDepthRendersPerFrame ?? 2;
+    this.maxDepthRenders = options.maxDepthRendersPerFrame ?? 4;
     this.sameFrame = options.sameFrame ?? ((a, b) => a.toUpperCase() === b.toUpperCase());
+    this.minAcquisitionFacing = options.minAcquisitionFacing ?? 0.25;
     if (!(this.maxDepthSize >= 16) || !(this.maxDrawn >= 1) || !(this.maxDepthRenders >= 1)) throw new Error('Invalid projection layer budgets');
   }
 
@@ -593,8 +622,9 @@ export class ObservationProjectionLayer {
     const { entry, gpu } = item;
     const p = entry.projection;
     return {
-      id, target: p.pose.target, frame: p.pose.frame, acquisitionEt: p.pose.acquisitionEt,
+      id, target: p.pose.target, frame: p.pose.frame, acquisitionEt: p.pose.acquisitionEt, targetEpochEt: p.pose.targetEpochEt,
       provenance: p.provenance, correction: p.pose.correction, poseSource: p.pose.source,
+      ...(p.pose.derivation ? { derivation: p.pose.derivation } : {}),
       state: entry.state, ...(entry.reason ? { reason: entry.reason } : {}), ...(entry.message ? { message: entry.message } : {}),
       visible: item.visible, opacity: item.opacity, pinned: entry.pinned,
       display: !item.visible ? 'hidden' : !this.inWindow(item.display) ? 'outside-display-window' : item.lastDisplay,
@@ -656,6 +686,8 @@ export class ObservationProjectionLayer {
       list.push(item);
       wanted.set(bm, list);
     }
+    // A highlighted projection draws last, over the others, so its outline is not covered.
+    if (this.highlighted) for (const list of wanted.values()) list.sort((a, b) => +(a.entry.projection.id === this.highlighted) - +(b.entry.projection.id === this.highlighted));
     if (overlays) this.renderOverlay(renderer, camera, wanted, origin);
     else this.renderMain(renderer, camera, wanted);
   }
@@ -871,6 +903,9 @@ export class ObservationProjectionLayer {
     u.projSize.value.set(p.camera.widthPx, p.camera.heightPx);
     u.projNearFar.value.set(...depth.nearFar);
     u.projTexelAngle.value = (p.camera.widthPx / depth.target.width) / Math.min(...p.camera.focalLengthPx);
+    u.projMinFacing.value = this.minAcquisitionFacing;
+    const c = this.highlightColor;
+    u.projOutline.value.set(c.r, c.g, c.b, this.highlighted === p.id ? 1 : 0);
     u.projOpacity.value = item.opacity;
     u.vectorAnchor.value.copy(anchor);
     if (item.opacity <= 0 || !draws.length) return true;

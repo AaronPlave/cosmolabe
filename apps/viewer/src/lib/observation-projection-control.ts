@@ -28,7 +28,8 @@ function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObserv
   const w = s.displayWindow, own = recordWindow(r, s.id);
   return {
     id: s.id, observation: p?.observation ?? null, recordId: p?.recordId ?? null, productId: p?.productId ?? null,
-    target: s.target, acquisitionEt: s.acquisitionEt, provenance: s.provenance, correction: s.correction, poseSource: s.poseSource,
+    target: s.target, frame: s.frame, acquisitionEt: s.acquisitionEt, targetEpochEt: s.targetEpochEt,
+    provenance: s.provenance, correction: s.correction, poseSource: s.poseSource, derivation: s.derivation ?? null,
     state: s.state, reason: s.reason ?? null, visible: s.visible, opacity: s.opacity, pinned: s.pinned,
     display: s.display, surface: s.surface, occlusion: s.occlusion,
     timeDisplay: w.startEt === undefined && w.endEt === undefined ? 'always'

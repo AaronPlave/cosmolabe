@@ -76,6 +76,8 @@ export interface AcquisitionPose {
   readonly cameraToTarget: Quaternion;
   readonly correction: AcquisitionCorrection;
   readonly source: AcquisitionPoseSource;
+  /** How an `explicit` pose was derived (e.g. the SPICE products and convention), as declared. */
+  readonly derivation?: string;
 }
 
 export interface ImageProjectionInput {
@@ -582,11 +584,7 @@ export function resolveObservationImageProjection(request: ObservationAcquisitio
       observer: acquisition.observer, target: observation.target, frame, et, cameraToObserver: [...acquisition.cameraToObserver] as Quaternion,
     });
   } else {
-    resolved = { status: 'resolved', pose: {
-      target: observation.target, frame, acquisitionEt: et, targetEpochEt: et,
-      positionKm: [...acquisition.positionKm] as Vec3, cameraToTarget: [...acquisition.cameraToTarget] as Quaternion,
-      correction: 'NONE', source: 'explicit',
-    } };
+    resolved = { status: 'resolved', pose: explicitAcquisitionPose(acquisition, observation.target, frame, et, recordId) };
   }
   if (resolved.status !== 'resolved') throw new ImageProjectionError(`${resolved.reason}: ${resolved.message}`, 'invalid-geometry');
   const productId = request.productId ?? declared?.productId;
@@ -594,6 +592,43 @@ export function resolveObservationImageProjection(request: ObservationAcquisitio
     observation, recordId, camera, pose: { ...resolved.pose, target: observation.target },
     ...(productId ? { productId } : {}), provenance: request.provenance ?? declared?.provenance,
   });
+}
+
+/** Speed of light, km/s. */
+const C_KM_S = 299792.458;
+
+/**
+ * A declared explicit pose, with its declared frame, convention and epochs kept and checked:
+ * the frame must be the target's drawn body-fixed frame (no transform is applied), a geometric pose's
+ * target epoch is the shutter epoch, and an `LT`/`LT+S` pose's target epoch must be the shutter minus
+ * the one-way light time of its own range.
+ */
+function explicitAcquisitionPose(acquisition: Extract<ObservationAcquisitionGeometry, { source: 'explicit' }>,
+  target: string, frame: string, et: number, recordId: string): AcquisitionPose {
+  if (acquisition.frame !== undefined && acquisition.frame.toUpperCase() !== frame.toUpperCase()) {
+    throw new ImageProjectionError(`Exposure ${recordId}'s explicit pose is in ${acquisition.frame}; ${target} is drawn in ${frame}, and poses are not transformed between frames`, 'invalid-geometry');
+  }
+  const correction = acquisition.correction ?? 'NONE';
+  const declared = acquisition.targetEpochEt;
+  let targetEpochEt = et;
+  if (correction === 'NONE') {
+    if (declared !== undefined && Math.abs(declared - et) > 1e-6) {
+      throw new ImageProjectionError(`Exposure ${recordId}'s geometric (NONE) pose declares target epoch ${declared}, not its shutter epoch ${et}`, 'invalid-geometry');
+    }
+  } else {
+    if (declared === undefined) throw new ImageProjectionError(`Exposure ${recordId}'s ${correction} pose needs its targetEpoch (shutter − light time)`, 'invalid-geometry');
+    const lightTime = Math.hypot(...acquisition.positionKm) / C_KM_S;
+    const tolerance = Math.max(2e-6, 1e-3 * lightTime);
+    if (Math.abs(et - declared - lightTime) > tolerance) {
+      throw new ImageProjectionError(`Exposure ${recordId}'s ${correction} target epoch ${declared} is not its shutter epoch ${et} minus the pose's light time ${lightTime.toExponential(3)} s`, 'invalid-geometry');
+    }
+    targetEpochEt = declared;
+  }
+  return {
+    target, frame, acquisitionEt: et, targetEpochEt,
+    positionKm: [...acquisition.positionKm] as Vec3, cameraToTarget: [...acquisition.cameraToTarget] as Quaternion,
+    correction, source: 'explicit', ...(acquisition.derivation ? { derivation: acquisition.derivation } : {}),
+  };
 }
 
 /** The record's shutter epoch: `exposureEt`, else the group's midpoint. */

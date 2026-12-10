@@ -1127,10 +1127,16 @@ export interface ScriptObservationProjection {
   recordId: string | null;
   productId: string | null;
   target: string;
+  /** Body-fixed frame the pose is in. */
+  frame: string;
   acquisitionEt: number;
+  /** Epoch the target frame is evaluated at (acquisition − light time for LT/LT+S). */
+  targetEpochEt: number;
   provenance: 'observed' | 'planned' | 'simulated';
   correction: 'NONE' | 'LT' | 'LT+S';
   poseSource: 'spice' | 'mission-state' | 'explicit';
+  /** How an explicit pose was derived, as its record declares; null otherwise. */
+  derivation: string | null;
   state: 'idle' | 'loading' | 'ready' | 'evicted' | 'unavailable';
   reason: string | null;
   visible: boolean;
@@ -1152,7 +1158,11 @@ export interface ScriptObservationProjection {
 export type ScriptAcquisitionGeometry =
   | { source: 'spice'; observer: string; instrumentFrame: string; cameraToInstrument?: [number, number, number, number]; abcorr?: 'NONE' | 'LT' | 'LT+S' }
   | { source: 'mission-state'; observer: string; cameraToObserver: [number, number, number, number] }
-  | { source: 'explicit'; positionKm: [number, number, number]; cameraToTarget: [number, number, number, number] };
+  | { source: 'explicit'; positionKm: [number, number, number]; cameraToTarget: [number, number, number, number];
+      /** Frame the pose is in; refused unless it is the target's body-fixed frame. */
+      frame?: string;
+      /** Convention it was derived with (default NONE); LT/LT+S need targetEpochEt = shutter − light time. */
+      correction?: 'NONE' | 'LT' | 'LT+S'; targetEpochEt?: number; derivation?: string };
 /**
  * Project one exposure of an observation record. Every field after `recordId` defaults to the image
  * product the exposure's data declares; a host supplies them only for an image the data does not declare.

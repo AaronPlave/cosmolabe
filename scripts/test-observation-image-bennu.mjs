@@ -13,7 +13,8 @@
  *  1. Placeholder: while only the deferred DSK's visual proxy is resident, nothing is drawn
  *     (`display: placeholder-surface`, `surface: dsk-proxy`).
  *  2. Registration at every cut: from far, mid, near and an oblique close view, and back out (zoom
- *     reversal), each drawn pixel is ray-cast against the selected visual meshes and re-projected
+ *     reversal), each drawn pixel is ray-cast against the selected visual meshes and re-projected (receivers
+ *     within the grazing gate and its fade band, by their triangle normal, are skipped)
  *     through the acquisition camera; its checker cell must match, with a one-cell-shift control.
  *     Receivers are the selected tiles (not the hidden coarse DSK) and occlusion is `resident-geometry`.
  *  3. Coarse fallback: with the refinement suspended (its out-of-view path, forced at a measurable view)
@@ -27,7 +28,7 @@
  *     are declared with `show: always` and shown on load. Through each acquisition camera, the drape is
  *     cross-correlated (band-passed NCC) against (a) the viewer's own Bennu photography basemap, the
  *     independently registered PolyCam mosaic of #429, and (b) each overlapping frame inside the area both
- *     detectors cover. Reported in image pixels and metres; asserted: a distinct match within 2 m of the
+ *     detectors cover (sub-sample NCC peak). Reported in image pixels and metres; asserted: a distinct match within 2 m of the
  *     mosaic, overlapping frames within 0.5 m. Independent visibility/opacity, and still drawn a day later.
  * Captures and results.json go to CL_CAPTURE_DIR.
  */
@@ -54,8 +55,8 @@ try {
   await page.goto(`${viewer}/?catalog=test-catalogs/bennu-observations&test=1`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__cosmolabe?.assetsReady && window.cosmo, null, { timeout: 300000 });
 
-  // In-page helpers, installed once.
-  await page.evaluate(() => {
+  // In-page helpers, installed once. CL_MIN_FACING overrides the layer's grazing gate (a control).
+  await page.evaluate((minFacing) => {
     const r = window.renderer, cosmo = window.cosmo;
     const frame = () => new Promise(res => requestAnimationFrame(() => setTimeout(res, 0)));
     const settle = async (n = 30) => { for (let i = 0; i < n; i++) await frame(); };
@@ -98,12 +99,16 @@ try {
         if (czv <= 0) continue;
         const s = cx + fx * cxv / czv, l = cy + fy * cyv / czv;
         if (s < 0 || l < 0 || s >= widthPx || l >= heightPx) continue;
-        out.push([x, y, s, l, hit.object.userData.dskSurface ? 1 : 0]);
+        // Emission cosine of the hit triangle from the acquisition camera (the drape's grazing gate).
+        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).applyQuaternion(q);
+        const facing = Math.abs(-(n.x * d.x + n.y * d.y + n.z * d.z) / d.length());
+        out.push([x, y, s, l, hit.object.userData.dskSurface ? 1 : 0, facing]);
       }
-      return { W, H, out };
+      return { W, H, out, gate: r.observationProjections.minAcquisitionFacing };
     };
     window.__bennuHarness = { frame, settle, bennu, waitTiles, status, view, samples };
-  });
+    if (minFacing !== null) r.observationProjections.minAcquisitionFacing = minFacing;
+  }, process.env.CL_MIN_FACING === undefined ? null : Number(process.env.CL_MIN_FACING));
 
   const save = (name, dataUrl) => writeFileSync(join(output, name), Buffer.from(dataUrl.split(',')[1], 'base64'));
   const decode = (url) => PNG.sync.read(Buffer.from(url.split(',')[1], 'base64'));
@@ -188,7 +193,9 @@ try {
     const covered = (i) => Math.abs(img.data[i] - bare.data[i]) + Math.abs(img.data[i + 1] - bare.data[i + 1]) + Math.abs(img.data[i + 2] - bare.data[i + 2]) > 24;
     const agreement = (shift) => {
       let agree = 0, n = 0, eligible = 0;
-      for (const [x, y, s0, l] of shot.grid.out) {
+      for (const [x, y, s0, l, , facing] of shot.grid.out) {
+        // Grazing receivers are gated or faded by design (minAcquisitionFacing), not registration.
+        if (facing < shot.grid.gate + 0.12) continue;
         const s = s0 + shift;
         const fx = s % 64, fy = l % 64;
         if (Math.min(fx, 64 - fx, fy, 64 - fy) < 3 || s < 6 || l < 6 || s > 506 || l > 506) continue;
@@ -358,7 +365,7 @@ try {
     for (const p of shown) layer.setVisible(p.id, true);
     // A day later from the close viewpoint: `show: always` keeps them, unpinned.
     window.__cosmolabe.seek('2019-03-22T19:27:34Z');
-    cosmo.viewpoint('Benben Saxum: registration (acquisition direction)');
+    cosmo.viewpoint('Benben Saxum: close-up at image resolution');
     window.__cosmolabe.seek('2019-03-22T19:27:34Z');
     await h.settle(30); await h.waitTiles();
     const dayLater = layer.statuses().filter(s => shown.some(p => p.id === s.id)).map(s => ({ display: s.display, pinned: s.pinned }));
@@ -381,7 +388,7 @@ try {
   const ncc = (A, B, dx, dy, margin, mask) => { let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0; const { w, h } = A;
     for (let y = margin; y < h - margin; y++) for (let x = margin; x < w - margin; x++) { if (mask && !mask[y * w + x]) continue; const a = A.g[y * w + x], b = B.g[(y + dy) * w + x + dx]; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; n++; }
     return (sab - sa * sb / n) / Math.sqrt((saa - sa * sa / n) * (sbb - sb * sb / n)); };
-  /** Shift of `b` relative to `a` (screen px, at 1/4 resolution then refined at 1/2), with peak and zero-shift correlation. */
+  /** Shift of `b` relative to `a` (screen px, at 1/4 resolution, refined at 1/2 with a sub-sample peak), with peak and zero-shift correlation. */
   const offset = (aUrl, bUrl, cover) => {
     const A = gray(aUrl), B = gray(bUrl);
     // Optional: only where `b`'s detector covers the view (4-px cells), eroded past the search range.
@@ -401,7 +408,11 @@ try {
     // Second-best peak outside ±3 of the best: how distinct the match is.
     let second = -2;
     for (let dy = -12; dy <= 12; dy++) for (let dx = -12; dx <= 12; dx++) if (Math.max(Math.abs(dx - best.dx), Math.abs(dy - best.dy)) > 3) second = Math.max(second, ncc(a4, b4, dx, dy, 14, m4));
-    return { dxScreen: fine.dx * 2, dyScreen: fine.dy * 2, r: +fine.r.toFixed(3), secondPeak: +second.toFixed(3), zeroShiftR: +ncc(a2, b2, 0, 0, 32, m2).toFixed(3), comparedFraction: m2 ? +(m2.filter(Boolean).length / m2.length).toFixed(3) : 1 };
+    // Sub-sample peak: a parabola through the neighbours along each axis (half-resolution samples).
+    const vertex = (m, z, p) => { const d = m - 2 * z + p; return d < 0 ? Math.max(-0.5, Math.min(0.5, (m - p) / (2 * d))) : 0; };
+    const sx = vertex(ncc(a2, b2, fine.dx - 1, fine.dy, 32, m2), fine.r, ncc(a2, b2, fine.dx + 1, fine.dy, 32, m2));
+    const sy = vertex(ncc(a2, b2, fine.dx, fine.dy - 1, 32, m2), fine.r, ncc(a2, b2, fine.dx, fine.dy + 1, 32, m2));
+    return { dxScreen: +((fine.dx + sx) * 2).toFixed(2), dyScreen: +((fine.dy + sy) * 2).toFixed(2), r: +fine.r.toFixed(3), secondPeak: +second.toFixed(3), zeroShiftR: +ncc(a2, b2, 0, 0, 32, m2).toFixed(3), comparedFraction: m2 ? +(m2.filter(Boolean).length / m2.length).toFixed(3) : 1 };
   };
   const realResults = real.frames.map(f => {
     const W = decode(f.drape).width;

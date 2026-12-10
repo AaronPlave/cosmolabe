@@ -11,6 +11,7 @@
  * rigid-transform approximation of `LT+S` is a number here, not a claim.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createHeritageSpice } from '@cosmolabe/frames';
 import { furnishKernels } from './_harness/kernels.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
@@ -18,7 +19,7 @@ import {
   createImageProjection, controlPointResiduals, lookAtCameraToTarget, pixelRayInTarget, pixelToCameraDirection,
   projectTargetPoint, resolveMissionStateAcquisitionPose, resolveSpiceAcquisitionPose, ImageProjectionError, resolveObservationImageProjection,
   quatMultiply, imageProjectionForObservation, observationSpan, type ImageProjectionInput, type PinholeCamera, type AcquisitionPose,
-  type Observation,
+  type Observation, type ObservationAcquisitionGeometry, observationFromCosmographia, catalogTimeParser,
 } from '../observations/index.js';
 import { quatToMat3, mat3Vec } from '../frames/mat3.js';
 
@@ -344,5 +345,50 @@ describe('record-associated projection from declared or supplied acquisition geo
     expect(() => resolveObservationImageProjection({ observation, recordId: 'bare', frame: 'IAU_PHOEBE' }, {})).toThrow(/declares no image product/);
     expect(() => resolveObservationImageProjection(req, {})).toThrow(/provenance/);
     expect(resolveObservationImageProjection({ ...req, provenance: 'planned' }, {})).toMatchObject({ provenance: 'planned', pose: { acquisitionEt: 405 } });
+  });
+});
+
+describe('explicit poses keep their declared frame, convention and epochs', () => {
+  // The generated Bennu PolyCam records (scripts/generate-bennu-polycam-fixtures.mjs): LT+S poses from SPICE,
+  // declared as explicit body-fixed poses with their frame, target epoch and derivation.
+  const catalog = JSON.parse(readFileSync(new URL('../../../../apps/viewer/test-catalogs/bennu-observations.json', import.meta.url), 'utf8'));
+  const item = catalog.items.find((i: { name: string }) => i.name === 'OCAMS PolyCam → Bennu');
+  const observation = observationFromCosmographia(item.name, item.center, item.geometry, catalogTimeParser());
+  const group = observation.groups[1];
+  const declared = group.image!.acquisition as Extract<ObservationAcquisitionGeometry, { source: 'explicit' }>;
+  const resolve = (acquisition: ObservationAcquisitionGeometry, frame = 'IAU_BENNU') =>
+    resolveObservationImageProjection({ observation, recordId: group.recordId!, frame, acquisition }, {});
+
+  it('round-trips the generated LT+S pose with its target epoch and derivation', () => {
+    const p = resolveObservationImageProjection({ observation, recordId: group.recordId!, frame: 'IAU_BENNU' }, {});
+    expect(p.pose).toMatchObject({ frame: 'IAU_BENNU', correction: 'LT+S', source: 'explicit', acquisitionEt: group.exposureEt, positionKm: declared.positionKm });
+    expect(p.pose.derivation).toMatch(/LT\+S.*ORX_OCAMS_POLYCAM aperture/);
+    // Target epoch = shutter − light time of the 3.7 km range (~12.4 µs), not the shutter epoch.
+    expect((p.pose.acquisitionEt - p.pose.targetEpochEt) * 1e6).toBeCloseTo(Math.hypot(...declared.positionKm) / 299792.458 * 1e6, 0); // ET doubles near 6e8 s resolve ~0.1 µs
+    expect(p.pose.targetEpochEt).toBe(declared.targetEpochEt);
+  });
+
+  it('refuses a pose declared in another frame instead of reinterpreting it', () => {
+    expect(() => resolve(declared, 'IAU_EARTH')).toThrow(/is in IAU_BENNU.*not transformed/);
+    expect(resolve(declared, 'iau_bennu').pose.frame).toBe('iau_bennu');
+  });
+
+  it('refuses a target epoch that does not match the convention', () => {
+    const { targetEpochEt: _omit, ...noEpoch } = declared;
+    expect(() => resolve(noEpoch)).toThrow(/needs its targetEpoch/);
+    expect(() => resolve({ ...declared, targetEpochEt: group.exposureEt! })).toThrow(/light time/);
+    expect(() => resolve({ ...declared, targetEpochEt: declared.targetEpochEt! - 1 })).toThrow(/light time/);
+    expect(() => resolve({ ...declared, correction: 'NONE' })).toThrow(/geometric \(NONE\) pose declares target epoch/);
+    // Undeclared convention: geometric, target epoch = shutter epoch.
+    const { correction: _c, targetEpochEt: _t, derivation: _d, ...bare } = declared;
+    expect(resolve(bare).pose).toMatchObject({ correction: 'NONE', targetEpochEt: group.exposureEt });
+  });
+
+  it('parses and validates the declaration', () => {
+    const geometry = (acquisition: Record<string, unknown>) => ({ ...item.geometry, groups: [{ ...item.geometry.groups[0], image: { ...item.geometry.groups[0].image, acquisition } }] });
+    const a = item.geometry.groups[0].image.acquisition;
+    expect(() => observationFromCosmographia('x', 'Bennu', geometry({ ...a, correction: 'CN' }), catalogTimeParser())).toThrow(/correction must be NONE, LT or LT\+S/);
+    expect(() => observationFromCosmographia('x', 'Bennu', geometry({ ...a, targetEpoch: 'soon' }), catalogTimeParser())).toThrow(/targetEpoch "soon" is not a readable time/);
+    expect(() => observationFromCosmographia('x', 'Bennu', geometry({ ...a, frame: '' }), catalogTimeParser())).toThrow(/frame must name/);
   });
 });

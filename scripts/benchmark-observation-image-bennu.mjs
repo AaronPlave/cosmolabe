@@ -16,7 +16,11 @@
  *   playback     the clock at 3600× (Bennu rotates; body-fixed geometry is unchanged)
  * and per scenario the depth-map refreshes, draw calls, frames where a visible in-window projection was
  * not drawn (temporary disappearance) and why, resident texture/depth bytes, and image requests.
- * Then hide/show/replace/remove latencies and their requests. Results: CL_CAPTURE_DIR/benchmark.json.
+ * Timer queries and counts cover only the measured frames (the instrumented render is removed before
+ * draining outstanding queries); rates use the frames actually rendered, with GPU sample counts and the
+ * longest run of consecutive not-drawn frames. BENCH_DEPTH_BUDGETS=2,4 repeats the matrix per
+ * `maxDepthRendersPerFrame`. Then hide/show/replace/remove latencies and their requests.
+ * Results: CL_CAPTURE_DIR/benchmark.json.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,6 +33,8 @@ mkdirSync(output, { recursive: true });
 const width = Number(process.env.BENCH_WIDTH ?? 1920), height = Number(process.env.BENCH_HEIGHT ?? 1080);
 const dpr = Number(process.env.BENCH_DPR ?? 1);
 const counts = (process.env.BENCH_COUNTS ?? '0,1,3,8').split(',').map(Number);
+// Depth maps rendered per frame (the layer's `maxDepthRendersPerFrame`); several values compare budgets.
+const budgets = (process.env.BENCH_DEPTH_BUDGETS ?? '2').split(',').map(Number);
 
 const browser = await chromium.launch({ headless: true, ...viewerBrowserOptions() });
 try {
@@ -68,10 +74,11 @@ try {
   console.log('setup:', JSON.stringify(setup));
 
   const results = [];
-  for (const count of counts) {
+  for (const budget of budgets) for (const count of counts) {
     imageRequests.length = 0;
-    const row = await page.evaluate(async (count) => {
+    const row = await page.evaluate(async ({ count, budget }) => {
       const r = window.renderer, cosmo = window.cosmo, b = window.__bench, layer = r.observationProjections;
+      layer.maxDepthRenders = budget;
       const at = (range, azimuth = 0, elevation = 0) => {
         const [x, y, z] = b.dir;
         // Rotate the boresight direction about body +Z by `azimuth`, then tilt by `elevation`.
@@ -99,10 +106,13 @@ try {
       const gl = r.renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       const stats = (a) => { const s = [...a].sort((x, y) => x - y); return { median: +(s[Math.floor(s.length / 2)] ?? 0).toFixed(3), p95: +(s[Math.floor(s.length * 0.95)] ?? 0).toFixed(3), n: s.length }; };
       /** Time `frames` frames, calling `step(i)` before each. */
-const measure = async (frames, step) => {
+      const measure = async (frames, step) => {
         const queries = [], gpu = [], cpu = [];
-        let disjoint = false, depthRenders = 0, drawCalls = 0, notDrawn = 0, maxDepthPerFrame = 0;
+        let disjoint = false, depthRenders = 0, drawCalls = 0, notDrawn = 0, maxDepthPerFrame = 0, rendered = 0;
         const reasons = {};
+        // Per projection: the current and longest run of consecutive not-drawn frames, and how many runs.
+        const run = Object.fromEntries(ids.map(id => [id, 0])), longest = Object.fromEntries(ids.map(id => [id, 0]));
+        let gapRuns = 0;
         const poll = () => {
           if (ext && gl.getParameter(ext.GPU_DISJOINT_EXT)) disjoint = true;
           for (let i = queries.length - 1; i >= 0; i--) if (gl.getQueryParameter(queries[i], gl.QUERY_RESULT_AVAILABLE)) {
@@ -110,33 +120,44 @@ const measure = async (frames, step) => {
           }
         };
         const render = r.renderFrame.bind(r);
+        // Only renders inside the measured window are timed and counted.
         r.renderFrame = (...args) => {
           poll();
           const query = ext ? gl.createQuery() : null;
           if (query) gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
           const t = performance.now(); const v = render(...args); cpu.push(performance.now() - t);
           if (query) { gl.endQuery(ext.TIME_ELAPSED_EXT); queries.push(query); }
+          rendered++;
           const m = layer.metrics;
           depthRenders += m.depthRenders; drawCalls += m.drawCalls; maxDepthPerFrame = Math.max(maxDepthPerFrame, m.depthRenders);
           for (const id of ids) {
             const s = layer.status(id);
-            if (s.display !== 'drawn' && s.display !== 'outside-view') { notDrawn++; reasons[s.display] = (reasons[s.display] ?? 0) + 1; }
+            if (s.display !== 'drawn' && s.display !== 'outside-view') {
+              notDrawn++; reasons[s.display] = (reasons[s.display] ?? 0) + 1;
+              if (run[id]++ === 0) gapRuns++;
+              longest[id] = Math.max(longest[id], run[id]);
+            } else run[id] = 0;
           }
           return v;
         };
         try {
           for (let i = 0; i < frames; i++) { step?.(i); await new Promise(requestAnimationFrame); }
-          for (let i = 0; i < 30 && queries.length; i++) { await new Promise(requestAnimationFrame); poll(); }
         } finally {
           r.renderFrame = render;
-          for (const q of queries) gl.deleteQuery(q);
         }
+        // Drain the measured window's outstanding queries with the instrumented wrapper removed.
+        for (let i = 0; i < 30 && queries.length; i++) { await new Promise(requestAnimationFrame); poll(); }
+        const lost = queries.length;
+        for (const q of queries) gl.deleteQuery(q);
         const m = layer.metrics;
-        return { raw: { gpu: ext && !disjoint ? gpu : [], cpu }, gpuMs: ext && !disjoint && gpu.length ? stats(gpu) : null, cpuMs: stats(cpu), frames,
-          depthRenders, maxDepthPerFrame, drawCallsPerFrame: +(drawCalls / frames).toFixed(1), notDrawnProjectionFrames: notDrawn, reasons,
+        return { raw: { gpu: ext && !disjoint ? gpu : [], cpu }, gpuMs: ext && !disjoint && gpu.length ? stats(gpu) : null, cpuMs: stats(cpu),
+          requestedFrames: frames, renderedFrames: rendered, gpuSamples: ext && !disjoint ? gpu.length : 0, lostQueries: lost, disjoint,
+          depthRenders, maxDepthPerFrame, drawCallsPerFrame: rendered ? +(drawCalls / rendered).toFixed(1) : 0,
+          projectionFrames: rendered * ids.length, notDrawnProjectionFrames: notDrawn, gapRuns,
+          longestGapFrames: Math.max(0, ...Object.values(longest)), reasons,
           textureBytes: m.textureBytes, depthBytes: m.depthBytes, residentImageBytes: m.residentImageBytes };
       };
-      const out = { count };
+      const out = { count, depthBudget: budget };
       const t0 = b.declared[0].exposureEt;
       const basemaps = cosmo.getSurfaceBasemaps('Bennu');
       const other = basemaps.choices.map(c => c.id).find(id => id !== basemaps.selected);
@@ -162,15 +183,21 @@ const measure = async (frames, step) => {
           runs[visible ? 'on' : 'off'].push(m);
         }
         const pool = (list, k) => list.flatMap(m => m.raw[k]);
+        const sum = (list, k) => list.reduce((t, m) => t + m[k], 0);
         const on = runs.on.length ? runs.on : runs.off;
-        out[name] = { ...on.at(-1), gpuMs: on[0].gpuMs ? stats(pool(on, 'gpu')) : null, cpuMs: stats(pool(on, 'cpu')),
-          offGpuMs: runs.off[0].gpuMs ? stats(pool(runs.off, 'gpu')) : null, offCpuMs: stats(pool(runs.off, 'cpu')), raw: undefined };
+        // Counts summed over the shown runs (each alternation), so rates use the actual rendered frames.
+        out[name] = { ...on.at(-1), raw: undefined,
+          renderedFrames: sum(on, 'renderedFrames'), projectionFrames: sum(on, 'projectionFrames'), gpuSamples: sum(on, 'gpuSamples'),
+          offGpuSamples: sum(runs.off, 'gpuSamples'), depthRenders: sum(on, 'depthRenders'), notDrawnProjectionFrames: sum(on, 'notDrawnProjectionFrames'),
+          gapRuns: sum(on, 'gapRuns'), longestGapFrames: Math.max(...on.map(m => m.longestGapFrames)), runs: on.length,
+          gpuMs: on[0].gpuMs ? stats(pool(on, 'gpu')) : null, cpuMs: stats(pool(on, 'cpu')),
+          offGpuMs: runs.off[0].gpuMs ? stats(pool(runs.off, 'gpu')) : null, offCpuMs: stats(pool(runs.off, 'cpu')) };
       }
       setVisible(true);
       for (const id of ids) layer.remove(id);
       await b.settle(10);
       return out;
-    }, count);
+    }, { count, budget });
     row.imageRequests = imageRequests.length;
     results.push(row);
     console.log(JSON.stringify(row));
@@ -199,14 +226,14 @@ const measure = async (frames, step) => {
   lifecycle.imageRequests = imageRequests.length;
   console.log('lifecycle:', JSON.stringify(lifecycle));
 
-  const delta = (r, k) => (r.count && r[k].gpuMs && r[k].offGpuMs ? +(r[k].gpuMs.median - r[k].offGpuMs.median).toFixed(3) : null);
   const scenarios = ['settled', 'orbit', 'zoom', 'imagery', 'playback'];
+  const ms = (x) => (x ? `${x.median} / ${x.p95}` : '—');
   const table = [
-    `${setup.gpu}; drawing buffer ${setup.buffer.join('×')}; terrain shadows ${setup.shadows}. GPU = whole-frame timer queries, ms (median / p95); +scenario = median increment over the same projections hidden (A/B alternated twice, same view, time and settings).`,
+    `${setup.gpu}; drawing buffer ${setup.buffer.join('×')}; terrain shadows ${setup.shadows}. GPU = whole-frame timer queries over the measured frames only, ms median / p95, shown vs the same projections hidden (A/B alternated twice, same view, time and settings), with sample counts. Gaps = projection-frames not drawn / projection-frames rendered (gap runs, longest run in frames).`,
     '',
-    `| Projections | ${scenarios.map(s => `${s} GPU`).join(' | ')} | ${scenarios.map(s => `+${s}`).join(' | ')} | depth refreshes (orbit/zoom/imagery/playback) | not-drawn frames (orbit/zoom) | draw calls/frame (settled) | texture + depth MB |`,
-    `| --- | ${scenarios.map(() => '---').join(' | ')} | ${scenarios.map(() => '---').join(' | ')} | --- | --- | --- | --- |`,
-    ...results.map(r => `| ${r.count} | ${scenarios.map(s => r[s].gpuMs ? `${r[s].gpuMs.median} / ${r[s].gpuMs.p95}` : '—').join(' | ')} | ${scenarios.map(s => delta(r, s) ?? '—').join(' | ')} | ${r.orbit.depthRenders}/${r.zoom.depthRenders}/${r.imagery.depthRenders}/${r.playback.depthRenders} | ${r.orbit.notDrawnProjectionFrames}/${r.zoom.notDrawnProjectionFrames} | ${r.settled.drawCallsPerFrame} | ${((r.settled.textureBytes + r.settled.depthBytes) / 2 ** 20).toFixed(1)} |`),
+    '| Projections | Depth maps/frame | Scenario | GPU shown | GPU hidden | samples (shown/hidden) | depth refreshes | gaps | draw calls/frame | texture + depth MB |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...results.flatMap(r => scenarios.map(s => { const x = r[s]; return `| ${r.count} | ${r.depthBudget} | ${s} | ${ms(x.gpuMs)} | ${ms(x.offGpuMs)} | ${x.gpuSamples}/${x.offGpuSamples} of ${x.renderedFrames} | ${x.depthRenders} | ${x.notDrawnProjectionFrames}/${x.projectionFrames} (${x.gapRuns}, ${x.longestGapFrames}) | ${x.drawCallsPerFrame} | ${((x.textureBytes + x.depthBytes) / 2 ** 20).toFixed(1)} |`; })),
   ].join('\n');
   console.log(`\n${table}`);
   writeFileSync(join(output, 'benchmark.json'), JSON.stringify({ setup, results, lifecycle, table }, null, 2));
