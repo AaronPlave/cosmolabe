@@ -8,10 +8,13 @@ to the body as the replay clock advances. This is the surface-draping path of
 footprints and instrument-view comparison (#28, #192–#194), from map imagery
 (#123, #136) and from scalar rasters (#285).
 
-Status: **library API, first slice.** The projector is available on
-`UniverseRenderer.observationProjections` for hosts and trusted plugins. There
-is no viewer UI, catalog field or `ViewerControl` verb for it yet (see
-[Integration](#integration-with-28-and-107)).
+Status: **first slice.** The projector is available on
+`UniverseRenderer.observationProjections` for hosts and trusted plugins. A
+projection can be built from an existing #28 observation record
+(`imageProjectionForObservation`, `UniverseRenderer.projectObservationImage`),
+and `ViewerControl` lists, shows, hides and removes projections (see
+[Integration](#integration-with-28-and-107)). There is no catalog field and no
+archive product resolution (#408).
 
 ## What a projection is
 
@@ -116,9 +119,16 @@ layer.remove(id);              // cancels an in-flight load and frees GPU memory
 Image sources:
 
 - `url` loads with `fetch` and `createImageBitmap`.
-- `image` takes host pixels (an `ImageBitmap`, canvas, `ImageData` or raw RGBA8
-  rows). With `owned: true` the layer closes the image exactly once: when it is
-  refused (`calibration-mismatch`) or removed. A borrowed image is never closed.
+- `image` takes host pixels as `{ width, height, source }`, where `source` is
+  an `ImageBitmap`, canvas, `ImageData` or raw RGBA8 rows. Host pixels cannot be
+  reloaded, so they are never evicted:
+  - With `owned: true` the image is the layer's from `add` to `remove`. It counts
+    in `residentBytes` the whole time, `add` throws (ownership stays with the
+    caller) when it cannot fit, and the layer closes it exactly once, on refusal
+    (`calibration-mismatch`) or removal.
+  - A borrowed image stays the host's. It is never closed and is reported as
+    `borrowedBytes`, outside the budget.
+  - Use a `url` or `loader` source for images that should be evictable.
 - `loader` leaves retrieval and conversion to the host, which receives an
   `AbortSignal`.
 
@@ -157,23 +167,37 @@ fragment is kept only if all of these hold:
 Facing triangles alone would paint image onto the hidden side of a concavity,
 so step 3 is required.
 
-The depth map does not change with the replay clock or the body's motion. It is
-re-rendered only when the in-view surface geometry changes: terrain LOD, a DSK
-finishing loading, or a displacement map, its version, scale or bias. At most
-`maxDepthRendersPerFrame` maps are re-rendered per frame, least recently
-refreshed first, so every projection progresses under continuous LOD changes.
-A projection whose map is out of date is **not drawn** until it is refreshed
-(`occlusion-pending`): a stale map can paint occluded ground or hide visible
-ground. The image is drawn unlit, because it already carries acquisition-time
-illumination.
+The depth map does not change with the replay clock or the body's motion. A
+map is current only while its key matches this frame's in-view surface. The key
+covers every occluder's body-fixed placement, the site boxes, and its
+**geometry revision**:
 
-**Site overlays.** High-resolution site tiles are display-only meshes that
-replace the globe inside their coverage box. They are draped in the overlay
-pass against a separate map built from the site tiles plus the globe *outside*
-each coverage box, so a crater floor lying below the coarse globe is occluded by
-its own rim, not by the globe it replaces. Up to four site overlays per body are
-composited; beyond that the status says `unsupported` rather than drawing an
-unverified drape.
+- geometry and material identity (a new geometry, as terrain LOD or a DSK
+  finishing loading produces);
+- position, normal, uv and index versions, so an in-place edit is seen exactly
+  when three.js itself re-uploads it (`needsUpdate`);
+- the ground group used for terrain tiles;
+- the displacement map, its version, UV transform, scale and bias.
+
+A surface that returns to the mapped one (for example a LOD swap that is
+undone) makes the map current again without a refresh. Out-of-date maps are
+re-rendered at most `maxDepthRendersPerFrame` per frame **across all bodies**,
+least recently refreshed first, so every projection progresses under
+continuous LOD changes. A projection whose map is out of date is **not drawn**
+until it is refreshed (`occlusion-pending`): a stale map can paint occluded
+ground or hide visible ground. The image is drawn unlit, because it already
+carries acquisition-time illumination.
+
+**One acquisition surface across passes.** High-resolution site tiles are
+display-only meshes, drawn in a separate camera-relative pass, that replace the
+globe inside their coverage box. Each projection has one depth map for both
+passes: the base surface (globe, terrain, DSK or model) *outside* every site's
+coverage box, plus the site tiles placed body-fixed. The main pass drapes the
+base surface and the overlay pass drapes the site tiles, both against that map.
+So a crater floor lying below the coarse globe is occluded by its own rim, not
+by the globe it replaces, and a site ridge hides base terrain beyond the site.
+Up to four site overlays per body are composited; beyond that the status says
+`unsupported` rather than drawing an unverified drape.
 
 **Geometry groups.** Only streamed terrain tiles treat later geometry groups
 as skirts or caps. DSK, model and site meshes drape and occlude with every
@@ -192,10 +216,10 @@ Bounded resources (constructor options):
 Memory is held in two places, bounded separately:
 
 - **CPU:** decoded images, by `maxResidentBytes`.
-- **GPU:** an image texture (with mips) and one or two depth maps per
-  projection, held only while it is drawn. They are freed when it is hidden,
-  leaves its display window or view, loses its draw slot, or is evicted. So GPU
-  memory is bounded by `maxDrawnProjections` × (texture + depth maps).
+- **GPU:** an image texture (with mips) and one depth map per projection, held
+  only while it is drawn. They are freed when it is hidden, leaves its display
+  window or view, loses its draw slot, or is evicted. So GPU memory is bounded
+  by `maxDrawnProjections` × (texture + depth map).
 
 Residency:
 
@@ -209,7 +233,10 @@ Residency:
 - Only inactive, unpinned images are evicted, least recently shown first. An
   active image is never evicted to make room. A newcomer that does not fit is
   `unavailable: budget` and is retried when space frees: on removal,
-  deactivation or unpinning.
+  deactivation, unpinning, or a load finishing into a projection that is no
+  longer active (its bytes become evictable).
+- Host pixels (`kind: 'image'`) are admitted at `add` and never evicted (see
+  Image sources).
 - Map-imagery and terrain caches are independent of this budget.
 
 ### Technique choice
@@ -249,6 +276,9 @@ pixels against CPU ground truth.
 | Stale occlusion | New surface geometry with three projections and 1 depth render per frame: frame 1 draws 1 and gates 2 (`occlusion-pending`), frame 2 draws 2, frame 3 draws all 3. |
 | Multi-group mesh | The concave fixture split into ground and wall groups: still 0 image on occluded ground. Control: with the old first-group-only rule, 12,943 occluded pixels are painted. |
 | Site overlay crater below the globe | A 2 km-deep crater in site tiles under a coarse globe, oblique acquisition. 3,969 sampled crater pixels lie below the globe sphere and 220 are hidden by the near rim. 40 false and 1 missing among 33,330; registration p95 0.65 px. Control: without the site clip, 13,787 crater pixels are missing. |
+| One surface across passes | A 3 km site ridge, oblique acquisition from the far side: 2,022 sampled base-globe pixels *outside* the site lie in its shadow, and 0 of them are drawn. 0 false and 0 missing among 7,396 sampled; registration p95 0.79 px. |
+| Geometry revision | An in-place `needsUpdate`, a displacement-map UV offset and a geometry swap each invalidate the map (`occlusion-pending`, then redrawn). Swapping back makes the map current again with no extra render. |
+| Fairness across bodies | Body A's surface changes every frame with 1 depth render per frame: body B's projection is refreshed on the second frame, and A's on every other. |
 | Cost, Apple M4 Max (Metal), ~1M-triangle globe, 1024² images, 256² canvas | Median frame 0.6 / 0.7 / 1.4 / 2.2 ms with 0 / 1 / 4 / 8 projections; one proxy draw each; 0 depth renders in a steady view. Per projection: 5.3 MiB image (CPU), 5.3 MiB texture and 8 MiB depth (GPU). A frame re-rendering two depth maps after a geometry swap took 47 ms, including uploading the new 1M-triangle geometry. The small canvas does not measure fill rate; a full-resolution measurement on streamed terrain in the viewer is still to do. |
 | Cost, SwiftShader, same scene | 53 / 103 / 258 / 460 ms (software rasterizer; repeatable, not a hardware claim). |
 
@@ -257,6 +287,37 @@ casts pixel rays through any intersector (an ellipsoid, `CpuMeshSurface`, or
 resident terrain through `PhysicalSurface`) and reports error in km and in
 reprojected pixels. The Cassini registration table above comes from
 `packages/core/src/__tests__/image-projection.test.ts`.
+
+### Real data
+
+- **Recorded pixels, Cassini ISS NAC N1467453843 of Titan**
+  (`image-projection-cassini-pixels.test.ts`, calibrated I/F from PDS
+  COISS_2004, packaged in `apps/viewer/test-catalogs/observations/`). For each
+  of 62 detector lines the recorded limb (half-maximum against dark sky) is cast
+  through the SPICE pose (`LT+S`, reconstructed CK, IK calibration). The limb
+  lies 191 km above the IAU ellipsoid (Titan's haze), with a spread of 8.1 km
+  (4.0 px). Controls: a 180°-turned detector or a 600 s epoch error finds no
+  limb at all, and an 8 px principal-point shift moves the result by more than
+  5 px.
+- **In the viewer** (`npm run test:observation-image:viewer`). The same frame
+  is draped through the #28 record `ISS_000TI_SPOLEB001_PRIME (ISS NAC → Titan)`
+  / `co-iss-n1467453843` via `ViewerControl`. Seen through the acquisition
+  camera, the drawn view matches the recorded frame with a 0.003 detector-pixel
+  shift (correlation 0.99997, over 68 % of the view kept 12 px clear of the
+  solid-surface limb). This checks the viewer's drape chain, not SPICE, since
+  the view and the projector share the pose. From a wider view, the drape sits
+  inside the ISS NAC footprint drawn independently by the observation layer.
+  Hide, show, display window and removal are checked through the control API.
+- **Streamed Mars terrain** (`npm run test:observation-image:terrain`, Gale
+  crater, quantized-mesh terrain plus WMTS imagery, network required). A
+  simulated pinhole acquisition is frozen at a close viewpoint, then the view
+  moves from regional to very close through LOD changes. At every stop the image
+  is drawn on `terrain` with `resident-geometry` occlusion, and no depth map is
+  re-rendered while the view is steady. At the acquisition viewpoint a coded
+  checkerboard lands on its screen cells (a half-cell shift is detected).
+  Frame times and draw calls are reported with the image shown and hidden; on
+  SwiftShader they are not hardware numbers, so run it with
+  `CL_PROJECTION_GPU=hardware`.
 
 ## Limitations
 
@@ -280,17 +341,27 @@ reprojected pixels. The Cassini registration table above comes from
 
 Recommendations:
 
-- **#28 / #408.** Make `ImageProjectionInput` the projection component of an
-  observation record. Use the same `id`, `recordId` and `productId`, so a
-  preview, a footprint, an instrument-window comparison and a drape agree at
-  control points. Expose `add`, `remove`, `replace`, `setVisible`, `setOpacity`,
-  `setPinned` and `status` through the instance-bound `ViewerControl`, once the
-  observation API lands. They already have the right shape (synchronous status,
-  no globals).
-- **#107 (Rosetta).** The projector already accepts DSK and mesh bodies
-  (`surface: 'dsk' | 'mesh'`). The remaining work is a calibrated OSIRIS frame
-  with CK coverage. Per the December pilot note, prefer an accessible calibrated
-  Bennu (#426) or Ryugu (#425) observation for the real irregular-body check.
+- **#28.** Done in this slice. `imageProjectionForObservation` builds the
+  projection from an observation record, with no second source of truth:
+  - target, acquisition epoch and span come from the record and its group;
+  - the id is `${observation}#${recordId}`;
+  - provenance is `observed` only when the record has an exposure epoch.
+
+  `UniverseRenderer.projectObservationImage` resolves the SPICE pose at the
+  shutter epoch, and the display window defaults to the record's span.
+  `ViewerControl` exposes `listObservationProjections`,
+  `setObservationProjection` and `removeObservationProjection` to agents and
+  scripts. `projectObservationImage` is a trusted host operation: the host
+  vouches for the image URL and the calibrated camera. The command palette has
+  "Drape recorded image N1467453843 on Titan".
+- **#408.** Archive product resolution (finding the product and its
+  calibration) belongs to the observation browser. It can call
+  `projectObservationImage` unchanged.
+- **#107 (Rosetta), #425/#426.** The projector already accepts DSK and mesh
+  bodies (`surface: 'dsk' | 'mesh'`). A real calibrated Bennu (OCAMS) or Ryugu
+  (ONC) acquisition is still to do: those PDS products are served by
+  sbnarchive.psi.edu, which the environment used for this slice could not
+  reach.
 - **#282.** When the shared pixel-ray contract arrives, replace
   `pixelToCameraDirection` and the shader's pinhole step with it. Keep the depth
   map and the status model.
