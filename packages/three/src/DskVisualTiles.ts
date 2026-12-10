@@ -467,9 +467,11 @@ export class DskVisualTiles {
     this.worldToBody.copy(this.tiles.group.matrixWorld).invert();
     this.bodyFromView.multiplyMatrices(this.worldToBody, camera.matrixWorld);
     this.eye.setFromMatrixPosition(this.bodyFromView);
+    renderer.getDrawingBufferSize(this.viewport);
+    const pixelAngle = 2 / (this.viewport.y * camera.projectionMatrix.elements[5]);
     const localSun = this.localShadows ? shadowDirection : null;
     this.solarShadow?.prepareLocal(this.eye, this.shadowReceiver, localSun, shadowQuality, renderer.capabilities.maxTextureSize,
-      localSun ? this.placeShadowReceiver(cameraTarget) : 0);
+      localSun ? this.placeShadowReceiver(cameraTarget) : 0, pixelAngle);
     this.rotation.setFromRotationMatrix(this.rotationMatrix.extractRotation(this.bodyFromView));
     // During fast navigation, spend raster work first on broader coverage.
     // Cached fine pages remain usable and the ordinary target resumes at rest.
@@ -484,9 +486,7 @@ export class DskVisualTiles {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     this.tiles.setCamera(this.camera);
-    renderer.getDrawingBufferSize(this.viewport);
     this.tiles.setResolution(this.camera, this.viewport.x, this.viewport.y);
-    const pixelAngle = 2 / (this.viewport.y * this.camera.projectionMatrix.elements[5]);
     if (shadowDirection && this.solarShadow && shadowQuality !== 'off' && Number.isFinite(pixelAngle)) {
       // Limit the whole-body cut by both the shadow map texel and the
       // projected receiver footprint. Local casters have their own finer cut.

@@ -51,6 +51,7 @@ class LocalShadowCoverage {
   readonly sun = new THREE.Vector3();
   halfWidth = 0;
   size = 0;
+  broadFilter = false;
 
   copy(other: LocalShadowCoverage): void {
     this.anchor.copy(other.anchor);
@@ -59,6 +60,7 @@ class LocalShadowCoverage {
     this.sun.copy(other.sun);
     this.halfWidth = other.halfWidth;
     this.size = other.size;
+    this.broadFilter = other.broadFilter;
   }
 
   drift(right: THREE.Vector3, up: THREE.Vector3, sun: THREE.Vector3, radius: number): number {
@@ -99,6 +101,8 @@ export class IrregularSolarShadow {
     irregularLocalFreshness: { value: 0 },
     irregularLocalInset: { value: 0 },
     irregularLocalDepthInset: { value: 0 },
+    irregularLocalBroad: { value: false },
+    irregularLocalDebug: { value: false },
     irregularShadowDebug: { value: 0 },
     irregularShadowTimeWeights: { value: new THREE.Vector3(1, 0, 0) },
   };
@@ -113,6 +117,9 @@ export class IrregularSolarShadow {
   }
 
   setDebug(mode: SolarShadowDebugMode): void { this.uniforms.irregularShadowDebug.value = mode; }
+
+  /** Red is normalized visibility on valid coverage. Green is its blend weight. */
+  setLocalDebug(enabled: boolean): void { this.uniforms.irregularLocalDebug.value = enabled; }
 
   get hasLocalWindow(): boolean { return this.localSize > 0; }
 
@@ -150,9 +157,9 @@ export class IrregularSolarShadow {
   }
 
   prepareLocal(eyeMeters: THREE.Vector3, receiver: THREE.Vector3, sun: THREE.Vector3 | null, quality: 'off' | SolarShadowQuality,
-    maxTextureSize: number, receiverRangeMeters: number): void {
+    maxTextureSize: number, receiverRangeMeters: number, pixelAngle = Infinity): void {
     const eyeRadius = eyeMeters.length() / this.radiusMeters;
-    this.uniforms.irregularLocalStrength.value = 1 - THREE.MathUtils.smoothstep(eyeRadius, 1.04, 1.22);
+    this.uniforms.irregularLocalStrength.value = 0;
     if (!sun || quality === 'off' || !sun.lengthSq() || eyeRadius >= 1.22) {
       this.localSize = 0;
       this.localHalfWidth = 0;
@@ -171,6 +178,21 @@ export class IrregularSolarShadow {
     // can consume the shared mesh cache during the transition to orbit.
     const windowLimit = halfWidth >= 8 * minimum ? 512 : halfWidth >= 4 * minimum ? 1024 : 2048;
     const size = Math.min(sizes[quality][1], windowLimit, maxTextureSize);
+    const texel = 2 * halfWidth / size;
+    const globalTexel = this.globalTexelMeters(quality, maxTextureSize);
+    const localCasterError = this.casterErrorForWindow(halfWidth, size);
+    // A broad window can improve the caster approximation even when its
+    // texel spacing is close to the global map. Require a useful gain in
+    // at least one, and favor a single representation over the overlap.
+    const gain = Math.max(globalTexel / texel, 3 * globalTexel / localCasterError);
+    const benefit = THREE.MathUtils.smoothstep(gain, 1.25, 2);
+    const strength = benefit * (1 - THREE.MathUtils.smoothstep(eyeRadius, 1.13, 1.22));
+    if (strength <= 0) {
+      this.localSize = 0;
+      this.localHalfWidth = halfWidth;
+      return;
+    }
+    this.uniforms.irregularLocalStrength.value = strength;
     this.projected.set(receiver.dot(this.lightRight), receiver.dot(this.lightUp));
     this.projectedAnchor.set(this.anchor.dot(this.lightRight), this.anchor.dot(this.lightUp));
     if (halfWidth !== this.localHalfWidth || size !== this.localSize
@@ -180,6 +202,10 @@ export class IrregularSolarShadow {
     this.localHalfWidth = halfWidth;
     this.localSize = size;
     const coverage = this.desiredCoverage;
+    // Use a fixed filter for the committed window. Hysteresis keeps a
+    // small dolly from alternating between the two kernels.
+    const footprint = receiverRangeMeters * pixelAngle;
+    coverage.broadFilter = halfWidth >= 4 * minimum && footprint < texel * (coverage.broadFilter ? 0.9 : 0.75);
     if (!coverage.anchor.equals(this.anchor) || coverage.halfWidth !== halfWidth || coverage.size !== size
       || coverage.drift(this.lightRight, this.lightUp, sun, this.radiusMeters) > coverage.guard * 0.5) {
       coverage.anchor.copy(this.anchor);
@@ -194,7 +220,11 @@ export class IrregularSolarShadow {
   get broadLocalWindow(): boolean { return this.localHalfWidth >= this.radiusMeters * 0.32; }
 
   get localCasterErrorMeters(): number {
-    return Math.max(0.011, (this.broadLocalWindow ? 2 : 1) * this.localHalfWidth / this.localSize);
+    return this.casterErrorForWindow(this.localHalfWidth, this.localSize);
+  }
+
+  private casterErrorForWindow(halfWidth: number, size: number): number {
+    return Math.max(0.011, (halfWidth >= this.radiusMeters * 0.32 ? 2 : 1) * halfWidth / size);
   }
 
   globalTexelMeters(quality: SolarShadowQuality, maxTextureSize: number): number {
@@ -258,6 +288,7 @@ export class IrregularSolarShadow {
     const inset = Math.max(0, drift - coverage.guard);
     this.uniforms.irregularLocalInset.value = inset / (2 * coverage.halfWidth);
     this.uniforms.irregularLocalDepthInset.value = inset / (2 * this.radiusMeters);
+    this.uniforms.irregularLocalBroad.value = coverage.broadFilter;
     this.uniforms.irregularLocalFreshness.value = 1 - THREE.MathUtils.smoothstep(inset, 0.8 * coverage.halfWidth, coverage.halfWidth);
     if (inset < coverage.halfWidth) {
       for (let i = 0; i < count; i++) {
@@ -380,13 +411,15 @@ export class IrregularSolarShadow {
     shader.fragmentShader = visibilityGlsl + shader.fragmentShader.replace('#include <lights_fragment_end>', `
 #include <lights_fragment_end>
 float irregularVisibility = 1.0;
+vec2 irregularLocalResult = vec2(0.0);
 #if NUM_DIR_LIGHTS > 0
-irregularVisibility = irregularSolarVisibility();
+irregularVisibility = irregularSolarVisibility(irregularLocalResult);
 reflectedLight.directDiffuse *= irregularVisibility;
 reflectedLight.directSpecular *= irregularVisibility;
 #endif
 `).replace('#include <opaque_fragment>', `
-if (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5) outgoingLight = vec3(irregularVisibility);
+if (irregularLocalDebug) outgoingLight = vec3(irregularLocalResult, 0.0);
+else if (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5) outgoingLight = vec3(irregularVisibility);
 #include <opaque_fragment>
 `);
   }
@@ -443,6 +476,8 @@ uniform float irregularLocalStrength;
 uniform float irregularLocalFreshness;
 uniform float irregularLocalInset;
 uniform float irregularLocalDepthInset;
+uniform bool irregularLocalBroad;
+uniform bool irregularLocalDebug;
 uniform float irregularShadowDebug;
 uniform vec3 irregularShadowTimeWeights;
 uniform float irregularShadowReceiver;
@@ -541,6 +576,24 @@ float irregularFilteredVisibility(sampler2D depthMap, sampler2D casterMap, vec3 
   return visibility;
 }
 
+// Temporal samples already integrate motion across three grids. The broad
+// window's projected pixels are small compared to its texels. Use four
+// comparisons instead of integrating a wide spatial kernel on every grid.
+float irregularBroadLocalVisibility(sampler2D depthMap, sampler2D casterMap, vec3 p, vec2 slope, float texel, float bias) {
+  vec2 grid = p.xy / texel - 0.5;
+  ivec2 base = ivec2(floor(grid));
+  vec2 phase = fract(grid);
+  ivec2 last = textureSize(depthMap, 0) - 1;
+  float visibility = 0.0;
+  for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+    ivec2 pixel = clamp(base + ivec2(x, y), ivec2(0), last);
+    vec2 uv = (vec2(pixel) + 0.5) * texel;
+    vec2 w = mix(1.0 - phase, phase, vec2(x, y));
+    visibility += w.x * w.y * irregularCompare(depthMap, casterMap, pixel, p.z + dot(slope, uv - p.xy) - bias);
+  }
+  return visibility;
+}
+
 vec2 irregularLocalSample(vec4 position, sampler2D depthMap, sampler2D casterMap, mat4 view,
     float texel, float bias, float depthLimit) {
   vec3 q = (view * position).xyz * 0.5 + 0.5;
@@ -549,11 +602,14 @@ vec2 irregularLocalSample(vec4 position, sampler2D depthMap, sampler2D casterMap
   float edge = min(min(q.x, q.y), min(1.0 - q.x, 1.0 - q.y));
   float weight = irregularLocalStrength * irregularLocalFreshness * smoothstep(0.015, 0.1, edge - irregularLocalInset)
     * smoothstep(0.0, 0.005, depthLimit - q.z - irregularLocalDepthInset);
-  float visibility = weight > 0.0 ? irregularFilteredVisibility(depthMap, casterMap, q, slope, texel, bias, footprint) : 1.0;
+  if (weight <= 0.0) return vec2(0.0);
+  float visibility = irregularLocalBroad
+    ? irregularBroadLocalVisibility(depthMap, casterMap, q, slope, texel, bias)
+    : irregularFilteredVisibility(depthMap, casterMap, q, slope, texel, bias, footprint);
   return vec2(visibility * weight, weight);
 }
 
-float irregularSolarVisibility() {
+float irregularSolarVisibility(out vec2 debugLocal) {
   vec4 position = vec4(vIrregularShadowPosition, 1.0);
   vec3 p = (irregularShadowView * position).xyz * 0.5 + 0.5;
   vec2 globalSlope = irregularReceiverSlope(p);
@@ -564,11 +620,17 @@ ${timeSlots.map((slot, i) => `  if (irregularShadowTimeWeights[${i}] > 0.0 && ir
     local += irregularShadowTimeWeights[${i}] * irregularLocalSample(position,
       irregularLocal${slot}Depth, irregularLocal${slot}Caster, irregularLocal${slot}View,
       irregularLocal${slot}Texel, irregularLocal${slot}Bias, irregularLocal${slot}DepthLimit);`).join('\n')}
+  if (irregularLocalDebug) {
+    debugLocal = vec2(local.y > 0.0 ? local.x / local.y : 0.0, local.y);
+    return 1.0;
+  }
   float towardSun = dot(vIrregularShadowPosition, irregularShadowSun);
   vec3 closest = vIrregularShadowPosition - towardSun * irregularShadowSun;
   if (towardSun < 0.0 && dot(closest, closest) < irregularShadowInterior * irregularShadowInterior) return 0.0;
   if (irregularShadowReceiver < 0.0) return 1.0;
-  if (local.y >= 1.0) return local.x;
+  // Multiplying and summing the time weights can round unit coverage
+  // below one. Avoid sampling the global map just to apply roundoff.
+  if (local.y >= 0.99999) return local.x / local.y;
   float global = irregularShadowEnabled
     ? irregularFilteredVisibility(irregularShadowDepth, irregularShadowCaster, p, globalSlope, irregularShadowTexel, irregularShadowBias, globalFootprint) : 1.0;
   return local.x + (1.0 - local.y) * global;

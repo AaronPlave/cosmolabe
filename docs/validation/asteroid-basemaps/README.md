@@ -743,3 +743,89 @@ visibility disagreed with the source ray in 3.44% of samples. The 6144²
 current-time diagnostic disagreed in 3.36%. A fixed-Sun dolly crossed the
 local cutoff in both directions and changed at most 2.4% of the sampled
 body-fixed receiver classifications on any leg.
+
+#### Native performance and temporal reference
+
+The follow-up to e6fd29d keeps the current-time whole-body raster and
+the bounded local time samples. Window selection considers the expected
+gain in texel spacing or caster error. At the reported view those
+spacings are 19.53 cm global and 18.75 cm local. The local caster
+tolerance is about three times finer, and the temporal window made a
+substantial difference in the matched color output. Give the local
+window full weight on its covered interior and sample the global map
+through the feather and outside it. The broad window uses four
+bilinearly weighted depth comparisons per local sample when its
+estimated receiver pixel footprint fits in a shadow texel. Close
+windows and broad windows with larger receiver footprints retain the
+footprint filter. Separate thresholds keep a small dolly from switching
+filters repeatedly.
+
+On the Apple M4 Max at 1968 × 1080, independent GPU queries measured the
+following frame costs over 121 frames with current-time redraws and
+identical fixed cuts. The caster cut contained 1,306,760 triangles.
+
+| Renderer | Median (ms) | p95 (ms) | p99 (ms) | Shadow textures |
+| --- | ---: | ---: | ---: | ---: |
+| Previous mixed renderer, e6fd29d | 31.6 | 61.6 | 62.7 | 96 MiB |
+| Updated mixed renderer | 12.8 | 23.0 | 23.3 | 96 MiB |
+| Global-only control, 3072² | 12.1 | 22.4 | 23.0 | 72 MiB |
+| Shadows off | 1.3 | 5.1 | 7.2 | 0 MiB |
+
+Separate queries put the global draw at 0.34 ms median and 0.53 ms p95.
+The local depth draws together cost 0.40 ms at p95 across all frames,
+including frames reusing their local textures. The receiver pass
+accounted for most of the cost and the long tail. The median is within
+the 16.7 ms frame budget. The p95 remains over that budget. The renderer
+links ten fragment samplers and allocates the same shadow memory as the
+previous implementation. A second hardware GPU was unavailable.
+
+Over 388 unscaled color frames this run counted 802 → 763 short
+reversals. At the same pose over 121 frames, the previous mixed color
+render had 58 reversals and the 3072² global-only control had about
+1,200. Raising the global raster to 4096² or refining its coherent caster
+cut to 2.55 million triangles increased this count. Replacing the three
+time samples with one current-time 2048² local raster also increased it.
+A WebGL directional BVH prototype for the same complete global cut
+substantially reduced reversals but took 149 ms median at full
+resolution, roughly 66 MiB of texture data, and 550 ms for the
+synchronous build and packing. The production path uses the raster
+representations. The prototype measured a fixed geometry cut and a
+single offset ray per fragment. Screen-space reconstruction from a
+lower-resolution ray pass would need separate edge and residency
+validation.
+
+For the new temporal comparison, trace nine subpixel rays per receiver
+at every displayed epoch on both full OLA v21 and the committed render
+cuts. Use the same unscaled visibility readbacks and a separate
+normalized local visibility and weight view. Linear half visibility is
+188 in the native sRGB capture. The spatial grid disagreed with the
+source on 2.50% of 17,864 samples. The targeted trace included 28
+receiver pixels, 22 joint source/geometry boundary motion observations,
+and 2,042 frame samples where both references agreed throughout the
+pixel footprint. The updated blend had 42 false short reversals on
+these stable samples versus 317 in the global-only control. Through the
+fixed-Sun zoom reversals, no leg reclassified more than 3.2% of the
+sampled receiver pixels.
+
+For example, at displayed pixel (132, 493), both references occluded all
+nine rays over three successive epochs. Receiver tile 38 stayed behind
+caster tile 37, about 1.24 m along the center ray. The global mask still
+read 69, 104, then 79 in a separate tap capture. At shadow texel
+(2068, 2491), the middle caster depth was 193.852 m along the light camera
+depth range. The receiver comparison depth was 194.366 m after slope
+and 0.146 m base bias. The 0.56 m cross-tile allowance changed this tap
+to lit. A frame later, the margin exceeded the allowance and the
+comparison returned to occluded despite the tap then carrying more
+weight. The plane slopes stayed near −0.73 and −0.68. The blocker edge
+shifted across the light grid as the Sun moved, with slope and tile
+error affecting the comparison near that edge. The measured tap depths,
+weights and classifications reconstruct those three sRGB values.
+
+The native command above checks source agreement, stable-footprint
+false reversals, native color reversals, normalized local coverage, and
+allocation and zoom bounds. Set `ASTEROID_SHADOW_CLIP=1` with
+`ASTEROID_CAPTURE_DIR` to write the complete two-second color, paused
+and shadows-off sequences. On a matching hardware configuration,
+`ASTEROID_SHADOW_GPU_BUDGET=16.7,25` also asserts median and p95 GPU frame
+budgets in milliseconds. Timing uses separate frames without
+synchronized diagnostic readbacks.
