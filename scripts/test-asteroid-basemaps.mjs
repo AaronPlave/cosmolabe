@@ -182,13 +182,13 @@ async function acceptDskProxies(page) {
     assert.equal(requests.filter(url => url.endsWith('-dsk-proxy.glb')).length, 2);
     assert.equal(requests.filter(url => network.test(url)).length, 0, 'opening the scene fetches only the small proxies');
     for (const { name, lon, lat, native } of bodies) {
-      const approach = async pixels => {
+      const approach = async (pixels, viewLon = lon, viewLat = lat) => {
         const range = await page.evaluate(({ name, pixels }) => {
           const viewer = window.renderer;
           const focalPx = viewer.renderer.domElement.clientHeight / (2 * Math.tan(viewer.camera.fov * Math.PI / 360));
           return viewer.getBodyMesh(name).displayRadius * focalPx / pixels;
         }, { name, pixels });
-        await pointAt(page, name, lon, lat, range);
+        await pointAt(page, name, viewLon, viewLat, range);
       };
       const check = (representation, physical) => page.waitForFunction(({ name, representation, physical }) => {
         const viewer = window.renderer, body = viewer.getBodyMesh(name);
@@ -267,6 +267,35 @@ async function acceptDskProxies(page) {
             resume();
           }
           await check('tiles', 'hit');
+          await page.evaluate(() => {
+            window.renderer.setLightingMode('natural');
+            window.renderer.setImageryLightingMode('original');
+            window.cosmo.setSurfaceBasemap('Bennu', 'dsk-photography');
+          });
+          const [sunLon, sunLat] = await page.evaluate(() => {
+            const viewer = window.renderer, body = viewer.getBodyMesh('Bennu');
+            const sun = viewer.getBodyMesh('Sun').position.clone().sub(body.position)
+              .applyQuaternion(body.bodyToWorldQuaternion(body.quaternion.clone()).invert()).normalize();
+            return [Math.atan2(sun.y, sun.x) * 180 / Math.PI, Math.asin(sun.z) * 180 / Math.PI];
+          });
+          await approach(150, sunLon, sunLat);
+          await page.waitForFunction(() => {
+            const imagery = window.renderer.getBodyMesh('Bennu').dskTiles.imagery;
+            return imagery.radialUniforms?.cubeLayers.value.some(layer => layer.enabled && layer.asIs === 1)
+              && imagery.stats.baseUncoveredBlocks === 0;
+          });
+          // Streaming stops at 12 px, but the native DSK remains resident at 9 px.
+          await approach(9, sunLon, sunLat);
+          await check('native', 'hit');
+          const color = await centerColor(page);
+          assert.ok(color[0] > 32, `Sun-facing Bennu went dark after tile suspension: ${color}`);
+          await approach(4, sunLon, sunLat);
+          await check('proxy', 'unavailable');
+          await approach(9, sunLon, sunLat);
+          await check('proxy', 'unavailable');
+          const proxyColor = await centerColor(page);
+          assert.ok(proxyColor[0] > 32, `Sun-facing Bennu proxy went dark after eviction: ${proxyColor}`);
+          console.log('Bennu sunlight through zoom-out', { nativeCenterRgb: color, proxyCenterRgb: proxyColor });
         } else {
           await approach(150);
           await check('native', 'hit');

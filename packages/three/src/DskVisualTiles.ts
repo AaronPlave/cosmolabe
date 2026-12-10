@@ -485,7 +485,7 @@ export class DskVisualTiles {
     const distance = center.distanceTo(camera.position);
     this.shadowDirection = shadowDirection;
     this.tiles.loadSiblings = shadowDirection !== null;
-    this.asIs.centerView.value.copy(center).applyMatrix4(camera.matrixWorldInverse);
+    this.updateDisplayCenter(center, camera);
     this.worldToBody.copy(this.tiles.group.matrixWorld).invert();
     this.bodyFromView.multiplyMatrices(this.worldToBody, camera.matrixWorld);
     this.eye.setFromMatrixPosition(this.bodyFromView);
@@ -548,6 +548,10 @@ export class DskVisualTiles {
   applyDisplay(shader: Parameters<typeof injectAirlessPhotometry>[0]): void {
     injectAsIsDisplayIntoShader(shader, this.asIs);
     if (this.config.photometry) injectAirlessPhotometry(shader, this.config.photometry, this.photometryActive);
+  }
+
+  updateDisplayCenter(center: THREE.Vector3, camera: THREE.PerspectiveCamera): void {
+    this.asIs.centerView.value.copy(center).applyMatrix4(camera.matrixWorldInverse);
   }
 
   suspend(): void {

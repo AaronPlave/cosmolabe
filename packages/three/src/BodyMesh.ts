@@ -821,7 +821,11 @@ export class BodyMesh extends THREE.Object3D {
       this.dskTiles?.suspend();
       this.dskSolarShadow?.suspend();
       if (!object) this.showDskFallback(true);
-      if (material) material.visible = true;
+      if (material) {
+        material.visible = true;
+        // Native relief can still draw cached photography after streaming stops.
+        this.dskTiles?.updateDisplayCenter(this.position, camera);
+      }
     }
   }
 
