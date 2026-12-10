@@ -70,6 +70,14 @@
       "group": "Missions"
     },
     {
+      "id": "osiris-rex",
+      "name": "OSIRIS-REx at Bennu",
+      "catalog": "./osiris-rex.json",
+      "description": "Replay NASA’s Bennu mapping, Nightingale sampling and sample capsule return to Earth.",
+      "group": "Missions",
+      "featured": true
+    },
+    {
       "id": "rosetta",
       "name": "Rosetta + Philae",
       "catalog": "./rosetta.json",

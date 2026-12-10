@@ -1501,8 +1501,8 @@ export class BodyMesh extends THREE.Object3D {
       if (!this.attitudeAvailable && this.axesHelper) this.axesHelper.visible = this.axesVisible;
       this.attitudeAvailable = true;
     } catch (err) {
-      if (err instanceof StateUnavailableError) {
-        // Known absence, with its reason on the model: no warning, no held attitude.
+      if (err instanceof StateUnavailableError || this.body.geometryData?.requireAttitude === true) {
+        // Keep the position marker while the model's attitude is unavailable.
         this.attitudeAvailable = false;
         if (this.axesHelper) this.axesHelper.visible = false;
         return;

@@ -168,7 +168,7 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
     ...GEOMETRY_COMMON, 'baseMap', 'normalMap', 'displacementMap', 'displacementScale',
     'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles', 'surfaceMaterial',
   ),
-  Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType'),
+  Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType', 'requireAttitude'),
   Sensor: keys(
     ...GEOMETRY_COMMON, 'target', 'spiceId', 'shape', 'horizontalFov', 'verticalFov', 'range',
     'orientation', 'frustumColor', 'frustumOpacity', 'mounting',
@@ -179,7 +179,7 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
   // `kernel` is Cosmographia's name for `source`; the loader renames it.
   Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color', 'baseMap', 'baseMapDetails', 'solarShadows', 'deferLoad', 'visualProxy', 'refinement'),
   // `color` is the fallback colour of Dsk entries.
-  TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color'),
+  TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color', 'requireAttitude'),
 };
 
 /** A `TimeSwitched.sequence[]` entry, and the geometry each entry may hold:

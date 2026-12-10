@@ -441,6 +441,11 @@ The developer catalogs include these replay scenes.
 
 For the Cassini optics comparison on July 2, 2004, use NAC at 01:58:32.775 UTC for a partial Titan limb and 04:54:24.706 UTC for a frame with four valid corners. At 03:34:09.715 UTC WAC (`co-iss-w1467431905`) encloses the complete Titan disk while its center and perimeter miss the surface. At 09:45:24.608 UTC NAC sees Titan and its rays miss Saturn. On July 3 at 11:22:33.392 UTC, NAC (`co-iss-n1467546410`) encloses Iapetus off-axis and the archive identifies Iapetus as the intended target. Use the [COISS_2004 image index](https://pds-rings.seti.org/holdings/volumes/COISS_2xxx/COISS_2004/index/index.tab) to refresh the committed index extract with `node scripts/generate-observation-catalog.mjs --index /path/to/index.tab`. Without `--index`, the generator uses the committed extract.
 
+For a `Mesh` or `TimeSwitched` spacecraft model, set
+`"requireAttitude": true` on the geometry to hide the oriented model through
+SPICE pointing gaps. The position marker remains available wherever trajectory
+coverage exists.
+
 ### `TimeSwitched`
 
 One shape per time window, as in Cosmographia: a spacecraft whose configuration

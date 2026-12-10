@@ -75,6 +75,118 @@
       ],
       "build": "423-baseline-v1"
     },
+    "kernels/osiris-rex": {
+      "kind": "kernels",
+      "name": "osiris-rex",
+      "localDir": "apps/viewer/test-catalogs/kernels/osiris-rex",
+      "catalogPrefix": "kernels/osiris-rex/",
+      "fetchScripts": [
+        "scripts/build-osiris-rex-kernels.py"
+      ],
+      "attribution": "NASA/JPL NAIF OSIRIS-REx PDS4 archive. Compact SPK and CK are derived; other files are preserved (gzip for binaries).",
+      "derivedKernels": {
+        "osiris-rex-viewer.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "osiris-rex-viewer.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_v14.tf": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/fk/orx_v14.tf"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_sclkscet_00093.tsc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/sclk/orx_sclkscet_00093.tsc"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_ocams_v07.ti": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ik/orx_ocams_v07.ti"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "bennu_refdrmc_v1.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/bennu_refdrmc_v1.bsp"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_struct_v04.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/orx_struct_v04.bsp"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_struct_polycam_v01.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/orx_struct_polycam_v01.bc"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_struct_mapcam_v01.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/orx_struct_mapcam_v01.bc"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "src_230924_230924_230930_od383a_v1.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/src_230924_230924_230930_od383a_v1.bsp"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "src_230924_230924_231027_edlp_v1.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/src_230924_230924_231027_edlp_v1.bsp"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        }
+      },
+      "build": "426-mission-v2"
+    },
     "kernels/cassini": {
       "kind": "kernels",
       "name": "cassini",

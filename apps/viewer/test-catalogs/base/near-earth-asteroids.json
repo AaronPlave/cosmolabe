@@ -4,6 +4,7 @@
   "require": ["sun.json"],
   "spiceKernels": [
     "../kernels/near-earth-surfaces/bennu_v16.tpc",
+    "../kernels/osiris-rex/bennu_refdrmc_v1.bsp.gz",
     "../kernels/near-earth-surfaces/hyb2_ryugu_v01.tf",
     "../kernels/near-earth-surfaces/ryugu_v10.tpc"
   ],
@@ -90,16 +91,44 @@
       "class": "asteroid",
       "center": "Sun",
       "trajectoryFrame": "EclipticJ2000",
-      "trajectory": {
-        "type": "Keplerian",
-        "semiMajorAxis": "1.1264au",
-        "eccentricity": 0.2037,
-        "inclination": 6.04,
-        "ascendingNode": 2.06,
-        "argumentOfPeriapsis": 66.22,
-        "meanAnomaly": 101.70,
-        "epoch": "2000-01-01T12:00:00Z"
-      },
+      "arcs": [
+        {
+          "endTime": "2015-01-01T00:00:00Z",
+          "trajectory": {
+            "type": "Keplerian",
+            "semiMajorAxis": "1.1264au",
+            "eccentricity": 0.2037,
+            "inclination": 6.04,
+            "ascendingNode": 2.06,
+            "argumentOfPeriapsis": 66.22,
+            "meanAnomaly": 101.7,
+            "epoch": "2000-01-01T12:00:00Z"
+          }
+        },
+        {
+          "startTime": "2015-01-01T00:00:00Z",
+          "endTime": "2023-05-30T00:00:00Z",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "2101955",
+            "center": "10"
+          }
+        },
+        {
+          "startTime": "2023-05-30T00:00:00Z",
+          "trajectory": {
+            "type": "Keplerian",
+            "semiMajorAxis": "1.1264au",
+            "eccentricity": 0.2037,
+            "inclination": 6.04,
+            "ascendingNode": 2.06,
+            "argumentOfPeriapsis": 66.22,
+            "meanAnomaly": 101.7,
+            "epoch": "2000-01-01T12:00:00Z"
+          }
+        }
+      ],
       "rotationModel": { "type": "Spice", "bodyFrame": "IAU_BENNU" },
       "geometry": {
         "type": "Dsk",

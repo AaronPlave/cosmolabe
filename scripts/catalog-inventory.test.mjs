@@ -11,13 +11,13 @@ const read = name => JSON.parse(readFileSync(`${root}/${name}`, 'utf8'));
 describe('curated catalog discovery', () => {
   const publicIndex = read('index.json');
   const devIndex = read('dev-index.json');
-  it('keeps twelve distinct experiences and six representative featured entries', () => {
+  it('keeps thirteen distinct experiences and seven representative featured entries', () => {
     const groups = publicIndex.catalogs.reduce((counts, e) => ({ ...counts, [e.group]: (counts[e.group] ?? 0) + 1 }), {});
-    expect(groups).toEqual({ Explore: 2, Missions: 9, Tours: 1 });
-    expect(publicIndex.catalogs.filter(e => e.featured)).toHaveLength(6);
+    expect(groups).toEqual({ Explore: 2, Missions: 10, Tours: 1 });
+    expect(publicIndex.catalogs.filter(e => e.featured)).toHaveLength(7);
     expect(publicIndex.catalogs.find(e => e.id === 'base/solarsys').featured).toBe(true);
     const ids = publicIndex.catalogs.map(e => e.id);
-    expect(ids).toEqual(['base/solarsys', 'iss', 'europa-clipper', 'cassini-soi', 'ingenuity-jezero', 'voyagers', 'lro-moon', 'moonfall-shackleton', 'msl-dingo-gap', 'rosetta', 'psyche', 'earth-moon-tour']);
+    expect(ids).toEqual(['base/solarsys', 'iss', 'europa-clipper', 'cassini-soi', 'ingenuity-jezero', 'voyagers', 'lro-moon', 'moonfall-shackleton', 'msl-dingo-gap', 'osiris-rex', 'rosetta', 'psyche', 'earth-moon-tour']);
     expect(publicIndex.catalogs.find(e => e.id === 'earth-moon-tour').script).toBe('./earth-moon-tour.cosmo');
   });
   it('retains regression families and technical direct-load scenes in a separate index', () => {

@@ -1,0 +1,34 @@
+# OSIRIS-REx at Bennu
+
+In the viewer, open **Browse examples → OSIRIS-REx at Bennu**. The scene starts at the time of touch reported by the spacecraft's guidance, navigation and control system. Use **Activities** or **Viewpoints** to move between mission chapters. The four candidate sampling sites are selectable objects. Their positions show the centers of the Recon A study regions. The Nightingale locator is separate from the contact position. [Mission history](https://science.nasa.gov/mission/osiris-rex/in-depth/) · [Candidate site coordinates](https://ntrs.nasa.gov/citations/20210012789)
+
+![Cosmolabe view of the OSIRIS-REx spacecraft at Nightingale, with Bennu’s rocky terrain behind it](img/osiris-rex/contact-view.webp)
+
+- **Cruise and mapping.** Start with **First archived outbound state**, **Earth gravity assist**, and **Bennu rendezvous**. The launch activity marks the reported liftoff. Recorded positions in this catalog begin the next UTC day. The mapping and reconnaissance viewpoints are representative scene epochs.
+- **Sampling.** **TAG · leave orbit**, **Checkpoint**, **Matchpoint**, **Contact at Nightingale**, and **Back-away** follow the sampled trajectory. The spacecraft remains at its archived center of mass. Use **Nightingale · site context** to look at the site in the shared Bennu surface, or select a TAG exposure to see the camera pointing. See the [independent terrain checks](validation/osiris-rex/README.md#nightingale-clearance).
+- **Return.** **Capsule separation**, **Capsule atmospheric entry**, and **Capsule landing in Utah** follow an independently selectable capsule position. Its position marker uses the published entry, descent, and landing reconstruction after atmospheric entry. The mission catalog ends on September 24, 2023.
+
+## Camera exposures and surface change
+
+Open **4 exposures** on the timeline. Select an exposure to seek to its archived acquisition time and inspect the computed field of view and surface intersection. The links open the original PDS4 labels, which identify the calibrated FITS files. The supplied pointing and shape define the displayed footprints. Calibration, focus-dependent optics, spacecraft occlusion, and moving dust can affect what the camera actually saw.
+
+| Exposure | UTC acquisition |
+| --- | --- |
+| [MapCam descent, calibrated I/F](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20201020T214527S409_map_iofL2pan30.xml) | 2020-10-20 21:45:27.380 |
+| [SamCam before contact, calibrated radiance](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20201020T214948S882_sam_radL2pan5.xml) | 2020-10-20 21:49:48.852 |
+| [SamCam during sampling, calibrated radiance](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20201020T214956S189_sam_radL2pan5.xml) | 2020-10-20 21:49:56.160 |
+| [PolyCam April revisit, calibrated I/F](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20210407T062114S948_pol_iofL2pan.xml) | 2021-04-07 06:21:14.948 |
+
+| SamCam 0.57 s before reported contact | SamCam 6.74 s after reported contact |
+| --- | --- |
+| ![TAGSAM head positioned above rocks and regolith](img/osiris-rex/samcam-before.webp) | ![TAGSAM among dust and moving regolith during sampling](img/osiris-rex/samcam-during.webp) |
+
+NASA/Goddard/University of Arizona. Both previews use the same display stretch on calibrated radiance. They preserve the camera's archived display orientation.
+
+NASA's paired PolyCam views show Nightingale on March 7, 2019 and April 7, 2021. NASA also publishes a local terrain visualization with measured pre/post height differences, and downloadable before/after models prepared for 3D printing. The after visualization applies the measured displacement within 7.5 m of the sample point. The printable meshes have been centered, rescaled, and thickened. Cosmolabe's in-scene Bennu surface is the common OLA and OCAMS product throughout the replay. [NASA before and after imagery](https://svs.gsfc.nasa.gov/13837) · [NASA height-change visualization](https://svs.gsfc.nasa.gov/5010) · [Registered pre-TAG mesh and printable comparisons](https://svs.gsfc.nasa.gov/5069)
+
+## Coverage and interpretation
+
+- The navigation data are curated from NAIF orbit determination products. The archive contains reconstructed arcs and predicted portions of historical solutions. Joins between those solutions can be discontinuous. The compact viewer kernels preserve those boundaries. [Source audit and coverage](validation/osiris-rex/README.md#navigation-and-pointing)
+- The spacecraft model uses reconstructed pointing around named mission chapters. During uncovered pointing intervals the spacecraft shows a position marker. Both solar arrays articulate from archived telemetry during TAG. The mission-frame attachments use the scaled NASA model's hinge locations. SamCam shows the actual sampling mechanism during TAG. The public FK defines TAGSAM joints, and the audited archive supplies no corresponding joint CK at TAG.
+- The capsule has an independent reconstructed trajectory from the release epoch through the published entry/descent/landing window. Its position marker is available for selection and tracking. The furnished sources provide no independent capsule attitude or parachute deployment geometry.
