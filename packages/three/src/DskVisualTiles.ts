@@ -87,6 +87,7 @@ export class DskVisualTiles {
   private readonly measureTile: (tile: Tile, result: TileViewError) => void;
   private readonly tileCasters = new Map<Tile, IrregularShadowCaster[]>();
   private readonly casterIds = new WeakMap<Tile, number>();
+  private readonly shadowKeys = new WeakMap<Tile, number>();
   private nextCasterId = 1;
   private shadowDirection: THREE.Vector3 | null = null;
   private globalCasterError = Infinity;
@@ -196,12 +197,13 @@ export class DskVisualTiles {
       const casters: IrregularShadowCaster[] = [];
       const tileId = this.casterIds.get(tile) ?? this.nextCasterId++;
       this.casterIds.set(tile, tileId);
+      const coverageKey = solarShadow ? this.shadowCoverageKey(tile) : 0;
       let renderable = false;
       scene.traverse(mesh => {
         if (!isMesh(mesh) || (mesh.geometry.getAttribute('position')?.count ?? 0) < 3) return;
         renderable = true;
         const meshToBody = mesh.matrixWorld.clone();
-        if (solarShadow) casters.push({ geometry: mesh.geometry, meshToBody, tileId, errorMeters: tile.geometricError });
+        if (solarShadow) casters.push({ geometry: mesh.geometry, meshToBody, tileId, coverageKey, errorMeters: tile.geometricError });
         mesh.geometry.computeBoundingBox();
         this.navigationMeshes.set(mesh, {
           bodyToMesh: meshToBody.clone().invert(), meshToBody, bounds: mesh.geometry.boundingBox!,
@@ -221,7 +223,7 @@ export class DskVisualTiles {
         material.onBeforeCompile = shader => {
           this.applyDisplay(shader);
           if (this.baseMap) injectDskBaseMap(shader, this.fallbackOpacity, this.baseMap.nearest, { meshToBody, texture: this.fallbackMap });
-          this.solarShadow?.inject(shader, meshToBody, tileId);
+          this.solarShadow?.inject(shader, meshToBody, tileId, coverageKey);
         };
         material.customProgramCacheKey = () => `dsk_visual/${!!this.baseMap}/${!!this.solarShadow}/${!!this.config.photometry}`;
         this.imagery?.bindRadialMaterial(material, meshToBody);
@@ -299,6 +301,26 @@ export class DskVisualTiles {
     if (axial - sphere.radius <= eyeDistance * (1 - sin * sin)) return false;
     const radial = Math.sqrt(Math.max(0, this.eyeToTile.lengthSq() - axial * axial));
     return axial * sin - radial * Math.sqrt(1 - sin * sin) > sphere.radius;
+  }
+
+  private shadowCoverageKey(tile: Tile): number {
+    const known = this.shadowKeys.get(tile);
+    if (known !== undefined) return known;
+    const parent = tile.parent;
+    let key = 0x8000;
+    if (parent?.children) {
+      // High bits describe the path; the lowest set bit marks its end.
+      // A common prefix identifies overlapping ancestor/descendant coverage.
+      const parentKey = this.shadowCoverageKey(parent);
+      const end = parentKey & -parentKey;
+      const childEnd = end >> Math.max(1, Math.ceil(Math.log2(parent.children.length)));
+      const child = parent.children.indexOf(tile);
+      // Zero records unavailable coverage if a hierarchy exceeds 15 path
+      // bits. The depth test can still use that caster without LOD allowance.
+      key = childEnd && child >= 0 ? parentKey - end + (2 * child + 1) * childEnd : 0;
+    }
+    this.shadowKeys.set(tile, key);
+    return key;
   }
 
   private wantsGlobalCasterDetail(tile: Tile): boolean {

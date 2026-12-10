@@ -5,6 +5,7 @@ export interface IrregularShadowCaster {
   geometry: THREE.BufferGeometry;
   meshToBody: THREE.Matrix4;
   tileId?: number;
+  coverageKey?: number;
   errorMeters?: number;
 }
 
@@ -343,14 +344,14 @@ export class IrregularSolarShadow {
     if (map.casters !== casters) {
       map.casters = casters;
       map.scene.clear();
-      for (const { geometry, meshToBody, tileId = 0, errorMeters = 0 } of casters) {
+      for (const { geometry, meshToBody, coverageKey = 0, errorMeters = 0 } of casters) {
         const mesh = new THREE.Mesh(geometry, this.material);
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(meshToBody);
-        // Two bytes each for caster error (centimetres) and tile identity.
+        // Two bytes each for caster error (centimetres) and the coverage path.
         const errorCm = Math.min(65535, Math.ceil(errorMeters * 100));
         mesh.onBeforeRender = () => {
-          this.material.uniforms.casterMetadata.value.set(errorCm & 255, errorCm >> 8, tileId & 255, tileId >> 8).divideScalar(255);
+          this.material.uniforms.casterMetadata.value.set(errorCm & 255, errorCm >> 8, coverageKey & 255, coverageKey >> 8).divideScalar(255);
           this.material.uniformsNeedUpdate = true;
         };
         map.scene.add(mesh);
@@ -402,10 +403,11 @@ export class IrregularSolarShadow {
   }
 
   inject(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> },
-    meshToBody: THREE.Matrix4, receiverTile: number | null = 0): void {
+    meshToBody: THREE.Matrix4, receiverTile: number | null = 0, coverageKey = 0): void {
     Object.assign(shader.uniforms, this.uniforms,
       this.global.uniforms, ...this.localMaps.map(map => map.uniforms),
-      { irregularShadowMeshToBody: { value: meshToBody }, irregularShadowReceiver: { value: receiverTile ?? -1 } });
+      { irregularShadowMeshToBody: { value: meshToBody }, irregularShadowReceiver: { value: receiverTile ?? -1 },
+        irregularShadowCoverageKey: { value: coverageKey } });
     shader.vertexShader = 'uniform mat4 irregularShadowMeshToBody;\nvarying vec3 vIrregularShadowPosition;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvIrregularShadowPosition = (irregularShadowMeshToBody * vec4(position, 1.0)).xyz;');
     shader.fragmentShader = visibilityGlsl + shader.fragmentShader.replace('#include <lights_fragment_end>', `
@@ -413,7 +415,8 @@ export class IrregularSolarShadow {
 float irregularVisibility = 1.0;
 vec2 irregularLocalResult = vec2(0.0);
 #if NUM_DIR_LIGHTS > 0
-irregularVisibility = irregularSolarVisibility(irregularLocalResult);
+irregularVisibility = irregularSolarVisibility(irregularLocalResult,
+  any(notEqual(reflectedLight.directDiffuse, vec3(0.0))) || any(notEqual(reflectedLight.directSpecular, vec3(0.0))));
 reflectedLight.directDiffuse *= irregularVisibility;
 reflectedLight.directSpecular *= irregularVisibility;
 #endif
@@ -481,6 +484,7 @@ uniform bool irregularLocalDebug;
 uniform float irregularShadowDebug;
 uniform vec3 irregularShadowTimeWeights;
 uniform float irregularShadowReceiver;
+uniform highp uint irregularShadowCoverageKey;
 uniform vec3 irregularShadowSun;
 uniform float irregularShadowInterior;
 uniform float irregularShadowDepthSpan;
@@ -489,16 +493,23 @@ float irregularCompare(sampler2D depthMap, sampler2D casterMap, ivec2 pixel, flo
   float casterDepth = texelFetch(depthMap, pixel, 0).x;
   if (receiverDepth > casterDepth) {
     vec4 metadata = floor(texelFetch(casterMap, pixel, 0) * 255.0 + 0.5);
-    float tileId = metadata.b + 256.0 * metadata.a;
-    if (tileId != irregularShadowReceiver) {
-      casterDepth += (metadata.r + 256.0 * metadata.g) * 0.01 / irregularShadowDepthSpan;
+    uint casterKey = uint(metadata.b + 256.0 * metadata.a);
+    uint receiverKey = irregularShadowCoverageKey;
+    uint prefixEnd = max(casterKey & (0u - casterKey), receiverKey & (0u - receiverKey));
+    bool overlappingLod = casterKey != 0u && receiverKey != 0u && casterKey != receiverKey
+      && (casterKey ^ receiverKey) < 2u * prefixEnd;
+    if (overlappingLod) {
+      // Allow near-coincident approximations of the same surface. Across
+      // the outer half of the error range, reduce confidence that this is
+      // self-shadowing instead of treating the entire range as lit.
+      float error = (metadata.r + 256.0 * metadata.g) * 0.01 / irregularShadowDepthSpan;
+      if (error > 0.0) return 1.0 - smoothstep(0.5 * error, error, receiverDepth - casterDepth);
     }
   }
   return step(receiverDepth, casterDepth);
 }
 
-vec2 irregularReceiverSlope(vec3 p) {
-  vec3 dx = dFdx(p), dy = dFdy(p);
+vec2 irregularReceiverSlope(vec3 dx, vec3 dy) {
   float det = dx.x * dy.y - dx.y * dy.x;
   return abs(det) > 1e-14
     ? clamp(vec2(dx.z * dy.y - dy.z * dx.y, dx.x * dy.z - dy.x * dx.z) / det, -3.0, 3.0)
@@ -511,12 +522,12 @@ vec2 irregularTentIntegral(vec2 x) {
   return mix(area, 1.0 - area, step(0.0, x));
 }
 
-vec2 irregularProjectedFootprint(vec3 p, float texel) {
-  return (abs(dFdx(p.xy)) + abs(dFdy(p.xy))) / max(texel, 1e-10);
+vec2 irregularProjectedFootprint(vec3 dx, vec3 dy, float texel) {
+  return (abs(dx.xy) + abs(dy.xy)) / max(texel, 1e-10);
 }
 
-vec2 irregularGlobalFootprint(vec3 p, vec2 slope) {
-  vec2 screenPixel = irregularProjectedFootprint(p, irregularShadowTexel);
+vec2 irregularGlobalFootprint(vec3 dx, vec3 dy, vec2 slope) {
+  vec2 screenPixel = irregularProjectedFootprint(dx, dy, irregularShadowTexel);
   // On a grazing receiver, one texel spans a larger depth interval. Widen
   // the comparison footprint along that gradient to suppress undersampled
   // transitions without offsetting the depth test or widening flat surfaces.
@@ -594,45 +605,53 @@ float irregularBroadLocalVisibility(sampler2D depthMap, sampler2D casterMap, vec
   return visibility;
 }
 
-vec2 irregularLocalSample(vec4 position, sampler2D depthMap, sampler2D casterMap, mat4 view,
+vec2 irregularLocalSample(vec4 position, vec3 bodyDx, vec3 bodyDy, sampler2D depthMap, sampler2D casterMap, mat4 view,
     float texel, float bias, float depthLimit) {
   vec3 q = (view * position).xyz * 0.5 + 0.5;
-  vec2 slope = irregularReceiverSlope(q);
-  vec2 footprint = irregularProjectedFootprint(q, texel);
   float edge = min(min(q.x, q.y), min(1.0 - q.x, 1.0 - q.y));
   float weight = irregularLocalStrength * irregularLocalFreshness * smoothstep(0.015, 0.1, edge - irregularLocalInset)
     * smoothstep(0.0, 0.005, depthLimit - q.z - irregularLocalDepthInset);
   if (weight <= 0.0) return vec2(0.0);
+  vec3 dx = mat3(view) * bodyDx, dy = mat3(view) * bodyDy;
+  vec2 slope = irregularReceiverSlope(dx, dy);
   float visibility = irregularLocalBroad
     ? irregularBroadLocalVisibility(depthMap, casterMap, q, slope, texel, bias)
-    : irregularFilteredVisibility(depthMap, casterMap, q, slope, texel, bias, footprint);
+    : irregularFilteredVisibility(depthMap, casterMap, q, slope, texel, bias, irregularProjectedFootprint(dx, dy, texel));
   return vec2(visibility * weight, weight);
 }
 
-float irregularSolarVisibility(out vec2 debugLocal) {
+float irregularSolarVisibility(out vec2 debugLocal, bool directLight) {
+  debugLocal = vec2(0.0);
+  // Orthographic light projections are affine. Compute the derivatives
+  // once before branching and transform them only for the sampled maps.
+  vec3 bodyDx = 0.5 * dFdx(vIrregularShadowPosition);
+  vec3 bodyDy = 0.5 * dFdy(vIrregularShadowPosition);
+  if (!irregularLocalDebug) {
+    if (!directLight && irregularShadowDebug <= 0.5) return 1.0;
+    float towardSun = dot(vIrregularShadowPosition, irregularShadowSun);
+    vec3 closest = vIrregularShadowPosition - towardSun * irregularShadowSun;
+    if (towardSun < 0.0 && dot(closest, closest) < irregularShadowInterior * irregularShadowInterior) return 0.0;
+    if (irregularShadowReceiver < 0.0) return 1.0;
+  }
   vec4 position = vec4(vIrregularShadowPosition, 1.0);
-  vec3 p = (irregularShadowView * position).xyz * 0.5 + 0.5;
-  vec2 globalSlope = irregularReceiverSlope(p);
-  vec2 globalFootprint = irregularGlobalFootprint(p, globalSlope);
   vec2 local = vec2(0.0);
-  // Derivatives in each sample run before per-fragment coverage tests.
 ${timeSlots.map((slot, i) => `  if (irregularShadowTimeWeights[${i}] > 0.0 && irregularLocalEnabled && irregularLocal${slot}Enabled)
-    local += irregularShadowTimeWeights[${i}] * irregularLocalSample(position,
+    local += irregularShadowTimeWeights[${i}] * irregularLocalSample(position, bodyDx, bodyDy,
       irregularLocal${slot}Depth, irregularLocal${slot}Caster, irregularLocal${slot}View,
       irregularLocal${slot}Texel, irregularLocal${slot}Bias, irregularLocal${slot}DepthLimit);`).join('\n')}
   if (irregularLocalDebug) {
     debugLocal = vec2(local.y > 0.0 ? local.x / local.y : 0.0, local.y);
     return 1.0;
   }
-  float towardSun = dot(vIrregularShadowPosition, irregularShadowSun);
-  vec3 closest = vIrregularShadowPosition - towardSun * irregularShadowSun;
-  if (towardSun < 0.0 && dot(closest, closest) < irregularShadowInterior * irregularShadowInterior) return 0.0;
-  if (irregularShadowReceiver < 0.0) return 1.0;
   // Multiplying and summing the time weights can round unit coverage
   // below one. Avoid sampling the global map just to apply roundoff.
   if (local.y >= 0.99999) return local.x / local.y;
-  float global = irregularShadowEnabled
-    ? irregularFilteredVisibility(irregularShadowDepth, irregularShadowCaster, p, globalSlope, irregularShadowTexel, irregularShadowBias, globalFootprint) : 1.0;
+  if (!irregularShadowEnabled) return local.x + (1.0 - local.y);
+  vec3 p = (irregularShadowView * position).xyz * 0.5 + 0.5;
+  vec3 dx = mat3(irregularShadowView) * bodyDx, dy = mat3(irregularShadowView) * bodyDy;
+  vec2 slope = irregularReceiverSlope(dx, dy);
+  float global = irregularFilteredVisibility(irregularShadowDepth, irregularShadowCaster, p, slope,
+    irregularShadowTexel, irregularShadowBias, irregularGlobalFootprint(dx, dy, slope));
   return local.x + (1.0 - local.y) * global;
 }
 `;

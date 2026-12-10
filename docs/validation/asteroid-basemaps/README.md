@@ -829,3 +829,77 @@ and shadows-off sequences. On a matching hardware configuration,
 `ASTEROID_SHADOW_GPU_BUDGET=16.7,25` also asserts median and p95 GPU frame
 budgets in milliseconds. Timing uses separate frames without
 synchronized diagnostic readbacks.
+
+#### Overlapping LOD depth comparisons
+
+Tile 37 is the ancestor of tile 38 in the captured cut. A neighboring
+rock can cast a real shadow even when both tiles cover the same part of
+the source mesh. The comparison now uses the original depth test across
+separate branches of the hierarchy. For overlapping LODs it preserves
+the allowance near coincident surfaces, then fades it across the outer
+half of the caster's declared error range. The range comes from the
+packer’s simplification and position errors. It is a rendering
+tolerance and does not establish a light-space error bound at grazing
+angles. Depth, coverage path, and error are sampled at the same texel.
+
+At (132, 493) the middle tap at (2068, 2491) now has 7.4% visibility
+instead of 100%. Its depth, slope, bias and 9.5% filter weight are
+unchanged. The global sRGB sequence changes from 69, 104, 79 to
+69, 64, 79. The production blend has full local coverage there and
+still reads 42, 59, 74. The synthetic WebGL fixture also separates a
+genuine neighboring blocker from a raised overlapping parent and
+checks partial visibility within the transition.
+
+The native replay now traces regions independently selected from both
+renderers, a regular grid, and advancing and receding edges. For
+covered receivers it compares local rays at the displayed epoch and at
+the actual three raster epochs. In one run, 41 short production-mask
+reversals remained over 3,910 triplets whose source, committed geometry
+and temporal coverage agreed. The blended spatial disagreement was
+2.46% over 17,875 samples. The most difficult blend-selected triplets
+still include sustained classification errors and a peak reversal of
+28 sRGB codes. Two examples persist in the matched tap captures:
+
+- At (225, 214), all local maps indicate shadow over frames 109–111.
+  Global raster visibility varies from 5.4% to 8.5% to 2.8%. Local
+  weight also drops from 60% to 51% as the frozen coverage ages, giving
+  the erroneous global result more influence. The frozen-cut replay
+  isolates raster behavior and does not measure the live cut refresh
+  at this point.
+- At (628, 896), all nine current-time local and source rays see
+  sunlight. The local rasters at ET 13952, 13956 and 13960 give 62%,
+  0%, and 88% visibility. At ET 13956 the highest-weight local tap
+  (80.5%) compares 273.910 m against 274.011 m and remains occluded
+  without LOD allowance. The changing time weights over those
+  different grid results reproduce the pulse in the fully covered
+  region. Removing cross-tile bias would leave that tap occluded.
+
+The receiver shader computes body-fixed derivatives before branching,
+then projects them only for contributing shadow maps. It bypasses
+filtering when the fragment has zero direct lighting or the interior
+sphere already establishes night occlusion. The diagnostic modes
+retain their full visibility output. At the exact native pose the
+matched M4 Max measurement went from 12.69/23.14/23.80 ms to
+10.38/18.43/18.79 ms median/p95/p99, including redraws and using the
+same committed cuts. Attachment residency stayed at 96 MiB. The p95
+remains above 16.7 ms. No second hardware GPU was available.
+
+Over 388 matched color frames at 60×, short reversals fell from 760
+to 446. The 181-frame 2× replay went from three to zero. The 91-frame
+wider 365 m view, with global shadows only, went from 2,006 to 1,459.
+The 91-frame close permalink at ET 667.6588 and 2× went from two to
+zero. These captures used High terrain shadows, Natural lighting,
+Simulated imagery lighting, and Original photography. The pose and
+epoch came from the permalink. Appearance was reconstructed from the
+review because the permalink does not store those settings. The
+before/after captures hold the same committed geometry to isolate
+shading. A separate 388-frame replay with live tile updates counted
+132 → 76 short color reversals with zero committed cut changes in
+either run. The native test also runs a fixed-Sun dolly through the
+coverage transition and checks visibility from each camera before
+counting source classifications. Low, Medium, and High playback are
+tested separately. On the 346 → 365 m leg the local window retired,
+and 16 of 542 sample classifications changed. Of the source-qualified
+changes, 11 became incorrect and five became correct. The reverse leg
+reproduced the opposite counts. The broad filter stayed stable up to
+the coverage cutoff on this dolly.

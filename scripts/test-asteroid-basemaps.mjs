@@ -1256,24 +1256,29 @@ async function orbitalShadowPlayback(page, source) {
 // Linear 50% visibility is encoded as 188 in the viewer's sRGB framebuffer.
 const halfShadowVisibility = 188;
 
-// Prioritize terrain pixels that repeatedly reverse in the current-time
-// global control. Trace nine subpixel locations at every simulated epoch,
-// once on the source and once on the actual committed receiver/caster cuts.
+// Sample difficult pixels from each renderer, a deterministic grid, and real
+// shadow boundaries. Trace nine subpixel locations on source and rendered cuts.
 async function nativeBennuRayTimeline(page, source, report, sourcePoints, replay) {
-  const { width, height, eye, samplePoints, bodyFromView, projection, epochs, paths } = report;
-  const candidates = samplePoints.map((point, i) => ({
-    ...point, i, score: paths.global.timeline.reduce((count, row, frame, timeline) => {
-      if (frame < 2) return count;
-      const change = row[i] - timeline[frame - 1][i];
-      const reverse = timeline[frame - 2][i] - timeline[frame - 1][i];
-      return count + Number(Math.abs(change) > 12 && reverse * Math.sign(change) > 12);
-    }, 0),
-  })).sort((a, b) => b.score - a.score);
+  const { width, height, eye, samplePoints, bodyFromView, projection, epochs, paths, localSamples } = report;
+  const candidates = samplePoints.map((point, i) => ({ ...point, i })).filter(({ i }) => sourcePoints[i]);
+  const reversal = (a, b, c) => Math.sign(c - b) === Math.sign(a - b) ? Math.min(Math.abs(c - b), Math.abs(a - b)) : 0;
   const regions = [];
-  for (const point of candidates) {
-    if (regions.some(region => Math.hypot(point.x - region.x, point.y - region.y) < 60)) continue;
-    regions.push(point);
-    if (regions.length === 16) break;
+  const add = (points, group, count, separation = 0) => {
+    for (const point of points) {
+      if (regions.some(region => region.i === point.i || Math.hypot(point.x - region.x, point.y - region.y) < separation)) continue;
+      regions.push({ ...point, group });
+      if (--count === 0) break;
+    }
+  };
+  add(candidates.filter(({ x, y }) => x === 132 && y === 493), 'reported', 1);
+  add(candidates.filter(({ i }) => i % 71 === 22), 'grid', 12);
+  for (const group of ['blended', 'global']) {
+    const timeline = paths[group].timeline;
+    const ranked = candidates.map(point => ({
+      ...point, score: timeline.reduce((count, row, frame) => count + Number(frame >= 2 &&
+        reversal(timeline[frame - 2][point.i], timeline[frame - 1][point.i], row[point.i]) > 12), 0),
+    })).sort((a, b) => b.score - a.score);
+    add(ranked, group, 12, 45);
   }
   const lightRay = new Ray();
   const sourceLit = (point, sun) => {
@@ -1283,13 +1288,9 @@ async function nativeBennuRayTimeline(page, source, report, sourcePoints, replay
   };
   // Also include both advancing and receding physical shadows. Selecting
   // only unstable raster pixels would bias the trace against real motion.
-  let moving = 0;
-  for (const region of candidates) {
-    const point = sourcePoints[region.i];
-    if (!point || regions.includes(region) || sourceLit(point, epochs[0]) === sourceLit(point, epochs.at(-1))) continue;
-    regions.push(region);
-    if (++moving === 12) break;
-  }
+  for (const lit of [true, false]) add(candidates.filter(({ i }) =>
+    sourceLit(sourcePoints[i], epochs[0]) === lit && sourceLit(sourcePoints[i], epochs.at(-1)) !== lit),
+  lit ? 'advancing' : 'receding', 6, 45);
   const matrix = new Matrix4().fromArray(bodyFromView);
   const inverseProjection = new Matrix4().fromArray(projection);
   const direction = new Vector3();
@@ -1297,11 +1298,11 @@ async function nativeBennuRayTimeline(page, source, report, sourcePoints, replay
   const bundles = regions.map(({ x, y }) => [-1 / 3, 0, 1 / 3].flatMap(v => [-1 / 3, 0, 1 / 3].map(u =>
     direction.set((x + 0.5 + u) * 2 / width - 1, 1 - (y + 0.5 + v) * 2 / height, 0)
       .applyMatrix4(inverseProjection).transformDirection(matrix).toArray())));
-  const rendered = await page.evaluate(async ({ eye, bundles, epochs, replay }) => {
+  const rendered = await page.evaluate(async ({ eye, bundles, epochs, localSamples, replay }) => {
     const resources = performance.getEntriesByType('resource');
     const moduleUrl = name => resources.find(entry => new URL(entry.name).pathname.endsWith(`/${name}.js`)).name;
     const { MeshBVH } = await import(moduleUrl('three-mesh-bvh'));
-    const { Ray, Vector3, DoubleSide } = await import(moduleUrl('three'));
+    const { Matrix4, Ray, Vector3, DoubleSide } = await import(moduleUrl('three'));
     const trees = new Map();
     const descriptors = casters => casters.map(caster => {
       const { geometry, meshToBody, tileId, errorMeters } = caster;
@@ -1335,25 +1336,58 @@ async function nativeBennuRayTimeline(page, source, report, sourcePoints, replay
         scene.direction.fromArray(d);
         return trace(scene, receiver, true);
       });
-      const timeline = epochs.map(sun => {
+      const cachedLocal = new Map();
+      const castOrigin = point => cast.origin.copy(point).addScaledVector(cast.direction, 0.06);
+      const localOcclusion = ({ epoch, sun }) => {
+        if (!cachedLocal.has(epoch)) {
+          cast.direction.fromArray(sun).normalize();
+          cachedLocal.set(epoch, points.reduce((lit, point) => {
+            if (!point) return lit;
+            castOrigin(point.point);
+            return lit + Number(!trace(cast, local, false));
+          }, 0));
+        }
+        return cachedLocal.get(epoch);
+      };
+      const smooth = (lo, hi, value) => {
+        const t = Math.max(0, Math.min(1, (value - lo) / (hi - lo)));
+        return t * t * (3 - 2 * t);
+      };
+      const projected = new Vector3();
+      const lightView = new Matrix4();
+      const timeline = epochs.map((sun, frame) => {
         cast.direction.fromArray(sun).normalize();
         let visible = 0, localVisible = 0, valid = 0, blocker;
         for (const [index, receiver] of points.entries()) {
           if (!receiver) continue;
           valid++;
-          cast.origin.copy(receiver.point).addScaledVector(cast.direction, 0.06);
+          castOrigin(receiver.point);
           const hit = trace(cast, global, true);
           visible += Number(!hit);
           if (local.length) localVisible += Number(!trace(cast, local, false));
           if (index === 4 && hit) blocker = [hit.tileId, hit.errorMeters, hit.distance];
         }
-        return { visible, localVisible, valid, blocker };
+        const { windows, inset, depthInset, strength } = localSamples[frame];
+        let temporal = visible, current = visible, weight = 0;
+        const center = points[4]?.point;
+        if (center && local.length) for (const window of windows) {
+          if (!window || !window.weight) continue;
+          const { x, y, z } = projected.copy(center).applyMatrix4(lightView.fromArray(window.projection)).multiplyScalar(0.5).addScalar(0.5);
+          const share = strength * window.weight * smooth(0.015, 0.1, Math.min(x, y, 1 - x, 1 - y) - inset) *
+            smooth(0, 0.005, window.depthLimit - z - depthInset);
+          if (!share) continue;
+          weight += share;
+          temporal += share * (localOcclusion(window) - visible);
+          current += share * (localVisible - visible);
+        }
+        return { visible, localVisible, valid, blocker, weight, current, temporal };
       });
       return { tile: points[4]?.tileId, point: points[4]?.point.toArray(), timeline };
     });
-  }, { eye, bundles, epochs, replay });
-  const result = { receivers: 0, stableFrames: 0, genuineMotion: 0, falseReversals: { blended: 0, global: 0 },
-    errors: { blended: 0, global: 0 }, examples: [] };
+  }, { eye, bundles, epochs, localSamples, replay });
+  const result = { receivers: 0, stableFrames: { blended: 0, global: 0 }, genuineMotion: 0, falseReversals: { blended: 0, global: 0 },
+    falseLit: { blended: 0, global: 0 }, falseDark: { blended: 0, global: 0 }, groups: {}, examples: [] };
+  const linear = value => value <= 10 ? value / (255 * 12.92) : ((value / 255 + 0.055) / 1.055) ** 2.4;
   for (const [index, region] of regions.entries()) {
     const { i } = region;
     const ground = rendered[index];
@@ -1361,27 +1395,71 @@ async function nativeBennuRayTimeline(page, source, report, sourcePoints, replay
     if (points.some(point => !point) || ground.timeline.some(row => row.valid !== points.length)) continue;
     result.receivers++;
     const truth = epochs.map(sun => points.reduce((sum, point) => sum + Number(sourceLit(point, sun)), 0));
+    const group = result.groups[region.group] ??= { receivers: 0, stable: 0, falseReversals: 0, peakReversal: 0,
+      longestError: 0, bias: 0, coverage: 0, temporalDifference: 0, boundaryLag: [] };
+    group.receivers++;
+    let streak = 0;
+    const production = paths.blended.timeline.map(row => row[i]);
+    if (region.group === 'reported') {
+      result.reportedTapPixel = { x: region.x, y: region.y, source: truth.slice(0, 3),
+        rendered: ground.timeline.slice(0, 3), blended: production.slice(0, 3),
+        global: paths.global.timeline.slice(0, 3).map(row => row[i]) };
+    }
+    const crossings = (values, threshold) => values.flatMap((value, i) =>
+      i > 0 && (value >= threshold) !== (values[i - 1] >= threshold) ? [i] : []);
+    const boundary = crossings(truth, 5);
+    if (boundary.length === 1 && (production[0] >= halfShadowVisibility) === (truth[0] >= 5)) {
+      const observed = crossings(production, halfShadowVisibility);
+      group.boundaryLag.push(observed.length ? observed.reduce((a, b) =>
+        Math.abs(a - boundary[0]) <= Math.abs(b - boundary[0]) ? a : b) - boundary[0] : null);
+    }
     for (let frame = 2; frame < epochs.length; frame++) {
       const renderedFrames = ground.timeline.slice(frame - 2, frame + 1);
       const sourceFrames = truth.slice(frame - 2, frame + 1);
       const direction = Math.sign(sourceFrames[2] - sourceFrames[0]);
       if (direction && direction === Math.sign(renderedFrames[2].visible - renderedFrames[0].visible)) result.genuineMotion++;
-      const stable = (sourceFrames[0] === 0 || sourceFrames[0] === points.length) &&
-        sourceFrames.every(value => value === sourceFrames[0]) && renderedFrames.every(row => row.visible === sourceFrames[0]);
-      if (!stable) continue;
-      result.stableFrames++;
+      const stable = (sourceFrames[0] === 0 || sourceFrames[0] === points.length) && sourceFrames.every(value => value === sourceFrames[0]);
+      if (!stable) { streak = 0; continue; }
+      const globalStable = renderedFrames.every(row => row.visible === sourceFrames[0]);
+      const blendStable = renderedFrames.every(row => Math.abs(row.current - sourceFrames[0]) < 0.01 &&
+        Math.abs(row.temporal - sourceFrames[0]) < 0.01);
+      if (!blendStable) streak = 0;
+      if (blendStable) {
+        const sample = renderedFrames[2], lit = sourceFrames[0] > 0;
+        group.stable++;
+        group.coverage += sample.weight;
+        group.bias += linear(production[frame]) - Number(lit);
+        streak = (production[frame] >= halfShadowVisibility) === lit ? 0 : streak + 1;
+        group.longestError = Math.max(group.longestError, streak);
+      }
+      group.temporalDifference += Math.abs(renderedFrames[2].temporal - renderedFrames[2].current) / points.length;
       for (const path of ['blended', 'global']) {
+        if (!(path === 'blended' ? blendStable : globalStable)) continue;
+        result.stableFrames[path]++;
         const values = paths[path].timeline.slice(frame - 2, frame + 1).map(row => row[i]);
-        const falseReversal = Math.abs(values[2] - values[1]) > 12 &&
-          (values[0] - values[1]) * Math.sign(values[2] - values[1]) > 12;
-        result.errors[path] += Number((values[2] >= halfShadowVisibility) !== (sourceFrames[0] > 0));
+        const magnitude = reversal(...values);
+        const falseReversal = magnitude > 12;
+        const lit = values[2] >= halfShadowVisibility;
+        result.falseLit[path] += Number(lit && sourceFrames[0] === 0);
+        result.falseDark[path] += Number(!lit && sourceFrames[0] > 0);
         result.falseReversals[path] += Number(falseReversal);
-        if (falseReversal && path === 'global' && result.examples.length < 8 && !result.examples.some(example => example.x === region.x && example.y === region.y)) {
-          result.examples.push({ x: region.x, y: region.y, frame, tile: ground.tile, point: ground.point,
-            source: sourceFrames, rendered: renderedFrames, global: values, blended: paths.blended.timeline.slice(frame - 2, frame + 1).map(row => row[i]) });
+        if (path === 'blended') {
+          group.falseReversals += Number(falseReversal);
+          group.peakReversal = Math.max(group.peakReversal, magnitude);
+        }
+        if (falseReversal && result.examples.filter(example => example.path === path).length < 4 &&
+          !result.examples.some(example => example.path === path && example.x === region.x && example.y === region.y)) {
+          result.examples.push({ x: region.x, y: region.y, frame, path, group: region.group, tile: ground.tile, point: ground.point,
+            source: sourceFrames, rendered: renderedFrames, global: paths.global.timeline.slice(frame - 2, frame + 1).map(row => row[i]),
+            blended: production.slice(frame - 2, frame + 1) });
         }
       }
     }
+  }
+  for (const row of Object.values(result.groups)) {
+    row.coverage /= Math.max(row.stable, 1);
+    row.bias /= Math.max(row.stable, 1);
+    row.temporalDifference /= row.receivers * (epochs.length - 2);
   }
   return result;
 }
@@ -1453,7 +1531,8 @@ async function nativeBennuShadowPlayback(page, source) {
       for (let y = 13; y < h; y += 31) for (let x = 13; x < w; x += 31) {
         samplePoints.push({ x: x0 + x, y: y0 + y, pixel: 4 * (y * w + x) });
       }
-      const captures = {}, epochs = [];
+      samplePoints.push({ x: 132, y: 493, pixel: 4 * ((493 - y0) * w + 132 - x0) });
+      const captures = {}, epochs = [], localSamples = [];
       let renderCut, meshes;
       for (const [name, rate, quality, debug] of [
         ['paused', 0, 'high', 1], ['off', 60, 'off', 0],
@@ -1504,7 +1583,17 @@ async function nativeBennuShadowPlayback(page, source) {
           const current = read();
           if (name === 'local') localCoverage += samplePoints.filter(({ pixel }) => current[pixel + 1] > 0).length;
           if (name === 'blended' || name === 'global') timeline.push(samplePoints.map(({ pixel }) => current[pixel]));
-          if (name === 'blended') epochs.push(body.dskSun.toArray());
+          if (name === 'blended') {
+            epochs.push(body.dskSun.toArray());
+            const { irregularShadowTimeWeights: weights, irregularLocalFreshness: freshness,
+              irregularLocalInset: inset, irregularLocalDepthInset: depthInset, irregularLocalStrength: strength } = shadow.uniforms;
+            localSamples.push({ inset: inset.value, depthInset: depthInset.value, strength: strength.value * freshness.value,
+              windows: shadow.localMaps.map((map, slot) => map.enabled.value && {
+                weight: weights.value.getComponent(slot), sun: map.direction.toArray(),
+                epoch: shadow.lightSamples[slot].epoch,
+                projection: map.view.value.elements.slice(), depthLimit: map.depthLimit.value,
+              }) });
+          }
           if (saveSequence && ['color', 'paused', 'off'].includes(name)) {
             await window.saveNativeBennuFrame(name, frame, canvas.toDataURL('image/png'));
           }
@@ -1581,7 +1670,7 @@ async function nativeBennuShadowPlayback(page, source) {
           queries.forEach(query => gl.deleteQuery(query));
         }
       }
-      return { data: { width, height, eye, paths, captures, samplePoints, projection, bodyFromView, epochs, gpu }, meshes };
+      return { data: { width, height, eye, paths, captures, samplePoints, projection, bodyFromView, epochs, localSamples, gpu }, meshes };
     } finally {
       tiles.update = updateTiles;
       shadow.update = updateShadow;
@@ -1660,6 +1749,7 @@ async function nativeBennuShadowPlayback(page, source) {
     return { epochs: row.epochs, weights: row.weights,
       mean: values.reduce((a, b) => a + b, 0) / values.length, peak: Math.max(...values) };
   });
+  const zoomPoints = points.filter(Boolean).filter((_, index) => index % 3 === 0);
   const zoom = await page.evaluate(async ({ et, points, bodyFromView, eye, targetDistance, halfShadowVisibility }) => {
     const url = performance.getEntriesByType('resource').find(entry => /\/three\.js\?/.test(entry.name)).name;
     const THREE = await import(url);
@@ -1713,7 +1803,8 @@ async function nativeBennuShadowPlayback(page, source) {
           return visibility;
         });
         previous = values;
-        rows.push({ distance, changed, comparable, ...shadow.stats,
+        rows.push({ distance, changed, comparable, values, eye: tiles.eye.toArray(),
+          broadFilter: shadow.uniforms.irregularLocalBroad.value && shadow.stats.localReady, ...shadow.stats,
           globalCut: tiles.shadowCut.tiles.length, receiverCut: tiles.committed.length, evictions,
           geometryRequests: performance.getEntriesByType('resource').filter(entry =>
             entry.startTime >= start && geometryRequest(entry)).length });
@@ -1725,8 +1816,42 @@ async function nativeBennuShadowPlayback(page, source) {
       viewer.start();
     }
   }, { et, halfShadowVisibility, bodyFromView: report.bodyFromView, eye: report.eye,
-    points: points.filter(Boolean).filter((_, index) => index % 3 === 0).map(point => point.toArray()),
+    points: zoomPoints.map(point => point.toArray()),
     targetDistance: new Vector3(...view.view.camera.position).distanceTo(new Vector3(...view.view.camera.target)) });
+  // A projected point may be behind another rock after a dolly. Qualify
+  // the projected receiver from the new eye before attributing a change
+  // in screen classification to the shadow window or filter.
+  lightRay.direction.fromArray(report.epochs[0]).normalize();
+  const zoomTruth = zoomPoints.map(point => {
+    lightRay.origin.copy(point).addScaledVector(lightRay.direction, 0.00006);
+    return !source.raycastFirst(lightRay, DoubleSide);
+  });
+  let previousZoom = [];
+  for (const row of zoom) {
+    const classifications = row.values.map((value, i) => {
+      if (value === null) return null;
+      cameraRay.origin.fromArray(row.eye).multiplyScalar(0.001);
+      cameraRay.direction.subVectors(zoomPoints[i], cameraRay.origin).normalize();
+      const hit = source.raycastFirst(cameraRay, DoubleSide);
+      return hit && hit.point.distanceToSquared(zoomPoints[i]) <= 0.0001 ** 2 ? value >= halfShadowVisibility : null;
+    });
+    row.sourceVisible = 0;
+    row.sourceMismatch = 0;
+    row.sourceFixed = 0;
+    row.sourceRegressed = 0;
+    classifications.forEach((lit, i) => {
+      if (lit === null) return;
+      const correct = lit === zoomTruth[i];
+      row.sourceVisible++;
+      row.sourceMismatch += Number(!correct);
+      if (previousZoom[i] != null && previousZoom[i] !== lit) {
+        row.sourceFixed += Number(correct);
+        row.sourceRegressed += Number(!correct);
+      }
+    });
+    previousZoom = classifications;
+    delete row.values;
+  }
   const { paused, off, blended, global, color, reference } = report.paths;
   for (const [name, dataUrl] of Object.entries(report.captures)) {
     writeFileSync(join(captures, `bennu-1352-${name}.png`), fromDataUrl(dataUrl));
@@ -1746,12 +1871,19 @@ async function nativeBennuShadowPlayback(page, source) {
   assert.ok(color.peakDelta > off.peakDelta, 'Exercise real shadow motion in the color render');
   assert.ok(report.paths.local.localCoverage > 0, 'Exercise normalized local visibility and coverage');
   assert.ok(blended.bytes <= 96 * 2 ** 20, 'Keep High attachment memory within its 96 MiB orbital budget');
-  assert.ok(temporal.receivers >= 16 && temporal.stableFrames > 1000 && temporal.genuineMotion > 0,
+  assert.ok(temporal.receivers >= 32 && temporal.stableFrames.blended > 1000 && temporal.genuineMotion > 0 &&
+    temporal.groups.blended?.receivers >= 8 && temporal.groups.grid?.receivers >= 8 &&
+    temporal.groups.advancing && temporal.groups.receding,
     'Trace stable footprints and actual shadow motion');
   // Allow at most a 50 ms detection budget per display second where all
   // nine rays and both surfaces agree the footprint did not change.
-  assert.ok(temporal.falseReversals.blended / temporal.stableFrames < 0.05,
+  assert.ok(temporal.falseReversals.blended / temporal.stableFrames.blended < 0.05,
     'Bound reference-confirmed false reversals on difficult native receivers');
+  const reportedTap = temporal.reportedTapPixel;
+  assert.ok(reportedTap.source.every(value => value === 0) && reportedTap.rendered.every(row => row.visible === 0),
+    'The reported overlapping-LOD tap fixture must stay behind a real blocker');
+  assert.ok(reportedTap.global[1] <= Math.max(reportedTap.global[0], reportedTap.global[2]) + 12,
+    'The reported overlapping-LOD tap must not create a bright pulse');
   const cropArea = Math.floor(report.width * 0.88) * Math.floor(report.height * 0.82);
   assert.ok(color.reversals / (cropArea * (report.epochs.length - 2)) < 1e-6,
     'Limit short visible reversals to one per million displayed terrain-region pixels');
@@ -1763,6 +1895,7 @@ async function nativeBennuShadowPlayback(page, source) {
   assert.ok(report.paths.medium.localFrames > 0 && report.paths.low.localFrames > 0);
   assert.ok(zoom.every(row => row.globalSize === 3072 && row.receiverCut > 0));
   assert.equal(zoom.find(row => row.distance === 0.385).localSize, 0);
+  assert.ok(zoom.every(row => row.sourceVisible > 100), 'Check the source visibility of tracked receivers through the dolly');
   assert.ok(zoom.at(-1).localReady && zoom.slice(1).every(row => row.comparable > 100 && row.changed / row.comparable < 0.1),
     'Dolly across the local cutoff without reclassifying a large fraction of the same receivers');
 }
@@ -1782,14 +1915,18 @@ async function solarShadowBennu(page) {
     const receiver = new THREE.PlaneGeometry(4, 4), caster = new THREE.BoxGeometry(0.6, 1, 1);
     const matrix = new THREE.Matrix4().makeTranslation(0.8, 0, 0.9);
     const identity = new THREE.Matrix4();
-    const casters = [{ geometry: receiver, meshToBody: identity }, { geometry: caster, meshToBody: matrix }];
+    const coverageKey = 0x1000;
+    const casters = [
+      { geometry: receiver, meshToBody: identity, coverageKey },
+      { geometry: caster, meshToBody: matrix, coverageKey: 0x3000, errorMeters: 2 },
+    ];
     const bounds = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(0.8, 0, 0.9), new THREE.Vector3(0.6, 1, 1));
     const scene = new THREE.Scene(), size = 128;
     const target = new THREE.WebGLRenderTarget(size, size);
     const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 1, 8);
     camera.position.z = 5;
     const material = new THREE.MeshStandardMaterial();
-    material.onBeforeCompile = shader => shadow.inject(shader, identity);
+    material.onBeforeCompile = shader => shadow.inject(shader, identity, 1, coverageKey);
     scene.add(new THREE.Mesh(receiver, material), new THREE.DirectionalLight());
     const pixels = new Uint8Array(size * size * 4), ray = new THREE.Ray(new THREE.Vector3(), sun);
     const samplePoint = new THREE.Vector3(), hit = new THREE.Vector3();
@@ -1802,7 +1939,8 @@ async function solarShadowBennu(page) {
     gl.finish();
     const synchronizedMs = performance.now() - start;
     shadow.update(renderer, sun, casters, 'medium');
-    let occluded = 0, disagreements = 0, clear = 0;
+    const renders = shadow.renders;
+    let occluded = 0, disagreements = 0, clear = 0, coincidentParent, uncertainParent, neighboringBlocker;
     try {
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
@@ -1815,14 +1953,32 @@ async function solarShadowBennu(page) {
         else clear++;
         if ((pixels[(y * size + x) * 4] < 128) !== blocked) disagreements++;
       }
+      // A coarser parent can sit slightly in front of its displayed child.
+      // The same offset on a different footprint represents a real blocker.
+      const offset = new THREE.Matrix4().makeTranslation(0, 0, 0.08);
+      const center = () => {
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, size / 2, size / 2, 1, 1, pixels);
+        return pixels[0];
+      };
+      shadow.update(renderer, sun, [{ geometry: receiver, meshToBody: offset, coverageKey: 0x8000, errorMeters: 0.2 }], 'medium');
+      coincidentParent = center();
+      shadow.update(renderer, sun, [{ geometry: receiver, meshToBody: offset, coverageKey: 0x3000, errorMeters: 0.2 }], 'medium');
+      neighboringBlocker = center();
+      offset.makeTranslation(0, 0, 0.115);
+      shadow.update(renderer, sun, [{ geometry: receiver, meshToBody: offset, coverageKey: 0x8000, errorMeters: 0.2 }], 'medium');
+      uncertainParent = center();
     } finally {
       renderer.setRenderTarget(before);
       target.dispose(); material.dispose(); receiver.dispose(); caster.dispose(); shadow.dispose();
     }
-    return { clear, occluded, disagreements, renders: shadow.renders, synchronizedMs };
+    return { clear, occluded, disagreements, renders, synchronizedMs, coincidentParent, uncertainParent, neighboringBlocker };
   });
   assert.ok(synthetic.occluded > 500 && synthetic.clear > 500 && synthetic.disagreements < 70, JSON.stringify(synthetic));
   assert.equal(synthetic.renders, 1, 'An unchanged Sun and caster set produce one depth pass');
+  assert.ok(synthetic.coincidentParent > 245 && synthetic.neighboringBlocker < 10 &&
+    synthetic.uncertainParent > 50 && synthetic.uncertainParent < 180, JSON.stringify(synthetic));
   console.log('Detached synthetic occluder', synthetic);
 
   const poses = await page.evaluate(() => {
