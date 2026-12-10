@@ -2712,6 +2712,18 @@ async function acceptAsteroids(page, errors, requests) {
   const bennu = await sample(page, 'Bennu');
   assert.deepEqual(bennu.layers.filter(l => l.visible).map(l => l.id), ['dsk-photography']);
   assert.ok(!asteroidRequests().some(r => /bennu-cube-albedo|bennu-normal-albedo/.test(r.url)), 'the default never requests albedo');
+  const rootNormalsMatch = await page.evaluate(() => {
+    const visual = window.renderer.getBodyMesh('Bennu').dskTiles;
+    const root = visual.models.get(visual.tiles.root);
+    const geometry = root.getObjectByProperty('isMesh', true).geometry;
+    const coarse = new geometry.constructor();
+    coarse.setIndex(geometry.index);
+    coarse.setAttribute('position', geometry.getAttribute('position'));
+    coarse.computeVertexNormals();
+    const expected = coarse.getAttribute('normal').array;
+    return geometry.getAttribute('normal').array.every((value, index) => Math.abs(value - expected[index]) < 1e-6);
+  });
+  assert.ok(rootNormalsMatch, 'orbital lighting uses normals from the simplified root mesh');
   if (hosted) {
     assert.ok(asteroidRequests().some(r => r.url.startsWith(hosted) && r.url.includes('/bennu-cube-photo/') && r.url.endsWith('.webp')));
     const build = loadDatasets().datasets['irregular-surface/bennu'].build;

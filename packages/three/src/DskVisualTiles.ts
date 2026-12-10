@@ -201,6 +201,12 @@ export class DskVisualTiles {
       let renderable = false;
       scene.traverse(mesh => {
         if (!isMesh(mesh) || (mesh.geometry.getAttribute('position')?.count ?? 0) < 3) return;
+        if (tile === tiles.root && tile.children?.length && mesh.geometry.index) {
+          // The simplified whole-body mesh keeps vertex normals from the full
+          // source. At distance those tiny slopes alias across the coarse faces.
+          mesh.geometry.deleteAttribute('normal');
+          mesh.geometry.computeVertexNormals();
+        }
         renderable = true;
         const meshToBody = mesh.matrixWorld.clone();
         if (solarShadow) casters.push({ geometry: mesh.geometry, meshToBody, tileId, coverageKey, errorMeters: tile.geometricError });
