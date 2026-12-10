@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { ImageryInterpolation, ImageryLayerInfo } from './ImageryLayers.js';
 
+export interface DskBaseMapDetails {
+  description: string;
+  resolutionMeters: number;
+  attribution: string;
+}
+
 export class DskBaseMap {
   readonly opacity = { value: 1 };
   readonly nearest = { value: false };
@@ -11,15 +17,15 @@ export class DskBaseMap {
   private requests = 0;
   texture: THREE.Texture | null = null;
 
-  constructor(readonly url: string, readonly attribution: string) {}
+  constructor(readonly url: string, readonly attribution: string, private readonly details?: DskBaseMapDetails) {}
 
   get info(): ImageryLayerInfo {
     return {
       id: 'dsk-basemap', name: 'Normal albedo', attribution: this.attribution,
       role: 'overlay', optional: true, visible: this.visible, opacity: this.configuredOpacity,
       latitudeConvention: 'planetocentric', bounds: null, minZoom: 0, maxLevel: 0,
-      metersPerPixel: null, resolutionMeters: null, status: this.status, requests: this.requests,
-      failedTiles: this.status === 'failed' ? 1 : 0, description: null, illumination: 'reflectance',
+      metersPerPixel: null, resolutionMeters: this.details?.resolutionMeters ?? null, status: this.status, requests: this.requests,
+      failedTiles: this.status === 'failed' ? 1 : 0, description: this.details?.description ?? null, illumination: 'reflectance',
       ...(this.interpolationSupported ? { interpolation: this.nearest.value ? 'nearest' : 'smooth' } as const : {}),
       source: { type: 'registered raster', endpoint: null, layer: null, tileMatrixSet: null }, view: null,
     };

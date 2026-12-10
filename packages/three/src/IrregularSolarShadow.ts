@@ -111,9 +111,9 @@ export class IrregularSolarShadow {
   localRenders = 0;
   renderMs = 0;
 
-  constructor(private readonly radiusMeters: number, private readonly interiorRadiusMeters = 0) {
+  constructor(private readonly radiusMeters: number, private readonly interiorRadiusMeters = 0, readonly globalOnly = false) {
     this.global = shadowMap('irregularShadow', radiusMeters);
-    this.localMaps = timeSlots.map(slot => shadowMap('irregularLocal' + slot, radiusMeters));
+    this.localMaps = globalOnly ? [] : timeSlots.map(slot => shadowMap('irregularLocal' + slot, radiusMeters));
     this.uniforms.irregularShadowDepthSpan.value = 2 * radiusMeters;
   }
 
@@ -127,7 +127,7 @@ export class IrregularSolarShadow {
   get ready(): boolean { return this.global.enabled.value; }
   get stats() {
     return { globalRenders: this.renders, localRenders: this.localRenders, renderMs: this.renderMs,
-      localWidthMeters: this.localHalfWidth * 2, localReady: this.local.enabled.value && this.uniforms.irregularLocalFreshness.value > 0,
+      localWidthMeters: this.localHalfWidth * 2, localReady: this.local?.enabled.value === true && this.uniforms.irregularLocalFreshness.value > 0,
       localTexelMeters: this.localHalfWidth * 2 / (this.localSize || 1),
       localStrength: this.uniforms.irregularLocalStrength.value,
       globalSize: this.global.target?.width ?? 0, localSize: this.localSize,
@@ -161,7 +161,7 @@ export class IrregularSolarShadow {
     maxTextureSize: number, receiverRangeMeters: number, pixelAngle = Infinity): void {
     const eyeRadius = eyeMeters.length() / this.radiusMeters;
     this.uniforms.irregularLocalStrength.value = 0;
-    if (!sun || quality === 'off' || !sun.lengthSq() || eyeRadius >= 1.22) {
+    if (this.globalOnly || !sun || quality === 'off' || !sun.lengthSq() || eyeRadius >= 1.22) {
       this.localSize = 0;
       this.localHalfWidth = 0;
       return;
@@ -269,6 +269,7 @@ export class IrregularSolarShadow {
     if (casters?.length) {
       if (this.draw(this.global, renderer, sun, this.lightUp, casters, globalSize, this.radiusMeters, 0, 0, true)) this.renders++;
     } else this.global.enabled.value = false;
+    if (this.globalOnly) return;
     if (!samples) this.uniforms.irregularShadowTimeWeights.value.set(1, 0, 0);
     const coverage = this.committedCoverage;
     if (localCasters?.length) coverage.copy(this.desiredCoverage);
@@ -406,11 +407,11 @@ export class IrregularSolarShadow {
     meshToBody: THREE.Matrix4, receiverTile: number | null = 0, coverageKey = 0): void {
     Object.assign(shader.uniforms, this.uniforms,
       this.global.uniforms, ...this.localMaps.map(map => map.uniforms),
-      { irregularShadowMeshToBody: { value: meshToBody }, irregularShadowReceiver: { value: receiverTile ?? -1 },
+      { irregularShadowMeshToBody: { value: meshToBody }, irregularShadowMappedReceiver: { value: receiverTile !== null },
         irregularShadowCoverageKey: { value: coverageKey } });
     shader.vertexShader = 'uniform mat4 irregularShadowMeshToBody;\nvarying vec3 vIrregularShadowPosition;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvIrregularShadowPosition = (irregularShadowMeshToBody * vec4(position, 1.0)).xyz;');
-    shader.fragmentShader = visibilityGlsl + shader.fragmentShader.replace('#include <lights_fragment_end>', `
+    shader.fragmentShader = (this.globalOnly ? '#define IRREGULAR_GLOBAL_ONLY\n' : '') + visibilityGlsl + shader.fragmentShader.replace('#include <lights_fragment_end>', `
 #include <lights_fragment_end>
 float irregularVisibility = 1.0;
 vec2 irregularLocalResult = vec2(0.0);
@@ -432,7 +433,7 @@ else if (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5) outgoingLight
     if (!map.target) return;
     map.scene.clear();
     map.casters = null;
-    map.target?.dispose();
+    map.target.dispose();
     map.target = null;
     map.depth.value = null;
     map.metadata.value = null;
@@ -447,10 +448,8 @@ else if (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5) outgoingLight
   }
 
   release(): void {
-    this.releaseMap(this.global);
-    for (const map of this.localMaps) this.releaseMap(map);
+    this.suspend();
     for (const sample of this.lightSamples) sample.epoch = NaN;
-    this.localSize = 0;
     this.localHalfWidth = 0;
   }
 
@@ -463,11 +462,16 @@ else if (irregularShadowDebug > 0.5 && irregularShadowDebug < 3.5) outgoingLight
 const visibilityGlsl = `
 varying vec3 vIrregularShadowPosition;
 uniform sampler2D irregularShadowDepth;
+#ifdef IRREGULAR_GLOBAL_ONLY
+#define irregularShadowCaster irregularShadowDepth
+#else
 uniform sampler2D irregularShadowCaster;
+#endif
 uniform mat4 irregularShadowView;
 uniform float irregularShadowTexel;
 uniform float irregularShadowBias;
 uniform bool irregularShadowEnabled;
+#ifndef IRREGULAR_GLOBAL_ONLY
 ${timeSlots.map(slot => `uniform sampler2D irregularLocal${slot}Depth;
 uniform sampler2D irregularLocal${slot}Caster;
 uniform mat4 irregularLocal${slot}View;
@@ -480,17 +484,19 @@ uniform float irregularLocalFreshness;
 uniform float irregularLocalInset;
 uniform float irregularLocalDepthInset;
 uniform bool irregularLocalBroad;
+uniform vec3 irregularShadowTimeWeights;
+uniform highp uint irregularShadowCoverageKey;
+#endif
 uniform bool irregularLocalDebug;
 uniform float irregularShadowDebug;
-uniform vec3 irregularShadowTimeWeights;
-uniform float irregularShadowReceiver;
-uniform highp uint irregularShadowCoverageKey;
+uniform bool irregularShadowMappedReceiver;
 uniform vec3 irregularShadowSun;
 uniform float irregularShadowInterior;
 uniform float irregularShadowDepthSpan;
 
 float irregularCompare(sampler2D depthMap, sampler2D casterMap, ivec2 pixel, float receiverDepth) {
   float casterDepth = texelFetch(depthMap, pixel, 0).x;
+#ifndef IRREGULAR_GLOBAL_ONLY
   if (receiverDepth > casterDepth) {
     vec4 metadata = floor(texelFetch(casterMap, pixel, 0) * 255.0 + 0.5);
     uint casterKey = uint(metadata.b + 256.0 * metadata.a);
@@ -506,6 +512,7 @@ float irregularCompare(sampler2D depthMap, sampler2D casterMap, ivec2 pixel, flo
       if (error > 0.0) return 1.0 - smoothstep(0.5 * error, error, receiverDepth - casterDepth);
     }
   }
+#endif
   return step(receiverDepth, casterDepth);
 }
 
@@ -587,6 +594,7 @@ float irregularFilteredVisibility(sampler2D depthMap, sampler2D casterMap, vec3 
   return visibility;
 }
 
+#ifndef IRREGULAR_GLOBAL_ONLY
 // Temporal samples already integrate motion across three grids. The broad
 // window's projected pixels are small compared to its texels. Use four
 // comparisons instead of integrating a wide spatial kernel on every grid.
@@ -619,22 +627,32 @@ vec2 irregularLocalSample(vec4 position, vec3 bodyDx, vec3 bodyDy, sampler2D dep
     : irregularFilteredVisibility(depthMap, casterMap, q, slope, texel, bias, irregularProjectedFootprint(dx, dy, texel));
   return vec2(visibility * weight, weight);
 }
+#endif
 
 float irregularSolarVisibility(out vec2 debugLocal, bool directLight) {
   debugLocal = vec2(0.0);
+  bool hasMap = irregularShadowEnabled;
+#ifndef IRREGULAR_GLOBAL_ONLY
+  hasMap = hasMap || irregularLocalEnabled;
+#endif
+  bool mapped = hasMap && (irregularShadowMappedReceiver || irregularLocalDebug);
   // Orthographic light projections are affine. Compute the derivatives
-  // once before branching and transform them only for the sampled maps.
-  vec3 bodyDx = 0.5 * dFdx(vIrregularShadowPosition);
-  vec3 bodyDy = 0.5 * dFdy(vIrregularShadowPosition);
+  // once in uniform control flow, and only when a map can be sampled.
+  vec3 bodyDx = vec3(0.0), bodyDy = vec3(0.0);
+  if (mapped) {
+    bodyDx = 0.5 * dFdx(vIrregularShadowPosition);
+    bodyDy = 0.5 * dFdy(vIrregularShadowPosition);
+  }
   if (!irregularLocalDebug) {
     if (!directLight && irregularShadowDebug <= 0.5) return 1.0;
     float towardSun = dot(vIrregularShadowPosition, irregularShadowSun);
     vec3 closest = vIrregularShadowPosition - towardSun * irregularShadowSun;
     if (towardSun < 0.0 && dot(closest, closest) < irregularShadowInterior * irregularShadowInterior) return 0.0;
-    if (irregularShadowReceiver < 0.0) return 1.0;
   }
+  if (!mapped) return 1.0;
   vec4 position = vec4(vIrregularShadowPosition, 1.0);
   vec2 local = vec2(0.0);
+#ifndef IRREGULAR_GLOBAL_ONLY
 ${timeSlots.map((slot, i) => `  if (irregularShadowTimeWeights[${i}] > 0.0 && irregularLocalEnabled && irregularLocal${slot}Enabled)
     local += irregularShadowTimeWeights[${i}] * irregularLocalSample(position, bodyDx, bodyDy,
       irregularLocal${slot}Depth, irregularLocal${slot}Caster, irregularLocal${slot}View,
@@ -646,6 +664,7 @@ ${timeSlots.map((slot, i) => `  if (irregularShadowTimeWeights[${i}] > 0.0 && ir
   // Multiplying and summing the time weights can round unit coverage
   // below one. Avoid sampling the global map just to apply roundoff.
   if (local.y >= 0.99999) return local.x / local.y;
+#endif
   if (!irregularShadowEnabled) return local.x + (1.0 - local.y);
   vec3 p = (irregularShadowView * position).xyz * 0.5 + 0.5;
   vec3 dx = mat3(irregularShadowView) * bodyDx, dy = mat3(irregularShadowView) * bodyDy;

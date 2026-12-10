@@ -36,6 +36,7 @@ import {
   etToDate,
 } from '@cosmolabe/core';
 import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
+import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
@@ -4669,9 +4670,11 @@ export class UniverseRenderer {
           if (typeof baseMap === 'string' && !textureUrl) {
             this.assets.fail({ kind: 'texture', owner: body.name, role: 'baseMap', url: baseMap }, 'DSK base map did not resolve to a URL');
           }
-          if (textureUrl) bm.configureDskBaseMap(textureUrl);
           const refinement = body.geometryData.refinement as DskVisualTilesConfig | undefined;
-          if (refinement) bm.configureDskRefinement(refinement, body.geometryData.surfaceBasemaps as SurfaceBasemapOptions | undefined);
+          const basemaps = body.geometryData.surfaceBasemaps as SurfaceBasemapOptions | undefined;
+          if (textureUrl) bm.configureDskBaseMap(textureUrl, body.geometryData.baseMapDetails as DskBaseMapDetails | undefined,
+            refinement ? undefined : basemaps);
+          if (refinement) bm.configureDskRefinement(refinement, basemaps);
           if (body.geometryData.deferLoad === true && body.radii) bm.deferDsk(url, source, provider);
           else this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
         }

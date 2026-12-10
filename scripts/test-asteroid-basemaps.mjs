@@ -102,6 +102,132 @@ async function sample(page, name) {
   }, name);
 }
 
+async function ryuguBaseline(page) {
+  await openScene(page);
+  await pointAt(page, 'Ryugu', 92.5, -8.3, 1.8);
+  const ready = () => page.waitForFunction(() => window.renderer.getBodyMesh('Ryugu').imageryLayers[0]?.status === 'ok');
+  await ready();
+  const ryugu = await sample(page, 'Ryugu');
+  assert.equal(ryugu.frame, 'RYUGU_FIXED');
+  assert.equal(ryugu.plates, 200000);
+  assert.equal(ryugu.source, 'dsk');
+  assert.equal(ryugu.physical.kind, 'hit');
+  assert.ok(Math.abs(ryugu.lat + 8.3) < 0.002 && Math.abs(ryugu.lon - 92.5) < 0.002);
+  assert.equal(ryugu.layers[0].resolutionMeters, 0.78);
+  assert.equal(ryugu.layers[0].illumination, 'reflectance');
+  await capture(page, 'ryugu-urashima-orbital');
+
+  const display = page.getByRole('button', { name: 'Display', exact: true });
+  const quality = page.getByRole('combobox', { name: 'Terrain shadows', exact: true });
+  await display.click();
+  assert.equal(await quality.inputValue(), 'medium', 'fresh viewer uses the catalog shadow default');
+  const pass = await page.evaluate(() => {
+    const viewer = window.renderer, body = viewer.getBodyMesh('Ryugu'), shadow = body.dskSolarShadow;
+    const renderer = viewer.renderer, gl = renderer.getContext();
+    const report = { medium: shadow.stats, casterPlates: body.staticDskCasters[0].geometry.index.count / 3,
+      envelope: [shadow.interiorRadiusMeters, shadow.radiusMeters] };
+    const epoch = viewer.timeController.et;
+    viewer.stop();
+    try {
+      const move = (position, up) => {
+        window.cosmo.setCamera(position.toArray(), [0, 0, 0], up.toArray());
+        window.__cosmolabe.capture();
+      };
+      const sun = body.dskSun.clone();
+      const tangent = sun.clone().set(-sun.y, sun.x, 0).normalize();
+      const up = sun.clone().cross(tangent).normalize();
+      move(tangent.clone().multiplyScalar(1.4), up);
+      move(tangent.clone().addScaledVector(sun, 0.05).normalize().multiplyScalar(1.2), up);
+      report.fixed = shadow.renders;
+      viewer.timeController.setTime(epoch + 15);
+      window.__cosmolabe.capture();
+      report.advanced = shadow.renders;
+      const material = body.getDskMeshes()[0].material;
+      const active = renderer.properties.get(material).currentProgram.program;
+      report.samplers = Array.from({ length: gl.getProgramParameter(active, gl.ACTIVE_UNIFORMS) }, (_, index) => gl.getActiveUniform(active, index))
+        .filter(uniform => [gl.SAMPLER_2D, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_CUBE, gl.SAMPLER_2D_ARRAY].includes(uniform.type))
+        .map(uniform => uniform.name);
+      report.limit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
+      shadow.setDebug(1);
+      report.on = window.__cosmolabe.capture();
+      viewer.setTerrainShadowMode('off');
+      report.off = window.__cosmolabe.capture();
+      viewer.setLightingMode('flood');
+      report.silhouette = window.__cosmolabe.capture();
+    } finally {
+      viewer.setLightingMode('natural');
+      viewer.setTerrainShadowMode(null);
+      shadow.setDebug(0);
+      viewer.timeController.setTime(epoch);
+      viewer.start();
+    }
+    return report;
+  });
+  const { on, off, silhouette, ...report } = pass;
+  const a = await sharp(fromDataUrl(off)).removeAlpha().raw().toBuffer();
+  const b = await sharp(fromDataUrl(on)).removeAlpha().raw().toBuffer();
+  const surface = await sharp(fromDataUrl(silhouette)).removeAlpha().raw().toBuffer();
+  let changed = 0, retainedNight = 0;
+  for (let i = 0; i < a.length; i += 3) {
+    if (a[i] - b[i] >= 24) changed++;
+    if (surface[i] === 255 && a[i] === 0 && b[i] === 0) retainedNight++;
+  }
+  assert.ok(changed > 1000 && retainedNight > 1000, JSON.stringify({ changed, retainedNight }));
+  assert.equal(report.casterPlates, 200000);
+  assert.equal(report.medium.bytes, 32 * 2 ** 20);
+  assert.equal(report.medium.localSize, 0);
+  assert.equal(report.fixed, report.medium.globalRenders, 'moving the camera at fixed Sun leaves the global grid intact');
+  assert.equal(report.advanced, report.fixed + 1, 'Sun motion redraws the global map at the displayed epoch');
+  assert.deepEqual(report.samplers.filter(name => /irregular/i.test(name)), ['irregularShadowDepth']);
+  assert.ok(report.samplers.length <= report.limit);
+
+  const stats = () => page.evaluate(() => window.renderer.getBodyMesh('Ryugu').dskSolarShadow.stats);
+  await quality.selectOption('high');
+  await page.waitForFunction(() => window.renderer.getBodyMesh('Ryugu').dskSolarShadow.stats.globalSize === 3072);
+  assert.equal((await stats()).bytes, 72 * 2 ** 20);
+  await quality.selectOption('off');
+  const offStats = await stats();
+  assert.equal(offStats.bytes, 0);
+  await pointAt(page, 'Ryugu', 92.5, -8.3, 1.4);
+  assert.equal((await stats()).globalRenders, offStats.globalRenders);
+
+  await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Ryugu imagery', exact: true }).click();
+  const basemap = page.getByRole('combobox', { name: 'Basemap', exact: true });
+  assert.equal(await basemap.inputValue(), 'dsk-basemap');
+  await page.getByRole('button', { name: 'Normal albedo details', exact: true }).click();
+  const details = page.getByRole('dialog');
+  await details.getByText('Source details', { exact: true }).click();
+  await details.getByText(/99\.4% of directions/).waitFor();
+  await details.getByRole('button', { name: 'Pixel interpolation', exact: true }).click();
+  await page.getByRole('option', { name: 'Nearest', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await basemap.selectOption({ label: 'Neutral relief' });
+  assert.equal((await sample(page, 'Ryugu')).layers[0].visible, false);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 120000 });
+  await page.evaluate(() => { window.__asteroidName = null; window.cosmo.setPlaying(false); });
+  await pointAt(page, 'Ryugu', 92.5, -8.3, 1.8);
+  await ready();
+  const restored = await sample(page, 'Ryugu');
+  assert.equal(restored.layers[0].visible, false);
+  assert.equal(restored.layers[0].interpolation, 'nearest');
+  assert.equal((await stats()).bytes, 0, 'saved Off survives reload without allocating a map');
+  assert.equal((await stats()).globalRenders, 0);
+  console.log('Ryugu registered mesh and normal albedo', { ...report, changed, retainedNight, ...await cost(page) });
+
+  // The same saved Off setting also suppresses the streamed caster passes.
+  await pointAt(page, 'Bennu', 59, -29, 0.34);
+  await waitForBennuTiles(page);
+  const bennuOff = await page.evaluate(() => {
+    const body = window.renderer.getBodyMesh('Bennu');
+    const { dskTiles: tiles, dskSolarShadow: shadow } = body;
+    return { bytes: shadow.stats.bytes, draws: shadow.renders + shadow.localRenders,
+      global: tiles.shadowCut.tiles.length, local: tiles.localShadowCut.tiles.length, loadSiblings: tiles.tiles.loadSiblings };
+  });
+  assert.deepEqual(bennuOff, { bytes: 0, draws: 0, global: 0, local: 0, loadSiblings: false });
+}
+
 // Resource timing alone also counts tiles that never replace a visible parent.
 function displayedImageryLevel(layerId) {
   const renderer = window.renderer;
@@ -2691,6 +2817,9 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.env.ASTEROID_SHADOW === '1') {
     await solarShadowBennu(page);
+    assert.deepEqual(errors, []);
+  } else if (process.env.ASTEROID_RYUGU === '1') {
+    await ryuguBaseline(page);
     assert.deepEqual(errors, []);
   } else if (process.env.ASTEROID_INTERPOLATION === '1') {
     await nativeInterpolation(page, trace.records);

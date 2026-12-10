@@ -44,11 +44,11 @@ import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
-import { DskBaseMap, injectDskBaseMap } from './DskBaseMap.js';
+import { DskBaseMap, injectDskBaseMap, type DskBaseMapDetails } from './DskBaseMap.js';
 import { DskVisualTiles, type DskVisualTilesConfig } from './DskVisualTiles.js';
 import { IrregularSurfaceQuery, type IrregularQueryResult } from './surface/IrregularSurfaceQuery.js';
 import { IrregularTileAssets } from './surface/IrregularTileAssets.js';
-import { IrregularSolarShadow } from './IrregularSolarShadow.js';
+import { IrregularSolarShadow, type IrregularShadowCaster } from './IrregularSolarShadow.js';
 
 const DSK_KM_TO_METERS = new THREE.Matrix4().makeScale(1000, 1000, 1000);
 
@@ -153,6 +153,7 @@ export class BodyMesh extends THREE.Object3D {
   private readonly dskImagery = new Map<string, DskBaseMap>();
   private basemapProvider: { selection: SurfaceBasemapSelection; select: (id: string | null) => void } | null = null;
   private dskSolarShadow: IrregularSolarShadow | null = null;
+  private staticDskCasters: readonly IrregularShadowCaster[] | null = null;
   private readonly dskSun = new THREE.Vector3();
   private readonly dskSunRotation = new THREE.Quaternion();
   private dskTileConfig: DskVisualTilesConfig | null = null;
@@ -576,9 +577,23 @@ export class BodyMesh extends THREE.Object3D {
    * does; a mismatch is reported rather than silently drawn in the wrong
    * orientation.
    */
-  configureDskBaseMap(url: string): void {
-    this.dskBaseMap = new DskBaseMap(url, this.body.description ?? '');
-    this.dskImagery.set('dsk-basemap', this.dskBaseMap);
+  configureDskBaseMap(url: string, details?: DskBaseMapDetails, choices?: SurfaceBasemapOptions): void {
+    const id = 'dsk-basemap';
+    const baseMap = this.dskBaseMap = new DskBaseMap(url, details?.attribution ?? this.body.description ?? '', details);
+    this.dskImagery.set(id, baseMap);
+    if (choices?.choices?.length === 1 && choices.choices[0] === id && (choices.default === id || choices.default === null)) {
+      baseMap.interpolationSupported = true;
+      this.configureDskBasemapChoices(choices, [{ id, name: baseMap.info.name }]);
+    }
+  }
+
+  private configureDskBasemapChoices(options: SurfaceBasemapOptions, choices: SurfaceBasemapSelection['choices']): void {
+    const select = (id: string | null) => {
+      for (const choice of choices) this.dskImagery.get(choice.id)!.setVisible(choice.id === id);
+      this.updateDskImagery();
+    };
+    this.basemapProvider = { selection: { selected: options.default, choices }, select };
+    select(options.default);
   }
 
   configureDskRefinement(config: DskVisualTilesConfig, basemaps?: SurfaceBasemapOptions): void {
@@ -628,14 +643,10 @@ export class BodyMesh extends THREE.Object3D {
       this.dskImagery.get(layer.id)!.interpolationSupported = true;
     }
     if (choices) {
-      const layers = choices.choices.map(id => config.imagery.find(layer => layer.id === id)!);
-      const selection: SurfaceBasemapSelection = { selected: choices.default, choices: layers.map(({ id, name }) => ({ id, name })) };
-      const select = (id: string | null) => {
-        for (const layer of layers) this.dskImagery.get(layer.id)!.setVisible(layer.id === id);
-        this.updateDskImagery();
-      };
-      this.basemapProvider = { selection, select };
-      select(choices.default);
+      this.configureDskBasemapChoices(choices, choices.choices.map(id => {
+        const { name } = config.imagery.find(layer => layer.id === id)!;
+        return { id, name };
+      }));
     }
   }
 
@@ -643,7 +654,7 @@ export class BodyMesh extends THREE.Object3D {
     this.deferredDsk = { url, source, provider };
   }
 
-  get hasViewDependentDsk(): boolean { return this.deferredDsk !== null || this.dskTileConfig !== null; }
+  get hasViewDependentDsk(): boolean { return this.deferredDsk !== null || this.dskTileConfig !== null || this.staticDskCasters !== null; }
 
   get hasDskNavigationSurface(): boolean {
     return this.dskTileConfig !== null && (this.dskPhysical !== null || this.dskTiles?.tiles.group.visible === true);
@@ -710,15 +721,18 @@ export class BodyMesh extends THREE.Object3D {
     sunPosition?: THREE.Vector3, cameraTarget?: THREE.Vector3, universe?: Universe): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
+    const shadow = this.dskSolarShadow;
+    const shadowMode = this.lightingMode === 'flood' ? 'off' : this.solarShadowMode ?? 'medium';
+    const sun = sunPosition && shadow ? this.dskSun.subVectors(sunPosition, this.position)
+      .applyQuaternion(this.bodyToWorldQuaternion(this.dskSunRotation).invert()).normalize() : null;
+    shadow?.setSun(sun ?? this.dskSun.set(0, 0, 0), this.lightingMode === 'natural');
     if (!config) {
-      this.dskTiles?.suspend();
+      if (shadow && sun && inView && projectedRadius >= 12 && shadowMode !== 'off') {
+        shadow.update(renderer, sun, this.staticDskCasters, shadowMode);
+      } else shadow?.suspend();
       return;
     }
     const material = this.dskDisplayMaterial;
-    const shadowMode = this.solarShadowMode ?? 'medium';
-    const sun = sunPosition && this.dskSolarShadow ? this.dskSun.subVectors(sunPosition, this.position)
-      .applyQuaternion(this.bodyToWorldQuaternion(this.dskSunRotation).invert()).normalize() : null;
-    if (this.dskSolarShadow) this.dskSolarShadow.setSun(sun ?? this.dskSun.set(0, 0, 0), this.lightingMode === 'natural');
     const threshold = this.basemapProvider ? 12 : this.dskTiles ? 18 : 24;
     if (inView && projectedRadius >= threshold) {
       if (!this.dskTiles) {
@@ -733,11 +747,11 @@ export class BodyMesh extends THREE.Object3D {
       tiles.scale.setScalar(this.scaleFactor * 0.001);
       tiles.updateWorldMatrix(true, true);
       tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor,
-        shadowMode === 'off' || this.lightingMode === 'flood' ? null : sun, shadowMode, cameraTarget);
-      if (sun && this.dskSolarShadow) {
+        shadowMode === 'off' ? null : sun, shadowMode, cameraTarget);
+      if (sun && shadow && shadowMode !== 'off') {
         const et = this.lastEt;
-        this.dskSolarShadow.update(renderer, sun, this.dskTiles.shadowCasters,
-          this.lightingMode === 'flood' ? 'off' : shadowMode, this.dskTiles.localShadowCasters, universe && et !== undefined ? {
+        shadow.update(renderer, sun, this.dskTiles.shadowCasters,
+          shadowMode, this.dskTiles.localShadowCasters, universe && et !== undefined ? {
             et,
             sunAt: (epoch, out) => {
               try {
@@ -753,7 +767,7 @@ export class BodyMesh extends THREE.Object3D {
               }
             },
           } : undefined);
-      }
+      } else shadow?.release();
       if (!object) this.mesh.visible = !tiles.visible;
       if (material) material.visible = !tiles.visible;
     } else {
@@ -796,7 +810,11 @@ export class BodyMesh extends THREE.Object3D {
     this.dskRetry = null;
     this.loadedModel = false;
     this.dskPhysical = null;
-    this.dskSolarShadow?.release();
+    if (this.staticDskCasters) {
+      this.staticDskCasters = null;
+      this.dskSolarShadow?.dispose();
+      this.dskSolarShadow = null;
+    } else this.dskSolarShadow?.release();
     this.dskTiles?.suspend();
     if (this.modelContainer) {
       const material = this.dskDisplayMaterial;
@@ -834,10 +852,21 @@ export class BodyMesh extends THREE.Object3D {
     }
     this.dskRetry = null;
     if (deferredSignal) this.bodyToWorldQuaternion(object.quaternion);
-    this.installModel(object, deferredSignal ? this.scaleFactor : scaleFactor, true);
     const mesh = object.children[0] as THREE.Mesh;
+    const tree = mesh.geometry.boundsTree as MeshBVH;
+    if (!this.dskTileConfig && this.body.geometryData?.solarShadows === true) {
+      // A static shadow source is an opt-in closed DSK enclosing the origin.
+      // Reuse its registered plates for drawing, casting, and physical rays.
+      const bounds = mesh.geometry.boundingSphere!;
+      const outer = (bounds.radius + bounds.center.length() + mesh.userData.dskRoundingKm) * 1000;
+      const nearest = tree.closestPointToPoint(new THREE.Vector3());
+      const interior = Math.max(0, (nearest?.distance ?? 0) - mesh.userData.dskRoundingKm) * 1000;
+      this.staticDskCasters = [{ geometry: mesh.geometry, meshToBody: DSK_KM_TO_METERS }];
+      this.dskSolarShadow = new IrregularSolarShadow(outer, interior, true);
+    }
+    this.installModel(object, deferredSignal ? this.scaleFactor : scaleFactor, true);
     this.dskPhysical = {
-      tree: mesh.geometry.boundsTree as MeshBVH, deviationKm: mesh.userData.dskRoundingKm,
+      tree, deviationKm: mesh.userData.dskRoundingKm,
       metadata: { ...this.dskMetadata(sourcePath ?? url), coverage: 'complete-product' },
     };
     const baseMap = this.dskBaseMap;
@@ -1096,7 +1125,7 @@ export class BodyMesh extends THREE.Object3D {
         mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
           if (dskBaseMap) injectDskBaseMap(shader, dskBaseMap.opacity, dskBaseMap.nearest);
           cube?.applyDisplay(shader);
-          solar?.inject(shader, DSK_KM_TO_METERS, null);
+          solar?.inject(shader, DSK_KM_TO_METERS, this.staticDskCasters ? 0 : null);
           if (!dskSurface) {
             shader.vertexShader = shader.vertexShader
               .replace('#include <logdepthbuf_pars_vertex>', '')
@@ -1109,7 +1138,7 @@ export class BodyMesh extends THREE.Object3D {
           // After the shadow injection: it owns uTerrainSunVisibility.
           if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
         };
-        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? '_irregular_sun' : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
         cube?.bindCoarseMaterial(mat);
         if (recompile) mat.needsUpdate = true;
       }

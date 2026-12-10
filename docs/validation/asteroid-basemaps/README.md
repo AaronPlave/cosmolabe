@@ -6,9 +6,11 @@ kernels for body orientation. In **Surface layers** → **Bennu imagery**,
 choose **Original photography** (default), **Normal albedo**, or **Neutral
 relief**. The choice is saved in the viewer. Each raster uses its own
 coarse cube pages on the streamed surface and fallback DSK. Unmapped pixels
-show neutral relief. Geographic overlays remain independent. In Original
-imagery lighting, photographs retain their acquisition shading. Simulated
-photographic lighting is approximate.
+show neutral relief. Ryugu exposes **Normal albedo** (default) and
+**Neutral relief** in the same control. Ryugu's registered raster responds
+to scene lighting. In Original imagery lighting, Bennu photography
+retains its acquisition shading. Simulated photographic lighting is
+approximate.
 
 ## Sources and registration
 
@@ -236,10 +238,10 @@ shareable pose.
 Bennu uses a whole-body Sun-aligned orthographic shadow map with a coherent
 cut from the registered OLA v21 hierarchy. The root covers missing
 branches until every sibling in a replacement is resident. The traversal
-also requests coarse Sun-facing off-screen casters. The depth map stores the caster tile
-and its simplification estimate so a different LOD has to clear that
-uncertainty before it can shadow a receiver. Same-tile samples use the
-receiver-plane bias. Medium spans 600 m with 2,048 texels, for 29 cm map
+also requests coarse offscreen casters. Depth texels carry ancestor
+coverage and simplification error. Only overlapping LODs can receive an
+extra tolerance, which fades to zero across the outer half of the error
+range. Separate coverage uses the ordinary receiver-plane depth test. Medium spans 600 m with 2,048 texels, for 29 cm map
 sampling. With terrain shadows Off or a map unavailable, Natural still
 blocks direct rays intersecting the verified 210 m solid interior.
 Ambient and Flood retain their existing meanings.
@@ -264,139 +266,47 @@ Among 3,720 sampled pixels, the reviewed renderer reduced false shadows
 from 321 with v20 casters to 12 with v21. Missed shadows fell from 30
 to 14. The Medium global depth and metadata targets use about 32 MiB.
 
-### Close shadows and pixel interpolation
+### Solar shadows and pixel interpolation
 
-The close shadow pass adds a body-fixed, texel-aligned light-space window
-over the global map. The surface pivot or the camera's center ray
-against the closed root positions the window. The width changes in
-discrete steps. Each caster cut covers a padded light-space volume that
-extends upstream to the edge of the body. While a replacement loads, the
-last complete cut continues drawing for its original window as the Sun
-moves. If the Sun outruns the padding, the covered region recedes from
-the edges and the downstream floor. Camera screen error selects the
-receiver cut. The local map filters nine depth comparisons with
-quadratic weights. The global map uses the same filter and integrates
-over the projected pixel for footprints from one to two shadow texels.
-Each comparison uses the caster ID and error from the same depth texel.
+Terrain shadows default to Medium for both asteroids. An explicit
+setting is saved. Off releases the render targets, stops caster-only
+tile demand and skips shadow-map receiver sampling. In Natural lighting,
+direct rays through the solid interior are still occluded. Flood and
+Bennu's acquisition-lit photography keep their existing lighting.
 
-For close views, the shader blends local visibility from three overlapping
-samples, four simulated seconds apart. The quadratic weights maintain
-a continuous blend slope as the window advances. Sample directions
-use the catalog's ephemeris and body orientation. Main lighting uses
-the displayed epoch. The two overlapping maps are reused at the next
-interval. If sample data is missing or a direction differs from the
-current Sun direction by more than 3 milliradians, the local map uses
-the current direction. The single global map uses the current Sun direction
-at every distance and is reused when its inputs are unchanged. Global
-map sizes are 1024, 2048 and 3072 for Low, Medium and High. Global-only
-allocations are 8, 32 and 72 MiB, and peak close-view allocations are
-14, 56 and 168 MiB, excluding geometry. Broad local windows reduce both
-raster and caster detail. A new window can use its coherent parent cut
-while finer tiles arrive. The extra targets are released away from the
-close view. With a 48 m local window, Medium
-samples at 4.7 cm. Acquisition-lit photography uses the global approximation
-for uncovered relief. Simulated photography, albedo and neutral relief
-can use the close map. Off releases the targets and retains the interior
-occlusion test.
+Bennu's close pass adds a texel-aligned light-space window centered
+on the surface pivot or the camera ray. Its caster cut includes the
+padded volume all the way upstream. While replacement pages arrive,
+the previous complete coverage fades from its edges as it loses
+validity. The shader blends three local samples spaced four simulated
+seconds apart with quadratic weights and uses a single current-time
+sample if the required Sun directions are unavailable or too far apart.
+The global map always uses the displayed epoch and is reused at fixed
+Sun and caster cut. A close 48 m Medium window samples at 4.7 cm.
+Broader windows reduce the local map size and can use four comparison taps
+where projected pixels fit the raster. The local window retires in orbit.
 
-The recording-based test uses a repeatable oblique pose, in
-`IAU_BENNU` kilometres. At 2000-01-01 12:48:43 UTC its eye is
-`[0.110790512, 0.178481858, -0.129918008]` and it looks at
-`[0.086372898, 0.182475928, -0.125662636]` with up
-`[0.226082397, 0.477633566, 0.848971688]`. The recording gives
-location and range. These coordinates reconstruct a nearby pose.
-The comparison varies the clock to find a mixture of illuminated and
-shadowed samples around the probe direction, then evaluates the same
-784 source surface positions during camera motion and Sun motion.
+Ryugu casts and receives shadows on the same 200,000 registered DSK plates
+used for physical queries. It uses the shared whole-body pass with a
+single depth sampler and no local window. The outer shadow envelope
+comes from the loaded mesh's bounding sphere extended to the body
+origin (537.47 m). The closest plate to the origin bounds the interior
+sphere (379.30 m). All 300,000 indexed edges have exactly two oppositely
+oriented incident plates, and the origin is inside the mesh.
+The catalog's static shadow opt-in is for a closed mesh enclosing its
+frame origin. The existing Solar System include also supplies this
+baseline to mission catalogs that reuse the definition and assets.
+The ONC-T raster stays at its native grid. Ryugu uses the default
+reflectance lighting.
 
-With the settled 48 m Medium window and fixed Sun, small camera moves
-changed zero classifications and did not redraw the local map. Over
-the two-minute Sun sweep, local visibility had 221 unexpected flips
-against 497 for the separate global-only output. The p95 distance to
-a reference position on the matching side was 0.40 m for local
-disagreements and 0.54 m for global-only. Direct jumps across the
-local-window range and quality changes still switched some classifications.
-This replay isolates body-fixed samples under controlled motion. It is
-an approximation of the supplied recording.
+| Quality | Global raster | Global attachments | Bennu maximum including local attachments |
+| --- | ---: | ---: | ---: |
+| Low | 1024² | 8 MiB | 14 MiB |
+| Medium (default) | 2048² | 32 MiB | 56 MiB |
+| High | 3072² | 72 MiB | 168 MiB |
 
-The 06:58 recording used High shadows and changed the playback rate
-from 1 to 3,600 simulated seconds per second. In a separate High-shadow
-flyby at the reconstructed site, advancing the clock by one second per
-frame, the original local window dropped out in 20 of 75 frames as the
-replacement cut loaded. The guarded window stayed active in all 75. In
-the fixed-camera shadow mask, single-frame reversals of more than 24
-gray levels with neighboring frames within 16 levels fell from 7,906 to
-2,570 pixel events across the sampled crop. Sustained changes in light
-direction still move the shadows. The browser regression also withholds
-a replacement cut and checks the local map inside and outside its
-coverage guard.
-
-The 07:07 recording used Medium shadows and kept its camera in the
-Bennu-fixed frame. Replaying the supplied permalink reproduced the
-same terrain. With the receiver geometry fixed, the 2× replay had 11
-local shadow redraws over 120 frames on the previous renderer. The
-shadow mask stayed nearly constant between redraws and changed sharply
-at each redraw. With two-sample epoch interpolation, the largest frame-to-frame
-change in a 1,360 × 850 shadow-mask crop dropped by 99% at 2× and 85%
-at 60× (two simulated seconds per render at 30 fps). The 60×
-replay used the local window in every frame, including 11 frames
-awaiting a caster cut. Fast playback still changes the visible cast
-shadows as the light direction advances. At 1,728 × 996 on an M4 Max,
-median GPU time to draw the settled scene rose from 1.65 ms with one
-shadow sample to 2.41 ms with interpolation, excluding shadow map redraws.
-
-The 08:25 recording held the camera fixed with High shadows at 30×.
-A 60 fps replay at that rate on the earlier permalink isolated a
-pulse at the four-second sample boundaries. It persisted with a
-fixed receiver cut and between caster-cut changes. Across 284 frame
-intervals, a 650 × 387 shadow-mask crop had 4,293 short reversals of
-more than 16 gray levels in both adjacent frames with the two-sample
-blend and eight with the overlapping three-sample filter. The local map
-was active throughout both replays. A shorter two-second interval
-increased total mask variation in this comparison. The benchmark uses
-the earlier permalink with the newer recording's speed and quality.
-
-The 08:39 recording shows stepped shadow motion at 2× before switching
-to faster playback. The comparison uses a separate fixed pose at the
-recording's epoch (2000-01-01 14:49:32 UTC) and a radius of about 494 m.
-The video shows the on-screen effect. Its exact camera pose could not be
-recovered. At DPR 2 on the previous High path, the global map redrew only
-three times in 120 changed-time frames at 2×. Those three redraws accounted
-for all the observed large mask changes. Keeping the same caster cut and
-rendering the current Sun direction on all 120 frames cut the largest
-mask change from 464,414 to 20,494 summed gray levels. The three-sample
-experiment reduced raster reversals further, but used 96 MiB and took
-4.03 ms median per rendered frame versus 2.37 ms for one current-time map
-at the same 2048 resolution on an Apple M4 Max. The test used the rendered
-scene at 3,456 × 1,992 and measured redraws as part of each frame.
-With the final High filter and caster cut, the same replay peaked at
-25,864 summed gray levels, 94% below the threshold-based renderer.
-The revised renderer changed on all 120 frames and the caster cut
-remained fixed. Full-frame GPU timing went from 2.30 ms median and
-2.74 ms p95 to 4.13 ms median and 5.87 ms p95, including redraws.
-The settled caster count went from 50 to 138. Geometry transferred on
-initial arrival went from 10.64 to 11.95 MB across 197 and 223 GLB
-requests respectively. The subsequent warm replay made no additional
-geometry requests in either version.
-
-The whole-body caster traversal uses the larger of three shadow texels
-or the projected receiver footprint, with hysteresis between footprint
-bands. The whole-body cut includes offscreen occluders and steady Sun
-motion cannot move tiles in and out of it. The linked basemap shader on
-this run used 10 fragment samplers, down from 14, on a context with 16
-fragment texture units. The orbital regression checks paused and moving
-playback at the same epoch in global, blend and local views. It compares
-fixed body-space samples to the v21 source rays, zooms across the local
-limit in both directions, and checks the three quality allocations.
-
-The warmed local Medium pass had a 0.21 ms median GPU timer result on
-Apple M4 Max at the oblique test pose. The Low, Medium and High
-allocation checks reached their stated budgets. Simulating a 512
-texture-size ceiling capped close-view allocations at 8 MiB. The DPR 2
-photo route also passed its 12 MiB page-pressure checks with zero
-geometry and imagery requests during each hold, including 60× playback.
-The imagery pager's measured update time at the route checkpoints was
-0.2–0.7 ms, so no GPU feedback path was added.
+Sizes are capped by the device texture limit. The attachment figures
+include depth and caster metadata and exclude geometry and imagery.
 
 Smooth and Nearest are selectable for each basemap before the pager
 exists. The preference survives source switches, pager recreation and
@@ -681,225 +591,66 @@ original raster coverage at those points. Median absolute DN differences
 were 6 for albedo and 2 for photography. The check compares nearest
 stored pixels and includes resampling and WebP differences.
 
-### Native replay of the 13:52 Bennu report
-
-The portable pose is replayed at ET 13872.593600014807 with Bennu selected
-and tracked in body-fixed navigation, 59° FOV, Natural lighting, Simulated
-imagery, Original photography, and High terrain shadows. The browser
-viewport is 984 × 540 CSS pixels at DPR 2, giving a native 1968 × 1080
-framebuffer. The review supplied the exact pose, speed, framebuffer size
-and shadow quality. The local recording was unavailable for independent
-confirmation of the remaining appearance settings.
-
-At this pose the camera is 328.19 m from the center. The global map is
-3072² and the local window is 192 m wide with three 1024² time samples.
-The maximum local contribution is 0.7842. With the actual streamed
-receiver meshes and caster cuts held fixed, neither a paused Sun nor
-shadows-off material lighting produced any brief reversals above 12
-grayscale levels. Advancing the Sun in the same fixed camera and terrain
-produced reversals in global-only and blended output. Disabling the
-cross-tile geometric error made them worse. A 6144² exact-current-time
-global raster improved spatial agreement with the source rays but did not
-remove the reversals. Raising the local window to 2048² improved the
-blended mask in an experiment, with 168 MiB of shadow textures versus
-96 MiB at the reported view. The experiment did not justify that
-allocation.
-
-Both paths integrate over the projected receiver footprint. The global
-map adds support along the depth gradient at grazing angles, fading the
-extra support out where a shadow texel already covers many display pixels.
-For footprints wider than two texels, the normalized taper keeps the
-filter continuous within four taps per axis. Bias, temporal sample count,
-caster cuts, and atlas sizes are unchanged.
-Tests use unscaled mask and color pixels from the viewer, and project a
-grid of body-fixed points into the actual image and local windows. The
-source reference uses the original OLA v21 mesh BVH and the diagnostic
-raster uses the same rendered geometry with a 6144² global map.
+### Native shadow and Ryugu acceptance
 
 ```sh
+export CL_VIEWER_URL=http://localhost:5174
 ASTEROID_SHADOW=1 ASTEROID_SHADOW_TEMPORAL=native ASTEROID_DPR=2 \
-  CL_VIEWER_URL=http://localhost:5174 node scripts/test-asteroid-basemaps.mjs
+  node scripts/test-asteroid-basemaps.mjs
+ASTEROID_SHADOW=1 ASTEROID_SHADOW_TEMPORAL=only ASTEROID_V21_QUERY=1 \
+  node scripts/test-asteroid-basemaps.mjs
+ASTEROID_RYUGU=1 node scripts/test-asteroid-basemaps.mjs
 ```
 
-Set `ASTEROID_CAPTURE_DIR` to an existing directory to save native color,
-blended visibility, and reference visibility frames. An uncompressed
-two-second comparison at 60 simulated seconds per real second counted
-243 → 58 short color reversals on the same native crop and fixed cuts.
-Over 388 frames, the color count fell from 2,453 to 798 and the
-blended visibility count from 1,162,925 to 728,523.
-The mixed visibility mask still shows residual short reversals. The
-metric counts opposing pixel changes and includes some real edge motion,
-so it is used alongside comparisons with the source rays, the reference
-raster and fixed-Sun controls.
+The exact reported Bennu pose at ET 13872.593600014807 is replayed at
+1968 × 1080 (984 × 540 CSS, DPR 2), with High shadows, Natural lighting
+and Simulated lighting for Original photography. The permalink
+provides the pose and epoch. Appearance was reconstructed from the
+review. At 328 m from Bennu's center, the 3072² global raster and three
+1024² local samples occupy 96 MiB. In a 120-frame GPU run on Apple M4
+Max, median/p95/p99 frame time including redraws was 10.1/17.5/18.9 ms.
+The p95 remains above 16.7 ms. The matching condition can enforce
+median and p95 with `ASTEROID_SHADOW_GPU_BUDGET=16.7,25`.
+`ASTEROID_SHADOW_CLIP=1` with `ASTEROID_CAPTURE_DIR` saves the
+native color, paused, and Off sequences outside the repo.
 
-At this view, independent GPU queries on an Apple M4 Max measured
-24.2 → 30.6 ms median and 43.7 → 64.6 ms p95 for the complete frame with
-shadow redraws. There were 10 fragment samplers, 96 MiB of shadow
-textures, and no additional warm geometry requests in either replay.
-The six-tap experiment cost about 43 ms at the median and was dropped.
+Matched 2× and 60× captures at the reported pose, a radial dolly out to
+365 m, and the close permalink at ET 667.6587999999015 used the same
+settled cuts. The cleanup matched the prior shader frame for frame in
+all six cached image sequences. The close and reported 2× captures
+had no short color reversals in the sampled crop. The 60× global-only
+and close controls retained 1,459 and 246 events respectively. The
+compiled Bennu material used 10 of 16 available fragment texture units.
 
-Across 17,864 source comparisons in the updated native replay, blended
-visibility disagreed with the source ray in 3.44% of samples. The 6144²
-current-time diagnostic disagreed in 3.36%. A fixed-Sun dolly crossed the
-local cutoff in both directions and changed at most 2.4% of the sampled
-body-fixed receiver classifications on any leg.
+The replay uses the actual rendered cuts and tracks body-fixed samples
+against the full v21 mesh and rendered-geometry BVHs at every sampled
+epoch. Its references cover the production blend, global-only output,
+and the actual local sample times on valid coverage. At the reported
+pose, the production mask disagreed with 2.46% of 17,875 source
+comparisons. The detached caster fixture checks separated blockers,
+coincident parent/child geometry and tapered transitions. For the
+reported pixel (132, 493), the LOD overlap correction changed an
+erroneously bright global pulse (69, 104, 79 sRGB) to (69, 64, 79).
+The corresponding production blend still moved through (42, 59, 74).
+The fixed-Sun dolly qualifies receivers against source visibility in
+both directions of the global/local transition.
 
-#### Native performance and temporal reference
+Rasters can gain or lose small casters as the Sun rotates, even when
+the geometry is fixed. Temporal blending smooths some of that motion
+but can also blend disagreeing local rasters. At (628, 896), nine
+source rays saw the Sun while the three local raster samples estimated
+62%, 0%, and 88% visibility. Wider global-only views still show
+sparkle around rocks near the terminator. Color reversal counts can
+include real shadow motion and do not establish its absence.
 
-The follow-up to e6fd29d keeps the current-time whole-body raster and
-the bounded local time samples. Window selection considers the expected
-gain in texel spacing or caster error. At the reported view those
-spacings are 19.53 cm global and 18.75 cm local. The local caster
-tolerance is about three times finer, and the temporal window made a
-substantial difference in the matched color output. Give the local
-window full weight on its covered interior and sample the global map
-through the feather and outside it. The broad window uses four
-bilinearly weighted depth comparisons per local sample when its
-estimated receiver pixel footprint fits in a shadow texel. Close
-windows and broad windows with larger receiver footprints retain the
-footprint filter. Separate thresholds keep a small dolly from switching
-filters repeatedly.
-
-On the Apple M4 Max at 1968 × 1080, independent GPU queries measured the
-following frame costs over 121 frames with current-time redraws and
-identical fixed cuts. The caster cut contained 1,306,760 triangles.
-
-| Renderer | Median (ms) | p95 (ms) | p99 (ms) | Shadow textures |
-| --- | ---: | ---: | ---: | ---: |
-| Previous mixed renderer, e6fd29d | 31.6 | 61.6 | 62.7 | 96 MiB |
-| Updated mixed renderer | 12.8 | 23.0 | 23.3 | 96 MiB |
-| Global-only control, 3072² | 12.1 | 22.4 | 23.0 | 72 MiB |
-| Shadows off | 1.3 | 5.1 | 7.2 | 0 MiB |
-
-Separate queries put the global draw at 0.34 ms median and 0.53 ms p95.
-The local depth draws together cost 0.40 ms at p95 across all frames,
-including frames reusing their local textures. The receiver pass
-accounted for most of the cost and the long tail. The median is within
-the 16.7 ms frame budget. The p95 remains over that budget. The renderer
-links ten fragment samplers and allocates the same shadow memory as the
-previous implementation. A second hardware GPU was unavailable.
-
-Over 388 unscaled color frames this run counted 802 → 763 short
-reversals. At the same pose over 121 frames, the previous mixed color
-render had 58 reversals and the 3072² global-only control had about
-1,200. Raising the global raster to 4096² or refining its coherent caster
-cut to 2.55 million triangles increased this count. Replacing the three
-time samples with one current-time 2048² local raster also increased it.
-A WebGL directional BVH prototype for the same complete global cut
-substantially reduced reversals but took 149 ms median at full
-resolution, roughly 66 MiB of texture data, and 550 ms for the
-synchronous build and packing. The production path uses the raster
-representations. The prototype measured a fixed geometry cut and a
-single offset ray per fragment. Screen-space reconstruction from a
-lower-resolution ray pass would need separate edge and residency
-validation.
-
-For the new temporal comparison, trace nine subpixel rays per receiver
-at every displayed epoch on both full OLA v21 and the committed render
-cuts. Use the same unscaled visibility readbacks and a separate
-normalized local visibility and weight view. Linear half visibility is
-188 in the native sRGB capture. The spatial grid disagreed with the
-source on 2.50% of 17,864 samples. The targeted trace included 28
-receiver pixels, 22 joint source/geometry boundary motion observations,
-and 2,042 frame samples where both references agreed throughout the
-pixel footprint. The updated blend had 42 false short reversals on
-these stable samples versus 317 in the global-only control. Through the
-fixed-Sun zoom reversals, no leg reclassified more than 3.2% of the
-sampled receiver pixels.
-
-For example, at displayed pixel (132, 493), both references occluded all
-nine rays over three successive epochs. Receiver tile 38 stayed behind
-caster tile 37, about 1.24 m along the center ray. The global mask still
-read 69, 104, then 79 in a separate tap capture. At shadow texel
-(2068, 2491), the middle caster depth was 193.852 m along the light camera
-depth range. The receiver comparison depth was 194.366 m after slope
-and 0.146 m base bias. The 0.56 m cross-tile allowance changed this tap
-to lit. A frame later, the margin exceeded the allowance and the
-comparison returned to occluded despite the tap then carrying more
-weight. The plane slopes stayed near −0.73 and −0.68. The blocker edge
-shifted across the light grid as the Sun moved, with slope and tile
-error affecting the comparison near that edge. The measured tap depths,
-weights and classifications reconstruct those three sRGB values.
-
-The native command above checks source agreement, stable-footprint
-false reversals, native color reversals, normalized local coverage, and
-allocation and zoom bounds. Set `ASTEROID_SHADOW_CLIP=1` with
-`ASTEROID_CAPTURE_DIR` to write the complete two-second color, paused
-and shadows-off sequences. On a matching hardware configuration,
-`ASTEROID_SHADOW_GPU_BUDGET=16.7,25` also asserts median and p95 GPU frame
-budgets in milliseconds. Timing uses separate frames without
-synchronized diagnostic readbacks.
-
-#### Overlapping LOD depth comparisons
-
-Tile 37 is the ancestor of tile 38 in the captured cut. A neighboring
-rock can cast a real shadow even when both tiles cover the same part of
-the source mesh. The comparison now uses the original depth test across
-separate branches of the hierarchy. For overlapping LODs it preserves
-the allowance near coincident surfaces, then fades it across the outer
-half of the caster's declared error range. The range comes from the
-packer’s simplification and position errors. It is a rendering
-tolerance and does not establish a light-space error bound at grazing
-angles. Depth, coverage path, and error are sampled at the same texel.
-
-At (132, 493) the middle tap at (2068, 2491) now has 7.4% visibility
-instead of 100%. Its depth, slope, bias and 9.5% filter weight are
-unchanged. The global sRGB sequence changes from 69, 104, 79 to
-69, 64, 79. The production blend has full local coverage there and
-still reads 42, 59, 74. The synthetic WebGL fixture also separates a
-genuine neighboring blocker from a raised overlapping parent and
-checks partial visibility within the transition.
-
-The native replay now traces regions independently selected from both
-renderers, a regular grid, and advancing and receding edges. For
-covered receivers it compares local rays at the displayed epoch and at
-the actual three raster epochs. In one run, 41 short production-mask
-reversals remained over 3,910 triplets whose source, committed geometry
-and temporal coverage agreed. The blended spatial disagreement was
-2.46% over 17,875 samples. The most difficult blend-selected triplets
-still include sustained classification errors and a peak reversal of
-28 sRGB codes. Two examples persist in the matched tap captures:
-
-- At (225, 214), all local maps indicate shadow over frames 109–111.
-  Global raster visibility varies from 5.4% to 8.5% to 2.8%. Local
-  weight also drops from 60% to 51% as the frozen coverage ages, giving
-  the erroneous global result more influence. The frozen-cut replay
-  isolates raster behavior and does not measure the live cut refresh
-  at this point.
-- At (628, 896), all nine current-time local and source rays see
-  sunlight. The local rasters at ET 13952, 13956 and 13960 give 62%,
-  0%, and 88% visibility. At ET 13956 the highest-weight local tap
-  (80.5%) compares 273.910 m against 274.011 m and remains occluded
-  without LOD allowance. The changing time weights over those
-  different grid results reproduce the pulse in the fully covered
-  region. Removing cross-tile bias would leave that tap occluded.
-
-The receiver shader computes body-fixed derivatives before branching,
-then projects them only for contributing shadow maps. It bypasses
-filtering when the fragment has zero direct lighting or the interior
-sphere already establishes night occlusion. The diagnostic modes
-retain their full visibility output. At the exact native pose the
-matched M4 Max measurement went from 12.69/23.14/23.80 ms to
-10.38/18.43/18.79 ms median/p95/p99, including redraws and using the
-same committed cuts. Attachment residency stayed at 96 MiB. The p95
-remains above 16.7 ms. No second hardware GPU was available.
-
-Over 388 matched color frames at 60×, short reversals fell from 760
-to 446. The 181-frame 2× replay went from three to zero. The 91-frame
-wider 365 m view, with global shadows only, went from 2,006 to 1,459.
-The 91-frame close permalink at ET 667.6588 and 2× went from two to
-zero. These captures used High terrain shadows, Natural lighting,
-Simulated imagery lighting, and Original photography. The pose and
-epoch came from the permalink. Appearance was reconstructed from the
-review because the permalink does not store those settings. The
-before/after captures hold the same committed geometry to isolate
-shading. A separate 388-frame replay with live tile updates counted
-132 → 76 short color reversals with zero committed cut changes in
-either run. The native test also runs a fixed-Sun dolly through the
-coverage transition and checks visibility from each camera before
-counting source classifications. Low, Medium, and High playback are
-tested separately. On the 346 → 365 m leg the local window retired,
-and 16 of 542 sample classifications changed. Of the source-qualified
-changes, 11 became incorrect and five became correct. The reverse leg
-reproduced the opposite counts. The broad filter stayed stable up to
-the coverage cutoff on this dolly.
+The Ryugu check verifies the registered Urashima-area hit, appearance
+settings across reload, on/off shadow pixels, no redraws during fixed-Sun
+camera motion, a redraw on Sun advance, and bounded allocation at
+Medium and High. The same saved Off setting is checked on Bennu's
+streamed caster cuts. At 1968 × 1080 on M4 Max, 120 timed Ryugu frames
+at an oblique 1.2 km range took 1.28/1.61 ms median/p95 with shadows Off,
+1.20/2.26 ms on Medium, and 1.64/2.27 ms on High. Both active modes
+redrew at every changed epoch. The linked material used three fragment
+texture units including the shadow depth sampler. Ryugu retains the
+mission DSK and native global albedo baseline. Full high-resolution
+mesh and imagery products are separate work.

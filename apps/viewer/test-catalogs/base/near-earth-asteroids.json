@@ -70,6 +70,13 @@
         "deferLoad": true,
         "source": "../kernels/near-earth-surfaces/ryugu_shape_sfm_200k_v20200815.bds.gz",
         "baseMap": "../textures/ryugu-normal-albedo.webp",
+        "baseMapDetails": {
+          "description": "Hayabusa2 ONC-T v-band (550 nm) normal albedo in RYUGU_FIXED. Native 3600 × 1800 grid (0.1° per texel), valid in 99.4% of directions by solid angle. Display values are contrast-scaled; gaps show neutral relief.",
+          "resolutionMeters": 0.78,
+          "attribution": "Hayabusa2 ONC-T team, ISAS/JAXA, JLPEDA and DARTS"
+        },
+        "surfaceBasemaps": { "default": "dsk-basemap", "choices": ["dsk-basemap"] },
+        "solarShadows": true,
         "color": "#777777"
       },
       "label": { "color": [0.55, 0.5, 0.45] },
