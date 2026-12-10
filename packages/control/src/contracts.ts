@@ -945,8 +945,11 @@ export interface ViewerControl {
    * camera, acquisition geometry) is vouched for by the host.
    */
   projectObservationImage?(request: ScriptObservationImageRequest, opts?: ScriptSceneOptions): ScriptObservationProjection;
-  /** Show/hide, fade or pin one projection. False when there is no such projection. */
-  setObservationProjection?(id: string, patch: { visible?: boolean; opacity?: number; pinned?: boolean }, opts?: ScriptSceneOptions): boolean;
+  /**
+   * Show/hide, fade or pin one projection, or set when it is shown: `observation` follows its record's
+   * window, `always` shows it at any simulation time. Pinning governs memory only. False when there is no such projection.
+   */
+  setObservationProjection?(id: string, patch: { visible?: boolean; opacity?: number; pinned?: boolean; timeDisplay?: 'observation' | 'always' }, opts?: ScriptSceneOptions): boolean;
   removeObservationProjection?(id: string, opts?: ScriptSceneOptions): boolean;
 
   listInstruments?(): readonly string[];
@@ -1135,6 +1138,9 @@ export interface ScriptObservationProjection {
   pinned: boolean;
   /** Why it did or did not draw last frame (`drawn`, `outside-display-window`, `occlusion-pending`, …). */
   display: string;
+  /** When it is shown: its record's window, at any time, or a host-set window. */
+  timeDisplay: 'observation' | 'always' | 'custom';
+  displayWindow: { startEt: number | null; endEt: number | null };
   surface: string | null;
   occlusion: string;
 }

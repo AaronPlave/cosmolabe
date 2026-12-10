@@ -16,7 +16,8 @@ can declare its image product in data (`image`, see
 `ViewerControl` lists declared images, projects one from its record, and shows,
 hides and removes projections (see [Integration](#integration-with-28-and-107)).
 There is no archive product resolution, and the command-palette entry is a
-generic stopgap until the observation browser (#408).
+developer stopgap until the observation browser (#408): one action for the
+selected exposure, never one per image.
 
 ## What a projection is
 
@@ -418,13 +419,20 @@ Recommendations:
   declared or supplied acquisition (SPICE, mission state or explicit) at the
   shutter epoch, and the display window defaults to the record's span.
   `ViewerControl` exposes `listObservationImages`, `showObservationImage`
-  (project a declared image from its record), `listObservationProjections`,
+  (project a declared image from its record, or show it again if hidden,
+  keeping its opacity, pinning and time display), `listObservationProjections`,
   `setObservationProjection` and `removeObservationProjection` to agents and
-  scripts. `projectObservationImage` is a trusted host operation for images the
-  data does not declare: the host vouches for the image URL, the calibrated
-  camera and the acquisition geometry. The command palette lists one generic
-  "Project … image … onto …" entry per declared image; there is no
-  mission-specific code.
+  scripts. `setObservationProjection` takes `visible`, `opacity`, `pinned` and
+  `timeDisplay`: `observation` shows the image only inside its record's window,
+  `always` at any simulation time, so historical acquisitions can be compared
+  without moving the clock. Each projection reads back `timeDisplay`
+  (`observation`, `always` or `custom` for a host-set window) and its
+  `displayWindow`. Time display and pinning are independent: pinning only
+  exempts a hidden image from eviction. `projectObservationImage` is a trusted
+  host operation for images the data does not declare: the host vouches for the
+  image URL, the calibrated camera and the acquisition geometry. The command
+  palette offers one "Project … image … onto …" action for the selected
+  exposure only; #408's browser replaces it. There is no mission-specific code.
 - **#408.** Archive product resolution (finding the product and its
   calibration) and the real UX belong to the observation browser. It can emit
   the same `image` block, or call `projectObservationImage`, unchanged.

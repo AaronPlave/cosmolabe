@@ -122,6 +122,8 @@ export interface ObservationProjectionStatus {
   readonly opacity: number;
   readonly pinned: boolean;
   readonly display: ProjectionDisplay;
+  /** Simulation-clock window it is shown in; no bounds = shown at any time. */
+  readonly displayWindow: { readonly startEt?: number; readonly endEt?: number };
   readonly surface: ProjectionSurfaceKind | null;
   /**
    * `resident-geometry`: occlusion uses the streamed surface meshes resident
@@ -582,6 +584,7 @@ export class ObservationProjectionLayer {
       state: entry.state, ...(entry.reason ? { reason: entry.reason } : {}), ...(entry.message ? { message: entry.message } : {}),
       visible: item.visible, opacity: item.opacity, pinned: entry.pinned,
       display: !item.visible ? 'hidden' : !this.inWindow(item.display) ? 'outside-display-window' : item.lastDisplay,
+      displayWindow: { ...item.display },
       surface: item.lastSurface, occlusion: item.occlusion,
       imageBytes: entry.bytes, textureBytes: textureBytes(gpu), depthBytes: depthBytes(gpu),
     };

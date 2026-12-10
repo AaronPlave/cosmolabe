@@ -6,7 +6,7 @@
  */
 import type { ScriptObservationImageRequest, ScriptObservationProjection, ScriptSceneOptions, ViewerControl } from '@cosmolabe/control';
 import type { ObservationProjectionStatus, UniverseRenderer } from '@cosmolabe/three';
-import { observationProjectionId } from '@cosmolabe/core';
+import { observationProjectionId, observationSpan } from '@cosmolabe/core';
 import { getRenderer, sceneId } from './viewer-state.svelte';
 
 const guard = (opts?: ScriptSceneOptions): UniverseRenderer => {
@@ -16,13 +16,24 @@ const guard = (opts?: ScriptSceneOptions): UniverseRenderer => {
   return renderer;
 };
 
+/** The record's own window: what `timeDisplay: 'observation'` follows. */
+function recordWindow(r: UniverseRenderer, id: string): { startEt: number; endEt: number } | null {
+  const name = r.observationProjections.residency.get(id)?.projection.observation;
+  const observation = name ? r.getObservation(name) : null;
+  return observation ? observationSpan(observation) : null;
+}
+
 function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObservationProjection {
   const p = r.observationProjections.residency.get(s.id)?.projection;
+  const w = s.displayWindow, own = recordWindow(r, s.id);
   return {
     id: s.id, observation: p?.observation ?? null, recordId: p?.recordId ?? null, productId: p?.productId ?? null,
     target: s.target, acquisitionEt: s.acquisitionEt, provenance: s.provenance, correction: s.correction, poseSource: s.poseSource,
     state: s.state, reason: s.reason ?? null, visible: s.visible, opacity: s.opacity, pinned: s.pinned,
     display: s.display, surface: s.surface, occlusion: s.occlusion,
+    timeDisplay: w.startEt === undefined && w.endEt === undefined ? 'always'
+      : own && w.startEt === own.startEt && w.endEt === own.endEt ? 'observation' : 'custom',
+    displayWindow: { startEt: w.startEt ?? null, endEt: w.endEt ?? null },
   };
 }
 
@@ -40,8 +51,13 @@ export const observationProjectionControl: Pick<Required<ViewerControl>,
   },
   showObservationImage: (observation, recordId, opts) => {
     const r = guard(opts);
-    const existing = r.observationProjections.status(observationProjectionId(observation, recordId));
-    if (existing) return view(r, existing);
+    const id = observationProjectionId(observation, recordId);
+    const existing = r.observationProjections.status(id);
+    if (existing) {
+      // Show means show: a hidden projection becomes visible; opacity, pinning and time display are kept.
+      if (!existing.visible) r.observationProjections.setVisible(id, true);
+      return view(r, r.observationProjections.status(id)!);
+    }
     if (!r.listObservationImages().some(i => i.observation === observation && i.recordId === recordId)) {
       throw new Error(`Exposure ${recordId} of ${observation} declares no image product`);
     }
@@ -63,6 +79,13 @@ export const observationProjectionControl: Pick<Required<ViewerControl>,
     const r = guard(opts);
     const layer = r.observationProjections;
     if (!layer.status(id)) return false;
+    if (patch.opacity !== undefined && !(patch.opacity >= 0 && patch.opacity <= 1)) throw new Error('Projection opacity must be within [0, 1]');
+    if (patch.timeDisplay === 'observation') {
+      const own = recordWindow(r, id);
+      if (!own) throw new Error(`Projection ${id} has no observation record to follow`);
+      layer.setDisplayWindow(id, own);
+    } else if (patch.timeDisplay === 'always') layer.setDisplayWindow(id, null);
+    else if (patch.timeDisplay !== undefined) throw new Error(`Unknown time display "${patch.timeDisplay}"`);
     if (patch.opacity !== undefined) layer.setOpacity(id, patch.opacity);
     if (patch.visible !== undefined) layer.setVisible(id, patch.visible);
     if (patch.pinned !== undefined) layer.setPinned(id, patch.pinned);

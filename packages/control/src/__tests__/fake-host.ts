@@ -48,7 +48,7 @@ export class FakeViewer implements ViewerControl {
   projections: import('../contracts.js').ScriptObservationProjection[] = [{
     id: 'ISS NAC → Titan#co-iss-n1', observation: 'ISS NAC → Titan', recordId: 'co-iss-n1', productId: 'N1_2', target: 'Titan', acquisitionEt: 0,
     provenance: 'observed', correction: 'LT+S', poseSource: 'spice', state: 'ready', reason: null, visible: true, opacity: 1, pinned: false,
-    display: 'drawn', surface: 'globe', occlusion: 'depth-map',
+    display: 'drawn', surface: 'globe', occlusion: 'depth-map', timeDisplay: 'observation', displayWindow: { startEt: -10, endEt: 10 },
   }];
   listObservationProjections() { return this.projections.map(p => ({ ...p })); }
   images: Omit<import('../contracts.js').ScriptObservationImage, 'projected'>[] = [{
@@ -61,20 +61,22 @@ export class FakeViewer implements ViewerControl {
     const i = this.images.find(d => d.observation === observation && d.recordId === recordId);
     if (!i) throw new Error(`Exposure ${recordId} of ${observation} declares no image product`);
     const existing = this.projections.find(p => p.id === i.projectionId);
-    if (existing) return { ...existing };
+    if (existing) { existing.visible = true; return { ...existing }; }
     const p: import('../contracts.js').ScriptObservationProjection = {
       id: i.projectionId, observation, recordId, productId: i.productId, target: i.target, acquisitionEt: i.exposureEt,
       provenance: i.provenance ?? 'observed', correction: 'NONE', poseSource: i.acquisition, state: 'ready', reason: null, visible: true, opacity: 1,
-      pinned: false, display: 'drawn', surface: 'mesh', occlusion: 'depth-map',
+      pinned: false, display: 'drawn', surface: 'mesh', occlusion: 'depth-map', timeDisplay: 'observation', displayWindow: { startEt: 0, endEt: 120 },
     };
     this.projections.push(p);
     return { ...p };
   }
-  setObservationProjection(id: string, patch: { visible?: boolean; opacity?: number }) {
+  setObservationProjection(id: string, patch: { visible?: boolean; opacity?: number; timeDisplay?: 'observation' | 'always' }) {
     this.log('setObservationProjection', id, patch);
     const p = this.projections.find(q => q.id === id);
     if (!p) return false;
-    Object.assign(p, patch);
+    const { timeDisplay, ...rest } = patch;
+    Object.assign(p, rest);
+    if (timeDisplay) Object.assign(p, { timeDisplay, ...(timeDisplay === 'always' ? { displayWindow: { startEt: null, endEt: null } } : {}) });
     return true;
   }
   removeObservationProjection(id: string) {

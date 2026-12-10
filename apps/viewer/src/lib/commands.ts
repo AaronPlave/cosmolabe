@@ -75,8 +75,10 @@ function getBuiltinCommands(): Command[] {
       setObservationDisplay({ accumulate: !v.showingAll });
     }},
 
-    // Exposures whose observation data declares an image product (#150); a stopgap until #408's UX.
-    ...observationProjectionControl.listObservationImages().map((i): Command => {
+    // Developer stopgap until #408's observation browser: one contextual action for the selected
+    // exposure's declared image product (#150), never one entry per image in the archive.
+    ...observationProjectionControl.listObservationImages().filter(i => i.observation === vs.selectedObservation?.name
+      && i.recordId === vs.selectedObservation.exposure?.recordId).map((i): Command => {
       const name = i.productId ?? i.recordId;
       return i.projected
         ? { id: `obs:image:${i.projectionId}`, label: `Remove image ${name} from ${i.target}`, category: 'Display', execute: () => { observationProjectionControl.removeObservationProjection(i.projectionId); } }

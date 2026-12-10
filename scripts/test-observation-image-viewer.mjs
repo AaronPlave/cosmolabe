@@ -198,13 +198,25 @@ try {
     await settle();
     out.without = window.__cosmolabe.capture();
     out.hidden = cosmo.listObservationProjections()[0].display;
-    cosmo.setObservationProjection(id, { visible: true, opacity: 0.6 });
+    cosmo.setObservationProjection(id, { opacity: 0.6 });
+    // Show means show: the palette/agent path re-shows a hidden image and keeps its opacity.
+    cosmo.showObservationImage(record.observation, record.recordId);
     window.__cosmolabe.capture();
-    out.shownAgain = cosmo.listObservationProjections()[0].display;
+    const again = cosmo.listObservationProjections()[0];
+    out.shownAgain = { display: again.display, visible: again.visible, opacity: again.opacity, timeDisplay: again.timeDisplay };
     // A day later: outside the observation's span, so not shown (and not held for display).
     window.__cosmolabe.seek('2004-07-03T09:39:24Z');
     window.__cosmolabe.capture();
     out.dayLater = cosmo.listObservationProjections()[0].display;
+    // Retained for comparison without moving the clock back; pinning is untouched.
+    cosmo.setObservationProjection(id, { timeDisplay: 'always' });
+    await settle();
+    const kept = cosmo.listObservationProjections()[0];
+    out.always = { display: kept.display, timeDisplay: kept.timeDisplay, displayWindow: kept.displayWindow, pinned: kept.pinned, state: kept.state };
+    cosmo.setObservationProjection(id, { timeDisplay: 'observation' });
+    window.__cosmolabe.capture();
+    const back = cosmo.listObservationProjections()[0];
+    out.followAgain = { display: back.display, timeDisplay: back.timeDisplay };
     window.__cosmolabe.seek(record.exposureMidUtc);
     out.removed = cosmo.removeObservationProjection(id);
     out.after = cosmo.listObservationProjections().length;
@@ -215,13 +227,20 @@ try {
   save('titan-context-without-image.png', context.without);
   console.log('in context:', JSON.stringify(context.atViewpoint));
   assert.equal(context.hidden, 'hidden');
-  assert.equal(context.shownAgain, 'drawn');
+  assert.deepEqual(context.shownAgain, { display: 'drawn', visible: true, opacity: 0.6, timeDisplay: 'observation' });
   assert.equal(context.dayLater, 'outside-display-window');
+  console.log('retained a day later:', JSON.stringify(context.always), JSON.stringify(context.followAgain));
+  // Not 'outside-display-window': it is evaluated for drawing (whether it lands on screen depends on the view).
+  assert.notEqual(context.always.display, 'outside-display-window');
+  assert.equal(context.always.state, 'ready');
+  assert.equal(context.always.pinned, false);
+  assert.deepEqual([context.always.timeDisplay, context.always.displayWindow], ['always', { startEt: null, endEt: null }]);
+  assert.deepEqual(context.followAgain, { display: 'outside-display-window', timeDisplay: 'observation' });
   assert.equal(context.removed, true);
   assert.equal(context.after, 0);
   assert.equal(context.metrics.textureBytes + context.metrics.depthBytes + context.metrics.residentImageBytes, 0);
   assert.deepEqual(errors.filter(e => !/GPU stall|swiftshader|Automatic fallback|favicon/i.test(e)), [], 'no console errors');
-  writeFileSync(join(output, 'results.json'), JSON.stringify({ projected: projected.list[0], through: { status: through.status, metrics: through.metrics }, detectorShift, flippedCorrelation: flipped, context: { atViewpoint: context.atViewpoint, hidden: context.hidden, dayLater: context.dayLater } }, null, 2));
+  writeFileSync(join(output, 'results.json'), JSON.stringify({ projected: projected.list[0], through: { status: through.status, metrics: through.metrics }, detectorShift, flippedCorrelation: flipped, context: { atViewpoint: context.atViewpoint, hidden: context.hidden, shownAgain: context.shownAgain, dayLater: context.dayLater, always: context.always, followAgain: context.followAgain } }, null, 2));
   console.log(`\nobservation image viewer check passed; captures in ${output}`);
 } finally {
   await browser.close();
