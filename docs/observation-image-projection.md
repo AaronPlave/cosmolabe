@@ -182,11 +182,12 @@ The status distinguishes the reasons a projection does not appear:
 - **Load state:** `loading`, `ready`, `evicted`, or `unavailable` with reason
   `image-failed`, `calibration-mismatch` or `budget`.
 - **This frame's `display`:** `hidden`, `outside-display-window`, `not-ready`,
-  `no-target-body`, `frame-mismatch`, `missing-surface`, `outside-view`,
+  `no-target-body`, `frame-mismatch`, `missing-surface`, `placeholder-surface`
+  (only a deferred DSK's visual proxy is resident), `outside-view`,
   `draw-budget` or `occlusion-pending` (its occlusion map is out of date and
   waits for the per-frame depth budget).
-- **`occlusion`:** `depth-map`, `resident-geometry` (streamed terrain or site
-  tiles), `pending`, or `unsupported`. With more than four site overlays in its
+- **`occlusion`:** `depth-map`, `resident-geometry` (streamed terrain, site
+  or DSK tiles), `pending`, or `unsupported`. With more than four site overlays in its
   acquisition view, no depth map holds the true acquisition surface, so the
   projection is not drawn at all (`display: 'unsupported-surface'`,
   `occlusion: 'unsupported'`).
@@ -250,6 +251,29 @@ does not describe.
 depth and a tight near/far range. Their drape is drawn in that same pass, after
 the models, with a matching standard-depth material, so the model cannot paint
 over it. DSK shapes are drawn in the surface pass and drape there.
+
+**Streamed irregular bodies (Bennu, Ryugu).** A DSK body with a `refinement`
+draws one selected visual cut at a time, and the projection uses exactly that
+cut, through `BodyMesh.getDskDepthMeshes()` (the same selection the solar
+shadows use), as both receiver and acquisition occluder:
+
+- **Streamed tiles** (OLA v21 for Bennu), including ancestors committed as
+  fallback while a child cover is incomplete. The tiles are in metres; their
+  world matrices carry the 0.001 scale, so the body-fixed transform is in
+  kilometres like every other surface. Occlusion is reported as
+  `resident-geometry`: the map holds the cut resident when it was drawn, and
+  off-screen parts of it may be coarse.
+- **The coarse DSK** (OLA v20 3.25 m plates) while the refinement is suspended
+  or not yet committed, with occlusion `depth-map`. Under visible tiles its
+  material is hidden, and a mesh with a hidden material is never a receiver.
+- **The visual proxy** (about 1,100 triangles) of a deferred DSK is a
+  placeholder, not geometry an image can be registered against. Nothing is
+  drawn on it: `display: 'placeholder-surface'`, `surface: 'dsk-proxy'`.
+
+The map is re-rendered when the selected cut changes (its meshes or their
+placement), not when only imagery refines or the basemap changes. Scientific
+ray queries stay on the authoritative plates (`getDskMeshes()` and the OLA v21
+physical product); the drape is a display of the resident approximation.
 
 **Geometry groups.** Only streamed terrain tiles treat later geometry groups
 as skirts or caps. DSK, model and site meshes drape and occlude with every
