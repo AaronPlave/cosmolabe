@@ -24,6 +24,8 @@ export interface TrajectoryArc {
   /** This arc's trail settings, overriding the body's `trajectoryPlot` field
    *  by field (a long trail for a cruise arc, a short one for an orbit phase). */
   plot?: TrajectoryPlotConfig;
+  /** Source qualification shown for this arc in the body inspector. */
+  description?: string;
 }
 
 export class CompositeTrajectory implements Trajectory {

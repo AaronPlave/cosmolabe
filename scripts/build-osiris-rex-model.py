@@ -70,12 +70,29 @@ def main(source):
     array_origin = origin(names["Array"])
     pivot = origin(names["Ginbal_Pivot"])
     panel_roots = {}
-    for side, sign in (("plus-y", -1), ("minus-y", 1)):
+    nominal_frames = ["KPL/FK", "", "Illustrative solar wings from NASA VTAD Osiris_Rex.glb.",
+                      "These fixed poses preserve the source illustration.", "", r"\begindata", ""]
+    for side, sign, frame, code in (("plus-y", -1, "ORX_SA_PY_VTAD", -64981),
+                                     ("minus-y", 1, "ORX_SA_NY_VTAD", -64982)):
         # Source +Z points along spacecraft -Y. The two panel gimbals are
         # at the ends of the transverse pivot bar fused into the VTAD GLB.
         hinge = pivot + [0, 0, sign * 1.9927]
         print(side, "hinge relative to COM in km:", MODEL_TO_BUS @ (hinge-DECK) * SCALE + DECK_OFFSET)
         source_to_array = SCALE * np.array([[0, 0, -sign], [sign, 0, 0], [0, -1, 0]])
+        # Map each array model back through the same axes used to split it.
+        array_to_bus = MODEL_TO_BUS @ (source_to_array / SCALE).T
+        entries = ", ".join(str(round(value)) for value in array_to_bus.ravel(order="F"))
+        nominal_frames.extend([
+            f"FRAME_{frame} = {code}",
+            f"FRAME_{code}_NAME = '{frame}'",
+            f"FRAME_{code}_CLASS = 4",
+            f"FRAME_{code}_CLASS_ID = {code}",
+            f"FRAME_{code}_CENTER = -64",
+            f"TKFRAME_{code}_RELATIVE = 'ORX_SPACECRAFT'",
+            f"TKFRAME_{code}_SPEC = 'MATRIX'",
+            f"TKFRAME_{code}_MATRIX = ( {entries} )",
+            "",
+        ])
         panel = {"primitives": []}
         for primitive in model["meshes"][array["mesh"]]["primitives"]:
             attributes = primitive["attributes"]
@@ -111,6 +128,7 @@ def main(source):
     nodes.append({"children": [len(nodes)-1], "matrix": nodes[bus_root]["matrix"]})
     bus_after_release = len(nodes)-1
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    (OUTPUT / "nominal-array-frames.tf").write_text("\n".join(nominal_frames))
     binary.extend(bytes(-len(binary) % 4))
     model["buffers"] = [{"uri": "osiris-rex.bin", "byteLength": len(binary)}]
     (OUTPUT / "osiris-rex.bin").write_bytes(binary)

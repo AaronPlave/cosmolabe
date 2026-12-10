@@ -370,12 +370,18 @@ describe('BodyMesh.loadTimeSwitched', () => {
     };
     vi.stubGlobal('fetch', vi.fn(async (u: string) => new Response(files[u] as BodyInit)));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const pointing = new SpiceRotation({
+      pxform: (_from: string, _to: string, et: number) => {
+        if (et === 110) throw new Error('invalid reference frame');
+        return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      },
+    } as SpiceInstance, 'ORBITER', 'ECLIPJ2000', undefined, [{ start: 40, end: 70 }, { start: 100, end: 120 }]);
     const body = new Body({
       name: 'Orbiter',
       trajectory: fixedPoint,
-      rotation: new FixedRotation([1, 0, 0, 0], 'ECLIPJ2000'),
+      rotation: { sourceFrame: pointing.sourceFrame, rotationAt: et => pointing.rotationAt(et) },
       geometryType: 'TimeSwitched',
-      geometryData: { type: 'TimeSwitched' },
+      geometryData: { type: 'TimeSwitched', requireAttitude: true },
     });
     const bm = new BodyMesh(body);
     const assets = new AssetLoadTracker();
@@ -393,9 +399,20 @@ describe('BodyMesh.loadTimeSwitched', () => {
     const [first, second] = bm.modelContainer!.children;
     bm.updatePosition([0, 0, 0], 50, 1);
     expect([first!.visible, second!.visible]).toEqual([true, false]);
+    expect(bm.attitudeAvailable).toBe(true);
+    bm.updatePosition([0, 0, 0], 75, 1);
+    expect(bm.attitudeAvailable).toBe(false);
+    expect(console.warn).not.toHaveBeenCalled();
     // End exclusive, start inclusive: the switch happens exactly at 100.
     bm.updatePosition([0, 0, 0], 100, 1);
     expect([first!.visible, second!.visible]).toEqual([false, true]);
+    expect(bm.attitudeAvailable).toBe(true);
+    bm.updatePosition([0, 0, 0], 110, 1);
+    expect(bm.attitudeAvailable).toBe(false);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Orbiter'), 'invalid reference frame');
+    bm.updatePosition([0, 0, 0], 50, 1);
+    expect(bm.attitudeAvailable).toBe(true);
+    expect([first!.visible, second!.visible]).toEqual([true, false]);
     // Sized by the union of the entries: Arrokoth (~18 km radius) dominates.
     expect(bm.displayRadius).toBeGreaterThan(15);
     const summary = await assets.settle();

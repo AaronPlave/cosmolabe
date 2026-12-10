@@ -64,17 +64,32 @@ def furnish(relative, scratch):
     spice.furnsh(str(actual))
 
 
+def verify_trail_bounds():
+    """A single visible trail must not span two SPK segments."""
+    craft = next(item for item in MISSION["items"] if item["name"] == "OSIRIS-REx")
+    for arc in craft["arcs"]:
+        start, end = (arc[key] for key in ("startTime", "endTime"))
+        assert start < end
+        first = spice.spksfs(BUS, start, 41)
+        last = spice.spksfs(BUS, end, 41)
+        assert first[0] == last[0] and np.array_equal(first[1], last[1]), (start, end)
+    print(f"{len(craft['arcs'])} trail bounds stay within their supplying SPK segments")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nightingale_glb", type=Path)
+    parser.add_argument("--global-v21-glb", type=Path, help="Compare the unquantized global source mesh as well")
     args = parser.parse_args()
     vertices, triangles = load_mesh(args.nightingale_glb)
+    v21 = load_mesh(args.global_v21_glb) if args.global_v21_glb else None
     with TemporaryDirectory() as scratch:
         scratch = Path(scratch)
         paths = ["kernels/naif0012.tls", "kernels/de440s.bsp",
-                 "kernels/near-earth-surfaces/bennu_v16.tpc", "kernels/osiris-rex/bennu_refdrmc_v1.bsp.gz"]
+                 "kernels/near-earth-surfaces/bennu_v16.tpc", "kernels/near-earth-surfaces/bennu_refdrmc_v1.bsp.gz"]
         for relative in paths + MISSION["spiceKernels"]:
             furnish(relative, scratch)
+        verify_trail_bounds()
         dsk = scratch / "bennu.bds"
         source = CATALOG / "kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz"
         dsk.write_bytes(gzip.decompress(source.read_bytes()))
@@ -92,6 +107,9 @@ def main():
             dsk_m, local_m = ranges(bus, -bus)
             assert 4.1 < local_m < 4.5 and abs(dsk_m-local_m) < 0.15
             print(f"Bus radial clearance at reported contact: {dsk_m:.3f} m, local {local_m:.3f} m")
+            if v21:
+                v21_m = local_distance(*v21, bus, -bus / np.linalg.norm(bus))
+                print(f"Bus radial clearance on the global v21 source: {v21_m:.3f} m")
             for item in MISSION["items"]:
                 if item.get("class") != "observation":
                     continue

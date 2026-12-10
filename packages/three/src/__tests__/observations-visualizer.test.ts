@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as THREE from 'three';
 import { createHeritageSpice } from '@cosmolabe/frames';
+import { createSpiceBindings } from 'cspice-wasm';
 import { Universe, MAX_GROUP_SAMPLES, observationFromSensorActive, type CatalogJson, type SpiceInstance } from '@cosmolabe/core';
 import { ObservationsVisualizer, MAX_FILL_VERTICES, MAX_LINE_VERTICES } from '../plugins/ObservationsVisualizer.js';
 import type { RendererContext } from '../plugins/RendererContext.js';
@@ -34,7 +35,7 @@ const FILES = [
 const START = '2004-184T01:58:32.775';
 const END = '2004-184T02:16:07.764';
 
-function catalog(observation: Record<string, unknown>, item: Record<string, unknown> = {}): CatalogJson {
+function catalog(observation: Record<string, unknown>, item: Record<string, unknown> = {}, aperture?: string): CatalogJson {
   return {
     items: [
       { name: 'Saturn', center: 'SSB', trajectory: { type: 'Spice', target: 'SATURN', center: 'SSB' } },
@@ -56,7 +57,9 @@ function catalog(observation: Record<string, unknown>, item: Record<string, unkn
             name: 'ISS NAC',
             class: 'instrument',
             center: 'Cassini',
-            trajectory: { type: 'FixedPoint', position: [0, 0, 0] },
+            trajectoryFrame: 'J2000',
+            trajectory: aperture ? { type: 'Spice', target: aperture, center: 'CASSINI' }
+              : { type: 'FixedPoint', position: [0, 0, 0] },
             geometry: { type: 'Sensor', spiceId: -82360, target: 'Titan' },
           },
         ],
@@ -96,9 +99,10 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     engine: SpiceInstance = spice,
     options: ConstructorParameters<typeof ObservationsVisualizer>[0] = {},
     item: Record<string, unknown> = {},
+    aperture?: string,
   ) {
     const universe = new Universe(engine);
-    universe.loadCatalog(catalog(observation, item));
+    universe.loadCatalog(catalog(observation, item, aperture));
     const ctx = {
       universe,
       scaleFactor: 1e-6,
@@ -134,6 +138,26 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
   const C0 = 142029600;
   const C1 = 142032600;
   const steady = [{ startTime: C0, endTime: C1, obsRate: 0 }];
+
+  it('uses the explicit aperture state and never substitutes the spacecraft when the aperture is unavailable', async () => {
+    const aperture = -98760;
+    const writer = await createSpiceBindings();
+    writer.writeSpkType13('test-aperture.bsp', aperture, -82, 'J2000', 'Offset camera regression', 3,
+      new Float64Array([C0 - 60, C1 + 60]), new Float64Array([30, -50, 70, 0, 0, 0, 30, -50, 70, 0, 0, 0]));
+    const bytes = Uint8Array.from(writer.readKernelBytes('test-aperture.bsp')).buffer;
+    await spice.furnish({ type: 'buffer', data: bytes, filename: 'test-aperture.bsp' });
+
+    const spec = { sensor: 'ISS NAC', groups: [{ startTime: C0, endTime: C0 }], sideDivisions: 4 };
+    const carrier = scene(spec);
+    const offset = scene(spec, spice, {}, {}, String(aperture));
+    const missing = scene(spec, spice, {}, {}, '-98761');
+    expect(vertexCount(carrier.at(C0).outline)).toBeGreaterThan(0);
+    expect(vertexCount(offset.at(C0).outline)).toBeGreaterThan(0);
+    expect(vertexCount(missing.at(C0).outline)).toBe(0);
+    const firstCenter = (s: ReturnType<typeof scene>): number[] => s.obj.userData.observation.exposureShapes[0].shape.c;
+    const difference = firstCenter(carrier).map((v, i) => v - firstCenter(offset)[i]!);
+    expect(Math.hypot(...difference)).toBeGreaterThan(1e-3);
+  });
 
   it('loads a Cosmographia observation item that names no trajectory, at its target', () => {
     const { body } = scene({ sensor: 'ISS NAC', groups: groups(0) });

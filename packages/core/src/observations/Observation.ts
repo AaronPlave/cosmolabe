@@ -34,6 +34,8 @@ export interface ObservationGroup {
   readonly obsRate: number;
   /** Source identifier for a recorded exposure, shared by its coverage targets. */
   readonly recordId?: string;
+  /** Catalog-relative or absolute browse image for this recorded exposure. */
+  readonly previewImage?: string;
   readonly exposureEt?: number;
   readonly intendedTarget?: string | null;
   readonly archiveTarget?: string;
@@ -202,6 +204,7 @@ function parseGroups(
     return {
       startEt, endEt, obsRate, exposureEt,
       ...(typeof o.recordId === 'string' && o.recordId ? { recordId: o.recordId } : {}),
+      ...(typeof o.previewImage === 'string' && o.previewImage ? { previewImage: o.previewImage } : {}),
       ...(typeof o.intendedTarget === 'string' || o.intendedTarget === null ? { intendedTarget: o.intendedTarget } : {}),
       ...(typeof o.archiveTarget === 'string' ? { archiveTarget: o.archiveTarget } : {}),
       ...(Array.isArray(geometryReferences) && geometryReferences.every(v => typeof v === 'string') ? { geometryReferences } : {}),

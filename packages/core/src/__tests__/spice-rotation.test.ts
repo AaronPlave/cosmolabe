@@ -152,7 +152,11 @@ describe('SpiceRotation fallbackFrame', () => {
   const stub = {
     pxform: (_from: string, to: string, et: number) => {
       if (to === 'ROS_SA+Y') {
-        if (et > 100) throw new Error('insufficient CK data');
+        if (et > 100) {
+          throw Object.assign(new Error('ROS_SA+Y is a CK frame; insufficient CK data'), {
+            shortMessage: 'SPICE(NOFRAMECONNECT)',
+          });
+        }
         return rotZ90;
       }
       if (to === 'ROS_SA+Y_ZERO') return identity;
@@ -171,6 +175,19 @@ describe('SpiceRotation fallbackFrame', () => {
   it('still throws in a gap when no fallback is named', () => {
     const r = new SpiceRotation(stub, 'ROS_SA+Y', 'J2000');
     expect(() => r.rotationAt(200)).toThrow(/insufficient/);
+  });
+
+  it('does not hide an unresolved frame behind a fallback', () => {
+    const r = new SpiceRotation(stub, 'MISSING_FRAME', 'J2000', 'ROS_SA+Y_ZERO');
+    expect(() => r.rotationAt(50)).toThrow('unknown frame MISSING_FRAME');
+  });
+
+  it('uses only the declared fallback outside coverage and surfaces failures inside it', () => {
+    const r = new SpiceRotation(stub, 'ROS_SA+Y', 'J2000', 'ROS_SA+Y_ZERO', [{ start: 25, end: 150 }]);
+    expect(r.rotationAt(200)).toEqual([1, 0, 0, 0]);
+    expect(Math.abs(r.rotationAt(25)[0])).toBeCloseTo(Math.SQRT1_2, 12);
+    expect(() => r.rotationAt(150)).toThrow('insufficient CK data');
+    expect(r.rotationAt(0)).toEqual([1, 0, 0, 0]);
   });
 
   it('is read from the catalog', () => {

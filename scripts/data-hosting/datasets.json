@@ -73,7 +73,7 @@
       "fetchScripts": [
         "scripts/fetch-near-earth-surfaces.sh"
       ],
-      "build": "423-baseline-v1"
+      "build": "426-bennu-ephemeris-v1"
     },
     "kernels/osiris-rex": {
       "kind": "kernels",
@@ -130,15 +130,6 @@
             "scripts/osiris-rex-kernels.json"
           ]
         },
-        "bennu_refdrmc_v1.bsp": {
-          "sourceUrls": [
-            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/bennu_refdrmc_v1.bsp"
-          ],
-          "scripts": [
-            "scripts/build-osiris-rex-kernels.py",
-            "scripts/osiris-rex-kernels.json"
-          ]
-        },
         "orx_struct_v04.bsp": {
           "sourceUrls": [
             "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/orx_struct_v04.bsp"
@@ -185,7 +176,7 @@
           ]
         }
       },
-      "build": "426-mission-v2"
+      "build": "426-mission-v3"
     },
     "kernels/cassini": {
       "kind": "kernels",

@@ -247,11 +247,17 @@ const TEST_MODE =
 
 // ── Fetch with progress + gzip decompression ──
 
+const profileLoad = typeof location !== 'undefined' && new URLSearchParams(location.search).has('profileLoad');
+function recordLoadDuration(stage: string, start: number): void {
+  if (profileLoad) performance.measure(`Scene load: ${stage}`, { start, end: performance.now() });
+}
+
 async function fetchWithProgress(
   url: string,
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<ArrayBuffer> {
   const isGz = url.endsWith('.gz');
+  const downloadStart = performance.now();
 
   const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -266,12 +272,14 @@ async function fetchWithProgress(
     xhr.send();
   });
 
+  recordLoadDuration('kernel download', downloadStart);
   if (!isGz) return buffer;
 
   // Check gzip magic bytes — if the server already decompressed, skip
   const header = new Uint8Array(buffer, 0, 2);
   if (header[0] !== 0x1f || header[1] !== 0x8b) return buffer;
 
+  const decompressStart = performance.now();
   const ds = new DecompressionStream('gzip');
   const writer = ds.writable.getWriter();
   writer.write(new Uint8Array(buffer));
@@ -290,6 +298,7 @@ async function fetchWithProgress(
     result.set(chunk, offset);
     offset += chunk.length;
   }
+  recordLoadDuration('kernel gzip decode', decompressStart);
   return result.buffer;
 }
 
@@ -490,7 +499,9 @@ async function furnishPlanned(
   // compression, and to report byte progress for the files big enough to be
   // declared.
   const buffer = await fetchWithProgress(source.url, k.size ? onProgress : undefined);
+  const furnishStart = performance.now();
   await s.furnish({ type: 'buffer', data: buffer, filename: kernelNameFromUrl(source.url) });
+  recordLoadDuration('kernel furnish', furnishStart);
   signal?.throwIfAborted();
   rememberKernelFrames(buffer);
 }
@@ -667,6 +678,7 @@ function initScene(
   // Visual-regression test mode (`?test=1`): strip GPU-variant noise so
   // screenshots are stable across machines — no antialias, no bloom, no
   // starfield, DPR pinned to 1 (applied below). Never affects normal use.
+  const rendererStart = performance.now();
   renderer = new UniverseRenderer(canvas, universe, {
     scaleFactor: 1e-6,
     showTrajectories: true,
@@ -689,6 +701,7 @@ function initScene(
       ? { mode: 'fixed-reference' }
       : undefined,
   });
+  recordLoadDuration('renderer initialization', rendererStart);
   // DPR is pinned to 1 for capture via the browser context (Playwright
   // deviceScaleFactor: 1) — the renderer already follows window.devicePixelRatio.
 

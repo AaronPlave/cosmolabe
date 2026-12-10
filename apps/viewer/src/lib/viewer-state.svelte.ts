@@ -873,6 +873,7 @@ export function inspectObservationInterval(interval: import('@cosmolabe/three').
   const selection = interval.observation;
   if (_renderer?.timeController.playing) togglePlay();
   selectBody(selection.name, selection);
+  if (selection.exposure?.previewImage) openBodyInfo(selection.name);
   setTime(selection.exposure?.et ?? interval.startEt);
   if (!selection.exposure && interval.endEt > interval.startEt) {
     const padding = (interval.endEt - interval.startEt) * 0.06;

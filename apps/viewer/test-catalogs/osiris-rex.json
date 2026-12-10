@@ -8,6 +8,7 @@
   ],
   "spiceKernels": [
     "kernels/osiris-rex/orx_v14.tf",
+    "models/osiris-rex/nominal-array-frames.tf",
     "kernels/osiris-rex/orx_sclkscet_00093.tsc",
     "kernels/osiris-rex/orx_ocams_v07.ti",
     "kernels/osiris-rex/orx_struct_v04.bsp.gz",
@@ -287,13 +288,13 @@
       "center": "Sun",
       "startTime": "2016-09-09T07:00:00Z",
       "endTime": "2023-09-24T18:00:00Z",
-      "description": "Archived navigation solutions and selected reconstructed pointing windows. The craft becomes a position marker during pointing gaps. Solar-array reconstruction is included for TAG. See the mission guide for product boundaries.",
+      "description": "Archived navigation solutions with separate trails at orbit-determination boundaries. Solution changes can move the marker abruptly. The spacecraft becomes a position marker during pointing gaps. Solar wings use reconstructed articulation during TAG and NASA VTAD’s illustrative wing poses at other epochs with spacecraft attitude.",
       "trajectoryFrame": "J2000",
       "arcs": [
         {
           "center": "Sun",
-          "startTime": "2016-09-09T07:00:00Z",
-          "endTime": "2017-09-23T12:00:00Z",
+          "startTime": 526676468.1825023,
+          "endTime": 527099793.3704753,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -301,13 +302,15 @@
           },
           "trajectoryPlot": {
             "duration": "125d",
-            "fade": 0.4
-          }
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD023 navigation product · may include predicted portions"
         },
         {
           "center": "Sun",
-          "startTime": "2017-09-23T12:00:00Z",
-          "endTime": "2018-03-01T00:00:00Z",
+          "startTime": 527099793.37047535,
+          "endTime": 558977548.7236786,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -315,13 +318,15 @@
           },
           "trajectoryPlot": {
             "duration": "125d",
-            "fade": 0.4
-          }
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD023 navigation product · may include predicted portions"
         },
         {
           "center": "Sun",
-          "startTime": "2018-03-01T00:00:00Z",
-          "endTime": "2018-08-01T00:00:00Z",
+          "startTime": 558977548.7236787,
+          "endTime": 559440069.1823771,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -329,13 +334,15 @@
           },
           "trajectoryPlot": {
             "duration": "125d",
-            "fade": 0.4
-          }
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD023 navigation product · may include predicted portions"
         },
         {
           "center": "Sun",
-          "startTime": "2018-08-01T00:00:00Z",
-          "endTime": "2018-12-03T00:00:00Z",
+          "startTime": 559440069.1823772,
+          "endTime": 559765662.5967242,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -343,13 +350,79 @@
           },
           "trajectoryPlot": {
             "duration": "125d",
-            "fade": 0.4
-          }
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD031 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 559765662.5967243,
+          "endTime": 573134469.1853783,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD031 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 573134469.1853784,
+          "endTime": 586353669.1832767,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD044 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 586353669.1832768,
+          "endTime": 592219818.0053446,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD077 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 592219818.0053447,
+          "endTime": 597067269.1831223,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD077 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2018-12-03T00:00:00Z",
-          "endTime": "2019-01-01T00:00:00Z",
+          "startTime": 597067269.1831224,
+          "endTime": 599572869.1839147,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -358,12 +431,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD077 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-01-01T00:00:00Z",
-          "endTime": "2019-03-01T00:00:00Z",
+          "startTime": 599572869.1839148,
+          "endTime": 604670469.1853741,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -372,12 +446,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD099 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-03-01T00:00:00Z",
-          "endTime": "2019-04-01T00:00:00Z",
+          "startTime": 604670469.1853743,
+          "endTime": 607348869.1856543,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -386,12 +461,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD125 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-04-01T00:00:00Z",
-          "endTime": "2019-05-12T00:00:00Z",
+          "startTime": 607348869.1856544,
+          "endTime": 610891269.1853235,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -400,12 +476,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD137 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-05-12T00:00:00Z",
-          "endTime": "2019-06-13T00:00:00Z",
+          "startTime": 610891269.1853236,
+          "endTime": 613656069.1846175,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -414,12 +491,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD148 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-06-13T00:00:00Z",
-          "endTime": "2019-08-10T00:00:00Z",
+          "startTime": 613656069.1846176,
+          "endTime": 618235200.0,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -428,12 +506,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD170 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-08-10T00:00:00Z",
-          "endTime": "2019-09-20T00:00:00Z",
+          "startTime": 618235200.0000001,
+          "endTime": 618667269.1830645,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -442,12 +521,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD170 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-09-20T00:00:00Z",
-          "endTime": "2019-10-16T00:00:00Z",
+          "startTime": 618667269.1830646,
+          "endTime": 622209669.1824039,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -456,12 +536,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD187 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-10-16T00:00:00Z",
-          "endTime": "2019-11-01T00:00:00Z",
+          "startTime": 622209669.182404,
+          "endTime": 624456069.1823682,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -470,12 +551,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD191 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2019-11-01T00:00:00Z",
-          "endTime": "2020-01-27T00:00:00Z",
+          "startTime": 624456069.1823683,
+          "endTime": 625824000.0,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -484,12 +566,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD198 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-01-27T00:00:00Z",
-          "endTime": "2020-03-16T00:00:00Z",
+          "startTime": 625824000.0000001,
+          "endTime": 625838469.182509,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -498,12 +581,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD198 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-03-16T00:00:00Z",
-          "endTime": "2020-04-14T23:00:00Z",
+          "startTime": 625838469.1825091,
+          "endTime": 633355269.1846429,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -512,12 +596,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD223 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-04-14T23:00:00Z",
-          "endTime": "2020-05-01T00:00:00Z",
+          "startTime": 633355269.184643,
+          "endTime": 637588869.1855727,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -526,12 +611,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD232 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-05-01T00:00:00Z",
-          "endTime": "2020-06-17T00:00:00Z",
+          "startTime": 637588869.1855729,
+          "endTime": 640177269.1856252,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -540,12 +626,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD239 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-06-17T00:00:00Z",
-          "endTime": "2020-07-10T00:00:00Z",
+          "startTime": 640177269.1856253,
+          "endTime": 641563269.1854768,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -554,12 +641,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD248 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-07-10T00:00:00Z",
-          "endTime": "2020-08-12T00:00:00Z",
+          "startTime": 641563269.1854769,
+          "endTime": 645624069.1844922,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -568,12 +656,13 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD263 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-08-12T00:00:00Z",
-          "endTime": "2020-08-28T00:00:00Z",
+          "startTime": 645624069.1844923,
+          "endTime": 647611269.1838553,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -582,12 +671,58 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD269 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-08-28T00:00:00Z",
-          "endTime": "2020-10-20T21:49:49.421Z",
+          "startTime": 647611269.1838554,
+          "endTime": 650462469.1830019,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD276 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 650462469.183002,
+          "endTime": 651844869.1826832,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD280 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 651844869.1826833,
+          "endTime": 656486469.1824025,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD294 TAG contact reconstruction"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 656486469.1824026,
+          "endTime": 656502658.6034039,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -598,12 +733,13 @@
             "fade": 0.4,
             "frame": "IAU_BENNU",
             "sampleInterval": 20
-          }
+          },
+          "description": "NAIF OD294 TAG contact reconstruction"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-10-20T21:49:49.421Z",
-          "endTime": "2020-10-20T21:51:03.900Z",
+          "startTime": 656502658.603404,
+          "endTime": 656502733.0824039,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -614,12 +750,13 @@
             "fade": 0.4,
             "frame": "IAU_BENNU",
             "sampleInterval": 2
-          }
+          },
+          "description": "NAIF OD294 TAG contact reconstruction"
         },
         {
           "center": "Bennu",
-          "startTime": "2020-10-20T21:51:03.900Z",
-          "endTime": "2021-01-15T00:00:00Z",
+          "startTime": 656502733.082404,
+          "endTime": 656506869.1824043,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -630,12 +767,13 @@
             "fade": 0.4,
             "frame": "IAU_BENNU",
             "sampleInterval": 2
-          }
+          },
+          "description": "NAIF OD297 navigation product · may include predicted portions"
         },
         {
           "center": "Bennu",
-          "startTime": "2021-01-15T00:00:00Z",
-          "endTime": "2021-05-10T20:23:00Z",
+          "startTime": 656506869.1824044,
+          "endTime": 663940869.184332,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -644,12 +782,58 @@
           "trajectoryPlot": {
             "duration": "4h",
             "fade": 0.4
-          }
+          },
+          "description": "NAIF OD297 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 663940869.1843321,
+          "endTime": 671112000.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 671112000.0000001,
+          "endTime": 672494400.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 672494400.0000001,
+          "endTime": 673950249.1853348,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF 2023 merged navigation solution"
         },
         {
           "center": "Sun",
-          "startTime": "2021-05-10T20:23:00Z",
-          "endTime": "2023-08-09T00:00:00Z",
+          "startTime": 673950249.1853349,
+          "endTime": 688996800.0,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -657,13 +841,15 @@
           },
           "trajectoryPlot": {
             "duration": "125d",
-            "fade": 0.4
-          }
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
         },
         {
           "center": "Sun",
-          "startTime": "2023-08-09T00:00:00Z",
-          "endTime": "2023-09-20T01:27:04Z",
+          "startTime": 688996800.0000001,
+          "endTime": 702043200.0,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -671,13 +857,127 @@
           },
           "trajectoryPlot": {
             "duration": "125d",
-            "fade": 0.4
-          }
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 702043200.0000001,
+          "endTime": 710856000.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 710856000.0000001,
+          "endTime": 717076800.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 717076800.0000001,
+          "endTime": 727185600.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 727185600.0000001,
+          "endTime": 744811200.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 744811200.0000001,
+          "endTime": 744811269.1830888,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 744811269.1830889,
+          "endTime": 748445292.2237872,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD383a Earth-return reconstruction"
+        },
+        {
+          "center": "Sun",
+          "startTime": 748445292.2237873,
+          "endTime": 748445293.1824038,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD383a Earth-return reconstruction"
         },
         {
           "center": "Earth",
-          "startTime": "2023-09-20T01:27:04Z",
-          "endTime": "2023-09-24T18:00:00Z",
+          "startTime": 748445293.1824039,
+          "endTime": 748850469.1823733,
           "trajectory": {
             "type": "Spice",
             "target": "-64",
@@ -685,14 +985,62 @@
           },
           "trajectoryPlot": {
             "duration": "24h",
-            "fade": 0.4
-          }
+            "fade": 0.4,
+            "cacheToleranceKm": 0.05
+          },
+          "description": "NAIF OD383a Earth-return reconstruction"
         }
       ],
       "rotationModel": {
         "type": "Spice",
         "bodyFrame": "ORX_SPACECRAFT",
-        "inertialFrame": "J2000"
+        "inertialFrame": "J2000",
+        "coverage": [
+          {
+            "start": "2016-09-09T06:55:00Z",
+            "end": "2016-09-09T07:30:00Z"
+          },
+          {
+            "start": "2017-09-22T16:40:00Z",
+            "end": "2017-09-22T17:20:00Z"
+          },
+          {
+            "start": "2018-12-03T16:45:00Z",
+            "end": "2018-12-03T17:30:00Z"
+          },
+          {
+            "start": "2019-03-01T11:30:00Z",
+            "end": "2019-03-01T12:30:00Z"
+          },
+          {
+            "start": "2019-08-12T11:30:00Z",
+            "end": "2019-08-12T12:30:00Z"
+          },
+          {
+            "start": "2019-12-12T11:30:00Z",
+            "end": "2019-12-12T12:30:00Z"
+          },
+          {
+            "start": "2020-03-03T00:00:00Z",
+            "end": "2020-03-04T00:00:00Z"
+          },
+          {
+            "start": "2020-10-20T17:20:00Z",
+            "end": "2020-10-20T23:00:00Z"
+          },
+          {
+            "start": "2021-04-07T00:00:00Z",
+            "end": "2021-04-08T00:00:00Z"
+          },
+          {
+            "start": "2021-05-10T20:00:00Z",
+            "end": "2021-05-10T21:00:00Z"
+          },
+          {
+            "start": "2023-09-24T10:30:00Z",
+            "end": "2023-09-24T15:00:00Z"
+          }
+        ]
       },
       "geometry": {
         "type": "TimeSwitched",
@@ -723,8 +1071,6 @@
         {
           "name": "OSIRIS-REx +Y solar array",
           "class": "spacecraft",
-          "startTime": "2020-10-20T17:20:00Z",
-          "endTime": "2020-10-20T23:00:00Z",
           "trajectoryFrame": {
             "type": "BodyFixed",
             "body": "OSIRIS-REx"
@@ -740,7 +1086,14 @@
           "rotationModel": {
             "type": "Spice",
             "bodyFrame": "ORX_SA_PY",
-            "inertialFrame": "J2000"
+            "inertialFrame": "J2000",
+            "coverage": [
+              {
+                "start": "2020-10-20T17:20:00Z",
+                "end": "2020-10-20T23:00:00Z"
+              }
+            ],
+            "fallbackFrame": "ORX_SA_PY_VTAD"
           },
           "geometry": {
             "type": "Mesh",
@@ -752,13 +1105,12 @@
           },
           "trajectoryPlot": {
             "visible": false
-          }
+          },
+          "description": "Solar-wing articulation uses reconstructed NAIF CK during the 2020-10-20 TAG window (17:20–23:00 UTC). At other epochs with spacecraft attitude, the wing uses the fixed illustrative pose from NASA’s VTAD model."
         },
         {
           "name": "OSIRIS-REx −Y solar array",
           "class": "spacecraft",
-          "startTime": "2020-10-20T17:20:00Z",
-          "endTime": "2020-10-20T23:00:00Z",
           "trajectoryFrame": {
             "type": "BodyFixed",
             "body": "OSIRIS-REx"
@@ -774,7 +1126,14 @@
           "rotationModel": {
             "type": "Spice",
             "bodyFrame": "ORX_SA_NY",
-            "inertialFrame": "J2000"
+            "inertialFrame": "J2000",
+            "coverage": [
+              {
+                "start": "2020-10-20T17:20:00Z",
+                "end": "2020-10-20T23:00:00Z"
+              }
+            ],
+            "fallbackFrame": "ORX_SA_NY_VTAD"
           },
           "geometry": {
             "type": "Mesh",
@@ -786,7 +1145,8 @@
           },
           "trajectoryPlot": {
             "visible": false
-          }
+          },
+          "description": "Solar-wing articulation uses reconstructed NAIF CK during the 2020-10-20 TAG window (17:20–23:00 UTC). At other epochs with spacecraft attitude, the wing uses the fixed illustrative pose from NASA’s VTAD model."
         },
         {
           "name": "OCAMS PolyCam",
@@ -971,7 +1331,8 @@
               "Bennu"
             ],
             "primary": true,
-            "shutterEnabled": true
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/samcam-before.webp"
           }
         ],
         "footprintColor": [
@@ -1018,7 +1379,8 @@
               "Bennu"
             ],
             "primary": true,
-            "shutterEnabled": true
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/samcam-during.webp"
           }
         ],
         "footprintColor": [

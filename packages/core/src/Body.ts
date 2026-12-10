@@ -17,6 +17,8 @@ export interface TrajectoryPlotConfig {
   frame?: string;
   /** Maximum initial cache sampling interval in seconds; a rendering policy. */
   sampleInterval?: number;
+  /** Chord deviation in km used to subdivide the display cache. */
+  cacheToleranceKm?: number;
   /** Opt into timeline navigation of sampled composite arcs, using this label. */
   timelineLabel?: string;
   /** Trail duration in seconds */

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the pinned Bennu and Ryugu shape and rotation kernels.
+# Fetch the pinned Bennu and Ryugu surface kernels and Bennu ephemeris.
 # --maps rebuilds display textures (GDAL with WebP support).
 # --references downloads finer models for the geometry comparison.
 # --refinement builds Bennu's Cartesian 3D Tiles and both imagery pyramids.
@@ -24,6 +24,7 @@ fetch_checked() {
 kernels=(
   "orex/orex_spice/spice_kernels/dsk/bennu_g_03250mm_alt_obj_0000n00000_v020.bds"
   "orex/orex_spice/spice_kernels/pck/bennu_v16.tpc"
+  "orex/orex_spice/spice_kernels/spk/bennu_refdrmc_v1.bsp"
   "hyb2/hyb2_spice/spice_kernels/dsk/ryugu_shape_sfm_200k_v20200815.bds"
   "hyb2/hyb2_spice/spice_kernels/pck/ryugu_v10.tpc"
   "hyb2/hyb2_spice/spice_kernels/fk/hyb2_ryugu_v01.tf"
@@ -31,6 +32,7 @@ kernels=(
 hashes=(
   977934cadc959675a9b58e55d6c46e37bce240d2ec13d6cf6c951a427c40be83
   9fe4e1eb2b4bb1336f468909597f31dfd6e00bf5e4887ce47e338f91fd14d0de
+  0d7696d9f6623d1aefb9f9fd1eef4a1151bb4c7e03f3e2181ed293a2895cedb2
   560c41c4c6122b26f3d642aaac83895a1ba211834c3cb444a014ba59fe7bcfde
   5c06e668bbc96fdd1c7a5e027543a5b8f8b70d75bc2dbb5e171b24389d0db10c
   b8ee12d7a1c4f90893a37ce264b5e1e7870b05f23e77fc26efe97bf2275f4662
@@ -39,7 +41,7 @@ for i in "${!kernels[@]}"; do
   kernel="${kernels[i]}"
   name="${kernel##*/}"
   fetch_checked "$BASE/$kernel" "${hashes[i]}" "$CACHE/$name"
-  if [[ "$name" == *.bds ]]; then
+  if [[ "$name" == *.bds || "$name" == *.bsp ]]; then
     gzip -n -6 -c "$CACHE/$name" > "$DEST/$name.gz.part"
     mv "$DEST/$name.gz.part" "$DEST/$name.gz"
   else

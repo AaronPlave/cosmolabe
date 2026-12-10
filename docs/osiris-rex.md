@@ -10,7 +10,7 @@ In the viewer, open **Browse examples → OSIRIS-REx at Bennu**. The scene start
 
 ## Camera exposures and surface change
 
-Open **4 exposures** on the timeline. Select an exposure to seek to its archived acquisition time and inspect the computed field of view and surface intersection. The links open the original PDS4 labels, which identify the calibrated FITS files. The supplied pointing and shape define the displayed footprints. Calibration, focus-dependent optics, spacecraft occlusion, and moving dust can affect what the camera actually saw.
+Open **4 exposures** on the timeline. Select an exposure to seek to its archived acquisition time and inspect the computed field of view and surface intersection. Each SamCam exposure also opens its calibrated preview in **Body Info**. The links below open the original PDS4 labels, which identify the calibrated FITS files. The supplied pointing and shape define the displayed footprints. Calibration, focus-dependent optics, spacecraft occlusion, and moving dust can affect what the camera actually saw.
 
 | Exposure | UTC acquisition |
 | --- | --- |
@@ -21,7 +21,7 @@ Open **4 exposures** on the timeline. Select an exposure to seek to its archived
 
 | SamCam 0.57 s before reported contact | SamCam 6.74 s after reported contact |
 | --- | --- |
-| ![TAGSAM head positioned above rocks and regolith](img/osiris-rex/samcam-before.webp) | ![TAGSAM among dust and moving regolith during sampling](img/osiris-rex/samcam-during.webp) |
+| ![TAGSAM head positioned above rocks and regolith](../apps/viewer/test-catalogs/images/osiris-rex/samcam-before.webp) | ![TAGSAM among dust and moving regolith during sampling](../apps/viewer/test-catalogs/images/osiris-rex/samcam-during.webp) |
 
 NASA/Goddard/University of Arizona. Both previews use the same display stretch on calibrated radiance. They preserve the camera's archived display orientation.
 
@@ -29,6 +29,6 @@ NASA's paired PolyCam views show Nightingale on March 7, 2019 and April 7, 2021.
 
 ## Coverage and interpretation
 
-- The navigation data are curated from NAIF orbit determination products. The archive contains reconstructed arcs and predicted portions of historical solutions. Joins between those solutions can be discontinuous. The compact viewer kernels preserve those boundaries. [Source audit and coverage](validation/osiris-rex/README.md#navigation-and-pointing)
-- The spacecraft model uses reconstructed pointing around named mission chapters. During uncovered pointing intervals the spacecraft shows a position marker. Both solar arrays articulate from archived telemetry during TAG. The mission-frame attachments use the scaled NASA model's hinge locations. SamCam shows the actual sampling mechanism during TAG. The public FK defines TAGSAM joints, and the audited archive supplies no corresponding joint CK at TAG.
+- The navigation data are curated from NAIF orbit determination products. Body Info identifies the active source, including mixed navigation products that may contain predictions. Separate trail segments preserve discontinuities at joins. [Source audit and coverage](validation/osiris-rex/README.md#navigation-and-pointing)
+- The spacecraft model uses reconstructed pointing around named mission chapters. During uncovered pointing intervals the spacecraft shows a position marker. Both solar arrays articulate from archived telemetry during TAG and use the NASA VTAD illustration's fixed poses in other pointing windows. The mission-frame attachments use the scaled model's hinge locations. The actual sampling mechanism is visible in the SamCam captures. The [source audit](validation/osiris-rex/README.md#model-archived-images-and-usage) describes the nominal engineering pose and the available geometry.
 - The capsule has an independent reconstructed trajectory from the release epoch through the published entry/descent/landing window. Its position marker is available for selection and tracking. The furnished sources provide no independent capsule attitude or parachute deployment geometry.

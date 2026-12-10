@@ -93,6 +93,11 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
       case 'Mesh':
         fix(node, 'source');
         break;
+      case 'Observations':
+        if (Array.isArray(node.groups)) {
+          for (const group of node.groups) if (isObj(group)) fix(group, 'previewImage');
+        }
+        break;
       case 'Dsk':
         fix(node, 'source');
         fix(node, 'kernel');

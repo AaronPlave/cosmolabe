@@ -2,7 +2,7 @@
   import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
-  import type { StateAvailability } from '@cosmolabe/core';
+  import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
@@ -12,8 +12,19 @@
     void vs.frameTick;
     return vs.selectedObservation ? getRenderer()?.getObservationCoverageStatus(vs.selectedObservation) : null;
   });
+  const observationPreview = $derived.by(() => {
+    const url = vs.selectedObservation?.exposure?.previewImage;
+    return url && /^https?:\/\//i.test(url) ? url : undefined;
+  });
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
+  const arcDescription = $derived.by(() => {
+    const et = vs.et;
+    const body = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body : undefined;
+    if (!(body?.trajectory instanceof CompositeTrajectory)) return undefined;
+    const arc = body.trajectory.arcAt(et);
+    return et >= arc.startTime && et <= arc.endTime ? arc.description : undefined;
+  });
   let surfaceProvenance = $derived.by(() => {
     void vs.frameTick;
     const et = vs.et, name = vs.selectedBodyName, u = getUniverse(), r = getRenderer();
@@ -292,6 +303,9 @@
     {#if description}
       <p class="text-xs text-text-muted mb-3">{description}</p>
     {/if}
+    {#if arcDescription}
+      <div class="ui-data-row"><span class="ui-label">Trajectory source</span><span class="ui-readout">{arcDescription}</span></div>
+    {/if}
 
     {#if vs.selectedObservation}
       {@const observation = vs.selectedObservation}
@@ -313,6 +327,12 @@
         </div>
         {#if observation.exposure.recordId}
           <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout">{observation.exposure.recordId}</span></div>
+        {/if}
+        {#if observationPreview}
+          <a class="mt-2 block text-xs text-text-muted underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
+            <img class="mb-1 w-full rounded" src={observationPreview} alt={observation.name} />
+            Open archive image preview
+          </a>
         {/if}
       {/if}
     {:else}

@@ -103,6 +103,12 @@ a `trajectoryFrame` and a `trajectory`, and may carry its own
 **`rotationModel`**: the attitude model while that arc is active. An arc
 without one uses the item's `rotationModel`.
 
+An arc's optional `description` identifies the active source in Body Info.
+`trajectoryPlot.cacheToleranceKm` gives the adaptive display cache's chord
+deviation threshold, currently used for composite trails. It affects trail
+sampling only. Use separate arc bounds when adjacent source solutions can
+jump. An outgoing arc's last sample should belong to its own source.
+
 A lander that rides its mothership until separation is the case this is for:
 
 ```json
@@ -179,7 +185,13 @@ Picked by `rotationModel.type`:
 | `Fixed` | A constant orientation. Fields: `quaternion: [w, x, y, z]`, or `inclination`, `ascendingNode`, `meridianAngle`; optional `inertialFrame` |
 | `FixedEuler` | A constant orientation given as Euler angles. Fields: `sequence: "XYZ"`, `angles: [a, b, c]` (degrees); optional `inertialFrame` |
 | `Interpolated` | Tabulated quaternions, SLERP-interpolated. Fields: `source` (a `.q` file) or inline `records: [{ "et": …, "q": [w, x, y, z] }, …]`; optional `inertialFrame` |
-| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default: the item's `trajectoryFrame`), `fallbackFrame` (fixed fallback during CK gaps) |
+| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default is the item's `trajectoryFrame`), optional `coverage` and `fallbackFrame` |
+
+A `Spice` rotation can declare inclusive `coverage` windows as
+`[{ "start": epoch, "end": epoch }]`. Outside those windows it reports
+pointing unavailable or uses the declared `fallbackFrame`. Within a
+declared window, SPICE failures retain their diagnostics. Catalogs without
+declared coverage can use `fallbackFrame` for a SPICE-reported missing CK link.
 | `Nadir` | Spacecraft pointed at a target body's nadir vector. Fields: `target`, `center`, optional `inertialFrame` |
 | `SurfaceUp` | A surface vehicle whose +X axis follows local up on its parent. No fields |
 
@@ -431,6 +443,11 @@ Supplied longitude and latitude polygons, including holes, use the target's cata
 `footprintOpacity` and `fillInObservations` retain their authored meanings. The viewer's **Display** controls can hide coverage, multiply its opacity, or retain earlier coverage. The main view draws footprints on the analytical overlay layer. Instrument cameras show their independent scene imagery. Observation scenes default to **Auto** frustums when there is no saved visibility preference. An optional `recordId` on a group identifies a single exposure. `exposureTime` specifies its geometry epoch inside the group and defaults to the midpoint. The group's `intendedTarget` and `archiveTarget` preserve the archive description and target name. `geometryReferences` lists reference bodies from archive geometry tables. Those records can nominate surface bodies for intersection at the exposure epoch. Multiple surface components share one timeline mark, and the component marked `primary` opens from that mark regardless of camera tracking. Selecting a Cassini campaign span frames its full time window and opens the primary component of its earliest exposure.
 
 For ellipsoids, the sampled contour follows the FOV edge and the acquisition-time limb, including an off-axis disk wholly inside the FOV. Each contour vertex is a SPICE surface intercept. Contours are sampled, so extremely small near-tangent overlaps can be unresolved. When a swath crosses a clipped contour, the viewer draws the individual footprints because their boundaries have no ray-for-ray correspondence. DSK limb closure and terrain or foreground-body occultation within the acquisition FOV are outside this coverage model. Reference-surface coverage can be occluded by displaced terrain above it or appear above depressions. At very shallow angles the faceted display globe and the reference ellipsoid can have different silhouettes. [Continuous clipped swath follow-up](https://github.com/AaronPlave/cosmolabe/issues/409)
+
+A recorded group can include `previewImage`, an HTTP(S) browse-image URL or a
+path relative to a URL-loaded catalog. Selecting that exposure on the
+timeline opens its preview in Body Info. The preview is a separate archive
+image and has no effect on geometry.
 
 **Cassini at Saturn** in the public Examples browser opens the observation replay on Titan at 09:45:24.608 UTC on July 2, 2004 (NAC exposure `co-iss-n1467454230`). Expand the timeline using the exposure count. Select **ISS_000TI_SPOLEB001_PRIME** to frame the south-pole campaign, then select individual exposures to inspect their coverage and open Instrument View for the reconstructed pointing. Use **Iapetus · ISS NAC exposure** for an off-axis full-disk acquisition or **Saturn · SOI ring scan** for the archived scan and the view of Saturn and its rings. The footprint solver tests solid reference bodies. Ring intersections and ring-surface coverage are unsupported. The original `?catalog=test-catalogs/cassini-soi` link still opens the base tour.
 

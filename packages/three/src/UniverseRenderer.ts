@@ -5191,6 +5191,7 @@ export class UniverseRenderer {
             const t0 = performance.now();
             const cache = TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
               maxPoints: 100_000,
+              deviationThreshold: plotCfg.cacheToleranceKm,
               ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
               coverageWindows: [{ start: trajStart, end: trajEnd }],
             });

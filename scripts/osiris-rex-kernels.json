@@ -50,7 +50,6 @@
     "fk/orx_v14.tf",
     "sclk/orx_sclkscet_00093.tsc",
     "ik/orx_ocams_v07.ti",
-    "spk/bennu_refdrmc_v1.bsp",
     "spk/orx_struct_v04.bsp",
     "ck/orx_struct_polycam_v01.bc",
     "ck/orx_struct_mapcam_v01.bc",

@@ -107,17 +107,18 @@ interface SensorSource {
  * than retried every frame. `cursor` is the next sample to compute: it only
  * moves forward, so the per-frame budget is always spent on new samples.
  */
-export interface ObservationExposure extends Pick<ObservationGroup, 'recordId' | 'intendedTarget' | 'archiveTarget' | 'geometryReferences' | 'shutterEnabled'> {
+export interface ObservationExposure extends Pick<ObservationGroup, 'recordId' | 'previewImage' | 'intendedTarget' | 'archiveTarget' | 'geometryReferences' | 'shutterEnabled'> {
   groupIndex: number;
   sampleIndex: number;
   et: number;
 }
 
 export function observationExposure(group: ObservationGroup, groupIndex: number, sampleIndex = 0, et?: number): ObservationExposure {
-  const { recordId, intendedTarget, archiveTarget, geometryReferences, shutterEnabled } = group;
+  const { recordId, previewImage, intendedTarget, archiveTarget, geometryReferences, shutterEnabled } = group;
   return {
     groupIndex, sampleIndex, et: et ?? group.exposureEt ?? group.startEt + (group.endEt - group.startEt) / 2,
     ...(recordId === undefined ? {} : { recordId }),
+    ...(previewImage === undefined ? {} : { previewImage }),
     ...(intendedTarget === undefined ? {} : { intendedTarget }),
     ...(archiveTarget === undefined ? {} : { archiveTarget }),
     ...(geometryReferences === undefined ? {} : { geometryReferences }),

@@ -1478,6 +1478,9 @@ export class BodyMesh extends THREE.Object3D {
     try {
       const q = this.body.rotationAt(et);
       const rotation = this.body.rotation;
+      if (!q && this.body.geometryData?.requireAttitude === true) {
+        throw new Error('No rotation model is available for this geometry');
+      }
       if (q && rotation) {
         const target = this.modelContainer ?? this.mesh;
         // Compose the body→world orientation in core so position (Universe)
@@ -1501,11 +1504,12 @@ export class BodyMesh extends THREE.Object3D {
       if (!this.attitudeAvailable && this.axesHelper) this.axesHelper.visible = this.axesVisible;
       this.attitudeAvailable = true;
     } catch (err) {
+      const expected = err instanceof StateUnavailableError && err.availability.reason !== 'error';
       if (err instanceof StateUnavailableError || this.body.geometryData?.requireAttitude === true) {
         // Keep the position marker while the model's attitude is unavailable.
         this.attitudeAvailable = false;
         if (this.axesHelper) this.axesHelper.visible = false;
-        return;
+        if (expected) return;
       }
       // Explicit lunar orientation cannot use a stale or identity attitude.
       if (this.body.rotation?.bodyFixedFrame?.startsWith('MOON_')) this.visible = false;

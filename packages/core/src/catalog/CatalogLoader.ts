@@ -114,6 +114,7 @@ export interface CatalogJson {
 export interface TrajectoryPlotSpec {
   frame?: string;
   sampleInterval?: string;
+  cacheToleranceKm?: number;
   timelineLabel?: string;
   duration?: string;
   lead?: string;
@@ -154,6 +155,7 @@ export interface CatalogItem {
 }
 
 export interface ArcSpec {
+  description?: string;
   center?: string;
   trajectoryFrame?: string | TrajectoryFrameSpec;
   trajectory: TrajectorySpec;
@@ -294,6 +296,8 @@ export interface RotationModelSpec {
   inertialFrame?: string;
   /** Spice rotation: frame to use where `bodyFrame` has no data (a CK gap), e.g. an articulated part's zero frame. */
   fallbackFrame?: string;
+  /** Inclusive CK coverage, using catalog epochs. */
+  coverage?: { start: string | number; end: string | number }[];
   /** For Nadir type: SPICE target name (e.g. "LRO", "-85") */
   target?: string;
   /** For Nadir type: SPICE center body name (e.g. "MOON") */
@@ -1084,6 +1088,7 @@ export class CatalogLoader {
         showLine: arc.showLine,
         numKeySamples: arc.numKeySamples,
         plot: arc.trajectoryPlot ? this.parseTrajectoryPlot(arc.trajectoryPlot) : undefined,
+        description: arc.description,
       };
     });
 
@@ -1462,7 +1467,7 @@ export class CatalogLoader {
         return undefined;
       }
 
-      case 'Spice':
+      case 'Spice': {
         if (!this.spice) {
           const target = spec.bodyFrame ?? bodyFixedFrameName(item.name);
           if (!/^(MOON_ME|MOON_PA)(_|$)/i.test(target)) return undefined;
@@ -1471,12 +1476,22 @@ export class CatalogLoader {
             rotationAt: () => { throw new Error(`Orientation unavailable for ${item.name}: SPICE is required`); },
           };
         }
+        const coverage = spec.coverage?.map(({ start, end }) => {
+          const a = this.tryParseEpochValue(start);
+          const b = this.tryParseEpochValue(end);
+          if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b) || b < a) {
+            throw new Error(`Invalid pointing coverage for "${item.name}": ${start} through ${end}`);
+          }
+          return { start: a, end: b };
+        });
         return new SpiceRotation(
           this.spice,
           spec.bodyFrame ?? bodyFixedFrameName(item.name),
           this.spiceFrame(spec.inertialFrame ?? frameName(item.trajectoryFrame), item.center),
           spec.fallbackFrame,
+          coverage,
         );
+      }
 
       case 'Nadir': {
         const target = spec.target ?? item.name;
@@ -1723,6 +1738,11 @@ export class CatalogLoader {
       const interval = parseValueWithUnit(spec.sampleInterval, 0);
       if (!(interval > 0) || !Number.isFinite(interval)) throw new Error('trajectoryPlot.sampleInterval must be finite and positive');
       config.sampleInterval = interval;
+    }
+    if (spec.cacheToleranceKm != null) {
+      const tolerance = spec.cacheToleranceKm;
+      if (!(tolerance > 0) || !Number.isFinite(tolerance)) throw new Error('trajectoryPlot.cacheToleranceKm must be finite and positive');
+      config.cacheToleranceKm = tolerance;
     }
     if (spec.duration != null) config.duration = parseValueWithUnit(spec.duration, 0);
     if (spec.lead != null) config.lead = parseValueWithUnit(spec.lead, 0);

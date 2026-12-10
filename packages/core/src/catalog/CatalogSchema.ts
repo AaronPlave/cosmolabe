@@ -77,13 +77,13 @@ const VIEWPOINT_KEYS = keys(...VIEWPOINT_FIELDS);
 const SKIPPED_ITEM_TYPES = new Set(['Visualizer', 'FeatureLabels']);
 
 const ARC_KEYS = keys(
-  'center', 'trajectoryFrame', 'trajectory', 'rotationModel', 'trajectoryPlot',
+  'description', 'center', 'trajectoryFrame', 'trajectory', 'rotationModel', 'trajectoryPlot',
   'startTime', 'endTime', 'showLine', 'numKeySamples',
 );
 
 const TRAJECTORY_PLOT_KEYS = keys(
   'duration', 'lead', 'fade', 'color', 'opacity', 'visible', 'sampleCount',
-  'frame', 'sampleInterval', 'timelineLabel',
+  'frame', 'sampleInterval', 'cacheToleranceKm', 'timelineLabel',
 );
 
 const LABEL_KEYS = keys('color', 'visible');
@@ -142,7 +142,7 @@ const ROTATION_KEYS: Record<string, KeySet> = {
   Fixed: keys('type', 'quaternion', 'inclination', 'ascendingNode', 'meridianAngle', 'inertialFrame', 'bodyFixedFrame'),
   FixedEuler: keys('type', 'sequence', 'angles', 'inertialFrame'),
   Interpolated: keys('type', 'source', 'records', 'inertialFrame'),
-  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame'),
+  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame', 'coverage'),
   Nadir: keys('type', 'target', 'center', 'inertialFrame'),
   SurfaceUp: keys('type'),
 };
