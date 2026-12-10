@@ -98,7 +98,7 @@ try {
       const body = {
         body: { name, geometryType }, visible: true, position: new THREE.Vector3(), rotation: new THREE.Quaternion(), bodyFixedFrame: frame,
         mesh: geometryType === 'Globe' ? mesh : new THREE.Object3D(), terrainTileGroup: null, modelContainer: geometryType === 'Globe' ? null : group,
-        getDskMeshes: () => [], getSurfaceOverlays: () => [],
+        getDskMeshes: () => [], getDskDepthMeshes: () => [], getSurfaceOverlays: () => [],
         bodyToWorldQuaternion(out) { return out.copy(this.rotation); },
         place(position, rotation) {
           this.position.copy(position); this.rotation.copy(rotation);

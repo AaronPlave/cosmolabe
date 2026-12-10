@@ -1,0 +1,40 @@
+{
+  "name": "Bennu observation images",
+  "description": "Observation images draped on Bennu's streamed OLA v21 surface (#150). Bennu, its DSK, streamed tiles and imagery come from the normal Solar System definition. The checkerboard record is a deterministic simulated acquisition used as a registration regression; it is not a real image.",
+  "version": "1.0",
+  "require": ["base/near-earth-asteroids.json"],
+  "defaultTime": "2019-04-25T12:00:00Z",
+  "items": [
+    {
+      "name": "Simulated camera → Bennu",
+      "startTime": "2019-04-25T11:30:00Z",
+      "endTime": "2019-04-25T12:30:00Z",
+      "center": "Bennu",
+      "trajectoryFrame": { "type": "BodyFixed", "body": "Bennu" },
+      "bodyFrame": { "type": "BodyFixed", "body": "Bennu" },
+      "label": { "visible": false },
+      "geometry": {
+        "type": "Observations",
+        "coverage": { "kind": "disk", "subObsLatLon": [0, 0], "distanceKm": 0.8 },
+        "groups": [
+          {
+            "startTime": "2019-04-25T11:59:00Z",
+            "endTime": "2019-04-25T12:01:00Z",
+            "recordId": "sim-bennu-checker",
+            "image": {
+              "url": "observations/phoebe-simulated-checker.png",
+              "productId": "bennu-simulated-checker",
+              "camera": {
+                "widthPx": 512, "heightPx": 512, "focalLengthPx": [700, 700], "principalPointPx": [256, 256],
+                "calibrationSource": "synthetic pinhole (test fixture)"
+              },
+              "acquisition": { "source": "explicit", "positionKm": [0.8, 0, 0], "cameraToTarget": [0.5, -0.5, -0.5, 0.5] },
+              "provenance": "simulated",
+              "credit": "Synthetic 64 px checkerboard (test fixture)"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

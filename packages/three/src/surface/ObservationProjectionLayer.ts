@@ -65,7 +65,11 @@ export interface ProjectionSurfaceBody {
   readonly mesh: THREE.Object3D;
   readonly terrainTileGroup: THREE.Object3D | null;
   readonly modelContainer: THREE.Object3D | null;
-  getDskMeshes(): THREE.Mesh[];
+  /**
+   * Selected visual DSK geometry (streamed tiles, their committed fallback, or the visual proxy),
+   * or the authoritative plates when nothing finer is resident. Proxy meshes carry `userData.dskProxy`.
+   */
+  getDskDepthMeshes(): THREE.Mesh[];
   getSurfaceOverlays(): readonly ProjectionSiteOverlay[];
 }
 
@@ -97,6 +101,12 @@ export interface ProjectionSpec {
 export type ProjectionDisplay =
   | 'drawn' | 'hidden' | 'outside-display-window' | 'not-ready' | 'no-target-body'
   | 'frame-mismatch' | 'missing-surface' | 'outside-view' | 'draw-budget'
+  /**
+   * Not drawn: the only resident surface is a coarse visual placeholder (e.g. a deferred DSK's
+   * simplified proxy), not geometry an acquisition can be registered against. Draws once a streamed
+   * cut or the DSK itself is resident.
+   */
+  | 'placeholder-surface'
   /** In view, but its occlusion map is out of date and waits for the per-frame render budget. */
   | 'occlusion-pending'
   /**
@@ -105,7 +115,8 @@ export type ProjectionDisplay =
    */
   | 'unsupported-surface';
 
-export type ProjectionSurfaceKind = 'globe' | 'terrain' | 'dsk' | 'mesh';
+/** `dsk-proxy`: only a deferred DSK's visual placeholder is resident; nothing is drawn on it. */
+export type ProjectionSurfaceKind = 'globe' | 'terrain' | 'dsk' | 'dsk-proxy' | 'mesh';
 
 export interface ObservationProjectionStatus {
   readonly id: string;
@@ -126,8 +137,8 @@ export interface ObservationProjectionStatus {
   readonly displayWindow: { readonly startEt?: number; readonly endEt?: number };
   readonly surface: ProjectionSurfaceKind | null;
   /**
-   * `resident-geometry`: occlusion uses the streamed surface meshes resident
-   * when the map was drawn (off-screen occluders may be coarse or absent).
+   * `resident-geometry`: occlusion uses the streamed surface meshes (terrain tiles, site overlays or
+   * a DSK's streamed visual cut) resident when the map was drawn (off-screen occluders may be coarse or absent).
    * `unsupported`: more site overlays in the acquisition view than the
    * composite map handles; nothing is drawn (`display: unsupported-surface`).
    */
@@ -402,7 +413,10 @@ function attributeVersion(attribute: THREE.BufferAttribute | THREE.InterleavedBu
 }
 
 function isDrawable(mesh: THREE.Mesh): boolean {
-  return !!mesh.isMesh && mesh.geometry instanceof THREE.BufferGeometry && !!mesh.geometry.getAttribute('position');
+  if (!mesh.isMesh || !(mesh.geometry instanceof THREE.BufferGeometry) || !mesh.geometry.getAttribute('position')) return false;
+  // A surface whose material is hidden is not the displayed surface (e.g. the coarse DSK under streamed tiles).
+  const material = mesh.material;
+  return Array.isArray(material) ? material.some(m => m.visible) : material.visible;
 }
 
 /** Everything in a source mesh's material that moves its displaced surface, including the map's UV transform. */
@@ -714,7 +728,9 @@ export class ObservationProjectionLayer {
       if (terrain) roots.push({ object: terrain, groundOnly: true });
       return { roots, kind: tiles ? 'terrain' : 'globe' };
     }
-    const dsk = bm.getDskMeshes();
+    // The same selected visual cut the renderer draws and shadows; physical queries stay on getDskMeshes.
+    const dsk = bm.getDskDepthMeshes();
+    if (dsk.some(mesh => mesh.userData.dskProxy)) return { roots: [], kind: 'dsk-proxy' };
     if (dsk.length) return { roots: dsk.map(object => ({ object, groundOnly: false })), kind: 'dsk' };
     return { roots: bm.modelContainer ? [{ object: bm.modelContainer, groundOnly: false }] : [], kind: bm.modelContainer ? 'mesh' : null };
   }
@@ -802,6 +818,7 @@ export class ObservationProjectionLayer {
     const { roots, kind } = this.surfaceRoots(bm);
     const draws = this.collect(roots, toBody);
     for (const item of items) item.lastSurface = kind;
+    if (kind === 'dsk-proxy') { for (const item of items) item.lastDisplay = 'placeholder-surface'; return []; }
     if (!draws.length) { for (const item of items) item.lastDisplay = 'missing-surface'; return []; }
     const allSites = this.siteOccluders(bm, rotation);
 
@@ -828,7 +845,9 @@ export class ObservationProjectionLayer {
         .sort().join('|') + '#' + siteKey;
       plans.push({
         item, anchor, inView, occluders, sites: sites.map(s => s.site), key,
-        occlusion: kind === 'terrain' || sites.length ? 'resident-geometry' : 'depth-map',
+        // Streamed DSK tiles (not the authoritative plates) are a camera-dependent cut, like terrain.
+        occlusion: kind === 'terrain' || sites.length || (kind === 'dsk' && occluders.some(o => !o.proxy.source.userData.dskSurface))
+          ? 'resident-geometry' : 'depth-map',
       });
     }
     return plans;
