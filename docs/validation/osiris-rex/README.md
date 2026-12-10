@@ -72,3 +72,12 @@ JavaScript heap. The two mission reloads reported 268 and 269 MB. The
 full-flow test showed higher transient heap after camera, terrain and
 instrument work. The heap figures exclude GPU allocations and native browser
 memory.
+
+The production bundle was also exercised using the Pages origin with its
+application files served from a local fixture and the kernel and Bennu
+assets requested from the real data host. Scene-ready took 8.45 s and the
+refined image arrived by 8.66 s. The public Solar System and mission catalogs
+loaded again in the same page. At Bennu's two shared ephemeris joins, the
+marker moved 47.9 m and 49.4 m over a 2 ms interval, consistent with the
+heliocentric speed. The exact epoch used the reference SPK at each end, and
+the three trails stayed separate.

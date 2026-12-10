@@ -116,16 +116,27 @@ try {
       last = now;
     }
     frames.sort((a, b) => a - b);
-    const missionResources = new Map(performance.getEntriesByType('resource')
+    const resources = performance.getEntriesByType('resource');
+    const missionResources = new Map(resources
       .filter(entry => /\/(?:kernels\/osiris-rex|models\/osiris-rex)/.test(entry.name))
       .map(entry => [entry.name, entry.encodedBodySize]));
+    const transferWindow = pattern => {
+      const entries = resources.filter(entry => pattern.test(entry.name));
+      return entries.length ? Math.max(...entries.map(entry => entry.responseEnd)) -
+        Math.min(...entries.map(entry => entry.startTime)) : null;
+    };
+    const assetTransfersMs = {
+      spacecraftModels: transferWindow(/\/models\/osiris-rex\//),
+      bennuAnalyticalDsk: transferWindow(/\/bennu_g_03250mm.*\.bds\.gz$/),
+      bennuTiles: transferWindow(/\/(?:bennu-surface-v21|irregular-surface\/bennu)\//),
+    };
     const encodedProducts = [...missionResources.values()].reduce((bytes, size) => bytes + size, 0);
     const loadPhases = {};
     for (const entry of performance.getEntriesByType('measure').filter(e => e.name.startsWith('Scene load: '))) {
       const key = entry.name.slice('Scene load: '.length);
       loadPhases[key] = (loadPhases[key] ?? 0) + entry.duration;
     }
-    return { gpu, loadPhases, medianFrameMs: frames[15], p95FrameMs: frames[28],
+    return { gpu, loadPhases, assetTransfersMs, medianFrameMs: frames[15], p95FrameMs: frames[28],
       jsHeapBytes: performance.memory?.usedJSHeapSize, calls: r.info.render.calls, triangles: r.info.render.triangles,
       geometries: r.info.memory.geometries, textures: r.info.memory.textures, encodedProducts };
   });

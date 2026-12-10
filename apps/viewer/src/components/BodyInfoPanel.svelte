@@ -21,9 +21,9 @@
   const arcDescription = $derived.by(() => {
     const et = vs.et;
     const body = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body : undefined;
-    if (!(body?.trajectory instanceof CompositeTrajectory)) return undefined;
-    const arc = body.trajectory.arcAt(et);
-    return et >= arc.startTime && et <= arc.endTime ? arc.description : undefined;
+    return body?.existsAt(et) && body.trajectory instanceof CompositeTrajectory
+      ? body.trajectory.arcAt(et).description
+      : undefined;
   });
   let surfaceProvenance = $derived.by(() => {
     void vs.frameTick;
