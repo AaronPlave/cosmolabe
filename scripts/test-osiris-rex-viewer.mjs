@@ -7,11 +7,12 @@ import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 const url = new URL('?catalog=test-catalogs/osiris-rex', process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5426/');
 const browser = await chromium.launch(viewerBrowserOptions());
 const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+await page.addInitScript(() => performance.setResourceTimingBufferSize(20_000));
 const errors = [];
 const failedAssets = [];
 page.on('pageerror', error => errors.push(error.message));
 page.on('response', response => {
-  if (response.status() >= 400 && /osiris-rex|bennu|near-earth-surfaces/.test(response.url())) {
+  if (response.status() >= 400 && /test-catalogs|osiris-rex|bennu|near-earth-surfaces/.test(response.url())) {
     failedAssets.push(`${response.status()} ${response.url()}`);
   }
 });
@@ -30,6 +31,14 @@ const snapshot = () => page.evaluate(() => {
   };
 });
 const waypoint = (name) => page.evaluate(name => window.cosmo.viewpoint(name), name);
+const coverageReady = () => page.waitForFunction(() => {
+  const r = window.renderer;
+  const et = window.cosmo.getTime();
+  const selected = window.cosmo.getSelected();
+  const interval = r.getObservationIntervals(et - 1, et + 1, new Set())
+    .find(item => item.observation?.name === selected && item.observation.exposure);
+  return interval && r.getObservationCoverageStatus(interval.observation) === 'Computed surface intersection';
+}, null, { timeout: 45_000 });
 
 try {
   const started = Date.now();
@@ -48,8 +57,11 @@ try {
     window.renderer.getBodyMesh(name)?.body.parentName === 'Bennu')));
   await page.waitForFunction(() => {
     const b = window.renderer.getBodyMesh('Bennu');
-    return b?.hasModel && b.displayRadius > 0.2;
-  });
+    const images = b?.dskRefinementStats?.imagery;
+    return b?.hasModel && b.dskTiles?.tiles.visibleTiles.size > 0 &&
+      images?.maxDisplayedLevel >= 2 && images.baseUncoveredBlocks === 0;
+  }, null, { timeout: 120_000 });
+  const texturedReadyMs = Date.now() - started;
 
   const profile = await page.evaluate(async () => {
     const r = window.renderer.getContext().webglRenderer;
@@ -76,6 +88,7 @@ try {
 
   await page.getByRole('button', { name: '4 exposures', exact: true }).click();
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
+  await coverageReady();
   assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Nightingale before contact · SamCam');
   assert.ok(await page.evaluate(() => {
     const r = window.renderer;
@@ -84,6 +97,7 @@ try {
     return Math.abs(window.cosmo.getTime() - epoch) < 0.05 && samcam?.spiceFovFrame === "ORX_OCAMS_SAMCAM";
   }));
   await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
+  await coverageReady();
   assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Nightingale during sampling · SamCam');
 
   await page.evaluate(() => window.cosmo.setTime({ kind: 'calendar', text: '2017-03-01T00:00:00Z' }));
@@ -101,7 +115,7 @@ try {
   assert.equal((await snapshot()).capsulePresent, true);
   assert.deepEqual(errors, []);
   assert.deepEqual(failedAssets, []);
-  console.log(JSON.stringify({ coldReadyMs, ...profile }, null, 2));
+  console.log(JSON.stringify({ coldReadyMs, texturedReadyMs, ...profile }, null, 2));
 } finally {
   await browser.close();
 }

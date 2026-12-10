@@ -55,6 +55,7 @@ import {
   observationActiveAt,
   observationFromCosmographia,
   resolveSurfaceMethod,
+  SpiceTrajectory,
   type Body,
   type Footprint,
   type FootprintGeometryProvider,
@@ -591,8 +592,12 @@ export class ObservationsVisualizer implements BodyVisualizer {
       this.warnOnce(obs.name, `no FOV for instrument ${spiceId} (is its IK furnished?): ${(err as Error).message}`);
       return null;
     }
-    // The observer is the spacecraft carrying the sensor.
+    // A sensor with its own SPICE trajectory supplies the aperture position.
+    // Use the spacecraft center for catalogs that only define pointing.
     const craftName = sensor.parentName ?? sensorName;
+    const observer = sensor.trajectory instanceof SpiceTrajectory
+      ? sensor.trajectory.spiceTarget
+      : spiceName(ctx.universe.getBody(craftName), craftName);
     const target = ctx.universe.getBody(obs.target);
     const method = resolveSurfaceMethod(obs, target?.geometryData);
     let radii: Vec3 | undefined;
@@ -611,7 +616,7 @@ export class ObservationsVisualizer implements BodyVisualizer {
       provider,
       fov,
       instrumentId: spiceId,
-      observer: spiceName(ctx.universe.getBody(craftName), craftName),
+      observer,
       // The frame the target is drawn in: its SPICE rotation's own frame when
       // it has one, else the IAU frame by name.
       fixref: (target?.rotation as { bodyFixedFrame?: string } | undefined)?.bodyFixedFrame ?? bodyFixedFrameName(obs.target),

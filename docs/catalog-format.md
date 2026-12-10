@@ -424,6 +424,8 @@ catalog may still need adaptation.
 
 Computed footprints retain their body-fixed SPICE intercepts. Ellipsoid coverage is tessellated on its reference surface. The viewer corrects the depth of the rendered chords in perspective views while keeping the vertex coordinates fixed. DSK coverage uses straight segments and triangles between its intercepts. Relief between samples can occlude this geometry.
 
+A catalog can furnish the DSK in `spiceKernels` so the footprint calculation can use it even when the renderer loads the visible surface on demand. When the sensor has a `Spice` trajectory, the trajectory target supplies its aperture position. Sensors with only pointing data use their parent spacecraft as the observer.
+
 Supplied longitude and latitude polygons, including holes, use the target's catalog reference ellipsoid. This represents reference-surface coverage. It supplies no terrain elevations.
 
 `footprintOpacity` and `fillInObservations` retain their authored meanings. The viewer's **Display** controls can hide coverage, multiply its opacity, or retain earlier coverage. The main view draws footprints on the analytical overlay layer. Instrument cameras show their independent scene imagery. Observation scenes default to **Auto** frustums when there is no saved visibility preference. An optional `recordId` on a group identifies a single exposure. `exposureTime` specifies its geometry epoch inside the group and defaults to the midpoint. The group's `intendedTarget` and `archiveTarget` preserve the archive description and target name. `geometryReferences` lists reference bodies from archive geometry tables. Those records can nominate surface bodies for intersection at the exposure epoch. Multiple surface components share one timeline mark, and the component marked `primary` opens from that mark regardless of camera tracking. Selecting a Cassini campaign span frames its full time window and opens the primary component of its earliest exposure.
@@ -441,12 +443,12 @@ The developer catalogs include these replay scenes.
 
 For the Cassini optics comparison on July 2, 2004, use NAC at 01:58:32.775 UTC for a partial Titan limb and 04:54:24.706 UTC for a frame with four valid corners. At 03:34:09.715 UTC WAC (`co-iss-w1467431905`) encloses the complete Titan disk while its center and perimeter miss the surface. At 09:45:24.608 UTC NAC sees Titan and its rays miss Saturn. On July 3 at 11:22:33.392 UTC, NAC (`co-iss-n1467546410`) encloses Iapetus off-axis and the archive identifies Iapetus as the intended target. Use the [COISS_2004 image index](https://pds-rings.seti.org/holdings/volumes/COISS_2xxx/COISS_2004/index/index.tab) to refresh the committed index extract with `node scripts/generate-observation-catalog.mjs --index /path/to/index.tab`. Without `--index`, the generator uses the committed extract.
 
+### `TimeSwitched`
+
 For a `Mesh` or `TimeSwitched` spacecraft model, set
 `"requireAttitude": true` on the geometry to hide the oriented model through
 SPICE pointing gaps. The position marker remains available wherever trajectory
 coverage exists.
-
-### `TimeSwitched`
 
 One shape per time window, as in Cosmographia: a spacecraft whose configuration
 changes during the mission. Rosetta carries Philae on its bus until separation
