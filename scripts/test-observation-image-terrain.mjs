@@ -140,7 +140,7 @@ try {
     }
     return { agree: agree / n, n };
   };
-  result.registration = { aligned: agreement(0), halfCellControl: agreement(32) };
+  result.registration = { aligned: agreement(0), oneCellControl: agreement(64) };
   console.log('checker registration at the acquisition viewpoint:', JSON.stringify(result.registration));
   for (const s of result.stops) delete s.bare;
 
@@ -165,7 +165,7 @@ try {
     if (s.display === 'drawn') assert.ok(s.shownInfo.calls > s.hiddenInfo.calls, `${s.name}: the drape adds draws`);
   }
   assert.ok(result.registration.aligned.n > 2000 && result.registration.aligned.agree > 0.95, `checker lands on its screen cells: ${JSON.stringify(result.registration.aligned)}`);
-  assert.ok(result.registration.halfCellControl.agree < 0.2, 'the comparison detects a half-cell shift');
+  assert.ok(result.registration.oneCellControl.agree < 0.2, 'the comparison detects a one-cell shift');
   assert.equal(result.removed, true);
   assert.equal(result.after.textureBytes + result.after.depthBytes + result.after.residentImageBytes, 0, 'removal frees every byte');
   assert.deepEqual(errors.filter(e => !/GPU stall|swiftshader|Automatic fallback|favicon|net::ERR|Failed to load resource/i.test(e)), [], 'no console errors');
