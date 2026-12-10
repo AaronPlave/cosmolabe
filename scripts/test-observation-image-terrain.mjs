@@ -129,7 +129,7 @@ try {
   const agreement = (shift) => {
     let agree = 0, n = 0;
     for (let y = 0; y < shot.height; y += 2) for (let x = 0; x < shot.width; x += 2) {
-      const sx = 512 + (x + 0.5 - shot.width / 2) * k + shift, sy = 512 + (y + 0.5 - shot.height / 2) * k + shift;
+      const sx = 512 + (x + 0.5 - shot.width / 2) * k + shift, sy = 512 + (y + 0.5 - shot.height / 2) * k;
       if (sx < 24 || sy < 24 || sx > 1000 || sy > 1000) continue;
       const fx = sx % 64, fy = sy % 64;
       if (Math.min(fx, 64 - fx, fy, 64 - fy) < 4 * k) continue; // away from cell edges
