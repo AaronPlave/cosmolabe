@@ -255,16 +255,21 @@ def raster_open(path):
         # A global cylindrical raster wraps in longitude: windows then cross the antimeridian instead of spanning the globe.
         x0, x1 = (tr.TransformPoint(lon, 0.0)[0] for lon in (-180.0, 180.0))
         period = x1 - x0 if abs(abs(x1 - x0) - ds.RasterXSize * gt[1]) < 2 * gt[1] else None
-        eqc_zero = srs.GetAttrValue('PROJECTION') == 'Equirectangular' and srs.GetLinearUnits() == 1 and all(
+        eqc_meridian = None
+        if srs.GetAttrValue('PROJECTION') == 'Equirectangular' and srs.GetLinearUnits() == 1 and all(
             abs(srs.GetProjParm(key, 0)) < 1e-14 for key in
-            ['central_meridian', 'latitude_of_origin', 'standard_parallel_1', 'false_easting', 'false_northing'])
+            ['latitude_of_origin', 'standard_parallel_1', 'false_easting', 'false_northing']):
+            eqc_meridian = srs.GetProjParm('central_meridian', 0)
+            circumference = 2 * math.pi * a
+            if abs(circumference - ds.RasterXSize * gt[1]) < 2 * gt[1]:
+                period = circumference
         south_stereo = srs.GetAttrValue('PROJECTION') == 'Polar_Stereographic' and srs.GetLinearUnits() == 1 and (
             abs(srs.GetProjParm('latitude_of_origin', 0) + 90) < 1e-14 and
             abs(srs.GetProjParm('scale_factor', 1) - 1) < 1e-14 and all(
                 abs(srs.GetProjParm(key, 0)) < 1e-14 for key in
                 ['central_meridian', 'false_easting', 'false_northing']))
         _SRC[path] = dict(ds=ds, gt=gt, tr=tr, levels=levels, nodata=band.GetNoDataValue(), period=period,
-                          eqc_zero=eqc_zero, south_stereo=south_stereo, radius_m=a,
+                          eqc_meridian=eqc_meridian, south_stereo=south_stereo, radius_m=a,
                           premultiplied=ds.GetMetadataItem('COSMOLABE_PREMULTIPLIED_VALIDITY') == '1')
     return _SRC[path]
 
@@ -300,11 +305,11 @@ def raster_tile(path, face, L, x, y, T, g, ss):
     d = directions(face, U, V)
     lon, lat = lonlat(d)
     shape = lon.shape
-    if src['eqc_zero']:
-        # Exact spherical zero-origin EQC, independently checked against GDAL
-        # and native-window registration tests. Avoid constructing tens of
-        # millions of Python point lists for each full-resolution mission tile.
-        px, py = np.radians(lon.ravel())*src['radius_m'], np.radians(lat.ravel())*src['radius_m']
+    if src['eqc_meridian'] is not None:
+        # Spherical equidistant cylindrical, including Bennu's 180°E central
+        # meridian. Wrap before taking local read windows at the raster seam.
+        offset = (lon.ravel() - src['eqc_meridian'] + 180) % 360 - 180
+        px, py = np.radians(offset)*src['radius_m'], np.radians(lat.ravel())*src['radius_m']
     elif src['south_stereo']:
         px, py = south_stereographic(lon.ravel(), lat.ravel(), src['radius_m'])
     else:
@@ -408,8 +413,17 @@ def write_image(path, img):
     mem = gdal.GetDriverByName('MEM').Create('', w, h, bands, gdal.GDT_Byte)
     for b in range(bands):
         mem.GetRasterBand(b + 1).WriteArray(img[..., b])
-    jpeg = path.endswith('.jpg')
-    gdal.GetDriverByName('JPEG' if jpeg else 'PNG').CreateCopy(path, mem, options=[f'QUALITY={JPEG_QUALITY}'] if jpeg else ['ZLEVEL=9'])
+    if path.endswith('.webp'):
+        if bands == 2:
+            rgba = gdal.GetDriverByName('MEM').Create('', w, h, 4, gdal.GDT_Byte)
+            for i, meaning in enumerate((gdal.GCI_RedBand, gdal.GCI_GreenBand, gdal.GCI_BlueBand, gdal.GCI_AlphaBand), 1):
+                rgba.GetRasterBand(i).WriteArray(img[..., 0 if i < 4 else 1])
+                rgba.GetRasterBand(i).SetColorInterpretation(meaning)
+            mem = rgba
+        gdal.GetDriverByName('WEBP').CreateCopy(path, mem, options=['QUALITY=85', 'METHOD=3'])
+    else:
+        jpeg = path.endswith('.jpg')
+        gdal.GetDriverByName('JPEG' if jpeg else 'PNG').CreateCopy(path, mem, options=[f'QUALITY={JPEG_QUALITY}'] if jpeg else ['ZLEVEL=9'])
     aux = path + '.aux.xml'
     if os.path.exists(aux):
         os.remove(aux)
@@ -485,7 +499,7 @@ def marker_table(tiles, T, g):
 def run(args, kind, tiles, source_meta, registration, colour_space, extra=None):
     t0 = time.time()
     os.makedirs(args.out, exist_ok=True)
-    ext = 'jpg' if kind in ('composite', 'base') else 'png'  # opaque grey
+    ext = 'webp' if getattr(args, 'webp', False) else 'jpg' if kind in ('composite', 'base') else 'png'
     _JOB.update(kind=kind, tile_size=args.tile_size, gutter=args.gutter, ss=args.supersample, out=args.out, ext=ext, radius_km=R_KM,
                 source=getattr(args, 'source', None), base=getattr(args, 'base', None), detail=getattr(args, 'detail', None))
     print(f'{len(tiles):,} tiles, levels {tiles[0][1]}–{max(k[1] for k in tiles)}, on {args.workers} workers', flush=True)
@@ -512,7 +526,7 @@ def run(args, kind, tiles, source_meta, registration, colour_space, extra=None):
     for k in sorted(tiles, key=lambda k: -k[1]):
         f, L, x, y = k
         kids = [(f, L + 1, 2 * x + dx, 2 * y + dy) for dy in (0, 1) for dx in (0, 1)]
-        if L == 0 or k not in empty or any(c in keep_set for c in kids):
+        if getattr(args, 'keep_empty', False) or L == 0 or k not in empty or any(c in keep_set for c in kids):
             keep_set.add(k)
         else:
             os.remove(os.path.join(args.out, 'tiles', f, str(L), str(x), f'{y}.{ext}'))
@@ -528,7 +542,7 @@ def run(args, kind, tiles, source_meta, registration, colour_space, extra=None):
         'bodyId': getattr(args, 'body', 'Moon'),
         'metricRadiusKm': R_KM,
         'registration': registration,
-        'tileSize': args.tile_size, 'gutter': args.gutter, 'encoding': 'jpeg' if ext == 'jpg' else 'png', 'colorSpace': colour_space,
+        'tileSize': args.tile_size, 'gutter': args.gutter, 'encoding': 'jpeg' if ext == 'jpg' else ext, 'colorSpace': colour_space,
         'minLevel': 0, 'maxLevel': max(k[1] for k in keep),
         'uri': 'tiles/{face}/{level}/{x}/{y}.' + ext,
         'sourceFallbacks': (extra or {}).get('sourceFallbacks', []),
@@ -766,6 +780,8 @@ def main():
     for field in ['source', 'body', 'frame']:
         sub.choices['raster'].add_argument('--' + field, required=True)
     sub.choices['raster'].add_argument('--radius-km', type=float, required=True)
+    sub.choices['raster'].add_argument('--webp', action='store_true', help='Store grayscale RGB plus source alpha in WebP pages')
+    sub.choices['raster'].add_argument('--keep-empty', action='store_true', help='Emit transparent pages to replace partially covered ancestors')
     sub.choices['composite'].add_argument('--base', required=True, help='global raster (LROC WAC), drawn everywhere')
     sub.choices['composite'].add_argument('--detail', required=True, help='regional raster (LROC NAC South Pole) drawn over it where it has data')
     c = sub.add_parser('coregister')

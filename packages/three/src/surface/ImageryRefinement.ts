@@ -9,6 +9,8 @@ export interface ImageryRefinementFrame {
   cover: ImageryCover[];
   /** Each group must be admitted together; otherwise a full cache can strand half a replacement. */
   loading: ImageryAddress[][];
+  /** Ready siblings still required by the active splits, even when they cover no drawn patch. */
+  support: ImageryAddress[];
   committed: number;
   waiting: number;
 }
@@ -72,7 +74,7 @@ export class ImageryRefinement {
       .filter(c => this.topology.has(cubeTileId(c)) && needed(c))
       .map(c => this.ancestor(c)).filter((c): c is ImageryAddress => c !== null && !failed(c))
       .map(c => [cubeTileId(c), c])).values()];
-    const result: ImageryRefinementFrame = { cover: [], loading: [], committed: 0, waiting: 0 };
+    const result: ImageryRefinementFrame = { cover: [], loading: [], support: [], committed: 0, waiting: 0 };
     const contains = (a: ImageryAddress, b: ImageryAddress): boolean => a.face === b.face && a.level <= b.level &&
       Math.floor(b.x / 2 ** (b.level - a.level)) === a.x && Math.floor(b.y / 2 ** (b.level - a.level)) === a.y;
     const retain = (a: ImageryAddress, fallback: ImageryAddress | null, previous: ImageryCover[]): void => {
@@ -96,6 +98,7 @@ export class ImageryRefinement {
       const children = imageryChildren(a).filter(c => this.topology.has(cubeTileId(c)));
       if (split && children.length) {
         const replacements = replacementsFor(a);
+        for (const replacement of replacements) if (ready(replacement)) result.support.push(replacement);
         if (replacements.some(c => c.level > a.level) && replacements.some(c => !ready(c))) {
           result.waiting++;
           result.loading.push(replacements);

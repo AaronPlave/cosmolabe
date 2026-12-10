@@ -13,7 +13,7 @@ export type {
 
 // Scene components
 export { BodyMesh } from './BodyMesh.js';
-export type { ModelResolver } from './BodyMesh.js';
+export type { ModelResolver, SurfaceBasemapOptions, SurfaceBasemapSelection } from './BodyMesh.js';
 export { TrajectoryLine } from './TrajectoryLine.js';
 export type { TrajectoryLineOptions, PositionResolver, ColorSegment, DrawnTrail } from './TrajectoryLine.js';
 export { TrajectoryLead, resolveLeadWindows, leadFade } from './TrajectoryLead.js';
@@ -180,6 +180,7 @@ export { CpuMeshSurface } from './surface/CpuMeshSurface.js';
 export type { CpuSurfaceMesh } from './surface/CpuMeshSurface.js';
 export { GlobeTileSurface } from './surface/GlobeTileSurface.js';
 export { requestSurfaceIntersection } from './surface/PhysicalSurface.js';
+export type { IrregularQueryResult, IrregularQueryFailure } from './surface/IrregularSurfaceQuery.js';
 export type {
   PhysicalSurface, PhysicalSurfaceMetadata, SurfaceRay, SurfaceVector, SurfaceQueryOptions,
   SurfaceAccuracy, SurfaceHit, SurfaceIntersection, SurfaceQueryLoader,

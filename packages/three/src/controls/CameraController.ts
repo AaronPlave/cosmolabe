@@ -1084,7 +1084,10 @@ export class CameraController {
   private _updateMinDistance(body: BodyMesh | null): void {
     if (body) {
       const sf = body.scaleFactor;
-      if (body.hasTerrain) {
+      if (body.hasDskNavigationSurface) {
+        // The DSK radial guard owns the floor. Its radius varies by direction.
+        this.controls.minDistance = 1e-10;
+      } else if (body.hasTerrain) {
         // With terrain configured, the renderer's per-frame
         // `clampCameraAboveSurfaces` owns the actual ground floor: it samples
         // real terrain at the camera's lat/lon and only pushes the camera up
@@ -2264,8 +2267,10 @@ export class CameraController {
     // About a pivot the camera may stand on the ground: an absolute eye-height
     // floor (the renderer's terrain clamp margin), not a fraction of the
     // radius, which is hundreds of metres on a planet.
-    const minR = aboutPivot
-      ? renderedRadiusToward(body, offset) + SURFACE_PIVOT_CLEARANCE_KM * body.scaleFactor
+    const dskRadius = body.hasDskNavigationSurface && dist < body.dskNavigationLimitKm * body.scaleFactor
+      ? body.dskNavigationRadiusKm(offset) : null;
+    const minR = dskRadius !== null ? (dskRadius + SURFACE_PIVOT_CLEARANCE_KM) * body.scaleFactor
+      : aboutPivot ? renderedRadiusToward(body, offset) + SURFACE_PIVOT_CLEARANCE_KM * body.scaleFactor
       : body.displayRadius * body.scaleFactor * 1.0001;
     if (dist >= minR) return;
     offset.multiplyScalar(minR / dist);
@@ -2279,6 +2284,15 @@ export class CameraController {
       targetOffset.multiplyScalar(minR / targetDist);
       this.controls.target.copy(body.position).add(targetOffset);
     }
+  }
+
+  /** Recheck the just-committed cut before drawing an interactive camera. */
+  guardRefinedDsk(body: BodyMesh): boolean {
+    if (!this.acceptsOrbitMoves || this.focusBody !== body || !body.hasDskNavigationSurface
+      || this.camera.position.distanceTo(body.position) >= body.dskNavigationLimitKm * body.scaleFactor) return false;
+    const distance = this.camera.position.distanceToSquared(body.position);
+    this._guardSurface(body, this._surfacePivot !== null);
+    return distance !== this.camera.position.distanceToSquared(body.position);
   }
 
   /**

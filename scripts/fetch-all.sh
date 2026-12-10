@@ -11,6 +11,7 @@ set -euo pipefail
 HERE="$(dirname "$0")"
 
 bash "$HERE/fetch-kernels.sh"
+bash "$HERE/fetch-near-earth-surfaces.sh"
 bash "$HERE/fetch-cassini-kernels.sh"
 bash "$HERE/fetch-lro-kernels.sh"
 bash "$HERE/fetch-msl-kernels.sh"

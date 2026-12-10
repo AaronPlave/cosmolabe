@@ -95,10 +95,10 @@ export function upstreamFromScript(text) {
     const m = line.match(/curl[^\n]*"(\$\{?[A-Z_]+\}?)\/\$\{?subdir\}?\/\$\{?filename\}?"/);
     if (m) pairBase = expand(m[1]);
   }
-  // Base used by `curl … "$BASE/$kernel"` over an array of "dir/file" entries.
+  // Base used by the downloader's "$BASE/$kernel" argument over an array of "dir/file" entries.
   let arrayBase;
   for (const line of lines) {
-    const m = line.match(/curl[^\n]*"(\$\{?[A-Z_]+\}?)\/\$\{?kernel\}?"/);
+    const m = line.match(/(?:curl[^\n]*|fetch_checked\s+)"(\$\{?[A-Z_]+\}?)\/\$\{?kernel\}?"/);
     if (m) arrayBase = expand(m[1]);
   }
   // Base used by `curl … "$BASE/$remote_path" -o "$dest_file"` (clipper-style).
@@ -116,7 +116,7 @@ export function upstreamFromScript(text) {
       if (url.startsWith('http')) out.set(basename(url), url);
       continue;
     }
-    m = arrayBase && line.match(/^\s*"([a-z]+\/[A-Za-z0-9_/.\-]+)"/);
+    m = arrayBase && line.match(/^\s*"([a-z][a-z0-9]*\/[A-Za-z0-9_/.\-]+)"/);
     if (m) {
       out.set(basename(m[1]), `${arrayBase}/${m[1]}`);
       continue;

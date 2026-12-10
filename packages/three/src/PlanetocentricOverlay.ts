@@ -6,6 +6,7 @@ type Range = [number, number, number, number];
 type Tile = { boundingVolume: { region?: number[] }; traversal: { visible: boolean } };
 type Overlay = {
   isReady: boolean;
+  whenReady(): Promise<void>;
   projection: {
     clampToBounds(range: Range): Range;
     toNormalizedRange(range: Range): Range;
@@ -25,6 +26,7 @@ type TileInfo = { range: Range | null; meshInfo: Map<Mesh, { attribute: BufferAt
 export function installPlanetocentricOverlayProjection(
   overlayPlugin: ImageOverlayPlugin,
   centralMeridian: (overlay: object) => number | undefined,
+  selectScene?: (scene: Object3D, offset: number, bodyFromWorld: Matrix4) => boolean,
 ): void {
   const plugin = overlayPlugin as unknown as {
     tiles: { group: { matrixWorldInverse: Matrix4 } };
@@ -55,7 +57,9 @@ export function installPlanetocentricOverlayProjection(
     const controller = plugin.tileControllers.get(tile);
     const info = entry?.tileInfo.get(tile);
     if (!entry || !info || entry.controller.signal.aborted || !controller || controller.signal.aborted) return;
-    if (!overlay.isReady) throw new Error('Planetocentric overlay is not initialized');
+    if (selectScene && !selectScene(scene, offset, plugin.tiles.group.matrixWorldInverse)) return;
+    if (!overlay.isReady) await overlay.whenReady();
+    if (entry.controller.signal.aborted || controller.signal.aborted) return;
 
     const projection = overlay.projection;
     const bounds: Range = [Infinity, Infinity, -Infinity, -Infinity];
@@ -96,6 +100,12 @@ export function installPlanetocentricOverlayProjection(
     if (overlay.hasContent(range)) await plugin._fetchTileOverlayTexture(tile, overlay, info);
     if (entry.controller.signal.aborted || controller.signal.aborted) return;
     for (const [mesh, uvw] of attributes) {
+      if (selectScene) {
+        // Irregular tiles calculate angles from the actual per-fragment body
+        // position. The four constants map those angles into the composite.
+        info.meshInfo.set(mesh, { attribute: new BufferAttribute(Float32Array.from(range), 4) });
+        continue;
+      }
       for (let i = 0; i < uvw.length; i += 3) {
         const [u, v] = projection.toNormalizedPoint(uvw[i], uvw[i + 1]);
         uvw[i] = (MathUtils.clamp(u, 0, 1) - west) / (east - west);

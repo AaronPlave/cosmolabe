@@ -39,6 +39,7 @@ import { terrainManifest, validateTerrain } from './data-hosting/lib/terrain.mjs
 import { kernelManifest, validateKernelHeader } from './data-hosting/lib/kernels.mjs';
 import { cubeImageryManifest, cubeTerrainManifest, validateCubeImagery, validateCubeTerrain } from './data-hosting/lib/cube.mjs';
 import { scienceRasterManifest, validateScienceRaster } from './data-hosting/lib/science.mjs';
+import { IRREGULAR_SURFACE_PRODUCT, irregularSurfaceManifest, validateIrregularSurface } from './data-hosting/lib/irregular-surface.mjs';
 import { verifyBuild } from './data-hosting/lib/verify.mjs';
 
 // The Pages site is served from its custom domain (aaronplave.github.io redirects there).
@@ -48,6 +49,7 @@ const PRODUCT_KINDS = {
   'science-raster': [validateScienceRaster, scienceRasterManifest, ['science.json']],
   'cube-terrain': [validateCubeTerrain, cubeTerrainManifest, ['tileset.json', 'cpu-grids.json']],
   'cube-imagery': [validateCubeImagery, cubeImageryManifest, ['imagery.json']],
+  'irregular-surface': [validateIrregularSurface, irregularSurfaceManifest, [IRREGULAR_SURFACE_PRODUCT, 'tileset.json']],
 };
 
 const { values: opt, positionals } = parseArgs({

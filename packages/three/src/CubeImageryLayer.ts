@@ -11,9 +11,9 @@ import { sourceLatitudeToGeocentric } from './surface/ProjectedImagery.js';
 import { cubeTileId, cubeFaceBasis, type CubeFace } from './surface/CubeSphere.js';
 import { selectImageryBlocks } from './surface/CubeImagerySelection.js';
 import { CubeImageryPages, type ImageryPage } from './CubeImageryPages.js';
-import { ImageryRefinement, imageryParent, type ImageryCover } from './surface/ImageryRefinement.js';
+import { ImageryRefinement, imageryChildren, imageryParent, type ImageryCover } from './surface/ImageryRefinement.js';
 import {
-  CubeImageryAvailability, blockBoundingSphere, blockBoundingBox, blockRectInTile, boxBeyondHorizon, imageryTileRect, imageryTileUri,
+  CubeImageryAvailability, blockBoundingSphere, blockBoundingBox, blockRectInTile, boxBeyondHorizon, distanceToBlockBox, imageryTileRect, imageryTileUri,
   parseImageryAddress, tileProjectiveBasis, validateCubeImageryManifest, directionToTexel, texelGroundSizeKm,
   type CubeImageryManifest, type ImageryAddress, type Vec3,
 } from './surface/CubeImagery.js';
@@ -35,6 +35,12 @@ export interface CubeImageryConfig {
   maxTextureBytes?: number;
   /** Concurrent tile requests. Default 8. */
   maxConcurrentRequests?: number;
+  /** Maximum new staging texture uploads per update. */
+  maxUploadsPerFrame?: number;
+  /** Versioned native pages can be reused by the browser after GPU eviction. */
+  immutableTiles?: boolean;
+  /** Native products with no mandatory base, such as alternate DSK basemaps. */
+  independentNativeSources?: boolean;
   /** Levels loaded up front and never evicted. Default 1 for one product (30 tiles, ~11 MB); 0 for a stack (six roots per source). */
   residentLevel?: number;
   /** Deprecated selection hint; imagery no longer splits terrain geometry. */
@@ -84,10 +90,14 @@ export interface CubeImageryStats {
   pinnedTextures: number;
   /** Estimated GPU bytes of resident textures (RGBA8 + mipmaps) against the budget. */
   textureBytes: number;
+  /** Decoded page pixels retained for GPU context restoration. */
+  decodedPageBytes: number;
   maxTextureBytes: number;
   /** Requests started, bytes received, failures, aborted requests and evicted textures since creation/reset. */
   requests: number;
   bytes: number;
+  /** Native page decoding wall time, from encoded blob to ImageBitmap. */
+  nativeDecodeMs: number;
   failures: number;
   aborted: number;
   evicted: number;
@@ -137,8 +147,8 @@ export interface CubeImageryStats {
   virtualTiles: { produced: number; degraded: number; sourceLimited: number; planMs: number; resampleMs: number; maxTileMs: number };
 }
 
-export type CubeImageryDebug = 'none' | 'unlit' | 'level';
-type TextureLoader = (url: string, signal: AbortSignal) => Promise<{ texture: THREE.Texture; bytes: number; downloadBytes: number }>;
+export type CubeImageryDebug = 'none' | 'unlit' | 'level' | 'residency' | 'detail';
+type TextureLoader = (url: string, signal: AbortSignal) => Promise<{ texture: THREE.Texture; bytes: number; downloadBytes: number; decodeMs?: number }>;
 
 interface Source {
   index: number; baseUrl: string; manifest: CubeImageryManifest | null;
@@ -183,8 +193,10 @@ interface Entry {
 }
 interface SourceUniforms {
   root: number; enabled: number; srgb: number;
+  faceRoots?: Int32Array;
   fallback: Int32Array;
   opacity: number; nearest: number; bounded: number; bounds: THREE.Vector4; tint: THREE.Color;
+  maxLevel: number;
   /** 1 when this source's pixels carry their own lighting and are shown as-is (#204). */
   asIs: number;
 }
@@ -192,8 +204,11 @@ interface Uniforms {
   cubeLayers: { value: SourceUniforms[] };
   cubeActiveLayerCount: { value: number };
   cubeImageryToBody: { value: THREE.Matrix3 };
+  cubeMeshToBody?: { value: THREE.Matrix4 };
   cubeGeometryAddress: { value: Int32Array };
   cubeImageryDebug: { value: number };
+  cubeDetailPixelScale: { value: THREE.Vector2 };
+  cubeDetailTarget: { value: number };
   cubePages: { value: THREE.DataArrayTexture | null };
   cubePageTable: { value: THREE.DataTexture | null };
   cubePagePixels: { value: THREE.Vector2 };
@@ -248,7 +263,7 @@ interface TileRecord { scene: THREE.Object3D; address: ImageryAddress; meshes: M
 /** Compatibility for physical picking. All imagery now draws on original meshes. */
 export function isDrawnCubeImagerySource(_object: THREE.Object3D): boolean { return false; }
 const CACHE_KEY = '_cubeimg_pages_v5';
-const DEBUG_CODE: Record<CubeImageryDebug, number> = { none: 0, unlit: 1, level: 2 };
+const DEBUG_CODE: Record<CubeImageryDebug, number> = { none: 0, unlit: 1, level: 2, residency: 3, detail: 4 };
 const FACES: CubeFace[] = ['px','nx','py','ny','pz','nz'];
 const _bodyFrustum = new THREE.Frustum(), _box = new THREE.Box3();
 const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _v = new THREE.Vector3(), _frustum = new THREE.Frustum(), _sphere = new THREE.Sphere();
@@ -294,11 +309,32 @@ vec3 cubeImageryLevelColor(float level) {
   return 0.5 + 0.5 * cos(6.2831853 * (level * 0.137 + vec3(0.0, 2.0, 4.0) / 3.0));
 }
 `;
+// Generate the fragment chart from the same bases as the page producer. A
+// triangle can cross a face edge: interpolate Cartesian position, not face UVs.
+const RADIAL_CHART = `
+vec2 radialCubeUv(vec3 position, int face) {
+  ${FACES.map((face, i) => {
+    const [n, u, v] = cubeFaceBasis(face).map(axis => `vec3(${axis.map(x => x.toFixed(1)).join(',')})`);
+    return `if (face == ${i}) return 0.5 + 0.5 * vec2(dot(position, ${u}), dot(position, ${v})) / dot(position, ${n});`;
+  }).join('\n')}
+  return vec2(0.5);
+}
+int radialCubeFace(vec3 p) {
+  vec3 a = abs(p);
+  if (a.x >= max(a.y, a.z)) return p.x >= 0.0 ? 0 : 1;
+  if (a.y >= a.z) return p.y >= 0.0 ? 2 : 3;
+  return p.z >= 0.0 ? 4 : 5;
+}
+`;
+
 function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Uniforms, wide: boolean): void {
+  const radial = !!uniforms.cubeMeshToBody;
   Object.assign(shader.uniforms, uniforms);
   if (shader.vertexShader.includes(VERTEX_PARS)) return;
   declareSurfaceAsIs(shader);
-  shader.vertexShader = VERTEX_PARS + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCubeImageryUvw = cubeImageryUvw;');
+  shader.vertexShader = (radial ? 'uniform mat4 cubeMeshToBody;\nvarying vec3 vCubeImageryUvw;\n' : VERTEX_PARS) +
+    shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCubeImageryUvw = ' +
+      (radial ? '(cubeMeshToBody * vec4(position, 1.0)).xyz;' : 'cubeImageryUvw;'));
   // Three reuses a material's last uniform map when returning to a cached
   // program. Both compositor variants must populate the same set of bindings.
   for (let i = 0; i < STANDARD_COMPOSITOR_SLOTS; i++) {
@@ -309,23 +345,32 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
   }
   const pars = wide ? `
     struct CubeImagerySlot {
-      int root; ivec4 fallback; float enabled;
-      float bounded; vec4 bounds; float srgb; float opacity; float nearest; float asIs; vec3 tint;
+      int root; ivec4 fallback; float enabled; ${radial ? "int faceRoots[6];" : ""}
+      float bounded; vec4 bounds; float srgb; float opacity; float nearest; float asIs; vec3 tint; float maxLevel;
     };
     uniform CubeImagerySlot cubeLayers[${ACTIVE_LAYER_LIMIT}];
     uniform int cubeActiveLayerCount;
-  ` : Array.from({ length: STANDARD_COMPOSITOR_SLOTS }, (_, i) => `uniform int cubeLayer${i}_root; uniform ivec4 cubeLayer${i}_fallback; uniform float cubeLayer${i}_enabled;
+  ` : Array.from({ length: STANDARD_COMPOSITOR_SLOTS }, (_, i) => `uniform int cubeLayer${i}_root; ${radial ? `uniform int cubeLayer${i}_faceRoots[6];` : ""} uniform ivec4 cubeLayer${i}_fallback; uniform float cubeLayer${i}_enabled;
     uniform float cubeLayer${i}_bounded; uniform vec4 cubeLayer${i}_bounds;
-    uniform float cubeLayer${i}_srgb; uniform float cubeLayer${i}_opacity; uniform float cubeLayer${i}_nearest; uniform float cubeLayer${i}_asIs; uniform vec3 cubeLayer${i}_tint;`).join('\n');
-  let fragment = FRAGMENT_PARS + pars + '\n' + shader.fragmentShader;
-  fragment = fragment.replace('void main() {', 'void main() {\n  vec4 cubeImageryTexel = vec4(0.0); float shownLevel = -1.0;');
-  const coordinates = `
+    uniform float cubeLayer${i}_srgb; uniform float cubeLayer${i}_opacity; uniform float cubeLayer${i}_nearest; uniform float cubeLayer${i}_asIs; uniform vec3 cubeLayer${i}_tint; uniform float cubeLayer${i}_maxLevel;`).join('\n');
+  let fragment = FRAGMENT_PARS + (radial ? RADIAL_CHART : '') + pars + '\n' + shader.fragmentShader;
+  fragment = 'uniform vec2 cubeDetailPixelScale;\nuniform float cubeDetailTarget;\n' + fragment;
+  fragment = fragment.replace('void main() {', 'void main() {\n  vec4 cubeImageryTexel = vec4(0.0); float shownLevel = -1.0; float wantedLevel = -1.0; bool cubeResident = false;');
+  const coordinates = (radial ? `
+    vec3 direction = vCubeImageryUvw;
+    int cubeFace = radialCubeFace(direction);
+    vec2 tileUv = radialCubeUv(direction, cubeFace);
+    // Differentiate position before selecting the face, so a seam does not
+    // turn a subpixel footprint into a gradient across the whole atlas.
+    vec2 faceDx = radialCubeUv(direction + dFdx(direction), cubeFace) - tileUv;
+    vec2 faceDy = radialCubeUv(direction + dFdy(direction), cubeFace) - tileUv;` : `
     vec2 tileUv = vCubeImageryUvw.xy / vCubeImageryUvw.z;
     vec2 faceDx = dFdx(tileUv), faceDy = dFdy(tileUv);
-    vec3 direction = cubeImageryToBody * vCubeImageryUvw;
+    vec3 direction = cubeImageryToBody * vCubeImageryUvw;`) + `
     vec2 lonLat = degrees(vec2(atan(direction.y, direction.x), atan(direction.z, length(direction.xy))));`;
   const sample = `
-      ivec4 page = cubePageFind(layer.root, layer.fallback, tileUv);
+      ivec4 page = cubePageFind(${radial ? "layer.faceRoots[cubeFace]" : "layer.root"}, layer.fallback, tileUv);
+      cubeResident = cubeResident || page.x != -1;
       if (page.x >= 0) {
         vec2 st = cubePageUv(page, tileUv) * cubePagePixels.x + cubePagePixels.y;
         // Explicit gradients avoid undefined implicit derivatives at quadtree boundaries.
@@ -351,7 +396,19 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
         diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);
         cubeImageryTexel.rgb = mix(cubeImageryTexel.rgb, sampleValue.rgb, alpha);
         cubeImageryTexel.a = alpha + cubeImageryTexel.a * (1.0 - alpha);
-        if (alpha > 0.0) shownLevel = float(page.y);
+        if (alpha > 0.0) {
+          shownLevel = float(page.y);
+          if (cubeImageryDebug == 4) {
+            vec2 sx = faceDx * cubeDetailPixelScale.x;
+            vec2 sy = faceDy * cubeDetailPixelScale.y;
+            // Smaller singular value: the least sampled screen direction.
+            float det = abs(sx.x * sy.y - sx.y * sy.x);
+            float trace = dot(sx, sx) + dot(sy, sy);
+            float sigmaMax = sqrt(0.5 * (trace + sqrt(max(0.0, trace * trace - 4.0 * det * det))));
+            float footprint = det / max(sigmaMax, 1e-14) * cubePagePixels.x * float(textureSize(cubePages, 0).x) * exp2(float(cubeGeometryAddress.x));
+            wantedLevel = clamp(ceil(-log2(max(footprint * cubeDetailTarget, 1e-12))), 0.0, layer.maxLevel);
+          }
+        }
       }
   `;
   // Keep the small, statically indexed shader for ordinary stacks. A wider
@@ -367,24 +424,41 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
   fragment = fragment.replace('#include <map_fragment>', '#include <map_fragment>\n' + coordinates + samples);
   fragment = fragment.replace('#include <dithering_fragment>', `#include <dithering_fragment>
     if (cubeImageryDebug == 1) gl_FragColor = vec4(cubeImageryTexel.rgb, 1.0);
-    else if (cubeImageryDebug == 2) gl_FragColor = vec4(shownLevel >= 0.0 ? cubeImageryLevelColor(shownLevel) * (0.35 + 0.65 * dot(cubeImageryTexel.rgb, vec3(0.333))) : vec3(0.15), 1.0);`);
+    else if (cubeImageryDebug == 2) gl_FragColor = vec4(shownLevel >= 0.0 ? cubeImageryLevelColor(shownLevel) * (0.35 + 0.65 * dot(cubeImageryTexel.rgb, vec3(0.333))) : vec3(0.15), 1.0);
+    else if (cubeImageryDebug == 3) {
+      // Green: scientific imagery. Yellow: resident source NoData. Red: no page.
+      gl_FragColor = cubeImageryTexel.a > 0.0 ? vec4(0.0, 1.0, 0.0, 1.0)
+        : vec4(1.0, cubeResident ? 1.0 : 0.0, 0.0, 1.0);
+    } else if (cubeImageryDebug == 4) {
+      float residency = cubeResident ? 2.0 : 1.0;
+      #ifdef CUBE_HAS_DSK_FALLBACK
+        if (shownLevel < 0.0 && dskCoverage > 0.0) residency = 3.0;
+      #endif
+      gl_FragColor = vec4((shownLevel + 1.0) / 255.0, (wantedLevel + 1.0) / 255.0,
+        residency / 255.0, 1.0);
+    }`);
   shader.fragmentShader = fragment;
 }
 
 /** Exact alpha proof, never downsampled. Unknown/unreadable images remain real
  * pages. A fully transparent source tile can replace its parent without storing
  * millions of invisible texels or concealing lower-source imagery. */
-function imageAlphaClass(texture: THREE.Texture): 'transparent' | 'opaque' | 'mixed' | 'unknown' {
-  let data: Uint8Array | Uint8ClampedArray | undefined;
+function readPagePixels(texture: THREE.Texture): Uint8Array | Uint8ClampedArray | undefined {
   if (texture instanceof THREE.DataTexture && texture.format === THREE.RGBAFormat && texture.type === THREE.UnsignedByteType) {
-    data = texture.image.data as Uint8Array;
-  } else if (typeof OffscreenCanvas !== 'undefined' && typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) {
-    try {
-      const canvas = new OffscreenCanvas(texture.image.width, texture.image.height), context = canvas.getContext('2d', { willReadFrequently: true });
-      if (!context) return 'unknown';
-      context.drawImage(texture.image, 0, 0); data = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    } catch { return 'unknown'; }
+    return texture.image.data as Uint8Array;
   }
+  if (typeof OffscreenCanvas !== 'undefined' && typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) {
+    try {
+      const canvas = new OffscreenCanvas(texture.image.width, texture.image.height);
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return undefined;
+      context.drawImage(texture.image, 0, 0);
+      return context.getImageData(0, 0, canvas.width, canvas.height).data;
+    } catch { return undefined; }
+  }
+}
+
+function imageAlphaClass(data: Uint8Array | Uint8ClampedArray | undefined): 'transparent' | 'opaque' | 'mixed' | 'unknown' {
   if (!data?.length) return 'unknown';
   let zero = false, full = false;
   for (let i = 3; i < data.length; i += 4) {
@@ -394,12 +468,14 @@ function imageAlphaClass(texture: THREE.Texture): 'transparent' | 'opaque' | 'mi
   return full ? 'opaque' : 'transparent';
 }
 /** Fetch + off-thread decode into a mipmapped, unconverted texture whose t = 0 is the file's bottom row. */
-async function loadImageBitmapTexture(url: string, signal: AbortSignal, expectedSpan: number): Promise<{ texture: THREE.Texture; bytes: number; downloadBytes: number }> {
+async function loadImageBitmapTexture(url: string, signal: AbortSignal, expectedSpan: number, immutable: boolean) {
   // Transient errors retry here; what still fails falls back to an ancestor and is retried later.
-  const response = await fetchWithRetry(url, { signal });
+  const response = await fetchWithRetry(url, immutable ? { signal, cache: 'force-cache' } : { signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const blob = await response.blob();
+  const start = performance.now();
   const bitmap = await createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const decodeMs = performance.now() - start;
   if (signal.aborted) { bitmap.close(); throw new DOMException('Aborted', 'AbortError'); }
   if (bitmap.width !== expectedSpan || bitmap.height !== expectedSpan) {
     bitmap.close(); throw new Error('Cube imagery dimensions do not match the declared tile and gutter');
@@ -412,7 +488,7 @@ async function loadImageBitmapTexture(url: string, signal: AbortSignal, expected
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
-  return { texture, bytes: Math.round(bitmap.width * bitmap.height * 4 * 4 / 3), downloadBytes: blob.size };
+  return { texture, bytes: Math.round(bitmap.width * bitmap.height * 4 * 4 / 3), downloadBytes: blob.size, decodeMs };
 }
 
 /** A resampled virtual tile as an unconverted, mipmapped texture whose t = 0 is the bottom row. */
@@ -500,7 +576,7 @@ const STANDARD_COMPOSITOR_SLOTS = 4;
 const ACTIVE_LAYER_LIMIT = 8;
 
 function participates(source: Source): boolean {
-  return source.index === 0 || (source.info.visible && source.info.opacity > 0);
+  return !source.info.optional || (source.info.visible && source.info.opacity > 0);
 }
 
 export class CubeImageryLayer {
@@ -512,8 +588,9 @@ export class CubeImageryLayer {
   private readonly entries = new Map<string, Entry>();
   private readonly tiles = new Map<object, TileRecord>();
   private readonly shared = { debug: { value: 0 }, srgb: { value: 1 } };
+  readonly debugDetailPixelScale = new THREE.Vector2(1, 1);
   private readonly manifestAbort = new AbortController();
-  private readonly options: Required<Omit<CubeImageryConfig, 'url' | 'maxLevel' | 'layers' | 'virtualTileSize' | 'virtualGutter' | 'sourceCacheBytes' | 'maxConcurrentSourceRequests' | 'maxSourcePixels' | 'virtualWorkers'>> & { maxLevel: number | undefined };
+  private readonly options: Required<Omit<CubeImageryConfig, 'url' | 'maxLevel' | 'layers' | 'virtualTileSize' | 'virtualGutter' | 'sourceCacheBytes' | 'maxConcurrentSourceRequests' | 'maxSourcePixels' | 'virtualWorkers' | 'immutableTiles' | 'independentNativeSources'>> & { maxLevel: number | undefined };
   private readonly loadTexture: TextureLoader;
   private readonly sources: Source[];
   private readonly order: Source[];
@@ -540,6 +617,7 @@ export class CubeImageryLayer {
   private readonly cacheReferences = new Set<string>();
   private selectionKey = '';
   private readonly selectionCache = new Map<number, ImageryAddress[]>();
+  private readonly detailBias = new Map<number, number>();
   private readonly visibilityCache = new Map<string, boolean>();
   private readonly errorCache = new Map<string, number>();
   private readonly materialBindings = new WeakMap<THREE.Material, Uniforms>();
@@ -550,7 +628,7 @@ export class CubeImageryLayer {
   private readonly horizonRadiusKm: () => number;
   private disposed = false;
   private activateSource: (source: Source) => void = () => {};
-  private counters = { requests: 0, bytes: 0, failures: 0, aborted: 0, evicted: 0, blockBuildMs: 0 };
+  private counters = { requests: 0, bytes: 0, nativeDecodeMs: 0, failures: 0, aborted: 0, evicted: 0, blockBuildMs: 0 };
   private last = {
     queued: 0, budgetLimited: false, tiles: 0, splitTiles: 0, blocks: 0, extraDraws: 0,
     displayedLevels: {} as Record<number, number>, wantedLevels: {} as Record<number, number>,
@@ -567,7 +645,31 @@ export class CubeImageryLayer {
   private composedSources: Source[] = [];
   private wideCompositor = false;
   private readonly makeSource: (config: TerrainImageryConfig, info: ImageryLayerInfo, index: number) => Source;
+  private readonly radialRangeKm?: readonly [number, number];
+  private readonly independentNativeSources: boolean;
+  private readonly radialMaterials = new Set<THREE.Material>();
+  private radialUniforms: Uniforms | null = null;
+  private refinementPaused = false;
+  private radialDetailBounds?: (address: ImageryAddress) => readonly [number, number] | null;
+  private radialPageBounds?: (address: ImageryAddress) => readonly [number, number] | null;
+
+  /** A static shape estimate can improve imagery priority and projected error.
+   * Frustum and horizon rejection still use the declared conservative envelope. */
+  setRadialDetailBounds(rangeFor: (address: ImageryAddress) => readonly [number, number] | null): void {
+    this.radialDetailBounds = rangeFor;
+    this.selectionKey = '';
+  }
+
+  setRadialPageBounds(rangeFor: (address: ImageryAddress) => readonly [number, number] | null): void {
+    this.radialPageBounds = rangeFor;
+    this.selectionCache.clear();
+    this.visibilityCache.clear();
+  }
+
   constructor(config: CubeImageryConfig, deps: {
+    /** Conservative radial interval for a closed shape in its registered frame.
+     * Selection is independent of the shape's current triangle cut. */
+    radialRangeKm?: readonly [number, number];
     frame?: string; fetchManifest?: (url: string, signal?: AbortSignal) => Promise<CubeImageryManifest>; loadTexture?: TextureLoader; radiusKm?: number; horizonRadiusKm?: () => number;
     /** Body radii `[a, c]` in metres, for geodetic non-cube sources. Body id of the terrain: the identity of
      * synthesized virtual manifests, so native cube products of the same body stack over a virtual base. */
@@ -577,11 +679,14 @@ export class CubeImageryLayer {
     fetchCapabilities?: (url: string, id: string) => WMTSCapabilitiesResult | Promise<WMTSCapabilitiesResult>;
     onCapabilities?: (layerId: string, capabilities: WMTSCapabilitiesResult) => void;
   } = {}) {
+    this.radialRangeKm = deps.radialRangeKm;
+    this.independentNativeSources = config.independentNativeSources ?? false;
     this.horizonRadiusKm = deps.horizonRadiusKm ?? (() => 0);
     this.options = {
       maxScreenTexelError: config.maxScreenTexelError ?? 1.5,
       maxTextureBytes: config.maxTextureBytes ?? ((config.layers?.length ?? 1) > 2 ? 512 : 160) * 2 ** 20,
       maxConcurrentRequests: config.maxConcurrentRequests ?? 8,
+      maxUploadsPerFrame: config.maxUploadsPerFrame ?? Infinity,
       residentLevel: config.residentLevel ?? ((config.layers?.length ?? 1) > 1 ? 0 : 1),
       maxBlocksPerTile: config.maxBlocksPerTile ?? 64,
       retryFailedMs: config.retryFailedMs ?? 30_000,
@@ -601,6 +706,10 @@ export class CubeImageryLayer {
     this.makeSource = makeSource;
     let activeLayers = 0;
     this.sources = describeImageryLayers(configs, deps.radiusKm ?? 1).map((info, index) => {
+      if (this.independentNativeSources) {
+        if (configs[index].type !== 'cube') throw new Error('Independent imagery sources must use native cube tiles');
+        Object.assign(info, { role: 'overlay', optional: true, visible: configs[index].visible !== false });
+      }
       const source = makeSource(configs[index], info, this.nextSourceIndex++);
       if (participates(source) && ++activeLayers > this.activeLayerLimit) {
         throw new Error(`Cube imagery supports ${this.activeLayerLimit} active layers including the base. Configure fewer visible layers before loading this catalog.`);
@@ -618,7 +727,7 @@ export class CubeImageryLayer {
         : new InThreadExecutor(deps.sourceCache ?? new SourceTileCache(cacheOptions));
     };
     this.order = [...this.sources];
-    this.loadTexture = deps.loadTexture ?? ((url, signal) => loadImageBitmapTexture(url, signal, this.manifest!.tileSize + 2 * this.manifest!.gutter));
+    this.loadTexture = deps.loadTexture ?? ((url, signal) => loadImageBitmapTexture(url, signal, this.manifest!.tileSize + 2 * this.manifest!.gutter, config.immutableTiles === true));
     // Only the mandatory base waits out an outage. Optional sources settle after
     // four attempts and retry only through retryFailed(), avoiding background storms.
     const fetchManifest = async (url: string, signal: AbortSignal, required = false) => {
@@ -667,7 +776,7 @@ export class CubeImageryLayer {
         }
       }
     };
-    const baseManifest = isVirtual(this.sources[0])
+    const baseManifest = this.independentNativeSources ? null : isVirtual(this.sources[0])
       ? synthesizeBase()
       : fetchManifest(this.sources[0].baseUrl, this.manifestAbort.signal, true).then(validateCubeImageryManifest);
     const loadSource = async (source: Source): Promise<void> => {
@@ -675,13 +784,14 @@ export class CubeImageryLayer {
       source.setup = setup;
       const { signal } = setup;
       try {
-        const manifest = await (source.index === 0 ? baseManifest
+        const manifest = await (!baseManifest ? fetchManifest(source.baseUrl, signal).then(validateCubeImageryManifest)
+          : source.index === 0 ? baseManifest
           : isVirtual(source) ? baseManifest.then(reference => {
               signal.throwIfAborted();
               return synthesize(source, reference, signal);
             })
             : fetchManifest(source.baseUrl, signal).then(validateCubeImageryManifest));
-        const reference = await baseManifest;
+        const reference = baseManifest ? await baseManifest : this.manifest ?? manifest;
         signal.throwIfAborted();
         const effectiveCrs = (m: CubeImageryManifest) => {
           const slash = m.registration.crsId.lastIndexOf('/');
@@ -692,6 +802,9 @@ export class CubeImageryLayer {
         const { scheme, frame } = effectiveCrs(manifest);
         const referenceCrs = effectiveCrs(reference);
         if (deps.frame && frame !== deps.frame) throw new Error(`Cube imagery frame ${frame} does not match terrain frame ${deps.frame}`);
+        if (this.independentNativeSources && deps.bodyId && !sameBody(deps.bodyId, manifest.bodyId)) {
+          throw new Error(`Cube imagery body ${manifest.bodyId} does not match ${deps.bodyId}`);
+        }
         if (this.disposed || !this.sources.includes(source)) return;
         const mismatch = [
           sameBody(reference.bodyId, manifest.bodyId) ? '' : `body ${manifest.bodyId || '(none)'} ≠ ${reference.bodyId || '(none)'}`,
@@ -702,10 +815,11 @@ export class CubeImageryLayer {
         ].filter(Boolean);
         if (mismatch.length) throw new Error(`Cube imagery sources must share body, registration, tile size and gutter: ${source.info.id} has ${mismatch.join('; ')}`);
         // Optional sources never establish readiness or replace the base reference.
-        if (source.index === 0) this.manifest = manifest;
+        if (source.index === 0 || !this.manifest) this.manifest = manifest;
         source.manifest = manifest;
         source.availability = this.availabilityFor(manifest, source);
         source.refinement = this.refinementFor(source);
+        this.selectionKey = '';
         source.setupFailed = false; source.setupError = null;
         if (source.virtual) {
           // Source zooms stay as configured; report what the source natively serves.
@@ -717,18 +831,18 @@ export class CubeImageryLayer {
         }
         source.info.attribution ||= manifest.source.attribution ?? '';
       } catch (error) {
-        if (signal.aborted && source.index !== 0) return;
+        if (signal.aborted && source.info.optional) return;
         source.setupFailed = true;
         source.setupError = String((error as Error)?.message ?? error);
-        if (source.index === 0) throw error;
+        if (!source.info.optional) throw error;
       } finally {
         if (source.setup === setup) source.setup = null;
       }
     };
     this.loadSource = loadSource;
     this.retryManifests = () => {
-      if (this.disposed || !this.manifest) return;
-      for (const source of this.sources) if (source.index > 0 && source.info.visible && source.info.opacity > 0 && source.setupFailed && !source.setup) {
+      if (this.disposed || (!this.manifest && !this.independentNativeSources)) return;
+      for (const source of this.sources) if (source.info.optional && participates(source) && source.setupFailed && !source.setup) {
         void loadSource(source);
       }
     };
@@ -743,7 +857,7 @@ export class CubeImageryLayer {
     this.ready = Promise.all(this.sources.filter(participates).map(loadSource)).then(() => {
       // Bootstrap the base before rendering starts. Once updates own the
       // schedule, a late manifest must not discard live sibling reservations.
-      if (!this.disposed && this.frame === 0) this.schedule(this.coarseWanted().map(id => [id]), new Set());
+      if (!this.disposed && !this.refinementPaused && this.frame === 0) this.schedule(this.coarseWanted().map(id => [id]), new Set());
     });
   }
 
@@ -800,6 +914,7 @@ export class CubeImageryLayer {
     const slot = this.composedSources.indexOf(source);
     if (slot !== -1) {
       for (const tile of this.tiles.values()) for (const mesh of tile.meshes) mesh.uniforms.cubeLayers.value[slot].enabled = 0;
+      if (this.radialUniforms) this.radialUniforms.cubeLayers.value[slot].enabled = 0;
     }
     source.cover = [];
     this.coverageCache.clear();
@@ -809,7 +924,7 @@ export class CubeImageryLayer {
 
   private deactivateSource(source: Source): void {
     this.clearSourceBinding(source);
-    if (source.setup) {
+    if (source.setup && source.info.optional) {
       source.setup.abort();
       source.setup = null;
       source.virtual?.dispose();
@@ -1026,6 +1141,41 @@ export class CubeImageryLayer {
     this.tiles.set(key, record);
   }
 
+  /** Attach virtual imagery to triangles expressed in the registered body frame.
+   * The caller owns the material and its lifetime. Mesh coordinates may be
+   * quantized or tile-local; meshToBody restores the registered coordinates. */
+  bindRadialMaterial(material: THREE.Material, meshToBody: THREE.Matrix4): void {
+    if (!this.radialUniforms) {
+      this.radialUniforms = this.makeUniforms({ face: 'px', level: 0, x: 0, y: 0 });
+      for (const layer of this.radialUniforms.cubeLayers.value) layer.faceRoots = new Int32Array(6).fill(-1);
+    }
+    const uniforms = { ...this.radialUniforms, cubeMeshToBody: { value: meshToBody.clone() } };
+    const compile = material.onBeforeCompile;
+    const key = material.customProgramCacheKey();
+    this.radialMaterials.add(material);
+    this.attachImagery(material, compile, () => key + CACHE_KEY + (this.wideCompositor ? '_radial_wide' : '_radial_standard'), uniforms);
+  }
+
+  /** Stop abandoned work while retaining the uploaded working set for a revisit. */
+  pauseRefinement(): void {
+    this.refinementPaused = true;
+    this.reserved.clear();
+    for (const [key, e] of this.entries) {
+      e.refreshing?.abort();
+      e.refreshing = null;
+      if (e.state === 'loading') {
+        e.controller?.abort();
+        this.entries.delete(key);
+        this.counters.aborted++;
+      }
+    }
+  }
+
+  removeRadialMaterial(material: THREE.Material): void {
+    this.radialMaterials.delete(material);
+    this.materialBindings.delete(material);
+  }
+
   /** Imagery owns no derived terrain geometry. Kept for the terrain draw-range API. */
   invalidateBlocks(): void {}
 
@@ -1039,7 +1189,9 @@ export class CubeImageryLayer {
     this.tiles.delete(key);
   }
 
-  update(camera: THREE.Camera, tileSetMatrixWorld: THREE.Matrix4, pixelAngleRad: number, renderer: THREE.WebGLRenderer | null, useImagery = true): void {
+  update(camera: THREE.Camera, tileSetMatrixWorld: THREE.Matrix4, pixelAngleRad: number, renderer: THREE.WebGLRenderer | null,
+    useImagery = true, refinementScale = 1): void {
+    this.refinementPaused = false;
     if (renderer && this.contextCanvas !== renderer.domElement) {
       this.contextCanvas?.removeEventListener('webglcontextlost', this.contextLost);
       this.contextCanvas = renderer.domElement;
@@ -1048,19 +1200,29 @@ export class CubeImageryLayer {
     if (this.disposed || !this.manifest || renderer?.getContext().isContextLost()) return;
     const start = performance.now(); this.frame++;
     const span = this.manifest.tileSize + 2 * this.manifest.gutter;
-    const tileBytes = Math.round(span * span * 4 * 4 / 3);
-    if ((!this.pages && !this.gpuError) || this.pageBudget !== this.options.maxTextureBytes) {
+    const tileBytes = Math.round(span * span * 16 / 3);
+    const targetCapacity = Math.max(this.coarseWanted().length + 4, Math.floor(this.options.maxTextureBytes / tileBytes) + 4);
+    const retainEntry = (e: Entry) => (e.pinned && participates(e.source)) || this.cacheReferences.has(e.id);
+    const oversized = !!(this.radialRangeKm && this.pages && this.pages.capacity > targetCapacity);
+    const shrink = oversized && !this.gpuError && [...this.entries.values()]
+      .filter(e => e.state !== 'failed' && !e.transparent && retainEntry(e)).length <= targetCapacity;
+    // An active radial cover can briefly exceed a reduced budget. Select for
+    // the new target immediately, then resize once the coherent cut fits.
+    const budgetChanged = this.pageBudget !== this.options.maxTextureBytes;
+    if ((!this.pages && !this.gpuError) || (budgetChanged && !oversized) || shrink) {
       const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
       const layerLimit = gl ? gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number : 2048;
       // Bounded transition headroom allows a sibling group to complete without
       // evicting its displayed parent. The residency target is not a display cap.
-      for (const e of this.entries.values()) if (this.pages && !e.pinned && e.state === 'ready' && !this.cacheReferences.has(e.id)) {
-        this.releaseTexture(e); this.entries.delete(e.id); this.counters.evicted++;
+      for (const e of this.entries.values()) if (this.pages && !retainEntry(e) && (e.state === 'ready' || (shrink && e.state === 'loading'))) {
+        if (e.state === 'loading') { e.controller?.abort(); this.counters.aborted++; }
+        else this.counters.evicted++;
+        this.releaseTexture(e); this.entries.delete(e.id);
       }
-      const capacity = Math.min(layerLimit, Math.max(this.coarseWanted().length + 4, Math.floor(this.options.maxTextureBytes / tileBytes) + 4,
+      const capacity = Math.min(layerLimit, Math.max(targetCapacity,
         // A live target reduction cannot destroy the committed cover. Retire
         // unreferenced history first; report the protected working set honestly.
-        this.pages ? [...this.entries.values()].filter(e => e.state !== 'failed').length : 0));
+        this.pages ? [...this.entries.values()].filter(e => e.state !== 'failed' && !e.transparent).length : 0));
       if (capacity !== this.pages?.capacity) {
         let candidateCapacity = capacity, allocationError = '';
         for (;;) {
@@ -1104,7 +1266,10 @@ export class CubeImageryLayer {
     }
     // A refreshed degraded tile replaces its page within this update, before the
     // page table is published: no frame shows neither the old nor the new pixels.
-    if (!this.uploadsPaused) for (const e of this.entries.values()) if (e.replacement && e.state === 'ready') {
+    const replacements: Entry[] = [];
+    if (!this.uploadsPaused) for (const e of this.entries.values()) if (e.replacement && e.state === 'ready'
+      && participates(e.source) && replacements.length < this.options.maxUploadsPerFrame) {
+      replacements.push(e);
       const r = e.replacement; e.replacement = null;
       pages.forget(e.id); e.texture?.dispose(); (e.texture?.image as ImageBitmap | null)?.close?.();
       e.texture = r.texture; e.bytes = r.bytes; e.transparent = r.transparent; e.opaque = r.opaque; e.degraded = r.degraded; e.coarsened = r.coarsened; e.matrices = r.matrices; e.uploadBlocked = false;
@@ -1112,9 +1277,14 @@ export class CubeImageryLayer {
     }
     // A decoded texture is not yet usable by the shader. Upload before the
     // replacement tree observes readiness, then publish one coherent page table.
-    for (const e of this.entries.values()) if (!this.uploadsPaused && participates(e.source) && e.state === 'ready' && e.texture && !e.uploadBlocked) {
-      if (e.transparent) pages.transparent(e.id);
-      else if (!pages.upload(e.id, e.texture, renderer)) {
+    let uploads = 0;
+    const pendingUploads = replacements.length ? new Set([...replacements, ...this.entries.values()]) : this.entries.values();
+    for (const e of pendingUploads) if (!this.uploadsPaused && participates(e.source) && e.state === 'ready'
+      && e.texture && !e.uploadBlocked && !pages.has(e.id)) {
+      if (e.transparent) { pages.transparent(e.id); continue; }
+      if (uploads >= this.options.maxUploadsPerFrame) break;
+      uploads++;
+      if (!pages.upload(e.id, e.texture, renderer)) {
         e.uploadBlocked = true; this.uploadsPaused = true;
         this.gpuError = `Image page upload failed (${pages.lastError}); retained usable ancestors. Retry explicitly or restore the GPU context.`;
       }
@@ -1135,8 +1305,9 @@ export class CubeImageryLayer {
     const scale = tileSetMatrixWorld.getMaxScaleOnAxis(), innerRadiusKm = this.horizonRadiusKm();
     const drawn = [...this.tiles.values()].filter(t => t.scene.parent && t.scene.visible);
     const ranges = drawn.flatMap(t => t.meshes.map(m => m.radiusRangeKm));
-    const radiusRangeKm: [number, number] = ranges.length ? [Math.min(...ranges.map(r => r[0])), Math.max(...ranges.map(r => r[1]))] : [0, 0];
-    const selectionKey = [useImagery, pixelAngleRad, this.options.maxLevel, this.options.maxScreenTexelError,
+    const radiusRangeKm: readonly [number, number] = this.radialRangeKm ?? (ranges.length ? [Math.min(...ranges.map(r => r[0])), Math.max(...ranges.map(r => r[1]))] : [0, 0]);
+    const selectionError = this.options.maxScreenTexelError * refinementScale;
+    const selectionKey = [useImagery, pixelAngleRad, this.options.maxLevel, selectionError, pages.capacity, targetCapacity,
       ...cameraKm, innerRadiusKm, ..._bodyFrustum.planes.flatMap(p => [p.normal.x, p.normal.y, p.normal.z, p.constant]),
       ...drawn.flatMap(t => [cubeTileId(t.address), ...t.meshes.flatMap(m => m.radiusRangeKm)])].join(',');
     if (selectionKey !== this.selectionKey) {
@@ -1159,6 +1330,7 @@ export class CubeImageryLayer {
     const gridRange = (tile: TileRecord, block: ImageryAddress) => radiusGridRange(tile.meshes.map(m => m.radiusGrid), blockRectInTile(tile.address, block));
     const localRanges = new Map<string, readonly [number, number]>();
     const rangeFor = (address: ImageryAddress): readonly [number, number] => {
+      if (this.radialRangeKm) return this.radialPageBounds?.(address) ?? this.radialDetailBounds?.(address) ?? this.radialRangeKm;
       const key = cubeTileId(address), cached = localRanges.get(key); if (cached) return cached;
       let a = address, result: readonly [number, number] = radiusRangeKm;
       for (;;) {
@@ -1179,11 +1351,15 @@ export class CubeImageryLayer {
     const visibleUncached = (a: ImageryAddress): boolean => {
       let ancestor = a, covered = envelopes.has(cubeTileId(a));
       while (!covered && ancestor.level > 0) { ancestor = imageryParent(ancestor); covered = geometryLeaves.has(cubeTileId(ancestor)); }
-      if (!covered) return false;
-      const localRange = rangeFor(a), sphere = blockBoundingSphere(a, localRange);
-      _sphere.center.set(...sphere.centre).multiplyScalar(1000).applyMatrix4(tileSetMatrixWorld);
-      _sphere.radius = sphere.radius * 1000 * scale;
-      if (!_frustum.intersectsSphere(_sphere)) return false;
+      if (!covered && !this.radialRangeKm) return false;
+      const local = this.radialPageBounds?.(a);
+      const localRange = local ?? this.radialRangeKm ?? rangeFor(a);
+      if (!local) {
+        const sphere = blockBoundingSphere(a, localRange);
+        _sphere.center.set(...sphere.centre).multiplyScalar(1000).applyMatrix4(tileSetMatrixWorld);
+        _sphere.radius = sphere.radius * 1000 * scale;
+        if (!_frustum.intersectsSphere(_sphere)) return false;
+      }
       const box = blockBoundingBox(a, localRange);
       _box.min.fromArray(box.min).multiplyScalar(1000); _box.max.fromArray(box.max).multiplyScalar(1000);
       return _bodyFrustum.intersectsBox(_box) && !boxBeyondHorizon(box, cameraKm, innerRadiusKm);
@@ -1194,8 +1370,11 @@ export class CubeImageryLayer {
     const sourceFrames: Array<{ source: Source; targets: ImageryAddress[] }> = [];
     const coverageStyleKey = this.order.map(s => `${s.index}/${s.info.visible}/${s.info.opacity}`).join(';');
     if (coverageStyleKey !== this.coverageStyleKey || this.coverageCache.size > 8192) {
+      if (coverageStyleKey !== this.coverageStyleKey) this.selectionCache.clear();
       this.coverageStyleKey = coverageStyleKey; this.coverageCache.clear();
     }
+    const activeSources = this.order.filter(source => participates(source) && source.manifest && source.date !== null);
+    const budgetBias = new Set<number>();
     // Resolve upper committed cover first, so lower-source occlusion uses this
     // frame's actual alpha/readiness state, including newly revealed nodata.
     for (const source of [...this.order].reverse()) {
@@ -1204,23 +1383,61 @@ export class CubeImageryLayer {
       source.info.view = source.info.visible ? { ...(source.info.runtime ? { drawn: false } : {}), inCoverage: false, zoomLevel: null, missingTiles: 0, degradedTiles: 0, cacheFull: false } : null;
       if (!source.info.visible || source.info.opacity <= 0 || !source.manifest || !source.refinement || source.date === null) { source.cover = []; continue; }
       const sourceVisible = (a: ImageryAddress) => visible(a) && cubeBlockOverlapsBounds(a, source.renderBounds);
-      const targets: ImageryAddress[] = this.selectionCache.get(source.index) ?? [];
-      if (!this.selectionCache.has(source.index) && useImagery && drawn.length) for (const face of FACES) {
-        const leaves = selectImageryBlocks({ geometry: { face, level: 0, x: 0, y: 0 }, radiusRangeKm, radiusRangeFor: rangeFor, cameraKm, pixelAngleRad,
-          maxScreenTexelError: this.options.maxScreenTexelError, tileSize: source.manifest.tileSize,
-          availability: source.availability!, maxBlocks: 4096, inView: (_c, _r, a) => sourceVisible(a) });
-        targets.push(...leaves.filter(l => l.inView).map(l => l.image));
+      let targets = this.selectionCache.get(source.index);
+      let detailBias = this.detailBias.get(source.index) ?? 1;
+      if (!targets && useImagery && (drawn.length || this.radialRangeKm)) {
+        const select = (bias: number) => FACES.flatMap(face => selectImageryBlocks({ geometry: { face, level: 0, x: 0, y: 0 }, radiusRangeKm,
+          radiusRangeFor: rangeFor, radialPageBounds: this.radialPageBounds, cameraKm, pixelAngleRad,
+          maxScreenTexelError: selectionError * bias, tileSize: source.manifest!.tileSize,
+          availability: source.availability!, maxBlocks: 4096, inView: (_c, _r, a) => sourceVisible(a) })
+          .filter(l => l.inView).map(l => l.image));
+        targets = select(detailBias);
+        if (this.radialRangeKm) {
+          // The target cut must fit with its ancestors and roots, which stay
+          // resident for complete sibling swaps and fast zoom-out feedback.
+          const budget = Math.min(pages.capacity, targetCapacity);
+          const allowance = Math.max(0, Math.floor((budget - 4 - this.coarseWanted().length) / activeSources.length));
+          const cost = (cut: ImageryAddress[]) => {
+            const keys = new Set<string>();
+            const splits = new Set<string>();
+            for (let address of cut) while (address.level > 0) {
+              address = imageryParent(address);
+              const split = cubeTileId(address);
+              if (splits.has(split)) break;
+              splits.add(split);
+              for (const child of imageryChildren(address)) {
+                if (!sourceVisible(child)) continue;
+                const page = source.refinement!.ancestor(child);
+                if (page && page.level > 0) keys.add(cubeTileId(page));
+              }
+            }
+            return keys.size;
+          };
+          while (cost(targets) > allowance && detailBias < 2 ** 24) targets = select(detailBias *= 2);
+          while (detailBias > 1) {
+            const finer = select(detailBias / 2);
+            if (cost(finer) > Math.floor(allowance * 0.85)) break;
+            targets = finer;
+            detailBias /= 2;
+          }
+          this.detailBias.set(source.index, detailBias);
+        }
       }
+      targets ??= [];
       this.selectionCache.set(source.index, targets);
+      if (detailBias > 1) budgetBias.add(source.index);
       const exposed = targets.filter(a => !this.coveredByUpperSource(a, source));
       const id = (a: ImageryAddress) => `${source.index}:${cubeTileId(a)}`;
       const usable = (a: ImageryAddress) => this.entries.get(id(a))?.state === 'ready' && pages.has(id(a));
       const retainSplit = (a: ImageryAddress) => {
+        if (detailBias > 1) return false;
         if (a.level >= (this.options.maxLevel ?? source.manifest!.maxLevel)) return false;
         const key = cubeTileId(a); let error = this.errorCache.get(key);
         if (error === undefined) {
-          const range = rangeFor(a), sphere = blockBoundingSphere(a, range), rect = imageryTileRect(a);
-          const distance = Math.max(Math.hypot(...cameraKm.map((v, i) => v - sphere.centre[i])) - sphere.radius, 1e-6);
+          const local = this.radialPageBounds?.(a), range = local ?? rangeFor(a);
+          const sphere = blockBoundingSphere(a, range), rect = imageryTileRect(a);
+          const distance = Math.max(local ? distanceToBlockBox(blockBoundingBox(a, local), cameraKm)
+            : Math.hypot(...cameraKm.map((v, i) => v - sphere.centre[i])) - sphere.radius, 1e-6);
           const u = Math.min(Math.max(0, rect.u0), rect.u0 + rect.size), v = Math.min(Math.max(0, rect.v0), rect.v0 + rect.size);
           error = texelGroundSizeKm(a.level, u, v, range[1], source.manifest!.tileSize) / (distance * pixelAngleRad);
           this.errorCache.set(key, error);
@@ -1248,6 +1465,11 @@ export class CubeImageryLayer {
         if (source.refinement.ancestor(root) && !usable(root)) groups.push([id(root)]);
       }
       for (const group of frame.loading) groups.push(group.map(id));
+      for (const page of frame.support) {
+        const key = id(page);
+        protectedIds.add(key);
+        this.entries.get(key)!.lastUsed = this.frame;
+      }
       // Base roots also service culled terrain in an instrument view. Optional
       // roots are retained by actual page references, never assumed opaque.
       const cover = [...source.cover];
@@ -1281,7 +1503,7 @@ export class CubeImageryLayer {
           if (!descendants.length) return false;
           return Array.from({ length: 4 }, (_, i) => ({ face: a.face, level: a.level + 1, x: a.x * 2 + (i & 1), y: a.y * 2 + (i >> 1) })).every(c => complete(c, descendants));
         };
-        if (source.index === 0 && !(root?.state === 'ready' && pages.has(root.id)) && !complete(target, covering)) baseUncoveredBlocks++;
+        if ((source.index === 0 || this.independentNativeSources) && !(root?.state === 'ready' && pages.has(root.id)) && !complete(target, covering)) baseUncoveredBlocks++;
         const targetEntry = this.entries.get(id(target));
         if (!this.coveredByUpperSource(target, source) &&
           (covering.length ? covering.some(c => c.image.level < target.level) : !root || root.address.level < target.level)) {
@@ -1331,31 +1553,13 @@ export class CubeImageryLayer {
     const wide = this.composedSources.length > STANDARD_COMPOSITOR_SLOTS;
     const changedProgram = this.wideCompositor !== wide;
     this.wideCompositor = wide;
-    for (const tile of this.tiles.values()) for (const m of tile.meshes) {
-      if (changedProgram) m.material.needsUpdate = true;
-      m.uniforms.cubePages.value = pages.array;
-      // Keep the uniform object compiled into the material stable even when
-      // resizing/replacing the GPU pool creates a different page table owner.
-      m.uniforms.cubePageTable.value = pages.tableUniform.value;
-      m.uniforms.cubePagePixels.value.set(this.manifest.tileSize / span, this.manifest.gutter / span);
-      m.uniforms.cubeActiveLayerCount.value = 0;
-      for (let i = 0; i < this.composedSources.length; i++) {
-        const s = this.composedSources[i], u = m.uniforms.cubeLayers.value[i];
-        const binding = pages.binding(s.index, tile.address);
-        u.enabled = useImagery && s.info.visible && s.info.opacity > 0 && (binding.root >= 0 || binding.image[0] !== -1) ? 1 : 0;
-        if (u.enabled) m.uniforms.cubeActiveLayerCount.value = i + 1;
-        u.root = binding.root; u.fallback.set(binding.image);
-        u.srgb = s.manifest?.colorSpace === 'srgb' ? 1 : 0;
-        u.opacity = s.info.opacity; u.nearest = s.info.interpolation === 'nearest' ? 1 : 0; u.bounded = s.renderBounds ? 1 : 0;
-        if (s.renderBounds) u.bounds.fromArray(s.renderBounds);
-        u.tint.copy(s.tint);
-        u.asIs = imageryAsIsWeight(s.info.illumination, this.lightingMode, this.imageryLightingMode);
-      }
-      // Entries beyond the loop bound have no live shader binding.
-      for (let i = this.composedSources.length; i < m.uniforms.cubeLayers.value.length; i++) {
-        m.uniforms.cubeLayers.value[i].enabled = 0;
-      }
+    for (const tile of this.tiles.values()) for (const { material, uniforms } of tile.meshes) {
+      if (changedProgram) material.needsUpdate = true;
+      this.bindPages(uniforms, pages, span, useImagery, tile.address);
     }
+    if (changedProgram) for (const material of this.radialMaterials) material.needsUpdate = true;
+    if (this.radialUniforms) this.bindPages(this.radialUniforms, pages, span, useImagery);
+
     // Establish coarse feedback first. Then prefer sibling groups that
     // cover a large part of the view, with a modest preference for its centre.
     // Clamp coarse bounds, which can contain the camera at low altitude.
@@ -1379,14 +1583,43 @@ export class CubeImageryLayer {
     prioritized.sort((a, b) => b.score - a.score);
     const queued = this.schedule(prioritized.map(group => group.ids), protectedIds);
     for (const { source } of sourceFrames) if (source.info.view) {
-      source.info.view.cacheFull = queued.blockedSources.has(source.index);
+      source.info.view.cacheFull = queued.blockedSources.has(source.index) || budgetBias.has(source.index);
       if (this.uploadsPaused && source.info.view.refiningTiles) source.info.view.gpuUnavailable = true;
     }
     const maxDisplayedLevel = Math.max(-1, ...Object.keys(displayed).map(Number));
-    this.last = { queued: queued.count, budgetLimited: queued.blockedSources.size > 0, tiles: drawn.reduce((n, t) => n + t.meshes.length, 0), splitTiles: 0,
+    this.last = { queued: queued.count, budgetLimited: queued.blockedSources.size > 0 || budgetBias.size > 0, tiles: drawn.reduce((n, t) => n + t.meshes.length, 0), splitTiles: 0,
       blocks: gpuPages.length, extraDraws: 0, displayedLevels: displayed, wantedLevels: wanted,
       fallbackBlocks, failedBlocks, untexturedBlocks: baseUncoveredBlocks, baseUncoveredBlocks, maxDisplayedLevel,
       committedGroups, waitingGroups, updateMs: performance.now() - start };
+  }
+
+  private bindPages(uniforms: Uniforms, pages: CubeImageryPages, span: number, useImagery: boolean, address?: ImageryAddress): void {
+    uniforms.cubePages.value = pages.array;
+    // Keep the uniform object compiled into the material stable even when
+    // resizing/replacing the GPU pool creates a different page table owner.
+    uniforms.cubePageTable.value = pages.tableUniform.value;
+    uniforms.cubePagePixels.value.set(this.manifest!.tileSize / span, this.manifest!.gutter / span);
+    uniforms.cubeDetailTarget.value = this.options.maxScreenTexelError;
+    uniforms.cubeActiveLayerCount.value = 0;
+    for (let i = 0; i < this.composedSources.length; i++) {
+      const s = this.composedSources[i], u = uniforms.cubeLayers.value[i];
+      const binding = address ? pages.binding(s.index, address) : null;
+      u.faceRoots?.set(FACES.map(face => pages.root(s.index, face)));
+      const bound = binding ? binding.root >= 0 || binding.image[0] !== -1 : u.faceRoots!.some(root => root >= 0);
+      u.enabled = useImagery && s.info.visible && s.info.opacity > 0 && bound ? 1 : 0;
+      if (u.enabled) uniforms.cubeActiveLayerCount.value = i + 1;
+      if (binding) { u.root = binding.root; u.fallback.set(binding.image); }
+      u.srgb = s.manifest?.colorSpace === 'srgb' ? 1 : 0;
+      u.opacity = s.info.opacity; u.nearest = s.info.interpolation === 'nearest' ? 1 : 0; u.bounded = s.renderBounds ? 1 : 0;
+      if (s.renderBounds) u.bounds.fromArray(s.renderBounds);
+      u.tint.copy(s.tint);
+      u.maxLevel = s.availability?.maxLevel ?? 0;
+      u.asIs = imageryAsIsWeight(s.info.illumination, this.lightingMode, this.imageryLightingMode);
+    }
+    // Entries beyond the loop bound have no live shader binding.
+    for (let i = this.composedSources.length; i < uniforms.cubeLayers.value.length; i++) {
+      uniforms.cubeLayers.value[i].enabled = 0;
+    }
   }
 
   private displayedAt(source: Source, point: ImageryAddress): Entry | null {
@@ -1443,16 +1676,22 @@ export class CubeImageryLayer {
   }
 
   get stats(): CubeImageryStats {
-    let textures = 0, pinnedTextures = 0, textureBytes = 0, inFlight = 0, failedTiles = 0;
+    let textures = 0, pinnedTextures = 0, textureBytes = 0, decodedPageBytes = 0, inFlight = 0, failedTiles = 0;
+    const pageBytes = this.pages?.pageBytes ?? 0;
     for (const e of this.entries.values()) {
-      if (e.state === 'ready') { textures++; textureBytes += e.bytes; if (e.pinned) pinnedTextures++; }
+      if (e.state === 'ready') {
+        textures++; textureBytes += e.bytes;
+        const image = e.texture?.image as { width?: number; height?: number } | null;
+        if (!e.transparent && image?.width && image.height) decodedPageBytes += image.width * image.height * 4;
+        if (e.pinned) pinnedTextures++;
+      }
       else if (e.state === 'loading') inFlight++; else failedTiles++;
     }
-    return { version: this.manifest?.source.version ?? null, ready: !!this.manifest, manifestFailed: this.sources[0]?.setupFailed ?? false, textures, pinnedTextures, textureBytes, inFlight, failedTiles,
+    return { version: this.manifest?.source.version ?? null, ready: !!this.manifest, manifestFailed: this.sources[0]?.setupFailed ?? false, textures, pinnedTextures, textureBytes, decodedPageBytes, inFlight, failedTiles,
       maxTextureBytes: this.options.maxTextureBytes, ...this.counters, ...this.last, blockGeometryBytes: 0,
-      transitionTextureBytes: this.pages ? Math.round(this.pages.span ** 2 * 4 * 4 / 3) * 4 : 0,
-      protectedOverBudgetBytes: this.pages ? Math.max(0, Math.round(this.pages.span ** 2 * 4 * 4 / 3) * (this.pages.capacity - 4) - this.options.maxTextureBytes) : 0,
-      gpuAllocatedBytes: this.pages ? Math.round(this.pages.span ** 2 * 4 * 4 / 3) * this.pages.capacity + (this.pages.tableUniform.value.image.data?.byteLength ?? 0) : 0, uploadMs: this.pages?.uploadMs ?? 0, gpuError: this.gpuError, inheritedGlErrors: this.pages?.inheritedGlErrors ?? [],
+      transitionTextureBytes: this.pages ? pageBytes * 4 : 0,
+      protectedOverBudgetBytes: this.pages ? Math.max(0, pageBytes * (this.pages.capacity - 4) - this.options.maxTextureBytes) : 0,
+      gpuAllocatedBytes: this.pages ? pageBytes * this.pages.capacity + (this.pages.tableUniform.value.image.data?.byteLength ?? 0) : 0, uploadMs: this.pages?.uploadMs ?? 0, gpuError: this.gpuError, inheritedGlErrors: this.pages?.inheritedGlErrors ?? [],
       sourceCache: this.executor?.stats ?? null, virtualTiles: this.virtualTileStats() };
   }
   private virtualTileStats(): CubeImageryStats['virtualTiles'] {
@@ -1467,7 +1706,7 @@ export class CubeImageryLayer {
   forEachResidentTexture(visit: (texture: THREE.Texture) => void): void {
     if (this.pages) { visit(this.pages.array); visit(this.pages.tableUniform.value); }
   }
-  resetCounters(): void { this.counters = { requests: 0, bytes: 0, failures: 0, aborted: 0, evicted: 0, blockBuildMs: 0 }; this.executor?.resetCounters(); }
+  resetCounters(): void { this.counters = { requests: 0, bytes: 0, nativeDecodeMs: 0, failures: 0, aborted: 0, evicted: 0, blockBuildMs: 0 }; this.executor?.resetCounters(); }
   retryFailed(): void {
     for (const [id, e] of this.entries) if (e.state === 'failed' && !e.limited) this.entries.delete(id);
     // Degraded tiles were drawn from parent source tiles: produce them again now.
@@ -1490,6 +1729,7 @@ export class CubeImageryLayer {
     for (const e of this.entries.values()) { e.controller?.abort(); this.releaseTexture(e); }
     this.entries.clear();
     for (const key of this.tiles.keys()) this.removeTile(key);
+    this.radialMaterials.clear();
     this.pages?.dispose(); this.emptyPageTable.dispose(); this.emptyPages.dispose();
     this.executor?.dispose();
   }
@@ -1497,6 +1737,9 @@ export class CubeImageryLayer {
   private coarseManifest: CubeImageryManifest | null = null;
   private coarseIds: string[] = [];
   private coarseWanted(): string[] {
+    if (this.independentNativeSources) return this.sources.filter(source => participates(source) && source.manifest)
+      .flatMap(source => FACES.filter(face => source.refinement?.ancestor({ face, level: 0, x: 0, y: 0 }))
+        .map(face => `${source.index}:${face}/0/0/0`));
     const manifest = this.sources[0]?.manifest ?? null;
     // The native inventory and residentLevel do not change during navigation.
     // Scanning every native tile here (including once per request) dominated
@@ -1508,7 +1751,7 @@ export class CubeImageryLayer {
       this.coarseIds = manifest ? inventory.filter(id => Number(id.split('/')[1]) <= this.options.residentLevel)
         .map(id => `0:${id}`).sort((a, b) => Number(a.split('/')[1]) - Number(b.split('/')[1])) : [];
     }
-    return this.coarseIds;
+    return participates(this.sources[0]) ? this.coarseIds : [];
   }
   /** Pinned coarse tiles of a virtual base: every available tile down to the resident level. */
   private coarseVirtualIds(source: Source): string[] {
@@ -1561,10 +1804,11 @@ export class CubeImageryLayer {
       cubeGeometryAddress: { value: new Int32Array([address.level, address.x, address.y]) },
       cubeLayers: { value: Array.from({ length: ACTIVE_LAYER_LIMIT }, () => ({
         root: -1, fallback: new Int32Array([-1, 0, 0, 0]), enabled: 0, srgb: 1,
-        opacity: 1, nearest: 0, bounded: 0, bounds: new THREE.Vector4(), asIs: 0, tint: new THREE.Color(1, 1, 1),
+        opacity: 1, nearest: 0, bounded: 0, bounds: new THREE.Vector4(), asIs: 0, tint: new THREE.Color(1, 1, 1), maxLevel: 0,
       })) },
       cubeActiveLayerCount: { value: 0 },
       cubeImageryDebug: this.shared.debug, cubePages: { value: this.pages?.array ?? this.emptyPages }, cubePageTable: { value: this.pages?.tableUniform.value ?? this.emptyPageTable }, cubePagePixels: { value: new THREE.Vector2() },
+      cubeDetailPixelScale: { value: this.debugDetailPixelScale }, cubeDetailTarget: { value: this.options.maxScreenTexelError },
     };
   }
   private attachImagery(material: THREE.Material, baseCompile: THREE.Material['onBeforeCompile'], cacheKey: () => string, uniforms: Uniforms): Uniforms {
@@ -1583,6 +1827,7 @@ export class CubeImageryLayer {
     groups = [...new Map(groups.map(g => [[...g].sort().join(';'), [...new Set(g)]])).values()];
     const wanted = new Set(groups.flat());
     const blockedSources = new Set<number>();
+    const blockedIds = new Set<string>();
     this.cacheReferences.clear();
     for (const id of [...wanted, ...protectedIds]) this.cacheReferences.add(id);
     for (const id of this.reserved) if (!wanted.has(id) || this.entries.has(id)) this.reserved.delete(id);
@@ -1592,10 +1837,11 @@ export class CubeImageryLayer {
         e.controller?.abort(); this.entries.delete(e.id); this.counters.aborted++;
       }
     }
-    const estimate = this.manifest ? Math.round((this.manifest.tileSize + 2 * this.manifest.gutter) ** 2 * 4 * 4 / 3) : 0;
+    const estimate = this.manifest ? Math.round((this.manifest.tileSize + 2 * this.manifest.gutter) ** 2 * 16 / 3) : 0;
     let loading = [...this.entries.values()].filter(e => e.state === 'loading' || e.refreshing).length;
-    const capacity = this.pages?.capacity ?? Math.max(this.coarseWanted().length + 4, Math.floor(this.options.maxTextureBytes / estimate) + 4);
-    const pending = () => [...wanted].filter(id => !this.entries.has(id)).length;
+    const coarseIds = new Set(this.coarseWanted());
+    const capacity = this.pages?.capacity ?? Math.max(coarseIds.size + 4, estimate ? Math.floor(this.options.maxTextureBytes / estimate) + 4 : 0);
+    const pending = () => [...wanted].filter(id => !this.entries.has(id) && (!blockedIds.has(id) || this.reserved.has(id))).length;
     if (this.uploadsPaused) return { count: pending(), blockedSources };
     for (const group of groups) {
       const missing = group.filter(id => !this.entries.has(id) || (this.entries.get(id)?.state === 'failed' && this.retryDue(this.entries.get(id)!)));
@@ -1608,11 +1854,18 @@ export class CubeImageryLayer {
       if (group.some(id => this.entries.get(id)?.state === 'failed' && !this.retryDue(this.entries.get(id)!))) continue;
       const count = () => new Set([...this.entries.values()].filter(e => e.state !== 'failed' && !e.transparent).map(e => e.id).concat([...this.reserved])).size;
       const additional = missing.filter(id => !this.reserved.has(id)).length;
-      if (count() + additional > capacity) {
+      const required = count() + additional - capacity;
+      if (required > 0) {
         const candidates = [...this.entries.values()].filter(e => e.state !== 'failed' && !e.transparent
-          && !e.pinned && !protectedIds.has(e.id) && !wanted.has(e.id)).sort((a,b) => a.lastUsed-b.lastUsed);
-        for (const e of candidates) {
-          if (count() + additional <= capacity) break;
+          && (!e.pinned || !participates(e.source)) && !protectedIds.has(e.id) && !wanted.has(e.id)).sort((a,b) => a.lastUsed-b.lastUsed);
+        if (candidates.length < required) {
+          for (const id of missing) {
+            blockedIds.add(id);
+            blockedSources.add(Number(id.slice(0, id.indexOf(':'))));
+          }
+          continue;
+        }
+        for (const e of candidates.slice(0, required)) {
           if (e.state === 'loading') {
             e.controller?.abort(); loading--; this.counters.aborted++;
           } else {
@@ -1622,14 +1875,10 @@ export class CubeImageryLayer {
           this.releaseTexture(e); this.entries.delete(e.id);
         }
       }
-      if (count() + additional > capacity) {
-        for (const id of missing) blockedSources.add(Number(id.slice(0, id.indexOf(':'))));
-        continue;
-      }
       for (const id of missing) this.reserved.add(id);
       for (const id of missing) {
         if (loading >= this.options.maxConcurrentRequests) break;
-        this.reserved.delete(id); this.request(id, this.coarseWanted().includes(id)); loading++;
+        this.reserved.delete(id); this.request(id, coarseIds.has(id)); loading++;
       }
     }
     // Degraded tiles still in use refresh on the failure backoff, within the request limit.
@@ -1656,12 +1905,18 @@ export class CubeImageryLayer {
       e.refreshes++; e.refreshedAt = performance.now();
     }).finally(() => { if (e.refreshing === controller) e.refreshing = null; });
   }
-  /** A produced virtual tile as a texture plus its alpha class. */
+  private preparePage(texture: THREE.Texture, bytes: number): Pick<ProducedPage, 'texture' | 'bytes' | 'transparent' | 'opaque'> {
+    const alpha = imageAlphaClass(readPagePixels(texture));
+    if (alpha === 'transparent') {
+      texture.dispose(); (texture.image as ImageBitmap | null)?.close?.();
+      return { texture: new THREE.DataTexture(new Uint8Array(4), 1, 1), bytes: 0, transparent: true, opaque: false };
+    }
+    return { texture, bytes, transparent: false, opaque: alpha === 'opaque' };
+  }
+
   private virtualReady(result: VirtualTileResult): ProducedPage {
-    let texture = virtualTexture(result.data, result.span);
-    const alpha = imageAlphaClass(texture), transparent = alpha === 'transparent';
-    if (transparent) { texture.dispose(); texture = new THREE.DataTexture(new Uint8Array(4), 1, 1); }
-    return { texture, bytes: transparent ? 0 : Math.round(result.span * result.span * 4 * 4 / 3), transparent, opaque: alpha === 'opaque', degraded: result.degradedTiles > 0, coarsened: result.matrix !== result.wantedMatrix, matrices: this.matrixReadback(result) };
+    return { ...this.preparePage(virtualTexture(result.data, result.span), Math.round(result.span ** 2 * 16 / 3)), degraded: result.degradedTiles > 0,
+      coarsened: result.matrix !== result.wantedMatrix, matrices: this.matrixReadback(result) };
   }
   private matrixReadback({ matrix, wantedMatrix, displayedMatrices }: VirtualTileResult): MatrixReadback {
     return { matrix, wantedMatrix, displayedMatrices };
@@ -1678,22 +1933,20 @@ export class CubeImageryLayer {
       ? source.virtual.produce(address, controller.signal).then(result => {
         entry.degraded = result.degradedTiles > 0; entry.coarsened = result.matrix !== result.wantedMatrix;
         entry.matrices = this.matrixReadback(result);
-        return { texture: virtualTexture(result.data, result.span), bytes: Math.round(result.span * result.span * 4 * 4 / 3), downloadBytes: 0 };
+        return { texture: virtualTexture(result.data, result.span), bytes: Math.round(result.span * result.span * 4 * 4 / 3), downloadBytes: 0, decodeMs: 0 };
       })
       : this.loadTexture(new URL(imageryTileUri(source.manifest.uri, address), source.baseUrl).href, controller.signal);
-    load.then(({ texture, bytes, downloadBytes }) => {
+    load.then(({ texture, bytes, downloadBytes, decodeMs = 0 }) => {
       if (this.disposed || this.entries.get(id) !== entry) { texture.dispose(); (texture.image as ImageBitmap | null)?.close?.(); return; }
       const span = source.manifest!.tileSize + 2 * source.manifest!.gutter;
       if (bytes > Math.round(span * span * 4 * 4 / 3)) {
         texture.dispose(); (texture.image as ImageBitmap | null)?.close?.(); throw new Error('Cube imagery texture exceeds its manifest reservation');
       }
-      const alpha = imageAlphaClass(texture); entry.transparent = alpha === 'transparent'; entry.opaque = alpha === 'opaque';
-      if (entry.transparent) {
-        texture.dispose(); (texture.image as ImageBitmap | null)?.close?.();
-        entry.texture = new THREE.DataTexture(new Uint8Array(4), 1, 1);
-      } else entry.texture = texture;
-      entry.state = 'ready'; entry.bytes = entry.transparent ? 0 : bytes; entry.controller = null; entry.refreshedAt = performance.now();
+      const page = this.preparePage(texture, bytes);
+      entry.texture = page.texture; entry.transparent = page.transparent; entry.opaque = page.opaque;
+      entry.state = 'ready'; entry.bytes = page.bytes; entry.controller = null; entry.refreshedAt = performance.now();
       this.counters.bytes += downloadBytes;
+      this.counters.nativeDecodeMs += decodeMs;
     }).catch((error: unknown) => {
       if (this.entries.get(id) !== entry) return;
       if ((error as { name?: string })?.name === 'AbortError') { this.entries.delete(id); return; }

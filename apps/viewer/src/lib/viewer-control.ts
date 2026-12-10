@@ -10,7 +10,7 @@ import { setPlaceSourceEnabled, showPlaceDataset, selectPlace } from './places';
 import { analysisControl } from './analysis-control';
 import { getViewComposition } from './composition-control';
 import { getReadiness, waitUntilReady } from './readiness-control';
-import { getSurfaceAppearance, setSurfaceAppearance, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, discoverImagery, addImagery, removeImagery, listImageryProviders } from './appearance-control';
+import { getSurfaceAppearance, setSurfaceAppearance, getSurfaceBasemaps, setSurfaceBasemap, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, discoverImagery, addImagery, removeImagery, listImageryProviders } from './appearance-control';
 /**
  * The viewer's implementation of `ViewerControl`.
  *
@@ -252,7 +252,13 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       instrument: getRenderer()?.activeInstrumentView,
       omitted: allMeasurements.length > portable.length ? ['Measurements with captured terrain sample provenance require the original product; omitted from portable snapshots.'] : [],
       placeSources: [...new Map((vs.places?.places ?? []).filter(p => p.layer.source.kind === 'catalog').map(p => [p.layer.id, { id: p.layer.id, enabled: !vs.excludedPlaceLayers.includes(p.layer.id), labelsVisible: !vs.hiddenPlaceLayers.includes(p.layer.id) }])).values()],
-      imagery: bodyNames().flatMap(body => getRenderer()?.getBodyMesh(body)?.imageryLayers?.filter(l => !l.runtime).map((l, index) => ({ body, id: l.id, visible: l.visible, opacity: l.opacity, index })) ?? []),
+      imagery: bodyNames().flatMap(body => {
+        const mesh = r?.getBodyMesh(body);
+        return mesh?.imageryLayers?.filter(layer => !layer.runtime).map((layer, index) => ({
+          body, id: layer.id, visible: layer.visible, interpolation: layer.interpolation,
+          ...(mesh.surfaceBasemaps?.choices.some(choice => choice.id === layer.id) ? {} : { opacity: layer.opacity, index }),
+        })) ?? [];
+      }),
       geographic: analysisControl.listGeographicLayers().filter(l => !l.editable && getSceneUniverse()?.geographicLayers.get(l.id)?.source.kind === 'catalog').map(l => ({ id: l.id, visible: l.visible, style: l.style })),
       appearance: bodyNames().flatMap(body => { const settings = getSurfaceAppearance(body)?.settings; return settings ? [{ body, settings }] : []; }),
       layers: {
@@ -303,6 +309,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
     },
     findClosestApproach: (request, opts) => findClosestApproach(port, request, opts, frameBodyPair),
     ...profileControl, ...analysisControl, ...spatialControl, ...eventControl, ...presentationControl, getReadiness, waitUntilReady, getSurfaceAppearance, setSurfaceAppearance,
+    getSurfaceBasemaps, setSurfaceBasemap,
     listActivities: filter => JSON.parse(JSON.stringify(listActivities(filter))),
     getActivity: id => { const a = getActivity(id); return a ? JSON.parse(JSON.stringify(a)) : undefined; },
     getSelectedActivity: () => { const a = getSelectedActivity(); return a ? JSON.parse(JSON.stringify(a)) : undefined; },

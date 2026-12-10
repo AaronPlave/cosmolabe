@@ -18,6 +18,8 @@ const UI: Readonly<Record<string, string>> = {
 export const CONTROL_CONTRACT_GAPS = {
   resolvePlace: 'Trusted exact body/layer/feature resolver. Agents resolve through bounded searchPlaces and exact refs, which withhold private source identities.',
   getViewState: 'Trusted portable export through existing ViewState v1. Raw catalog/resource state is withheld from agent transport; snapshot/restore uses typed host operations.',
+  getSurfaceBasemaps: 'Viewer control for reading exclusive basemap choices and the current selection.',
+  setSurfaceBasemap: 'Viewer control for selecting an exclusive basemap or neutral relief.',
   getSelectedMeasurement: 'Observed by listMeasurements; trusted hosts receive full definitions.',
   getSelectedGeographicFeature: 'Scene-scoped geographic selection read; included in notifications.',
   getActivity: 'Activity detail is currently derived from listActivities; direct lookup is not a separate tool.',

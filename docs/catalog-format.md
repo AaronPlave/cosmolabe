@@ -199,7 +199,7 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 |---|---|---|
 | `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `atmosphere`, `imagery`, `terrain` |
 | `Mesh` | A 3D model (GLTF/GLB, OBJ, CMOD, 3DS) | `source`, `size`, `meshRotation` |
-| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`; `"DSK"` is accepted for the type |
+| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`; `"DSK"` is accepted for the type |
 | `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `frustumColor`, `frustumOpacity` |
 | `Rings` | Planetary rings | `innerRadius`, `outerRadius`, `texture` |
 | `Axes` | Reference frame axes (no renderer yet) | `length` |
@@ -233,7 +233,7 @@ its own geometry type, [`Dsk`](#dsk).
 
 ### Asset paths
 
-Relative paths in `Mesh.source`, `Dsk.source`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap` and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
+Relative paths in `Mesh.source`, `Dsk.source`, `Dsk.baseMap`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap` and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
 
 #### Fixed mission-site meshes (`Globe.surfaceTiles`)
 
@@ -384,6 +384,35 @@ ellipsoid-plus-heightfield cannot represent.
 - **Transport gzip is undone** by magic bytes, so `.bds.gz` works.
 - `color` is optional (`[r, g, b]` in 0–1 or a CSS colour); the default follows
   the body's `class`.
+- An optional `baseMap` on a standalone `Dsk` is a URL to a full-wrap, north-up
+  equirectangular sRGB reflectance display image in the DSK's own body-fixed
+  frame. Its left edge is 0°E, longitude increases eastward and latitude is
+  planetocentric. Use transparent pixels for missing observations. The map
+  supplies the lit material's diffuse color where present. Neutral relief uses
+  `color`. The map can be hidden under **Surface layers**.
+- `deferLoad: true` with a catalog `radius` in kilometres loads the plates and
+  base map when the body is in view and large enough on screen. The radius
+  supplies the distant display marker. Physical rays report an unavailable
+  shape while the DSK is absent.
+- `refinement` supplies optional visual detail. Set its `url` to a Cartesian
+  3D Tiles tileset with body-fixed coordinates in metres, `frame` to the DSK's
+  body-fixed frame, and `sourceVersion` to the visual shape's product version.
+  Its `imagery` entries declare `id`, `name`, `url`, `attribution`, `maxLevel`,
+  native `resolutionMeters` and `illumination` (`reflectance`, `baked`, or
+  `unknown`). `type: "cube"` points at a registered cube imagery manifest.
+  The default `type: "xyz"` uses `{z}/{x}/{y}` for a north-origin geographic
+  grid with two 256-pixel columns and one row at level zero. The viewer maps
+  both sources from body-fixed fragment positions and streams imagery
+  independently of geometry. Transparent pixels reveal lower layers in
+  catalog order.
+  `interiorRadiusMeters` is used for horizon culling and must fit inside the
+  closed visual mesh at every level. `outerRadiusMeters` should bound the
+  entire visual surface for conservative imagery visibility.
+  Visual depth uses the selected tiles. Physical rays and the radial orbit
+  floor use the resident DSK and its declared source.
+  Refinement asset URLs resolve relative to the declaring catalog. Use
+  versioned URLs for production tiles so revisits can reuse cached responses,
+  and a renderable root that covers the entire body during refinement.
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 
