@@ -71,8 +71,10 @@ export interface ActivityMark {
   item: MissionActivity; row: number; count: number; windowStart: number; windowEnd: number;
   /** Drawn left edge and width in pixels along the axis: the extent rows are assigned from. */
   left: number; width: number;
-  /** Small overlapping groups open their exact members; dense bins zoom. */
-  members?: MissionActivity[];
+  /** The exact activities the mark stands for; a group's chooser lists them. */
+  members: MissionActivity[];
+  /** A dense bin that zooms into its time when clicked; otherwise a group opens its chooser. */
+  zoom?: boolean;
   /** Pixels free beside a mark too narrow for its name; the name is drawn there when it is set. */
   labelRoom?: number;
   /** Where a name drawn beside its mark starts, in pixels. */
@@ -123,9 +125,9 @@ function unitExtent(members: MissionActivity[], left: number, right: number, wid
  * merge into one overflow group that lists its exact members. A name that does not
  * fit its mark goes beside it, only as far as the next mark on its row or the axis end.
  */
-export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, min: number, max: number, limit = 200, widthPx = 1000): ActivityMark[] {
+export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, min: number, max: number, limit = 200, widthPx = 1000, minSpan = 2): ActivityMark[] {
   const visible = layout.filter(({ item }) => item.end >= min && item.start <= max);
-  if (visible.length > limit) return densityBins(visible, min, max, limit, widthPx);
+  if (visible.length > limit) return densityBins(visible, min, max, limit, widthPx, minSpan);
   const px = (et: number) => (et - min) / (max - min) * widthPx;
 
   // 1. Each record's drawn extent.
@@ -133,12 +135,15 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
   const units: Unit[] = [];
   for (const { item } of visible) {
     if (item.temporality === 'instant') {
-      const c = px(item.start);
+      // The glyph stays whole on the axis, even for an instant at either edge.
+      const c = Math.max(POINT_PX / 2, Math.min(widthPx - POINT_PX / 2, px(item.start)));
       points.push({ members: [item], left: c - POINT_PX / 2, right: c + POINT_PX / 2, point: true });
       continue;
     }
-    const left = Math.max(0, px(item.start));
-    const right = Math.max(left + MIN_BAR_PX, Math.min(widthPx, px(item.end)));
+    // Clipped to the window, and widened to MIN_BAR_PX toward the axis, so a bar
+    // starting at the right edge is still drawn (and clickable) inside it.
+    const left = Math.max(0, Math.min(widthPx - MIN_BAR_PX, px(item.start)));
+    const right = Math.min(widthPx, Math.max(left + MIN_BAR_PX, px(item.end)));
     const unit = { members: [item], left, right, point: false };
     (px(item.end) - px(item.start) < POINT_PX ? points : units).push(unit);
   }
@@ -183,8 +188,8 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
     if (row === MAX_ROWS) {
       const group = lastOnRow[MAX_ROWS - 1];
       const right = Math.max(group.left + group.width, u.right);
-      group.members!.push(...u.members);
-      group.count = group.members!.length;
+      group.members.push(...u.members);
+      group.count = group.members.length;
       group.windowStart = Math.min(group.windowStart, ...u.members.map(a => a.start));
       group.windowEnd = Math.max(group.windowEnd, ...u.members.map(a => a.end));
       group.width = right - group.left;
@@ -201,7 +206,7 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
     rowRight[row] = u.right;
   }
   for (const k of marks) {
-    k.failedCount = k.members!.filter(failedActivity).length;
+    k.failedCount = k.members.filter(failedActivity).length;
     k.failed = k.failedCount > 0;
   }
 
@@ -217,7 +222,13 @@ export function visibleActivityMarks(layout: ReturnType<typeof activityLayout>, 
   return marks;
 }
 
-function densityBins(visible: ReturnType<typeof activityLayout>, min: number, max: number, limit: number, widthPx: number) {
+/**
+ * Too many activities to draw one by one: at most one counted bin per MIN_BAR_PX.
+ * Each bin keeps its exact members. It zooms into its time while that can still
+ * separate them; once it cannot (the window is already at its minimum span, or
+ * more than `limit` activities fall within that span), it opens their chooser.
+ */
+function densityBins(visible: ReturnType<typeof activityLayout>, min: number, max: number, limit: number, widthPx: number, minSpan: number) {
   // No more bins than fit at the narrowest bar, so neighbouring bins never overlap.
   const count = Math.max(1, Math.min(limit, Math.floor(widthPx / MIN_BAR_PX)));
   const binPx = widthPx / count;
@@ -226,9 +237,17 @@ function densityBins(visible: ReturnType<typeof activityLayout>, min: number, ma
     const bin = Math.max(0, Math.min(count - 1, Math.floor((m.item.start - min) / (max - min) * count)));
     const entry = bins.get(bin);
     const failed = failedActivity(m.item) ? 1 : 0;
-    if (entry) { entry.count++; entry.failedCount += failed; entry.failed = entry.failedCount > 0; }
-    else bins.set(bin, { ...m, count: 1, failedCount: failed, failed: failed > 0, left: bin * binPx, width: binPx,
+    if (entry) { entry.count++; entry.members.push(m.item); entry.failedCount += failed; entry.failed = entry.failedCount > 0; }
+    else bins.set(bin, { ...m, count: 1, members: [m.item], failedCount: failed, failed: failed > 0, left: bin * binPx, width: binPx,
       windowStart: min + bin / count * (max - min), windowEnd: min + (bin + 1) / count * (max - min) });
+  }
+  const atMinimum = max - min <= minSpan * 1.001;
+  for (const b of bins.values()) {
+    if (b.count === 1) continue;
+    let first = Infinity, last = -Infinity;
+    for (const a of b.members) { first = Math.min(first, a.start); last = Math.max(last, a.start); }
+    const crowded = b.count > limit && last - first <= minSpan;
+    b.zoom = !atMinimum && !crowded;
   }
   return [...bins.values()];
 }
@@ -254,10 +273,8 @@ export function activityChoiceTimes(items: readonly MissionActivity[], toDate: (
   return out;
 }
 
-/** An interval's length for the chooser: exact at command scale, coarser beyond. */
-export function activityDuration(a: MissionActivity): string | undefined {
-  if (a.temporality === 'instant') return undefined;
-  const s = a.end - a.start;
+function formatLength(s: number): string {
+  if (s > 0 && s < 0.05) return 'under 0.1 s';
   if (s < 9.95) return `${Number(s.toFixed(1))} s`;
   const r = Math.round(s);
   if (r < 120) return `${r} s`;
@@ -267,12 +284,27 @@ export function activityDuration(a: MissionActivity): string | undefined {
   return `${Math.round(r / 86400)} d`;
 }
 
+/**
+ * An interval's length for the chooser and tooltips, as far as its timing is
+ * known: exact, estimated, or (for bounded records, whose bounds are only the
+ * window it happened in) unknown, with that window's length.
+ */
+export function activityDuration(a: MissionActivity): string | undefined {
+  if (a.temporality === 'instant') return undefined;
+  const length = formatLength(a.end - a.start);
+  switch (a.provenance.timing) {
+    case 'bounded': return `Actual duration unknown · within ${length} window`;
+    case 'estimated': return `about ${length} (estimated)`;
+    default: return length;
+  }
+}
+
 /** What a mark says to assistive technology: its activity or how many, and any failure. */
-export function activityMarkLabel(k: Pick<ActivityMark, 'item' | 'count' | 'members' | 'failedCount'>): string {
+export function activityMarkLabel(k: Pick<ActivityMark, 'item' | 'count' | 'zoom' | 'failedCount'>): string {
   if (k.count === 1) {
     const reason = k.item.outcome?.reason;
     return `Go to ${k.item.name}${failedActivity(k.item) ? `, failed${reason ? `: ${reason}` : ''}` : ''}`;
   }
   const failed = k.failedCount ? `, ${k.failedCount} failed` : '';
-  return k.members ? `Choose among ${k.count} overlapping activities${failed}` : `Zoom into ${k.count} activities${failed}`;
+  return k.zoom ? `Zoom into ${k.count} activities${failed}` : `Choose among ${k.count} overlapping activities${failed}`;
 }

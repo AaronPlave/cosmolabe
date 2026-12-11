@@ -46,7 +46,7 @@ describe('mission activities independent of trajectory storage', () => {
     expect(marks).toHaveLength(4);
     expect(marks.map(m=>m.row)).toEqual([0,1,2,3]);
     expect(marks[3]).toMatchObject({count:4,windowStart:0,windowEnd:100});
-    expect(marks.flatMap(m=>m.members!.map(a=>a.id))).toEqual(records.map(a=>a.id));
+    expect(marks.flatMap(m=>m.members.map(a=>a.id))).toEqual(records.map(a=>a.id));
   });
   it('marks a group failed when any activity in it failed, so a failure is never hidden', () => {
     const source = parseMissionActivities(catalog('fixtures/mission-activities').activities)[0];
@@ -64,7 +64,7 @@ describe('mission activities independent of trajectory storage', () => {
     const marks = visibleActivityMarks(activityLayout(records),0,120);
     const group = marks.find(m=>m.count>1)!;
     expect(group).toMatchObject({count:3,windowStart:0,windowEnd:100});
-    expect(group.members?.map(a=>a.id)).toEqual(['nested:3','nested:4','nested:5']);
+    expect(group.members.map(a=>a.id)).toEqual(['nested:3','nested:4','nested:5']);
     expect(marks.reduce((n,m)=>n+m.count,0)).toBe(records.length);
   });
   it('bounds visible density and exact navigation for long overlapping missions', () => {
@@ -164,7 +164,7 @@ describe('mission activities independent of trajectory storage', () => {
       const m = marks(specs, 0, 100);
       expect(m).toHaveLength(2);
       expect(m[0]).toMatchObject({ point: true, count: 5, row: 0 });
-      expect(m[0].members!.map(a => a.id)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
+      expect(m[0].members.map(a => a.id)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
       expect(Math.max(...m.map(k => k.row))).toBe(0);
     });
     it('separates close events again when zoomed in', () => {
@@ -188,12 +188,15 @@ describe('mission activities independent of trajectory storage', () => {
     /** What the timeline draws: nothing overlaps on a row, names stay in their room, every record is listed once. */
     const expectDrawable = (m: ActivityMark[], records: { id: string; start: number; end: number }[], min: number, max: number, width: number) => {
       const visible = records.filter(a => a.end >= min && a.start <= max).map(a => a.id).sort();
-      expect(m.flatMap(k => k.members!.map(a => a.id)).sort()).toEqual(visible);
+      expect(m.flatMap(k => k.members.map(a => a.id)).sort()).toEqual(visible);
       for (const k of m) {
-        expect(k.count).toBe(k.members!.length);
+        expect(k.count).toBe(k.members.length);
         expect(k.row).toBeGreaterThanOrEqual(0);
         expect(k.row).toBeLessThan(4);
         expect(k.width).toBeGreaterThanOrEqual(k.point && k.count > 1 ? clusterPx(k.count) - 1e-9 : MIN_BAR_PX - 1e-9);
+        // Every mark is drawn (and clickable) whole inside the axis, whatever its true time bounds.
+        expect(k.left, `${k.item.id} left`).toBeGreaterThanOrEqual(-1e-9);
+        expect(k.left + k.width, `${k.item.id} right`).toBeLessThanOrEqual(width + 1e-9);
         if (k.labelRoom !== undefined) {
           expect(k.labelLeft!).toBeGreaterThanOrEqual(k.left + k.width);
           expect(k.labelLeft! + k.labelRoom).toBeLessThanOrEqual(width + 1e-9);
@@ -232,7 +235,21 @@ describe('mission activities independent of trajectory storage', () => {
       expectDrawable(m, parseMissionActivities(specs), 0, 3600, 1000);
       // A group at either edge is kept whole on the axis, its count readable.
       for (const k of m.filter(k => k.count > 1)) { expect(k.left).toBeGreaterThanOrEqual(0); expect(k.left + k.width).toBeLessThanOrEqual(1000); }
-      expect(m.find(k => k.members!.some(a => a.id === 'edge-in'))!.left).toBe(0);
+      expect(m.find(k => k.members.some(a => a.id === 'edge-in'))!.left).toBe(0);
+    });
+    it('keeps lone instants and intervals touching either edge whole on the axis, at any width', () => {
+      for (const width of [1000, 120, 24]) {
+        const specs = [act('start-instant', 0), act('end-instant', 100), act('ends-at-start', -5, 0), act('starts-at-end', 100, 130)];
+        const records = parseMissionActivities(specs);
+        const m = marks(specs, 0, 100, width);
+        expectDrawable(m, records, 0, 100, width);
+        // True times are kept: only the drawn extent moves.
+        expect(m.flatMap(k => k.members).find(a => a.id === 'starts-at-end')!.start).toBe(100);
+      }
+      const [lone] = marks([act('starts-at-end', 100, 130)], 0, 100);
+      expect(lone).toMatchObject({ left: 1000 - MIN_BAR_PX, width: MIN_BAR_PX });
+      const [instant] = marks([act('end-instant', 100)], 0, 100);
+      expect(instant.left + instant.width).toBeLessThanOrEqual(1000);
     });
     it('stays drawable on any mix of intervals and instants, window and axis width', () => {
       let seed = 7;
@@ -249,7 +266,7 @@ describe('mission activities independent of trajectory storage', () => {
         const records = parseMissionActivities(specs);
         const m = visibleActivityMarks(activityLayout(records), 0, 100, 200, width);
         expectDrawable(m, records, 0, 100, width);
-        expect(m.reduce((s, k) => s + k.failedCount, 0)).toBe(m.flatMap(k => k.members!).filter(a => a.outcome?.status === 'failed').length);
+        expect(m.reduce((s, k) => s + k.failedCount, 0)).toBe(m.flatMap(k => k.members).filter(a => a.outcome?.status === 'failed').length);
       }
     });
     it('bounds a dense window to bins that fit the axis without overlapping', () => {
@@ -260,6 +277,26 @@ describe('mission activities independent of trajectory storage', () => {
       const byLeft = [...m].sort((a, b) => a.left - b.left);
       for (let i = 1; i < byLeft.length; i++) expect(byLeft[i - 1].left + byLeft[i - 1].width).toBeLessThanOrEqual(byLeft[i].left + 1e-9);
       expect(m.every(k => k.width >= MIN_BAR_PX)).toBe(true);
+      // Each bin keeps exactly its members, so it can always be inspected.
+      expect(m.flatMap(k => k.members.map(a => a.id)).sort()).toEqual(specs.map(a => a.id).sort());
+      expect(m.filter(k => k.count > 1).every(k => k.zoom)).toBe(true);
+    });
+    it('opens a dense bin\'s members once zooming cannot separate them', () => {
+      // 300 copies of one command within half a second: no window holds fewer than 300.
+      const specs = Array.from({ length: 300 }, (_, i) => ({ ...act('Heartbeat', 50 + i / 600), id: `hb${i}` }));
+      const wide = marks(specs, 0, 3600);
+      expect(wide).toHaveLength(1);
+      expect(wide[0]).toMatchObject({ count: 300, zoom: false });
+      expect(wide[0].members.map(a => a.id)).toEqual(specs.map(a => a.id));
+      expect(activityMarkLabel(wide[0])).toBe('Choose among 300 overlapping activities');
+      // Spread over minutes, a bin still zooms; at the minimum window it lists its members instead.
+      const minutes = Array.from({ length: 1000 }, (_, i) => act(`m${i}`, i * 0.2));
+      expect(marks(minutes, 0, 3600).every(k => k.count === 1 || k.zoom)).toBe(true);
+      const spread = Array.from({ length: 300 }, (_, i) => act(`s${i}`, i * 0.006));
+      const narrowest = visibleActivityMarks(activityLayout(parseMissionActivities(spread)), 0, 2, 200, 1000, 2);
+      expect(narrowest.length).toBeLessThanOrEqual(200);
+      expect(narrowest.every(k => !k.zoom)).toBe(true);
+      expect(narrowest.reduce((n, k) => n + k.members.length, 0)).toBe(narrowest.reduce((n, k) => n + k.count, 0));
     });
     it('tells repeated commands apart in the chooser by time, duration and failure', () => {
       const records = parseMissionActivities([act('Fire thruster', 100, 100.5), { ...act('Fire thruster', 100.4, 101.9), id: 'again' }, { ...act('Fire thruster', 160), id: 'third', outcome: { status: 'failed', reason: 'Valve stuck' } }]);
@@ -271,10 +308,21 @@ describe('mission activities independent of trajectory storage', () => {
       expect([...activityChoiceTimes([records[0], { ...records[1], start: 100.004 }], at).values()]).toEqual(['2030-01-01 00:01:40.000', '2030-01-01 00:01:40.004']);
       expect(records.map(activityDuration)).toEqual(['0.5 s', '1.5 s', undefined]);
       expect(activityDuration({ ...records[0], end: 100 + 3725 })).toBe('1 h 2 min');
-      expect(activityMarkLabel({ item: records[2], count: 1, members: [records[2]], failedCount: 1 })).toBe('Go to Fire thruster, failed: Valve stuck');
-      expect(activityMarkLabel({ item: records[0], count: 1, members: [records[0]], failedCount: 0 })).toBe('Go to Fire thruster');
-      expect(activityMarkLabel({ item: records[0], count: 3, members: records, failedCount: 1 })).toBe('Choose among 3 overlapping activities, 1 failed');
-      expect(activityMarkLabel({ item: records[0], count: 40, failedCount: 2 })).toBe('Zoom into 40 activities, 2 failed');
+      expect(activityMarkLabel({ item: records[2], count: 1, failedCount: 1 })).toBe('Go to Fire thruster, failed: Valve stuck');
+      expect(activityMarkLabel({ item: records[0], count: 1, failedCount: 0 })).toBe('Go to Fire thruster');
+      expect(activityMarkLabel({ item: records[0], count: 3, failedCount: 1 })).toBe('Choose among 3 overlapping activities, 1 failed');
+      expect(activityMarkLabel({ item: records[0], count: 40, zoom: true, failedCount: 2 })).toBe('Zoom into 40 activities, 2 failed');
+    });
+    it('says a duration only as far as the activity\'s timing is known', () => {
+      const timed = (timing: string, start: number, end: number) => parseMissionActivities([act('x', start, end, {
+        provenance: { source: 'test', version: '1', authority: 'observed', timing, limitations: 'test' } })])[0];
+      expect(activityDuration(timed('exact', 0, 12))).toBe('12 s');
+      expect(activityDuration(timed('estimated', 0, 12))).toBe('about 12 s (estimated)');
+      // A bounded record's bounds are the window it happened in, not how long it took.
+      expect(activityDuration(timed('bounded', 0, 3 * 3600))).toBe('Actual duration unknown · within 3 h window');
+      expect(activityDuration(timed('exact', 5, 5))).toBeUndefined();
+      expect(activityDuration(timed('exact', 0, 0.02))).toBe('under 0.1 s');
+      expect(activityDuration(timed('exact', 0, 0.06))).toBe('0.1 s');
     });
     it('rejects an outcome it does not know', () => {
       expect(() => parseMissionActivities([act('x', 0, 1, { outcome: { status: 'aborted' } })])).toThrow('invalid outcome');

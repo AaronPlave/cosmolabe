@@ -129,6 +129,8 @@ describe('formatting', () => {
   it('scales durations from seconds to days', () => {
     expect(formatSeconds(4.2)).toBe('4.2 s');
     expect(formatSeconds(90)).toBe('1.5 min');
+    expect(formatSeconds(0.03)).toBe('under 0.1 s');
+    expect(formatSeconds(0)).toBe('0.0 s');
     expect(formatSeconds(7200)).toBe('2.0 hr');
     expect(formatSeconds(172_800)).toBe('2.0 d');
   });
