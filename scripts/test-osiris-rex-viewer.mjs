@@ -322,6 +322,7 @@ try {
     window.cosmo.select('Bennu');
     window.renderer.setInstrumentView(null);
   }, replayProjection.exposureEt);
+  await page.getByRole('button', { name: 'Body info', exact: true }).click();
   await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p => p.display === 'drawn') &&
     window.renderer.observationProjections.metrics.depthRenders === 0);
   const depthRenders = () => page.evaluate(() => window.renderer.observationProjections.metrics.depthRendersTotal);
