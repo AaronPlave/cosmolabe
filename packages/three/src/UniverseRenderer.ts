@@ -22,6 +22,14 @@ import {
   catalogTimeParser,
   catalogObjectRole,
   observationFromSensorActive,
+  observationExposure,
+  observationShutterEt,
+  observationRecordWindow,
+  resolveObservationImageProjection,
+  observationProjectionId,
+  type AcquisitionProvenance,
+  type ObservationAcquisitionGeometry,
+  type PinholeCamera,
   type Observation,
   type Universe,
   type Body,
@@ -93,6 +101,8 @@ import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js'
 import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
 import { GeographicVectorLayer, sameGeographicFeature } from './geographic/GeographicVectorLayer.js';
+import { ObservationProjectionLayer, type ObservationProjectionStatus } from './surface/ObservationProjectionLayer.js';
+import type { ProjectionImageSource } from './surface/ProjectionResidency.js';
 import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
 import type { PlaceAnchor } from './geographic/PlaceSurface.js';
@@ -244,6 +254,26 @@ export function selectEventTrajectoryBody(candidates: readonly Body[], primary?:
   })[0];
 }
 
+/** `UniverseRenderer.projectObservationImage`: a record's exposure, plus anything its data does not declare. */
+export interface ObservationImageProjectionRequest {
+  readonly observation: string;
+  readonly recordId: string;
+  /** Default: the exposure's declared image URL. */
+  readonly image?: ProjectionImageSource;
+  /** Default: the declared calibrated camera. */
+  readonly camera?: PinholeCamera;
+  /** Default: the declared acquisition geometry. */
+  readonly acquisition?: ObservationAcquisitionGeometry;
+  readonly productId?: string;
+  /** Default: the declared provenance, else `observed` for a recorded exposure; required otherwise. */
+  readonly provenance?: AcquisitionProvenance;
+  readonly visible?: boolean;
+  readonly opacity?: number;
+  readonly pinned?: boolean;
+  /** Default: the exposure record's own window (its group). `null`: always (no window). */
+  readonly display?: { startEt?: number; endEt?: number } | null;
+}
+
 /**
  * The resolver a trajectory line's trail and its event annotations both
  * sample through, so the two cannot drift apart. Composite arcs carry their
@@ -363,6 +393,8 @@ export class UniverseRenderer {
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
   readonly surfaceRasters: SouthPolarRasterLayer;
+  /** Acquisition-time observation images projected onto physical surfaces (#150). Instance-bound public API. */
+  readonly observationProjections: ObservationProjectionLayer;
   readonly placeNames: PlaceNames;
   private hoveredGeographicFeature: GeographicFeatureRef | null = null;
   private lastGeographicHoverMs = -Infinity;
@@ -695,6 +727,7 @@ export class UniverseRenderer {
     );
     this.spatialRelationships.attach(this.spatialScene);
     this.surfaceRasters = new SouthPolarRasterLayer(universe, this.scaleFactor);
+    this.observationProjections = new ObservationProjectionLayer(this.scaleFactor, { sameFrame: (a, b) => universe.frames.sameFrame(a, b) });
     this.geographicVectors = new GeographicVectorLayer(universe, this.scaleFactor, (feature) => this.events.emit('geographic:select', feature));
     this.placeNames = new PlaceNames(universe, this.labelContainer);
     this.geographicStatus = document.createElement('div');
@@ -875,6 +908,63 @@ export class UniverseRenderer {
   get hasObservations(): boolean {
     return this._sensorObservations.size > 0 ||
       [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
+  }
+
+  /** The observation (#28) record an `Observations` item or a sensor's active windows draw. */
+  getObservation(name: string): Observation | null {
+    const visual = this._customVisuals.get(name) ?? this._sensorObservations.get(name);
+    return visual ? this._observations.observation(visual) : null;
+  }
+
+  /**
+   * Project one exposure of an observation record (#28) at its acquisition-time pose (#150).
+   * Identity, target, shutter epoch and default display window come from the record; the image,
+   * calibrated camera and acquisition geometry come from the exposure's declared `image` product
+   * unless the request supplies them. The geometry is one of SPICE (observer + instrument frame),
+   * MissionState (observer entity + camera mounting) or an explicit resolved pose — no kernels or
+   * synthetic spacecraft are needed for the latter two. Throws when the geometry cannot be resolved.
+   */
+  projectObservationImage(request: ObservationImageProjectionRequest): ObservationProjectionStatus {
+    const observation = this.getObservation(request.observation);
+    if (!observation) throw new Error(`No observation "${request.observation}" in the scene`);
+    const group = observationExposure(observation, request.recordId);
+    const declared = group.image;
+    const image: ProjectionImageSource | undefined = request.image
+      ?? (declared ? { kind: 'url', url: this.resolveObservationImageUrl(declared.url) } : undefined);
+    if (!image) throw new Error(`Exposure ${request.recordId} of "${observation.name}" declares no image product; supply its image`);
+    const frame = this.bodyMeshes.get(observation.target)?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
+    if (!frame) throw new Error(`No body-fixed frame for ${observation.target}`);
+    const projection = resolveObservationImageProjection({
+      observation, recordId: request.recordId, frame, camera: request.camera, acquisition: request.acquisition,
+      productId: request.productId, provenance: request.provenance,
+    }, { spice: this.universe.spiceInstance, universe: this.universe });
+    return this.observationProjections.replace({
+      projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
+      display: request.display === null ? undefined : request.display ?? observationRecordWindow(observation, request.recordId),
+    });
+  }
+
+  /** Every exposure in the scene whose record declares an image product, and its projection id. */
+  listObservationImages(): { observation: string; recordId: string; target: string; productId: string | null;
+    provenance: 'observed' | 'planned' | 'simulated' | null; acquisition: 'spice' | 'mission-state' | 'explicit'; exposureEt: number; projectionId: string }[] {
+    const out: ReturnType<UniverseRenderer['listObservationImages']> = [];
+    for (const name of new Set([...this._customVisuals.keys(), ...this._sensorObservations.keys()])) {
+      const observation = this.getObservation(name);
+      if (!observation) continue;
+      for (const g of observation.groups) {
+        if (!g.image || !g.recordId) continue;
+        out.push({
+          observation: observation.name, recordId: g.recordId, target: observation.target, productId: g.image.productId ?? null,
+          provenance: g.image.provenance ?? (g.exposureEt !== undefined ? 'observed' as const : null),
+          acquisition: g.image.acquisition.source, exposureEt: observationShutterEt(g), projectionId: observationProjectionId(observation.name, g.recordId),
+        });
+      }
+    }
+    return out;
+  }
+
+  private resolveObservationImageUrl(url: string): string {
+    return this.options.textureResolver?.(url) ?? this.options.modelResolver?.(url) ?? url;
   }
 
   describeObservation(name: string): ObservationSelection | null {
@@ -1545,6 +1635,8 @@ export class UniverseRenderer {
 
     // --- Multi-pass rendering ---
     this.surfaceRasters.begin();
+    this.observationProjections.setTime(et);
+    this.observationProjections.begin();
     this.geographicVectors.begin();
     this.renderer.autoClear = false;
     this._renderDebugFrame++;
@@ -1562,6 +1654,7 @@ export class UniverseRenderer {
     this.renderer.render(this.scene, this.camera);
 
     this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values());
+    this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values());
     this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values());
 
     if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.scene, this.camera);
@@ -1675,6 +1768,7 @@ export class UniverseRenderer {
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
         this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
+        this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
 
@@ -1751,6 +1845,8 @@ export class UniverseRenderer {
       this.renderer.clearDepth();
       this.renderer.render(this.modelSurfaceDepth.scene, this.camera);
       this.renderer.render(this.scene, this.camera);
+      // Observation drapes on art models share this pass's depth convention and near/far.
+      this.observationProjections.renderModels(this.renderer, this.camera);
 
       // Restore camera
       this.camera.near = savedNear;
@@ -1758,6 +1854,8 @@ export class UniverseRenderer {
       this.camera.updateProjectionMatrix();
     }
 
+    // After the model pass, which may drape art models.
+    this.observationProjections.end();
     this.camera.layers.enableAll();
     // Dedicated annotation pass after terrain and models. Measurements never draw
     // in the main/model passes; instrument/PiP composition stays above this pass.
@@ -4448,6 +4546,7 @@ export class UniverseRenderer {
     this.timeController.dispose();
     this.cameraController.dispose();
     this.surfaceRasters.dispose();
+    this.observationProjections.dispose();
     this.geographicVectors.dispose();
     for (const bm of this.bodyMeshes.values()) bm.dispose();
     for (const [, { ring }] of this.ringMeshes) ring.dispose();

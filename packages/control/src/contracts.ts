@@ -931,6 +931,27 @@ export interface ViewerControl {
   focusEventResult?(reference: ScriptEventReference, anchor?: 'inspect' | 'start' | 'middle' | 'end', opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): ScriptEventFocusReceipt;
   selectEventResult?(query: string, id: string, anchor?: 'inspect' | 'start' | 'middle' | 'end', opts?: ScriptSceneOptions): boolean;
   resolvePlace?(query: { body: string; layer?: string; feature: string | number }, opts?: ScriptSceneOptions): { status: 'available' | 'missing' | 'ambiguous' | 'unlinked'; matches: ScriptPlace[] };
+  // ── Observation image projections (#150) ──
+
+  /** Acquisition-time images draped on their targets, each linked to its observation (#28) record. */
+  listObservationProjections?(): readonly ScriptObservationProjection[];
+  /** Exposures whose observation records declare an image product (from the loaded data). */
+  listObservationImages?(): readonly ScriptObservationImage[];
+  /** Project an exposure's declared image product: everything comes from the record's data. */
+  showObservationImage?(observation: string, recordId: string, opts?: ScriptSceneOptions): ScriptObservationProjection;
+  /**
+   * Trusted host operation: project one exposure of an observation record. The record supplies
+   * identity, target, epoch and provenance; anything its data does not declare (image URL, calibrated
+   * camera, acquisition geometry) is vouched for by the host.
+   */
+  projectObservationImage?(request: ScriptObservationImageRequest, opts?: ScriptSceneOptions): ScriptObservationProjection;
+  /**
+   * Show/hide, fade or pin one projection, or set when it is shown: `observation` follows its record's
+   * window, `always` shows it at any simulation time. Pinning governs memory only. False when there is no such projection.
+   */
+  setObservationProjection?(id: string, patch: { visible?: boolean; opacity?: number; pinned?: boolean; timeDisplay?: 'observation' | 'always' }, opts?: ScriptSceneOptions): boolean;
+  removeObservationProjection?(id: string, opts?: ScriptSceneOptions): boolean;
+
   listInstruments?(): readonly string[];
   getInstrument?(): ScriptInstrument | null;
   selectInstrument?(name: string | null, opts?: ScriptSceneOptions): boolean;
@@ -1097,6 +1118,79 @@ export interface ScriptEventSearch {
   progress: number | null;
   error: { code: string; message: string } | null;
   selected: { query: string; id: string } | null;
+}
+/** One projected observation image: what it is (from its record) and why it is or is not on screen. */
+export interface ScriptObservationProjection {
+  id: string;
+  /** The observation (#28) record and exposure it belongs to; null for a projection added without one. */
+  observation: string | null;
+  recordId: string | null;
+  productId: string | null;
+  target: string;
+  /** Body-fixed frame the pose is in. */
+  frame: string;
+  acquisitionEt: number;
+  /** Epoch the target frame is evaluated at (acquisition − light time for LT/LT+S). */
+  targetEpochEt: number;
+  provenance: 'observed' | 'planned' | 'simulated';
+  correction: 'NONE' | 'LT' | 'LT+S';
+  poseSource: 'spice' | 'mission-state' | 'explicit';
+  /** How an explicit pose was derived, as its record declares; null otherwise. */
+  derivation: string | null;
+  state: 'idle' | 'loading' | 'ready' | 'evicted' | 'unavailable';
+  reason: string | null;
+  visible: boolean;
+  opacity: number;
+  pinned: boolean;
+  /** Why it did or did not draw last frame (`drawn`, `outside-display-window`, `occlusion-pending`, …). */
+  display: string;
+  /** When it is shown: its own exposure group's window (inclusive; a zero-duration exposure is that instant), at any time, or a host-set window. */
+  timeDisplay: 'observation' | 'always' | 'custom';
+  displayWindow: { startEt: number | null; endEt: number | null };
+  surface: string | null;
+  occlusion: string;
+}
+/**
+ * How an acquisition's pose is obtained at the exposure's shutter epoch: SPICE (observer and instrument
+ * frame), MissionState (an observer entity plus the camera's mounting, geometric) or an explicit pose in
+ * the target's body-fixed frame. Quaternions are scalar-first `[w, x, y, z]`.
+ */
+export type ScriptAcquisitionGeometry =
+  | { source: 'spice'; observer: string; instrumentFrame: string; cameraToInstrument?: [number, number, number, number]; abcorr?: 'NONE' | 'LT' | 'LT+S' }
+  | { source: 'mission-state'; observer: string; cameraToObserver: [number, number, number, number] }
+  | { source: 'explicit'; positionKm: [number, number, number]; cameraToTarget: [number, number, number, number];
+      /** Frame the pose is in; refused unless it is the target's body-fixed frame. */
+      frame?: string;
+      /** Convention it was derived with (default NONE); LT/LT+S need targetEpochEt = shutter − light time. */
+      correction?: 'NONE' | 'LT' | 'LT+S'; targetEpochEt?: number; derivation?: string };
+/**
+ * Project one exposure of an observation record. Every field after `recordId` defaults to the image
+ * product the exposure's data declares; a host supplies them only for an image the data does not declare.
+ */
+export interface ScriptObservationImageRequest {
+  observation: string;
+  recordId: string;
+  /** Image in detector order (row 0 = line 1), exactly the calibrated size. */
+  imageUrl?: string;
+  camera?: { widthPx: number; heightPx: number; focalLengthPx: [number, number]; principalPointPx: [number, number]; calibrationSource: string };
+  acquisition?: ScriptAcquisitionGeometry;
+  productId?: string;
+  /** Required for an exposure without a recorded shutter time unless its data declares one. */
+  provenance?: 'observed' | 'planned' | 'simulated';
+}
+/** An exposure whose observation record declares an image product. */
+export interface ScriptObservationImage {
+  observation: string;
+  recordId: string;
+  target: string;
+  productId: string | null;
+  provenance: 'observed' | 'planned' | 'simulated' | null;
+  acquisition: 'spice' | 'mission-state' | 'explicit';
+  /** Shutter epoch, ET. */
+  exposureEt: number;
+  /** Its projection's id: listed by listObservationProjections once projected. */
+  projectionId: string;
+  projected: boolean;
 }
 export interface ScriptInstrument {
   sensor: string; spacecraft: string | null; target: string | null;

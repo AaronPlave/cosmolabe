@@ -160,6 +160,7 @@ describe('the repository catalogs', () => {
       }
       if (o.type === 'Globe') ['baseMap', 'normalMap', 'displacementMap', 'bumpMap'].forEach((k) => take(o[k]));
       if (o.type === 'Rings') take(o.texture);
+      if (o.type === 'Observations' && Array.isArray(o.groups)) o.groups.forEach((g: { image?: { url?: unknown } }) => take(g?.image?.url));
       Object.values(o).forEach((v) => assetUrls(v, out));
     }
     return out;

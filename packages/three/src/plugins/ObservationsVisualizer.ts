@@ -291,6 +291,11 @@ export class ObservationsVisualizer implements BodyVisualizer {
     return 'Computed surface intersection';
   }
 
+  /** The observation record a visual draws, if any. */
+  observation(object: THREE.Object3D): Observation | null {
+    return (object.userData.observation as ObservationState | undefined)?.obs ?? null;
+  }
+
   describe(object: THREE.Object3D): ObservationSelection | null {
     const obs = (object.userData.observation as ObservationState | undefined)?.obs;
     return obs ? { name: obs.name, target: obs.target, sensor: obs.sensor, campaign: obs.campaign } : null;
