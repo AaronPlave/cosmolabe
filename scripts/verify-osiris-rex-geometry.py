@@ -166,21 +166,32 @@ def main():
             for item in MISSION["items"]:
                 if item.get("class") != "observation":
                     continue
-                ident = CAMERAS[item["geometry"]["sensor"].split()[-1]]
-                et = spice.str2et(item["startTime"])
+                geometry = item["geometry"]
+                ident = CAMERAS[geometry["sensor"].split()[-1]]
                 _, aperture, boresight, _, _ = spice.getfov(ident, 10)
-                origin = spice.spkgeo(ident, et, FRAME, BENNU)[0][:3]
-                direction = spice.pxform(aperture, FRAME, et) @ boresight
-                dsk_m, local_m = ranges(origin, direction)
-                assert abs(dsk_m-local_m) < 0.6
-                print(f"{item['name']}: {dsk_m:.3f} m, local {local_m:.3f} m")
-                if "before contact" in item["name"]:
-                    offset = spice.spkgeo(ident, et, "ORX_SPACECRAFT", BUS)[0][:3]
-                    to_camera = spice.pxform("ORX_SPACECRAFT", aperture, et)
-                    head_in_camera = to_camera @ (wrist-offset)
-                    separation = np.degrees(spice.vsep(head_in_camera, boresight))
-                    assert separation < 10.22
-                    print(f"Illustrative collector is {separation:.2f}° off SamCam boresight before contact")
+                for group in geometry["groups"]:
+                    shutter = group["exposureTime"]
+                    et = spice.str2et(shutter) if isinstance(shutter, str) else shutter
+                    origin = spice.spkgeo(ident, et, FRAME, BENNU)[0][:3]
+                    direction = spice.pxform(aperture, FRAME, et) @ boresight
+                    if item["name"] == "OCAMS PolyCam → Bennu":
+                        # The Benben Saxum exposures are outside the Nightingale patch.
+                        _, hit, found = spice.dskx02(handle, segment, origin, direction)
+                        assert found
+                        distance = np.linalg.norm(hit - origin)
+                        assert 3.5 < distance < 3.7
+                        print(f"{group['recordId']}: native optical ray hits Bennu at {distance:.6f} km")
+                        continue
+                    dsk_m, local_m = ranges(origin, direction)
+                    assert abs(dsk_m-local_m) < 0.6
+                    print(f"{item['name']}: {dsk_m:.3f} m, local {local_m:.3f} m")
+                    if "before contact" in item["name"]:
+                        offset = spice.spkgeo(ident, et, "ORX_SPACECRAFT", BUS)[0][:3]
+                        to_camera = spice.pxform("ORX_SPACECRAFT", aperture, et)
+                        head_in_camera = to_camera @ (wrist-offset)
+                        separation = np.degrees(spice.vsep(head_in_camera, boresight))
+                        assert separation < 10.22
+                        print(f"Illustrative collector is {separation:.2f}° off SamCam boresight before contact")
         finally:
             spice.dascls(handle)
 
