@@ -30,7 +30,7 @@ describe('kernelStreaming catalog block', () => {
 // ── The streaming driver against a real TimeController and a fake pool ──
 
 import { afterEach, vi } from 'vitest';
-import { TimeController } from '../../../../packages/three/src/controls/TimeController';
+import { TimeController } from '@cosmolabe/three';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, type StreamingScene } from './kernel-streaming';
 import { KERNEL_MANIFEST_SCHEMA, parseKernelManifest, type ManifestKernel } from './kernel-residency';
 import type { HeritageSpice } from '@cosmolabe/frames';
