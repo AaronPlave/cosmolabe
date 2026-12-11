@@ -56,7 +56,7 @@ export {
   observationExposure,
   observationProjectionId,
   observationShutterEt,
-  observationSpan,
+  observationRecordWindow,
   ImageProjectionError,
   MAX_PROJECTION_IMAGE_PX,
   type PinholeCamera,

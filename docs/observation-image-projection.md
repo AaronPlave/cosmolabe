@@ -435,12 +435,15 @@ reproducible from the public archives it names):
   generated pose and refuses it in another frame or with a wrong target epoch.
   The CK boresight differs from SPOC's own label pointing by 24 µrad (1.8 px)
   in all three frames.
-- **Coverage.** The observation's given coverage is each frame's detector
-  outline intersected with the v21 DSK (64 edge rays, planetocentric lon/lat).
-  Given polygons are drawn on the reference ellipsoid, tens of metres off
-  Bennu's relief here, so the catalog keeps them as data with
-  `footprintOpacity: 0`. The coverage cue on the drawn surface is the drape's own
-  detector edge (below).
+- **Coverage.** The observation's given coverage holds the three frames'
+  detector outlines intersected with the v21 DSK (64 edge rays, planetocentric
+  lon/lat). #28's given coverage belongs to the observation, so this is the
+  union of its exposures. No exposure owns a polygon, and no exposure claims
+  the union. A per-acquisition coverage contract is tracked under #150/#408
+  rather than added here. Given polygons are drawn on the reference ellipsoid,
+  tens of metres off Bennu's relief here, so the catalog keeps them as data
+  with `footprintOpacity: 0`. On the drawn surface, the coverage cue is the
+  drape's own detector edge (below).
 
 Acceptance (`npm run test:observation-image:bennu`, M4 Max, Metal):
 
@@ -448,8 +451,8 @@ Acceptance (`npm run test:observation-image:bennu`, M4 Max, Metal):
   cross-correlated (band-passed) with the viewer's photography basemap, which
   is #429's PolyCam mosaic, orthorectified and controlled independently of
   this pose. All three frames match distinctly (peak r 0.41–0.51, next peak
-  0.17–0.21). With the aperture as optical origin the offset is 0.83–0.91 m:
-  (−12.5, 14.0), (−13.4, 11.3) and (−13.3, 11.0) image px, from a sub-sample
+  0.17–0.21). With the aperture as optical origin the offset is 0.82–0.91 m:
+  (−12.3, 14.1), (−12.8, 11.5) and (−13.0, 11.0) image px, from a sub-sample
   peak. A matched run with the spacecraft origin, all else equal, gave
   1.15–1.28 m: (4.4, 26.1), (3.4, 23.9), (3.5, 23.6) px. The change,
   (−16.8, −12.4) px in each frame, is the computed aperture offset, so the
@@ -458,6 +461,29 @@ Acceptance (`npm run test:observation-image:bennu`, M4 Max, Metal):
   pose and the mosaic's control, not scatter. OD125 spacecraft-position error
   and the mosaic's own control are both candidates. It is reported, not fitted
   or corrected.
+- **Frame realization.** The fixtures are generated with `bennu_v17.tpc`,
+  which NAIF's 2019 meta-kernel (`orx_2019_v08.tm`) pairs with the v021 DSKs.
+  The shared Bennu catalog (and #444) loads `bennu_v16.tpc` at run time. Both
+  are named `IAU_BENNU` but are different realizations. At these three epochs
+  the two J2000 → IAU_BENNU rotations differ by 0.0116°. Regenerating the
+  poses with v16 moves the body-fixed aperture by 0.62 m, but the boresight's
+  DSK intercept by only 0.05 m (1 image px), because position and attitude
+  rotate together. The runtime PCK places the whole body inertially: the poses
+  and the DSK are body-fixed, so it moves both together and cannot register or
+  misregister them. It turns the scene by 0.0116° about Bennu's centre, under
+  6 cm at the surface. Neither PCK accounts for the residual.
+- **Orbit solution.** OD125 is the latest reconstruction in the archive that
+  covers 2019-03-21. The only other one, OD110, was delivered on 2019-03-15, so
+  for this date it is a prediction, not an independent check. #444 uses OD125
+  for the same month.
+- **The mosaic's own control.** The photography basemap is a global PolyCam
+  mosaic ground-controlled to shape model v28 (from its product name,
+  `…_ShapeV28_GndControl_…`), resampled by latitude and longitude onto OLA
+  v21. Any v28/v21 alignment difference, or a radial
+  difference seen off-nadir, shifts the mosaic against v21-based geometry. So
+  the residual is a relative discrepancy between two independent
+  reconstructions, not an established geolocation error of either. No
+  independent control points are used, and no shift is fitted.
 - **Against the archive's geometry.** The labels' `boresight_lat/lon` come
   from SPOC's processing-time shape model, which the label does not name. They
   lie 3.7–5.1 m from the boresight's v21 DSK intercept (4.2–5.6 m with the
@@ -486,27 +512,51 @@ Acceptance (`npm run test:observation-image:bennu`, M4 Max, Metal):
   - The drape now leaves receivers seen at more than 75.5° emission from the
     acquisition camera to the surface beneath (`minAcquisitionFacing`, 0.25,
     i.e. one image pixel over more than 4× its nadir footprint). It fades over
-    the next 0.1 of cosine. The gate also caps the depth bias at 4.9 texels.
+    the next 0.1 of cosine.
+  - Re-review captures: with the gate judged on each drawn triangle's flat
+    normal, steep faces broke into a patchwork of drape and basemap triangles.
+    With the gate off (`CL_MIN_FACING=0`), the same faces show the smear
+    instead, so the patchwork was the gate's. The gate now uses the mesh's
+    interpolated vertex normal (the flat normal where a mesh has none). The
+    gated edge follows a smooth contour and fades across triangles. The flat
+    normal still decides front-facing and sizes the depth bias.
+  - What remains is not projection error. The layered, melted streaks on boulder
+    sides are #429's basemap: they appear with every projection off, and are
+    tracked with the irregular-basemap work. Uncovered areas are faces the
+    acquisition cameras could not see, or that the gate leaves to the basemap.
+    Small notches at occlusion edges come from the depth map's finite
+    resolution at grazing incidence.
   - Regions the acquisition camera could not see (behind the boulder) stay
     undraped. They show the basemap, and look black on neutral relief where
     that relief is in shadow.
   - Settled captures have no `occlusion-pending` frames.
+- **Hover.** Outlining each frame in turn, with overlapping frames at
+  different opacities, changes 1,396–1,502 pixels. Every one is the outline
+  colour, and no projection's display or admission changes. Unhovering
+  restores the identical image. A control that sorted the hovered image last,
+  as before, changed 20,108 pixels away from the outline and fails the check.
+- **Time display per exposure.** With `timeDisplay: 'observation'`, the middle
+  frame's window reads back as its own group (shutter ± 1 s). It is
+  `outside-display-window` at the other two exposures and in the gap, and drawn
+  at its own.
 - **Controls and lifecycle.** Opacity and visibility are independent per frame.
   A day later, with the clock advanced, all three are still drawn and unpinned
   (`timeDisplay: 'always'`).
 - **Streamed geometry** (simulated checkerboard on the same Bennu, see *How it
   renders*). Samples whose receiver triangle is within the grazing gate or its
-  fade band are skipped. 98.6–99.9 % of the rest land on their own cells,
+  fade band are skipped. 98.0–99.7 % of the rest land on their own cells,
   against under 1 % for a one-cell shift, at every cut: far (1 tile), mid (38),
   near (64), oblique close (63), zoomed back out, and the coarse-DSK fallback.
   With the gate off (`CL_MIN_FACING=0`, a control) the figure is 99.6–100 %. The
-  difference is partly faded pixels at the band's edge: the oracle takes the mesh
-  triangle's normal, and the shader takes the normal of the surface it draws.
+  difference is faded pixels at the band's edge: the oracle skips by the mesh
+  triangle's flat normal, while the shader gates on the interpolated normal.
   Each pixel is ray-cast against the selected meshes and re-projected, so this
   is independent of the view. A settled view or an imagery-only basemap switch
   re-renders 0 depth maps; a cut change does. Selecting the hidden coarse DSK
   reports `missing-surface`. While only the visual proxy is resident, nothing is
-  drawn (`placeholder-surface`).
+  drawn (`placeholder-surface`). The harness holds the real surfaces' requests
+  until it has seen 20 placeholder frames, then releases them, so this phase no
+  longer depends on network timing.
 
 ### Bennu performance
 
@@ -625,10 +675,9 @@ longest consecutive run:
   grows at grazing incidence.
 - **Streamed irregular bodies.** The drape is a display of the resident visual
   cut (OLA v21 tiles), not of the scientific products. Receivers more grazing
-  than `minAcquisitionFacing` are left undraped. The test uses the flat normal
-  of each drawn triangle, so the edge of the gated area follows tile
-  triangles. Between 75° and 0° of emission, pixels are still stretched up to
-  4×. Faces the acquisition camera could not see stay undraped. The 0.83–0.91 m
+  than `minAcquisitionFacing` are left undraped, judged on the mesh's
+  interpolated normal. Between 75° and 0° of emission, pixels are still stretched up to
+  4×. Faces the acquisition camera could not see stay undraped. The 0.82–0.91 m
   residual against the Bennu mosaic, after the aperture correction, is
   reported, not corrected.
 - **Display only.** It does not certify a footprint, and it never bakes into
@@ -648,14 +697,17 @@ Recommendations:
 
   `UniverseRenderer.projectObservationImage` resolves the pose from the
   declared or supplied acquisition (SPICE, mission state or explicit) at the
-  shutter epoch, and the display window defaults to the record's span.
+  shutter epoch, and the display window defaults to the exposure record's own
+  window (its group's start and end), not the whole observation's span.
   `ViewerControl` exposes `listObservationImages`, `showObservationImage`
   (project a declared image from its record, or show it again if hidden,
   keeping its opacity, pinning and time display), `listObservationProjections`,
   `setObservationProjection` and `removeObservationProjection` to agents and
   scripts. `setObservationProjection` takes `visible`, `opacity`, `pinned` and
-  `timeDisplay`: `observation` shows the image only inside its record's window,
-  `always` at any simulation time, so historical acquisitions can be compared
+  `timeDisplay`: `observation` shows the image only inside its own exposure
+  group's window (inclusive; the gaps between an observation's exposures are
+  outside it, and a zero-duration exposure is the instant itself, shown when
+  the clock is at that epoch), `always` at any simulation time, so historical acquisitions can be compared
   without moving the clock. Each projection reads back `timeDisplay`
   (`observation`, `always` or `custom` for a host-set window) and its
   `displayWindow`. Time display and pinning are independent: pinning only
@@ -668,7 +720,10 @@ Recommendations:
   visibility and opacity, an all-on/off toggle for comparing with the surface
   beneath, and, while a row is hovered, its detector edge outlined on the drawn
   surface in the observation footprints' highlight colour (the layer's
-  `highlighted`). It uses the same public controls. There is no mission-specific code.
+  `highlighted`). The outline is a separate edge-only draw after all images.
+  Hovering leaves the image order, opacity and draw admission alone, so the
+  composed photographs do not change. The hover clears when the selected body
+  or catalog changes. It uses the same public controls. There is no mission-specific code.
 - **#408.** Archive product resolution (finding the product and its
   calibration) and the real UX belong to the observation browser. It can emit
   the same `image` block, or call `projectObservationImage`, unchanged.

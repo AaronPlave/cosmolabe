@@ -333,6 +333,7 @@ const DRAPE_FRAGMENT = /* glsl */`
   uniform vec4 projOutline;
   uniform float vectorFadeIn, vectorFadeOut;
   varying vec3 vectorOffset;
+  varying vec3 vectorNormal;
   ${SURFACE_DRAPE_FADE}
   void main() {
     vec3 offset = vectorOffset;
@@ -345,11 +346,20 @@ const DRAPE_FRAGMENT = /* glsl */`
     if (q.z <= 0.0) discard;
     vec2 pix = vec2(projIntrinsics.x * q.x / q.z + projIntrinsics.z, projIntrinsics.y * q.y / q.z + projIntrinsics.w);
     if (any(lessThan(pix, vec2(0.0))) || any(greaterThan(pix, projSize))) discard;
-    float facing = dot(normalize(projBodyToCamera * n), -normalize(q));
+    vec3 toCamera = -normalize(q);
+    float facing = dot(normalize(projBodyToCamera * n), toCamera);
+    if (facing <= 0.0) discard;
     // Too grazing from the acquisition camera to be sampled: the surface beneath shows, faded in over
-    // a short band so the gate does not cut hard triangle edges.
-    if (facing <= max(projMinFacing, 0.0)) discard;
-    float sampled = projMinFacing > 0.0 ? smoothstep(projMinFacing, projMinFacing + 0.1, facing) : 1.0;
+    // a short band. Judged on the mesh's interpolated normal where it has one, so the boundary follows
+    // the surface's shape rather than breaking up triangle by triangle.
+    vec3 smoothN = dot(vectorNormal, vectorNormal) > 1e-12 ? normalize(vectorNormal) : normalize(n);
+    if (dot(smoothN, n) < 0.0) smoothN = -smoothN;
+    float sampled = 1.0;
+    if (projMinFacing > 0.0) {
+      float gateFacing = dot(projBodyToCamera * smoothN, toCamera);
+      if (gateFacing <= projMinFacing) discard;
+      sampled = smoothstep(projMinFacing, projMinFacing + 0.1, gateFacing);
+    }
     vec2 uv = pix / projSize;
     float stored = unpackRGBAToDepth(texture2D(projDepth, uv));
     float range = projNearFar.y - projNearFar.x;
@@ -360,10 +370,12 @@ const DRAPE_FRAGMENT = /* glsl */`
     if (q.z > mapped + bias) discard;
     vec4 color = texture2D(projImage, uv);
     float alpha = color.a * projOpacity * sampled;
-    // Highlight: the detector's edge, about two screen pixels wide, where the image is drawn.
+    // Outline pass (highlight): only the detector's edge, about two screen pixels wide, where the
+    // image is drawn; drawn after every image, so the composed images are unchanged.
     if (projOutline.a > 0.0) {
       vec2 edge = min(pix, projSize - pix) / max(fwidth(pix), vec2(1e-6));
-      if (min(edge.x, edge.y) < 2.0) { color.rgb = projOutline.rgb; alpha = projOutline.a; }
+      if (min(edge.x, edge.y) >= 2.0) discard;
+      color.rgb = projOutline.rgb; alpha = projOutline.a;
     }
     if (alpha <= 0.0) discard;
     #include <logdepthbuf_fragment>
@@ -686,8 +698,6 @@ export class ObservationProjectionLayer {
       list.push(item);
       wanted.set(bm, list);
     }
-    // A highlighted projection draws last, over the others, so its outline is not covered.
-    if (this.highlighted) for (const list of wanted.values()) list.sort((a, b) => +(a.entry.projection.id === this.highlighted) - +(b.entry.projection.id === this.highlighted));
     if (overlays) this.renderOverlay(renderer, camera, wanted, origin);
     else this.renderMain(renderer, camera, wanted);
   }
@@ -698,6 +708,7 @@ export class ObservationProjectionLayer {
    * models are drawn. Uses the map the main pass made current this frame.
    */
   renderModels(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    let outline: (() => void) | null = null;
     for (const item of this.items.values()) {
       const pending = item.modelDraws;
       item.modelDraws = null;
@@ -705,8 +716,10 @@ export class ObservationProjectionLayer {
       if (this.drawDrape(renderer, camera, item, pending.draws, pending.anchor, THREE.FrontSide, true)) {
         item.lastDisplay = 'drawn';
         this.drawnThisFrame.add(item.entry.projection.id);
+        if (item.entry.projection.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, pending.draws, pending.anchor, THREE.FrontSide, true, true);
       }
     }
+    outline?.();
   }
 
   end(): void {
@@ -886,7 +899,7 @@ export class ObservationProjectionLayer {
   }
 
   /** Drape one projection over `draws` with the current camera. */
-  private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3, side: THREE.Side, modelPass = false): boolean {
+  private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3, side: THREE.Side, modelPass = false, outline = false): boolean {
     const { gpu, entry } = item;
     const depth = gpu.depth!;
     this.ensureTexture(item);
@@ -905,7 +918,7 @@ export class ObservationProjectionLayer {
     u.projTexelAngle.value = (p.camera.widthPx / depth.target.width) / Math.min(...p.camera.focalLengthPx);
     u.projMinFacing.value = this.minAcquisitionFacing;
     const c = this.highlightColor;
-    u.projOutline.value.set(c.r, c.g, c.b, this.highlighted === p.id ? 1 : 0);
+    u.projOutline.value.set(c.r, c.g, c.b, outline ? 1 : 0);
     u.projOpacity.value = item.opacity;
     u.vectorAnchor.value.copy(anchor);
     if (item.opacity <= 0 || !draws.length) return true;
@@ -940,6 +953,7 @@ export class ObservationProjectionLayer {
       if (this.depthRenders >= this.maxDepthRenders) break;
       this.renderDepth(renderer, plan);
     }
+    let outline: (() => void) | null = null;
     for (const plan of plans) {
       const { item } = plan;
       item.mapCurrent = item.gpu.depth?.key === plan.key;
@@ -957,7 +971,10 @@ export class ObservationProjectionLayer {
       if (!surface.length) continue;
       item.lastDisplay = 'drawn';
       this.drawnThisFrame.add(item.entry.projection.id);
+      if (item.entry.projection.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide, false, true);
     }
+    // The highlight's outline goes over the composed images; order and admission ignore the highlight.
+    outline?.();
   }
 
   /** Overlay pass: drape site tiles (camera-relative, scene origin `origin`) against the same maps. */
@@ -972,12 +989,16 @@ export class ObservationProjectionLayer {
       const anchor = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(toBody);
       const draws = this.collect(bm.getSurfaceOverlays().filter(o => o.group.visible).map(o => ({ object: o.group, groundOnly: false })), toBody);
       if (!draws.length) continue;
+      let outline: (() => void) | null = null;
       for (const item of ready) {
         const p = item.entry.projection;
         const { bodyToCamera4 } = poseMatrices(p);
         // Site tiles are double-sided display meshes of either winding; the shader orients normals itself.
-        this.drawDrape(renderer, camera, item, draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4)), anchor, THREE.DoubleSide);
+        const mine = draws.filter(d => sphereInView(p, d.sphere, bodyToCamera4));
+        this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide);
+        if (p.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, mine, anchor, THREE.DoubleSide, false, true);
       }
+      outline?.();
     }
   }
 

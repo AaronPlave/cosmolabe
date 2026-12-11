@@ -153,7 +153,9 @@ const catalog = JSON.parse(readFileSync(CATALOG, 'utf8'));
 const item = catalog.items.find(i => i.name === 'OCAMS PolyCam → Bennu');
 if (!item) throw new Error('catalog has no "OCAMS PolyCam → Bennu" observation');
 const iso = (et) => spice.et2utc(et, 'ISOC', 3) + 'Z';
-// Given coverage: each frame's outline on the DSK (planetocentric lon east, lat), not a whole-disk view.
+// Given coverage: the frames' outlines on the DSK (planetocentric lon east, lat), not a whole-disk view.
+// #28 coverage is per observation, so this is the union of its exposures; no polygon is owned by an
+// exposure (a per-acquisition coverage contract is tracked under #150/#408).
 // Given polygons are drawn on the reference ellipsoid, tens of metres off Bennu's relief here, so they
 // are kept as data but not drawn (footprintOpacity 0); the drape outlines its own detector edge on the
 // drawn surface when highlighted.

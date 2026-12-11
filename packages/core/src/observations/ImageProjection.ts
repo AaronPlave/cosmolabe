@@ -636,10 +636,12 @@ export function observationShutterEt(group: ObservationGroup): number {
   return group.exposureEt ?? (group.startEt + group.endEt) / 2;
 }
 
-/** Simulation-time span of an observation record (all its groups): a default display window. */
-export function observationSpan(observation: Observation): { startEt: number; endEt: number } {
-  return {
-    startEt: Math.min(...observation.groups.map(g => g.startEt)),
-    endEt: Math.max(...observation.groups.map(g => g.endEt)),
-  };
+/**
+ * The exposure record's own window (its group's start and end, inclusive): the default display window
+ * of its image, not the whole observation's. A zero-duration record is the instant itself — shown when
+ * the clock is at its epoch, as when seeking to it; `timeDisplay: 'always'` keeps it otherwise.
+ */
+export function observationRecordWindow(observation: Observation, recordId: string): { startEt: number; endEt: number } {
+  const { startEt, endEt } = observationExposure(observation, recordId);
+  return { startEt, endEt };
 }

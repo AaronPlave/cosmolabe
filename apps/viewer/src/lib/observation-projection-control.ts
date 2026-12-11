@@ -6,7 +6,7 @@
  */
 import type { ScriptObservationImageRequest, ScriptObservationProjection, ScriptSceneOptions, ViewerControl } from '@cosmolabe/control';
 import type { ObservationProjectionStatus, UniverseRenderer } from '@cosmolabe/three';
-import { observationProjectionId, observationSpan } from '@cosmolabe/core';
+import { observationProjectionId, observationRecordWindow } from '@cosmolabe/core';
 import { getRenderer, sceneId } from './viewer-state.svelte';
 
 const guard = (opts?: ScriptSceneOptions): UniverseRenderer => {
@@ -16,11 +16,11 @@ const guard = (opts?: ScriptSceneOptions): UniverseRenderer => {
   return renderer;
 };
 
-/** The record's own window: what `timeDisplay: 'observation'` follows. */
+/** The exposure record's own window (its group, not the whole observation): what `timeDisplay: 'observation'` follows. */
 function recordWindow(r: UniverseRenderer, id: string): { startEt: number; endEt: number } | null {
-  const name = r.observationProjections.residency.get(id)?.projection.observation;
-  const observation = name ? r.getObservation(name) : null;
-  return observation ? observationSpan(observation) : null;
+  const p = r.observationProjections.residency.get(id)?.projection;
+  const observation = p?.observation ? r.getObservation(p.observation) : null;
+  return observation && p?.recordId ? observationRecordWindow(observation, p.recordId) : null;
 }
 
 function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObservationProjection {

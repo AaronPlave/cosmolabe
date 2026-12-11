@@ -18,7 +18,7 @@ import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import {
   createImageProjection, controlPointResiduals, lookAtCameraToTarget, pixelRayInTarget, pixelToCameraDirection,
   projectTargetPoint, resolveMissionStateAcquisitionPose, resolveSpiceAcquisitionPose, ImageProjectionError, resolveObservationImageProjection,
-  quatMultiply, imageProjectionForObservation, observationSpan, type ImageProjectionInput, type PinholeCamera, type AcquisitionPose,
+  quatMultiply, imageProjectionForObservation, observationRecordWindow, type ImageProjectionInput, type PinholeCamera, type AcquisitionPose,
   type Observation, type ObservationAcquisitionGeometry, observationFromCosmographia, catalogTimeParser,
 } from '../observations/index.js';
 import { quatToMat3, mat3Vec } from '../frames/mat3.js';
@@ -280,7 +280,10 @@ describe('projection of an observation (#28) record', () => {
   it('takes identity, target, epoch and provenance from the record', () => {
     const p = imageProjectionForObservation({ observation, recordId: 'co-iss-n1', camera: CAMERA, pose: pose(123), productId: 'N1_2' });
     expect(p).toMatchObject({ id: 'ISS NAC → Titan#co-iss-n1', observation: 'ISS NAC → Titan', recordId: 'co-iss-n1', productId: 'N1_2', provenance: 'observed' });
-    expect(observationSpan(observation)).toEqual({ startEt: 100, endEt: 510 });
+    // Each image follows its own exposure's window, not the observation's span (gap included).
+    expect(observationRecordWindow(observation, 'co-iss-n1')).toEqual({ startEt: 100, endEt: 146 });
+    expect(observationRecordWindow(observation, 'planned-1')).toEqual({ startEt: 500, endEt: 510 });
+    expect(() => observationRecordWindow(observation, 'nope')).toThrow(/no exposure/);
   });
 
   it('refuses a pose that describes a different acquisition than its record', () => {

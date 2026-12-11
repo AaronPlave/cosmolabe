@@ -1144,7 +1144,7 @@ export interface ScriptObservationProjection {
   pinned: boolean;
   /** Why it did or did not draw last frame (`drawn`, `outside-display-window`, `occlusion-pending`, …). */
   display: string;
-  /** When it is shown: its record's window, at any time, or a host-set window. */
+  /** When it is shown: its own exposure group's window (inclusive; a zero-duration exposure is that instant), at any time, or a host-set window. */
   timeDisplay: 'observation' | 'always' | 'custom';
   displayWindow: { startEt: number | null; endEt: number | null };
   surface: string | null;

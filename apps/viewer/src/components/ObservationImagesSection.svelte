@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * Observation images projected on the selected body (#150): each on or off, its opacity, and its
-   * detector edge outlined on the surface while its row is hovered. A stopgap for comparing a few
+   * detector edge outlined over the drawn images while its row is hovered (the images themselves are
+   * unchanged: same order, same draw admission). A stopgap for comparing a few
    * acquisitions; browsing and inspecting records belongs to the observation browser (#408).
    */
   import { vs, getRenderer, etToUtcString } from '../lib/viewer-state.svelte';
@@ -26,11 +27,14 @@
     for (const p of images) control.setObservationProjection(p.id, { visible });
     rev++;
   }
-  function highlight(id: string | null) {
+  /** The hovered row. Rows vanish without a mouseleave when the body or scene changes, so only a listed image is highlighted. */
+  let hovered = $state<string | null>(null);
+  $effect(() => { void vs.selectedBodyName; void vs.catalogName; hovered = null; });
+  $effect(() => {
     const layer = getRenderer()?.observationProjections;
-    if (layer) layer.highlighted = id;
-  }
-  $effect(() => () => highlight(null));
+    if (layer) layer.highlighted = hovered && images.some(p => p.id === hovered) ? hovered : null;
+  });
+  $effect(() => () => { const layer = getRenderer()?.observationProjections; if (layer) layer.highlighted = null; });
 
   const NOTES: Record<string, string> = {
     'outside-display-window': 'Outside its time window',
@@ -54,7 +58,7 @@
     <ul class="flex flex-col gap-1 pt-1" aria-label="Observation images">
       {#each images as p (p.id)}
         {@const note = p.visible ? NOTES[p.display] ?? (p.state === 'unavailable' ? 'Unavailable' : null) : null}
-        <li class="image" class:off={!p.visible} onmouseenter={() => highlight(p.id)} onmouseleave={() => highlight(null)}>
+        <li class="image" class:off={!p.visible} onmouseenter={() => (hovered = p.id)} onmouseleave={() => (hovered = null)}>
           <label class="flex items-center gap-1.5">
             <input type="checkbox" checked={p.visible} aria-label="Show {p.productId ?? p.recordId ?? p.id}"
               onchange={event => set(p.id, { visible: event.currentTarget.checked })} />

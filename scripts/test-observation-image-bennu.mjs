@@ -11,7 +11,8 @@
  *
  * Checks:
  *  1. Placeholder: while only the deferred DSK's visual proxy is resident, nothing is drawn
- *     (`display: placeholder-surface`, `surface: dsk-proxy`).
+ *     (`display: placeholder-surface`, `surface: dsk-proxy`). The real surfaces' requests are held until
+ *     the proxy phase has been observed, then released, so the phase does not depend on network timing.
  *  2. Registration at every cut: from far, mid, near and an oblique close view, and back out (zoom
  *     reversal), each drawn pixel is ray-cast against the selected visual meshes and re-projected (receivers
  *     within the grazing gate and its fade band, by their triangle normal, are skipped)
@@ -30,6 +31,10 @@
  *     independently registered PolyCam mosaic of #429, and (b) each overlapping frame inside the area both
  *     detectors cover (sub-sample NCC peak). Reported in image pixels and metres; asserted: a distinct match within 2 m of the
  *     mosaic, overlapping frames within 0.5 m. Independent visibility/opacity, and still drawn a day later.
+ *  8. Hover: outlining each real frame changes only outline pixels, not the composed images (order,
+ *     opacity) or any projection's display/admission; unhovering restores the identical image.
+ *  9. Time display: `observation` follows the exposure's own group window: hidden at the other
+ *     exposures and in the gap between them, shown at its own.
  * Captures and results.json go to CL_CAPTURE_DIR.
  */
 import assert from 'node:assert/strict';
@@ -52,6 +57,12 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  // Hold Bennu's real surfaces (the deferred DSK and the streamed tiles) until the placeholder phase has
+  // observed the proxy, so that phase does not depend on network timing.
+  const held = [];
+  let holding = true;
+  await page.route(url => /bennu-surface-v21\/|irregular-surface\/bennu\/|bennu_g_03250mm_alt_obj_0000n00000_v020\.bds/.test(url.href), route => (holding ? held.push(route) : route.continue()));
+  const release = () => { holding = false; for (const route of held.splice(0)) route.continue(); };
   await page.goto(`${viewer}/?catalog=test-catalogs/bennu-observations&test=1`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__cosmolabe?.assetsReady && window.cosmo, null, { timeout: 300000 });
 
@@ -114,7 +125,8 @@ try {
   const decode = (url) => PNG.sync.read(Buffer.from(url.split(',')[1], 'base64'));
 
   // ── 1. Placeholder while only the proxy is resident ──────────────────────────────────────────
-  const placeholder = await page.evaluate(async (record) => {
+  // (a) Surfaces held: the projection must report the placeholder and draw nothing.
+  const proxyPhase = await page.evaluate(async (record) => {
     const r = window.renderer, cosmo = window.cosmo, h = window.__bennuHarness;
     r.timeController.pause();
     window.__cosmolabe.seek('2019-03-21T18:00:00Z');
@@ -127,23 +139,42 @@ try {
     const seen = new Map();
     const t0 = performance.now();
     let drawnOnProxy = 0;
-    while (performance.now() - t0 < 60000) {
+    while (performance.now() - t0 < 60000 && !((seen.get('dsk-proxy/placeholder-surface') ?? 0) >= 20)) {
       await h.frame();
       const bm = h.bennu(), s = h.status();
       if (!s || s.state !== 'ready') continue;
       const key = `${s.surface}/${s.display}`;
       seen.set(key, (seen.get(key) ?? 0) + 1);
       if (bm.visibleDskProxy && s.display === 'drawn') drawnOnProxy++;
+    }
+    window.__proxyPhase = { seen, drawnOnProxy };
+    return { declared };
+  }, record);
+  console.log(`held ${held.length} surface requests during the proxy phase`);
+  release();
+  // (b) Released: the real surface arrives and the image is drawn on it, never on the proxy.
+  const placeholder = await page.evaluate(async () => {
+    const h = window.__bennuHarness, { seen } = window.__proxyPhase;
+    const t0 = performance.now();
+    while (performance.now() - t0 < 120000) {
+      await h.frame();
+      const bm = h.bennu(), s = h.status();
+      if (!s || s.state !== 'ready') continue;
+      const key = `${s.surface}/${s.display}`;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      if (bm.visibleDskProxy && s.display === 'drawn') window.__proxyPhase.drawnOnProxy++;
       if (s.display === 'drawn' && s.surface === 'dsk') break;
     }
-    return { declared, seen: Object.fromEntries(seen), drawnOnProxy };
-  }, record);
+    return { seen: Object.fromEntries(seen), drawnOnProxy: window.__proxyPhase.drawnOnProxy };
+  });
+  placeholder.declared = proxyPhase.declared;
   console.log('placeholder phase:', JSON.stringify(placeholder.seen));
   const mine = placeholder.declared.find(d => d.recordId === record.recordId);
   assert.ok(mine, 'the record declares its image');
   assert.equal(mine.provenance, 'simulated');
   assert.equal(placeholder.drawnOnProxy, 0, 'never drawn while the visual proxy is the selected surface');
-  assert.ok(placeholder.seen['dsk-proxy/placeholder-surface'] > 0, 'the proxy phase reports placeholder-surface');
+  assert.ok(placeholder.seen['dsk-proxy/placeholder-surface'] >= 20, 'the proxy phase reports placeholder-surface');
+  assert.ok(placeholder.seen['dsk/drawn'] > 0, 'drawn once the real surface arrives');
 
   // ── 2/3. Registration across cuts, zoom reversal and coarse fallback ─────────────────────────
   const views = [
@@ -443,8 +474,76 @@ try {
   assert.equal(byId[real.shown[1].recordId].display, 'hidden');
   assert.equal(byId[real.shown[2].recordId].display !== 'hidden', true);
 
+  // ── 8. Hover outline: identifies an image without changing the composed images or admission ──
+  const hover = await page.evaluate(async () => {
+    const r = window.renderer, cosmo = window.cosmo, h = window.__bennuHarness, layer = r.observationProjections;
+    const shown = cosmo.listObservationProjections().filter(p => p.observation === 'OCAMS PolyCam → Bennu');
+    cosmo.viewpoint('Benben Saxum: three PolyCam frames');
+    // Overlapping images at different opacities: the order between them is visible.
+    cosmo.setObservationProjection(shown[1].id, { opacity: 0.6 });
+    await h.settle(30); await h.waitTiles();
+    const state = () => Object.fromEntries(layer.statuses().map(s => [s.id, s.display]));
+    const before = { shot: window.__cosmolabe.capture(), state: state() };
+    const hovered = [];
+    for (const p of shown) {
+      layer.highlighted = p.id;
+      await h.settle(4);
+      hovered.push({ id: p.id, shot: window.__cosmolabe.capture(), state: state() });
+    }
+    layer.highlighted = null;
+    await h.settle(4);
+    const after = { shot: window.__cosmolabe.capture(), state: state() };
+    cosmo.setObservationProjection(shown[1].id, { opacity: 1 });
+    return { before, hovered, after, color: layer.highlightColor.getHexString() };
+  });
+  {
+    const A = decode(hover.before.shot), n = A.width * A.height;
+    const hc = [0, 2, 4].map(i => parseInt(hover.color.slice(i, i + 2), 16));
+    const changed = (B) => { const out = []; for (let i = 0; i < n; i++) if ([0, 1, 2].some(c => A.data[4 * i + c] !== B.data[4 * i + c])) out.push(i); return out; };
+    const outlined = (B, i) => [0, 1, 2].every(c => Math.abs(B.data[4 * i + c] - hc[c]) <= 6);
+    for (const v of hover.hovered) {
+      const B = decode(v.shot), diff = changed(B);
+      // Every changed pixel is the outline, or an anti-aliased pixel within 2 px of it.
+      const near = (i) => { const x = i % A.width, y = i / A.width | 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const j = (y + dy) * A.width + x + dx; if (j >= 0 && j < n && outlined(B, j)) return true; } return false; };
+      const stray = diff.filter(i => !near(i));
+      console.log(`hover ${v.id.slice(-10)}: ${diff.length} pixels changed, ${diff.filter(i => outlined(B, i)).length} outline-coloured, ${stray.length} elsewhere`);
+      save(`hover-${v.id.slice(-10)}.png`, v.shot);
+      assert.ok(diff.length > 500, 'the hovered image is outlined');
+      assert.equal(stray.length, 0, 'hovering changes no pixel away from the outline (order and interiors unchanged)');
+      assert.deepEqual(v.state, hover.before.state, 'hovering changes no projection\'s display or admission');
+    }
+    assert.equal(changed(decode(hover.after.shot)).length, 0, 'unhovering restores the identical image');
+    assert.deepEqual(hover.after.state, hover.before.state);
+  }
+
+  // ── 9. Time display follows each exposure, not the observation's span ─────────────────────────
+  const perExposure = await page.evaluate(async () => {
+    const r = window.renderer, cosmo = window.cosmo, h = window.__bennuHarness;
+    const images = cosmo.listObservationImages().filter(i => i.observation === 'OCAMS PolyCam → Bennu').sort((a, b) => a.exposureEt - b.exposureEt);
+    const [a, b, c] = images;
+    const status = () => cosmo.listObservationProjections().find(p => p.id === b.projectionId);
+    cosmo.setObservationProjection(b.projectionId, { timeDisplay: 'observation' });
+    const readback = { timeDisplay: status().timeDisplay, displayWindow: status().displayWindow };
+    const at = {};
+    for (const [name, et] of [['first', a.exposureEt], ['gap', (a.exposureEt + b.exposureEt) / 2], ['own', b.exposureEt], ['third', c.exposureEt]]) {
+      r.timeController.setTime(et);
+      await h.settle(3);
+      at[name] = status().display;
+    }
+    cosmo.setObservationProjection(b.projectionId, { timeDisplay: 'always' });
+    await h.settle(3);
+    return { readback, at, exposureEt: b.exposureEt, restored: status().timeDisplay };
+  });
+  console.log('per-exposure time display:', JSON.stringify(perExposure));
+  assert.equal(perExposure.readback.timeDisplay, 'observation');
+  assert.ok(Math.abs(perExposure.readback.displayWindow.startEt - (perExposure.exposureEt - 1)) < 0.01
+    && Math.abs(perExposure.readback.displayWindow.endEt - (perExposure.exposureEt + 1)) < 0.01, 'the window is the exposure group\'s, not the campaign\'s');
+  assert.deepEqual([perExposure.at.first, perExposure.at.gap, perExposure.at.third], Array(3).fill('outside-display-window'), 'hidden at the other exposures and in the gap');
+  assert.notEqual(perExposure.at.own, 'outside-display-window', 'shown at its own exposure');
+  assert.equal(perExposure.restored, 'always');
+
   assert.deepEqual(errors.filter(e => !/GPU stall|swiftshader|Automatic fallback|favicon/i.test(e)), [], 'no console errors');
-  writeFileSync(join(output, 'results.json'), JSON.stringify({ placeholder: placeholder.seen, registration, invalidation, control, time, real: realResults, realControls: real.controls, dayLater: real.dayLater }, null, 2));
+  writeFileSync(join(output, 'results.json'), JSON.stringify({ placeholder: placeholder.seen, registration, invalidation, control, time, real: realResults, realControls: real.controls, dayLater: real.dayLater, perExposure }, null, 2));
   console.log(`\nBennu streamed-surface observation image check passed; captures in ${output}`);
 } finally {
   await browser.close();

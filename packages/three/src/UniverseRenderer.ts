@@ -24,7 +24,7 @@ import {
   observationFromSensorActive,
   observationExposure,
   observationShutterEt,
-  observationSpan,
+  observationRecordWindow,
   resolveObservationImageProjection,
   observationProjectionId,
   type AcquisitionProvenance,
@@ -270,7 +270,7 @@ export interface ObservationImageProjectionRequest {
   readonly visible?: boolean;
   readonly opacity?: number;
   readonly pinned?: boolean;
-  /** Default: the record's span. `null`: always (no window). */
+  /** Default: the exposure record's own window (its group). `null`: always (no window). */
   readonly display?: { startEt?: number; endEt?: number } | null;
 }
 
@@ -940,7 +940,7 @@ export class UniverseRenderer {
     }, { spice: this.universe.spiceInstance, universe: this.universe });
     return this.observationProjections.replace({
       projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
-      display: request.display === null ? undefined : request.display ?? observationSpan(observation),
+      display: request.display === null ? undefined : request.display ?? observationRecordWindow(observation, request.recordId),
     });
   }
 
