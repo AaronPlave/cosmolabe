@@ -199,10 +199,15 @@ try {
   await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p =>
     p.display === 'drawn' && p.occlusion === 'resident-geometry'), null, { timeout: 45_000 });
   const replayProjection = images[1];
+  await page.evaluate(() => window.cosmo.select('Bennu'));
+  const keepPolycam = page.getByRole('checkbox', { name: `Show ${replayProjection.productId} at all times`, exact: true });
+  await keepPolycam.check();
+  assert.equal(await page.evaluate(image => window.cosmo.listObservationProjections().find(p =>
+    p.id === image.projectionId).timeDisplay, replayProjection), 'always');
   await page.evaluate(image => {
     const c = window.cosmo, r = window.renderer;
     c.setTime({ kind: 'et', et: image.exposureEt });
-    c.setObservationProjection(image.projectionId, { opacity: 0.5, timeDisplay: 'always' });
+    c.setObservationProjection(image.projectionId, { opacity: 0.5 });
     r.setInstrumentView('OCAMS PolyCam');
   }, replayProjection);
   await page.waitForFunction(() => {
