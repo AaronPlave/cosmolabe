@@ -5665,6 +5665,9 @@ export class UniverseRenderer {
         const w = this.bakedWindows.get(line);
         if (!w) continue;
         const slack = w.margin / 2;
+        // An arc that draws nothing near now (Cassini's tour arc during
+        // cruise) has nothing to refresh until the clock nears it.
+        if (!line.boundsOverlap(now - w.trail - slack, now + w.lead + slack)) continue;
         const startStale = w.clippedStart && now - w.trail - slack < w.start;
         const endStale = w.clippedEnd && now + w.lead + slack > w.end;
         if (!startStale && !endStale) continue;

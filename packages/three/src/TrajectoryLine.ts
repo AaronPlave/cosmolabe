@@ -466,6 +466,13 @@ export class TrajectoryLine extends THREE.Object3D {
     return start <= end ? [start, end] : null;
   }
 
+  /** Whether any epoch in [start, end] is inside this line's time bounds (its arc, its body's existence). */
+  boundsOverlap(start: number, end: number): boolean {
+    const lo = Math.max(this.minTime ?? -Infinity, this.body.trajectory.startTime ?? -Infinity);
+    const hi = Math.min(this.maxTime ?? Infinity, this.body.trajectory.endTime ?? Infinity);
+    return start <= hi && end >= lo;
+  }
+
   /**
    * Envelope of every epoch this line draws right now: its trail and its
    * lead windows. The lead can be disjoint (an excerpt around a distant
