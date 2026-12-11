@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString, comparisonExposure, compareObservationExposure } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
+  import { Button } from '$lib/components/ui/button';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
@@ -17,27 +18,22 @@
     const url = vs.selectedObservation?.exposure?.previewImage;
     return url && /^https?:\/\//i.test(url) ? url : undefined;
   });
-  const canCompareExposure = $derived.by(() => {
-    const selected = vs.selectedObservation;
-    const recordId = selected?.exposure?.recordId;
-    if (!selected?.sensor || !recordId || !observationPreview) return false;
-    return getRenderer()?.getObservation(selected.name)?.groups.some(group =>
-      group.recordId === recordId && group.image && group.exposureEt !== undefined &&
-      (group.image.provenance ?? 'observed') === 'observed') ?? false;
+  const comparable = $derived(comparisonExposure(vs.selectedObservation));
+  const comparing = $derived.by(() => {
+    void vs.frameTick;
+    return comparable != null && getRenderer()?.getInstrumentViewInfo()?.comparisonProductId ===
+      (comparable.image?.productId ?? comparable.recordId);
   });
   let comparisonError = $state<string | null>(null);
   $effect(() => { void vs.selectedObservation; comparisonError = null; });
 
   function compareExposure(): void {
-    const selected = vs.selectedObservation;
-    const recordId = selected?.exposure?.recordId;
-    if (!selected || !recordId) return;
+    if (!vs.selectedObservation) return;
     try {
-      if (!getRenderer()?.setInstrumentImageComparison(selected.name, recordId)) {
-        comparisonError = 'The calibrated instrument comparison is unavailable.';
-      } else comparisonError = null;
+      compareObservationExposure(vs.selectedObservation);
+      comparisonError = null;
     } catch (error) {
-      comparisonError = error instanceof Error ? error.message : 'The calibrated instrument comparison is unavailable.';
+      comparisonError = error instanceof Error ? error.message : 'This exposure comparison is unavailable.';
     }
   }
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
@@ -365,17 +361,23 @@
           <span class="ui-readout">{etToUtcString(observation.exposure.et, true)}</span>
         </div>
         {#if observation.exposure.recordId}
-          <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout">{observation.exposure.recordId}</span></div>
+          <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout break-all">{comparable?.image?.productId ?? observation.exposure.recordId}</span></div>
         {/if}
         {#if observationPreview}
-          <a class="mt-2 block text-xs text-text-muted underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
-            <img class="mb-1 w-full rounded" src={observationPreview} alt={observation.name} />
-            Open archived photograph
-          </a>
-          {#if canCompareExposure}
-            <button type="button" class="ui-control mt-2" onclick={compareExposure}>Compare with Instrument View</button>
-            {#if comparisonError}<p class="ui-meta text-warning" role="alert">{comparisonError}</p>{/if}
+          {#if comparable && !comparing}
+            <Button size="sm" class="mt-2" onclick={compareExposure}>Compare exposure</Button>
           {/if}
+          {#if comparisonError}<p class="ui-meta text-warning" role="alert">{comparisonError}</p>{/if}
+          <figure class="mt-3">
+            <figcaption class="ui-body font-medium text-text-primary">Archived photograph</figcaption>
+            {#if !comparing}
+              <p class="ui-meta text-text-secondary">Selected exposure · {etToUtcString(observation.exposure.et, true)}</p>
+            {/if}
+            <a class="mt-2 block text-xs text-text-muted underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
+              <img class="mb-1 w-full rounded" src={observationPreview} alt={observation.name} />
+              Open archived photograph
+            </a>
+          </figure>
         {/if}
       {/if}
     {:else}

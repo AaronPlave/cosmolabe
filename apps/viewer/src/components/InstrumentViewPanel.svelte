@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
    * Instrument View (#192): the scene as a physical instrument sees it, in a
-   * window of its own — a second view, not a camera mode, so the main camera
-   * and the timeline stay exactly as they were.
+   * window of its own. Live viewing leaves the camera and timeline in place.
+   * Exposure comparison pauses the clock at the shutter.
    *
    * The window is the shared `InstrumentPanel`, so it docks, floats, resizes,
    * minimizes and stacks like every other tool. The feed is a 2D canvas the
@@ -17,9 +17,10 @@
   import { resolvePluginTracks } from '../lib/plugin-tracks';
   import { presentationControl } from '../lib/presentation-control';
   import { CameraModeName } from '@cosmolabe/three';
-  import { vs, getRenderer, inspectObservationInterval } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, inspectObservationInterval, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
   import { shell, toolDef, isFloating, isExpanded } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
+  import { Button } from '$lib/components/ui/button';
 
   let { onClose }: { onClose: () => void } = $props();
 
@@ -63,6 +64,19 @@
       track.intervals.filter(iv => iv.observation?.sensor === sensor && (iv.observation.exposure || track.track.id === 'observation-windows')))
     : []);
   const currentRecord = $derived(records.find(iv => iv.startEt <= vs.et && vs.et <= iv.endEt));
+  const comparable = $derived(comparisonExposure(currentRecord?.observation));
+  let comparisonError = $state<string | null>(null);
+  $effect(() => { void currentRecord; comparisonError = null; });
+
+  function compareExposure(): void {
+    if (!currentRecord?.observation) return;
+    try {
+      compareObservationExposure(currentRecord.observation);
+      comparisonError = null;
+    } catch (error) {
+      comparisonError = error instanceof Error ? error.message : 'This exposure comparison is unavailable.';
+    }
+  }
 
   const info = $derived.by(() => {
     void vs.frameTick;
@@ -105,36 +119,52 @@
         {#each sensors as name (name)}<option value={name}>{name}</option>{/each}
       </select>
     {/if}
-    {#if info}
-      {#if info.comparisonProductId}
-        <span title="Rendered terrain and basemap with observation drapes disabled">Simulated detector view</span>
-        <button type="button" class="ui-control" onclick={() => renderer?.endInstrumentImageComparison()}>Return to live view</button>
-      {:else if currentRecord?.observation?.exposure?.recordId}
-        {@const exposure = currentRecord.observation.exposure}
-        <button type="button" class="ui-control" title={currentRecord.label}
-          onclick={() => inspectObservationInterval(currentRecord)}>{exposure.shutterEnabled === false ? 'Shutter disabled' : 'Open recorded exposure'}</button>
-        <span>Intended · {exposure.intendedTarget ?? 'Unknown'}</span>
+    {#if info && !info.comparisonProductId}
+      {#if currentRecord?.observation?.exposure?.recordId}
+        <span>Intended · {currentRecord.observation.exposure.intendedTarget ?? 'Unknown'}</span>
       {:else if currentRecord}
         <span title={currentRecord.label}>Catalog observation window</span>
       {:else if records.length}
         <span title="No exposure in the loaded records at this time">Between recorded exposures</span>
       {/if}
-      {#if info.fresh && (info.pointing === 'spice' || info.pointing === 'attitude' || info.pointing === 'acquisition')}
+      {#if info.fresh && (info.pointing === 'spice' || info.pointing === 'attitude')}
         <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody ?? (info.imageCenterSurfaceUnavailable ? 'Surface geometry unavailable' : 'No surface hit')}</span>
       {/if}
       {#if info.target && info.pointing === 'target'}
         <span title="Catalog target used for approximate pointing">Configured · {info.target}</span>
       {/if}
-      <span>{info.comparisonProductId ? 'Shutter' : 'Live'} · {vs.timeText}</span>
+      <span>{vs.timeText}</span>
       {#if info.fov}
-        <span title={info.comparisonProductId ? 'Calibrated detector extent' : 'The image includes a margin to show the full sensor boundary.'}>FOV {deg(info.fov[0])}° × {deg(info.fov[1])}°</span>
+        <span title="The image includes a margin to show the full sensor boundary.">FOV {deg(info.fov[0])}° × {deg(info.fov[1])}°</span>
       {:else}
         <span class="warn" title="Neither the catalog nor a loaded instrument kernel gives this sensor's field of view; the image shows a nominal {deg(info.viewFov[0])}° × {deg(info.viewFov[1])}°">FOV unknown</span>
       {/if}
       <span title={info.pointingUnavailable ?? POINTING[info.pointing].title}
-        class:warn={info.pointing !== 'spice' && info.pointing !== 'attitude' && info.pointing !== 'acquisition'}>{POINTING[info.pointing].text}</span>
+        class:warn={info.pointing !== 'spice' && info.pointing !== 'attitude'}>{POINTING[info.pointing].text}</span>
     {/if}
   </div>
+
+  {#if info}
+    <div class="meta border-b px-3 py-2">
+      <p class="ui-body font-medium text-text-primary" role="status">
+        {info.comparisonProductId ? 'Compare exposure' : 'Live instrument'}
+      </p>
+      {#if info.comparisonProductId}
+        <p class="ui-body font-medium text-text-primary">Rendered terrain</p>
+        <p class="ui-meta break-all">{info.comparisonProductId} · {etToUtcString(vs.et, true)}</p>
+        <p class="ui-meta">Paused at acquisition · Image projections disabled in this view</p>
+        <Button size="sm" variant="outline" class="mt-1" onclick={() => renderer?.endInstrumentImageComparison()}>Live instrument</Button>
+      {:else}
+        <p class="ui-meta">Follows the viewer clock</p>
+        {#if comparable}
+          <Button size="sm" class="mt-1" onclick={compareExposure}>Compare exposure</Button>
+        {:else if currentRecord?.observation?.exposure?.previewImage}
+          <Button size="sm" variant="outline" class="mt-1" onclick={() => inspectObservationInterval(currentRecord)}>View archived photograph</Button>
+        {/if}
+      {/if}
+      {#if comparisonError}<p class="ui-meta text-warning" role="alert">{comparisonError}</p>{/if}
+    </div>
+  {/if}
 
   {#if sensors.length === 0}
     <p class="state">This scene has no instruments.</p>
@@ -149,7 +179,7 @@
       class:sized={sized && !isExpanded('instrument')}
       style:--feed-aspect={feedAspect}
     >
-      <canvas bind:this={surface} aria-label="View from {sensor}"></canvas>
+      <canvas bind:this={surface} aria-label={info?.comparisonProductId ? 'Rendered terrain' : `Live view from ${sensor}`}></canvas>
       {#if info?.renderError}
         <p class="state overlay">{info.renderError}</p>
       {:else if info && !info.fresh && !vs.playing}

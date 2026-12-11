@@ -310,10 +310,15 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 }
 /** Changes even when a replacement kernel set has the same file count. */
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
-export function selectBody(name: string | null, observation?: ObservationSelection) {
+export function selectBody(name: string | null, observation?: ObservationSelection, keepComparison = false) {
   vs.selectedBodyName = name;
   _renderer?.setSelectedBody?.(name);
-  vs.selectedObservation = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
+  const next = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
+  if (!keepComparison && (next?.name !== vs.selectedObservation?.name ||
+      next?.exposure?.recordId !== vs.selectedObservation?.exposure?.recordId)) {
+    _renderer?.endInstrumentImageComparison();
+  }
+  vs.selectedObservation = next;
   // A selected observation stays drawn outside its own window (they are
   // contextual otherwise); selecting anything else releases it.
   _renderer?.getObservationsVisualizer().setFocus(name ? [name] : []);
@@ -335,6 +340,7 @@ export function openBodyInfo(name = vs.selectedBodyName ?? vs.trackedBodyName) {
   restorePanel('info');
 }
 export function closeBodyInfo() {
+  _renderer?.endInstrumentImageComparison();
   vs.bodyInfoOpen = false;
   if (shell.activeSheet === 'info') shell.activeSheet = null;
 }
@@ -867,6 +873,27 @@ export function getSceneUniverse(): Universe | null {
 }
 
 // ── Commands ──
+
+export function comparisonExposure(selection: ObservationSelection | null | undefined) {
+  const exposure = selection?.exposure;
+  if (!selection?.sensor || !exposure?.recordId || exposure.shutterEnabled === false ||
+      !exposure.previewImage || !/^https?:\/\//i.test(exposure.previewImage)) return undefined;
+  return _renderer?.getObservation(selection.name)?.groups.find(group =>
+    group.recordId === exposure.recordId && group.image && group.exposureEt !== undefined &&
+    (group.image.provenance ?? 'observed') === 'observed');
+}
+
+export function compareObservationExposure(selection: ObservationSelection): void {
+  const group = comparisonExposure(selection);
+  if (!group?.recordId || !_renderer?.setInstrumentImageComparison(selection.name, group.recordId)) {
+    throw new Error('This exposure comparison is unavailable.');
+  }
+  // Update the archive selection without ending the comparison we just opened.
+  selectBody(selection.name, selection, true);
+  openBodyInfo(selection.name);
+  keepPlayheadInWindow(_renderer.timeController.et);
+  openTool('instrument');
+}
 
 export function inspectObservationInterval(interval: import('@cosmolabe/three').TimeInterval): void {
   if (!interval.observation) { setTime(interval.startEt); return; }

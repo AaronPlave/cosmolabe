@@ -452,6 +452,9 @@
   const inspector = $derived.by(() => {
     const event = selectedEvent;
     if (!event) return null;
+    const exposure = vs.selectedObservation?.exposure;
+    if (event.kind === 'mission-activity' && exposure &&
+        (exposure.et < eventStart(event) || exposure.et > eventEnd(event))) return null;
     // The compact Ask sheet needs its answer and input unobscured. Selection
     // remains intact; the activity inspector returns when the sheet is closed.
     if (compact && shell.activeSheet === 'ask' && isToolOpen('ask')) return null;

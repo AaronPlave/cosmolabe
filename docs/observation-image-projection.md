@@ -19,14 +19,15 @@ There is no archive product resolution, and the command-palette entry is a
 developer stopgap until the observation browser (#408): one action for the
 selected exposure, never one per image.
 
-An observed exposure with a declared calibrated image and instrument can also
-show its archive photograph in **Body Info**. **Compare with Instrument View**
-seeks to its shutter time and uses the declared camera and acquisition pose to
-render the full detector. The comparison feed omits observation drapes. Its
-terrain and basemap remain visible, and the main view keeps its own projection
-settings. Choose **Return to live view** to resume live instrument pointing. In
-**Observation images**, clearing **Show at all times** restores the authored
-exposure or campaign window. [Bennu walkthrough](osiris-rex.md#camera-exposures-and-surface-change)
+For an observed exposure with a declared calibrated image and instrument,
+**Compare exposure** in Body Info or Instrument View pauses the viewer at the
+shutter and opens both the **Archived photograph** and the **Rendered terrain**.
+Instrument View uses the recorded pose and detector extent. Its terrain and
+basemap are visible with observation drapes disabled. The main view keeps its
+projection settings. Choose **Live instrument**, start playback, or change the
+clock to return to the feed that follows the viewer clock. In **Observation
+images**, clearing **Show at all times** restores the authored exposure or campaign
+window. [Bennu walkthrough](osiris-rex.md#camera-exposures-and-surface-change)
 
 ## What a projection is
 

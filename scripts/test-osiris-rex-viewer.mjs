@@ -244,24 +244,79 @@ try {
     const render = layer.renderInstrument;
     layer.renderInstrument = function (...args) {
       if (window.renderer.getInstrumentViewInfo()?.comparisonProductId) throw new Error('Archive drape drawn into detector comparison');
+      window.liveProjectionPasses = (window.liveProjectionPasses ?? 0) + 1;
       return render.apply(this, args);
     };
   });
-  for (const image of images) {
-    await page.evaluate(et => window.cosmo.setTime({ kind: 'et', et }), image.exposureEt);
-    await page.getByRole('button', { name: 'Open recorded exposure', exact: true }).click();
-    const archive = page.getByRole('img', { name: 'OCAMS PolyCam → Bennu' });
+  const sensor = page.getByRole('combobox', { name: 'Instrument', exact: true });
+  const instrumentPanel = page.locator('[data-scene-occluder]').filter({ has: sensor });
+  const compare = instrumentPanel.getByRole('button', { name: 'Compare exposure', exact: true });
+  const live = instrumentPanel.getByRole('status').filter({ hasText: 'Live instrument' });
+  const archive = page.getByRole('img', { name: 'OCAMS PolyCam → Bennu' });
+  const waitForComparison = async image => {
     assert.match(await archive.getAttribute('src'), new RegExp(image.productId.split('_')[0]));
     assert.equal(await archive.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 1024);
-    await page.getByRole('button', { name: 'Compare with Instrument View', exact: true }).click();
+    await page.getByText('Archived photograph', { exact: true }).waitFor();
+    await instrumentPanel.getByText('Rendered terrain', { exact: true }).waitFor();
+    await instrumentPanel.getByText('Paused at acquisition · Image projections disabled in this view').waitFor();
     await page.waitForFunction(id => {
       const view = window.cosmo.getInstrument();
       return view?.fresh && view.comparisonProductId === id && view.pointing === 'acquisition'
         && view.imageCenterBody === 'Bennu' && view.fov.every(deg => Math.abs(deg - 0.793834) < 1e-5);
     }, image.productId, { timeout: 45_000 });
-    assert.equal(await page.evaluate(() => window.cosmo.getTime()), image.exposureEt);
-    await page.getByRole('button', { name: 'Return to live view', exact: true }).click();
-  }
+    assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.renderer.timeController.playing]),
+      [image.exposureEt, false]);
+  };
+  const startComparison = async image => {
+    await page.evaluate(et => window.cosmo.setTime({ kind: 'et', et }), image.exposureEt);
+    await compare.click();
+    await waitForComparison(image);
+  };
+  assert.ok(await page.evaluate(() => {
+    const flyover = window.cosmo.listActivities().find(activity => activity.name === 'Post-TAG Nightingale flyover');
+    return flyover && window.cosmo.selectActivity(flyover.id);
+  }));
+  const activityCard = page.getByRole('region', { name: 'Selected event', exact: true });
+  await activityCard.waitFor();
+  await page.evaluate(et => window.cosmo.setTime({ kind: 'et', et }), images[0].exposureEt);
+  await compare.press('Enter');
+  await waitForComparison(images[0]);
+  await activityCard.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByText('Unknown', { exact: true }).count(), 0);
+  const expand = page.getByRole('button', { name: 'Expand timeline', exact: true });
+  if (await expand.count()) await expand.first().click();
+  await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
+  await live.waitFor();
+  const infoPanel = page.locator('[data-scene-occluder]').filter({ has: archive });
+  await infoPanel.getByRole('button', { name: 'Compare exposure', exact: true }).click();
+  await waitForComparison(images[1]);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await live.waitFor();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByText(/^Selected exposure ·/).waitFor();
+
+  await startComparison(images[2]);
+  await page.getByRole('slider', { name: /Time scrubber/ }).press('ArrowLeft');
+  await live.waitFor();
+  await startComparison(images[1]);
+  const liveProjectionPasses = await page.evaluate(() => window.liveProjectionPasses ?? 0);
+  await instrumentPanel.getByRole('button', { name: 'Live instrument', exact: true }).click();
+  await live.waitFor();
+  await page.waitForFunction(before => (window.liveProjectionPasses ?? 0) > before, liveProjectionPasses);
+  await compare.click();
+  await sensor.selectOption('OCAMS MapCam');
+  await live.waitFor();
+  assert.equal(await page.evaluate(() => window.cosmo.getInstrument()?.comparisonProductId), null);
+  await sensor.selectOption('OCAMS PolyCam');
+  await compare.click();
+  await instrumentPanel.getByRole('button', { name: /Close .*OCAMS PolyCam/ }).click();
+  await sensor.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.renderer.setInstrumentView('OCAMS PolyCam'));
+  await live.waitFor();
+  await compare.click();
+  await infoPanel.getByRole('button', { name: /Close OCAMS PolyCam/ }).click();
+  await live.waitFor();
+  await archive.waitFor({ state: 'hidden' });
   await page.evaluate(et => {
     window.cosmo.setTime({ kind: 'et', et: et + 20 });
     window.cosmo.select('Bennu');
@@ -447,7 +502,13 @@ try {
 
   const switches = [];
   for (let i = 0; i < 2; i++) {
+    assert.ok(await waypoint('Benben Saxum: PolyCam shutter comparison'));
+    await page.evaluate(() => window.renderer.setInstrumentView('OCAMS PolyCam'));
+    await compare.click();
+    await waitForComparison(replayProjection);
     const solarMs = await switchCatalog('base/solarsys');
+    assert.equal(await page.evaluate(() => window.cosmo.getInstrument()?.comparisonProductId ?? null), null);
+    assert.equal(await page.getByText('Archived photograph', { exact: true }).count(), 0);
     const bennu = await page.evaluate(() => {
       const r = window.renderer;
       const b = r.getBodyMesh('Bennu').body;

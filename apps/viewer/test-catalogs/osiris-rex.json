@@ -1499,6 +1499,7 @@
             "startTime": "2019-03-21T19:23:44.953Z",
             "endTime": "2019-03-21T19:23:46.953Z",
             "recordId": "orx-polycam-20190321t192345s952",
+            "intendedTarget": "Bennu",
             "exposureTime": 606468295.138612,
             "image": {
               "url": "observations/20190321T192345S952.jpg",
@@ -1543,6 +1544,7 @@
             "startTime": "2019-03-21T19:27:33.091Z",
             "endTime": "2019-03-21T19:27:35.091Z",
             "recordId": "orx-polycam-20190321t192734s090",
+            "intendedTarget": "Bennu",
             "exposureTime": 606468523.276612,
             "image": {
               "url": "observations/20190321T192734S090.jpg",
@@ -1587,6 +1589,7 @@
             "startTime": "2019-03-21T19:29:28.813Z",
             "endTime": "2019-03-21T19:29:30.813Z",
             "recordId": "orx-polycam-20190321t192929s812",
+            "intendedTarget": "Bennu",
             "exposureTime": 606468638.998613,
             "image": {
               "url": "observations/20190321T192929S812.jpg",

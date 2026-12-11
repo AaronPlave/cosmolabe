@@ -712,7 +712,13 @@ export class UniverseRenderer {
 
     // Time controller
     this.timeController = new TimeController(universe.time);
-    this.timeController.onTimeChange((et) => universe.setTime(et));
+    this.timeController.onTimeChange((et) => {
+      if (this.instrumentComparison &&
+          (this.timeController.playing || et !== this.instrumentComparison.projection.pose.acquisitionEt)) {
+        this.endInstrumentImageComparison();
+      }
+      universe.setTime(et);
+    });
 
     // Label overlay container
     this.labelContainer = document.createElement('div');
@@ -976,8 +982,10 @@ export class UniverseRenderer {
     const group = observationExposure(observation, recordId);
     if (!group.image || group.exposureEt === undefined || (group.image.provenance ?? 'observed') !== 'observed') return false;
     const projection = this.resolveImageProjection(observation, { recordId });
+    const et = projection.pose.acquisitionEt;
+    if (et < this.timeController.minEt || et > this.timeController.maxEt) return false;
     this.timeController.pause();
-    this.timeController.setTime(projection.pose.acquisitionEt);
+    this.timeController.setTime(et);
     this.instrumentComparison = { sensor: observation.sensor, projection };
     this.setInstrumentView(observation.sensor);
     return true;
@@ -987,6 +995,7 @@ export class UniverseRenderer {
     const comparison = this.instrumentComparison;
     if (!comparison) return;
     this.instrumentComparison = null;
+    this.instrumentObservedEt = null;
     if (this.instrumentView?.sensorName === comparison.sensor) this.activateInstrument(comparison.sensor);
   }
 
@@ -2040,8 +2049,6 @@ export class UniverseRenderer {
     spiceInst: Universe['spiceInstance'],
     originRelResolver: (name: string, t: number) => [number, number, number],
   ): InstrumentView | null {
-    const comparison = this.instrumentComparison;
-    if (comparison && et !== comparison.projection.pose.acquisitionEt) this.endInstrumentImageComparison();
     const iv = this.instrumentView;
     if (!iv?.measure(this.renderer.domElement)) return null;
     try {
