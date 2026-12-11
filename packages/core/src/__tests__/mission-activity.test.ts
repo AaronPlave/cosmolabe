@@ -18,6 +18,19 @@ describe('versioned mission activity metadata', () => {
   ])('rejects invalid or missing metadata: %j', patch => {
     expect(() => parseMissionActivities([{ ...spec(), ...patch }])).toThrow(/activity/);
   });
+  it('keeps a stated outcome and leaves an unknown one absent, in the records and the store', () => {
+    const [unknown, failed, done] = parseMissionActivities([spec('u', 1, 2), { ...spec('f', 3, 4), outcome: { status: 'failed', reason: 'Imager fault' } }, { ...spec('d', 5, 6), outcome: { status: 'completed' } }]);
+    expect('outcome' in unknown).toBe(false);
+    expect(failed.outcome).toEqual({ status: 'failed', reason: 'Imager fault' });
+    expect(done.outcome).toEqual({ status: 'completed' });
+    expect('reason' in done.outcome!).toBe(false);
+    const universe = new Universe();
+    universe.activities.replace('ops', [unknown, failed]);
+    expect('outcome' in universe.activities.get('u')!).toBe(false);
+    expect(Object.isFrozen(universe.activities.get('f')!.outcome)).toBe(true);
+    for (const outcome of [{ status: 'aborted' }, { status: 'failed', reason: '' }, null, 'failed'])
+      expect(() => parseMissionActivities([{ ...spec(), outcome } as never])).toThrow(/invalid outcome/);
+  });
   it('validates instant milestones separately and rejects duplicate identity', () => {
     const [a] = parseMissionActivities([{ ...spec('landing', 30, 30), temporality: 'instant', kind: 'landing' }]);
     expect(activityWindow(a)).toEqual([29, 31]);

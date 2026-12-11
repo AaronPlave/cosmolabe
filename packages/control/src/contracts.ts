@@ -246,6 +246,11 @@ export interface ScriptActivity {
   readonly start: number; readonly end: number;
   readonly temporality: 'instant' | 'interval';
   readonly provenance: { readonly source: string; readonly version: string; readonly authority: string; readonly timing: string; readonly limitations: string; readonly uncertaintySeconds?: number };
+  /**
+   * How the activity ended, when the catalog says. Absent means unknown, not
+   * completed. A failed activity keeps its true start and end.
+   */
+  readonly outcome?: { readonly status: 'completed' | 'failed'; readonly reason?: string };
 }
 export interface ScriptActivityFilter { vehicle?: string; kind?: string }
 
