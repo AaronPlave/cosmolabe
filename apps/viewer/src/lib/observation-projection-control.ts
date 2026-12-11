@@ -23,6 +23,23 @@ function recordWindow(r: UniverseRenderer, id: string): { startEt: number; endEt
   return observation && p?.recordId ? observationRecordWindow(observation, p.recordId) : null;
 }
 
+export function setObservationImageAllTimes(id: string, enabled: boolean): void {
+  const r = guard();
+  if (enabled) {
+    observationProjectionControl.setObservationProjection(id, { timeDisplay: 'always' });
+    return;
+  }
+  const p = r.observationProjections.residency.get(id)?.projection;
+  const observation = p?.observation ? r.getObservation(p.observation) : null;
+  if (observation?.groups.some(g => g.recordId === p?.recordId && g.image?.show === 'campaign')) {
+    const startEt = Math.min(...observation.groups.map(g => g.startEt));
+    const endEt = Math.max(...observation.groups.map(g => g.endEt));
+    r.observationProjections.setDisplayWindow(id, { startEt, endEt });
+  } else {
+    observationProjectionControl.setObservationProjection(id, { timeDisplay: 'observation' });
+  }
+}
+
 function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObservationProjection {
   const p = r.observationProjections.residency.get(s.id)?.projection;
   const w = s.displayWindow, own = recordWindow(r, s.id);
@@ -50,7 +67,7 @@ export function showDeclaredObservationImages(): void {
     if (!show) continue;
     try {
       observationProjectionControl.showObservationImage(i.observation, i.recordId);
-      observationProjectionControl.setObservationProjection(i.projectionId, { timeDisplay: show });
+      setObservationImageAllTimes(i.projectionId, show === 'always');
     } catch (error) {
       console.warn(`[Cosmolabe] Could not show the declared image of ${i.observation} / ${i.recordId}:`, error);
     }

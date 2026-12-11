@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString, comparisonExposure, compareObservationExposure } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
-  import type { StateAvailability } from '@cosmolabe/core';
+  import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
+  import { Button } from '$lib/components/ui/button';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
@@ -13,8 +14,37 @@
     void vs.frameTick;
     return vs.selectedObservation ? getRenderer()?.getObservationCoverageStatus(vs.selectedObservation) : null;
   });
+  const observationPreview = $derived.by(() => {
+    const url = vs.selectedObservation?.exposure?.previewImage;
+    return url && /^https?:\/\//i.test(url) ? url : undefined;
+  });
+  const comparable = $derived(comparisonExposure(vs.selectedObservation));
+  const comparing = $derived.by(() => {
+    void vs.frameTick;
+    return comparable != null && getRenderer()?.getInstrumentViewInfo()?.comparisonProductId ===
+      (comparable.image?.productId ?? comparable.recordId);
+  });
+  let comparisonError = $state<string | null>(null);
+  $effect(() => { void vs.selectedObservation; comparisonError = null; });
+
+  function compareExposure(): void {
+    if (!vs.selectedObservation) return;
+    try {
+      compareObservationExposure(vs.selectedObservation);
+      comparisonError = null;
+    } catch (error) {
+      comparisonError = error instanceof Error ? error.message : 'This exposure comparison is unavailable.';
+    }
+  }
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
+  const arcDescription = $derived.by(() => {
+    const et = vs.et;
+    const body = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body : undefined;
+    return body?.existsAt(et) && body.trajectory instanceof CompositeTrajectory
+      ? body.trajectory.arcAt(et).description
+      : undefined;
+  });
   let surfaceProvenance = $derived.by(() => {
     void vs.frameTick;
     const et = vs.et, name = vs.selectedBodyName, u = getUniverse(), r = getRenderer();
@@ -31,6 +61,18 @@
   let terrainFrameStatus = $derived.by(() => {
     void vs.frameTick;
     return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.terrainFrameAvailability : null;
+  });
+  const attitudeUnavailable = $derived.by(() => {
+    void vs.frameTick;
+    const mesh = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined;
+    if (!mesh?.present) return null;
+    switch (mesh.attitudeUnavailableReason) {
+      case 'coverage': return 'Outside pointing coverage';
+      case 'pending': return 'Waiting for pointing data';
+      case 'unavailable': return 'Pointing unavailable';
+      case 'error': return 'Pointing could not be resolved';
+      default: return null;
+    }
   });
 
   // Camera and mesh positions can change while the clock is paused.
@@ -284,6 +326,9 @@
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
+    {#if attitudeUnavailable}
+      <div class="ui-data-row"><span class="ui-label">Attitude</span><span class="ui-readout">{attitudeUnavailable}</span></div>
+    {/if}
     {#if surfaceProvenance}
       <p class="text-xs text-text-muted mb-2">Absolute positions · {surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · Synthetic demo' : ''}</p>
       {#each surfaceProvenance.messages as message}
@@ -292,6 +337,9 @@
     {/if}
     {#if description}
       <p class="text-xs text-text-muted mb-3">{description}</p>
+    {/if}
+    {#if arcDescription}
+      <div class="ui-data-row"><span class="ui-label">Trajectory source</span><span class="ui-readout">{arcDescription}</span></div>
     {/if}
 
     {#if vs.selectedObservation}
@@ -313,7 +361,23 @@
           <span class="ui-readout">{etToUtcString(observation.exposure.et, true)}</span>
         </div>
         {#if observation.exposure.recordId}
-          <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout">{observation.exposure.recordId}</span></div>
+          <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout break-all">{comparable?.image?.productId ?? observation.exposure.recordId}</span></div>
+        {/if}
+        {#if observationPreview}
+          {#if comparable && !comparing}
+            <Button size="sm" class="mt-2" onclick={compareExposure}>Compare exposure</Button>
+          {/if}
+          {#if comparisonError}<p class="ui-meta text-warning" role="alert">{comparisonError}</p>{/if}
+          <figure class="mt-3">
+            <figcaption class="ui-body font-medium text-text-primary">Archived photograph</figcaption>
+            {#if !comparing}
+              <p class="ui-meta text-text-secondary">Selected exposure · {etToUtcString(observation.exposure.et, true)}</p>
+            {/if}
+            <a class="mt-2 block text-xs text-text-muted underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
+              <img class="mb-1 w-full rounded" src={observationPreview} alt={observation.name} />
+              Open archived photograph
+            </a>
+          </figure>
         {/if}
       {/if}
     {:else}

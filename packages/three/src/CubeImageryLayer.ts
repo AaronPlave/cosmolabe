@@ -265,8 +265,8 @@ export function isDrawnCubeImagerySource(_object: THREE.Object3D): boolean { ret
 const CACHE_KEY = '_cubeimg_pages_v5';
 const DEBUG_CODE: Record<CubeImageryDebug, number> = { none: 0, unlit: 1, level: 2, residency: 3, detail: 4 };
 const FACES: CubeFace[] = ['px','nx','py','ny','pz','nz'];
-const _bodyFrustum = new THREE.Frustum(), _box = new THREE.Box3();
-const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _v = new THREE.Vector3(), _frustum = new THREE.Frustum(), _sphere = new THREE.Sphere();
+const _box = new THREE.Box3(), _sphere = new THREE.Sphere();
+const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _v = new THREE.Vector3();
 const containsAddress = (outer: ImageryAddress, inner: ImageryAddress) => outer.face === inner.face && outer.level <= inner.level &&
   outer.x === Math.floor(inner.x / 2 ** (inner.level - outer.level)) && outer.y === Math.floor(inner.y / 2 ** (inner.level - outer.level));
 
@@ -1199,7 +1199,8 @@ export class CubeImageryLayer {
   }
 
   update(camera: THREE.Camera, tileSetMatrixWorld: THREE.Matrix4, pixelAngleRad: number, renderer: THREE.WebGLRenderer | null,
-    useImagery = true, refinementScale = 1): void {
+    useImagery = true, refinementScale = 1,
+    additionalViews: readonly { camera: THREE.Camera; pixelAngleRad: number }[] = []): void {
     this.refinementPaused = false;
     if (renderer && this.contextCanvas !== renderer.domElement) {
       this.contextCanvas?.removeEventListener('webglcontextlost', this.contextLost);
@@ -1299,25 +1300,27 @@ export class CubeImageryLayer {
       }
     }
     const toBody = _inv.copy(tileSetMatrixWorld).invert();
-    camera.updateMatrixWorld();
-    _v.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(toBody);
-    const cameraKm: Vec3 = [_v.x / 1000, _v.y / 1000, _v.z / 1000];
-    _frustum.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    _bodyFrustum.setFromProjectionMatrix(_m.multiply(tileSetMatrixWorld));
-    // Select imagery on the drawn surface using the camera's side planes and
-    // the physical horizon. The terrain traversal depth slab can exclude
-    // distant peaks that still draw.
-    for (const frustum of [_frustum, _bodyFrustum]) {
+    // Only the side planes and the physical horizon determine image demand.
+    const views = [{ camera, pixelAngleRad }, ...additionalViews].map(view => {
+      view.camera.updateMatrixWorld();
+      _v.setFromMatrixPosition(view.camera.matrixWorld).applyMatrix4(toBody);
+      const cameraKm: Vec3 = [_v.x / 1000, _v.y / 1000, _v.z / 1000];
+      const frustum = new THREE.Frustum().setFromProjectionMatrix(
+        _m.multiplyMatrices(view.camera.projectionMatrix, view.camera.matrixWorldInverse).multiply(tileSetMatrixWorld),
+      );
       frustum.planes[4].constant = Infinity;
       frustum.planes[5].constant = Infinity;
-    }
+      return { cameraKm, frustum, pixelAngleRad: view.pixelAngleRad };
+    });
+    const { cameraKm } = views[0];
     const scale = tileSetMatrixWorld.getMaxScaleOnAxis(), innerRadiusKm = this.horizonRadiusKm();
     const drawn = [...this.tiles.values()].filter(t => t.scene.parent && t.scene.visible);
     const ranges = drawn.flatMap(t => t.meshes.map(m => m.radiusRangeKm));
     const radiusRangeKm: readonly [number, number] = this.radialRangeKm ?? (ranges.length ? [Math.min(...ranges.map(r => r[0])), Math.max(...ranges.map(r => r[1]))] : [0, 0]);
     const selectionError = this.options.maxScreenTexelError * refinementScale;
     const selectionKey = [useImagery, pixelAngleRad, this.options.maxLevel, selectionError, pages.capacity, targetCapacity,
-      ...cameraKm, innerRadiusKm, ..._bodyFrustum.planes.flatMap(p => [p.normal.x, p.normal.y, p.normal.z, p.constant]),
+      innerRadiusKm, ...views.flatMap(v => [v.pixelAngleRad, ...v.cameraKm,
+        ...v.frustum.planes.flatMap(p => [p.normal.x, p.normal.y, p.normal.z, p.constant])]),
       ...drawn.flatMap(t => [cubeTileId(t.address), ...t.meshes.flatMap(m => m.radiusRangeKm)])].join(',');
     if (selectionKey !== this.selectionKey) {
       this.selectionKey = selectionKey; this.selectionCache.clear(); this.visibilityCache.clear(); this.errorCache.clear();
@@ -1357,21 +1360,32 @@ export class CubeImageryLayer {
       const key = cubeTileId(a), cached = this.visibilityCache.get(key); if (cached !== undefined) return cached;
       const result = visibleUncached(a); this.visibilityCache.set(key, result); return result;
     };
+    const footprint = (a: ImageryAddress): number => {
+      const local = this.radialPageBounds?.(a);
+      const range = local ?? this.radialRangeKm ?? rangeFor(a);
+      const box = blockBoundingBox(a, range);
+      _box.min.fromArray(box.min).multiplyScalar(1000);
+      _box.max.fromArray(box.max).multiplyScalar(1000);
+      const sphere = local ? null : blockBoundingSphere(a, range);
+      let minimum = Infinity;
+      for (const view of views) {
+        if (sphere) {
+          _sphere.center.fromArray(sphere.centre).multiplyScalar(1000);
+          _sphere.radius = sphere.radius * 1000;
+          if (!view.frustum.intersectsSphere(_sphere)) continue;
+        }
+        if (!view.frustum.intersectsBox(_box) || boxBeyondHorizon(box, view.cameraKm, innerRadiusKm)) continue;
+        const distance = sphere
+          ? Math.hypot(...view.cameraKm.map((v, i) => v - sphere.centre[i])) - sphere.radius
+          : distanceToBlockBox(box, view.cameraKm);
+        minimum = Math.min(minimum, Math.max(distance, 1e-6) * view.pixelAngleRad);
+      }
+      return minimum;
+    };
     const visibleUncached = (a: ImageryAddress): boolean => {
       let ancestor = a, covered = envelopes.has(cubeTileId(a));
       while (!covered && ancestor.level > 0) { ancestor = imageryParent(ancestor); covered = geometryLeaves.has(cubeTileId(ancestor)); }
-      if (!covered && !this.radialRangeKm) return false;
-      const local = this.radialPageBounds?.(a);
-      const localRange = local ?? this.radialRangeKm ?? rangeFor(a);
-      if (!local) {
-        const sphere = blockBoundingSphere(a, localRange);
-        _sphere.center.set(...sphere.centre).multiplyScalar(1000).applyMatrix4(tileSetMatrixWorld);
-        _sphere.radius = sphere.radius * 1000 * scale;
-        if (!_frustum.intersectsSphere(_sphere)) return false;
-      }
-      const box = blockBoundingBox(a, localRange);
-      _box.min.fromArray(box.min).multiplyScalar(1000); _box.max.fromArray(box.max).multiplyScalar(1000);
-      return _bodyFrustum.intersectsBox(_box) && !boxBeyondHorizon(box, cameraKm, innerRadiusKm);
+      return (covered || !!this.radialRangeKm) && Number.isFinite(footprint(a));
     };
     const protectedIds = new Set<string>(), groups: string[][] = this.coarseWanted().map(id => [id]);
     const gpuPages: ImageryPage[] = [], displayed: Record<number, number> = {}, wanted: Record<number, number> = {};
@@ -1397,6 +1411,7 @@ export class CubeImageryLayer {
       if (!targets && useImagery && (drawn.length || this.radialRangeKm)) {
         const select = (bias: number) => FACES.flatMap(face => selectImageryBlocks({ geometry: { face, level: 0, x: 0, y: 0 }, radiusRangeKm,
           radiusRangeFor: rangeFor, radialPageBounds: this.radialPageBounds, cameraKm, pixelAngleRad,
+          pixelFootprintAt: additionalViews.length ? footprint : undefined,
           maxScreenTexelError: selectionError * bias, tileSize: source.manifest!.tileSize,
           availability: source.availability!, maxBlocks: 4096, inView: (_c, _r, a) => sourceVisible(a) })
           .filter(l => l.inView).map(l => l.image));
@@ -1444,11 +1459,14 @@ export class CubeImageryLayer {
         const key = cubeTileId(a); let error = this.errorCache.get(key);
         if (error === undefined) {
           const local = this.radialPageBounds?.(a), range = local ?? rangeFor(a);
-          const sphere = blockBoundingSphere(a, range), rect = imageryTileRect(a);
-          const distance = Math.max(local ? distanceToBlockBox(blockBoundingBox(a, local), cameraKm)
-            : Math.hypot(...cameraKm.map((v, i) => v - sphere.centre[i])) - sphere.radius, 1e-6);
+          const rect = imageryTileRect(a);
           const u = Math.min(Math.max(0, rect.u0), rect.u0 + rect.size), v = Math.min(Math.max(0, rect.v0), rect.v0 + rect.size);
-          error = texelGroundSizeKm(a.level, u, v, range[1], source.manifest!.tileSize) / (distance * pixelAngleRad);
+          const sphere = local ? null : blockBoundingSphere(a, range);
+          const singleViewDistance = () => Math.max(sphere
+            ? Math.hypot(...cameraKm.map((v, i) => v - sphere.centre[i])) - sphere.radius
+            : distanceToBlockBox(blockBoundingBox(a, range), cameraKm), 1e-6);
+          error = texelGroundSizeKm(a.level, u, v, range[1], source.manifest!.tileSize)
+            / (additionalViews.length ? footprint(a) : singleViewDistance() * pixelAngleRad);
           this.errorCache.set(key, error);
         }
         // Separate refinement/coarsening thresholds, followed by a quiet-frame

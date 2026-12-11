@@ -17,6 +17,8 @@ export interface TrajectoryPlotConfig {
   frame?: string;
   /** Maximum initial cache sampling interval in seconds; a rendering policy. */
   sampleInterval?: number;
+  /** Chord deviation in km used to subdivide the display cache. */
+  cacheToleranceKm?: number;
   /** Opt into timeline navigation of sampled composite arcs, using this label. */
   timelineLabel?: string;
   /** Trail duration in seconds */
@@ -44,6 +46,8 @@ export interface BodyProperties {
   surfaceTrajectory?: SurfaceTrajectoryProvenance;
   rotation?: RotationModel;
   parentName?: string;
+  /** Draw this articulated component only with its resolved parent model. */
+  attached?: boolean;
   radii?: Vec3;            // [equatorial, equatorial, polar] in km
   mass?: number;           // kg
   mu?: number;             // gravitational parameter km^3/s^2
@@ -95,6 +99,7 @@ export class Body {
   private _trajectory: Trajectory;
   private _rotation?: RotationModel;
   readonly parentName?: string;
+  readonly attached: boolean;
   readonly radii?: Vec3;
   readonly mass?: number;
   readonly mu?: number;
@@ -122,11 +127,12 @@ export class Body {
     this._trajectory = props.trajectory;
     this._rotation = props.rotation;
     this.parentName = props.parentName;
+    this.attached = props.attached === true;
     this.radii = props.radii;
     this.mass = props.mass;
     this.mu = props.mu;
     this.labelColor = props.labelColor;
-    this.labelVisible = props.labelVisible !== false;
+    this.labelVisible = props.labelVisible ?? !this.attached;
     this.classification = props.classification;
     this.geometryType = props.geometryType;
     this.geometryData = props.geometryData;

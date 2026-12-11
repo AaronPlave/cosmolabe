@@ -6,7 +6,7 @@
    * acquisitions; browsing and inspecting records belongs to the observation browser (#408).
    */
   import { vs, getRenderer, etToUtcString } from '../lib/viewer-state.svelte';
-  import { observationProjectionControl as control } from '../lib/observation-projection-control';
+  import { observationProjectionControl as control, setObservationImageAllTimes } from '../lib/observation-projection-control';
 
   /** Bumped by every change made here; the list also refreshes four times a second. */
   let rev = $state(0);
@@ -70,6 +70,11 @@
           {#if p.visible}
             <input type="range" class="appearance-slider indent" min="0" max="1" step="0.05" value={p.opacity}
               aria-label="Opacity of {p.productId ?? p.id}" oninput={event => set(p.id, { opacity: Number(event.currentTarget.value) })} />
+            <label class="ui-meta indent flex items-center gap-1.5">
+              <input type="checkbox" checked={p.timeDisplay === 'always'} aria-label="Show {p.productId ?? p.id} at all times"
+                onchange={event => { setObservationImageAllTimes(p.id, event.currentTarget.checked); rev++; }} />
+              Show at all times
+            </label>
           {/if}
         </li>
       {/each}

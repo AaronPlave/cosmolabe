@@ -64,7 +64,7 @@ const CATALOG_KEYS = keys(
 
 const ITEM_KEYS = keys(
   'description',
-  'name', 'type', 'class', 'center', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
+  'name', 'type', 'class', 'center', 'attached', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
   'rotationModel', 'bodyFrame', 'geometry', 'label', 'naifId', 'mass', 'radii', 'surfaceTrajectory',
   'startTime', 'endTime', 'items', 'arcs', 'spiceKernels',
 );
@@ -77,13 +77,13 @@ const VIEWPOINT_KEYS = keys(...VIEWPOINT_FIELDS);
 const SKIPPED_ITEM_TYPES = new Set(['Visualizer', 'FeatureLabels']);
 
 const ARC_KEYS = keys(
-  'center', 'trajectoryFrame', 'trajectory', 'rotationModel', 'trajectoryPlot',
+  'description', 'center', 'trajectoryFrame', 'trajectory', 'rotationModel', 'trajectoryPlot',
   'startTime', 'endTime', 'showLine', 'numKeySamples',
 );
 
 const TRAJECTORY_PLOT_KEYS = keys(
   'duration', 'lead', 'fade', 'color', 'opacity', 'visible', 'sampleCount',
-  'frame', 'sampleInterval', 'timelineLabel',
+  'frame', 'sampleInterval', 'cacheToleranceKm', 'timelineLabel',
 );
 
 const LABEL_KEYS = keys('color', 'visible');
@@ -142,7 +142,7 @@ const ROTATION_KEYS: Record<string, KeySet> = {
   Fixed: keys('type', 'quaternion', 'inclination', 'ascendingNode', 'meridianAngle', 'inertialFrame', 'bodyFixedFrame'),
   FixedEuler: keys('type', 'sequence', 'angles', 'inertialFrame'),
   Interpolated: keys('type', 'source', 'records', 'inertialFrame'),
-  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame'),
+  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame', 'coverage'),
   Nadir: keys('type', 'target', 'center', 'inertialFrame'),
   SurfaceUp: keys('type'),
 };
@@ -168,7 +168,7 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
     ...GEOMETRY_COMMON, 'baseMap', 'normalMap', 'displacementMap', 'displacementScale',
     'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles', 'surfaceMaterial',
   ),
-  Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType'),
+  Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType', 'requireAttitude'),
   Sensor: keys(
     ...GEOMETRY_COMMON, 'target', 'spiceId', 'shape', 'horizontalFov', 'verticalFov', 'range',
     'orientation', 'frustumColor', 'frustumOpacity', 'mounting',
@@ -179,7 +179,7 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
   // `kernel` is Cosmographia's name for `source`; the loader renames it.
   Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color', 'baseMap', 'baseMapDetails', 'solarShadows', 'deferLoad', 'visualProxy', 'refinement'),
   // `color` is the fallback colour of Dsk entries.
-  TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color'),
+  TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color', 'requireAttitude'),
 };
 
 /** A `TimeSwitched.sequence[]` entry, and the geometry each entry may hold:

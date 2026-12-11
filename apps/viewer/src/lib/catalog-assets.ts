@@ -94,6 +94,15 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
       case 'Mesh':
         fix(node, 'source');
         break;
+      case 'Observations':
+        if (Array.isArray(node.groups)) {
+          for (const group of node.groups) {
+            if (!isObj(group)) continue;
+            fix(group, 'previewImage');
+            if (isObj(group.image)) fix(group.image, 'url');
+          }
+        }
+        break;
       case 'Dsk':
         fix(node, 'source');
         fix(node, 'kernel');
@@ -125,9 +134,6 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
       }
       case 'Rings':
         fix(node, 'texture');
-        break;
-      case 'Observations':
-        if (Array.isArray(node.groups)) for (const g of node.groups) if (isObj(g) && isObj(g.image)) fix(g.image, 'url');
         break;
     }
     for (const value of Object.values(node)) walk(value);

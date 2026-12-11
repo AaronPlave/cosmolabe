@@ -194,7 +194,7 @@ try {
       if (name === 'fallback' && !bm0.__suspend) {
         const update = bm0.updateDskRefinement;
         bm0.__suspend = () => { bm0.updateDskRefinement = update; };
-        bm0.updateDskRefinement = function (camera, renderer, _inView, ...rest) { return update.call(this, camera, renderer, false, ...rest); };
+        bm0.updateDskRefinement = function (_views, ...rest) { return update.call(this, [], ...rest); };
       }
       h.view(position);
       await h.waitTiles();
