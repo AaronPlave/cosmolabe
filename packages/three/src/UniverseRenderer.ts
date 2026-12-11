@@ -92,6 +92,7 @@ import type { TerrainDebugMode } from './TerrainManager.js';
 import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
+import { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
 import type { RendererPlugin } from './plugins/RendererPlugin.js';
 import type { RendererContext } from './plugins/RendererContext.js';
@@ -408,6 +409,8 @@ export class UniverseRenderer {
   private readonly minBodyPixels: number;
   private readonly modelSurfaceDepth = new ModelSurfaceDepth();
   private readonly overlaySurfaceDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false });
+  /** Depth-only stand-in for objects on SURFACE_TILE_HOLDOUT_LAYER in the tile pass. */
+  private readonly surfaceTileHoldoutMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, side: THREE.DoubleSide });
   private readonly siteForegroundDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false, clipAtDistance: true });
   private readonly bodyMeshes = new Map<string, BodyMesh>();
   readonly runtimeImagery = new RuntimeImagery(body => this.getBodyMesh(body)?.runtimeImageryTarget);
@@ -880,10 +883,24 @@ export class UniverseRenderer {
     return this._initialAssetsSummary;
   }
 
+  /**
+   * Install a plugin for this scene. If its setup throws, it is removed and
+   * disposed (so whatever it added before failing is released) and the error
+   * is rethrown; the renderer is left as it was.
+   */
   use(plugin: RendererPlugin): void {
     this.plugins.push(plugin);
-    this.universe.use(plugin);
-    plugin.onSceneSetup?.(this._ctx);
+    try {
+      this.universe.use(plugin);
+      plugin.onSceneSetup?.(this._ctx);
+    } catch (error) {
+      this.plugins.splice(this.plugins.indexOf(plugin), 1);
+      this.universe.unuse(plugin);
+      try { plugin.dispose?.(); } catch (disposeError) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose after a failed setup:`, disposeError);
+      }
+      throw error;
+    }
   }
 
   /** Get all registered plugins (read-only). */
@@ -1764,6 +1781,7 @@ export class UniverseRenderer {
         this.siteForegroundDepth.clipDistance.value = foregroundLimit;
         this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
         this.renderer.render(this.siteForegroundDepth.scene, this.camera);
+        this.renderSurfaceTileHoldouts(savedPos);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
@@ -4526,10 +4544,13 @@ export class UniverseRenderer {
 
   dispose(): void {
     this.offKernelPoolChanged();
+    this.stop();
+    // Plugins first, while the scene, context, events and imagery registry
+    // they release into are still usable.
+    this.disposePlugins();
     this.cacheGeneration++;
     this.trajectoryCacheBuilders.clear();
     this.runtimeImagery.dispose();
-    this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
     this.renderer.domElement.removeEventListener('dblclick', this._onDblClick);
     this.renderer.domElement.removeEventListener('pointerdown', this._onTouchPointerDown);
@@ -4589,9 +4610,61 @@ export class UniverseRenderer {
     this.modelSurfaceDepth.dispose();
     this.overlaySurfaceDepth.dispose();
     this.siteForegroundDepth.dispose();
+    this.surfaceTileHoldoutMaterial.dispose();
     this.renderer.dispose();
     this.events.dispose();
-    for (const plugin of this.plugins) plugin.dispose?.();
+  }
+
+  /**
+   * `use` installed each plugin on the universe too. The renderer disposes
+   * them once, here, so the universe (disposed after it) must not again. A
+   * disposer that throws is reported; the others, and the rest of teardown,
+   * still run.
+   */
+  private disposePlugins(): void {
+    for (const plugin of this.plugins.splice(0)) {
+      this.universe.unuse(plugin);
+      try {
+        plugin.dispose?.();
+      } catch (error) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose:`, error);
+      }
+    }
+  }
+
+  /**
+   * Write the depth of main-scene objects on SURFACE_TILE_HOLDOUT_LAYER into the
+   * surface tile pass, so tiles behind them do not paint over what Pass 1 drew.
+   * The camera returns to its real position for this render: view-space depth,
+   * and so the depth written, is the same as in the camera-relative tile render,
+   * which uses the same near/far. Only depth is written: a translucent holdout
+   * keeps the pixel Pass 1 already blended, and is not recomposited against the
+   * tiles drawn behind it.
+   *
+   * Only drawable geometry counts. Lights have every layer enabled, so counting
+   * any object on the layer would run this pass in every scene with tiles.
+   */
+  private renderSurfaceTileHoldouts(cameraPosition: THREE.Vector3): void {
+    let any = false;
+    this.scene.traverseVisible(object => {
+      if (!any && isHoldoutGeometry(object)) any = true;
+    });
+    if (!any) return;
+    const savedMask = this.camera.layers.mask;
+    const savedOverride = this.scene.overrideMaterial;
+    const tilePassPosition = this.camera.position.clone();
+    try {
+      this.camera.position.copy(cameraPosition);
+      this.camera.updateMatrixWorld(true);
+      this.camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      this.scene.overrideMaterial = this.surfaceTileHoldoutMaterial;
+      this.renderer.render(this.scene, this.camera);
+    } finally {
+      this.scene.overrideMaterial = savedOverride;
+      this.camera.layers.mask = savedMask;
+      this.camera.position.copy(tilePassPosition);
+      this.camera.updateMatrixWorld(true);
+    }
   }
 
   private buildScene(): void {
@@ -6234,4 +6307,11 @@ function plotColor(c: string | number[] | undefined): number | undefined {
     return (ch(c[0]!) << 16) | (ch(c[1]!) << 8) | ch(c[2]!);
   }
   return undefined;
+}
+
+/** Drawable geometry on the holdout layer; lights and groups enable every layer. */
+function isHoldoutGeometry(object: THREE.Object3D): boolean {
+  if (!object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) return false;
+  const o = object as Partial<THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite>;
+  return o.isMesh === true || o.isLine === true || o.isPoints === true || o.isSprite === true;
 }

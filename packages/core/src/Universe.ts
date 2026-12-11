@@ -259,6 +259,12 @@ export class Universe {
     }
   }
 
+  /** Forget a plugin without disposing it (its owner disposes it). Unknown plugins are ignored. */
+  unuse(plugin: CosmolabePlugin): void {
+    const index = this.plugins.indexOf(plugin);
+    if (index >= 0) this.plugins.splice(index, 1);
+  }
+
   /** Compute the time range covered by all loaded body trajectories.
    *  Returns [minEt, maxEt] or undefined if no bodies have finite time bounds.
    *  Prefers narrow mission-specific ranges over broad planetary ephemeris coverage. */

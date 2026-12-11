@@ -293,6 +293,68 @@ that scene — each owner is all in or all out — and the load rejects with
 `activities.replace` or `remove` resolves the clash. A selected activity whose record disappears is deselected; a later
 record with the same ID is not reselected.
 
+### Renderer plugins
+
+A host draws its own state in the scene with trusted renderer plugins, passed
+at mount. Each registration is offered every scene the workspace loads, after
+the built-in mission plugins; a scene it applies to gets a fresh plugin from
+`create`, which the workspace disposes when the scene is replaced or the
+workspace unmounts. Ids are unique across the built-in and host plugins: a host
+registration whose id is already taken, by a built-in plugin or an earlier
+registration, is ignored. A registration that throws, or a plugin whose setup
+throws, disables only itself (the plugin is removed and disposed) and the scene
+loads normally; a plugin whose disposer throws is reported, and teardown goes on.
+Plugins are disposed before the rest of the scene, while what they release into
+still exists. Catalogs stay data: they never name or load a plugin.
+
+The stock communication-link plugin is in the optional
+`@cosmolabe/viewer/renderer-plugins` entry. It draws a line between two bodies
+for each of the host's contact windows, as host data:
+
+```ts
+import { mountCosmolabe, HostDataAdapter } from '@cosmolabe/viewer';
+import { createCommLinkRegistration } from '@cosmolabe/viewer/renderer-plugins';
+
+const links = createCommLinkRegistration();
+const viewer = await mountCosmolabe(el, { rendererPlugins: [links] });
+const adapter = new HostDataAdapter('ground');
+
+// The transmitter has been on since `aosEt`, according to telemetry through `lastEt`.
+links.setContactWindows(adapter.supply(
+  [{ spacecraft: 'Probe', station: 'DSS-14', startEt: aosEt, endEt: lastEt }],
+  { id: 'contacts', kind: 'analysis', classification: 'reconstructed', validity: { startEt: aosEt, endEt: lastEt } },
+));
+```
+
+- **Time.** A link shows while the displayed time is inside its window and the
+  supply's `provenance.validity`, if given. A live link is a window up to the
+  latest time the host knows it held, extended as telemetry arrives; scrubbing
+  past it hides the line rather than presenting stale contact as current.
+- **Clearing.** A supply with no windows means no contacts, and
+  `setContactWindows(undefined)` removes them. Either way the workspace never
+  substitutes its own line-of-sight estimate for the host's schedule.
+- **Missing endpoints.** A body the scene lacks, or one with no state at the
+  displayed time, hides that link only.
+- **Scenes.** The registration keeps a validated, frozen copy of the latest
+  supply and gives it to each new scene's plugin, so later changes to the
+  host's arrays, windows or validity bounds have no effect. An invalid window or
+  validity range throws and changes nothing.
+
+Links are drawn with the bodies and depth-tested against them, so a body or
+streamed terrain in front hides them; they are not an always-on-top annotation.
+That includes streamed site meshes (surface tiles), which draw in a later pass
+of their own: tiles in front of a link hide it, and tiles behind it leave it
+visible. A custom plugin's object gets the same treatment when it enables
+`SURFACE_TILE_HOLDOUT_LAYER` from `@cosmolabe/three` on its layers.
+A link that runs past the camera (up from a site toward a spacecraft overhead,
+seen from above) is drawn up to just in front of the camera. They are not
+measurements: they add nothing to `listMeasurements`.
+
+A custom plugin implements `RendererPlugin` from `@cosmolabe/three` (its hooks
+receive the scene, camera and body meshes); the packaged types keep that context
+opaque because hosts do not install three.js. Keep host-specific interpretation
+in the host and hand the plugin its result, as above.
+
 ### Analysis tools
 
 External spacecraft drive the 3D scene, inspector, measurements that read scene
@@ -312,7 +374,7 @@ engine.
   answers, replacement, live/stale/disconnected, resize, scene switch, isolation,
   disposal (listeners, workers, WebGL contexts) and remount.
 - `node scripts/test-embed-package.mjs` — the packed tarball in an independent
-  project.
+  project, including a host's renderer plugins across a scene reload.
 
 
 ### Host imagery providers

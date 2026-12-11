@@ -56,7 +56,7 @@ try {
 
   writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><head><link rel="icon" href="data:,"></head><body><h1>Consumer</h1><div id="v" style="width:800px;height:500px"></div><script type="module" src="./main.ts"></script></body></html>');
   writeFileSync(path.join(dir, 'main.ts'), `
-import { mountCosmolabe, HostDataAdapter, type ImageryProvider, type MissionStateSource } from '@cosmolabe/viewer';
+import { mountCosmolabe, HostDataAdapter, type ImageryProvider, type MissionStateSource, type RendererPluginRegistration } from '@cosmolabe/viewer';
 
 const adapter = new HostDataAdapter('consumer');
 // A spacecraft parked 7000 km along J2000 +X from Earth, with a known attitude.
@@ -91,9 +91,35 @@ for (const kind of ['xyz', 'tms'] as const) {
 }
 blank.dispose();
 const { createTrekImageryProvider, createGibsImageryProvider, createCtxImageryProvider } = await import('@cosmolabe/viewer/imagery-providers');
+const { createCommLinkRegistration } = await import('@cosmolabe/viewer/renderer-plugins');
+// Host contact state, set before any scene: each scene's fresh plugin draws it.
+const links = createCommLinkRegistration();
+links.setContactWindows(adapter.supply([{ spacecraft: 'Probe', station: 'Earth', startEt: 0, endEt: 1e9 }],
+  { id: 'consumer-contacts', kind: 'analysis', classification: 'authoritative' }));
+// A consumer's own plugin: counts scenes, and sees whether the link is drawn.
+const plugins = { setups: 0, disposals: 0, visibleLines: 0 };
+const probePlugin: RendererPluginRegistration = {
+  id: 'consumer-probe',
+  appliesTo: (scene) => scene.hasBody('Probe'),
+  create: () => ({
+    name: 'consumer-probe',
+    onSceneSetup() { plugins.setups++; },
+    onAfterRender(_et, context) {
+      const children = (context.scene as { children: { type: string; visible: boolean }[] }).children;
+      plugins.visibleLines = children.filter((c) => c.type === 'Line' && c.visible).length;
+    },
+    dispose() { plugins.disposals++; },
+  }),
+};
+// A plugin whose disposer throws must not stop the others' teardown, or the scene's.
+const throwsOnDispose: RendererPluginRegistration = {
+  id: 'consumer-throws-on-dispose',
+  create: () => ({ name: 'throws-on-dispose', dispose() { throw new Error('consumer disposer'); } }),
+};
 const viewer = await mountCosmolabe(container, {
   missionState: [source],
   imageryProviders: [imageryProvider, createTrekImageryProvider(), createGibsImageryProvider(), createCtxImageryProvider()],
+  rendererPlugins: [links, throwsOnDispose, probePlugin],
 });
 const catalog = { name: 'Consumer', defaultTime: '2004-07-01T00:00:00Z',
   spiceKernels: ${JSON.stringify(kernels)}, items: [
@@ -109,13 +135,22 @@ await viewer.loadCatalog({ json: catalog });
 if (initialProviders !== JSON.stringify(viewer.control.listImageryProviders?.())) throw new Error('Provider list changed on reload');
 viewer.control.setPlaying(false);
 for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i++) await new Promise((r) => setTimeout(r, 25));
-(window as unknown as { result: unknown }).result = {
+for (let i = 0; i < 100 && !plugins.visibleLines; i++) await new Promise((r) => setTimeout(r, 25));
+const result = {
   probe: viewer.control.getObjectState('Probe', { frame: 'J2000', center: 'Earth' }),
   imageryProviders: viewer.control.listImageryProviders?.(),
+  plugins: { ...plugins },
   saturn: viewer.control.getObjectState('Saturn barycenter', {
     frame: 'J2000', center: 'Sun', time: { kind: 'calendar', text: '2004-183T00:00:00Z' },
   }),
 };
+// Unmount on request, once the page's other checks are done: every remaining
+// plugin is disposed, even after one disposer throws.
+(window as unknown as { unmount(): Promise<unknown> }).unmount = async () => {
+  await viewer.dispose();
+  return { ...plugins };
+};
+(window as unknown as { result: unknown }).result = result;
 `);
   writeFileSync(path.join(dir, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', lib: ['ES2022', 'DOM', 'DOM.Iterable'], strict: true, noEmit: true, skipLibCheck: false, types: [] },
@@ -172,6 +207,11 @@ for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i+
       if (providers !== 'consumer-imagery,nasa-trek,nasa-gibs,murray-lab-ctx') {
         throw new Error(`Unexpected embedded imagery providers: ${providers}`);
       }
+      // Two scenes: a fresh plugin each, the first disposed with its scene.
+      const plugins = result?.plugins;
+      if (plugins?.setups !== 2 || plugins?.disposals !== 1 || plugins?.visibleLines !== 1) {
+        throw new Error(`Unexpected consumer renderer plugins: ${JSON.stringify(plugins)}`);
+      }
       const p = result?.probe?.position;
       if (!p || Math.hypot(p[0] - 7000, p[1], p[2]) > 1e-9) throw new Error(`state ${JSON.stringify(result)}`);
       // de440s reference at 2004-07-01T00:00:00 UTC, as in spice.test.ts.
@@ -181,8 +221,10 @@ for (let i = 0; i < 100 && !viewer.control.getObjectState('Probe')?.position; i+
       const fonts = await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family));
       if (!fonts.some((f) => /Public Sans/.test(f))) throw new Error(`workspace fonts not loaded: ${fonts}`);
       if (providerRequests.length) throw new Error(`Provider network requests on scene setup: ${providerRequests.join(', ')}`);
+      const unmounted = await page.evaluate(() => window.unmount());
+      if (unmounted?.disposals !== 2) throw new Error(`Plugins not disposed on unmount: ${JSON.stringify(unmounted)}`);
       if (errors.length) throw new Error(errors.join('\n'));
-      console.log('  ✓ mounts from the installed package; workers, WASM, fonts and state work');
+      console.log('  ✓ mounts from the installed package; workers, WASM, fonts, state and renderer plugins work');
     } finally {
       await browser.close();
     }
