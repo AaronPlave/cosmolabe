@@ -207,6 +207,8 @@ export function formatKm(km: number): string {
 /** Adaptive duration for event spans. */
 export function formatSeconds(seconds: number): string {
   const abs = Math.abs(seconds);
+  // A real but tiny span never reads as nothing.
+  if (abs > 0 && abs < 0.05) return `${seconds < 0 ? '-' : ''}under 0.1 s`;
   if (abs < 60) return `${seconds.toFixed(abs < 10 ? 1 : 0)} s`;
   if (abs < 3600) return `${(seconds / 60).toFixed(1)} min`;
   if (abs < 86_400) return `${(seconds / 3600).toFixed(1)} hr`;

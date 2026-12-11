@@ -34,6 +34,8 @@ export interface MissionActivity {
   /** Scene object to highlight alongside the vehicle when selected. */
   target?: string;
   references?: { trajectory?: string; sourceSegment?: string; location?: string; viewpoint?: string; objects?: string[] };
+  /** How the activity ended, when known. A failed activity keeps its true start and end. */
+  outcome?: { status: 'completed' | 'failed'; reason?: string };
 }
 export type MissionActivitySpec = Omit<MissionActivity, 'start' | 'end'> & (
   { timeSystem: 'ET'; start: number; end: number } |
@@ -80,6 +82,8 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
       for (const key of ['trajectory', 'sourceSegment', 'location', 'viewpoint'] as const) if (a.references[key] !== undefined && !nonempty(a.references[key])) fail(`invalid reference ${key}`);
       if (a.references.objects !== undefined && (!Array.isArray(a.references.objects) || !a.references.objects.every(nonempty))) fail('invalid object references');
     }
+    if (a.outcome !== undefined && (!a.outcome || !['completed', 'failed'].includes(a.outcome.status) ||
+      (a.outcome.reason !== undefined && !nonempty(a.outcome.reason)))) fail('invalid outcome');
     let start: number, end: number;
     if (a.timeSystem === 'ET' && typeof a.start === 'number' && typeof a.end === 'number') {
       start = a.start; end = a.end;
@@ -89,7 +93,10 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
     } else return fail('explicit ET numbers or UTC ISO timestamps ending in Z required');
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || (a.temporality === 'instant' ? end !== start : end === start)) fail('invalid time bounds');
     const { timeSystem: _system, ...record } = a;
-    return { ...record, start, end, provenance: { ...p }, references: a.references ? { ...a.references, objects: a.references.objects?.slice() } : undefined } as MissionActivity;
+    const { outcome: _outcome, ...rest } = record;
+    // An unknown outcome stays absent: a key set to undefined would read as a stated one.
+    return { ...rest, start, end, provenance: { ...p }, references: a.references ? { ...a.references, objects: a.references.objects?.slice() } : undefined,
+      ...(a.outcome ? { outcome: { status: a.outcome.status, ...(a.outcome.reason !== undefined ? { reason: a.outcome.reason } : {}) } } : {}) } as MissionActivity;
   }).sort(compareActivities);
 }
 
@@ -107,6 +114,7 @@ export class MissionActivityStore {
     const validated = parseMissionActivities(records.map(a => ({ ...a, timeSystem: 'ET' })));
     for (const a of validated) {
       Object.freeze(a.provenance);
+      if (a.outcome) Object.freeze(a.outcome);
       if (a.references) { if (a.references.objects) Object.freeze(a.references.objects); Object.freeze(a.references); }
       Object.freeze(a);
     }
