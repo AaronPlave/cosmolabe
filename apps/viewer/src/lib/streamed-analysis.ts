@@ -1,0 +1,301 @@
+/**
+ * Analysis for a streamed catalog (#440): Event Finder searches and profile
+ * samples, from the full kernel manifest rather than the playback pool.
+ *
+ * The playback pool holds what the displayed epoch needs and nothing else, so
+ * any analysis read from it would be partial and silently tied to the clock.
+ * Here analysis gets its own, separately scoped working sets in a worker:
+ *
+ * - a working set for a window is every baseline kernel plus every temporal
+ *   kernel whose coverage touches the window (padded a day, as for geometry
+ *   searches), in canonical furnish order -- the same coverage argument the
+ *   residency core makes about an epoch, made about a window. Attitude kernels
+ *   are included only when asked for (position-only analysis never reads them);
+ * - a window whose working set exceeds the byte budget is split into chunks
+ *   that each fit, searched one after another in the same worker, with a pad
+ *   of overlap so an event near a seam is found inside some chunk, then
+ *   clipped to its own chunk and merged across seams;
+ * - results are plain numbers, kept by the caller independently of any pool.
+ *
+ * Bytes come from the same URLs playback fetches, so a kernel the browser has
+ * already fetched is served from its HTTP cache; nothing here claims it was.
+ */
+import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
+import type { GeometrySearch, GeometrySearchScope } from '@cosmolabe/three';
+import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './geometry-kernels';
+import type { KernelManifest, ManifestKernel } from './kernel-residency';
+
+const MB = 1024 * 1024;
+
+export interface StreamedScope extends GeometrySearchScope {
+  readonly window: KernelWindow;
+  readonly attitude: boolean;
+}
+
+export interface StreamedAnalysisOptions {
+  /** Decoded bytes of temporal kernels one working set may hold. */
+  readonly budgetBytes?: number;
+  readonly pad?: number;
+}
+
+/** The kernels and chunks analysis over a window needs. Pure: no worker, no network. */
+export class StreamedAnalysisPlan {
+  readonly budgetBytes: number;
+  readonly pad: number;
+
+  constructor(
+    readonly manifest: KernelManifest,
+    private readonly manifestUrl: string,
+    opts: StreamedAnalysisOptions = {},
+  ) {
+    this.budgetBytes = opts.budgetBytes ?? 400 * MB;
+    this.pad = opts.pad ?? KERNEL_WINDOW_PAD_SECONDS;
+  }
+
+  /** Every kernel analysis over `window` can reach, in canonical order. */
+  kernelsFor(window: KernelWindow, attitude = false): ManifestKernel[] {
+    const start = window.start - this.pad;
+    const end = window.end + this.pad;
+    return this.manifest.kernels.filter((k) => {
+      if (k.residency !== 'temporal') return true;
+      if (k.kind === 'CK' && !attitude) return false;
+      return (k.coverage ?? []).some(([s, e]) => e >= start && s <= end);
+    });
+  }
+
+  temporalBytes(window: KernelWindow, attitude = false): number {
+    return this.kernelsFor(window, attitude).reduce((s, k) => s + (k.residency === 'temporal' ? k.bytes ?? 0 : 0), 0);
+  }
+
+  scope(window: KernelWindow, attitude = false): StreamedScope {
+    return { key: kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)), window, attitude };
+  }
+
+  /** Absolute URLs for a scope's kernels, for the worker to fetch. */
+  urlsFor(scope: StreamedScope): string[] {
+    return this.kernelsFor(scope.window, scope.attitude).map((k) => new URL(k.url, this.manifestUrl).href);
+  }
+
+  /**
+   * Split `window` into consecutive chunks whose working sets each fit the
+   * budget (greedy, by bisection on the chunk end). A chunk never shrinks below
+   * `minSpan`, so a single huge kernel still yields a chunk -- over budget, and
+   * said so by {@link temporalBytes}, rather than an endless split.
+   */
+  chunks(window: KernelWindow, attitude = false, minSpan = 86_400): KernelWindow[] {
+    const out: KernelWindow[] = [];
+    let start = window.start;
+    while (start < window.end) {
+      if (this.temporalBytes({ start, end: window.end }, attitude) <= this.budgetBytes) {
+        out.push({ start, end: window.end });
+        break;
+      }
+      let lo = Math.min(window.end, start + minSpan);
+      let hi = window.end;
+      if (this.temporalBytes({ start, end: lo }, attitude) <= this.budgetBytes) {
+        for (let i = 0; i < 40 && hi - lo > 3600; i++) {
+          const mid = (lo + hi) / 2;
+          if (this.temporalBytes({ start, end: mid }, attitude) <= this.budgetBytes) lo = mid;
+          else hi = mid;
+        }
+      }
+      out.push({ start, end: lo });
+      start = lo;
+    }
+    return out;
+  }
+
+  /** The span the manifest's position kernels cover (first to last SPK coverage). */
+  get span(): KernelWindow | null {
+    let start = Infinity;
+    let end = -Infinity;
+    for (const k of this.manifest.kernels) {
+      if (k.kind !== 'SPK' || k.residency !== 'temporal') continue;
+      for (const [s, e] of k.coverage ?? []) {
+        start = Math.min(start, s);
+        end = Math.max(end, e);
+      }
+    }
+    return Number.isFinite(start) ? { start, end } : null;
+  }
+}
+
+/** Merge intervals that touch or overlap (inputs in any order). */
+export function mergeIntervals(list: readonly EtInterval[], tolerance = 1e-6): EtInterval[] {
+  const sorted = [...list].sort((a, b) => a.start - b.start);
+  const out: EtInterval[] = [];
+  for (const iv of sorted) {
+    const last = out[out.length - 1];
+    if (last && iv.start <= last.end + tolerance) last.end = Math.max(last.end, iv.end);
+    else out.push({ start: iv.start, end: iv.end });
+  }
+  return out;
+}
+
+/** Clip intervals to [start, end]; a zero-length interval (an instant) is kept if its time lies in [start, end). */
+export function clipIntervals(list: readonly EtInterval[], start: number, end: number, last: boolean): EtInterval[] {
+  const out: EtInterval[] = [];
+  for (const iv of list) {
+    if (iv.start === iv.end) {
+      if (iv.start >= start && (iv.start < end || (last && iv.start <= end))) out.push(iv);
+      continue;
+    }
+    const a = Math.max(iv.start, start);
+    const b = Math.min(iv.end, end);
+    if (b > a) out.push({ start: a, end: b });
+  }
+  return out;
+}
+
+/** Intersect a confinement window list with [start, end]. */
+function confine(cnfine: readonly EtInterval[], start: number, end: number): EtInterval[] {
+  return cnfine.map((w) => ({ start: Math.max(w.start, start), end: Math.min(w.end, end) })).filter((w) => w.end > w.start);
+}
+
+export class ChunkedSearchUnsupported extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ChunkedSearchUnsupported';
+  }
+}
+
+/**
+ * A provider that runs each GF call chunk by chunk over the confinement
+ * window's span, each chunk in a worker furnished for that chunk alone.
+ *
+ * Relational conditions and local extrema are found per padded chunk, clipped
+ * to the chunk and merged across seams: exactly the eager answer as long as
+ * the pad exceeds the search step (an extremum within a step of a seam is
+ * inside the padded chunk either way). A global extremum (ABSMIN/ABSMAX) is
+ * only combined for distance with no adjustment, by comparing each chunk's
+ * extremum's range; anything else that cannot be combined is refused, never
+ * answered from one chunk.
+ */
+export function chunkedProvider(
+  plan: StreamedAnalysisPlan,
+  search: (scope: StreamedScope) => GeometrySearch,
+  window: KernelWindow,
+  onProgress?: (fraction: number) => void,
+): { provider: GeometryFinderProvider; cancel(): void; readonly cancelled: boolean; chunks: number } {
+  const chunks = plan.chunks(window);
+  let cancelled = false;
+  let active: GeometrySearch | null = null;
+  /** The padded window each chunk was last searched over, so lookups reuse its worker. */
+  const searched = new Map<number, KernelWindow>();
+
+  async function perChunk<T>(
+    cnfine: readonly EtInterval[],
+    step: number,
+    run: (p: GeometryFinderProvider, cn: EtInterval[], s: GeometrySearch) => Promise<T>,
+  ): Promise<{ chunk: KernelWindow; result: T; last: boolean }[]> {
+    const out: { chunk: KernelWindow; result: T; last: boolean }[] = [];
+    const pad = Math.max(plan.pad, 4 * step);
+    for (let i = 0; i < chunks.length; i++) {
+      if (cancelled) throw new Error('Geometry search cancelled');
+      const c = chunks[i];
+      const padded = { start: c.start - pad, end: c.end + pad };
+      searched.set(i, padded);
+      const cn = confine(cnfine, padded.start, padded.end);
+      if (cn.length === 0) continue;
+      active = search(plan.scope(padded));
+      try {
+        out.push({ chunk: c, result: await run(active.provider, cn, active), last: i === chunks.length - 1 });
+      } finally {
+        active.finish();
+        active = null;
+      }
+      onProgress?.((i + 1) / chunks.length);
+    }
+    return out;
+  }
+
+
+  // Written out per call rather than generically: each GF routine has its own
+  // argument list, and the chunking only touches `cnfine`.
+  async function run(
+    relate: string,
+    step: number,
+    adjust: number,
+    cnfine: readonly EtInterval[],
+    call: (p: GeometryFinderProvider, cn: EtInterval[]) => Promise<EtInterval[]> | EtInterval[],
+    rangeOf?: (p: GeometryFinderProvider, et: number) => Promise<number> | number,
+  ): Promise<EtInterval[]> {
+    const rel = relate.trim().toUpperCase();
+    const abs = rel === 'ABSMIN' || rel === 'ABSMAX';
+    if (abs && chunks.length > 1 && (!rangeOf || adjust !== 0)) {
+      throw new ChunkedSearchUnsupported(
+        `A global ${rel} over this window needs ${chunks.length} separate kernel working sets, ` +
+          'and this search cannot be combined across them. Narrow the window, or search for local extrema.',
+      );
+    }
+    const parts = await perChunk(cnfine, step, async (p, cn) => {
+      const intervals = await call(p, cn);
+      const values = abs && rangeOf ? await Promise.all(intervals.map((iv) => rangeOf(p, iv.start))) : [];
+      return { intervals, values };
+    });
+    if (abs && chunks.length > 1) {
+      let best: { iv: EtInterval; v: number } | null = null;
+      for (const { result } of parts) {
+        result.intervals.forEach((iv, i) => {
+          const v = result.values[i];
+          if (best === null || (rel === 'ABSMIN' ? v < best.v : v > best.v)) best = { iv, v };
+        });
+      }
+      return best ? [(best as { iv: EtInterval }).iv] : [];
+    }
+    const clipped = parts.flatMap(({ chunk, result, last }) => clipIntervals(result.intervals, chunk.start, chunk.end, last));
+    const instants = clipped.filter((iv) => iv.start === iv.end);
+    const spans = mergeIntervals(clipped.filter((iv) => iv.end > iv.start));
+    return [...spans, ...instants].sort((a, b) => a.start - b.start);
+  }
+
+  // One search handle at a time: a new handle supersedes (cancels) the last.
+  let queue: Promise<unknown> = Promise.resolve();
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const next = queue.then(fn);
+    queue = next.catch(() => {});
+    return next;
+  }
+  const lookup = (et: number, ask: (p: GeometryFinderProvider) => Promise<number> | number) => serial(() => lookupNow(et, ask));
+
+  async function lookupNow(et: number, ask: (p: GeometryFinderProvider) => Promise<number> | number): Promise<number> {
+    let i = chunks.findIndex((c) => et >= c.start && et <= c.end);
+    if (i < 0) i = et < window.start ? 0 : chunks.length - 1;
+    const c = chunks[i];
+    const w = searched.get(i) ?? { start: c.start - plan.pad, end: c.end + plan.pad };
+    const s = search(plan.scope(w));
+    try {
+      return await ask(s.provider);
+    } finally {
+      s.finish();
+    }
+  }
+
+  const provider: GeometryFinderProvider = {
+    gfdist: (target, abcorr, observer, relate, refval, adjust, step, cnfine) =>
+      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfdist(target, abcorr, observer, relate, refval, adjust, step, cn),
+        (p, et) => p.range!(target, abcorr, observer, et))),
+    gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
+      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn))),
+    gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
+      serial(() => run('=', step, 0, cnfine, (p, cn) => p.gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cn))),
+    gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>
+      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfposc(target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cn))),
+    // Single instants: answered from the working set of the chunk that holds
+    // them, as it was searched, so a lookup after a search reuses its worker.
+    range: (target, abcorr, observer, et) => lookup(et, (p) => p.range!(target, abcorr, observer, et)),
+    altitude: (target, abcorr, observer, et) => lookup(et, (p) => p.altitude!(target, abcorr, observer, et)),
+  };
+
+  return {
+    provider,
+    chunks: chunks.length,
+    get cancelled() {
+      return cancelled;
+    },
+    cancel() {
+      cancelled = true;
+      active?.cancel();
+    },
+  };
+}

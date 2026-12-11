@@ -53,6 +53,7 @@ import {
   setKernelCount,
   setKernelBuffer,
   kernelBufferChanged,
+  streamedProfilesChanged,
   setLoadingState,
   beginLoad,
   setPhaseProgress,
@@ -70,6 +71,8 @@ import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
+import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
+import { StreamedProfileSampler } from './streamed-profiles';
 import { etToIso } from './camera-view-io';
 
 /**
@@ -111,6 +114,22 @@ let renderer: UniverseRenderer | null = null;
 let cacheWorker: SpiceCacheWorker | null = null;
 /** The scene's kernel streaming, when its catalog opts in (#440). */
 let streaming: KernelStreaming | null = null;
+/** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
+let streamPlan: StreamedAnalysisPlan | null = null;
+/** A streamed scene's profile-sampling worker (event searches use `geometryWorker`). */
+let analysisWorker: GeometrySearchWorker | null = null;
+
+/** A streamed scene's profile sampler; its samples outlive the playback pool. */
+let profileSampler: StreamedProfileSampler | null = null;
+
+export function getStreamedProfileSampler(): StreamedProfileSampler | null {
+  return profileSampler;
+}
+
+/** What analysis in a streamed scene runs on, or null for an ordinary scene. */
+export function getStreamedAnalysis(): { plan: StreamedAnalysisPlan; search: GeometrySearchWorker; profiles: GeometrySearchWorker } | null {
+  return streamPlan && geometryWorker && analysisWorker ? { plan: streamPlan, search: geometryWorker, profiles: analysisWorker } : null;
+}
 let cacheWorkerSynchronized = Promise.resolve(false);
 let cacheWorkerMissingDroppedKernels = false;
 let pendingUserKernelDrop = Promise.resolve();
@@ -218,6 +237,7 @@ function scopedKernelEntries(window: KernelWindow | null): readonly FurnishedKer
  */
 export function geometryScopeForWindow(window: KernelWindow): GeometrySearchScope | undefined {
   if (!getSpice()) return undefined;
+  if (streamPlan) return streamPlan.scope(window);
   const names = scopedKernelEntries(window).map((e) => e.name);
   const scope: ViewerGeometryScope = { key: kernelSetKey(names), window };
   return scope;
@@ -460,6 +480,7 @@ async function buildStreamedSceneSpice(
   const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
   const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
   streaming = stream;
+  streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
   await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
     if (signal.aborted) return;
     setPhaseProgress('kernels', totalBytes > 0 ? loadedBytes / totalBytes : 0, {
@@ -526,6 +547,7 @@ function attachStreaming(): void {
     attitudeGaps: (a, b) => stream.attitudeGaps(a, b),
     get requestedEt() { return tc.requestedEt; },
     get holding() { return tc.holding; },
+    ready: (et) => stream.isReady(et),
   });
   stream.onBufferChange(() => {
     if (streaming === stream) kernelBufferChanged();
@@ -558,6 +580,11 @@ function teardownScene(): void {
   }
   streaming?.dispose();
   streaming = null;
+  streamPlan = null;
+  profileSampler?.dispose();
+  profileSampler = null;
+  analysisWorker?.dispose();
+  analysisWorker = null;
   cacheWorker?.dispose();
   cacheWorker = null;
   cacheWorkerSynchronized = Promise.resolve(false);
@@ -675,9 +702,36 @@ function startSceneWorkers(): void {
   cacheWorkerMissingDroppedKernels = false;
   geometryWorker?.dispose();
   geometryWorker = null;
-  // A streamed scene's kernels come and go with the clock; the workers would
-  // each need their own streamed pool, so trails are built on the main thread.
-  if (TEST_MODE || streaming || workerKernels(furnished).length === 0) return;
+  profileSampler?.dispose();
+  profileSampler = null;
+  analysisWorker?.dispose();
+  analysisWorker = null;
+  if (TEST_MODE) return;
+  // A streamed scene's kernels come and go with the clock, so its trails are
+  // built on the main thread from the playback pool. Analysis is not: event
+  // searches and profile samples each get a worker furnished from the full
+  // manifest for the window they ask about (streamed-analysis.ts).
+  if (streaming && streamPlan) {
+    const plan = streamPlan;
+    const kernels = (scope?: GeometrySearchScope) =>
+      scope && 'window' in scope ? plan.urlsFor(scope as StreamedScope) : plan.urlsFor(plan.scope({ start: 0, end: 0 }));
+    geometryWorker = new GeometrySearchWorker({
+      createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
+      kernels,
+      idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
+    });
+    analysisWorker = new GeometrySearchWorker({
+      createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
+      kernels,
+      idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
+    });
+    profileSampler = new StreamedProfileSampler(plan, analysisWorker);
+    profileSampler.onChange = streamedProfilesChanged;
+    return;
+  }
+  if (workerKernels(furnished).length === 0) return;
 
   try {
     cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker(), hooks.cspiceWasmUrl);

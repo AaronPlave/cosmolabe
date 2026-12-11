@@ -49,7 +49,8 @@ import {
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
 import { withCallProgress } from './event-search-progress';
-import { geometryScopeForWindow, getGeometryWorker, getSpice, getUniverse } from './loader';
+import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
+import { chunkedProvider } from './streamed-analysis';
 import {
   activeEventAtTime,
   buildQuery,
@@ -235,6 +236,25 @@ function beginNumericalSearch(): RunningSearch {
  * is about where the time is spent, not about what comes back.
  */
 function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
+  const streamed = getStreamedAnalysis();
+  if (streamed) {
+    // A streamed catalog (#440): never the playback pool. The search runs in
+    // its own worker over working sets planned from the full manifest, chunk
+    // by chunk when one window's kernels would not fit in one.
+    let report: ((fraction: number) => void) | undefined;
+    const run = chunkedProvider(
+      streamed.plan,
+      (scope) => streamed.search.search({ scope }),
+      window,
+      (fraction) => report?.(fraction),
+    );
+    return {
+      get cancelled() { return run.cancelled; },
+      cancel: () => run.cancel(),
+      finish() {},
+      provider: withCallProgress(run.provider, (callback) => { report = callback; }),
+    };
+  }
   const worker = getGeometryWorker();
   if (worker) {
     // Only the search that owns the panel writes to it. A superseded search can
@@ -307,6 +327,17 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     if (!getUniverse()) return { code:'unavailable',message:'Load a catalog with trajectory states first.' };
     const reason = trajectoryMetricAvailability(form?.bodies.center, form?.params.frame, form?.params.radiusKm)[form?.params.metric ?? ''];
     return reason ? { code:'unavailable',message:reason } : null;
+  }
+  const streamed = getStreamedAnalysis();
+  if (streamed && form) {
+    // The playback pool says nothing about the rest of the mission. Searches
+    // are planned from the manifest; a body the kernels cannot answer for
+    // fails in the search itself, with SPICE's own message.
+    const span = streamed.plan.span;
+    if (span && (form.startEt < span.start || form.endEt > span.end)) {
+      return { code: 'unavailable', message: 'The search window extends beyond the mission\'s position kernels. Choose a window inside the mission.' };
+    }
+    return null;
   }
   const spice = getSpice();
   // Searches run on SPICE kernels; a host-supplied state is not in them, and

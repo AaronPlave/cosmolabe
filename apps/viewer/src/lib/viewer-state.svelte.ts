@@ -146,6 +146,8 @@ export const vs = $state({
   /** A streamed catalog's kernel buffer (#440), for the timeline; null otherwise. */
   kernelBuffer: null as KernelBufferSource | null,
   kernelBufferRevision: 0,
+  /** Bumped when a streamed catalog's profile samples land (#440). */
+  streamedProfileRevision: 0,
   /** Bumped when host-supplied mission state changes at any epoch. */
   missionStateRevision: 0,
   /** Throttled invalidation for profiles that sample the entire timeline window. */
@@ -319,6 +321,8 @@ export interface KernelBufferSource {
   /** The time asked for, which the clock holds at the last ready time until it can be shown. */
   readonly requestedEt: number;
   readonly holding: boolean;
+  /** Whether the playback pool can answer exactly at `et` (the clock may be shown there). */
+  ready(et: number): boolean;
 }
 
 export function setKernelBuffer(source: KernelBufferSource | null) {
@@ -328,6 +332,10 @@ export function setKernelBuffer(source: KernelBufferSource | null) {
 
 export function kernelBufferChanged() {
   vs.kernelBufferRevision++;
+}
+
+export function streamedProfilesChanged() {
+  vs.streamedProfileRevision++;
 }
 
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }

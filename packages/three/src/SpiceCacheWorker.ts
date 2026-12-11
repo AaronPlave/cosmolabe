@@ -85,6 +85,11 @@ export interface WorkerGeometrySearch {
   /** The provider to hand to `EventSearch`. */
   provider: GeometryFinderProvider;
   /**
+   * Geometric J2000 states of `target` relative to `observer` (km, km/s), six
+   * numbers per epoch, NaN where the furnished kernels have no state.
+   */
+  states(target: string, observer: string, ets: readonly number[]): Promise<Float64Array>;
+  /**
    * Stops the search: every call still pending or yet to be made rejects with
    * {@link GeometrySearchCancelled}.
    *
@@ -352,7 +357,7 @@ export class SpiceCacheWorker {
       // progress callback there is nothing to ask for either, and the search
       // stays on CSPICE's simplified wrappers, exactly where it was before any
       // of this.
-      const reported = fn !== 'range' && fn !== 'altitude' && !!options?.onProgress;
+      const reported = fn !== 'range' && fn !== 'altitude' && fn !== 'states' && !!options?.onProgress;
       if (reported) {
         this.geometryProgress.set(id, (p) => {
           progress = p;
@@ -380,6 +385,9 @@ export class SpiceCacheWorker {
       get cancelled() { return cancelled; },
       get progress() { return progress; },
       get busy() { return ids.size > 0; },
+
+      states: async (target: string, observer: string, ets: readonly number[]) =>
+        (await call('states', [target, observer, [...ets]])) as Float64Array,
 
       cancel: () => {
         if (cancelled) return;
