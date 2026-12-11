@@ -17,6 +17,7 @@ import { recordViewerLog } from './viewer-log.svelte';
 import { geo, clearGeographicSelection, findFeature, goToFeature } from './geographic-layers.svelte';
 import { drawBody, startDrawing } from './geographic-editing.svelte';
 import { geographicFeatureName } from '@cosmolabe/core';
+import { observationProjectionControl } from './observation-projection-control';
 
 export interface Command {
   id: string;
@@ -73,6 +74,21 @@ function getBuiltinCommands(): Command[] {
       const v = r.getObservationsVisualizer();
       setObservationDisplay({ accumulate: !v.showingAll });
     }},
+
+    // Developer stopgap until #408's observation browser: one contextual action for the selected
+    // exposure's declared image product (#150), never one entry per image in the archive.
+    ...observationProjectionControl.listObservationImages().filter(i => i.observation === vs.selectedObservation?.name
+      && i.recordId === vs.selectedObservation.exposure?.recordId).map((i): Command => {
+      const name = i.productId ?? i.recordId;
+      return i.projected
+        ? { id: `obs:image:${i.projectionId}`, label: `Remove image ${name} from ${i.target}`, category: 'Display', execute: () => { observationProjectionControl.removeObservationProjection(i.projectionId); } }
+        : { id: `obs:image:${i.projectionId}`, label: `Project ${i.provenance ?? ''} image ${name} onto ${i.target}`.replace('  ', ' '), category: 'Display', execute: () => {
+          try {
+            const p = observationProjectionControl.showObservationImage(i.observation, i.recordId);
+            recordViewerLog('info', 'observations', `Projected ${name} (${p.state}); shown while the clock is inside its observation`);
+          } catch (e) { recordViewerLog('error', 'observations', `Could not project ${name}: ${e instanceof Error ? e.message : String(e)}`); }
+        } };
+    }),
 
     // Inspect
     { id: 'probe:toggle', label: vs.probeActive ? 'Stop probing' : 'Probe point', shortcut: shortcutFor('probe:toggle'), category: 'Inspect', execute: () => toggleProbe() },

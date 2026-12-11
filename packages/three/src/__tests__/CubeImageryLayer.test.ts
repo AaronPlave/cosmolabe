@@ -130,6 +130,26 @@ describe('CubeImageryLayer paged imagery', () => {
     layer.dispose();
   });
 
+  it('loads an alternate native basemap independently after the default manifest fails', async () => {
+    const fetchManifest = vi.fn(async (url: string) => {
+      if (url.includes('/photo/')) throw new Error('HTTP 503');
+      return manifest(1);
+    });
+    const config = { url: 'http://test/photo/imagery.json', independentNativeSources: true, layers: [
+      { type: 'cube' as const, id: 'photo', url: 'http://test/photo/imagery.json' },
+      { type: 'cube' as const, id: 'albedo', url: 'http://test/albedo/imagery.json', opacity: 0 },
+    ] };
+    const layer = new CubeImageryLayer(config, { fetchManifest, loadTexture: controlledLoader().loadTexture, bodyId: 'Moon' });
+    await layer.ready;
+    expect(fetchManifest.mock.calls.map(([url]) => url)).toEqual([config.url]);
+    expect(layer.imageryLayers[0].status).toBe('failed');
+    layer.setLayerOpacity('photo', 0);
+    layer.setLayerOpacity('albedo', 1);
+    await vi.waitFor(() => expect(layer.stats.ready).toBe(true));
+    expect(layer.imageryLayers[1].setupError).toBeNull();
+    layer.dispose();
+  });
+
   it('accepts only audited legacy lunar imagery in the declared DE421 terrain frame', async () => {
     const m = manifest(1), loader = controlledLoader();
     const unknown = new CubeImageryLayer({ url: 'http://test/imagery.json' }, { frame: 'MOON_ME_DE421', fetchManifest: async () => m, loadTexture: loader.loadTexture });
@@ -335,6 +355,20 @@ describe('CubeImageryLayer paged imagery', () => {
     expect(s.layer.stats.evicted).toBe(state.evicted);
     s.layer.dispose();
   });
+
+  it('keeps an evictable page if releasing it cannot fund the complete sibling group', async () => {
+    const s = await setup({ residentLevel: 0, maxTextureBytes: 6 * 264 * 264 * 4 * 4 / 3 });
+    const layer = s.layer as unknown as { schedule(groups: string[][], protectedIds: Set<string>): { blockedSources: Set<number> } };
+    const resident = ['0:nz/1/0/0', '0:nz/1/1/0', '0:nz/1/0/1'];
+    await s.loader.settle();
+    layer.schedule(resident.map(id => [id]), new Set());
+    await s.loader.settle();
+    const before = s.layer.stats;
+    const replacement = ['0:px/1/0/0', '0:px/1/1/0', '0:px/1/0/1', '0:px/1/1/1'];
+    expect(layer.schedule([replacement], new Set(resident.slice(1))).blockedSources).toEqual(new Set([0]));
+    expect(s.layer.stats).toMatchObject({ requests: before.requests, evicted: before.evicted, textures: before.textures });
+    s.layer.dispose();
+  });
   it('reports page pressure for the blocked layer and reclaims pages when it is removed', async () => {
     const s = await setup({ residentLevel: 0, maxLevel: 1, maxTextureBytes: 7 * 264 * 264 * 4 * 4 / 3 },
       undefined, controlledLoader(url => url));
@@ -422,6 +456,32 @@ describe('CubeImageryLayer paged imagery', () => {
     tick();
     expect(l.sampleAt(southPole).find(x => x.id === 'b')).toMatchObject({ enabled: 1, texture: prior?.texture });
     expect(l.imageryLayers.find(x => x.id === 'b')!.requests).toBe(priorRequests);
+    l.dispose();
+  });
+  it.each(['night','baked'] as const)('treats opaque upper imagery as hiding the base only when it is not emitted light (%s)', async illumination => {
+    // Emitted light adds to the surface beneath it, so even an opaque night page
+    // proves nothing about the base: it must keep loading and refining under it.
+    const layers=[{type:'cube' as const,id:'base',url:'http://base/imagery.json'},{type:'cube' as const,id:'upper',url:'http://upper/imagery.json',illumination}];
+    const requested:string[]=[];
+    const l=new CubeImageryLayer({url:layers[0].url,layers,residentLevel:0,maxScreenTexelError:2},{fetchManifest:async()=>manifest(6),loadTexture:async url=>{requested.push(url);return {texture:new THREE.DataTexture(new Uint8Array([90,80,70,255]),1,1),bytes:4,downloadBytes:4};}});
+    await l.ready;const a=directionToTexel(southPole,3,256,4).address,{scene}=geometryTile(a),parent=new THREE.Group();parent.add(scene);l.addTile(scene,scene,a);
+    const run=async(altitude:number)=>{for(let i=0;i<40;i++){l.update(camera(altitude),parent.matrixWorld,.001,null);await new Promise(r=>setTimeout(r,0));}return l.sampleAt(southPole);};
+    const far=await run(400000);
+    const baseFarRequests=requested.filter(u=>u.includes('//base/')).length;
+    const near=await run(5000);
+    const [base,upper]=near;
+    expect(upper).toMatchObject({enabled:1});
+    expect(far[1].level).toBeLessThan(upper.level);
+    if(illumination==='night'){
+      // The base refines alongside the overlay rather than stopping at its root.
+      expect(base).toMatchObject({enabled:1,coveredByOpaqueUpper:false});
+      expect(base.level).toBe(upper.level);
+      expect(requested.filter(u=>u.includes('//base/')).length).toBeGreaterThan(baseFarRequests);
+    } else {
+      // The ordinary alpha-over optimisation is kept: a proven opaque cover hides the base.
+      expect(base.coveredByOpaqueUpper).toBe(true);
+      expect(base.level).toBeLessThan(upper.level);
+    }
     l.dispose();
   });
   it('gives each source its own as-is weight, blended by its alpha beside its colour (#204)',async()=>{

@@ -1,10 +1,12 @@
-import { blockBoundingSphere, imageryTileRect, imageryLevelFor, texelGroundSizeKm,
+import { blockBoundingBox, blockBoundingSphere, distanceToBlockBox, imageryTileRect, imageryLevelFor, texelGroundSizeKm,
   type BlockSelectionInput, type ImageryAddress, type ImageryBlock } from './CubeImagery.js';
 
 /** Client-only view selection. Kept separate from the locked source registration
  * kernels: camera culling cannot change an immutable scientific data build. */
 export interface ImagerySelectionInput extends BlockSelectionInput {
   radiusRangeFor?: (address: ImageryAddress) => readonly [number, number];
+  /** Conservative local bounds supplied by a registered irregular shape. */
+  radialPageBounds?: (address: ImageryAddress) => readonly [number, number] | null;
 }
 
 export function selectImageryBlocks(input: ImagerySelectionInput): ImageryBlock[] {
@@ -14,10 +16,12 @@ export function selectImageryBlocks(input: ImagerySelectionInput): ImageryBlock[
   let count = 1;
   while (queue.length) {
     const block = queue.shift()!;
-    const radiusRangeKm = input.radiusRangeFor?.(block) ?? input.radiusRangeKm;
+    const local = input.radialPageBounds?.(block);
+    const radiusRangeKm = local ?? input.radiusRangeFor?.(block) ?? input.radiusRangeKm;
     const sphere = blockBoundingSphere(block, radiusRangeKm);
     const c = input.cameraKm;
-    const distance = Math.max(Math.hypot(c[0] - sphere.centre[0], c[1] - sphere.centre[1], c[2] - sphere.centre[2]) - sphere.radius, 1e-6);
+    const distance = Math.max(local ? distanceToBlockBox(blockBoundingBox(block, local), c)
+      : Math.hypot(c[0] - sphere.centre[0], c[1] - sphere.centre[1], c[2] - sphere.centre[2]) - sphere.radius, 1e-6);
     const { u0, v0, size } = imageryTileRect(block);
     // Nearest point of the square to the face centre carries its largest texel.
     const uc = Math.min(Math.max(0, u0), u0 + size), vc = Math.min(Math.max(0, v0), v0 + size);

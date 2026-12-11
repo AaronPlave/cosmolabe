@@ -150,11 +150,27 @@ describe('validateCatalog', () => {
     ]) expect(validateCatalog(withItem({ geometry }))).toEqual([]);
   });
 
+  it('reports emitted-light imagery with nothing beneath it', () => {
+    const ds = validateCatalog(withItem({
+      geometry: {
+        type: 'Globe', radius: 6371,
+        imagery: [{ url: 'lights', illumination: 'night' }, { url: 'day', temporal: { illumination: 'night' } }],
+        terrain: { type: 'quantized-mesh', url: 'y', illumination: 'night', imagery: [{ url: 'day' }, { url: 'lights', illumination: 'night' }] },
+      },
+    }));
+    expect(ds.map((d) => d.path)).toEqual([
+      '$.items[0].geometry.imagery[0].illumination',
+      '$.items[0].geometry.imagery[1].temporal.illumination',
+      '$.items[0].geometry.terrain.illumination',
+    ]);
+    expect(ds[0].message).toMatch(/day base map first/);
+  });
+
   it('accepts the imagery illumination contract on terrain and on each imagery layer (#204)', () => {
     expect(validateCatalog(withItem({
       geometry: {
         type: 'Globe', radius: 1737.4,
-        imagery: [{ url: 'x', illumination: 'baked' }],
+        imagery: [{ url: 'x', illumination: 'baked' }, { url: 'z', illumination: 'night' }],
         terrain: { type: '3dtiles', url: 'y', illumination: 'reflectance', imagery: [{ url: 'x', illumination: 'unknown' }] },
       },
     }))).toEqual([]);

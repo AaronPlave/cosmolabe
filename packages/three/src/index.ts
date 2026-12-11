@@ -13,7 +13,7 @@ export type {
 
 // Scene components
 export { BodyMesh } from './BodyMesh.js';
-export type { ModelResolver } from './BodyMesh.js';
+export type { ModelResolver, SurfaceBasemapOptions, SurfaceBasemapSelection } from './BodyMesh.js';
 export { TrajectoryLine } from './TrajectoryLine.js';
 export type { TrajectoryLineOptions, PositionResolver, ColorSegment, DrawnTrail } from './TrajectoryLine.js';
 export { TrajectoryLead, resolveLeadWindows, leadFade } from './TrajectoryLead.js';
@@ -131,7 +131,7 @@ export type {
   ControlPointLayerValue, ControlPointReport, SamplingCostRow, QuantizedMeshLayerJson, QuantizedMeshTilesetOptions,
 } from './TerrainValidation.js';
 export type { TerrainDatum, TerrainSourceMetadata, TerrainSample, TerrainHeightTile, TerrainMeshTile, TerrainTile, BodyFixedPosition, BodyFixedCartesian } from './TerrainSampler.js';
-export { SurfaceTileOverlay, SURFACE_TILE_LAYER } from './SurfaceTileOverlay.js';
+export { SurfaceTileOverlay, SURFACE_TILE_LAYER, SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileOverlay.js';
 export type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
 export type { SiteMeshConfig, SiteMeshRegistration } from './SiteMeshPlacement.js';
 
@@ -180,6 +180,7 @@ export { CpuMeshSurface } from './surface/CpuMeshSurface.js';
 export type { CpuSurfaceMesh } from './surface/CpuMeshSurface.js';
 export { GlobeTileSurface } from './surface/GlobeTileSurface.js';
 export { requestSurfaceIntersection } from './surface/PhysicalSurface.js';
+export type { IrregularQueryResult, IrregularQueryFailure } from './surface/IrregularSurfaceQuery.js';
 export type {
   PhysicalSurface, PhysicalSurfaceMetadata, SurfaceRay, SurfaceVector, SurfaceQueryOptions,
   SurfaceAccuracy, SurfaceHit, SurfaceIntersection, SurfaceQueryLoader,
@@ -227,3 +228,11 @@ export type { ObservationSelection, ObservationExposure } from './plugins/Observ
 export { observationExposure } from './plugins/ObservationsVisualizer.js';
 
 export type { SensorFrustumMode, SensorFrustumOverride } from './UniverseRenderer.js';
+// Acquisition-time observation image projection (#150)
+export { ObservationProjectionLayer } from './surface/ObservationProjectionLayer.js';
+export type {
+  ProjectionSpec, ProjectionDisplay, ProjectionSurfaceKind, ProjectionSurfaceBody,
+  ObservationProjectionStatus, ObservationProjectionMetrics, ObservationProjectionOptions,
+} from './surface/ObservationProjectionLayer.js';
+export { ProjectionResidency, projectionImageBytes } from './surface/ProjectionResidency.js';
+export type { ProjectionImage, ProjectionImageSource, ProjectionState, ProjectionUnavailableReason, ResidencyOptions } from './surface/ProjectionResidency.js';

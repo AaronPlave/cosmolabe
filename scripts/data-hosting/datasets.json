@@ -2,6 +2,13 @@
   "$comment": "Deployment data manifest (issue #137). Each entry is a large static product that is served from the data host instead of the Pages artifact. `build` is null until `node scripts/publish-data.mjs <kind>/<name> --build <id>` has published and verified it; the publisher then records the build id here, and that is what hosted catalogs pin. Remote layout: terrain/<name>/<build>/..., kernels/<name>-<build>/.... Local-only experiments declare localOnly plus their catalog paths and are omitted from deployment bundles. See docs/data-hosting.md.",
   "version": 1,
   "datasets": {
+    "irregular-surface/bennu": {
+      "kind": "irregular-surface",
+      "name": "bennu",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-surface-v21",
+      "catalogPrefix": "data/bennu-surface-v21/",
+      "build": "ola-v21-ptm-cm-dense-v1"
+    },
     "science-raster/moon-minirf-south-pole": {
       "kind": "science-raster",
       "name": "moon-minirf-south-pole",
@@ -57,6 +64,16 @@
         "scripts/fetch-voyager-kernels.sh"
       ],
       "build": "2026-10-02"
+    },
+    "kernels/near-earth-surfaces": {
+      "kind": "kernels",
+      "name": "near-earth-surfaces",
+      "localDir": "apps/viewer/test-catalogs/kernels/near-earth-surfaces",
+      "catalogPrefix": "kernels/near-earth-surfaces/",
+      "fetchScripts": [
+        "scripts/fetch-near-earth-surfaces.sh"
+      ],
+      "build": "423-baseline-v1"
     },
     "kernels/cassini": {
       "kind": "kernels",
@@ -400,6 +417,20 @@
       "localDir": "apps/viewer/test-catalogs/data/moon-imagery-cube-psr-nac-stretch",
       "catalogPrefix": "data/moon-imagery-cube-psr-nac-stretch/",
       "build": "cube-imagery-raster-997ebce1d5066c40"
+    },
+    "cube-imagery/bennu-cube-photo": {
+      "kind": "cube-imagery",
+      "name": "bennu-cube-photo",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-cube-photo",
+      "catalogPrefix": "data/bennu-cube-photo/",
+      "build": "ocams-registered-v1"
+    },
+    "cube-imagery/bennu-cube-albedo": {
+      "kind": "cube-imagery",
+      "name": "bennu-cube-albedo",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-cube-albedo",
+      "catalogPrefix": "data/bennu-cube-albedo/",
+      "build": "ocams-registered-v1"
     }
   }
 }

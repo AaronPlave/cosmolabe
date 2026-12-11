@@ -57,6 +57,19 @@ describe('persistent imagery replacement hierarchy', () => {
     expect(tick(2).cover.filter(c => c.image.level === 3)).toHaveLength(4);
     expect(tick(3).cover.filter(c => c.image.level === 1)).toHaveLength(3);
   });
+  it('reports ready siblings as dependencies even when descendants or a parent supply the drawn cover', () => {
+    const tree = new ImageryRefinement(ids), ready = new Set(ids);
+    const update = (frame: number) => tree.update(grandchildren, a => ready.has(cubeTileId(a)), frame);
+    const fine = update(1);
+    expect(fine.cover.some(({ image }) => image.level === 1)).toBe(false);
+    expect(fine.support.map(cubeTileId)).toEqual(expect.arrayContaining(children.map(cubeTileId)));
+    const missing = cubeTileId(grandchildren[0]);
+    ready.delete(missing);
+    const waiting = update(2);
+    expect(waiting.support.map(cubeTileId)).toContain(cubeTileId(grandchildren[1]));
+    expect(waiting.support.map(cubeTileId)).not.toContain(missing);
+    expect(waiting.loading.flat().map(cubeTileId)).toContain(missing);
+  });
   it('publishes no partial sibling group under every out-of-order completion', () => {
     const permutations = <T>(a: T[]): T[][] => a.length ? a.flatMap((x,i) => permutations(a.filter((_,j) => i!==j)).map(p => [x,...p])) : [[]];
     for (const order of permutations(children)) {

@@ -41,6 +41,60 @@ export interface ObservationGroup {
   /** Preferred component when opening an acquisition from its timeline entry. */
   readonly primary?: boolean;
   readonly shutterEnabled?: boolean;
+  /**
+   * The exposure's image product, when the data declares one (cosmolabe extension, #150): where its
+   * pixels are, the calibrated camera and how to obtain the acquisition geometry. Projected with
+   * `imageProjectionForObservation`; identity, target and epoch stay the record's.
+   */
+  readonly image?: ObservationImageProduct;
+}
+
+/** Scalar-first unit quaternion `[w, x, y, z]`. */
+type Quat = readonly [number, number, number, number];
+
+/** A calibrated pinhole detector (pixel units; see `PinholeCamera`). */
+export interface ObservationImageCamera {
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly focalLengthPx: readonly [number, number];
+  readonly principalPointPx: readonly [number, number];
+  /** Where the calibration came from (an IK, a calibration report). */
+  readonly calibrationSource: string;
+}
+
+/**
+ * How the acquisition pose is obtained, evaluated at the exposure's shutter epoch:
+ *  - `spice`: observer and instrument frame through loaded kernels;
+ *  - `mission-state`: an observer entity's own state (SPICE or external MissionState) plus the
+ *    camera's mounting on it; geometric only;
+ *  - `explicit`: a resolved pose in the target's body-fixed frame, needing no kernels or entity. It may
+ *    declare the frame it is expressed in (refused unless it is the target's drawn body-fixed frame),
+ *    the registration convention it was derived with (default `NONE`, geometric), the target epoch
+ *    for `LT`/`LT+S` (shutter − one-way light time; required for those), and how it was derived.
+ */
+export type ObservationAcquisitionGeometry =
+  | { readonly source: 'spice'; readonly observer: string; readonly instrumentFrame: string;
+      readonly cameraToInstrument?: Quat; readonly abcorr?: 'NONE' | 'LT' | 'LT+S' }
+  | { readonly source: 'mission-state'; readonly observer: string; readonly cameraToObserver: Quat }
+  | { readonly source: 'explicit'; readonly positionKm: readonly [number, number, number]; readonly cameraToTarget: Quat;
+      readonly frame?: string; readonly correction?: 'NONE' | 'LT' | 'LT+S'; readonly targetEpochEt?: number; readonly derivation?: string };
+
+export interface ObservationImageProduct {
+  /** Image URL, relative to the catalog or absolute. Rows in detector order (line 0 first). */
+  readonly url: string;
+  /** Archive product ID: identity of the pixels, not of the acquisition. */
+  readonly productId?: string;
+  readonly camera: ObservationImageCamera;
+  readonly acquisition: ObservationAcquisitionGeometry;
+  /** `observed` for a recorded exposure unless stated; required otherwise. */
+  readonly provenance?: 'observed' | 'planned' | 'simulated';
+  /** Short credit or license line for the pixels. */
+  readonly credit?: string;
+  /**
+   * Project it when the scene loads, with this time display: `observation` (inside the record's
+   * window) or `always` (at any simulation time). Absent: listed, projected only on request.
+   */
+  readonly show?: 'observation' | 'always';
 }
 
 /** How the observed area is known. */
@@ -207,8 +261,69 @@ function parseGroups(
       ...(Array.isArray(geometryReferences) && geometryReferences.every(v => typeof v === 'string') ? { geometryReferences } : {}),
       ...(typeof o.primary === 'boolean' ? { primary: o.primary } : {}),
       ...(typeof o.shutterEnabled === 'boolean' ? { shutterEnabled: o.shutterEnabled } : {}),
+      ...(o.image === undefined ? {} : { image: parseImageProduct(o.image, `${at}.image`, parseTime) }),
     };
   });
+}
+
+const isNumbers = (v: unknown, n: number): v is number[] =>
+  Array.isArray(v) && v.length === n && v.every(x => typeof x === 'number' && Number.isFinite(x));
+const isUnitQuat = (v: unknown): v is [number, number, number, number] =>
+  isNumbers(v, 4) && Math.abs(Math.hypot(...v) - 1) < 1e-6;
+
+/** A group's declared image product; every field checked, nothing defaulted silently. */
+function parseImageProduct(raw: unknown, at: string, parseTime: ParseTime): ObservationImageProduct {
+  const o = raw as Record<string, unknown>;
+  if (!o || typeof o !== 'object') throw new ObservationError(`${at} must be an object`);
+  if (typeof o.url !== 'string' || !o.url) throw new ObservationError(`${at}.url is missing`);
+  const c = o.camera as Record<string, unknown> | undefined;
+  const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  if (!c || !positive(c.widthPx) || !positive(c.heightPx) || !isNumbers(c.focalLengthPx, 2) || !c.focalLengthPx.every(positive)
+    || !isNumbers(c.principalPointPx, 2) || typeof c.calibrationSource !== 'string' || !c.calibrationSource) {
+    throw new ObservationError(`${at}.camera needs widthPx, heightPx, focalLengthPx [fx, fy], principalPointPx [cx, cy] and calibrationSource`);
+  }
+  const a = o.acquisition as Record<string, unknown> | undefined;
+  let acquisition: ObservationAcquisitionGeometry;
+  if (a?.source === 'spice') {
+    if (typeof a.observer !== 'string' || typeof a.instrumentFrame !== 'string') throw new ObservationError(`${at}.acquisition (spice) needs observer and instrumentFrame`);
+    if (a.cameraToInstrument !== undefined && !isUnitQuat(a.cameraToInstrument)) throw new ObservationError(`${at}.acquisition.cameraToInstrument must be a unit [w, x, y, z]`);
+    if (a.abcorr !== undefined && a.abcorr !== 'NONE' && a.abcorr !== 'LT' && a.abcorr !== 'LT+S') throw new ObservationError(`${at}.acquisition.abcorr must be NONE, LT or LT+S`);
+    acquisition = { source: 'spice', observer: a.observer, instrumentFrame: a.instrumentFrame,
+      ...(a.cameraToInstrument ? { cameraToInstrument: a.cameraToInstrument as unknown as Quat } : {}),
+      ...(a.abcorr ? { abcorr: a.abcorr as 'NONE' | 'LT' | 'LT+S' } : {}) };
+  } else if (a?.source === 'mission-state') {
+    if (typeof a.observer !== 'string' || !isUnitQuat(a.cameraToObserver)) throw new ObservationError(`${at}.acquisition (mission-state) needs observer and a unit cameraToObserver [w, x, y, z]`);
+    acquisition = { source: 'mission-state', observer: a.observer, cameraToObserver: a.cameraToObserver as unknown as Quat };
+  } else if (a?.source === 'explicit') {
+    if (!isNumbers(a.positionKm, 3) || !isUnitQuat(a.cameraToTarget)) throw new ObservationError(`${at}.acquisition (explicit) needs positionKm [x, y, z] and a unit cameraToTarget [w, x, y, z]`);
+    if (a.frame !== undefined && (typeof a.frame !== 'string' || !a.frame)) throw new ObservationError(`${at}.acquisition.frame must name a body-fixed frame`);
+    if (a.correction !== undefined && a.correction !== 'NONE' && a.correction !== 'LT' && a.correction !== 'LT+S') throw new ObservationError(`${at}.acquisition.correction must be NONE, LT or LT+S`);
+    if (a.derivation !== undefined && (typeof a.derivation !== 'string' || !a.derivation)) throw new ObservationError(`${at}.acquisition.derivation must be a non-empty string`);
+    let targetEpochEt: number | undefined;
+    if (a.targetEpoch !== undefined) {
+      targetEpochEt = typeof a.targetEpoch === 'string' || typeof a.targetEpoch === 'number' ? parseTime(a.targetEpoch) : NaN;
+      if (!Number.isFinite(targetEpochEt)) throw new ObservationError(`${at}.acquisition.targetEpoch ${JSON.stringify(a.targetEpoch)} is not a readable time`);
+    }
+    acquisition = { source: 'explicit', positionKm: a.positionKm as unknown as [number, number, number], cameraToTarget: a.cameraToTarget as unknown as Quat,
+      ...(a.frame ? { frame: a.frame as string } : {}), ...(a.correction ? { correction: a.correction as 'NONE' | 'LT' | 'LT+S' } : {}),
+      ...(targetEpochEt !== undefined ? { targetEpochEt } : {}), ...(a.derivation ? { derivation: a.derivation as string } : {}) };
+  } else {
+    throw new ObservationError(`${at}.acquisition.source must be spice, mission-state or explicit`);
+  }
+  if (o.provenance !== undefined && o.provenance !== 'observed' && o.provenance !== 'planned' && o.provenance !== 'simulated') {
+    throw new ObservationError(`${at}.provenance must be observed, planned or simulated`);
+  }
+  if (o.show !== undefined && o.show !== 'observation' && o.show !== 'always') throw new ObservationError(`${at}.show must be observation or always`);
+  return {
+    url: o.url,
+    ...(o.show ? { show: o.show as 'observation' | 'always' } : {}),
+    ...(typeof o.productId === 'string' ? { productId: o.productId } : {}),
+    camera: { widthPx: c.widthPx as number, heightPx: c.heightPx as number, focalLengthPx: [c.focalLengthPx[0], c.focalLengthPx[1]],
+      principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]], calibrationSource: c.calibrationSource },
+    acquisition,
+    ...(o.provenance ? { provenance: o.provenance as 'observed' | 'planned' | 'simulated' } : {}),
+    ...(typeof o.credit === 'string' ? { credit: o.credit } : {}),
+  };
 }
 
 /**

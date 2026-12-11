@@ -19,8 +19,8 @@ export interface PhysicalSurfaceMetadata {
   frame: string;
   source: TerrainSourceMetadata;
   shape: { kind: 'globe'; datum: TerrainDatum } | { kind: 'mesh' };
-  /** Complete means the whole declared product is resident, not that it covers the whole body. */
-  coverage: 'complete-product' | 'partial-product';
+  /** Complete-ray certifies coverage only for the finite interval of this result. */
+  coverage: 'complete-product' | 'partial-product' | 'complete-ray';
 }
 export interface SurfaceAccuracy {
   /** Validated bound, not source uncertainty or a renderer screen-space error. Null = unknown. */

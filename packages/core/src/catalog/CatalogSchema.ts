@@ -157,7 +157,7 @@ const ROTATION_KEYS: Record<string, KeySet> = {
  *  Cesium renderer draws any geometry with `lat`/`lon` as a surface point. */
 const GEOMETRY_COMMON = [
   'type', 'radius', 'radii', 'emissive', 'castShadow', 'surfaceLock',
-  'lat', 'lon', 'alt', 'group',
+  'lat', 'lon', 'alt', 'group', 'surfaceBasemaps',
 ];
 
 /**
@@ -180,7 +180,7 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
   // A position with no physical extent (a ground station, a waypoint), drawn as its glyph.
   Point: keys('type', 'surfaceLock', 'group'),
   // `kernel` is Cosmographia's name for `source`; the loader renames it.
-  Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color'),
+  Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color', 'baseMap', 'baseMapDetails', 'solarShadows', 'deferLoad', 'visualProxy', 'refinement'),
   // `color` is the fallback colour of Dsk entries.
   TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color'),
 };
@@ -592,6 +592,7 @@ export function validateCatalog(json: unknown, options: CatalogValidationOptions
     const node = `${type} geometry of ${owner}`;
     checkKeys(spec, allowed, path, node, `geometry:${type}`);
     checkNested(spec, own(GEOMETRY_NESTED, type) ?? {}, path, node, `geometry:${type}`);
+    if (type === 'Globe') checkNightImagery(spec, path, node);
     if (type === 'TimeSwitched' && Array.isArray(spec.sequence)) {
       spec.sequence.forEach((entry, i) => {
         if (!isObject(entry)) return;
@@ -623,6 +624,35 @@ export function validateCatalog(json: unknown, options: CatalogValidationOptions
         }
         checkKeys(g, allowedHere, geometryPath, `${entryType} ${entryNode}`, `geometry:${entryType}`);
       });
+    }
+  };
+
+  /**
+   * `illumination: "night"` is emitted light added over the layers beneath it.
+   * At the bottom of a stack, or on terrain's own texture, there is nothing
+   * beneath, and the renderer refuses the surface; as acquisition lighting
+   * (`temporal.illumination`) it means nothing. Reported here so the author
+   * sees it before the surface fails to load.
+   */
+  const checkNightImagery = (globe: Json, path: string, node: string) => {
+    const night = (p: string, key: string, message: string) => out.push({ path: `${p}.${key}`, node, key, message });
+    const stack = (list: unknown, p: string) => {
+      if (!Array.isArray(list)) return;
+      if (isObject(list[0]) && list[0].illumination === 'night') {
+        night(`${p}[0]`, 'illumination', `"illumination": "night" on the base imagery layer of ${node} (${p}[0]) is refused: emitted light is drawn over the layers beneath it, and a base has none. Put a day base map first and the night layer above it.`);
+      }
+      list.forEach((layer, i) => {
+        if (isObject(layer) && isObject(layer.temporal) && layer.temporal.illumination === 'night') {
+          night(`${p}[${i}].temporal`, 'illumination', `"temporal.illumination": "night" on ${node} (${p}[${i}]) is not an acquisition lighting; declare "illumination": "night" on the layer itself.`);
+        }
+      });
+    };
+    stack(globe.imagery, `${path}.imagery`);
+    if (isObject(globe.terrain)) {
+      stack(globe.terrain.imagery, `${path}.terrain.imagery`);
+      if (globe.terrain.illumination === 'night') {
+        night(`${path}.terrain`, 'illumination', `"illumination": "night" on the terrain of ${node} (${path}.terrain) is refused: emitted light is drawn over a surface, so declare it on an imagery overlay.`);
+      }
     }
   };
 

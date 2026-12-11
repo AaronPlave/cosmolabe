@@ -121,6 +121,19 @@ export async function verifyBuild({
     // Every cube loader rejects on status, so a 404 body (r2.dev serves an HTML page) is harmless.
     const missing = await get(`__missing__/0/0/0.${encoding}`, withOrigin);
     if (missing.status !== 404) bad(`missing tile returned HTTP ${missing.status}, expected 404`);
+  } else if (manifest.kind === 'irregular-surface') {
+    for (const entry of manifest.sampleFiles) {
+      const res = await get(entry.path, withOrigin);
+      if (res.status !== 200) { bad(`${entry.path}: HTTP ${res.status}`); continue; }
+      checkCors(res, entry.path);
+      if (!/immutable/.test(res.headers.get('cache-control') ?? '')) bad(`${entry.path}: cache header is not immutable`);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length !== entry.size || createHash('sha256').update(bytes).digest('hex') !== entry.sha256) {
+        bad(`${entry.path}: published digest mismatch`);
+      }
+    }
+    const missing = await get('__missing__.glb', withOrigin);
+    if (missing.status !== 404) bad(`missing mesh tile returned HTTP ${missing.status}, expected 404`);
   } else if (manifest.kind === 'kernels') {
     await mapLimit(manifest.files, concurrency, async (f) => {
       const key = f.filename;

@@ -1,0 +1,1106 @@
+{
+  "name": "Bennu observation images",
+  "description": "Observation images draped on Bennu's streamed OLA v21 surface (#150). Bennu, its DSK, streamed tiles and imagery come from the normal Solar System definition. 'OCAMS PolyCam → Bennu' holds three real, calibrated, overlapping Detailed Survey frames of Benben Saxum (2019-03-21) with reconstructed poses; 'Simulated camera → Bennu' is a deterministic checkerboard used as a registration regression, not a real image.",
+  "version": "1.0",
+  "require": [
+    "base/near-earth-asteroids.json"
+  ],
+  "defaultTime": "2019-03-21T19:27:34Z",
+  "items": [
+    {
+      "name": "OCAMS PolyCam → Bennu",
+      "startTime": "2019-03-21T19:20:00Z",
+      "endTime": "2019-03-21T19:35:00Z",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "coverage": {
+          "kind": "footprint",
+          "polygonLonLat": [
+            [
+              [
+                141.70913,
+                -39.83045
+              ],
+              [
+                142.54215,
+                -43.47066
+              ],
+              [
+                142.82265,
+                -45.00785
+              ],
+              [
+                143.04429,
+                -46.30723
+              ],
+              [
+                143.1504,
+                -47.20184
+              ],
+              [
+                143.20273,
+                -47.9073
+              ],
+              [
+                143.51829,
+                -49.42146
+              ],
+              [
+                143.87155,
+                -50.98575
+              ],
+              [
+                144.086,
+                -52.09722
+              ],
+              [
+                144.48781,
+                -53.68142
+              ],
+              [
+                145.33379,
+                -56.27387
+              ],
+              [
+                145.88381,
+                -57.97012
+              ],
+              [
+                146.35458,
+                -59.39072
+              ],
+              [
+                146.44429,
+                -59.97701
+              ],
+              [
+                146.55125,
+                -60.57984
+              ],
+              [
+                146.87776,
+                -61.58792
+              ],
+              [
+                147.36235,
+                -62.83084
+              ],
+              [
+                145.505,
+                -62.61744
+              ],
+              [
+                143.74043,
+                -62.52508
+              ],
+              [
+                142.05957,
+                -62.61607
+              ],
+              [
+                140.39416,
+                -62.78789
+              ],
+              [
+                138.74534,
+                -63.13743
+              ],
+              [
+                137.31976,
+                -65.39804
+              ],
+              [
+                135.3911,
+                -65.22528
+              ],
+              [
+                133.49786,
+                -64.84738
+              ],
+              [
+                131.65955,
+                -64.53914
+              ],
+              [
+                129.82263,
+                -64.48458
+              ],
+              [
+                127.96051,
+                -64.54415
+              ],
+              [
+                126.01544,
+                -64.79513
+              ],
+              [
+                124.14263,
+                -64.76503
+              ],
+              [
+                122.34398,
+                -64.5832
+              ],
+              [
+                120.43867,
+                -64.60918
+              ],
+              [
+                118.57325,
+                -64.55084
+              ],
+              [
+                119.54571,
+                -62.70463
+              ],
+              [
+                120.77698,
+                -60.15633
+              ],
+              [
+                121.22157,
+                -58.88319
+              ],
+              [
+                122.07011,
+                -56.64879
+              ],
+              [
+                125.26345,
+                -47.27551
+              ],
+              [
+                125.50926,
+                -45.93084
+              ],
+              [
+                125.55685,
+                -45.2613
+              ],
+              [
+                125.74427,
+                -44.07628
+              ],
+              [
+                125.7928,
+                -43.37959
+              ],
+              [
+                125.81646,
+                -42.76452
+              ],
+              [
+                125.85406,
+                -42.08554
+              ],
+              [
+                125.94579,
+                -41.19916
+              ],
+              [
+                125.8597,
+                -40.96284
+              ],
+              [
+                125.77117,
+                -40.72507
+              ],
+              [
+                125.673,
+                -40.50466
+              ],
+              [
+                125.57249,
+                -40.27738
+              ],
+              [
+                126.5493,
+                -40.45497
+              ],
+              [
+                127.51781,
+                -40.71821
+              ],
+              [
+                128.59673,
+                -40.46036
+              ],
+              [
+                129.6516,
+                -40.23428
+              ],
+              [
+                130.66771,
+                -40.20916
+              ],
+              [
+                131.6354,
+                -40.77992
+              ],
+              [
+                132.66402,
+                -40.82379
+              ],
+              [
+                133.69317,
+                -41.10447
+              ],
+              [
+                134.74355,
+                -41.4573
+              ],
+              [
+                135.80115,
+                -41.51859
+              ],
+              [
+                136.86124,
+                -41.5553
+              ],
+              [
+                137.91699,
+                -41.53274
+              ],
+              [
+                138.93678,
+                -41.29617
+              ],
+              [
+                139.82206,
+                -40.45407
+              ],
+              [
+                140.76767,
+                -40.10987
+              ]
+            ],
+            [
+              [
+                136.69206,
+                -40.64679
+              ],
+              [
+                136.85623,
+                -41.84251
+              ],
+              [
+                137.00997,
+                -42.98011
+              ],
+              [
+                137.22867,
+                -44.32453
+              ],
+              [
+                137.42222,
+                -45.55161
+              ],
+              [
+                137.62,
+                -46.76431
+              ],
+              [
+                137.85255,
+                -48.05895
+              ],
+              [
+                138.00101,
+                -49.05387
+              ],
+              [
+                138.10339,
+                -49.88414
+              ],
+              [
+                138.62574,
+                -51.93316
+              ],
+              [
+                138.89445,
+                -53.17014
+              ],
+              [
+                139.22283,
+                -54.5196
+              ],
+              [
+                140.25302,
+                -57.48589
+              ],
+              [
+                141.05093,
+                -59.62782
+              ],
+              [
+                141.60938,
+                -61.12019
+              ],
+              [
+                141.72412,
+                -61.7166
+              ],
+              [
+                141.79782,
+                -62.2227
+              ],
+              [
+                140.15839,
+                -62.40858
+              ],
+              [
+                138.56365,
+                -62.74221
+              ],
+              [
+                137.11409,
+                -63.58928
+              ],
+              [
+                135.35432,
+                -63.75205
+              ],
+              [
+                133.44872,
+                -63.30506
+              ],
+              [
+                131.62811,
+                -62.93804
+              ],
+              [
+                129.89061,
+                -63.06754
+              ],
+              [
+                128.14054,
+                -62.94891
+              ],
+              [
+                126.37438,
+                -63.17633
+              ],
+              [
+                124.61593,
+                -63.14881
+              ],
+              [
+                122.80833,
+                -63.32224
+              ],
+              [
+                121.08823,
+                -63.12796
+              ],
+              [
+                119.39463,
+                -62.92225
+              ],
+              [
+                117.76748,
+                -62.61987
+              ],
+              [
+                116.26818,
+                -62.13605
+              ],
+              [
+                114.88933,
+                -61.53437
+              ],
+              [
+                115.61998,
+                -59.80035
+              ],
+              [
+                116.20028,
+                -58.22949
+              ],
+              [
+                116.90781,
+                -56.25517
+              ],
+              [
+                117.28684,
+                -54.91869
+              ],
+              [
+                117.79473,
+                -53.18616
+              ],
+              [
+                118.3639,
+                -51.17538
+              ],
+              [
+                118.54527,
+                -50.16582
+              ],
+              [
+                120.2417,
+                -44.2256
+              ],
+              [
+                120.32675,
+                -43.39736
+              ],
+              [
+                120.25623,
+                -43.1154
+              ],
+              [
+                120.15154,
+                -42.94198
+              ],
+              [
+                120.04955,
+                -42.74471
+              ],
+              [
+                119.98463,
+                -42.4056
+              ],
+              [
+                119.97049,
+                -41.88037
+              ],
+              [
+                120.00767,
+                -41.16837
+              ],
+              [
+                120.05919,
+                -40.39621
+              ],
+              [
+                121.13617,
+                -40.25378
+              ],
+              [
+                122.26843,
+                -39.79874
+              ],
+              [
+                123.36648,
+                -39.33791
+              ],
+              [
+                124.32774,
+                -39.60572
+              ],
+              [
+                125.30011,
+                -39.91625
+              ],
+              [
+                126.33191,
+                -39.72573
+              ],
+              [
+                127.34722,
+                -39.58112
+              ],
+              [
+                128.35238,
+                -39.52683
+              ],
+              [
+                129.35788,
+                -39.60801
+              ],
+              [
+                130.35964,
+                -39.5556
+              ],
+              [
+                131.38002,
+                -39.72214
+              ],
+              [
+                132.42709,
+                -40.01144
+              ],
+              [
+                133.45941,
+                -40.07833
+              ],
+              [
+                134.55764,
+                -40.44976
+              ],
+              [
+                135.63917,
+                -40.62872
+              ]
+            ],
+            [
+              [
+                134.09145,
+                -41.62975
+              ],
+              [
+                134.00295,
+                -41.88289
+              ],
+              [
+                133.91634,
+                -42.1286
+              ],
+              [
+                133.81716,
+                -42.31245
+              ],
+              [
+                133.7245,
+                -42.50638
+              ],
+              [
+                133.66906,
+                -42.83081
+              ],
+              [
+                133.78357,
+                -43.80085
+              ],
+              [
+                135.20295,
+                -49.26388
+              ],
+              [
+                135.6505,
+                -51.13282
+              ],
+              [
+                136.15187,
+                -53.05422
+              ],
+              [
+                136.61822,
+                -54.76815
+              ],
+              [
+                137.20465,
+                -56.67142
+              ],
+              [
+                137.60495,
+                -58.02506
+              ],
+              [
+                139.12452,
+                -61.51609
+              ],
+              [
+                139.29732,
+                -62.2063
+              ],
+              [
+                139.37221,
+                -62.70452
+              ],
+              [
+                139.53558,
+                -63.34169
+              ],
+              [
+                138.99566,
+                -65.58952
+              ],
+              [
+                137.33026,
+                -66.16149
+              ],
+              [
+                135.3813,
+                -66.28727
+              ],
+              [
+                133.04343,
+                -65.28734
+              ],
+              [
+                131.13067,
+                -65.26047
+              ],
+              [
+                129.17271,
+                -64.85176
+              ],
+              [
+                127.30835,
+                -64.7972
+              ],
+              [
+                125.44338,
+                -65.21826
+              ],
+              [
+                123.56157,
+                -65.13362
+              ],
+              [
+                121.71309,
+                -64.93604
+              ],
+              [
+                119.81822,
+                -65.01277
+              ],
+              [
+                117.96957,
+                -64.90736
+              ],
+              [
+                116.14776,
+                -64.76264
+              ],
+              [
+                114.53552,
+                -64.23609
+              ],
+              [
+                112.85148,
+                -63.95146
+              ],
+              [
+                111.3733,
+                -63.39444
+              ],
+              [
+                112.32179,
+                -61.44468
+              ],
+              [
+                112.90634,
+                -59.97908
+              ],
+              [
+                113.74915,
+                -57.86417
+              ],
+              [
+                114.32661,
+                -56.15125
+              ],
+              [
+                114.79877,
+                -54.57684
+              ],
+              [
+                115.19815,
+                -53.10086
+              ],
+              [
+                115.44709,
+                -51.96353
+              ],
+              [
+                115.73222,
+                -50.68358
+              ],
+              [
+                116.02646,
+                -49.33455
+              ],
+              [
+                116.50512,
+                -47.36834
+              ],
+              [
+                116.64033,
+                -46.41373
+              ],
+              [
+                116.69139,
+                -45.71134
+              ],
+              [
+                117.03246,
+                -44.04487
+              ],
+              [
+                117.30658,
+                -42.55406
+              ],
+              [
+                117.32321,
+                -41.92545
+              ],
+              [
+                117.31011,
+                -41.38882
+              ],
+              [
+                118.39383,
+                -41.25821
+              ],
+              [
+                119.40891,
+                -41.38857
+              ],
+              [
+                120.49409,
+                -41.17779
+              ],
+              [
+                121.50568,
+                -41.35211
+              ],
+              [
+                122.62732,
+                -40.65041
+              ],
+              [
+                123.6802,
+                -40.17667
+              ],
+              [
+                124.68907,
+                -39.9845
+              ],
+              [
+                125.67989,
+                -40.39886
+              ],
+              [
+                126.6908,
+                -40.53044
+              ],
+              [
+                127.72139,
+                -40.84209
+              ],
+              [
+                128.7367,
+                -40.75432
+              ],
+              [
+                129.72443,
+                -40.48959
+              ],
+              [
+                130.80486,
+                -40.90697
+              ],
+              [
+                131.88218,
+                -41.15239
+              ],
+              [
+                132.89367,
+                -41.03414
+              ]
+            ]
+          ]
+        },
+        "groups": [
+          {
+            "startTime": "2019-03-21T19:23:44.953Z",
+            "endTime": "2019-03-21T19:23:46.953Z",
+            "recordId": "orx-polycam-20190321t192345s952",
+            "exposureTime": 606468295.138612,
+            "image": {
+              "url": "observations/20190321T192345S952.jpg",
+              "productId": "20190321T192345S952_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468295.1385996,
+                "positionKm": [
+                  -2.579768222,
+                  2.674310807,
+                  0.193180332
+                ],
+                "cameraToTarget": [
+                  0.616439799185,
+                  0.290005357346,
+                  0.683551238069,
+                  -0.262023990554
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:23:45.953Z (ET 606468295.138612)"
+              },
+              "provenance": "observed",
+              "show": "always",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192345S952_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          },
+          {
+            "startTime": "2019-03-21T19:27:33.091Z",
+            "endTime": "2019-03-21T19:27:35.091Z",
+            "recordId": "orx-polycam-20190321t192734s090",
+            "exposureTime": 606468523.276612,
+            "image": {
+              "url": "observations/20190321T192734S090.jpg",
+              "productId": "20190321T192734S090_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468523.2765996,
+                "positionKm": [
+                  -2.321483599,
+                  2.901971114,
+                  0.182715092
+                ],
+                "cameraToTarget": [
+                  0.604896985463,
+                  0.320940581007,
+                  0.668246691871,
+                  -0.290763029363
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:27:34.091Z (ET 606468523.276612)"
+              },
+              "provenance": "observed",
+              "show": "always",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192734S090_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          },
+          {
+            "startTime": "2019-03-21T19:29:28.813Z",
+            "endTime": "2019-03-21T19:29:30.813Z",
+            "recordId": "orx-polycam-20190321t192929s812",
+            "exposureTime": 606468638.998613,
+            "image": {
+              "url": "observations/20190321T192929S812.jpg",
+              "productId": "20190321T192929S812_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468638.9986006,
+                "positionKm": [
+                  -2.182674892,
+                  3.00805881,
+                  0.177404701
+                ],
+                "cameraToTarget": [
+                  0.598040827471,
+                  0.336508321896,
+                  0.6603802237,
+                  -0.304970946352
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:29:29.813Z (ET 606468638.998613)"
+              },
+              "provenance": "observed",
+              "show": "always",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192929S812_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          }
+        ],
+        "footprintOpacity": 0
+      }
+    },
+    {
+      "name": "Simulated camera → Bennu",
+      "startTime": "2019-03-21T17:30:00Z",
+      "endTime": "2019-03-21T18:30:00Z",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "coverage": {
+          "kind": "disk",
+          "subObsLatLon": [
+            0,
+            0
+          ],
+          "distanceKm": 0.8
+        },
+        "groups": [
+          {
+            "startTime": "2019-03-21T17:59:00Z",
+            "endTime": "2019-03-21T18:01:00Z",
+            "recordId": "sim-bennu-checker",
+            "image": {
+              "url": "observations/phoebe-simulated-checker.png",
+              "productId": "bennu-simulated-checker",
+              "camera": {
+                "widthPx": 512,
+                "heightPx": 512,
+                "focalLengthPx": [
+                  700,
+                  700
+                ],
+                "principalPointPx": [
+                  256,
+                  256
+                ],
+                "calibrationSource": "synthetic pinhole (test fixture)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "positionKm": [
+                  0.8,
+                  0,
+                  0
+                ],
+                "cameraToTarget": [
+                  0.5,
+                  -0.5,
+                  -0.5,
+                  0.5
+                ]
+              },
+              "provenance": "simulated",
+              "credit": "Synthetic 64 px checkerboard (test fixture)"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Benben Saxum: three PolyCam frames",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.2701,
+        0.3297,
+        -0.1467
+      ],
+      "target": [
+        -0.1054,
+        0.1302,
+        -0.1728
+      ],
+      "up": [
+        -0.7807,
+        -0.6249,
+        0.0003
+      ],
+      "fov": 40,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Benben Saxum: close-up at image resolution",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.1751,
+        0.2146,
+        -0.1618
+      ],
+      "target": [
+        -0.1054,
+        0.1302,
+        -0.1728
+      ],
+      "up": [
+        -0.7807,
+        -0.6249,
+        0.0003
+      ],
+      "fov": 45,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Benben Saxum: oblique surface view",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.1733,
+        0.1212,
+        -0.1931
+      ],
+      "target": [
+        -0.1106,
+        0.1388,
+        -0.1689
+      ],
+      "up": [
+        -0.4514,
+        0.5664,
+        -0.6895
+      ],
+      "fov": 50,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Bennu: whole body",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.6864,
+        0.8578,
+        0.0543
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        0,
+        1
+      ],
+      "fov": 40,
+      "time": "2019-03-21T19:27:34Z"
+    }
+  ],
+  "defaultViewpoint": "Benben Saxum: three PolyCam frames"
+}

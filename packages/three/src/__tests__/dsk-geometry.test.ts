@@ -76,6 +76,51 @@ describe('BodyMesh.loadDsk', () => {
     expect(dskShapeProviderOf(undefined)).toBeNull();
   });
 
+  it('backs off and recovers a deferred physical DSK while it remains in view', async () => {
+    const fetchDsk = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(fixture('dsk-two-segments.bds') as BodyInit));
+    vi.stubGlobal('fetch', fetchDsk);
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const body = new BodyMesh(new Body({ name: 'Shape', trajectory: fixedPoint,
+      geometryType: 'Dsk', geometryData: { source: 'shape.bds' } }));
+    body.deferDsk('shape.bds', 'shape.bds', spice);
+    const ray = { origin: { xKm: 0.1, yKm: 0.1, zKm: 2 }, direction: [0, 0, -1] as const, nearKm: 0, farKm: 4 };
+    const options = { maxMeshErrorKm: 1e-6 };
+    body.updateDeferredDsk(true, 40, 1000);
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringContaining('HTTP 503')));
+    expect(body.intersectDskRay(ray, options)).toMatchObject({ kind: 'unavailable', reason: 'not-resident' });
+    body.updateDeferredDsk(true, 40, 1499);
+    expect(fetchDsk).toHaveBeenCalledTimes(1);
+    body.updateDeferredDsk(true, 40, 1500);
+    body.updateDeferredDsk(true, 40, 1510);
+    await vi.waitFor(() => expect(body.intersectDskRay(ray, options)).toMatchObject({ kind: 'hit' }));
+    expect(fetchDsk).toHaveBeenCalledTimes(2);
+    body.dispose();
+  });
+
+  it('answers bounded body-fixed rays from the source plates even when their display material is hidden', async () => {
+    serve(fixture('dsk-two-segments.bds'));
+    const bm = new BodyMesh(new Body({ name: 'Shape', trajectory: fixedPoint,
+      geometryType: 'Dsk', geometryData: { source: 'fixture/dsk-two-segments.bds' } }));
+    const ray = { origin: { xKm: 0.1, yKm: 0.1, zKm: 2 }, direction: [0, 0, -2] as const, nearKm: 0, farKm: 4 };
+    const options = { maxMeshErrorKm: 1e-6 };
+    expect(bm.intersectDskRay(ray, options)).toMatchObject({ kind: 'unavailable', reason: 'not-resident' });
+    await bm.loadDsk('dsk-two-segments.bds', 1, spice);
+    const mesh = bm.getDskMeshes()[0] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+    mesh.material.visible = false;
+    const entry = bm.intersectDskRay(ray, options);
+    expect(entry).toMatchObject({ kind: 'hit', detail: 'sufficient',
+      metadata: { source: { version: 'dsk-two-segments.bds' }, coverage: 'complete-product' } });
+    if (entry?.kind !== 'hit') throw new Error('Expected the entry facet');
+    expect(entry.distanceKm).toBeCloseTo(1.2);
+    const exit = bm.intersectDskRay({ ...ray, nearKm: entry.distanceKm + 1e-5 }, options);
+    expect(exit).toMatchObject({ kind: 'hit', normal: [0, 0, -1], distanceKm: 2 });
+    expect(bm.intersectDskRay({ ...ray, nearKm: 0.1, farKm: 1 }, options)).toMatchObject({ kind: 'miss' });
+    bm.dispose();
+  });
+
   it('replaces the placeholder with the shape at true size, ignoring size and meshRotation', async () => {
     serve(fixture('mu69_lopoly.bds'));
     const body = new Body({

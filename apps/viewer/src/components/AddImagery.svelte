@@ -166,6 +166,7 @@
       resolution(product),
       coverageLabel(productExtent(product).bounds),
       product.details?.category ? categoryLabels[product.details.category] : product.details?.productType,
+      product.illumination === 'night' ? 'Night lights' : '',
     ].filter(Boolean).join(' · ');
   }
 
@@ -785,6 +786,9 @@
           {#if selected.details?.instrument}<dt>Instrument</dt><dd>{selected.details.instrument}</dd>{/if}
           <dt>Coverage</dt><dd title="Advertised bounds can include areas with no source pixels.">{coverageLabel(advertisedCoverage ?? null)}{advertisedCoverage && !sourceCoverage?.global ? ` · ${formatBounds(advertisedCoverage)}` : ''}</dd>
           {#if resolution(selected)}<dt>Resolution</dt><dd>{resolution(selected)}</dd>{/if}
+          {#if selected.illumination === 'night'}
+            <dt>Lighting</dt><dd>Emitted light (night lights): added over the layers beneath on the night side only, fading in across the terminator. Covers nothing on the day side.</dd>
+          {/if}
         </dl>
         {#if advertisedCoverage && sourceCoverage?.localized}
           <div>

@@ -58,14 +58,15 @@ import {
   formatBytes,
 } from './viewer-state.svelte';
 import { createViewerControl } from './viewer-control';
+import { showDeclaredObservationImages } from './observation-projection-control';
 import { absolutizeCatalogAssets, catalogsUseDsk } from './catalog-assets';
 import { textKernelFrameNames } from './geometry-frames';
 import { stopHero, resizeHero } from './hero';
 import { prepareGeographicCatalogs, type PreparedGeographicCatalog } from './geographic-loading';
 import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './local-files';
 import { workspace } from './workspace.svelte';
-import { installMissionPlugins, type MissionPluginRegistration } from '@cosmolabe/three';
-import { installBuiltInMissionPlugins } from './mission-plugins';
+import type { MissionPluginRegistration } from '@cosmolabe/three';
+import { installScenePlugins } from './mission-plugins';
 import { KernelStreaming, fetchManifest, readStreamingConfig } from './kernel-streaming';
 
 /**
@@ -782,9 +783,8 @@ function initScene(
   renderer.use(new ScreenshotPlugin());
   renderer.use(new VideoRecordPlugin());
   renderer.use(new OrbitalInfoPlugin());
-  // Trusted built-in mission plugins that apply to this scene (host-owned; see mission-plugins.ts).
-  installBuiltInMissionPlugins(renderer, universe);
-  if (hooks.rendererPlugins) installMissionPlugins(renderer, universe, hooks.rendererPlugins);
+  // Trusted built-in mission plugins, then the host's, that apply to this scene (see mission-plugins.ts).
+  installScenePlugins(renderer, universe, hooks.rendererPlugins);
 
   // Double-click a body → select it and fly there: the
   // same "go to this body" the body browser and the palette mean, through the
@@ -809,6 +809,8 @@ function initScene(
   // own `time` or at the current time, through core's `resolveViewpoint`.
   renderer.addCatalogViewpoints();
   renderer.cameraController.saveViewpoint('Default');
+  // Declared observation images marked `show` (#150).
+  showDeclaredObservationImages();
 
   // Apply default viewpoint. Also seeks the clock if that viewpoint declares a
   // `time`, which is why `catalogEt` below is read after this and not before.

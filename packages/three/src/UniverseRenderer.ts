@@ -22,6 +22,14 @@ import {
   catalogTimeParser,
   catalogObjectRole,
   observationFromSensorActive,
+  observationExposure,
+  observationShutterEt,
+  observationRecordWindow,
+  resolveObservationImageProjection,
+  observationProjectionId,
+  type AcquisitionProvenance,
+  type ObservationAcquisitionGeometry,
+  type PinholeCamera,
   type Observation,
   type Universe,
   type Body,
@@ -35,7 +43,8 @@ import {
   isSupportedGeodeticDatum,
   etToDate,
 } from '@cosmolabe/core';
-import { BodyMesh } from './BodyMesh.js';
+import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
+import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
@@ -60,6 +69,7 @@ import type { FovBoundaryShape } from './surface/FovClipper.js';
 import { SensorFovClipping } from './SensorFovClipping.js';
 import { InstrumentView, type InstrumentViewOptions } from './InstrumentView.js';
 import { dskShapeProviderOf } from './DskShapeProvider.js';
+import type { DskVisualTilesConfig } from './DskVisualTiles.js';
 import { instrumentFovProviderOf, FOV_MAX_BOUNDS } from './InstrumentFovProvider.js';
 import { EventMarkers, eventAnchorOpacityAtSphere, eventMarkerColor, pickEventMarkerGroups } from './EventMarkers.js';
 import { EventCallout, type CalloutObstacles, type ScreenRect } from './EventCallout.js';
@@ -82,6 +92,7 @@ import type { TerrainDebugMode } from './TerrainManager.js';
 import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
+import { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
 import type { RendererPlugin } from './plugins/RendererPlugin.js';
 import type { RendererContext } from './plugins/RendererContext.js';
@@ -91,6 +102,8 @@ import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js'
 import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
 import { GeographicVectorLayer, sameGeographicFeature } from './geographic/GeographicVectorLayer.js';
+import { ObservationProjectionLayer, type ObservationProjectionStatus } from './surface/ObservationProjectionLayer.js';
+import type { ProjectionImageSource } from './surface/ProjectionResidency.js';
 import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
 import type { PlaceAnchor } from './geographic/PlaceSurface.js';
@@ -137,7 +150,9 @@ export interface SurfacePickResult {
 
 export type PhysicalPickSummary =
   | { kind: 'hit'; detail: 'sufficient' | 'coarse'; tileId?: string; bodyFixedKm: readonly [number, number, number];
-      normal: readonly [number, number, number]; renderedOffsetKm: number; sourceVersion?: string }
+      normal: readonly [number, number, number]; renderedOffsetKm: number | null; sourceVersion?: string;
+      /** For DSKs, this bound measures Float32 rounding of the named source plates. */
+      dskAccuracy?: { representationErrorKm: number | null; sourceUncertaintyKm: number | null } }
   | { kind: 'miss' | 'unavailable'; reason?: string };
 
 export interface UniverseRendererOptions {
@@ -247,6 +262,26 @@ export function selectEventTrajectoryBody(candidates: readonly Body[], primary?:
     if (b.name === primary) return 1;
     return 0;
   })[0];
+}
+
+/** `UniverseRenderer.projectObservationImage`: a record's exposure, plus anything its data does not declare. */
+export interface ObservationImageProjectionRequest {
+  readonly observation: string;
+  readonly recordId: string;
+  /** Default: the exposure's declared image URL. */
+  readonly image?: ProjectionImageSource;
+  /** Default: the declared calibrated camera. */
+  readonly camera?: PinholeCamera;
+  /** Default: the declared acquisition geometry. */
+  readonly acquisition?: ObservationAcquisitionGeometry;
+  readonly productId?: string;
+  /** Default: the declared provenance, else `observed` for a recorded exposure; required otherwise. */
+  readonly provenance?: AcquisitionProvenance;
+  readonly visible?: boolean;
+  readonly opacity?: number;
+  readonly pinned?: boolean;
+  /** Default: the exposure record's own window (its group). `null`: always (no window). */
+  readonly display?: { startEt?: number; endEt?: number } | null;
 }
 
 /**
@@ -368,6 +403,8 @@ export class UniverseRenderer {
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
   readonly surfaceRasters: SouthPolarRasterLayer;
+  /** Acquisition-time observation images projected onto physical surfaces (#150). Instance-bound public API. */
+  readonly observationProjections: ObservationProjectionLayer;
   readonly placeNames: PlaceNames;
   private hoveredGeographicFeature: GeographicFeatureRef | null = null;
   private lastGeographicHoverMs = -Infinity;
@@ -381,6 +418,8 @@ export class UniverseRenderer {
   private readonly minBodyPixels: number;
   private readonly modelSurfaceDepth = new ModelSurfaceDepth();
   private readonly overlaySurfaceDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false });
+  /** Depth-only stand-in for objects on SURFACE_TILE_HOLDOUT_LAYER in the tile pass. */
+  private readonly surfaceTileHoldoutMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, side: THREE.DoubleSide });
   private readonly siteForegroundDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false, clipAtDistance: true });
   private readonly bodyMeshes = new Map<string, BodyMesh>();
   readonly runtimeImagery = new RuntimeImagery(body => this.getBodyMesh(body)?.runtimeImageryTarget);
@@ -488,6 +527,9 @@ export class UniverseRenderer {
   /** BVH line of sight for overlays (`projectGeographicPositions` with `occlusion`). */
   private readonly overlayOcclusion = new ContourOcclusion();
   private readonly entityOcclusion = new EntityOcclusion(body => this.drawnSurfaceMeshes(body));
+  private readonly dskFrustum = new THREE.Frustum();
+  private readonly dskViewProjection = new THREE.Matrix4();
+  private readonly dskBounds = new THREE.Sphere();
   private readonly _pinOcclusion = {
     point: null as SurfacePoint | null,
     view: new THREE.Matrix4(),
@@ -697,6 +739,7 @@ export class UniverseRenderer {
     );
     this.spatialRelationships.attach(this.spatialScene);
     this.surfaceRasters = new SouthPolarRasterLayer(universe, this.scaleFactor);
+    this.observationProjections = new ObservationProjectionLayer(this.scaleFactor, { sameFrame: (a, b) => universe.frames.sameFrame(a, b) });
     this.geographicVectors = new GeographicVectorLayer(universe, this.scaleFactor, (feature) => this.events.emit('geographic:select', feature));
     this.placeNames = new PlaceNames(universe, this.labelContainer);
     this.geographicStatus = document.createElement('div');
@@ -849,10 +892,24 @@ export class UniverseRenderer {
     return this._initialAssetsSummary;
   }
 
+  /**
+   * Install a plugin for this scene. If its setup throws, it is removed and
+   * disposed (so whatever it added before failing is released) and the error
+   * is rethrown; the renderer is left as it was.
+   */
   use(plugin: RendererPlugin): void {
     this.plugins.push(plugin);
-    this.universe.use(plugin);
-    plugin.onSceneSetup?.(this._ctx);
+    try {
+      this.universe.use(plugin);
+      plugin.onSceneSetup?.(this._ctx);
+    } catch (error) {
+      this.plugins.splice(this.plugins.indexOf(plugin), 1);
+      this.universe.unuse(plugin);
+      try { plugin.dispose?.(); } catch (disposeError) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose after a failed setup:`, disposeError);
+      }
+      throw error;
+    }
   }
 
   /** Get all registered plugins (read-only). */
@@ -877,6 +934,63 @@ export class UniverseRenderer {
   get hasObservations(): boolean {
     return this._sensorObservations.size > 0 ||
       [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
+  }
+
+  /** The observation (#28) record an `Observations` item or a sensor's active windows draw. */
+  getObservation(name: string): Observation | null {
+    const visual = this._customVisuals.get(name) ?? this._sensorObservations.get(name);
+    return visual ? this._observations.observation(visual) : null;
+  }
+
+  /**
+   * Project one exposure of an observation record (#28) at its acquisition-time pose (#150).
+   * Identity, target, shutter epoch and default display window come from the record; the image,
+   * calibrated camera and acquisition geometry come from the exposure's declared `image` product
+   * unless the request supplies them. The geometry is one of SPICE (observer + instrument frame),
+   * MissionState (observer entity + camera mounting) or an explicit resolved pose — no kernels or
+   * synthetic spacecraft are needed for the latter two. Throws when the geometry cannot be resolved.
+   */
+  projectObservationImage(request: ObservationImageProjectionRequest): ObservationProjectionStatus {
+    const observation = this.getObservation(request.observation);
+    if (!observation) throw new Error(`No observation "${request.observation}" in the scene`);
+    const group = observationExposure(observation, request.recordId);
+    const declared = group.image;
+    const image: ProjectionImageSource | undefined = request.image
+      ?? (declared ? { kind: 'url', url: this.resolveObservationImageUrl(declared.url) } : undefined);
+    if (!image) throw new Error(`Exposure ${request.recordId} of "${observation.name}" declares no image product; supply its image`);
+    const frame = this.bodyMeshes.get(observation.target)?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
+    if (!frame) throw new Error(`No body-fixed frame for ${observation.target}`);
+    const projection = resolveObservationImageProjection({
+      observation, recordId: request.recordId, frame, camera: request.camera, acquisition: request.acquisition,
+      productId: request.productId, provenance: request.provenance,
+    }, { spice: this.universe.spiceInstance, universe: this.universe });
+    return this.observationProjections.replace({
+      projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
+      display: request.display === null ? undefined : request.display ?? observationRecordWindow(observation, request.recordId),
+    });
+  }
+
+  /** Every exposure in the scene whose record declares an image product, and its projection id. */
+  listObservationImages(): { observation: string; recordId: string; target: string; productId: string | null;
+    provenance: 'observed' | 'planned' | 'simulated' | null; acquisition: 'spice' | 'mission-state' | 'explicit'; exposureEt: number; projectionId: string }[] {
+    const out: ReturnType<UniverseRenderer['listObservationImages']> = [];
+    for (const name of new Set([...this._customVisuals.keys(), ...this._sensorObservations.keys()])) {
+      const observation = this.getObservation(name);
+      if (!observation) continue;
+      for (const g of observation.groups) {
+        if (!g.image || !g.recordId) continue;
+        out.push({
+          observation: observation.name, recordId: g.recordId, target: observation.target, productId: g.image.productId ?? null,
+          provenance: g.image.provenance ?? (g.exposureEt !== undefined ? 'observed' as const : null),
+          acquisition: g.image.acquisition.source, exposureEt: observationShutterEt(g), projectionId: observationProjectionId(observation.name, g.recordId),
+        });
+      }
+    }
+    return out;
+  }
+
+  private resolveObservationImageUrl(url: string): string {
+    return this.options.textureResolver?.(url) ?? this.options.modelResolver?.(url) ?? url;
   }
 
   describeObservation(name: string): ObservationSelection | null {
@@ -1369,15 +1483,42 @@ export class UniverseRenderer {
     // all three are current-frame values (camera is not in the scene graph, so
     // we must explicitly update its world matrix).
     this.camera.updateMatrixWorld();
+    let dskFrustumReady = false;
+    let dskCameraMoved = false;
+    let dormantDsk: { body: BodyMesh; since: number } | null = null;
     // Streaming can expose a coarse triangle above the previous selection.
     // Account for that newly selected surface before this frame is drawn, and
     // before view-dependent transport/labels consume the final camera.
     for (const bm of this.bodyMeshes.values()) {
-      if (bm.hasTerrain || bm.hasSurfaceTiles) {
+      if (bm.hasTerrain || bm.hasSurfaceTiles || bm.hasViewDependentDsk) {
         bm.updateMatrixWorld(true);
         const dist = bm.position.distanceTo(this.camera.position);
         const realSceneRadius = bm.displayRadius * this.scaleFactor;
         const screenPx = dist > 0 ? (realSceneRadius / dist) * canvasHeight / (2 * halfFovTan) : 1000;
+        if (bm.hasViewDependentDsk) {
+          if (!dskFrustumReady) {
+            this.dskFrustum.setFromProjectionMatrix(this.dskViewProjection.multiplyMatrices(
+              this.camera.projectionMatrix, this.camera.matrixWorldInverse,
+            ));
+            dskFrustumReady = true;
+          }
+          this.dskBounds.center.copy(bm.position);
+          this.dskBounds.radius = realSceneRadius;
+          const inView = bm.visible && bm.attitudeAvailable && this.dskFrustum.intersectsSphere(this.dskBounds);
+          bm.updateDeferredDsk(inView, screenPx);
+          bm.updateDskRefinement(this.camera, this.renderer, inView, screenPx, this.bodyMeshes.get('Sun')?.position,
+            this.cameraController.controls.target, this.universe);
+          if (this.cameraController.guardRefinedDsk(bm)) dskCameraMoved = true;
+          // Keep one bounded dormant visual working set across orbit changes.
+          // Physical DSKs have their own lifetime and do not pin the page pool.
+          const since = bm.suspendedDskRefinementAt;
+          if (since !== null) {
+            if (!dormantDsk || since > dormantDsk.since) {
+              dormantDsk?.body.releaseDskRefinement();
+              dormantDsk = { body: bm, since };
+            } else bm.releaseDskRefinement();
+          }
+        }
         if (bm.hasTerrain) {
           // Time-indexed imagery follows the simulation's UTC day (#214).
           if (bm.followsImageryTime) bm.updateImageryTime(etToDate(et).getTime());
@@ -1394,7 +1535,7 @@ export class UniverseRenderer {
       const parent = bm.body.parentName ? this.bodyMeshes.get(bm.body.parentName) : undefined;
       bm.setTerrainSunVisibility(parent?.hasSolarShadow ? parent.solarSunFractionAt(bm.position) : 1);
     }
-    if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false })) {
+    if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false }) || dskCameraMoved) {
       const distance = this.camera.position.distanceTo(this.cameraController.controls.target);
       this.camera.near = Math.max(1e-12, distance * 1e-8);
       this.camera.far = Math.max(1e6, distance * 1e6);
@@ -1520,6 +1661,8 @@ export class UniverseRenderer {
 
     // --- Multi-pass rendering ---
     this.surfaceRasters.begin();
+    this.observationProjections.setTime(et);
+    this.observationProjections.begin();
     this.geographicVectors.begin();
     this.renderer.autoClear = false;
     this._renderDebugFrame++;
@@ -1537,6 +1680,7 @@ export class UniverseRenderer {
     this.renderer.render(this.scene, this.camera);
 
     this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values());
+    this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values());
     this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values());
 
     if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.scene, this.camera);
@@ -1640,16 +1784,18 @@ export class UniverseRenderer {
             if ((object as THREE.Mesh).isMesh) foreground.push(object as THREE.Mesh);
           });
           if (bm.mesh.visible) collect(bm.mesh);
-          for (const mesh of bm.getDskMeshes()) if (mesh.visible) collect(mesh);
+          for (const mesh of bm.getDskDepthMeshes()) if (mesh.visible) collect(mesh);
           if (bm.terrainTileGroup?.visible) collect(bm.terrainTileGroup);
         }
         this.siteForegroundDepth.clipDistance.value = foregroundLimit;
         this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
         this.renderer.render(this.siteForegroundDepth.scene, this.camera);
+        this.renderSurfaceTileHoldouts(savedPos);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
         this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
+        this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
 
@@ -1706,7 +1852,7 @@ export class UniverseRenderer {
 
       // Visual reconstructions occlude models with their actual selected
       // triangles, while remaining excluded from every physical query API.
-      const modelOccluders = [...this.bodyMeshes.values()].flatMap(bm => bm.getDskMeshes());
+      const modelOccluders = [...this.bodyMeshes.values()].flatMap(bm => bm.getDskDepthMeshes());
       for (const bm of this.bodyMeshes.values()) {
         for (const overlay of bm.getSurfaceOverlays()) {
           if (!overlay.group.visible) continue;
@@ -1726,6 +1872,8 @@ export class UniverseRenderer {
       this.renderer.clearDepth();
       this.renderer.render(this.modelSurfaceDepth.scene, this.camera);
       this.renderer.render(this.scene, this.camera);
+      // Observation drapes on art models share this pass's depth convention and near/far.
+      this.observationProjections.renderModels(this.renderer, this.camera);
 
       // Restore camera
       this.camera.near = savedNear;
@@ -1733,6 +1881,8 @@ export class UniverseRenderer {
       this.camera.updateProjectionMatrix();
     }
 
+    // After the model pass, which may drape art models.
+    this.observationProjections.end();
     this.camera.layers.enableAll();
     // Dedicated annotation pass after terrain and models. Measurements never draw
     // in the main/model passes; instrument/PiP composition stays above this pass.
@@ -2579,7 +2729,7 @@ export class UniverseRenderer {
     const discs: Array<{ x: number; y: number; r: number }> = [];
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const distance = bm.position.distanceTo(this.camera.position);
       if (!(distance > 0)) continue;
       const r = bm.displayRadius * this.scaleFactor * focalLengthPx / distance;
@@ -2602,7 +2752,7 @@ export class UniverseRenderer {
     const point = new THREE.Vector3();
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const distance = bm.position.distanceTo(this.camera.position);
       if (!(distance > 0)) continue;
       const r = bm.displayRadius * this.scaleFactor * focalLengthPx / distance;
@@ -2620,7 +2770,7 @@ export class UniverseRenderer {
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     let opacity = 1;
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const dskHidden = bm.dskOccludes(this.camera.position, anchor);
       if (dskHidden !== null) {
         if (dskHidden) return 0;
@@ -3583,21 +3733,29 @@ export class UniverseRenderer {
 
   /** Answer a pick ray with the body's CPU surface (#148), from the camera through the rendered hit. */
   private physicalPick(bm: BodyMesh, bodyCenter: THREE.Vector3, hitKm: readonly [number, number, number], distanceKm: number): PhysicalPickSummary | null {
+    const dsk = bm.body.geometryType === 'Dsk';
+    const rotation = dsk ? bm.bodyToWorldQuaternion(new THREE.Quaternion()) : bm.mesh.quaternion.clone();
     const cam = this.camera.position.clone().sub(bodyCenter).divideScalar(this.scaleFactor)
-      .applyQuaternion(bm.mesh.quaternion.clone().invert());
-    const origin = { xKm: cam.x, yKm: -cam.z, zKm: cam.y };
+      .applyQuaternion(rotation.invert());
+    const origin = dsk ? { xKm: cam.x, yKm: cam.y, zKm: cam.z } : { xKm: cam.x, yKm: -cam.z, zKm: cam.y };
     const direction = [hitKm[0] - origin.xKm, hitKm[1] - origin.yKm, hitKm[2] - origin.zKm] as const;
     if (Math.hypot(...direction) === 0) return null;
     // Twice the rendered distance: a coarser CPU surface may lie behind the rendered one.
-    const result = bm.intersectTerrainRay({ origin, direction, nearKm: 0, farKm: distanceKm * 2 }, { maxMeshErrorKm: 0.001 });
+    const ray = { origin, direction, nearKm: 0, farKm: distanceKm * 2 };
+    const options = { maxMeshErrorKm: 0.001 };
+    const result = dsk ? bm.intersectDskRay(ray, options) : bm.intersectTerrainRay(ray, options);
     if (!result) return null;
     if (result.kind !== 'hit') return { kind: result.kind, ...(result.kind === 'unavailable' ? { reason: result.reason } : {}) };
     const p = result.position;
     return {
       kind: 'hit', detail: result.detail, tileId: result.tileId, normal: result.normal,
       bodyFixedKm: [p.xKm, p.yKm, p.zKm],
-      renderedOffsetKm: Math.hypot(p.xKm - hitKm[0], p.yKm - hitKm[1], p.zKm - hitKm[2]),
+      renderedOffsetKm: dsk
+        ? bm.dskVisualOffset(this.camera.position, this._surfaceRaycaster.ray.direction, result.distanceKm)
+        : Math.hypot(p.xKm - hitKm[0], p.yKm - hitKm[1], p.zKm - hitKm[2]),
       sourceVersion: result.metadata.source.version,
+      ...(dsk ? { dskAccuracy: { representationErrorKm: result.accuracy.meshDeviationBoundKm,
+        sourceUncertaintyKm: result.accuracy.sourceUncertaintyKm ?? null } } : {}),
     };
   }
 
@@ -4395,10 +4553,13 @@ export class UniverseRenderer {
 
   dispose(): void {
     this.offKernelPoolChanged();
+    this.stop();
+    // Plugins first, while the scene, context, events and imagery registry
+    // they release into are still usable.
+    this.disposePlugins();
     this.cacheGeneration++;
     this.trajectoryCacheBuilders.clear();
     this.runtimeImagery.dispose();
-    this.stop();
     this.renderer.domElement.removeEventListener('click', this._onClick);
     this.renderer.domElement.removeEventListener('dblclick', this._onDblClick);
     this.renderer.domElement.removeEventListener('pointerdown', this._onTouchPointerDown);
@@ -4415,6 +4576,7 @@ export class UniverseRenderer {
     this.timeController.dispose();
     this.cameraController.dispose();
     this.surfaceRasters.dispose();
+    this.observationProjections.dispose();
     this.geographicVectors.dispose();
     for (const bm of this.bodyMeshes.values()) bm.dispose();
     for (const [, { ring }] of this.ringMeshes) ring.dispose();
@@ -4457,9 +4619,61 @@ export class UniverseRenderer {
     this.modelSurfaceDepth.dispose();
     this.overlaySurfaceDepth.dispose();
     this.siteForegroundDepth.dispose();
+    this.surfaceTileHoldoutMaterial.dispose();
     this.renderer.dispose();
     this.events.dispose();
-    for (const plugin of this.plugins) plugin.dispose?.();
+  }
+
+  /**
+   * `use` installed each plugin on the universe too. The renderer disposes
+   * them once, here, so the universe (disposed after it) must not again. A
+   * disposer that throws is reported; the others, and the rest of teardown,
+   * still run.
+   */
+  private disposePlugins(): void {
+    for (const plugin of this.plugins.splice(0)) {
+      this.universe.unuse(plugin);
+      try {
+        plugin.dispose?.();
+      } catch (error) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose:`, error);
+      }
+    }
+  }
+
+  /**
+   * Write the depth of main-scene objects on SURFACE_TILE_HOLDOUT_LAYER into the
+   * surface tile pass, so tiles behind them do not paint over what Pass 1 drew.
+   * The camera returns to its real position for this render: view-space depth,
+   * and so the depth written, is the same as in the camera-relative tile render,
+   * which uses the same near/far. Only depth is written: a translucent holdout
+   * keeps the pixel Pass 1 already blended, and is not recomposited against the
+   * tiles drawn behind it.
+   *
+   * Only drawable geometry counts. Lights have every layer enabled, so counting
+   * any object on the layer would run this pass in every scene with tiles.
+   */
+  private renderSurfaceTileHoldouts(cameraPosition: THREE.Vector3): void {
+    let any = false;
+    this.scene.traverseVisible(object => {
+      if (!any && isHoldoutGeometry(object)) any = true;
+    });
+    if (!any) return;
+    const savedMask = this.camera.layers.mask;
+    const savedOverride = this.scene.overrideMaterial;
+    const tilePassPosition = this.camera.position.clone();
+    try {
+      this.camera.position.copy(cameraPosition);
+      this.camera.updateMatrixWorld(true);
+      this.camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      this.scene.overrideMaterial = this.surfaceTileHoldoutMaterial;
+      this.renderer.render(this.scene, this.camera);
+    } finally {
+      this.scene.overrideMaterial = savedOverride;
+      this.camera.layers.mask = savedMask;
+      this.camera.position.copy(tilePassPosition);
+      this.camera.updateMatrixWorld(true);
+    }
   }
 
   private buildScene(): void {
@@ -4631,7 +4845,26 @@ export class UniverseRenderer {
             'reading a DSK needs a SPICE engine, and this scene has none',
           );
         } else {
-          this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
+          const baseMap = body.geometryData.baseMap;
+          const resolveTexture = this.options.textureResolver ?? this.options.modelResolver;
+          const textureUrl = typeof baseMap === 'string' ? resolveTexture?.(baseMap) : undefined;
+          if (typeof baseMap === 'string' && !textureUrl) {
+            this.assets.fail({ kind: 'texture', owner: body.name, role: 'baseMap', url: baseMap }, 'DSK base map did not resolve to a URL');
+          }
+          const refinement = body.geometryData.refinement as DskVisualTilesConfig | undefined;
+          const basemaps = body.geometryData.surfaceBasemaps as SurfaceBasemapOptions | undefined;
+          if (textureUrl) bm.configureDskBaseMap(textureUrl, body.geometryData.baseMapDetails as DskBaseMapDetails | undefined,
+            refinement ? undefined : basemaps);
+          if (refinement) bm.configureDskRefinement(refinement, basemaps);
+          if (body.geometryData.deferLoad === true && body.radii) {
+            bm.deferDsk(url, source, provider);
+            const proxy = body.geometryData.visualProxy;
+            if (typeof proxy === 'string') {
+              const proxyUrl = this.options.modelResolver?.(proxy);
+              if (proxyUrl) void bm.loadDskProxy(proxyUrl);
+              else console.warn(`[Cosmolabe] DSK visual proxy did not resolve for ${body.name}: ${proxy}`);
+            }
+          } else this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
         }
       }
 
@@ -5544,6 +5777,8 @@ export class UniverseRenderer {
       if (bm.mesh.visible) {
         meshTargets.push(bm.mesh);
       } else {
+        const proxy = bm.dskProxyPickTarget;
+        if (proxy) meshTargets.push(proxy);
         meshTargets.push(...bm.getDskMeshes());
         const terrain = bm.terrainTileGroup;
         if (terrain && terrain.visible) {
@@ -5575,6 +5810,7 @@ export class UniverseRenderer {
       obj = obj.parent;
     }
     if (!bodyName) return null;
+    if (hits[0].object.userData.dskProxy) return { kind: 'entity', bodyName, via: 'mesh' };
     // A footprint drawn on that body at the hit point selects its observation
     // rather than the ground under it.
     return this._surfaceVisualAt(bodyName, hits[0].point) ?? { kind: 'entity', bodyName, via: 'mesh' };
@@ -6099,4 +6335,11 @@ function plotColor(c: string | number[] | undefined): number | undefined {
     return (ch(c[0]!) << 16) | (ch(c[1]!) << 8) | ch(c[2]!);
   }
   return undefined;
+}
+
+/** Drawable geometry on the holdout layer; lights and groups enable every layer. */
+function isHoldoutGeometry(object: THREE.Object3D): boolean {
+  if (!object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) return false;
+  const o = object as Partial<THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite>;
+  return o.isMesh === true || o.isLine === true || o.isPoints === true || o.isSprite === true;
 }

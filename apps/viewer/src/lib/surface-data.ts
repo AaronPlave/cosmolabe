@@ -51,7 +51,7 @@ export function surfaceData(body: Body, bm: BodyMesh | undefined, overlays: read
     } : unknownRuntime(),
   } satisfies ScriptSurfaceProduct : null;
   return {
-    ...(body.radii ? {referenceShape:body.radii.every(radius => radius === body.radii![0]) ? {kind:'sphere' as const,radiusKm:body.radii[0]} : {kind:'ellipsoid' as const,radiiKm:body.radii}} : {}),
+    ...(body.radii && body.geometryType !== 'Dsk' ? {referenceShape:body.radii.every(radius => radius === body.radii![0]) ? {kind:'sphere' as const,radiusKm:body.radii[0]} : {kind:'ellipsoid' as const,radiiKm:body.radii}} : {}),
     body: body.name, bodyFrame: bm?.bodyFixedFrame ?? body.rotation?.bodyFixedFrame ?? null,
     surface: bm?.surfaceTransitionState ?? null, terrain: elevation, cubeImagery,
     textures: (['baseMap', 'normalMap', 'displacementMap', 'bumpMap'] as const)

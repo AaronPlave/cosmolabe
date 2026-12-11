@@ -7,6 +7,7 @@
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
+  import ObservationImagesSection from './ObservationImagesSection.svelte';
 
   const observationCoverage = $derived.by(() => {
     void vs.frameTick;
@@ -14,7 +15,6 @@
   });
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
-
   let surfaceProvenance = $derived.by(() => {
     void vs.frameTick;
     const et = vs.et, name = vs.selectedBodyName, u = getUniverse(), r = getRenderer();
@@ -326,7 +326,9 @@
       </div>
       {#if altitude != null}
         <div class="ui-data-row">
-          <span class="ui-label">{altitude.sampled ? 'Camera alt terrain' : 'Camera alt ref'}</span>
+          <span class="ui-label" title={altitude.sampled ? 'Height above the sampled terrain at the camera subpoint' : 'Height relative to the reference figure. Negative values place the camera inside that figure.'}>
+            {altitude.sampled ? 'Camera alt terrain' : 'Camera alt ref'}
+          </span>
           <span class="ui-readout">{formatDist(altitude.value)}</span>
         </div>
       {/if}
@@ -387,6 +389,7 @@
     {/if}
 
     <ImageryLayersSection />
+    <ObservationImagesSection />
 
     {#key vs.selectedBodyName}
       <SurfaceAppearanceControls bodyName={vs.selectedBodyName} />

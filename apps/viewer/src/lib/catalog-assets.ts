@@ -65,7 +65,8 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
  * Rewrite a catalog's asset paths as absolute URLs against `catalogUrl`, in
  * place. The fields are the ones the renderer loads: a Mesh's or Dsk's `source`, a
  * Globe's texture maps and tile templates, its terrain and imagery endpoints
- * and surface tilesets, and a ring system's `texture`.
+ * and surface tilesets, a ring system's `texture`, and the `image.url` an
+ * observation group declares for its exposure.
  *
  * Trajectory and rotation `source`s are not touched. The viewer pre-fetches
  * those itself, keyed by the path as written (see `fetchCatalogDataFiles`).
@@ -96,6 +97,12 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
       case 'Dsk':
         fix(node, 'source');
         fix(node, 'kernel');
+        fix(node, 'visualProxy');
+        fix(node, 'baseMap');
+        if (isObj(node.refinement)) {
+          fix(node.refinement, 'url');
+          fixUrls(node.refinement.imagery);
+        }
         break;
       case 'Globe': {
         if (typeof node.baseMap === 'string') fix(node, 'baseMap');
@@ -118,6 +125,9 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
       }
       case 'Rings':
         fix(node, 'texture');
+        break;
+      case 'Observations':
+        if (Array.isArray(node.groups)) for (const g of node.groups) if (isObj(g) && isObj(g.image)) fix(g.image, 'url');
         break;
     }
     for (const value of Object.values(node)) walk(value);
