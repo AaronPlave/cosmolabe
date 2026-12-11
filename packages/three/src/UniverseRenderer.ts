@@ -3230,7 +3230,7 @@ export class UniverseRenderer {
       tl.dispose();
       this.trajectoryLines.delete(key);
       this.trajectoryCacheBuilders.delete(tl);
-      this.bakedWindows.delete(tl);
+      this.bakedWindows?.delete(tl);
     }
     this.buildTrajectoryLinesFor(body);
     if (visible === false) this.setTrajectoryVisible(name, false);
@@ -4621,7 +4621,7 @@ export class UniverseRenderer {
     this.disposePlugins();
     this.cacheGeneration++;
     this.trajectoryCacheBuilders.clear();
-    this.bakedWindows.clear();
+    this.bakedWindows?.clear();
     for (const paths of this.overviewPaths.values()) for (const p of paths) p.dispose();
     this.overviewPaths.clear();
     this.runtimeImagery.dispose();
@@ -5528,12 +5528,12 @@ export class UniverseRenderer {
           // a precomputed trajectory is baked whole.
           const lead = plotCfg?.lead ?? 0;
           const margin = arc.trajectory instanceof SpiceTrajectory ? this.cacheMarginFor(trailDur, lead) : undefined;
-          this.bakedWindows.delete(tl);
+          this.bakedWindows?.delete(tl);
           if (margin != null && trajStart != null && trajEnd != null) {
             const now = this.timeController.et;
             const lo = now - trailDur - margin;
             const hi = now + lead + margin;
-            this.bakedWindows.set(tl, { start: lo, end: hi, clippedStart: lo > trajStart, clippedEnd: hi < trajEnd, trail: trailDur, lead, margin });
+            this.bakedWindows?.set(tl, { start: lo, end: hi, clippedStart: lo > trajStart, clippedEnd: hi < trajEnd, trail: trailDur, lead, margin });
             trajStart = Math.max(trajStart, lo);
             trajEnd = Math.min(trajEnd, hi);
           }
@@ -5662,7 +5662,7 @@ export class UniverseRenderer {
     for (const [line, build] of this.trajectoryCacheBuilders) {
       if (!readsSpice(line.body.trajectory)) continue;
       if (!all) {
-        const w = this.bakedWindows.get(line);
+        const w = this.bakedWindows?.get(line);
         if (!w) continue;
         const slack = w.margin / 2;
         // An arc that draws nothing near now (Cassini's tour arc during
@@ -5907,11 +5907,11 @@ export class UniverseRenderer {
 
     const lead = trajOpts.leadDuration ?? 0;
     const margin = body.trajectory instanceof SpiceTrajectory ? this.cacheMarginFor(trailDur, lead) : undefined;
-    this.bakedWindows.delete(tl);
+    this.bakedWindows?.delete(tl);
     if (margin != null) {
       const lo = currentEt - trailDur - margin;
       const hi = currentEt + lead + margin;
-      this.bakedWindows.set(tl, { start: lo, end: hi, clippedStart: lo > searchStart, clippedEnd: hi < searchEnd, trail: trailDur, lead, margin });
+      this.bakedWindows?.set(tl, { start: lo, end: hi, clippedStart: lo > searchStart, clippedEnd: hi < searchEnd, trail: trailDur, lead, margin });
       searchStart = Math.max(searchStart, lo);
       searchEnd = Math.min(searchEnd, hi);
     }
