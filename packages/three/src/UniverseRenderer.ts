@@ -73,7 +73,7 @@ import { AtmosphereMesh, resolveAtmosphereParams } from './AtmosphereMesh.js';
 import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
-import { PositionGlyphs, glyphDrawn, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
+import { PositionGlyphs, glyphDrawn, needsAttitudeGlyph, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
 import { CameraController } from './controls/CameraController.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
@@ -1066,11 +1066,16 @@ export class UniverseRenderer {
       if (bm.isPoint) {
         // Nothing physical to draw at any distance; the glyph is the whole representation.
         bm.mesh.visible = false;
-      } else if (bm.hasModel && !bm.attitudeAvailable) {
+      } else if (needsAttitudeGlyph(bm)) {
         // Position known, attitude not: the marker, never a model at a held attitude.
+        bm.setModelVisible(false);
+        bm.mesh.visible = false;
+        this._placeholderHiddenByGlyph.add(bm.body.name);
+      } else if (bm.hasModel && !bm.attitudeAvailable) {
         bm.setModelVisible(false);
         bm.mesh.visible = !glyphActive;
       } else if (bm.hasModel) {
+        this._placeholderHiddenByGlyph.delete(bm.body.name);
         const MODEL_SHOW_PX = 2;   // Show model when > 2px
         const MODEL_FADE_PX = 5;   // Fully opaque at 5px
         // Surface-locked bodies (rovers, landers): always show the model at full
@@ -5554,7 +5559,10 @@ export class UniverseRenderer {
     const label = this.labelManager?.pickNearest(screenX, screenY, this.camera, rect.width, rect.height, labelSlopPx);
     if (label) return label;
     const onlyPoints = this._positionGlyphsEnabled && this.labelManager ? undefined
-      : (name: string) => this.bodyMeshes.get(name)?.isPoint === true;
+      : (name: string) => {
+        const bm = this.bodyMeshes.get(name);
+        return !!bm && (bm.isPoint || needsAttitudeGlyph(bm));
+      };
     return this.positionGlyphs.pickNearest(screenX, screenY, 6, onlyPoints);
   }
 

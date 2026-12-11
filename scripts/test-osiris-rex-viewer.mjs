@@ -29,6 +29,8 @@ const snapshot = () => page.evaluate(() => {
   return {
     tracked: window.cosmo.getTracked(),
     bus: { visible: bus.isModelVisible, attitude: bus.attitudeAvailable },
+    samplerVisible: !!bus.modelContainer.children.find(entry =>
+      entry.visible && entry.getObjectByName('TAGSAM_collector_head')),
     panels: panelNames.map(name => r.getBodyMesh(name).isModelVisible),
     panelAttitudes: panelNames.map(name => {
       const panel = r.getBodyMesh(name);
@@ -73,7 +75,10 @@ try {
   assert.equal(touch.capsulePresent, false);
   assert.ok(touch.cameraRange < 0.03, JSON.stringify(touch));
   assert.deepEqual(touch.bus, { visible: true, attitude: true });
+  assert.equal(touch.samplerVisible, true);
   assert.deepEqual(touch.panels, [true, true]);
+  assert.ok(await page.evaluate(() => ['PolyCam', 'MapCam', 'SamCam'].every(name =>
+    !window.renderer.shouldShowTrajectory(window.renderer.getBodyMesh(`OCAMS ${name}`).body))));
   assert.ok(await page.evaluate(() => ['Nightingale', 'Osprey', 'Kingfisher', 'Sandpiper'].every(name =>
     window.renderer.getBodyMesh(name)?.body.parentName === 'Bennu')));
   await page.waitForFunction(() => {
@@ -183,6 +188,7 @@ try {
   assert.ok(await waypoint('First archived outbound state'));
   const outbound = await snapshot();
   assert.deepEqual(outbound.panels, [true, true]);
+  assert.equal(outbound.samplerVisible, false);
   assert.ok(await waypoint('TAG · Contact at Nightingale'));
   const afterSeek = await snapshot();
   assert.deepEqual(afterSeek.panelAttitudes, touch.panelAttitudes);
@@ -196,6 +202,32 @@ try {
   const cruise = await snapshot();
   assert.deepEqual(cruise.bus, { visible: false, attitude: false });
   assert.equal(cruise.capsulePresent, false);
+  const gapZooms = await page.evaluate(() => {
+    const c = window.cosmo, r = window.renderer;
+    const bus = r.getBodyMesh('OSIRIS-REx');
+    r.setPositionGlyphsEnabled(false);
+    const states = [0.01, 1, 100].map(range => {
+      c.setCamera([range, 0, 0], [0, 0, 0], [0, 0, 1]);
+      r.renderFrame();
+      const marker = r.getPositionGlyphReadout().find(glyph => glyph.name === bus.body.name);
+      return { range, reason: bus.attitudeUnavailableReason, sphere: bus.mesh.visible,
+        model: bus.isModelVisible, weight: marker?.glyphWeight, footprint: marker?.footprintPx };
+    });
+    r.setPositionGlyphsEnabled(true);
+    return states;
+  });
+  for (const zoom of gapZooms) {
+    assert.equal(zoom.reason, 'coverage');
+    assert.equal(zoom.sphere, false);
+    assert.equal(zoom.model, false);
+    assert.equal(zoom.weight, 1);
+    assert.ok(zoom.footprint > 0, JSON.stringify(zoom));
+  }
+  assert.ok(await waypoint('TAG · Contact at Nightingale'));
+  await page.evaluate(() => window.cosmo.setTime({ kind: 'calendar', text: '2020-10-20T13:43:49Z' }));
+  const preTag = await snapshot();
+  assert.equal(preTag.bus.attitude, true);
+  assert.equal(preTag.samplerVisible, false);
   assert.ok(await waypoint('Bennu rendezvous'));
   assert.equal((await snapshot()).tracked, 'Bennu');
   assert.ok(await waypoint('Nightingale · site context'));

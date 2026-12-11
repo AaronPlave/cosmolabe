@@ -123,8 +123,13 @@ export function wantsGlyph(bm: Pick<BodyMesh, 'body' | 'sunVisual'>, hasCustomVi
  * Whether a body draws a glyph this frame. A Point keeps its glyph with glyphs
  * turned off: it has no physical shape to fall back on.
  */
-export function glyphDrawn(bm: Pick<BodyMesh, 'body' | 'sunVisual'>, glyphsEnabled: boolean, hasCustomVisual: boolean): boolean {
-  return (glyphsEnabled || bm.body.geometryType === 'Point') && wantsGlyph(bm, hasCustomVisual);
+export function needsAttitudeGlyph(bm: Pick<BodyMesh, 'body' | 'sunVisual' | 'hasModel' | 'attitudeAvailable'>): boolean {
+  return bm.attitudeAvailable === false && !isNaturalBody(bm) &&
+    (bm.hasModel || bm.body.geometryData?.requireAttitude === true) && wantsGlyph(bm, false);
+}
+
+export function glyphDrawn(bm: Parameters<typeof needsAttitudeGlyph>[0], glyphsEnabled: boolean, hasCustomVisual: boolean): boolean {
+  return (glyphsEnabled || bm.body.geometryType === 'Point' || needsAttitudeGlyph(bm)) && wantsGlyph(bm, hasCustomVisual);
 }
 
 /**
@@ -415,7 +420,7 @@ export class PositionGlyphs {
       // marker in ordinary view. Only a selected/tracked one gets a hollow ring
       // (an annotation, never a filled point), while its real disk is too small to
       // mark the position itself.
-      const point = bm.body.geometryType === 'Point';
+      const point = bm.body.geometryType === 'Point' || needsAttitudeGlyph(bm);
       const natural = isNaturalBody(bm);
       if (natural && ring === 'none') {
         if (existing) this.hide(existing);

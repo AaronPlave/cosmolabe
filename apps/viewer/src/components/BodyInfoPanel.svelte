@@ -42,6 +42,18 @@
     void vs.frameTick;
     return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.terrainFrameAvailability : null;
   });
+  const attitudeUnavailable = $derived.by(() => {
+    void vs.frameTick;
+    const mesh = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined;
+    if (!mesh?.present) return null;
+    switch (mesh.attitudeUnavailableReason) {
+      case 'coverage': return 'Outside pointing coverage';
+      case 'pending': return 'Waiting for pointing data';
+      case 'unavailable': return 'Pointing unavailable';
+      case 'error': return 'Pointing could not be resolved';
+      default: return null;
+    }
+  });
 
   // Camera and mesh positions can change while the clock is paused.
   let distance = $derived.by(() => {
@@ -293,6 +305,9 @@
     {/if}
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
+    {/if}
+    {#if attitudeUnavailable}
+      <div class="ui-data-row"><span class="ui-label">Attitude</span><span class="ui-readout">{attitudeUnavailable}</span></div>
     {/if}
     {#if surfaceProvenance}
       <p class="text-xs text-text-muted mb-2">Absolute positions · {surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · Synthetic demo' : ''}</p>

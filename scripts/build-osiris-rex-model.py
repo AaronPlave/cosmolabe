@@ -66,6 +66,12 @@ def main(source):
         out[:3, :3], out[:3, 3] = linear, offset
         return out.ravel(order="F").tolist()
 
+    def direction_basis(axis, lateral):
+        forward = axis / np.linalg.norm(axis)
+        side = lateral - forward * np.dot(lateral, forward)
+        side /= np.linalg.norm(side)
+        return np.column_stack((forward, side, np.cross(forward, side)))
+
     array = nodes[names["Array"]]
     array_origin = origin(names["Array"])
     pivot = origin(names["Ginbal_Pivot"])
@@ -111,15 +117,64 @@ def main(source):
         model["meshes"].append(panel)
         nodes.append({"mesh": len(model["meshes"])-1, "matrix": matrix(source_to_array, source_to_array @ (array_origin-hinge))})
         panel_roots[side] = len(nodes)-1
+        # VTAD's decorative chord extends from the opposite edge of the
+        # mount in the articulated Y-wing. Mirror it about the gimbal so the
+        # chord opens away from the bus, preserving +Z on the active cell face
+        # and +X along the edge back to the common gimbal-axis intersection.
+        telemetry_basis = np.diag([1, -1, 1]) @ source_to_array
+        nodes.append({"mesh": len(model["meshes"])-1,
+                      "matrix": matrix(telemetry_basis, telemetry_basis @ (array_origin-hinge))})
+        panel_roots[f"{side}-articulated"] = len(nodes)-1
 
-    # Arm and wings in the illustration are in fixed poses. Retain the bus,
-    # housing and stationary gimbal mounts. CKs drive the separate panels.
+    # Keep the deployed arm as a separate bus scene. The v14 FK's sample
+    # diagram runs along -Xsh = (+Xsc + Zsc)/sqrt(2), then +Yel = +Zsc.
+    # The engineering description puts the elbow halfway along the 3.35 m
+    # arm, with the collector over the bus centerline during sampling.
     bus = names["BUS"]
-    nodes[bus]["children"] = [idx for idx in nodes[bus]["children"] if idx != names["Tagsam"]]
+    arm = names["Tagsam"]
+    shoulder, elbow, head = (names[name] for name in ("Tagsam_rod_bottom", "Tagsam_rod_top", "tagsam_head"))
+    source_joints = [origin(index) for index in (shoulder, elbow, head)]
+    source_links = np.diff(source_joints, axis=0)
+    bus_linear = SCALE * MODEL_TO_BUS
+    bus_offset = DECK_OFFSET - bus_linear @ DECK
+    source_shoulder = bus_linear @ source_joints[0] + bus_offset
+    shoulder_position = source_shoulder.copy()
+    shell = model["meshes"][nodes[bus]["mesh"]]["primitives"][0]
+    shell_points = read(shell["attributes"]["POSITION"]) + origin(bus)
+    shoulder_position[0] = shell_points[:, 0].min() * SCALE + bus_offset[0]
+    shoulder_position[1] = 0
+    arm_nodes = []
+    mount = nodes[arm]
+    arm_nodes.append(len(nodes))
+    nodes.append({"name": "TAGSAM mount", "mesh": mount["mesh"],
+                  "matrix": matrix(bus_linear, bus_linear @ origin(arm) + bus_offset
+                                   + shoulder_position - source_shoulder)})
+    next_joint = shoulder_position.copy()
+    for name, index, link, axis in zip(
+        ("TAGSAM shoulder link", "TAGSAM elbow link"), (shoulder, elbow), source_links,
+        (np.array([1., 0., 1.]) / np.sqrt(2), np.array([0., 0., 1.])),
+    ):
+        source_basis = direction_basis(link, np.array([0., 0., -1.]))
+        target_basis = direction_basis(axis, np.array([0., 1., 0.]))
+        arm_nodes.append(len(nodes))
+        link_length = 0.00335 / 2
+        nodes.append({"name": name, "mesh": nodes[index]["mesh"],
+                      "matrix": matrix((link_length / np.linalg.norm(link)) * target_basis @ source_basis.T, next_joint)})
+        next_joint += axis * link_length
+    head_primitive = model["meshes"][nodes[head]["mesh"]]["primitives"][0]
+    head_points = read(head_primitive["attributes"]["POSITION"])
+    head_scale = 0.00030 / np.ptp(head_points[:, [0, 2]], axis=0).max()
+    arm_nodes.append(len(nodes))
+    nodes.append({"name": "TAGSAM collector head", "mesh": nodes[head]["mesh"],
+                  "matrix": matrix(head_scale * MODEL_TO_BUS, next_joint)})
+    print("Illustrative TAGSAM shoulder and wrist in km:", shoulder_position, next_joint)
+
+    nodes[bus]["children"] = [idx for idx in nodes[bus]["children"] if idx != arm]
     nodes[names["Ginbal_Pivot"]].pop("children")
-    linear = SCALE * MODEL_TO_BUS
-    nodes.append({"children": [bus], "matrix": matrix(linear, DECK_OFFSET-linear@DECK)})
+    nodes.append({"children": [bus], "matrix": matrix(bus_linear, bus_offset)})
     bus_root = len(nodes)-1
+    nodes.append({"name": "Nominal TAG sample pose", "children": [bus_root, *arm_nodes]})
+    bus_tag = len(nodes)-1
     detached = copy.deepcopy(nodes[bus])
     detached["children"] = [
         child for child in detached["children"] if child not in (names["Bronze_Dome"], names["heatshield"])
@@ -132,7 +187,7 @@ def main(source):
     binary.extend(bytes(-len(binary) % 4))
     model["buffers"] = [{"uri": "osiris-rex.bin", "byteLength": len(binary)}]
     (OUTPUT / "osiris-rex.bin").write_bytes(binary)
-    for name, root in [("bus", bus_root), ("bus-after-release", bus_after_release), *panel_roots.items()]:
+    for name, root in [("bus", bus_root), ("bus-tag", bus_tag), ("bus-after-release", bus_after_release), *panel_roots.items()]:
         model["scenes"] = [{"nodes": [root]}]
         model["scene"] = 0
         (OUTPUT / (name + ".gltf")).write_text(json.dumps(model, separators=(",", ":")) + "\n")

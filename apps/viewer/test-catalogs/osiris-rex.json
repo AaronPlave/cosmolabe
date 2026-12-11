@@ -142,12 +142,17 @@
       "name": "TAG · Contact at Nightingale",
       "type": "Viewpoint",
       "center": "OSIRIS-REx",
-      "distance": 0.02,
+      "distance": 0.013,
       "time": "2020-10-20T21:49:49.421Z",
       "from": {
-        "kind": "toward",
-        "body": "Bennu",
-        "negate": true
+        "kind": "vector",
+        "frame": "ORX_SPACECRAFT",
+        "vector": [0.2, 1, -0.45]
+      },
+      "up": {
+        "kind": "axis",
+        "frame": "ORX_SPACECRAFT",
+        "axis": "-z"
       }
     },
     {
@@ -288,7 +293,7 @@
       "center": "Sun",
       "startTime": "2016-09-09T07:00:00Z",
       "endTime": "2023-09-24T18:00:00Z",
-      "description": "Archived navigation solutions with separate trails at orbit-determination boundaries. Solution changes can move the marker abruptly. The spacecraft becomes a position marker during pointing gaps. Solar wings use reconstructed articulation during TAG and NASA VTAD’s illustrative wing poses at other epochs with spacecraft attitude.",
+      "description": "Archived navigation solutions with separate trails at orbit-determination boundaries. Solution changes can move the marker abruptly. The spacecraft becomes a position marker during pointing gaps. The TAG sequence shows an illustrative deployed TAGSAM based on the nominal engineering pose. Solar wings use reconstructed articulation during TAG and NASA VTAD’s illustrative wing poses at other epochs with spacecraft attitude.",
       "trajectoryFrame": "J2000",
       "arcs": [
         {
@@ -1025,8 +1030,8 @@
             "end": "2020-03-04T00:00:00Z"
           },
           {
-            "start": "2020-10-20T17:20:00Z",
-            "end": "2020-10-20T23:00:00Z"
+            "start": "2020-10-20T00:00:00Z",
+            "end": "2020-10-21T00:00:00Z"
           },
           {
             "start": "2021-04-07T00:00:00Z",
@@ -1047,6 +1052,22 @@
         "requireAttitude": true,
         "sequence": [
           {
+            "endTime": "2020-10-20T21:28:20.416Z",
+            "geometry": {
+              "type": "Mesh",
+              "source": "models/osiris-rex/bus.gltf"
+            }
+          },
+          {
+            "startTime": "2020-10-20T21:28:20.416Z",
+            "endTime": "2020-10-20T21:51:03.900Z",
+            "geometry": {
+              "type": "Mesh",
+              "source": "models/osiris-rex/bus-tag.gltf"
+            }
+          },
+          {
+            "startTime": "2020-10-20T21:51:03.900Z",
             "endTime": "2023-09-24T10:41:55.000Z",
             "geometry": {
               "type": "Mesh",
@@ -1096,9 +1117,32 @@
             "fallbackFrame": "ORX_SA_PY_VTAD"
           },
           "geometry": {
-            "type": "Mesh",
-            "source": "models/osiris-rex/plus-y.gltf",
-            "requireAttitude": true
+            "type": "TimeSwitched",
+            "requireAttitude": true,
+            "sequence": [
+              {
+                "endTime": "2020-10-20T17:20:00Z",
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/plus-y.gltf"
+                }
+              },
+              {
+                "startTime": "2020-10-20T17:20:00Z",
+                "endTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/plus-y-articulated.gltf"
+                }
+              },
+              {
+                "startTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/plus-y.gltf"
+                }
+              }
+            ]
           },
           "label": {
             "visible": false
@@ -1136,9 +1180,32 @@
             "fallbackFrame": "ORX_SA_NY_VTAD"
           },
           "geometry": {
-            "type": "Mesh",
-            "source": "models/osiris-rex/minus-y.gltf",
-            "requireAttitude": true
+            "type": "TimeSwitched",
+            "requireAttitude": true,
+            "sequence": [
+              {
+                "endTime": "2020-10-20T17:20:00Z",
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/minus-y.gltf"
+                }
+              },
+              {
+                "startTime": "2020-10-20T17:20:00Z",
+                "endTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/minus-y-articulated.gltf"
+                }
+              },
+              {
+                "startTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/minus-y.gltf"
+                }
+              }
+            ]
           },
           "label": {
             "visible": false
@@ -1169,6 +1236,9 @@
             ],
             "frustumOpacity": 0.26
           },
+          "trajectoryPlot": {
+            "visible": false
+          },
           "label": {
             "visible": false
           }
@@ -1194,6 +1264,9 @@
             ],
             "frustumOpacity": 0.26
           },
+          "trajectoryPlot": {
+            "visible": false
+          },
           "label": {
             "visible": false
           }
@@ -1218,6 +1291,9 @@
               1.0
             ],
             "frustumOpacity": 0.26
+          },
+          "trajectoryPlot": {
+            "visible": false
           },
           "label": {
             "visible": false

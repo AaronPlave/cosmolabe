@@ -199,6 +199,7 @@ export class BodyMesh extends THREE.Object3D {
    * model frozen in its last orientation.
    */
   attitudeAvailable = true;
+  attitudeUnavailableReason: 'coverage' | 'pending' | 'unavailable' | 'error' | null = null;
   /** Shared uniform values — patched into every compiled shader by reference */
   private readonly shadowUniforms: ShadowUniforms = makeShadowUniforms();
   /** Ring-on-body shadow uniforms — only used when this body has rings. */
@@ -1503,11 +1504,16 @@ export class BodyMesh extends THREE.Object3D {
       this._rotationFailed = false;
       if (!this.attitudeAvailable && this.axesHelper) this.axesHelper.visible = this.axesVisible;
       this.attitudeAvailable = true;
+      this.attitudeUnavailableReason = null;
     } catch (err) {
-      const expected = err instanceof StateUnavailableError && err.availability.reason !== 'error';
+      const reason = err instanceof StateUnavailableError ? err.availability.reason : 'error';
+      const expected = err instanceof StateUnavailableError && reason !== 'error';
       if (err instanceof StateUnavailableError || this.body.geometryData?.requireAttitude === true) {
         // Keep the position marker while the model's attitude is unavailable.
         this.attitudeAvailable = false;
+        this.attitudeUnavailableReason =
+          reason === 'gap' || reason === 'before-coverage' || reason === 'after-coverage' ? 'coverage'
+            : reason === 'pending' ? 'pending' : expected ? 'unavailable' : 'error';
         if (this.axesHelper) this.axesHelper.visible = false;
         if (expected) return;
       }

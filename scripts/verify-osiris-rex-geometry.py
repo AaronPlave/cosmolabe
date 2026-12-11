@@ -76,6 +76,50 @@ def verify_trail_bounds():
     print(f"{len(craft['arcs'])} trail bounds stay within their supplying SPK segments")
 
 
+def verify_spacecraft_geometry():
+    models = CATALOG / "models/osiris-rex"
+    buffer = (models / "osiris-rex.bin").read_bytes()
+    craft = next(item for item in MISSION["items"] if item["name"] == "OSIRIS-REx")
+    for panel, side, frame in zip(craft["items"][:2], ("plus-y", "minus-y"), ("PY", "NY")):
+        rotation = panel["rotationModel"]
+        cover, = rotation["coverage"]
+        hinge = np.array(panel["trajectory"]["position"])
+        sign = np.sign(hinge[1])
+        minimum = np.inf
+        for articulated in (False, True):
+            filename = f"{side}-articulated" if articulated else side
+            model = json.loads((models / f"{filename}.gltf").read_text())
+            node = model["nodes"][model["scenes"][0]["nodes"][0]]
+            matrix = np.array(node["matrix"]).reshape((4, 4), order="F")
+            points = []
+            for part in model["meshes"][node["mesh"]]["primitives"]:
+                accessor = model["accessors"][part["attributes"]["POSITION"]]
+                view = model["bufferViews"][accessor["bufferView"]]
+                points.append(np.ndarray((accessor["count"], 3), dtype="<f4", buffer=buffer,
+                    offset=view.get("byteOffset", 0) + accessor.get("byteOffset", 0),
+                    strides=(view.get("byteStride", 12), 4)))
+            vertices = np.concatenate(points) @ matrix[:3, :3].T + matrix[:3, 3]
+            epochs = np.linspace(spice.str2et(cover["start"]), spice.str2et(cover["end"]), 341) if articulated else [0]
+            frame_name = f"ORX_SA_{frame}" if articulated else rotation["fallbackFrame"]
+            for et in epochs:
+                to_bus = spice.pxform(frame_name, "ORX_SPACECRAFT", et)
+                signed_y = (vertices @ to_bus[1, :] + hinge[1]) * sign
+                minimum = min(minimum, float(np.min(signed_y)))
+        # The VTAD central body shell ends inside |Y| = 0.94 m. A single
+        # separating plane bounds every triangle, including triangle interiors.
+        assert minimum > 0.00094, (panel["name"], minimum)
+        print(f"{panel['name']}: closest panel vertex {minimum*1000:.3f} m from bus centerplane")
+
+    tag = json.loads((models / "bus-tag.gltf").read_text())
+    nodes = {node.get("name"): node for node in tag["nodes"]}
+    mount, elbow, wrist = [np.array(nodes[f"TAGSAM {name}"]["matrix"][12:15])
+                          for name in ("shoulder link", "elbow link", "collector head")]
+    assert np.allclose([np.linalg.norm(elbow-mount), np.linalg.norm(wrist-elbow)], 0.00335/2)
+    assert np.allclose((elbow-mount)/np.linalg.norm(elbow-mount), [2**-0.5, 0, 2**-0.5])
+    assert np.allclose(wrist[:2], elbow[:2]) and wrist[2] > elbow[2]
+    return wrist
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("nightingale_glb", type=Path)
@@ -90,6 +134,7 @@ def main():
         for relative in paths + MISSION["spiceKernels"]:
             furnish(relative, scratch)
         verify_trail_bounds()
+        wrist = verify_spacecraft_geometry()
         dsk = scratch / "bennu.bds"
         source = CATALOG / "kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz"
         dsk.write_bytes(gzip.decompress(source.read_bytes()))
@@ -110,6 +155,14 @@ def main():
             if v21:
                 v21_m = local_distance(*v21, bus, -bus / np.linalg.norm(bus))
                 print(f"Bus radial clearance on the global v21 source: {v21_m:.3f} m")
+            contact = spice.str2et(CONTACT)
+            bus_to_bennu = spice.pxform("ORX_SPACECRAFT", FRAME, contact)
+            head = bus + bus_to_bennu @ wrist
+            head_axis = bus_to_bennu[:, 2]
+            for label, direction in (("along the arm", head_axis), ("back toward the bus", -head_axis)):
+                head_m = local_distance(vertices, triangles, head, direction)
+                if np.isfinite(head_m):
+                    print(f"Illustrative collector center to pre-TAG mesh {label}: {head_m:.3f} m")
             for item in MISSION["items"]:
                 if item.get("class") != "observation":
                     continue
@@ -121,6 +174,13 @@ def main():
                 dsk_m, local_m = ranges(origin, direction)
                 assert abs(dsk_m-local_m) < 0.6
                 print(f"{item['name']}: {dsk_m:.3f} m, local {local_m:.3f} m")
+                if "before contact" in item["name"]:
+                    offset = spice.spkgeo(ident, et, "ORX_SPACECRAFT", BUS)[0][:3]
+                    to_camera = spice.pxform("ORX_SPACECRAFT", aperture, et)
+                    head_in_camera = to_camera @ (wrist-offset)
+                    separation = np.degrees(spice.vsep(head_in_camera, boresight))
+                    assert separation < 10.22
+                    print(f"Illustrative collector is {separation:.2f}° off SamCam boresight before contact")
         finally:
             spice.dascls(handle)
 
