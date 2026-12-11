@@ -137,3 +137,4 @@ apps/viewer/test-catalogs/data/earth-bluemarble-cube/
 
 # NAIF archive kernels the dev server proxies for streamed catalogs (#440)
 apps/viewer/.naif-cache/
+apps/viewer/.naif-prepared/
