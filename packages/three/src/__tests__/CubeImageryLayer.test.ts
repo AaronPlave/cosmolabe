@@ -458,6 +458,32 @@ describe('CubeImageryLayer paged imagery', () => {
     expect(l.imageryLayers.find(x => x.id === 'b')!.requests).toBe(priorRequests);
     l.dispose();
   });
+  it.each(['night','baked'] as const)('treats opaque upper imagery as hiding the base only when it is not emitted light (%s)', async illumination => {
+    // Emitted light adds to the surface beneath it, so even an opaque night page
+    // proves nothing about the base: it must keep loading and refining under it.
+    const layers=[{type:'cube' as const,id:'base',url:'http://base/imagery.json'},{type:'cube' as const,id:'upper',url:'http://upper/imagery.json',illumination}];
+    const requested:string[]=[];
+    const l=new CubeImageryLayer({url:layers[0].url,layers,residentLevel:0,maxScreenTexelError:2},{fetchManifest:async()=>manifest(6),loadTexture:async url=>{requested.push(url);return {texture:new THREE.DataTexture(new Uint8Array([90,80,70,255]),1,1),bytes:4,downloadBytes:4};}});
+    await l.ready;const a=directionToTexel(southPole,3,256,4).address,{scene}=geometryTile(a),parent=new THREE.Group();parent.add(scene);l.addTile(scene,scene,a);
+    const run=async(altitude:number)=>{for(let i=0;i<40;i++){l.update(camera(altitude),parent.matrixWorld,.001,null);await new Promise(r=>setTimeout(r,0));}return l.sampleAt(southPole);};
+    const far=await run(400000);
+    const baseFarRequests=requested.filter(u=>u.includes('//base/')).length;
+    const near=await run(5000);
+    const [base,upper]=near;
+    expect(upper).toMatchObject({enabled:1});
+    expect(far[1].level).toBeLessThan(upper.level);
+    if(illumination==='night'){
+      // The base refines alongside the overlay rather than stopping at its root.
+      expect(base).toMatchObject({enabled:1,coveredByOpaqueUpper:false});
+      expect(base.level).toBe(upper.level);
+      expect(requested.filter(u=>u.includes('//base/')).length).toBeGreaterThan(baseFarRequests);
+    } else {
+      // The ordinary alpha-over optimisation is kept: a proven opaque cover hides the base.
+      expect(base.coveredByOpaqueUpper).toBe(true);
+      expect(base.level).toBeLessThan(upper.level);
+    }
+    l.dispose();
+  });
   it('gives each source its own as-is weight, blended by its alpha beside its colour (#204)',async()=>{
     const layers=[{type:'cube' as const,id:'base',url:'http://base/imagery.json',illumination:'reflectance' as const},
       {type:'cube' as const,id:'detail',url:'http://detail/imagery.json',illumination:'baked' as const},

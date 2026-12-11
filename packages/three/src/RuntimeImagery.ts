@@ -20,7 +20,8 @@ const imageFormats = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const earthCrs = /^(?:EPSG:|urn:ogc:def:crs:EPSG:(?:[^:]*:)?|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]+\/)(?:4326|3857)$|^(?:urn:ogc:def:crs:OGC:[^:]+:|https?:\/\/www\.opengis\.net\/def\/crs\/OGC\/[^/]+\/)?CRS:?84$/i;
 const gridIdentifier = /^[\w.:-]+$/;
 const crsIdentifier = /^(?:[\w.:-]+|https?:\/\/[\w.-]+\/[\w./:-]+)$/;
-const daily = /^\d{4}-\d{2}-\d{2}(?:\/\d{4}-\d{2}-\d{2}\/P1D)?$/;
+// A day, a daily run, or a one-day interval of any period (a dated composite such as GIBS Night Lights).
+const daily = /^(\d{4}-\d{2}-\d{2})(?:\/(?:\d{4}-\d{2}-\d{2}\/P1D|\1\/P[0-9YMWD]+))?$/;
 const clampText = (v?: string | null) => v?.trim().slice(0, 512) || null;
 const elements = (el: Element, name: string) => Array.from(el.children).filter(child => child.localName === name);
 const nodeText = (el: Element, name: string) => elements(el, name)[0]?.textContent?.trim();
@@ -437,6 +438,18 @@ interface RuntimeImageryTarget {
   remove(id: string): boolean;
 }
 
+/** How a provider declares its raster is drawn; anything else is undeclared. */
+function providerIllumination(p: ImageryProviderProduct | undefined): ImageryProviderProduct['illumination'] {
+  const v = p?.illumination;
+  return v === 'baked' || v === 'reflectance' || v === 'night' ? v : undefined;
+}
+
+/** The lighting a provider's raster was acquired under, kept apart from how it is drawn. */
+function acquisitionIllumination(p: ImageryProviderProduct | undefined): 'baked' | 'reflectance' | 'unknown' {
+  const v = providerIllumination(p);
+  return v === 'baked' || v === 'reflectance' ? v : 'unknown';
+}
+
 function providerProduct(p: ImageryProviderProduct): ImageryProduct {
   const details = p.details;
   let thumbnailUrl: string | undefined;
@@ -460,6 +473,7 @@ function providerProduct(p: ImageryProviderProduct): ImageryProduct {
     resolutionMeters: Number.isFinite(p.resolutionMeters) && p.resolutionMeters! > 0 ? p.resolutionMeters! : null,
     unavailable: clampText(p.unavailable),
     ...(p.requiresInspection && { requiresInspection: true }),
+    ...(providerIllumination(p) && { illumination: providerIllumination(p) }),
     ...(details && { details: {
       category: details.category, latitudeConvention: details.latitudeConvention,
       mission: clampText(details.mission) ?? undefined, instrument: clampText(details.instrument) ?? undefined,
@@ -711,9 +725,10 @@ export class RuntimeImagery {
         planetaryWmts: registration, latitudeConvention: registration?.latitudeConvention,
         description: clampText(metadata?.description) ?? product.description ?? undefined,
         attribution: clampText(metadata?.attribution) ?? product.attribution ?? '',
-        illumination: metadata?.illumination,
+        illumination: providerIllumination(metadata),
         resolutionMeters,
-        temporal: selection.time && { ...selection.time, semantics: metadata?.timeSemantics ?? 'unspecified', illumination: metadata?.illumination ?? 'unknown' },
+        // Acquisition lighting only: emitted light (`night`) is how the layer is drawn and asserts no Sun.
+        temporal: selection.time && { ...selection.time, semantics: metadata?.timeSemantics ?? 'unspecified', illumination: acquisitionIllumination(metadata) },
       };
       const { grid, url: spec } = capabilitiesGrid(capabilities, config, config.latitudeConvention ?? 'geodetic');
       const candidates = grid.matrices.filter(matrix => sampleTile(grid, matrix, bounds));
@@ -756,7 +771,7 @@ export class RuntimeImagery {
         projection: selection.projection === 'web-mercator' ? 'EPSG:3857' : 'CRS:84',
         latitudeConvention: selection.latitudeConvention, levels: selection.levels, minZoom, dimension: selection.tileSize, bounds: selection.bounds,
         attribution: clampText(metadata?.attribution) ?? '', description: clampText(metadata?.description) ?? undefined,
-        illumination: metadata?.illumination,
+        illumination: providerIllumination(metadata),
         resolutionMeters,
       };
       const grid = xyzSourceGrid({ projection: selection.projection === 'web-mercator' ? 'mercator' : 'geographic',

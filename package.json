@@ -43,6 +43,7 @@
     "test:ask-composition": "node scripts/test-ask-composition.mjs",
     "test:stars:webgl": "node scripts/test-starfield-webgl.mjs",
     "test:illumination:webgl": "node scripts/test-surface-illumination-webgl.mjs",
+    "test:night-imagery": "node scripts/test-night-imagery.mjs",
     "test:sky-irradiance:webgl": "node scripts/test-sky-irradiance-webgl.mjs",
     "test:terrain-shadow:webgl": "node scripts/test-terrain-solar-shadow-webgl.mjs",
     "test:image-projection:webgl": "node scripts/test-image-projection-webgl.mjs",

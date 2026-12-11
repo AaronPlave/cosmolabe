@@ -124,6 +124,7 @@ tiles and is not run in CI.
 | `reflectance` | approximately photometrically normalized albedo | relit by the Sun: `albedo × sun × cos(incidence)` |
 | `baked` | shading/shadows already in the pixels | shown as-is; **never relit**, so not double-lit |
 | `unknown` (default) | nothing declared | **legacy**: relit as before, *not* asserted physically relightable |
+| `night` | light the surface emits, such as city lights | **added** to the surface beneath as emitted light, only on the night side, fading in over about 6° across the terminator; never relit, never covers anything. Overlays only (see [Night lights](#night-lights-emitted-imagery)) |
 
 **The decision is per pixel, and compositing is per layer.** A stack is an alpha
 "over" chain, so what the viewer should show is the blend of each layer's *own*
@@ -175,6 +176,81 @@ layer's `opacity` to its colour twice (`tint.rgba *= opacity`, then
 of its colour, not half, whatever its provenance (a relit-only stack at 0.5 differs
 from the 50 % blend of its renderings by 0.10 in linear RGB). Coverage carried in a
 texture's alpha channel is exact, and the cube compositor applies opacity once.
+
+### Night lights (emitted imagery)
+
+A `night` layer (city lights, such as GIBS `VIIRS_Night_Lights`) is light the surface emits,
+not light it reflects, so it is not part of the alpha "over" chain above. Each
+compositor hands it to `surfaceEmissionLayer` instead of `surfaceAsIsLayer` and
+skips its colour blend:
+
+```glsl
+emission = emission * (1 - alpha_above)          // an ordinary layer above covers it, as clouds would
+         + colour * alpha * opacity * nightFade; // linear colour; added, never blended
+nightFade = 1 - smoothstep(-0.1, 0.1, sin(sunElevation));  // reference sphere, ~6° of twilight
+outgoingLight += emission;                       // via totalEmissiveRadiance; outside the relit weighting
+```
+
+- **Nothing is extinguished.** A black or transparent night pixel adds nothing,
+  so even an opaque tile, black wherever nothing glows, leaves the geography
+  beneath visible. The pixels must be light alone: a composite that draws the
+  lights over background geography (land, snow, ocean) would add that
+  geography as light and tint the whole night side, so it is ordinary imagery. Natural keeps its dark unlit surface with the
+  lights over it; Shadow keeps its brighter night side, which it exists to show.
+- **Order.** Night layers add to each other. An ordinary layer drawn above a
+  night layer covers its light by its own alpha; one beneath does not dim it. A
+  baked base under the lights is gated as usual and the light is added whole.
+- **Every mode.** The terminator is geometric (the scene Sun's direction on the
+  reference sphere), so it holds in Flood, whose Sun has zero intensity but keeps
+  its direction. Without a Sun there is no night side and nothing is added.
+- **Opacity once.** The overlay compositor divides out the library's second
+  opacity factor (above) for emission, so a night layer at opacity 0.5 emits half.
+- **Overlays only.** A night layer at the bottom of a stack, or a night
+  `terrain.illumination`, has nothing beneath it to add light to. The catalog
+  validator reports it and `TerrainManager` refuses the surface with a message
+  naming the fix (`nightImageryBaseError`). Runtime layers are always overlays,
+  so a night runtime layer over a reference globe, catalog imagery or a bare
+  tileset is drawn over that surface.
+- **Not acquisition lighting.** `night` describes how a layer is drawn. A dated
+  night product records no acquisition lighting (`temporal.illumination` is
+  `unknown`), and `temporal.illumination: "night"` is reported as meaningless.
+- **Providers.** `ImageryProviderProduct.illumination` may be `night`. The NASA
+  GIBS provider classifies exactly `VIIRS_Night_Lights`, the VIIRS lights of
+  2012 and 2016 on transparency (500m grid, PNG; checked against the
+  capabilities, 2026-12-11). `VIIRS_Black_Marble` and `VIIRS_CityLights_2012`
+  draw the same lights over background geography, so they are offered as
+  ordinary imagery; thermal and soil-moisture "Night" products and raw
+  Day/Night Band swaths are not emission maps and keep the default. Surface
+  Layers labels the product *Night lights*, a search for "city lights" or
+  "night lights" finds it, and adding it needs no catalog edit. GIBS lists its
+  years as one-day intervals with a yearly period (`2016-01-01/2016-01-01/P1Y`);
+  a one-day interval is read as that day, so the dated composites can be chosen
+  like daily ones.
+- **Streaming.** A night page never proves the imagery beneath it hidden, even
+  when opaque, so cube imagery under city lights keeps loading and refining;
+  ordinary opaque overlays still suppress the work beneath them. The cube debug
+  views (`imagery-unlit`, `imagery-level`) stack night sources by coverage like
+  any other layer, so their texels and level can be inspected.
+- **Cost.** Loading does not depend on the Sun: a night layer streams and
+  samples like any overlay, including where it is daylit and adds nothing.
+  Scheduling by sunlight was rejected because it would reload tiles while time
+  is scrubbed. Measured on `earth-gibs-daily` with a fully daylit hemisphere in
+  view, a night layer on the same GIBS 500m grid (`VIIRS_Black_Marble`, then
+  classified as night) added the same 15 overlay requests and texture memory as an
+  ordinary GIBS overlay (`BlueMarble_ShadedRelief_Bathymetry`), and frame time
+  within noise of it (software WebGL, 2026-12-09).
+
+`scripts/test-surface-illumination-webgl.mjs` checks all of this in real WebGL,
+through both the library's overlay compositor and `CubeImageryLayer` with real
+page uploads: in Natural, Shadow and Flood, a Sun sweep from 14° to −14° matches
+the fade, black pixels add nothing, half coverage and half opacity emit half, a
+half-transparent layer above covers half, and a baked base takes the light
+whole. `scripts/test-night-imagery.mjs` is the live demonstration: it finds GIBS
+Night Lights with a "city lights" search and adds it through Surface Layers over
+`earth-gibs-daily` (whose own stack has no city lights), and through the API over
+the `base/solarsys` reference Earth. It checks that Black Marble and Earth at
+Night are not classified as night, that lights appear on the night side without
+tinting the unlit surface, and that the day side is unchanged.
 
 `surfaceIllumination` (diagnostics, the viewer's layer panel) summarizes a
 stack as the shared value or `mixed`; it no longer chooses a path. Only
