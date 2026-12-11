@@ -1,0 +1,42 @@
+{
+  "name": "Observation image on an imported shape model (test)",
+  "description": "Regression fixture for #150: a simulated coded image declared on an observation record of Phoebe, whose shape is an imported model (models/phoebe.cmod), projected from an explicit body-fixed pose. Not a real acquisition: the pixels and the pose are synthetic.",
+  "version": "1.0",
+  "require": [
+    "cassini-soi.json"
+  ],
+  "defaultTime": "2004-07-02T10:00:00Z",
+  "items": [
+    {
+      "name": "Simulated camera → Phoebe",
+      "startTime": "2004-07-02T09:30:00Z",
+      "endTime": "2004-07-02T10:30:00Z",
+      "center": "Phoebe",
+      "trajectoryFrame": { "type": "BodyFixed", "body": "Phoebe" },
+      "bodyFrame": { "type": "BodyFixed", "body": "Phoebe" },
+      "label": { "visible": false },
+      "geometry": {
+        "type": "Observations",
+        "coverage": { "kind": "disk", "subObsLatLon": [0, 0], "distanceKm": 400 },
+        "groups": [
+          {
+            "startTime": "2004-07-02T09:59:00Z",
+            "endTime": "2004-07-02T10:01:00Z",
+            "recordId": "sim-phoebe-checker",
+            "image": {
+              "url": "observations/phoebe-simulated-checker.png",
+              "productId": "phoebe-simulated-checker",
+              "camera": {
+                "widthPx": 512, "heightPx": 512, "focalLengthPx": [700, 700], "principalPointPx": [256, 256],
+                "calibrationSource": "synthetic pinhole (test fixture)"
+              },
+              "acquisition": { "source": "explicit", "positionKm": [400, 0, 0], "cameraToTarget": [0.5, -0.5, -0.5, 0.5] },
+              "provenance": "simulated",
+              "credit": "Synthetic 64 px checkerboard (test fixture)"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

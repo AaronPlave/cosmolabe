@@ -36,3 +36,5 @@ Three things stay separate: scene data (the catalog), trusted executable host co
 catalogs (which can only supply data).
 
 The standalone host also uses the same scene installer for trusted imagery adapters. Each adapter contributes through `RendererContext.registerImageryProvider` and releases the registration on disposal. Embedded hosts choose adapters explicitly through `imageryProviders`. See [host imagery providers](embedding.md#host-imagery-providers).
+
+Embedded hosts offer their own plugins through the same installer with `rendererPlugins`; see [renderer plugins](embedding.md#renderer-plugins).

@@ -45,6 +45,46 @@ export class FakeViewer implements ViewerControl {
   clearProbePoint() { this.log('clearProbePoint'); }
   restoreViewState(_input: unknown) { return Promise.resolve(true); }
   selectInstrument(name: string | null) { this.log('selectInstrument', name); return true; }
+  projections: import('../contracts.js').ScriptObservationProjection[] = [{
+    id: 'ISS NAC → Titan#co-iss-n1', observation: 'ISS NAC → Titan', recordId: 'co-iss-n1', productId: 'N1_2', target: 'Titan', frame: 'IAU_TITAN', acquisitionEt: 0, targetEpochEt: -0.004, derivation: null,
+    provenance: 'observed', correction: 'LT+S', poseSource: 'spice', state: 'ready', reason: null, visible: true, opacity: 1, pinned: false,
+    display: 'drawn', surface: 'globe', occlusion: 'depth-map', timeDisplay: 'observation', displayWindow: { startEt: -10, endEt: 10 },
+  }];
+  listObservationProjections() { return this.projections.map(p => ({ ...p })); }
+  images: Omit<import('../contracts.js').ScriptObservationImage, 'projected'>[] = [{
+    observation: 'Sim → Phoebe', recordId: 'sim-1', target: 'Phoebe', productId: 'checker', provenance: 'simulated',
+    acquisition: 'explicit', exposureEt: 60, projectionId: 'Sim → Phoebe#sim-1',
+  }];
+  listObservationImages() { return this.images.map(i => ({ ...i, projected: this.projections.some(p => p.id === i.projectionId) })); }
+  showObservationImage(observation: string, recordId: string) {
+    this.log('showObservationImage', observation, recordId);
+    const i = this.images.find(d => d.observation === observation && d.recordId === recordId);
+    if (!i) throw new Error(`Exposure ${recordId} of ${observation} declares no image product`);
+    const existing = this.projections.find(p => p.id === i.projectionId);
+    if (existing) { existing.visible = true; return { ...existing }; }
+    const p: import('../contracts.js').ScriptObservationProjection = {
+      id: i.projectionId, observation, recordId, productId: i.productId, target: i.target, frame: `IAU_${i.target.toUpperCase()}`, acquisitionEt: i.exposureEt, targetEpochEt: i.exposureEt, derivation: null,
+      provenance: i.provenance ?? 'observed', correction: 'NONE', poseSource: i.acquisition, state: 'ready', reason: null, visible: true, opacity: 1,
+      pinned: false, display: 'drawn', surface: 'mesh', occlusion: 'depth-map', timeDisplay: 'observation', displayWindow: { startEt: 0, endEt: 120 },
+    };
+    this.projections.push(p);
+    return { ...p };
+  }
+  setObservationProjection(id: string, patch: { visible?: boolean; opacity?: number; timeDisplay?: 'observation' | 'always' }) {
+    this.log('setObservationProjection', id, patch);
+    const p = this.projections.find(q => q.id === id);
+    if (!p) return false;
+    const { timeDisplay, ...rest } = patch;
+    Object.assign(p, rest);
+    if (timeDisplay) Object.assign(p, { timeDisplay, ...(timeDisplay === 'always' ? { displayWindow: { startEt: null, endEt: null } } : {}) });
+    return true;
+  }
+  removeObservationProjection(id: string) {
+    this.log('removeObservationProjection', id);
+    const n = this.projections.length;
+    this.projections = this.projections.filter(q => q.id !== id);
+    return this.projections.length < n;
+  }
   saveBookmark(name: string) { this.log('saveBookmark', name); return true; }
   upsertBookmark(input: import('../contracts.js').ScriptBookmark) { this.log('upsertBookmark', input.name); return true; }
   removeBookmark(name: string) { this.log('removeBookmark', name); return true; }

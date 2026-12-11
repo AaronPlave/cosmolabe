@@ -177,13 +177,17 @@ def main():
 
     truth = exact_radii(local, local_faces)
 
-    def range_error(mesh, triangles):
-        observations = exact_radii(mesh, triangles)
+    def range_error(observations):
         ok = np.isfinite(observations) & np.isfinite(truth)
         return np.quantile(abs(observations[ok] - truth[ok]), [0.5, 0.95, 1]), int(np.sum(ok))
 
-    print("Interior ray median/p95/maximum error (m), base:", range_error(base, remap.reshape(-1, 3)),
-          "candidate:", range_error(refined, faces))
+    base_ranges = exact_radii(base, remap.reshape(-1, 3))
+    refined_ranges = exact_radii(refined, faces)
+    print("Interior ray median/p95/maximum error (m), base:", range_error(base_ranges),
+          "candidate:", range_error(refined_ranges))
+    worst = np.nanargmax(abs(refined_ranges - truth))
+    print(f"Largest held-out residual at patch-plane metres {probes[worst].tolist()}: "
+          f"baseline {base_ranges[worst] - truth[worst]:+.3f} m, candidate {refined_ranges[worst] - truth[worst]:+.3f} m")
     if args.write_candidate:
         if not same_seam or new_nonmanifold != old_nonmanifold or not np.all(valid):
             raise ValueError("Candidate failed the seam or source coverage check")

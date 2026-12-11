@@ -130,11 +130,21 @@ def validate_bus(compact, sources, tolerance, rate_tolerance, protected):
     rng = np.random.default_rng(426)
     probes = []
     for source in sources:
-        for _, ticks, _, starts in bus_segments(source):
+        for _, ticks, records, starts in bus_segments(source):
             for a, b in zip(starts[:-1], starts[1:]):
                 begin, end = ticks[a], ticks[b - 1]
                 probes.extend((np.nextafter(begin, -np.inf), begin, end, np.nextafter(end, np.inf)))
                 probes.extend(rng.uniform(begin, end, 48))
+                # Include neighboring samples around the fastest rotations,
+                # even when random timing falls mostly in quiet pointing.
+                if b > a + 1:
+                    rates = np.linalg.norm(records[a:b, 4:], axis=1)
+                    fastest = a + np.argpartition(rates, -min(6, len(rates)))[-6:]
+                    left = np.maximum(a, fastest - 1)
+                    right = np.minimum(b - 1, fastest + 1)
+                    probes.extend(ticks[fastest])
+                    probes.extend((ticks[left] + ticks[fastest]) / 2)
+                    probes.extend((ticks[fastest] + ticks[right]) / 2)
     probes = np.unique(np.r_[probes, np.asarray(protected).ravel()])
 
     def sample(ident):

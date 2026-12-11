@@ -3,6 +3,7 @@ import { placeDistance } from './place-distance';
 import { spatialControl } from './spatial-control';
 import { validateViewState } from '@cosmolabe/control';
 import { presentationControl } from './presentation-control';
+import { observationProjectionControl } from './observation-projection-control';
 import { profileControl } from './profile-control';
 import { eventControl, snapshotEventQueries } from './event-control';
 import { definitionEndpoints } from './measurement-link-state';
@@ -308,7 +309,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       showPlaceDataset(id, visible); return true;
     },
     findClosestApproach: (request, opts) => findClosestApproach(port, request, opts, frameBodyPair),
-    ...profileControl, ...analysisControl, ...spatialControl, ...eventControl, ...presentationControl, getReadiness, waitUntilReady, getSurfaceAppearance, setSurfaceAppearance,
+    ...profileControl, ...analysisControl, ...spatialControl, ...eventControl, ...presentationControl, ...observationProjectionControl, getReadiness, waitUntilReady, getSurfaceAppearance, setSurfaceAppearance,
     getSurfaceBasemaps, setSurfaceBasemap,
     listActivities: filter => JSON.parse(JSON.stringify(listActivities(filter))),
     getActivity: id => { const a = getActivity(id); return a ? JSON.parse(JSON.stringify(a)) : undefined; },

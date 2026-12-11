@@ -187,7 +187,7 @@
           ]
         }
       },
-      "build": "426-mission-v5"
+      "build": "426-mission-v6"
     },
     "kernels/cassini": {
       "kind": "kernels",

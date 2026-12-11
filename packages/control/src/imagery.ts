@@ -82,6 +82,8 @@ export interface ImageryProduct {
   choices: ImageryMatrixChoice[];
   details?: ImageryProviderDetails;
   requiresInspection?: boolean;
+  /** How the raster is drawn, as the provider declares it; see `ImageryProviderProduct.illumination`. */
+  illumination?: ImageryProviderIllumination;
   unavailable: string | null;
 }
 export type ImageryDiscovery =
@@ -92,6 +94,9 @@ export type ImagerySelection =
   | { kind: 'xyz' | 'tms'; template: string; title?: string; body: string; projection: 'geographic' | 'web-mercator'; latitudeConvention: 'geodetic' | 'planetocentric';
       levels: number; minZoom?: number; tileSize: number; bounds?: ImageryBounds }
   | { kind: 'provider'; provider: string; product: string; choice?: Pick<ImageryMatrixChoice, 'matrixSet' | 'format'>; time?: ImageryDateSelection };
+
+/** How a provider's raster is drawn; see `ImageryProviderProduct.illumination`. */
+export type ImageryProviderIllumination = 'baked' | 'reflectance' | 'night';
 
 export interface ImageryProviderDetails {
   category?: 'optical' | 'radar' | 'thermal' | 'rendered-relief' | 'other';
@@ -122,7 +127,15 @@ export interface ImageryProviderProduct {
   assumedFrame?: string;
   details?: ImageryProviderDetails;
   requiresInspection?: boolean;
-  illumination?: 'baked' | 'reflectance';
+  /**
+   * How the raster is drawn. `reflectance` is relit by the simulated Sun,
+   * `baked` is shown as-is with its own shading. `night` is light the surface
+   * emits, such as city lights: added over the surface on its night side only,
+   * covering nothing beneath it, and only as an overlay. This is rendering
+   * semantics: a dated layer's acquisition lighting is recorded separately,
+   * and `night` asserts none. Classify only products verified to be emission.
+   */
+  illumination?: ImageryProviderIllumination;
   choices?: ImageryMatrixChoice[];
   time?: ImageryProduct['time'];
   dimensions?: ImageryProduct['dimensions'];

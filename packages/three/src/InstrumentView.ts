@@ -508,7 +508,7 @@ export class InstrumentView {
    *
    * Saves and restores ALL renderer state to prevent side effects on the main render.
    */
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, drawSurfaceLayers?: () => void): void {
     const layout = this.layout;
     if (!layout) return;
     const canvas = renderer.domElement;
@@ -551,6 +551,7 @@ export class InstrumentView {
       this.camera.layers.set(0);
       this.camera.layers.enable(1);
       renderer.render(scene, this.camera);
+      drawSurfaceLayers?.();
     } finally {
       // Restore ALL renderer state
       renderer.setViewport(_savedViewport);

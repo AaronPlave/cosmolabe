@@ -27,7 +27,7 @@ import type { ViewerControl } from './contracts.js';
 
 /** The state an operation may change. A write declares the domains it touches. */
 export const STATE_DOMAINS = ['camera', 'time', 'selection', 'events', 'surface', 'imagery', 'geographic', 'probe', 'measurements', 'bookmarks',
-  'instruments', 'display', 'places', 'grid', 'capture', 'activities', 'analysis', 'scene'] as const;
+  'instruments', 'display', 'places', 'grid', 'capture', 'activities', 'analysis', 'scene', 'observations'] as const;
 export type StateDomain = typeof STATE_DOMAINS[number];
 
 export const PREDICATE_KINDS = ['viewpoint', 'selected', 'tracked', 'inView', 'legible', 'range', 'epoch', 'paused', 'rate', 'activity', 'place',

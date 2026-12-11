@@ -502,7 +502,7 @@
                   <dt>Source resolution</dt><dd>{formatResolution(layer.resolutionMeters)}</dd>
                 {/if}
                 {#if layer.illumination}
-                  <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance, lit by the simulated Sun' : layer.illumination === 'baked' ? 'Includes acquisition shading. Original preserves it on the day side. Simulated (approximate) applies current sunlight over it.' : 'Undeclared. Uses simulated illumination.'}</dd>
+                  <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance, lit by the simulated Sun' : layer.illumination === 'baked' ? 'Includes acquisition shading. Original preserves it on the day side. Simulated (approximate) applies current sunlight over it.' : layer.illumination === 'night' ? 'Emitted light such as city lights. Added over the layers beneath where the Sun is down, fading across the terminator, never covering the surface.' : 'Undeclared. Uses simulated illumination.'}</dd>
                 {/if}
                 {#if layer.metersPerPixel != null}
                   <dt>Finest advertised grid</dt><dd>~{formatResolution(layer.metersPerPixel)}{#if layer.view?.sourceMatrices} · matrix {layer.view.sourceMatrices.finest}{:else} · zoom {layer.maxLevel}{/if}</dd>

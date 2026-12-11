@@ -11,21 +11,29 @@ The [viewer guide](../../osiris-rex.md) covers navigation. This record identifie
 
 The builder preserves the archived winner at each shared segment epoch. The incoming recipe product owns the exact handoff between products, including TAG contact. The endpoint of the last product remains covered. After writing and re-furnishing the compact SPK, the verifier compared 5,809 states across 45 boundaries and independent interior epochs. The probes straddle each boundary at the neighboring representable ETs and at ±1 ms. Four probes sit outside the curated interval. The largest measured position and speed differences were 4.820 m and 0.0399 m/s. These probe results measure the effect of compaction. Source uncertainty and solution changes are additional. All 45 catalog trails stay within their supplying SPK segments.
 
-The display CK fits the archived quaternions and angular velocities at native CK record times and tests the attitude at intervening half-steps. It keeps the original interpolation intervals, segment order and native records around the declared exposures. The limits for this visual approximation are 10 arcsec and 0.0002 rad/s. The written and re-furnished CK had maximum differences of 8.829 arcsec and 0.000143 rad/s over 17,094 independent queries, including exact interval boundaries and adjacent encoded-clock values. All 56 uncovered queries stayed uncovered. OCAMS retains its original native frame chain and compact kernel, with original records restored around the four replayed exposures. [NAIF CK format](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/ck.html#Data%20Type%203)
+The display CK fits the archived quaternions and angular velocities at native CK knots and tests the attitude at intervening half-steps. It keeps the original interpolation intervals, source order and native knots around the declared exposures and contact. The visual fit targets 0.05° and 0.0002 rad/s. Across 85,366 re-furnished queries, including the fastest native rotations and their neighbors, maximum differences were 158.52 arcsec and 0.00018 rad/s. All 54 uncovered queries stayed uncovered. OCAMS retains its native frame chain and separate CK, including the original records around the three Benben Saxum exposures. [NAIF CK format](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/ck.html#Data%20Type%203)
 
-The archive column below unions actual bus interpolation intervals from 369 latest-version reconstructed CKs. It reads the record times and interval data in their DAF segments, rather than counting the dates in filenames. The replay spans 61,715 hours. The previous optical-sized display coverage was 82.42 h (0.13%). The new display CK contributes 6,616.14 h in the replay (10.72%). Archive support exists for 61,703.40 h (99.98%). Most absent display attitude is deliberately omitted under the eager-load budget.
+The archive column unions actual bus interpolation intervals from 369 latest-version reconstructed CKs. The 40-week v5 display product covered 6,616.14 hours (10.72%). The v6 product uses 147 reconstructed deliveries and covers 24,578.57 hours in the 61,715-hour replay (39.83%). The archive itself covers 61,703.40 hours (99.98%). The remaining omitted spans are candidates for [dynamic kernel residency #440](https://github.com/AaronPlave/cosmolabe/issues/440) and [#443](https://github.com/AaronPlave/cosmolabe/issues/443).
 
-| Mission phase | Archived hours | Previous display hours | New display hours |
+| Mission phase | Archived hours | v5 display hours | v6 display hours |
 | --- | ---: | ---: | ---: |
-| Outbound cruise | 16,576.05 | 1.17 | 736.90 |
-| Bennu approach | 2,976.00 | 0.00 | 1,680.75 |
-| Arrival and early survey | 2,112.00 | 0.75 | 768.50 |
-| Mapping | 3,661.54 | 1.00 | 576.25 |
-| Reconnaissance | 10,679.89 | 26.00 | 1,177.74 |
-| TAG source week | 168.50 | 24.00 | 168.50 |
-| Extended Bennu operations | 4,723.88 | 24.38 | 524.88 |
-| Departure and return cruise | 20,403.54 | 0.62 | 580.62 |
-| Earth approach and return | 402.00 | 4.50 | 402.00 |
+| Outbound cruise | 16,576.05 | 736.90 | 736.90 |
+| Bennu approach | 2,976.00 | 1,680.75 | 1,680.75 |
+| Arrival and early survey | 2,112.00 | 768.50 | 2,112.00 |
+| Mapping | 3,661.54 | 576.25 | 3,661.54 |
+| Reconnaissance | 10,679.89 | 1,177.74 | 10,679.89 |
+| TAG source week | 168.50 | 168.50 | 168.50 |
+| Extended Bennu operations | 4,723.88 | 524.88 | 4,556.38 |
+| Departure and return cruise | 20,403.54 | 580.62 | 580.62 |
+| Earth approach and return | 402.00 | 402.00 | 402.00 |
+
+| Display-only trial, same 147 source deliveries | Encoded MB | Decoded MB |
+| --- | ---: | ---: |
+| 0.05°, 0.0002 rad/s (shipped) | 30.56 | 33.63 |
+| 0.05°, 0.002 rad/s | 26.76 | 29.35 |
+| 0.1°, 0.002 rad/s | 22.51 | 24.68 |
+
+The tighter rate bound retains the greater fidelity of the shipped fit while keeping the transfer smaller than the 32.22 MB v5 display CK. The optical product uses independent tolerances and native records.
 
 Bennu's reference ephemeris lives in the shared asteroid kernel dataset. Both the mission and the public Solar System example use the same source from 2015 to May 2023. Outside that interval, two-body extrapolations use the reference position and velocity at each endpoint and the viewer's solar GM. These are approximate heliocentric paths, with independent trails and clear source labels. Close spacecraft geometry uses its direct Bennu-relative orbit solution. [Reference Bennu SPK](https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/bennu_refdrmc_v1.xml)
 
@@ -42,6 +50,12 @@ The array FK places both gimbal axes at one common intersection on each wing. CS
 The footprint and instrument view both use the explicit structure-SPK aperture when the sensor declares one. Footprints use the exposure epoch and `LT+S`. Instrument View uses that aperture for the synthetic camera and the instrument frame at the same epoch. The aperture, acquisition epoch and `LT+S` convention also align with the separate PolyCam projection example. SamCam previews remain archive images because the sampler and moving regolith are in the camera frame. [PolyCam projection validation](https://github.com/AaronPlave/cosmolabe/pull/436) · [Instrument DSK acceptance](https://github.com/AaronPlave/cosmolabe/issues/445)
 
 The NASA VTAD GLB retrieved for this build has SHA-256 `8d9c3f8122386d978aeed096c6dbdd5ddce8e7f6c80107ce88be19db1f4f61db`. Camera labels and calibrated FITS arrays were downloaded and checked together. The two SamCam previews use the label's display orientation, a common 0–5.8 radiance stretch and a 2.2 display gamma. The OCAMS archive credits NASA/Goddard/University of Arizona. NASA media guidance and NAIF kernel-use rules apply. Cosmolabe identifies its compact navigation and pointing files as derived products. [OCAMS calibrated collection](https://arcnav.psi.edu/urn:nasa:pds:orex.ocams:data_calibrated) · [NASA media guidance](https://www.nasa.gov/nasa-brand-center/images-and-media/) · [NAIF rules](https://naif.jpl.nasa.gov/naif/rules.html)
+
+## PolyCam image registration
+
+The public replay uses all three Benben Saxum declarations from the standalone regression fixture. Image pixels, exact label ETs, calibration, target epochs, and the explicit v17 `IAU_BENNU` LT+S poses are preserved. The default display period runs from the first exposure window to the last one. Named viewpoints start inside that span. Live pointing and coverage come from the native CK chain and the shared v16 runtime orientation. Native optical rotations matched the archive at the shutter ETs. With the same PCK, the compact OD125 aperture positions agreed within 0.023 mm and all target epochs matched. In independently reconstructing the stored poses, the positions agreed within 0.031 mm and the orientation within one microarcsecond with v17; these are reconstruction differences, not estimates of absolute accuracy. Switching from v17 to the shared v16 rotates the runtime body by 0.01157°. Applying both solutions to position and pointing changes the physical intercept by 4.45–5.08 cm. The drape stays fixed to the body and retains #436's 0.82–0.91 m residual against the independently ground-controlled mosaic. [Registration method and residual](../../observation-image-projection.md#bennu-real-polycam-acquisitions-on-the-streamed-surface)
+
+The calibrated descent MapCam pan30 product has matching native and label boresights at midpoint ET 656502396.564404. Its center is approximately 28 m from the aperture on the physical plates. Close-focus panchromatic detector calibration and surface registration need independent validation at that range. The April PolyCam label identifies focus 17010, with label midpoint ET 671048544.134654. The furnished native CK and label boresights differ by about 23.5 pixels at the label plate scale. Both products are shown as archive previews with the label's display orientation and each image's 99.9th-percentile I/F stretch. April photography records post-TAG conditions. SamCam previews contain the arm or moving material. None of these four products is used as a terrain drape.
 
 ## Nightingale clearance
 
@@ -63,7 +77,19 @@ The shared-terrain experiment subdivides the global v21 mesh inside the register
 
 The standard irregular-surface packer produced a 3,460-tile candidate, with 19,893,456 leaf plates. Its validator found zero unmatched source boundary edges and checked parent/child boundaries and radial bounds. The same viewer loaded it through the existing Bennu tileset path in the staged catalog. At 13 m camera range, the bus radial hit was 4.324 m on the candidate and 4.504 m on the baseline, compared with 4.303 m on the independent local plates. At 32 m the representative cuts gave 4.155 m and 4.407 m respectively. These are transient visual LOD measurements. Camera navigation used the same spacecraft and the same physical DSK. The candidate remained within the shared 128 MiB geometry and 96 MiB imagery limits, using 5.7 MB of geometry and 10.8 MB of image textures at the 13 m pose.
 
-The existing shared v21 terrain remains deployed. The candidate keeps recognizable boulders in the TAG view but retains conspicuous texture stretching on the large foreground boulder and position-dependent residual geometry error. The existing radial map needs optical registration on the replacement before publication. NASA’s registered pre/post optical comparison and published height changes remain external evidence. The downloadable printable post-TAG model was recentered, rescaled and thickened. [Shared Nightingale acceptance](https://github.com/AaronPlave/cosmolabe/issues/446) · [Before and after imagery](https://svs.gsfc.nasa.gov/13837) · [Height-change visualization](https://svs.gsfc.nasa.gov/5010)
+Matched contact, overhead, oblique, 150 m and instrument views held ephemeris, pointing, camera and imagery constant. At the oblique pose, the visual radial hit moved from 4.387 m to 4.305 m (independent local plates 4.303 m). Both instrument views measured a Bennu hit on the same physical source. The most demanding candidate captures used about 45 MB of cached geometry and 86 MB of imagery, within the 128/96 MiB limits.
+
+In the oblique photo, the candidate makes the streaks on the bright left boulder and the smaller foreground boulders longer. The neutral contact view shows new angular relief edges and dark facets around the same area. Independently, the ray at patch-plane (9, −12) m moves from −0.025 m to −0.522 m relative to the local plate. The local fit improves most rays but this combination is a visible regression in the shared terrain. The public terrain stays on v21 pending a regional candidate that can preserve those faces and be checked against independent imagery. NASA’s registered optical before/after pair and measured height changes are separate references. The downloadable printable post-TAG model was recentered, rescaled and thickened. [Shared Nightingale acceptance](https://github.com/AaronPlave/cosmolabe/issues/446) · [Before and after imagery](https://svs.gsfc.nasa.gov/13837) · [Height-change visualization](https://svs.gsfc.nasa.gov/5010)
+
+Existing v21 is on the left of each comparison and the proposed regional replacement is on the right.
+
+![Matched oblique view with original photography, showing longer streaks on the candidate boulders](../../img/osiris-rex/nightingale-oblique-photo-comparison.webp)
+
+![Matched contact view with neutral relief, showing angular facets in the candidate terrain](../../img/osiris-rex/nightingale-contact-relief-comparison.webp)
+
+## Live spacecraft shadow
+
+The renderer uses the visible bus, articulated wings and illustrative arm meshes as depth casters, rendered with the same Sun direction as terrain. The receiver samples that depth in body-fixed metres. The 512² map adds 2 MiB, covers a 32 m window and uses a 6 mm depth bias. The existing terrain maps still supply self-shadowing. The model map is independent of the terrain cut and is released when no eligible caster is drawn. At TAG contact, an overhead Chrome/Metal comparison at a 20 m range changed about 17,000 lit pixels when only caster flags were toggled. The Sun direction had a positive dot product of 0.396 with the local body radial. The side-on relief comparison also shows the shadow on the ground. Original photography retains its baked day-side shading.
 
 ## Reproduction
 
@@ -84,9 +110,9 @@ The native geometry check uses the shared kernels fetched by `scripts/fetch-near
 
 ## Browser loading and frame cost
 
-The immutable mission kernel build `426-mission-v5` has 11 files and transfers 58.74 MB. The new display CK adds 32.22 MB compressed and 35.62 MB decoded. Restoring native records at the replayed exposures increased the separate optical CK from 8.82 MB to 8.84 MB compressed. The earlier 2-second experiment reached 22.64 MB for a single full TAG week and the other original windows. The independent adaptive display trial for that week alone used about 7.5 MB with a 1.8 arcsec fit target, or 0.88 MB at 9 arcsec. The display and optical CKs are loaded by the main SPICE engine. Viewer trajectory and geometry workers use the existing SPK, LSK and PCK filter and receive no copy of either CK. [Mission kernel manifest](https://data.aaronplave.com/kernels/osiris-rex-426-mission-v5/manifest.json)
+The immutable mission kernel build `426-mission-v6` transfers about 57.1 MB in 11 files, including the 30.56 MB display CK. The optical CK is 8.86 MB. The main SPICE engine furnishes both CKs. Trajectory and geometry workers continue to load only SPK, LSK and PCK data. [Mission kernel manifest](https://data.aaronplave.com/kernels/osiris-rex-426-mission-v6/manifest.json)
 
-A staged production build at the Pages origin used the actual hosted kernels and terrain. At 1360 × 900 on Chrome/Metal, the final build reached scene-ready in 11.92 s and settled to level-2 or finer imagery by 12.11 s. The previous 82-hour build took 10.83 s to reach ready on the same setup. The profiled final run spent 6.51 s in kernel transfer, 0.23 s in gzip decoding, 1.99 s furnishing and 1.80 s initializing the renderer. The scene-ready JavaScript heap after requested collection was 302 MB. Local post-GC values after repeated switches can still include transient allocations; Chrome’s JS heap counter excludes GPU and native browser memory. A 1× sampling back-away with 3 m of lateral camera motion measured 16.7 ms at both the median and p95. The browser sought through non-viewpoint epochs in cruise, approach, mapping, TAG week, return and Earth approach, then switched between the public Solar System and mission catalogs twice.
+A staged production build at the Pages origin used the actual hosted kernels and terrain. At 1360 × 900 on Chrome/Metal, the previous v5 build reached scene-ready in 11.92 s and settled to level-2 or finer imagery by 12.11 s. The previous 82-hour build took 10.83 s to reach ready on the same setup. The profiled v5 run spent 6.51 s in kernel transfer, 0.23 s in gzip decoding, 1.99 s furnishing and 1.80 s initializing the renderer. The scene-ready JavaScript heap after requested collection was 302 MB. Local post-GC values after repeated switches can still include transient allocations; Chrome’s JS heap counter excludes GPU and native browser memory. A 1× sampling back-away with 3 m of lateral camera motion measured 16.7 ms at both the median and p95. The browser sought through non-viewpoint epochs in cruise, approach, mapping, TAG week, return and Earth approach, then switched between the public Solar System and mission catalogs twice.
 
 ## Instrument terrain acceptance
 

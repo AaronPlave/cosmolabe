@@ -61,7 +61,7 @@ const switchCatalog = async name => {
     history.pushState(null, '', url);
     dispatchEvent(new PopStateEvent('popstate'));
   }, name);
-  await page.waitForFunction(name => window.cosmo.getScene()?.ready && window.renderer?.getBodyMesh('Bennu') &&
+  await page.waitForFunction(name => window.cosmo?.getScene()?.ready && window.renderer?.getBodyMesh('Bennu') &&
     !!window.renderer.getBodyMesh('OSIRIS-REx') === (name === 'osiris-rex'), name, { timeout: 120_000 });
   return Date.now() - start;
 };
@@ -91,6 +91,12 @@ try {
       images?.maxDisplayedLevel >= 2 && images.baseUncoveredBlocks === 0;
   }, null, { timeout: 120_000 });
   const texturedReadyMs = Date.now() - started;
+  const shadow = await page.evaluate(() => window.renderer.getBodyMesh('Bennu').dskRefinementStats.shadows);
+  assert.equal(shadow.modelSize, 512, 'visible spacecraft casts into a bounded model depth map');
+  assert.ok(shadow.modelCasters > 0);
+  const images = await page.evaluate(() => window.cosmo.listObservationImages());
+  assert.equal(images.length, 3, 'only the three calibrated Benben Saxum images are projected');
+  assert.deepEqual(images.map(i => i.exposureEt), [606468295.138612, 606468523.276612, 606468638.998613]);
   const trajectoryCacheMs = arcCaches.reduce((ms, entry) => ms + entry.ms, 0);
   const terrain = await page.evaluate(() => {
     const r = window.renderer;
@@ -150,9 +156,10 @@ try {
   });
   if (process.env.CL_MISSION_CAPTURE) await page.screenshot({ path: process.env.CL_MISSION_CAPTURE });
 
-  await page.getByRole('button', { name: '4 exposures', exact: true }).click();
+  await page.getByRole('button', { name: '7 exposures', exact: true }).click();
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
   await coverageReady();
+
   assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Nightingale before contact · SamCam');
   const beforeImage = page.getByRole('img', { name: 'Nightingale before contact · SamCam' });
   await beforeImage.waitFor();
@@ -187,6 +194,35 @@ try {
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
   await coverageReady();
+
+  assert.ok(await waypoint('Benben Saxum: three PolyCam frames'));
+  await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p =>
+    p.display === 'drawn' && p.occlusion === 'resident-geometry'), null, { timeout: 45_000 });
+  const replayProjection = images[1];
+  await page.evaluate(image => {
+    const c = window.cosmo, r = window.renderer;
+    c.setTime({ kind: 'et', et: image.exposureEt });
+    c.setObservationProjection(image.projectionId, { opacity: 0.5, timeDisplay: 'always' });
+    r.setInstrumentView('OCAMS PolyCam');
+  }, replayProjection);
+  await page.waitForFunction(() => {
+    const info = window.renderer.getInstrumentViewInfo();
+    return info?.fresh && info.imageCenterBody === 'Bennu';
+  }, null, { timeout: 45_000 });
+  await page.evaluate(() => {
+    window.renderer.cameraController.setMode('instrument', { sensorName: 'OCAMS PolyCam' });
+  });
+  await page.waitForFunction(() => window.renderer.instrumentView?.fullScreen &&
+    window.cosmo.listObservationProjections().every(p => p.display === 'drawn'));
+  await page.waitForFunction(() => window.renderer.observationProjections.metrics.depthRenders === 0);
+  await page.evaluate(image => {
+    const c = window.cosmo, r = window.renderer;
+    r.setInstrumentView(null);
+    c.setObservationProjection(image.projectionId, { visible: false });
+  }, replayProjection);
+  assert.ok(await waypoint('TAG · Contact at Nightingale'));
+  assert.equal(await page.evaluate(image => window.cosmo.listObservationProjections().find(p =>
+    p.id === image.projectionId).opacity, replayProjection), 0.5);
 
   assert.ok(await waypoint('First archived outbound state'));
   const outbound = await snapshot();

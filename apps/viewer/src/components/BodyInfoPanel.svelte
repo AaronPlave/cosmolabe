@@ -7,6 +7,7 @@
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
+  import ObservationImagesSection from './ObservationImagesSection.svelte';
 
   const observationCoverage = $derived.by(() => {
     void vs.frameTick;
@@ -423,6 +424,7 @@
     {/if}
 
     <ImageryLayersSection />
+    <ObservationImagesSection />
 
     {#key vs.selectedBodyName}
       <SurfaceAppearanceControls bodyName={vs.selectedBodyName} />

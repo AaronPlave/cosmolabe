@@ -197,7 +197,7 @@ interface SourceUniforms {
   fallback: Int32Array;
   opacity: number; nearest: number; bounded: number; bounds: THREE.Vector4; tint: THREE.Color;
   maxLevel: number;
-  /** 1 when this source's pixels carry their own lighting and are shown as-is (#204). */
+  /** 1 when this source's pixels carry their own lighting and are shown as-is, `NIGHT_AS_IS` for emitted light added on the night side (#204). */
   asIs: number;
 }
 interface Uniforms {
@@ -265,7 +265,7 @@ export function isDrawnCubeImagerySource(_object: THREE.Object3D): boolean { ret
 const CACHE_KEY = '_cubeimg_pages_v5';
 const DEBUG_CODE: Record<CubeImageryDebug, number> = { none: 0, unlit: 1, level: 2, residency: 3, detail: 4 };
 const FACES: CubeFace[] = ['px','nx','py','ny','pz','nz'];
-const _box = new THREE.Box3();
+const _box = new THREE.Box3(), _sphere = new THREE.Sphere();
 const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _v = new THREE.Vector3();
 const containsAddress = (outer: ImageryAddress, inner: ImageryAddress) => outer.face === inner.face && outer.level <= inner.level &&
   outer.x === Math.floor(inner.x / 2 ** (inner.level - outer.level)) && outer.y === Math.floor(inner.y / 2 ** (inner.level - outer.level));
@@ -391,12 +391,21 @@ function injectImagery(shader: THREE.WebGLProgramParametersWithUniforms, uniform
           if (!longitude || lonLat.y < b.y || lonLat.y > b.w) alpha = 0.0;
         }
         vec3 color = (layer.srgb > 0.5 ? cubeImagerySrgbToLinear(sampleValue.rgb) : sampleValue.rgb) * layer.tint;
-        // Each source lights (or not) by its own provenance, weighted by its coverage.
-        surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layer.asIs, alpha);
-        diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);
-        cubeImageryTexel.rgb = mix(cubeImageryTexel.rgb, sampleValue.rgb, alpha);
-        cubeImageryTexel.a = alpha + cubeImageryTexel.a * (1.0 - alpha);
-        if (alpha > 0.0) {
+        // The imagery debug views show the source mosaic by coverage, lighting
+        // aside, so a night source reads there like any other layer.
+        float shownAlpha = alpha;
+        if (layer.asIs > 1.5) {
+          // Emitted light is added, in linear colour, and covers nothing beneath it.
+          surfaceEmissionLayer(color * alpha);
+          alpha = 0.0;
+        } else {
+          // Each source lights (or not) by its own provenance, weighted by its coverage.
+          surfaceAsIsLayer(diffuseColor.rgb, color * alpha, layer.asIs, alpha);
+          diffuseColor.rgb = mix(diffuseColor.rgb, color, alpha);
+        }
+        cubeImageryTexel.rgb = mix(cubeImageryTexel.rgb, sampleValue.rgb, shownAlpha);
+        cubeImageryTexel.a = shownAlpha + cubeImageryTexel.a * (1.0 - shownAlpha);
+        if (shownAlpha > 0.0) {
           shownLevel = float(page.y);
           if (cubeImageryDebug == 4) {
             vec2 sx = faceDx * cubeDetailPixelScale.x;
@@ -1353,13 +1362,18 @@ export class CubeImageryLayer {
     };
     const footprint = (a: ImageryAddress): number => {
       const local = this.radialPageBounds?.(a);
-      const range = local ?? rangeFor(a);
+      const range = local ?? this.radialRangeKm ?? rangeFor(a);
       const box = blockBoundingBox(a, range);
       _box.min.fromArray(box.min).multiplyScalar(1000);
       _box.max.fromArray(box.max).multiplyScalar(1000);
       const sphere = local ? null : blockBoundingSphere(a, range);
       let minimum = Infinity;
       for (const view of views) {
+        if (sphere) {
+          _sphere.center.fromArray(sphere.centre).multiplyScalar(1000);
+          _sphere.radius = sphere.radius * 1000;
+          if (!view.frustum.intersectsSphere(_sphere)) continue;
+        }
         if (!view.frustum.intersectsBox(_box) || boxBeyondHorizon(box, view.cameraKm, innerRadiusKm)) continue;
         const distance = sphere
           ? Math.hypot(...view.cameraKm.map((v, i) => v - sphere.centre[i])) - sphere.radius
@@ -1377,7 +1391,7 @@ export class CubeImageryLayer {
     const gpuPages: ImageryPage[] = [], displayed: Record<number, number> = {}, wanted: Record<number, number> = {};
     let committedGroups = 0, waitingGroups = 0, baseUncoveredBlocks = 0, fallbackBlocks = 0, failedBlocks = 0;
     const sourceFrames: Array<{ source: Source; targets: ImageryAddress[] }> = [];
-    const coverageStyleKey = this.order.map(s => `${s.index}/${s.info.visible}/${s.info.opacity}`).join(';');
+    const coverageStyleKey = this.order.map(s => `${s.index}/${s.info.visible}/${s.info.opacity}/${s.info.illumination}`).join(';');
     if (coverageStyleKey !== this.coverageStyleKey || this.coverageCache.size > 8192) {
       if (coverageStyleKey !== this.coverageStyleKey) this.selectionCache.clear();
       this.coverageStyleKey = coverageStyleKey; this.coverageCache.clear();
@@ -1396,7 +1410,8 @@ export class CubeImageryLayer {
       let detailBias = this.detailBias.get(source.index) ?? 1;
       if (!targets && useImagery && (drawn.length || this.radialRangeKm)) {
         const select = (bias: number) => FACES.flatMap(face => selectImageryBlocks({ geometry: { face, level: 0, x: 0, y: 0 }, radiusRangeKm,
-          cameraKm, pixelAngleRad, pixelFootprintAt: additionalViews.length ? footprint : undefined,
+          radiusRangeFor: rangeFor, radialPageBounds: this.radialPageBounds, cameraKm, pixelAngleRad,
+          pixelFootprintAt: additionalViews.length ? footprint : undefined,
           maxScreenTexelError: selectionError * bias, tileSize: source.manifest!.tileSize,
           availability: source.availability!, maxBlocks: 4096, inView: (_c, _r, a) => sourceVisible(a) })
           .filter(l => l.inView).map(l => l.image));
@@ -1446,7 +1461,12 @@ export class CubeImageryLayer {
           const local = this.radialPageBounds?.(a), range = local ?? rangeFor(a);
           const rect = imageryTileRect(a);
           const u = Math.min(Math.max(0, rect.u0), rect.u0 + rect.size), v = Math.min(Math.max(0, rect.v0), rect.v0 + rect.size);
-          error = texelGroundSizeKm(a.level, u, v, range[1], source.manifest!.tileSize) / footprint(a);
+          const sphere = local ? null : blockBoundingSphere(a, range);
+          const singleViewDistance = () => Math.max(sphere
+            ? Math.hypot(...cameraKm.map((v, i) => v - sphere.centre[i])) - sphere.radius
+            : distanceToBlockBox(blockBoundingBox(a, range), cameraKm), 1e-6);
+          error = texelGroundSizeKm(a.level, u, v, range[1], source.manifest!.tileSize)
+            / (additionalViews.length ? footprint(a) : singleViewDistance() * pixelAngleRad);
           this.errorCache.set(key, error);
         }
         // Separate refinement/coarsening thresholds, followed by a quiet-frame
@@ -1645,12 +1665,14 @@ export class CubeImageryLayer {
 
   /** Suppress only provably hidden work: original decoded alpha must be 255
    * over the entire patch (including gutters), upper opacity exactly one, and
-   * declared bounds must contain it. Partial/unknown alpha never proves cover. */
+   * declared bounds must contain it. Partial/unknown alpha never proves cover.
+   * Night (emitted-light) sources never cover: they add to the surface beneath
+   * them at any alpha, so the lower imagery is still what is seen. */
   private coveredByUpperSource(address: ImageryAddress, source: Source): boolean {
     const cacheKey = `${source.index}:${cubeTileId(address)}`, cached = this.coverageCache.get(cacheKey);
     if (cached !== undefined) return cached;
     for (const upper of this.order.slice(this.order.indexOf(source) + 1)) {
-      if (!upper.info.visible || upper.info.opacity !== 1 || !cubeBlockInsideBounds(address, upper.renderBounds)) continue;
+      if (!upper.info.visible || upper.info.opacity !== 1 || upper.info.illumination === 'night' || !cubeBlockInsideBounds(address, upper.renderBounds)) continue;
       const complete = (a: ImageryAddress, candidates: ImageryCover[]): boolean => {
         const containing = candidates.find(c => containsAddress(c.patch, a));
         if (containing) return this.entries.get(`${upper.index}:${cubeTileId(containing.image)}`)?.opaque === true;

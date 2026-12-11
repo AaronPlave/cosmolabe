@@ -322,7 +322,7 @@
     },
     {
       "id": "observation-validation-swath",
-      "name": "Observation validation · continuous swath",
+      "name": "Observation validation \u00b7 continuous swath",
       "catalog": "./observation-validation-swath.json",
       "group": "Technical examples",
       "description": "Small synthetic lunar SPICE fixture with a live leading edge and a deliberate ephemeris gap."
@@ -347,6 +347,13 @@
       "catalog": "./rotation-demo.json",
       "group": "Advanced examples",
       "description": "Developer example / regression scene; see test-catalogs/README.md for asset prerequisites."
+    },
+    {
+      "id": "observation-image-imported-shape",
+      "name": "Observation image on an imported shape",
+      "catalog": "./observation-image-imported-shape.json",
+      "description": "Simulated coded image declared on a Phoebe observation record, draped on the imported model (#150 regression)",
+      "group": "Surface experiments"
     }
   ]
 }

@@ -251,6 +251,15 @@ export class BodyMesh extends THREE.Object3D {
   private _modelOpacity = 1;
   get modelOpacity(): number { return this._modelOpacity; }
   get isModelVisible(): boolean { return this.modelContainer?.visible ?? false; }
+
+  /** Visible art meshes that opted into physical shadow casting. */
+  visitModelShadowCasters(visit: (mesh: THREE.Mesh) => void): void {
+    if (!this.visible || !this.attitudeAvailable || !this.isModelVisible || this.modelOpacity <= 0) return;
+    this.modelContainer!.updateWorldMatrix(true, true);
+    this.modelContainer!.traverseVisible(object => {
+      if (isMesh(object) && object.castShadow && !object.userData.dskSurface) visit(object);
+    });
+  }
   get visibleDskProxy(): THREE.Object3D | null {
     return this.visible && this.dskProxy?.visible ? this.dskProxy : null;
   }
@@ -778,7 +787,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   updateDskRefinement(views: readonly DskView[], camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, projectedRadius: number,
-    sunPosition?: THREE.Vector3, universe?: Universe): void {
+    sunPosition?: THREE.Vector3, universe?: Universe, models?: Iterable<BodyMesh>): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
     const shadow = this.dskSolarShadow;
@@ -789,6 +798,7 @@ export class BodyMesh extends THREE.Object3D {
     if (!config) {
       if (shadow && sun && views.length && projectedRadius >= 12 && shadowMode !== 'off') {
         shadow.update(renderer, sun, this.staticDskCasters, shadowMode);
+        this.updateDskModelShadows(renderer, shadow, sun, models);
       } else shadow?.suspend();
       if (this.dskProxy && !object) this.showDskFallback(true);
       return;
@@ -829,6 +839,7 @@ export class BodyMesh extends THREE.Object3D {
               }
             },
           } : undefined);
+        this.updateDskModelShadows(renderer, shadow, sun, models);
       } else shadow?.release();
       if (!object) this.showDskFallback(!tiles.visible);
       if (material) material.visible = !tiles.visible;
@@ -842,6 +853,27 @@ export class BodyMesh extends THREE.Object3D {
         this.dskTiles?.updateDisplayCenter(this.position, camera);
       }
     }
+  }
+
+  private updateDskModelShadows(renderer: THREE.WebGLRenderer, shadow: IrregularSolarShadow,
+    sun: THREE.Vector3, models?: Iterable<BodyMesh>): void {
+    const casters: IrregularShadowCaster[] = [];
+    const meters = 1000 / this.scaleFactor;
+    const radius = (this.dskTileConfig?.outerRadiusMeters ?? this.displayRadius * 1000);
+    const limit = (radius + 100) / meters;
+    const toBody = new THREE.Matrix4().makeRotationFromQuaternion(this.bodyToWorldQuaternion(new THREE.Quaternion()).invert());
+    toBody.scale(new THREE.Vector3().setScalar(meters));
+    const offset = new THREE.Vector3();
+    for (const body of models ?? []) {
+      if (body === this || body.displayRadius * 1000 > 25 || body.position.distanceToSquared(this.position) > limit * limit) continue;
+      body.visitModelShadowCasters(mesh => {
+        if (casters.length >= 96) return;
+        const meshToBody = mesh.matrixWorld.clone();
+        meshToBody.setPosition(offset.setFromMatrixPosition(meshToBody).sub(this.position)).premultiply(toBody);
+        casters.push({ geometry: mesh.geometry, meshToBody });
+      });
+    }
+    shadow.updateModels(renderer, sun, casters);
   }
 
   private updateDskImagery(): void {

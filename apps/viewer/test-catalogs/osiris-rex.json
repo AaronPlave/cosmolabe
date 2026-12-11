@@ -74,6 +74,75 @@
       }
     },
     {
+      "name": "Benben Saxum: three PolyCam frames",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.2701,
+        0.3297,
+        -0.1467
+      ],
+      "target": [
+        -0.1054,
+        0.1302,
+        -0.1728
+      ],
+      "up": [
+        -0.7807,
+        -0.6249,
+        0.0003
+      ],
+      "fov": 40,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Benben Saxum: close-up at image resolution",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.1751,
+        0.2146,
+        -0.1618
+      ],
+      "target": [
+        -0.1054,
+        0.1302,
+        -0.1728
+      ],
+      "up": [
+        -0.7807,
+        -0.6249,
+        0.0003
+      ],
+      "fov": 45,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Benben Saxum: oblique surface view",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.1733,
+        0.1212,
+        -0.1931
+      ],
+      "target": [
+        -0.1106,
+        0.1388,
+        -0.1689
+      ],
+      "up": [
+        -0.4514,
+        0.5664,
+        -0.6895
+      ],
+      "fov": 50,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
       "name": "Orbital B · four candidate sites",
       "type": "Viewpoint",
       "center": "Bennu",
@@ -1076,31 +1145,27 @@
           },
           {
             "start": 591623170.148977,
-            "end": 599487368.8910393
+            "end": 613880245.8606366
           },
           {
-            "start": 604323970.9862887,
-            "end": 606744968.9220284
+            "start": 613894709.167055,
+            "end": 613981578.0077605
           },
           {
-            "start": 618839169.9791098,
-            "end": 620655337.118187
+            "start": 613993348.9461687,
+            "end": 614225833.6329343
           },
           {
-            "start": 629120769.4559994,
-            "end": 629727368.940455
+            "start": 614237268.7539389,
+            "end": 646112372.0293993
           },
           {
-            "start": 636378370.6842985,
-            "end": 637589769.8874713
+            "start": 646112577.0924264,
+            "end": 650952896.0174958
           },
           {
-            "start": 655731970.0882365,
-            "end": 657548169.116345
-          },
-          {
-            "start": 670851970.5436727,
-            "end": 671458569.8074139
+            "start": 650953102.0983429,
+            "end": 672668168.9746037
           },
           {
             "start": 673271169.9743824,
@@ -1118,6 +1183,7 @@
       },
       "geometry": {
         "type": "TimeSwitched",
+        "castShadow": true,
         "requireAttitude": true,
         "sequence": [
           {
@@ -1188,6 +1254,7 @@
           },
           "geometry": {
             "type": "TimeSwitched",
+            "castShadow": true,
             "requireAttitude": true,
             "sequence": [
               {
@@ -1252,6 +1319,7 @@
           },
           "geometry": {
             "type": "TimeSwitched",
+            "castShadow": true,
             "requireAttitude": true,
             "sequence": [
               {
@@ -1398,6 +1466,165 @@
     },
     {
       "class": "observation",
+      "name": "OCAMS PolyCam → Bennu",
+      "startTime": "2019-03-21T19:20:00Z",
+      "endTime": "2019-03-21T19:35:00Z",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "groups": [
+          {
+            "startTime": "2019-03-21T19:23:44.953Z",
+            "endTime": "2019-03-21T19:23:46.953Z",
+            "recordId": "orx-polycam-20190321t192345s952",
+            "exposureTime": 606468295.138612,
+            "image": {
+              "url": "observations/20190321T192345S952.jpg",
+              "productId": "20190321T192345S952_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468295.1385996,
+                "positionKm": [
+                  -2.579768222,
+                  2.674310807,
+                  0.193180332
+                ],
+                "cameraToTarget": [
+                  0.616439799185,
+                  0.290005357346,
+                  0.683551238069,
+                  -0.262023990554
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:23:45.953Z (ET 606468295.138612)"
+              },
+              "provenance": "observed",
+              "show": "campaign",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192345S952_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          },
+          {
+            "startTime": "2019-03-21T19:27:33.091Z",
+            "endTime": "2019-03-21T19:27:35.091Z",
+            "recordId": "orx-polycam-20190321t192734s090",
+            "exposureTime": 606468523.276612,
+            "image": {
+              "url": "observations/20190321T192734S090.jpg",
+              "productId": "20190321T192734S090_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468523.2765996,
+                "positionKm": [
+                  -2.321483599,
+                  2.901971114,
+                  0.182715092
+                ],
+                "cameraToTarget": [
+                  0.604896985463,
+                  0.320940581007,
+                  0.668246691871,
+                  -0.290763029363
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:27:34.091Z (ET 606468523.276612)"
+              },
+              "provenance": "observed",
+              "show": "campaign",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192734S090_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          },
+          {
+            "startTime": "2019-03-21T19:29:28.813Z",
+            "endTime": "2019-03-21T19:29:30.813Z",
+            "recordId": "orx-polycam-20190321t192929s812",
+            "exposureTime": 606468638.998613,
+            "image": {
+              "url": "observations/20190321T192929S812.jpg",
+              "productId": "20190321T192929S812_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468638.9986006,
+                "positionKm": [
+                  -2.182674892,
+                  3.00805881,
+                  0.177404701
+                ],
+                "cameraToTarget": [
+                  0.598040827471,
+                  0.336508321896,
+                  0.6603802237,
+                  -0.304970946352
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:29:29.813Z (ET 606468638.998613)"
+              },
+              "provenance": "observed",
+              "show": "campaign",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192929S812_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          }
+        ],
+        "footprintOpacity": 0,
+        "sensor": "OCAMS PolyCam",
+        "campaign": "Detailed Survey · Benben Saxum",
+        "surfaceMethod": "DSK/UNPRIORITIZED"
+      }
+    },
+    {
+      "class": "observation",
       "name": "TAG descent · MapCam",
       "startTime": "2020-10-20T21:45:27.380Z",
       "endTime": "2020-10-20T21:45:27.380Z",
@@ -1431,7 +1658,8 @@
               "Bennu"
             ],
             "primary": true,
-            "shutterEnabled": true
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/mapcam-descent.webp"
           }
         ],
         "footprintColor": [
@@ -1574,7 +1802,8 @@
               "Bennu"
             ],
             "primary": true,
-            "shutterEnabled": true
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/polycam-april-revisit.webp"
           }
         ],
         "footprintColor": [
