@@ -114,7 +114,9 @@ export interface ObservationExposure extends Pick<ObservationGroup, 'recordId' |
 }
 
 export function observationExposure(group: ObservationGroup, groupIndex: number, sampleIndex = 0, et?: number): ObservationExposure {
-  const { recordId, previewImage, intendedTarget, archiveTarget, geometryReferences, shutterEnabled } = group;
+  const { recordId, image, intendedTarget, archiveTarget, geometryReferences, shutterEnabled } = group;
+  const previewImage = group.previewImage ??
+    (group.exposureEt !== undefined && (image?.provenance ?? 'observed') === 'observed' ? image?.url : undefined);
   return {
     groupIndex, sampleIndex, et: et ?? group.exposureEt ?? group.startEt + (group.endEt - group.startEt) / 2,
     ...(recordId === undefined ? {} : { recordId }),

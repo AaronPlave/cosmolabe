@@ -1195,8 +1195,10 @@ export interface ScriptObservationImage {
 export interface ScriptInstrument {
   sensor: string; spacecraft: string | null; target: string | null;
   fov: [number, number] | null; viewFov: [number, number];
-  pointing: 'spice' | 'attitude' | 'unavailable' | 'target' | 'none';
+  pointing: 'spice' | 'attitude' | 'acquisition' | 'unavailable' | 'target' | 'none';
   pointingUnavailable: string | null;
+  /** Image product or record whose detector is being simulated, when comparing an exposure. */
+  comparisonProductId?: string | null;
   /** Presentation only: never a calibrated observation or pixel export. */
   observation: 'synthetic-scene-view';
   observedEt: number | null;

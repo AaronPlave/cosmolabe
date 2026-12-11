@@ -97,6 +97,17 @@
       "time": "2019-03-21T19:27:34Z"
     },
     {
+      "name": "Benben Saxum: PolyCam shutter comparison",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [-0.2701, 0.3297, -0.1467],
+      "target": [-0.1054, 0.1302, -0.1728],
+      "up": [-0.7807, -0.6249, 0.0003],
+      "fov": 40,
+      "epoch": 606468523.276612
+    },
+    {
       "name": "Benben Saxum: close-up at image resolution",
       "type": "Viewpoint",
       "center": "Bennu",

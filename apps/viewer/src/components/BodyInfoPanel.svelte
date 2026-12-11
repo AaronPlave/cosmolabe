@@ -17,6 +17,29 @@
     const url = vs.selectedObservation?.exposure?.previewImage;
     return url && /^https?:\/\//i.test(url) ? url : undefined;
   });
+  const canCompareExposure = $derived.by(() => {
+    const selected = vs.selectedObservation;
+    const recordId = selected?.exposure?.recordId;
+    if (!selected?.sensor || !recordId || !observationPreview) return false;
+    return getRenderer()?.getObservation(selected.name)?.groups.some(group =>
+      group.recordId === recordId && group.image && group.exposureEt !== undefined &&
+      (group.image.provenance ?? 'observed') === 'observed') ?? false;
+  });
+  let comparisonError = $state<string | null>(null);
+  $effect(() => { void vs.selectedObservation; comparisonError = null; });
+
+  function compareExposure(): void {
+    const selected = vs.selectedObservation;
+    const recordId = selected?.exposure?.recordId;
+    if (!selected || !recordId) return;
+    try {
+      if (!getRenderer()?.setInstrumentImageComparison(selected.name, recordId)) {
+        comparisonError = 'The calibrated instrument comparison is unavailable.';
+      } else comparisonError = null;
+    } catch (error) {
+      comparisonError = error instanceof Error ? error.message : 'The calibrated instrument comparison is unavailable.';
+    }
+  }
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
   const arcDescription = $derived.by(() => {
@@ -347,8 +370,12 @@
         {#if observationPreview}
           <a class="mt-2 block text-xs text-text-muted underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
             <img class="mb-1 w-full rounded" src={observationPreview} alt={observation.name} />
-            Open archive image preview
+            Open archived photograph
           </a>
+          {#if canCompareExposure}
+            <button type="button" class="ui-control mt-2" onclick={compareExposure}>Compare with Instrument View</button>
+            {#if comparisonError}<p class="ui-meta text-warning" role="alert">{comparisonError}</p>{/if}
+          {/if}
         {/if}
       {/if}
     {:else}

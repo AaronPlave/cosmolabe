@@ -30,6 +30,7 @@ import {
   type AcquisitionProvenance,
   type ObservationAcquisitionGeometry,
   type PinholeCamera,
+  type ImageProjection,
   type Observation,
   type Universe,
   type Body,
@@ -494,6 +495,7 @@ export class UniverseRenderer {
   private instrumentImageCenterUnavailable = false;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
+  private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
   private instrumentObservedUnavailable: string | null = null;
   private instrumentRenderError: string | null = null;
   /** Separate scene for camera-relative rendering of surface tile overlays. */
@@ -950,16 +952,42 @@ export class UniverseRenderer {
     const image: ProjectionImageSource | undefined = request.image
       ?? (declared ? { kind: 'url', url: this.resolveObservationImageUrl(declared.url) } : undefined);
     if (!image) throw new Error(`Exposure ${request.recordId} of "${observation.name}" declares no image product; supply its image`);
-    const frame = this.bodyMeshes.get(observation.target)?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
-    if (!frame) throw new Error(`No body-fixed frame for ${observation.target}`);
-    const projection = resolveObservationImageProjection({
-      observation, recordId: request.recordId, frame, camera: request.camera, acquisition: request.acquisition,
-      productId: request.productId, provenance: request.provenance,
-    }, { spice: this.universe.spiceInstance, universe: this.universe });
+    const projection = this.resolveImageProjection(observation, request);
     return this.observationProjections.replace({
       projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
       display: request.display === null ? undefined : request.display ?? observationRecordWindow(observation, request.recordId),
     });
+  }
+
+  private resolveImageProjection(observation: Observation, request: Pick<ObservationImageProjectionRequest,
+    'recordId' | 'camera' | 'acquisition' | 'productId' | 'provenance'>): ImageProjection {
+    const frame = this.bodyMeshes.get(observation.target)?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
+    if (!frame) throw new Error(`No body-fixed frame for ${observation.target}`);
+    const { recordId, camera, acquisition, productId, provenance } = request;
+    return resolveObservationImageProjection({
+      observation, frame, recordId, camera, acquisition, productId, provenance,
+    }, { spice: this.universe.spiceInstance, universe: this.universe });
+  }
+
+  /** Open the simulated feed in the archived detector frame at the shutter epoch. */
+  setInstrumentImageComparison(observationName: string, recordId: string): boolean {
+    const observation = this.getObservation(observationName);
+    if (!observation?.sensor || !this.sensorFrustums.has(observation.sensor)) return false;
+    const group = observationExposure(observation, recordId);
+    if (!group.image || group.exposureEt === undefined || (group.image.provenance ?? 'observed') !== 'observed') return false;
+    const projection = this.resolveImageProjection(observation, { recordId });
+    this.timeController.pause();
+    this.timeController.setTime(projection.pose.acquisitionEt);
+    this.instrumentComparison = { sensor: observation.sensor, projection };
+    this.setInstrumentView(observation.sensor);
+    return true;
+  }
+
+  endInstrumentImageComparison(): void {
+    const comparison = this.instrumentComparison;
+    if (!comparison) return;
+    this.instrumentComparison = null;
+    if (this.instrumentView?.sensorName === comparison.sensor) this.activateInstrument(comparison.sensor);
   }
 
   /** Every exposure in the scene whose record declares an image product, and its projection id. */
@@ -2012,9 +2040,25 @@ export class UniverseRenderer {
     spiceInst: Universe['spiceInstance'],
     originRelResolver: (name: string, t: number) => [number, number, number],
   ): InstrumentView | null {
+    const comparison = this.instrumentComparison;
+    if (comparison && et !== comparison.projection.pose.acquisitionEt) this.endInstrumentImageComparison();
     const iv = this.instrumentView;
     if (!iv?.measure(this.renderer.domElement)) return null;
     try {
+      if (this.instrumentComparison) {
+        const { pose } = this.instrumentComparison.projection;
+        const target = this.bodyMeshes.get(pose.target);
+        if (!target?.present || !target.attitudeAvailable) {
+          iv.markUnavailable('The target frame is unavailable at this exposure.');
+          return iv;
+        }
+        const rotation = target.bodyToWorldQuaternion(new THREE.Quaternion());
+        const position = new THREE.Vector3().fromArray(pose.positionKm)
+          .applyQuaternion(rotation).multiplyScalar(this.scaleFactor).add(target.position);
+        const [w, x, y, z] = pose.cameraToTarget;
+        iv.updateAcquisition(position, rotation.multiply(new THREE.Quaternion(x, y, z, w)), this.scaleFactor);
+        return iv;
+      }
       const sf = this.sensorFrustums.get(iv.sensorName!);
       if (!sf) return null;
       const targetBody = sf.targetName ? this.universe.getBody(sf.targetName) : undefined;
@@ -2054,7 +2098,7 @@ export class UniverseRenderer {
       const center = iv.pointing !== 'none'
         ? this._sensorClipping.imageCenter(
           iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
-          iv.camera.getWorldDirection(new THREE.Vector3()).toArray(),
+          new THREE.Vector3(0, 0, 0.5).unproject(iv.camera).sub(iv.camera.position).normalize().toArray(),
           iv.sensorName!,
           iv.camera.far / this.scaleFactor,
         ) ?? null
@@ -2080,7 +2124,8 @@ export class UniverseRenderer {
       const brightness = this.updateAtmospheres(view.camera);
       this.starField?.setSkyBrightness(brightness);
       for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(view.camera);
-      view.render(this.renderer, this.scene, () =>
+      // Archive comparison must show the independent surface and basemap.
+      view.render(this.renderer, this.scene, view.pointing === 'acquisition' ? undefined : () =>
         this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values()));
     } finally {
       for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(this.camera);
@@ -2842,6 +2887,7 @@ export class UniverseRenderer {
    * feed out of a host's window.
    */
   setInstrumentView(sensorName: string | null, options?: InstrumentViewOptions): void {
+    if (sensorName !== this.instrumentComparison?.sensor) this.instrumentComparison = null;
     // An explicit choice replaces whatever the Instrument camera mode activated.
     this.instrumentModeSensor = null;
     this.instrumentObservedEt = null;
@@ -2908,6 +2954,9 @@ export class UniverseRenderer {
     }
 
     this.instrumentView.setSensor(sf, fovBoundary);
+    if (this.instrumentComparison?.sensor === sensorName) {
+      this.instrumentView.setAcquisitionCamera(this.instrumentComparison.projection.camera);
+    } else this.instrumentComparison = null;
     return true;
   }
 
@@ -2929,6 +2978,7 @@ export class UniverseRenderer {
     /** Why the instrument has no pointing (`pointing === 'unavailable'`). */
     pointingUnavailable: string | null;
     imageRect: import('./InstrumentView.js').Rect | null;
+    comparisonProductId: string | null;
     observedEt: number | null;
     fresh: boolean;
     renderError: string | null;
@@ -2952,6 +3002,8 @@ export class UniverseRenderer {
       pointing: this.instrumentObservedPointing,
       pointingUnavailable: this.instrumentObservedUnavailable,
       imageRect: iv.imageRect,
+      comparisonProductId: this.instrumentComparison?.projection.productId
+        ?? this.instrumentComparison?.projection.recordId ?? null,
     };
   }
 

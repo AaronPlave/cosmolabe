@@ -199,6 +199,10 @@ try {
   await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p =>
     p.display === 'drawn' && p.occlusion === 'resident-geometry'), null, { timeout: 45_000 });
   const replayProjection = images[1];
+  const projectionStatus = () => page.evaluate(id => window.cosmo.listObservationProjections().find(p => p.id === id),
+    replayProjection.projectionId);
+  const campaignWindow = (await projectionStatus()).displayWindow;
+  assert.ok(campaignWindow.endEt - campaignWindow.startEt > 300);
   await page.evaluate(() => window.cosmo.select('Bennu'));
   const keepPolycam = page.getByRole('checkbox', { name: `Show ${replayProjection.productId} at all times`, exact: true });
   await keepPolycam.check();
@@ -220,11 +224,57 @@ try {
   await page.waitForFunction(() => window.renderer.instrumentView?.fullScreen &&
     window.cosmo.listObservationProjections().every(p => p.display === 'drawn'));
   await page.waitForFunction(() => window.renderer.observationProjections.metrics.depthRenders === 0);
-  await page.evaluate(image => {
-    const c = window.cosmo, r = window.renderer;
-    r.setInstrumentView(null);
-    c.setObservationProjection(image.projectionId, { visible: false });
-  }, replayProjection);
+  await page.evaluate(() => window.renderer.setInstrumentView(null));
+  await keepPolycam.uncheck();
+  const restored = await projectionStatus();
+  assert.deepEqual(restored.displayWindow, campaignWindow);
+  assert.equal(restored.opacity, 0.5);
+  assert.equal(restored.visible, true);
+  const visibility = page.getByRole('checkbox', { name: `Show ${replayProjection.productId}`, exact: true });
+  await visibility.uncheck();
+  assert.equal((await projectionStatus()).opacity, 0.5);
+  await visibility.check();
+  assert.deepEqual((await projectionStatus()).displayWindow, campaignWindow);
+
+  assert.ok(await waypoint('Benben Saxum: PolyCam shutter comparison'));
+  assert.equal(await page.evaluate(() => window.cosmo.getTime()), replayProjection.exposureEt);
+  await page.evaluate(() => window.renderer.setInstrumentView('OCAMS PolyCam'));
+  await page.evaluate(() => {
+    const layer = window.renderer.observationProjections;
+    const render = layer.renderInstrument;
+    layer.renderInstrument = function (...args) {
+      if (window.renderer.getInstrumentViewInfo()?.comparisonProductId) throw new Error('Archive drape drawn into detector comparison');
+      return render.apply(this, args);
+    };
+  });
+  for (const image of images) {
+    await page.evaluate(et => window.cosmo.setTime({ kind: 'et', et }), image.exposureEt);
+    await page.getByRole('button', { name: 'Open recorded exposure', exact: true }).click();
+    const archive = page.getByRole('img', { name: 'OCAMS PolyCam → Bennu' });
+    assert.match(await archive.getAttribute('src'), new RegExp(image.productId.split('_')[0]));
+    assert.equal(await archive.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 1024);
+    await page.getByRole('button', { name: 'Compare with Instrument View', exact: true }).click();
+    await page.waitForFunction(id => {
+      const view = window.cosmo.getInstrument();
+      return view?.fresh && view.comparisonProductId === id && view.pointing === 'acquisition'
+        && view.imageCenterBody === 'Bennu' && view.fov.every(deg => Math.abs(deg - 0.793834) < 1e-5);
+    }, image.productId, { timeout: 45_000 });
+    assert.equal(await page.evaluate(() => window.cosmo.getTime()), image.exposureEt);
+    await page.getByRole('button', { name: 'Return to live view', exact: true }).click();
+  }
+  await page.evaluate(et => {
+    window.cosmo.setTime({ kind: 'et', et: et + 20 });
+    window.cosmo.select('Bennu');
+    window.renderer.setInstrumentView(null);
+  }, replayProjection.exposureEt);
+  await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p => p.display === 'drawn') &&
+    window.renderer.observationProjections.metrics.depthRenders === 0);
+  const depthRenders = () => page.evaluate(() => window.renderer.observationProjections.metrics.depthRendersTotal);
+  const depthBeforeToggle = await depthRenders();
+  await keepPolycam.check();
+  await keepPolycam.uncheck();
+  assert.deepEqual((await projectionStatus()).displayWindow, campaignWindow);
+  assert.equal(await depthRenders(), depthBeforeToggle, 'changing only the time window does not refresh projected depth');
   assert.ok(await waypoint('TAG · Contact at Nightingale'));
   assert.equal(await page.evaluate(image => window.cosmo.listObservationProjections().find(p =>
     p.id === image.projectionId).opacity, replayProjection), 0.5);

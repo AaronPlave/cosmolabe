@@ -19,6 +19,15 @@ There is no archive product resolution, and the command-palette entry is a
 developer stopgap until the observation browser (#408): one action for the
 selected exposure, never one per image.
 
+An observed exposure with a declared calibrated image and instrument can also
+show its archive photograph in **Body Info**. **Compare with Instrument View**
+seeks to its shutter time and uses the declared camera and acquisition pose to
+render the full detector. The comparison feed omits observation drapes. Its
+terrain and basemap remain visible, and the main view keeps its own projection
+settings. Choose **Return to live view** to resume live instrument pointing. In
+**Observation images**, clearing **Show at all times** restores the authored
+exposure or campaign window. [Bennu walkthrough](osiris-rex.md#camera-exposures-and-surface-change)
+
 ## What a projection is
 
 A projection is an immutable descriptor (`@cosmolabe/core`, `createImageProjection`):

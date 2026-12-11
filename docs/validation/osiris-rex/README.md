@@ -57,6 +57,20 @@ The public replay uses all three Benben Saxum declarations from the standalone r
 
 The calibrated descent MapCam pan30 product has matching native and label boresights at midpoint ET 656502396.564404. Its center is approximately 28 m from the aperture on the physical plates. Close-focus panchromatic detector calibration and surface registration need independent validation at that range. The April PolyCam label identifies focus 17010, with label midpoint ET 671048544.134654. The furnished native CK and label boresights differ by about 23.5 pixels at the label plate scale. Both products are shown as archive previews with the label's display orientation and each image's 99.9th-percentile I/F stretch. April photography records post-TAG conditions. SamCam previews contain the arm or moving material. None of these four products is used as a terrain drape.
 
+### Benben Saxum detector comparison
+
+The [matched frames and replay steps](../../osiris-rex.md#camera-exposures-and-surface-change) use the central acquisition, `20190321T192734S090_pol_iofL2pan`, at label midpoint 2019-03-21 19:27:34.091 UTC (ET 606468523.276612). Comparison uses the structure-SPK optical aperture and the archived v17 `IAU_BENNU` LT+S camera rotation. The full 1024 × 1024 pinhole detector spans 0.793834° along each axis at focus 16650, with a 628.21 mm focal length and 8.5 µm pixels. The archived display has instrument +Y to the right and −X down. Instrument View renders in the same orientation. The side-by-side figure uniformly resizes both full frames. It applies no image alignment. [PDS acquisition label](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/detailed_survey/20190321T192734S090_pol_iofL2pan.xml) · [Calibration and pose derivation](../../observation-image-projection.md#bennu-real-polycam-acquisitions-on-the-streamed-surface)
+
+The simulated feed uses the shared v21 terrain and the separately ground-controlled OCAMS mosaic, with observation drapes excluded. Local normalized cross-correlation on band-pass luminance in the matched frames gives the following offsets in original archive detector pixels. The surface equivalents use 4.8 cm/px at the nominal 3.557 km slant range. They describe image displacement. Relief, terrain resolution and shadows vary across the frame.
+
+| Landmark | Simulated offset (left, down) | Pixels | Nominal image scale |
+| --- | --- | ---: | ---: |
+| Upper crest | 19, 14 | 23 | 1.1 m |
+| Pale rubble above the right edge | 14, 14 | 20 | 0.95 m |
+| Dark fracture on the right face | 14, 12 | 18 | 0.88 m |
+
+Original photography carries baked radiance without a separate direct-light term. A live spacecraft shadow applied to that texture could darken terrain the source images already show in shadow. The Nightingale demonstration therefore uses the existing contact viewpoint with Neutral relief under Natural lighting. See the baseline contact capture below.
+
 ## Nightingale clearance
 
 The independent OLA v20 Nightingale mesh (`l_00050mm_alt_ptm_5595n04217_v020.glb`, SHA-256 `6b747bdf1c5c8b317dc51443c863eb4ec0228ccf1967e99ad34e178c58ec5ef3`) contains the pre-TAG site at nominal 5 cm sampling. Its raw coordinates are `IAU_BENNU` kilometers. The visual glTF node rotates the axes for the asset viewer. The geometry check uses the raw coordinates and ray-tests its plates against the separate, pinned global v20 DSK (`303250020`, nominal 3.25 m). Both use the same Bennu body-fixed site directions. See the [shared basemap validation](../asteroid-basemaps/README.md) for the v21 displayed mesh, imagery registration and limitations. [NASA's Nightingale mesh](https://svs.gsfc.nasa.gov/5069) · [Pinned DSK label](https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/dsk/bennu_g_03250mm_alt_obj_0000n00000_v020.xml)

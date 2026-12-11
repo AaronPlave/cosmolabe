@@ -17,7 +17,7 @@
   import { resolvePluginTracks } from '../lib/plugin-tracks';
   import { presentationControl } from '../lib/presentation-control';
   import { CameraModeName } from '@cosmolabe/three';
-  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, inspectObservationInterval } from '../lib/viewer-state.svelte';
   import { shell, toolDef, isFloating, isExpanded } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
 
@@ -85,6 +85,7 @@
   const POINTING = {
     spice: { text: 'SPICE attitude', title: 'Pointed by the instrument frame\'s SPICE attitude (CK) at this time' },
     attitude: { text: 'Host attitude', title: 'Pointed by the host-supplied spacecraft attitude and the catalog mounting' },
+    acquisition: { text: 'Acquisition pose', title: 'Reconstructed aperture and calibrated detector at the archived exposure time' },
     unavailable: { text: 'No pointing', title: 'This instrument cannot be pointed truthfully at this time' },
     target: { text: 'Approx. pointing', title: 'No attitude at this time: the boresight is aimed at the target, roll unknown' },
     none: { text: 'Unpointed', title: 'No attitude and no target: the view direction is not meaningful' },
@@ -105,28 +106,33 @@
       </select>
     {/if}
     {#if info}
-      {#if currentRecord?.observation?.exposure?.recordId}
+      {#if info.comparisonProductId}
+        <span title="Rendered terrain and basemap with observation drapes disabled">Simulated detector view</span>
+        <button type="button" class="ui-control" onclick={() => renderer?.endInstrumentImageComparison()}>Return to live view</button>
+      {:else if currentRecord?.observation?.exposure?.recordId}
         {@const exposure = currentRecord.observation.exposure}
-        <span title={currentRecord.label}>{exposure.shutterEnabled === false ? 'Shutter disabled' : 'Recorded exposure'}</span>
+        <button type="button" class="ui-control" title={currentRecord.label}
+          onclick={() => inspectObservationInterval(currentRecord)}>{exposure.shutterEnabled === false ? 'Shutter disabled' : 'Open recorded exposure'}</button>
         <span>Intended · {exposure.intendedTarget ?? 'Unknown'}</span>
       {:else if currentRecord}
         <span title={currentRecord.label}>Catalog observation window</span>
       {:else if records.length}
         <span title="No exposure in the loaded records at this time">Between recorded exposures</span>
       {/if}
-      {#if info.fresh && (info.pointing === 'spice' || info.pointing === 'attitude')}
+      {#if info.fresh && (info.pointing === 'spice' || info.pointing === 'attitude' || info.pointing === 'acquisition')}
         <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody ?? (info.imageCenterSurfaceUnavailable ? 'Surface geometry unavailable' : 'No surface hit')}</span>
       {/if}
       {#if info.target && info.pointing === 'target'}
         <span title="Catalog target used for approximate pointing">Configured · {info.target}</span>
       {/if}
-      <span title="Live on the scene clock">Live · {vs.timeText}</span>
+      <span>{info.comparisonProductId ? 'Shutter' : 'Live'} · {vs.timeText}</span>
       {#if info.fov}
-        <span title="Sensor field of view. The image shows {deg(info.viewFov[0])}° × {deg(info.viewFov[1])}°, a small margin around it.">FOV {deg(info.fov[0])}° × {deg(info.fov[1])}°</span>
+        <span title={info.comparisonProductId ? 'Calibrated detector extent' : 'The image includes a margin to show the full sensor boundary.'}>FOV {deg(info.fov[0])}° × {deg(info.fov[1])}°</span>
       {:else}
         <span class="warn" title="Neither the catalog nor a loaded instrument kernel gives this sensor's field of view; the image shows a nominal {deg(info.viewFov[0])}° × {deg(info.viewFov[1])}°">FOV unknown</span>
       {/if}
-      <span title={info.pointingUnavailable ?? POINTING[info.pointing].title} class:warn={info.pointing !== 'spice' && info.pointing !== 'attitude'}>{POINTING[info.pointing].text}</span>
+      <span title={info.pointingUnavailable ?? POINTING[info.pointing].title}
+        class:warn={info.pointing !== 'spice' && info.pointing !== 'attitude' && info.pointing !== 'acquisition'}>{POINTING[info.pointing].text}</span>
     {/if}
   </div>
 
@@ -176,7 +182,7 @@
     background: #000;
   }
   .feed.sized {
-    flex: none;
+    flex: 0 1 auto;
     aspect-ratio: var(--feed-aspect);
     max-height: 60cqh;
   }

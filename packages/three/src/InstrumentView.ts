@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { SensorFrustum } from './SensorFrustum.js';
-import type { Body } from '@cosmolabe/core';
+import type { Body, PinholeCamera } from '@cosmolabe/core';
 
 /** How the instrument camera was pointed: SPICE attitude, host attitude + mounting, aimed at the target, not at all, or refused. */
-export type InstrumentPointing = 'spice' | 'attitude' | 'target' | 'none' | 'unavailable';
+export type InstrumentPointing = 'spice' | 'attitude' | 'acquisition' | 'target' | 'none' | 'unavailable';
 
 export interface InstrumentViewOptions {
   /** Width of the PiP viewport in pixels. Default 320. */
@@ -236,6 +236,7 @@ export class InstrumentView {
     this.fovCenterOffset = [0, 0];
     this._pointing = 'none';
     this._fovKnown = false;
+    this.camera.clearViewOffset();
 
     if (sensor) {
       const geo = sensor.body.geometryData as Record<string, unknown> | undefined;
@@ -279,6 +280,34 @@ export class InstrumentView {
 
       if (fovBoundary) this.outline = this.computeOutline(fovBoundary, hFov, vFov);
     }
+  }
+
+  /** Match the archived detector, without the padding used for a live FOV outline. */
+  setAcquisitionCamera(camera: PinholeCamera): void {
+    const { widthPx: width, heightPx: height, focalLengthPx: [fx, fy], principalPointPx: [cx, cy] } = camera;
+    const angularExtent = (center: number, size: number, focal: number) =>
+      THREE.MathUtils.radToDeg(Math.atan(center / focal) + Math.atan((size - center) / focal));
+    this._fov = this._viewFov = [angularExtent(cx, width, fx), angularExtent(cy, height, fy)];
+    this._fovKnown = true;
+    this.instrAspect = width / height;
+    this.outline = null;
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / (2 * fy)));
+    this.camera.setViewOffset(width, height, width / 2 - cx, height / 2 - cy, width, height);
+    this.camera.aspect = (width / fx) / (height / fy);
+    this.camera.updateProjectionMatrix();
+    this.fovDiv.textContent = `${this._fov[0].toPrecision(4)}°×${this._fov[1].toPrecision(4)}°`;
+  }
+
+  updateAcquisition(position: THREE.Vector3, detectorToWorld: THREE.Quaternion, scaleFactor: number): void {
+    this.camera.position.copy(position);
+    // Detector axes are right, down, forward. A Three.js camera uses right, up, back.
+    this.camera.quaternion.copy(detectorToWorld).multiply(new THREE.Quaternion(1, 0, 0, 0));
+    this._pointing = 'acquisition';
+    this._unavailableReason = null;
+    this.camera.near = Math.max(1e-12, scaleFactor * 1e-6);
+    this.camera.far = Math.max(1e3, scaleFactor * 1e10);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
   }
 
   /**
