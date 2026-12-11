@@ -94,8 +94,11 @@ try {
   const shadow = await page.evaluate(() => window.renderer.getBodyMesh('Bennu').dskRefinementStats.shadows);
   assert.equal(shadow.modelSize, 512, 'visible spacecraft casts into a bounded model depth map');
   assert.ok(shadow.modelCasters > 0);
-  const images = await page.evaluate(() => window.cosmo.listObservationImages());
-  assert.equal(images.length, 3, 'only the three calibrated Benben Saxum images are projected');
+  const declaredImages = await page.evaluate(() => window.cosmo.listObservationImages());
+  const recon = declaredImages.find(i => i.productId === '20200303T210640S377_pol_iofL2pan');
+  assert.equal(recon?.exposureEt, 636541669.56343);
+  assert.equal(recon.projected, false, 'the pre-TAG image is opt-in');
+  const images = declaredImages.filter(i => i !== recon);
   assert.deepEqual(images.map(i => i.exposureEt), [606468295.138612, 606468523.276612, 606468638.998613]);
   const trajectoryCacheMs = arcCaches.reduce((ms, entry) => ms + entry.ms, 0);
   const terrain = await page.evaluate(() => {
@@ -156,7 +159,7 @@ try {
   });
   if (process.env.CL_MISSION_CAPTURE) await page.screenshot({ path: process.env.CL_MISSION_CAPTURE });
 
-  await page.getByRole('button', { name: '7 exposures', exact: true }).click();
+  await page.getByRole('button', { name: '8 exposures', exact: true }).click();
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
   await coverageReady();
 
@@ -194,6 +197,38 @@ try {
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
   await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
   await coverageReady();
+
+  assert.ok(await waypoint('Nightingale Recon C'));
+  await page.evaluate(() => window.cosmo.select('Bennu'));
+  await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Nightingale Recon C · PolyCam');
+  const reconArchive = page.getByRole('img', { name: 'Nightingale Recon C · PolyCam' });
+  await reconArchive.waitFor();
+  assert.deepEqual(await reconArchive.evaluate(async img => {
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  }), [1024, 1024]);
+  await page.getByRole('button', { name: 'Search commands', exact: true }).click();
+  await page.getByPlaceholder('Search places, bodies, commands...').fill(recon.productId);
+  await page.getByText(`Project observed image ${recon.productId} onto Bennu`, { exact: true }).click();
+  await page.evaluate(() => window.cosmo.select('Bennu'));
+  const keepRecon = page.getByRole('checkbox', { name: `Show ${recon.productId} at all times`, exact: true });
+  await keepRecon.check();
+  assert.ok(await waypoint('TAG · Contact at Nightingale'));
+  await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
+    p.id === id && p.display === 'drawn' && p.occlusion === 'resident-geometry'), recon.projectionId, { timeout: 45_000 });
+  const contactWithRecon = await snapshot();
+  assert.equal(contactWithRecon.et, touch.et);
+  assert.equal(contactWithRecon.samplerVisible, true);
+  assert.equal(contactWithRecon.tracked, touch.tracked);
+  if (process.env.CL_RECON_CAPTURE) {
+    await page.getByRole('button', { name: 'Body info', exact: true }).click();
+    await page.screenshot({ path: process.env.CL_RECON_CAPTURE });
+  }
+  await page.evaluate(id => window.cosmo.removeObservationProjection(id), recon.projectionId);
+  if (process.env.CL_RECON_CAPTURE) {
+    await page.getByRole('button', { name: 'Body info', exact: true }).click();
+  }
 
   assert.ok(await waypoint('Benben Saxum: three PolyCam frames'));
   await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p =>

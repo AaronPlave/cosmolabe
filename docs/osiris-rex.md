@@ -10,10 +10,11 @@ In the viewer, open **Browse examples → OSIRIS-REx at Bennu**. The scene start
 
 ## Camera exposures and surface change
 
-Open **7 exposures** on the timeline. Select an exposure to seek to its archived acquisition time and inspect the computed field of view and surface intersection. The MapCam descent, both SamCam exposures and the April PolyCam revisit open calibrated archive previews in **Body Info**. The links below open the original PDS4 labels, which identify the calibrated FITS files. The supplied pointing and shape define the displayed footprints. Calibration, focus-dependent optics, spacecraft occlusion, and moving dust can affect what the camera actually saw.
+Open **8 exposures** on the timeline. Select an exposure to seek to its archived acquisition time and open its photograph in **Body Info**. Where the replay has the necessary pointing and shape data, it also shows the computed field of view and surface intersection. The PDS4 labels below identify the calibrated FITS files. Calibration, focus-dependent optics, spacecraft occlusion, and moving dust can affect what the camera actually saw.
 
 | Exposure | UTC acquisition |
 | --- | --- |
+| [Nightingale Recon C PolyCam, calibrated I/F](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/recon_c/20200303T210640S377_pol_iofL2pan.xml) | 2020-03-03 21:06:40.378 |
 | [MapCam descent, calibrated I/F](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20201020T214527S409_map_iofL2pan30.xml) | 2020-10-20 21:45:27.380 |
 | [SamCam before contact, calibrated radiance](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20201020T214948S882_sam_radL2pan5.xml) | 2020-10-20 21:49:48.852 |
 | [SamCam during sampling, calibrated radiance](https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20201020T214956S189_sam_radL2pan5.xml) | 2020-10-20 21:49:56.160 |
@@ -24,6 +25,16 @@ Open **7 exposures** on the timeline. Select an exposure to seek to its archived
 | ![TAGSAM head positioned above rocks and regolith](../apps/viewer/test-catalogs/images/osiris-rex/samcam-before.webp) | ![TAGSAM among dust and moving regolith during sampling](../apps/viewer/test-catalogs/images/osiris-rex/samcam-during.webp) |
 
 NASA/Goddard/University of Arizona. Both SamCam previews use the same display stretch on calibrated radiance. They preserve the camera's archived display orientation.
+
+### Show the pre-TAG Nightingale photograph at contact
+
+1. Choose **Viewpoints → Nightingale Recon C**. Open **8 exposures** on the timeline and click **Next exposure** to select **Nightingale Recon C · PolyCam**.
+2. Open **Search commands**, search for `20200303T210640S377`, and choose **Project observed image … onto Bennu**.
+3. Select **Bennu** and enable **Show at all times** for that product under **Body Info → Observation images**. Choose **Viewpoints → TAG · Contact at Nightingale**. Use the image checkbox or opacity control to compare with the terrain beneath.
+
+The optional drape uses the March 3, 2020 acquisition pose and has nominal 3.8 mm/px sampling. Matched features are displaced by about 0.41–0.44 m relative to the replay basemap. The photograph shows pre-TAG terrain beside the sampler, with visible detector edges and uncertain placement at the contact point. [Calibration and registration checks](validation/osiris-rex/README.md#nightingale-close-up-drape-trial)
+
+### Compare the Benben Saxum exposures
 
 For projected photography, choose **Benben Saxum: three PolyCam frames** or one of its close-up viewpoints. Three calibrated images from March 21, 2019 appear together during their survey pass. In Bennu’s **Body Info → Observation images**, toggle each frame, compare opacity, or hover its row to outline its detector boundary. **Show at all times** keeps a frame visible at other replay times. Clearing it restores the shared survey-pass window. Each drape uses its original exposure-time acquisition pose and stays fixed to Bennu as the replay moves. [Bennu registration checks](observation-image-projection.md#bennu-real-polycam-acquisitions-on-the-streamed-surface)
 

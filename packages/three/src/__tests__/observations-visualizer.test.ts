@@ -526,7 +526,17 @@ describe('ObservationsVisualizer (Cassini ISS NAC, Titan, SOI)', () => {
     const obs = observationFromSensorActive('ISS NAC', { target: 'Titan', active: [{ start: START, end: END }] }, (t) => spice.str2et(String(t)))!;
     const vis = new ObservationsVisualizer();
     const obj = vis.createVisualForObservation({ ...obs, sideDivisions: 4, alongTrackDivisions: 9 }, ctx);
-    for (let i = 0; i < 40; i++) vis.updateObservation(obj, endEt, ctx);
+    // Exercise the frame count budget without depending on how fast SPICE runs.
+    let frameTime = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => frameTime);
+    try {
+      for (let i = 0; i < 40; i++) {
+        frameTime += 16;
+        vis.updateObservation(obj, endEt, ctx);
+      }
+    } finally {
+      clock.mockRestore();
+    }
     expect(obj.visible).toBe(true);
     expect(vertexCount(obj.children[1]!)).toBeGreaterThan(0);
   });

@@ -1639,6 +1639,78 @@
     },
     {
       "class": "observation",
+      "name": "Nightingale Recon C · PolyCam",
+      "startTime": 636541669.56343,
+      "endTime": 636541669.56343,
+      "description": "Calibrated pre-TAG PolyCam I/F at nominal 3.8 mm/px. Local features are displaced by about 0.41–0.44 m relative to the rendered basemap. Placement at the sampler has no independent contact registration.",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "sensor": "OCAMS PolyCam",
+        "campaign": "Recon C",
+        "groups": [
+          {
+            "startTime": 636541669.56343,
+            "endTime": 636541669.56343,
+            "obsRate": 0,
+            "recordId": "orx-polycam-20200303t210640s377",
+            "intendedTarget": "Bennu",
+            "exposureTime": 636541669.56343,
+            "image": {
+              "url": "images/osiris-rex/polycam-nightingale-recon-c.webp",
+              "productId": "20200303T210640S377_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  72371.76470588235,
+                  72371.76470588235
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "OCAMS v07 IK, focus 7650, focal length 615.16 mm and 8.5 µm pixels. Pinhole, detector rows in archive display order."
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 636541669.5634283,
+                "positionKm": [
+                  0.25057767856313,
+                  0.20129975979708473,
+                  0.3703908189406616
+                ],
+                "cameraToTarget": [
+                  0.1598097293726558,
+                  0.8962429388126663,
+                  0.2072206608741557,
+                  -0.35814667767990277
+                ],
+                "derivation": "SPICE LT+S at PDS mid_obs ET 636541669.56343 from the ORX_OCAMS_POLYCAM aperture (-64360) in Bennu v17. Original pre-TAG acquisition. Local features are displaced by approximately 0.41–0.44 m relative to the replay basemap."
+              },
+              "provenance": "observed",
+              "credit": "NASA/Goddard/University of Arizona, calibrated I/F (PDS SBN orex.ocams). Pose uses OD232 orx_200127_200324_200311_od232_v1.bsp, orx_sc_rel_200302_200308_v01.bc, orx_struct_polycam_v01.bc, orx_struct_v04.bsp, orx_v14.tf, orx_ocams_v07.ti, orx_sclkscet_00093.tsc, bennu_v17.tpc and de440s.bsp."
+            }
+          }
+        ],
+        "footprintOpacity": 0
+      }
+    },
+    {
+      "class": "observation",
       "name": "TAG descent · MapCam",
       "startTime": "2020-10-20T21:45:27.380Z",
       "endTime": "2020-10-20T21:45:27.380Z",
