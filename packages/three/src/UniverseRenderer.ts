@@ -2098,7 +2098,9 @@ export class UniverseRenderer {
       const center = iv.pointing !== 'none'
         ? this._sensorClipping.imageCenter(
           iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
-          new THREE.Vector3(0, 0, 0.5).unproject(iv.camera).sub(iv.camera.position).normalize().toArray(),
+          (iv.pointing === 'acquisition'
+            ? new THREE.Vector3(0, 0, 0.5).unproject(iv.camera).sub(iv.camera.position).normalize()
+            : iv.camera.getWorldDirection(new THREE.Vector3())).toArray(),
           iv.sensorName!,
           iv.camera.far / this.scaleFactor,
         ) ?? null
