@@ -7,6 +7,14 @@ makes them cheaper to stream without changing any answer CSPICE gives:
 - the largest cruise attitude CKs are split into chunks of whole segments;
 - every prepared file is gzipped on its own.
 
+Status after the integrated pass: the catalog plays the prepared manifest. All
+20 cruise CKs over 24 MB are split (the first 10 below, then the remaining 10
+from 2001-2003), and `check-prepared-ck-chunks.ts` passes over all of them:
+11,712 epochs, 0 mismatches. The dev server makes any prepared file missing
+from `.naif-prepared/` on first request (see `vite.config.ts`), so a fresh
+checkout needs no preparation step; running the script ahead of time only
+moves that work earlier.
+
 Numbers below come from Node on this machine (4 cores), not from a browser.
 The raw data is in `docs/benchmarks/kernel-prepared-cassini.json`.
 

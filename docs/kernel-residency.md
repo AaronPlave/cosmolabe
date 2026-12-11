@@ -32,6 +32,16 @@ npm run dev -w apps/viewer
 
 Then open `http://localhost:5173/?catalog=test-catalogs/cassini-mission`.
 
+The catalog plays the *prepared* manifest
+(`cassini-mission.prepared.kernels.json`, see
+[kernel-prepared-assets.md](kernel-prepared-assets.md)): every file gzipped on
+its own and the big cruise CKs split into whole-segment chunks. The dev server
+serves those from `apps/viewer/.naif-prepared/` at `/naif-prepared/`, and
+builds any that are missing on first request from the archive original (the
+chunk boundaries are recorded in the manifest, and the result is checked
+against its length and sha256). Files the manifest has not prepared are
+fetched as they are through `/naif/`.
+
 The dev server proxies `/naif/pub/naif/...` to `https://naif.jpl.nasa.gov`
 (the archive sends no CORS headers) and keeps every file it fetches under
 `apps/viewer/.naif-cache/`, so each kernel crosses the network once per
@@ -57,8 +67,22 @@ Things to try:
   furnished. The badge names both times: the one on screen and the one
   loading. A pause while it waits stays a pause.
 - **Overview:** the faint blue line is the whole 1997–2017 path, precomputed
-  (see below). Cassini itself, its white trail and every pointing are live
-  CSPICE.
+  (see below). It belongs to Cassini (not a body of its own), steps aside where
+  the live trail draws, and fades out as the camera closes on Saturn. Cassini
+  itself, its white trail and every pointing are live CSPICE.
+- **Mission navigation:** the timeline's **Activities** lane lists Cassini's
+  phases and 15 encounters (previous/next, a picker, Fit). Selecting one shows
+  its time and provenance; **View** applies the catalog viewpoint it names.
+- **Trajectory panel:** select Cassini and open Body Info. **Trajectory** sets
+  past and future durations over the catalog's (Reset returns to them) and
+  toggles the line and the mission overview.
+- **Timeline buffer:** a thin strip under the track shows which spans can be
+  shown now (solid), are loading (striped) or failed (red); amber ticks are
+  spans the archive has no reconstructed attitude for; a dashed playhead marks
+  a requested time the clock is holding for.
+- **Event Finder and profiles** search the whole manifest, not what playback
+  holds: a Titan closest-approach search over 2005 works with the clock at
+  Jupiter.
 
 ### How it works
 
@@ -69,16 +93,19 @@ Things to try:
 | Clock driver | `apps/viewer/src/lib/kernel-streaming.ts`: gates the clock (`TimeController.setGate`) so the displayed epoch never moves to one whose required kernels are not all loaded; re-plans on every requested time (throttled, but never skipping a request that needs a kernel nobody asked for); commits only revisions that make the requested epoch ready; rebakes trails when the displayed epoch leaves the window they were baked for; shows the badge. |
 | Clock gate | `TimeController` (`packages/three`): `requestedEt` vs `et`. A refused request is remembered (the latest replaces any earlier one) and told to `onRequest` listeners, but `et` does not move and `onTimeChange` does not fire, so nothing is drawn from an incomplete pool. |
 | Viewer hook | `loader.ts`: a catalog with `kernelStreaming` builds an empty SPICE instance, streams the first view's kernels before the scene is built (the catalog loader probes SPICE at `defaultTime`), then attaches the driver to the clock. A named viewpoint whose epoch is not ready requests that epoch and applies when the clock arrives there; any other navigation in the meantime supersedes it. |
-| Overview line | `scripts/build-cassini-overview.ts` samples CASSINI from CSPICE with the manifest's SPKs (same planner, a window at a time), adaptively, so Hermite interpolation is within 200 km (cruise, Sun-relative) or 20 km (tour, Saturn-relative) of CSPICE, and writes `test-catalogs/data/cassini-overview/*.xyzv` (2,455 + 14,494 samples, 1.4 MB). The catalog draws them as a separate body, *Cassini overview (precomputed)*. Display only. |
+| Overview line | `scripts/build-cassini-overview.ts` samples CASSINI from CSPICE with the manifest's SPKs (same planner, a window at a time), adaptively, so Hermite interpolation is within 200 km (cruise, Sun-relative) or 20 km (tour, Saturn-relative) of CSPICE, and writes `test-catalogs/data/cassini-overview/*.xyzv` (2,455 + 14,494 samples, 1.4 MB). Cassini's `trajectoryOverview` draws them (`TrajectoryOverviewPath`): never pickable and never a body; hidden over the span the live trail and lead draw; faded within `fadeNear` km of the camera; and, per segment, faded out as the camera closes within `showBeyond` km of the segment's center (4 million km for the tour). Display only. |
+| Analysis | `streamed-analysis.ts` and `streamed-profiles.ts`: Event Finder and profiles plan their own working sets from the manifest (positions only unless attitude is needed) and run in a separate worker, chunked by a byte budget, so results never depend on what playback holds. A chunked search pads each chunk, clips at the seams and merges. |
+| Mission activities | The catalog's `activities` (phases, flybys): the existing activity lane and inspector. Flyby times come from the reconstructed SPKs (`scripts/cassini-flyby-times.mts`); phase bounds are rounded from public mission summaries, and say so in their provenance. |
 | Dev proxy | `naifProxyPlugin` in `apps/viewer/vite.config.ts`. |
 
 CSPICE stays authoritative: every state, frame and pointing comes from the
 archive's own kernels furnished in the scene's CSPICE instance in canonical
 order. Trails are rebuilt on the main thread from that pool after each commit
 that changes SPKs, and when the clock leaves the window they were baked for
-(`rebuildTrajectoryCaches(false, true)`; lines that read no SPICE, like the
-overview, are left alone). The trajectory-cache and geometry workers
-are not started for a streamed scene.
+(per line: `refreshTrajectoryCaches`, which skips lines whose baked window
+still holds the trail and lines that draw nothing near the clock). The
+trajectory-cache worker is not started for a streamed scene; the analysis
+worker is.
 
 ### What is left out, deliberately
 
@@ -101,7 +128,8 @@ are not started for a streamed scene.
   1 year around the Sun; in the tour it is 10 days around Saturn. The
   full-mission path is the precomputed overview line, not a live trail.
 - **Not checked:** memory on phones (#88), a production host for the archive
-  files (#137), event searches (no worker).
+  files (#137), real-GPU browsers (every number here is from software GL in a
+  container).
 
 ### Measured in the prototype
 
@@ -183,6 +211,101 @@ also exists as fetched bytes in JavaScript while staged and in flight, and the
 WASM heap grows to its high-water mark and does not shrink. Cruise CKs
 (46–127 MB each) make that peak. Splitting them, or streaming CK bytes straight
 into WASM, is where a memory fix would start. Not attempted here.
+
+### Third round: one integrated pass
+
+The owner's local testing asked for one cohesive prototype: buffering and
+compression, a trajectory UI, streamed analysis, and a first slice of mission
+navigation (#448). Same setup as before (headless Chromium, SwiftShader,
+the dev server's warm caches), plus Node checks against the real kernels.
+
+**Failure paths.** A furnish that throws marks that kernel failed and stops
+the commit there; an unload that throws resets the pool (`kclear`, staged files
+discarded) and furnishes the target again from nothing. If the epoch on screen
+is no longer served, the scene is hidden behind the status panel (Retry, or
+Reload when the pool cannot even be cleared) rather than drawn from a pool that
+cannot answer for it. Unit-tested for furnish, unload and clear failures.
+
+**Commit freshness.** A commit only applies a plan that covers the latest
+requested time (an older one is re-planned first), eviction-only and
+staged-only changes commit too, and a drag across unloaded time plans where it
+rests (150 ms) instead of starting downloads for every position it passes.
+
+**Prepared kernels** (details and per-epoch numbers in
+[kernel-prepared-assets.md](kernel-prepared-assets.md)). gzip -6, one file at a
+time: 2.07× over the 435 files prepared so far (5.5 GB decoded, 2.6 GB on the
+wire). The 20 cruise CKs over 24 MB are split into 12.8 MB-or-smaller chunks of
+whole segments (`scripts/check-prepared-ck-chunks.ts`): every chunk is
+structurally identical to its segments of the original, and CSPICE answers
+bit-for-bit alike at 11,712 epochs, including both sides of every seam; the
+planner's working sets at 9 epochs across cruise give 135 identical answers. In the browser: first view 133 MB decoded, 75 MB
+transferred; the viewer checks every prepared file's decoded length and sha256.
+
+**Positions first.** An epoch is shown once its position kernels are resident;
+CKs queue behind SPKs and are furnished as they land. Until then the badge says
+"attitude loading" and the spacecraft is its marker. Viewpoints wait for every
+kernel (a boresight view needs the CK). At 20 Mbit/s, cache off, the Phoebe
+NAC viewpoint: positions on screen after 1.9 s, attitude and the boresight view
+after 6.2 s. Over a fast link both arrive together.
+
+**Event Finder, chunked vs eager** (`scripts/check-chunked-events.mts`, Node,
+real kernels, a fresh CSPICE instance per chunk):
+
+| Search | Chunks | Eager minima | Chunked minima | Worst time difference |
+| --- | ---: | ---: | ---: | ---: |
+| Titan, 2005-01 to 2005-07, 1-day chunks | 182 | 14 | 14 | 0 s |
+| Same, 60 MB budget | 2 | 14 | 14 | 2.4e-7 s |
+| Same, 400 MB budget | 1 | 14 | 14 | 0 s |
+| Enceladus, 2005-06 to 2005-09, 1-day chunks | 92 | 66 | 66 | 0 s |
+
+Titan T3 (2005-02-15, 4,154 km from center) sits 0.29 d from a seam; Enceladus
+E2 (2005-07-14, 421 km from center, 168 km altitude) 0.17 d. In the browser the
+same Titan search took 18 s with the clock held at Jupiter, and returned the
+same 14 minima and ranges. Only `gfdist` combines exactly across seams for
+absolute extrema (with `adjust` 0); other searches over a window that needs
+more than one chunk say they are unavailable rather than return a seam-cut
+answer.
+
+**Profiles.** Sampled in the analysis worker on a power-of-two grid reused
+across zooms, refined around distance extrema (a short flyby next to a broad
+minimum is found, unit-tested), pending vs unavailable kept apart, and hover
+readouts marked "≈" where the value is interpolated. A whole-mission
+Cassini-Titan range profile took 116 s cold (it reads every SPK of the
+mission).
+
+**Mission activities.** Closest approaches from the reconstructed SPKs,
+against the published times:
+
+| Encounter | Closest approach (UTC, SPK) | Range from center |
+| --- | --- | ---: |
+| Venus 1 | 1998-04-26 13:44:41 | 6,336 km |
+| Venus 2 | 1999-06-24 20:29:55 | 6,654 km |
+| Earth | 1999-08-18 03:28:26 | 7,550 km |
+| Jupiter | 2000-12-30 10:04:22 | 9,794,457 km |
+| Phoebe | 2004-06-11 19:33:37 | 2,208 km |
+| Titan Ta | 2004-10-26 15:30:05 | 3,749 km |
+| Enceladus E2 | 2005-07-14 19:55:21 | 421 km |
+| Hyperion | 2005-09-26 02:24:49 | 617 km |
+| Iapetus | 2007-09-10 14:15:48 | 2,369 km |
+| Enceladus E21 | 2015-10-28 15:22:42 | 297 km |
+| Titan T126 | 2017-04-22 06:08:07 | 3,555 km |
+
+All are within a minute of the published times, and their altitudes match the
+published ones.
+
+**Playback** (after the per-line refresh):
+
+| Scenario | p50 / p95 / p99 frame | Trail rebuilds | Commits | Fetched (decoded / wire) | JS heap peak |
+| --- | --- | ---: | ---: | --- | ---: |
+| Cruise from 1999-09, 10 days/s, 25 s | 134 / 250 / 467 ms | 16 | 58 | 501 / 212 MB | 684 MB |
+| Tour from 2005-03, 1 day/s, 25 s | 117 / 167 / 217 ms | 11 | 12 | 82 / 57 MB | 409 MB |
+
+The cruise rebuild rate fell from about 4 a second to 0.6: Cassini's tour arc
+had been rebaked on nearly every frame during cruise although it draws nothing
+before 2004. The slowest commit was 538 ms (several CK chunks at once) and
+the slowest trail rebuild 102 ms. Software GL holds the frame rate near 8 fps, so
+frame times here measure stutters, not smoothness. Not measured: a real GPU,
+phones (#88).
 
 ### Precedence against NAIF's per-year meta-kernels
 
