@@ -23,7 +23,7 @@ npm run build
 ```
 
 ```bash
-git lfs pull --include=apps/viewer/test-catalogs/kernels/de440s.bsp
+git lfs pull --include="apps/viewer/test-catalogs/kernels/de440s.bsp,apps/viewer/test-catalogs/models/*"
 ```
 
 ```bash
