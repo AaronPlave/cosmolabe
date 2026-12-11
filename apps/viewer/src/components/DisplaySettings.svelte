@@ -68,6 +68,14 @@
   const shadowStatusText = $derived.by(() => {
     if (!shadow) return '';
     if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
+    void vs.frameTick;
+    const selected = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : null;
+    const irregular = selected?.irregularShadowReady;
+    if (irregular != null) {
+      if (selected?.solarShadowSupport?.bakedOnly) return 'Original photography keeps its acquisition shadows.';
+      if (shadow.mode === 'off') return '';
+      return irregular ? 'On, from the body’s loaded terrain triangles.' : 'Starts when the body’s terrain loads.';
+    }
     const original = shadow.baked && vs.imageryLightingMode === 'original';
     if (shadow.mode === 'off') {
       if (!original) return '';
@@ -269,7 +277,7 @@
 
     {#if shadow}
       <div class="ui-body flex items-center gap-2 px-3 py-1">
-        <span class="flex-1 text-text-primary" title="Uses loaded heights to estimate current Sun visibility. On photographs, simulated shadows are layered over the original acquisition shadows. Higher quality costs more GPU time.">Terrain shadows</span>
+        <span class="flex-1 text-text-primary" title="Uses loaded terrain to estimate current Sun visibility. Higher quality costs more GPU time.">Terrain shadows</span>
         <select
           class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
           aria-label="Terrain shadows"

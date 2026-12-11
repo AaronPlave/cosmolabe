@@ -634,6 +634,8 @@ export interface ViewerControl {
   editAnnotation?(layer: string, operation: GeographicEditOperation, opts?: ScriptSceneOptions): { featureId: string | number; ref: string } | false;
   getSurfaceAppearance?(body: string): { settings: ScriptSurfaceAppearance | null; unavailable: string | null } | undefined;
   setSurfaceAppearance?(body: string, patch: Partial<ScriptSurfaceAppearance>, opts?: ScriptSceneOptions): boolean;
+  getSurfaceBasemaps?(body: string): { readonly selected: string | null; readonly choices: readonly { id: string; name: string }[] } | null;
+  setSurfaceBasemap?(body: string, id: string | null, opts?: ScriptSceneOptions): boolean;
   getReadiness?(request: ScriptReadinessRequest, opts?: ScriptSceneOptions): ScriptReadiness;
   waitUntilReady?(request: ScriptReadinessRequest, opts?: ScriptSceneOptions & { timeoutMs?: number; signal?: ScriptCancelSignal }): Promise<ScriptReadiness>;
 
@@ -1163,7 +1165,8 @@ export interface ViewerSnapshotState {
   /** Present => merge by stable ID; absent => preserve. No cached results or drafts. */
   readonly measurements?: { version: 1; items: MeasurementDefinition[]; selected?: string };
   /** Visibility, opacity and order only. A time-indexed layer's date policy and fixed day are not captured, so a replay does not restore a chosen date. */
-  readonly imagery?: readonly { body: string; id: string; visible: boolean; opacity: number; index?: number }[];
+  readonly imagery?: readonly { body: string; id: string; visible: boolean; opacity?: number; index?: number;
+    interpolation?: ScriptImageryLayer['interpolation'] }[];
   readonly geographic?: readonly { id: string; visible: boolean; style: GeographicLayerStyle }[];
   readonly appearance?: readonly { body: string; settings: ScriptSurfaceAppearance }[];
   /**

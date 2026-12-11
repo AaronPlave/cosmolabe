@@ -21,7 +21,7 @@ import {
 } from '@cosmolabe/three';
 import * as THREE from 'three';
 import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTargetHeight } from './surface-nav-debug';
-import { loadPrefs, savePrefs } from './persistence';
+import { surfaceBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
 import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
@@ -662,6 +662,19 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
 
   // Restore persisted display preferences
   const prefs = loadPrefs();
+  if (Object.keys(prefs.surfaceBasemaps ?? {}).length || Object.keys(prefs.surfaceInterpolation ?? {}).length) {
+    for (const body of universe.getAllBodies()) {
+      const mesh = renderer.getBodyMesh(body.name);
+      if (!mesh?.surfaceBasemaps) continue;
+      const key = surfaceBasemapPreferenceKey(mesh);
+      const choice = prefs.surfaceBasemaps?.[key];
+      if (choice === null || typeof choice === 'string') mesh.setSurfaceBasemap(choice);
+      for (const { id } of mesh.surfaceBasemaps.choices) {
+        const interpolation = prefs.surfaceInterpolation?.[key]?.[id];
+        if (interpolation === 'nearest' || interpolation === 'smooth') mesh.setImageryLayerInterpolation(id, interpolation);
+      }
+    }
+  }
   vs.showTrajectories = prefs.showTrajectories;
   vs.showLabels = prefs.showLabels;
   vs.showGrid = prefs.showGrid;
