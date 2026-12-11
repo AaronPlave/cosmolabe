@@ -52,23 +52,32 @@ Things to try:
   spacecraft only because Cassini was pointed at it. Select **ISS NAC** (or WAC)
   under Cassini and open **Instrument View** for the camera's own field of view.
 - **Playback:** play at any rate, forward or reverse. When the clock reaches an
-  epoch whose kernels have not arrived, playback pauses itself and resumes when
-  they are furnished.
+  epoch whose kernels have not arrived, the scene stays at the last epoch it
+  can show completely (playback stalls in place) and moves on when they are
+  furnished. The badge names both times: the one on screen and the one
+  loading. A pause while it waits stays a pause.
+- **Overview:** the faint blue line is the whole 1997–2017 path, precomputed
+  (see below). Cassini itself, its white trail and every pointing are live
+  CSPICE.
 
 ### How it works
 
 | Piece | Where |
 | --- | --- |
-| Inventory and coverage | `scripts/build-cassini-mission-manifest.mjs` writes `cassini-mission.kernels.json` (1,225 kernels, 352 KB). The order is NAIF's: the union of the archive's latest per-year meta-kernels (`extras/mk/cas_YYYY_vNN.tm`, 1997–2017) in year order. Coverage is read from each file's DAF summary records with HTTP Range requests, a few KiB per file, so building the manifest takes about 25 s and downloads nothing big. CK bounds are converted from SCLK with the archive's own `cas00172.tsc` through CSPICE. |
+| Inventory and coverage | `scripts/build-cassini-mission-manifest.mjs` writes `cassini-mission.kernels.json` (1,225 kernels, 352 KB). The order is NAIF's: the union of the archive's latest per-year meta-kernels (`extras/mk/cas_YYYY_vNN.tm`, 1997–2017), merged so that every year's relative order holds wherever it can change an answer (see [Precedence check](#precedence-against-naifs-per-year-meta-kernels)). Coverage is read from each file's DAF summary records with HTTP Range requests, a few KiB per file, so building the manifest takes about 25 s and downloads nothing big. CK bounds are converted from SCLK with the archive's own `cas00172.tsc` through CSPICE. |
 | Planner and pool | `apps/viewer/src/lib/kernel-residency.ts`, unchanged in principle. One addition: `spkSpan` widens the required window for SPKs only, by the trail the scene draws at that epoch, so trails have their trajectory without pulling years of attitude. |
-| Clock driver | `apps/viewer/src/lib/kernel-streaming.ts`: re-plans on time changes (throttled), commits when fetched bytes arrive, pauses playback while the epoch on screen is `pending`, and shows the streaming badge. |
-| Viewer hook | `loader.ts`: a catalog with `kernelStreaming` builds an empty SPICE instance, streams the first view's kernels before the scene is built (the catalog loader probes SPICE at `defaultTime`), then attaches the driver to the clock. |
+| Clock driver | `apps/viewer/src/lib/kernel-streaming.ts`: gates the clock (`TimeController.setGate`) so the displayed epoch never moves to one whose required kernels are not all loaded; re-plans on every requested time (throttled, but never skipping a request that needs a kernel nobody asked for); commits only revisions that make the requested epoch ready; rebakes trails when the displayed epoch leaves the window they were baked for; shows the badge. |
+| Clock gate | `TimeController` (`packages/three`): `requestedEt` vs `et`. A refused request is remembered (the latest replaces any earlier one) and told to `onRequest` listeners, but `et` does not move and `onTimeChange` does not fire, so nothing is drawn from an incomplete pool. |
+| Viewer hook | `loader.ts`: a catalog with `kernelStreaming` builds an empty SPICE instance, streams the first view's kernels before the scene is built (the catalog loader probes SPICE at `defaultTime`), then attaches the driver to the clock. A named viewpoint whose epoch is not ready requests that epoch and applies when the clock arrives there; any other navigation in the meantime supersedes it. |
+| Overview line | `scripts/build-cassini-overview.ts` samples CASSINI from CSPICE with the manifest's SPKs (same planner, a window at a time), adaptively, so Hermite interpolation is within 200 km (cruise, Sun-relative) or 20 km (tour, Saturn-relative) of CSPICE, and writes `test-catalogs/data/cassini-overview/*.xyzv` (2,455 + 14,494 samples, 1.4 MB). The catalog draws them as a separate body, *Cassini overview (precomputed)*. Display only. |
 | Dev proxy | `naifProxyPlugin` in `apps/viewer/vite.config.ts`. |
 
 CSPICE stays authoritative: every state, frame and pointing comes from the
 archive's own kernels furnished in the scene's CSPICE instance in canonical
 order. Trails are rebuilt on the main thread from that pool after each commit
-(`rebuildTrajectoryCaches(false)`). The trajectory-cache and geometry workers
+that changes SPKs, and when the clock leaves the window they were baked for
+(`rebuildTrajectoryCaches(false, true)`; lines that read no SPICE, like the
+overview, are left alone). The trajectory-cache and geometry workers
 are not started for a streamed scene.
 
 ### What is left out, deliberately
@@ -83,14 +92,16 @@ are not started for a streamed scene.
   `ra_hf`, `pd`, `pa_gapfill` (1,041 files, 9.2 GB). The predicted
   `py_as_flown` CKs (4.4 GB) and instrument articulation CKs (CAPS, LEMMS, CDA,
   SKR) are not. Where the reconstruction has a gap the archive would fall back
-  to the predict; here the attitude is simply unavailable.
+  to the predict; here the attitude is unavailable, and says so: a CK gap is a
+  `StateUnavailableError` (reason `gap`) from `SpiceRotation`, so the model is
+  replaced by its marker at the known position instead of being held at its
+  last attitude, and sensors report their SPICE attitude as unavailable. None
+  of the epochs checked below falls in such a gap.
 - **Trails:** Cassini has two arcs. During cruise (to 2004-06-01) the trail is
-  1 year around the Sun; in the tour it is 10 days around Saturn. A full-mission
-  trail is not offered: it would need every SPK.
-- **Not checked:** memory on phones (#88), catalog switches mid-download, a
-  production host for the archive files (#137), event searches (no worker), and
-  the duplicate-entry ordering between years' meta-kernels beyond "first
-  appearance wins".
+  1 year around the Sun; in the tour it is 10 days around Saturn. The
+  full-mission path is the precomputed overview line, not a live trail.
+- **Not checked:** memory on phones (#88), a production host for the archive
+  files (#137), event searches (no worker).
 
 ### Measured in the prototype
 
@@ -128,6 +139,83 @@ Slowest furnish commit: 590 ms (a large cruise CK). Slowest trail rebuild:
 - Trail caches are clamped to the trail span plus a 5-day margin, and to the
   pool's actual coverage windows. CK-only commits don't rebuild trails at all.
   Before this, each rebuild sampled the whole 20-year arc: about 1 s.
+
+### Second round (PR #447 review)
+
+Same setup as above: headless Chromium with SwiftShader software GL, through
+the dev proxy's warm cache. The script drives the viewer's own `renderer` and
+`kernelStreaming` from Playwright.
+
+| Check | Result |
+| --- | --- |
+| Far seek (SOI to Jupiter) | Displayed epoch and `universe.time` stay at 2004-07-01 while held. The badge reads "Showing 2004-07-01 02:48:06 UTC · loading SPICE kernels for 2000-12-30 10:05:00 UTC: 3 files, 0 / 134 MB", and the clock moves when they land. |
+| Three far seeks in a row | The last one wins and stays put. |
+| Viewpoint, then a scrub before its kernels land | The scrub wins; the viewpoint never applies later. |
+| Viewpoint alone | Lands on its own epoch once ready. |
+| Pause while held | Stays paused when the kernels land. |
+| Seek while playing | Held at the seek, then plays on from there (it used to be replaced by the next tick: found here, unit-tested now). |
+| ISS NAC at Phoebe and at Iapetus | `pointing: spice`, no render error. |
+| Catalog switch mid-download (to `cassini-soi`) | The old streaming is disposed, its fetches aborted, no badge left, no page errors. |
+
+Playback, with trails rebaked as the clock moves:
+
+| Scenario | p99 frame | Max frame | Fetched | Held frames | Trail rebakes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tour, 1 day/s, 40 days | 350 ms | 467 ms | 99 MB | 0 | 16 |
+| Tour, reverse 1 day/s, 30 days | 383 ms | 750 ms | 98 MB | 0 | 12 |
+| Cruise, 10 days/s, 301 days | 317 ms | 483 ms | 356 MB | 0 | 97 |
+
+Slowest commit 205 ms; slowest trail rebuild 468 ms, with most rebuilds at
+100–190 ms. In cruise at 10 days/s the 1-year trail is rebaked about 3 times a
+second. A wider margin for long trails would cut that.
+
+**Memory** (renderer process RSS, polled every 250 ms; SwiftShader's software
+GL adds to it, so a GPU-backed browser will be lower):
+
+| Point | RSS now | Peak | JS heap | Temporal kernels resident |
+| --- | ---: | ---: | ---: | ---: |
+| First view | 691 MB | 909 MB | 278 MB | 101 MB |
+| After 30 s of tour at 1 day/s | 876 MB | 1,049 MB | 349 MB | 139 MB |
+| After 40 s of cruise at 10 days/s | 1,161 MB | 1,757 MB | 676 MB | 372 MB |
+
+The 384 MiB budget bounds the furnished kernels, not the process. Each kernel
+also exists as fetched bytes in JavaScript while staged and in flight, and the
+WASM heap grows to its high-water mark and does not shrink. Cruise CKs
+(46–127 MB each) make that peak. Splitting them, or streaming CK bytes straight
+into WASM, is where a memory fix would start. Not attempted here.
+
+### Precedence against NAIF's per-year meta-kernels
+
+`scripts/check-cassini-mission-precedence.ts` asks whether the full-mission
+manifest answers like the archive's own `cas_YYYY_vNN.tm`.
+
+```bash
+node_modules/.bin/jiti scripts/check-cassini-mission-precedence.ts
+```
+
+**Static, all 21 years.** The first version of the manifest (the union at
+first appearance) broke precedence in 2004 and in every year from 2005 to 2017.
+Each year's meta-kernel loads its year-long `pa_gapfill` CK *first*, under that
+year's reconstructed `ra` CKs. The union put the gap-filler above the January
+`ra` files that the previous year's meta-kernel had already listed. In 2004,
+`03274_04001rc.bc` likewise sat under two files its year loads it after. The
+manifest is now a merge (`precedenceOrder` in the build script): for any two
+SPKs, or two CKs, that a year lists in some order and whose coverage overlaps
+within that year, the later-listed one is furnished later. Everything else keeps
+first appearance. Every year now passes. The pairs still reversed (2 to 30 a
+year) never share coverage inside that year, so they cannot change an answer.
+
+**Live, 10 epochs** (Earth and Jupiter flybys, SOI, Enceladus E-2 and E-21, the
+Iapetus NAC view, the final plunge, and the three year boundaries where the old
+order conflicted). For each epoch the check loads two CSPICE instances. One gets
+the year's own list, with the prototype's exclusions applied, `de440s` in the
+excluded planet file's place, and temporal files limited to those whose
+descriptors reach the padded epoch. The other gets exactly what the streaming
+planner requires there. Cassini relative to the Sun and to Saturn, Saturn
+relative to the Sun, `CASSINI_SC_COORD` attitude and the `CASSINI_ISS_NAC` frame
+agree bit for bit at all 10. The old order also answered identically at
+the three boundary epochs, so the conflict did not show at the times sampled.
+It is fixed rather than argued away.
 
 ## What exists
 

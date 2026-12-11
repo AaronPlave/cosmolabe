@@ -154,4 +154,28 @@ describe('@cosmolabe/frames M-0002 conformance', () => {
     expect(reordered.kernels().count).toBe(FIXTURES.length - 1);
     expect(reordered.kernels().setHash).not.toBe(info.setHash);
   });
+
+  it('a kernels() snapshot keeps hashing the bytes it saw after unload and re-furnish', async () => {
+    const { createHash } = await import('node:crypto');
+    const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+    const layer = await createFramesLayer();
+    const original = fixtureBytes('cassini-soi.bsp');
+    layer.furnish('k.bsp', original);
+    const before = layer.kernels(); // nothing hashed yet
+    const setBefore = before;
+
+    // Replace the kernel under the same name with different bytes.
+    layer.unload('k.bsp');
+    const replacement = fixtureBytes('de440s-inner-cassini.bsp');
+    layer.furnish('k.bsp', replacement);
+
+    expect(before.kernels[0]!.sha256).toBe(sha(original));
+    expect(layer.kernels().kernels[0]!.sha256).toBe(sha(replacement));
+    expect(setBefore.setHash).not.toBe(layer.kernels().setHash);
+
+    // Unloaded outright: still answers, from the copy taken at unload.
+    const snap = layer.kernels();
+    layer.unload('k.bsp');
+    expect(snap.kernels[0]!.sha256).toBe(sha(replacement));
+  });
 });

@@ -5358,7 +5358,9 @@ export class UniverseRenderer {
           const coverEnd = arc.trajectory.endTime;
           let trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
           let trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
-          const margin = this.options.trajectoryCacheMargin;
+          // The window applies to SPICE-backed arcs (a clock-driven pool, #440);
+          // a precomputed trajectory is baked whole.
+          const margin = arc.trajectory instanceof SpiceTrajectory ? this.options.trajectoryCacheMargin : undefined;
           if (margin != null && trajStart != null && trajEnd != null) {
             const now = this.timeController.et;
             trajStart = Math.max(trajStart, now - trailDur - margin);
@@ -5455,9 +5457,14 @@ export class UniverseRenderer {
 
   // ─── Trajectory cache helpers ────────────────────────────────────────
 
-  /** Rebuild discarded caches after the host has synchronized its SPICE worker. */
-  rebuildTrajectoryCaches(useWorker: boolean): void {
+  /**
+   * Rebuild discarded caches after the host has synchronized its SPICE worker.
+   * `spiceOnly` skips lines whose trajectory reads nothing from SPICE (a
+   * precomputed overview), for a host whose kernel pool changed (#440).
+   */
+  rebuildTrajectoryCaches(useWorker: boolean, spiceOnly = false): void {
     for (const [line, build] of this.trajectoryCacheBuilders) {
+      if (spiceOnly && !readsSpice(line.body.trajectory)) continue;
       try {
         build(useWorker, false);
       } catch (err) {
@@ -5678,7 +5685,7 @@ export class UniverseRenderer {
       searchEnd = Math.min(searchEnd, currentEt + periodSec);
     }
 
-    const margin = this.options.trajectoryCacheMargin;
+    const margin = body.trajectory instanceof SpiceTrajectory ? this.options.trajectoryCacheMargin : undefined;
     if (margin != null) {
       searchStart = Math.max(searchStart, currentEt - trailDur - margin);
       searchEnd = Math.min(searchEnd, currentEt + margin);
@@ -6342,4 +6349,11 @@ function isHoldoutGeometry(object: THREE.Object3D): boolean {
   if (!object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) return false;
   const o = object as Partial<THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite>;
   return o.isMesh === true || o.isLine === true || o.isPoints === true || o.isSprite === true;
+}
+
+/** Whether a trajectory (or any arc of a composite one) is sampled from SPICE. */
+function readsSpice(trajectory: unknown): boolean {
+  if (trajectory instanceof SpiceTrajectory) return true;
+  const arcs = (trajectory as { arcs?: readonly { trajectory: unknown }[] } | null)?.arcs;
+  return Array.isArray(arcs) && arcs.some((a) => readsSpice(a.trajectory));
 }

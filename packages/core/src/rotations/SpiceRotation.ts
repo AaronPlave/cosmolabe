@@ -1,4 +1,5 @@
 import type { SpiceInstance } from '../spice-injection.js';
+import { StateUnavailableError } from '../availability.js';
 import type {
   InertialFrameName,
   Quaternion,
@@ -34,11 +35,29 @@ export class SpiceRotation implements RotationModel {
     try {
       m = this.spice.pxform(this.inertialFrame, this.bodyFixedFrame, et);
     } catch (err) {
-      if (!this.fallbackFrame) throw err;
-      m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
+      if (this.fallbackFrame) {
+        m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
+      } else if (isCoverageGap(err)) {
+        // No attitude data at this epoch (a CK gap): a known absence, so the
+        // model is hidden behind its marker rather than held at its last
+        // attitude, and readers can say why.
+        throw new StateUnavailableError({
+          available: false,
+          reason: 'gap',
+          message: `No ${this.bodyFixedFrame} attitude at this time: the loaded attitude kernels have no data here.`,
+        });
+      } else {
+        throw err;
+      }
     }
     return rotationMatrixToQuaternion(m);
   }
+}
+
+/** SPICE's "insufficient information to transform" -- a frame with no data at the epoch, not a misconfiguration. */
+function isCoverageGap(err: unknown): boolean {
+  const e = err as { message?: string; shortMessage?: string } | null;
+  return /NOFRAMECONNECT/.test(e?.shortMessage ?? '') || /insufficient information available to transform/i.test(e?.message ?? '');
 }
 
 function rotationMatrixToQuaternion(m: [number, number, number, number, number, number, number, number, number]): Quaternion {

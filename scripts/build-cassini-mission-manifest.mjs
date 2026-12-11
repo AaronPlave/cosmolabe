@@ -5,10 +5,13 @@
  *
  * The inventory and its order are NAIF's, not ours: the union of the Cassini
  * PDS archive's per-year meta-kernels (cosp_1000/extras/mk/cas_YYYY_vNN.tm,
- * latest version of each year, 1997-2017), in year order, each file at its
- * first appearance. That keeps every year's own precedence -- generic
- * ephemerides first, then the SCPSE reconstructions, then attitude -- and the
- * archive's final 2020 reconstructions ("200128RU").
+ * latest version of each year, 1997-2017). First appearance alone does not
+ * keep every year's precedence: a year-long pa_gapfill CK first listed by the
+ * previous year's meta-kernel would land above the reconstructed ra CKs its
+ * own year loads after it. So the order is a merge that honours every year's
+ * relative order wherever it matters -- two SPKs, or two CKs, whose coverage
+ * overlaps within that year -- and otherwise keeps first appearance (see
+ * precedenceOrder; scripts/check-cassini-mission-precedence.ts verifies it).
  *
  * Coverage comes from the files themselves without downloading them: an SPK or
  * CK is a DAF, whose segment descriptors sit in a chain of 1 KiB summary
@@ -79,11 +82,13 @@ async function inventory() {
   const all = [...new Set(listing.match(/cas_\d{4}_v\d+\.tm/g))];
   const seen = new Set();
   const order = [];
+  const years = new Map();
   for (const year of YEARS) {
     const versions = all.filter((n) => n.startsWith(`cas_${year}_`)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     const mk = versions.at(-1);
     if (!mk) throw new Error(`no meta-kernel for ${year}`);
     const body = (await text(`${ARCHIVE}/extras/mk/${mk}`)).split('\\begindata')[1];
+    years.set(year, [...body.matchAll(/'\$KERNELS\/([^']+)'/g)].map((m) => m[1]));
     for (const [, path] of body.matchAll(/'\$KERNELS\/([^']+)'/g)) {
       if (!seen.has(path)) {
         seen.add(path);
@@ -91,7 +96,52 @@ async function inventory() {
       }
     }
   }
-  return order;
+  return { order, years };
+}
+
+/** Approximate ET of 1 January of a year: only used to bound overlap tests. */
+const yearEt = (y) => (Date.UTC(y, 0, 1) - Date.UTC(2000, 0, 1, 12)) / 1000 + 64.184;
+
+/**
+ * Reorder `entries` (each { name, kind, coverage? }) so every year's
+ * meta-kernel precedence holds wherever it can change an answer: for two SPKs
+ * (or two CKs) a year lists in some order whose coverage overlaps inside that
+ * year, the later-listed one must be furnished later. Everything else keeps
+ * its current position (Kahn's algorithm, ties broken by current index).
+ * Throws on contradictory years.
+ */
+export function precedenceOrder(entries, years) {
+  const index = new Map(entries.map((e, i) => [e.name, i]));
+  const after = entries.map(() => new Set());
+  const indegree = entries.map(() => 0);
+  const overlaps = (a, b, lo, hi) =>
+    (a.coverage ?? [[-Infinity, Infinity]]).some(([s1, e1]) =>
+      (b.coverage ?? [[-Infinity, Infinity]]).some(([s2, e2]) => Math.max(s1, s2, lo) < Math.min(e1, e2, hi)));
+  for (const [year, paths] of years) {
+    const listed = paths.map((p) => index.get(p.split('/').pop())).filter((i) => i !== undefined);
+    const lo = yearEt(year);
+    const hi = yearEt(year + 1);
+    for (let x = 0; x < listed.length; x++) {
+      for (let y = x + 1; y < listed.length; y++) {
+        const [a, b] = [entries[listed[x]], entries[listed[y]]];
+        if (a.kind !== b.kind || !['SPK', 'CK'].includes(a.kind) || !overlaps(a, b, lo, hi)) continue;
+        if (!after[listed[x]].has(listed[y])) {
+          after[listed[x]].add(listed[y]);
+          indegree[listed[y]]++;
+        }
+      }
+    }
+  }
+  const out = [];
+  const ready = entries.map((_, i) => i).filter((i) => indegree[i] === 0);
+  while (ready.length) {
+    ready.sort((a, b) => a - b);
+    const i = ready.shift();
+    out.push(entries[i]);
+    for (const j of after[i]) if (--indegree[j] === 0) ready.push(j);
+  }
+  if (out.length !== entries.length) throw new Error('meta-kernels disagree on precedence: no order satisfies every year');
+  return out;
 }
 
 function keep(path) {
@@ -159,10 +209,19 @@ async function pool(items, n, fn) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { out: { type: 'string' } } });
+  const { values } = parseArgs({ options: { out: { type: 'string' }, reorder: { type: 'boolean' } } });
   const out = values.out ?? resolve(ROOT, 'apps/viewer/test-catalogs/cassini-mission.kernels.json');
 
-  const order = await inventory();
+  const { order, years } = await inventory();
+  if (values.reorder) {
+    // Re-derive only the order of an existing manifest (coverage unchanged).
+    const existing = JSON.parse(readFileSync(out, 'utf8'));
+    const kernels = precedenceOrder(existing.kernels, years).map((k, order) => ({ ...k, order }));
+    const moved = kernels.filter((k, i) => k.name !== existing.kernels[i].name).length;
+    writeFileSync(out, JSON.stringify({ ...existing, kernels }) + '\n');
+    process.stderr.write(`reordered ${out}: ${moved} of ${kernels.length} kernels changed position\n`);
+    return;
+  }
   const kept = order.filter((k) => keep(k.path));
   process.stderr.write(`inventory: ${order.length} files in the meta-kernels, ${kept.length} kept\n`);
 
@@ -201,6 +260,8 @@ async function main() {
     const structures = [...new Set(summaries.map((s) => s.ic[0]))].sort((a, b) => a - b);
     return { name, url: SERVED_PREFIX + k.path, kind: 'CK', bytes: total, firstYear: k.firstYear, coverage: merge(windows), structures };
   });
+
+  entries.splice(0, entries.length, ...precedenceOrder(entries, years));
 
   // de440s stands in for the excluded generic planetary SPK, at its place:
   // lowest precedence, before anything mission-specific.

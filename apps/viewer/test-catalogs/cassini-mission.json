@@ -1,6 +1,6 @@
 {
   "name": "Cassini Full Mission (streamed kernels)",
-  "displayNote": "Experimental (#440): 1997\u20132017 from NAIF's Cassini archive. SPICE kernels stream as the clock moves; far seeks pause until they arrive.",
+  "displayNote": "Experimental (#440): 1997\u20132017 from NAIF's Cassini archive. SPICE kernels stream as the clock moves; far seeks pause until they arrive. The faint blue line is a precomputed full-mission overview (display only); Cassini itself and its white trail are always live CSPICE.",
   "defaultTime": "2004-07-01T02:48:00Z",
   "defaultViewpoint": "Saturn Orbit Insertion (2004-07-01)",
   "kernelStreaming": {
@@ -833,6 +833,59 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Cassini overview (precomputed)",
+      "class": "spacecraft",
+      "startTime": "1997-10-15T09:31:00Z",
+      "endTime": "2017-09-15T10:30:00Z",
+      "trajectoryFrame": "J2000",
+      "arcs": [
+        {
+          "endTime": "2004-06-01T00:00:00Z",
+          "center": "Sun",
+          "trajectory": {
+            "type": "InterpolatedStates",
+            "source": "data/cassini-overview/cruise.xyzv"
+          },
+          "trajectoryPlot": {
+            "duration": "7y",
+            "lead": "7y",
+            "fade": 0,
+            "color": [
+              0.35,
+              0.55,
+              1.0
+            ],
+            "opacity": 0.35
+          }
+        },
+        {
+          "startTime": "2004-06-01T00:00:00Z",
+          "center": "Saturn",
+          "trajectory": {
+            "type": "InterpolatedStates",
+            "source": "data/cassini-overview/tour.xyzv"
+          },
+          "trajectoryPlot": {
+            "duration": "14y",
+            "lead": "14y",
+            "fade": 0,
+            "color": [
+              0.35,
+              0.55,
+              1.0
+            ],
+            "opacity": 0.25
+          }
+        }
+      ],
+      "geometry": {
+        "type": "Point"
+      },
+      "label": {
+        "visible": false
+      }
     }
   ]
 }

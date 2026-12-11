@@ -67,7 +67,8 @@ import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './l
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
-import { KernelStreaming, fetchManifest, readStreamingConfig } from './kernel-streaming';
+import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
+import { etToIso } from './camera-view-io';
 
 /**
  * What an embedding host adds to every scene (`embed.ts`): asset locations
@@ -482,23 +483,34 @@ function attachStreaming(): void {
       u.invalidateKernelPool();
       if (spice) setKernelCount(spice.totalLoaded());
     },
-    trajectoriesChanged: () => r.rebuildTrajectoryCaches(false),
+    trajectoriesChanged: () => r.rebuildTrajectoryCaches(false, true),
     framesChanged: () => u.frames.invalidate(),
+    formatEt: (et) => etToIso(et + 0.5).replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
   });
-  // A viewpoint is resolved at its own epoch before the clock moves there, and
-  // one that leans on attitude there (an instrument-boresight view) cannot
-  // resolve until that epoch's kernels are in. Seek first, apply once ready.
+  // A viewpoint is resolved at its own epoch, and one that leans on attitude
+  // there (an instrument-boresight view) cannot resolve until that epoch's
+  // kernels are in. Request the epoch (the clock holds until it is ready) and
+  // apply when the clock actually arrives there -- unless any other
+  // navigation has been requested meanwhile, which supersedes it.
   const stream = streaming;
+  const tc = r.timeController;
   const apply = r.applyNamedViewpoint.bind(r);
-  let latest = 0;
+  let pending: { name: string; epoch: number; opts: Parameters<typeof apply>[1] } | null = null;
+  tc.onRequest((et) => {
+    if (pending && et !== pending.epoch) pending = null;
+  });
+  tc.onTimeChange((et) => {
+    if (!pending || et !== pending.epoch || streaming !== stream) return;
+    const { name, opts } = pending;
+    pending = null;
+    apply(name, opts);
+  });
   r.applyNamedViewpoint = (name, opts = {}) => {
     const epoch = r.cameraController.getViewpoint(name)?.epoch;
-    const request = ++latest;
-    if (epoch === undefined || stream.residency.readiness(epoch).status !== 'pending') return apply(name, opts);
-    r.timeController.setTime(epoch);
-    void stream.whenReady(epoch).then((ready) => {
-      if (ready && request === latest && streaming === stream) apply(name, opts);
-    });
+    pending = null;
+    if (epoch === undefined || stream.isReady(epoch)) return apply(name, opts);
+    pending = { name, epoch, opts };
+    tc.setTime(epoch);
     return true;
   };
   if (!workspace.embedded) (window as unknown as { kernelStreaming: KernelStreaming }).kernelStreaming = streaming;
@@ -750,7 +762,7 @@ function initScene(
     cacheWorker: cacheWorker ?? undefined,
     // A streamed scene rebuilds trails whenever kernels change: bake only
     // around the clock so a rebuild stays short (#440).
-    trajectoryCacheMargin: streaming ? 5 * 86_400 : undefined,
+    trajectoryCacheMargin: streaming ? TRAIL_CACHE_MARGIN : undefined,
     modelResolver: modelFiles?.size
       ? (source: string) => findInMap(modelFiles, source)
       // URL-loaded catalogs arrive with absolute asset URLs; anything still

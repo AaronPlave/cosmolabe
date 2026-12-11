@@ -10,12 +10,15 @@
  *
  * - every time change re-plans (throttled) and starts the fetches it needs;
  * - fetched bytes are furnished at the next microtask, as one ordered commit;
- * - when the epoch on screen is not ready (a required kernel is still on its
- *   way), playback is paused and a badge says what is loading; it resumes by
- *   itself once the commit that makes the epoch ready lands;
+ * - the clock is gated: an epoch whose required kernels are not all loaded is
+ *   never shown. The scene stays at the last ready epoch (playback stalls in
+ *   place) while a badge names both the time on screen and the time loading;
+ *   the clock moves on by itself once the commit that makes it ready lands.
+ *   The latest request always wins; a pause during the wait stays a pause;
  * - after a commit the scene re-reads SPK coverage and rebuilds trajectory
- *   caches from the kernels now loaded -- trails are always sampled from CSPICE
- *   with this pool, never from anything precomputed.
+ *   caches from the kernels now loaded, and it rebuilds them again whenever
+ *   the clock leaves the window they were baked for -- trails are always
+ *   sampled from CSPICE with this pool, never from anything precomputed.
  *
  * Everything CSPICE answers is from the original archive kernels. What a
  * prototype gives up: the event-search and trajectory workers are not started
@@ -44,6 +47,9 @@ export interface KernelStreamingConfig {
   readonly trajectoryWindows: readonly TrajectoryKernelWindow[];
 }
 
+/** Trail caches are baked this far either side of the epoch (UniverseRenderer's trajectoryCacheMargin). */
+export const TRAIL_CACHE_MARGIN = 5 * 86_400;
+
 export interface StreamingProgress {
   readonly loadedBytes: number;
   readonly totalBytes: number;
@@ -54,18 +60,23 @@ export interface StreamingProgress {
 export interface StreamingScene {
   readonly timeController: {
     readonly et: number;
+    readonly requestedEt: number;
+    readonly holding: boolean;
     readonly rate: number;
     readonly playing: boolean;
-    play(): void;
-    pause(): void;
+    setGate(gate: ((et: number) => boolean) | null): void;
+    releaseHold(): boolean;
+    onRequest(fn: (et: number) => void): () => void;
     onTimeChange(fn: (et: number) => void): () => void;
   };
   /** Kernels changed: re-read coverage (Universe.invalidateKernelPool). */
   kernelsChanged(): void;
-  /** Rebuild trajectory caches from the pool as it is now. */
+  /** Rebuild trajectory caches from the pool as it is now, around the displayed epoch. */
   trajectoriesChanged(): void;
   /** Only non-SPK kernels changed: frames (CK attitude) must be re-read. */
   framesChanged(): void;
+  /** UTC for the badge. */
+  formatEt(et: number): string;
 }
 
 const DURATION_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400, y: 365.25 * 86_400 };
@@ -109,16 +120,18 @@ const MB = 1024 * 1024;
 export class KernelStreaming {
   readonly residency: KernelResidency;
   private scene: StreamingScene | null = null;
-  private unsubscribe: (() => void) | null = null;
-  private heldPlayback = false;
+  private unsubscribe: (() => void)[] = [];
   private commitScheduled = false;
+  /** Displayed epoch the trail caches were last baked around. */
+  private trailsBakedAt = NaN;
+  private disposed = false;
   private lastPlan = { et: NaN, rate: NaN, at: 0 };
   private badge: HTMLElement | null = null;
   private progressListener: ((p: StreamingProgress) => void) | null = null;
   private readonly loadedBytes = new Map<string, number>();
   private readonly kindOf: Map<string, string>;
   /** Wall time spent in commits, for the console summary. */
-  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, fetches: 0 };
+  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, fetches: 0, trailRebakes: 0, resets: 0 };
 
   constructor(
     private readonly spice: HeritageSpice,
@@ -196,7 +209,7 @@ export class KernelStreaming {
 
   private reportProgress(): void {
     if (!this.progressListener) return;
-    const et = this.scene?.timeController.et ?? this.primeEt;
+    const et = this.scene?.timeController.requestedEt ?? this.primeEt;
     const pending = this.requiredAt(et);
     const totalBytes = pending.reduce((s, k) => s + (k.bytes ?? 0), 0);
     const loadedBytes = pending.reduce((s, k) => s + Math.min(this.loadedBytes.get(k.name) ?? 0, k.bytes ?? 0), 0);
@@ -216,16 +229,21 @@ export class KernelStreaming {
       this.residency.update(et, 0);
       for (;;) {
         signal?.throwIfAborted();
+        if (this.disposed) throw new Error('Kernel streaming was disposed during the first load');
         this.commitNow();
         const r = this.residency.readiness(et);
         if (r.status === 'ready') return;
         if (r.status === 'failed') throw new Error(`Could not load kernels for the first view: ${r.failed.join(', ')}`);
+        // Wake on the next staged (or failed) fetch, on abort, or on dispose:
+        // a cancelled first load must settle, not wait forever.
         await new Promise<void>((resolve) => {
-          const prev = this.afterStage;
-          this.afterStage = () => {
-            this.afterStage = prev;
+          const done = () => {
+            signal?.removeEventListener('abort', done);
+            if (this.afterStage === done) this.afterStage = null;
             resolve();
           };
+          this.afterStage = done;
+          signal?.addEventListener('abort', done, { once: true });
         });
       }
     } finally {
@@ -235,33 +253,70 @@ export class KernelStreaming {
 
   private afterStage: (() => void) | null = null;
 
+  /** Readiness, memoised per pool revision and epoch: the gate asks every frame. */
+  private readyMemo = { revision: -1, et: NaN, ready: false };
+  isReady(et: number): boolean {
+    const m = this.readyMemo;
+    if (m.revision === this.residency.revision && m.et === et) return m.ready;
+    const ready = this.residency.readiness(et).status === 'ready';
+    this.readyMemo = { revision: this.residency.revision, et, ready };
+    return ready;
+  }
+
   /** Drive the pool from a scene's clock. */
   attach(scene: StreamingScene): void {
     this.scene = scene;
     this.progressListener = () => this.renderBadge();
-    this.unsubscribe = scene.timeController.onTimeChange((et) => this.onTime(et));
-    this.onTime(scene.timeController.et);
+    const tc = scene.timeController;
+    tc.setGate((et) => this.isReady(et));
+    this.trailsBakedAt = tc.et;
+    this.unsubscribe = [
+      tc.onRequest((et) => this.onRequest(et)),
+      tc.onTimeChange((et) => this.onShown(et)),
+    ];
+    this.onRequest(tc.requestedEt);
   }
 
-  private onTime(et: number): void {
-    const tc = this.scene!.timeController;
-    const rate = tc.playing ? tc.rate : 0;
+  private onRequest(et: number): void {
     const now = performance.now();
     // Re-plan when the clock moved more than a few minutes of scene time or a
     // quarter second of wall time passed; planning is a scan of ~1200 entries.
+    // A request the pool cannot serve yet is planned at once if anything it
+    // needs has not even been asked for (a small seek just past the window).
     const moved = Math.abs(et - this.lastPlan.et);
-    if (!(moved > 600 || now - this.lastPlan.at > 250 || rate !== this.lastPlan.rate)) return;
-    this.lastPlan = { et, rate, at: now };
-    this.residency.update(et, rate);
-    this.checkReady(et);
+    const tc = this.scene!.timeController;
+    const rate = tc.playing ? tc.rate : 0;
+    let plan = moved > 600 || now - this.lastPlan.at > 250 || rate !== this.lastPlan.rate;
+    if (!plan && !this.isReady(et)) {
+      const r = this.residency.readiness(et);
+      plan = r.status === 'pending' && r.missing.some((n) => this.residency.state(n) === 'absent');
+    }
+    if (plan) {
+      this.lastPlan = { et, rate, at: now };
+      this.residency.update(et, rate);
+    }
+    this.renderBadge();
+  }
+
+  /** The displayed epoch moved: rebake trails before it leaves the window they cover. */
+  private onShown(et: number): void {
+    if (Math.abs(et - this.trailsBakedAt) > TRAIL_CACHE_MARGIN / 2) this.rebakeTrails();
+    this.renderBadge();
+  }
+
+  private rebakeTrails(): void {
+    if (!this.scene) return;
+    const t0 = performance.now();
+    this.trailsBakedAt = this.scene.timeController.et;
+    this.scene.trajectoriesChanged();
+    const ms = performance.now() - t0;
+    this.stats.worstRebuildMs = Math.max(this.stats.worstRebuildMs, ms);
+    this.stats.trailRebakes++;
+    if (ms > 100) console.log(`[Cosmolabe] trail rebuild ${ms.toFixed(0)} ms`);
   }
 
   private scheduleCommit(): void {
-    if (this.afterStage) {
-      const f = this.afterStage;
-      this.afterStage = null;
-      f();
-    }
+    this.afterStage?.();
     if (this.commitScheduled || !this.scene) return;
     this.commitScheduled = true;
     // Outside the render callback: a fetch resolution is its own task, so the
@@ -270,17 +325,23 @@ export class KernelStreaming {
       this.commitScheduled = false;
       if (!this.scene) return;
       this.commitNow();
-      this.checkReady(this.scene.timeController.et);
+      // A held seek moves now if the commit made it ready (stalled playback
+      // retries on its own next frame).
+      this.scene?.timeController.releaseHold();
+      this.renderBadge();
     });
   }
 
   private commitNow(): void {
-    // While a kernel the epoch requires is still downloading, wait for it:
-    // committing what has arrived would furnish its successors now and have to
-    // unload and re-furnish them behind it a moment later.
-    const et = this.scene?.timeController.et ?? this.primeEt;
+    // Commit only revisions that make the requested epoch ready (or keep it
+    // ready). Until every kernel it requires is here, the pool stays as it is:
+    // committing part of it would evict what the epoch still on screen is
+    // drawn from, and furnish successors that a later arrival would displace.
+    // A requested epoch that cannot load at all leaves the pool alone too.
+    const et = this.scene?.timeController.requestedEt ?? this.primeEt;
     const r = this.residency.readiness(et);
-    if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) === 'pending')) return;
+    if (r.status === 'failed') return;
+    if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) !== 'staged')) return;
     const before = new Set(this.residency.loaded);
     const t0 = performance.now();
     if (!this.residency.commit()) return;
@@ -291,59 +352,24 @@ export class KernelStreaming {
     const changed = [...before, ...after].filter((n) => before.has(n) !== after.has(n));
     if (ms > 50) console.log(`[Cosmolabe] kernel commit ${ms.toFixed(0)} ms (${changed.length} files changed)`);
     for (const n of changed) if (!after.has(n)) this.loadedBytes.delete(n);
-    const t1 = performance.now();
     const spkChanged = changed.some((n) => this.kindOf.get(n) === 'SPK');
     if (spkChanged) {
       // Coverage and trails depend on SPKs: re-read coverage, which drops the
       // trajectory caches, and bake them again from the pool as it now is.
       this.scene?.kernelsChanged();
-      this.scene?.trajectoriesChanged();
+      this.rebakeTrails();
     } else {
       // Attitude (and text) kernels only move frames; trails are untouched.
       this.scene?.framesChanged();
     }
-    const rebuildMs = performance.now() - t1;
-    this.stats.worstRebuildMs = Math.max(this.stats.worstRebuildMs, rebuildMs);
-    if (rebuildMs > 100) console.log(`[Cosmolabe] trajectory rebuild after kernel commit ${rebuildMs.toFixed(0)} ms`);
-  }
-
-  private waiters: { et: number; resolve: (ready: boolean) => void }[] = [];
-
-  /** Resolves when `et` is ready (true) or its kernels failed (false). */
-  whenReady(et: number): Promise<boolean> {
-    const r = this.residency.readiness(et);
-    if (r.status !== 'pending') return Promise.resolve(r.status === 'ready');
-    return new Promise((resolve) => this.waiters.push({ et, resolve }));
-  }
-
-  private checkReady(et: number): void {
-    const scene = this.scene;
-    if (!scene) return;
-    this.waiters = this.waiters.filter((w) => {
-      const s = this.residency.readiness(w.et).status;
-      if (s === 'pending') return true;
-      w.resolve(s === 'ready');
-      return false;
-    });
-    const r = this.residency.readiness(et);
-    const tc = scene.timeController;
-    if (r.status === 'ready') {
-      if (this.heldPlayback) {
-        this.heldPlayback = false;
-        tc.play();
-      }
-    } else if (tc.playing) {
-      this.heldPlayback = true;
-      tc.pause();
-    }
-    this.renderBadge();
   }
 
   private renderBadge(): void {
     if (typeof document === 'undefined' || !this.scene) return;
-    const et = this.scene.timeController.et;
+    const tc = this.scene.timeController;
+    const et = tc.requestedEt;
     const r = this.residency.readiness(et);
-    if (r.status === 'ready') {
+    if (r.status === 'ready' && !tc.holding) {
       this.badge?.remove();
       this.badge = null;
       return;
@@ -360,12 +386,13 @@ export class KernelStreaming {
     const missing = this.requiredAt(et);
     const total = missing.reduce((s, k) => s + (k.bytes ?? 0), 0);
     const got = missing.reduce((s, k) => s + Math.min(this.loadedBytes.get(k.name) ?? 0, k.bytes ?? 0), 0);
+    const shown = `Showing ${this.scene.formatEt(tc.et)}`;
+    const wanted = this.scene.formatEt(et);
     this.badge.textContent =
       r.status === 'failed'
-        ? `Could not load ${missing.map((k) => k.name).join(', ')} — geometry at this time is unavailable`
-        : `Streaming SPICE kernels for this time: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
-          `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB` +
-          (this.heldPlayback ? ' — playback resumes when ready' : '');
+        ? `${shown}. Could not load ${missing.map((k) => k.name).join(', ')} for ${wanted}; that time is unavailable`
+        : `${shown} · loading SPICE kernels for ${wanted}: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
+          `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
   }
 
   /** One line for the console and tests. */
@@ -379,11 +406,12 @@ export class KernelStreaming {
   }
 
   dispose(): void {
-    for (const w of this.waiters) w.resolve(false);
-    this.waiters = [];
-    this.unsubscribe?.();
-    this.unsubscribe = null;
+    this.disposed = true;
+    for (const u of this.unsubscribe) u();
+    this.unsubscribe = [];
+    this.scene?.timeController.setGate(null);
     this.scene = null;
+    this.afterStage?.();
     this.badge?.remove();
     this.badge = null;
     this.residency.dispose();

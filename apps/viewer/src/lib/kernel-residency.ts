@@ -328,6 +328,7 @@ export class KernelResidency {
   private readonly policy: ResidencyPolicy;
   private readonly byName: Map<string, ManifestKernel>;
   private loadedList: string[] = [];
+  private rev = 0;
   private readonly staged = new Map<string, Uint8Array>();
   private readonly inflight = new Map<string, AbortController>();
   private readonly failed = new Map<string, unknown>();
@@ -343,6 +344,14 @@ export class KernelResidency {
   }
 
   private orderOf = (name: string): number => this.byName.get(name)!.order;
+
+  /** Bumped whenever the loaded list changes, so callers can memoise against it. */
+  get revision(): number {
+    return this.rev;
+  }
+
+  /** Times a commit hit an unexpected pool error and the pool was reset. */
+  resets = 0;
 
   /** Furnish order of the instance right now. Always a subsequence of canonical order. */
   get loaded(): readonly string[] {
@@ -466,8 +475,15 @@ export class KernelResidency {
       return this.applyUnloads(evict);
     }
     if (ops.unload.length === 0 && ops.furnish.length === 0) return false;
-    for (const n of ops.unload) this.opts.pool.unload(n);
+    this.rev++;
     const unloaded = new Set(ops.unload);
+    try {
+      for (const n of ops.unload) this.opts.pool.unload(n);
+    } catch (err) {
+      // An unload that throws leaves CSPICE in a state we no longer know.
+      this.reset(err);
+      return true;
+    }
     const kept = this.loadedList.filter((n) => !unloaded.has(n));
     for (const n of ops.furnish) {
       try {
@@ -487,9 +503,39 @@ export class KernelResidency {
     return true;
   }
 
+  /**
+   * Start the pool over: unload everything we believe is furnished (ignoring
+   * further errors), forget it, and let the next update and commits furnish
+   * the target again from scratch. Never presents a half-mutated pool as
+   * ready, since readiness is computed from the (now empty) loaded list.
+   */
+  private reset(cause: unknown): void {
+    console.warn('[Cosmolabe] kernel pool reset after an unexpected SPICE error:', cause);
+    this.resets++;
+    for (const n of [...this.loadedList].reverse()) {
+      try {
+        this.opts.pool.unload(n);
+      } catch {
+        // Already gone or the pool is beyond help; either way we start over.
+      }
+    }
+    this.loadedList = [];
+    this.rev++;
+    this.queue = [];
+    // Same target: staged bytes are furnished again at the next commit, the
+    // rest is fetched again.
+    this.request(this.target.wanted);
+  }
+
   private applyUnloads(names: string[]): boolean {
     if (names.length === 0) return false;
-    for (const n of [...names].sort((a, b) => this.orderOf(b) - this.orderOf(a))) this.opts.pool.unload(n);
+    this.rev++;
+    try {
+      for (const n of [...names].sort((a, b) => this.orderOf(b) - this.orderOf(a))) this.opts.pool.unload(n);
+    } catch (err) {
+      this.reset(err);
+      return true;
+    }
     const gone = new Set(names);
     this.loadedList = this.loadedList.filter((n) => !gone.has(n));
     return true;

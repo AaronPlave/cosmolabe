@@ -44,6 +44,8 @@ export interface FramesLayer extends StateProvider, FramesService {
   unload(name: string): void;
   /** A copy of a furnished kernel's bytes, read back from where CSPICE staged it. */
   kernelBytes(name: string): Uint8Array;
+  /** Names of the furnished kernels, in furnish order, without taking a provenance snapshot. */
+  furnishedNames(): string[];
 }
 
 export type FramesLayerOptions = SpiceEngineOptions;
@@ -102,7 +104,39 @@ export async function createFramesLayer(options?: FramesLayerOptions): Promise<F
  * on one SPICE state.
  */
 export function framesLayerOver(bindings: SpiceBindings): FramesLayer {
-  const furnished: KernelInfo[] = [];
+  /**
+   * One furnish. Its hash is computed on first ask, from the bytes CSPICE
+   * staged: hashing in JS costs about as much as the furnish itself, and a pool
+   * that streams kernels in and out (#440) furnishes far more often than anyone
+   * reads provenance. A snapshot handed out by kernels() must keep describing
+   * the bytes it saw, so an entry that was ever exposed keeps a copy of them
+   * when it is unloaded unhashed (released with the last snapshot holding it).
+   */
+  interface Furnish extends KernelInfo {
+    exposed: boolean;
+    detach(): void;
+  }
+  const furnished: Furnish[] = [];
+  const makeEntry = (name: string, size: number): Furnish => {
+    let hash: string | undefined;
+    let kept: Uint8Array | undefined;
+    let live = true;
+    return {
+      name,
+      bytes: size,
+      exposed: false,
+      get sha256() {
+        hash ??= sha256Hex(kept ?? (live ? bindings.readKernelBytes(name) : new Uint8Array()));
+        kept = undefined;
+        return hash;
+      },
+      detach() {
+        if (this.exposed && hash === undefined) kept = bindings.readKernelBytes(name);
+        live = false;
+      },
+    };
+  };
+
 
   /** Resolve a body to its body-fixed frame: an explicit frame name passes
    * through (the CK case, for example CASSINI_SC_COORD); otherwise the IAU
@@ -120,27 +154,22 @@ export function framesLayerOver(bindings: SpiceBindings): FramesLayer {
   return {
     furnish(name, bytes) {
       bindings.furnsh(name, bytes);
-      // Hashed on first ask, from the staged copy: hashing in JS costs about as
-      // much as the furnish itself, and a pool that streams kernels in and out
-      // (#440) furnishes far more often than anyone reads provenance.
-      let hash: string | undefined;
-      furnished.push({
-        name,
-        bytes: bytes.byteLength,
-        get sha256() {
-          hash ??= sha256Hex(bindings.readKernelBytes(name));
-          return hash;
-        },
-      });
+      furnished.push(makeEntry(name, bytes.byteLength));
     },
 
     kernelBytes(name) {
       return bindings.readKernelBytes(name);
     },
 
+    furnishedNames() {
+      return furnished.map((k) => k.name);
+    },
+
     unload(name) {
-      bindings.unload(name);
       const at = furnished.findIndex((k) => k.name === name);
+      // Before the bytes leave the pool: a snapshot may still need to hash them.
+      if (at >= 0) furnished[at].detach();
+      bindings.unload(name);
       if (at >= 0) furnished.splice(at, 1);
     },
 
@@ -231,7 +260,14 @@ export function framesLayerOver(bindings: SpiceBindings): FramesLayer {
     },
 
     kernels(): KernelSetInfo {
-      const kernels = [...furnished];
+      for (const k of furnished) k.exposed = true;
+      const kernels: KernelInfo[] = furnished.map((k) => ({
+        name: k.name,
+        bytes: k.bytes,
+        get sha256() {
+          return k.sha256;
+        },
+      }));
       // Lazy, like each kernel's hash: listing kernels (spkcov does, per query)
       // must not hash hundreds of megabytes.
       let setHash: string | undefined;
