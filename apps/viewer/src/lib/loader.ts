@@ -51,6 +51,9 @@ import {
   syncBodies,
   setSceneLoaded,
   setKernelCount,
+  setKernelBuffer,
+  kernelBufferChanged,
+  streamedProfilesChanged,
   setLoadingState,
   beginLoad,
   setPhaseProgress,
@@ -67,6 +70,10 @@ import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './l
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
+import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
+import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
+import { StreamedProfileSampler } from './streamed-profiles';
+import { etToIso } from './camera-view-io';
 
 /**
  * What an embedding host adds to every scene (`embed.ts`): asset locations
@@ -105,6 +112,55 @@ function rememberKernelFrames(buffer: ArrayBuffer): void {
 let universe: Universe | null = null;
 let renderer: UniverseRenderer | null = null;
 let cacheWorker: SpiceCacheWorker | null = null;
+/** The scene's kernel streaming, when its catalog opts in (#440). */
+let streaming: KernelStreaming | null = null;
+/** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
+let streamPlan: StreamedAnalysisPlan | null = null;
+/** A streamed scene's profile-sampling worker (event searches use `geometryWorker`). */
+let analysisWorker: GeometrySearchWorker | null = null;
+
+/** A streamed scene's profile sampler; its samples outlive the playback pool. */
+let profileSampler: StreamedProfileSampler | null = null;
+
+export function getStreamedProfileSampler(): StreamedProfileSampler | null {
+  return profileSampler;
+}
+
+/** What analysis in a streamed scene runs on, or null for an ordinary scene. */
+/** Per-body runtime trajectory durations (the Selected Body panel); cleared with the scene. */
+const trajectoryOverrides = new Map<string, { past: number; future: number }>();
+
+/**
+ * Draw `past` seconds of one object's trajectory behind the clock and
+ * `future` ahead (null: the catalog's). In a streamed catalog the trail can
+ * only be drawn where SPKs are resident, so the planner is told to keep the
+ * longest overridden span resident too, up to a cap; `limit` reports it.
+ */
+export function setTrajectoryDurations(
+  name: string,
+  durations: { past: number; future: number } | null,
+): { limit: number | null } | null {
+  const r = renderer;
+  if (!r || !r.getBodyMesh(name)) return null;
+  if (durations) trajectoryOverrides.set(name, durations);
+  else trajectoryOverrides.delete(name);
+  r.setTrajectoryDurations(name, durations);
+  if (!streaming) return { limit: null };
+  const spans = [...trajectoryOverrides.values()];
+  streaming.setTrailOverride(spans.length
+    ? [Math.max(...spans.map((d) => d.past)), Math.max(...spans.map((d) => d.future))]
+    : null);
+  return { limit: KernelStreaming.MAX_TRAIL_OVERRIDE };
+}
+
+/** The most a streamed catalog will make resident for a trail override, each way; null when nothing is streamed. */
+export function trajectoryStreamingLimit(): number | null {
+  return streaming ? KernelStreaming.MAX_TRAIL_OVERRIDE : null;
+}
+
+export function getStreamedAnalysis(): { plan: StreamedAnalysisPlan; search: GeometrySearchWorker; profiles: GeometrySearchWorker } | null {
+  return streamPlan && geometryWorker && analysisWorker ? { plan: streamPlan, search: geometryWorker, profiles: analysisWorker } : null;
+}
 let cacheWorkerSynchronized = Promise.resolve(false);
 let cacheWorkerMissingDroppedKernels = false;
 let pendingUserKernelDrop = Promise.resolve();
@@ -212,6 +268,7 @@ function scopedKernelEntries(window: KernelWindow | null): readonly FurnishedKer
  */
 export function geometryScopeForWindow(window: KernelWindow): GeometrySearchScope | undefined {
   if (!getSpice()) return undefined;
+  if (streamPlan) return streamPlan.scope(window);
   const names = scopedKernelEntries(window).map((e) => e.name);
   const scope: ViewerGeometryScope = { key: kernelSetKey(names), window };
   return scope;
@@ -439,6 +496,104 @@ async function buildSceneSpice(catalogKernels: readonly PlannedKernel[], signal?
 }
 
 /**
+ * The streamed alternative to {@link buildSceneSpice}: an empty instance, then
+ * exactly the kernels the catalog's first epoch needs, from its manifest.
+ */
+async function buildStreamedSceneSpice(
+  json: Record<string, unknown>,
+  config: NonNullable<ReturnType<typeof readStreamingConfig>>,
+  signal: AbortSignal,
+): Promise<void> {
+  const manifest = await fetchManifest(config.manifestUrl, signal);
+  await buildSceneSpice([], signal);
+  signal.throwIfAborted();
+  const s = spice!;
+  const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
+  const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
+  streaming = stream;
+  streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
+  await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
+    if (signal.aborted) return;
+    setPhaseProgress('kernels', totalBytes > 0 ? loadedBytes / totalBytes : 0, {
+      label: 'Streaming kernels for the first view',
+      detail: pending.length ? pending.slice(0, 2).join(', ') + (pending.length > 2 ? ` +${pending.length - 2}` : '') : '',
+      count: `${pending.length} left`,
+      figures: `${formatBytes(loadedBytes)} / ${formatBytes(totalBytes)}`,
+    });
+  }, signal);
+  signal.throwIfAborted();
+  setKernelCount(s.totalLoaded());
+  console.log(`[Cosmolabe] Streamed first view: ${stream.summary()}`);
+}
+
+/** Hand a streamed scene's clock to its kernel streaming. */
+function attachStreaming(): void {
+  const r = renderer;
+  const u = universe;
+  if (!streaming || !r || !u) return;
+  streaming.attach({
+    timeController: r.timeController,
+    kernelsChanged: () => {
+      u.invalidateKernelPool();
+      if (spice) setKernelCount(spice.totalLoaded());
+    },
+    trajectoriesChanged: (all) => r.refreshTrajectoryCaches(all),
+    // The epoch on screen lost its kernels after a failed commit: draw nothing
+    // from the pool rather than whatever it can still answer.
+    setSceneHidden: (hidden) => {
+      r.renderer.domElement.style.visibility = hidden ? 'hidden' : '';
+    },
+    framesChanged: () => u.frames.invalidate(),
+    formatEt: (et) => etToIso(et + 0.5).replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
+  });
+  // A viewpoint is resolved at its own epoch, and one that leans on attitude
+  // there (an instrument-boresight view) cannot resolve until that epoch's
+  // kernels are in. Request the epoch (the clock holds until it is ready) and
+  // apply when the clock actually arrives there -- unless any other
+  // navigation has been requested meanwhile, which supersedes it.
+  const stream = streaming;
+  const tc = r.timeController;
+  const apply = r.applyNamedViewpoint.bind(r);
+  let pending: { name: string; epoch: number; opts: Parameters<typeof apply>[1] } | null = null;
+  tc.onRequest((et) => {
+    if (pending && et !== pending.epoch) pending = null;
+  });
+  // The clock arrives once positions are in; attitude can still be on its
+  // way (positions first), so the viewpoint waits for every kernel its epoch
+  // requires, or for a failure that settles it.
+  const tryApply = () => {
+    if (!pending || tc.et !== pending.epoch || streaming !== stream) return;
+    if (stream.residency.readiness(pending.epoch).status === 'pending') return;
+    const { name, opts } = pending;
+    pending = null;
+    apply(name, opts);
+  };
+  tc.onTimeChange(tryApply);
+  stream.onBufferChange(tryApply);
+  r.applyNamedViewpoint = (name, opts = {}) => {
+    const epoch = r.cameraController.getViewpoint(name)?.epoch;
+    pending = null;
+    if (epoch === undefined || stream.residency.readiness(epoch).status !== 'pending') return apply(name, opts);
+    pending = { name, epoch, opts };
+    tc.setTime(epoch);
+    tryApply(); // already at the epoch, waiting only for attitude
+    return true;
+  };
+  // The timeline's buffer strip reads the pool; it re-reads when told.
+  setKernelBuffer({
+    buffer: (a, b) => stream.buffer(a, b),
+    attitudeGaps: (a, b) => stream.attitudeGaps(a, b),
+    get requestedEt() { return tc.requestedEt; },
+    get holding() { return tc.holding; },
+    ready: (et) => stream.isReady(et),
+  });
+  stream.onBufferChange(() => {
+    if (streaming === stream) kernelBufferChanged();
+  });
+  if (!workspace.embedded) (window as unknown as { kernelStreaming: KernelStreaming }).kernelStreaming = streaming;
+}
+
+/**
  * Let go of the scene that is up: its workers, its renderer, its universe, and
  * the SPICE instance all three were reading.
  *
@@ -453,6 +608,22 @@ async function buildSceneSpice(catalogKernels: readonly PlannedKernel[], signal?
  */
 function teardownScene(): void {
   resetMeasurementsForScene();
+  trajectoryOverrides.clear();
+  // The debug handle would otherwise keep the old SPICE instance (and its
+  // WASM heap) alive past the switch.
+  const debug = window as unknown as { kernelStreaming?: KernelStreaming };
+  if (streaming && debug.kernelStreaming === streaming) delete debug.kernelStreaming;
+  if (streaming) {
+    renderer?.renderer.domElement.style.removeProperty('visibility');
+    setKernelBuffer(null);
+  }
+  streaming?.dispose();
+  streaming = null;
+  streamPlan = null;
+  profileSampler?.dispose();
+  profileSampler = null;
+  analysisWorker?.dispose();
+  analysisWorker = null;
   cacheWorker?.dispose();
   cacheWorker = null;
   cacheWorkerSynchronized = Promise.resolve(false);
@@ -570,7 +741,36 @@ function startSceneWorkers(): void {
   cacheWorkerMissingDroppedKernels = false;
   geometryWorker?.dispose();
   geometryWorker = null;
-  if (TEST_MODE || workerKernels(furnished).length === 0) return;
+  profileSampler?.dispose();
+  profileSampler = null;
+  analysisWorker?.dispose();
+  analysisWorker = null;
+  if (TEST_MODE) return;
+  // A streamed scene's kernels come and go with the clock, so its trails are
+  // built on the main thread from the playback pool. Analysis is not: event
+  // searches and profile samples each get a worker furnished from the full
+  // manifest for the window they ask about (streamed-analysis.ts).
+  if (streaming && streamPlan) {
+    const plan = streamPlan;
+    const kernels = (scope?: GeometrySearchScope) =>
+      scope && 'window' in scope ? plan.urlsFor(scope as StreamedScope) : plan.urlsFor(plan.scope({ start: 0, end: 0 }));
+    geometryWorker = new GeometrySearchWorker({
+      createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
+      kernels,
+      idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
+    });
+    analysisWorker = new GeometrySearchWorker({
+      createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
+      kernels,
+      idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
+    });
+    profileSampler = new StreamedProfileSampler(plan, analysisWorker);
+    profileSampler.onChange = streamedProfilesChanged;
+    return;
+  }
+  if (workerKernels(furnished).length === 0) return;
 
   try {
     cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker(), hooks.cspiceWasmUrl);
@@ -678,6 +878,9 @@ function initScene(
     minBodyPixels: 0,
     antialias: !TEST_MODE,
     cacheWorker: cacheWorker ?? undefined,
+    // A streamed scene rebuilds trails whenever kernels change: bake only
+    // around the clock so a rebuild stays short (#440).
+    trajectoryCacheMargin: streaming ? TRAIL_CACHE_MARGIN : undefined,
     modelResolver: modelFiles?.size
       ? (source: string) => findInMap(modelFiles, source)
       // URL-loaded catalogs arrive with absolute asset URLs; anything still
@@ -904,7 +1107,13 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
     // carried over from a drop, and no instance already standing needs no SPICE
     // at all — CatalogLoader falls through to Keplerian/analytical trajectories.
     // A DSK surface is the exception: it is read by SPICE even with no kernels.
-    if (catalogKernels.length > 0 || userKernelSources.length > 0 || spice || catalogsUseDsk(graph.catalogs.map((c) => c.json))) {
+    const entry = graph.catalogs.at(-1);
+    const streamingConfig = entry
+      ? readStreamingConfig(entry.json as Record<string, unknown>, entry.url, etFromCalendarString)
+      : null;
+    if (streamingConfig) {
+      await buildStreamedSceneSpice(entry!.json as Record<string, unknown>, streamingConfig, geographicController.signal);
+    } else if (catalogKernels.length > 0 || userKernelSources.length > 0 || spice || catalogsUseDsk(graph.catalogs.map((c) => c.json))) {
       await buildSceneSpice(catalogKernels, geographicController.signal);
       geographicController.signal.throwIfAborted();
     } else {
@@ -916,6 +1125,7 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
     // hand (catalog-assets.ts).
     for (const { url, json } of graph.catalogs) absolutizeCatalogAssets(json, url);
     initScene(canvas, graph.catalogs.map(c => c.json as Record<string, unknown>), dataFiles, undefined, undefined, geographicCatalogs);
+    attachStreaming();
   } catch (err) {
     // A load that dies mid-way (missing catalog, a kernel the scene can't do
     // without) must not leave the bar sitting at whatever fraction it reached.

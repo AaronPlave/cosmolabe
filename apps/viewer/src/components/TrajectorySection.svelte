@@ -1,0 +1,186 @@
+<script lang="ts">
+  import { vs, getRenderer } from '../lib/viewer-state.svelte';
+  import { setTrajectoryDurations, trajectoryStreamingLimit } from '../lib/loader';
+
+  // How much of the selected object's trajectory is drawn around the clock:
+  // the catalog's durations, overridden per object at runtime and reset to
+  // them; and whether its line and its mission overview are shown.
+  let { bodyName }: { bodyName: string } = $props();
+
+  const UNITS = { h: 3600, d: 86400, yr: 365.25 * 86400 } as const;
+  type Unit = keyof typeof UNITS;
+
+  let rev = $state(0);
+  const info = $derived.by(() => {
+    void rev;
+    void vs.bodies;
+    const r = getRenderer();
+    if (!r) return null;
+    const d = r.trajectoryDurations(bodyName);
+    const overview = r.hasTrajectoryOverview(bodyName);
+    if (!d && !overview) return null;
+    return {
+      durations: d,
+      visible: r.isTrajectoryVisible(bodyName),
+      overview,
+      overviewVisible: overview ? r.trajectoryOverviewVisible(bodyName) : false,
+    };
+  });
+
+  const pickUnit = (s: number): Unit => (s >= 2 * UNITS.yr ? 'yr' : s >= 2 * UNITS.d ? 'd' : 'h');
+  let unit = $state<Unit>('d');
+  $effect(() => {
+    void bodyName;
+    const d = info?.durations;
+    if (d) unit = pickUnit(Math.max(d.past, d.future));
+  });
+
+  const fmt = (s: number) => {
+    const v = s / UNITS[unit];
+    return Number.isInteger(v) ? String(v) : v.toFixed(v < 10 ? 2 : 1);
+  };
+  const human = (s: number) => {
+    const u = pickUnit(s);
+    const v = s / UNITS[u];
+    return `${Number.isInteger(v) ? v : v.toFixed(1)} ${u}`;
+  };
+
+  let note = $state<string | null>(null);
+
+  function apply(which: 'past' | 'future', text: string) {
+    const d = info?.durations;
+    const v = Number(text);
+    if (!d || !Number.isFinite(v) || v < 0) {
+      rev++;
+      return;
+    }
+    const next = { past: d.past, future: d.future, [which]: v * UNITS[unit] };
+    if (!(next.past + next.future > 0)) {
+      rev++;
+      return;
+    }
+    const res = setTrajectoryDurations(bodyName, next);
+    const limit = res?.limit ?? null;
+    note = limit != null && Math.max(next.past, next.future) > limit
+      ? `Streamed catalog: kernels are kept for at most ${human(limit)} each way, so the line may stop short of this.`
+      : null;
+    rev++;
+  }
+
+  function reset() {
+    setTrajectoryDurations(bodyName, null);
+    note = null;
+    rev++;
+  }
+
+  function toggleLine(e: Event) {
+    getRenderer()?.setTrajectoryVisible(bodyName, (e.currentTarget as HTMLInputElement).checked);
+    rev++;
+  }
+
+  function toggleOverview(e: Event) {
+    getRenderer()?.setTrajectoryOverviewVisible(bodyName, (e.currentTarget as HTMLInputElement).checked);
+    rev++;
+  }
+
+  const streamedLimit = $derived(trajectoryStreamingLimit());
+</script>
+
+{#if info}
+  <div class="mt-2 pt-2 border-t border-border" data-trajectory-section>
+    <div class="ui-section-label mb-1 flex items-center justify-between">
+      <span>Trajectory</span>
+      {#if info.durations?.overridden}
+        <button class="reset" onclick={reset} title="Back to the catalog's durations ({human(info.durations.catalog.past)} past, {human(info.durations.catalog.future)} future)">Reset</button>
+      {/if}
+    </div>
+    <div class="flex flex-col gap-0.5">
+      {#if info.durations}
+        <label class="ui-data-row">
+          <span class="ui-label">Show line</span>
+          <input type="checkbox" checked={info.visible !== false} onchange={toggleLine} data-trajectory-line />
+        </label>
+        {#each [['past', 'Past'], ['future', 'Future']] as const as [key, label] (key)}
+          <div class="ui-data-row">
+            <span class="ui-label">{label}</span>
+            <span class="flex items-center gap-1">
+              <input
+                class="dur"
+                type="number"
+                min="0"
+                step="any"
+                value={fmt(info.durations[key])}
+                onchange={(e) => apply(key, (e.currentTarget as HTMLInputElement).value)}
+                aria-label="{label} trajectory duration in {unit}"
+                data-trajectory-duration={key}
+              />
+              {#if key === 'past'}
+                <select class="unit" bind:value={unit} aria-label="Duration unit">
+                  {#each Object.keys(UNITS) as u (u)}<option value={u}>{u}</option>{/each}
+                </select>
+              {:else}
+                <span class="unit-echo">{unit}</span>
+              {/if}
+            </span>
+          </div>
+        {/each}
+        {#if !info.durations.overridden}
+          <p class="hint">Catalog default. Changes apply to this object until reset.</p>
+        {/if}
+      {/if}
+      {#if info.overview}
+        <label class="ui-data-row">
+          <span class="ui-label" title="A precomputed, display-only path of the whole mission. It fades near the camera and gives way to the live trail.">Mission overview</span>
+          <input type="checkbox" checked={info.overviewVisible} onchange={toggleOverview} data-trajectory-overview />
+        </label>
+      {/if}
+      {#if note}
+        <p class="hint warn">{note}</p>
+      {:else if streamedLimit != null && info.durations}
+        <p class="hint">Streamed: SPICE kernels for up to {human(streamedLimit)} each way are kept for the line.</p>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .dur {
+    width: 4.5rem;
+    border-radius: 3px;
+    background: var(--color-control);
+    padding: 1px 4px;
+    color: var(--color-text-primary);
+    font-family: var(--font-mono, monospace);
+    font-size: var(--text-metadata);
+    text-align: right;
+  }
+  .unit {
+    border-radius: 3px;
+    background: var(--color-control);
+    color: var(--color-text-secondary);
+    font-size: var(--text-metadata);
+  }
+  .unit-echo {
+    min-width: 1.9rem;
+    color: var(--color-text-muted);
+    font-size: var(--text-metadata);
+  }
+  .reset {
+    border-radius: 3px;
+    padding: 0 6px;
+    color: var(--color-text-secondary);
+    font-size: var(--text-metadata);
+    text-transform: none;
+  }
+  .reset:hover {
+    color: var(--color-text-primary);
+  }
+  .hint {
+    margin-top: 2px;
+    color: var(--color-text-muted);
+    font-size: var(--text-metadata);
+  }
+  .hint.warn {
+    color: var(--color-warning, #e0b050);
+  }
+</style>

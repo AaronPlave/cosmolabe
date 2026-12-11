@@ -58,6 +58,9 @@ const keys = (...k: string[]): KeySet => new Set(k);
 const CATALOG_KEYS = keys(
   'name', 'version', 'require', 'items', 'spiceKernels', 'spkImport', 'displayNote',
   'activities', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'frames', 'geographicLayers', 'geographicCoordinates', 'surfaceRasters',
+  // Experimental (#440): read by the viewer's loader, which streams the
+  // listed kernels by epoch instead of furnishing them all up front.
+  'kernelStreaming',
   // Free text for whoever reads the file; no code interprets it.
   'description',
 );
@@ -66,7 +69,7 @@ const ITEM_KEYS = keys(
   'description',
   'name', 'type', 'class', 'center', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
   'rotationModel', 'bodyFrame', 'geometry', 'label', 'naifId', 'mass', 'radii', 'surfaceTrajectory',
-  'startTime', 'endTime', 'items', 'arcs', 'spiceKernels',
+  'startTime', 'endTime', 'items', 'arcs', 'spiceKernels', 'trajectoryOverview',
 );
 
 /** From the viewpoint parser itself (viewpoint.ts), so the two cannot drift. */

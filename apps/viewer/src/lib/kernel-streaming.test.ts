@@ -1,0 +1,400 @@
+import { describe, expect, it } from 'vitest';
+import { parseDuration, readStreamingConfig } from './kernel-streaming';
+
+describe('kernelStreaming catalog block', () => {
+  it('reads durations', () => {
+    expect(parseDuration('10d')).toBe(864_000);
+    expect(parseDuration('1y')).toBe(365.25 * 86_400);
+    expect(parseDuration(42)).toBe(42);
+    expect(() => parseDuration('soon')).toThrow(/duration/);
+  });
+
+  it('resolves the manifest against the catalog and reads trajectory windows', () => {
+    const cfg = readStreamingConfig(
+      { kernelStreaming: { manifest: 'm.kernels.json', trajectoryWindows: [{ until: 'T', before: '1y', after: '1d' }, { before: '10d' }] } },
+      'http://x/test-catalogs/c.json',
+      () => 100,
+    )!;
+    expect(cfg.manifestUrl).toBe('http://x/test-catalogs/m.kernels.json');
+    expect(cfg.trajectoryWindows).toEqual([
+      { from: undefined, until: 100, before: 365.25 * 86_400, after: 86_400 },
+      { from: undefined, until: undefined, before: 864_000, after: 0 },
+    ]);
+  });
+
+  it('leaves catalogs without the block eager', () => {
+    expect(readStreamingConfig({ name: 'x' }, 'http://x/c.json', () => 0)).toBeNull();
+  });
+});
+
+// ── The streaming driver against a real TimeController and a fake pool ──
+
+import { afterEach, vi } from 'vitest';
+import { TimeController } from '@cosmolabe/three';
+import { KernelStreaming, type StreamingScene } from './kernel-streaming';
+import { KERNEL_MANIFEST_SCHEMA, parseKernelManifest, type ManifestKernel } from './kernel-residency';
+import type { HeritageSpice } from '@cosmolabe/frames';
+
+const DAY = 86_400;
+
+function manifest() {
+  const k = (order: number, name: string, residency: ManifestKernel['residency'], coverage?: [number, number][]): ManifestKernel => ({
+    order, name, url: name, kind: name.endsWith('.bsp') ? 'SPK' : name.endsWith('.bc') ? 'CK' : 'LSK', residency, coverage, bytes: 4,
+  });
+  return parseKernelManifest({
+    schema: KERNEL_MANIFEST_SCHEMA,
+    catalog: 'c.json',
+    kernels: [
+      k(0, 'naif.tls', 'baseline'),
+      k(1, 'early.bsp', 'temporal', [[0, 100 * DAY]]),
+      k(2, 'late.bsp', 'temporal', [[1000 * DAY, 1100 * DAY]]),
+      k(3, 'later.bsp', 'temporal', [[2000 * DAY, 2100 * DAY]]),
+      k(4, 'next.bsp', 'temporal', [[100 * DAY, 200 * DAY]]),
+      k(5, 'late.bc', 'temporal', [[1000 * DAY, 1100 * DAY]]),
+    ],
+  });
+}
+
+/** fetch() whose responses the test releases by kernel name. */
+function controlledFetch() {
+  const waiting = new Map<string, { resolve: (r: Response) => void; reject: (e: unknown) => void }[]>();
+  const requested: string[] = [];
+  vi.stubGlobal('fetch', (url: string, init?: { signal?: AbortSignal }) => {
+    const name = new URL(url).pathname.split('/').pop()!;
+    requested.push(name);
+    return new Promise<Response>((resolve, reject) => {
+      const list = waiting.get(name) ?? [];
+      list.push({ resolve, reject });
+      waiting.set(name, list);
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    });
+  });
+  return {
+    requested,
+    release(name: string) {
+      for (const w of waiting.get(name) ?? []) w.resolve(new Response(new Uint8Array(4)));
+      waiting.delete(name);
+    },
+  };
+}
+
+function fakeSpice(log: string[], opts: { failUnload?: string; failFurnish?: string; failClear?: boolean } = {}) {
+  const held = new Map<string, Uint8Array>();
+  return {
+    frames: {
+      furnish: (n: string, b: Uint8Array) => {
+        if (n === opts.failFurnish) {
+          opts.failFurnish = undefined;
+          throw new Error(`SPICE(BADKERNEL): ${n}`);
+        }
+        held.set(n, b);
+        log.push(`+${n}`);
+      },
+      kernelBytes: (n: string) => held.get(n)!,
+      clearAll: () => {
+        if (opts.failClear) throw new Error('SPICE(KCLEAR): no');
+        held.clear();
+        log.push('clear');
+      },
+    },
+    unload: (n: string) => {
+      if (n === opts.failUnload) {
+        opts.failUnload = undefined;
+        throw new Error(`SPICE(BOGUS): ${n}`);
+      }
+      held.delete(n);
+      log.push(`-${n}`);
+    },
+  } as unknown as HeritageSpice;
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+interface Calls {
+  /** Each trail refresh: `all` and the displayed epoch it ran at. */
+  bakes: { all: boolean; et: number }[];
+  hidden: boolean[];
+}
+
+function scene(tc: TimeController, calls: Calls): StreamingScene {
+  return {
+    timeController: tc,
+    kernelsChanged() {},
+    trajectoriesChanged(all) {
+      calls.bakes.push({ all, et: tc.et });
+      return 1;
+    },
+    setSceneHidden(hidden) {
+      calls.hidden.push(hidden);
+    },
+    framesChanged() {},
+    formatEt: (et) => `${et / DAY}d`,
+  };
+}
+
+async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}) {
+  const net = controlledFetch();
+  const stream = new KernelStreaming(fakeSpice(log, spiceOpts), manifest(), { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
+  const ready = stream.prime(50 * DAY, () => {});
+  await settle();
+  net.release('naif.tls');
+  net.release('early.bsp');
+  await ready;
+  const tc = new TimeController(50 * DAY);
+  const calls: Calls = { bakes: [], hidden: [] };
+  stream.attach(scene(tc, calls));
+  return { net, stream, tc, calls, log };
+}
+
+describe('KernelStreaming driving a gated clock', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('holds the displayed epoch until the requested epoch is ready, then moves there', async () => {
+    const { net, tc } = await primed();
+    const shown: number[] = [];
+    tc.onTimeChange((et) => shown.push(et));
+    tc.setTime(1050 * DAY);
+    expect(tc.et).toBe(50 * DAY); // nothing drawn from a pool without late.bsp
+    expect(tc.requestedEt).toBe(1050 * DAY);
+    expect(tc.holding).toBe(true);
+    await settle();
+    expect(net.requested).toContain('late.bsp');
+    net.release('late.bsp');
+    await settle();
+    expect(tc.et).toBe(1050 * DAY);
+    expect(tc.holding).toBe(false);
+    expect(shown).toEqual([1050 * DAY]);
+  });
+
+  it('shows positions once the SPKs are here, and furnishes attitude after them', async () => {
+    const { net, tc, stream } = await primed();
+    tc.setTime(1050 * DAY);
+    await settle();
+    // Positions queue first: the CK is asked for after the SPK.
+    expect(net.requested.indexOf('late.bsp')).toBeGreaterThanOrEqual(0);
+    expect(net.requested.indexOf('late.bc')).toBeGreaterThan(net.requested.indexOf('late.bsp'));
+    net.release('late.bsp');
+    await settle();
+    expect(tc.et).toBe(1050 * DAY); // shown without attitude
+    expect(stream.residency.readiness(1050 * DAY).status).toBe('pending');
+    expect(stream.residency.readiness(1050 * DAY, { positions: true }).status).toBe('ready');
+    net.release('late.bc');
+    await settle();
+    expect(stream.residency.loaded).toContain('late.bc');
+    expect(stream.residency.readiness(1050 * DAY).status).toBe('ready');
+  });
+
+  it('lets the latest request win over a slower earlier one', async () => {
+    const { net, tc } = await primed();
+    tc.setTime(1050 * DAY);
+    await settle();
+    tc.setTime(2050 * DAY);
+    await settle();
+    net.release('late.bsp'); // the superseded seek's kernel: no move to 1050
+    await settle();
+    expect(tc.et).toBe(50 * DAY);
+    net.release('later.bsp');
+    await settle();
+    expect(tc.et).toBe(2050 * DAY);
+  });
+
+  it('a seek back into what is loaded is immediate and drops the far request', async () => {
+    const { tc } = await primed();
+    tc.setTime(1050 * DAY);
+    tc.setTime(60 * DAY);
+    expect(tc.et).toBe(60 * DAY);
+    expect(tc.holding).toBe(false);
+  });
+
+  it('a small seek to a boundary the plan does not cover is planned at once, inside the throttle', async () => {
+    const { net, tc } = await primed();
+    tc.setTime(99.5 * DAY); // within a day of next.bsp: it is required, and nothing asked for it yet
+    expect(tc.et).toBe(50 * DAY);
+    await settle();
+    expect(net.requested).toContain('next.bsp');
+    net.release('next.bsp');
+    await settle();
+    expect(tc.et).toBe(99.5 * DAY);
+  });
+
+  it('never commits a plan made for an epoch the user has left', async () => {
+    const { net, tc, stream } = await primed();
+    tc.setTime(1050 * DAY); // plans for 1050: early.bsp is not wanted there
+    await settle();
+    tc.setTime(60 * DAY); // back inside the throttle; early.bsp is still loaded
+    expect(tc.et).toBe(60 * DAY);
+    net.release('late.bsp'); // a commit now must not apply the 1050 plan
+    await settle();
+    expect(stream.isReady(60 * DAY)).toBe(true);
+    expect(stream.residency.loaded).toContain('early.bsp');
+    expect(stream.displayValid).toBe(true);
+  });
+
+  it('refreshes trails as the displayed epoch moves, and once per far seek, at the new epoch', async () => {
+    const { net, tc, calls } = await primed();
+    calls.bakes.length = 0;
+    tc.setTime(51 * DAY);
+    expect(calls.bakes).toEqual([{ all: false, et: 51 * DAY }]); // the renderer decides which lines are stale
+    calls.bakes.length = 0;
+    tc.setTime(1050 * DAY);
+    await settle();
+    net.release('late.bsp');
+    await settle();
+    expect(tc.et).toBe(1050 * DAY);
+    expect(calls.bakes).toEqual([{ all: true, et: 1050 * DAY }]);
+  });
+
+  it('defers planning while a drag sweeps across unloaded time, and plans where it rests', async () => {
+    const { net, tc } = await primed();
+    for (const d of [300, 600, 900]) tc.setTime(d * DAY);
+    tc.setTime(1050 * DAY);
+    await settle();
+    expect(net.requested).not.toContain('late.bsp');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(net.requested).toContain('late.bsp');
+  });
+
+  it('settles a first load cancelled while it waits for bytes', async () => {
+    controlledFetch();
+    const stream = new KernelStreaming(fakeSpice([]), manifest(), { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
+    const ctl = new AbortController();
+    const p = stream.prime(50 * DAY, () => {}, ctl.signal);
+    await settle();
+    ctl.abort();
+    await expect(p).rejects.toThrow();
+
+    const s2 = new KernelStreaming(fakeSpice([]), manifest(), { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
+    const p2 = s2.prime(50 * DAY, () => {});
+    await settle();
+    s2.dispose();
+    await expect(p2).rejects.toThrow(/disposed/);
+  });
+
+  it('hides the scene when a furnish fails after older files were unloaded, and recovers on retry', async () => {
+    const { net, tc, stream, calls } = await primed([], { failFurnish: 'late.bsp' });
+    tc.setTime(1050 * DAY);
+    await settle();
+    net.release('late.bsp'); // unloads early.bsp, then late.bsp is rejected
+    await settle();
+    expect(tc.et).toBe(50 * DAY);
+    expect(stream.isReady(50 * DAY)).toBe(false);
+    expect(stream.displayValid).toBe(false);
+    expect(calls.hidden).toEqual([true]);
+    stream.retry();
+    await settle();
+    net.release('late.bsp');
+    await settle();
+    expect(tc.et).toBe(1050 * DAY);
+    expect(stream.displayValid).toBe(true);
+    expect(calls.hidden).toEqual([true, false]);
+  });
+
+  it('resets to a cleared pool after an unload throws, hiding the scene until it is served again', async () => {
+    const log: string[] = [];
+    const { net, tc, stream, calls } = await primed(log, { failUnload: 'early.bsp' });
+    tc.setTime(1050 * DAY);
+    await settle();
+    net.release('late.bsp');
+    await settle();
+    expect(stream.residency.resets).toBe(1);
+    expect(log).toContain('clear');
+    expect(stream.residency.loaded).toEqual([]);
+    expect(tc.et === 50 * DAY && !stream.displayValid).toBe(true);
+    for (const n of ['naif.tls', 'late.bsp']) net.release(n);
+    await settle();
+    expect(tc.et).toBe(1050 * DAY);
+    expect(stream.displayValid).toBe(true);
+    expect(calls.hidden).toEqual([true, false]);
+  });
+
+  it('refuses everything once a reset cannot even clear the pool', async () => {
+    const { net, tc, stream } = await primed([], { failUnload: 'early.bsp', failClear: true });
+    tc.setTime(1050 * DAY);
+    await settle();
+    net.release('late.bsp');
+    await settle();
+    expect(stream.residency.broken).toBeTruthy();
+    expect(stream.isReady(50 * DAY)).toBe(false);
+    expect(stream.isReady(1050 * DAY)).toBe(false);
+    expect(stream.displayValid).toBe(false);
+    tc.setTime(60 * DAY);
+    expect(tc.et).toBe(50 * DAY);
+  });
+});
+
+describe('TimeController gate during playback', () => {
+  it('a seek held while playing is retried, not replaced by the next tick', () => {
+    let now = 0;
+    vi.stubGlobal('performance', { now: () => now });
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const tc = new TimeController(0);
+    let open = false;
+    tc.setGate((et) => open || et < 100);
+    tc.setRate(1);
+    tc.play();
+    tc.setTime(1000);
+    for (let i = 0; i < 5; i++) {
+      now += 16;
+      frames.shift()!();
+    }
+    expect(tc.requestedEt).toBe(1000);
+    expect(tc.et).toBe(0);
+    open = true;
+    now += 16;
+    frames.shift()!(); // lands on the seek
+    expect(tc.et).toBe(1000);
+    now += 1000;
+    frames.shift()!(); // and plays on from there
+    expect(tc.et).toBeCloseTo(1001, 6);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('prepared (gzipped) kernels', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function fetchOne(served: Uint8Array, entry: Partial<ManifestKernel>) {
+    vi.stubGlobal('fetch', async () => new Response(served as Uint8Array<ArrayBuffer>));
+    const held = new Map<string, Uint8Array>();
+    const spice = {
+      frames: { furnish: (n: string, b: Uint8Array) => held.set(n, b), kernelBytes: (n: string) => held.get(n)!, clearAll: () => held.clear() },
+      unload: (n: string) => held.delete(n),
+    } as unknown as HeritageSpice;
+    const m = parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA,
+      catalog: 'c.json',
+      kernels: [{ order: 0, name: 'k.bc', url: 'k.bc.gz', kind: 'CK', residency: 'baseline', bytes: 4, ...entry }],
+    });
+    const stream = new KernelStreaming(spice, m, { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
+    let error: unknown = null;
+    await stream.prime(0, () => {}).catch((e) => (error = e));
+    return { held, stream, error };
+  }
+
+  it('gunzips a .gz kernel, furnishes the decoded bytes and counts both sizes', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const { createHash } = await import('node:crypto');
+    const raw = new Uint8Array([1, 2, 3, 4]);
+    const gz = new Uint8Array(gzipSync(raw));
+    const { held, stream, error } = await fetchOne(gz, { transferBytes: gz.length, sha256: createHash('sha256').update(raw).digest('hex') });
+    expect(error).toBeNull();
+    expect([...held.get('k.bc')!]).toEqual([1, 2, 3, 4]);
+    expect(stream.stats.fetchedBytes).toBe(4);
+    expect(stream.stats.transferredBytes).toBe(gz.length);
+  });
+
+  it('uses bytes a server already decoded as they are, never gunzipping twice', async () => {
+    const { held, error } = await fetchOne(new Uint8Array([9, 8, 7, 6]), {});
+    expect(error).toBeNull();
+    expect([...held.get('k.bc')!]).toEqual([9, 8, 7, 6]);
+  });
+
+  it('refuses decoded bytes whose sha256 does not match the manifest', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const { held, stream } = await fetchOne(new Uint8Array(gzipSync(new Uint8Array([1, 2, 3, 4]))), { sha256: '0'.repeat(64) });
+    expect(held.has('k.bc')).toBe(false);
+    expect(stream.residency.state('k.bc')).toBe('failed');
+  });
+});

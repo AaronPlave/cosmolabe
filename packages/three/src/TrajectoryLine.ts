@@ -361,6 +361,11 @@ export class TrajectoryLine extends THREE.Object3D {
    */
   static readonly OFFSET_TOLERANCE_PER_DISTANCE = 1e-4;
 
+  /** The span this line draws around the current time: `past` behind it, `future` (the base lead) ahead. */
+  get durations(): { past: number; future: number } {
+    return { past: Math.max(0, this.trailDuration - this.leadDuration), future: this.leadDuration };
+  }
+
   /** Request key for the persistent `leadDuration` option. */
   static readonly BASE_LEAD = "base";
 
@@ -459,6 +464,13 @@ export class TrajectoryLine extends THREE.Object3D {
       this.body.trajectory.startTime ?? -Infinity,
     );
     return start <= end ? [start, end] : null;
+  }
+
+  /** Whether any epoch in [start, end] is inside this line's time bounds (its arc, its body's existence). */
+  boundsOverlap(start: number, end: number): boolean {
+    const lo = Math.max(this.minTime ?? -Infinity, this.body.trajectory.startTime ?? -Infinity);
+    const hi = Math.min(this.maxTime ?? Infinity, this.body.trajectory.endTime ?? Infinity);
+    return start <= hi && end >= lo;
   }
 
   /**

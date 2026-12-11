@@ -336,6 +336,9 @@ describe('which demo catalogs cannot search at all', () => {
     'atmosphere-mars.json',
     'atmosphere-saturn-shadow.json',
     'atmosphere-titan.json',
+    // Streams its kernels with the clock (#440): the catalog itself furnishes
+    // none, and a streamed scene starts no event-search worker.
+    'cassini-mission.json',
     'earth-gibs-daily.json',
     'earth-moon.json',
     'geographic-vectors-earth-countries.json',
@@ -363,7 +366,8 @@ describe('which demo catalogs cannot search at all', () => {
     const manifests = new Set(['index.json', 'dev-index.json']);
     // Audit shipped fixtures, independently of ignored local experiments.
     const tracked = execFileSync('git', ['ls-files', '--', '*.json'], { cwd: dir, encoding: 'utf8' });
-    for (const name of tracked.trim().split('\n').filter(f => !f.includes('/') && !manifests.has(f)).sort()) {
+    // `*.kernels.json` are kernel manifests (#440), not catalogs.
+    for (const name of tracked.trim().split('\n').filter(f => !f.includes('/') && !manifests.has(f) && !f.endsWith('.kernels.json')).sort()) {
       const graph = await loadCatalogFromUrl(new URL(name, dir).href, fetchJson);
       if (graph.kernels.length === 0) free.push(name);
     }

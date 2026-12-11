@@ -375,6 +375,9 @@ export class GeometrySearchWorker {
         if (isCurrent() && outstanding === 0) this.scheduleIdleRelease();
       },
 
+      states: (target: string, observer: string, ets: readonly number[]) =>
+        held(async () => (await delegate()).states(target, observer, ets)),
+
       finish: () => {
         // Said by the caller when its whole search is done, which is the only
         // place that knows: a search is however many calls its kind chooses to

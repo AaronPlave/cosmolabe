@@ -29,6 +29,9 @@ export class InterpolatedStatesTrajectory implements Trajectory {
   get startJulianDate(): number | undefined { return this.records[0].julianDate; }
   get endJulianDate(): number | undefined { return this.records[this.records.length - 1].julianDate; }
 
+  /** The record epochs, in order. */
+  get epochs(): number[] { return this.records.map(r => r.et); }
+
   get startTime(): number { return this.records[0].et; }
   get endTime(): number { return this.records[this.records.length - 1].et; }
 

@@ -1,0 +1,1382 @@
+{
+  "name": "Cassini Full Mission (streamed kernels)",
+  "displayNote": "Experimental (#440): 1997–2017 from NAIF's Cassini archive. SPICE kernels stream as the clock moves; far seeks pause until they arrive. The faint blue line is a precomputed full-mission overview (display only); Cassini itself and its white trail are always live CSPICE.",
+  "defaultTime": "2004-07-01T02:48:00Z",
+  "defaultViewpoint": "Saturn Orbit Insertion (2004-07-01)",
+  "kernelStreaming": {
+    "manifest": "cassini-mission.prepared.kernels.json",
+    "trajectoryWindows": [
+      {
+        "until": "2004-06-01T00:00:00Z",
+        "before": "1y",
+        "after": "1d"
+      },
+      {
+        "before": "10d",
+        "after": "1d"
+      }
+    ]
+  },
+  "activities": [
+    {
+      "version": 1,
+      "id": "cassini:phase:cruise",
+      "name": "Interplanetary cruise",
+      "kind": "phase",
+      "vehicle": "Cassini",
+      "body": "Sun",
+      "mission": "Cassini-Huygens",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "1997-10-15T08:43:00Z",
+      "end": "2004-07-01T01:12:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Launch: leaving Earth (1997-10-16)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:phase:prime",
+      "name": "Prime mission",
+      "kind": "phase",
+      "vehicle": "Cassini",
+      "body": "Saturn",
+      "mission": "Cassini-Huygens",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2004-07-01T01:12:00Z",
+      "end": "2008-07-01T00:00:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 86400
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Saturn Orbit Insertion (2004-07-01)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:phase:equinox",
+      "name": "Equinox mission",
+      "kind": "phase",
+      "vehicle": "Cassini",
+      "body": "Saturn",
+      "mission": "Cassini-Huygens",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2008-07-01T00:00:00Z",
+      "end": "2010-09-27T00:00:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 432000
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Saturn equinox (2009-08-11)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:phase:solstice",
+      "name": "Solstice mission",
+      "kind": "phase",
+      "vehicle": "Cassini",
+      "body": "Saturn",
+      "mission": "Cassini-Huygens",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2010-09-27T00:00:00Z",
+      "end": "2017-04-22T06:08:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 432000
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Enceladus E-21 deep plume pass (2015-10-28)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:phase:finale",
+      "name": "Grand Finale",
+      "kind": "phase",
+      "vehicle": "Cassini",
+      "body": "Saturn",
+      "mission": "Cassini-Huygens",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2017-04-22T06:08:00Z",
+      "end": "2017-09-15T10:31:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 120
+      },
+      "group": "Mission phases",
+      "references": {
+        "viewpoint": "Grand Finale first ring dive (2017-04-26)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:launch",
+      "name": "Launch",
+      "kind": "other",
+      "vehicle": "Cassini",
+      "body": "Earth",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "1997-10-15T08:43:00Z",
+      "end": "1997-10-15T08:43:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Encounters",
+      "references": {
+        "viewpoint": "Launch: leaving Earth (1997-10-16)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:venus-1",
+      "name": "Venus 1 flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Venus",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "1998-04-26T13:44:41Z",
+      "end": "1998-04-26T13:44:41Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Venus",
+      "references": {
+        "viewpoint": "Inner cruise: Venus–Venus–Earth (1998-12-03)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:venus-2",
+      "name": "Venus 2 flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Venus",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "1999-06-24T20:29:55Z",
+      "end": "1999-06-24T20:29:55Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Venus",
+      "references": {
+        "viewpoint": "Venus 2 flyby (1999-06-24)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:earth",
+      "name": "Earth flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Earth",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "1999-08-18T03:28:26Z",
+      "end": "1999-08-18T03:28:26Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Earth",
+      "references": {
+        "viewpoint": "Earth flyby (1999-08-18)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:jupiter",
+      "name": "Jupiter flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Jupiter",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2000-12-30T10:04:22Z",
+      "end": "2000-12-30T10:04:22Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Jupiter",
+      "references": {
+        "viewpoint": "Jupiter flyby (2000-12-30)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:phoebe",
+      "name": "Phoebe flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Phoebe",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2004-06-11T19:33:37Z",
+      "end": "2004-06-11T19:33:37Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Phoebe",
+      "references": {
+        "viewpoint": "Phoebe flyby (2004-06-11)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:soi",
+      "name": "Saturn Orbit Insertion burn",
+      "kind": "other",
+      "vehicle": "Cassini",
+      "body": "Saturn",
+      "mission": "Cassini-Huygens",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2004-07-01T01:12:00Z",
+      "end": "2004-07-01T02:48:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 60
+      },
+      "group": "Encounters",
+      "target": "Saturn",
+      "references": {
+        "viewpoint": "Saturn Orbit Insertion (2004-07-01)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:titan-ta",
+      "name": "Titan Ta flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Titan",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2004-10-26T15:30:05Z",
+      "end": "2004-10-26T15:30:05Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Titan",
+      "references": {
+        "viewpoint": "Titan T-A flyby (2004-10-26)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:huygens-release",
+      "name": "Huygens probe release",
+      "kind": "other",
+      "vehicle": "Cassini",
+      "body": "Saturn",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2004-12-25T02:00:00Z",
+      "end": "2004-12-25T02:00:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 600
+      },
+      "group": "Encounters",
+      "references": {
+        "viewpoint": "Huygens release (2004-12-25)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:enceladus-e2",
+      "name": "Enceladus E2 flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Enceladus",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2005-07-14T19:55:21Z",
+      "end": "2005-07-14T19:55:21Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Enceladus",
+      "references": {
+        "viewpoint": "Enceladus E-2 (2005-07-14)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:hyperion",
+      "name": "Hyperion flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Hyperion",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2005-09-26T02:24:49Z",
+      "end": "2005-09-26T02:24:49Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Hyperion",
+      "references": {
+        "viewpoint": "Hyperion flyby (2005-09-26)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:iapetus",
+      "name": "Iapetus flyby",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Iapetus",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2007-09-10T14:15:48Z",
+      "end": "2007-09-10T14:15:48Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Iapetus",
+      "references": {
+        "viewpoint": "Iapetus flyby (2007-09-10)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:enceladus-e21",
+      "name": "Enceladus E21 deep plume pass",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Enceladus",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2015-10-28T15:22:42Z",
+      "end": "2015-10-28T15:22:42Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Enceladus",
+      "references": {
+        "viewpoint": "Enceladus E-21 deep plume pass (2015-10-28)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:titan-t126",
+      "name": "Final Titan flyby (T126)",
+      "kind": "flyby",
+      "vehicle": "Cassini",
+      "body": "Titan",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2017-04-22T06:08:07Z",
+      "end": "2017-04-22T06:08:07Z",
+      "provenance": {
+        "source": "scripts/cassini-flyby-times.mts: closest approach of the reconstructed SPKs in cassini-mission.prepared.kernels.json",
+        "version": "cassini-mission-kernels-v1",
+        "authority": "observed",
+        "timing": "exact",
+        "uncertaintySeconds": 1,
+        "limitations": "Minimum Cassini-target center distance (no light-time correction), to 1 s. Range and exact time are for Event Finder; this mark is for navigation."
+      },
+      "group": "Encounters",
+      "target": "Titan",
+      "references": {
+        "viewpoint": "Grand Finale first ring dive (2017-04-26)"
+      }
+    },
+    {
+      "version": 1,
+      "id": "cassini:final-plunge",
+      "name": "Final plunge into Saturn",
+      "kind": "other",
+      "vehicle": "Cassini",
+      "body": "Saturn",
+      "mission": "Cassini-Huygens",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2017-09-15T10:31:00Z",
+      "end": "2017-09-15T10:31:00Z",
+      "provenance": {
+        "source": "NASA/JPL Cassini mission chronology (public mission summaries)",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Times rounded from public summaries, not derived from SPICE; for navigation only.",
+        "uncertaintySeconds": 120
+      },
+      "group": "Encounters",
+      "target": "Saturn",
+      "references": {
+        "viewpoint": "Final plunge (2017-09-15)"
+      }
+    }
+  ],
+  "items": [
+    {
+      "name": "Launch: leaving Earth (1997-10-16)",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 1500000,
+      "latitude": 30,
+      "longitude": 0,
+      "time": "1997-10-16T12:00:00Z"
+    },
+    {
+      "name": "Inner cruise: Venus–Venus–Earth (1998-12-03)",
+      "type": "Viewpoint",
+      "center": "Sun",
+      "distance": 400000000,
+      "latitude": 60,
+      "longitude": 0,
+      "time": "1998-12-03T00:00:00Z"
+    },
+    {
+      "name": "Venus 2 flyby (1999-06-24)",
+      "type": "Viewpoint",
+      "center": "Venus",
+      "distance": 40000,
+      "latitude": 20,
+      "longitude": -30,
+      "time": "1999-06-24T20:20:00Z"
+    },
+    {
+      "name": "Earth flyby (1999-08-18)",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 80000,
+      "latitude": 20,
+      "longitude": 40,
+      "time": "1999-08-18T03:10:00Z"
+    },
+    {
+      "name": "Jupiter flyby (2000-12-30)",
+      "type": "Viewpoint",
+      "center": "Jupiter",
+      "distance": 40000000,
+      "latitude": 20,
+      "longitude": 0,
+      "time": "2000-12-30T10:05:00Z"
+    },
+    {
+      "name": "Phoebe flyby (2004-06-11)",
+      "type": "Viewpoint",
+      "center": "Phoebe",
+      "distance": 4000,
+      "latitude": 10,
+      "longitude": 30,
+      "time": "2004-06-11T19:30:00Z"
+    },
+    {
+      "name": "Phoebe: along the ISS NAC boresight (2004-06-11)",
+      "type": "Viewpoint",
+      "center": "Cassini",
+      "time": "2004-06-11T19:15:00Z",
+      "from": {
+        "kind": "axis",
+        "axis": "-Z",
+        "frame": "CASSINI_ISS_NAC"
+      },
+      "up": {
+        "kind": "axis",
+        "axis": "-Y",
+        "frame": "CASSINI_ISS_NAC"
+      },
+      "distance": 0.03
+    },
+    {
+      "name": "Saturn Orbit Insertion (2004-07-01)",
+      "type": "Viewpoint",
+      "center": "Saturn",
+      "distance": 300000,
+      "latitude": 10,
+      "longitude": -10,
+      "time": "2004-07-01T02:48:00Z"
+    },
+    {
+      "name": "Titan T-A flyby (2004-10-26)",
+      "type": "Viewpoint",
+      "center": "Titan",
+      "distance": 20000,
+      "latitude": 15,
+      "longitude": 0,
+      "time": "2004-10-26T15:30:00Z"
+    },
+    {
+      "name": "Huygens release (2004-12-25)",
+      "type": "Viewpoint",
+      "center": "Cassini",
+      "distance": 0.05,
+      "latitude": 10,
+      "longitude": 45,
+      "time": "2004-12-25T02:00:00Z"
+    },
+    {
+      "name": "Enceladus E-2 (2005-07-14)",
+      "type": "Viewpoint",
+      "center": "Enceladus",
+      "distance": 5000,
+      "latitude": -20,
+      "longitude": 0,
+      "time": "2005-07-14T19:55:00Z"
+    },
+    {
+      "name": "Hyperion flyby (2005-09-26)",
+      "type": "Viewpoint",
+      "center": "Hyperion",
+      "distance": 3000,
+      "latitude": 10,
+      "longitude": 0,
+      "time": "2005-09-26T02:20:00Z"
+    },
+    {
+      "name": "Iapetus: along the ISS NAC boresight (2007-09-10)",
+      "type": "Viewpoint",
+      "center": "Cassini",
+      "time": "2007-09-10T14:00:00Z",
+      "from": {
+        "kind": "axis",
+        "axis": "-Z",
+        "frame": "CASSINI_ISS_NAC"
+      },
+      "up": {
+        "kind": "axis",
+        "axis": "-Y",
+        "frame": "CASSINI_ISS_NAC"
+      },
+      "distance": 0.03
+    },
+    {
+      "name": "Iapetus flyby (2007-09-10)",
+      "type": "Viewpoint",
+      "center": "Iapetus",
+      "distance": 8000,
+      "latitude": 10,
+      "longitude": 0,
+      "time": "2007-09-10T14:16:00Z"
+    },
+    {
+      "name": "Saturn equinox (2009-08-11)",
+      "type": "Viewpoint",
+      "center": "Saturn",
+      "distance": 2500000,
+      "latitude": 5,
+      "longitude": -40,
+      "time": "2009-08-11T00:00:00Z"
+    },
+    {
+      "name": "Enceladus E-21 deep plume pass (2015-10-28)",
+      "type": "Viewpoint",
+      "center": "Enceladus",
+      "distance": 3000,
+      "latitude": -60,
+      "longitude": 0,
+      "time": "2015-10-28T15:22:00Z"
+    },
+    {
+      "name": "Grand Finale first ring dive (2017-04-26)",
+      "type": "Viewpoint",
+      "center": "Saturn",
+      "distance": 250000,
+      "latitude": -5,
+      "longitude": 30,
+      "time": "2017-04-26T09:00:00Z"
+    },
+    {
+      "name": "Final plunge (2017-09-15)",
+      "type": "Viewpoint",
+      "center": "Saturn",
+      "distance": 150000,
+      "latitude": 10,
+      "longitude": 0,
+      "time": "2017-09-15T10:15:00Z"
+    },
+    {
+      "name": "Track Cassini",
+      "type": "Viewpoint",
+      "center": "Cassini",
+      "distance": 0.05,
+      "latitude": 20,
+      "longitude": 0
+    },
+    {
+      "name": "Behind Cassini, along its velocity",
+      "type": "Viewpoint",
+      "center": "Cassini",
+      "from": {
+        "kind": "velocity",
+        "relativeTo": "Saturn",
+        "negate": true
+      },
+      "up": {
+        "kind": "orbitNormal",
+        "relativeTo": "Saturn"
+      },
+      "distance": 0.05
+    },
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      },
+      "label": {
+        "color": [
+          1.0,
+          0.9,
+          0.3
+        ]
+      }
+    },
+    {
+      "name": "Venus",
+      "class": "planet",
+      "center": "Sun",
+      "trajectory": {
+        "type": "Spice",
+        "target": "VENUS",
+        "center": "SUN"
+      },
+      "rotationModel": {
+        "type": "Builtin"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 6051.8,
+        "baseMap": "textures/venus.dds",
+        "atmosphere": "Venus"
+      },
+      "label": {
+        "color": [
+          1.0,
+          0.85,
+          0.5
+        ]
+      }
+    },
+    {
+      "name": "Earth",
+      "class": "planet",
+      "center": "Sun",
+      "trajectory": {
+        "type": "Spice",
+        "target": "EARTH",
+        "center": "SUN"
+      },
+      "bodyFrame": "EquatorJ2000",
+      "rotationModel": {
+        "type": "Builtin"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 6378.1,
+        "baseMap": "textures/earth-5k.jpg",
+        "atmosphere": "Earth"
+      },
+      "label": {
+        "color": [
+          0.4,
+          0.6,
+          1.0
+        ]
+      },
+      "items": [
+        {
+          "name": "Moon",
+          "class": "moon",
+          "center": "Earth",
+          "trajectory": {
+            "type": "Spice",
+            "target": "MOON",
+            "center": "EARTH"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 1737.4,
+            "baseMap": "textures/moon-2k.jpg"
+          },
+          "label": {
+            "color": [
+              0.7,
+              0.7,
+              0.7
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Jupiter",
+      "class": "planet",
+      "center": "Sun",
+      "trajectory": {
+        "type": "Spice",
+        "target": "JUPITER BARYCENTER",
+        "center": "SUN"
+      },
+      "rotationModel": {
+        "type": "Builtin"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radii": [
+          71492,
+          71492,
+          66854
+        ],
+        "baseMap": "textures/jupiter.jpg"
+      },
+      "label": {
+        "color": [
+          0.9,
+          0.75,
+          0.6
+        ]
+      }
+    },
+    {
+      "name": "Saturn",
+      "class": "planet",
+      "center": "Sun",
+      "trajectory": {
+        "type": "Spice",
+        "target": "SATURN",
+        "center": "SUN"
+      },
+      "rotationModel": {
+        "type": "Builtin"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radii": [
+          60268,
+          60268,
+          54364
+        ],
+        "baseMap": "textures/saturn.jpg",
+        "atmosphere": "Saturn"
+      },
+      "label": {
+        "color": [
+          0.8,
+          1.0,
+          0.5
+        ]
+      },
+      "trajectoryPlot": {
+        "fade": 0.3
+      },
+      "items": [
+        {
+          "name": "Saturn Rings",
+          "class": "other",
+          "center": "Saturn",
+          "geometry": {
+            "type": "Rings",
+            "innerRadius": 74660,
+            "outerRadius": 140220,
+            "texture": "textures/saturn-rings.png"
+          }
+        },
+        {
+          "name": "Mimas",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "MIMAS",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radii": [
+              209.1,
+              196.2,
+              191.4
+            ],
+            "baseMap": "textures/mimas.dds"
+          },
+          "label": {
+            "color": [
+              0.6,
+              0.5,
+              0.4
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Enceladus",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "ENCELADUS",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radii": [
+              256.3,
+              247.3,
+              244.6
+            ],
+            "baseMap": "textures/enceladus.dds"
+          },
+          "label": {
+            "color": [
+              0.8,
+              0.8,
+              0.9
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Tethys",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "TETHYS",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radii": [
+              535.6,
+              528.2,
+              525.8
+            ],
+            "baseMap": "textures/tethys.dds"
+          },
+          "label": {
+            "color": [
+              0.4,
+              0.4,
+              0.4
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Dione",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "DIONE",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 560,
+            "baseMap": "textures/dione.dds"
+          },
+          "label": {
+            "color": [
+              0.6,
+              0.7,
+              0.6
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Rhea",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "RHEA",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 764,
+            "baseMap": "textures/rhea.dds"
+          },
+          "label": {
+            "color": [
+              0.4,
+              0.6,
+              0.2
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Titan",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "TITAN",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 2575,
+            "baseMap": "textures/titan.dds",
+            "atmosphere": "Titan"
+          },
+          "label": {
+            "color": [
+              0.8,
+              0.6,
+              0.4
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Hyperion",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "HYPERION",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Uniform",
+            "period": "4.9d",
+            "inclination": 30
+          },
+          "geometry": {
+            "type": "Mesh",
+            "source": "models/hyperion.cmod"
+          },
+          "label": {
+            "color": [
+              0.6,
+              0.4,
+              0.2
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Iapetus",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "IAPETUS",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 718,
+            "baseMap": "textures/iapetus.dds"
+          },
+          "label": {
+            "color": [
+              0.6,
+              0.4,
+              0.2
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Phoebe",
+          "class": "moon",
+          "center": "Saturn",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "PHOEBE",
+            "center": "SATURN"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Mesh",
+            "source": "models/phoebe.cmod"
+          },
+          "label": {
+            "color": [
+              0.5,
+              0.6,
+              0.6
+            ]
+          },
+          "trajectoryPlot": {
+            "fade": 0.3
+          }
+        },
+        {
+          "name": "Cassini",
+          "class": "spacecraft",
+          "naifId": -82,
+          "startTime": "1997-10-15T09:30:00Z",
+          "endTime": "2017-09-15T10:31:00Z",
+          "trajectoryFrame": "J2000",
+          "arcs": [
+            {
+              "endTime": "2004-06-01T00:00:00Z",
+              "center": "Sun",
+              "trajectory": {
+                "type": "Spice",
+                "target": "CASSINI",
+                "center": "SUN"
+              },
+              "trajectoryPlot": {
+                "color": [
+                  0.9,
+                  0.9,
+                  0.9
+                ],
+                "duration": "1y",
+                "fade": 0.4
+              }
+            },
+            {
+              "startTime": "2004-06-01T00:00:00Z",
+              "center": "Saturn",
+              "trajectory": {
+                "type": "Spice",
+                "target": "CASSINI",
+                "center": "SATURN"
+              },
+              "trajectoryPlot": {
+                "color": [
+                  0.9,
+                  0.9,
+                  0.9
+                ],
+                "duration": "10d",
+                "fade": 0.5
+              }
+            }
+          ],
+          "rotationModel": {
+            "type": "Spice",
+            "bodyFrame": "CASSINI_SC_COORD"
+          },
+          "geometry": {
+            "type": "Mesh",
+            "size": 0.005,
+            "source": "models/Cassini.glb",
+            "meshRotation": [
+              -0.0478,
+              0.0868,
+              0.7215,
+              -0.6853
+            ]
+          },
+          "label": {
+            "color": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          },
+          "items": [
+            {
+              "name": "ISS NAC",
+              "class": "instrument",
+              "center": "Cassini",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -82360,
+                "range": 2000000,
+                "frustumColor": [
+                  0.2,
+                  0.6,
+                  1.0
+                ],
+                "frustumOpacity": 0.3
+              },
+              "label": {
+                "color": [
+                  0.2,
+                  0.6,
+                  1.0
+                ]
+              }
+            },
+            {
+              "name": "ISS WAC",
+              "class": "instrument",
+              "center": "Cassini",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -82361,
+                "range": 2000000,
+                "frustumColor": [
+                  1.0,
+                  0.6,
+                  0.2
+                ],
+                "frustumOpacity": 0.15
+              },
+              "label": {
+                "color": [
+                  1.0,
+                  0.6,
+                  0.2
+                ]
+              }
+            },
+            {
+              "name": "VIMS-IR",
+              "class": "instrument",
+              "center": "Cassini",
+              "trajectory": {
+                "type": "FixedPoint",
+                "position": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "geometry": {
+                "type": "Sensor",
+                "spiceId": -82371,
+                "range": 2000000,
+                "frustumColor": [
+                  0.8,
+                  0.2,
+                  0.2
+                ],
+                "frustumOpacity": 0.1
+              },
+              "label": {
+                "color": [
+                  0.8,
+                  0.2,
+                  0.2
+                ]
+              }
+            }
+          ],
+          "trajectoryOverview": {
+            "label": "Full-mission overview: sampled offline from the archive SPKs; display only, never a position source",
+            "frame": "J2000",
+            "segments": [
+              {
+                "center": "Sun",
+                "trajectory": {
+                  "type": "InterpolatedStates",
+                  "source": "data/cassini-overview/cruise.xyzv"
+                },
+                "fadeNear": 20000
+              },
+              {
+                "center": "Saturn",
+                "trajectory": {
+                  "type": "InterpolatedStates",
+                  "source": "data/cassini-overview/tour.xyzv"
+                },
+                "fadeNear": 2000,
+                "showBeyond": 4000000
+              }
+            ],
+            "color": [
+              0.35,
+              0.55,
+              1.0
+            ],
+            "opacity": 0.35
+          }
+        }
+      ]
+    }
+  ]
+}

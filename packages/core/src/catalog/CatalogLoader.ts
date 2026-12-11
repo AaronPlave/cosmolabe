@@ -3,7 +3,7 @@ import { parseMissionActivities, type MissionActivity, type MissionActivitySpec 
 import { validateSurfaceTrajectoryProvenance, type SurfaceTrajectoryProvenance } from '../geometry/surface-trajectory.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import type { GeographicCoordinates, GeographicLayerDefinition } from '../geographic/model.js';
-import { Body, type TrajectoryPlotConfig } from '../Body.js';
+import { Body, type TrajectoryOverviewConfig, type TrajectoryPlotConfig } from '../Body.js';
 import type { Trajectory } from '../trajectories/Trajectory.js';
 import { FixedPointTrajectory } from '../trajectories/FixedPoint.js';
 import { KeplerianTrajectory } from '../trajectories/Keplerian.js';
@@ -151,6 +151,16 @@ export interface CatalogItem {
   arcs?: ArcSpec[];
   /** Item-scoped SPICE kernels (accumulate with catalog-level `spiceKernels`). */
   spiceKernels?: KernelRef[];
+  /** A display-only whole-mission path drawn with the body's trail. A cosmolabe extension. */
+  trajectoryOverview?: TrajectoryOverviewSpec;
+}
+
+export interface TrajectoryOverviewSpec {
+  frame?: string;
+  segments: { center: string; frame?: string; trajectory: TrajectorySpec; fadeNear?: number; showBeyond?: number }[];
+  color?: unknown;
+  opacity?: number;
+  label?: string;
 }
 
 export interface ArcSpec {
@@ -952,6 +962,7 @@ export class CatalogLoader {
       geometryData: geometry,
       surfaceTrajectory: item.surfaceTrajectory,
       trajectoryPlot,
+      trajectoryOverview: item.trajectoryOverview ? this.buildTrajectoryOverview(item) : undefined,
       trajectoryFrame,
       existsFrom: this.existenceBound(item, 'startTime'),
       existsUntil: this.existenceBound(item, 'endTime'),
@@ -1039,6 +1050,39 @@ export class CatalogLoader {
       else console.warn(`[Cosmolabe] ${item.name} (arc ${i}): rotationModel ${JSON.stringify(arc.rotationModel.type)} could not be built`);
     });
     return rotationArcs.length > 0 ? new CompositeRotation(rotationArcs, itemRotation, this.frames) : itemRotation;
+  }
+
+  /**
+   * Only precomputed, sampled trajectories qualify: an overview is a picture of
+   * samples, and must never become a second position provider.
+   */
+  private buildTrajectoryOverview(item: CatalogItem): TrajectoryOverviewConfig | undefined {
+    const spec = item.trajectoryOverview!;
+    const segments: TrajectoryOverviewConfig['segments'][number][] = [];
+    for (const seg of spec.segments ?? []) {
+      if (seg.trajectory?.type !== 'InterpolatedStates') {
+        console.warn(`[Cosmolabe] ${item.name}: trajectoryOverview segments must be InterpolatedStates; skipped one`);
+        continue;
+      }
+      const trajectory = this.buildTrajectory(seg.trajectory, item);
+      const epochs = (trajectory as { epochs?: readonly number[] }).epochs;
+      if (!epochs || epochs.length < 2) continue;
+      segments.push({
+        center: seg.center,
+        frame: frameName(seg.frame ?? spec.frame) ?? 'J2000',
+        trajectory,
+        epochs,
+        fadeNear: seg.fadeNear ?? 0,
+        showBeyond: seg.showBeyond ?? 0,
+      });
+    }
+    if (segments.length === 0) return undefined;
+    return {
+      segments,
+      color: spec.color !== undefined ? this.parseColor(spec.color as never) : undefined,
+      opacity: spec.opacity ?? 0.3,
+      label: spec.label,
+    };
   }
 
   private buildItemTrajectory(item: CatalogItem): Trajectory {

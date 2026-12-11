@@ -1,6 +1,6 @@
 import { etFromCalendarString } from './time.js';
 
-export const ACTIVITY_KINDS = ['flight', 'drive', 'hop', 'descent', 'landing', 'phase', 'other'] as const;
+export const ACTIVITY_KINDS = ['flight', 'drive', 'hop', 'descent', 'landing', 'flyby', 'phase', 'other'] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 export interface ActivityProvenance {
   source: string;
