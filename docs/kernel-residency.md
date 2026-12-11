@@ -1,11 +1,133 @@
-# Coverage-indexed kernel residency: Cassini measurements (#440)
+# Coverage-indexed kernel residency (#440)
 
-Status: **experiment, not wired into the viewer.** The viewer still furnishes
-every catalog kernel eagerly (`buildSceneSpice` in `apps/viewer/src/lib/loader.ts`).
-This page covers stage 1 of #440 (offline index and measurement) and the
-correctness core of stages 2–3 (a bounded mutable pool that keeps precedence),
-measured on the real Cassini catalog. It ends with a go/no-go for wiring the
-viewer.
+Status: **experimental prototype, opt-in per catalog.** Catalogs without a
+`kernelStreaming` block are loaded exactly as before (`buildSceneSpice`
+furnishes every kernel). One catalog opts in:
+`apps/viewer/test-catalogs/cassini-mission.json`, the whole Cassini mission
+(1997-10-15 to 2017-09-15) with kernels streamed from NAIF's PDS archive as the
+clock moves. See [Full-mission Cassini prototype](#full-mission-cassini-prototype).
+
+The rest of this page records the earlier offline work on the 31-kernel
+`cassini-soi.json` catalog (stage 1 and the correctness core of stages 2–3).
+
+## Full-mission Cassini prototype
+
+### Try it
+
+```bash
+npm ci
+```
+
+```bash
+npm run build
+```
+
+```bash
+git lfs pull --include=apps/viewer/test-catalogs/kernels/de440s.bsp
+```
+
+```bash
+npm run dev -w apps/viewer
+```
+
+Then open `http://localhost:5173/?catalog=test-catalogs/cassini-mission`.
+
+The dev server proxies `/naif/pub/naif/...` to `https://naif.jpl.nasa.gov`
+(the archive sends no CORS headers) and keeps every file it fetches under
+`apps/viewer/.naif-cache/`, so each kernel crosses the network once per
+machine. The first visit to a period downloads its kernels from NAIF; later
+visits are local. The proxy exists only in the dev server: a production build
+has no route for these URLs.
+
+Things to try:
+
+- **Viewpoints** (camera menu): launch, the inner cruise, Venus 2, Earth and
+  Jupiter flybys, Phoebe, Saturn Orbit Insertion, Titan T-A, Huygens release,
+  Enceladus E-2 and E-21, Hyperion, Iapetus, equinox, the first Grand Finale
+  ring dive and the final plunge. Each seeks the clock; a badge at the top says
+  which kernels are streaming, and the view fills in when they land.
+- **Attitude and ISS:** "Phoebe: along the ISS NAC boresight" and "Iapetus:
+  along the ISS NAC boresight" put the camera behind Cassini on the NAC's +Z
+  axis, which the reconstructed CK orients: the target sits beyond the
+  spacecraft only because Cassini was pointed at it. Select **ISS NAC** (or WAC)
+  under Cassini and open **Instrument View** for the camera's own field of view.
+- **Playback:** play at any rate, forward or reverse. When the clock reaches an
+  epoch whose kernels have not arrived, playback pauses itself and resumes when
+  they are furnished.
+
+### How it works
+
+| Piece | Where |
+| --- | --- |
+| Inventory and coverage | `scripts/build-cassini-mission-manifest.mjs` writes `cassini-mission.kernels.json` (1,225 kernels, 352 KB). The order is NAIF's: the union of the archive's latest per-year meta-kernels (`extras/mk/cas_YYYY_vNN.tm`, 1997–2017) in year order. Coverage is read from each file's DAF summary records with HTTP Range requests, a few KiB per file, so building the manifest takes about 25 s and downloads nothing big. CK bounds are converted from SCLK with the archive's own `cas00172.tsc` through CSPICE. |
+| Planner and pool | `apps/viewer/src/lib/kernel-residency.ts`, unchanged in principle. One addition: `spkSpan` widens the required window for SPKs only, by the trail the scene draws at that epoch, so trails have their trajectory without pulling years of attitude. |
+| Clock driver | `apps/viewer/src/lib/kernel-streaming.ts`: re-plans on time changes (throttled), commits when fetched bytes arrive, pauses playback while the epoch on screen is `pending`, and shows the streaming badge. |
+| Viewer hook | `loader.ts`: a catalog with `kernelStreaming` builds an empty SPICE instance, streams the first view's kernels before the scene is built (the catalog loader probes SPICE at `defaultTime`), then attaches the driver to the clock. |
+| Dev proxy | `naifProxyPlugin` in `apps/viewer/vite.config.ts`. |
+
+CSPICE stays authoritative: every state, frame and pointing comes from the
+archive's own kernels furnished in the scene's CSPICE instance in canonical
+order. Trails are rebuilt on the main thread from that pool after each commit
+(`rebuildTrajectoryCaches(false)`). The trajectory-cache and geometry workers
+are not started for a streamed scene.
+
+### What is left out, deliberately
+
+- **Generic ephemerides:** `180927AP_RE_90165_18018.bsp` (177 MB planets) and
+  `sat427.bsp` (242 MB Saturn satellites, 1900–2100) would be always resident.
+  The repo's `de440s.bsp` stands in for the planets at the same (lowest)
+  precedence. Satellites come from the per-window SCPSE reconstructions and
+  `sat359_97288_04003.bsp`. Planet positions are therefore DE440's, not the
+  archive's; the difference is far below anything the scene can show.
+- **Attitude:** only spacecraft-bus CKs are indexed: `ra`, `rb`, `rc`,
+  `ra_hf`, `pd`, `pa_gapfill` (1,041 files, 9.2 GB). The predicted
+  `py_as_flown` CKs (4.4 GB) and instrument articulation CKs (CAPS, LEMMS, CDA,
+  SKR) are not. Where the reconstruction has a gap the archive would fall back
+  to the predict; here the attitude is simply unavailable.
+- **Trails:** Cassini has two arcs. During cruise (to 2004-06-01) the trail is
+  1 year around the Sun; in the tour it is 10 days around Saturn. A full-mission
+  trail is not offered: it would need every SPK.
+- **Not checked:** memory on phones (#88), catalog switches mid-download, a
+  production host for the archive files (#137), event searches (no worker), and
+  the duplicate-entry ordering between years' meta-kernels beyond "first
+  appearance wins".
+
+### Measured in the prototype
+
+Headless Chromium (SwiftShader software GL, so the baseline frame is already
+~85–100 ms), Vite dev server, NAIF files fetched through the dev proxy.
+
+**First view (SOI, 2004-07-01):** 133 MB fetched into a 34 MB baseline plus
+the window's SPKs and CKs. The scene is up in ~29 s from NAIF cold and ~11 s
+from the proxy's disk cache. One initial commit of 156–193 ms.
+
+**Viewpoint tour:** all 20 viewpoints, cold, in order: each became ready in
+2.7–16.6 s, with 26–30 kernels resident. The tour fetched 954 MB in total.
+Cruise epochs are the expensive ones: the Jupiter view alone needs 264 MB,
+because cruise CKs are 46–127 MB each.
+
+**Playback** (after the fixes below):
+
+| Scenario | p99 frame | Max frame | Fetched | Playback paused |
+| --- | ---: | ---: | ---: | ---: |
+| Tour, 1 day/s, 60 days | 250 ms | 400 ms | 135 MB, 19 files | 0 frames |
+| Tour, 10 days/s, 592 days | 600 ms | 783 ms | 1,394 MB | 5 frames |
+| Tour, reverse, 1 day/s | 233 ms | 500 ms | 127 MB | 0 frames |
+| Cruise, 10 days/s, 451 days | 200 ms | 783 ms | 361 MB | 0 frames |
+
+Slowest furnish commit: 590 ms (a large cruise CK). Slowest trail rebuild:
+180 ms. These are the stutters the prototype accepts.
+
+**Fixes the measurements forced:**
+- `FramesLayer` hashed every furnished kernel's bytes in JavaScript (SHA-256)
+  on furnish, and `kernels()` hashed the whole set on each `spkcov` call. That
+  made commits take 2.6 s and later 15 s. Both hashes are now lazy and are
+  computed only when something reads them.
+- Commits wait until every required kernel has arrived. Partial commits had
+  displaced kernels that then had to be fetched again.
+- Trail caches are clamped to the trail span plus a 5-day margin, and to the
+  pool's actual coverage windows. CK-only commits don't rebuild trails at all.
+  Before this, each rebuild sampled the whole 20-year arc: about 1 s.
 
 ## What exists
 
@@ -140,7 +262,7 @@ How to read the table:
   memory level. (Node `--expose-gc` probe; the WASM heap is a separate,
   fixed reservation and is not what holds kernel bytes.)
 
-## Go / no-go for viewer integration
+## Go / no-go for viewer integration (before the prototype)
 
 **No-go for wiring only the main thread, which is all this PR could have
 done.** In the viewer the main instance is not the only copy of the kernels.

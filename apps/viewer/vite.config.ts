@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
-import { createReadStream, readFileSync, existsSync, cpSync, readdirSync, statSync, mkdirSync } from 'fs';
+import { createReadStream, readFileSync, existsSync, cpSync, readdirSync, statSync, mkdirSync, writeFileSync, renameSync } from 'fs';
 import { gunzipSync } from 'zlib';
 import { loadDatasets, remotePrefix } from '../../scripts/data-hosting/lib/datasets.mjs';
 import { createDevCatalogResolver } from '../../scripts/data-hosting/lib/dev-catalogs.mjs';
@@ -51,6 +51,63 @@ const fusedTerrainPlugin = {
       } catch (err: any) {
         res.statusCode = 500;
         res.end(`Failed to serve terrain tile: ${err?.message ?? err}`);
+      }
+    });
+  },
+};
+
+// NAIF's archive sends no CORS headers, so a streamed catalog (#440) fetches
+// archive kernels same-origin through here. Files are kept on disk under
+// .naif-cache/ (gitignored): a kernel is downloaded from NAIF once per machine,
+// then served locally. Only /pub/naif/ is proxied.
+const NAIF_ORIGIN = 'https://naif.jpl.nasa.gov';
+const NAIF_CACHE_DIR = path.resolve(__dirname, '.naif-cache');
+const naifProxyPlugin = {
+  name: 'naif-kernel-proxy',
+  configureServer(server: any) {
+    const route = `${server.config.base}naif/`.replace(/\\/g, '/');
+    const inflight = new Map<string, Promise<string>>();
+    const download = (rel: string): Promise<string> => {
+      const dest = path.join(NAIF_CACHE_DIR, rel);
+      if (existsSync(dest)) return Promise.resolve(dest);
+      let p = inflight.get(rel);
+      if (!p) {
+        p = (async () => {
+          const t0 = Date.now();
+          const res = await fetch(`${NAIF_ORIGIN}/${rel}`);
+          if (!res.ok) throw Object.assign(new Error(`NAIF ${res.status} for ${rel}`), { status: res.status });
+          const bytes = Buffer.from(await res.arrayBuffer());
+          mkdirSync(path.dirname(dest), { recursive: true });
+          const tmp = `${dest}.part${process.pid}`;
+          writeFileSync(tmp, bytes);
+          renameSync(tmp, dest);
+          server.config.logger.info(`[naif] ${rel} ${(bytes.length / 1e6).toFixed(1)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+          return dest;
+        })().finally(() => inflight.delete(rel));
+        inflight.set(rel, p);
+      }
+      return p;
+    };
+    server.middlewares.use(async (req: any, res: any, next: any) => {
+      if (!req.url) return next();
+      const pathname = new URL(req.url, 'http://localhost').pathname;
+      if (!pathname.startsWith(route)) return next();
+      const rel = path.posix.normalize(pathname.slice(route.length));
+      if (!rel.startsWith('pub/naif/') || rel.includes('..')) {
+        res.statusCode = 403;
+        res.end('Only /pub/naif/ is proxied');
+        return;
+      }
+      try {
+        const file = await download(rel);
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Length', String(statSync(file).size));
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        if (req.method === 'HEAD') return res.end();
+        createReadStream(file).pipe(res);
+      } catch (err: any) {
+        res.statusCode = err?.status === 404 ? 404 : 502;
+        res.end(String(err?.message ?? err));
       }
     });
   },
@@ -200,6 +257,7 @@ export default defineConfig({
     svelte(),
     tailwindcss(),
     fusedTerrainPlugin,
+    naifProxyPlugin,
     testCatalogsPlugin,
     ...(bundleTestCatalogs ? [bundleTestCatalogsPlugin] : []),
   ],
@@ -225,6 +283,8 @@ export default defineConfig({
       // and stalls the dev server. The tiles are static; HMR isn't useful for
       // them. Same goes for the multi-GB source GeoTIFFs in scripts/.
       ignored: [
+        // Archive kernels cached by naifProxyPlugin.
+        '**/.naif-cache/**',
         // The embeddable build's output (npm run build:embed) is not app source.
         '**/dist-embed/**',
         '**/test-catalogs/data/mars-terrain-fused/**',

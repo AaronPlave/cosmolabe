@@ -219,3 +219,16 @@ describe('KernelResidency', () => {
     r.dispose();
   });
 });
+
+describe('trail span (spkSpan)', () => {
+  it('widens the required window for SPKs only, so a trail has its trajectory but not years of attitude', () => {
+    // b.bc covers days 12-15. At day 25 with a 15-day trail, a.bsp-less tail
+    // back to day 10 needs b.bsp (and c.bsp at the epoch), but never the CK.
+    const policy: ResidencyPolicy = { ...tight, temporalByteBudget: 0, spkSpan: () => [15 * DAY, 0] };
+    const plan = planResidency(tour(), 25 * DAY, 0, new Set(), policy);
+    expect(plan.required).toEqual(['naif.tls', 'planets.bsp', 'a.bsp', 'b.bsp', 'c.bsp', 'local.bsp']);
+    expect(plan.required).not.toContain('b.bc');
+    const plain = planResidency(tour(), 25 * DAY, 0, new Set(), { ...tight, temporalByteBudget: 0 });
+    expect(plain.required).toEqual(['naif.tls', 'planets.bsp', 'c.bsp', 'local.bsp']);
+  });
+});

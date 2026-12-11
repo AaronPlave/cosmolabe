@@ -30,6 +30,12 @@ export class SpiceTrajectory implements Trajectory {
   /** The frame states are returned in: the SPICE frame they are queried in. */
   get frame(): string { return this.spiceFrameName; }
 
+  /** The target's SPK coverage in the pool as it is now, ascending (spkcov). */
+  get coverage(): readonly CoverageInterval[] {
+    this.queryCoverage();
+    return this._coverage;
+  }
+
   get startTime(): number | undefined {
     this.queryCoverage();
     return this._startTime;

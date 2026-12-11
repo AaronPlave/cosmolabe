@@ -42,6 +42,8 @@ export interface FramesLayer extends StateProvider, FramesService {
   furnish(name: string, bytes: Uint8Array): void;
   /** Unload a previously furnished kernel and drop it from kernels(). */
   unload(name: string): void;
+  /** A copy of a furnished kernel's bytes, read back from where CSPICE staged it. */
+  kernelBytes(name: string): Uint8Array;
 }
 
 export type FramesLayerOptions = SpiceEngineOptions;
@@ -118,7 +120,22 @@ export function framesLayerOver(bindings: SpiceBindings): FramesLayer {
   return {
     furnish(name, bytes) {
       bindings.furnsh(name, bytes);
-      furnished.push({ name, bytes: bytes.byteLength, sha256: sha256Hex(bytes) });
+      // Hashed on first ask, from the staged copy: hashing in JS costs about as
+      // much as the furnish itself, and a pool that streams kernels in and out
+      // (#440) furnishes far more often than anyone reads provenance.
+      let hash: string | undefined;
+      furnished.push({
+        name,
+        bytes: bytes.byteLength,
+        get sha256() {
+          hash ??= sha256Hex(bindings.readKernelBytes(name));
+          return hash;
+        },
+      });
+    },
+
+    kernelBytes(name) {
+      return bindings.readKernelBytes(name);
     },
 
     unload(name) {
@@ -215,13 +232,22 @@ export function framesLayerOver(bindings: SpiceBindings): FramesLayer {
 
     kernels(): KernelSetInfo {
       const kernels = [...furnished];
-      const setHash = sha256HexOfText(
-        kernels
-          .map((k) => k.sha256)
-          .sort()
-          .join('\n'),
-      );
-      return { count: kernels.length, kernels, setHash };
+      // Lazy, like each kernel's hash: listing kernels (spkcov does, per query)
+      // must not hash hundreds of megabytes.
+      let setHash: string | undefined;
+      return {
+        count: kernels.length,
+        kernels,
+        get setHash() {
+          setHash ??= sha256HexOfText(
+            kernels
+              .map((k) => k.sha256)
+              .sort()
+              .join('\n'),
+          );
+          return setHash;
+        },
+      };
     },
   };
 }

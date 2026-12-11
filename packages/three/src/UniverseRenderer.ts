@@ -185,6 +185,15 @@ export interface UniverseRendererOptions {
    *  When provided, spacecraft caches are built off the main thread and
    *  hot-swapped onto trajectory lines when ready. */
   cacheWorker?: SpiceCacheWorker;
+  /**
+   * Bake trajectory caches only around the current time: from a trail's length
+   * plus this many seconds behind it, to this many seconds ahead. Off by
+   * default (caches span the trajectory's whole coverage). A host whose kernel
+   * pool changes with the clock (#440) rebuilds caches as kernels come and go,
+   * and baking only what can be drawn keeps each rebuild short; the line's live
+   * bridge covers the time between the cache's end and the clock.
+   */
+  trajectoryCacheMargin?: number;
   /** Optical glare + selective bloom. Pass `{ enabled: true }` to opt in;
    *  solar photospheres use a dedicated HDR source; other emissive bodies bloom.
    *  Default: disabled. */
@@ -5114,8 +5123,14 @@ export class UniverseRenderer {
           // using its first and last arcs beyond them.
           const coverStart = arc.trajectory.startTime;
           const coverEnd = arc.trajectory.endTime;
-          const trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
-          const trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
+          let trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
+          let trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
+          const margin = this.options.trajectoryCacheMargin;
+          if (margin != null && trajStart != null && trajEnd != null) {
+            const now = this.timeController.et;
+            trajStart = Math.max(trajStart, now - trailDur - margin);
+            trajEnd = Math.min(trajEnd, now + margin);
+          }
           if (trajStart != null && trajEnd != null && trajEnd > trajStart) {
             // Cached vertices and the live head must share coordinates: local
             // anchored plot coordinates for framed paths, historical world
@@ -5128,12 +5143,19 @@ export class UniverseRenderer {
               }
             };
             const t0 = performance.now();
-            const cache = TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
+            // With a clock-driven pool the target's coverage can have holes
+            // (kernels not resident there); sampling into one throws in CSPICE
+            // for every probe, so bake only what the pool covers.
+            const pool = margin != null ? (arc.trajectory as { coverage?: readonly { start: number; end: number }[] }).coverage : undefined;
+            const coverageWindows = pool
+              ? pool.map((w) => ({ start: Math.max(w.start, trajStart!), end: Math.min(w.end, trajEnd!) })).filter((w) => w.end > w.start)
+              : [{ start: trajStart, end: trajEnd }];
+            const cache = coverageWindows.length === 0 ? null : TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
               maxPoints: 100_000,
               ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
-              coverageWindows: [{ start: trajStart, end: trajEnd }],
+              coverageWindows,
             });
-            if (cache.count > 0) {
+            if (cache && cache.count > 0) {
               tl.setCache(cache);
               console.log(
                 `[Cosmolabe] Arc cache built for ${body.name} arc${i}: ` +
@@ -5421,6 +5443,12 @@ export class UniverseRenderer {
     if (periodSec && periodSec > 0) {
       searchStart = Math.max(searchStart, currentEt - periodSec);
       searchEnd = Math.min(searchEnd, currentEt + periodSec);
+    }
+
+    const margin = this.options.trajectoryCacheMargin;
+    if (margin != null) {
+      searchStart = Math.max(searchStart, currentEt - trailDur - margin);
+      searchEnd = Math.min(searchEnd, currentEt + margin);
     }
 
     const t0 = performance.now();

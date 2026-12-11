@@ -133,6 +133,12 @@ export interface ResidencyPolicy {
   readonly retainFactor: number;
   /** Ceiling on decoded bytes of temporal kernels held; required kernels may exceed it. */
   readonly temporalByteBudget: number;
+  /**
+   * Extra span, before and after the epoch, over which SPKs (only) are needed:
+   * the trajectory trail and lead the scene draws at that epoch. Attitude is
+   * only ever asked at the epoch itself, so CKs keep the plain windows.
+   */
+  readonly spkSpan?: (epoch: number) => readonly [before: number, after: number];
 }
 
 export const DEFAULT_RESIDENCY_POLICY: ResidencyPolicy = {
@@ -169,6 +175,16 @@ function overlaps(k: ManifestKernel, w: KernelWindow): boolean {
   return (k.coverage ?? []).some(([s, e]) => e >= w.start && s <= w.end);
 }
 
+type Windows = ReturnType<typeof residencyWindows>;
+
+/** The windows widened by the SPK span, for SPK kernels. */
+function widen(w: Windows, span: readonly [number, number] | undefined): Windows {
+  if (!span) return w;
+  const [before, after] = span;
+  const grow = (x: KernelWindow): KernelWindow => ({ start: x.start - before, end: x.end + after });
+  return { required: grow(w.required), prefetch: grow(w.prefetch), retain: grow(w.retain) };
+}
+
 /** Scene seconds from `epoch` to the nearest point of a kernel's coverage (0 inside). */
 function distance(k: ManifestKernel, epoch: number): number {
   let best = Infinity;
@@ -201,22 +217,24 @@ export function planResidency(
   resident: ReadonlySet<string> = new Set(),
   policy: ResidencyPolicy = DEFAULT_RESIDENCY_POLICY,
 ): ResidencyTarget {
-  const w = residencyWindows(epoch, rate, policy);
+  const plain = residencyWindows(epoch, rate, policy);
+  const spk = widen(plain, policy.spkSpan?.(epoch));
+  const windowsOf = (k: ManifestKernel) => (k.kind === 'SPK' ? spk : plain);
   const required = new Set<string>();
   let temporalBytes = 0;
   for (const k of manifest.kernels) {
-    if (k.residency !== 'temporal' || overlaps(k, w.required)) {
+    if (k.residency !== 'temporal' || overlaps(k, windowsOf(k).required)) {
       required.add(k.name);
       if (k.residency === 'temporal') temporalBytes += k.bytes ?? 0;
     }
   }
   const wanted = new Set(required);
   const byDistance = (a: ManifestKernel, b: ManifestKernel) => distance(a, epoch) - distance(b, epoch) || a.order - b.order;
-  const optional = (win: KernelWindow, onlyResident: boolean) =>
+  const optional = (pick: (w: Windows) => KernelWindow, onlyResident: boolean) =>
     manifest.kernels
-      .filter((k) => k.residency === 'temporal' && !wanted.has(k.name) && overlaps(k, win) && (!onlyResident || resident.has(k.name)))
+      .filter((k) => k.residency === 'temporal' && !wanted.has(k.name) && overlaps(k, pick(windowsOf(k))) && (!onlyResident || resident.has(k.name)))
       .sort(byDistance);
-  for (const k of [...optional(w.prefetch, false), ...optional(w.retain, true)]) {
+  for (const k of [...optional((w) => w.prefetch, false), ...optional((w) => w.retain, true)]) {
     if (wanted.has(k.name)) continue;
     const size = k.bytes ?? 0;
     if (temporalBytes + size > policy.temporalByteBudget) continue;
