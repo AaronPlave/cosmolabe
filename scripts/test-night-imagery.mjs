@@ -1,7 +1,9 @@
-/** Live night-lights smoke (#411): NASA GIBS Black Marble added through Surface Layers over the
- * `earth-gibs-daily` catalog, which has no city lights of its own (they are opt-in). Checks the
- * provider classifies the product as emitted light, the layer keeps its advertised date and records
- * no acquisition lighting, the night side brightens, and the day side is left as it was.
+/** Live night-lights smoke (#411): NASA GIBS `VIIRS_Night_Lights`, the lights-only product, found by
+ * a "city lights" search and added through Surface Layers over the `earth-gibs-daily` catalog, which
+ * has no city lights of its own (they are opt-in). Checks the provider classifies only that product
+ * as emitted light (Black Marble, drawn over background geography, stays ordinary imagery), the layer
+ * keeps its advertised date and records no acquisition lighting, the night side brightens, and the
+ * day side is left as it was. Day, twilight and night are reported separately, with screenshots.
  * Needs a local viewer and network access to gibs.earthdata.nasa.gov:
  *   npm --prefix apps/viewer run dev -- --port 5187
  *   node scripts/test-night-imagery.mjs [viewer URL]
@@ -25,9 +27,9 @@ page.setDefaultTimeout(60_000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (/Shader Error|GL_INVALID|INVALID_OPERATION/.test(m.text())) errors.push(m.text()); });
-const product = 'VIIRS_Black_Marble';
+const product = 'VIIRS_Night_Lights';
 
-/** Mean luminance of the globe on each side of the terminator, from a canvas capture. */
+/** Mean luminance of the globe by day, in twilight (Sun within ~11.5° of the horizon) and by night, from a canvas capture. */
 async function sides(name) {
   const settled = () => page.evaluate(() => {
     const t = window.renderer.getBodyMesh('Earth').terrainManager;
@@ -44,19 +46,24 @@ async function sides(name) {
     const V = body.mesh.position.constructor; // three's Vector3, without importing a second copy
     const sun = r.getBodyMesh('Sun').mesh.getWorldPosition(new V()), centre = body.mesh.getWorldPosition(new V());
     const eye = camera.getWorldPosition(new V()), radius = body.displayRadius * r.scaleFactor; // scene units
-    const sum = { day: 0, night: 0 }, count = { day: 0, night: 0 };
-    for (let y = 0; y < height; y += 8) for (let x = 0; x < width; x += 8) {
+    const sum = { day: 0, twilight: 0, night: 0 }, count = { day: 0, twilight: 0, night: 0 }, nightValues = [];
+    for (let y = 0; y < height; y += 4) for (let x = 0; x < width; x += 4) {
       const dir = new V(x / width * 2 - 1, 1 - y / height * 2, 0.5).unproject(camera).sub(eye).normalize();
       const oc = eye.clone().sub(centre), b = oc.dot(dir), disc = b * b - (oc.lengthSq() - radius * radius);
       if (disc < 0) continue;
       const hit = eye.clone().addScaledVector(dir, -b - Math.sqrt(disc));
       const up = hit.clone().sub(centre).normalize(), toSun = sun.clone().sub(hit).normalize();
       const s = up.dot(toSun);
-      if (Math.abs(s) < 0.2) continue; // leave out the twilight band
-      const i = (y * width + x) * 4, side = s > 0 ? 'day' : 'night';
-      sum[side] += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255; count[side]++;
+      const i = (y * width + x) * 4, side = Math.abs(s) < 0.2 ? 'twilight' : s > 0 ? 'day' : 'night';
+      const luminance = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      sum[side] += luminance; count[side]++;
+      if (side === 'night') nightValues.push(luminance);
     }
-    return { day: sum.day / count.day, night: sum.night / count.night, samples: count };
+    nightValues.sort((a, b) => a - b);
+    return { day: sum.day / count.day, twilight: sum.twilight / count.twilight, night: sum.night / count.night,
+      // Lights are sparse points: count them, and use the median to see the unlit night surface is not tinted.
+      nightLit: nightValues.filter(v => v > 0.25).length / nightValues.length,
+      nightMedian: nightValues[nightValues.length >> 1] ?? 0, samples: count };
   }, { data: [...png.data], width: png.width, height: png.height });
 }
 
@@ -73,19 +80,28 @@ try {
   });
   const before = await sides('before');
 
-  // The provider classifies the product; Surface Layers says what it is before it is added.
-  const listed = await page.evaluate(async id => {
-    const { products } = await window.cosmo.discoverImagery('Earth', { kind: 'provider', provider: 'nasa-gibs' }, { query: id });
-    return products.find(p => p.id === id);
-  }, product);
-  assert.equal(listed?.illumination, 'night', 'GIBS Black Marble is classified as emitted light');
+  // The provider classifies only the lights-only product; Surface Layers says what it is before it is added.
+  const classified = await page.evaluate(async () => {
+    const found = {};
+    for (const id of ['VIIRS_Night_Lights', 'VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) {
+      const { products } = await window.cosmo.discoverImagery('Earth', { kind: 'provider', provider: 'nasa-gibs' }, { query: id });
+      found[id] = products.find(p => p.id === id);
+    }
+    return found;
+  });
+  const listed = classified[product];
+  assert.equal(listed?.illumination, 'night', 'GIBS Night Lights is classified as emitted light');
+  for (const id of ['VIIRS_Black_Marble', 'VIIRS_CityLights_2012']) {
+    assert.ok(classified[id], `${id} is still offered`);
+    assert.notEqual(classified[id].illumination, 'night', `${id} draws background geography and stays ordinary imagery`);
+  }
   await page.getByRole('button', { name: 'Surface layers', exact: true }).click();
   await page.getByText('Imagery', { exact: true }).click();
   await page.getByRole('button', { name: 'Add imagery', exact: true }).click();
   const dialog = page.locator('section[aria-label="Browse imagery for Earth"]:visible');
   await dialog.getByLabel('Source', { exact: true }).click();
   await page.locator('[data-slot="select-item"]').filter({ hasText: /NASA GIBS/ }).click();
-  await dialog.getByLabel('Search layers').fill(product);
+  await dialog.getByLabel('Search layers').fill('city lights');
   const row = dialog.locator('.product-row').filter({ hasText: listed.title }).first();
   await row.filter({ hasText: 'Night lights' }).waitFor();
   await row.click();
@@ -100,9 +116,11 @@ try {
   const after = await sides('after');
 
   console.log(JSON.stringify({ before, after, layer: { id: layer.id, date: layer.time.date } }));
-  assert.ok(after.night > before.night * 1.5 + 0.01, `the night side brightens with city lights: ${before.night} → ${after.night}`);
+  assert.ok(after.nightLit > before.nightLit + 0.0005, `city lights appear on the night side: ${before.nightLit} → ${after.nightLit} of samples`);
+  assert.ok(Math.abs(after.nightMedian - before.nightMedian) < 0.01, `the unlit night surface is not tinted: ${before.nightMedian} → ${after.nightMedian}`);
   assert.ok(Math.abs(after.day - before.day) < 0.02 + 0.05 * before.day, `the day side is unchanged: ${before.day} → ${after.day}`);
-  console.log(`Earth: GIBS Black Marble added through Surface Layers as night lights over catalog imagery`);
+  assert.ok(after.twilight >= before.twilight - 0.01, `twilight is not dimmed: ${before.twilight} → ${after.twilight}`);
+  console.log(`Earth: GIBS Night Lights added through Surface Layers as night lights over catalog imagery`);
 
   // A reference globe with no imagery of its own (#413): the runtime layer is drawn over the body's own surface.
   await page.goto(`${base}/?test=1&catalog=test-catalogs/base/solarsys`, { waitUntil: 'domcontentloaded' });
@@ -120,7 +138,8 @@ try {
   const globeAfter = await sides('globe-after');
   console.log(JSON.stringify({ globeBefore, globeAfter }));
   assert.ok(globeBefore.samples.night > 50 && globeBefore.samples.day > 50, 'the reference globe view spans the terminator');
-  assert.ok(globeAfter.night > globeBefore.night * 1.5 + 0.01, `the reference globe's night side brightens: ${globeBefore.night} → ${globeAfter.night}`);
+  assert.ok(globeAfter.nightLit > globeBefore.nightLit + 0.0005, `city lights appear on the reference globe's night side: ${globeBefore.nightLit} → ${globeAfter.nightLit}`);
+  assert.ok(Math.abs(globeAfter.nightMedian - globeBefore.nightMedian) < 0.01, `the reference globe's unlit night surface is not tinted: ${globeBefore.nightMedian} → ${globeAfter.nightMedian}`);
   assert.ok(Math.abs(globeAfter.day - globeBefore.day) < 0.02 + 0.05 * globeBefore.day, `the reference globe's day side is unchanged: ${globeBefore.day} → ${globeAfter.day}`);
   assert.deepEqual(errors, [], 'no page or shader errors');
   console.log(`Earth reference globe: runtime night lights over its own surface; screenshots in ${output}`);

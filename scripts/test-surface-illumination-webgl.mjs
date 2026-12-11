@@ -367,7 +367,7 @@ try {
       const base = nightStack({ layers: [], elevation: -20, mode });
       c[mode] = {
         base,
-        // An opaque black emission pixel (Black Marble where nothing glows) adds nothing and erases nothing.
+        // An opaque black emission pixel (an opaque tile where nothing glows) adds nothing and erases nothing.
         black: sub(nightStack({ layers: [{ color: [0, 0, 0], asIs: NIGHT }], elevation: -20, mode }), base),
         // Translucent emission: by coverage (texture alpha) and by layer opacity.
         halfAlpha: sub(nightStack({ layers: [lights({ alpha: 0.5 })], elevation: -20, mode }), base),

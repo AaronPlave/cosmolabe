@@ -20,7 +20,7 @@ const imageFormats = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const earthCrs = /^(?:EPSG:|urn:ogc:def:crs:EPSG:(?:[^:]*:)?|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]+\/)(?:4326|3857)$|^(?:urn:ogc:def:crs:OGC:[^:]+:|https?:\/\/www\.opengis\.net\/def\/crs\/OGC\/[^/]+\/)?CRS:?84$/i;
 const gridIdentifier = /^[\w.:-]+$/;
 const crsIdentifier = /^(?:[\w.:-]+|https?:\/\/[\w.-]+\/[\w./:-]+)$/;
-// A day, a daily run, or a one-day interval of any period (a dated composite such as GIBS Black Marble).
+// A day, a daily run, or a one-day interval of any period (a dated composite such as GIBS Night Lights).
 const daily = /^(\d{4}-\d{2}-\d{2})(?:\/(?:\d{4}-\d{2}-\d{2}\/P1D|\1\/P[0-9YMWD]+))?$/;
 const clampText = (v?: string | null) => v?.trim().slice(0, 512) || null;
 const elements = (el: Element, name: string) => Array.from(el.children).filter(child => child.localName === name);

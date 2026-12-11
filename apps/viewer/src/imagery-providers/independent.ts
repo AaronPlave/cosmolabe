@@ -8,16 +8,20 @@ const CTX_CREDIT = 'NASA/JPL/MSSS/Caltech Murray Lab/Esri';
 const CTX_COVERAGE: ImageryBounds = [-180, -88, 180, 88];
 
 /**
- * GIBS night-light composites: VIIRS Day/Night Band radiance at night, which is
- * light the surface emits (city lights, fires, gas flares), not reflected
- * sunlight. Listed by exact identifier, checked against the EPSG:4326
- * capabilities on 2026-12-09: `VIIRS_Black_Marble` (opaque 2012/2016
- * composite, near-black where nothing emits), `VIIRS_Night_Lights` (the same
- * years' lights on transparency) and `VIIRS_CityLights_2012`. Other products
- * named for the night (thermal, soil moisture, raw Day/Night Band swaths with
- * moonlight and clouds) are not emission maps and keep the default.
+ * GIBS products whose pixels are light the surface emits (city lights, fires,
+ * gas flares) and nothing else, so they can be added as night-side emission.
+ * Listed by exact identifier, checked against the EPSG:4326 capabilities on
+ * 2026-12-11: `VIIRS_Night_Lights`, the VIIRS Day/Night Band lights of 2012
+ * and 2016 on transparency (500m grid, PNG). `VIIRS_Black_Marble` and
+ * `VIIRS_CityLights_2012` composite the same lights over background geography
+ * (land, snow, ocean), which added as light would tint the whole night side,
+ * so they stay ordinary imagery. Other products named for the night (thermal,
+ * soil moisture, raw Day/Night Band swaths with moonlight and clouds) are not
+ * emission maps either and keep the default.
  */
-export const GIBS_NIGHT_EMISSION = new Set(['VIIRS_Black_Marble', 'VIIRS_Night_Lights', 'VIIRS_CityLights_2012']);
+export const GIBS_NIGHT_EMISSION = new Set(['VIIRS_Night_Lights']);
+/** GIBS titles the lights-only product "Night Lights": find it by its common name too. */
+const GIBS_QUERY_ALIASES: Record<string, string> = { 'city lights': 'night lights' };
 
 function gibsProduct(product: ImageryProduct) {
   const time = product.time?.defaultDate ?? product.time?.end;
@@ -41,7 +45,7 @@ export function createGibsImageryProvider(): ImageryProvider<AbortSignal> {
     supportsBody: body => body.toLowerCase() === 'earth',
     async search({ body, query, offset, limit, refresh }, { discoverWmts }) {
       if (body.toLowerCase() !== 'earth') return [];
-      const page = await discoverWmts(source, { query, offset, limit: Math.min(40, limit), refresh });
+      const page = await discoverWmts(source, { query: GIBS_QUERY_ALIASES[query] ?? query, offset, limit: Math.min(40, limit), refresh });
       return { ...page, total: page.total ?? undefined, products: page.products.map(gibsProduct) };
     },
     async resolve({ body, product, choice, time }, { discoverWmts }) {
