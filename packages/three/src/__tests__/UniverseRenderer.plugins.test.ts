@@ -91,4 +91,25 @@ describe('UniverseRenderer surface tile holdouts', () => {
     run(new THREE.Vector3(1, 2, 3));
     expect(renderer.render).not.toHaveBeenCalled();
   });
+
+  it('ignores lights and empty objects, which enable every layer', () => {
+    const { scene, renderer, run } = holdoutHarness();
+    // The renderer's own lights are lit on every layer, as here.
+    const ambient = new THREE.AmbientLight();
+    const sun = new THREE.DirectionalLight();
+    const group = new THREE.Group();
+    for (const object of [ambient, sun, group]) {
+      object.layers.enableAll();
+      scene.add(object);
+    }
+    run(new THREE.Vector3(1, 2, 3));
+    expect(renderer.render).not.toHaveBeenCalled();
+
+    // A real link alongside them still gets its holdout.
+    const link = new THREE.Line();
+    link.layers.enable(SURFACE_TILE_HOLDOUT_LAYER);
+    scene.add(link);
+    run(new THREE.Vector3(1, 2, 3));
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+  });
 });

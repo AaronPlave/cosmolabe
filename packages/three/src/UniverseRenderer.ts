@@ -4480,17 +4480,33 @@ export class UniverseRenderer {
    * disposer that throws is reported; the others, and the rest of teardown,
    * still run.
    */
+  private disposePlugins(): void {
+    for (const plugin of this.plugins.splice(0)) {
+      this.universe.unuse(plugin);
+      try {
+        plugin.dispose?.();
+      } catch (error) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose:`, error);
+      }
+    }
+  }
+
   /**
    * Write the depth of main-scene objects on SURFACE_TILE_HOLDOUT_LAYER into the
    * surface tile pass, so tiles behind them do not paint over what Pass 1 drew.
    * The camera returns to its real position for this render: view-space depth,
    * and so the depth written, is the same as in the camera-relative tile render,
-   * which uses the same near/far.
+   * which uses the same near/far. Only depth is written: a translucent holdout
+   * keeps the pixel Pass 1 already blended, and is not recomposited against the
+   * tiles drawn behind it.
+   *
+   * Only drawable geometry counts. Lights have every layer enabled, so counting
+   * any object on the layer would run this pass in every scene with tiles.
    */
   private renderSurfaceTileHoldouts(cameraPosition: THREE.Vector3): void {
     let any = false;
     this.scene.traverseVisible(object => {
-      if (!any && object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) any = true;
+      if (!any && isHoldoutGeometry(object)) any = true;
     });
     if (!any) return;
     const savedMask = this.camera.layers.mask;
@@ -4507,17 +4523,6 @@ export class UniverseRenderer {
       this.camera.layers.mask = savedMask;
       this.camera.position.copy(tilePassPosition);
       this.camera.updateMatrixWorld(true);
-    }
-  }
-
-  private disposePlugins(): void {
-    for (const plugin of this.plugins.splice(0)) {
-      this.universe.unuse(plugin);
-      try {
-        plugin.dispose?.();
-      } catch (error) {
-        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose:`, error);
-      }
     }
   }
 
@@ -6139,4 +6144,11 @@ function plotColor(c: string | number[] | undefined): number | undefined {
     return (ch(c[0]!) << 16) | (ch(c[1]!) << 8) | ch(c[2]!);
   }
   return undefined;
+}
+
+/** Drawable geometry on the holdout layer; lights and groups enable every layer. */
+function isHoldoutGeometry(object: THREE.Object3D): boolean {
+  if (!object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) return false;
+  const o = object as Partial<THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite>;
+  return o.isMesh === true || o.isLine === true || o.isPoints === true || o.isSprite === true;
 }
