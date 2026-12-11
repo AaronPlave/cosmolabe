@@ -31,7 +31,10 @@ const snapshot = () => page.evaluate(() => {
     bus: { visible: bus.isModelVisible, attitude: bus.attitudeAvailable },
     samplerVisible: !!bus.modelContainer.children.find(entry =>
       entry.visible && entry.getObjectByName('TAGSAM_collector_head')),
-    panels: panelNames.map(name => r.getBodyMesh(name).isModelVisible),
+    panels: panelNames.map(name => {
+      const panel = r.getBodyMesh(name);
+      return panel.visible && panel.isModelVisible;
+    }),
     panelAttitudes: panelNames.map(name => {
       const panel = r.getBodyMesh(name);
       return panel.present && panel.attitudeAvailable ? panel.modelContainer.quaternion.toArray() : null;
@@ -194,9 +197,85 @@ try {
   assert.deepEqual(afterSeek.panelAttitudes, touch.panelAttitudes);
   assert.ok(await waypoint('Capsule separation'));
   const returned = await snapshot();
-  assert.ok(returned.panelAttitudes.every(Boolean));
+  assert.equal(returned.bus.attitude, true);
+  assert.deepEqual(returned.panels, [false, false]);
   assert.ok(await waypoint('First archived outbound state'));
   assert.deepEqual((await snapshot()).panelAttitudes, outbound.panelAttitudes);
+
+  assert.ok(await waypoint('Post-TAG Nightingale flyover'));
+  await page.evaluate(() => {
+    const c = window.cosmo, r = window.renderer;
+    c.setCamera([2, 0, 22], [2, 0, 23], [0, 1, 0]);
+    r.setSensorFrustumMode('off');
+    r.setInstrumentView('OCAMS PolyCam');
+  });
+  const optics = [];
+  for (const mode of ['inset', 'fullscreen', 'main']) {
+    if (mode === 'fullscreen') await page.evaluate(() => {
+      window.renderer.cameraController.setMode('instrument', { sensorName: 'OCAMS PolyCam' });
+    });
+    if (mode === 'main') await page.evaluate(() => {
+      const c = window.cosmo, r = window.renderer, view = r.instrumentView.camera;
+      const eye = view.position.clone();
+      const direction = view.getWorldDirection(eye.clone());
+      const up = view.up.clone();
+      const size = r.renderer.domElement;
+      const verticalFov = 2 * Math.atan(Math.tan(view.fov * Math.PI / 360) *
+        size.clientHeight / Math.min(size.clientHeight, size.clientWidth / view.aspect)) * 180 / Math.PI;
+      r.cameraController.establishView({ position: eye, target: eye.clone().addScaledVector(direction, 3.735 * r.scaleFactor), up },
+        { origin: r.cameraController.originBody });
+      r.setInstrumentView(null);
+      c.setFov(verticalFov);
+    });
+    await page.waitForFunction(mode => {
+      const r = window.renderer, b = r.getBodyMesh('Bennu');
+      const stats = b?.dskRefinementStats, info = r.getInstrumentViewInfo();
+      return stats?.visibleTiles > 0 && stats?.imagery?.maxDisplayedLevel >= 1 &&
+        stats?.shadows?.globalSize >= 1 && (mode === 'main' ||
+          (info?.fresh && info.imageCenterBody === 'Bennu' && r.instrumentView.fullScreen === (mode === 'fullscreen')));
+    }, mode, { timeout: 45_000 });
+    const result = await page.evaluate(mode => {
+      const r = window.renderer, b = r.getBodyMesh('Bennu');
+      const camera = mode === 'main' ? r.camera : r.instrumentView.camera;
+      const direction = camera.getWorldDirection(camera.position.clone());
+      const ray = new r._surfaceRaycaster.constructor(camera.position, direction);
+      const hit = ray.intersectObjects(b.getDskDepthMeshes(), false)[0];
+      return { rangeKm: hit?.distance / r.scaleFactor, stats: b.dskRefinementStats };
+    }, mode);
+    assert.ok(result.rangeKm > 3.72 && result.rangeKm < 3.75, JSON.stringify({ mode, ...result }));
+    optics.push({ mode, ...result });
+  }
+
+  await page.evaluate(() => window.cosmo.setFov(50));
+  assert.ok(await waypoint('First archived outbound state'));
+  const attached = await page.evaluate(() => {
+    const c = window.cosmo, r = window.renderer;
+    const name = 'OSIRIS-REx';
+    const pose = c.getCamera();
+    const state = () => {
+      r.renderFrame();
+      const glyphs = r.getPositionGlyphReadout();
+      const bus = r.getBodyMesh(name);
+      const wings = [...r.bodyMeshes.values()].filter(body => body.body.attached && body.body.parentName === name);
+      return {
+        busModel: bus.visible && bus.isModelVisible,
+        busGlyph: glyphs.some(g => g.name === name),
+        wings: wings.map(wing => wing.visible && wing.isModelVisible),
+        wingGlyphs: glyphs.filter(g => wings.some(wing => wing.body.name === g.name)).length,
+      };
+    };
+    c.setObjectVisible(name, false);
+    const hidden = state();
+    c.setObjectVisible(name, true);
+    const restored = state();
+    c.setCamera([100, 0, 0], [0, 0, 0], [0, 0, 1]);
+    const distant = state();
+    c.setCamera(pose.position, pose.target, pose.up);
+    return { hidden, restored, distant };
+  });
+  assert.deepEqual(attached.hidden, { busModel: false, busGlyph: false, wings: [false, false], wingGlyphs: 0 });
+  assert.deepEqual(attached.restored.wings, [true, true]);
+  assert.deepEqual(attached.distant, { busModel: false, busGlyph: true, wings: [false, false], wingGlyphs: 0 });
 
   await page.evaluate(() => window.cosmo.setTime({ kind: 'calendar', text: '2017-03-01T00:00:00Z' }));
   const cruise = await snapshot();
@@ -209,9 +288,12 @@ try {
     const states = [0.01, 1, 100].map(range => {
       c.setCamera([range, 0, 0], [0, 0, 0], [0, 0, 1]);
       r.renderFrame();
-      const marker = r.getPositionGlyphReadout().find(glyph => glyph.name === bus.body.name);
+      const glyphs = r.getPositionGlyphReadout();
+      const marker = glyphs.find(glyph => glyph.name === bus.body.name);
+      const wingDrawn = [...r.bodyMeshes.values()].filter(b => b.body.attached && b.body.parentName === bus.body.name)
+        .some(b => (b.visible && b.isModelVisible) || glyphs.some(g => g.name === b.body.name));
       return { range, reason: bus.attitudeUnavailableReason, sphere: bus.mesh.visible,
-        model: bus.isModelVisible, weight: marker?.glyphWeight, footprint: marker?.footprintPx };
+        model: bus.isModelVisible, wingDrawn, weight: marker?.glyphWeight, footprint: marker?.footprintPx };
     });
     r.setPositionGlyphsEnabled(true);
     return states;
@@ -220,6 +302,7 @@ try {
     assert.equal(zoom.reason, 'coverage');
     assert.equal(zoom.sphere, false);
     assert.equal(zoom.model, false);
+    assert.equal(zoom.wingDrawn, false);
     assert.equal(zoom.weight, 1);
     assert.ok(zoom.footprint > 0, JSON.stringify(zoom));
   }
@@ -230,6 +313,11 @@ try {
   assert.equal(preTag.samplerVisible, false);
   assert.ok(await waypoint('Bennu rendezvous'));
   assert.equal((await snapshot()).tracked, 'Bennu');
+  for (const time of ['2016-09-16T15:03:49Z', '2018-10-26T02:17:38Z', '2019-03-17T23:06:50Z',
+    '2020-10-24T11:17:21Z', '2021-05-15T13:29:34Z', '2023-09-14T10:08:59Z']) {
+    await page.evaluate(time => window.cosmo.setTime({ kind: 'calendar', text: time }), time);
+    assert.ok((await snapshot()).bus.attitude, time);
+  }
   assert.ok(await waypoint('Nightingale · site context'));
   assert.ok(await waypoint('TAG · Checkpoint'));
   assert.equal((await snapshot()).bus.attitude, true);
@@ -294,7 +382,7 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(failedAssets, []);
-  console.log(JSON.stringify({ coldReadyMs, texturedReadyMs, trajectoryCacheMs, terrain, instrument, interactive, switches, ...profile }, null, 2));
+  console.log(JSON.stringify({ coldReadyMs, texturedReadyMs, trajectoryCacheMs, terrain, instrument, interactive, optics, switches, ...profile }, null, 2));
 } finally {
   await browser.close();
 }

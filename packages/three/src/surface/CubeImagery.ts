@@ -213,6 +213,8 @@ export interface BlockSelectionInput {
   cameraKm: Vec3;
   /** Angle subtended by one screen pixel at the view centre, radians. */
   pixelAngleRad: number;
+  /** Smallest visible ground footprint across active views, in km per pixel. */
+  pixelFootprintAt?: (address: ImageryAddress) => number;
   maxScreenTexelError: number;
   tileSize: number;
   availability: CubeImageryAvailability;
@@ -298,7 +300,10 @@ export function selectImageryBlocks(input: BlockSelectionInput): ImageryBlock[] 
     const { u0, v0, size } = imageryTileRect(block);
     // Nearest point of the square to the face centre carries its largest texel.
     const uc = Math.min(Math.max(0, u0), u0 + size), vc = Math.min(Math.max(0, v0), v0 + size);
-    const desiredLevel = Math.min(availability.maxLevel, imageryLevelFor(texelGroundSizeKm(0, uc, vc, input.radiusRangeKm[1], input.tileSize), distance, input.pixelAngleRad, input.maxScreenTexelError));
+    const footprint = input.pixelFootprintAt?.(block);
+    const texel = texelGroundSizeKm(0, uc, vc, input.radiusRangeKm[1], input.tileSize);
+    const desiredLevel = Math.min(availability.maxLevel, imageryLevelFor(texel, footprint ?? distance,
+      footprint === undefined ? input.pixelAngleRad : 1, input.maxScreenTexelError));
     const inView = input.inView ? input.inView(sphere.centre, sphere.radius, block) : true;
     if (inView && desiredLevel > block.level && count + 3 <= input.maxBlocks && availability.hasAnyChild(block)) {
       for (let i = 0; i < 4; i++) queue.push({ face: block.face, level: block.level + 1, x: 2 * block.x + (i & 1), y: 2 * block.y + (i >> 1) });

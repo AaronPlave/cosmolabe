@@ -115,7 +115,7 @@
         <span title="No exposure in the loaded records at this time">Between recorded exposures</span>
       {/if}
       {#if info.fresh && (info.pointing === 'spice' || info.pointing === 'attitude')}
-        <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody ?? 'No surface hit'}</span>
+        <span title="Physical surface intercepted at the center of the rendered instrument frame">Image center · {info.imageCenterBody ?? (info.imageCenterSurfaceUnavailable ? 'Surface geometry unavailable' : 'No surface hit')}</span>
       {/if}
       {#if info.target && info.pointing === 'target'}
         <span title="Catalog target used for approximate pointing">Configured · {info.target}</span>

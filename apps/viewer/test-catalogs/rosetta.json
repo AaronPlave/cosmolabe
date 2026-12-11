@@ -178,6 +178,7 @@
       "items": [
         {
           "name": "Rosetta +Y solar array",
+          "attached": true,
           "class": "spacecraft",
           "naifId": -226010,
           "trajectoryFrame": "J2000",
@@ -189,6 +190,7 @@
         },
         {
           "name": "Rosetta -Y solar array",
+          "attached": true,
           "class": "spacecraft",
           "naifId": -226020,
           "trajectoryFrame": "J2000",
@@ -200,6 +202,7 @@
         },
         {
           "name": "Rosetta high-gain antenna",
+          "attached": true,
           "class": "spacecraft",
           "naifId": -226070,
           "trajectoryFrame": "J2000",

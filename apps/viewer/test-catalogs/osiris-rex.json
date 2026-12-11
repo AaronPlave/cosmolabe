@@ -1,6 +1,6 @@
 {
   "name": "OSIRIS-REx at Bennu",
-  "description": "Follow NASA’s sample-return mission from outbound cruise to Bennu, TAG and Earth return. Based on the NAIF PDS4 archive, with selected reconstructed attitudes and calibrated OCAMS exposures.",
+  "description": "Follow NASA’s sample-return mission from outbound cruise to Bennu, TAG and Earth return. Based on the NAIF PDS4 archive, with compact reconstructed display pointing and calibrated OCAMS exposures.",
   "version": "1.0",
   "require": [
     "base/earth-system.json",
@@ -18,6 +18,7 @@
     "kernels/osiris-rex/src_230924_230924_231027_edlp_v1.bsp.gz",
     "kernels/osiris-rex/osiris-rex-viewer.bsp.gz",
     "kernels/osiris-rex/osiris-rex-viewer.bc.gz",
+    "kernels/osiris-rex/osiris-rex-display.bc.gz",
     "kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz"
   ],
   "defaultTime": "2020-10-20T21:49:49.421Z",
@@ -146,12 +147,12 @@
       "time": "2020-10-20T21:49:49.421Z",
       "from": {
         "kind": "vector",
-        "frame": "ORX_SPACECRAFT",
+        "frame": "ORX_DISPLAY_BUS",
         "vector": [0.2, 1, -0.45]
       },
       "up": {
         "kind": "axis",
-        "frame": "ORX_SPACECRAFT",
+        "frame": "ORX_DISPLAY_BUS",
         "axis": "-z"
       }
     },
@@ -293,7 +294,7 @@
       "center": "Sun",
       "startTime": "2016-09-09T07:00:00Z",
       "endTime": "2023-09-24T18:00:00Z",
-      "description": "Archived navigation solutions with separate trails at orbit-determination boundaries. Solution changes can move the marker abruptly. The spacecraft becomes a position marker during pointing gaps. The TAG sequence shows an illustrative deployed TAGSAM based on the nominal engineering pose. Solar wings use reconstructed articulation during TAG and NASA VTAD’s illustrative wing poses at other epochs with spacecraft attitude.",
+      "description": "Archived navigation solutions with separate trails at orbit-determination boundaries. Solution changes can move the marker abruptly. Display attitude uses an adaptive approximation of reconstructed spacecraft pointing. Optical pointing uses a separate kernel. The spacecraft becomes a position marker when display attitude is unavailable. The TAG sequence shows an illustrative deployed TAGSAM based on the nominal engineering pose. Solar wings use reconstructed articulation during TAG and NASA VTAD’s illustrative wing poses at other epochs with spacecraft attitude.",
       "trajectoryFrame": "J2000",
       "arcs": [
         {
@@ -998,52 +999,120 @@
       ],
       "rotationModel": {
         "type": "Spice",
-        "bodyFrame": "ORX_SPACECRAFT",
+        "bodyFrame": "ORX_DISPLAY_BUS",
         "inertialFrame": "J2000",
         "coverage": [
           {
-            "start": "2016-09-09T06:55:00Z",
-            "end": "2016-09-09T07:30:00Z"
+            "start": 526650770.47816974,
+            "end": 526651531.2069696
           },
           {
-            "start": "2017-09-22T16:40:00Z",
-            "end": "2017-09-22T17:20:00Z"
+            "start": 526651592.4083797,
+            "end": 526706030.003452
           },
           {
-            "start": "2018-12-03T16:45:00Z",
-            "end": "2018-12-03T17:30:00Z"
+            "start": 526707026.0336319,
+            "end": 526711694.17456126
           },
           {
-            "start": "2019-03-01T11:30:00Z",
-            "end": "2019-03-01T12:30:00Z"
+            "start": 526711808.17796123,
+            "end": 526733744.8237282
           },
           {
-            "start": "2019-08-12T11:30:00Z",
-            "end": "2019-08-12T12:30:00Z"
+            "start": 526733978.8304482,
+            "end": 526764595.31416327
           },
           {
-            "start": "2019-12-12T11:30:00Z",
-            "end": "2019-12-12T12:30:00Z"
+            "start": 526764717.3175967,
+            "end": 526765533.34046406
           },
           {
-            "start": "2020-03-03T00:00:00Z",
-            "end": "2020-03-04T00:00:00Z"
+            "start": 526765758.34677255,
+            "end": 526765869.34987116
           },
           {
-            "start": "2020-10-20T00:00:00Z",
-            "end": "2020-10-21T00:00:00Z"
+            "start": 526765986.35318244,
+            "end": 526796470.2003517
           },
           {
-            "start": "2021-04-07T00:00:00Z",
-            "end": "2021-04-08T00:00:00Z"
+            "start": 526796591.2037847,
+            "end": 526817769.7872692
           },
           {
-            "start": "2021-05-10T20:00:00Z",
-            "end": "2021-05-10T21:00:00Z"
+            "start": 526817886.7904504,
+            "end": 526851605.7160265
           },
           {
-            "start": "2023-09-24T10:30:00Z",
-            "end": "2023-09-24T15:00:00Z"
+            "start": 526851838.7223785,
+            "end": 526852268.7341469
+          },
+          {
+            "start": 526852385.7373981,
+            "end": 526879867.49098283
+          },
+          {
+            "start": 526879989.4944163,
+            "end": 526910467.3310232
+          },
+          {
+            "start": 526910584.3341844,
+            "end": 526937883.68363947
+          },
+          {
+            "start": 526938183.6920008,
+            "end": 526965064.42944247
+          },
+          {
+            "start": 526965178.43255246,
+            "end": 527516168.8270743
+          },
+          {
+            "start": 558359173.2629688,
+            "end": 560175365.7636824
+          },
+          {
+            "start": 586784770.7543559,
+            "end": 587391369.0797104
+          },
+          {
+            "start": 591623170.148977,
+            "end": 599487368.8910393
+          },
+          {
+            "start": 604323970.9862887,
+            "end": 606744968.9220284
+          },
+          {
+            "start": 618839169.9791098,
+            "end": 620655337.118187
+          },
+          {
+            "start": 629120769.4559994,
+            "end": 629727368.940455
+          },
+          {
+            "start": 636378370.6842985,
+            "end": 637589769.8874713
+          },
+          {
+            "start": 655731970.0882365,
+            "end": 657548169.116345
+          },
+          {
+            "start": 670851970.5436727,
+            "end": 671458569.8074139
+          },
+          {
+            "start": 673271169.9743824,
+            "end": 675087369.5361993
+          },
+          {
+            "start": 704115970.5376081,
+            "end": 704722570.0150442
+          },
+          {
+            "start": 747056770.8542395,
+            "end": 748872969.5674216
           }
         ]
       },
@@ -1091,6 +1160,7 @@
       "items": [
         {
           "name": "OSIRIS-REx +Y solar array",
+          "attached": true,
           "class": "spacecraft",
           "trajectoryFrame": {
             "type": "BodyFixed",
@@ -1154,6 +1224,7 @@
         },
         {
           "name": "OSIRIS-REx −Y solar array",
+          "attached": true,
           "class": "spacecraft",
           "trajectoryFrame": {
             "type": "BodyFixed",

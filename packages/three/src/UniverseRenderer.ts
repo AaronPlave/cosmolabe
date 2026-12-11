@@ -456,6 +456,7 @@ export class UniverseRenderer {
   private static readonly _hoverPickIntervalMs = 33;
   private instrumentView: InstrumentView | null = null;
   private instrumentImageCenterBody: string | null = null;
+  private instrumentImageCenterUnavailable = false;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentObservedUnavailable: string | null = null;
@@ -483,7 +484,7 @@ export class UniverseRenderer {
   /** BVH line of sight for overlays (`projectGeographicPositions` with `occlusion`). */
   private readonly overlayOcclusion = new ContourOcclusion();
   private readonly entityOcclusion = new EntityOcclusion(body => this.drawnSurfaceMeshes(body));
-  private readonly dskFrustum = new THREE.Frustum();
+  private readonly dskFrusta = [new THREE.Frustum(), new THREE.Frustum()];
   private readonly dskViewProjection = new THREE.Matrix4();
   private readonly dskBounds = new THREE.Sphere();
   private readonly _pinOcclusion = {
@@ -1063,7 +1064,11 @@ export class UniverseRenderer {
       const glyphActive = glyphReplacesPlaceholder(
         this._positionGlyphsEnabled, wantsPointMarker(bm, this._customVisuals.has(bm.body.name)), screenPixels);
 
-      if (bm.isPoint) {
+      if (bm.body.attached) {
+        // Components use their parent model’s resolution, without a placeholder.
+        bm.mesh.visible = false;
+        bm.setModelVisible(bm.attitudeAvailable);
+      } else if (bm.isPoint) {
         // Nothing physical to draw at any distance; the glyph is the whole representation.
         bm.mesh.visible = false;
       } else if (needsAttitudeGlyph(bm)) {
@@ -1118,6 +1123,21 @@ export class UniverseRenderer {
           screenPixels, dist, halfFovTan, canvasHeight, displayRadius: bm.displayRadius, scaleFactor: this.scaleFactor,
         }));
       }
+    }
+
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.body.attached || !bm.present) continue;
+      let parentName = bm.body.parentName;
+      let opacity = 1;
+      for (let depth = 0; parentName && depth < 64; depth++) {
+        const parent = this.bodyMeshes.get(parentName);
+        if (!parent?.visible || !parent.attitudeAvailable || !parent.isModelVisible) break;
+        if (!parent.body.attached) opacity = parent.modelOpacity;
+        parentName = parent.body.attached ? parent.body.parentName : undefined;
+      }
+      bm.present = !!bm.body.parentName && !parentName && bm.attitudeAvailable && bm.hasModel && opacity > 0;
+      bm.setModelVisible(bm.present);
+      if (bm.present) bm.setModelOpacity(opacity);
     }
 
     this._occultationGeometry?.update(et);
@@ -1231,6 +1251,8 @@ export class UniverseRenderer {
         console.error(`[Cosmolabe] Trail update error for ${tl.body.name}:`, err);
       }
     }
+
+    this.syncInstrumentMode();
 
     // Update sensor frustums (origin-relative, same as body meshes)
     const originRelResolver = (name: string, t: number): [number, number, number] => {
@@ -1372,7 +1394,15 @@ export class UniverseRenderer {
     // all three are current-frame values (camera is not in the scene graph, so
     // we must explicitly update its world matrix).
     this.camera.updateMatrixWorld();
-    let dskFrustumReady = false;
+    const instrument = this.prepareInstrumentFeed(et, spiceInst, originRelResolver);
+    const dskViews: import('./DskVisualTiles.js').DskView[] = [];
+    if (!instrument?.fullScreen || instrument.pointing === 'unavailable' || instrument.pointing === 'none') {
+      dskViews.push({ camera: this.camera, height: canvasHeight * this.renderer.getPixelRatio(), target: this.cameraController.controls.target });
+    }
+    if (instrument && instrument.pointing !== 'unavailable' && instrument.pointing !== 'none') {
+      dskViews.push({ camera: instrument.camera, height: instrument.imageHeight * this.renderer.getPixelRatio() });
+    }
+    let dskFrustaReady = false;
     let dskCameraMoved = false;
     let dormantDsk: { body: BodyMesh; since: number } | null = null;
     // Streaming can expose a coarse triangle above the previous selection.
@@ -1385,18 +1415,23 @@ export class UniverseRenderer {
         const realSceneRadius = bm.displayRadius * this.scaleFactor;
         const screenPx = dist > 0 ? (realSceneRadius / dist) * canvasHeight / (2 * halfFovTan) : 1000;
         if (bm.hasViewDependentDsk) {
-          if (!dskFrustumReady) {
-            this.dskFrustum.setFromProjectionMatrix(this.dskViewProjection.multiplyMatrices(
-              this.camera.projectionMatrix, this.camera.matrixWorldInverse,
+          if (!dskFrustaReady) {
+            dskViews.forEach(({ camera }, i) => this.dskFrusta[i].setFromProjectionMatrix(
+              this.dskViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
             ));
-            dskFrustumReady = true;
+            dskFrustaReady = true;
           }
           this.dskBounds.center.copy(bm.position);
-          this.dskBounds.radius = realSceneRadius;
-          const inView = bm.visible && bm.attitudeAvailable && this.dskFrustum.intersectsSphere(this.dskBounds);
-          bm.updateDeferredDsk(inView, screenPx);
-          bm.updateDskRefinement(this.camera, this.renderer, inView, screenPx, this.bodyMeshes.get('Sun')?.position,
-            this.cameraController.controls.target, this.universe);
+          this.dskBounds.radius = bm.dskNavigationLimitKm * this.scaleFactor;
+          const visibleViews = bm.visible && bm.attitudeAvailable
+            ? dskViews.filter((_view, i) => this.dskFrusta[i].intersectsSphere(this.dskBounds))
+            : [];
+          const dskScreenPx = Math.max(0, ...visibleViews.map(({ camera, height }) =>
+            realSceneRadius * height * camera.projectionMatrix.elements[5] /
+            (2 * Math.max(1e-15, bm.position.distanceTo(camera.position)))));
+          bm.updateDeferredDsk(visibleViews.length > 0, dskScreenPx);
+          bm.updateDskRefinement(visibleViews, this.camera, this.renderer, dskScreenPx,
+            this.bodyMeshes.get('Sun')?.position, this.universe);
           if (this.cameraController.guardRefinedDsk(bm)) dskCameraMoved = true;
           // Keep one bounded dormant visual working set across orbit changes.
           // Physical DSKs have their own lifetime and do not pin the page pool.
@@ -1543,10 +1578,7 @@ export class UniverseRenderer {
     // A windowed instrument feed renders before the main passes: Pass 1 clears
     // the whole buffer, so the pixels it borrowed under its window never reach
     // a screenshot, a video frame or the screen (#192).
-    this.syncInstrumentMode();
-    if (this.instrumentView?.active && !this.instrumentView.fullScreen) {
-      this.renderInstrumentFeed(et, spiceInst, originRelResolver);
-    }
+    if (instrument && !instrument.fullScreen) this.renderInstrumentFeed(et, instrument);
 
     // --- Multi-pass rendering ---
     this.surfaceRasters.begin();
@@ -1771,7 +1803,7 @@ export class UniverseRenderer {
     }
 
     // Full-canvas Instrument camera mode draws over the finished main frame.
-    if (this.instrumentView?.fullScreen) this.renderInstrumentFeed(et, spiceInst, originRelResolver);
+    if (instrument?.fullScreen) this.renderInstrumentFeed(et, instrument);
 
     // Event glyphs are atomic annotations: fade the entire sprite from its
     // anchor's visibility after the camera has moved this frame. Trajectory
@@ -1859,29 +1891,40 @@ export class UniverseRenderer {
     if (this.instrumentView) this.instrumentView.fullScreen = isInstrumentMode;
   }
 
-  private renderInstrumentFeed(
+  private prepareInstrumentFeed(
     et: number,
     spiceInst: Universe['spiceInstance'],
     originRelResolver: (name: string, t: number) => [number, number, number],
-  ): void {
+  ): InstrumentView | null {
     const iv = this.instrumentView;
-    if (!iv?.measure(this.renderer.domElement)) return;
+    if (!iv?.measure(this.renderer.domElement)) return null;
     try {
       const sf = this.sensorFrustums.get(iv.sensorName!);
-      if (!sf) return;
+      if (!sf) return null;
       const targetBody = sf.targetName ? this.universe.getBody(sf.targetName) : undefined;
       const pointing = sensorPointing(this.universe, sf, et, spiceInst);
       const unavailable = pointing.unavailable ?? (sf.present ? null : `${sf.body.name} or its spacecraft has no state or attitude at this time.`);
-      if (unavailable) {
-        iv.markUnavailable(unavailable);
+      if (unavailable) iv.markUnavailable(unavailable);
+      else iv.update(et, this.scaleFactor, originRelResolver, targetBody, pointing.rotation, pointing.from === 'attitude' ? 'attitude' : 'spice');
+      return iv;
+    } catch (err) {
+      this.instrumentRenderError = 'Instrument camera could not be positioned.';
+      console.warn('[Cosmolabe] Instrument view pose error:', err);
+      return null;
+    }
+  }
+
+  private renderInstrumentFeed(et: number, iv: InstrumentView): void {
+    try {
+      if (iv.pointing === 'unavailable') {
         this.instrumentImageCenterBody = null;
+        this.instrumentImageCenterUnavailable = false;
         this.instrumentObservedEt = et;
         this.instrumentObservedPointing = iv.pointing;
         this.instrumentObservedUnavailable = iv.unavailableReason;
         this.instrumentRenderError = null;
         return;
       }
-      iv.update(et, this.scaleFactor, originRelResolver, targetBody, pointing.rotation, pointing.from === 'attitude' ? 'attitude' : 'spice');
       // The terrain draw cull is the main camera's.
       for (const bm of this.bodyMeshes.values()) bm.showCulledTerrainTiles();
       // The instrument has its own observer position and may be inside a
@@ -1892,14 +1935,16 @@ export class UniverseRenderer {
         // A failed feed must also restore the main camera's terrain cull.
         if (!iv.fullScreen) for (const bm of this.bodyMeshes.values()) bm.recullTerrainTiles();
       }
-      this.instrumentImageCenterBody = iv.pointing !== 'none'
-        ? this._sensorClipping?.imageCenterBody(
+      const center = iv.pointing !== 'none'
+        ? this._sensorClipping.imageCenter(
           iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
           iv.camera.getWorldDirection(new THREE.Vector3()).toArray(),
-          sf.body.name,
+          iv.sensorName!,
           iv.camera.far / this.scaleFactor,
         ) ?? null
         : null;
+      this.instrumentImageCenterBody = center?.hit?.candidateId ?? null;
+      this.instrumentImageCenterUnavailable = center?.unavailable ?? false;
       // Publish only after a successful draw. The clock has an independent RAF:
       // a later clock tick makes this receipt stale, not physically unpointable.
       this.instrumentObservedEt = et;
@@ -1917,8 +1962,10 @@ export class UniverseRenderer {
     try {
       const brightness = this.updateAtmospheres(this.instrumentView.camera);
       this.starField?.setSkyBrightness(brightness);
+      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(this.instrumentView.camera);
       this.instrumentView.render(this.renderer, this.scene);
     } finally {
+      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(this.camera);
       const brightness = this.updateAtmospheres(this.camera, false);
       this.starField?.setSkyBrightness(brightness);
     }
@@ -2681,6 +2728,7 @@ export class UniverseRenderer {
     this.instrumentModeSensor = null;
     this.instrumentObservedEt = null;
     this.instrumentImageCenterBody = null;
+    this.instrumentImageCenterUnavailable = false;
     this.instrumentObservedPointing = 'none';
     this.instrumentObservedUnavailable = null;
     this.instrumentRenderError = null;
@@ -2754,6 +2802,7 @@ export class UniverseRenderer {
   getInstrumentViewInfo(): {
     sensor: string; spacecraft: string | null; target: string | null;
     imageCenterBody: string | null;
+    imageCenterSurfaceUnavailable: boolean;
     /** Sensor coverage, degrees; null when neither the catalog nor an IK gives one. */
     fov: [number, number] | null;
     /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries). */
@@ -2776,6 +2825,7 @@ export class UniverseRenderer {
         : null,
       target: sf?.targetName ?? null,
       imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
+      imageCenterSurfaceUnavailable: this.instrumentImageCenterUnavailable,
       fov: iv.fov,
       viewFov: iv.viewFov,
       observedEt: this.instrumentObservedEt,
@@ -5227,7 +5277,7 @@ export class UniverseRenderer {
   private readonly _trajectoryProbeWarned = new Set<string>();
 
   private shouldShowTrajectory(body: Body): boolean {
-    if (this.options.showTrajectories === false) return false;
+    if (this.options.showTrajectories === false || body.attached) return false;
 
     // Respect catalog's trajectoryPlot.visible setting
     if (body.trajectoryPlot?.visible === false) return false;

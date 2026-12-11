@@ -77,7 +77,16 @@ def main(source):
     pivot = origin(names["Ginbal_Pivot"])
     panel_roots = {}
     nominal_frames = ["KPL/FK", "", "Illustrative solar wings from NASA VTAD Osiris_Rex.glb.",
-                      "These fixed poses preserve the source illustration.", "", r"\begindata", ""]
+                      "These fixed poses preserve the source illustration.", "",
+                      "The display CK is independent of the native instrument frames.", "",
+                      r"\begindata", "",
+                      "FRAME_ORX_DISPLAY_BUS = -64980",
+                      "FRAME_-64980_NAME = 'ORX_DISPLAY_BUS'",
+                      "FRAME_-64980_CLASS = 3",
+                      "FRAME_-64980_CLASS_ID = -64980",
+                      "FRAME_-64980_CENTER = -64",
+                      "CK_-64980_SCLK = -64",
+                      "CK_-64980_SPK = -64", ""]
     for side, sign, frame, code in (("plus-y", -1, "ORX_SA_PY_VTAD", -64981),
                                      ("minus-y", 1, "ORX_SA_NY_VTAD", -64982)):
         # Source +Z points along spacecraft -Y. The two panel gimbals are
@@ -94,7 +103,7 @@ def main(source):
             f"FRAME_{code}_CLASS = 4",
             f"FRAME_{code}_CLASS_ID = {code}",
             f"FRAME_{code}_CENTER = -64",
-            f"TKFRAME_{code}_RELATIVE = 'ORX_SPACECRAFT'",
+            f"TKFRAME_{code}_RELATIVE = 'ORX_DISPLAY_BUS'",
             f"TKFRAME_{code}_SPEC = 'MATRIX'",
             f"TKFRAME_{code}_MATRIX = ( {entries} )",
             "",

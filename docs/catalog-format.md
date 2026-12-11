@@ -428,9 +428,17 @@ ellipsoid-plus-heightfield cannot represent.
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 
+An open Instrument View contributes its camera and fitted image size to the same DSK geometry and imagery selection as the main view. Full-canvas Instrument mode uses the optical camera for terrain demand. Insets share the tile and texture budgets with the main camera. Both views receive the global terrain shadow, and a single bounded local shadow window follows the view with the finest surface footprint.
+
+The scene frustum and live image-center readout test the resident physical DSK plates at the display epoch. The readout distinguishes a miss from a ray whose result depends on unavailable plates. Footprints use separate acquisition geometry and corrections.
+
 Cosmographia's own spelling, `{ "type": "DSK", "kernel": "..." }`, is accepted
 and means the same thing for this geometry spelling; other parts of a third-party
 catalog may still need adaptation.
+
+### Attached spacecraft components
+
+Set `"attached": true` on a child item that represents part of its parent's model, such as an articulated solar array. The viewer draws it when the parent is visible, has attitude, and is large enough to show its model. The component also needs a resolved model and a valid rotation. Attached items remain inspectable and have no independent glyph or trajectory. Scene labels default to off. A separately flying lander or capsule should use an ordinary item.
 
 ### `Observations` surface placement
 

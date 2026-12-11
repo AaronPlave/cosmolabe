@@ -129,6 +129,7 @@ export interface CatalogItem {
   name: string;
   type?: string;
   center?: string;
+  attached?: boolean;
   class?: string;
   /** A frame name, or Cosmographia's structured form
    *  (`{ "type": "BodyFixed", "body": "Mars" }`). Normalized to a name when
@@ -947,11 +948,12 @@ export class CatalogLoader {
       trajectory,
       rotation,
       parentName: parentName ?? item.center,
+      attached: item.attached,
       radii,
       mass: typeof item.mass === 'number' ? item.mass : this.parseMass(item.mass),
       classification: item.class,
       labelColor: item.label?.color ? this.parseColor(item.label.color) : undefined,
-      labelVisible: item.label?.visible !== false,
+      labelVisible: item.label?.visible,
       geometryType: geometry?.type as string | undefined,
       geometryData: geometry,
       surfaceTrajectory: item.surfaceTrajectory,

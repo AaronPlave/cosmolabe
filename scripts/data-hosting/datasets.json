@@ -100,6 +100,17 @@
           ],
           "scripts": [
             "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris_rex_ck.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "osiris-rex-display.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris_rex_ck.py",
             "scripts/osiris-rex-kernels.json"
           ]
         },
@@ -176,7 +187,7 @@
           ]
         }
       },
-      "build": "426-mission-v4"
+      "build": "426-mission-v5"
     },
     "kernels/cassini": {
       "kind": "kernels",

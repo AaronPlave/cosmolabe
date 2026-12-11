@@ -107,6 +107,7 @@ export function isNaturalBody(bm: Pick<BodyMesh, 'body'>): boolean {
 export function wantsGlyph(bm: Pick<BodyMesh, 'body' | 'sunVisual'>, hasCustomVisual: boolean): boolean {
   if (hasCustomVisual || bm.sunVisual) return false;
   const body = bm.body;
+  if (body.attached) return false;
   if (body.geometryType === 'Point') return true;
   if (body.geometryType === 'Sensor' || body.geometryType === 'Rings') return false;
   switch (body.classification) {

@@ -16,6 +16,8 @@ import numpy as np
 import spiceypy as spice
 from spiceypy.utils.exceptions import NotFoundError, SpiceSPKINSUFFDATA
 
+from osiris_rex_ck import coverage_et, validate_bus, write_bus, write_exact_bus
+
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "apps/viewer/test-catalogs"
 OUTPUT = CATALOG / "kernels/osiris-rex"
@@ -255,19 +257,60 @@ def build_ck(cache, spec, paths):
                                 ticks, quaternions, rates, 1, ticks[:1])
             finally:
                 spice.unload(source)
+        by_source = {}
+        for source, start, end in spec["opticalPointing"]:
+            window = tuple(spice.sce2c(TARGET, spice.str2et(t)) for t in (start, end))
+            by_source.setdefault(source, []).append(window)
+        for name, windows in by_source.items():
+            write_exact_bus(handle, paths[name], windows)
     finally:
         spice.ckcls(handle)
     compress(path, OUTPUT / (path.name + ".gz"))
 
 
+def build_display_ck(cache, spec, paths):
+    path = cache / "osiris-rex-display.bc"
+    path.unlink(missing_ok=True)
+    display = spec["displayPointing"]
+    sources = [paths[name] for name in display["sources"]]
+    protected = [tuple(spice.sce2c(TARGET, spice.str2et(t)) for t in (start, end))
+                 for _, start, end in spec["opticalPointing"]]
+    handle = spice.ckopn(str(path), "OSIRIS-REx compact display pointing", 0)
+    try:
+        for source in sources:
+            raw, kept = write_bus(handle, source, display["maxArcsec"] * 0.9,
+                                  display["maxRateRadS"] * 0.9, protected)
+            print(f"{source.name}: retained {kept:,} of {raw:,} pointing records", flush=True)
+    finally:
+        spice.ckcls(handle)
+    validate_bus(path, sources, display["maxArcsec"], display["maxRateRadS"], protected)
+    output = OUTPUT / (path.name + ".gz")
+    compress(path, output)
+    coverage = coverage_et(path)
+    (cache / "display-pointing-coverage.json").write_text(json.dumps(coverage, indent=2) + "\n")
+    hours = sum(interval["end"] - interval["start"] for interval in coverage) / 3600
+    print(f"Display CK: {hours:.1f} hours, {output.stat().st_size:,} compressed and {path.stat().st_size:,} decoded bytes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cache", type=Path)
+    parser.add_argument("--ck-only", action="store_true", help="Rebuild only the compact attitude kernels")
     args = parser.parse_args()
     args.cache.mkdir(parents=True, exist_ok=True)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     spec = json.loads(SOURCES.read_text())
-    paths = {path: fetch(args.cache, path, sha) for path, sha in spec["sha256"].items()}
+    needed = ({name for name, *_ in spec["pointing"] + spec["opticalPointing"]}
+              | set(spec["displayPointing"]["sources"]) | {"sclk/orx_sclkscet_00093.tsc", "fk/orx_v14.tf"})
+    paths = {path: fetch(args.cache, path, sha) for path, sha in spec["sha256"].items()
+             if not args.ck_only or path in needed}
+    if args.ck_only:
+        spice.furnsh(str(CATALOG / "kernels/naif0012.tls"))
+        spice.furnsh(str(paths["sclk/orx_sclkscet_00093.tsc"]))
+        spice.furnsh(str(paths["fk/orx_v14.tf"]))
+        build_ck(args.cache, spec, paths)
+        build_display_ck(args.cache, spec, paths)
+        return
     for path in ("kernels/naif0012.tls", "kernels/de440s.bsp"):
         spice.furnsh(str(CATALOG / path))
     for name in spec["copy"]:
@@ -280,6 +323,7 @@ def main():
         spice.furnsh(str(paths[name]))
     build_spk(args.cache, spec, paths)
     build_ck(args.cache, spec, paths)
+    build_display_ck(args.cache, spec, paths)
 
 
 if __name__ == "__main__":

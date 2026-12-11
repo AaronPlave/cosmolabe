@@ -214,6 +214,8 @@ export class InstrumentView {
    * surface's CSS pixels — offsets are the letterbox/pillarbox bars. Null when
    * nothing was rendered. The transform image picking and overlays build on.
    */
+  get imageHeight(): number { return this.layout?.image.h ?? 0; }
+
   get imageRect(): Rect | null { return this.layout && !this.fullScreen ? this.layout.fit : null; }
 
   private get presentSurface(): HTMLCanvasElement { return this.surface ?? this.defaultSurface; }
@@ -409,8 +411,13 @@ export class InstrumentView {
     if (!this.sensor || !this._active) return;
     this._unavailableReason = null;
 
-    // Position: same as the sensor frustum (already in scene coordinates)
-    this.camera.position.copy(this.sensor.position);
+    // A hidden scene frustum can still have an active optical feed.
+    const pos = resolvePos(this.sensor.body.name, et);
+    this.camera.position.fromArray(pos).multiplyScalar(scaleFactor);
+    if (!pos.every(Number.isFinite)) {
+      this.markUnavailable(`${this.sensor.body.name} has no aperture position at this time.`);
+      return;
+    }
 
     if (spiceRotation && spiceRotation.length === 9) {
       // SPICE pxform returns instrument→inertial rotation matrix (row-major).
@@ -449,7 +456,10 @@ export class InstrumentView {
     } else {
       this._pointing = 'none';
     }
-
+    this.camera.near = Math.max(1e-12, scaleFactor * 1e-6);
+    this.camera.far = Math.max(1e3, scaleFactor * 1e10);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
   }
 
   /**
@@ -535,14 +545,6 @@ export class InstrumentView {
       renderer.setViewport(image.x, cssH - image.y - image.h, image.w, image.h);
       renderer.setScissor(x0 / pr, (canvas.height - y1) / pr, (x1 - x0) / pr, (y1 - y0) / pr);
       renderer.clear(true, true, true);
-
-      // Dynamic near/far for the instrument camera
-      const camDist = _lookTarget.distanceTo(this.camera.position);
-      if (camDist > 0) {
-        this.camera.near = Math.max(1e-12, camDist * 1e-4);
-        this.camera.far = Math.max(1e3, camDist * 1e4);
-        this.camera.updateProjectionMatrix();
-      }
 
       // Render only bodies + models (layers 0, 1). Layer 2 = overlays
       // (trajectory lines, sensor frustums, event markers) are excluded.

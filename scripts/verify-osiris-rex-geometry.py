@@ -102,7 +102,7 @@ def verify_spacecraft_geometry():
             epochs = np.linspace(spice.str2et(cover["start"]), spice.str2et(cover["end"]), 341) if articulated else [0]
             frame_name = f"ORX_SA_{frame}" if articulated else rotation["fallbackFrame"]
             for et in epochs:
-                to_bus = spice.pxform(frame_name, "ORX_SPACECRAFT", et)
+                to_bus = spice.pxform(frame_name, "ORX_DISPLAY_BUS", et)
                 signed_y = (vertices @ to_bus[1, :] + hinge[1]) * sign
                 minimum = min(minimum, float(np.min(signed_y)))
         # The VTAD central body shell ends inside |Y| = 0.94 m. A single
@@ -156,7 +156,7 @@ def main():
                 v21_m = local_distance(*v21, bus, -bus / np.linalg.norm(bus))
                 print(f"Bus radial clearance on the global v21 source: {v21_m:.3f} m")
             contact = spice.str2et(CONTACT)
-            bus_to_bennu = spice.pxform("ORX_SPACECRAFT", FRAME, contact)
+            bus_to_bennu = spice.pxform("ORX_DISPLAY_BUS", FRAME, contact)
             head = bus + bus_to_bennu @ wrist
             head_axis = bus_to_bennu[:, 2]
             for label, direction in (("along the arm", head_axis), ("back toward the bus", -head_axis)):

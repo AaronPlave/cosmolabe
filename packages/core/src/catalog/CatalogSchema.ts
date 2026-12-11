@@ -64,7 +64,7 @@ const CATALOG_KEYS = keys(
 
 const ITEM_KEYS = keys(
   'description',
-  'name', 'type', 'class', 'center', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
+  'name', 'type', 'class', 'center', 'attached', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
   'rotationModel', 'bodyFrame', 'geometry', 'label', 'naifId', 'mass', 'radii', 'surfaceTrajectory',
   'startTime', 'endTime', 'items', 'arcs', 'spiceKernels',
 );

@@ -45,7 +45,7 @@ import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
 import { DskBaseMap, injectDskBaseMap, type DskBaseMapDetails } from './DskBaseMap.js';
-import { DskVisualTiles, type DskVisualTilesConfig } from './DskVisualTiles.js';
+import { DskVisualTiles, type DskView, type DskVisualTilesConfig } from './DskVisualTiles.js';
 import { IrregularSurfaceQuery, type IrregularQueryResult } from './surface/IrregularSurfaceQuery.js';
 import { IrregularTileAssets } from './surface/IrregularTileAssets.js';
 import { IrregularSolarShadow, type IrregularShadowCaster } from './IrregularSolarShadow.js';
@@ -166,7 +166,7 @@ export class BodyMesh extends THREE.Object3D {
   private dskRequest: AbortController | null = null;
   private dskRetry: { attempts: number; failedAt: number | null } | null = null;
   private dskOutsideSince: number | null = null;
-  private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number } | null = null;
+  private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number; radiusKm: number } | null = null;
   private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
   private lightingMode: LightingMode = 'natural';
@@ -248,6 +248,8 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   get hasModel(): boolean { return this.modelContainer !== null; }
+  private _modelOpacity = 1;
+  get modelOpacity(): number { return this._modelOpacity; }
   get isModelVisible(): boolean { return this.modelContainer?.visible ?? false; }
   get visibleDskProxy(): THREE.Object3D | null {
     return this.visible && this.dskProxy?.visible ? this.dskProxy : null;
@@ -284,6 +286,12 @@ export class BodyMesh extends THREE.Object3D {
     caster.far = distance * (1 - 1e-7);
     caster.firstHitOnly = true;
     return caster.intersectObjects(meshes, false).length > 0;
+  }
+
+  get dskPhysicalMetadata(): PhysicalSurfaceMetadata | null {
+    const source = this.body.geometryData?.source;
+    return this.body.geometryType === 'Dsk' && typeof source === 'string'
+      ? this.dskPhysical?.metadata ?? this.dskMetadata(source) : null;
   }
 
   /** The pinned source plates in Cartesian body-fixed kilometres. */
@@ -352,6 +360,7 @@ export class BodyMesh extends THREE.Object3D {
 
   /** Set model opacity (0-1) for fade-in effect */
   setModelOpacity(opacity: number): void {
+    this._modelOpacity = opacity;
     if (!this.modelContainer) return;
     this.modelContainer.traverse((child) => {
       if (isMesh(child) && child.material) {
@@ -706,7 +715,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   get dskNavigationLimitKm(): number {
-    return Math.max(this.displayRadius, (this.dskTileConfig?.outerRadiusMeters ?? 0) / 1000) + 0.002;
+    return Math.max(this.displayRadius, this.dskPhysical?.radiusKm ?? 0, (this.dskTileConfig?.outerRadiusMeters ?? 0) / 1000) + 0.002;
   }
 
   /** Interactive eye-height floor, independent of source-qualified DSK queries. */
@@ -764,8 +773,12 @@ export class BodyMesh extends THREE.Object3D {
     return hit ? Math.abs(hit.distance / this.scaleFactor - physicalDistanceKm) : null;
   }
 
-  updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number,
-    sunPosition?: THREE.Vector3, cameraTarget?: THREE.Vector3, universe?: Universe): void {
+  updateDskDisplay(camera: THREE.Camera): void {
+    this.dskTiles?.updateDisplayCenter(this.position, camera);
+  }
+
+  updateDskRefinement(views: readonly DskView[], camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, projectedRadius: number,
+    sunPosition?: THREE.Vector3, universe?: Universe): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
     const shadow = this.dskSolarShadow;
@@ -774,7 +787,7 @@ export class BodyMesh extends THREE.Object3D {
       .applyQuaternion(this.bodyToWorldQuaternion(this.dskSunRotation).invert()).normalize() : null;
     shadow?.setSun(sun ?? this.dskSun.set(0, 0, 0), this.lightingMode === 'natural');
     if (!config) {
-      if (shadow && sun && inView && projectedRadius >= 12 && shadowMode !== 'off') {
+      if (shadow && sun && views.length && projectedRadius >= 12 && shadowMode !== 'off') {
         shadow.update(renderer, sun, this.staticDskCasters, shadowMode);
       } else shadow?.suspend();
       if (this.dskProxy && !object) this.showDskFallback(true);
@@ -782,7 +795,7 @@ export class BodyMesh extends THREE.Object3D {
     }
     const material = this.dskDisplayMaterial;
     const threshold = this.basemapProvider ? 12 : this.dskTiles ? 18 : 24;
-    if (inView && projectedRadius >= threshold) {
+    if (views.length && projectedRadius >= threshold) {
       if (!this.dskTiles) {
         this.dskTiles = new DskVisualTiles(config, this.displayRadius, this.body.name,
           id => this.dskImagery.get(id), this.dskBaseMap, this.dskSolarShadow, !!this.basemapProvider, this.dskTileAssets);
@@ -794,8 +807,9 @@ export class BodyMesh extends THREE.Object3D {
       this.bodyToWorldQuaternion(tiles.quaternion);
       tiles.scale.setScalar(this.scaleFactor * 0.001);
       tiles.updateWorldMatrix(true, true);
-      tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor,
-        shadowMode === 'off' ? null : sun, shadowMode, cameraTarget);
+      tiles.visible = this.dskTiles.update(views, renderer, this.displayRadius * this.scaleFactor,
+        shadowMode === 'off' ? null : sun, shadowMode);
+      this.updateDskDisplay(camera);
       if (sun && shadow && shadowMode !== 'off') {
         const et = this.lastEt;
         shadow.update(renderer, sun, this.dskTiles.shadowCasters,
@@ -918,8 +932,9 @@ export class BodyMesh extends THREE.Object3D {
       this.dskSolarShadow = new IrregularSolarShadow(outer, interior, true);
     }
     this.installModel(object, deferredSignal ? this.scaleFactor : scaleFactor, true);
+    const bounds = mesh.geometry.boundingSphere!;
     this.dskPhysical = {
-      tree, deviationKm: mesh.userData.dskRoundingKm,
+      tree, radiusKm: bounds.radius + bounds.center.length() + mesh.userData.dskRoundingKm, deviationKm: mesh.userData.dskRoundingKm,
       metadata: { ...this.dskMetadata(sourcePath ?? url), coverage: 'complete-product' },
     };
     const baseMap = this.dskBaseMap;
