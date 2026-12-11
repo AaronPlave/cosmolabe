@@ -845,6 +845,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       ...(opts.formatTime ? { startUtc: attempt(() => opts.formatTime!(a.start)), endUtc: attempt(() => opts.formatTime!(a.end)) } : {}),
       ...(a.references ? { references: { trajectory: a.references.trajectory, location: a.references.location, viewpoint: a.references.viewpoint, objects: a.references.objects } } : {}),
       site: activitySite(a),
+      ...(a.outcome ? { outcome: { status: a.outcome.status, ...(a.outcome.reason !== undefined ? { reason: metadata.text(a.outcome.reason) } : {}) } } : {}),
       provenance: {
         source: metadata.text(a.provenance.source), version: metadata.text(a.provenance.version),
         authority: metadata.text(a.provenance.authority), timing: metadata.text(a.provenance.timing),
@@ -1005,7 +1006,8 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
       total: all.length, offset, returned: items.length, nextOffset, complete: offset === 0 && nextOffset === null,
       sort, order, missingDuration: all.filter(a => duration(a) === null).length,
       activities: items.map(a => ({ id: a.id, name: a.name, vehicle: a.vehicle, kind: a.kind,
-        start: a.start, end: a.end, durationSeconds: duration(a), timing: metadata.text(a.provenance.timing) })),
+        start: a.start, end: a.end, durationSeconds: duration(a), timing: metadata.text(a.provenance.timing),
+        ...(a.outcome ? { outcome: a.outcome.status } : {}) })),
     } };
   }
 

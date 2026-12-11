@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMissionActivities, adjacentActivity } from '@cosmolabe/core';
 import { readFileSync } from 'node:fs';
 import { eventCalloutLines, eventSceneAnnotationLines } from '../event-query';
-import { activityEvent, activitySeries, activityLayout, laneColor, visibleActivityMarks } from '../mission-activities';
+import { activityChoiceTimes, activityDuration, activityEvent, activityMarkLabel, activitySeries, activityLayout, clusterPx, laneColor, visibleActivityMarks, MIN_BAR_PX, type ActivityMark } from '../mission-activities';
 const catalog = (name: string) => JSON.parse(readFileSync(new URL(`../../../test-catalogs/${name}.json`, import.meta.url), 'utf8'));
 
 describe('mission activities independent of trajectory storage', () => {
@@ -47,6 +47,16 @@ describe('mission activities independent of trajectory storage', () => {
     expect(marks.map(m=>m.row)).toEqual([0,1,2,3]);
     expect(marks[3]).toMatchObject({count:4,windowStart:0,windowEnd:100});
     expect(marks.flatMap(m=>m.members!.map(a=>a.id))).toEqual(records.map(a=>a.id));
+  });
+  it('marks a group failed when any activity in it failed, so a failure is never hidden', () => {
+    const source = parseMissionActivities(catalog('fixtures/mission-activities').activities)[0];
+    const instant = (id: string, failed = false) => ({...source,id,temporality:'instant' as const,start:50,end:50,...(failed ? {outcome:{status:'failed' as const}} : {})});
+    const [mixed] = visibleActivityMarks(activityLayout([instant('ok'), instant('bad', true)]),0,100);
+    expect(mixed).toMatchObject({count:2, failed:true});
+    const [clean] = visibleActivityMarks(activityLayout([instant('a'), instant('b')]),0,100);
+    expect(clean).toMatchObject({count:2, failed:false});
+    const dense = Array.from({length:300},(_,i)=>instant(`d${i}`, i===7));
+    expect(visibleActivityMarks(activityLayout(dense),0,100).find(m=>m.count>1)).toMatchObject({failed:true});
   });
   it('keeps nested overflow intervals covered until the longest interval ends', () => {
     const source = parseMissionActivities(catalog('fixtures/mission-activities').activities)[0];
@@ -119,4 +129,156 @@ describe('mission activities independent of trajectory storage', () => {
     const records = parseMissionActivities([at('a', 'SC-01', 'Attitude', 0), at('b', 'SC-02', 'Attitude', 1), at('c', 'SC-02', 'Payload', 2), at('d', 'SC-01', 'Payload', 3)]);
     expect(activitySeries(records).map(s => `${s.items[0].vehicle} ${s.label}`)).toEqual(['SC-01 Attitude', 'SC-01 Payload', 'SC-02 Attitude', 'SC-02 Payload']);
   });
+
+  describe('marks at operational scale', () => {
+    const act = (id: string, start: number, end = start, extra: Record<string, unknown> = {}) => ({
+      version: 1, id, name: id, vehicle: 'SC-01', body: 'Earth', kind: 'other', group: 'Payload',
+      temporality: end === start ? 'instant' : 'interval', timeSystem: 'ET', start, end,
+      provenance: { source: 'test', version: '1', authority: 'observed', timing: 'exact', limitations: 'test' }, ...extra,
+    });
+    const marks = (specs: ReturnType<typeof act>[], min: number, max: number, width = 1000) =>
+      visibleActivityMarks(activityLayout(parseMissionActivities(specs)), min, max, 200, width);
+
+    it('keeps an aborted interval and the next one separate, at their true times, the label inside its own bar', () => {
+      const m = marks([act('Acquire site A', 0, 30, { outcome: { status: 'failed', reason: 'Imager fault' } }), act('Acquire site A again', 40, 60)], 0, 60);
+      expect(m.map(k => [k.item.id, k.row, k.windowStart, k.windowEnd, k.count])).toEqual([['Acquire site A', 0, 0, 30, 1], ['Acquire site A again', 0, 40, 60, 1]]);
+      expect(m[0].item.outcome).toEqual({ status: 'failed', reason: 'Imager fault' });
+      expect(m.every(k => k.labelRoom === undefined)).toBe(true);
+    });
+    it('puts a narrow failed mark\'s name beside it only up to the next mark', () => {
+      const m = marks([act('Acquire site A', 0, 3, { outcome: { status: 'failed' } }), act('Acquire site A again', 40, 60)], 0, 300);
+      // 1000px over 300s: the first bar is 10px, the next starts at 133px.
+      expect(m[0].labelRoom).toBeGreaterThanOrEqual(56);
+      expect(m[0].labelRoom! + 10 + 8).toBeLessThanOrEqual(133.4);
+      expect(marks([act('Acquire site A', 0, 3), act('B', 12, 60)], 0, 600)[0].labelRoom).toBeUndefined();
+    });
+    it('draws an instant as a point with its name beside it when there is room, and not past the axis end', () => {
+      const [k] = marks([act('Fault', 50)], 0, 100);
+      expect(k).toMatchObject({ point: true, count: 1 });
+      expect(k.labelRoom).toBeGreaterThan(0);
+      const [edge] = marks([act('Fault near the end', 99.5)], 0, 100);
+      expect(edge.labelRoom).toBeUndefined();
+    });
+    it('merges coincident and nearly coincident events into one point on one row, members intact', () => {
+      const specs = [act('f1', 50), act('f2', 50), act('f3', 50), act('f4', 50), act('f5', 50.2), act('later', 80)];
+      const m = marks(specs, 0, 100);
+      expect(m).toHaveLength(2);
+      expect(m[0]).toMatchObject({ point: true, count: 5, row: 0 });
+      expect(m[0].members!.map(a => a.id)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
+      expect(Math.max(...m.map(k => k.row))).toBe(0);
+    });
+    it('separates close events again when zoomed in', () => {
+      const specs = [act('f1', 50), act('f5', 50.2)];
+      expect(marks(specs, 0, 100)).toHaveLength(1);
+      expect(marks(specs, 49, 51).map(k => k.count)).toEqual([1, 1]);
+    });
+    it('groups many short commands that would overlap at a broad window, and lists them all when narrow', () => {
+      const specs = Array.from({ length: 6 }, (_, i) => act(`cmd${i}`, 100 + i, 100.5 + i));
+      const broad = marks(specs, 0, 3600);
+      expect(broad).toHaveLength(1);
+      expect(broad[0]).toMatchObject({ point: true, count: 6 });
+      const narrow = marks(specs, 99, 107);
+      expect(narrow.map(k => k.count)).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(narrow.every(k => !k.point)).toBe(true);
+    });
+    it('keeps marks that start before or end after the window', () => {
+      const m = marks([act('before', -10, 5), act('after', 95, 120)], 0, 100);
+      expect(m.map(k => k.item.id)).toEqual(['before', 'after']);
+    });
+    /** What the timeline draws: nothing overlaps on a row, names stay in their room, every record is listed once. */
+    const expectDrawable = (m: ActivityMark[], records: { id: string; start: number; end: number }[], min: number, max: number, width: number) => {
+      const visible = records.filter(a => a.end >= min && a.start <= max).map(a => a.id).sort();
+      expect(m.flatMap(k => k.members!.map(a => a.id)).sort()).toEqual(visible);
+      for (const k of m) {
+        expect(k.count).toBe(k.members!.length);
+        expect(k.row).toBeGreaterThanOrEqual(0);
+        expect(k.row).toBeLessThan(4);
+        expect(k.width).toBeGreaterThanOrEqual(k.point && k.count > 1 ? clusterPx(k.count) - 1e-9 : MIN_BAR_PX - 1e-9);
+        if (k.labelRoom !== undefined) {
+          expect(k.labelLeft!).toBeGreaterThanOrEqual(k.left + k.width);
+          expect(k.labelLeft! + k.labelRoom).toBeLessThanOrEqual(width + 1e-9);
+        }
+      }
+      for (let row = 0; row < 4; row++) {
+        const onRow = m.filter(k => k.row === row).sort((a, b) => a.left - b.left);
+        for (let i = 1; i < onRow.length; i++) {
+          const prev = onRow[i - 1];
+          const end = prev.labelRoom !== undefined ? prev.labelLeft! + prev.labelRoom : prev.left + prev.width;
+          expect(end, `row ${row}: ${prev.item.id} reaches ${onRow[i].item.id}`).toBeLessThanOrEqual(onRow[i].left + 1e-9);
+        }
+      }
+    };
+    it('merges neighbouring groups whose counted markers would overlap', () => {
+      // Two pairs 14px apart: each pair alone is a group, but two 18px markers there would overlap.
+      const specs = [act('a1', 10), act('a2', 10.05), act('b1', 11.4), act('b2', 11.45)];
+      const m = marks(specs, 0, 100);
+      expect(m).toHaveLength(1);
+      expect(m[0]).toMatchObject({ point: true, count: 4 });
+      expectDrawable(m, parseMissionActivities(specs), 0, 100, 1000);
+      // Far enough apart, they stay two groups.
+      expect(marks([act('a1', 10), act('a2', 10.05), act('b1', 13), act('b2', 13.05)], 0, 100).map(k => k.count)).toEqual([2, 2]);
+    });
+    it('puts a group on a row its drawn extent is free on, not on a member\'s earlier row', () => {
+      // A long bar on row 0 under a burst of faults: the burst goes to row 1, never onto the bar.
+      const specs = [act('pass', 0, 100), act('f1', 50), act('f2', 50.1), act('f3', 50.2)];
+      const m = marks(specs, 0, 100);
+      expect(m.map(k => [k.item.id, k.row, k.count])).toEqual([['pass', 0, 1], ['f1', 1, 3]]);
+      expectDrawable(m, parseMissionActivities(specs), 0, 100, 1000);
+    });
+    it('stacks short bars by their drawn width, and keeps them on the axis at the window edges', () => {
+      // At 1000px over an hour, 1s bars 2s apart are drawn 5px wide, 0.55px apart: they cannot share a row.
+      const specs = [act('s1', 10, 11), act('s2', 12, 13), act('edge-in', -30, 0.5), act('edge-out', 3599.5, 3700), act('i0', 0), act('i1', 3600)];
+      const m = marks(specs, 0, 3600);
+      expectDrawable(m, parseMissionActivities(specs), 0, 3600, 1000);
+      // A group at either edge is kept whole on the axis, its count readable.
+      for (const k of m.filter(k => k.count > 1)) { expect(k.left).toBeGreaterThanOrEqual(0); expect(k.left + k.width).toBeLessThanOrEqual(1000); }
+      expect(m.find(k => k.members!.some(a => a.id === 'edge-in'))!.left).toBe(0);
+    });
+    it('stays drawable on any mix of intervals and instants, window and axis width', () => {
+      let seed = 7;
+      const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+      for (let trial = 0; trial < 300; trial++) {
+        const n = 1 + Math.floor(rand() * 60);
+        const specs = Array.from({ length: n }, (_, i) => {
+          const start = -20 + rand() * 140;
+          const kind = rand();
+          const end = kind < 0.35 ? start : start + (kind < 0.7 ? rand() * 2 : rand() * 60);
+          return act(`r${i}`, start, end, rand() < 0.2 ? { outcome: { status: 'failed' } } : {});
+        });
+        const width = 80 + Math.floor(rand() * 1200);
+        const records = parseMissionActivities(specs);
+        const m = visibleActivityMarks(activityLayout(records), 0, 100, 200, width);
+        expectDrawable(m, records, 0, 100, width);
+        expect(m.reduce((s, k) => s + k.failedCount, 0)).toBe(m.flatMap(k => k.members!).filter(a => a.outcome?.status === 'failed').length);
+      }
+    });
+    it('bounds a dense window to bins that fit the axis without overlapping', () => {
+      const specs = Array.from({ length: 400 }, (_, i) => act(`c${i}`, i * 0.25, i * 0.25 + 0.1));
+      const m = marks(specs, 0, 100, 300);
+      expect(m.length).toBeLessThanOrEqual(300 / MIN_BAR_PX);
+      expect(m.reduce((s, k) => s + k.count, 0)).toBe(400);
+      const byLeft = [...m].sort((a, b) => a.left - b.left);
+      for (let i = 1; i < byLeft.length; i++) expect(byLeft[i - 1].left + byLeft[i - 1].width).toBeLessThanOrEqual(byLeft[i].left + 1e-9);
+      expect(m.every(k => k.width >= MIN_BAR_PX)).toBe(true);
+    });
+    it('tells repeated commands apart in the chooser by time, duration and failure', () => {
+      const records = parseMissionActivities([act('Fire thruster', 100, 100.5), { ...act('Fire thruster', 100.4, 101.9), id: 'again' }, { ...act('Fire thruster', 160), id: 'third', outcome: { status: 'failed', reason: 'Valve stuck' } }]);
+      const at = (et: number) => new Date(Date.UTC(2030, 0, 1) + et * 1000);
+      const times = activityChoiceTimes(records, at);
+      expect([...times.values()]).toEqual(['2030-01-01 00:01:40.0', '2030-01-01 00:01:40.4', '2030-01-01 00:02:40.0']);
+      expect(new Set(times.values()).size).toBe(3);
+      expect([...activityChoiceTimes(records.slice(2), at).values()]).toEqual(['2030-01-01 00:02:40']);
+      expect([...activityChoiceTimes([records[0], { ...records[1], start: 100.004 }], at).values()]).toEqual(['2030-01-01 00:01:40.000', '2030-01-01 00:01:40.004']);
+      expect(records.map(activityDuration)).toEqual(['0.5 s', '1.5 s', undefined]);
+      expect(activityDuration({ ...records[0], end: 100 + 3725 })).toBe('1 h 2 min');
+      expect(activityMarkLabel({ item: records[2], count: 1, members: [records[2]], failedCount: 1 })).toBe('Go to Fire thruster, failed: Valve stuck');
+      expect(activityMarkLabel({ item: records[0], count: 1, members: [records[0]], failedCount: 0 })).toBe('Go to Fire thruster');
+      expect(activityMarkLabel({ item: records[0], count: 3, members: records, failedCount: 1 })).toBe('Choose among 3 overlapping activities, 1 failed');
+      expect(activityMarkLabel({ item: records[0], count: 40, failedCount: 2 })).toBe('Zoom into 40 activities, 2 failed');
+    });
+    it('rejects an outcome it does not know', () => {
+      expect(() => parseMissionActivities([act('x', 0, 1, { outcome: { status: 'aborted' } })])).toThrow('invalid outcome');
+    });
+  });
 });
+

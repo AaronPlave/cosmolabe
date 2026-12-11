@@ -1235,6 +1235,8 @@ describe('shared activity host and script operations', () => {
     expect(vs.selectedBodyName).toBe(selectedBody);
     expect(host.getSelectedActivity!()?.id).toBe(a.id);
     expect(host.listActivities!({ vehicle: a.vehicle, kind: a.kind }).every(x => x.vehicle === a.vehicle)).toBe(true);
+    // These catalogs state no outcomes: the typed readback leaves the field absent, not completed.
+    expect(host.listActivities!().some(x => 'outcome' in x)).toBe(false);
     // Caller mutations cannot corrupt the catalog snapshot.
     (host.getActivity!(a.id) as { name: string }).name = 'mutated';
     expect(host.getActivity!(a.id)?.name).toBe(a.name);
@@ -1243,6 +1245,16 @@ describe('shared activity host and script operations', () => {
     expect(host.selectActivity!(a.id)).toBe(false);
     expect(host.seekActivity!(a.id)).toBe(false);
     await expect(execute(parse(`seekActivity "${a.id}"`), host)).rejects.toThrow(/no activity/);
+  });
+  it('reads back activity outcomes through the typed host API, and leaves unknown ones absent', () => {
+    vs.activities = parseMissionActivities(readCatalog('fixtures/operations-timeline').activities);
+    const host = createViewerControl();
+    expect(host.getActivity!('acq:1')?.outcome).toEqual({ status: 'failed', reason: 'Imager fault' });
+    expect(host.getActivity!('acq:2')?.outcome).toEqual({ status: 'completed' });
+    const unknown = host.listActivities!().find(a => a.id !== 'acq:1' && a.id !== 'acq:2')!;
+    expect('outcome' in unknown).toBe(false);
+    expect(() => { (host.getActivity!('acq:1')!.outcome as { status: string }).status = 'completed'; }).not.toThrow();
+    expect(host.getActivity!('acq:1')?.outcome?.status).toBe('failed');
   });
   it('filters concurrent vehicles, handles ties/instant milestones and preserves the selected ID across playback', () => {
     const source = parseMissionActivities(moonfallCatalog.activities);

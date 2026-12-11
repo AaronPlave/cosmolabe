@@ -853,6 +853,23 @@ describe('compact activity collections', () => {
     expect((await tools.call('getActivity', { activity: 'absent' })).ok).toBe(false);
     tools.dispose();
   });
+  it('reads back a stated outcome, withholding an unapproved reason, and leaves an unknown one absent', async () => {
+    const host = new MissionViewer();
+    host.activities.splice(0, host.activities.length,
+      { ...FLIGHT_5, id: 'failed', outcome: { status: 'failed', reason: 'Imager fault' } },
+      { ...FLIGHT_5, id: 'private', start: 300, end: 310, outcome: { status: 'failed', reason: 'Private note' } },
+      { ...FLIGHT_5, id: 'done', start: 400, end: 410, outcome: { status: 'completed' } },
+      { ...FLIGHT_5, id: 'unknown', start: 500, end: 510 });
+    const tools = createAgentTools(host, { metadata: { publicValue: value => value === 'Imager fault' } });
+    expect(data(await tools.call('getActivity', { activity: 'failed' })).outcome).toEqual({ status: 'failed', reason: 'Imager fault' });
+    expect(data(await tools.call('getActivity', { activity: 'private' })).outcome).toEqual({ status: 'failed', reason: null });
+    expect(data(await tools.call('getActivity', { activity: 'done' })).outcome).toEqual({ status: 'completed' });
+    expect('outcome' in data(await tools.call('getActivity', { activity: 'unknown' }))).toBe(false);
+    const page = data(await tools.call('listActivities', {}));
+    expect(page.activities.map((a: { id: string; outcome?: string }) => [a.id, a.outcome])).toEqual([['failed', 'failed'], ['private', 'failed'], ['done', 'completed'], ['unknown', undefined]]);
+    expect('outcome' in page.activities[3]).toBe(false);
+    tools.dispose();
+  });
   it('reports missing duration metrics and keeps them last in either sort direction', async () => {
     const host = new MissionViewer();
     host.activities.splice(0, host.activities.length, { ...FLIGHT_5, id: 'point', temporality: 'instant' }, { ...FLIGHT_5, id: 'interval' });

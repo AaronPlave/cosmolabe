@@ -993,7 +993,7 @@ export function scrubTo(fraction: number) {
  */
 export function zoomScrubber(zoomIn: boolean, anchorEt: number = vs.et) {
   const ZOOM_FACTOR = 0.8;
-  const MIN_RANGE = 10; // seconds
+  const MIN_RANGE = 2; // seconds: commands and faults are read at second scale
   const factor = zoomIn ? ZOOM_FACTOR : 1 / ZOOM_FACTOR;
 
   // Clamp anchor to the current view so playback drift doesn't blow up the range
@@ -1036,7 +1036,7 @@ export function panScrubber(centerFraction: number) {
  * minimum span allow — the framing presets (fit results, fit an event).
  */
 export function setScrubberWindow(min: number, max: number) {
-  const MIN_RANGE = 10; // seconds, as zoomScrubber
+  const MIN_RANGE = 2; // seconds, as zoomScrubber
   const base = vs.scrubBaseMax - vs.scrubBaseMin;
   if (!(base > 0) || !Number.isFinite(min) || !Number.isFinite(max)) return;
   const span = Math.min(base, Math.max(MIN_RANGE, max - min));

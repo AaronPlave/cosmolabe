@@ -1,0 +1,351 @@
+{
+ "name": "Operations timeline fixture",
+ "defaultTime": "2026-01-01T12:05:00Z",
+ "items": [
+  {
+   "name": "Orbiter",
+   "center": "Earth",
+   "trajectory": {
+    "type": "FixedPoint",
+    "position": [
+     7000,
+     0,
+     0
+    ]
+   },
+   "geometry": {
+    "type": "Globe",
+    "radius": 0.01
+   }
+  }
+ ],
+ "activities": [
+  {
+   "version": 1,
+   "id": "att:1",
+   "name": "Nadir",
+   "kind": "phase",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Attitude",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:00:00Z",
+   "end": "2026-01-01T12:05:00Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "att:2",
+   "name": "Target",
+   "kind": "phase",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Attitude",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:05:00Z",
+   "end": "2026-01-01T12:12:00Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "att:3",
+   "name": "Nadir",
+   "kind": "phase",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Attitude",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:12:00Z",
+   "end": "2026-01-01T12:30:00Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "cmd:1",
+   "name": "SET_MODE TARGET",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Commands",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:04:58Z",
+   "end": "2026-01-01T12:04:59Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "cmd:2",
+   "name": "IMAGER_ON",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Commands",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:05:10Z",
+   "end": "2026-01-01T12:05:11Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "cmd:3",
+   "name": "ACQ_START",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Commands",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:05:12Z",
+   "end": "2026-01-01T12:05:13Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "cmd:4",
+   "name": "ACQ_START",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Commands",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:07:30Z",
+   "end": "2026-01-01T12:07:31Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "cmd:5",
+   "name": "TX_START",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Commands",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:15:00Z",
+   "end": "2026-01-01T12:15:01Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "acq:1",
+   "name": "Acquire Valley",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Payload",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:05:12Z",
+   "end": "2026-01-01T12:06:40Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   },
+   "outcome": {
+    "status": "failed",
+    "reason": "Imager fault"
+   }
+  },
+  {
+   "version": 1,
+   "id": "acq:2",
+   "name": "Acquire Valley",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Payload",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:07:30Z",
+   "end": "2026-01-01T12:07:50Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   },
+   "outcome": {
+    "status": "completed"
+   }
+  },
+  {
+   "version": 1,
+   "id": "tx:1",
+   "name": "Downlink to Station A",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Communications",
+   "temporality": "interval",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:15:00Z",
+   "end": "2026-01-01T12:18:20Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "f:0",
+   "name": "Imager fault",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Faults",
+   "temporality": "instant",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:06:40Z",
+   "end": "2026-01-01T12:06:40Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "f:1",
+   "name": "Acquisition aborted",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Faults",
+   "temporality": "instant",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:06:40Z",
+   "end": "2026-01-01T12:06:40Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "f:2",
+   "name": "Imager powered off",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Faults",
+   "temporality": "instant",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:06:40Z",
+   "end": "2026-01-01T12:06:40Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "f:3",
+   "name": "Sequence stopped",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Faults",
+   "temporality": "instant",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:06:40Z",
+   "end": "2026-01-01T12:06:40Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  },
+  {
+   "version": 1,
+   "id": "f:9",
+   "name": "Fault cleared",
+   "kind": "other",
+   "vehicle": "Orbiter",
+   "body": "Earth",
+   "group": "Faults",
+   "temporality": "instant",
+   "timeSystem": "UTC",
+   "start": "2026-01-01T12:07:20Z",
+   "end": "2026-01-01T12:07:20Z",
+   "provenance": {
+    "source": "synthetic operations fixture",
+    "version": "1",
+    "authority": "observed",
+    "timing": "exact",
+    "limitations": "Synthetic test only; no telemetry."
+   }
+  }
+ ]
+}
