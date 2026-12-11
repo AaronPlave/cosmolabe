@@ -16,9 +16,16 @@
  *   the clock moves on by itself once the commit that makes it ready lands.
  *   The latest request always wins; a pause during the wait stays a pause;
  * - after a commit the scene re-reads SPK coverage and rebuilds trajectory
- *   caches from the kernels now loaded, and it rebuilds them again whenever
- *   the clock leaves the window they were baked for -- trails are always
- *   sampled from CSPICE with this pool, never from anything precomputed.
+ *   caches from the kernels now loaded (once, at the epoch the commit moves
+ *   the clock to), and it rebuilds a line again whenever the clock leaves the
+ *   window that line was baked for -- trails are always sampled from CSPICE
+ *   with this pool, never from anything precomputed;
+ * - a plan is always made for the requested epoch before a commit applies it,
+ *   and a drag across the timeline plans only where it rests;
+ * - if a commit fails partway (a furnish CSPICE rejects after older files were
+ *   unloaded, or an unload that forces a reset), the epoch on screen may no
+ *   longer be served: the scene is hidden behind the status panel until it is
+ *   again, and a pool that cannot even be cleared asks for a reload.
  *
  * Everything CSPICE answers is from the original archive kernels. What a
  * prototype gives up: the event-search and trajectory workers are not started
@@ -71,8 +78,14 @@ export interface StreamingScene {
   };
   /** Kernels changed: re-read coverage (Universe.invalidateKernelPool). */
   kernelsChanged(): void;
-  /** Rebuild trajectory caches from the pool as it is now, around the displayed epoch. */
-  trajectoriesChanged(): void;
+  /**
+   * Rebuild SPICE-backed trajectory caches from the pool as it is now, around
+   * the displayed epoch: all of them (the SPK set changed) or only those whose
+   * baked window the epoch is leaving. Returns how many were rebuilt.
+   */
+  trajectoriesChanged(all: boolean): number;
+  /** Hide (or show again) everything the pool draws: the epoch on screen is not served. */
+  setSceneHidden?(hidden: boolean): void;
   /** Only non-SPK kernels changed: frames (CK attitude) must be re-read. */
   framesChanged(): void;
   /** UTC for the badge. */
@@ -117,13 +130,69 @@ export async function fetchManifest(url: string, signal?: AbortSignal): Promise<
 
 const MB = 1024 * 1024;
 
+/** What the timeline shows for a span of time: can it be shown at once? */
+export type BufferState = 'ready' | 'loading' | 'absent' | 'failed';
+
+export interface BufferRange {
+  readonly start: number;
+  readonly end: number;
+  readonly state: BufferState;
+}
+
+const BUFFER_RANK: Record<BufferState, number> = { ready: 0, loading: 1, absent: 2, failed: 3 };
+
+/**
+ * Partition [start, end] by readiness, given each kernel's state and the
+ * epochs at which it is required (its coverage widened by the required pad,
+ * and for SPKs by the trail span in force there). An epoch is ready only when
+ * every kernel it requires is resident -- the readiness rule itself, inverted
+ * per kernel -- and otherwise takes the worst state among what it is missing.
+ */
+export function bufferRanges(
+  missing: readonly { readonly state: Exclude<BufferState, 'ready'>; readonly requiredOver: readonly (readonly [number, number])[] }[],
+  start: number,
+  end: number,
+): BufferRange[] {
+  const edges: { at: number; rank: number; delta: number }[] = [];
+  for (const m of missing) {
+    const rank = BUFFER_RANK[m.state];
+    for (const [s, e] of m.requiredOver) {
+      const a = Math.max(s, start);
+      const b = Math.min(e, end);
+      if (b <= a) continue;
+      edges.push({ at: a, rank, delta: 1 }, { at: b, rank, delta: -1 });
+    }
+  }
+  edges.sort((x, y) => x.at - y.at);
+  const counts = [0, 0, 0, 0];
+  const states: BufferState[] = ['ready', 'loading', 'absent', 'failed'];
+  const out: BufferRange[] = [];
+  let at = start;
+  const current = () => states[counts[3] ? 3 : counts[2] ? 2 : counts[1] ? 1 : 0];
+  let state = current();
+  for (const e of edges) {
+    if (e.at > at) {
+      const last = out[out.length - 1];
+      if (last && last.state === state && last.end === at) out[out.length - 1] = { ...last, end: e.at };
+      else out.push({ start: at, end: e.at, state });
+      at = e.at;
+    }
+    counts[e.rank] += e.delta;
+    state = current();
+  }
+  if (end > at) {
+    const last = out[out.length - 1];
+    if (last && last.state === state && last.end === at) out[out.length - 1] = { ...last, end };
+    else out.push({ start: at, end, state });
+  }
+  return out;
+}
+
 export class KernelStreaming {
   readonly residency: KernelResidency;
   private scene: StreamingScene | null = null;
   private unsubscribe: (() => void)[] = [];
   private commitScheduled = false;
-  /** Displayed epoch the trail caches were last baked around. */
-  private trailsBakedAt = NaN;
   private disposed = false;
   private lastPlan = { et: NaN, rate: NaN, at: 0 };
   private badge: HTMLElement | null = null;
@@ -148,6 +217,7 @@ export class KernelStreaming {
         // A kernel displaced behind an inserted one is re-furnished from its
         // staged copy, not fetched again.
         bytesOf: (name) => spice.frames.kernelBytes(name),
+        clear: () => spice.frames.clearAll(),
       },
       policy: {
         ...DEFAULT_RESIDENCY_POLICY,
@@ -204,7 +274,7 @@ export class KernelStreaming {
   private requiredAt(et: number): ManifestKernel[] {
     const r = this.residency.readiness(et);
     const names = r.status === 'pending' ? r.missing : r.status === 'failed' ? r.failed : [];
-    return names.map((n) => this.manifest.kernels.find((k) => k.name === n)!);
+    return names.flatMap((n) => this.manifest.kernels.find((k) => k.name === n) ?? []);
   }
 
   private reportProgress(): void {
@@ -269,50 +339,78 @@ export class KernelStreaming {
     this.progressListener = () => this.renderBadge();
     const tc = scene.timeController;
     tc.setGate((et) => this.isReady(et));
-    this.trailsBakedAt = tc.et;
     this.unsubscribe = [
       tc.onRequest((et) => this.onRequest(et)),
-      tc.onTimeChange((et) => this.onShown(et)),
+      tc.onTimeChange(() => this.onShown()),
     ];
-    this.onRequest(tc.requestedEt);
+    this.plan(tc.requestedEt);
   }
+
+  /** The last request, to tell a drag across the timeline from a seek. */
+  private lastRequest = { et: NaN, at: -Infinity, streak: 0 };
+  private planTimer: ReturnType<typeof setTimeout> | null = null;
 
   private onRequest(et: number): void {
     const now = performance.now();
-    // Re-plan when the clock moved more than a few minutes of scene time or a
-    // quarter second of wall time passed; planning is a scan of ~1200 entries.
-    // A request the pool cannot serve yet is planned at once if anything it
-    // needs has not even been asked for (a small seek just past the window).
-    const moved = Math.abs(et - this.lastPlan.et);
     const tc = this.scene!.timeController;
     const rate = tc.playing ? tc.rate : 0;
-    let plan = moved > 600 || now - this.lastPlan.at > 250 || rate !== this.lastPlan.rate;
-    if (!plan && !this.isReady(et)) {
-      const r = this.residency.readiness(et);
-      plan = r.status === 'pending' && r.missing.some((n) => this.residency.state(n) === 'absent');
+    // A drag is a run of requests for different epochs in quick succession
+    // while paused (playback asks every frame, and a held request is asked
+    // again unchanged; neither is a drag).
+    const last = this.lastRequest;
+    const moved = et !== last.et;
+    const streak = moved && now - last.at < 120 ? last.streak + 1 : moved ? 0 : last.streak;
+    this.lastRequest = { et, at: now, streak };
+    if (this.planTimer) {
+      clearTimeout(this.planTimer);
+      this.planTimer = null;
     }
-    if (plan) {
-      this.lastPlan = { et, rate, at: now };
-      this.residency.update(et, rate);
+    const stale = !this.residency.targetCovers(et);
+    const due = Math.abs(et - this.lastPlan.et) > 600 || now - this.lastPlan.at > 250 || rate !== this.lastPlan.rate;
+    if (stale && streak >= 2 && !tc.playing && !this.isReady(et)) {
+      // A scrub in progress: don't start downloads for every position the
+      // pointer passes through. Plan once it rests (or the next request comes).
+      this.planTimer = setTimeout(() => {
+        this.planTimer = null;
+        if (this.scene) this.plan(this.scene.timeController.requestedEt);
+      }, 150);
+    } else if (stale || due) {
+      this.plan(et);
     }
     this.renderBadge();
   }
 
-  /** The displayed epoch moved: rebake trails before it leaves the window they cover. */
-  private onShown(et: number): void {
-    if (Math.abs(et - this.trailsBakedAt) > TRAIL_CACHE_MARGIN / 2) this.rebakeTrails();
+  private plan(et: number): void {
+    // A broken pool plans nothing (and must not schedule commits that would
+    // re-request the held time, which asks for a plan again).
+    if (this.residency.broken) return;
+    const tc = this.scene!.timeController;
+    const rate = tc.playing ? tc.rate : 0;
+    this.lastPlan = { et, rate, at: performance.now() };
+    this.residency.update(et, rate);
+    // Eviction-only and staged-only changes commit too, without waiting for a
+    // network completion; commitNow decides whether it is safe.
+    this.scheduleCommit();
+  }
+
+  /** The displayed epoch moved: rebake the trails whose baked window it is leaving. */
+  private onShown(): void {
+    if (!this.suppressRebake) this.refreshTrails(false);
     this.renderBadge();
   }
 
-  private rebakeTrails(): void {
+  /** Set while a commit releases a held seek: the commit rebakes once, at the new epoch. */
+  private suppressRebake = false;
+
+  private refreshTrails(all: boolean): void {
     if (!this.scene) return;
     const t0 = performance.now();
-    this.trailsBakedAt = this.scene.timeController.et;
-    this.scene.trajectoriesChanged();
+    const n = this.scene.trajectoriesChanged(all);
+    if (n === 0) return;
     const ms = performance.now() - t0;
     this.stats.worstRebuildMs = Math.max(this.stats.worstRebuildMs, ms);
     this.stats.trailRebakes++;
-    if (ms > 100) console.log(`[Cosmolabe] trail rebuild ${ms.toFixed(0)} ms`);
+    if (ms > 100) console.log(`[Cosmolabe] trail rebuild ${ms.toFixed(0)} ms (${n} line${n === 1 ? '' : 's'})`);
   }
 
   private scheduleCommit(): void {
@@ -324,52 +422,189 @@ export class KernelStreaming {
     queueMicrotask(() => {
       this.commitScheduled = false;
       if (!this.scene) return;
-      this.commitNow();
+      const tc = this.scene.timeController;
+      const spkChanged = this.commitNow();
       // A held seek moves now if the commit made it ready (stalled playback
-      // retries on its own next frame).
-      this.scene?.timeController.releaseHold();
+      // retries on its own next frame). Trails are baked once, after it moved:
+      // not at the old epoch and then again at the new one.
+      this.suppressRebake = true;
+      try {
+        tc.releaseHold();
+      } finally {
+        this.suppressRebake = false;
+      }
+      if (spkChanged) this.refreshTrails(true);
+      this.checkDisplayed();
       this.renderBadge();
     });
   }
 
-  private commitNow(): void {
+  /** The epoch on screen lost its kernels (a failed commit or a reset). */
+  private displayInvalid = false;
+
+  /** Whether the epoch on screen is drawn from a pool that serves it. */
+  get displayValid(): boolean {
+    return !this.displayInvalid;
+  }
+
+  /**
+   * After a pool change: if the epoch on screen is no longer served (a
+   * furnish failed after older files were unloaded, or the pool was reset),
+   * the scene is hidden behind the status panel rather than drawn from a pool
+   * that cannot answer for it, and that epoch is asked for again.
+   */
+  private checkDisplayed(): void {
+    if (!this.scene) return;
+    const tc = this.scene.timeController;
+    const ok = this.isReady(tc.et);
+    if (ok === !this.displayInvalid) return;
+    this.displayInvalid = !ok;
+    this.scene.setSceneHidden?.(!ok);
+    if (ok) {
+      this.scene.kernelsChanged();
+      this.refreshTrails(true);
+    } else if (!tc.holding) {
+      this.plan(tc.et);
+    }
+  }
+
+  /** Commit if safe; returns whether the SPK set changed. */
+  private commitNow(): boolean {
     // Commit only revisions that make the requested epoch ready (or keep it
-    // ready). Until every kernel it requires is here, the pool stays as it is:
-    // committing part of it would evict what the epoch still on screen is
-    // drawn from, and furnish successors that a later arrival would displace.
-    // A requested epoch that cannot load at all leaves the pool alone too.
+    // ready), from a plan made for it. Until every kernel it requires is here,
+    // the pool stays as it is: committing part of it would evict what the
+    // epoch still on screen is drawn from, and furnish successors that a later
+    // arrival would displace. A requested epoch that cannot load at all leaves
+    // the pool alone too.
     const et = this.scene?.timeController.requestedEt ?? this.primeEt;
+    if (this.residency.broken) return false;
+    if (!this.residency.targetCovers(et)) {
+      // Re-plan for the request, without scheduling another commit: this one
+      // goes ahead with it. Not during a drag, which plans where it rests:
+      // until then nothing is committed.
+      if (!this.scene || this.planTimer) return false;
+      const tc = this.scene.timeController;
+      const rate = tc.playing ? tc.rate : 0;
+      this.lastPlan = { et, rate, at: performance.now() };
+      this.residency.update(et, rate);
+      if (!this.residency.targetCovers(et)) return false;
+    }
     const r = this.residency.readiness(et);
-    if (r.status === 'failed') return;
-    if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) !== 'staged')) return;
+    if (r.status === 'failed') return false;
+    if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) !== 'staged')) return false;
     const before = new Set(this.residency.loaded);
+    const resets = this.residency.resets;
     const t0 = performance.now();
-    if (!this.residency.commit()) return;
+    if (!this.residency.commit()) return false;
     const ms = performance.now() - t0;
     this.stats.commits++;
+    this.stats.resets += this.residency.resets - resets;
     this.stats.worstCommitMs = Math.max(this.stats.worstCommitMs, ms);
     const after = new Set(this.residency.loaded);
     const changed = [...before, ...after].filter((n) => before.has(n) !== after.has(n));
     if (ms > 50) console.log(`[Cosmolabe] kernel commit ${ms.toFixed(0)} ms (${changed.length} files changed)`);
     for (const n of changed) if (!after.has(n)) this.loadedBytes.delete(n);
     const spkChanged = changed.some((n) => this.kindOf.get(n) === 'SPK');
-    if (spkChanged) {
-      // Coverage and trails depend on SPKs: re-read coverage, which drops the
-      // trajectory caches, and bake them again from the pool as it now is.
-      this.scene?.kernelsChanged();
-      this.rebakeTrails();
-    } else {
-      // Attitude (and text) kernels only move frames; trails are untouched.
-      this.scene?.framesChanged();
+    // Coverage depends on SPKs: re-read it (which drops the trajectory caches);
+    // attitude (and text) kernels only move frames.
+    if (spkChanged) this.scene?.kernelsChanged();
+    else this.scene?.framesChanged();
+    return spkChanged;
+  }
+
+  /** Epoch spans over which a kernel is required (see {@link bufferRanges}). */
+  private requiredOver(k: ManifestKernel): [number, number][] {
+    const pad = DEFAULT_RESIDENCY_POLICY.padSeconds;
+    const out: [number, number][] = [];
+    if (k.kind !== 'SPK') {
+      for (const [s, e] of k.coverage ?? []) out.push([s - pad, e + pad]);
+      return out;
     }
+    // The trail span depends on the epoch: split time at the windows' edges.
+    const cuts = [-Infinity, ...this.config.trajectoryWindows.flatMap((w) => [w.from, w.until]).filter((x): x is number => x !== undefined), Infinity]
+      .sort((a, b) => a - b);
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const lo = cuts[i];
+      const hi = cuts[i + 1];
+      if (!(hi > lo)) continue;
+      const probe = Number.isFinite(lo) ? (Number.isFinite(hi) ? (lo + hi) / 2 : lo) : Number.isFinite(hi) ? hi - 1 : 0;
+      const [before, after] = this.spkSpan(probe);
+      for (const [s, e] of k.coverage ?? []) {
+        const a = Math.max(lo, s - pad - after);
+        const b = Math.min(hi, e + pad + before);
+        if (b > a) out.push([a, b]);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The timeline's buffer: which spans of [start, end] can be shown at once,
+   * which are on their way, which are not loaded, which failed. Only what the
+   * pool knows; nothing is claimed about the browser's HTTP cache.
+   */
+  buffer(start: number, end: number): BufferRange[] {
+    const missing: Parameters<typeof bufferRanges>[0][number][] = [];
+    for (const k of this.manifest.kernels) {
+      if (k.residency !== 'temporal') continue;
+      const st = this.residency.state(k.name);
+      if (st === 'resident') continue;
+      const state = st === 'failed' ? 'failed' : st === 'absent' ? 'absent' : 'loading';
+      missing.push({ state, requiredOver: this.requiredOver(k) });
+    }
+    if (this.residency.broken) return [{ start, end, state: 'failed' }];
+    return bufferRanges(missing, start, end);
+  }
+
+  /** Spans of [start, end] no attitude kernel covers: no reconstructed pointing there, loaded or not. */
+  attitudeGaps(start: number, end: number): [number, number][] {
+    const cover = this.manifest.kernels
+      .filter((k) => k.kind === 'CK' && k.residency === 'temporal')
+      .flatMap((k) => k.coverage ?? [])
+      .filter(([s, e]) => e > start && s < end)
+      .sort((a, b) => a[0] - b[0]);
+    const gaps: [number, number][] = [];
+    let at = start;
+    for (const [s, e] of cover) {
+      if (s > at) gaps.push([at, Math.min(s, end)]);
+      at = Math.max(at, e);
+      if (at >= end) break;
+    }
+    if (at < end) gaps.push([at, end]);
+    return gaps;
+  }
+
+  private bufferListeners = new Set<() => void>();
+  private bufferNotify: ReturnType<typeof setTimeout> | null = null;
+
+  /** Told (at most every 200 ms) when the buffer may have changed. */
+  onBufferChange(fn: () => void): () => void {
+    this.bufferListeners.add(fn);
+    return () => this.bufferListeners.delete(fn);
+  }
+
+  private bufferChanged(): void {
+    if (this.bufferNotify || this.bufferListeners.size === 0) return;
+    this.bufferNotify = setTimeout(() => {
+      this.bufferNotify = null;
+      for (const fn of this.bufferListeners) fn();
+    }, 200);
+  }
+
+  /** Try failed kernels again and re-plan the requested epoch (the status panel's Retry). */
+  retry(): void {
+    this.residency.retryFailed();
+    if (this.scene) this.plan(this.scene.timeController.requestedEt);
   }
 
   private renderBadge(): void {
+    this.bufferChanged();
     if (typeof document === 'undefined' || !this.scene) return;
     const tc = this.scene.timeController;
     const et = tc.requestedEt;
     const r = this.residency.readiness(et);
-    if (r.status === 'ready' && !tc.holding) {
+    const blocking = this.displayInvalid || !!this.residency.broken;
+    if (r.status === 'ready' && !tc.holding && !blocking) {
       this.badge?.remove();
       this.badge = null;
       return;
@@ -377,22 +612,42 @@ export class KernelStreaming {
     if (!this.badge) {
       this.badge = document.createElement('div');
       this.badge.setAttribute('role', 'status');
-      this.badge.style.cssText =
-        'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:1000;padding:6px 12px;' +
-        'border-radius:6px;background:rgba(10,14,24,.85);color:#dfe7ff;font:12px/1.4 system-ui,sans-serif;' +
-        'border:1px solid rgba(120,150,255,.35);pointer-events:none;max-width:70vw;text-align:center';
+      this.badge.dataset.kernelStreaming = '';
       document.body.appendChild(this.badge);
     }
+    this.badge.style.cssText =
+      'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:1000;padding:6px 12px;' +
+      'border-radius:6px;background:rgba(10,14,24,.85);color:#dfe7ff;font:12px/1.4 system-ui,sans-serif;' +
+      'border:1px solid rgba(120,150,255,.35);max-width:70vw;text-align:center;' +
+      (blocking || r.status === 'failed' ? 'pointer-events:auto' : 'pointer-events:none');
     const missing = this.requiredAt(et);
     const total = missing.reduce((s, k) => s + (k.bytes ?? 0), 0);
     const got = missing.reduce((s, k) => s + Math.min(this.loadedBytes.get(k.name) ?? 0, k.bytes ?? 0), 0);
     const shown = `Showing ${this.scene.formatEt(tc.et)}`;
     const wanted = this.scene.formatEt(et);
-    this.badge.textContent =
-      r.status === 'failed'
-        ? `${shown}. Could not load ${missing.map((k) => k.name).join(', ')} for ${wanted}; that time is unavailable`
-        : `${shown} · loading SPICE kernels for ${wanted}: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
-          `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
+    let text: string;
+    let action: { label: string; run: () => void } | null = null;
+    if (this.residency.broken) {
+      text = 'The SPICE kernel pool hit an error it could not recover from, so nothing it computes is shown.';
+      action = { label: 'Reload', run: () => location.reload() };
+    } else if (r.status === 'failed') {
+      text = `${blocking ? 'Scene hidden' : shown}. Could not load ${missing.map((k) => k.name).join(', ')} for ${wanted}; that time is unavailable.`;
+      action = { label: 'Retry', run: () => this.retry() };
+    } else if (blocking) {
+      text = `Scene hidden while SPICE kernels for ${wanted} are reloaded after an error: ` +
+        `${missing.length} file${missing.length === 1 ? '' : 's'}, ${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
+    } else {
+      text = `${shown} · loading SPICE kernels for ${wanted}: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
+        `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
+    }
+    this.badge.textContent = text;
+    if (action) {
+      const b = document.createElement('button');
+      b.textContent = action.label;
+      b.style.cssText = 'margin-left:8px;font:inherit;padding:1px 8px;border-radius:4px;border:1px solid rgba(160,180,255,.5);background:#1b2540;color:inherit;cursor:pointer';
+      b.onclick = action.run;
+      this.badge.appendChild(b);
+    }
   }
 
   /** One line for the console and tests. */
@@ -407,6 +662,10 @@ export class KernelStreaming {
 
   dispose(): void {
     this.disposed = true;
+    if (this.planTimer) clearTimeout(this.planTimer);
+    this.planTimer = null;
+    if (this.bufferNotify) clearTimeout(this.bufferNotify);
+    this.bufferListeners.clear();
     for (const u of this.unsubscribe) u();
     this.unsubscribe = [];
     this.scene?.timeController.setGate(null);

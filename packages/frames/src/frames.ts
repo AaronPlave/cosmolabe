@@ -46,6 +46,11 @@ export interface FramesLayer extends StateProvider, FramesService {
   kernelBytes(name: string): Uint8Array;
   /** Names of the furnished kernels, in furnish order, without taking a provenance snapshot. */
   furnishedNames(): string[];
+  /**
+   * Unload everything with kclear and delete the staged files: the way back to
+   * a known-empty pool when individual unloads have failed.
+   */
+  clearAll(): void;
 }
 
 export type FramesLayerOptions = SpiceEngineOptions;
@@ -163,6 +168,13 @@ export function framesLayerOver(bindings: SpiceBindings): FramesLayer {
 
     furnishedNames() {
       return furnished.map((k) => k.name);
+    },
+
+    clearAll() {
+      for (const k of furnished) k.detach();
+      furnished.length = 0;
+      bindings.kclear();
+      bindings.discardStagedKernels();
     },
 
     unload(name) {

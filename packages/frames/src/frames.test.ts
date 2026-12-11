@@ -178,4 +178,17 @@ describe('@cosmolabe/frames M-0002 conformance', () => {
     layer.unload('k.bsp');
     expect(snap.kernels[0]!.sha256).toBe(sha(replacement));
   });
+
+  it('clearAll leaves an empty pool and no staged files, and furnishing works after it', async () => {
+    const layer = await createFramesLayer();
+    layer.furnish('naif0012.tls', fixtureBytes('naif0012.tls'));
+    layer.furnish('k.bsp', fixtureBytes('cassini-soi.bsp'));
+    const snap = layer.kernels();
+    layer.clearAll();
+    expect(layer.furnishedNames()).toEqual([]);
+    expect(() => layer.kernelBytes('k.bsp')).toThrow();
+    expect(snap.kernels).toHaveLength(2); // a snapshot taken before still answers
+    layer.furnish('naif0012.tls', fixtureBytes('naif0012.tls'));
+    expect(layer.toEt('2004-07-01T00:00:00Z')).toBeGreaterThan(0);
+  });
 });

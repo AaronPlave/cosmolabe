@@ -143,6 +143,9 @@ export const vs = $state({
   activityMetadataAvailable: false,
   kernelCount: 0,
   kernelRevision: 0,
+  /** A streamed catalog's kernel buffer (#440), for the timeline; null otherwise. */
+  kernelBuffer: null as KernelBufferSource | null,
+  kernelBufferRevision: 0,
   /** Bumped when host-supplied mission state changes at any epoch. */
   missionStateRevision: 0,
   /** Throttled invalidation for profiles that sample the entire timeline window. */
@@ -309,6 +312,24 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
   if (became) emit('ready', vs.bodies.map((b) => b.name));
 }
 /** Changes even when a replacement kernel set has the same file count. */
+/** What the timeline reads from a streamed scene's kernel pool. */
+export interface KernelBufferSource {
+  buffer(start: number, end: number): readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed' }[];
+  attitudeGaps(start: number, end: number): readonly (readonly [number, number])[];
+  /** The time asked for, which the clock holds at the last ready time until it can be shown. */
+  readonly requestedEt: number;
+  readonly holding: boolean;
+}
+
+export function setKernelBuffer(source: KernelBufferSource | null) {
+  vs.kernelBuffer = source;
+  vs.kernelBufferRevision++;
+}
+
+export function kernelBufferChanged() {
+  vs.kernelBufferRevision++;
+}
+
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
 export function selectBody(name: string | null, observation?: ObservationSelection) {
   vs.selectedBodyName = name;

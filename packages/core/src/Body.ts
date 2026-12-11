@@ -35,6 +35,26 @@ export interface TrajectoryPlotConfig {
   sampleCount?: number;
 }
 
+/**
+ * A display-only, whole-mission path drawn with a body's trail (#440, #448):
+ * precomputed samples, never a position source. Each segment is relative to
+ * its own center, in `frame`.
+ */
+export interface TrajectoryOverviewConfig {
+  readonly segments: readonly {
+    readonly center: string;
+    readonly frame: string;
+    readonly trajectory: Trajectory;
+    /** Sample epochs to draw (ET seconds), in order. */
+    readonly epochs: readonly number[];
+    /** Hidden within this distance of the camera (km): the samples are an approximation. */
+    readonly fadeNear: number;
+  }[];
+  readonly color?: [number, number, number];
+  readonly opacity: number;
+  readonly label?: string;
+}
+
 export interface BodyProperties {
   name: string;
   /** Human-readable source/model qualifications, shown in the inspector. */
@@ -54,6 +74,7 @@ export interface BodyProperties {
   geometryType?: string;   // 'Globe' | 'Mesh' | 'Axes' | 'Sensor' | etc.
   geometryData?: Record<string, unknown>;
   trajectoryPlot?: TrajectoryPlotConfig;
+  trajectoryOverview?: TrajectoryOverviewConfig;
   /** Frame the trajectory output is expressed in, by name: any `FrameRegistry`
    *  frame (`ECLIPJ2000`, `EME2000`/`J2000`, `ICRF`, `TEME`, `ITRF`,
    *  `IAU_<BODY>`, `BODY_FIXED`, a SPICE or declared frame). The legacy
@@ -104,6 +125,7 @@ export class Body {
   readonly geometryType?: string;
   readonly geometryData?: Record<string, unknown>;
   readonly trajectoryPlot?: TrajectoryPlotConfig;
+  readonly trajectoryOverview?: TrajectoryOverviewConfig;
   /** The frame the body's own properties declared, canonicalized; undefined
    *  when none was given. `frame` is what to use. */
   readonly declaredFrame?: string;
@@ -131,6 +153,7 @@ export class Body {
     this.geometryType = props.geometryType;
     this.geometryData = props.geometryData;
     this.trajectoryPlot = props.trajectoryPlot;
+    this.trajectoryOverview = props.trajectoryOverview;
     this.declaredFrame = props.trajectoryFrame !== undefined
       ? canonicalFrame(props.trajectoryFrame)
       : undefined;

@@ -31,7 +31,7 @@ describe('kernelStreaming catalog block', () => {
 
 import { afterEach, vi } from 'vitest';
 import { TimeController } from '@cosmolabe/three';
-import { KernelStreaming, TRAIL_CACHE_MARGIN, type StreamingScene } from './kernel-streaming';
+import { KernelStreaming, type StreamingScene } from './kernel-streaming';
 import { KERNEL_MANIFEST_SCHEMA, parseKernelManifest, type ManifestKernel } from './kernel-residency';
 import type { HeritageSpice } from '@cosmolabe/frames';
 
@@ -49,6 +49,7 @@ function manifest() {
       k(1, 'early.bsp', 'temporal', [[0, 100 * DAY]]),
       k(2, 'late.bsp', 'temporal', [[1000 * DAY, 1100 * DAY]]),
       k(3, 'later.bsp', 'temporal', [[2000 * DAY, 2100 * DAY]]),
+      k(4, 'next.bsp', 'temporal', [[100 * DAY, 200 * DAY]]),
     ],
   });
 }
@@ -76,15 +77,24 @@ function controlledFetch() {
   };
 }
 
-function fakeSpice(log: string[], opts: { failUnload?: string } = {}) {
+function fakeSpice(log: string[], opts: { failUnload?: string; failFurnish?: string; failClear?: boolean } = {}) {
   const held = new Map<string, Uint8Array>();
   return {
     frames: {
       furnish: (n: string, b: Uint8Array) => {
+        if (n === opts.failFurnish) {
+          opts.failFurnish = undefined;
+          throw new Error(`SPICE(BADKERNEL): ${n}`);
+        }
         held.set(n, b);
         log.push(`+${n}`);
       },
       kernelBytes: (n: string) => held.get(n)!,
+      clearAll: () => {
+        if (opts.failClear) throw new Error('SPICE(KCLEAR): no');
+        held.clear();
+        log.push('clear');
+      },
     },
     unload: (n: string) => {
       if (n === opts.failUnload) {
@@ -99,19 +109,29 @@ function fakeSpice(log: string[], opts: { failUnload?: string } = {}) {
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-function scene(tc: TimeController, calls: { rebakes: number }): StreamingScene {
+interface Calls {
+  /** Each trail refresh: `all` and the displayed epoch it ran at. */
+  bakes: { all: boolean; et: number }[];
+  hidden: boolean[];
+}
+
+function scene(tc: TimeController, calls: Calls): StreamingScene {
   return {
     timeController: tc,
     kernelsChanged() {},
-    trajectoriesChanged() {
-      calls.rebakes++;
+    trajectoriesChanged(all) {
+      calls.bakes.push({ all, et: tc.et });
+      return 1;
+    },
+    setSceneHidden(hidden) {
+      calls.hidden.push(hidden);
     },
     framesChanged() {},
     formatEt: (et) => `${et / DAY}d`,
   };
 }
 
-async function primed(log: string[] = [], spiceOpts = {}) {
+async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}) {
   const net = controlledFetch();
   const stream = new KernelStreaming(fakeSpice(log, spiceOpts), manifest(), { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
   const ready = stream.prime(50 * DAY, () => {});
@@ -120,7 +140,7 @@ async function primed(log: string[] = [], spiceOpts = {}) {
   net.release('early.bsp');
   await ready;
   const tc = new TimeController(50 * DAY);
-  const calls = { rebakes: 0 };
+  const calls: Calls = { bakes: [], hidden: [] };
   stream.attach(scene(tc, calls));
   return { net, stream, tc, calls, log };
 }
@@ -167,25 +187,52 @@ describe('KernelStreaming driving a gated clock', () => {
     expect(tc.holding).toBe(false);
   });
 
-  it('a small seek just outside resident coverage is planned and fetched, not skipped by throttling', async () => {
+  it('a small seek to a boundary the plan does not cover is planned at once, inside the throttle', async () => {
     const { net, tc } = await primed();
+    tc.setTime(99.5 * DAY); // within a day of next.bsp: it is required, and nothing asked for it yet
+    expect(tc.et).toBe(50 * DAY);
+    await settle();
+    expect(net.requested).toContain('next.bsp');
+    net.release('next.bsp');
+    await settle();
+    expect(tc.et).toBe(99.5 * DAY);
+  });
+
+  it('never commits a plan made for an epoch the user has left', async () => {
+    const { net, tc, stream } = await primed();
+    tc.setTime(1050 * DAY); // plans for 1050: early.bsp is not wanted there
+    await settle();
+    tc.setTime(60 * DAY); // back inside the throttle; early.bsp is still loaded
+    expect(tc.et).toBe(60 * DAY);
+    net.release('late.bsp'); // a commit now must not apply the 1050 plan
+    await settle();
+    expect(stream.isReady(60 * DAY)).toBe(true);
+    expect(stream.residency.loaded).toContain('early.bsp');
+    expect(stream.displayValid).toBe(true);
+  });
+
+  it('refreshes trails as the displayed epoch moves, and once per far seek, at the new epoch', async () => {
+    const { net, tc, calls } = await primed();
+    calls.bakes.length = 0;
+    tc.setTime(51 * DAY);
+    expect(calls.bakes).toEqual([{ all: false, et: 51 * DAY }]); // the renderer decides which lines are stale
+    calls.bakes.length = 0;
     tc.setTime(1050 * DAY);
     await settle();
     net.release('late.bsp');
     await settle();
-    tc.setTime(1100 * DAY + 3 * DAY); // past late.bsp: only the baseline is required
-    expect(tc.et).toBe(1103 * DAY);
+    expect(tc.et).toBe(1050 * DAY);
+    expect(calls.bakes).toEqual([{ all: true, et: 1050 * DAY }]);
   });
 
-  it('rebakes trails when the displayed epoch leaves the window they were baked for, both ways', async () => {
-    const { tc, calls } = await primed();
-    const n0 = calls.rebakes;
-    tc.setTime(50 * DAY + TRAIL_CACHE_MARGIN / 4);
-    expect(calls.rebakes).toBe(n0);
-    tc.setTime(50 * DAY + TRAIL_CACHE_MARGIN);
-    expect(calls.rebakes).toBe(n0 + 1);
-    tc.setTime(50 * DAY - TRAIL_CACHE_MARGIN);
-    expect(calls.rebakes).toBe(n0 + 2);
+  it('defers planning while a drag sweeps across unloaded time, and plans where it rests', async () => {
+    const { net, tc } = await primed();
+    for (const d of [300, 600, 900]) tc.setTime(d * DAY);
+    tc.setTime(1050 * DAY);
+    await settle();
+    expect(net.requested).not.toContain('late.bsp');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(net.requested).toContain('late.bsp');
   });
 
   it('settles a first load cancelled while it waits for bytes', async () => {
@@ -204,20 +251,55 @@ describe('KernelStreaming driving a gated clock', () => {
     await expect(p2).rejects.toThrow(/disposed/);
   });
 
-  it('resets the pool instead of trusting it after an unload throws', async () => {
-    const { net, tc, stream } = await primed([], { failUnload: 'early.bsp' });
+  it('hides the scene when a furnish fails after older files were unloaded, and recovers on retry', async () => {
+    const { net, tc, stream, calls } = await primed([], { failFurnish: 'late.bsp' });
+    tc.setTime(1050 * DAY);
+    await settle();
+    net.release('late.bsp'); // unloads early.bsp, then late.bsp is rejected
+    await settle();
+    expect(tc.et).toBe(50 * DAY);
+    expect(stream.isReady(50 * DAY)).toBe(false);
+    expect(stream.displayValid).toBe(false);
+    expect(calls.hidden).toEqual([true]);
+    stream.retry();
+    await settle();
+    net.release('late.bsp');
+    await settle();
+    expect(tc.et).toBe(1050 * DAY);
+    expect(stream.displayValid).toBe(true);
+    expect(calls.hidden).toEqual([true, false]);
+  });
+
+  it('resets to a cleared pool after an unload throws, hiding the scene until it is served again', async () => {
+    const log: string[] = [];
+    const { net, tc, stream, calls } = await primed(log, { failUnload: 'early.bsp' });
     tc.setTime(1050 * DAY);
     await settle();
     net.release('late.bsp');
     await settle();
     expect(stream.residency.resets).toBe(1);
-    // Never shown from the half-mutated pool; the reset pool refetches and recovers.
-    expect(tc.et === 50 * DAY || stream.isReady(tc.et)).toBe(true);
-    for (const n of ['naif.tls', 'late.bsp']) net.release(n);
-    await settle();
+    expect(log).toContain('clear');
+    expect(stream.residency.loaded).toEqual([]);
+    expect(tc.et === 50 * DAY && !stream.displayValid).toBe(true);
     for (const n of ['naif.tls', 'late.bsp']) net.release(n);
     await settle();
     expect(tc.et).toBe(1050 * DAY);
+    expect(stream.displayValid).toBe(true);
+    expect(calls.hidden).toEqual([true, false]);
+  });
+
+  it('refuses everything once a reset cannot even clear the pool', async () => {
+    const { net, tc, stream } = await primed([], { failUnload: 'early.bsp', failClear: true });
+    tc.setTime(1050 * DAY);
+    await settle();
+    net.release('late.bsp');
+    await settle();
+    expect(stream.residency.broken).toBeTruthy();
+    expect(stream.isReady(50 * DAY)).toBe(false);
+    expect(stream.isReady(1050 * DAY)).toBe(false);
+    expect(stream.displayValid).toBe(false);
+    tc.setTime(60 * DAY);
+    expect(tc.et).toBe(50 * DAY);
   });
 });
 

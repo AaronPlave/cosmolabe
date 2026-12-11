@@ -107,6 +107,22 @@
   // would name a time it is not at.
   let currentFraction = $derived(timelineFraction(vs.et));
 
+  // A streamed catalog (#440): which spans of the visible range can be shown
+  // at once, which are on their way, which are not loaded; and the time asked
+  // for while the clock holds at the last ready one.
+  const kernelBuffer = $derived.by(() => {
+    void vs.kernelBufferRevision;
+    const src = vs.kernelBuffer;
+    if (!src || !(vs.scrubMax > vs.scrubMin)) return null;
+    return {
+      ranges: src.buffer(vs.scrubMin, vs.scrubMax).map((r) => ({
+        start: timelineFraction(r.start), end: timelineFraction(r.end), state: r.state,
+      })),
+      attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({ start: timelineFraction(a), end: timelineFraction(b) })),
+      requested: src.holding ? timelineFraction(src.requestedEt) : null,
+    };
+  });
+
   let baseRange = $derived(vs.scrubBaseMax - vs.scrubBaseMin);
   let currentRange = $derived(vs.scrubMax - vs.scrubMin);
   let isZoomed = $derived(baseRange > 0 && currentRange < baseRange * 0.99);
@@ -748,6 +764,7 @@
         trackHeight={20}
         {fitOptions}
         markers={eventMarkers}
+        buffer={kernelBuffer}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
         dense={familyCount > MAX_BANDS}
       />

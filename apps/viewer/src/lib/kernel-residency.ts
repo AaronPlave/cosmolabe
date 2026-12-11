@@ -299,6 +299,12 @@ export interface KernelPool {
    * the network. Without it, displaced kernels are fetched again.
    */
   bytesOf?(name: string): Uint8Array;
+  /**
+   * Unload everything (kclear) and forget the staged files. A reset uses it to
+   * reach a pool known to be empty; without it, a reset unloads one by one and
+   * a further failure leaves the pool {@link KernelResidency.broken broken}.
+   */
+  clear?(): void;
 }
 
 export interface KernelResidencyOptions {
@@ -383,7 +389,7 @@ export class KernelResidency {
    * re-plans, cancels fetches nothing wants any more, and queues what is new.
    */
   update(epoch: number, rate: number): ResidencyTarget {
-    if (this.disposed) return this.target;
+    if (this.disposed || this.brokenBy) return this.target;
     this.target = planResidency(this.manifest, epoch, rate, new Set(this.loadedList), this.policy);
     const wanted = new Set(this.target.wanted);
     for (const [name, ctl] of this.inflight) {
@@ -451,7 +457,7 @@ export class KernelResidency {
    * insertion), those are requested and nothing changes.
    */
   commit(): boolean {
-    if (this.disposed) return false;
+    if (this.disposed || this.brokenBy) return false;
     const loaded = new Set(this.loadedList);
     const next = this.target.wanted.filter((n) => loaded.has(n) || this.staged.has(n));
     const ops = reconcileOps(this.loadedList, next, this.orderOf);
@@ -504,27 +510,37 @@ export class KernelResidency {
   }
 
   /**
-   * Start the pool over: unload everything we believe is furnished (ignoring
-   * further errors), forget it, and let the next update and commits furnish
-   * the target again from scratch. Never presents a half-mutated pool as
-   * ready, since readiness is computed from the (now empty) loaded list.
+   * Start the pool over from a pool known to be empty (the pool's `clear`,
+   * kclear), and let the next commits furnish the target again from scratch.
+   * Never presents a half-mutated pool as ready, since readiness is computed
+   * from the (now empty) loaded list. If the pool cannot be cleared, the
+   * residency is {@link broken} for good: every epoch reads as failed.
    */
   private reset(cause: unknown): void {
     console.warn('[Cosmolabe] kernel pool reset after an unexpected SPICE error:', cause);
     this.resets++;
-    for (const n of [...this.loadedList].reverse()) {
-      try {
-        this.opts.pool.unload(n);
-      } catch {
-        // Already gone or the pool is beyond help; either way we start over.
-      }
-    }
-    this.loadedList = [];
     this.rev++;
+    this.loadedList = [];
     this.queue = [];
+    try {
+      if (this.opts.pool.clear) this.opts.pool.clear();
+      else throw cause;
+    } catch (err) {
+      // No way back to a pool we know is empty: refuse to answer at all.
+      this.brokenBy = err;
+      console.error('[Cosmolabe] kernel pool could not be cleared; reload required:', err);
+      return;
+    }
     // Same target: staged bytes are furnished again at the next commit, the
     // rest is fetched again.
     this.request(this.target.wanted);
+  }
+
+  private brokenBy: unknown = null;
+
+  /** Set when a reset could not establish an empty pool: nothing it answers can be trusted. */
+  get broken(): unknown {
+    return this.brokenBy;
   }
 
   private applyUnloads(names: string[]): boolean {
@@ -541,9 +557,21 @@ export class KernelResidency {
     return true;
   }
 
+  /** Every kernel queries at `epoch` need, in canonical order. */
+  requiredAt(epoch: number): readonly string[] {
+    return planResidency(this.manifest, epoch, 0, new Set(), { ...this.policy, temporalByteBudget: 0 }).required;
+  }
+
+  /** Whether the current target holds everything `epoch` needs (a plan made for it, or one that covers it). */
+  targetCovers(epoch: number): boolean {
+    const wanted = new Set(this.target.wanted);
+    return this.requiredAt(epoch).every((n) => wanted.has(n));
+  }
+
   /** Whether queries at `epoch` are answered from the full required set. */
   readiness(epoch: number): EpochReadiness {
-    const need = planResidency(this.manifest, epoch, 0, new Set(), { ...this.policy, temporalByteBudget: 0 }).required;
+    if (this.brokenBy) return { status: 'failed', failed: ['(kernel pool)'] };
+    const need = this.requiredAt(epoch);
     const failed = need.filter((n) => this.failed.has(n));
     if (failed.length) return { status: 'failed', failed };
     const missing = need.filter((n) => !this.loadedList.includes(n));

@@ -50,6 +50,16 @@
     endLabel: string;
     /** Whether the scrubber is zoomed in */
     isZoomed?: boolean;
+    /**
+     * A streamed catalog's kernel buffer over the zoomed range (#440): spans
+     * by state, spans with no attitude data at all, and the requested time
+     * while the clock holds short of it. Fractions of the zoomed range.
+     */
+    buffer?: {
+      ranges: readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed' }[];
+      attitudeGaps: readonly { start: number; end: number }[];
+      requested: number | null;
+    } | null;
     /** Viewport start/end as fractions of full range */
     viewportStart?: number;
     viewportEnd?: number;
@@ -99,6 +109,7 @@
     onResetZoom, onSetZoom,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
+    buffer = null,
     rangeLabel, trackHeight = 12, fitOptions = [], markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     onViewportPan, onViewportCenter,
@@ -251,6 +262,26 @@
         onpointermove={onPointerMove}
         onpointerup={onPointerUp}
       >
+        {#if buffer}
+          <!-- Kernel buffer: solid where the time can be shown at once, striped
+               where it is downloading, empty where nothing is loaded, red where
+               it failed; amber ticks where no attitude kernel has data. -->
+          <div class="kbuffer" aria-hidden="true">
+            {#each buffer.ranges as r}
+              {#if r.state !== 'absent' && r.end > 0 && r.start < 1}
+                <div class="kbuffer-span {r.state}" style="left: {Math.max(0, r.start) * 100}%; width: {(Math.min(1, r.end) - Math.max(0, r.start)) * 100}%"></div>
+              {/if}
+            {/each}
+            {#each buffer.attitudeGaps as g}
+              {#if g.end > 0 && g.start < 1}
+                <div class="kbuffer-gap" style="left: {Math.max(0, g.start) * 100}%; width: max(1px, {(Math.min(1, g.end) - Math.max(0, g.start)) * 100}%)"></div>
+              {/if}
+            {/each}
+          </div>
+          {#if buffer.requested != null && inWindow(buffer.requested)}
+            <div class="requested-playhead" style="left: {buffer.requested * 100}%" title="Requested time: loading kernels"></div>
+          {/if}
+        {/if}
         <div class="marks">
           {#each markers as marker}
             {@const lifted = marker.selected || marker.preview || marker.previewed}
@@ -350,6 +381,45 @@
     flex-direction: column;
     gap: 0;
     min-width: 0;
+  }
+
+  /* ── Kernel buffer (streamed catalogs) ── */
+  .kbuffer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 3px;
+    pointer-events: none;
+  }
+  .kbuffer-span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+  .kbuffer-span.ready {
+    background: rgba(170, 190, 255, 0.55);
+  }
+  .kbuffer-span.loading {
+    background: repeating-linear-gradient(90deg, rgba(170, 190, 255, 0.55) 0 3px, transparent 3px 6px);
+  }
+  .kbuffer-span.failed {
+    background: rgba(255, 110, 110, 0.75);
+  }
+  .kbuffer-gap {
+    position: absolute;
+    top: 3px;
+    height: 2px;
+    background: rgba(255, 190, 90, 0.7);
+  }
+  .requested-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 2px dashed rgba(170, 190, 255, 0.9);
+    pointer-events: none;
+    transform: translateX(-1px);
   }
 
   /* ── Main track ── */

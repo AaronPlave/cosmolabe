@@ -51,6 +51,8 @@ import {
   syncBodies,
   setSceneLoaded,
   setKernelCount,
+  setKernelBuffer,
+  kernelBufferChanged,
   setLoadingState,
   beginLoad,
   setPhaseProgress,
@@ -483,7 +485,12 @@ function attachStreaming(): void {
       u.invalidateKernelPool();
       if (spice) setKernelCount(spice.totalLoaded());
     },
-    trajectoriesChanged: () => r.rebuildTrajectoryCaches(false, true),
+    trajectoriesChanged: (all) => r.refreshTrajectoryCaches(all),
+    // The epoch on screen lost its kernels after a failed commit: draw nothing
+    // from the pool rather than whatever it can still answer.
+    setSceneHidden: (hidden) => {
+      r.renderer.domElement.style.visibility = hidden ? 'hidden' : '';
+    },
     framesChanged: () => u.frames.invalidate(),
     formatEt: (et) => etToIso(et + 0.5).replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
   });
@@ -513,6 +520,16 @@ function attachStreaming(): void {
     tc.setTime(epoch);
     return true;
   };
+  // The timeline's buffer strip reads the pool; it re-reads when told.
+  setKernelBuffer({
+    buffer: (a, b) => stream.buffer(a, b),
+    attitudeGaps: (a, b) => stream.attitudeGaps(a, b),
+    get requestedEt() { return tc.requestedEt; },
+    get holding() { return tc.holding; },
+  });
+  stream.onBufferChange(() => {
+    if (streaming === stream) kernelBufferChanged();
+  });
   if (!workspace.embedded) (window as unknown as { kernelStreaming: KernelStreaming }).kernelStreaming = streaming;
 }
 
@@ -531,6 +548,14 @@ function attachStreaming(): void {
  */
 function teardownScene(): void {
   resetMeasurementsForScene();
+  // The debug handle would otherwise keep the old SPICE instance (and its
+  // WASM heap) alive past the switch.
+  const debug = window as unknown as { kernelStreaming?: KernelStreaming };
+  if (streaming && debug.kernelStreaming === streaming) delete debug.kernelStreaming;
+  if (streaming) {
+    renderer?.renderer.domElement.style.removeProperty('visibility');
+    setKernelBuffer(null);
+  }
   streaming?.dispose();
   streaming = null;
   cacheWorker?.dispose();

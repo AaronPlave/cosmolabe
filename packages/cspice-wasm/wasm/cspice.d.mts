@@ -11,6 +11,7 @@ export interface CSpiceFS {
   unlink(path: string): void;
   mkdir(path: string): void;
   analyzePath(path: string): { exists: boolean };
+  readdir(path: string): string[];
 }
 
 export type CValueType = 'i8' | 'i16' | 'i32' | 'i64' | 'float' | 'double' | '*';
