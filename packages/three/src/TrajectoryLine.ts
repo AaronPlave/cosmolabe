@@ -361,6 +361,11 @@ export class TrajectoryLine extends THREE.Object3D {
    */
   static readonly OFFSET_TOLERANCE_PER_DISTANCE = 1e-4;
 
+  /** The span this line draws around the current time: `past` behind it, `future` (the base lead) ahead. */
+  get durations(): { past: number; future: number } {
+    return { past: Math.max(0, this.trailDuration - this.leadDuration), future: this.leadDuration };
+  }
+
   /** Request key for the persistent `leadDuration` option. */
   static readonly BASE_LEAD = "base";
 

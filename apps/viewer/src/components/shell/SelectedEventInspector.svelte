@@ -16,7 +16,7 @@
   import { getActivity, seekActivity } from '../../lib/activity-control';
   import type { GeometryEvent } from '@cosmolabe/core';
   import { eventDuration, eventEnd, eventStart, focusForEvent, isIntervalEvent } from '@cosmolabe/core';
-  import { etToUtcString, flyToBody, hasBody } from '../../lib/viewer-state.svelte';
+  import { etToUtcString, flyToBody, hasBody, applyViewpoint } from '../../lib/viewer-state.svelte';
   import { clearSelection, openConfiguredQuery, selectEvent } from '../../lib/event-finder.svelte';
   import { configuredItem } from '../../lib/analysis.svelte';
   import { eventCalloutTitle, formatMetric, formatSeconds, headlineMetric } from '../../lib/event-query';
@@ -122,6 +122,12 @@
     {#if search}
       <button class="link" onclick={edit} title={`Edit “${search}” in Event Finder`}>
         Edit search
+      </button>
+    {/if}
+    {#if activity?.references?.viewpoint}
+      {@const viewpoint = activity.references.viewpoint}
+      <button class="link" onclick={() => applyViewpoint(viewpoint)} title="Go to the catalog viewpoint “{viewpoint}”: its time and camera" data-activity-viewpoint>
+        View
       </button>
     {/if}
     {#if primary}

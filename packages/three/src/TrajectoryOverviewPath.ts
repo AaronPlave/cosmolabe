@@ -11,6 +11,8 @@ import * as THREE from 'three';
  *   measure or search it;
  * - it is hidden over the span the live trail and lead are drawing (no doubled
  *   or diverging line where exact geometry is on screen);
+ * - it is a zoomed-out view: within `showBeyond` km of its center the whole
+ *   segment fades away, and the live trail is the picture;
  * - it fades out near the camera, inside `fadeNear` km of each vertex, where
  *   the sampling error of the precomputed path could be visible.
  */
@@ -30,6 +32,7 @@ export class TrajectoryOverviewPath extends THREE.Line {
     color: [number, number, number],
     private readonly opacity: number,
     private readonly fadeNear: number,
+    private readonly showBeyond = 0,
   ) {
     const n = epochs.length;
     const geometry = new THREE.BufferGeometry();
@@ -67,6 +70,14 @@ export class TrajectoryOverviewPath extends THREE.Line {
     const { offsets, epochs, positions, colors, rgb } = this;
     const n = epochs.length;
     const near = this.fadeNear;
+    let level = 1;
+    if (this.showBeyond > 0) {
+      const d0 = Math.hypot(centerOffsetKm[0] - cameraKm[0], centerOffsetKm[1] - cameraKm[1], centerOffsetKm[2] - cameraKm[2]);
+      const f = Math.min(1, Math.max(0, (d0 - this.showBeyond / 3) / (this.showBeyond * 2 / 3)));
+      level = f * f * (3 - 2 * f);
+    }
+    this.visible = level > 0;
+    if (!this.visible) return;
     for (let i = 0; i < n; i++) {
       const x = offsets[i * 3] + centerOffsetKm[0];
       const y = offsets[i * 3 + 1] + centerOffsetKm[1];
@@ -74,7 +85,7 @@ export class TrajectoryOverviewPath extends THREE.Line {
       positions[i * 3] = x * scale;
       positions[i * 3 + 1] = y * scale;
       positions[i * 3 + 2] = z * scale;
-      let a = this.opacity;
+      let a = this.opacity * level;
       const t = epochs[i];
       for (const [s, e] of liveSpans) {
         if (t >= s && t <= e) {

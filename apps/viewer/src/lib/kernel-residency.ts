@@ -415,9 +415,13 @@ export class KernelResidency {
   }
 
   private request(names: Iterable<string>): void {
+    // Positions before attitude: an epoch can be shown once its SPKs are here
+    // (see readiness's `positions`), so CKs queue behind everything else.
     for (const n of names) {
       if (!this.staged.has(n) && !this.inflight.has(n) && !this.failed.has(n) && !this.queue.includes(n)) this.queue.push(n);
     }
+    const ck = (n: string) => (this.byName.get(n)?.kind === 'CK' ? 1 : 0);
+    this.queue.sort((a, b) => ck(a) - ck(b));
     this.pump();
   }
 
@@ -569,9 +573,16 @@ export class KernelResidency {
   }
 
   /** Whether queries at `epoch` are answered from the full required set. */
-  readiness(epoch: number): EpochReadiness {
+  /**
+   * Whether `epoch` can be shown: every kernel it requires is resident. With
+   * `positions`, attitude kernels (CKs) are left out: positions (and the
+   * trails, frames and text kernels they need) can be shown while pointing is
+   * still on its way, and the scene shows attitude as unavailable until then.
+   */
+  readiness(epoch: number, opts: { positions?: boolean } = {}): EpochReadiness {
     if (this.brokenBy) return { status: 'failed', failed: ['(kernel pool)'] };
-    const need = this.requiredAt(epoch);
+    const all = this.requiredAt(epoch);
+    const need = opts.positions ? all.filter((n) => this.byName.get(n)?.kind !== 'CK') : all;
     const failed = need.filter((n) => this.failed.has(n));
     if (failed.length) return { status: 'failed', failed };
     const missing = need.filter((n) => !this.loadedList.includes(n));

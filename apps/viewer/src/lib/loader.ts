@@ -127,6 +127,37 @@ export function getStreamedProfileSampler(): StreamedProfileSampler | null {
 }
 
 /** What analysis in a streamed scene runs on, or null for an ordinary scene. */
+/** Per-body runtime trajectory durations (the Selected Body panel); cleared with the scene. */
+const trajectoryOverrides = new Map<string, { past: number; future: number }>();
+
+/**
+ * Draw `past` seconds of one object's trajectory behind the clock and
+ * `future` ahead (null: the catalog's). In a streamed catalog the trail can
+ * only be drawn where SPKs are resident, so the planner is told to keep the
+ * longest overridden span resident too, up to a cap; `limit` reports it.
+ */
+export function setTrajectoryDurations(
+  name: string,
+  durations: { past: number; future: number } | null,
+): { limit: number | null } | null {
+  const r = renderer;
+  if (!r || !r.getBodyMesh(name)) return null;
+  if (durations) trajectoryOverrides.set(name, durations);
+  else trajectoryOverrides.delete(name);
+  r.setTrajectoryDurations(name, durations);
+  if (!streaming) return { limit: null };
+  const spans = [...trajectoryOverrides.values()];
+  streaming.setTrailOverride(spans.length
+    ? [Math.max(...spans.map((d) => d.past)), Math.max(...spans.map((d) => d.future))]
+    : null);
+  return { limit: KernelStreaming.MAX_TRAIL_OVERRIDE };
+}
+
+/** The most a streamed catalog will make resident for a trail override, each way; null when nothing is streamed. */
+export function trajectoryStreamingLimit(): number | null {
+  return streaming ? KernelStreaming.MAX_TRAIL_OVERRIDE : null;
+}
+
 export function getStreamedAnalysis(): { plan: StreamedAnalysisPlan; search: GeometrySearchWorker; profiles: GeometrySearchWorker } | null {
   return streamPlan && geometryWorker && analysisWorker ? { plan: streamPlan, search: geometryWorker, profiles: analysisWorker } : null;
 }
@@ -527,18 +558,25 @@ function attachStreaming(): void {
   tc.onRequest((et) => {
     if (pending && et !== pending.epoch) pending = null;
   });
-  tc.onTimeChange((et) => {
-    if (!pending || et !== pending.epoch || streaming !== stream) return;
+  // The clock arrives once positions are in; attitude can still be on its
+  // way (positions first), so the viewpoint waits for every kernel its epoch
+  // requires, or for a failure that settles it.
+  const tryApply = () => {
+    if (!pending || tc.et !== pending.epoch || streaming !== stream) return;
+    if (stream.residency.readiness(pending.epoch).status === 'pending') return;
     const { name, opts } = pending;
     pending = null;
     apply(name, opts);
-  });
+  };
+  tc.onTimeChange(tryApply);
+  stream.onBufferChange(tryApply);
   r.applyNamedViewpoint = (name, opts = {}) => {
     const epoch = r.cameraController.getViewpoint(name)?.epoch;
     pending = null;
-    if (epoch === undefined || stream.isReady(epoch)) return apply(name, opts);
+    if (epoch === undefined || stream.residency.readiness(epoch).status !== 'pending') return apply(name, opts);
     pending = { name, epoch, opts };
     tc.setTime(epoch);
+    tryApply(); // already at the epoch, waiting only for attitude
     return true;
   };
   // The timeline's buffer strip reads the pool; it re-reads when told.
@@ -570,6 +608,7 @@ function attachStreaming(): void {
  */
 function teardownScene(): void {
   resetMeasurementsForScene();
+  trajectoryOverrides.clear();
   // The debug handle would otherwise keep the old SPICE instance (and its
   // WASM heap) alive past the switch.
   const debug = window as unknown as { kernelStreaming?: KernelStreaming };

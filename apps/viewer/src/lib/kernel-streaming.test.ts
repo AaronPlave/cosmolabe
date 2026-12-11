@@ -50,6 +50,7 @@ function manifest() {
       k(2, 'late.bsp', 'temporal', [[1000 * DAY, 1100 * DAY]]),
       k(3, 'later.bsp', 'temporal', [[2000 * DAY, 2100 * DAY]]),
       k(4, 'next.bsp', 'temporal', [[100 * DAY, 200 * DAY]]),
+      k(5, 'late.bc', 'temporal', [[1000 * DAY, 1100 * DAY]]),
     ],
   });
 }
@@ -163,6 +164,24 @@ describe('KernelStreaming driving a gated clock', () => {
     expect(tc.et).toBe(1050 * DAY);
     expect(tc.holding).toBe(false);
     expect(shown).toEqual([1050 * DAY]);
+  });
+
+  it('shows positions once the SPKs are here, and furnishes attitude after them', async () => {
+    const { net, tc, stream } = await primed();
+    tc.setTime(1050 * DAY);
+    await settle();
+    // Positions queue first: the CK is asked for after the SPK.
+    expect(net.requested.indexOf('late.bsp')).toBeGreaterThanOrEqual(0);
+    expect(net.requested.indexOf('late.bc')).toBeGreaterThan(net.requested.indexOf('late.bsp'));
+    net.release('late.bsp');
+    await settle();
+    expect(tc.et).toBe(1050 * DAY); // shown without attitude
+    expect(stream.residency.readiness(1050 * DAY).status).toBe('pending');
+    expect(stream.residency.readiness(1050 * DAY, { positions: true }).status).toBe('ready');
+    net.release('late.bc');
+    await settle();
+    expect(stream.residency.loaded).toContain('late.bc');
+    expect(stream.residency.readiness(1050 * DAY).status).toBe('ready');
   });
 
   it('lets the latest request win over a slower earlier one', async () => {
@@ -330,5 +349,52 @@ describe('TimeController gate during playback', () => {
     frames.shift()!(); // and plays on from there
     expect(tc.et).toBeCloseTo(1001, 6);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('prepared (gzipped) kernels', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function fetchOne(served: Uint8Array, entry: Partial<ManifestKernel>) {
+    vi.stubGlobal('fetch', async () => new Response(served as Uint8Array<ArrayBuffer>));
+    const held = new Map<string, Uint8Array>();
+    const spice = {
+      frames: { furnish: (n: string, b: Uint8Array) => held.set(n, b), kernelBytes: (n: string) => held.get(n)!, clearAll: () => held.clear() },
+      unload: (n: string) => held.delete(n),
+    } as unknown as HeritageSpice;
+    const m = parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA,
+      catalog: 'c.json',
+      kernels: [{ order: 0, name: 'k.bc', url: 'k.bc.gz', kind: 'CK', residency: 'baseline', bytes: 4, ...entry }],
+    });
+    const stream = new KernelStreaming(spice, m, { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
+    let error: unknown = null;
+    await stream.prime(0, () => {}).catch((e) => (error = e));
+    return { held, stream, error };
+  }
+
+  it('gunzips a .gz kernel, furnishes the decoded bytes and counts both sizes', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const { createHash } = await import('node:crypto');
+    const raw = new Uint8Array([1, 2, 3, 4]);
+    const gz = new Uint8Array(gzipSync(raw));
+    const { held, stream, error } = await fetchOne(gz, { transferBytes: gz.length, sha256: createHash('sha256').update(raw).digest('hex') });
+    expect(error).toBeNull();
+    expect([...held.get('k.bc')!]).toEqual([1, 2, 3, 4]);
+    expect(stream.stats.fetchedBytes).toBe(4);
+    expect(stream.stats.transferredBytes).toBe(gz.length);
+  });
+
+  it('uses bytes a server already decoded as they are, never gunzipping twice', async () => {
+    const { held, error } = await fetchOne(new Uint8Array([9, 8, 7, 6]), {});
+    expect(error).toBeNull();
+    expect([...held.get('k.bc')!]).toEqual([9, 8, 7, 6]);
+  });
+
+  it('refuses decoded bytes whose sha256 does not match the manifest', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const { held, stream } = await fetchOne(new Uint8Array(gzipSync(new Uint8Array([1, 2, 3, 4]))), { sha256: '0'.repeat(64) });
+    expect(held.has('k.bc')).toBe(false);
+    expect(stream.residency.state('k.bc')).toBe('failed');
   });
 });

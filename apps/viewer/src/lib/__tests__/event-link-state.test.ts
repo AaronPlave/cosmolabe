@@ -8,6 +8,7 @@ vi.mock('../loader', () => ({
   getUniverse: () => ({ getBody: () => runtime.missing ? undefined : { naifId: 399 } }),
   getGeometryWorker: () => null,
   geometryScopeForWindow: () => ({}),
+  getStreamedAnalysis: () => null,
 }));
 
 import { captureSharedEvents, restoreSharedEvents, resetForScene, ef, selectedEventOf, removeConfiguredQuery, createNewSearch, moveEventQuery } from '../event-finder.svelte';

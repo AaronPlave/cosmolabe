@@ -157,7 +157,7 @@ export interface CatalogItem {
 
 export interface TrajectoryOverviewSpec {
   frame?: string;
-  segments: { center: string; frame?: string; trajectory: TrajectorySpec; fadeNear?: number }[];
+  segments: { center: string; frame?: string; trajectory: TrajectorySpec; fadeNear?: number; showBeyond?: number }[];
   color?: unknown;
   opacity?: number;
   label?: string;
@@ -1073,6 +1073,7 @@ export class CatalogLoader {
         trajectory,
         epochs,
         fadeNear: seg.fadeNear ?? 0,
+        showBeyond: seg.showBeyond ?? 0,
       });
     }
     if (segments.length === 0) return undefined;

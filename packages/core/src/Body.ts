@@ -49,6 +49,12 @@ export interface TrajectoryOverviewConfig {
     readonly epochs: readonly number[];
     /** Hidden within this distance of the camera (km): the samples are an approximation. */
     readonly fadeNear: number;
+    /**
+     * Camera distance from `center`, km, beyond which the segment is fully
+     * drawn; it fades out closer in, gone inside a third of it (0: always
+     * drawn). The overview is the big picture: close in, the live trail is.
+     */
+    readonly showBeyond: number;
   }[];
   readonly color?: [number, number, number];
   readonly opacity: number;

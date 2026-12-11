@@ -2414,6 +2414,7 @@ export class UniverseRenderer {
     selected: Pick<GeometryEvent, 'id' | 'queryId'> | null = null,
     selectedAnnotation = '',
   ): void {
+    this.lastEventResults = [events, selected, selectedAnnotation];
     this._eventObservedEt = null;
     this._selectedEvent = selected;
     this._selectedEventAnnotation = selected ? selectedAnnotation : '';
@@ -3176,6 +3177,64 @@ export class UniverseRenderer {
   isTrajectoryVisible(name: string): boolean | null {
     const lines = [...this.trajectoryLinesOf(name)];
     return lines.length ? lines.every(l => l.isUserVisible) : null;
+  }
+
+  private readonly trajectoryOverrides = new Map<string, { past: number; future: number }>();
+  private readonly trajectoryCatalogDurations = new Map<string, { past: number; future: number }>();
+  private lastEventResults: Parameters<UniverseRenderer['setEventResults']> | null = null;
+
+  /**
+   * How much of one object's trajectory is drawn around the current time:
+   * `past` behind it and `future` ahead, in seconds, for the line (or the arc)
+   * in force now; `catalog` is what the catalog asked for, `overridden`
+   * whether {@link setTrajectoryDurations} replaced it. Null when it draws none.
+   */
+  trajectoryDurations(name: string): { past: number; future: number; catalog: { past: number; future: number }; overridden: boolean } | null {
+    const lines = [...this.trajectoryLinesOf(name)];
+    if (!lines.length) return null;
+    const et = this.timeController.et;
+    const line = lines.find((l) => {
+      const r = l.drawnTimeRange(et);
+      return r && r[0] <= et && et <= r[1];
+    }) ?? lines[0];
+    const now = line.durations;
+    const catalog = this.trajectoryCatalogDurations.get(name) ?? now;
+    return { ...now, catalog, overridden: this.trajectoryOverrides.has(name) };
+  }
+
+  /**
+   * Draw `past` seconds of one object's trajectory behind the current time
+   * and `future` ahead, in place of the catalog's plot durations (every arc
+   * of a composite trajectory alike); null returns to the catalog's. The
+   * object's lines are rebuilt; its visibility and event emphasis are kept.
+   */
+  setTrajectoryDurations(name: string, durations: { past: number; future: number } | null): void {
+    const body = this.universe.getBody(name);
+    if (!body) return;
+    if (!this.trajectoryOverrides.has(name) && !this.trajectoryCatalogDurations.has(name)) {
+      const now = this.trajectoryDurations(name);
+      if (now) this.trajectoryCatalogDurations.set(name, { past: now.past, future: now.future });
+    }
+    if (durations) {
+      const past = Math.max(0, durations.past);
+      const future = Math.max(0, durations.future);
+      if (!(past + future > 0)) return;
+      this.trajectoryOverrides.set(name, { past, future });
+    } else {
+      this.trajectoryOverrides.delete(name);
+    }
+    const visible = this.isTrajectoryVisible(name);
+    for (const [key, tl] of [...this.trajectoryLines]) {
+      if (key !== name && !key.startsWith(`${name}__arc`)) continue;
+      tl.removeFromParent();
+      tl.dispose();
+      this.trajectoryLines.delete(key);
+      this.trajectoryCacheBuilders.delete(tl);
+      this.bakedWindows.delete(tl);
+    }
+    this.buildTrajectoryLinesFor(body);
+    if (visible === false) this.setTrajectoryVisible(name, false);
+    if (this.lastEventResults) this.setEventResults(...this.lastEventResults);
   }
 
   /** Whether one object's label is shown; null when it has none. */
@@ -4984,103 +5043,7 @@ export class UniverseRenderer {
 
       if (body.trajectoryOverview && this.options.showTrajectories !== false) this.buildTrajectoryOverview(body);
 
-      // Create trajectory line if applicable
-      if (this.shouldShowTrajectory(body)) {
-        if (body.trajectory instanceof CompositeTrajectory) {
-          // Multi-arc: create one TrajectoryLine per arc so they render independently
-          this.buildCompositeTrajectoryLines(body, body.trajectory);
-        } else {
-          // Standard single trajectory
-          const trajOpts = { ...this.options.trajectoryOptions };
-          const plotCfg = body.trajectoryPlot;
-
-          // If catalog specifies explicit duration, use it. Otherwise derive from orbit period.
-          if (plotCfg?.duration && plotCfg.duration > 0) {
-            trajOpts.trailDuration = plotCfg.duration;
-          } else {
-            const exactPeriod = body.trajectory.period;
-            let orbitPeriod = exactPeriod ?? 0;
-            if (!orbitPeriod) {
-              const state = body.stateAt(this.timeController.et);
-              const r = Math.sqrt(state.position[0] ** 2 + state.position[1] ** 2 + state.position[2] ** 2);
-              const v = Math.sqrt(state.velocity[0] ** 2 + state.velocity[1] ** 2 + state.velocity[2] ** 2);
-              orbitPeriod = (r > 0 && v > 0) ? 2 * Math.PI * r / v : 0;
-            }
-
-            // Default = 0.99 × period (matching Cosmographia).
-            // Cap at 10 years to keep sampling density reasonable.
-            const MAX_TRAIL = 86400 * 365.25 * 10;
-            if (orbitPeriod > 0) {
-              trajOpts.trailDuration = Math.min(orbitPeriod * 0.99, MAX_TRAIL);
-            }
-          }
-
-          // Apply catalog lead duration
-          if (plotCfg?.lead != null) trajOpts.leadDuration = plotCfg.lead;
-          else if (trajOpts.leadDuration == null) trajOpts.leadDuration = 0;
-
-          // Apply catalog sample count
-          if (plotCfg?.sampleCount) trajOpts.maxPoints = plotCfg.sampleCount;
-
-          // Apply catalog color (accepts "#rrggbb", "rrggbb", or [r, g, b] floats 0-1)
-          const color = plotColor(plotCfg?.color);
-          if (color !== undefined) trajOpts.color = color;
-
-          // Apply catalog opacity
-          if (plotCfg?.opacity != null) trajOpts.opacity = plotCfg.opacity;
-
-          // Apply catalog fade fraction
-          if (plotCfg?.fade != null) trajOpts.fadeFraction = plotCfg.fade;
-
-          // Keep explicit limits and the body's existence window while re-reading
-          // ephemeris-derived bounds after changes to the live kernel pool.
-          const { minTime, maxTime } = trajOpts;
-          trajOpts.timeBounds = () => ({
-            minTime: body.existsFrom == null ? minTime ?? body.trajectory.startTime
-              : Math.max(body.existsFrom, minTime ?? body.trajectory.startTime ?? -Infinity),
-            maxTime: body.existsUntil == null ? maxTime ?? body.trajectory.endTime
-              : Math.min(body.existsUntil, maxTime ?? body.trajectory.endTime ?? Infinity),
-          });
-
-          // Periodic orbits whose trail covers roughly one period are spatially
-          // static — sample once at scene load, never resample. Critical for the
-          // 300-asteroid demo: without this, fast time playback would resample
-          // 300 × 500 SPICE calls per frame.
-          if (UniverseRenderer.STATIC_ORBIT_CLASSES.has(body.classification ?? '')) {
-            trajOpts.staticOrbit = true;
-          }
-
-          const plotFrame = plotCfg?.frame ? new TrajectoryPlotFrame(this.universe, body.frame, plotCfg.frame,
-            body.parentName, t => body.stateAt(t).position, () => body.trajectory.startTime ?? this.timeController.et) : null;
-          if (plotFrame) trajOpts.fixedResolver = plotFrame.resolve;
-          if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
-          if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
-          const tl = new TrajectoryLine(body, trajOpts);
-          if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
-          tl.layers.set(OVERLAY_LAYER);
-          tl.traverse(c => c.layers.set(OVERLAY_LAYER));
-          this.trajectoryLines.set(body.name, tl);
-          this.scene.add(tl);
-
-          // Build trajectory cache for long-duration spacecraft trails.
-          // Skip for natural bodies — their smooth orbits work fine with legacy sampling.
-          if (this.shouldBuildCache(body, trajOpts)) {
-            const build = (useWorker: boolean, initial: boolean) => {
-              if (useWorker && this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
-                if (initial) tl.setCachePending(true);
-                this.dispatchAsyncCacheBuild(body, tl, trajOpts, initial);
-              } else {
-                this.buildCacheSync(body, tl, trajOpts);
-              }
-            };
-            this.trajectoryCacheBuilders.set(tl, build);
-            build(true, true);
-          }
-
-          // Event markers (periapsis/apoapsis) disabled for now — revisit when
-          // we have subsystem zoom and per-body marker configuration.
-        }
-      }
+      this.buildTrajectoryLinesFor(body);
 
     }
 
@@ -5263,7 +5226,7 @@ export class UniverseRenderer {
         console.warn(`[Cosmolabe] Overview path for ${body.name} could not be placed:`, err);
         continue;
       }
-      const path = new TrajectoryOverviewPath(body.name, seg.center, seg.epochs, offsets, cfg.color ?? [0.35, 0.55, 1], cfg.opacity, seg.fadeNear);
+      const path = new TrajectoryOverviewPath(body.name, seg.center, seg.epochs, offsets, cfg.color ?? [0.35, 0.55, 1], cfg.opacity, seg.fadeNear, seg.showBeyond);
       path.layers.set(OVERLAY_LAYER);
       this.scene.add(path);
       paths.push(path);
@@ -5309,6 +5272,115 @@ export class UniverseRenderer {
         p.visible = true;
         p.place([c[0] - originAbsPos[0], c[1] - originAbsPos[1], c[2] - originAbsPos[2]], s, cam, live);
       }
+    }
+  }
+
+  /**
+   * Build one body's trajectory line(s): a single line, or one per arc of a
+   * composite trajectory. Catalog plot settings apply, then any runtime
+   * override from {@link setTrajectoryDurations}.
+   */
+  private buildTrajectoryLinesFor(body: Body): void {
+    if (!this.shouldShowTrajectory(body)) return;
+    if (body.trajectory instanceof CompositeTrajectory) {
+      // Multi-arc: create one TrajectoryLine per arc so they render independently
+      this.buildCompositeTrajectoryLines(body, body.trajectory);
+    } else {
+      // Standard single trajectory
+      const trajOpts = { ...this.options.trajectoryOptions };
+      const plotCfg = body.trajectoryPlot;
+
+      // If catalog specifies explicit duration, use it. Otherwise derive from orbit period.
+      if (plotCfg?.duration && plotCfg.duration > 0) {
+        trajOpts.trailDuration = plotCfg.duration;
+      } else {
+        const exactPeriod = body.trajectory.period;
+        let orbitPeriod = exactPeriod ?? 0;
+        if (!orbitPeriod) {
+          const state = body.stateAt(this.timeController.et);
+          const r = Math.sqrt(state.position[0] ** 2 + state.position[1] ** 2 + state.position[2] ** 2);
+          const v = Math.sqrt(state.velocity[0] ** 2 + state.velocity[1] ** 2 + state.velocity[2] ** 2);
+          orbitPeriod = (r > 0 && v > 0) ? 2 * Math.PI * r / v : 0;
+        }
+
+        // Default = 0.99 × period (matching Cosmographia).
+        // Cap at 10 years to keep sampling density reasonable.
+        const MAX_TRAIL = 86400 * 365.25 * 10;
+        if (orbitPeriod > 0) {
+          trajOpts.trailDuration = Math.min(orbitPeriod * 0.99, MAX_TRAIL);
+        }
+      }
+
+      // Apply catalog lead duration
+      if (plotCfg?.lead != null) trajOpts.leadDuration = plotCfg.lead;
+      else if (trajOpts.leadDuration == null) trajOpts.leadDuration = 0;
+
+      const override = this.trajectoryOverrides?.get(body.name);
+      if (override) {
+        trajOpts.trailDuration = override.past + override.future;
+        trajOpts.leadDuration = override.future;
+      }
+
+      // Apply catalog sample count
+      if (plotCfg?.sampleCount) trajOpts.maxPoints = plotCfg.sampleCount;
+
+      // Apply catalog color (accepts "#rrggbb", "rrggbb", or [r, g, b] floats 0-1)
+      const color = plotColor(plotCfg?.color);
+      if (color !== undefined) trajOpts.color = color;
+
+      // Apply catalog opacity
+      if (plotCfg?.opacity != null) trajOpts.opacity = plotCfg.opacity;
+
+      // Apply catalog fade fraction
+      if (plotCfg?.fade != null) trajOpts.fadeFraction = plotCfg.fade;
+
+      // Keep explicit limits and the body's existence window while re-reading
+      // ephemeris-derived bounds after changes to the live kernel pool.
+      const { minTime, maxTime } = trajOpts;
+      trajOpts.timeBounds = () => ({
+        minTime: body.existsFrom == null ? minTime ?? body.trajectory.startTime
+          : Math.max(body.existsFrom, minTime ?? body.trajectory.startTime ?? -Infinity),
+        maxTime: body.existsUntil == null ? maxTime ?? body.trajectory.endTime
+          : Math.min(body.existsUntil, maxTime ?? body.trajectory.endTime ?? Infinity),
+      });
+
+      // Periodic orbits whose trail covers roughly one period are spatially
+      // static — sample once at scene load, never resample. Critical for the
+      // 300-asteroid demo: without this, fast time playback would resample
+      // 300 × 500 SPICE calls per frame.
+      if (UniverseRenderer.STATIC_ORBIT_CLASSES.has(body.classification ?? '')) {
+        trajOpts.staticOrbit = true;
+      }
+
+      const plotFrame = plotCfg?.frame ? new TrajectoryPlotFrame(this.universe, body.frame, plotCfg.frame,
+        body.parentName, t => body.stateAt(t).position, () => body.trajectory.startTime ?? this.timeController.et) : null;
+      if (plotFrame) trajOpts.fixedResolver = plotFrame.resolve;
+      if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
+      if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
+      const tl = new TrajectoryLine(body, trajOpts);
+      if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
+      tl.layers.set(OVERLAY_LAYER);
+      tl.traverse(c => c.layers.set(OVERLAY_LAYER));
+      this.trajectoryLines.set(body.name, tl);
+      this.scene.add(tl);
+
+      // Build trajectory cache for long-duration spacecraft trails.
+      // Skip for natural bodies — their smooth orbits work fine with legacy sampling.
+      if (this.shouldBuildCache(body, trajOpts)) {
+        const build = (useWorker: boolean, initial: boolean) => {
+          if (useWorker && this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
+            if (initial) tl.setCachePending(true);
+            this.dispatchAsyncCacheBuild(body, tl, trajOpts, initial);
+          } else {
+            this.buildCacheSync(body, tl, trajOpts);
+          }
+        };
+        this.trajectoryCacheBuilders.set(tl, build);
+        build(true, true);
+      }
+
+      // Event markers (periapsis/apoapsis) disabled for now — revisit when
+      // we have subsystem zoom and per-body marker configuration.
     }
   }
 
@@ -5402,9 +5474,10 @@ export class UniverseRenderer {
       // intermediate arcs cap at endTime to avoid overlap with the next arc.
       const isLastArc = i === composite.arcs.length - 1;
 
+      const override = this.trajectoryOverrides?.get(body.name);
       const tl = new TrajectoryLine(body, {
-        trailDuration: trailDur,
-        leadDuration: plotCfg?.lead ?? 0,
+        trailDuration: override ? override.past + override.future : trailDur,
+        leadDuration: override ? override.future : plotCfg?.lead ?? 0,
         timeBounds: () => ({
           minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
           maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)

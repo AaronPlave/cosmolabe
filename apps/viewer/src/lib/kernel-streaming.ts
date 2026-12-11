@@ -188,6 +188,12 @@ export function bufferRanges(
   return out;
 }
 
+/** Decode one gzip member (a prepared kernel) with the platform's DecompressionStream. */
+export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 export class KernelStreaming {
   readonly residency: KernelResidency;
   private scene: StreamingScene | null = null;
@@ -200,7 +206,7 @@ export class KernelStreaming {
   private readonly loadedBytes = new Map<string, number>();
   private readonly kindOf: Map<string, string>;
   /** Wall time spent in commits, for the console summary. */
-  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, fetches: 0, trailRebakes: 0, resets: 0 };
+  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0 };
 
   constructor(
     private readonly spice: HeritageSpice,
@@ -230,17 +236,41 @@ export class KernelStreaming {
   }
 
   private spkSpan(et: number): readonly [number, number] {
+    const o = this.trailOverride;
     for (const w of this.config.trajectoryWindows) {
-      if ((w.from === undefined || et >= w.from) && (w.until === undefined || et < w.until)) return [w.before, w.after];
+      if ((w.from === undefined || et >= w.from) && (w.until === undefined || et < w.until)) {
+        return o ? [Math.max(w.before, o[0]), Math.max(w.after, o[1])] : [w.before, w.after];
+      }
     }
-    return [0, 0];
+    return o ?? [0, 0];
+  }
+
+  private trailOverride: readonly [number, number] | null = null;
+
+  /** Longest span a runtime trail override may make resident around the clock, each way. */
+  static readonly MAX_TRAIL_OVERRIDE = 400 * 86400;
+
+  /**
+   * A runtime trajectory override (the Selected Body panel): SPKs are kept
+   * resident for `before` seconds behind the clock and `after` ahead, at least,
+   * capped at {@link MAX_TRAIL_OVERRIDE}; null returns to the catalog windows.
+   * Returns the span actually planned for.
+   */
+  setTrailOverride(span: readonly [number, number] | null): readonly [number, number] | null {
+    const cap = KernelStreaming.MAX_TRAIL_OVERRIDE;
+    this.trailOverride = span ? [Math.min(cap, Math.max(0, span[0])), Math.min(cap, Math.max(0, span[1]))] : null;
+    if (this.scene) this.plan(this.scene.timeController.requestedEt);
+    return this.trailOverride;
   }
 
   private async fetchKernel(k: ManifestKernel, signal: AbortSignal): Promise<Uint8Array> {
     const url = new URL(k.url, this.config.manifestUrl).href;
     const res = await fetch(url, { signal });
     if (!res.ok) throw new Error(`${k.name}: HTTP ${res.status}`);
-    let bytes: Uint8Array;
+    // Progress is reported in decoded bytes (what the badge and the budget
+    // count), scaled from the bytes on the wire when the file is gzipped.
+    const wireScale = k.transferBytes && k.bytes && url.endsWith('.gz') ? k.bytes / k.transferBytes : 1;
+    let wire: Uint8Array;
     if (res.body && this.progressListener) {
       const reader = res.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -250,23 +280,34 @@ export class KernelStreaming {
         if (done) break;
         chunks.push(value);
         got += value.byteLength;
-        this.loadedBytes.set(k.name, got);
+        this.loadedBytes.set(k.name, Math.round(got * wireScale));
         this.reportProgress();
       }
-      bytes = new Uint8Array(got);
+      wire = new Uint8Array(got);
       let at = 0;
       for (const c of chunks) {
-        bytes.set(c, at);
+        wire.set(c, at);
         at += c.byteLength;
       }
     } else {
-      bytes = new Uint8Array(await res.arrayBuffer());
+      wire = new Uint8Array(await res.arrayBuffer());
     }
+    // A prepared kernel is gzipped on its own and served as raw bytes. If a
+    // server or proxy already undid that (Content-Encoding), the magic number
+    // is gone and the bytes are used as they are: never decoded twice.
+    const gz = url.endsWith('.gz') && wire[0] === 0x1f && wire[1] === 0x8b;
+    const bytes = gz ? await gunzip(wire) : wire;
     if (k.bytes && bytes.byteLength !== k.bytes) {
       throw new Error(`${k.name}: got ${bytes.byteLength} bytes, manifest says ${k.bytes}`);
     }
+    if (k.sha256 && globalThis.crypto?.subtle) {
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>));
+      const hex = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+      if (hex !== k.sha256) throw new Error(`${k.name}: sha256 ${hex.slice(0, 12)}… does not match the manifest`);
+    }
     this.stats.fetches++;
     this.stats.fetchedBytes += bytes.byteLength;
+    this.stats.transferredBytes += wire.byteLength;
     this.onKernelBytes?.(k.name, bytes);
     return bytes;
   }
@@ -328,7 +369,8 @@ export class KernelStreaming {
   isReady(et: number): boolean {
     const m = this.readyMemo;
     if (m.revision === this.residency.revision && m.et === et) return m.ready;
-    const ready = this.residency.readiness(et).status === 'ready';
+    // Positions are enough to show an epoch; attitude follows (see readiness).
+    const ready = this.residency.readiness(et, { positions: true }).status === 'ready';
     this.readyMemo = { revision: this.residency.revision, et, ready };
     return ready;
   }
@@ -489,7 +531,9 @@ export class KernelStreaming {
       this.residency.update(et, rate);
       if (!this.residency.targetCovers(et)) return false;
     }
-    const r = this.residency.readiness(et);
+    // Positions first: a commit that makes the epoch showable goes ahead while
+    // its attitude kernels are still arriving; they are added as they land.
+    const r = this.residency.readiness(et, { positions: true });
     if (r.status === 'failed') return false;
     if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) !== 'staged')) return false;
     const before = new Set(this.residency.loaded);
@@ -636,6 +680,10 @@ export class KernelStreaming {
     } else if (blocking) {
       text = `Scene hidden while SPICE kernels for ${wanted} are reloaded after an error: ` +
         `${missing.length} file${missing.length === 1 ? '' : 's'}, ${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
+    } else if (!tc.holding && this.isReady(et)) {
+      // Positions are shown; only attitude (CKs) is still on its way.
+      text = `${shown} · attitude loading: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
+        `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB; until then the spacecraft is a marker`;
     } else {
       text = `${shown} · loading SPICE kernels for ${wanted}: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
         `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
@@ -655,7 +703,7 @@ export class KernelStreaming {
     const resident = this.residency.loaded.length;
     return (
       `${resident} kernels resident (${(this.residency.residentTemporalBytes / MB).toFixed(0)} MB windowed), ` +
-      `${this.stats.fetches} fetched (${(this.stats.fetchedBytes / MB).toFixed(0)} MB), ` +
+      `${this.stats.fetches} fetched (${(this.stats.fetchedBytes / MB).toFixed(0)} MB decoded, ${(this.stats.transferredBytes / MB).toFixed(0)} MB transferred), ` +
       `${this.stats.commits} commits, slowest ${this.stats.worstCommitMs.toFixed(0)} ms + trail rebuild ${this.stats.worstRebuildMs.toFixed(0)} ms`
     );
   }
