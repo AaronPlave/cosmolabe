@@ -144,7 +144,7 @@
   $effect(() => {
     const home = !vs.showLoading && !vs.assetsReady;
     if (home && !TEST_MODE && !embedded && !getCurrentRenderer()) {
-      startHero(canvas, () => (heroReady = true));
+      startHero(canvas, () => { heroReady = true; });
     } else {
       stopHero();
       heroReady = false;
