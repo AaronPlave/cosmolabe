@@ -6,7 +6,7 @@ import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5218/';
 const browser = await chromium.launch(viewerBrowserOptions());
 const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
-const archiveId = process.env.CL_OPUS_PRODUCT ?? 'co-iss-n1568126253';
+const noGeometryProduct = 'co-iss-n1568127660';
 const errors = [];
 const requests = [];
 page.on('request', request => requests.push({ url: request.url(), range: request.headers().range }));
@@ -25,6 +25,7 @@ try {
   const before = await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]);
   await recordList().getByRole('button', { name: /co-iss-n1467546410/ }).click();
   assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]), before);
+  await page.getByText('Acquisition actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Pin footprint', exact: true }).click();
   await page.getByRole('button', { name: 'Release footprint', exact: true }).click();
   await page.getByRole('button', { name: 'Seek', exact: true }).click();
@@ -38,109 +39,91 @@ try {
 
   if (process.env.CL_LIVE_ARCHIVES === '1') {
     await page.getByRole('button', { name: 'Archive search', exact: true }).click();
-    await page.getByRole('button', { name: 'Search archive', exact: true }).click();
-    await page.getByText(/433 archive results/).waitFor();
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
-    await page.getByText(/433 archive results/).waitFor();
-    assert.ok(requests.some(request => new URL(request.url).searchParams.get('startobs') === '25'));
-    assert.equal(requests.filter(request => /_CALIB\.IMG|07252_07257ra\.bc/.test(request.url)).length, 0);
-    const productInput = page.getByLabel('Product ID', { exact: true });
-    await productInput.fill('co-iss-n0000000000');
-    await page.getByRole('button', { name: 'Search archive', exact: true }).click();
+    await page.getByLabel('Target', { exact: true }).selectOption('Iapetus');
+    const find = () => page.getByRole('button', { name: 'Find observations', exact: true }).click();
+    const results = page.getByRole('list', { name: 'Archive results' });
+    const details = page.getByRole('region', { name: 'Archive observation details' });
+    const product = page.getByLabel('Product ID', { exact: true });
+    await product.fill('co-iss-n0000000000');
+    await find();
     await page.getByText('The archive returned no observations.', { exact: true }).waitFor();
-    await productInput.fill(archiveId);
-    await page.getByRole('button', { name: 'Search archive', exact: true }).click();
-    await page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: new RegExp(archiveId) }).click({ timeout: 30_000 });
-    await page.getByRole('link', { name: 'Calibrated science product (VICAR)' }).waitFor();
-    await page.getByAltText(archiveId, { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Load observation', exact: true }).click();
-    await page.getByRole('region', { name: 'Selected observation' }).getByText(archiveId, { exact: true }).waitFor();
-    assert.equal(await page.evaluate(id => window.cosmo.listObservations().filter(r => r.productId === id).length, archiveId), 1);
-    assert.equal(requests.filter(request => request.url.endsWith('_CALIB.IMG') && !request.range).length, 0);
+
+    await product.fill(noGeometryProduct);
+    await find();
+    await results.getByRole('button', { name: new RegExp(noGeometryProduct) }).click({ timeout: 30_000 });
+    await details.getByText('Metadata and preview · No live replay').waitFor();
+    assert.equal(await details.getByRole('button', { name: 'Replay acquisition' }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]), [
+      await page.evaluate(() => window.renderer.getContext().universe.spiceInstance.str2et('2004-07-03T11:22:33.392Z')), before[1],
+    ]);
+
+    await product.fill('');
+    await page.getByLabel('Instrument', { exact: true }).selectOption('Narrow Angle');
+    await find();
+    await results.getByRole('button').first().waitFor({ timeout: 45_000 });
+    assert.ok(requests.some(({ url }) => {
+      const query = new URL(url).searchParams;
+      return url.includes('/data.json') && query.get('time1')?.startsWith('2004') && query.get('time2');
+    }), 'Default search should use scene-derived coverage');
     if (process.env.CL_ARCHIVE_PROJECTION === '1') {
+      const shown = [];
       const et = await page.evaluate(() => window.cosmo.getTime());
-      if (process.env.CL_ARCHIVE_FAILURES === '1') {
-        const products = /_CALIB\.IMG$/;
-        const failPixels = route => route.request().headers().range
-          ? route.fallback()
-          : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } });
-        await page.route(products, failPixels);
-        await page.getByRole('button', { name: 'Project image', exact: true }).click();
-        await page.getByRole('button', { name: 'Pin image', exact: true }).click();
+      const targets = process.env.CL_OPUS_TARGETS?.split(',') ?? ['Iapetus', 'Titan'];
+      for (const target of targets) {
+        await page.getByLabel('Target', { exact: true }).selectOption(target);
+        await page.getByLabel('Instrument', { exact: true }).selectOption('Narrow Angle');
+        await find();
+        const rows = results.getByRole('button');
+        await rows.first().waitFor({ timeout: 45_000 });
+        const count = await rows.count();
+        let id;
+        for (let index = 0; index < count; index++) {
+          const row = rows.nth(index);
+          id = (await row.innerText()).match(/co-iss-[nw]\d+/)?.[0];
+          await row.click();
+          await details.getByText(id, { exact: true }).waitFor({ timeout: 30_000 });
+          if (await details.getByRole('button', { name: 'Show on surface', exact: true }).count()) break;
+          id = undefined;
+        }
+        assert.ok(id, `No registered images among ${count} discovered ${target} records`);
+        assert.equal(await page.evaluate(() => window.cosmo.getTime()), et);
+        if (!shown.length && process.env.CL_ARCHIVE_FAILURES === '1') {
+          const products = /_CALIB\.IMG$/;
+          const failPixels = route => route.request().headers().range
+            ? route.fallback()
+            : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } });
+          await page.route(products, failPixels);
+          await details.getByRole('button', { name: 'Show on surface', exact: true }).click();
+          await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
+            p.productId === id && p.state === 'unavailable' && p.reason === 'image-failed'), id, { timeout: 20_000 });
+          await page.unroute(products, failPixels);
+        }
+        await details.getByRole('button', { name: /^(Show on surface|Retry image)$/ }).click();
         await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
-          p.productId === id && p.state === 'unavailable' && p.reason === 'image-failed'), archiveId, { timeout: 20_000 });
-        await page.getByRole('button', { name: 'Remove image', exact: true }).click();
-        await page.unroute(products, failPixels);
+          p.productId === id && p.state === 'ready' && p.timeDisplay === 'always'), id, { timeout: 40_000 });
+        await details.getByRole('button', { name: 'Fly to footprint', exact: true }).click();
+        await page.waitForFunction(target => window.cosmo.getTracked() === target, target, { timeout: 20_000 });
+        assert.equal(await page.evaluate(() => window.cosmo.getTime()), et);
+        if (process.env.CL_OBSERVATION_CAPTURE && shown.length === 0) {
+          await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
+            p.productId === id && p.display === 'drawn'), id, { timeout: 30_000 });
+          await page.screenshot({ path: process.env.CL_OBSERVATION_CAPTURE });
+        }
+        shown.push(id);
+        console.log(`Discovered and projected ${id} on ${target} without changing the clock.`);
       }
-      await page.getByRole('button', { name: 'Project image', exact: true }).click();
-      await page.getByRole('button', { name: 'Pin image', exact: true }).click();
-      await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
-        p.productId === id && p.state === 'ready'), archiveId, { timeout: 40_000 });
-      await page.getByRole('button', { name: 'Fly to footprint', exact: true }).click();
-      await page.waitForFunction(() => window.cosmo.getTracked() === 'Iapetus', null, { timeout: 20_000 });
-      assert.equal(await page.evaluate(() => window.cosmo.getTime()), et);
-      const actual = await page.evaluate(id => {
-        const r = window.renderer;
-        const p = window.cosmo.listObservationProjections().find(p => p.productId === id);
-        const pose = r.observationProjections.residency.get(p.id).projection.pose;
-        const mesh = r.getBodyMesh('Iapetus');
-        const position = mesh.position.clone().set(...pose.positionKm);
-        const q = mesh.quaternion.clone().set(pose.cameraToTarget[1], pose.cameraToTarget[2], pose.cameraToTarget[3], pose.cameraToTarget[0]);
-        const target = mesh.position.clone().set(0, 0, 1).applyQuaternion(q)
-          .multiplyScalar(Math.hypot(...pose.positionKm)).add(position);
-        const up = mesh.position.clone().set(0, -1, 0).applyQuaternion(q);
-        if (!window.cosmo.setFrame('body-fixed', 'Iapetus')) throw new Error('Cannot frame Iapetus at the current viewer epoch');
-        window.cosmo.setFov(1);
-        window.cosmo.setCamera(position.toArray(), target.toArray(), up.toArray());
-        return p;
-      }, archiveId);
-      assert.equal(await page.evaluate(() => window.cosmo.getTime()), et);
-      assert.equal(actual.poseSource, 'explicit');
-      assert.equal(actual.frame, 'IAU_IAPETUS');
-      assert.equal(actual.correction, 'LT+S');
-      const geometry = await page.evaluate(id => window.cosmo.listObservations().find(row => row.productId === id), archiveId);
-      assert.equal(geometry.components[0].coverage, 'footprint');
-      if (archiveId === 'co-iss-n1568126253') {
-        assert.equal(geometry.resolutionKm, 0.0181);
-        await page.getByText('Exposure epoch 2007-09-10 14:02:32.152 UTC', { exact: true }).waitFor();
-      }
-      assert.ok(requests.some(request => request.url.endsWith('_CALIB.IMG') && !request.range));
-      assert.ok(requests.some(request => request.url.endsWith('07252_07257ra.bc')));
-      assert.ok(geometry.illumination?.emissionDeg >= 0);
-      console.log(`Iapetus boresight emission: ${geometry.illumination.emissionDeg.toFixed(1)}°`);
-      if (archiveId === 'co-iss-n1568127165') {
-        const placement = await page.evaluate(async id => {
-          const record = window.cosmo.listObservations().find(row => row.productId === id);
-          const footprint = window.renderer.getObservation(record.ref.observation).coverage.polygonLonLat[0];
-          const east = footprint.map(([lon]) => (lon + 360) % 360);
-          const lat = footprint.map(([, lat]) => lat);
-          const cols = ['planetocentriclatitude1', 'planetocentriclatitude2', 'IAUeastlongitude1', 'IAUeastlongitude2']
-            .map(field => `SURFACEGEOiapetus_${field}`).join(',');
-          const params = new URLSearchParams({ opusid: id, cols });
-          const { page: metadata } = await (await fetch(`https://opus.pds-rings.seti.org/opus/api/data.json?${params}`)).json();
-          return { footprint: [Math.min(...lat), Math.max(...lat), Math.min(...east), Math.max(...east)],
-            archive: metadata[0].map(Number) };
-        }, archiveId);
-        const maximumDifference = Math.max(...placement.footprint.map((coordinate, i) => Math.abs(coordinate - placement.archive[i])));
-        assert.ok(maximumDifference < 0.2, JSON.stringify(placement));
-        console.log(`Calculated coverage bounds differ from OPUS by at most ${maximumDifference.toFixed(3)}°`);
-      }
-      await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
-        p.productId === id && p.display === 'drawn'), archiveId, { timeout: 30_000 });
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      if (process.env.CL_OBSERVATION_CAPTURE) {
-        const canvas = page.locator('canvas').first();
-        await canvas.screenshot({ path: process.env.CL_OBSERVATION_CAPTURE });
-        await page.evaluate(id => {
-          const p = window.cosmo.listObservationProjections().find(p => p.productId === id);
-          window.cosmo.setObservationProjection(p.id, { visible: false });
-        }, archiveId);
-        await canvas.screenshot({ path: process.env.CL_OBSERVATION_CAPTURE.replace(/\.png$/, '-off.png') });
-      }
-      console.log('Live calibrated VICAR downloaded and drawn using acquisition-time reconstructed CK/SPK.');
+      assert.equal(await page.evaluate(ids => window.cosmo.listObservationProjections().filter(p =>
+        ids.includes(p.productId) && p.timeDisplay === 'always').length, shown), shown.length);
+      await details.getByRole('button', { name: 'Replay acquisition', exact: true }).click();
+      await page.waitForFunction(() => {
+        const view = window.renderer.getInstrumentViewInfo();
+        return view?.pointing === 'spice' && view.fresh;
+      }, null, { timeout: 20_000 });
+      assert.notEqual(await page.evaluate(() => window.cosmo.getTime()), et);
+      console.log('Replay reached the acquisition with a current SPICE instrument attitude.');
     }
-    await page.getByRole('button', { name: 'Remove from scene', exact: true }).click();
-    assert.equal(await page.evaluate(id => window.cosmo.listObservations().filter(r => r.productId === id).length, archiveId), 0);
+    await page.getByRole('button', { name: 'Loaded', exact: true }).click();
+    await page.getByLabel('Search loaded observations').fill('co-iss-n1467546410');
   }
 
   await page.setViewportSize({ width: 480, height: 840 });
@@ -156,6 +139,10 @@ try {
     await tool().click();
     await page.getByRole('button', { name: 'Archive search', exact: true }).click();
     const odesearch = /oderest\.rsl\.wustl\.edu\/live2\/\?.*query=product/;
+    await page.evaluate(() => window.cosmo.gotoCoordinates('Moon', -89.7, 0, { rangeKm: 10 }));
+    await page.waitForFunction(() => window.cosmo.getTracked() === 'Moon');
+    await page.getByLabel('Region', { exact: true }).selectOption('view');
+    const find = () => page.getByRole('button', { name: 'Find observations', exact: true }).click();
     let release;
     const gate = new Promise(resolve => release = resolve);
     const holdSearch = async route => {
@@ -165,20 +152,34 @@ try {
       });
     };
     await page.route(odesearch, holdSearch);
-    await page.getByRole('button', { name: 'Search archive', exact: true }).click();
+    await find();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Cancel', exact: true }).waitFor({ state: 'hidden' });
     release();
     await page.unroute(odesearch, holdSearch);
-    await page.getByRole('button', { name: 'Search archive', exact: true }).click();
-    const lunarProduct = page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /nac\.m101350392lc/ }).first();
-    await lunarProduct.click({ timeout: 30_000 });
-    await page.getByAltText('nac.m101350392lc', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Load observation', exact: true }).click();
-    const selected = page.getByRole('region', { name: 'Selected observation' });
-    await selected.getByText('Supplied footprint on the reference surface', { exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => window.cosmo.listObservations().find(r => r.productId === 'nac.m101350392lc')?.source), 'ODE');
-    await selected.getByRole('button', { name: 'Remove from scene', exact: true }).click();
+    const results = page.getByRole('list', { name: 'Archive results' });
+    await find();
+    const row = results.getByRole('button').first();
+    await row.waitFor({ timeout: 30_000 });
+    assert.ok(requests.some(r => odesearch.test(r.url) && Number(new URL(r.url).searchParams.get('minlat')) < -88));
+    const counts = await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked(), window.cosmo.listObservations().length]);
+    await row.hover();
+    await page.waitForFunction(() => window.renderer._archiveFootprintPreview?.visible === true);
+    await row.click();
+    await page.getByRole('button', { name: 'Show footprint', exact: true }).waitFor({ timeout: 30_000 });
+    assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked(), window.cosmo.listObservations().length]), counts);
+    await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
+    await page.getByText('Footprint added to the surface.').waitFor();
+    assert.equal(await page.evaluate(() => window.cosmo.listObservations().filter(r => r.source === 'ODE').length), 1);
+    await page.getByLabel('Region', { exact: true }).selectOption('anywhere');
+    await page.getByLabel('Archive time', { exact: true }).selectOption('custom');
+    const form = page.getByRole('form', { name: 'Archive observation search' });
+    await form.getByLabel('From (UTC)', { exact: true }).fill('2010-01-01T00:00');
+    await form.getByLabel('To (UTC)', { exact: true }).fill('2010-01-02T00:00');
+    await find();
+    await row.waitFor({ timeout: 30_000 });
+    assert.ok(requests.some(r => odesearch.test(r.url) && new URL(r.url).searchParams.has('minobtime')
+      && !new URL(r.url).searchParams.has('minlat')));
     console.log('Live ODE lunar south-pole search, browse and footprint load passed.');
   }
 

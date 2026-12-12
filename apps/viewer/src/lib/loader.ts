@@ -26,6 +26,7 @@ import {
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { UniverseRenderer, SpiceCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
+import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from './observation-geometry';
 import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
 import { execute, parse, type ExecutionReport, type ViewerControl } from '@cosmolabe/control';
 import SpiceCacheRelayWorker from '../workers/spice-cache-relay.ts?worker';
@@ -74,6 +75,8 @@ import { installScenePlugins } from './mission-plugins';
  * factories and binding. Empty for the standalone app.
  */
 export interface SceneHooks {
+  /** Share the scene kernel source with archive geometry. Eager scenes need no hook. */
+  acquisitionGeometry?: (renderer: UniverseRenderer) => SceneAcquisitionGeometry | undefined;
   cspiceWasmUrl?: string;
   starsUrl?: string;
   rendererPlugins?: readonly MissionPluginRegistration[];
@@ -316,56 +319,6 @@ async function ensureSpice(signal?: AbortSignal): Promise<HeritageSpice> {
     spice ??= created;
   }
   return spice;
-}
-
-/** Resolve a requested archive interval with a small independent SPICE pool.
- * The live viewer and its workers retain their current ephemeris and precedence. */
-export async function withObservationSpice<T>(
-  kernels: readonly { url: string; sha256: string }[],
-  signal: AbortSignal,
-  resolve: (scoped: HeritageSpice) => T,
-): Promise<T> {
-  const definitions = furnished.filter(kernel => /^(?:naif\d+\.tls|pck\d+\.tpc|cas.*\.(?:tf|tsc)|cas_iss_.*\.ti)$/i.test(kernel.name));
-  const requiredExtensions = ['tls', 'tpc', 'tf', 'tsc', 'ti'];
-  if (requiredExtensions.some(ext => !definitions.some(entry => entry.name.toLowerCase().endsWith(`.${ext}`)))) {
-    throw new Error('The scene lacks Cassini clock, frame, instrument or planetary definitions.');
-  }
-  const read = async (url: string, limit: number) => {
-    const res = await fetch(url, { signal });
-    if (!res.ok || !res.body) throw new Error(`Unable to fetch archive geometry kernel ${kernelNameFromUrl(url)} (HTTP ${res.status})`);
-    const bytes = new Uint8Array(limit);
-    const reader = res.body.getReader();
-    let length = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (length + value.length > limit) throw new Error('Archive geometry kernel exceeds its transfer limit.');
-        bytes.set(value, length);
-        length += value.length;
-      }
-    } finally { await reader.cancel().catch(() => undefined); }
-    return bytes.buffer.slice(0, length);
-  };
-  const scope = await createHeritageSpice({ locateFile: () => hooks.cspiceWasmUrl ?? cspiceWasmUrl });
-  try {
-    for (const entry of definitions) {
-      signal.throwIfAborted();
-      const data = 'url' in entry.source ? await read(entry.source.url, 1024 * 1024) : await entry.source.file.arrayBuffer();
-      await scope.furnish({ type: 'buffer', filename: entry.name, data });
-    }
-    for (const { url, sha256 } of kernels) {
-      signal.throwIfAborted();
-      const data = await read(url, 10 * 1024 * 1024);
-      const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), byte =>
-        byte.toString(16).padStart(2, '0')).join('');
-      const filename = kernelNameFromUrl(url);
-      if (digest !== sha256) throw new Error(`Archive geometry integrity check failed for ${filename}`);
-      await scope.furnish({ type: 'buffer', filename, data });
-    }
-    signal.throwIfAborted();
-    return resolve(scope);
-  } finally { scope.clear(); }
 }
 
 /** Weight given to a kernel the catalog did not size. Only ever used to spread
@@ -752,6 +705,9 @@ function initScene(
       ? { mode: 'fixed-reference' }
       : undefined,
   });
+  const acquisitionGeometry = hooks.acquisitionGeometry?.(renderer);
+  if (acquisitionGeometry) setSceneAcquisitionGeometry(renderer, acquisitionGeometry);
+
   recordLoadDuration('renderer initialization', rendererStart);
   // DPR is pinned to 1 for capture via the browser context (Playwright
   // deviceScaleFactor: 1) — the renderer already follows window.devicePixelRatio.

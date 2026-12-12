@@ -926,6 +926,24 @@ export class UniverseRenderer {
     return this._ctx;
   }
 
+  private _archiveFootprintPreview: THREE.Object3D | null = null;
+
+  /** Transient archive outline. It has no timeline record or selection identity. */
+  setArchiveFootprintPreview(observation: Observation | null): void {
+    const name = '__archive-footprint-preview';
+    if (this._archiveFootprintPreview) {
+      this._observations.clearPins(name);
+      this._observations.dispose(this._archiveFootprintPreview);
+      this._archiveFootprintPreview.removeFromParent();
+      this._archiveFootprintPreview = null;
+    }
+    if (observation?.coverage.kind !== 'footprint') return;
+    const visual = this._observations.createVisualForObservation(observation, this._ctx, name);
+    this._observations.setPinned(name, 0, true);
+    this._archiveFootprintPreview = visual;
+    this.scene.add(visual);
+  }
+
   /** Replace one runtime source atomically. Runtime observations are overlays, not catalog bodies. */
   replaceObservationSource(source: string, observations: readonly Observation[],
     imageLoaders?: ReadonlyMap<string, ReadonlyMap<string, ProjectionImageSource>>): readonly string[] {
@@ -4706,6 +4724,7 @@ export class UniverseRenderer {
   /** Update custom body visuals from the BodyVisualizer registry. */
   private updateCustomVisuals(et: number): void {
     for (const visual of this._standaloneObservations.values()) this._observations.updateObservation(visual, et, this._ctx);
+    if (this._archiveFootprintPreview) this._observations.updateObservation(this._archiveFootprintPreview, et, this._ctx);
     for (const [bodyName, obj] of this._customVisuals) {
       const body = this.universe.getBody(bodyName);
       if (!body) continue;
@@ -4782,6 +4801,7 @@ export class UniverseRenderer {
       vis?.dispose?.(obj);
     }
     this._customVisuals.clear();
+    this.setArchiveFootprintPreview(null);
     for (const visual of this._standaloneObservations.values()) this._observations.dispose(visual);
     this._standaloneObservations.clear();
     this._observationSources.clear();

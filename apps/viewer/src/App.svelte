@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { defaultObservationProviders } from './lib/observation-archives';
+  import { defaultObservationProviders } from './lib/observation-archives/builtins';
   import { onMount, untrack } from 'svelte';
   import HomeScreen from './components/HomeScreen.svelte';
   import LoadingScreen from './components/LoadingScreen.svelte';

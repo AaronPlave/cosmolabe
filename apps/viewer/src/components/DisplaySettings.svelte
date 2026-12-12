@@ -2,6 +2,7 @@
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
   import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
+  import { observationControl } from '../lib/observation-control.svelte';
   import { getRenderer } from '../lib/viewer-state.svelte';
   import { takeScreenshot, isRecordingVideo, toggleVideoRecording } from '../lib/capture';
   import type { SensorFrustumMode, SensorFrustumOverride } from '@cosmolabe/three';
@@ -160,6 +161,16 @@
         <Checkbox checked={vs.accumulateObservations} disabled={!vs.showObservations}
           onCheckedChange={() => setObservationDisplay({ accumulate: !vs.accumulateObservations })} class="h-3.5 w-3.5" />
         <span>Accumulate past coverage</span>
+      </label>
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">All observation times
+        <Checkbox checked={vs.showAllObservationTimes} disabled={!vs.showObservations}
+          onCheckedChange={() => setObservationDisplay({ allTimes: !vs.showAllObservationTimes })} class="h-3.5 w-3.5" />
+      </label>
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">Projected images
+        <select value={vs.observationImageMode} aria-label="Projected image display"
+          onchange={e => observationControl.setObservationDisplayMode('image', e.currentTarget.value as 'off' | 'auto' | 'all')}>
+          <option value="off">Off</option><option value="auto">Auto</option><option value="all">All enabled</option>
+        </select>
       </label>
       <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">
         Footprint opacity

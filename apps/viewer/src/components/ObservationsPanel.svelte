@@ -2,14 +2,14 @@
   import Button from '$lib/components/ui/button/button.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import ObservationArchiveSearch from './ObservationArchiveSearch.svelte';
-  import { defaultObservationProviders } from '../lib/observation-archives';
+  import { defaultObservationProviders } from '../lib/observation-archives/builtins';
   import { workspace } from '../lib/workspace.svelte';
   import ObservationRecordList from './ObservationRecordList.svelte';
   import {
     loadedObservations, matchesObservation, observationControl as control, observationUtc, type LoadedObservation,
   } from '../lib/observation-control.svelte';
   import {
-    compareObservationExposure, comparisonExposure, getRenderer, previewObservationSelection, setSensorFrustumMode, vs,
+    compareObservationExposure, comparisonExposure, getRenderer, previewObservationSelection, vs,
   } from '../lib/viewer-state.svelte';
   import { observationProjectionControl as projections } from '../lib/observation-projection-control';
   import { shell, toolDef } from '../lib/shell.svelte';
@@ -90,32 +90,10 @@
     {/if}
     {#if providers.length}
       <div class="flex flex-col gap-2" class:hidden={!archive}>
-        {#key renderer}<ObservationArchiveSearch active={archive} {providers} onLoaded={() => archive = false} />{/key}
+        {#key renderer}<ObservationArchiveSearch active={archive} {providers} />{/key}
       </div>
     {/if}
     <div class="flex flex-col gap-2" class:hidden={archive && providers.length > 0}>
-      <div class="grid grid-cols-3 gap-1">
-        <label class="ui-meta flex flex-col">Footprints
-          <select aria-label="Footprint display" class="mode"
-            value={!vs.showObservations ? 'off' : vs.showAllObservationTimes ? 'all' : vs.accumulateObservations ? 'accumulate' : 'auto'}
-            onchange={e => e.currentTarget.value !== 'accumulate' && control.setObservationDisplayMode('footprint', e.currentTarget.value as 'off' | 'auto' | 'all')}>
-            <option value="off">Off</option><option value="auto">Auto</option><option value="all">All</option>
-            {#if vs.accumulateObservations}<option value="accumulate">Through playhead</option>{/if}
-          </select>
-        </label>
-        <label class="ui-meta flex flex-col">Images
-          <select aria-label="Projected image display" class="mode" value={vs.observationImageMode}
-            onchange={e => { control.setObservationDisplayMode('image', e.currentTarget.value as 'off' | 'auto' | 'all'); revision++; }}>
-            <option value="off">Off</option><option value="auto">Auto</option><option value="all">All enabled</option>
-          </select>
-        </label>
-        <label class="ui-meta flex flex-col">Frustums
-          <select aria-label="Instrument frustum display" class="mode" value={vs.sensorFrustumMode}
-            onchange={e => setSensorFrustumMode(e.currentTarget.value as typeof vs.sensorFrustumMode)}>
-            <option value="off">Off</option><option value="auto">Auto</option><option value="all">All</option>
-          </select>
-        </label>
-      </div>
       <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose} onPreview={outline} />
       {#if selected && details}
         {@const record = selected.record}
@@ -125,7 +103,7 @@
           <p class="ui-meta">{record.acquisitionEt === null ? 'Window starts' : 'Exposure epoch'} {observationUtc(record.acquisitionEt ?? record.startEt)}
             {#if record.endEt !== record.startEt && record.acquisitionEt === null} – {observationUtc(record.endEt)}{/if}
           </p>
-          {#if record.resolutionKm !== null}<p class="ui-meta">{(record.resolutionKm * 1000).toPrecision(3)} m/px {record.source === 'OPUS' ? 'at body center' : '(archive)'}</p>{/if}
+          {#if record.resolutionKm !== null}<p class="ui-meta">{(record.resolutionKm * 1000).toPrecision(3)} m/px (archive)</p>{/if}
           {#if record.illumination?.emissionDeg !== undefined}<p class="ui-meta">Boresight emission {record.illumination.emissionDeg.toFixed(1)}°</p>{/if}
           {#if record.productId && record.productId !== record.label}
             <details class="ui-meta">
@@ -145,25 +123,30 @@
           {#if coverage}<p class="ui-meta">{coverage}</p>{/if}
           {#if record.projectionNote}<p class="ui-meta text-warning">{record.projectionNote}</p>{/if}
           <div class="flex flex-wrap gap-1">
-            <Button variant="outline" size="sm" onclick={() => choose(selected, 'seek', component)}>Seek</Button>
             <Button variant="outline" size="sm" onclick={() => choose(selected, 'fly', component)}>
               {details.canFlyToFootprint ? 'Fly to footprint' : `Fly to ${details.target}`}
             </Button>
-            {#if vs.selectedObservation?.sensor && renderer?.getSensorNames().includes(vs.selectedObservation.sensor)}
-              <Button variant="outline" size="sm" onclick={() => choose(selected, 'instrument', component)}>Instrument</Button>
-            {/if}
-            {#if details.coverage !== 'unavailable'}
-              <Button variant="outline" size="sm" onclick={() => act(() => {
-                control.setObservationFootprintPinned(record.ref, !pinned, { component });
-              })}>{pinned ? 'Release footprint' : 'Pin footprint'}</Button>
-            {/if}
-            {#if record.previewUrl}
-              <Button variant="outline" size="sm" onclick={() => preview = !preview}>{preview ? 'Hide preview' : 'Preview'}</Button>
-            {/if}
-            {#if comparisonExposure(vs.selectedObservation)}
-              <Button variant="outline" size="sm" onclick={() => act(() => compareObservationExposure(vs.selectedObservation!))}>Compare</Button>
-            {/if}
           </div>
+          <details class="ui-meta">
+            <summary>Acquisition actions</summary>
+            <div class="flex flex-wrap gap-1 py-1">
+              <Button variant="outline" size="sm" onclick={() => choose(selected, 'seek', component)}>Seek</Button>
+              {#if vs.selectedObservation?.sensor && renderer?.getSensorNames().includes(vs.selectedObservation.sensor)}
+                <Button variant="outline" size="sm" onclick={() => choose(selected, 'instrument', component)}>Instrument</Button>
+              {/if}
+              {#if details.coverage !== 'unavailable'}
+                <Button variant="outline" size="sm" onclick={() => act(() => {
+                  control.setObservationFootprintPinned(record.ref, !pinned, { component });
+                })}>{pinned ? 'Release footprint' : 'Pin footprint'}</Button>
+              {/if}
+              {#if record.previewUrl}
+                <Button variant="outline" size="sm" onclick={() => preview = !preview}>{preview ? 'Hide preview' : 'Preview'}</Button>
+              {/if}
+              {#if comparisonExposure(vs.selectedObservation)}
+                <Button variant="outline" size="sm" onclick={() => act(() => compareObservationExposure(vs.selectedObservation!))}>Compare</Button>
+              {/if}
+            </div>
+          </details>
           {#if preview && record.previewUrl}
             <div class="grid place-items-center h-48 overflow-hidden">
               <img class="max-w-48 max-h-48 object-contain" src={record.previewUrl} alt={record.label} referrerpolicy="no-referrer"

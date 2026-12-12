@@ -785,6 +785,47 @@ try {
     });
   }
 
+  await check('a custom non-PDS archive uses the same search and surface actions', async () => {
+    const start = await inPage(async () => {
+      const host = window.host;
+      await host.viewer.dispose();
+      const footprint = [[[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]];
+      const viewer = await host.mountCosmolabe(document.getElementById('viewer'), {
+        observationArchives: [{
+          id: 'survey-plans', name: 'Survey plans', targets: ['Earth'], defaults: { target: 'Earth' },
+          async search(query) {
+            if (query.target !== 'Earth') throw new Error('Expected scene target');
+            return { records: [{ id: 'survey-12', target: 'Earth', archive: 'Survey plans', timeSystem: 'UTC',
+              startTime: '2026-08-18T10:22:04Z', footprint }], total: 1, more: false };
+          },
+          async inspect() { return { availability: { surface: 'footprint', replay: 'none' } }; },
+          async load() {
+            return { observation: { name: 'survey-12', target: 'Earth', archive: 'Survey plans',
+              coverage: { kind: 'footprint', polygonLonLat: [footprint[0][0]] },
+              groups: [{ recordId: 'survey-12', obsRate: 0, startEt: host.T0, endEt: host.T0 + 30, provenance: 'planned' }] } };
+          },
+        }],
+      });
+      window.customArchiveViewer = viewer;
+      await viewer.loadCatalog({ json: host.sceneCatalog(false), baseUrl: document.baseURI });
+      viewer.control.setPlaying(false);
+      return viewer.control.getTime();
+    });
+    await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Archive search', exact: true }).click();
+    await page.getByRole('button', { name: 'Find observations', exact: true }).click();
+    await page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ }).click();
+    await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
+    await page.getByText('Footprint added to the surface.').waitFor();
+    const current = await inPage(() => {
+      const viewer = window.customArchiveViewer;
+      return { time: viewer.control.getTime(), records: viewer.control.listObservations() };
+    });
+    assert(current.time === start, 'Showing the host footprint changed time');
+    assert(current.records.some(row => row.productId === 'survey-12' && row.provenance === 'planned'), 'The host product was not loaded');
+    await inPage(() => window.customArchiveViewer.dispose());
+  });
+
   await check('no console errors or page errors', async () => {
     assert(problems.length === 0, problems.join('\n'));
   });

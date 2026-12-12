@@ -71,15 +71,42 @@ export interface ObservationArchiveQuery {
   offset: number;
   region?: { west: number; east: number; south: number; north: number };
   spatialMatch?: 'overlap' | 'inside';
+  sort?: 'time' | 'resolution';
+  maxResolutionM?: number;
+  illumination?: Partial<Record<'incidence' | 'emission' | 'phase', { min?: number; max?: number }>>;
+  replayOnly?: boolean;
+}
+
+export interface ObservationArchiveAvailability {
+  surface: 'image' | 'footprint' | 'none' | 'unverified';
+  replay: 'ready' | 'none' | 'unverified';
+  message?: string;
+}
+
+export interface ObservationArchiveDetails {
+  previewUrl?: string;
+  sourceUrl?: string;
+  calibratedUrl?: string;
+  availability?: ObservationArchiveAvailability;
 }
 
 export interface ObservationArchiveProvider {
   readonly id: string;
   readonly name: string;
+  readonly archiveName?: string;
   readonly targets: readonly string[];
   readonly detectors?: readonly string[];
   readonly defaults: Omit<ObservationArchiveQuery, 'offset'>;
   readonly needsRegion?: boolean;
+  readonly resolutionLabel?: string;
+  readonly supportsResolutionSort?: boolean;
+  readonly supportsResolutionFilter?: boolean;
+  readonly illuminationFilters?: readonly ('incidence' | 'emission' | 'phase')[];
+  readonly supportsContainment?: boolean;
+  readonly supportsReplay?: boolean;
+  previewFootprint?(record: ArchiveObservation, details?: ObservationArchiveDetails): Observation | null;
+  availability?(record: ArchiveObservation): ObservationArchiveAvailability;
+  replay?(record: ArchiveObservation, details: ObservationArchiveDetails, signal: AbortSignal): Promise<void>;
   /** Optional archive metadata extent filter. Footprint containment is defined separately. */
   readonly supportsRegionBounds?: boolean;
   search(query: ObservationArchiveQuery, signal: AbortSignal): Promise<{
@@ -87,12 +114,12 @@ export interface ObservationArchiveProvider {
     thumbnails?: ReadonlyMap<string, string>;
     total: number | null;
     more: boolean;
+    status?: string;
+    nextOffset?: number;
   }>;
-  inspect(record: ArchiveObservation, signal: AbortSignal): Promise<{
-    previewUrl?: string; sourceUrl?: string; calibratedUrl?: string;
-  }>;
+  inspect(record: ArchiveObservation, signal: AbortSignal): Promise<ObservationArchiveDetails>;
   /** Optional calibrated conversion. The loader receives the projection residency cancellation signal. */
-  load?(record: ArchiveObservation, details: { previewUrl?: string; sourceUrl?: string; calibratedUrl?: string },
+  load?(record: ArchiveObservation, details: ObservationArchiveDetails,
     signal: AbortSignal): Promise<{
       observation: Observation;
       image?: {
