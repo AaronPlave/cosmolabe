@@ -44,6 +44,8 @@ export interface ArchiveAdapterOptions {
   target?: string;
   /** Sensor body to compute coverage from when the archive gives none. */
   sensor?: string;
+  /** Allow metadata-only records when an archive and scene supply no usable geometry. */
+  allowUnavailableCoverage?: boolean;
   /** Where mismatches go. Default `console.warn`. */
   warn?: (message: string) => void;
 }
@@ -99,6 +101,8 @@ export function archiveToObservation(
     };
   } else if (options.sensor) {
     coverage = { kind: 'sensor', sensor: options.sensor };
+  } else if (options.allowUnavailableCoverage) {
+    coverage = { kind: 'unavailable' };
   } else {
     throw new ObservationError(`${where}: the archive gave no footprint or disk geometry, and no sensor was named to compute one`);
   }

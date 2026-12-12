@@ -8,7 +8,9 @@ import type { PluginTimelineTrack, RendererContext, TimeInterval } from '@cosmol
 
 export function sameExposure(a: TimeInterval['observation'], b: TimeInterval['observation'] | null): boolean {
   if (!a?.exposure || !b?.exposure) return false;
-  if (a.exposure.recordId && b.exposure.recordId) return a.exposure.recordId === b.exposure.recordId;
+  if (a.exposure.recordId && b.exposure.recordId && a.campaign && a.campaign === b.campaign) {
+    return a.exposure.recordId === b.exposure.recordId && a.exposure.et === b.exposure.et;
+  }
   return a.name === b.name && a.exposure.groupIndex === b.exposure.groupIndex && a.exposure.sampleIndex === b.exposure.sampleIndex;
 }
 
@@ -60,4 +62,29 @@ export function resolvePluginTracks(source: TrackSource | null, startEt: number,
 /** The intervals containing `et`. */
 export function intervalsAt(intervals: readonly TimeInterval[], et: number): TimeInterval[] {
   return intervals.filter((i) => et >= i.startEt && et <= i.endEt);
+}
+
+/** Bound expanded lanes at wide zoom. The browser keeps every record navigable. */
+export function observationTrackMarks(
+  resolved: ResolvedTrack, startEt: number, endEt: number, selected: TimeInterval['observation'] | null,
+) {
+  const span = endEt - startEt;
+  if (!(span > 0)) return [];
+  const marks = resolved.intervals.flatMap((interval, i) => {
+    if (interval.endEt < startEt || interval.startEt > endEt) return [];
+    return [{
+      id: `observation-lane:${resolved.track.id}:${i}`,
+      interval,
+      fraction: (Math.max(interval.startEt, startEt) - startEt) / span,
+      endFraction: (Math.min(interval.endEt, endEt) - startEt) / span,
+    }];
+  });
+  const bins = 400;
+  if (marks.length <= bins) return marks;
+  const byBin = new Map<number, typeof marks[number]>();
+  for (const mark of marks) {
+    const bin = Math.min(bins - 1, Math.floor(mark.fraction * bins));
+    if (!byBin.has(bin) || sameExposure(mark.interval.observation, selected)) byBin.set(bin, mark);
+  }
+  return [...byBin.values()];
 }

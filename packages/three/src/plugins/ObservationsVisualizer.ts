@@ -141,11 +141,13 @@ interface GroupProgress {
   swath: boolean;
   prints: (Footprint | null)[];
   cursor: number;
+  unavailable?: Map<number, string>;
   task?: Generator<void, Footprint | null>;
 }
 
 interface ObservationState {
   reference?: Vec3;
+  footprintFrameMismatch?: string;
   obs: Observation | null;
   authoredOpacity: number;
   sensor: SensorSource | null;
@@ -216,7 +218,9 @@ export class ObservationsVisualizer implements BodyVisualizer {
 
   private readonly warned = new Set<string>();
   private readonly focus = new Set<string>();
+  private readonly pins = new Map<string, Set<number>>();
   private showAll = false;
+  private showAllTimes = false;
   private visible = true;
   private opacityScale = 1;
   private selection: ObservationSelection | null = null;
@@ -231,6 +235,28 @@ export class ObservationsVisualizer implements BodyVisualizer {
 
   setSelection(selection: ObservationSelection | null): void {
     this.selection = selection;
+  }
+
+  isPinned(name: string, groupIndex: number): boolean {
+    return this.pins.get(name)?.has(groupIndex) ?? false;
+  }
+
+  setPinned(name: string, groupIndex: number, pinned: boolean): void {
+    const groups = this.pins.get(name) ?? new Set<number>();
+    if (pinned && !groups.has(groupIndex)) {
+      const count = [...this.pins.values()].reduce((total, set) => total + set.size, 0);
+      if (count >= 32) throw new Error('Release a footprint before pinning another (limit: 32).');
+      groups.add(groupIndex);
+      this.pins.set(name, groups);
+    } else if (!pinned) {
+      groups.delete(groupIndex);
+      if (!groups.size) this.pins.delete(name);
+    }
+  }
+
+  clearPins(name?: string): void {
+    if (name === undefined) this.pins.clear();
+    else this.pins.delete(name);
   }
 
   private hover: {
@@ -286,11 +312,14 @@ export class ObservationsVisualizer implements BodyVisualizer {
   coverageStatus(object: THREE.Object3D, exposure: ObservationExposure): string {
     const state = object.userData.observation as ObservationState | undefined;
     if (exposure.shutterEnabled === false) return 'Shutter disabled';
+    if (state?.footprintFrameMismatch) return state.footprintFrameMismatch;
+    if (state?.obs?.coverage.kind === 'footprint') return 'Supplied footprint on the reference surface';
+    if (state?.obs?.coverage.kind === 'disk') return 'Supplied reference disk geometry';
     if (!state?.sensor) return 'Coverage unavailable';
     const group = state.groups[exposure.groupIndex];
     if (!group || group.cursor <= exposure.sampleIndex) return 'Coverage not yet computed';
     const footprint = group.prints[exposure.sampleIndex];
-    if (!footprint) return 'No surface coverage computed';
+    if (!footprint) return group.unavailable?.get(exposure.sampleIndex) ?? 'Field of view misses the reference surface';
     if (!footprint.complete && !footprint.contour) return 'Partial coverage (sampled edges)';
     return 'Computed surface intersection';
   }
@@ -310,10 +339,8 @@ export class ObservationsVisualizer implements BodyVisualizer {
     if (!state?.obs || !observation) return [];
     return state.obs.groups.flatMap((group, groupIndex) => {
       if (group.endEt < startEt || group.startEt > endEt) return [];
-      const exposure = group.startEt === group.endEt || group.recordId
-        ? observationExposure(group, groupIndex)
-        : undefined;
-      return [{ startEt: group.startEt, endEt: group.endEt, label: observation.name,
+      const exposure = observationExposure(group, groupIndex);
+      return [{ startEt: group.startEt, endEt: group.endEt, label: group.recordId ?? observation.name,
         observation: { ...observation, exposure } }];
     });
   }
@@ -340,6 +367,10 @@ export class ObservationsVisualizer implements BodyVisualizer {
    *  active and focused ones. */
   setShowAll(on: boolean): void {
     this.showAll = on;
+  }
+
+  setShowAllTimes(on: boolean): void {
+    this.showAllTimes = on;
   }
 
   get showingAll(): boolean {
@@ -473,11 +504,19 @@ export class ObservationsVisualizer implements BodyVisualizer {
     // it has taken up to the clock.
     const active = observationActiveAt(obs, et);
     const begun = et >= state.firstStart;
-    const contextual = active || (begun && (state.persists || this.showAll || this.focus.has(name)));
+    const present = ctx.universe.getBody(name)?.existsAt(et) ?? false;
+    const campaign = state.persists && present;
+    const recordedFocus = this.selection?.name === name && !!this.selection.exposure?.recordId;
+    const drawThroughClock = this.showAllTimes || active || begun && (this.showAll || campaign || (this.focus.has(name) && !recordedFocus));
+    const contextual = drawThroughClock || this.pins.has(name) || this.focus.has(name);
     // Pin to the target: its scene position and its body-fixed orientation.
     const targetMesh = ctx.getBodyMesh(obs.target);
+    const frame = obs.coverage.kind === 'footprint' ? obs.coverage.frame : undefined;
+    const targetFrame = targetMesh?.bodyFixedFrame;
+    state.footprintFrameMismatch = frame && targetFrame && frame.toUpperCase() !== targetFrame.toUpperCase()
+      ? `Footprint frame ${frame} differs from the drawn frame ${targetFrame}` : undefined;
     const q = contextual ? ctx.universe.bodyToWorldQuat(obs.target, et) : undefined;
-    if (!this.visible || !contextual || !targetMesh || targetMesh.visible === false || !q) {
+    if (!this.visible || state.footprintFrameMismatch || obs.coverage.kind === 'unavailable' || !contextual || !targetMesh || targetMesh.visible === false || !q) {
       object.visible = false;
       if (this.hover?.object === object) this.clearHover();
       return;
@@ -489,13 +528,13 @@ export class ObservationsVisualizer implements BodyVisualizer {
     object.scale.setScalar(ctx.scaleFactor);
 
     if (obs.coverage.kind === 'sensor') {
-      object.visible = this.updateSensorGeometry(state, obs, et);
-      this.updateHighlight(state, et);
+      object.visible = this.updateSensorGeometry(state, obs, et, drawThroughClock);
+      this.updateHighlight(state);
       return;
     }
     object.visible = true;
     if (state.signature === 'given') {
-      this.updateHighlight(state, et);
+      this.updateHighlight(state);
       return;
     }
     state.signature = 'given';
@@ -504,14 +543,14 @@ export class ObservationsVisualizer implements BodyVisualizer {
     this.givenGeometry(state, obs, ctx, lines, tris);
     lines.writeTo(state.outline.geometry);
     tris.writeTo(state.fill.geometry);
-    this.updateHighlight(state, et);
+    this.updateHighlight(state);
   }
 
   /** A focused (selected) observation, or every one under show-all, stays
    *  drawn past its catalog item's existence window. */
   showsWhenAbsent(object: THREE.Object3D): boolean {
     const name = object.userData.observationName as string | undefined;
-    return this.showAll || (name !== undefined && this.focus.has(name));
+    return this.showAllTimes || this.showAll || (name !== undefined && (this.focus.has(name) || this.pins.has(name)));
   }
 
   /**
@@ -538,25 +577,22 @@ export class ObservationsVisualizer implements BodyVisualizer {
     }
     if (exposure) return { ...this.describe(object)!, exposure };
     return state.pickShapes.some(sh => shapeContains(sh, p)) || state.leadPickShapes.some(sh => shapeContains(sh, p))
-      ? this.describe(object) : null;
+      ? { ...this.describe(object)!, ...(state.obs.groups.length === 1
+        ? { exposure: observationExposure(state.obs.groups[0]!, 0) } : {}) } : null;
   }
 
-  private updateHighlight(state: ObservationState, et: number): void {
+  private updateHighlight(state: ObservationState): void {
     const selected = this.focus.has(state.obs!.name);
     state.highlight.visible = selected && this.opacityScale > 0;
     if (!state.highlight.visible) return;
     const exposure = this.selection?.name === state.obs!.name ? this.selection.exposure : undefined;
-    if (!exposure) {
+    if (!exposure || state.obs!.coverage.kind !== 'sensor') {
       const outline = state.outline.geometry.getAttribute('position');
       if (outline && state.highlightKey !== state.signature) {
         state.highlight.geometry.dispose();
         state.highlight.geometry.setAttribute('position', outline.clone());
         state.highlightKey = state.signature;
       }
-      return;
-    }
-    if (exposure.et > et) {
-      state.highlight.visible = false;
       return;
     }
     const group = state.groups[exposure.groupIndex];
@@ -641,13 +677,18 @@ export class ObservationsVisualizer implements BodyVisualizer {
    * while samples are still arriving), and the leading edge's small mesh when
    * the clock moved. Returns whether there is anything to draw.
    */
-  private updateSensorGeometry(state: ObservationState, obs: Observation, et: number): boolean {
+  private updateSensorGeometry(state: ObservationState, obs: Observation, et: number, drawThroughClock: boolean): boolean {
     const src = state.sensor;
     if (!src) return false;
     const counts: number[] = [];
     let pending = false;
     for (const [gi, progress] of state.groups.entries()) {
-      const reached = progress.sampling.reached(et);
+      const group = obs.groups[gi]!;
+      const selected = this.selection?.name === obs.name && this.selection.exposure?.groupIndex === gi;
+      const pinned = this.isPinned(obs.name, gi);
+      const atClock = drawThroughClock ? progress.sampling.reached(et) : 0;
+      const reached = this.showAllTimes || pinned ? progress.sampling.count
+        : selected && group.recordId ? Math.max(atClock, 1) : atClock;
       // Advance the cursor through reached samples; failures are stored as
       // gaps and never retried.
       while (progress.cursor < reached && this.canCompute()) {
@@ -656,7 +697,9 @@ export class ObservationsVisualizer implements BodyVisualizer {
           this.budget--;
           continue;
         }
-        progress.task ??= this.footprintAt(src, obs, progress.sampling.at(progress.cursor));
+        progress.task ??= this.footprintAt(src, obs, progress.sampling.at(progress.cursor), message => {
+          (progress.unavailable ??= new Map()).set(progress.cursor, message);
+        });
         const step = this.advanceFootprint(progress.task);
         if (!step?.done) break;
         progress.prints[progress.cursor++] = step.value;
@@ -792,7 +835,8 @@ export class ObservationsVisualizer implements BodyVisualizer {
     tris.writeTo(state.leadFill.geometry);
   }
 
-  private *footprintAt(src: SensorSource, obs: Observation, et: number): Generator<void, Footprint | null> {
+  private *footprintAt(src: SensorSource, obs: Observation, et: number,
+    unavailable?: (message: string) => void): Generator<void, Footprint | null> {
     try {
       const fp = yield* footprintStepsFromFov(src.provider, src.fov, {
         instrumentId: src.instrumentId,
@@ -809,7 +853,10 @@ export class ObservationsVisualizer implements BodyVisualizer {
       return fp.contour || fp.complete || (!src.provider.spkpos || src.method.trim().toUpperCase() !== 'ELLIPSOID') &&
         (fp.boundary.some((p) => p !== null) || fp.boresight) ? fp : null;
     } catch (err) {
-      // Typically no CK at this instant: a gap in the swath, said once.
+      const reason = (err as Error).message;
+      const detail = /NOFRAMECONNECT|CKINSUFFDATA|NOTDISJOINT|NOAVDATA/i.test(reason) ? 'Acquisition-time pointing or frame unavailable'
+        : /SPKINSUFFDATA|SPKNOTFOUND/i.test(reason) ? 'Acquisition-time ephemeris unavailable' : 'Unable to compute coverage';
+      unavailable?.(detail);
       this.warnOnce(obs.name, `no footprint at ET ${et.toFixed(1)} (and possibly others): ${(err as Error).message}`, 'gap');
       return null;
     }

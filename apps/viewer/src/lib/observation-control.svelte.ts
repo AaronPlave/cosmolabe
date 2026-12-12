@@ -1,0 +1,150 @@
+import { observationProjectionId } from '@cosmolabe/core';
+import type { ScriptObservationRecord, ScriptObservationRef, ViewerControl } from '@cosmolabe/control';
+import type { ObservationSelection, TimeInterval } from '@cosmolabe/three';
+import { resolvePluginTracks } from './plugin-tracks';
+import {
+  vs, etToUtcString, flyToBody, goToCoordinates, getRenderer, getSceneUniverse, inspectObservationInterval, sceneId, selectBody, setObservationDisplay,
+} from './viewer-state.svelte';
+import { getSpice } from './loader';
+import { openTool } from './shell.svelte';
+
+export interface LoadedObservation {
+  record: ScriptObservationRecord;
+  selections: ObservationSelection[];
+}
+
+const indexes = new WeakMap<NonNullable<ReturnType<typeof getRenderer>>, { revision: number; rows: LoadedObservation[] }>();
+
+export function loadedObservations(): readonly LoadedObservation[] {
+  const revision = vs.observationRevision;
+  const renderer = getRenderer();
+  if (!renderer) return [];
+  const index = indexes.get(renderer);
+  if (index?.revision === revision) return index.rows;
+  const rows: LoadedObservation[] = [];
+  for (const { intervals } of resolvePluginTracks(renderer, -Infinity, Infinity)) {
+    for (const interval of intervals) {
+      const selection = interval.observation;
+      if (!selection?.exposure) continue;
+      const selections = [selection, ...(interval.observationAlternatives ?? [])];
+      const observation = renderer.getObservation(selection.name);
+      const group = observation?.groups[selection.exposure.groupIndex];
+      if (!observation || !group) continue;
+      const productId = group.recordId ?? null;
+      const ref = { scene: sceneId(), observation: selection.name, groupIndex: selection.exposure.groupIndex };
+      const runtimeSource = renderer.runtimeObservationSource(selection.name);
+      const label = runtimeSource || (!group.image && !group.previewImage) ? productId ?? observation.name
+        : observation.groups.length > 1 ? `${observation.name} · ${selection.exposure.groupIndex + 1}` : observation.name;
+      rows.push({ selections, record: {
+        ref, productId, label,
+        target: group.intendedTarget || observation.target,
+        instrument: observation.instrument ?? selection.sensor ?? null,
+        spacecraft: selection.sensor ? getSceneUniverse()?.getBody(selection.sensor)?.parentName ?? null : null,
+        campaign: selection.campaign ?? null,
+        source: observation.archive ?? null, sourceUrl: observation.sourceUrl ?? null, projectionNote: observation.projectionNote ?? null,
+        runtimeSource,
+        provenance: group.provenance ?? group.image?.provenance ?? (group.exposureEt !== undefined ? 'observed' : null),
+        startEt: interval.startEt, endEt: interval.endEt,
+        acquisitionEt: group.exposureEt ?? null, resolutionKm: observation.resolutionKm ?? null,
+        illumination: observation.illumination ?? null, previewUrl: selection.exposure.previewImage ?? null,
+        components: selections.map(component => {
+          const record = renderer.getObservation(component.name);
+          const exposure = component.exposure && record?.groups[component.exposure.groupIndex];
+          const coverage = record?.coverage;
+          const canFlyToFootprint = coverage?.kind === 'footprint' && !!coverage.focus &&
+            (!coverage.frame || coverage.frame === renderer.getBodyMesh(component.target)?.bodyFixedFrame);
+          return { target: component.target, coverage: coverage?.kind ?? 'unavailable', canFlyToFootprint,
+            projectionId: exposure?.image && exposure.recordId ? observationProjectionId(component.name, exposure.recordId) : null };
+        }),
+      } });
+    }
+  }
+  rows.sort((a, b) => a.record.startEt - b.record.startEt);
+  indexes.set(renderer, { revision, rows });
+  return rows;
+}
+
+/** Use exact SPICE UTC for acquisition labels when the scene has an LSK. */
+export function observationUtc(et: number): string {
+  try {
+    const utc = getSpice()?.et2utc(et, 'ISOC', 3);
+    if (utc) return `${utc.replace('T', ' ')} UTC`;
+  } catch { /* SPICE-free scenes retain the viewer's calendar fallback. */ }
+  return etToUtcString(et, true);
+}
+
+export function observationKey(ref: ScriptObservationRef): string {
+  return JSON.stringify([ref.observation, ref.groupIndex]);
+}
+
+export function matchesObservation(selection: ObservationSelection | null | undefined, component: ObservationSelection): boolean {
+  return !!selection?.exposure && selection.name === component.name &&
+    selection.exposure.groupIndex === component.exposure?.groupIndex;
+}
+
+function requireScene(scene?: number) {
+  const renderer = getRenderer();
+  if (!renderer || (scene !== undefined && scene !== sceneId())) throw new Error('The observation scene is no longer loaded');
+  return renderer;
+}
+
+function entry(record: ScriptObservationRef, component: number, scene?: number) {
+  const renderer = requireScene(scene ?? record.scene);
+  if (record.scene !== sceneId()) throw new Error('The observation belongs to another scene');
+  const row = loadedObservations().find(r => r.record.ref.observation === record.observation &&
+    r.record.ref.groupIndex === record.groupIndex);
+  const selection = row?.selections[component];
+  return row && selection ? { renderer, selection, record: row.record } : null;
+}
+
+export const observationControl: Pick<Required<ViewerControl>,
+  'listObservations' | 'selectObservation' | 'setObservationFootprintPinned' | 'clearObservationFootprintPins' |
+  'setObservationDisplayMode'> = {
+  listObservations: () => loadedObservations().map(row => structuredClone(row.record)),
+  selectObservation(ref, opts) {
+    const item = entry(ref, opts?.component ?? 0, opts?.scene);
+    if (!item) return false;
+    const { renderer, selection, record } = item;
+    const action = opts?.action ?? 'select';
+    if (action === 'instrument' && (!selection.sensor || !renderer.getSensorNames().includes(selection.sensor))) return false;
+    if (action === 'seek' || action === 'instrument') {
+      const et = record.acquisitionEt ?? record.startEt;
+      if (et < renderer.timeController.minEt || et > renderer.timeController.maxEt) return false;
+      const interval: TimeInterval = { startEt: et, endEt: record.endEt, observation: selection };
+      inspectObservationInterval(interval, { openInspector: opts?.openInspector ?? false, et });
+    } else selectBody(selection.name, selection, false, false);
+    if (action === 'fly') {
+      const coverage = renderer.getObservation(selection.name)?.coverage;
+      if (coverage?.kind === 'footprint' && coverage.focus &&
+          (!coverage.frame || coverage.frame === renderer.getBodyMesh(selection.target)?.bodyFixedFrame)) {
+        const { lonLat: [lonDeg, latDeg], rangeKm } = coverage.focus;
+        const result = goToCoordinates({ bodyName: selection.target, latDeg, lonDeg,
+          latitude: 'planetocentric', longitudeDirection: 'east' }, { rangeKm });
+        return result.ok;
+      }
+      return flyToBody(selection.target);
+    }
+    if (action === 'instrument') {
+      renderer.setInstrumentView(selection.sensor!);
+      openTool('instrument');
+    }
+    return true;
+  },
+  setObservationFootprintPinned(ref, pinned, opts) {
+    const component = opts?.component ?? 0;
+    const item = entry(ref, component, opts?.scene);
+    if (!item?.selection.exposure || item.record.components[component]?.coverage === 'unavailable') return false;
+    item.renderer.getObservationsVisualizer().setPinned(item.selection.name, item.selection.exposure.groupIndex, pinned);
+    return true;
+  },
+  clearObservationFootprintPins: opts => requireScene(opts?.scene).getObservationsVisualizer().clearPins(),
+  setObservationDisplayMode(channel, mode, opts) {
+    const renderer = requireScene(opts?.scene);
+    if (channel === 'image') {
+      renderer.observationProjections.setDisplayMode(mode);
+      vs.observationImageMode = mode;
+    } else {
+      setObservationDisplay({ visible: mode !== 'off', ...(mode === 'off' ? {} : { accumulate: false, allTimes: mode === 'all' }) });
+    }
+  },
+};

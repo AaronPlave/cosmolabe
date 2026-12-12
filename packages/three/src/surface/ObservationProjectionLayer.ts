@@ -529,6 +529,7 @@ export class ObservationProjectionLayer {
   /** The observation footprints' selection highlight colour. */
   readonly highlightColor = new THREE.Color(0xffe8a6);
   private et = 0;
+  private displayMode: 'off' | 'auto' | 'all' = 'auto';
   private frame = 0;
   private drawCalls = 0;
   private depthRenders = 0;
@@ -565,7 +566,7 @@ export class ObservationProjectionLayer {
     this.checkWindow(spec.display);
     const visible = spec.visible ?? true;
     const display = { ...spec.display };
-    const entry = this.residency.add(spec.projection, spec.image, { active: visible && this.inWindow(display), pinned: spec.pinned });
+    const entry = this.residency.add(spec.projection, spec.image, { active: visible && this.displayMode !== 'off' && this.inWindow(display), pinned: spec.pinned });
     const gpu: Gpu = {
       texture: null, generation: -1, depth: null, depthFrame: -1,
       drape: new THREE.ShaderMaterial({
@@ -621,6 +622,11 @@ export class ObservationProjectionLayer {
   }
 
   /** The simulation clock: decides only whether each historical image is shown (and so loaded). */
+  setDisplayMode(mode: 'off' | 'auto' | 'all'): void {
+    this.displayMode = mode;
+    for (const id of this.items.keys()) this.syncActive(id);
+  }
+
   setTime(et: number): void {
     this.et = et;
     for (const id of this.items.keys()) this.syncActive(id);
@@ -639,7 +645,7 @@ export class ObservationProjectionLayer {
       ...(p.pose.derivation ? { derivation: p.pose.derivation } : {}),
       state: entry.state, ...(entry.reason ? { reason: entry.reason } : {}), ...(entry.message ? { message: entry.message } : {}),
       visible: item.visible, opacity: item.opacity, pinned: entry.pinned,
-      display: !item.visible ? 'hidden' : !this.inWindow(item.display) ? 'outside-display-window' : item.lastDisplay,
+      display: !item.visible || this.displayMode === 'off' ? 'hidden' : !this.inWindow(item.display) ? 'outside-display-window' : item.lastDisplay,
       displayWindow: { ...item.display },
       surface: item.lastSurface, occlusion: item.occlusion,
       imageBytes: entry.bytes, textureBytes: textureBytes(gpu), depthBytes: depthBytes(gpu),
@@ -752,18 +758,18 @@ export class ObservationProjectionLayer {
   // ── Internals ──────────────────────────────────────────────────────────────
 
   private inWindow(display: { startEt?: number; endEt?: number }): boolean {
-    return !((display.startEt !== undefined && this.et < display.startEt) || (display.endEt !== undefined && this.et > display.endEt));
+    return this.displayMode === 'all' || !((display.startEt !== undefined && this.et < display.startEt) || (display.endEt !== undefined && this.et > display.endEt));
   }
 
   private syncActive(id: string): void {
     const item = this.items.get(id);
-    if (item) this.residency.setActive(id, item.visible && this.inWindow(item.display));
+    if (item) this.residency.setActive(id, item.visible && this.displayMode !== 'off' && this.inWindow(item.display));
   }
 
   /** Why an item cannot draw this frame, or null when it may. */
   private precheck(item: Item, byName: Map<string, ProjectionSurfaceBody>): ProjectionDisplay | null {
     const { entry } = item;
-    if (!item.visible) return 'hidden';
+    if (!item.visible || this.displayMode === 'off') return 'hidden';
     if (!this.inWindow(item.display)) return 'outside-display-window';
     if (entry.state !== 'ready') return 'not-ready';
     const bm = byName.get(entry.projection.pose.target.toUpperCase());

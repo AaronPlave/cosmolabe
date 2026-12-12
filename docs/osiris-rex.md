@@ -29,14 +29,14 @@ NASA/Goddard/University of Arizona. Both SamCam previews use the same display st
 ### Show the pre-TAG Nightingale photograph at contact
 
 1. Choose **Viewpoints → Nightingale Recon C**. Open **8 exposures** on the timeline and click **Next exposure** to select **Nightingale Recon C · PolyCam**.
-2. Open **Search commands**, search for `20200303T210640S377`, and choose **Project observed image … onto Bennu**.
-3. Select **Bennu** and enable **Show at all times** for that product under **Body Info → Observation images**. Choose **Viewpoints → TAG · Contact at Nightingale**. Use the image checkbox or opacity control to compare with the terrain beneath.
+2. Open **Observations** with the exposure selected. Click **Project image**, then **Pin image**.
+3. Choose **Viewpoints → TAG · Contact at Nightingale**. Select the exposure in **Observations** to toggle its projected image or compare it with the terrain using the opacity control.
 
 The optional drape uses the March 3, 2020 acquisition pose and has nominal 3.8 mm/px sampling. Matched features are displaced by about 0.41–0.44 m relative to the replay basemap. The photograph shows pre-TAG terrain beside the sampler, with visible detector edges and uncertain placement at the contact point. [Calibration and registration checks](validation/osiris-rex/README.md#nightingale-close-up-drape-trial)
 
 ### Compare the Benben Saxum exposures
 
-For projected photography, choose **Benben Saxum: three PolyCam frames** or one of its close-up viewpoints. Three calibrated images from March 21, 2019 appear together during their survey pass. In Bennu’s **Body Info → Observation images**, toggle each frame, compare opacity, or hover its row to outline its detector boundary. **Show at all times** keeps a frame visible at other replay times. Clearing it restores the shared survey-pass window. Each drape uses its original exposure-time acquisition pose and stays fixed to Bennu as the replay moves. [Bennu registration checks](observation-image-projection.md#bennu-real-polycam-acquisitions-on-the-streamed-surface)
+For projected photography, choose **Benben Saxum: three PolyCam frames** or one of its close-up viewpoints. Three calibrated images from March 21, 2019 appear together during their survey pass. In **Observations**, filter to Bennu, then select a frame to change visibility or opacity. Hover a row to outline its detector boundary. **Pin image** keeps a frame visible at other replay times. **Release image** restores the shared survey-pass window. Each drape uses its original exposure-time acquisition pose and stays fixed to Bennu as the replay moves. [Bennu registration checks](observation-image-projection.md#bennu-real-polycam-acquisitions-on-the-streamed-surface)
 
 Choose **Viewpoints → Benben Saxum: PolyCam shutter comparison**, open **Instrument View**, select **OCAMS PolyCam**, and click **Compare exposure**. You can also select one of the three March 21 exposures on the observation timeline and use **Compare exposure** in **Body Info**. The viewer pauses at the recorded shutter time. Instrument View shows **Rendered terrain** with image projections disabled, and Body Info shows the **Archived photograph**. On a wide screen, drag Instrument View by its title to see both panels side by side. Choose **Live instrument**, press Play, or change the clock to return to the feed that follows the viewer clock.
 

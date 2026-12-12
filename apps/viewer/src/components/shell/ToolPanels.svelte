@@ -12,6 +12,7 @@
   } from '../../lib/shell.svelte';
   import BodyDrawer from '../BodyDrawer.svelte';
   import DisplaySettings from '../DisplaySettings.svelte';
+  import ObservationsPanel from '../ObservationsPanel.svelte';
   import EventFinder from '../EventFinder.svelte';
   import DebugPanel from '../DebugPanel.svelte';
   import MeasurementPanel from '../MeasurementPanel.svelte';
@@ -58,6 +59,8 @@
     <CameraPanel onClose={() => closeTool('camera')} />
   {:else if tool.id === 'events'}
     <EventFinder onClose={() => closeTool('events')} />
+  {:else if tool.id === 'observations'}
+    <ObservationsPanel onClose={() => closeTool('observations')} />
   {:else if tool.id === 'ask'}
     <AskPanel onClose={() => closeTool('ask')} />
   {:else if tool.id === 'script'}

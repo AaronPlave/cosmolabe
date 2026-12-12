@@ -208,12 +208,12 @@ try {
     await img.decode();
     return [img.naturalWidth, img.naturalHeight];
   }), [1024, 1024]);
-  await page.getByRole('button', { name: 'Search commands', exact: true }).click();
-  await page.getByPlaceholder('Search places, bodies, commands...').fill(recon.productId);
-  await page.getByText(`Project observed image ${recon.productId} onto Bennu`, { exact: true }).click();
-  await page.evaluate(() => window.cosmo.select('Bennu'));
-  const keepRecon = page.getByRole('checkbox', { name: `Show ${recon.productId} at all times`, exact: true });
-  await keepRecon.check();
+  const observationsTool = page.getByRole('button', { name: 'Observations', exact: true }).first();
+  await observationsTool.click();
+  const selectedRecord = page.getByRole('region', { name: 'Selected observation' });
+  await selectedRecord.getByRole('button', { name: 'Project image', exact: true }).click();
+  await selectedRecord.getByRole('button', { name: 'Pin image', exact: true }).click();
+  await observationsTool.click();
   assert.ok(await waypoint('TAG · Contact at Nightingale'));
   await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
     p.id === id && p.display === 'drawn' && p.occlusion === 'resident-geometry'), recon.projectionId, { timeout: 45_000 });
@@ -238,9 +238,13 @@ try {
     replayProjection.projectionId);
   const campaignWindow = (await projectionStatus()).displayWindow;
   assert.ok(campaignWindow.endEt - campaignWindow.startEt > 300);
-  await page.evaluate(() => window.cosmo.select('Bennu'));
-  const keepPolycam = page.getByRole('checkbox', { name: `Show ${replayProjection.productId} at all times`, exact: true });
-  await keepPolycam.check();
+  await page.evaluate(image => {
+    const row = window.cosmo.listObservations().find(row => row.components.some(part => part.projectionId === image.projectionId));
+    if (!row || !window.cosmo.selectObservation(row.ref)) throw new Error('Could not select the replay projection');
+  }, replayProjection);
+  await observationsTool.click();
+  await selectedRecord.getByRole('button', { name: 'Pin image', exact: true }).click();
+  const keepPolycam = selectedRecord.getByRole('button', { name: 'Release image', exact: true });
   assert.equal(await page.evaluate(image => window.cosmo.listObservationProjections().find(p =>
     p.id === image.projectionId).timeDisplay, replayProjection), 'always');
   await page.evaluate(image => {
@@ -260,16 +264,17 @@ try {
     window.cosmo.listObservationProjections().every(p => p.display === 'drawn'));
   await page.waitForFunction(() => window.renderer.observationProjections.metrics.depthRenders === 0);
   await page.evaluate(() => window.renderer.setInstrumentView(null));
-  await keepPolycam.uncheck();
+  await keepPolycam.click();
   const restored = await projectionStatus();
   assert.deepEqual(restored.displayWindow, campaignWindow);
   assert.equal(restored.opacity, 0.5);
   assert.equal(restored.visible, true);
-  const visibility = page.getByRole('checkbox', { name: `Show ${replayProjection.productId}`, exact: true });
-  await visibility.uncheck();
+  await selectedRecord.getByRole('button', { name: 'Hide projected image', exact: true }).click();
   assert.equal((await projectionStatus()).opacity, 0.5);
-  await visibility.check();
+  await selectedRecord.getByRole('button', { name: 'Project image', exact: true }).click();
   assert.deepEqual((await projectionStatus()).displayWindow, campaignWindow);
+  await observationsTool.click();
+  await page.evaluate(() => window.cosmo.select('Bennu'));
 
   assert.ok(await waypoint('Benben Saxum: PolyCam shutter comparison'));
   assert.equal(await page.evaluate(() => window.cosmo.getTime()), replayProjection.exposureEt);
@@ -357,13 +362,24 @@ try {
     window.cosmo.select('Bennu');
     window.renderer.setInstrumentView(null);
   }, replayProjection.exposureEt);
-  await page.getByRole('button', { name: 'Body info', exact: true }).click();
+  const bodyInfo = page.getByRole('button', { name: 'Body info', exact: true });
+  if (await bodyInfo.getAttribute('aria-pressed') !== 'true') await bodyInfo.click();
   await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p => p.display === 'drawn') &&
     window.renderer.observationProjections.metrics.depthRenders === 0);
   const depthRenders = () => page.evaluate(() => window.renderer.observationProjections.metrics.depthRendersTotal);
   const depthBeforeToggle = await depthRenders();
-  await keepPolycam.check();
-  await keepPolycam.uncheck();
+  const summary = page.locator('[data-observation-image-summary]');
+  await summary.waitFor();
+  const bodyImages = await page.evaluate(() => window.cosmo.listObservationProjections().filter(p => p.target === 'Bennu'));
+  assert.match((await summary.textContent()).replace(/\s+/g, ' '),
+    new RegExp(`${bodyImages.filter(p => p.display === 'drawn').length} displayed · ${bodyImages.filter(p => p.visible).length} enabled`));
+  await page.getByRole('button', { name: 'Manage', exact: true }).click();
+  await page.evaluate(image => {
+    const row = window.cosmo.listObservations().find(row => row.components.some(part => part.projectionId === image.projectionId));
+    if (!row || !window.cosmo.selectObservation(row.ref)) throw new Error('Could not select the replay projection');
+  }, replayProjection);
+  await selectedRecord.getByRole('button', { name: 'Pin image', exact: true }).click();
+  await keepPolycam.click();
   assert.deepEqual((await projectionStatus()).displayWindow, campaignWindow);
   assert.equal(await depthRenders(), depthBeforeToggle, 'changing only the time window does not refresh projected depth');
   assert.ok(await waypoint('TAG · Contact at Nightingale'));

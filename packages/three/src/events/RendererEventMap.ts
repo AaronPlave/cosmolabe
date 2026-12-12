@@ -33,6 +33,7 @@ export interface RendererEventMap extends UniverseEventMap {
   'body:dblclick': { bodyName: string; et: number; screenX: number; screenY: number; observation?: ObservationSelection };
   /** @deprecated Use 'body:dblclick' instead. Still emitted for backward compat. */
   'body:picked': { bodyName: string; et: number };
+  'observations:changed': { removed: readonly string[] };
   'observation:hover': { observation: ObservationSelection; x: number; y: number } | null;
   /** Effective body hover changed. Programmatic hover takes precedence over pointer hover. */
   'body:hovered': { bodyName: string | null };

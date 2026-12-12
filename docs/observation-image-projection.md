@@ -1,5 +1,7 @@
 # Observation image projection
 
+Use the [Observations browser](observations.md) to manage a selected projection, including its visibility, opacity and time policy. Body Info reports the current display count and links to target-filtered controls.
+
 Cosmolabe can project a historical camera image onto the physical surface of
 its target: a reference globe, streamed terrain, a DSK or another shape model.
 The image is registered by its **acquisition-time** camera pose and stays fixed
@@ -15,9 +17,9 @@ can declare its image product in data (`image`, see
 [Declaring an image on a record](#declaring-an-image-on-a-record)), and
 `ViewerControl` lists declared images, projects one from its record, and shows,
 hides and removes projections (see [Integration](#integration-with-28-and-107)).
-There is no archive product resolution, and the command-palette entry is a
-developer stopgap until the observation browser (#408): one action for the
-selected exposure, never one per image.
+The Observations browser can load live OPUS products as runtime records. It
+retrieves preview links separately from calibrated detector data and supplies
+the existing projection layer with on-demand pixel decoding.
 
 For an observed exposure with a declared calibrated image and instrument,
 **Compare exposure** in Body Info or Instrument View pauses the viewer at the
@@ -25,9 +27,8 @@ shutter and opens both the **Archived photograph** and the **Rendered terrain**.
 Instrument View uses the recorded pose and detector extent. Its terrain and
 basemap are visible with observation drapes disabled. The main view keeps its
 projection settings. Choose **Live instrument**, start playback, or change the
-clock to return to the feed that follows the viewer clock. In **Observation
-images**, clearing **Show at all times** restores the authored exposure or campaign
-window. [Bennu walkthrough](osiris-rex.md#camera-exposures-and-surface-change)
+clock to return to the feed that follows the viewer clock. In **Observations**, **Release image** restores the authored exposure or
+campaign window. [Bennu walkthrough](osiris-rex.md#camera-exposures-and-surface-change)
 
 ## What a projection is
 
@@ -723,20 +724,14 @@ Recommendations:
   `displayWindow`. Time display and pinning are independent: pinning only
   exempts a hidden image from eviction. `projectObservationImage` is a trusted
   host operation for images the data does not declare: the host vouches for the
-  image URL, the calibrated camera and the acquisition geometry. The command
-  palette offers one "Project … image … onto …" action for the selected
-  exposure only; #408's browser replaces it. The selected body's info panel
-  lists the images projected on it, with *Observation images*: each one's
-  visibility and opacity, an all-on/off toggle for comparing with the surface
-  beneath, and, while a row is hovered, its detector edge outlined on the drawn
-  surface in the observation footprints' highlight colour (the layer's
-  `highlighted`). The outline is a separate edge-only draw after all images.
-  Hovering leaves the image order, opacity and draw admission alone, so the
-  composed photographs do not change. The hover clears when the selected body
-  or catalog changes. It uses the same public controls. There is no mission-specific code.
-- **#408.** Archive product resolution (finding the product and its
-  calibration) and the real UX belong to the observation browser. It can emit
-  the same `image` block, or call `projectObservationImage`, unchanged.
+  image URL, the calibrated camera and the acquisition geometry. The
+  Observations browser manages per-record visibility, opacity, and display
+  time. Hovering a record outlines its drawn detector edge without changing
+  image order, opacity, or draw admission. Body Info reports the target's
+  displayed and enabled counts and links to the filtered browser.
+- **#408.** [Observations](observations.md) documents live OPUS and ODE search,
+  runtime source ownership, and acquisition-time projection of calibrated
+  Cassini archive imagery.
 - **#107 (Rosetta), #425/#426.** The projector already accepts DSK and mesh
   bodies (`surface: 'dsk' | 'mesh'`). Bennu now has real PolyCam acquisitions
   (above); the [OSIRIS-REx replay](osiris-rex.md) shows them in the Benben Saxum survey

@@ -938,7 +938,15 @@ export interface ViewerControl {
   resolvePlace?(query: { body: string; layer?: string; feature: string | number }, opts?: ScriptSceneOptions): { status: 'available' | 'missing' | 'ambiguous' | 'unlinked'; matches: ScriptPlace[] };
   // ── Observation image projections (#150) ──
 
-  /** Acquisition-time images draped on their targets, each linked to its observation (#28) record. */
+  /** Acquisitions and observation windows known to the loaded scene. */
+  listObservations?(): readonly ScriptObservationRecord[];
+  selectObservation?(record: ScriptObservationRef, opts?: ScriptSceneOptions & {
+    action?: 'select' | 'seek' | 'fly' | 'instrument'; component?: number; openInspector?: boolean;
+  }): boolean;
+  setObservationFootprintPinned?(record: ScriptObservationRef, pinned: boolean, opts?: ScriptSceneOptions & { component?: number }): boolean;
+  clearObservationFootprintPins?(opts?: ScriptSceneOptions): void;
+  setObservationDisplayMode?(channel: 'footprint' | 'image', mode: 'off' | 'auto' | 'all', opts?: ScriptSceneOptions): void;
+  /** Acquisition-time images draped on their targets, linked to their observations. */
   listObservationProjections?(): readonly ScriptObservationProjection[];
   /** Exposures whose observation records declare an image product (from the loaded data). */
   listObservationImages?(): readonly ScriptObservationImage[];
@@ -952,9 +960,9 @@ export interface ViewerControl {
   projectObservationImage?(request: ScriptObservationImageRequest, opts?: ScriptSceneOptions): ScriptObservationProjection;
   /**
    * Show/hide, fade or pin one projection, or set when it is shown: `observation` follows its record's
-   * window, `always` shows it at any simulation time. Pinning governs memory only. False when there is no such projection.
+   * window, `declared-window` also honors a declared campaign, and `always` shows it at any simulation time. Pinning governs memory only. False when there is no such projection.
    */
-  setObservationProjection?(id: string, patch: { visible?: boolean; opacity?: number; pinned?: boolean; timeDisplay?: 'observation' | 'always' }, opts?: ScriptSceneOptions): boolean;
+  setObservationProjection?(id: string, patch: { visible?: boolean; opacity?: number; pinned?: boolean; timeDisplay?: 'observation' | 'declared-window' | 'always' }, opts?: ScriptSceneOptions): boolean;
   removeObservationProjection?(id: string, opts?: ScriptSceneOptions): boolean;
 
   listInstruments?(): readonly string[];
@@ -1125,6 +1133,40 @@ export interface ScriptEventSearch {
   selected: { query: string; id: string } | null;
 }
 /** One projected observation image: what it is (from its record) and why it is or is not on screen. */
+/** An acquisition or authored observation window in one loaded scene. */
+export interface ScriptObservationRef {
+  scene: number;
+  observation: string;
+  groupIndex: number;
+}
+
+export interface ScriptObservationRecord {
+  ref: ScriptObservationRef;
+  productId: string | null;
+  label: string;
+  target: string;
+  instrument: string | null;
+  spacecraft: string | null;
+  campaign: string | null;
+  source: string | null;
+  sourceUrl: string | null;
+  projectionNote: string | null;
+  runtimeSource: string | null;
+  provenance: 'observed' | 'planned' | 'simulated' | null;
+  startEt: number;
+  endEt: number;
+  acquisitionEt: number | null;
+  resolutionKm: number | null;
+  illumination: { incidenceDeg?: number; emissionDeg?: number; phaseDeg?: number } | null;
+  previewUrl: string | null;
+  components: readonly {
+    target: string;
+    coverage: 'sensor' | 'footprint' | 'disk' | 'unavailable';
+    projectionId: string | null;
+    canFlyToFootprint: boolean;
+  }[];
+}
+
 export interface ScriptObservationProjection {
   id: string;
   /** The observation (#28) record and exposure it belongs to; null for a projection added without one. */
@@ -1144,6 +1186,7 @@ export interface ScriptObservationProjection {
   derivation: string | null;
   state: 'idle' | 'loading' | 'ready' | 'evicted' | 'unavailable';
   reason: string | null;
+  message?: string;
   visible: boolean;
   opacity: number;
   pinned: boolean;

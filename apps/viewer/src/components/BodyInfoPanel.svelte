@@ -8,7 +8,13 @@
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
-  import ObservationImagesSection from './ObservationImagesSection.svelte';
+  import { isToolAvailable, openTool, shell } from '../lib/shell.svelte';
+  import { observationProjectionControl } from '../lib/observation-projection-control';
+
+  const observationImages = $derived.by(() => {
+    void vs.frameTick;
+    return observationProjectionControl.listObservationProjections().filter(p => p.target === vs.selectedBodyName);
+  });
 
   const observationCoverage = $derived.by(() => {
     void vs.frameTick;
@@ -453,7 +459,15 @@
     {/if}
 
     <ImageryLayersSection />
-    <ObservationImagesSection />
+    {#if observationImages.length}
+      <div class="ui-meta flex flex-wrap items-center gap-2 mt-2 border-t border-border pt-2">
+        <span data-observation-image-summary>Observation images · {observationImages.filter(p => p.display === 'drawn').length} displayed ·
+          {observationImages.filter(p => p.visible).length} enabled</span>
+        {#if isToolAvailable('observations')}
+          <button class="underline" onclick={() => { shell.observationTarget = vs.selectedBodyName; openTool('observations'); }}>Manage</button>
+        {/if}
+      </div>
+    {/if}
 
     {#key vs.selectedBodyName}
       <SurfaceAppearanceControls bodyName={vs.selectedBodyName} />

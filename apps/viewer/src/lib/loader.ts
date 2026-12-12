@@ -318,6 +318,56 @@ async function ensureSpice(signal?: AbortSignal): Promise<HeritageSpice> {
   return spice;
 }
 
+/** Resolve a requested archive interval with a small independent SPICE pool.
+ * The live viewer and its workers retain their current ephemeris and precedence. */
+export async function withObservationSpice<T>(
+  kernels: readonly { url: string; sha256: string }[],
+  signal: AbortSignal,
+  resolve: (scoped: HeritageSpice) => T,
+): Promise<T> {
+  const definitions = furnished.filter(kernel => /^(?:naif\d+\.tls|pck\d+\.tpc|cas.*\.(?:tf|tsc)|cas_iss_.*\.ti)$/i.test(kernel.name));
+  const requiredExtensions = ['tls', 'tpc', 'tf', 'tsc', 'ti'];
+  if (requiredExtensions.some(ext => !definitions.some(entry => entry.name.toLowerCase().endsWith(`.${ext}`)))) {
+    throw new Error('The scene lacks Cassini clock, frame, instrument or planetary definitions.');
+  }
+  const read = async (url: string, limit: number) => {
+    const res = await fetch(url, { signal });
+    if (!res.ok || !res.body) throw new Error(`Unable to fetch archive geometry kernel ${kernelNameFromUrl(url)} (HTTP ${res.status})`);
+    const bytes = new Uint8Array(limit);
+    const reader = res.body.getReader();
+    let length = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (length + value.length > limit) throw new Error('Archive geometry kernel exceeds its transfer limit.');
+        bytes.set(value, length);
+        length += value.length;
+      }
+    } finally { await reader.cancel().catch(() => undefined); }
+    return bytes.buffer.slice(0, length);
+  };
+  const scope = await createHeritageSpice({ locateFile: () => hooks.cspiceWasmUrl ?? cspiceWasmUrl });
+  try {
+    for (const entry of definitions) {
+      signal.throwIfAborted();
+      const data = 'url' in entry.source ? await read(entry.source.url, 1024 * 1024) : await entry.source.file.arrayBuffer();
+      await scope.furnish({ type: 'buffer', filename: entry.name, data });
+    }
+    for (const { url, sha256 } of kernels) {
+      signal.throwIfAborted();
+      const data = await read(url, 10 * 1024 * 1024);
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), byte =>
+        byte.toString(16).padStart(2, '0')).join('');
+      const filename = kernelNameFromUrl(url);
+      if (digest !== sha256) throw new Error(`Archive geometry integrity check failed for ${filename}`);
+      await scope.furnish({ type: 'buffer', filename, data });
+    }
+    signal.throwIfAborted();
+    return resolve(scope);
+  } finally { scope.clear(); }
+}
+
 /** Weight given to a kernel the catalog did not size. Only ever used to spread
  *  the loading bar across the kernel phase — never shown as a byte count. */
 const NOMINAL_KERNEL_BYTES = 250_000;

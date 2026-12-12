@@ -110,6 +110,8 @@ function odeParse(body: unknown): ArchiveObservation[] {
     const target = field(p, FIELDS.target);
     const instrument = field(p, FIELDS.instrument);
     const campaign = field(p, FIELDS.campaign);
+    const browseUrl = field(p, ['Product_browse_url', 'BrowseURL', 'Product_browse_url1']);
+    const sourceUrl = field(p, ['LabelURL']);
     return {
       archive: 'ODE',
       id,
@@ -118,6 +120,8 @@ function odeParse(body: unknown): ArchiveObservation[] {
       ...(stopTime ? { stopTime } : {}),
       ...(target ? { target } : {}),
       ...(instrument ? { instrument } : {}),
+      ...(browseUrl ? { browseUrl } : {}),
+      ...(sourceUrl ? { sourceUrl } : {}),
       ...(campaign ? { campaign } : {}),
       ...(footprint?.length ? { footprint } : {}),
       ...(Object.keys(illumination).length ? { illumination } : {}),

@@ -21,7 +21,7 @@
     vs, togglePlay, reverse, faster, slower,
     stepForward, stepBackward, scrubTo, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
-    setScrubberWindow, panScrubberBy, getRenderer, inspectObservationInterval,
+    setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
   } from '../../lib/viewer-state.svelte';
   import {
     timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
@@ -32,13 +32,15 @@
   import ProfileLanes from './ProfileLanes.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
-  import { resolvePluginTracks, sameExposure } from '../../lib/plugin-tracks';
+  import ObservationRecordList from '../ObservationRecordList.svelte';
+  import { loadedObservations, matchesObservation, observationControl, observationKey, observationUtc } from '../../lib/observation-control.svelte';
+  import { observationTrackMarks, resolvePluginTracks } from '../../lib/plugin-tracks';
   import MissionActivityTimeline from './MissionActivityTimeline.svelte';
   import { activitySeries } from '../../lib/mission-activities';
   import AddProfile from './AddProfile.svelte';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
   import RangeControl from '../RangeControl.svelte';
-  import { shell, setTimelineDepth, isToolOpen } from '../../lib/shell.svelte';
+  import { shell, setTimelineDepth, isToolOpen, isToolAvailable } from '../../lib/shell.svelte';
   import { formatDuration, inWindow } from '../../lib/scrubber-math';
   import { getSpice } from '../../lib/loader';
   import {
@@ -73,6 +75,7 @@
     if (!inline) shell.chromeBottom = height;
   });
 
+  let observationChooserOpen = $state(false);
   let gotoTimeOpen = $state(false);
   let gotoTimeValue = $state('');
   let gotoTimeError = $state(false);
@@ -133,28 +136,28 @@
   // Plugin-contributed tracks (`ui.timelineTracks`), re-asked whenever the
   // window or the scene changes — the slot's contract is "called when the
   // timeline range changes".
-  let pluginTracks = $derived.by(() => {
-    if (!vs.sceneLoaded) return [];
-    return resolvePluginTracks(getRenderer(), vs.scrubMin, vs.scrubMax);
+  const pluginTracks = $derived.by(() => {
+    void vs.observationRevision;
+    return vs.sceneLoaded ? resolvePluginTracks(getRenderer(), vs.scrubMin, vs.scrubMax) : [];
   });
-  const allObservationTracks = $derived.by(() => {
-    if (!vs.sceneLoaded) return [];
-    return resolvePluginTracks(getRenderer(), -Infinity, Infinity)
-      .flatMap(lane => lane.intervals.filter(iv => iv.observation));
-  });
-  const exposures = $derived(allObservationTracks.filter(iv => iv.observation?.exposure)
-    .sort((a, b) => a.startEt - b.startEt));
-  const exposureIndex = $derived(exposures.findIndex(iv => sameExposure(iv.observation, vs.selectedObservation)));
+  const observationRows = $derived(loadedObservations());
+  const exposures = $derived(observationRows.filter(row => row.record.acquisitionEt !== null || row.record.productId !== null)
+    .sort((a, b) => (a.record.acquisitionEt ?? a.record.startEt) - (b.record.acquisitionEt ?? b.record.startEt)));
+  const exposureIndex = $derived(exposures.findIndex(row => row.selections.some(part => matchesObservation(vs.selectedObservation, part))));
   const previousExposure = $derived.by(() => {
     if (exposureIndex >= 0) return exposures[exposureIndex - 1];
     for (let i = exposures.length - 1; i >= 0; i--) {
-      if (exposures[i]!.startEt < vs.et) return exposures[i];
+      const row = exposures[i]!;
+      if ((row.record.acquisitionEt ?? row.record.startEt) < vs.et) return row;
     }
+    return undefined;
   });
-  const nextExposure = $derived(exposureIndex >= 0 ? exposures[exposureIndex + 1] : exposures.find(iv => iv.startEt > vs.et));
+  const nextExposure = $derived(exposureIndex >= 0 ? exposures[exposureIndex + 1]
+    : exposures.find(row => (row.record.acquisitionEt ?? row.record.startEt) > vs.et));
+  const externalObservationPreview = $derived(vs.observationPreview ?? vs.observationHover?.observation);
 
-  function goToExposure(interval: (typeof exposures)[number] | undefined) {
-    if (interval) inspectObservationInterval(interval);
+  function goToExposure(row: (typeof exposures)[number] | undefined) {
+    if (row) observationControl.selectObservation(row.record.ref, { action: 'seek', openInspector: true });
   }
 
   // ── Transport overview ──
@@ -214,7 +217,33 @@
       onPreviewEnd: () => previewEvent(null),
     }));
   });
-  const familyCount = $derived(eventMarkers[0]?.bands ?? 0);
+  const observationMarks = $derived.by(() => {
+    const marks = new Map<number, typeof observationRows[number]>();
+    for (const row of observationRows) {
+      if (row.record.endEt < vs.scrubMin || row.record.startEt > vs.scrubMax || vs.scrubMax <= vs.scrubMin) continue;
+      const bin = Math.min(199, Math.max(0, Math.floor(timelineFraction(row.record.startEt) * 200)));
+      const selected = row.selections.some(part => matchesObservation(vs.selectedObservation, part));
+      if (selected || !marks.has(bin)) marks.set(bin, row);
+    }
+    return [...marks.values()].map(row => ({
+      row,
+      id: `observation:${observationKey(row.record.ref)}`,
+      fraction: Math.max(0, timelineFraction(row.record.startEt)),
+      endFraction: Math.min(1, timelineFraction(row.record.endEt)),
+    }));
+  });
+  const familyCount = $derived((eventMarkers[0]?.bands ?? 0) + (observationMarks.length ? 1 : 0));
+  const overviewMarkers = $derived([...eventMarkers, ...observationMarks.map(mark => ({
+    id: mark.id, fraction: mark.fraction, endFraction: mark.endFraction,
+    kind: 'observation', title: mark.row.record.label,
+    band: familyCount <= MAX_BANDS ? familyCount - 1 : undefined,
+    selected: mark.row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
+    previewed: timeline.previewEventId === mark.id || mark.row.selections.some(part => matchesObservation(externalObservationPreview, part)),
+    active: vs.et >= mark.row.record.startEt && vs.et <= mark.row.record.endEt,
+    onSelect: () => observationControl.selectObservation(mark.row.record.ref, { action: 'seek', openInspector: true }),
+    onPreview: () => previewObservationSelection(mark.row.selections[0] ?? null),
+    onPreviewEnd: () => previewObservationSelection(null),
+  }))]);
 
   // The same results, as the profile rows draw them: with their kind and
   // state, so the spans behind a trace speak the lanes' vocabulary.
@@ -234,14 +263,19 @@
 
   // What a hover snaps to and previews, by row: a lane its own results,
   // anything else — the track, a profile — every visible result.
-  const allTargets = $derived(eventHoverTargets(eventMarkers));
+  const allTargets = $derived(eventHoverTargets(overviewMarkers));
   const laneTargets = $derived.by(() => {
     const byQuery = new Map<string, typeof eventMarkers>();
     for (const m of eventMarkers) byQuery.set(m.queryId, [...(byQuery.get(m.queryId) ?? []), m]);
     return new Map([...byQuery].map(([id, ms]) => [id, eventHoverTargets(ms)]));
   });
+  const pluginMarks = $derived(new Map(pluginTracks.map(track => [
+    `plugin:${track.track.id}`, observationTrackMarks(track, vs.scrubMin, vs.scrubMax, vs.selectedObservation),
+  ])));
+  const pluginTargets = $derived(new Map([...pluginMarks].map(([id, marks]) => [id, eventHoverTargets(marks)])));
   const NO_TARGETS: TimelineGestureOptions = { snapTargets: [] };
   function targetsFor(row: string | null): TimelineGestureOptions {
+    if (row?.startsWith('plugin:')) return pluginTargets.get(row) ?? NO_TARGETS;
     if (row?.startsWith('lane:')) return laneTargets.get(row.slice(5)) ?? NO_TARGETS;
     return allTargets;
   }
@@ -326,6 +360,28 @@
       ? undefined
       : visibleTimelineEvents().find((event) => eventKey(event) === timeline.previewEventId),
   );
+  const hoveredObservation = $derived.by(() => {
+    const mark = observationMarks.find(mark => mark.id === timeline.previewEventId);
+    if (mark) return {
+      selection: mark.row.selections[0]!, title: mark.row.record.label,
+      et: mark.row.record.acquisitionEt ?? mark.row.record.startEt,
+    };
+    if (!timeline.hoverRow) return null;
+    const interval = pluginMarks.get(timeline.hoverRow)?.find(mark => mark.id === timeline.previewEventId)?.interval;
+    return interval?.observation ? {
+      selection: interval.observation, title: interval.label ?? interval.observation.name,
+      et: interval.observation.exposure?.et ?? interval.startEt,
+    } : null;
+  });
+  $effect(() => {
+    if (!hoveredObservation) return;
+    const selection = hoveredObservation.selection;
+    untrack(() => previewObservationSelection(selection));
+    return () => untrack(() => {
+      if (vs.observationPreview?.name === selection.name &&
+          vs.observationPreview.exposure?.groupIndex === selection.exposure?.groupIndex) previewObservationSelection(null);
+    });
+  });
   // Rendered in a page-level layer (`portal`) at viewport coordinates, so no
   // clipping ancestor — the phone's rounded dock — can cut it, and it rises
   // over the scene and the dock's own chrome alike.
@@ -337,17 +393,20 @@
   // where the full detail lives.
   let calloutSize = $state({ w: 0, h: 0 });
   const callout = $derived.by(() => {
-    if (!hoveredEvent || !timeline.anchor) return null;
+    if ((!hoveredEvent && !hoveredObservation) || !timeline.anchor) return null;
     // Only the activity already shown in the inspector is redundant. Other
     // activities still preview independently of selection (ID + query ID).
-    if (hoveredEvent.kind === 'mission-activity' && isSelectedEvent(hoveredEvent)) return null;
-    const [title, ...rest] = eventCalloutLines(hoveredEvent, { utc: etToUtcString, selected: true });
+    if (hoveredEvent?.kind === 'mission-activity' && isSelectedEvent(hoveredEvent)) return null;
+    const record = hoveredObservation;
+    const [title, ...rest] = record
+      ? [record.title, record.selection.target, observationUtc(record.et)]
+      : eventCalloutLines(hoveredEvent!, { utc: etToUtcString, selected: true });
     const lines = rest.flatMap((line) => line.split(' · '));
     const half = (calloutSize.w || 200) / 2;
     const anchor = toWorkspace(timeline.anchor.x, timeline.anchor.y);
     const x = Math.max(half + 8, Math.min(workspaceSize().width - half - 8, anchor.x));
     const below = anchor.y - (calloutSize.h || 60) - 8 < 8;
-    return { title, lines, x, y: below ? anchor.y + 24 : anchor.y, below, kind: hoveredEvent.kind, state: hoveredEvent.state };
+    return { title, lines, x, y: below ? anchor.y + 24 : anchor.y, below, kind: hoveredEvent?.kind ?? 'observation', state: hoveredEvent?.state };
   });
 
   /** Moves an element to the end of the page, out of every clipping ancestor. */
@@ -413,11 +472,11 @@
   }
 
   function expandObservations() {
-    if (!isZoomed && allObservationTracks.length) {
-      fitSpan(
-        Math.min(...allObservationTracks.map(iv => iv.startEt)),
-        Math.max(...allObservationTracks.map(iv => iv.endEt)),
-      );
+    if (!isZoomed && observationRows.length) {
+      const extent = observationRows.reduce((bounds, { record }) => ({
+        start: Math.min(bounds.start, record.startEt), end: Math.max(bounds.end, record.endEt),
+      }), { start: Infinity, end: -Infinity });
+      fitSpan(extent.start, extent.end);
     }
     toggleDepth();
   }
@@ -750,23 +809,39 @@
         {rangeLabel}
         trackHeight={20}
         {fitOptions}
-        markers={eventMarkers}
+        markers={overviewMarkers}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
         dense={familyCount > MAX_BANDS}
       />
     </div>
 
     <div bind:this={clockEl} class="transport-rail flex shrink-0 items-center gap-0.5">
-      {#if allObservationTracks.length && !expanded}
+      {#if observationRows.length && !expanded}
         <button class="active-chip" onclick={expandObservations} title="Expand the observation timeline">
           {compact ? 'Obs.' : exposures.length ? `${exposures.length} exposures` : 'Observations'}
         </button>
       {/if}
-      {#if exposures.length && expanded}
-        <button class="tl-btn" onclick={() => goToExposure(previousExposure)} disabled={!previousExposure}
-          aria-label="Previous exposure" title="Previous exposure"><ChevronsLeft size={14} /></button>
-        <button class="tl-btn" onclick={() => goToExposure(nextExposure)} disabled={!nextExposure}
-          aria-label="Next exposure" title="Next exposure"><ChevronsRight size={14} /></button>
+      {#if observationRows.length && expanded}
+        {#if exposures.length}
+          <button class="tl-btn" onclick={() => goToExposure(previousExposure)} disabled={!previousExposure}
+            aria-label="Previous exposure" title="Previous exposure"><ChevronsLeft size={14} /></button>
+          <button class="tl-btn" onclick={() => goToExposure(nextExposure)} disabled={!nextExposure}
+            aria-label="Next exposure" title="Next exposure"><ChevronsRight size={14} /></button>
+        {/if}
+        {#if isToolAvailable('observations')}
+          <Popover.Root bind:open={observationChooserOpen} onOpenChange={open => { if (!open) previewObservationSelection(null); }}>
+            <Popover.Trigger class="tl-btn" aria-label="Choose observation" title="Choose observation"><ChevronDown size={14} /></Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content side="top" class="w-80 max-w-[calc(100cqw-16px)] p-2 flex flex-col gap-1">
+                <ObservationRecordList compact onChoose={row => {
+                  previewObservationSelection(null);
+                  observationControl.selectObservation(row.record.ref, { action: 'seek', openInspector: true });
+                  observationChooserOpen = false;
+                }} onPreview={row => previewObservationSelection(row?.selections[0] ?? null)} />
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        {/if}
       {/if}
       {#if activeCount > 0 && !compact}
         <button class="active-chip" onclick={toggleDepth} title="Events active at the playhead — expand the timeline to see them">
@@ -850,7 +925,7 @@
       {#each pluginTracks as resolved (resolved.track.id)}
         <PluginTrackLane {resolved} wide={wideLanes} />
       {/each}
-      {#if !vs.activities.length && !allObservationTracks.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
+      {#if !vs.activities.length && !observationRows.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
       {#each missionActivitySeries as series (series.id)}
         <MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} {expanded} wide={wideLanes} {axis} />
       {/each}

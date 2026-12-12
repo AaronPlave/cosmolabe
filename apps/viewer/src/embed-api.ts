@@ -4,8 +4,9 @@
  * (`embed-types.ts` is the declaration entry; `embed.ts` the implementation).
  */
 import type {
-  CatalogJson, MissionActivity, MissionActivitySpec, MissionStateChange, MissionStateSource, SourceStatus,
+  CatalogJson, MissionActivity, MissionActivitySpec, MissionStateChange, MissionStateSource, Observation, SourceStatus,
 } from '@cosmolabe/core';
+import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { AgentTools, AgentTransport, CapabilityTools, CapabilityToolsOptions, ImageryProvider as ControlImageryProvider, ViewerControl } from '@cosmolabe/control';
 
 export type ImageryProvider = ControlImageryProvider<AbortSignal>;
@@ -53,10 +54,53 @@ export interface WorkspaceUi {
   toolRail: boolean;
   /** Tool panels, inspector and probe readout. */
   analysisPanels: boolean;
+  /** Offer the Observations browser when the scene contains records. */
+  observationBrowser: boolean;
   catalogBrowser: boolean;
   homeScreen: boolean;
   /** Keyboard shortcuts while the workspace has focus. */
   shortcuts: boolean;
+}
+
+export interface ObservationArchiveQuery {
+  target: string;
+  start?: string;
+  end?: string;
+  product?: string;
+  detector?: string;
+  offset: number;
+  region?: { west: number; east: number; south: number; north: number };
+  spatialMatch?: 'overlap' | 'inside';
+}
+
+export interface ObservationArchiveProvider {
+  readonly id: string;
+  readonly name: string;
+  readonly targets: readonly string[];
+  readonly detectors?: readonly string[];
+  readonly defaults: Omit<ObservationArchiveQuery, 'offset'>;
+  readonly needsRegion?: boolean;
+  /** Optional archive metadata extent filter. Footprint containment is defined separately. */
+  readonly supportsRegionBounds?: boolean;
+  search(query: ObservationArchiveQuery, signal: AbortSignal): Promise<{
+    records: readonly ArchiveObservation[];
+    thumbnails?: ReadonlyMap<string, string>;
+    total: number | null;
+    more: boolean;
+  }>;
+  inspect(record: ArchiveObservation, signal: AbortSignal): Promise<{
+    previewUrl?: string; sourceUrl?: string; calibratedUrl?: string;
+  }>;
+  /** Optional calibrated conversion. The loader receives the projection residency cancellation signal. */
+  load?(record: ArchiveObservation, details: { previewUrl?: string; sourceUrl?: string; calibratedUrl?: string },
+    signal: AbortSignal): Promise<{
+      observation: Observation;
+      image?: {
+        kind: 'loader';
+        /** Pixels in detector row order, as an ImageBitmap, canvas or raw RGBA8 buffer. */
+        load(signal: AbortSignal): Promise<{ width: number; height: number; source: unknown; close?(): void }>;
+      };
+    }>;
 }
 
 export interface MountOptions {
@@ -73,6 +117,8 @@ export interface MountOptions {
   missionState?: readonly MissionStateSource[];
   /** Trusted providers installed in each scene of this workspace. */
   imageryProviders?: readonly ImageryProvider[];
+  /** Trusted, opt-in archive search adapters. Omitted: no archive search in embeds. */
+  observationArchives?: readonly ObservationArchiveProvider[];
   /**
    * Trusted renderer plugins offered to each scene this workspace loads, after
    * the built-in ones. Each scene that a registration applies to gets a fresh
@@ -143,6 +189,11 @@ export interface CosmolabeViewer {
   readonly capabilities: CapabilityTools;
   readonly missionState: MissionStateApi;
   readonly activities: HostActivities;
+  /** Scene-scoped observations. A catalog load releases every runtime source. */
+  readonly observations: {
+    replace(source: string, records: readonly Observation[]): readonly string[];
+    remove(source: string): void;
+  };
   /**
    * Load a catalog (URL, or data), replacing the scene. Resolves when the
    * scene's initial assets have settled; rejects — leaving the previous scene

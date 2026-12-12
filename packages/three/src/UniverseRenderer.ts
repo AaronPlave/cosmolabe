@@ -593,19 +593,23 @@ export class UniverseRenderer {
   // Body visualizer registry (Pattern D)
   private readonly _visualizers = new Map<string, BodyVisualizer>();
   getObservationCoverageStatus(selection: ObservationSelection): string | null {
-    const object = this._customVisuals.get(selection.name) ?? this._sensorObservations.get(selection.name);
+    const object = this._customVisuals.get(selection.name) ?? this._standaloneObservations.get(selection.name);
     return object && selection.exposure ? this._observations.coverageStatus(object, selection.exposure) : null;
   }
 
   previewObservation(selection: ObservationSelection | null): void {
-    const object = selection ? this._customVisuals.get(selection.name) ?? this._sensorObservations.get(selection.name) : undefined;
+    const object = selection ? this._customVisuals.get(selection.name) ?? this._standaloneObservations.get(selection.name) : undefined;
     this._observations?.setHover(object, selection ?? undefined);
   }
 
   /** The built-in observation footprint renderer: Cosmographia `Observations`
-   *  items, and sensors' `active` windows (`_sensorObservations`). */
+   *  items, and sensors' `active` windows (`_standaloneObservations`). */
   private readonly _observations = new ObservationsVisualizer();
-  private readonly _sensorObservations = new Map<string, THREE.Object3D>();
+  private readonly _standaloneObservations = new Map<string, THREE.Object3D>();
+  private readonly _observationImageLoaders = new Map<string, ReadonlyMap<string, ProjectionImageSource>>();
+  private readonly _observationSources = new Map<string, string[]>();
+  private readonly _observationOwners = new Map<string, string>();
+  private observationSourceRevision = 0;
   private readonly _customVisuals = new Map<string, THREE.Object3D>();
 
   // Attached visuals (Pattern F)
@@ -922,23 +926,87 @@ export class UniverseRenderer {
     return this._ctx;
   }
 
+  /** Replace one runtime source atomically. Runtime observations are overlays, not catalog bodies. */
+  replaceObservationSource(source: string, observations: readonly Observation[],
+    imageLoaders?: ReadonlyMap<string, ReadonlyMap<string, ProjectionImageSource>>): readonly string[] {
+    if (!source.trim()) throw new Error('An observation source identifier is required');
+    const prepared = new Map<string, THREE.Object3D>();
+    const revision = this.observationSourceRevision + 1;
+    try {
+      for (const observation of observations) {
+        const name = `observation:${JSON.stringify([source, observation.name, revision])}`;
+        if (!observation.name.trim() || prepared.has(name) || this.universe.getBody(name)) {
+          throw new Error(`Invalid or duplicate observation name: ${observation.name}`);
+        }
+        if (!this.universe.getBody(observation.target)) throw new Error(`Target ${observation.target} is outside the scene`);
+        if (!observation.groups.length || observation.groups.some(group =>
+          !Number.isFinite(group.startEt) || !Number.isFinite(group.endEt) || group.endEt < group.startEt ||
+          !Number.isFinite(group.obsRate) || group.obsRate < 0 ||
+          (group.exposureEt !== undefined && (!Number.isFinite(group.exposureEt) || group.exposureEt < group.startEt || group.exposureEt > group.endEt)))) {
+          throw new Error(`Invalid observation interval: ${observation.name}`);
+        }
+        const recordIds = observation.groups.flatMap(group => group.recordId == null ? [] : [group.recordId]);
+        if (new Set(recordIds).size !== recordIds.length) throw new Error(`Duplicate record ID: ${observation.name}`);
+        const record = { ...structuredClone(observation), name };
+        prepared.set(name, this._observations.createVisualForObservation(record, this._ctx, name));
+      }
+    } catch (error) {
+      for (const visual of prepared.values()) this._observations.dispose(visual);
+      throw error;
+    }
+    this.observationSourceRevision = revision;
+    const removed = this._observationSources.get(source) ?? [];
+    const removedNames = new Set(removed);
+    for (const status of this.observationProjections.statuses()) {
+      const owner = this.observationProjections.residency.get(status.id)?.projection.observation;
+      if (owner && removedNames.has(owner)) this.observationProjections.remove(status.id);
+    }
+    for (const name of removed) {
+      const visual = this._standaloneObservations.get(name)!;
+      this._observations.clearPins(name);
+      this._observations.dispose(visual);
+      visual.removeFromParent();
+      this._standaloneObservations.delete(name);
+      this._observationOwners.delete(name);
+      this._observationImageLoaders.delete(name);
+    }
+    for (const [name, visual] of prepared) {
+      this._standaloneObservations.set(name, visual);
+      this._observationOwners.set(name, source);
+      this.scene.add(visual);
+    }
+    const names = [...prepared.keys()];
+    observations.forEach((observation, i) => {
+      const loaders = imageLoaders?.get(observation.name);
+      if (loaders) this._observationImageLoaders.set(names[i]!, new Map(loaders));
+    });
+    if (names.length) this._observationSources.set(source, names);
+    else this._observationSources.delete(source);
+    if (removed.length || names.length) this.events.emit('observations:changed', { removed });
+    return names;
+  }
+
+  runtimeObservationSource(name: string): string | null {
+    return this._observationOwners.get(name) ?? null;
+  }
+
   getObservationIntervals(startEt: number, endEt: number, represented: ReadonlySet<string>): import('./plugins/PluginUI.js').TimeInterval[] {
     const intervals: import('./plugins/PluginUI.js').TimeInterval[] = [];
     for (const [name, visual] of this._customVisuals) {
       if (!represented.has(name)) intervals.push(...this._observations.intervals(visual, startEt, endEt));
     }
-    for (const visual of this._sensorObservations.values()) intervals.push(...this._observations.intervals(visual, startEt, endEt));
+    for (const visual of this._standaloneObservations.values()) intervals.push(...this._observations.intervals(visual, startEt, endEt));
     return intervals;
   }
 
   get hasObservations(): boolean {
-    return this._sensorObservations.size > 0 ||
+    return this._standaloneObservations.size > 0 ||
       [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
   }
 
   /** The observation (#28) record an `Observations` item or a sensor's active windows draw. */
   getObservation(name: string): Observation | null {
-    const visual = this._customVisuals.get(name) ?? this._sensorObservations.get(name);
+    const visual = this._customVisuals.get(name) ?? this._standaloneObservations.get(name);
     return visual ? this._observations.observation(visual) : null;
   }
 
@@ -956,6 +1024,7 @@ export class UniverseRenderer {
     const group = observationExposure(observation, request.recordId);
     const declared = group.image;
     const image: ProjectionImageSource | undefined = request.image
+      ?? this._observationImageLoaders.get(observation.name)?.get(request.recordId)
       ?? (declared ? { kind: 'url', url: this.resolveObservationImageUrl(declared.url) } : undefined);
     if (!image) throw new Error(`Exposure ${request.recordId} of "${observation.name}" declares no image product; supply its image`);
     const projection = this.resolveImageProjection(observation, request);
@@ -1003,7 +1072,7 @@ export class UniverseRenderer {
   listObservationImages(): { observation: string; recordId: string; target: string; productId: string | null;
     provenance: 'observed' | 'planned' | 'simulated' | null; acquisition: 'spice' | 'mission-state' | 'explicit'; exposureEt: number; projectionId: string }[] {
     const out: ReturnType<UniverseRenderer['listObservationImages']> = [];
-    for (const name of new Set([...this._customVisuals.keys(), ...this._sensorObservations.keys()])) {
+    for (const name of new Set([...this._customVisuals.keys(), ...this._standaloneObservations.keys()])) {
       const observation = this.getObservation(name);
       if (!observation) continue;
       for (const g of observation.groups) {
@@ -1023,7 +1092,7 @@ export class UniverseRenderer {
   }
 
   describeObservation(name: string): ObservationSelection | null {
-    const visual = this._customVisuals.get(name) ?? this._sensorObservations.get(name);
+    const visual = this._customVisuals.get(name) ?? this._standaloneObservations.get(name);
     return visual ? this._observations.describe(visual) : null;
   }
 
@@ -4636,7 +4705,7 @@ export class UniverseRenderer {
 
   /** Update custom body visuals from the BodyVisualizer registry. */
   private updateCustomVisuals(et: number): void {
-    for (const visual of this._sensorObservations.values()) this._observations.updateObservation(visual, et, this._ctx);
+    for (const visual of this._standaloneObservations.values()) this._observations.updateObservation(visual, et, this._ctx);
     for (const [bodyName, obj] of this._customVisuals) {
       const body = this.universe.getBody(bodyName);
       if (!body) continue;
@@ -4713,8 +4782,11 @@ export class UniverseRenderer {
       vis?.dispose?.(obj);
     }
     this._customVisuals.clear();
-    for (const visual of this._sensorObservations.values()) this._observations.dispose(visual);
-    this._sensorObservations.clear();
+    for (const visual of this._standaloneObservations.values()) this._observations.dispose(visual);
+    this._standaloneObservations.clear();
+    this._observationSources.clear();
+    this._observationOwners.clear();
+    this._observationImageLoaders.clear();
     // Clean up attached visuals
     for (const av of this._attachedVisuals) {
       this.scene.remove(av.object);
@@ -4837,9 +4909,9 @@ export class UniverseRenderer {
           }
           if (obs) {
             let name = `${body.name} (active)`;
-            while (this.universe.getBody(name) || this._sensorObservations.has(name)) name += ' ·';
+            while (this.universe.getBody(name) || this._standaloneObservations.has(name)) name += ' ·';
             const visual = this._observations.createVisualForObservation({ ...obs, name }, this._ctx);
-            this._sensorObservations.set(name, visual);
+            this._standaloneObservations.set(name, visual);
             this.scene.add(visual);
           }
         }
@@ -5232,7 +5304,7 @@ export class UniverseRenderer {
     }
 
     this._sensorAcquisitions.clear();
-    for (const visual of [...this._customVisuals.values(), ...this._sensorObservations.values()]) {
+    for (const visual of [...this._customVisuals.values(), ...this._standaloneObservations.values()]) {
       const sensor = this._observations.describe(visual)?.sensor;
       if (!sensor) continue;
       const intervals = this._observations.intervals(visual, -Infinity, Infinity);
@@ -5927,7 +5999,7 @@ export class UniverseRenderer {
         if (hit && (!best || (hit.exposure?.et ?? -Infinity) > (best.exposure?.et ?? -Infinity))) best = hit;
       } else if (custom === null && vis?.pickOnSurface?.(visual, bodyName, worldPoint)) custom = name;
     }
-    for (const visual of this._sensorObservations?.values() ?? []) {
+    for (const visual of this._standaloneObservations?.values() ?? []) {
       const hit = this._observations.selectionAt(visual, bodyName, worldPoint);
       if (hit && (!best || (hit.exposure?.et ?? -Infinity) > (best.exposure?.et ?? -Infinity))) best = hit;
     }
@@ -6260,7 +6332,7 @@ export class UniverseRenderer {
   private revalidateObservationHover(): void {
     if (!this._hoveredObservation || !this._hoverPointerInside || this._hoverPickTimer) return;
     if (performance.now() - this._lastHoverPickMs < Math.max(UniverseRenderer._hoverPickIntervalMs, 10 * this._observationHoverCost)) return;
-    const object = this._customVisuals.get(this._hoveredObservation.name) ?? this._sensorObservations.get(this._hoveredObservation.name);
+    const object = this._customVisuals.get(this._hoveredObservation.name) ?? this._standaloneObservations.get(this._hoveredObservation.name);
     if (!object?.visible || this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
       this.setObservationHover(null);
       return;
