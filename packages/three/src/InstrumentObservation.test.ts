@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Vector3 } from 'three';
 import { UniverseRenderer } from './UniverseRenderer.js';
 
 function fixture() {
   const r = Object.create(UniverseRenderer.prototype) as any;
   const iv = { active: true, sensorName: 'NAC', fullScreen: false, pointing: 'none', unavailableReason: null as string | null,
+    camera: { position: new Vector3(), getWorldDirection: () => new Vector3(), far: 1 },
     fov: [1, 1], viewFov: [1, 1], imageRect: null, measure: () => true,
     update() { this.pointing = 'target'; this.unavailableReason = null; },
     markUnavailable(reason: string) { this.pointing = 'unavailable'; this.unavailableReason = reason; } };
@@ -11,8 +13,13 @@ function fixture() {
   Object.assign(r, { instrumentView: iv, instrumentObservedEt: null, instrumentObservedPointing: 'none',
     instrumentObservedUnavailable: null, instrumentRenderError: null, sensorFrustums: new Map([['NAC', sf]]),
     universe: { getBody: () => undefined }, timeController: { et: 10 }, scaleFactor: 1,
-    renderer: { domElement: {} }, bodyMeshes: new Map(), renderInstrumentScene: vi.fn() });
-  const draw = (et: number) => { r.timeController.et = et; r.renderInstrumentFeed(et, undefined, () => [0, 0, 0]); };
+    renderer: { domElement: {} }, bodyMeshes: new Map(), renderInstrumentScene: vi.fn(),
+    _sensorClipping: { imageCenter: () => ({ hit: null, unavailable: false }) } });
+  const draw = (et: number) => {
+    r.timeController.et = et;
+    const view = r.prepareInstrumentFeed(et, undefined, () => [0, 0, 0]);
+    r.renderInstrumentFeed(et, view);
+  };
   return { r, iv, sf, draw };
 }
 

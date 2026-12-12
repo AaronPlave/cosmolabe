@@ -4,6 +4,7 @@
   "require": ["sun.json"],
   "spiceKernels": [
     "../kernels/near-earth-surfaces/bennu_v16.tpc",
+    "../kernels/near-earth-surfaces/bennu_refdrmc_v1.bsp.gz",
     "../kernels/near-earth-surfaces/hyb2_ryugu_v01.tf",
     "../kernels/near-earth-surfaces/ryugu_v10.tpc"
   ],
@@ -90,16 +91,48 @@
       "class": "asteroid",
       "center": "Sun",
       "trajectoryFrame": "EclipticJ2000",
-      "trajectory": {
-        "type": "Keplerian",
-        "semiMajorAxis": "1.1264au",
-        "eccentricity": 0.2037,
-        "inclination": 6.04,
-        "ascendingNode": 2.06,
-        "argumentOfPeriapsis": 66.22,
-        "meanAnomaly": 101.70,
-        "epoch": "2000-01-01T12:00:00Z"
-      },
+      "arcs": [
+        {
+          "endTime": 473342467.1839158,
+          "description": "Two-body extrapolation from the reference orbit at the start of 2015",
+          "trajectory": {
+            "type": "Keplerian",
+            "semiMajorAxis": 168447653.02330044,
+            "eccentricity": 0.20367059165482368,
+            "inclination": 6.034908800370465,
+            "ascendingNode": 2.035030741481682,
+            "argumentOfPeriapsis": 66.28368244244257,
+            "meanAnomaly": 226.72231056941862,
+            "epoch": "2015-01-01T00:00:00Z"
+          }
+        },
+        {
+          "startTime": "2015-01-01T00:00:00Z",
+          "endTime": "2023-05-30T00:00:00Z",
+          "description": "NAIF Bennu reconstructed reference ephemeris (bennu_refdrmc_v1)",
+          "trajectoryFrame": "J2000",
+          "trajectoryPlot": { "cacheToleranceKm": 1 },
+          "trajectory": {
+            "type": "Spice",
+            "target": "2101955",
+            "center": "10"
+          }
+        },
+        {
+          "startTime": 738676869.1849629,
+          "description": "Two-body extrapolation from the reference orbit at the end of May 2023",
+          "trajectory": {
+            "type": "Keplerian",
+            "semiMajorAxis": 168443704.73467568,
+            "eccentricity": 0.20374435739323038,
+            "inclination": 6.03385581036853,
+            "ascendingNode": 1.9963146533129819,
+            "argumentOfPeriapsis": 66.33835301816336,
+            "meanAnomaly": 240.11823796586083,
+            "epoch": "2023-05-30T00:00:00Z"
+          }
+        }
+      ],
       "rotationModel": { "type": "Spice", "bodyFrame": "IAU_BENNU" },
       "geometry": {
         "type": "Dsk",

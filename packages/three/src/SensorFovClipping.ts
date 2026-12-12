@@ -62,13 +62,9 @@ interface BodySurfaces {
  * `SensorFrustum` a clipper. `SensorFrustum` stays a rendering object; it never
  * sees body frames, terrain streaming or surface selection.
  *
- * Eligible surfaces are solid globes with measured radii: their reference
- * ellipsoid, preceded by resident streamed terrain where the body has it.
- * Atmospheres, rings, trajectories, labels and spacecraft models are not
- * physical terminators here, and neither is a body the user has hidden.
- * Irregular `Mesh` bodies (e.g. 67P) are not candidates yet: the clipper
- * supports any PhysicalSurface, but the viewer has no body-fixed CPU shape model
- * or BVH for them (tracked in #175).
+ * Measured globes use resident streamed terrain and their reference ellipsoid.
+ * Irregular bodies use their physical DSK plates, independent of visual LOD.
+ * Hidden bodies, atmospheres, rings and ordinary display meshes are excluded.
  */
 export class SensorFovClipping {
   private readonly surfaces = new Map<string, BodySurfaces>();
@@ -90,12 +86,30 @@ export class SensorFovClipping {
     const deferred: FovSurfaceCandidate[] = [];
     const terrainThisFrame: ResidentTerrainSurface[] = [];
     let terrainRevision = 0;
+    const irregular = [];
     for (const bm of bodyMeshes) {
       const body = bm.body;
       // A body the user hid is not drawn, so it must not carve the FOV in empty space.
-      if (!bm.visible || body.geometryType !== 'Globe' || !body.radii) continue;
+      if (!bm.visible) continue;
+      const dsk = bm.dskPhysicalMetadata;
+      if (!dsk && (body.geometryType !== 'Globe' || !body.radii)) continue;
       const abs = absolutePositionOf(body.name, et);
       if (!abs.every(Number.isFinite)) continue;
+      const centerKm: [number, number, number] = [abs[0] - originAbsPos[0], abs[1] - originAbsPos[1], abs[2] - originAbsPos[2]];
+      bm.bodyToWorldQuaternion(_q);
+      const e = _m.makeRotationFromQuaternion(_q).elements; // column-major
+      const bodyToWorld = [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]];
+      if (dsk) {
+        const candidate = {
+          id: body.name, centerKm, bodyToWorld, boundingRadiusKm: bm.dskNavigationLimitKm,
+          surfaces: [{ metadata: dsk, intersectRay: (ray: SurfaceRay, options: SurfaceQueryOptions): SurfaceIntersection =>
+            bm.attitudeAvailable ? bm.intersectDskRay(ray, options)! : { kind: 'unavailable', reason: 'not-resident', metadata: dsk } }],
+        };
+        candidates.push(candidate);
+        deferred.push(candidate);
+        irregular.push(`${body.name}:${dsk.coverage}:${bm.attitudeAvailable}`);
+        continue;
+      }
       const entry = this.surfacesFor(bm);
       if (!entry) continue;
       const sampler = bm.terrainSampler;
@@ -104,15 +118,12 @@ export class SensorFovClipping {
       const hasTerrain = !!sampler && sampler.diagnostics.tileCount > 0;
       if (sampler) terrainRevision += sampler.revision;
 
-      bm.bodyToWorldQuaternion(_q);
-      const e = _m.makeRotationFromQuaternion(_q).elements; // column-major
       const terrain = hasTerrain
         ? new CachedTerrain(entry.terrain!, () => this.terrainTrianglesThisFrame() < TERRAIN_TRIANGLE_BUDGET)
         : null;
       const candidate: FovSurfaceCandidate = {
         id: body.name,
-        centerKm: [abs[0] - originAbsPos[0], abs[1] - originAbsPos[1], abs[2] - originAbsPos[2]],
-        bodyToWorld: [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]],
+        centerKm, bodyToWorld,
         boundingRadiusKm: entry.reference.boundingRadiusKm * (hasTerrain ? 1 + TERRAIN_BOUNDING_MARGIN : 1),
         surfaces: terrain ? [terrain, entry.reference] : [entry.reference],
       };
@@ -129,16 +140,23 @@ export class SensorFovClipping {
     this.deferredCandidates = deferred;
     this.terrainThisFrame = terrainThisFrame;
     // Geometry depends only on epoch, origin and resident surface data — not on the viewer camera.
-    this.frameKey = `${et}|${originAbsPos.join(',')}|${terrainRevision}|${candidates.map(c => c.id).join(',')}`;
+    this.frameKey = `${et}|${originAbsPos.join(',')}|${terrainRevision}|${candidates.map(c => c.id).join(',')}|${irregular.join(',')}`;
   }
 
-  /** Image center against the current frame's physical globe surfaces. */
-  imageCenterBody(origin: [number, number, number], direction: [number, number, number], sensor: string, farKm: number): string | null {
+  /** Image center against physical products at the display epoch. */
+  imageCenter(origin: [number, number, number], direction: [number, number, number], sensor: string, farKm: number) {
+    const query = (candidates: FovSurfaceCandidate[]) => {
+      let unknownDistance = Infinity;
+      const hit = resolveFovRay(origin, direction, candidates.filter(c => c.id !== sensor), farKm,
+        undefined, km => { unknownDistance = Math.min(unknownDistance, km); });
+      const unavailable = unknownDistance < (hit?.surfaceDistanceKm ?? Infinity);
+      return { hit: unavailable ? null : hit, unavailable };
+    };
     try {
-      return resolveFovRay(origin, direction, this.candidates.filter(c => c.id !== sensor), farKm)?.candidateId ?? null;
+      return query(this.candidates);
     } catch (error) {
       if (error !== TERRAIN_BUDGET_EXCEEDED) throw error;
-      return resolveFovRay(origin, direction, this.deferredCandidates.filter(c => c.id !== sensor), farKm)?.candidateId ?? null;
+      return query(this.deferredCandidates);
     }
   }
 

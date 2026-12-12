@@ -103,6 +103,12 @@ a `trajectoryFrame` and a `trajectory`, and may carry its own
 **`rotationModel`**: the attitude model while that arc is active. An arc
 without one uses the item's `rotationModel`.
 
+An arc's optional `description` identifies the active source in Body Info.
+`trajectoryPlot.cacheToleranceKm` gives the adaptive display cache's chord
+deviation threshold, currently used for composite trails. It affects trail
+sampling only. Use separate arc bounds when adjacent source solutions can
+jump. An outgoing arc's last sample should belong to its own source.
+
 A lander that rides its mothership until separation is the case this is for:
 
 ```json
@@ -179,7 +185,13 @@ Picked by `rotationModel.type`:
 | `Fixed` | A constant orientation. Fields: `quaternion: [w, x, y, z]`, or `inclination`, `ascendingNode`, `meridianAngle`; optional `inertialFrame` |
 | `FixedEuler` | A constant orientation given as Euler angles. Fields: `sequence: "XYZ"`, `angles: [a, b, c]` (degrees); optional `inertialFrame` |
 | `Interpolated` | Tabulated quaternions, SLERP-interpolated. Fields: `source` (a `.q` file) or inline `records: [{ "et": …, "q": [w, x, y, z] }, …]`; optional `inertialFrame` |
-| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default: the item's `trajectoryFrame`), `fallbackFrame` (fixed fallback during CK gaps) |
+| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default is the item's `trajectoryFrame`), optional `coverage` and `fallbackFrame` |
+
+A `Spice` rotation can declare inclusive `coverage` windows as
+`[{ "start": epoch, "end": epoch }]`. Outside those windows it reports
+pointing unavailable or uses the declared `fallbackFrame`. Within a
+declared window, SPICE failures retain their diagnostics. Catalogs without
+declared coverage can use `fallbackFrame` for a SPICE-reported missing CK link.
 | `Nadir` | Spacecraft pointed at a target body's nadir vector. Fields: `target`, `center`, optional `inertialFrame` |
 | `SurfaceUp` | A surface vehicle whose +X axis follows local up on its parent. No fields |
 
@@ -416,19 +428,34 @@ ellipsoid-plus-heightfield cannot represent.
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 
+An open Instrument View contributes its camera and fitted image size to the same DSK geometry and imagery selection as the main view. Full-canvas Instrument mode uses the optical camera for terrain demand. Insets share the tile and texture budgets with the main camera. Both views receive the global terrain shadow, and a single bounded local shadow window follows the view with the finest surface footprint.
+
+The scene frustum and live image-center readout test the resident physical DSK plates at the display epoch. The readout distinguishes a miss from a ray whose result depends on unavailable plates. Footprints use separate acquisition geometry and corrections.
+
 Cosmographia's own spelling, `{ "type": "DSK", "kernel": "..." }`, is accepted
 and means the same thing for this geometry spelling; other parts of a third-party
 catalog may still need adaptation.
 
+### Attached spacecraft components
+
+Set `"attached": true` on a child item that represents part of its parent's model, such as an articulated solar array. The viewer draws it when the parent is visible, has attitude, and is large enough to show its model. The component also needs a resolved model and a valid rotation. Attached items remain inspectable and have no independent glyph or trajectory. Scene labels default to off. A separately flying lander or capsule should use an ordinary item.
+
 ### `Observations` surface placement
 
 Computed footprints retain their body-fixed SPICE intercepts. Ellipsoid coverage is tessellated on its reference surface. The viewer corrects the depth of the rendered chords in perspective views while keeping the vertex coordinates fixed. DSK coverage uses straight segments and triangles between its intercepts. Relief between samples can occlude this geometry.
+
+A catalog can furnish the DSK in `spiceKernels` so the footprint calculation can use it even when the renderer loads the visible surface on demand. When the sensor has a `Spice` trajectory, the trajectory target supplies its aperture position. Sensors with only pointing data use their parent spacecraft as the observer.
 
 Supplied longitude and latitude polygons, including holes, use the target's catalog reference ellipsoid. This represents reference-surface coverage. It supplies no terrain elevations.
 
 `footprintOpacity` and `fillInObservations` retain their authored meanings. The viewer's **Display** controls can hide coverage, multiply its opacity, or retain earlier coverage. The main view draws footprints on the analytical overlay layer. Instrument cameras show their independent scene imagery. Observation scenes default to **Auto** frustums when there is no saved visibility preference. An optional `recordId` on a group identifies a single exposure. `exposureTime` specifies its geometry epoch inside the group and defaults to the midpoint. The group's `intendedTarget` and `archiveTarget` preserve the archive description and target name. `geometryReferences` lists reference bodies from archive geometry tables. Those records can nominate surface bodies for intersection at the exposure epoch. Multiple surface components share one timeline mark, and the component marked `primary` opens from that mark regardless of camera tracking. Selecting a Cassini campaign span frames its full time window and opens the primary component of its earliest exposure.
 
 For ellipsoids, the sampled contour follows the FOV edge and the acquisition-time limb, including an off-axis disk wholly inside the FOV. Each contour vertex is a SPICE surface intercept. Contours are sampled, so extremely small near-tangent overlaps can be unresolved. When a swath crosses a clipped contour, the viewer draws the individual footprints because their boundaries have no ray-for-ray correspondence. DSK limb closure and terrain or foreground-body occultation within the acquisition FOV are outside this coverage model. Reference-surface coverage can be occluded by displaced terrain above it or appear above depressions. At very shallow angles the faceted display globe and the reference ellipsoid can have different silhouettes. [Continuous clipped swath follow-up](https://github.com/AaronPlave/cosmolabe/issues/409)
+
+A recorded group can include `previewImage`, an HTTP(S) browse-image URL or a
+path relative to a URL-loaded catalog. Selecting that exposure on the
+timeline opens its preview in Body Info. The preview is a separate archive
+image and has no effect on geometry.
 
 **Cassini at Saturn** in the public Examples browser opens the observation replay on Titan at 09:45:24.608 UTC on July 2, 2004 (NAC exposure `co-iss-n1467454230`). Expand the timeline using the exposure count. Select **ISS_000TI_SPOLEB001_PRIME** to frame the south-pole campaign, then select individual exposures to inspect their coverage and open Instrument View for the reconstructed pointing. Use **Iapetus · ISS NAC exposure** for an off-axis full-disk acquisition or **Saturn · SOI ring scan** for the archived scan and the view of Saturn and its rings. The footprint solver tests solid reference bodies. Ring intersections and ring-surface coverage are unsupported. The original `?catalog=test-catalogs/cassini-soi` link still opens the base tour.
 
@@ -441,9 +468,14 @@ The developer catalogs include these replay scenes.
 
 For the Cassini optics comparison on July 2, 2004, use NAC at 01:58:32.775 UTC for a partial Titan limb and 04:54:24.706 UTC for a frame with four valid corners. At 03:34:09.715 UTC WAC (`co-iss-w1467431905`) encloses the complete Titan disk while its center and perimeter miss the surface. At 09:45:24.608 UTC NAC sees Titan and its rays miss Saturn. On July 3 at 11:22:33.392 UTC, NAC (`co-iss-n1467546410`) encloses Iapetus off-axis and the archive identifies Iapetus as the intended target. Use the [COISS_2004 image index](https://pds-rings.seti.org/holdings/volumes/COISS_2xxx/COISS_2004/index/index.tab) to refresh the committed index extract with `node scripts/generate-observation-catalog.mjs --index /path/to/index.tab`. Without `--index`, the generator uses the committed extract.
 
-An exposure group can also declare the image product it produced, so the viewer can project its pixels onto the target at the acquisition-time pose. The optional `image` object holds a catalog-relative `url`, an optional `productId` and `credit`, a calibrated pinhole `camera` (`widthPx`, `heightPx`, `focalLengthPx`, `principalPointPx`, `calibrationSource`) and an `acquisition`: `spice` (`observer`, `instrumentFrame`, optional `cameraToInstrument` and `abcorr`), `mission-state` (`observer`, `cameraToObserver`) or `explicit` (`positionKm`, `cameraToTarget` in the target's body-fixed frame, with optional `frame`, which must be that frame, `correction` `NONE`/`LT`/`LT+S`, the `targetEpoch` an `LT`/`LT+S` pose requires, and a `derivation` note). `provenance` (`observed`, `planned` or `simulated`) defaults to `observed` only for a group with an `exposureTime`. `show` (`observation` or `always`) projects the image when the catalog loads, with that time display; without it the image is listed and projected only on request. The record keeps its identity, target and epoch. See [Observation image projection](observation-image-projection.md#declaring-an-image-on-a-record).
+An exposure group can also declare the image product it produced, so the viewer can project its pixels onto the target at the acquisition-time pose. The optional `image` object holds a catalog-relative `url`, an optional `productId` and `credit`, a calibrated pinhole `camera` (`widthPx`, `heightPx`, `focalLengthPx`, `principalPointPx`, `calibrationSource`) and an `acquisition`: `spice` (`observer`, `instrumentFrame`, optional `cameraToInstrument` and `abcorr`), `mission-state` (`observer`, `cameraToObserver`) or `explicit` (`positionKm`, `cameraToTarget` in the target's body-fixed frame, with optional `frame`, which must be that frame, `correction` `NONE`/`LT`/`LT+S`, the `targetEpoch` an `LT`/`LT+S` pose requires, and a `derivation` note). `provenance` (`observed`, `planned` or `simulated`) defaults to `observed` only for a group with an `exposureTime`. `show` projects the image when the catalog loads. Use `observation` for its own exposure window, `campaign` for the span of all exposure windows of the same observation item, or `always` to keep it visible at any time; without it the image is listed and projected only on request. The record keeps its identity, target and epoch. See [Observation image projection](observation-image-projection.md#declaring-an-image-on-a-record).
 
 ### `TimeSwitched`
+
+For a `Mesh` or `TimeSwitched` spacecraft model, set
+`"requireAttitude": true` on the geometry to hide the oriented model through
+SPICE pointing gaps. The position marker remains available wherever trajectory
+coverage exists.
 
 One shape per time window, as in Cosmographia: a spacecraft whose configuration
 changes during the mission. Rosetta carries Philae on its bus until separation

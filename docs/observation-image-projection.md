@@ -19,6 +19,16 @@ There is no archive product resolution, and the command-palette entry is a
 developer stopgap until the observation browser (#408): one action for the
 selected exposure, never one per image.
 
+For an observed exposure with a declared calibrated image and instrument,
+**Compare exposure** in Body Info or Instrument View pauses the viewer at the
+shutter and opens both the **Archived photograph** and the **Rendered terrain**.
+Instrument View uses the recorded pose and detector extent. Its terrain and
+basemap are visible with observation drapes disabled. The main view keeps its
+projection settings. Choose **Live instrument**, start playback, or change the
+clock to return to the feed that follows the viewer clock. In **Observation
+images**, clearing **Show at all times** restores the authored exposure or campaign
+window. [Bennu walkthrough](osiris-rex.md#camera-exposures-and-surface-change)
+
 ## What a projection is
 
 A projection is an immutable descriptor (`@cosmolabe/core`, `createImageProjection`):
@@ -111,7 +121,7 @@ provenance stay the record's; the block adds only what the record cannot hold:
   `correction`, `targetEpochEt` and `derivation`, so a pose produced by SPICE and
   delivered as an explicit pose is distinguishable from a geometric one.
 
-`url` is catalog-relative, like other catalog assets. `show: "observation"` or `"always"` makes the viewer project the image when the catalog loads, with that time display (`setObservationProjection`'s `timeDisplay`); without `show` it is only listed. `provenance` defaults to
+`url` is catalog-relative, like other catalog assets. `show: "observation"` starts the drape with the exposure window. `"campaign"` spans all exposure windows of the item, and `"always"` keeps it visible at any time. The viewer lists products without `show` for projection on request. `provenance` defaults to
 `observed` for a group with a recorded `exposureTime` and is required
 otherwise. Quaternions must be unit length.
 
@@ -729,8 +739,8 @@ Recommendations:
   the same `image` block, or call `projectObservationImage`, unchanged.
 - **#107 (Rosetta), #425/#426.** The projector already accepts DSK and mesh
   bodies (`surface: 'dsk' | 'mesh'`). Bennu now has real PolyCam acquisitions
-  (above); the OSIRIS-REx mission replay (#444) is meant to become their public
-  showcase, with `bennu-observations.json` kept as a standalone regression.
+  (above); the [OSIRIS-REx replay](osiris-rex.md) shows them in the Benben Saxum survey
+  viewpoints. `bennu-observations.json` remains a standalone regression.
   SamCam TAG frames are not draped: they show the spacecraft arm and ejecta,
   and the post-TAG surface differs from the shape model. A Ryugu
   (ONC) acquisition is still to do: those PDS products are served by

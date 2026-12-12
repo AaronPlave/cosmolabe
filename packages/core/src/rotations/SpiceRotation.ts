@@ -1,5 +1,5 @@
 import type { SpiceInstance } from '../spice-injection.js';
-import { StateUnavailableError } from '../availability.js';
+import { StateUnavailableError, type CoverageInterval } from '../availability.js';
 import type {
   InertialFrameName,
   Quaternion,
@@ -26,21 +26,28 @@ export class SpiceRotation implements RotationModel {
      *  usual choice (a solar array's ROS_SA+Y_ZERO), so the part sits in its
      *  rest pose through a gap rather than in whatever pose it last had. */
     readonly fallbackFrame?: string,
+    readonly coverage?: readonly CoverageInterval[],
   ) {
     this.sourceFrame = inertialFrame;
   }
 
   rotationAt(et: number): Quaternion {
+    if (this.coverage && !this.coverage.some(({ start, end }) => et >= start && et <= end)) {
+      if (this.fallbackFrame) {
+        return rotationMatrixToQuaternion(this.spice.pxform(this.inertialFrame, this.fallbackFrame, et));
+      }
+      throw new StateUnavailableError({ available: false, reason: 'gap', coverage: this.coverage,
+        message: `No declared pointing coverage for ${this.bodyFixedFrame} at ET ${et}` });
+    }
     let m;
     try {
       m = this.spice.pxform(this.inertialFrame, this.bodyFixedFrame, et);
     } catch (err) {
+      if (this.coverage) throw err;
       if (this.fallbackFrame) {
+        if (!isMissingCkLink(err)) throw err;
         m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
       } else if (isCoverageGap(err)) {
-        // No attitude data at this epoch (a CK gap): a known absence, so the
-        // model is hidden behind its marker rather than held at its last
-        // attitude, and readers can say why.
         throw new StateUnavailableError({
           available: false,
           reason: 'gap',
@@ -58,6 +65,11 @@ export class SpiceRotation implements RotationModel {
 function isCoverageGap(err: unknown): boolean {
   const e = err as { message?: string; shortMessage?: string } | null;
   return /NOFRAMECONNECT/.test(e?.shortMessage ?? '') || /insufficient information available to transform/i.test(e?.message ?? '');
+}
+
+function isMissingCkLink(error: unknown): boolean {
+  return error instanceof Error && 'shortMessage' in error &&
+    error.shortMessage === 'SPICE(NOFRAMECONNECT)' && error.message.includes('is a CK frame;');
 }
 
 function rotationMatrixToQuaternion(m: [number, number, number, number, number, number, number, number, number]): Quaternion {

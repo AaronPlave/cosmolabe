@@ -678,6 +678,15 @@ export class ObservationProjectionLayer {
    * draws over camera-relative site tiles, whose scene origin is `origin`.
    */
   render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, bodies: Iterable<ProjectionSurfaceBody>, overlays = false, origin = new THREE.Vector3()): void {
+    this.renderSurfaces(renderer, camera, bodies, overlays, origin, false);
+  }
+
+  renderInstrument(renderer: THREE.WebGLRenderer, camera: THREE.Camera, bodies: Iterable<ProjectionSurfaceBody>): void {
+    this.renderSurfaces(renderer, camera, bodies, false, new THREE.Vector3(), true);
+  }
+
+  private renderSurfaces(renderer: THREE.WebGLRenderer, camera: THREE.Camera, bodies: Iterable<ProjectionSurfaceBody>,
+    overlays: boolean, origin: THREE.Vector3, instrument: boolean): void {
     if (!this.items.size) return;
     const byName = new Map<string, ProjectionSurfaceBody>();
     for (const b of bodies) byName.set(b.body.name.toUpperCase(), b);
@@ -699,7 +708,7 @@ export class ObservationProjectionLayer {
       wanted.set(bm, list);
     }
     if (overlays) this.renderOverlay(renderer, camera, wanted, origin);
-    else this.renderMain(renderer, camera, wanted);
+    else this.renderMain(renderer, camera, wanted, instrument);
   }
 
   /**
@@ -899,7 +908,8 @@ export class ObservationProjectionLayer {
   }
 
   /** Drape one projection over `draws` with the current camera. */
-  private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3, side: THREE.Side, modelPass = false, outline = false): boolean {
+  private drawDrape(renderer: THREE.WebGLRenderer, camera: THREE.Camera, item: Item, draws: Proxy[], anchor: THREE.Vector3,
+    side: THREE.Side, modelPass = false, outline = false, instrument = false): boolean {
     const { gpu, entry } = item;
     const depth = gpu.depth!;
     this.ensureTexture(item);
@@ -923,7 +933,7 @@ export class ObservationProjectionLayer {
     u.vectorAnchor.value.copy(anchor);
     if (item.opacity <= 0 || !draws.length) return true;
     const scissorTest = renderer.getScissorTest();
-    renderer.setScissorTest(false);
+    if (!instrument) renderer.setScissorTest(false);
     try {
       this.scene.clear();
       const material = modelPass ? this.modelDrape(gpu) : gpu.drape;
@@ -942,7 +952,7 @@ export class ObservationProjectionLayer {
   }
 
   /** Main pass: plan every body, refresh stale maps globally least-recently-refreshed first, draw. */
-  private renderMain(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>): void {
+  private renderMain(renderer: THREE.WebGLRenderer, camera: THREE.Camera, wanted: Map<ProjectionSurfaceBody, Item[]>, instrument: boolean): void {
     const plans: Plan[] = [];
     for (const [bm, list] of wanted) plans.push(...this.planBody(bm, camera, list));
     // A map is current exactly when its key matches the geometry now: no separate stale flag, so a
@@ -965,13 +975,17 @@ export class ObservationProjectionLayer {
       item.occlusion = plan.occlusion;
       const models = plan.inView.filter(d => d.modelPass);
       const surface = models.length ? plan.inView.filter(d => !d.modelPass) : plan.inView;
-      if (models.length) item.modelDraws = { draws: models, anchor: plan.anchor };
-      if (!this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide)) { item.lastDisplay = 'not-ready'; continue; }
+      if (models.length && !instrument) item.modelDraws = { draws: models, anchor: plan.anchor };
+      if (!this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide, false, false, instrument)) {
+        item.lastDisplay = 'not-ready';
+        continue;
+      }
       // Only art models in view: drawn (or not) in the model pass.
       if (!surface.length) continue;
       item.lastDisplay = 'drawn';
       this.drawnThisFrame.add(item.entry.projection.id);
-      if (item.entry.projection.id === this.highlighted) outline = () => this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide, false, true);
+      if (item.entry.projection.id === this.highlighted) outline = () =>
+        this.drawDrape(renderer, camera, item, surface, plan.anchor, THREE.FrontSide, false, true, instrument);
     }
     // The highlight's outline goes over the composed images; order and admission ignore the highlight.
     outline?.();

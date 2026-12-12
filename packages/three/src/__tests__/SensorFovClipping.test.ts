@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import type { PhysicalSurfaceMetadata } from '../surface/PhysicalSurface.js';
 import type { BodyMesh } from '../BodyMesh.js';
 import { SensorFovClipping } from '../SensorFovClipping.js';
 import { TerrainSampler, geodeticToBodyFixed, type TerrainDatum } from '../TerrainSampler.js';
@@ -16,6 +17,7 @@ function fakeMars(sampler: TerrainSampler | null, visible = true): BodyMesh {
   return {
     body: { name: 'Mars', geometryType: 'Globe', radii },
     visible,
+    attitudeAvailable: true,
     terrainSampler: sampler,
     bodyToWorldQuaternion: (q: THREE.Quaternion) => q.identity(),
   } as unknown as BodyMesh;
@@ -91,6 +93,39 @@ describe('SensorFovClipping (renderer-side owner)', () => {
     clipping.begin(1, [0, 0, 0], [fakeMars(sampler)], atCenter);
     clipping.clipperFor('Cam0', 'target')(origin, directionAt, base, 1000);
     expect(clipping.terrainTrianglesThisFrame()).toBe(triangles);
+  });
+
+  it('distinguishes unavailable irregular plates from a miss and clips a resident DSK', () => {
+    const clipping = new SensorFovClipping();
+    const metadata: PhysicalSurfaceMetadata = {
+      bodyId: 'Bennu', frame: 'IAU_BENNU', source: { id: 'fixture', kind: 'triangle-mesh' },
+      shape: { kind: 'mesh' }, coverage: 'partial-product',
+    };
+    const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+    let resident = false;
+    const body = {
+      body: { name: 'Bennu', geometryType: 'Dsk' }, visible: true, attitudeAvailable: true,
+      dskPhysicalMetadata: metadata, dskNavigationLimitKm: 0.3,
+      bodyToWorldQuaternion: (q: THREE.Quaternion) => q.copy(rotation),
+      intersectDskRay(ray: import('../surface/PhysicalSurface.js').SurfaceRay) {
+        if (!resident) return { kind: 'unavailable', reason: 'not-resident', metadata };
+        const accuracy = { meshDeviationBoundKm: 0 };
+        if (ray.origin.xKm < 0) return { kind: 'miss', detail: 'sufficient', metadata, accuracy };
+        return { kind: 'hit', distanceKm: 0.8, position: { xKm: 0.2, yKm: 0, zKm: 0 },
+          normal: [1, 0, 0], metadata, accuracy, detail: 'sufficient' };
+      },
+    } as unknown as BodyMesh;
+    const center = () => clipping.imageCenter([0, 1, 0], [0, -1, 0], 'Cam', 2);
+    clipping.begin(0, [0, 0, 0], [body], atCenter);
+    expect(center()).toEqual({ hit: null, unavailable: true });
+    expect(clipping.imageCenter([0, 1, 0], [1, 0, 0], 'Cam', 2)).toEqual({ hit: null, unavailable: false });
+    resident = true;
+    metadata.coverage = 'complete-product';
+    clipping.begin(0, [0, 0, 0], [body], atCenter);
+    expect(center()).toMatchObject({ hit: { candidateId: 'Bennu', source: 'mesh', surfaceDistanceKm: 0.8 }, unavailable: false });
+    const samples = clipping.clipperFor('Cam', 'spice')([0, 1, 0], () => [0, -1, 0], [0, 0.25, 0.5, 0.75], 2);
+    expect(samples.every(sample => sample.hit?.candidateId === 'Bennu' && sample.distanceKm < 0.8)).toBe(true);
+    expect(clipping.imageCenter([0, -1, 0], [0, 1, 0], 'Cam', 2)).toEqual({ hit: null, unavailable: false });
   });
 
   it('ignores hidden bodies and the sensor\'s own body', () => {

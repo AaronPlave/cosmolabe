@@ -330,7 +330,7 @@ describe('upstream resolution from the real fetch scripts', () => {
         const derived = ds.derivedKernels?.[file.replace(/\.gz$/, '')];
         if (derived) {
           expect(derived.sourceUrls.length).toBeGreaterThan(0);
-          for (const source of derived.sourceUrls) expect(source).toMatch(/^https:\/\/spiftp\.esac\.esa\.int\/data\/SPICE\/ROSETTA\/kernels\//);
+          for (const source of derived.sourceUrls) expect(source).toMatch(/^https:\/\/(naif\.jpl\.nasa\.gov\/pub\/naif\/|spiftp\.esac\.esa\.int\/data\/SPICE\/ROSETTA\/kernels\/)/);
           for (const script of derived.scripts) expect(existsSync(join(ROOT, script))).toBe(true);
           continue;
         }

@@ -65,6 +65,7 @@ See [asset prerequisites](docs/viewer-overview.md#local-setup-and-assets) and
 | --- | --- |
 | Europa Clipper | Europa encounters, spacecraft model and instrument FOVs |
 | Cassini at Saturn | Saturn orbit insertion and 299 archived camera exposures |
+| [OSIRIS-REx at Bennu](docs/osiris-rex.md) | Bennu mapping, Nightingale sampling and the Earth-return capsule |
 | LRO at the Moon | Lunar orbit, terrain and imagery |
 | Earth from Orbit | NASA daily imagery with the ISS in orbit |
 | MoonFall at Shackleton | Fictional lunar surface operations and south-pole science |

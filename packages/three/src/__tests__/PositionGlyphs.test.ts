@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   GLYPH_FULL_PX, GLYPH_GONE_PX, NATURAL_RING_GONE_PX, PositionGlyphs,
-  glyphReplacesPlaceholder, glyphWeight, isNaturalBody, placeholderMeshScale, ringWeight, rasterizeGlyph, wantsGlyph, wantsPointMarker,
+  glyphDrawn, glyphReplacesPlaceholder, glyphWeight, isNaturalBody, placeholderMeshScale, ringWeight, rasterizeGlyph, wantsGlyph, wantsPointMarker,
 } from '../PositionGlyphs.js';
 import type { BodyMesh } from '../BodyMesh.js';
 
@@ -58,6 +58,27 @@ function settle(g: PositionGlyphs, bodies: BodyMesh[], cam: THREE.PerspectiveCam
 
 /** Projected radius in px of a radius-r body at distance d for the test camera. */
 const pxFor = (r: number, d: number) => r / (2 * Math.tan((50 * Math.PI / 180) / 2) * d) * CSS.height;
+
+it('draws a fixed-size position marker through a model attitude gap and hands it back on recovery', () => {
+  const glyphs = new PositionGlyphs(3);
+  const cam = camera();
+  const body = fakeBody('Probe', new THREE.Vector3(), { displayRadius: 10 });
+  Object.defineProperty(body, 'hasModel', { value: true });
+  body.attitudeAvailable = false;
+  const context = ctx({ isEligible: bm => glyphDrawn(bm, false, false), labelState: () => null });
+  for (const zoom of [100, 10, 1_000]) {
+    cam.position.z = zoom;
+    cam.updateMatrixWorld(true);
+    settle(glyphs, [body], cam, context);
+    const [marker] = glyphs.readout();
+    expect(marker.glyphWeight).toBe(1);
+    expect(marker.footprintPx).toBeGreaterThan(0);
+  }
+  body.attitudeAvailable = true;
+  glyphs.update([body], cam, context);
+  expect(drawn(glyphs)).toBe(0);
+  glyphs.dispose();
+});
 
 describe('glyphWeight', () => {
   it('is full while unresolved, gone once resolved, monotonic between', () => {

@@ -1,0 +1,2433 @@
+{
+  "name": "OSIRIS-REx at Bennu",
+  "description": "Follow NASA’s sample-return mission from outbound cruise to Bennu, TAG and Earth return. Based on the NAIF PDS4 archive, with compact reconstructed display pointing and calibrated OCAMS exposures.",
+  "version": "1.0",
+  "require": [
+    "base/earth-system.json",
+    "base/near-earth-asteroids.json"
+  ],
+  "spiceKernels": [
+    "kernels/osiris-rex/orx_v14.tf",
+    "models/osiris-rex/nominal-array-frames.tf",
+    "kernels/osiris-rex/orx_sclkscet_00093.tsc",
+    "kernels/osiris-rex/orx_ocams_v07.ti",
+    "kernels/osiris-rex/orx_struct_v04.bsp.gz",
+    "kernels/osiris-rex/orx_struct_polycam_v01.bc.gz",
+    "kernels/osiris-rex/orx_struct_mapcam_v01.bc.gz",
+    "kernels/osiris-rex/src_230924_230924_230930_od383a_v1.bsp.gz",
+    "kernels/osiris-rex/src_230924_230924_231027_edlp_v1.bsp.gz",
+    "kernels/osiris-rex/osiris-rex-viewer.bsp.gz",
+    "kernels/osiris-rex/osiris-rex-viewer.bc.gz",
+    "kernels/osiris-rex/osiris-rex-display.bc.gz",
+    "kernels/near-earth-surfaces/bennu_g_03250mm_alt_obj_0000n00000_v020.bds.gz"
+  ],
+  "defaultTime": "2020-10-20T21:49:49.421Z",
+  "defaultViewpoint": "TAG · Contact at Nightingale",
+  "items": [
+    {
+      "name": "Launch",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 90000,
+      "time": "2016-09-08T23:05:00Z",
+      "latitude": 35,
+      "longitude": -112
+    },
+    {
+      "name": "First archived outbound state",
+      "type": "Viewpoint",
+      "center": "OSIRIS-REx",
+      "distance": 0.022,
+      "time": "2016-09-09T07:10:00Z",
+      "latitude": 35,
+      "longitude": 30
+    },
+    {
+      "name": "Earth gravity assist",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 48000,
+      "time": "2017-09-22T16:52:00Z",
+      "latitude": 35,
+      "longitude": -112
+    },
+    {
+      "name": "Bennu rendezvous",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 42,
+      "time": "2018-12-03T17:00:00Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "Detailed Survey · mapping pass",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 6,
+      "time": "2019-03-01T12:00:00Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "Benben Saxum: three PolyCam frames",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.2701,
+        0.3297,
+        -0.1467
+      ],
+      "target": [
+        -0.1054,
+        0.1302,
+        -0.1728
+      ],
+      "up": [
+        -0.7807,
+        -0.6249,
+        0.0003
+      ],
+      "fov": 40,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Benben Saxum: PolyCam shutter comparison",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [-0.2701, 0.3297, -0.1467],
+      "target": [-0.1054, 0.1302, -0.1728],
+      "up": [-0.7807, -0.6249, 0.0003],
+      "fov": 40,
+      "epoch": 606468523.276612
+    },
+    {
+      "name": "Benben Saxum: close-up at image resolution",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.1751,
+        0.2146,
+        -0.1618
+      ],
+      "target": [
+        -0.1054,
+        0.1302,
+        -0.1728
+      ],
+      "up": [
+        -0.7807,
+        -0.6249,
+        0.0003
+      ],
+      "fov": 45,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Benben Saxum: oblique surface view",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "frame": "BodyFixed",
+      "eye": [
+        -0.1733,
+        0.1212,
+        -0.1931
+      ],
+      "target": [
+        -0.1106,
+        0.1388,
+        -0.1689
+      ],
+      "up": [
+        -0.4514,
+        0.5664,
+        -0.6895
+      ],
+      "fov": 50,
+      "time": "2019-03-21T19:27:34Z"
+    },
+    {
+      "name": "Orbital B · four candidate sites",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 1.8,
+      "time": "2019-08-12T12:00:00Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "Nightingale selected",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 1.4,
+      "time": "2019-12-12T12:00:00Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "Nightingale Recon C",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 1.2,
+      "time": "2020-03-03T20:45:00Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "TAG · leave orbit",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 1.5,
+      "time": "2020-10-20T17:29:22.990Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "TAG · Checkpoint",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 0.5,
+      "time": "2020-10-20T21:28:20.416Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "TAG · Matchpoint",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 0.39,
+      "time": "2020-10-20T21:39:25.793Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "TAG · Contact at Nightingale",
+      "type": "Viewpoint",
+      "center": "OSIRIS-REx",
+      "distance": 0.013,
+      "time": "2020-10-20T21:49:49.421Z",
+      "from": {
+        "kind": "vector",
+        "frame": "ORX_DISPLAY_BUS",
+        "vector": [0.2, 1, -0.45]
+      },
+      "up": {
+        "kind": "axis",
+        "frame": "ORX_DISPLAY_BUS",
+        "axis": "-z"
+      }
+    },
+    {
+      "name": "TAG · Back-away",
+      "type": "Viewpoint",
+      "center": "OSIRIS-REx",
+      "distance": 0.033,
+      "time": "2020-10-20T21:50:10Z",
+      "from": {
+        "kind": "toward",
+        "body": "Bennu",
+        "negate": true
+      }
+    },
+    {
+      "name": "Post-TAG Nightingale flyover",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 4.8,
+      "time": "2021-04-07T06:21:14.948Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "Depart Bennu",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "distance": 160,
+      "time": "2021-05-10T20:23:00Z",
+      "from": {
+        "kind": "toward",
+        "body": "OSIRIS-REx"
+      }
+    },
+    {
+      "name": "Capsule separation",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 205000,
+      "time": "2023-09-24T10:41:55.000Z",
+      "from": {
+        "kind": "toward",
+        "body": "Sample Return Capsule"
+      }
+    },
+    {
+      "name": "Capsule atmospheric entry",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 12900,
+      "time": "2023-09-24T14:41:55.072Z",
+      "from": {
+        "kind": "toward",
+        "body": "Sample Return Capsule"
+      }
+    },
+    {
+      "name": "Capsule landing in Utah",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 6700,
+      "time": "2023-09-24T14:52:00Z",
+      "from": {
+        "kind": "toward",
+        "body": "Sample Return Capsule"
+      }
+    },
+    {
+      "name": "Nightingale · site context",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "time": "2019-08-12T12:00:00Z",
+      "distance": 0.32,
+      "from": {
+        "kind": "vector",
+        "frame": "IAU_BENNU",
+        "vector": [
+          0.4162870063,
+          0.3774660073,
+          0.8271786637
+        ]
+      }
+    },
+    {
+      "name": "Osprey · site context",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "time": "2019-08-12T12:00:00Z",
+      "distance": 0.32,
+      "from": {
+        "kind": "vector",
+        "frame": "IAU_BENNU",
+        "vector": [
+          0.0242801946,
+          0.9794843891,
+          0.2000520023
+        ]
+      }
+    },
+    {
+      "name": "Kingfisher · site context",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "time": "2019-08-12T12:00:00Z",
+      "distance": 0.32,
+      "from": {
+        "kind": "vector",
+        "frame": "IAU_BENNU",
+        "vector": [
+          0.5551961109,
+          0.8075133885,
+          0.1991969023
+        ]
+      }
+    },
+    {
+      "name": "Sandpiper · site context",
+      "type": "Viewpoint",
+      "center": "Bennu",
+      "time": "2019-08-12T12:00:00Z",
+      "distance": 0.32,
+      "from": {
+        "kind": "vector",
+        "frame": "IAU_BENNU",
+        "vector": [
+          0.5327491372,
+          -0.4262022337,
+          -0.7311155947
+        ]
+      }
+    },
+    {
+      "name": "OSIRIS-REx",
+      "class": "spacecraft",
+      "naifId": -64,
+      "center": "Sun",
+      "startTime": "2016-09-09T07:00:00Z",
+      "endTime": "2023-09-24T18:00:00Z",
+      "description": "Archived navigation solutions with separate trails at orbit-determination boundaries. Solution changes can move the marker abruptly. Display attitude uses an adaptive approximation of reconstructed spacecraft pointing. Optical pointing uses a separate kernel. The spacecraft becomes a position marker when display attitude is unavailable. The TAG sequence shows an illustrative deployed TAGSAM based on the nominal engineering pose. Solar wings use reconstructed articulation during TAG and NASA VTAD’s illustrative wing poses at other epochs with spacecraft attitude.",
+      "trajectoryFrame": "J2000",
+      "arcs": [
+        {
+          "center": "Sun",
+          "startTime": 526676468.1825023,
+          "endTime": 527099793.3704753,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD023 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 527099793.37047535,
+          "endTime": 558977548.7236786,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD023 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 558977548.7236787,
+          "endTime": 559440069.1823771,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD023 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 559440069.1823772,
+          "endTime": 559765662.5967242,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD031 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 559765662.5967243,
+          "endTime": 573134469.1853783,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD031 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 573134469.1853784,
+          "endTime": 586353669.1832767,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD044 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 586353669.1832768,
+          "endTime": 592219818.0053446,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD077 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Sun",
+          "startTime": 592219818.0053447,
+          "endTime": 597067269.1831223,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD077 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 597067269.1831224,
+          "endTime": 599572869.1839147,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD077 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 599572869.1839148,
+          "endTime": 604670469.1853741,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD099 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 604670469.1853743,
+          "endTime": 607348869.1856543,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD125 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 607348869.1856544,
+          "endTime": 610891269.1853235,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD137 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 610891269.1853236,
+          "endTime": 613656069.1846175,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD148 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 613656069.1846176,
+          "endTime": 618235200.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD170 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 618235200.0000001,
+          "endTime": 618667269.1830645,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD170 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 618667269.1830646,
+          "endTime": 622209669.1824039,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD187 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 622209669.182404,
+          "endTime": 624456069.1823682,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD191 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 624456069.1823683,
+          "endTime": 625824000.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD198 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 625824000.0000001,
+          "endTime": 625838469.182509,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD198 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 625838469.1825091,
+          "endTime": 633355269.1846429,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD223 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 633355269.184643,
+          "endTime": 637588869.1855727,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD232 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 637588869.1855729,
+          "endTime": 640177269.1856252,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD239 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 640177269.1856253,
+          "endTime": 641563269.1854768,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD248 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 641563269.1854769,
+          "endTime": 645624069.1844922,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD263 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 645624069.1844923,
+          "endTime": 647611269.1838553,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD269 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 647611269.1838554,
+          "endTime": 650462469.1830019,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD276 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 650462469.183002,
+          "endTime": 651844869.1826832,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD280 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 651844869.1826833,
+          "endTime": 656486469.1824025,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD294 TAG contact reconstruction"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 656486469.1824026,
+          "endTime": 656502658.6034039,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "6h",
+            "fade": 0.4,
+            "frame": "IAU_BENNU",
+            "sampleInterval": 20
+          },
+          "description": "NAIF OD294 TAG contact reconstruction"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 656502658.603404,
+          "endTime": 656502733.0824039,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "20m",
+            "fade": 0.4,
+            "frame": "IAU_BENNU",
+            "sampleInterval": 2
+          },
+          "description": "NAIF OD294 TAG contact reconstruction"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 656502733.082404,
+          "endTime": 656506869.1824043,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "20m",
+            "fade": 0.4,
+            "frame": "IAU_BENNU",
+            "sampleInterval": 2
+          },
+          "description": "NAIF OD297 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 656506869.1824044,
+          "endTime": 663940869.184332,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF OD297 navigation product · may include predicted portions"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 663940869.1843321,
+          "endTime": 671112000.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 671112000.0000001,
+          "endTime": 672494400.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Bennu",
+          "startTime": 672494400.0000001,
+          "endTime": 673950249.1853348,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "2101955"
+          },
+          "trajectoryPlot": {
+            "duration": "4h",
+            "fade": 0.4
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 673950249.1853349,
+          "endTime": 688996800.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 688996800.0000001,
+          "endTime": 702043200.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 702043200.0000001,
+          "endTime": 710856000.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 710856000.0000001,
+          "endTime": 717076800.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 717076800.0000001,
+          "endTime": 727185600.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 727185600.0000001,
+          "endTime": 744811200.0,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 744811200.0000001,
+          "endTime": 744811269.1830888,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF 2023 merged navigation solution"
+        },
+        {
+          "center": "Sun",
+          "startTime": 744811269.1830889,
+          "endTime": 748445292.2237872,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD383a Earth-return reconstruction"
+        },
+        {
+          "center": "Sun",
+          "startTime": 748445292.2237873,
+          "endTime": 748445293.1824038,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "10"
+          },
+          "trajectoryPlot": {
+            "duration": "125d",
+            "fade": 0.4,
+            "cacheToleranceKm": 1
+          },
+          "description": "NAIF OD383a Earth-return reconstruction"
+        },
+        {
+          "center": "Earth",
+          "startTime": 748445293.1824039,
+          "endTime": 748850469.1823733,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64",
+            "center": "399"
+          },
+          "trajectoryPlot": {
+            "duration": "24h",
+            "fade": 0.4,
+            "cacheToleranceKm": 0.05
+          },
+          "description": "NAIF OD383a Earth-return reconstruction"
+        }
+      ],
+      "rotationModel": {
+        "type": "Spice",
+        "bodyFrame": "ORX_DISPLAY_BUS",
+        "inertialFrame": "J2000",
+        "coverage": [
+          {
+            "start": 526650770.47816974,
+            "end": 526651531.2069696
+          },
+          {
+            "start": 526651592.4083797,
+            "end": 526706030.003452
+          },
+          {
+            "start": 526707026.0336319,
+            "end": 526711694.17456126
+          },
+          {
+            "start": 526711808.17796123,
+            "end": 526733744.8237282
+          },
+          {
+            "start": 526733978.8304482,
+            "end": 526764595.31416327
+          },
+          {
+            "start": 526764717.3175967,
+            "end": 526765533.34046406
+          },
+          {
+            "start": 526765758.34677255,
+            "end": 526765869.34987116
+          },
+          {
+            "start": 526765986.35318244,
+            "end": 526796470.2003517
+          },
+          {
+            "start": 526796591.2037847,
+            "end": 526817769.7872692
+          },
+          {
+            "start": 526817886.7904504,
+            "end": 526851605.7160265
+          },
+          {
+            "start": 526851838.7223785,
+            "end": 526852268.7341469
+          },
+          {
+            "start": 526852385.7373981,
+            "end": 526879867.49098283
+          },
+          {
+            "start": 526879989.4944163,
+            "end": 526910467.3310232
+          },
+          {
+            "start": 526910584.3341844,
+            "end": 526937883.68363947
+          },
+          {
+            "start": 526938183.6920008,
+            "end": 526965064.42944247
+          },
+          {
+            "start": 526965178.43255246,
+            "end": 527516168.8270743
+          },
+          {
+            "start": 558359173.2629688,
+            "end": 560175365.7636824
+          },
+          {
+            "start": 586784770.7543559,
+            "end": 587391369.0797104
+          },
+          {
+            "start": 591623170.148977,
+            "end": 613880245.8606366
+          },
+          {
+            "start": 613894709.167055,
+            "end": 613981578.0077605
+          },
+          {
+            "start": 613993348.9461687,
+            "end": 614225833.6329343
+          },
+          {
+            "start": 614237268.7539389,
+            "end": 646112372.0293993
+          },
+          {
+            "start": 646112577.0924264,
+            "end": 650952896.0174958
+          },
+          {
+            "start": 650953102.0983429,
+            "end": 672668168.9746037
+          },
+          {
+            "start": 673271169.9743824,
+            "end": 675087369.5361993
+          },
+          {
+            "start": 704115970.5376081,
+            "end": 704722570.0150442
+          },
+          {
+            "start": 747056770.8542395,
+            "end": 748872969.5674216
+          }
+        ]
+      },
+      "geometry": {
+        "type": "TimeSwitched",
+        "castShadow": true,
+        "requireAttitude": true,
+        "sequence": [
+          {
+            "endTime": "2020-10-20T21:28:20.416Z",
+            "geometry": {
+              "type": "Mesh",
+              "source": "models/osiris-rex/bus.gltf"
+            }
+          },
+          {
+            "startTime": "2020-10-20T21:28:20.416Z",
+            "endTime": "2020-10-20T21:51:03.900Z",
+            "geometry": {
+              "type": "Mesh",
+              "source": "models/osiris-rex/bus-tag.gltf"
+            }
+          },
+          {
+            "startTime": "2020-10-20T21:51:03.900Z",
+            "endTime": "2023-09-24T10:41:55.000Z",
+            "geometry": {
+              "type": "Mesh",
+              "source": "models/osiris-rex/bus.gltf"
+            }
+          },
+          {
+            "startTime": "2023-09-24T10:41:55.000Z",
+            "geometry": {
+              "type": "Mesh",
+              "source": "models/osiris-rex/bus-after-release.gltf"
+            }
+          }
+        ],
+        "radius": 0.003085
+      },
+      "trajectoryPlot": {
+        "color": "#e5b173",
+        "visible": true
+      },
+      "items": [
+        {
+          "name": "OSIRIS-REx +Y solar array",
+          "attached": true,
+          "class": "spacecraft",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "OSIRIS-REx"
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.00084201,
+              0.00115913,
+              0.00010409
+            ]
+          },
+          "rotationModel": {
+            "type": "Spice",
+            "bodyFrame": "ORX_SA_PY",
+            "inertialFrame": "J2000",
+            "coverage": [
+              {
+                "start": "2020-10-20T17:20:00Z",
+                "end": "2020-10-20T23:00:00Z"
+              }
+            ],
+            "fallbackFrame": "ORX_SA_PY_VTAD"
+          },
+          "geometry": {
+            "type": "TimeSwitched",
+            "castShadow": true,
+            "requireAttitude": true,
+            "sequence": [
+              {
+                "endTime": "2020-10-20T17:20:00Z",
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/plus-y.gltf"
+                }
+              },
+              {
+                "startTime": "2020-10-20T17:20:00Z",
+                "endTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/plus-y-articulated.gltf"
+                }
+              },
+              {
+                "startTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/plus-y.gltf"
+                }
+              }
+            ]
+          },
+          "label": {
+            "visible": false
+          },
+          "trajectoryPlot": {
+            "visible": false
+          },
+          "description": "Solar-wing articulation uses reconstructed NAIF CK during the 2020-10-20 TAG window (17:20–23:00 UTC). At other epochs with spacecraft attitude, the wing uses the fixed illustrative pose from NASA’s VTAD model."
+        },
+        {
+          "name": "OSIRIS-REx −Y solar array",
+          "attached": true,
+          "class": "spacecraft",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "OSIRIS-REx"
+          },
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0.00084201,
+              -0.00117366,
+              0.00010409
+            ]
+          },
+          "rotationModel": {
+            "type": "Spice",
+            "bodyFrame": "ORX_SA_NY",
+            "inertialFrame": "J2000",
+            "coverage": [
+              {
+                "start": "2020-10-20T17:20:00Z",
+                "end": "2020-10-20T23:00:00Z"
+              }
+            ],
+            "fallbackFrame": "ORX_SA_NY_VTAD"
+          },
+          "geometry": {
+            "type": "TimeSwitched",
+            "castShadow": true,
+            "requireAttitude": true,
+            "sequence": [
+              {
+                "endTime": "2020-10-20T17:20:00Z",
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/minus-y.gltf"
+                }
+              },
+              {
+                "startTime": "2020-10-20T17:20:00Z",
+                "endTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/minus-y-articulated.gltf"
+                }
+              },
+              {
+                "startTime": 656506869.1824045,
+                "geometry": {
+                  "type": "Mesh",
+                  "source": "models/osiris-rex/minus-y.gltf"
+                }
+              }
+            ]
+          },
+          "label": {
+            "visible": false
+          },
+          "trajectoryPlot": {
+            "visible": false
+          },
+          "description": "Solar-wing articulation uses reconstructed NAIF CK during the 2020-10-20 TAG window (17:20–23:00 UTC). At other epochs with spacecraft attitude, the wing uses the fixed illustrative pose from NASA’s VTAD model."
+        },
+        {
+          "name": "OCAMS PolyCam",
+          "class": "instrument",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64360",
+            "center": "-64"
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -64360,
+            "target": "Bennu",
+            "range": 16,
+            "frustumColor": [
+              0.4,
+              0.78,
+              1.0
+            ],
+            "frustumOpacity": 0.26
+          },
+          "trajectoryPlot": {
+            "visible": false
+          },
+          "label": {
+            "visible": false
+          }
+        },
+        {
+          "name": "OCAMS MapCam",
+          "class": "instrument",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64361",
+            "center": "-64"
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -64361,
+            "target": "Bennu",
+            "range": 16,
+            "frustumColor": [
+              0.4,
+              0.78,
+              1.0
+            ],
+            "frustumOpacity": 0.26
+          },
+          "trajectoryPlot": {
+            "visible": false
+          },
+          "label": {
+            "visible": false
+          }
+        },
+        {
+          "name": "OCAMS SamCam",
+          "class": "instrument",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "-64362",
+            "center": "-64"
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -64362,
+            "target": "Bennu",
+            "range": 16,
+            "frustumColor": [
+              0.4,
+              0.78,
+              1.0
+            ],
+            "frustumOpacity": 0.26
+          },
+          "trajectoryPlot": {
+            "visible": false
+          },
+          "label": {
+            "visible": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sample Return Capsule",
+      "class": "spacecraft",
+      "center": "Earth",
+      "naifId": -64090,
+      "trajectoryFrame": "J2000",
+      "description": "Independent capsule orbit determination and entry, descent and landing reconstruction. Shown as a position marker because free-flight attitude and parachute state have no furnished source.",
+      "startTime": "2023-09-24T10:41:55.000Z",
+      "endTime": "2023-09-24T14:55:34.800Z",
+      "trajectory": {
+        "type": "Spice",
+        "target": "-64090",
+        "center": "399"
+      },
+      "geometry": {
+        "type": "Point"
+      },
+      "trajectoryPlot": {
+        "duration": "5h",
+        "lead": "5m",
+        "color": "#79c9e5",
+        "visible": true
+      }
+    },
+    {
+      "class": "observation",
+      "name": "OCAMS PolyCam → Bennu",
+      "startTime": "2019-03-21T19:20:00Z",
+      "endTime": "2019-03-21T19:35:00Z",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "groups": [
+          {
+            "startTime": "2019-03-21T19:23:44.953Z",
+            "endTime": "2019-03-21T19:23:46.953Z",
+            "recordId": "orx-polycam-20190321t192345s952",
+            "intendedTarget": "Bennu",
+            "exposureTime": 606468295.138612,
+            "image": {
+              "url": "observations/20190321T192345S952.jpg",
+              "productId": "20190321T192345S952_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468295.1385996,
+                "positionKm": [
+                  -2.579768222,
+                  2.674310807,
+                  0.193180332
+                ],
+                "cameraToTarget": [
+                  0.616439799185,
+                  0.290005357346,
+                  0.683551238069,
+                  -0.262023990554
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:23:45.953Z (ET 606468295.138612)"
+              },
+              "provenance": "observed",
+              "show": "campaign",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192345S952_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          },
+          {
+            "startTime": "2019-03-21T19:27:33.091Z",
+            "endTime": "2019-03-21T19:27:35.091Z",
+            "recordId": "orx-polycam-20190321t192734s090",
+            "intendedTarget": "Bennu",
+            "exposureTime": 606468523.276612,
+            "image": {
+              "url": "observations/20190321T192734S090.jpg",
+              "productId": "20190321T192734S090_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468523.2765996,
+                "positionKm": [
+                  -2.321483599,
+                  2.901971114,
+                  0.182715092
+                ],
+                "cameraToTarget": [
+                  0.604896985463,
+                  0.320940581007,
+                  0.668246691871,
+                  -0.290763029363
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:27:34.091Z (ET 606468523.276612)"
+              },
+              "provenance": "observed",
+              "show": "campaign",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192734S090_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          },
+          {
+            "startTime": "2019-03-21T19:29:28.813Z",
+            "endTime": "2019-03-21T19:29:30.813Z",
+            "recordId": "orx-polycam-20190321t192929s812",
+            "intendedTarget": "Bennu",
+            "exposureTime": 606468638.998613,
+            "image": {
+              "url": "observations/20190321T192929S812.jpg",
+              "productId": "20190321T192929S812_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  73907.059,
+                  73907.059
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "Golish et al. 2020 (SSR 216:12) Table 7a focus 16650: f 628.21 mm, 8.5 um pixels, CCD centre 511.5 (0-based); pinhole, radial distortion (<=1.2 px at corners) not modelled; detector rows in label display order (lines bottom to top)"
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 606468638.9986006,
+                "positionKm": [
+                  -2.182674892,
+                  3.00805881,
+                  0.177404701
+                ],
+                "cameraToTarget": [
+                  0.598040827471,
+                  0.336508321896,
+                  0.6603802237,
+                  -0.304970946352
+                ],
+                "derivation": "SPICE LT+S, observer ORX_OCAMS_POLYCAM aperture (-64360), instrument frame ORX_OCAMS_POLYCAM, at mid_obs 2019-03-21T19:29:29.813Z (ET 606468638.998613)"
+              },
+              "provenance": "observed",
+              "show": "campaign",
+              "credit": "NASA/Goddard/University of Arizona, OSIRIS-REx OCAMS PolyCam 20190321T192929S812_pol_iofL2pan (calibrated I/F, PDS SBN orex.ocams). Pose from NAIF orex_spice orx_sclkscet_00093.tsc, orx_v14.tf, orx_ocams_v07.ti, bennu_v17.tpc, orx_struct_polycam_v01.bc, orx_sc_rel_190318_190324_v02.bc, orx_190301_190424_190412_od125_v1.bsp, orx_struct_v04.bsp, de424.bsp."
+            }
+          }
+        ],
+        "footprintOpacity": 0,
+        "sensor": "OCAMS PolyCam",
+        "campaign": "Detailed Survey · Benben Saxum",
+        "surfaceMethod": "DSK/UNPRIORITIZED"
+      }
+    },
+    {
+      "class": "observation",
+      "name": "Nightingale Recon C · PolyCam",
+      "startTime": 636541669.56343,
+      "endTime": 636541669.56343,
+      "description": "Calibrated pre-TAG PolyCam I/F at nominal 3.8 mm/px. Local features are displaced by about 0.41–0.44 m relative to the rendered basemap. Placement at the sampler has no independent contact registration.",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "sensor": "OCAMS PolyCam",
+        "campaign": "Recon C",
+        "groups": [
+          {
+            "startTime": 636541669.56343,
+            "endTime": 636541669.56343,
+            "obsRate": 0,
+            "recordId": "orx-polycam-20200303t210640s377",
+            "intendedTarget": "Bennu",
+            "exposureTime": 636541669.56343,
+            "image": {
+              "url": "images/osiris-rex/polycam-nightingale-recon-c.webp",
+              "productId": "20200303T210640S377_pol_iofL2pan",
+              "camera": {
+                "widthPx": 1024,
+                "heightPx": 1024,
+                "focalLengthPx": [
+                  72371.76470588235,
+                  72371.76470588235
+                ],
+                "principalPointPx": [
+                  512,
+                  512
+                ],
+                "calibrationSource": "OCAMS v07 IK, focus 7650, focal length 615.16 mm and 8.5 µm pixels. Pinhole, detector rows in archive display order."
+              },
+              "acquisition": {
+                "source": "explicit",
+                "frame": "IAU_BENNU",
+                "correction": "LT+S",
+                "targetEpoch": 636541669.5634283,
+                "positionKm": [
+                  0.25057767856313,
+                  0.20129975979708473,
+                  0.3703908189406616
+                ],
+                "cameraToTarget": [
+                  0.1598097293726558,
+                  0.8962429388126663,
+                  0.2072206608741557,
+                  -0.35814667767990277
+                ],
+                "derivation": "SPICE LT+S at PDS mid_obs ET 636541669.56343 from the ORX_OCAMS_POLYCAM aperture (-64360) in Bennu v17. Original pre-TAG acquisition. Local features are displaced by approximately 0.41–0.44 m relative to the replay basemap."
+              },
+              "provenance": "observed",
+              "credit": "NASA/Goddard/University of Arizona, calibrated I/F (PDS SBN orex.ocams). Pose uses OD232 orx_200127_200324_200311_od232_v1.bsp, orx_sc_rel_200302_200308_v01.bc, orx_struct_polycam_v01.bc, orx_struct_v04.bsp, orx_v14.tf, orx_ocams_v07.ti, orx_sclkscet_00093.tsc, bennu_v17.tpc and de440s.bsp."
+            }
+          }
+        ],
+        "footprintOpacity": 0
+      }
+    },
+    {
+      "class": "observation",
+      "name": "TAG descent · MapCam",
+      "startTime": "2020-10-20T21:45:27.380Z",
+      "endTime": "2020-10-20T21:45:27.380Z",
+      "description": "Calibrated PDS product urn:nasa:pds:orex.ocams:data_calibrated:20201020t214527s409_map_iofl2pan30.fits. Viewer geometry is computed from the furnished navigation and instrument kernels.",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "sensor": "OCAMS MapCam",
+        "campaign": "TAG descent",
+        "groups": [
+          {
+            "startTime": "2020-10-20T21:45:27.380Z",
+            "endTime": "2020-10-20T21:45:27.380Z",
+            "exposureTime": "2020-10-20T21:45:27.380Z",
+            "obsRate": 0,
+            "recordId": "20201020t214527s409_map_iofl2pan30.fits",
+            "intendedTarget": "Bennu",
+            "archiveTarget": "Bennu",
+            "geometryReferences": [
+              "Bennu"
+            ],
+            "primary": true,
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/mapcam-descent.webp"
+          }
+        ],
+        "footprintColor": [
+          0.25,
+          0.65,
+          0.95
+        ],
+        "footprintOpacity": 0.45,
+        "fillInObservations": false
+      }
+    },
+    {
+      "class": "observation",
+      "name": "Nightingale before contact · SamCam",
+      "startTime": "2020-10-20T21:49:48.852Z",
+      "endTime": "2020-10-20T21:49:48.852Z",
+      "description": "Calibrated PDS product urn:nasa:pds:orex.ocams:data_calibrated:20201020t214948s882_sam_radl2pan5.fits. Viewer geometry is computed from the furnished navigation and instrument kernels.",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "sensor": "OCAMS SamCam",
+        "campaign": "Nightingale before contact",
+        "groups": [
+          {
+            "startTime": "2020-10-20T21:49:48.852Z",
+            "endTime": "2020-10-20T21:49:48.852Z",
+            "exposureTime": "2020-10-20T21:49:48.852Z",
+            "obsRate": 0,
+            "recordId": "20201020t214948s882_sam_radl2pan5.fits",
+            "intendedTarget": "Bennu",
+            "archiveTarget": "Bennu",
+            "geometryReferences": [
+              "Bennu"
+            ],
+            "primary": true,
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/samcam-before.webp"
+          }
+        ],
+        "footprintColor": [
+          0.25,
+          0.65,
+          0.95
+        ],
+        "footprintOpacity": 0.45,
+        "fillInObservations": false
+      }
+    },
+    {
+      "class": "observation",
+      "name": "Nightingale during sampling · SamCam",
+      "startTime": "2020-10-20T21:49:56.160Z",
+      "endTime": "2020-10-20T21:49:56.160Z",
+      "description": "Calibrated PDS product urn:nasa:pds:orex.ocams:data_calibrated:20201020t214956s189_sam_radl2pan5.fits. Viewer geometry is computed from the furnished navigation and instrument kernels.",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "sensor": "OCAMS SamCam",
+        "campaign": "Nightingale during sampling",
+        "groups": [
+          {
+            "startTime": "2020-10-20T21:49:56.160Z",
+            "endTime": "2020-10-20T21:49:56.160Z",
+            "exposureTime": "2020-10-20T21:49:56.160Z",
+            "obsRate": 0,
+            "recordId": "20201020t214956s189_sam_radl2pan5.fits",
+            "intendedTarget": "Bennu",
+            "archiveTarget": "Bennu",
+            "geometryReferences": [
+              "Bennu"
+            ],
+            "primary": true,
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/samcam-during.webp"
+          }
+        ],
+        "footprintColor": [
+          0.25,
+          0.65,
+          0.95
+        ],
+        "footprintOpacity": 0.45,
+        "fillInObservations": false
+      }
+    },
+    {
+      "class": "observation",
+      "name": "Post-TAG flyover · PolyCam",
+      "startTime": "2021-04-07T06:21:14.948Z",
+      "endTime": "2021-04-07T06:21:14.948Z",
+      "description": "Calibrated PDS product urn:nasa:pds:orex.ocams:data_calibrated:20210407t062114s948_pol_iofl2pan.fits. Viewer geometry is computed from the furnished navigation and instrument kernels.",
+      "center": "Bennu",
+      "trajectoryFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "bodyFrame": {
+        "type": "BodyFixed",
+        "body": "Bennu"
+      },
+      "label": {
+        "visible": false
+      },
+      "geometry": {
+        "type": "Observations",
+        "sensor": "OCAMS PolyCam",
+        "campaign": "Post-TAG flyover",
+        "groups": [
+          {
+            "startTime": "2021-04-07T06:21:14.948Z",
+            "endTime": "2021-04-07T06:21:14.948Z",
+            "exposureTime": "2021-04-07T06:21:14.948Z",
+            "obsRate": 0,
+            "recordId": "20210407t062114s948_pol_iofl2pan.fits",
+            "intendedTarget": "Bennu",
+            "archiveTarget": "Bennu",
+            "geometryReferences": [
+              "Bennu"
+            ],
+            "primary": true,
+            "shutterEnabled": true,
+            "previewImage": "images/osiris-rex/polycam-april-revisit.webp"
+          }
+        ],
+        "footprintColor": [
+          0.25,
+          0.65,
+          0.95
+        ],
+        "footprintOpacity": 0.45,
+        "fillInObservations": false
+      }
+    },
+    {
+      "name": "Nightingale",
+      "class": "other",
+      "center": "Bennu",
+      "trajectoryFrame": "IAU_BENNU",
+      "description": "Regional center from Burke et al. (2021), Table 2. The locator is raised 1 m above the OLA v20 radial intersection.",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0.092031667,
+          0.0834492199,
+          0.1828705442
+        ]
+      },
+      "geometry": {
+        "type": "Point"
+      },
+      "label": {
+        "color": [
+          0.94,
+          0.72,
+          0.42
+        ]
+      },
+      "trajectoryPlot": {
+        "visible": false
+      }
+    },
+    {
+      "name": "Osprey",
+      "class": "other",
+      "center": "Bennu",
+      "trajectoryFrame": "IAU_BENNU",
+      "description": "Regional center from Burke et al. (2021), Table 2. The locator is raised 1 m above the OLA v20 radial intersection.",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0.006321713,
+          0.2550234588,
+          0.0520865408
+        ]
+      },
+      "geometry": {
+        "type": "Point"
+      },
+      "label": {
+        "color": [
+          0.94,
+          0.72,
+          0.42
+        ]
+      },
+      "trajectoryPlot": {
+        "visible": false
+      }
+    },
+    {
+      "name": "Kingfisher",
+      "class": "other",
+      "center": "Bennu",
+      "trajectoryFrame": "IAU_BENNU",
+      "description": "Regional center from Burke et al. (2021), Table 2. The locator is raised 1 m above the OLA v20 radial intersection.",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0.1438919434,
+          0.2092858154,
+          0.0516264952
+        ]
+      },
+      "geometry": {
+        "type": "Point"
+      },
+      "label": {
+        "color": [
+          0.94,
+          0.72,
+          0.42
+        ]
+      },
+      "trajectoryPlot": {
+        "visible": false
+      }
+    },
+    {
+      "name": "Sandpiper",
+      "class": "other",
+      "center": "Bennu",
+      "trajectoryFrame": "IAU_BENNU",
+      "description": "Regional center from Burke et al. (2021), Table 2. The locator is raised 1 m above the OLA v20 radial intersection.",
+      "trajectory": {
+        "type": "FixedPoint",
+        "position": [
+          0.1214157081,
+          -0.0971332329,
+          -0.1666242354
+        ]
+      },
+      "geometry": {
+        "type": "Point"
+      },
+      "label": {
+        "color": [
+          0.94,
+          0.72,
+          0.42
+        ]
+      },
+      "trajectoryPlot": {
+        "visible": false
+      }
+    }
+  ],
+  "activities": [
+    {
+      "version": 1,
+      "id": "osiris-rex:launch",
+      "vehicle": "OSIRIS-REx",
+      "body": "Earth",
+      "mission": "OSIRIS-REx",
+      "name": "Launch",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2016-09-08T23:05:00Z",
+      "end": "2016-09-08T23:05:00Z",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/osiris-rex/in-depth/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "The launch epoch marks the reported liftoff. The first archived position in this replay is on the following UTC day."
+      },
+      "references": {
+        "viewpoint": "Launch"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:outbound",
+      "vehicle": "OSIRIS-REx",
+      "body": "Earth",
+      "mission": "OSIRIS-REx",
+      "name": "First archived outbound state",
+      "kind": "flight",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2016-09-09T07:10:00Z",
+      "end": "2016-09-09T07:10:00Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "A viewpoint within the archived outbound orbit and attitude window."
+      },
+      "references": {
+        "viewpoint": "First archived outbound state"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:earth-assist",
+      "vehicle": "OSIRIS-REx",
+      "body": "Earth",
+      "mission": "OSIRIS-REx",
+      "name": "Earth gravity assist",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2017-09-22T16:52:00Z",
+      "end": "2017-09-22T16:52:00Z",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/osiris-rex/in-depth/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Viewpoint near the reported close approach."
+      },
+      "references": {
+        "viewpoint": "Earth gravity assist"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:arrival",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "Bennu rendezvous",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2018-12-03T17:00:00Z",
+      "end": "2018-12-03T17:00:00Z",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/osiris-rex/in-depth/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Approximate arrival epoch. The spacecraft was about 19 km from Bennu."
+      },
+      "references": {
+        "viewpoint": "Bennu rendezvous"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:mapping",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "Detailed Survey · mapping pass",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2019-03-01T12:00:00Z",
+      "end": "2019-03-01T12:00:00Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Representative epoch during Detailed Survey, rather than a maneuver timestamp."
+      },
+      "references": {
+        "viewpoint": "Detailed Survey · mapping pass"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:candidates",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "Orbital B · four candidate sites",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2019-08-12T12:00:00Z",
+      "end": "2019-08-12T12:00:00Z",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/osiris-rex/in-depth/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Representative Orbital B epoch near the August candidate-site announcement."
+      },
+      "references": {
+        "viewpoint": "Orbital B · four candidate sites"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:selection",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "Nightingale selected",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2019-12-12T12:00:00Z",
+      "end": "2019-12-12T12:00:00Z",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/osiris-rex/in-depth/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Calendar date of the primary and backup site announcement. Time of day is a viewpoint epoch."
+      },
+      "references": {
+        "viewpoint": "Nightingale selected"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:recon",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "Nightingale Recon C",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2020-03-03T20:45:00Z",
+      "end": "2020-03-03T20:45:00Z",
+      "provenance": {
+        "source": "https://osiris-rex.lpl.arizona.edu/nightingale-recon-c-mosaic-reduced-size/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Recon C calendar date. This viewpoint is a representative epoch, not an exposure timestamp."
+      },
+      "references": {
+        "viewpoint": "Nightingale Recon C"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:orbit-departure",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "TAG · leave orbit",
+      "kind": "descent",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2020-10-20T17:29:22.990Z",
+      "end": "2020-10-20T17:29:22.990Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "observed",
+        "timing": "exact",
+        "limitations": "T1D from OD294 maneuver notes."
+      },
+      "references": {
+        "viewpoint": "TAG · leave orbit"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:checkpoint",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "TAG · Checkpoint",
+      "kind": "descent",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2020-10-20T21:28:20.416Z",
+      "end": "2020-10-20T21:28:20.416Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "observed",
+        "timing": "exact",
+        "limitations": "UTC start of CP-X, the first of three Checkpoint burns, in OD294."
+      },
+      "references": {
+        "viewpoint": "TAG · Checkpoint"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:matchpoint",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "TAG · Matchpoint",
+      "kind": "descent",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2020-10-20T21:39:25.793Z",
+      "end": "2020-10-20T21:39:25.793Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "observed",
+        "timing": "exact",
+        "limitations": "UTC start of MP-Z, the first of three Matchpoint burns, in OD294."
+      },
+      "references": {
+        "viewpoint": "TAG · Matchpoint"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:contact",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "TAG · Contact at Nightingale",
+      "kind": "other",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2020-10-20T21:49:49.421Z",
+      "end": "2020-10-20T21:49:49.421Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "observed",
+        "timing": "exact",
+        "limitations": "GNC time of touch in the OD294 source. The spacecraft state is referenced to its center of mass. Mesh clearance cannot establish contact."
+      },
+      "references": {
+        "viewpoint": "TAG · Contact at Nightingale"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:backaway",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "TAG · Back-away",
+      "kind": "flight",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2020-10-20T21:50:10Z",
+      "end": "2020-10-20T21:50:10Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Early reconstructed retreat after back-away. The viewpoint is not a burn timestamp."
+      },
+      "references": {
+        "viewpoint": "TAG · Back-away"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:revisit",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "Post-TAG Nightingale flyover",
+      "kind": "phase",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2021-04-07T06:21:14.948Z",
+      "end": "2021-04-07T06:21:14.948Z",
+      "provenance": {
+        "source": "https://sbnarchive.psi.edu/pds4/orex/orex.ocams/data_calibrated/sample_collection/20210407T062114S948_pol_iofL2pan.xml",
+        "version": "OCAMS Level 2 PDS4",
+        "authority": "observed",
+        "timing": "exact",
+        "limitations": "UTC from the calibrated PolyCam exposure label. This is one exposure during the final science flyover."
+      },
+      "references": {
+        "viewpoint": "Post-TAG Nightingale flyover"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:depart",
+      "vehicle": "OSIRIS-REx",
+      "body": "Bennu",
+      "mission": "OSIRIS-REx",
+      "name": "Depart Bennu",
+      "kind": "flight",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2021-05-10T20:23:00Z",
+      "end": "2021-05-10T20:23:00Z",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/osiris-rex/in-depth/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "Approximate Earth Return Cruise departure burn epoch."
+      },
+      "references": {
+        "viewpoint": "Depart Bennu"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:release",
+      "vehicle": "Sample Return Capsule",
+      "body": "Earth",
+      "mission": "OSIRIS-REx",
+      "name": "Capsule separation",
+      "kind": "other",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2023-09-24T10:41:55.000Z",
+      "end": "2023-09-24T10:41:55.000Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "observed",
+        "timing": "exact",
+        "limitations": "First epoch of independent capsule orbit determination in the return SPK."
+      },
+      "references": {
+        "viewpoint": "Capsule separation"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:entry",
+      "vehicle": "Sample Return Capsule",
+      "body": "Earth",
+      "mission": "OSIRIS-REx",
+      "name": "Capsule atmospheric entry",
+      "kind": "descent",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2023-09-24T14:41:55.072Z",
+      "end": "2023-09-24T14:41:55.072Z",
+      "provenance": {
+        "source": "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/",
+        "version": "NAIF OREX PDS4 v013",
+        "authority": "observed",
+        "timing": "exact",
+        "limitations": "Entry interface in the orbit determination product. The EDL reconstruction overlaps this state."
+      },
+      "references": {
+        "viewpoint": "Capsule atmospheric entry"
+      }
+    },
+    {
+      "version": 1,
+      "id": "osiris-rex:landing",
+      "vehicle": "Sample Return Capsule",
+      "body": "Earth",
+      "mission": "OSIRIS-REx",
+      "name": "Capsule landing in Utah",
+      "kind": "landing",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2023-09-24T14:52:00Z",
+      "end": "2023-09-24T14:52:00Z",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/osiris-rex/in-depth/",
+        "version": "NASA mission history",
+        "authority": "estimated",
+        "timing": "estimated",
+        "limitations": "NASA reports the touchdown to the minute. The EDL kernel continues beyond touchdown."
+      },
+      "references": {
+        "viewpoint": "Capsule landing in Utah"
+      }
+    }
+  ]
+}

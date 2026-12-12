@@ -34,6 +34,8 @@ export interface ObservationGroup {
   readonly obsRate: number;
   /** Source identifier for a recorded exposure, shared by its coverage targets. */
   readonly recordId?: string;
+  /** Catalog-relative or absolute browse image for this recorded exposure. */
+  readonly previewImage?: string;
   readonly exposureEt?: number;
   readonly intendedTarget?: string | null;
   readonly archiveTarget?: string;
@@ -91,10 +93,11 @@ export interface ObservationImageProduct {
   /** Short credit or license line for the pixels. */
   readonly credit?: string;
   /**
-   * Project it when the scene loads, with this time display: `observation` (inside the record's
-   * window) or `always` (at any simulation time). Absent: listed, projected only on request.
+   * Project it when the scene loads. `observation` follows this exposure, `campaign` spans
+   * the exposure windows of this observation item, and `always` ignores simulation time.
+   * If omitted, list the product and project it on request.
    */
-  readonly show?: 'observation' | 'always';
+  readonly show?: 'observation' | 'campaign' | 'always';
 }
 
 /** How the observed area is known. */
@@ -256,6 +259,7 @@ function parseGroups(
     return {
       startEt, endEt, obsRate, exposureEt,
       ...(typeof o.recordId === 'string' && o.recordId ? { recordId: o.recordId } : {}),
+      ...(typeof o.previewImage === 'string' && o.previewImage ? { previewImage: o.previewImage } : {}),
       ...(typeof o.intendedTarget === 'string' || o.intendedTarget === null ? { intendedTarget: o.intendedTarget } : {}),
       ...(typeof o.archiveTarget === 'string' ? { archiveTarget: o.archiveTarget } : {}),
       ...(Array.isArray(geometryReferences) && geometryReferences.every(v => typeof v === 'string') ? { geometryReferences } : {}),
@@ -313,10 +317,12 @@ function parseImageProduct(raw: unknown, at: string, parseTime: ParseTime): Obse
   if (o.provenance !== undefined && o.provenance !== 'observed' && o.provenance !== 'planned' && o.provenance !== 'simulated') {
     throw new ObservationError(`${at}.provenance must be observed, planned or simulated`);
   }
-  if (o.show !== undefined && o.show !== 'observation' && o.show !== 'always') throw new ObservationError(`${at}.show must be observation or always`);
+  if (o.show !== undefined && o.show !== 'observation' && o.show !== 'campaign' && o.show !== 'always') {
+    throw new ObservationError(`${at}.show must be observation, campaign or always`);
+  }
   return {
     url: o.url,
-    ...(o.show ? { show: o.show as 'observation' | 'always' } : {}),
+    ...(o.show ? { show: o.show as ObservationImageProduct['show'] } : {}),
     ...(typeof o.productId === 'string' ? { productId: o.productId } : {}),
     camera: { widthPx: c.widthPx as number, heightPx: c.heightPx as number, focalLengthPx: [c.focalLengthPx[0], c.focalLengthPx[1]],
       principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]], calibrationSource: c.calibrationSource },

@@ -36,6 +36,7 @@ apps/viewer/test-catalogs/kernels/msl/mar099s.bsp
 apps/viewer/test-catalogs/kernels/psyche/
 apps/viewer/test-catalogs/kernels/voyager/
 apps/viewer/test-catalogs/kernels/rosetta/
+apps/viewer/test-catalogs/kernels/osiris-rex/
 apps/viewer/test-catalogs/kernels/near-earth-surfaces/
 # Archive downloads the Rosetta set is rebuilt from — scripts/fetch-rosetta-kernels.sh
 .cache/

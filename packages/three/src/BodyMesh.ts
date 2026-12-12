@@ -45,7 +45,7 @@ import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
 import { DskBaseMap, injectDskBaseMap, type DskBaseMapDetails } from './DskBaseMap.js';
-import { DskVisualTiles, type DskVisualTilesConfig } from './DskVisualTiles.js';
+import { DskVisualTiles, type DskView, type DskVisualTilesConfig } from './DskVisualTiles.js';
 import { IrregularSurfaceQuery, type IrregularQueryResult } from './surface/IrregularSurfaceQuery.js';
 import { IrregularTileAssets } from './surface/IrregularTileAssets.js';
 import { IrregularSolarShadow, type IrregularShadowCaster } from './IrregularSolarShadow.js';
@@ -166,7 +166,7 @@ export class BodyMesh extends THREE.Object3D {
   private dskRequest: AbortController | null = null;
   private dskRetry: { attempts: number; failedAt: number | null } | null = null;
   private dskOutsideSince: number | null = null;
-  private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number } | null = null;
+  private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number; radiusKm: number } | null = null;
   private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
   private lightingMode: LightingMode = 'natural';
@@ -199,6 +199,7 @@ export class BodyMesh extends THREE.Object3D {
    * model frozen in its last orientation.
    */
   attitudeAvailable = true;
+  attitudeUnavailableReason: 'coverage' | 'pending' | 'unavailable' | 'error' | null = null;
   /** Shared uniform values — patched into every compiled shader by reference */
   private readonly shadowUniforms: ShadowUniforms = makeShadowUniforms();
   /** Ring-on-body shadow uniforms — only used when this body has rings. */
@@ -247,7 +248,18 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   get hasModel(): boolean { return this.modelContainer !== null; }
+  private _modelOpacity = 1;
+  get modelOpacity(): number { return this._modelOpacity; }
   get isModelVisible(): boolean { return this.modelContainer?.visible ?? false; }
+
+  /** Visible art meshes that opted into physical shadow casting. */
+  visitModelShadowCasters(visit: (mesh: THREE.Mesh) => void): void {
+    if (!this.visible || !this.attitudeAvailable || !this.isModelVisible || this.modelOpacity <= 0) return;
+    this.modelContainer!.updateWorldMatrix(true, true);
+    this.modelContainer!.traverseVisible(object => {
+      if (isMesh(object) && object.castShadow && !object.userData.dskSurface) visit(object);
+    });
+  }
   get visibleDskProxy(): THREE.Object3D | null {
     return this.visible && this.dskProxy?.visible ? this.dskProxy : null;
   }
@@ -283,6 +295,12 @@ export class BodyMesh extends THREE.Object3D {
     caster.far = distance * (1 - 1e-7);
     caster.firstHitOnly = true;
     return caster.intersectObjects(meshes, false).length > 0;
+  }
+
+  get dskPhysicalMetadata(): PhysicalSurfaceMetadata | null {
+    const source = this.body.geometryData?.source;
+    return this.body.geometryType === 'Dsk' && typeof source === 'string'
+      ? this.dskPhysical?.metadata ?? this.dskMetadata(source) : null;
   }
 
   /** The pinned source plates in Cartesian body-fixed kilometres. */
@@ -351,6 +369,7 @@ export class BodyMesh extends THREE.Object3D {
 
   /** Set model opacity (0-1) for fade-in effect */
   setModelOpacity(opacity: number): void {
+    this._modelOpacity = opacity;
     if (!this.modelContainer) return;
     this.modelContainer.traverse((child) => {
       if (isMesh(child) && child.material) {
@@ -705,7 +724,7 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   get dskNavigationLimitKm(): number {
-    return Math.max(this.displayRadius, (this.dskTileConfig?.outerRadiusMeters ?? 0) / 1000) + 0.002;
+    return Math.max(this.displayRadius, this.dskPhysical?.radiusKm ?? 0, (this.dskTileConfig?.outerRadiusMeters ?? 0) / 1000) + 0.002;
   }
 
   /** Interactive eye-height floor, independent of source-qualified DSK queries. */
@@ -763,8 +782,12 @@ export class BodyMesh extends THREE.Object3D {
     return hit ? Math.abs(hit.distance / this.scaleFactor - physicalDistanceKm) : null;
   }
 
-  updateDskRefinement(camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, inView: boolean, projectedRadius: number,
-    sunPosition?: THREE.Vector3, cameraTarget?: THREE.Vector3, universe?: Universe): void {
+  updateDskDisplay(camera: THREE.Camera): void {
+    this.dskTiles?.updateDisplayCenter(this.position, camera);
+  }
+
+  updateDskRefinement(views: readonly DskView[], camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, projectedRadius: number,
+    sunPosition?: THREE.Vector3, universe?: Universe, models?: Iterable<BodyMesh>): void {
     const config = this.dskTileConfig;
     const object = this.modelContainer;
     const shadow = this.dskSolarShadow;
@@ -773,15 +796,16 @@ export class BodyMesh extends THREE.Object3D {
       .applyQuaternion(this.bodyToWorldQuaternion(this.dskSunRotation).invert()).normalize() : null;
     shadow?.setSun(sun ?? this.dskSun.set(0, 0, 0), this.lightingMode === 'natural');
     if (!config) {
-      if (shadow && sun && inView && projectedRadius >= 12 && shadowMode !== 'off') {
+      if (shadow && sun && views.length && projectedRadius >= 12 && shadowMode !== 'off') {
         shadow.update(renderer, sun, this.staticDskCasters, shadowMode);
+        this.updateDskModelShadows(renderer, shadow, sun, models);
       } else shadow?.suspend();
       if (this.dskProxy && !object) this.showDskFallback(true);
       return;
     }
     const material = this.dskDisplayMaterial;
     const threshold = this.basemapProvider ? 12 : this.dskTiles ? 18 : 24;
-    if (inView && projectedRadius >= threshold) {
+    if (views.length && projectedRadius >= threshold) {
       if (!this.dskTiles) {
         this.dskTiles = new DskVisualTiles(config, this.displayRadius, this.body.name,
           id => this.dskImagery.get(id), this.dskBaseMap, this.dskSolarShadow, !!this.basemapProvider, this.dskTileAssets);
@@ -793,8 +817,9 @@ export class BodyMesh extends THREE.Object3D {
       this.bodyToWorldQuaternion(tiles.quaternion);
       tiles.scale.setScalar(this.scaleFactor * 0.001);
       tiles.updateWorldMatrix(true, true);
-      tiles.visible = this.dskTiles.update(camera, renderer, this.displayRadius * this.scaleFactor,
-        shadowMode === 'off' ? null : sun, shadowMode, cameraTarget);
+      tiles.visible = this.dskTiles.update(views, renderer, this.displayRadius * this.scaleFactor,
+        shadowMode === 'off' ? null : sun, shadowMode);
+      this.updateDskDisplay(camera);
       if (sun && shadow && shadowMode !== 'off') {
         const et = this.lastEt;
         shadow.update(renderer, sun, this.dskTiles.shadowCasters,
@@ -814,6 +839,7 @@ export class BodyMesh extends THREE.Object3D {
               }
             },
           } : undefined);
+        this.updateDskModelShadows(renderer, shadow, sun, models);
       } else shadow?.release();
       if (!object) this.showDskFallback(!tiles.visible);
       if (material) material.visible = !tiles.visible;
@@ -827,6 +853,27 @@ export class BodyMesh extends THREE.Object3D {
         this.dskTiles?.updateDisplayCenter(this.position, camera);
       }
     }
+  }
+
+  private updateDskModelShadows(renderer: THREE.WebGLRenderer, shadow: IrregularSolarShadow,
+    sun: THREE.Vector3, models?: Iterable<BodyMesh>): void {
+    const casters: IrregularShadowCaster[] = [];
+    const meters = 1000 / this.scaleFactor;
+    const radius = (this.dskTileConfig?.outerRadiusMeters ?? this.displayRadius * 1000);
+    const limit = (radius + 100) / meters;
+    const toBody = new THREE.Matrix4().makeRotationFromQuaternion(this.bodyToWorldQuaternion(new THREE.Quaternion()).invert());
+    toBody.scale(new THREE.Vector3().setScalar(meters));
+    const offset = new THREE.Vector3();
+    for (const body of models ?? []) {
+      if (body === this || body.displayRadius * 1000 > 25 || body.position.distanceToSquared(this.position) > limit * limit) continue;
+      body.visitModelShadowCasters(mesh => {
+        if (casters.length >= 96) return;
+        const meshToBody = mesh.matrixWorld.clone();
+        meshToBody.setPosition(offset.setFromMatrixPosition(meshToBody).sub(this.position)).premultiply(toBody);
+        casters.push({ geometry: mesh.geometry, meshToBody });
+      });
+    }
+    shadow.updateModels(renderer, sun, casters);
   }
 
   private updateDskImagery(): void {
@@ -917,8 +964,9 @@ export class BodyMesh extends THREE.Object3D {
       this.dskSolarShadow = new IrregularSolarShadow(outer, interior, true);
     }
     this.installModel(object, deferredSignal ? this.scaleFactor : scaleFactor, true);
+    const bounds = mesh.geometry.boundingSphere!;
     this.dskPhysical = {
-      tree, deviationKm: mesh.userData.dskRoundingKm,
+      tree, radiusKm: bounds.radius + bounds.center.length() + mesh.userData.dskRoundingKm, deviationKm: mesh.userData.dskRoundingKm,
       metadata: { ...this.dskMetadata(sourcePath ?? url), coverage: 'complete-product' },
     };
     const baseMap = this.dskBaseMap;
@@ -1478,6 +1526,9 @@ export class BodyMesh extends THREE.Object3D {
     try {
       const q = this.body.rotationAt(et);
       const rotation = this.body.rotation;
+      if (!q && this.body.geometryData?.requireAttitude === true) {
+        throw new Error('No rotation model is available for this geometry');
+      }
       if (q && rotation) {
         const target = this.modelContainer ?? this.mesh;
         // Compose the body→world orientation in core so position (Universe)
@@ -1500,12 +1551,18 @@ export class BodyMesh extends THREE.Object3D {
       this._rotationFailed = false;
       if (!this.attitudeAvailable && this.axesHelper) this.axesHelper.visible = this.axesVisible;
       this.attitudeAvailable = true;
+      this.attitudeUnavailableReason = null;
     } catch (err) {
-      if (err instanceof StateUnavailableError) {
-        // Known absence, with its reason on the model: no warning, no held attitude.
+      const reason = err instanceof StateUnavailableError ? err.availability.reason : 'error';
+      const expected = err instanceof StateUnavailableError && reason !== 'error';
+      if (err instanceof StateUnavailableError || this.body.geometryData?.requireAttitude === true) {
+        // Keep the position marker while the model's attitude is unavailable.
         this.attitudeAvailable = false;
+        this.attitudeUnavailableReason =
+          reason === 'gap' || reason === 'before-coverage' || reason === 'after-coverage' ? 'coverage'
+            : reason === 'pending' ? 'pending' : expected ? 'unavailable' : 'error';
         if (this.axesHelper) this.axesHelper.visible = false;
-        return;
+        if (expected) return;
       }
       // Explicit lunar orientation cannot use a stale or identity attitude.
       if (this.body.rotation?.bodyFixedFrame?.startsWith('MOON_')) this.visible = false;
