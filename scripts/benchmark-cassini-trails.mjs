@@ -61,10 +61,12 @@ try {
     };
     try {
       if (overrideDays) await measure('paused override', async () => {
-        const { setTrajectoryDurations } = await import('/src/lib/loader.ts');
         api.select('Cassini');
         renderer.setTrajectoryOverviewVisible('Cassini', false);
-        setTrajectoryDurations('Cassini', { past: overrideDays * 86400, future: overrideDays * 86400 });
+        const seconds = overrideDays * 86400;
+        renderer.setTrajectoryDurations('Cassini', { past: seconds, future: seconds });
+        stream.setTrailOverride([seconds, seconds]);
+        if (!renderer.trajectoryDurations('Cassini')?.overridden) throw new Error('Trajectory override was not applied');
         await wait(12_000);
       });
       for (const sign of [1, -1]) await measure(sign > 0 ? 'forward' : 'reverse', async () => {
