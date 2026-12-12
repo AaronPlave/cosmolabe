@@ -71,11 +71,7 @@ export class StreamedAnalysisPlan {
     return { key: kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)), window, attitude };
   }
 
-  /** Absolute URLs for a scope's kernels, for the worker to fetch. */
-  urlsFor(scope: StreamedScope): string[] {
-    return this.kernelsFor(scope.window, scope.attitude).map((k) => new URL(k.url, this.manifestUrl).href);
-  }
-
+  /** Canonical worker sources, including the manifest's decoded identity checks. */
   sourcesFor(scope: StreamedScope): KernelSource[] {
     return this.kernelsFor(scope.window, scope.attitude).map(({ name, url, bytes, sha256 }) => ({
       name, url: new URL(url, this.manifestUrl).href, bytes, sha256,

@@ -5,6 +5,8 @@ import path from 'path';
 import { createReadStream, readFileSync, existsSync, cpSync, readdirSync, statSync, mkdirSync, writeFileSync, renameSync } from 'fs';
 import { gunzipSync, gzipSync } from 'zlib';
 import { createHash } from 'crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Stats } from 'node:fs';
 import { loadDatasets, remotePrefix } from '../../scripts/data-hosting/lib/datasets.mjs';
 import { createDevCatalogResolver } from '../../scripts/data-hosting/lib/dev-catalogs.mjs';
 import { createDevAssetFallback } from '../../scripts/data-hosting/lib/dev-assets.mjs';
@@ -57,6 +59,23 @@ const fusedTerrainPlugin = {
   },
 };
 
+/** Revalidate local kernel files on a normal reload without resending their bodies. */
+function sendKernelFile(req: IncomingMessage, res: ServerResponse, file: string, stat: Stats, type: string, cache: string): void {
+  const tag = `W/"${stat.size}-${stat.mtimeMs}-${stat.ctimeMs}"`;
+  res.setHeader('ETag', tag);
+  res.setHeader('Cache-Control', cache);
+  const validators = req.headers['if-none-match']?.split(',').map((value) => value.trim());
+  if ((req.method === 'GET' || req.method === 'HEAD') && (validators?.includes(tag) || validators?.includes('*'))) {
+    res.statusCode = 304;
+    res.end();
+    return;
+  }
+  res.setHeader('Content-Type', type);
+  res.setHeader('Content-Length', String(stat.size));
+  if (req.method === 'HEAD') res.end();
+  else createReadStream(file).pipe(res);
+}
+
 // NAIF's archive sends no CORS headers, so a streamed catalog (#440) fetches
 // archive kernels same-origin through here. Files are kept on disk under
 // .naif-cache/ (gitignored): a kernel is downloaded from NAIF once per machine,
@@ -102,11 +121,7 @@ const naifProxyPlugin = {
       }
       try {
         const file = await download(rel);
-        res.setHeader('Content-Type', 'application/octet-stream');
-        res.setHeader('Content-Length', String(statSync(file).size));
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        if (req.method === 'HEAD') return res.end();
-        createReadStream(file).pipe(res);
+        sendKernelFile(req, res, file, statSync(file), 'application/octet-stream', 'public, max-age=31536000, immutable');
       } catch (err: any) {
         res.statusCode = err?.status === 404 ? 404 : 502;
         res.end(String(err?.message ?? err));
@@ -175,11 +190,7 @@ const naifProxyPlugin = {
       }
       try {
         const file = await prepare(rel);
-        res.setHeader('Content-Type', 'application/gzip');
-        res.setHeader('Content-Length', String(statSync(file).size));
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        if (req.method === 'HEAD') return res.end();
-        createReadStream(file).pipe(res);
+        sendKernelFile(req, res, file, statSync(file), 'application/gzip', 'public, max-age=31536000, immutable');
       } catch (err: any) {
         res.statusCode = err?.status === 404 ? 404 : 502;
         res.end(String(err?.message ?? err));
@@ -284,7 +295,12 @@ const testCatalogsPlugin = {
         }
         return;
       }
-      res.setHeader('Content-Type', contentTypes[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream');
+      const contentType = contentTypes[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+      if (relative.startsWith('kernels/')) {
+        sendKernelFile(req, res, filePath, stat, contentType, 'no-cache');
+        return;
+      }
+      res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', String(stat.size));
       res.setHeader('Cache-Control', 'no-cache');
       if (req.method === 'HEAD') {

@@ -33,6 +33,7 @@
  *
  * Usage: node scripts/build-cassini-mission-manifest.mjs [--out path]
  */
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -271,6 +272,7 @@ async function main() {
   const firstSpk = entries.findIndex((e) => e.kind === 'SPK');
   entries.splice(firstSpk, 0, {
     name: 'de440s.bsp', url: 'kernels/de440s.bsp', kind: 'SPK', bytes: deBytes.length, firstYear: 1997,
+    sha256: createHash('sha256').update(deBytes).digest('hex'),
     coverage: [[-4.734072e9, 4.735368e9]], note: 'stands in for 180927AP_RE_90165_18018.bsp',
   });
 

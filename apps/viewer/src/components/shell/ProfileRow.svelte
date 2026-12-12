@@ -32,9 +32,8 @@
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
   import { onDestroy } from 'svelte';
-  import { CompositeTrajectory, SpiceTrajectory } from '@cosmolabe/core';
   import { getStreamedProfileSampler } from '../../lib/loader';
-  import { spiceNameForBody } from '../../lib/event-finder.svelte';
+  import { streamedSpiceName } from '../../lib/event-finder.svelte';
   import type { StreamedSeries } from '../../lib/streamed-profiles';
   import { Eye, EyeOff, ChevronsUpDown, ChevronsDownUp, Trash2 } from 'lucide-svelte';
   import PlotCursor from './PlotCursor.svelte';
@@ -105,16 +104,7 @@
     void vs.kernelBuffer;
     if (!bodies || !getStreamedProfileSampler()) return null;
     const universe = getRenderer()?.getContext().universe;
-    const toSpice = (name: string): string | null => {
-      const body = universe?.getBody(name);
-      if (body?.trajectory instanceof SpiceTrajectory ||
-          body?.trajectory instanceof CompositeTrajectory &&
-            body.trajectory.arcs.every((arc) => arc.trajectory instanceof SpiceTrajectory) ||
-          body?.name === 'Sun' && body.classification === 'star') {
-        return spiceNameForBody(body, name);
-      }
-      return null;
-    };
+    const toSpice = (name: string) => streamedSpiceName(universe?.getBody(name));
     const observer = toSpice(bodies.observer);
     const target = toSpice(bodies.target);
     const illuminator = bodies.illuminator ? toSpice(bodies.illuminator) : 'SUN';

@@ -150,7 +150,7 @@
       {#if note}
         <p class="hint warn">{note}</p>
       {:else if streamedLimit != null && info.durations}
-        <p class="hint">Streamed: SPICE kernels for up to {human(streamedLimit)} each way are kept for the line.</p>
+        <p class="hint">Streamed detail can extend up to {human(streamedLimit)} each way.</p>
       {/if}
     </div>
   </div>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
 import type { GeometrySearch } from '@cosmolabe/three';
 import { KERNEL_MANIFEST_SCHEMA, parseKernelManifest, type ManifestKernel } from './kernel-residency';
@@ -31,7 +31,10 @@ describe('StreamedAnalysisPlan', () => {
     expect(plan.kernelsFor({ start: 150 * DAY, end: 160 * DAY }, true).map((k) => k.name)).toEqual(['naif.tls', 's1.bsp', 'a.bc']);
     // The pad reaches across a coverage edge.
     expect(plan.kernelsFor({ start: 199.5 * DAY, end: 199.6 * DAY }).map((k) => k.name)).toEqual(['naif.tls', 's1.bsp', 's2.bsp']);
-    expect(plan.urlsFor(plan.scope({ start: 150 * DAY, end: 160 * DAY }))).toEqual(['http://x/naif.tls', 'http://x/s1.bsp']);
+    expect(plan.sourcesFor(plan.scope({ start: 150 * DAY, end: 160 * DAY }))).toMatchObject([
+      { name: 'naif.tls', url: 'http://x/naif.tls', bytes: 1 },
+      { name: 's1.bsp', url: 'http://x/s1.bsp', bytes: 100 * MB },
+    ]);
   });
 
   it('splits a window whose working set exceeds the budget into chunks that each fit', () => {
@@ -140,6 +143,14 @@ describe('chunkedProvider', () => {
     await expect(run.provider.gfsep('A', 'POINT', '', 'B', 'POINT', '', 'NONE', 'C', 'ABSMAX', 0, 0, 900, [window])).rejects.toBeInstanceOf(ChunkedSearchUnsupported);
   });
 
+  it('refuses an attitude-dependent search before opening a position-only scope', async () => {
+    const scopes: StreamedScope[] = [];
+    const run = chunkedProvider(plan, fakeSearch(distance, scopes), window);
+    await expect(run.provider.gfposc('A', 'CASSINI_SC_COORD', 'NONE', 'B', 'RECTANGULAR', 'X',
+      'LOCMIN', 0, 0, 900, [window])).rejects.toBeInstanceOf(ChunkedSearchUnsupported);
+    expect(scopes).toHaveLength(0);
+  });
+
   it('reports each local minimum once, including the brief flyby', async () => {
     const run = chunkedProvider(plan, fakeSearch(distance, []), window);
     const mins = await run.provider.gfdist('A', 'NONE', 'B', 'LOCMIN', 0, 0, 900, [window]);
@@ -209,6 +220,32 @@ describe('StreamedProfileSampler', () => {
     expect(done.ets.at(-1)).toBe(window.end);
     expect(done.pending.some(Boolean)).toBe(false);
     expect(done.values.every((v) => v === 4000)).toBe(true);
+  });
+
+  it('reports a failed load separately from coverage gaps and permits a retry', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      let fail = true;
+      const s = sampler(() => {
+        if (fail) throw new Error('Kernel download failed');
+        return 4000;
+      }, []);
+      const window = { start: 12 * DAY, end: 12 * DAY + 12 };
+      s.series('p', 'range', bodies, window, 10);
+      await settle();
+      const failed = s.series('p', 'range', bodies, window, 10);
+      expect(failed.failed).toBe(true);
+      expect(failed.pending.some(Boolean)).toBe(false);
+      fail = false;
+      s.retry();
+      s.series('p', 'range', bodies, window, 10);
+      await settle();
+      const recovered = s.series('p', 'range', bodies, window, 10);
+      expect(recovered.failed).toBe(false);
+      expect(recovered.values.every((v) => v === 4000)).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('refines around a distance minimum so a brief flyby is drawn at its depth on a wide view', async () => {

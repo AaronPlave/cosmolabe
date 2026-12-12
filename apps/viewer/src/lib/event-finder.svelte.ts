@@ -32,6 +32,9 @@ import {
   focusForEvent,
   resolveEventQuery,
   SpiceTrajectory,
+  CompositeTrajectory,
+  FixedPointTrajectory,
+  type Body,
   MissionStateTrajectory,
   type ConfiguredEventQuery,
   type EtInterval,
@@ -72,6 +75,7 @@ import {
 import {
   analysis,
   analysisContext,
+  eventKernelRevision,
   configuredItem,
   createConfiguredEventQuery,
   moveConfiguredEventQuery,
@@ -118,6 +122,22 @@ export function spiceNameForBody(
   if (body?.naifId != null) return String(body.naifId);
   if (body?.trajectory instanceof SpiceTrajectory) return body.trajectory.spiceTarget;
   return name;
+}
+
+/** A streamed worker can only recover a catalog participant from its actual SPICE source. */
+export function streamedSpiceName(body: Body | undefined): string | null {
+  if (!body) return null;
+  const trajectory = body.trajectory;
+  if (trajectory instanceof SpiceTrajectory) return trajectory.spiceTarget;
+  if (trajectory instanceof CompositeTrajectory) {
+    const first = trajectory.arcs[0]?.trajectory;
+    if (first instanceof SpiceTrajectory && trajectory.arcs.every(({ trajectory }) =>
+      trajectory instanceof SpiceTrajectory && trajectory.spiceTarget === first.spiceTarget)) return first.spiceTarget;
+  }
+  // The Cassini catalog places its solar reference at the world origin.
+  if (body.name === 'Sun' && body.classification === 'star' && !body.parentName &&
+      trajectory instanceof FixedPointTrajectory && trajectory.stateAt(0).position.every((x) => x === 0)) return 'SUN';
+  return null;
 }
 
 /** Display name → SPICE name for the scene that is up. */
@@ -342,6 +362,9 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     // The playback pool says nothing about the rest of the mission. Searches
     // are planned from the manifest; a body the kernels cannot answer for
     // fails in the search itself, with SPICE's own message.
+    if (kind.kind === 'occultation') return { code: 'unavailable', message: 'Streamed occultation searches need body-fixed frame dependencies.' };
+    const unsupported = Object.values(form.bodies).find((name) => name && !streamedSpiceName(getUniverse()?.getBody(name)));
+    if (unsupported) return { code: 'unavailable', message: `${unsupported} has no supported SPICE trajectory for this streamed search.` };
     const span = streamed.plan.span;
     if (span && (form.startEt < span.start || form.endEt > span.end)) {
       return { code: 'unavailable', message: 'The search window extends beyond the mission\'s position kernels. Choose a window inside the mission.' };
@@ -757,6 +780,8 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
 }
 
 function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
+  // The playback pool is a partial inventory in a streamed scene.
+  if (getStreamedAnalysis() && kind.engine !== 'trajectory-analysis') return null;
   const spice = getSpice();
   if (!spice) return null;
   const geometry = geometryForBodies(kind, bodies, abcorr, query);
@@ -1232,7 +1257,9 @@ export async function runSearch() {
   active = running;
   const search = new EventSearch({
     registry,
-    provider: withSpiceNames(running.provider, sceneSpiceName),
+    provider: withSpiceNames(running.provider, getStreamedAnalysis()
+      ? (name) => streamedSpiceName(getUniverse()?.getBody(name)) ?? name
+      : sceneSpiceName),
     trajectoryAnalysis: query => {
       const options = { signal: running.signal ?? { get aborted() { return running.cancelled; } }, onProgress: (fraction: number) => { if (active === running) ef.progress = { fraction }; } };
       return runTrajectoryEventQuery(query,options);
@@ -1257,14 +1284,14 @@ export async function runSearch() {
     // Resolution applies the shared context defaults but preserves this item's
     // explicit bodies/window, then enters the unchanged EventQuery boundary.
     const query = resolveEventQuery(item, analysisContext());
-    const kernels = vs.kernelRevision;
+    const kernels = eventKernelRevision(query.kind);
     const contextFrame = analysis.reference.frame;
     // The regular coverage check insets edges for GF. Use the unpadded
     // assessment only to identify source endpoints; it does not admit searches.
     const source = query.kind === 'closest-approach' && query.params?.extremum === 'maximum'
       ? assessFor(currentKind(), query.bodies, query.abcorr, query, 0) : null;
     const result = await search.run(query, source?.exact ? source.windows : undefined);
-    if (kernels !== vs.kernelRevision || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveEventQuery(item, analysisContext()))) return;
+    if (kernels !== eventKernelRevision(query.kind) || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveEventQuery(item, analysisContext()))) return;
     // A later search already answered, or this one was abandoned. Either way
     // there is nothing to show — and a cancelled search's provider error is
     // the cancellation, not a fault worth putting on screen.

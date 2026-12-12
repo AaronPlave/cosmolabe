@@ -569,3 +569,62 @@ and prepared caches. Visiting specific epochs is enough for these checks.
    epoch to exercise the separate search pool.
 4. Open `?catalog=test-catalogs/inner-planets-keplerian` for an ordinary
    catalog without streaming.
+
+### Fourth-review verification
+
+In Cloud Chromium with SwiftShader and the local Vite proxy, the review head
+produced a 20-day tour cache and one 195-day future edge at SOI despite the
+200 d / 200 d override. Using the Trajectory controls after the fix, both
+drawn extents reached 200 days and the longest forward segment spanned one
+hour at that epoch. Saturn's configured extent and 501 drawn trail vertices
+matched the baseline.
+
+In one patched session with populated server caches and a fresh browser
+context, dev navigation to the fully loaded view took 89 s. Through the
+extended trail the playback fetcher consumed 108.7 MB of response bodies
+and validated 195.6 MB decoded. It fetched 34 files, furnished 51 and unloaded
+17. The worst commit and trail rebuild took 1.65 s and 2.01 s respectively.
+These are software-rendered, single-run numbers. The fetcher counts response
+bodies including HTTP cache hits. The 51 furnishes demonstrate repeated
+canonical suffix work even when only 34 files are fetched.
+
+With playback still at SOI, the 12-second Titan profile completed its
+14 exact grid/endpoints without pending or missing values in 3.5 s. The
+main page reported 446 MB of JS heap at that point. This excludes analysis
+worker heaps, WASM and GPU memory. The ordinary analytic inner-planets
+catalog also rendered in Chromium with the streaming controller absent.
+
+The Node chunked-search check matched all 14 Titan and 66 Enceladus
+minima against eager CSPICE. The largest timing difference was 0.24 µs.
+The annual-meta-kernel check passed at SOI and Titan T3 for Cassini's state
+relative to the Sun and Saturn, Saturn's state and both bus and NAC attitudes.
+The one-hour trail segment measurement is a time-span check. It gives no
+general physical or screen-space error bound for the sampled path.
+
+A same-context Chromium reload with the server caches warm still requested 30
+playback kernels, including de440s. The page's CDP network session recorded
+78.8 MB encoded including headers and zero reported cache hits, both on the
+first visit and the reload. This measures browser/server traffic for playback,
+and excludes worker traffic and upstream NAIF downloads. The full-mission
+position buffer was 6 px tall and its ready interval remained visible on
+reload. A Titan search finished in 7.0 s with 14 results while the 12-second
+profile was open and the viewer sought to T3. Playback pool revision advanced
+from 5 to 8 during that search. Streamed Event Finder results now follow the
+scene's pinned manifest identity, so playback pool revisions no longer
+invalidate them.
+
+In a separate browser seek to Titan T3, three CK responses were deliberately
+held. Positions committed after about 3.0 s and the NAC transform reported
+pending while those responses were held. After release the transform resolved.
+The viewer's exact geometric Cassini–Titan range at the requested epoch was
+4154.04135 km.
+
+The dev kernel routes now serve ETags. A conditional HTTP check returned
+304 without a body for de440s and a prepared kernel. After this change, a
+persistent Chromium profile received 78.8 MB of playback kernel traffic on
+the first visit and 208 encoded bytes on reload. CDP marked 29 of 30 requests
+as cached or revalidated. An ephemeral Playwright context still transferred
+78.8 MB on reload. The timings for controller availability in the persistent
+profile were 36.5 s and 31.3 s respectively, including local viewer startup and
+software rendering contention. HTTP cache behavior depends on the browser
+profile. These measurements do not account for worker traffic.

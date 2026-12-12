@@ -27,10 +27,10 @@
  *   longer be served: the scene is hidden behind the status panel until it is
  *   again, and a pool that cannot even be cleared asks for a reload.
  *
- * Everything CSPICE answers is from the original archive kernels. What a
- * prototype gives up: the event-search and trajectory workers are not started
- * for a streamed scene (they would each need their own streamed pool), a far
- * seek pauses until its kernels arrive, and a big furnish can stutter a frame.
+ * CSPICE answers from the archive kernels. A streamed scene builds its
+ * trails from the playback pool and uses separate scoped workers for analysis.
+ * A far seek pauses until its positions arrive, and a large furnish can stall
+ * the render thread.
  */
 import type { HeritageSpice } from '@cosmolabe/frames';
 import {
