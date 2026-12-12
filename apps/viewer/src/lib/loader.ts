@@ -26,6 +26,7 @@ import {
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { UniverseRenderer, SpiceCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
+import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from './observation-geometry';
 import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
 import { execute, parse, type ExecutionReport, type ViewerControl } from '@cosmolabe/control';
 import SpiceCacheRelayWorker from '../workers/spice-cache-relay.ts?worker';
@@ -74,6 +75,8 @@ import { installScenePlugins } from './mission-plugins';
  * factories and binding. Empty for the standalone app.
  */
 export interface SceneHooks {
+  /** Share the scene kernel source with archive geometry. Eager scenes need no hook. */
+  acquisitionGeometry?: (renderer: UniverseRenderer) => SceneAcquisitionGeometry | undefined;
   cspiceWasmUrl?: string;
   starsUrl?: string;
   rendererPlugins?: readonly MissionPluginRegistration[];
@@ -702,6 +705,9 @@ function initScene(
       ? { mode: 'fixed-reference' }
       : undefined,
   });
+  const acquisitionGeometry = hooks.acquisitionGeometry?.(renderer);
+  if (acquisitionGeometry) setSceneAcquisitionGeometry(renderer, acquisitionGeometry);
+
   recordLoadDuration('renderer initialization', rendererStart);
   // DPR is pinned to 1 for capture via the browser context (Playwright
   // deviceScaleFactor: 1) — the renderer already follows window.devicePixelRatio.

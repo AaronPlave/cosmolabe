@@ -91,6 +91,7 @@ function getBuiltinCommands(): Command[] {
     }),
 
     // Inspect
+    ...(isToolAvailable('observations') ? [{ id: 'obs:open', label: 'Open Observations', category: 'Inspect', execute: () => { shell.observationTarget = null; openTool('observations'); } }] : []),
     { id: 'probe:toggle', label: vs.probeActive ? 'Stop probing' : 'Probe point', shortcut: shortcutFor('probe:toggle'), category: 'Inspect', execute: () => toggleProbe() },
     ...(vs.probePin ? [
       { id: 'probe:clear', label: 'Clear probed point', category: 'Inspect', execute: () => clearProbePin() },

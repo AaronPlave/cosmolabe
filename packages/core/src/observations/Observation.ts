@@ -37,6 +37,8 @@ export interface ObservationGroup {
   /** Catalog-relative or absolute browse image for this recorded exposure. */
   readonly previewImage?: string;
   readonly exposureEt?: number;
+  /** Provenance of the acquisition or window, whether or not it includes imagery. */
+  readonly provenance?: 'observed' | 'planned' | 'simulated';
   readonly intendedTarget?: string | null;
   readonly archiveTarget?: string;
   readonly geometryReferences?: readonly string[];
@@ -102,6 +104,8 @@ export interface ObservationImageProduct {
 
 /** How the observed area is known. */
 export type ObservationCoverage =
+  /** Metadata can be inspected even when no coverage geometry was supplied. */
+  | { readonly kind: 'unavailable' }
   /** Computed: the named sensor body's FOV intersected with the target. */
   | { readonly kind: 'sensor'; readonly sensor: string }
   /** Given: footprint polygons, lon east / lat degrees. `polygonLonLat[i]` is
@@ -109,6 +113,10 @@ export type ObservationCoverage =
    *  areas inside the outline the product does not cover. */
   | {
       readonly kind: 'footprint';
+      /** Body-fixed frame named by the source, when available. */
+      readonly frame?: string;
+      /** Source-supplied surface intercept and suggested view range for navigation. */
+      readonly focus?: { readonly lonLat: LonLat; readonly rangeKm: number };
       readonly polygonLonLat: readonly (readonly LonLat[])[];
       readonly holesLonLat?: readonly (readonly (readonly LonLat[])[])[];
     }
@@ -161,6 +169,10 @@ export interface Observation {
   readonly campaign?: string;
   /** Which archive, when it came from one. */
   readonly archive?: string;
+  /** Canonical archive or provider page for the acquisition. */
+  readonly sourceUrl?: string;
+  /** Why an optional image or acquisition-geometry preparation failed. */
+  readonly projectionNote?: string;
   /** sincpt/ilumin shape method for computed coverage (cosmolabe extension):
    *  `ELLIPSOID`, or `DSK/UNPRIORITIZED` for an irregular body. Usually left
    *  unset and resolved from the target (`resolveSurfaceMethod`). */
@@ -258,6 +270,7 @@ function parseGroups(
     const geometryReferences = o.geometryReferences;
     return {
       startEt, endEt, obsRate, exposureEt,
+      ...(o.provenance === 'observed' || o.provenance === 'planned' || o.provenance === 'simulated' ? { provenance: o.provenance } : {}),
       ...(typeof o.recordId === 'string' && o.recordId ? { recordId: o.recordId } : {}),
       ...(typeof o.previewImage === 'string' && o.previewImage ? { previewImage: o.previewImage } : {}),
       ...(typeof o.intendedTarget === 'string' || o.intendedTarget === null ? { intendedTarget: o.intendedTarget } : {}),

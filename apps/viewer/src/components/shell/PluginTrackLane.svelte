@@ -7,9 +7,10 @@
    * playhead belong to the dock's one interaction surface.
    */
   import type { ResolvedTrack } from '../../lib/plugin-tracks';
-  import { intervalsAt, sameExposure } from '../../lib/plugin-tracks';
-  import { vs, getRenderer, inspectObservationInterval, etToUtcString } from '../../lib/viewer-state.svelte';
+  import { intervalsAt, observationTrackMarks, sameExposure } from '../../lib/plugin-tracks';
+  import { vs, previewObservationSelection, inspectObservationInterval } from '../../lib/viewer-state.svelte';
   import { timeline, ghostEt, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { observationUtc } from '../../lib/observation-control.svelte';
   import PlotCursor from './PlotCursor.svelte';
 
   interface Props {
@@ -19,26 +20,16 @@
 
   let { resolved, wide }: Props = $props();
 
-  $effect(() => () => getRenderer()?.previewObservation(null));
-
-  const H = $derived(wide ? 20 : TL_HEAD_PX + 22);
+  const H = $derived(wide ? 24 : TL_HEAD_PX + 24);
   const rowId = $derived(`plugin:${resolved.track.id}`);
 
-  const bars = $derived.by(() => {
-    const span = vs.scrubMax - vs.scrubMin;
-    if (!(span > 0)) return [];
-    return resolved.intervals.flatMap((iv, i) => {
-      if (iv.endEt < vs.scrubMin || iv.startEt > vs.scrubMax) return [];
-      const start = (Math.max(iv.startEt, vs.scrubMin) - vs.scrubMin) / span;
-      const end = (Math.min(iv.endEt, vs.scrubMax) - vs.scrubMin) / span;
-      return [{ key: `${i}:${iv.startEt}`, iv, start, end }];
-    });
-  });
+  const bars = $derived(observationTrackMarks(resolved, vs.scrubMin, vs.scrubMax, vs.selectedObservation));
+  const preview = $derived(vs.observationPreview ?? vs.observationHover?.observation ?? null);
 
   const inspected = $derived(ghostEt());
   const readout = $derived.by(() => {
     const selected = resolved.intervals.find(iv => sameExposure(iv.observation, vs.selectedObservation));
-    if (selected && inspected == null) return { text: etToUtcString(selected.observation?.exposure?.et ?? selected.startEt, true), value: true };
+    if (selected && inspected == null) return { text: observationUtc(selected.observation?.exposure?.et ?? selected.startEt), value: true };
     const here = intervalsAt(resolved.intervals, inspected ?? vs.et);
     if (here.length === 1) return { text: here[0]!.observation?.exposure ? 'Exposure'
       : here[0]!.observation?.campaign ? 'Campaign span' : here[0]!.label ?? 'Active', value: true };
@@ -63,27 +54,26 @@
   </div>
 
   <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals">
-    {#each bars as bar (bar.key)}
-      {@const selected = sameExposure(bar.iv.observation, vs.selectedObservation) ||
-        (!!bar.iv.observation && !bar.iv.observation.exposure && (bar.iv.observation.campaign ? bar.iv.observation.campaign === vs.selectedObservation?.campaign
-          : bar.iv.observation.name === vs.selectedObservation?.name))}
+    {#each bars as bar (bar.id)}
+      {@const selected = sameExposure(bar.interval.observation, vs.selectedObservation) ||
+        (!!bar.interval.observation && !bar.interval.observation.exposure && (bar.interval.observation.campaign ? bar.interval.observation.campaign === vs.selectedObservation?.campaign
+          : bar.interval.observation.name === vs.selectedObservation?.name))}
       <button
         type="button"
         class="lane-bar"
         class:selected
-        class:campaign={bar.iv.observation?.campaign && !bar.iv.observation.exposure}
-        class:instant={bar.iv.startEt === bar.iv.endEt}
-        aria-pressed={bar.iv.observation ? selected : undefined}
-        class:active={vs.et >= bar.iv.startEt && vs.et <= bar.iv.endEt}
-        style="left: {bar.start * 100}%; width: {Math.max(0, bar.end - bar.start) * 100}%; --bar: {bar.iv.color ?? resolved.track.color}"
-        title={`${bar.iv.label ?? resolved.track.label} · ${etToUtcString(bar.iv.observation?.exposure?.et ?? bar.iv.startEt, true)}`}
-        aria-label={bar.iv.label ?? resolved.track.label}
+        class:previewed={timeline.previewEventId === bar.id || sameExposure(bar.interval.observation, preview)}
+        class:campaign={bar.interval.observation?.campaign && !bar.interval.observation.exposure}
+        class:instant={bar.interval.startEt === bar.interval.endEt}
+        aria-pressed={bar.interval.observation ? selected : undefined}
+        class:active={vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
+        style="left: {bar.fraction * 100}%; width: {Math.max(0, bar.endFraction - bar.fraction) * 100}%; --bar: {bar.interval.color ?? resolved.track.color}"
+        title={bar.interval.observation ? undefined : bar.interval.label ?? resolved.track.label}
+        aria-label={bar.interval.label ?? resolved.track.label}
         data-tl-event-mark
-        onclick={() => inspectObservationInterval(bar.iv)}
-        onpointerenter={() => bar.iv.observation?.exposure && getRenderer()?.previewObservation(bar.iv.observation)}
-        onpointerleave={() => getRenderer()?.previewObservation(null)}
-        onfocus={() => bar.iv.observation?.exposure && getRenderer()?.previewObservation(bar.iv.observation)}
-        onblur={() => getRenderer()?.previewObservation(null)}
+        onclick={() => inspectObservationInterval(bar.interval)}
+        onfocus={() => previewObservationSelection(bar.interval.observation ?? null)}
+        onblur={() => previewObservationSelection(null)}
       ></button>
     {/each}
     {#if !wide}<PlotCursor />{/if}
@@ -137,7 +127,7 @@
   .lane-bar.campaign.selected {
     border-color: #ffe8a6;
   }
-  .lane-bar:hover {
+  .lane-bar:hover, .lane-bar.previewed {
     z-index: 1;
     opacity: 1;
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);

@@ -10,7 +10,7 @@ import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 import {
   etToDate, geodeticToBodyFixed, navigationReference, resolveGeographicTarget, surfacePointTarget, surfaceViewPlacement, pointFrameRangeKm,
   withTerrainElevation, withoutTerrainCoverage, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
-  resolveViewpoint, presetViewpoint,
+  resolveViewpoint, presetViewpoint, observationProjectionId,
   type TerrainDatum, type Universe, type PlaceIndex, type GeographicCoordinateInput, type SurfaceNavigationTarget, type SurfaceViewPreset,
   type ViewDirection, type ViewPreset, type ViewpointDefinition,
 } from '@cosmolabe/core';
@@ -197,10 +197,15 @@ export const vs = $state({
   // Selected body (set on dblclick, cleared on dismiss)
   selectedBodyName: null as string | null,
   bodyInfoOpen: false,
+  observationPreview: null as ObservationSelection | null,
   observationHover: null as { observation: ObservationSelection; x: number; y: number } | null,
   selectedObservation: null as ObservationSelection | null,
   showObservations: true,
   observationOpacity: 1,
+  showAllObservationTimes: false,
+  observationImageMode: 'auto' as 'off' | 'auto' | 'all',
+  observationRevision: 0,
+  observationsAvailable: false,
   accumulateObservations: false,
   navigateMode: 'places' as 'places' | 'coordinates',
   places: null as PlaceIndex | null,
@@ -310,7 +315,7 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 }
 /** Changes even when a replacement kernel set has the same file count. */
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
-export function selectBody(name: string | null, observation?: ObservationSelection, keepComparison = false) {
+export function selectBody(name: string | null, observation?: ObservationSelection, keepComparison = false, revealTime = true) {
   vs.selectedBodyName = name;
   _renderer?.setSelectedBody?.(name);
   const next = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
@@ -323,7 +328,7 @@ export function selectBody(name: string | null, observation?: ObservationSelecti
   // contextual otherwise); selecting anything else releases it.
   _renderer?.getObservationsVisualizer().setFocus(name ? [name] : []);
   _renderer?.getObservationsVisualizer().setSelection?.(vs.selectedObservation);
-  if (observation?.exposure) {
+  if (revealTime && observation?.exposure) {
     const { et } = observation.exposure;
     if (et < vs.scrubMin || et > vs.scrubMax) {
       const half = (vs.scrubMax - vs.scrubMin) / 2;
@@ -618,6 +623,19 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   _sceneId++;
   _renderer = renderer;
   _universe = universe;
+  vs.observationsAvailable = renderer.hasObservations;
+  vs.observationRevision++;
+  _unsubscribers.push(renderer.events.on('observations:changed', ({ removed }) => {
+    if (vs.selectedObservation && removed.includes(vs.selectedObservation.name)) selectBody(null);
+    if (vs.observationPreview && removed.includes(vs.observationPreview.name)) previewObservationSelection(null);
+    if (vs.observationHover && removed.includes(vs.observationHover.observation.name)) vs.observationHover = null;
+    vs.observationsAvailable = renderer.hasObservations;
+    vs.observationRevision++;
+    const bounds = renderer.getObservationIntervals(-Infinity, Infinity, new Set()).reduce(
+      ([min, max], interval) => [Math.min(min!, interval.startEt), Math.max(max!, interval.endEt)], [Infinity, -Infinity],
+    );
+    extendTimelineBase(bounds[0]!, bounds[1]!);
+  }));
   renderer.cameraController.onCameraInput = () => emit('cameraInput', {});
   renderer.cameraController.onFlightEnd = (flight, outcome) =>
     emit('flightEnd', { id: flight.id, target: flight.destination?.body.name ?? null, path: flight.path, outcome });
@@ -688,6 +706,8 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   vs.showAxes = prefs.showAxes;
   vs.showObservations = true;
   vs.observationOpacity = 1;
+  vs.showAllObservationTimes = false;
+  vs.observationImageMode = 'auto';
   vs.accumulateObservations = false;
   const frustumMode = prefs.sensorFrustumMode;
   vs.sensorFrustumMode = frustumMode === 'auto' || frustumMode === 'all' || frustumMode === 'off'
@@ -809,6 +829,9 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
 
 export function unbindRenderer() {
   vs.activities = [];
+  vs.observationsAvailable = false;
+  vs.observationHover = null;
+  vs.observationPreview = null;
   vs.activityMetadataAvailable = false;
   setCatalogActivities([]);
   for (const unsub of _unsubscribers) unsub();
@@ -863,6 +886,15 @@ export function showNextInstrument() {
   openTool('instrument'); // raise it, so the change is seen
 }
 
+/** Browser and timeline hover share the renderer preview without changing selection. */
+export function previewObservationSelection(selection: ObservationSelection | null): void {
+  vs.observationPreview = selection;
+  _renderer?.previewObservation(selection);
+  const layer = _renderer?.observationProjections;
+  if (layer) layer.highlighted = selection?.exposure?.recordId
+    ? observationProjectionId(selection.name, selection.exposure.recordId) : null;
+}
+
 export function getRenderer(): UniverseRenderer | null {
   return _renderer;
 }
@@ -895,13 +927,15 @@ export function compareObservationExposure(selection: ObservationSelection): voi
   openTool('instrument');
 }
 
-export function inspectObservationInterval(interval: import('@cosmolabe/three').TimeInterval): void {
+export function inspectObservationInterval(interval: import('@cosmolabe/three').TimeInterval, opts?: {
+  et?: number; openInspector?: boolean;
+}): void {
   if (!interval.observation) { setTime(interval.startEt); return; }
   const selection = interval.observation;
   if (_renderer?.timeController.playing) togglePlay();
   selectBody(selection.name, selection);
-  if (selection.exposure?.previewImage) openBodyInfo(selection.name);
-  setTime(selection.exposure?.et ?? interval.startEt);
+  if (opts?.openInspector !== false && selection.exposure?.previewImage) openBodyInfo(selection.name);
+  setTime(opts?.et ?? selection.exposure?.et ?? interval.startEt);
   if (!selection.exposure && interval.endEt > interval.startEt) {
     const padding = (interval.endEt - interval.startEt) * 0.06;
     setScrubberWindow(interval.startEt - padding, interval.endEt + padding);
@@ -2013,7 +2047,7 @@ export function setBodyGridOption(name: string, key: 'visible' | 'labels', value
   if (key === 'visible' && value) setDisplayOption('grid', true, opts);
 }
 
-export function setObservationDisplay(settings: { visible?: boolean; opacity?: number; accumulate?: boolean }) {
+export function setObservationDisplay(settings: { visible?: boolean; opacity?: number; accumulate?: boolean; allTimes?: boolean }) {
   const visualizer = _renderer?.getObservationsVisualizer();
   if (!visualizer) return;
   if (settings.visible !== undefined) {
@@ -2023,6 +2057,10 @@ export function setObservationDisplay(settings: { visible?: boolean; opacity?: n
   if (settings.opacity !== undefined) {
     vs.observationOpacity = settings.opacity;
     visualizer.setOpacityScale(settings.opacity);
+  }
+  if (settings.allTimes !== undefined || settings.accumulate !== undefined) {
+    vs.showAllObservationTimes = settings.allTimes ?? false;
+    visualizer.setShowAllTimes(vs.showAllObservationTimes);
   }
   if (settings.accumulate !== undefined) {
     vs.accumulateObservations = settings.accumulate;

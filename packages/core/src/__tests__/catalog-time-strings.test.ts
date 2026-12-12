@@ -29,6 +29,8 @@ function jsonFilesUnder(dir: string): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
     for (const name of readdirSync(d)) {
+      // These are catalogs. The local data directory holds generated products with their own schema.
+      if (d === dir && name === 'data') continue;
       const full = join(d, name);
       if (statSync(full).isDirectory()) walk(full);
       else if (name.endsWith('.json')) out.push(full);

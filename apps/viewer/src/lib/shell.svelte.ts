@@ -22,7 +22,7 @@
  *   touched most recently. It answers two questions with one list: which
  *   floating panel draws on top, and which surface Escape dismisses.
  */
-import { Globe, Radar, Settings, Bug, Ruler, Terminal, Layers, LandPlot, MapPin, Aperture, MessageCircleQuestionMark, Camera } from 'lucide-svelte';
+import { Globe, Radar, Images, Settings, Bug, Ruler, Terminal, Layers, LandPlot, MapPin, Aperture, MessageCircleQuestionMark, Camera } from 'lucide-svelte';
 import { clampFloat, type FloatRect, type Viewport } from './panel-geometry';
 import { resettable } from './session.svelte';
 
@@ -42,7 +42,7 @@ export type IconComponent = typeof Globe;
  * interactive measurement returns as its own tool rather than as a second
  * analysis entry point beside the timeline.
  */
-export const TOOL_IDS = ['catalog', 'navigate', 'layers', 'planner', 'camera', 'events', 'measure', 'instrument', 'ask', 'script', 'display', 'debug'] as const;
+export const TOOL_IDS = ['catalog', 'navigate', 'layers', 'planner', 'camera', 'events', 'observations', 'measure', 'instrument', 'ask', 'script', 'display', 'debug'] as const;
 
 export type ToolId = (typeof TOOL_IDS)[number];
 
@@ -103,6 +103,7 @@ export const TOOLS: readonly ToolDef[] = [
   // Camera state and controls (#224). Opening it changes nothing about the view; `M` still cycles modes.
   { id: 'camera', label: 'Camera', icon: Camera, presentation: 'panel', dock: 'right', width: 340 },
   { id: 'events',  label: 'Events',   icon: Radar,    presentation: 'panel',  dock: 'left',  width: 384 },
+  { id: 'observations', label: 'Observations', icon: Images, presentation: 'panel', dock: 'left', width: 390, optional: true },
   { id: 'measure', label: 'Geometry', icon: Ruler, presentation: 'panel', dock: 'right', width: 344 },
   // The view from a physical instrument (#192): a second camera, not a
   // replacement for the main one, so it is a window like any other tool.
@@ -238,6 +239,8 @@ export const shell = $state({
    */
   sheetHeight: 0,
 
+  observationTarget: null as string | null,
+
   /** Optional tools switched on for this session; see `ToolDef.optional`. */
   enabledTools: [] as ToolId[],
 });
@@ -246,6 +249,11 @@ resettable(shell);
 /** Offer an optional tool. */
 export function enableTool(id: ToolId) {
   if (!shell.enabledTools.includes(id)) shell.enabledTools.push(id);
+}
+
+export function disableTool(id: ToolId) {
+  closeTool(id);
+  shell.enabledTools = shell.enabledTools.filter(tool => tool !== id);
 }
 
 /** Whether the rail, palette and shortcuts offer `id`. */

@@ -209,7 +209,7 @@ describe('dock layout', () => {
   });
 
   it('sends each panel to exactly one dock, so two can never share a slot', () => {
-    enableTool('ask');
+    for (const tool of TOOLS) if (tool.optional) enableTool(tool.id);
     for (const tool of TOOLS) openTool(tool.id);
     const left = openToolsWith('panel', 'left').map((t) => t.id);
     const right = openToolsWith('panel', 'right').map((t) => t.id);

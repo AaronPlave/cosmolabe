@@ -34,6 +34,9 @@ export interface OpusQuery {
   readonly params: Readonly<Record<string, string>>;
   /** Mission column carried, undecoded, as the campaign key (e.g. `CASSINIobsname`). */
   readonly campaignColumn?: string;
+  /** Optional metadata identifying the detector and target-qualified body-center resolution. */
+  readonly detectorColumn?: string;
+  readonly resolutionColumn?: string;
   readonly disk?: OpusDiskColumns;
   readonly limit?: number;
   readonly startObs?: number;
@@ -45,7 +48,9 @@ const BASE_COLUMNS = ['opusid', 'time1', 'time2', 'target', 'instrument'] as con
 /** Every column the request asks for, in the order rows come back. */
 export function opusColumns(query: OpusQuery): string[] {
   const cols: string[] = [...BASE_COLUMNS];
-  if (query.campaignColumn) cols.push(query.campaignColumn);
+  for (const c of [query.campaignColumn, query.detectorColumn, query.resolutionColumn]) {
+    if (c && !cols.includes(c)) cols.push(c);
+  }
   if (query.disk) {
     for (const c of Object.values(query.disk)) if (c && !cols.includes(c)) cols.push(c);
   }
@@ -123,6 +128,8 @@ function opusParse(body: unknown, query: OpusQuery): ArchiveObservation[] {
     const target = text(get('target'));
     const instrument = text(get('instrument'));
     const campaign = query.campaignColumn ? text(get(query.campaignColumn)) : undefined;
+    const detector = query.detectorColumn ? text(get(query.detectorColumn)) : undefined;
+    const resolutionKm = query.resolutionColumn ? num(get(query.resolutionColumn), where) : undefined;
     return {
       archive: 'OPUS',
       id,
@@ -132,6 +139,8 @@ function opusParse(body: unknown, query: OpusQuery): ArchiveObservation[] {
       ...(target ? { target } : {}),
       ...(instrument ? { instrument } : {}),
       ...(campaign ? { campaign } : {}),
+      ...(detector ? { detector } : {}),
+      ...(resolutionKm !== undefined ? { resolutionKm } : {}),
       ...(disk ? { disk } : {}),
       ...(phaseDeg !== undefined ? { illumination: { phaseDeg } } : {}),
     };
