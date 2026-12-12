@@ -944,15 +944,30 @@ export class UniverseRenderer {
     this.scene.add(visual);
   }
 
-  /** Replace one runtime source atomically. Runtime observations are overlays, not catalog bodies. */
+  /** Replace one runtime source atomically. An enrichment can retain its record name and display state. */
   replaceObservationSource(source: string, observations: readonly Observation[],
-    imageLoaders?: ReadonlyMap<string, ReadonlyMap<string, ProjectionImageSource>>): readonly string[] {
+    imageLoaders?: ReadonlyMap<string, ReadonlyMap<string, ProjectionImageSource>>,
+    retainName?: string): readonly string[] {
     if (!source.trim()) throw new Error('An observation source identifier is required');
+    const previous = this._observationSources.get(source) ?? [];
+    if (retainName !== undefined) {
+      const existing = this.getObservation(retainName);
+      const next = observations[0];
+      if (previous.length !== 1 || previous[0] !== retainName || observations.length !== 1 || !existing || !next ||
+          existing.target !== next.target || existing.groups.length !== next.groups.length ||
+          existing.groups.some((group, i) => {
+            const update = next.groups[i];
+            return group.recordId !== update?.recordId || (group.image !== undefined &&
+              (group.exposureEt !== update?.exposureEt || JSON.stringify(group.image) !== JSON.stringify(update?.image)));
+          })) {
+        throw new Error('An observation upgrade must keep its target, exposure identities and registered images');
+      }
+    }
     const prepared = new Map<string, THREE.Object3D>();
     const revision = this.observationSourceRevision + 1;
     try {
       for (const observation of observations) {
-        const name = `observation:${JSON.stringify([source, observation.name, revision])}`;
+        const name = retainName ?? `observation:${JSON.stringify([source, observation.name, revision])}`;
         if (!observation.name.trim() || prepared.has(name) || this.universe.getBody(name)) {
           throw new Error(`Invalid or duplicate observation name: ${observation.name}`);
         }
@@ -973,20 +988,22 @@ export class UniverseRenderer {
       throw error;
     }
     this.observationSourceRevision = revision;
-    const removed = this._observationSources.get(source) ?? [];
+    const removed = retainName ? [] : previous;
     const removedNames = new Set(removed);
     for (const status of this.observationProjections.statuses()) {
       const owner = this.observationProjections.residency.get(status.id)?.projection.observation;
       if (owner && removedNames.has(owner)) this.observationProjections.remove(status.id);
     }
-    for (const name of removed) {
+    for (const name of previous) {
       const visual = this._standaloneObservations.get(name)!;
-      this._observations.clearPins(name);
+      if (name !== retainName) {
+        this._observations.clearPins(name);
+        this._observationImageLoaders.delete(name);
+      }
       this._observations.dispose(visual);
       visual.removeFromParent();
       this._standaloneObservations.delete(name);
       this._observationOwners.delete(name);
-      this._observationImageLoaders.delete(name);
     }
     for (const [name, visual] of prepared) {
       this._standaloneObservations.set(name, visual);
@@ -1000,7 +1017,7 @@ export class UniverseRenderer {
     });
     if (names.length) this._observationSources.set(source, names);
     else this._observationSources.delete(source);
-    if (removed.length || names.length) this.events.emit('observations:changed', { removed });
+    if (removed.length || names.length) this.events.emit('observations:changed', { removed, updated: retainName ? [retainName] : [] });
     return names;
   }
 
@@ -3054,6 +3071,20 @@ export class UniverseRenderer {
       this.instrumentView.setAcquisitionCamera(this.instrumentComparison.projection.camera);
     } else this.instrumentComparison = null;
     return true;
+  }
+
+  /** Check the same live position and pointing sources used by the instrument feed, at an arbitrary epoch. */
+  instrumentReplayUnavailable(sensor: string, target: string, et: number): string | null {
+    const sf = this.sensorFrustums.get(sensor);
+    if (!sf) return 'This scene has no instrument for this observation.';
+    const universe = this.universe;
+    for (const name of [sensor, target]) {
+      if (!universe.isPresentAt(name, et) || !universe.absolutePositionOf(name, et).every(Number.isFinite)) {
+        return `${name} has no live position at the acquisition time.`;
+      }
+    }
+    const pointing = sensorPointing(universe, sf, et, universe.spiceInstance);
+    return pointing.unavailable ?? (pointing.rotation ? null : 'The instrument has no measured or supplied attitude at the acquisition time.');
   }
 
   /**

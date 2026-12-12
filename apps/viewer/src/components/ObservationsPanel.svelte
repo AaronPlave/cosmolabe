@@ -57,10 +57,14 @@
     try { action(); revision++; error = ''; }
     catch (e) { error = e instanceof Error ? e.message : String(e); }
   }
-  function choose(row: LoadedObservation, action: 'select' | 'seek' | 'fly' | 'instrument' = 'select', part = 0) {
-    act(() => {
-      if (!control.selectObservation(row.record.ref, { action, component: part })) throw new Error('This action is unavailable in the loaded scene.');
-    });
+  async function choose(row: LoadedObservation, action: 'select' | 'seek' | 'fly' | 'instrument' = 'select', part = 0) {
+    try {
+      const opts = { component: part };
+      const ok = action === 'instrument' ? await control.replayObservation(row.record.ref, opts)
+        : control.selectObservation(row.record.ref, { ...opts, action });
+      if (!ok) throw new Error('This action is unavailable in the loaded scene.');
+      revision++; error = '';
+    } catch (e) { error = e instanceof Error ? e.message : String(e); }
   }
   function outline(row: LoadedObservation | null) {
     previewObservationSelection(row?.selections[0] ?? null);
@@ -130,9 +134,9 @@
           <details class="ui-meta">
             <summary>Acquisition actions</summary>
             <div class="flex flex-wrap gap-1 py-1">
-              <Button variant="outline" size="sm" onclick={() => choose(selected, 'seek', component)}>Seek</Button>
+              <Button variant="outline" size="sm" onclick={() => choose(selected, 'seek', component)}>Seek clock</Button>
               {#if vs.selectedObservation?.sensor && renderer?.getSensorNames().includes(vs.selectedObservation.sensor)}
-                <Button variant="outline" size="sm" onclick={() => choose(selected, 'instrument', component)}>Instrument</Button>
+                <Button variant="outline" size="sm" onclick={() => choose(selected, 'instrument', component)}>Replay acquisition</Button>
               {/if}
               {#if details.coverage !== 'unavailable'}
                 <Button variant="outline" size="sm" onclick={() => act(() => {

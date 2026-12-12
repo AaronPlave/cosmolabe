@@ -82,6 +82,11 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
       universe.getBody('Cassini')?.existsAt(et) === true;
   }
 
+  function resident(request: AcquisitionGeometryRequest) {
+    const pool = renderer.getContext().universe.spiceInstance;
+    return !!pool && replayWindow(request.et) && acquisitionPose(pool, request).status === 'resolved';
+  }
+
   function searchWindow() {
     const pool = getSpice();
     if (!pool || acquisitionGeometry(renderer)) return undefined;
@@ -112,14 +117,14 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
       const stream = acquisitionGeometry(renderer);
       return {
         surface: available || stream ? 'unverified' : 'none',
-        replay: replayWindow(request.et) ? available ? 'ready' : stream ? 'unverified' : 'none' : 'none',
+        replay: replayWindow(request.et) ? available ? 'resident' : stream ? 'unverified' : 'none' : 'none',
         ...(!available && !stream ? { message: 'This scene has no position or attitude at the acquisition time.' } : {}),
       };
     } catch { return { surface: 'none', replay: 'none', message: 'The acquisition epoch could not be resolved.' }; }
   }
 
   return {
-    ...opusProvider, id: 'opus', name: 'Cassini ISS', archiveName: 'OPUS', resolutionLabel: 'at body center',
+    ...opusProvider, id: 'opus:cassini-iss', name: 'Cassini ISS', archiveName: 'OPUS', resolutionLabel: 'at body center',
     supportsRegionBounds: true, detectors: detectorNames, targets: compatible, defaults: { target: compatible[0]! },
     supportsReplay: true, supportsResolutionSort: true, supportsResolutionFilter: true, availability,
     async search(query, signal) {
@@ -139,7 +144,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
         const batch = await opusProvider.search({ ...query, ...bounded, offset }, signal);
         records.push(...batch.records.filter(record => {
           const status = availability(record).replay;
-          return status === 'ready' || status === 'unverified' && !!acquisitionGeometry(renderer);
+          return status === 'resident' || status === 'unverified' && !!acquisitionGeometry(renderer);
         }));
         for (const [id, url] of batch.thumbnails ?? []) thumbnails.set(id, url);
         more = batch.more;
@@ -195,7 +200,9 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
             derivation: 'Acquisition-time scene SPICE, Cassini ISS NAC IK, LT+S' },
         } : undefined;
         verified.set(result, { request, product: image, footprint: geometry.footprint });
-        result.availability = { surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay: replayWindow(request.et) ? 'ready' : 'none',
+        const replay = resident(request) ? 'resident'
+          : replayWindow(request.et) && acquisitionGeometry(renderer) ? 'on-demand' : 'none';
+        result.availability = { surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
           ...(failure ? { message: failure } : {}) };
       } catch (error) {
         signal.throwIfAborted();
@@ -219,13 +226,16 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
         image: product ? { kind: 'loader', load: signal => calibratedPixels(product.url, signal) } : undefined,
       };
     },
+    replayResident(_record, details) {
+      const request = verified.get(details)?.request;
+      return !!request && resident(request);
+    },
     async replay(_record, details, signal) {
       const request = verified.get(details)?.request;
       if (!request || !replayWindow(request.et)) throw new Error('Live replay is unavailable at this acquisition time.');
-      await acquisitionGeometry(renderer)?.prepareReplay(request, signal);
+      if (!resident(request)) await acquisitionGeometry(renderer)?.prepareReplay(request, signal);
       signal.throwIfAborted();
-      const live = renderer.getContext().universe.spiceInstance;
-      if (!live || acquisitionPose(live, request).status !== 'resolved') {
+      if (!resident(request)) {
         throw new Error('The live scene cannot supply spacecraft position and instrument attitude at this time.');
       }
     },

@@ -940,9 +940,14 @@ export interface ViewerControl {
 
   /** Acquisitions and observation windows known to the loaded scene. */
   listObservations?(): readonly ScriptObservationRecord[];
+  /** Seek moves the clock only. Instrument replay here requires already-resident live geometry. */
   selectObservation?(record: ScriptObservationRef, opts?: ScriptSceneOptions & {
     action?: 'select' | 'seek' | 'fly' | 'instrument'; component?: number; openInspector?: boolean;
   }): boolean;
+  /** Prepare live position and pointing, then seek and open the instrument. Rejects with the reason if unavailable. */
+  replayObservation?(record: ScriptObservationRef, opts?: ScriptSceneOptions & {
+    component?: number; openInspector?: boolean; signal?: ScriptCancelSignal;
+  }): Promise<boolean>;
   setObservationFootprintPinned?(record: ScriptObservationRef, pinned: boolean, opts?: ScriptSceneOptions & { component?: number }): boolean;
   clearObservationFootprintPins?(opts?: ScriptSceneOptions): void;
   setObservationDisplayMode?(channel: 'footprint' | 'image', mode: 'off' | 'auto' | 'all', opts?: ScriptSceneOptions): void;

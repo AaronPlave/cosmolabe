@@ -6,7 +6,7 @@ import { ARCHIVE_PAGE_SIZE, https, normalizeArchiveRecord } from '../observation
 const angleSlugs = { incidence: 'inangle', emission: 'emangle', phase: 'phangle' } as const;
 
 const odeProvider: ObservationArchiveProvider = {
-  id: 'ode', name: 'LRO LROC NAC', archiveName: 'Lunar ODE', targets: ['Moon'],
+  id: 'ode:lro-lroc-nac', name: 'LRO LROC NAC', archiveName: 'Lunar ODE', targets: ['Moon'],
   defaults: { target: 'Moon' }, supportsRegionBounds: true, supportsContainment: true, illuminationFilters: ['incidence', 'emission', 'phase'],
   async search(q, signal) {
     const params: Record<string, string> = { target: 'moon', ihid: 'LRO', iid: 'LROC', pt: 'CDRNAC4', results: 'opmf', order: 'oba' };

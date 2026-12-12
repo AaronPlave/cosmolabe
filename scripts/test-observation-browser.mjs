@@ -28,7 +28,7 @@ try {
   await page.getByText('Acquisition actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Pin footprint', exact: true }).click();
   await page.getByRole('button', { name: 'Release footprint', exact: true }).click();
-  await page.getByRole('button', { name: 'Seek', exact: true }).click();
+  await page.getByRole('button', { name: 'Seek clock', exact: true }).click();
   assert.ok(await page.evaluate(() =>
     Math.abs(window.cosmo.getTime() - window.renderer.getContext().universe.spiceInstance.str2et('2004-07-03T11:22:33.392Z')) < 0.001));
   assert.equal(await page.evaluate(() => window.cosmo.listObservations().filter(r => r.productId?.startsWith('co-iss-')).length), 299);
@@ -89,6 +89,20 @@ try {
         assert.equal(await page.evaluate(() => window.cosmo.getTime()), et);
         if (!shown.length && process.env.CL_ARCHIVE_FAILURES === '1') {
           const products = /_CALIB\.IMG$/;
+          const failLabel = route => route.request().headers().range
+            ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } })
+            : route.fallback();
+          await page.route(products, failLabel);
+          await results.getByRole('button', { name: new RegExp(id) }).click();
+          await details.getByRole('button', { name: 'Show footprint', exact: true }).click();
+          await details.getByText('In scene · Footprint pinned', { exact: true }).waitFor();
+          const footprint = await page.evaluate(id => window.cosmo.listObservations()
+            .find(r => r.productId === id && r.runtimeSource?.startsWith('archive:')), id);
+          assert.equal(footprint.components[0].projectionId, null);
+          assert.equal(JSON.parse(footprint.runtimeSource.slice('archive:'.length))[0], 'opus:cassini-iss');
+          await page.unroute(products, failLabel);
+          await results.getByRole('button', { name: new RegExp(id) }).click();
+          await details.getByRole('button', { name: 'Show on surface', exact: true }).waitFor();
           const failPixels = route => route.request().headers().range
             ? route.fallback()
             : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } });
@@ -96,18 +110,28 @@ try {
           await details.getByRole('button', { name: 'Show on surface', exact: true }).click();
           await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
             p.productId === id && p.state === 'unavailable' && p.reason === 'image-failed'), id, { timeout: 20_000 });
+          await details.getByText('In scene · Image failed', { exact: true }).waitFor();
+          const upgraded = await page.evaluate(id => window.cosmo.listObservations()
+            .filter(r => r.productId === id && r.runtimeSource?.startsWith('archive:')), id);
+          assert.equal(upgraded.length, 1);
+          assert.deepEqual(upgraded[0].ref, footprint.ref);
+          assert.ok(upgraded[0].components[0].projectionId);
+          assert.equal(await page.evaluate(ref => window.renderer.getObservationsVisualizer()
+            .isPinned(ref.observation, ref.groupIndex), footprint.ref), true);
           await page.unroute(products, failPixels);
         }
         await details.getByRole('button', { name: /^(Show on surface|Retry image)$/ }).click();
         await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
           p.productId === id && p.state === 'ready' && p.timeDisplay === 'always'), id, { timeout: 40_000 });
+        await details.getByRole('button', { name: 'Hide image', exact: true }).click();
+        await details.getByText('In scene · Image hidden', { exact: true }).waitFor();
+        await details.getByRole('button', { name: 'Show on surface', exact: true }).click();
         await details.getByRole('button', { name: 'Fly to footprint', exact: true }).click();
         await page.waitForFunction(target => window.cosmo.getTracked() === target, target, { timeout: 20_000 });
         assert.equal(await page.evaluate(() => window.cosmo.getTime()), et);
-        if (process.env.CL_OBSERVATION_CAPTURE && shown.length === 0) {
-          await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
-            p.productId === id && p.display === 'drawn'), id, { timeout: 30_000 });
-          await page.screenshot({ path: process.env.CL_OBSERVATION_CAPTURE });
+        if (shown.length === 0) {
+          await details.getByText('In scene · Image drawn', { exact: true }).waitFor({ timeout: 30_000 });
+          if (process.env.CL_OBSERVATION_CAPTURE) await page.screenshot({ path: process.env.CL_OBSERVATION_CAPTURE });
         }
         shown.push(id);
         console.log(`Discovered and projected ${id} on ${target} without changing the clock.`);
@@ -169,8 +193,9 @@ try {
     await page.getByRole('button', { name: 'Show footprint', exact: true }).waitFor({ timeout: 30_000 });
     assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked(), window.cosmo.listObservations().length]), counts);
     await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
-    await page.getByText('Footprint added to the surface.').waitFor();
-    assert.equal(await page.evaluate(() => window.cosmo.listObservations().filter(r => r.source === 'ODE').length), 1);
+    await page.getByText('In scene · Footprint pinned', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.cosmo.listObservations().filter(r => r.source === 'ODE' &&
+      JSON.parse(r.runtimeSource.slice('archive:'.length))[0] === 'ode:lro-lroc-nac').length), 1);
     await page.getByLabel('Region', { exact: true }).selectOption('anywhere');
     await page.getByLabel('Archive time', { exact: true }).selectOption('custom');
     const form = page.getByRole('form', { name: 'Archive observation search' });

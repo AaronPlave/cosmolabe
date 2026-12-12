@@ -6,6 +6,59 @@ import type { UniverseRenderer } from '@cosmolabe/three';
 export const ARCHIVE_PAGE_SIZE = 24;
 export type ArchiveDetails = ObservationArchiveDetails;
 
+export const archiveObservationSource = (provider: ObservationArchiveProvider, record: ArchiveObservation) =>
+  `archive:${JSON.stringify([provider.id, record.id])}`;
+
+interface ArchiveReplay {
+  resident?: () => boolean;
+  prepare?: (signal: AbortSignal) => Promise<void>;
+  unavailable?: string;
+}
+
+export const archiveReplay = new WeakMap<Observation, ArchiveReplay>();
+
+/** Retain richer products when reinspection temporarily loses access to a file or geometry. */
+export async function materializeArchiveObservation(renderer: UniverseRenderer, provider: ObservationArchiveProvider,
+  record: ArchiveObservation, details: ArchiveDetails, signal: AbortSignal, existingName?: string): Promise<string> {
+  const source = archiveObservationSource(provider, record);
+  const loaded = provider.load ? await provider.load(record, details, signal) : {
+    observation: normalizeArchiveRecord(renderer, record, details),
+  };
+  signal.throwIfAborted();
+  if (existingName && renderer.runtimeObservationSource(existingName) !== source) {
+    throw new Error('The observation was removed while its archive products were loading.');
+  }
+  let { observation, image } = loaded;
+  const existing = existingName ? renderer.getObservation(existingName) : null;
+  const oldGroup = existing?.groups[0];
+  const nextGroup = observation.groups[0];
+  if (existing) {
+    observation = { ...existing, ...observation, name: existing.name,
+      sensor: observation.sensor ?? existing.sensor,
+      coverage: observation.coverage.kind === 'unavailable' ? existing.coverage : observation.coverage,
+      groups: observation.groups.map((group, i) => {
+        const old = existing.groups[i];
+        return { ...group, image: old?.image ?? group.image, previewImage: group.previewImage ?? old?.previewImage,
+          exposureEt: old?.image ? old.exposureEt : group.exposureEt ?? old?.exposureEt };
+      }),
+    };
+    if (oldGroup?.image) image = undefined;
+  }
+  const canReplay = details.availability?.replay === 'resident' || details.availability?.replay === 'on-demand';
+  const oldReplay = existing && archiveReplay.get(existing);
+  const replay = canReplay || (!oldReplay?.prepare && !oldReplay?.resident) ? {
+    resident: provider.replayResident ? () => provider.replayResident!(record, details) : undefined,
+    prepare: provider.replay && canReplay ? (signal: AbortSignal) => provider.replay!(record, details, signal) : undefined,
+    unavailable: canReplay ? undefined : details.availability?.message ?? 'Live replay has not been verified for this product.',
+  } : oldReplay;
+  const id = nextGroup?.recordId;
+  const loaders = image && id ? new Map([[observation.name, new Map([[id, image]])]]) : undefined;
+  const name = existing && !loaders && JSON.stringify(observation) === JSON.stringify(existing) ? existing.name
+    : renderer.replaceObservationSource(source, [observation], loaders, existingName)[0]!;
+  archiveReplay.set(renderer.getObservation(name)!, replay);
+  return name;
+}
+
 export function https(value: unknown): string | undefined {
   if (typeof value !== 'string') return;
   try { const url = new URL(value); if (url.protocol === 'https:') return url.href; } catch { /* no valid link */ }

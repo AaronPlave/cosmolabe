@@ -7,6 +7,7 @@ import {
 } from './viewer-state.svelte';
 import { getSpice } from './loader';
 import { openTool } from './shell.svelte';
+import { archiveReplay } from './observation-archives';
 
 export interface LoadedObservation {
   record: ScriptObservationRecord;
@@ -97,22 +98,64 @@ function entry(record: ScriptObservationRef, component: number, scene?: number) 
   return row && selection ? { renderer, selection, record: row.record } : null;
 }
 
+type ObservationEntry = NonNullable<ReturnType<typeof entry>>;
+const replayRequests = new WeakMap<ObservationEntry['renderer'], AbortController>();
+
+function observationEpoch({ selection, record }: ObservationEntry) {
+  return selection.exposure?.et ?? record.acquisitionEt ?? record.startEt;
+}
+
+function seekObservation(item: ObservationEntry, openInspector = false, et = item.record.acquisitionEt ?? item.record.startEt) {
+  const { renderer, selection, record } = item;
+  if (et < renderer.timeController.minEt || et > renderer.timeController.maxEt) return false;
+  const interval: TimeInterval = { startEt: et, endEt: record.endEt, observation: selection };
+  inspectObservationInterval(interval, { openInspector, et });
+  return true;
+}
+
+function assertReplay(item: ObservationEntry, prepared: boolean): void {
+  const { renderer, selection } = item;
+  const et = observationEpoch(item);
+  if (et < renderer.timeController.minEt || et > renderer.timeController.maxEt) {
+    throw new Error('The acquisition time is outside the live scene.');
+  }
+  const observation = renderer.getObservation(selection.name);
+  const archive = observation && archiveReplay.get(observation);
+  if (archive?.unavailable) throw new Error(archive.unavailable);
+  if (!prepared && archive?.prepare && !archive.resident?.()) {
+    throw new Error('Live replay requires geometry preparation. Use replayObservation to prepare it.');
+  }
+  if (!selection.sensor) throw new Error('This observation has no live instrument.');
+  const unavailable = renderer.instrumentReplayUnavailable(selection.sensor, selection.target, et);
+  if (unavailable) throw new Error(unavailable);
+}
+
+function activateReplay(item: ObservationEntry, openInspector?: boolean): boolean {
+  if (!seekObservation(item, openInspector, observationEpoch(item))) return false;
+  item.renderer.setInstrumentView(item.selection.sensor!);
+  openTool('instrument');
+  return true;
+}
+
 export const observationControl: Pick<Required<ViewerControl>,
-  'listObservations' | 'selectObservation' | 'setObservationFootprintPinned' | 'clearObservationFootprintPins' |
+  'listObservations' | 'selectObservation' | 'replayObservation' | 'setObservationFootprintPinned' | 'clearObservationFootprintPins' |
   'setObservationDisplayMode'> = {
   listObservations: () => loadedObservations().map(row => structuredClone(row.record)),
   selectObservation(ref, opts) {
     const item = entry(ref, opts?.component ?? 0, opts?.scene);
     if (!item) return false;
-    const { renderer, selection, record } = item;
+    const { renderer, selection } = item;
     const action = opts?.action ?? 'select';
-    if (action === 'instrument' && (!selection.sensor || !renderer.getSensorNames().includes(selection.sensor))) return false;
-    if (action === 'seek' || action === 'instrument') {
-      const et = record.acquisitionEt ?? record.startEt;
-      if (et < renderer.timeController.minEt || et > renderer.timeController.maxEt) return false;
-      const interval: TimeInterval = { startEt: et, endEt: record.endEt, observation: selection };
-      inspectObservationInterval(interval, { openInspector: opts?.openInspector ?? false, et });
-    } else selectBody(selection.name, selection, false, false);
+    if (action === 'instrument') {
+      try { assertReplay(item, false); } catch { return false; }
+      replayRequests.get(renderer)?.abort();
+      return activateReplay(item, opts?.openInspector);
+    }
+    if (action === 'seek') {
+      replayRequests.get(renderer)?.abort();
+      return seekObservation(item, opts?.openInspector);
+    }
+    selectBody(selection.name, selection, false, false);
     if (action === 'fly') {
       const coverage = renderer.getObservation(selection.name)?.coverage;
       if (coverage?.kind === 'footprint' && coverage.focus &&
@@ -124,11 +167,33 @@ export const observationControl: Pick<Required<ViewerControl>,
       }
       return flyToBody(selection.target);
     }
-    if (action === 'instrument') {
-      renderer.setInstrumentView(selection.sensor!);
-      openTool('instrument');
-    }
     return true;
+  },
+  async replayObservation(ref, opts) {
+    const item = entry(ref, opts?.component ?? 0, opts?.scene);
+    if (!item) return false;
+    const { renderer, selection } = item;
+    const observation = renderer.getObservation(selection.name);
+    const archive = observation && archiveReplay.get(observation);
+    replayRequests.get(renderer)?.abort();
+    const request = new AbortController();
+    replayRequests.set(renderer, request);
+    const cancel = () => request.abort();
+    opts?.signal?.addEventListener('abort', cancel);
+    if (opts?.signal?.aborted) cancel();
+    try {
+      request.signal.throwIfAborted();
+      if (archive?.prepare) await archive.prepare(request.signal);
+      request.signal.throwIfAborted();
+      if (requireScene(ref.scene) !== renderer || renderer.getObservation(selection.name) !== observation) {
+        throw new Error('The observation changed during replay preparation.');
+      }
+      assertReplay(item, true);
+      return activateReplay(item, opts?.openInspector);
+    } finally {
+      opts?.signal?.removeEventListener('abort', cancel);
+      if (replayRequests.get(renderer) === request) replayRequests.delete(renderer);
+    }
   },
   setObservationFootprintPinned(ref, pinned, opts) {
     const component = opts?.component ?? 0;

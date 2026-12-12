@@ -3,7 +3,7 @@
   import Button from '$lib/components/ui/button/button.svelte';
   import type { ArchiveObservation } from '@cosmolabe/interop';
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
-  import { ARCHIVE_PAGE_SIZE, normalizeArchiveRecord, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
+  import { ARCHIVE_PAGE_SIZE, archiveObservationSource, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
   import { loadedObservations, observationControl, observationUtc } from '../lib/observation-control.svelte';
   import { observationProjectionControl as projections } from '../lib/observation-projection-control';
   import { surfaceSearchRegion, type ViewPoint } from '../lib/observation-search-region';
@@ -43,15 +43,24 @@
   let stopPicking: (() => void) | undefined;
   let picking = $state(false);
   let firstCorner = $state<ViewPoint>();
-  const sourceKey = (p: ObservationArchiveProvider, record: ArchiveObservation) => `archive:${JSON.stringify([p.id, record.id])}`;
-  const imageStatus = $derived.by(() => {
-    void vs.frameTick;
-    if (!provider || !selected) return undefined;
-    const key = sourceKey(provider, selected);
-    const id = loadedObservations().find(row => row.record.runtimeSource === key)?.record.components[0]?.projectionId;
-    return id ? projections.listObservationProjections().find(p => p.id === id) : undefined;
+  const sceneRows = $derived(new Map(loadedObservations().filter(row => row.record.runtimeSource)
+    .map(row => [row.record.runtimeSource, row.record])));
+  const selectedRow = $derived(provider && selected ? sceneRows.get(archiveObservationSource(provider, selected)) : undefined);
+  const projectionStatuses = $derived.by(() => {
+    void vs.frameTick; void displayRevision;
+    return new Map(active ? getRenderer()?.observationProjections.statuses().map(status => [status.id, status] as const) : []);
+  });
+  let displayRevision = $state(0);
+  const imageStatus = $derived(projectionStatuses.get(selectedRow?.components[0]?.projectionId ?? ''));
+  const footprintPinned = $derived.by(() => {
+    void vs.frameTick; void displayRevision;
+    return !!selectedRow && !!getRenderer()?.getObservationsVisualizer().isPinned(selectedRow.ref.observation, selectedRow.ref.groupIndex);
   });
   const selectedAvailability = $derived(details?.availability ?? (selected ? provider?.availability?.(selected) : undefined));
+  const replayLabel: Record<ObservationArchiveAvailability['replay'], string> = {
+    resident: 'Replay geometry resident', 'on-demand': 'Replay geometry available on demand',
+    none: 'No live replay', unverified: 'Replay unverified',
+  };
 
   const surfaceLabel: Record<ObservationArchiveAvailability['surface'], string> = {
     image: 'Registered image', footprint: 'Footprint and preview', none: 'Metadata and preview', unverified: 'Surface availability unverified',
@@ -193,44 +202,62 @@
     const renderer = getRenderer();
     if (!renderer || !p) return;
     void run(action === 'replay' ? 'Preparing replay geometry…' : 'Preparing observation…', async signal => {
-      if (action === 'replay') {
-        if (!p.replay) throw new Error('This provider has no live replay.');
-        await p.replay(record, info, signal);
-      }
-      signal.throwIfAborted();
-      const source = sourceKey(p, record);
-      let row = loadedObservations().find(entry => entry.record.runtimeSource === source);
-      if (!row) {
-        const { observation, image } = p.load ? await p.load(record, info, signal) : {
-          observation: normalizeArchiveRecord(renderer, record, info), image: undefined,
-        };
-        signal.throwIfAborted();
-        if (getRenderer() !== renderer) return;
-        const imageId = observation.groups[0]?.recordId;
-        const loaders = image && imageId ? new Map([[observation.name, new Map([[imageId, image]])]]) : undefined;
-        const [name] = renderer.replaceObservationSource(source, [observation], loaders);
-        row = loadedObservations().find(entry => entry.record.ref.observation === name);
-      }
+      const existing = sceneRows.get(archiveObservationSource(p, record));
+      const name = await materializeArchiveObservation(renderer, p, record, info, signal, existing?.ref.observation);
+      if (getRenderer() !== renderer) return;
+      const row = loadedObservations().find(entry => entry.record.ref.observation === name);
       if (!row) throw new Error('This observation could not be added to the scene.');
       const ref = row.record.ref;
       if (action === 'surface') {
         if (row.record.components[0]?.projectionId && row.record.productId) {
           const id = row.record.components[0].projectionId;
-          if (renderer.observationProjections.status(id)?.reason === 'image-failed') projections.removeObservationProjection(id);
+          const previous = renderer.observationProjections.status(id);
+          if (previous?.reason === 'image-failed') projections.removeObservationProjection(id);
           const projection = projections.showObservationImage(ref.observation, row.record.productId);
-          projections.setObservationProjection(projection.id, { visible: true, timeDisplay: 'always' });
+          if (previous?.reason === 'image-failed') {
+            const { opacity, pinned, displayWindow } = previous;
+            renderer.observationProjections.setDisplayWindow(id, displayWindow);
+            projections.setObservationProjection(id, { opacity, pinned });
+          } else if (!previous) projections.setObservationProjection(projection.id, { timeDisplay: 'always' });
           if (vs.observationImageMode === 'off') observationControl.setObservationDisplayMode('image', 'auto');
-          notice = 'Image enabled.';
         } else if (observationControl.setObservationFootprintPinned(ref, true)) {
           if (!vs.showObservations) observationControl.setObservationDisplayMode('footprint', 'auto');
-          notice = 'Footprint added to the surface.';
         } else throw new Error('This product has no supported surface placement.');
       } else if (action === 'fly' || action === 'replay') {
-        if (!observationControl.selectObservation(ref, { action: action === 'replay' ? 'instrument' : 'fly' })) {
+        const ok = action === 'replay' ? await observationControl.replayObservation(ref, { signal })
+          : observationControl.selectObservation(ref, { action: 'fly' });
+        if (!ok) {
           throw new Error('This action is unavailable in the current scene.');
         }
       } else notice = 'Added to Loaded observations.';
+      displayRevision++;
     });
+  }
+
+  function displayState(row: typeof selectedRow, pinned: boolean, image: typeof imageStatus): string | undefined {
+    if (!row) return;
+    if (image) {
+      if (!image.visible || vs.observationImageMode === 'off') return 'In scene · Image hidden';
+      if (image.state === 'unavailable') return 'In scene · Image failed';
+      if (image.display === 'drawn') return 'In scene · Image drawn';
+      if (image.state === 'loading') return 'In scene · Image loading';
+      return 'In scene · Image enabled';
+    }
+    if (pinned) return vs.showObservations ? 'In scene · Footprint pinned' : 'In scene · Footprint hidden';
+    return 'In scene';
+  }
+
+  function changeDisplay(action: 'hide' | 'release' | 'remove') {
+    const renderer = getRenderer();
+    const row = selectedRow;
+    if (!renderer || !row) return;
+    if (action === 'hide' && imageStatus) projections.setObservationProjection(imageStatus.id, { visible: false });
+    else if (action === 'release') observationControl.setObservationFootprintPinned(row.ref, false);
+    else if (action === 'remove' && row.runtimeSource) {
+      renderer.replaceObservationSource(row.runtimeSource, []);
+      preview(null);
+    }
+    displayRevision++;
   }
 </script>
 
@@ -285,7 +312,7 @@
       <summary>Search options</summary>
       {#if compatible.length > 1}
         <label>Archive <select class="field" bind:value={archive} onchange={() => { detector = ''; reset(); }}>
-          {#each compatible as p (p.id)}<option value={p.id}>{p.archiveName ?? p.name}</option>{/each}
+          {#each compatible as p (p.id)}<option value={p.id}>{p.name}{p.archiveName ? ` · ${p.archiveName}` : ''}</option>{/each}
         </select></label>
       {/if}
       {#if provider.supportsResolutionSort}
@@ -344,7 +371,8 @@
         <span class="grid">
           <span>{record.id}{#if record.resolutionKm !== undefined} · {(record.resolutionKm * 1000).toPrecision(3)} m/px{/if}</span>
           <span class="ui-meta">{record.startTime} · {record.detector ?? record.instrument ?? p.name}</span>
-          {#if availability}<span class="ui-meta">{surfaceLabel[availability.surface]}{availability.replay === 'ready' ? ' · Replay available' : ''}</span>{/if}
+          {#if availability}<span class="ui-meta">{surfaceLabel[availability.surface]}{availability.replay === 'resident' || availability.replay === 'on-demand' ? ` · ${replayLabel[availability.replay]}` : ''}</span>{/if}
+          {#if sceneRows.has(archiveObservationSource(p, record))}<span class="ui-meta">In scene</span>{/if}
         </span>
       </button></li>
     {/each}
@@ -362,6 +390,7 @@
 {#if selected && details}
   {@const record = selected}
   {@const info = details}
+  {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
   <section class="flex flex-col gap-1 border-t border-border pt-2" aria-label="Archive observation details">
     <p class="ui-label">{record.id}</p>
     <p class="ui-meta">{record.target ?? 'Target unavailable'} · {record.startTime} {record.timeSystem}</p>
@@ -373,25 +402,37 @@
         onerror={() => error = 'The archive preview image could not be loaded.'} />
     {/if}
     {#if selectedAvailability}
-      <p class="ui-meta">{surfaceLabel[selectedAvailability.surface]} · {selectedAvailability.replay === 'ready' ? 'Replay available' : selectedAvailability.replay === 'none' ? 'No live replay' : 'Replay unverified'}</p>
+      <p class="ui-meta">{surfaceLabel[selectedAvailability.surface]} · {replayLabel[selectedAvailability.replay]}</p>
       {#if selectedAvailability.message}<p class="ui-meta">{selectedAvailability.message}</p>{/if}
     {/if}
+    {#if selectedRow}<p class="ui-meta" data-archive-display>{displayState(selectedRow, footprintPinned, imageStatus)}</p>{/if}
     <div class="flex flex-wrap gap-1">
-      {#if selectedAvailability?.surface === 'image' || selectedAvailability?.surface === 'footprint'}
-        <Button size="sm" disabled={!!status} onclick={() => act(record, info, 'surface')}>
-          {selectedAvailability.surface === 'image' ? imageStatus?.reason === 'image-failed' ? 'Retry image' : 'Show on surface' : 'Show footprint'}
-        </Button>
+      {#if surface === 'image' || surface === 'footprint'}
+        {#if surface === 'image' && imageStatus?.visible && vs.observationImageMode !== 'off' && imageStatus.reason !== 'image-failed'}
+          <Button size="sm" disabled={!!status} onclick={() => changeDisplay('hide')}>Hide image</Button>
+        {:else if surface === 'footprint' && footprintPinned && vs.showObservations}
+          <Button size="sm" disabled={!!status} onclick={() => changeDisplay('release')}>Release footprint</Button>
+        {:else}
+          <Button size="sm" disabled={!!status} onclick={() => act(record, info, 'surface')}>
+            {surface === 'image' ? imageStatus?.reason === 'image-failed' ? 'Retry image' : 'Show on surface' : 'Show footprint'}
+          </Button>
+        {/if}
         <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'fly')}>Fly to footprint</Button>
-      {:else if !selectedAvailability}
+      {:else if !selectedAvailability && !selectedRow}
         <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'keep')}>Add to loaded observations</Button>
       {/if}
-      {#if provider?.replay && selectedAvailability?.replay === 'ready'}
+      {#if provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
         <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'replay')}>Replay acquisition</Button>
       {/if}
     </div>
-    {#if imageStatus?.reason === 'image-failed'}<p class="ui-meta text-warning">The image download failed. Retry to request it again.</p>{/if}
+    {#if imageStatus?.reason === 'image-failed'}
+      <p class="ui-meta text-warning">The image download failed. Retry to request it again.</p>
+    {:else if imageStatus?.state === 'unavailable' && imageStatus.message}
+      <p class="ui-meta text-warning">{imageStatus.message}</p>
+    {/if}
     <details class="ui-meta">
       <summary>Product details</summary>
+      {#if selectedRow}<Button size="sm" variant="ghost" disabled={!!status} onclick={() => changeDisplay('remove')}>Remove from scene</Button>{/if}
       {#if info.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
       {#if info.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
       {#if record.illumination}

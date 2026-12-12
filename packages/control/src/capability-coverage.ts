@@ -19,6 +19,7 @@ const UI: Readonly<Record<string, string>> = {
 export const CONTROL_CONTRACT_GAPS = {
   listObservations: 'Trusted host read used by Observations and timeline navigation. The agent surface currently exposes observation image and projection inventories.',
   selectObservation: 'Trusted scene-scoped selection and explicit navigation shared with the browser and timeline.',
+  replayObservation: 'Trusted scene-scoped acquisition replay with live geometry preparation.',
   setObservationFootprintPinned: 'Trusted scene-scoped retain and release for one footprint component.',
   clearObservationFootprintPins: 'Trusted host and viewer operation to release the current scene’s footprint pins.',
   setObservationDisplayMode: 'Trusted host and viewer operation for the footprint and projected image channels.',

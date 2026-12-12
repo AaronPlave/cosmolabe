@@ -625,10 +625,18 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   _universe = universe;
   vs.observationsAvailable = renderer.hasObservations;
   vs.observationRevision++;
-  _unsubscribers.push(renderer.events.on('observations:changed', ({ removed }) => {
+  _unsubscribers.push(renderer.events.on('observations:changed', ({ removed, updated }) => {
     if (vs.selectedObservation && removed.includes(vs.selectedObservation.name)) selectBody(null);
-    if (vs.observationPreview && removed.includes(vs.observationPreview.name)) previewObservationSelection(null);
-    if (vs.observationHover && removed.includes(vs.observationHover.observation.name)) vs.observationHover = null;
+    const selected = vs.selectedObservation;
+    if (selected && updated.includes(selected.name)) {
+      const next = renderer.getObservationIntervals(-Infinity, Infinity, new Set())
+        .find(interval => interval.observation?.name === selected.name &&
+          interval.observation?.exposure?.groupIndex === selected.exposure?.groupIndex)?.observation;
+      if (next) selectBody(next.name, next, true, false);
+    }
+    const changed = [...removed, ...updated];
+    if (vs.observationPreview && changed.includes(vs.observationPreview.name)) previewObservationSelection(null);
+    if (vs.observationHover && changed.includes(vs.observationHover.observation.name)) vs.observationHover = null;
     vs.observationsAvailable = renderer.hasObservations;
     vs.observationRevision++;
     const bounds = renderer.getObservationIntervals(-Infinity, Infinity, new Set()).reduce(

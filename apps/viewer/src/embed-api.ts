@@ -79,7 +79,7 @@ export interface ObservationArchiveQuery {
 
 export interface ObservationArchiveAvailability {
   surface: 'image' | 'footprint' | 'none' | 'unverified';
-  replay: 'ready' | 'none' | 'unverified';
+  replay: 'resident' | 'on-demand' | 'none' | 'unverified';
   message?: string;
 }
 
@@ -106,6 +106,9 @@ export interface ObservationArchiveProvider {
   readonly supportsReplay?: boolean;
   previewFootprint?(record: ArchiveObservation, details?: ObservationArchiveDetails): Observation | null;
   availability?(record: ArchiveObservation): ObservationArchiveAvailability;
+  /** Whether the live scene can replay this inspected acquisition immediately. */
+  replayResident?(record: ArchiveObservation, details: ObservationArchiveDetails): boolean;
+  /** Prepare live geometry for an inspected acquisition without moving the clock. */
   replay?(record: ArchiveObservation, details: ObservationArchiveDetails, signal: AbortSignal): Promise<void>;
   /** Optional archive metadata extent filter. Footprint containment is defined separately. */
   readonly supportsRegionBounds?: boolean;

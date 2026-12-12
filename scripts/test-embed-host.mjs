@@ -790,6 +790,8 @@ try {
       const host = window.host;
       await host.viewer.dispose();
       const footprint = [[[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]];
+      let replayKnown = false;
+      window.reinspectSurvey = () => { replayKnown = true; };
       const viewer = await host.mountCosmolabe(document.getElementById('viewer'), {
         observationArchives: [{
           id: 'survey-plans', name: 'Survey plans', targets: ['Earth'], defaults: { target: 'Earth' },
@@ -798,11 +800,13 @@ try {
             return { records: [{ id: 'survey-12', target: 'Earth', archive: 'Survey plans', timeSystem: 'UTC',
               startTime: '2026-08-18T10:22:04Z', footprint }], total: 1, more: false };
           },
-          async inspect() { return { availability: { surface: 'footprint', replay: 'none' } }; },
+          async inspect() { return { availability: { surface: 'footprint', replay: replayKnown ? 'on-demand' : 'none' } }; },
+          async replay() { throw new Error('The fixture geometry source is offline.'); },
           async load() {
             return { observation: { name: 'survey-12', target: 'Earth', archive: 'Survey plans',
               coverage: { kind: 'footprint', polygonLonLat: [footprint[0][0]] },
-              groups: [{ recordId: 'survey-12', obsRate: 0, startEt: host.T0, endEt: host.T0 + 30, provenance: 'planned' }] } };
+              groups: [{ recordId: 'survey-12', obsRate: 0, startEt: host.T0 + 60, endEt: host.T0 + 90,
+                exposureEt: replayKnown ? host.T0 + 65 : undefined, provenance: 'planned' }] } };
           },
         }],
       });
@@ -814,15 +818,39 @@ try {
     await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
     await page.getByRole('button', { name: 'Archive search', exact: true }).click();
     await page.getByRole('button', { name: 'Find observations', exact: true }).click();
-    await page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ }).click();
+    const result = page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ });
+    await result.click();
     await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
-    await page.getByText('Footprint added to the surface.').waitFor();
+    await page.getByText('In scene · Footprint pinned', { exact: true }).waitFor();
     const current = await inPage(() => {
       const viewer = window.customArchiveViewer;
       return { time: viewer.control.getTime(), records: viewer.control.listObservations() };
     });
     assert(current.time === start, 'Showing the host footprint changed time');
     assert(current.records.some(row => row.productId === 'survey-12' && row.provenance === 'planned'), 'The host product was not loaded');
+    await inPage(() => window.reinspectSurvey());
+    await result.click();
+    await page.getByRole('button', { name: 'Replay acquisition', exact: true }).click();
+    await page.getByText('The fixture geometry source is offline.', { exact: true }).waitFor();
+    const replay = await inPage(async () => {
+      const control = window.customArchiveViewer.control;
+      const row = control.listObservations().find(r => r.productId === 'survey-12');
+      const refused = !control.selectObservation(row.ref, { action: 'instrument' });
+      let error;
+      try { await control.replayObservation(row.ref); } catch (e) { error = e.message; }
+      const afterFailure = control.getTime();
+      const instrument = control.getInstrument();
+      const seek = control.selectObservation(row.ref, { action: 'seek' });
+      return { refused, error, afterFailure, instrument, seek, seekEt: control.getTime(), acquisitionEt: row.acquisitionEt, ref: row.ref };
+    });
+    assert(replay.refused && replay.error === 'The fixture geometry source is offline.', JSON.stringify(replay));
+    assert(replay.afterFailure === start && !replay.instrument, JSON.stringify(replay));
+    deepEqual(replay.ref, current.records.find(row => row.productId === 'survey-12').ref);
+    assert(replay.acquisitionEt !== null && replay.seek && replay.seekEt === replay.acquisitionEt, JSON.stringify(replay));
+    await page.getByText('Product details', { exact: true }).click();
+    await page.getByRole('button', { name: 'Remove from scene', exact: true }).click();
+    assert(!await inPage(() => window.customArchiveViewer.control.listObservations().some(r => r.productId === 'survey-12')),
+      'The product was still loaded after removing it from Search');
     await inPage(() => window.customArchiveViewer.dispose());
   });
 
