@@ -35,7 +35,8 @@ export interface CacheBuildRequest {
  * A kernel to furnish in the worker: a URL to fetch, or the bytes of one the
  * host already has (a file the user dropped, which has no URL).
  */
-export type KernelSource = string | { name: string; data: ArrayBuffer };
+export type KernelSource = string | { name: string; data: ArrayBuffer } |
+  { name: string; url: string; bytes?: number; sha256?: string };
 
 /**
  * Thrown into a caller whose search was cancelled or superseded.
@@ -290,7 +291,7 @@ export class SpiceCacheWorker {
         this.worker.postMessage(
           typeof source === 'string'
             ? { type: 'loadKernel', id, url: source }
-            : { type: 'loadKernel', id, name: source.name, data: source.data },
+            : { type: 'loadKernel', id, ...source },
         );
       });
     }

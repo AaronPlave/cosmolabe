@@ -61,7 +61,7 @@ let failures = 0;
 async function compare(label: string, target: string, startUtc: string, endUtc: string, step: number, budgetMB: number) {
   const plan = new StreamedAnalysisPlan(manifest, MANIFEST_URL, { budgetBytes: budgetMB * 1024 * 1024 });
   const probe = await createHeritageSpice();
-  for (const k of manifest.kernels) if (k.name.endsWith('.tls')) await probe.furnish({ type: 'buffer', data: (await bytesOf(k)).slice().buffer, filename: k.name });
+  for (const k of manifest.kernels) if (k.name.endsWith('.tls')) await probe.furnish({ type: 'buffer', data: Uint8Array.from(await bytesOf(k)).buffer, filename: k.name });
   const window = { start: probe.str2et(startUtc), end: probe.str2et(endUtc) };
   const utc = (et: number) => probe.et2utc(et, 'ISOC', 1);
 

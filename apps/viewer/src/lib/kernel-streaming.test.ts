@@ -365,7 +365,7 @@ describe('prepared (gzipped) kernels', () => {
     const m = parseKernelManifest({
       schema: KERNEL_MANIFEST_SCHEMA,
       catalog: 'c.json',
-      kernels: [{ order: 0, name: 'k.bc', url: 'k.bc.gz', kind: 'CK', residency: 'baseline', bytes: 4, ...entry }],
+      kernels: [{ order: 0, name: 'k.bsp', url: 'k.bsp.gz', kind: 'SPK', residency: 'baseline', bytes: 4, ...entry }],
     });
     const stream = new KernelStreaming(spice, m, { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
     let error: unknown = null;
@@ -380,7 +380,7 @@ describe('prepared (gzipped) kernels', () => {
     const gz = new Uint8Array(gzipSync(raw));
     const { held, stream, error } = await fetchOne(gz, { transferBytes: gz.length, sha256: createHash('sha256').update(raw).digest('hex') });
     expect(error).toBeNull();
-    expect([...held.get('k.bc')!]).toEqual([1, 2, 3, 4]);
+    expect([...held.get('k.bsp')!]).toEqual([1, 2, 3, 4]);
     expect(stream.stats.fetchedBytes).toBe(4);
     expect(stream.stats.transferredBytes).toBe(gz.length);
   });
@@ -388,13 +388,13 @@ describe('prepared (gzipped) kernels', () => {
   it('uses bytes a server already decoded as they are, never gunzipping twice', async () => {
     const { held, error } = await fetchOne(new Uint8Array([9, 8, 7, 6]), {});
     expect(error).toBeNull();
-    expect([...held.get('k.bc')!]).toEqual([9, 8, 7, 6]);
+    expect([...held.get('k.bsp')!]).toEqual([9, 8, 7, 6]);
   });
 
   it('refuses decoded bytes whose sha256 does not match the manifest', async () => {
     const { gzipSync } = await import('node:zlib');
     const { held, stream } = await fetchOne(new Uint8Array(gzipSync(new Uint8Array([1, 2, 3, 4]))), { sha256: '0'.repeat(64) });
-    expect(held.has('k.bc')).toBe(false);
-    expect(stream.residency.state('k.bc')).toBe('failed');
+    expect(held.has('k.bsp')).toBe(false);
+    expect(stream.residency.state('k.bsp')).toBe('failed');
   });
 });

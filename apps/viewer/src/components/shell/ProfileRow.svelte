@@ -32,7 +32,7 @@
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
   import { onDestroy } from 'svelte';
-  import { SpiceTrajectory } from '@cosmolabe/core';
+  import { CompositeTrajectory, SpiceTrajectory } from '@cosmolabe/core';
   import { getStreamedProfileSampler } from '../../lib/loader';
   import { spiceNameForBody } from '../../lib/event-finder.svelte';
   import type { StreamedSeries } from '../../lib/streamed-profiles';
@@ -107,7 +107,10 @@
     const universe = getRenderer()?.getContext().universe;
     const toSpice = (name: string): string | null => {
       const body = universe?.getBody(name);
-      if (body?.naifId != null || body?.trajectory instanceof SpiceTrajectory || name.toUpperCase() === 'SUN') {
+      if (body?.trajectory instanceof SpiceTrajectory ||
+          body?.trajectory instanceof CompositeTrajectory &&
+            body.trajectory.arcs.every((arc) => arc.trajectory instanceof SpiceTrajectory) ||
+          body?.name === 'Sun' && body.classification === 'star') {
         return spiceNameForBody(body, name);
       }
       return null;
@@ -131,7 +134,7 @@
   onDestroy(() => getStreamedProfileSampler()?.release(item.id));
 
   const series = $derived.by(() => {
-    if (streamedBodies) return streamedSeries;
+    if (vs.kernelBuffer) return streamedSeries;
     // `getRenderer()` is not reactive; the scene flag is what changes with it.
     void vs.sceneLoaded;
     void vs.kernelRevision;
@@ -172,7 +175,7 @@
     // A streamed scene's playback pool answers exactly only where it is
     // ready; elsewhere the readout comes from the exact samples around it.
     const buffer = vs.kernelBuffer;
-    if (buffer && streamedSeries && !buffer.ready(at)) return { value: seriesValueAt(streamedSeries, at), approx: true };
+    if (buffer) return streamedSeries ? { value: seriesValueAt(streamedSeries, at), approx: true } : null;
     return { value: quantityAt(spec.id, bodies, at, pos), approx: false };
   });
   const readout = $derived(readoutAt?.value ?? null);
@@ -329,6 +332,10 @@
       {/if}
       {#if !bodies}
         <span class="plot-note tl-secondary">Choose a From and To body</span>
+      {:else if streamedSeries?.failed}
+        <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
+      {:else if vs.kernelBuffer && !streamedBodies}
+        <span class="plot-note tl-secondary">Streamed profiles require SPICE-backed bodies</span>
       {:else if streamedSeries && streamedSeries.progress < 1}
         <span class="plot-note tl-secondary">Computing exact SPICE samples… {Math.round(streamedSeries.progress * 100)}%</span>
       {:else if series && !hasData}

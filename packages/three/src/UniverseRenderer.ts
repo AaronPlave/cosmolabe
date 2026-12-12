@@ -3180,7 +3180,33 @@ export class UniverseRenderer {
   }
 
   private readonly trajectoryOverrides = new Map<string, { past: number; future: number }>();
-  private readonly trajectoryCatalogDurations = new Map<string, { past: number; future: number }>();
+  private readonly trajectoryCatalogDurations = new WeakMap<TrajectoryLine, { past: number; future: number }>();
+  private readonly trajectoryColorOverrides = new Map<string, Partial<Record<'past' | 'future', string>>>();
+
+  private activeTrajectoryLine(name: string): TrajectoryLine | undefined {
+    const lines = [...this.trajectoryLinesOf(name)];
+    const et = this.timeController.et;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].containsTime(et)) return lines[i];
+    }
+    return lines[0];
+  }
+
+  trajectoryColors(name: string): { past: string; future: string; overridden: boolean } | null {
+    const colors = this.activeTrajectoryLine(name)?.trajectoryColors;
+    return colors ? { ...colors, overridden: this.trajectoryColorOverrides.has(name) } : null;
+  }
+
+  setTrajectoryColor(name: string, side: 'past' | 'future', color: string): void {
+    const colors = { ...this.trajectoryColorOverrides.get(name), [side]: color };
+    this.trajectoryColorOverrides.set(name, colors);
+    for (const line of this.trajectoryLinesOf(name)) line.setTrajectoryColors(colors);
+  }
+
+  resetTrajectoryColors(name: string): void {
+    this.trajectoryColorOverrides.delete(name);
+    for (const line of this.trajectoryLinesOf(name)) line.setTrajectoryColors({});
+  }
   private lastEventResults: Parameters<UniverseRenderer['setEventResults']> | null = null;
 
   /**
@@ -3190,16 +3216,25 @@ export class UniverseRenderer {
    * whether {@link setTrajectoryDurations} replaced it. Null when it draws none.
    */
   trajectoryDurations(name: string): { past: number; future: number; catalog: { past: number; future: number }; overridden: boolean } | null {
-    const lines = [...this.trajectoryLinesOf(name)];
-    if (!lines.length) return null;
-    const et = this.timeController.et;
-    const line = lines.find((l) => {
-      const r = l.drawnTimeRange(et);
-      return r && r[0] <= et && et <= r[1];
-    }) ?? lines[0];
+    const line = this.activeTrajectoryLine(name);
+    if (!line) return null;
     const now = line.durations;
-    const catalog = this.trajectoryCatalogDurations.get(name) ?? now;
+    const catalog = this.trajectoryCatalogDurations.get(line) ?? now;
     return { ...now, catalog, overridden: this.trajectoryOverrides.has(name) };
+  }
+
+  trajectoryDrawnExtents(name: string): { past: number; future: number } {
+    const et = this.timeController.et;
+    let start = et;
+    let end = et;
+    for (const line of this.trajectoryLinesOf(name)) {
+      for (const run of line.drawnPath()) {
+        if (run.count < 2) continue;
+        start = Math.min(start, run.times[0]);
+        end = Math.max(end, run.times[run.count - 1]);
+      }
+    }
+    return { past: et - start, future: end - et };
   }
 
   /**
@@ -3211,10 +3246,6 @@ export class UniverseRenderer {
   setTrajectoryDurations(name: string, durations: { past: number; future: number } | null): void {
     const body = this.universe.getBody(name);
     if (!body) return;
-    if (!this.trajectoryOverrides.has(name) && !this.trajectoryCatalogDurations.has(name)) {
-      const now = this.trajectoryDurations(name);
-      if (now) this.trajectoryCatalogDurations.set(name, { past: now.past, future: now.future });
-    }
     if (durations) {
       const past = Math.max(0, durations.past);
       const future = Math.max(0, durations.future);
@@ -5315,6 +5346,8 @@ export class UniverseRenderer {
       if (plotCfg?.lead != null) trajOpts.leadDuration = plotCfg.lead;
       else if (trajOpts.leadDuration == null) trajOpts.leadDuration = 0;
 
+      const catalogFuture = trajOpts.leadDuration;
+      const catalogTotal = trajOpts.trailDuration;
       const override = this.trajectoryOverrides?.get(body.name);
       if (override) {
         trajOpts.trailDuration = override.past + override.future;
@@ -5358,6 +5391,10 @@ export class UniverseRenderer {
       if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
       if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
       const tl = new TrajectoryLine(body, trajOpts);
+      if (catalogTotal != null) this.trajectoryCatalogDurations.set(tl, {
+        past: Math.max(0, catalogTotal - catalogFuture), future: catalogFuture,
+      });
+      tl.setTrajectoryColors(this.trajectoryColorOverrides.get(body.name) ?? {});
       if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
       tl.layers.set(OVERLAY_LAYER);
       tl.traverse(c => c.layers.set(OVERLAY_LAYER));
@@ -5383,6 +5420,9 @@ export class UniverseRenderer {
       // we have subsystem zoom and per-body marker configuration.
     }
   }
+
+  /** Complete position windows of the streamed pool, refreshed before rebuilding arcs. */
+  streamedPositionWindows: readonly { start: number; end: number }[] | null = null;
 
   private buildCompositeTrajectoryLines(body: Body, composite: CompositeTrajectory): void {
     for (let i = 0; i < composite.arcs.length; i++) {
@@ -5434,8 +5474,11 @@ export class UniverseRenderer {
         );
       });
 
-      const sampleAvailable = body.surfaceTrajectory
-        ? (t: number) => this.universe.trajectoryPlacementAvailable(body, t, { frame: arcFrame, centerName: arcCenterBodyName }) : undefined;
+      const usesSpice = arc.trajectory instanceof SpiceTrajectory;
+      const sampleConnected = (lo: number, hi: number) => !usesSpice || !this.streamedPositionWindows ||
+        this.streamedPositionWindows.some((w) => w.start <= lo && hi <= w.end);
+      const sampleAvailable = (t: number) => sampleConnected(t, t) &&
+        (!body.surfaceTrajectory || this.universe.trajectoryPlacementAvailable(body, t, { frame: arcFrame, centerName: arcCenterBodyName }));
       const arcResolver: PositionResolver = (name, t) => sampleAvailable && !sampleAvailable(t)
         ? [NaN, NaN, NaN] : resolveArc(name, t);
 
@@ -5475,9 +5518,12 @@ export class UniverseRenderer {
       const isLastArc = i === composite.arcs.length - 1;
 
       const override = this.trajectoryOverrides?.get(body.name);
+      const total = override ? override.past + override.future : trailDur;
+      const lead = override ? override.future : plotCfg.lead ?? 0;
+      const past = Math.max(0, total - lead);
       const tl = new TrajectoryLine(body, {
-        trailDuration: override ? override.past + override.future : trailDur,
-        leadDuration: override ? override.future : plotCfg?.lead ?? 0,
+        trailDuration: total,
+        leadDuration: lead,
         timeBounds: () => ({
           minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
           maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)
@@ -5485,6 +5531,7 @@ export class UniverseRenderer {
         }),
         fixedResolver: arcResolver,
         sampleAvailable,
+        sampleConnected,
         activeOnly: !!plotFrame && this.universe.frames.get(plotFrame.frame)?.kind === 'body-fixed',
         cacheResampleInterval: plotCfg.sampleInterval,
         fadeFraction: plotCfg?.fade ?? 1.0,
@@ -5496,6 +5543,9 @@ export class UniverseRenderer {
         numKeySamples: arc.numKeySamples,
       });
       if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
+      const catalogFuture = plotCfg.lead ?? 0;
+      this.trajectoryCatalogDurations.set(tl, { past: Math.max(0, trailDur - catalogFuture), future: catalogFuture });
+      tl.setTrajectoryColors(this.trajectoryColorOverrides.get(body.name) ?? {});
       // Tag with arc center name so the update loop can position it correctly
       (tl as any)._arcCenterName = arcCenterName;
       tl.layers.set(OVERLAY_LAYER);
@@ -5514,6 +5564,7 @@ export class UniverseRenderer {
       // own bounds (not the routing-extended endTime) so we don't waste
       // vertices on a clamped-to-last-sample post-arc gap.
       const build = () => {
+        tl.invalidateEphemeris();
         try {
           // The arc's trajectory may cover far more than the arc: a Spice arc's
           // bounds are the target's whole SPK coverage (Rosetta's comet-relative
@@ -5526,14 +5577,13 @@ export class UniverseRenderer {
           let trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
           // The window applies to SPICE-backed arcs (a clock-driven pool, #440);
           // a precomputed trajectory is baked whole.
-          const lead = plotCfg?.lead ?? 0;
-          const margin = arc.trajectory instanceof SpiceTrajectory ? this.cacheMarginFor(trailDur, lead) : undefined;
+          const margin = arc.trajectory instanceof SpiceTrajectory ? this.cacheMarginFor(past, lead) : undefined;
           this.bakedWindows?.delete(tl);
           if (margin != null && trajStart != null && trajEnd != null) {
             const now = this.timeController.et;
-            const lo = now - trailDur - margin;
+            const lo = now - past - margin;
             const hi = now + lead + margin;
-            this.bakedWindows?.set(tl, { start: lo, end: hi, clippedStart: lo > trajStart, clippedEnd: hi < trajEnd, trail: trailDur, lead, margin });
+            this.bakedWindows?.set(tl, { start: lo, end: hi, clippedStart: lo > trajStart, clippedEnd: hi < trajEnd, trail: past, lead, margin });
             trajStart = Math.max(trajStart, lo);
             trajEnd = Math.min(trajEnd, hi);
           }
@@ -5553,9 +5603,14 @@ export class UniverseRenderer {
             // (kernels not resident there); sampling into one throws in CSPICE
             // for every probe, so bake only what the pool covers.
             const pool = margin != null ? (arc.trajectory as { coverage?: readonly { start: number; end: number }[] }).coverage : undefined;
-            const coverageWindows = pool
+            let coverageWindows = pool
               ? pool.map((w) => ({ start: Math.max(w.start, trajStart!), end: Math.min(w.end, trajEnd!) })).filter((w) => w.end > w.start)
               : [{ start: trajStart, end: trajEnd }];
+            if (usesSpice && this.streamedPositionWindows) {
+              coverageWindows = coverageWindows.flatMap((w) => this.streamedPositionWindows!.map((ready) => ({
+                start: Math.max(w.start, ready.start), end: Math.min(w.end, ready.end),
+              })).filter(({ start, end }) => end > start));
+            }
             const cache = coverageWindows.length === 0 ? null : TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
               maxPoints: 100_000,
               ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),

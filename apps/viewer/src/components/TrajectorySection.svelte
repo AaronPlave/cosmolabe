@@ -14,6 +14,8 @@
   const info = $derived.by(() => {
     void rev;
     void vs.bodies;
+    void vs.et;
+    void vs.kernelBufferRevision;
     const r = getRenderer();
     if (!r) return null;
     const d = r.trajectoryDurations(bodyName);
@@ -21,6 +23,8 @@
     if (!d && !overview) return null;
     return {
       durations: d,
+      colors: r.trajectoryColors(bodyName),
+      drawn: vs.kernelBuffer ? r.trajectoryDrawnExtents(bodyName) : null,
       visible: r.isTrajectoryVisible(bodyName),
       overview,
       overviewVisible: overview ? r.trajectoryOverviewVisible(bodyName) : false,
@@ -29,10 +33,11 @@
 
   const pickUnit = (s: number): Unit => (s >= 2 * UNITS.yr ? 'yr' : s >= 2 * UNITS.d ? 'd' : 'h');
   let unit = $state<Unit>('d');
+  const defaultUnit = $derived(info?.durations
+    ? pickUnit(Math.max(info.durations.past, info.durations.future)) : 'd');
   $effect(() => {
     void bodyName;
-    const d = info?.durations;
-    if (d) unit = pickUnit(Math.max(d.past, d.future));
+    unit = defaultUnit;
   });
 
   const fmt = (s: number) => {
@@ -69,6 +74,7 @@
 
   function reset() {
     setTrajectoryDurations(bodyName, null);
+    getRenderer()?.resetTrajectoryColors(bodyName);
     note = null;
     rev++;
   }
@@ -90,8 +96,8 @@
   <div class="mt-2 pt-2 border-t border-border" data-trajectory-section>
     <div class="ui-section-label mb-1 flex items-center justify-between">
       <span>Trajectory</span>
-      {#if info.durations?.overridden}
-        <button class="reset" onclick={reset} title="Back to the catalog's durations ({human(info.durations.catalog.past)} past, {human(info.durations.catalog.future)} future)">Reset</button>
+      {#if info.durations?.overridden || info.colors?.overridden}
+        <button class="reset" onclick={reset} title="Restore catalog durations and colors">Reset</button>
       {/if}
     </div>
     <div class="flex flex-col gap-0.5">
@@ -104,6 +110,10 @@
           <div class="ui-data-row">
             <span class="ui-label">{label}</span>
             <span class="flex items-center gap-1">
+              {#if info.colors}
+                <input type="color" class="trajectory-color" value={info.colors[key]} aria-label="{label} trajectory color"
+                  oninput={(e) => { getRenderer()?.setTrajectoryColor(bodyName, key, e.currentTarget.value); rev++; }} />
+              {/if}
               <input
                 class="dur"
                 type="number"
@@ -124,6 +134,9 @@
             </span>
           </div>
         {/each}
+        {#if info.drawn && info.visible && info.durations.overridden}
+          <p class="hint">Drawn extent · {human(info.drawn.past)} past · {human(info.drawn.future)} future. Data gaps may split the line.</p>
+        {/if}
         {#if !info.durations.overridden}
           <p class="hint">Catalog default. Changes apply to this object until reset.</p>
         {/if}
@@ -144,6 +157,7 @@
 {/if}
 
 <style>
+  .trajectory-color { width: 1.3rem; height: 1rem; cursor: pointer; }
   .dur {
     width: 4.5rem;
     border-radius: 3px;

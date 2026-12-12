@@ -216,6 +216,7 @@ export interface LeadFrame {
   head: { t: number; x: number; y: number; z: number } | null;
   /** Coverage the lead must stay inside. */
   coverage: LeadSpan;
+  duration?: number;
   /** Current trail color (base or hover-emphasised). */
   color: THREE.Color;
   /** The owning line's time-ranged color overrides. */
@@ -451,7 +452,7 @@ export class TrajectoryLead {
         w.kind === "continuous" && frame.head && Math.abs(frame.head.t - w.start) <= EPS
           ? frame.head
           : null;
-      if (head) emit(head.t, head.x, head.y, head.z);
+      if (head && Number.isFinite(interpolate(src, head.t)[0])) emit(head.t, head.x, head.y, head.z);
       else {
         const p = interpolate(src, w.start);
         emit(w.start, p[0], p[1], p[2]);
@@ -514,7 +515,9 @@ export class TrajectoryLead {
         break;
       }
     }
-    const f = leadFade(t, w, targets);
+    const fade = leadFade(t, w, targets);
+    const f = w.kind === 'continuous' && t <= frame.et + (frame.duration ?? 0)
+      ? Math.max(fade, 0.68) : fade;
     this.colors[i * 3] = c.r * f;
     this.colors[i * 3 + 1] = c.g * f;
     this.colors[i * 3 + 2] = c.b * f;
@@ -619,9 +622,12 @@ export class TrajectoryLead {
     const cache = frame.cache;
     if (cache && cache.count > 0) {
       const [lo, hi] = cache.getWindowIndices(start, end);
-      if (hi - lo >= 2) {
-        // Cache points inside the window, with exact endpoints.
-        if (cache.times[lo] > start) push(start, frame.resolve(start));
+      if (start <= cache.times[cache.count - 1] && end >= cache.times[0]) {
+        // Exact endpoints are safe only inside a sampled, connected segment.
+        // Outside it, interpolation must stop at the last sampled vertex.
+        if (lo < hi && cache.times[lo] > start && lo > 0 && cache.connects(lo)) {
+          push(start, frame.resolve(start));
+        }
         for (let i = lo; i < hi; i++) {
           push(cache.times[i], [
             cache.positions[i * 3],
@@ -629,7 +635,13 @@ export class TrajectoryLead {
             cache.positions[i * 3 + 2],
           ], i > 0 && !cache.connects(i));
         }
-        if (cache.times[hi - 1] < end) push(end, frame.resolve(end));
+        if (lo < hi && cache.times[hi - 1] < end && hi < cache.count && cache.connects(hi)) {
+          push(end, frame.resolve(end));
+        }
+        if (lo === hi && lo > 0 && lo < cache.count && cache.connects(lo)) {
+          push(start, frame.resolve(start));
+          push(end, frame.resolve(end));
+        }
         return { start, end, times, xyz };
       }
     }

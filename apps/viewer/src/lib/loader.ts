@@ -9,6 +9,7 @@
 import { configureMeasurementInput, resetMeasurementsForScene } from './spatial-measurements.svelte';
 import {
   Universe,
+  StateUnavailableError,
   loadCatalogFromUrl,
   etFromCalendarString,
   type CatalogFetcher,
@@ -511,6 +512,21 @@ async function buildStreamedSceneSpice(
   const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
   const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
   streaming = stream;
+  // Cassini's bus and attached instrument frames depend on overlapping CKs.
+  // A partial pool can return successful, lower-priority pointing, so reject
+  // those transforms until the complete padded epoch is served.
+  const pxform = s.pxform.bind(s);
+  s.pxform = (from, to, at) => {
+    if (/^CASSINI_/i.test(from) || /^CASSINI_/i.test(to)) {
+      const status = stream.residency.readiness(at).status;
+      if (status !== 'ready') throw new StateUnavailableError({
+        available: false,
+        reason: status === 'pending' ? 'pending' : 'error',
+        message: status === 'pending' ? 'Cassini attitude kernels are loading' : 'Cassini attitude kernels failed to load',
+      });
+    }
+    return pxform(from, to, at);
+  };
   streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
   await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
     if (signal.aborted) return;
@@ -531,10 +547,17 @@ function attachStreaming(): void {
   const r = renderer;
   const u = universe;
   if (!streaming || !r || !u) return;
+  const stream = streaming;
+  const syncTrailCoverage = () => {
+    r.streamedPositionWindows = stream.buffer(-Infinity, Infinity).filter((range) => range.state === 'ready');
+  };
+  syncTrailCoverage();
+  r.refreshTrajectoryCaches(true);
   streaming.attach({
     timeController: r.timeController,
     kernelsChanged: () => {
       u.invalidateKernelPool();
+      syncTrailCoverage();
       if (spice) setKernelCount(spice.totalLoaded());
     },
     trajectoriesChanged: (all) => r.refreshTrajectoryCaches(all),
@@ -551,10 +574,9 @@ function attachStreaming(): void {
   // kernels are in. Request the epoch (the clock holds until it is ready) and
   // apply when the clock actually arrives there -- unless any other
   // navigation has been requested meanwhile, which supersedes it.
-  const stream = streaming;
   const tc = r.timeController;
   const apply = r.applyNamedViewpoint.bind(r);
-  let pending: { name: string; epoch: number; opts: Parameters<typeof apply>[1] } | null = null;
+  let pending: { name: string; epoch: number; attitude: boolean; opts: Parameters<typeof apply>[1] } | null = null;
   tc.onRequest((et) => {
     if (pending && et !== pending.epoch) pending = null;
   });
@@ -563,7 +585,12 @@ function attachStreaming(): void {
   // requires, or for a failure that settles it.
   const tryApply = () => {
     if (!pending || tc.et !== pending.epoch || streaming !== stream) return;
-    if (stream.residency.readiness(pending.epoch).status === 'pending') return;
+    const readiness = stream.residency.readiness(pending.epoch, { positions: !pending.attitude }).status;
+    if (readiness === 'pending') return;
+    if (readiness === 'failed') {
+      pending = null;
+      return;
+    }
     const { name, opts } = pending;
     pending = null;
     apply(name, opts);
@@ -571,10 +598,23 @@ function attachStreaming(): void {
   tc.onTimeChange(tryApply);
   stream.onBufferChange(tryApply);
   r.applyNamedViewpoint = (name, opts = {}) => {
-    const epoch = r.cameraController.getViewpoint(name)?.epoch;
+    const view = r.cameraController.getViewpoint(name);
+    const epoch = view?.epoch;
     pending = null;
-    if (epoch === undefined || stream.residency.readiness(epoch).status !== 'pending') return apply(name, opts);
-    pending = { name, epoch, opts };
+    const def = view?.definition;
+    const from = def?.from;
+    const up = def?.up;
+    const frames = [def?.frame, from && 'frame' in from ? from.frame : undefined, up && 'frame' in up ? up.frame : undefined];
+    const attitude = frames.some((frame) => frame && /^CASSINI_/i.test(frame)) ||
+      (def?.center === 'Cassini' && (def?.latitude !== undefined || def?.longitude !== undefined));
+    if (epoch === undefined || !attitude && stream.isReady(epoch)) return apply(name, opts);
+    const readiness = stream.residency.readiness(epoch, { positions: !attitude }).status;
+    if (readiness === 'ready') return apply(name, opts);
+    if (readiness === 'failed') {
+      tc.setTime(epoch);
+      return false;
+    }
+    pending = { name, epoch, attitude, opts };
     tc.setTime(epoch);
     tryApply(); // already at the epoch, waiting only for attitude
     return true;
@@ -753,7 +793,7 @@ function startSceneWorkers(): void {
   if (streaming && streamPlan) {
     const plan = streamPlan;
     const kernels = (scope?: GeometrySearchScope) =>
-      scope && 'window' in scope ? plan.urlsFor(scope as StreamedScope) : plan.urlsFor(plan.scope({ start: 0, end: 0 }));
+      scope && 'window' in scope ? plan.sourcesFor(scope as StreamedScope) : plan.sourcesFor(plan.scope({ start: 0, end: 0 }));
     geometryWorker = new GeometrySearchWorker({
       createWorker: () => new SpiceCacheRelayWorker(),
       wasmUrl: hooks.cspiceWasmUrl,

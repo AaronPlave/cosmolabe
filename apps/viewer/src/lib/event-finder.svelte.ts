@@ -328,6 +328,15 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     const reason = trajectoryMetricAvailability(form?.bodies.center, form?.params.frame, form?.params.radiusKm)[form?.params.metric ?? ''];
     return reason ? { code:'unavailable',message:reason } : null;
   }
+  // Searches run on SPICE kernels; a host-supplied state is not in them, and
+  // is not quietly replaced by whatever the kernels hold under that name.
+  const external = Object.values(form?.bodies ?? {}).find((name) => name && getUniverse()?.getBody(name)?.trajectory instanceof MissionStateTrajectory);
+  if (external) {
+    return {
+      code: 'unavailable',
+      message: `${external}'s state comes from a host mission-state source. Event searches run on SPICE kernels and cannot use it.`,
+    };
+  }
   const streamed = getStreamedAnalysis();
   if (streamed && form) {
     // The playback pool says nothing about the rest of the mission. Searches
@@ -340,15 +349,6 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     return null;
   }
   const spice = getSpice();
-  // Searches run on SPICE kernels; a host-supplied state is not in them, and
-  // is not quietly replaced by whatever the kernels hold under that name.
-  const external = Object.values(form?.bodies ?? {}).find((name) => name && getUniverse()?.getBody(name)?.trajectory instanceof MissionStateTrajectory);
-  if (external) {
-    return {
-      code: 'unavailable',
-      message: `${external}'s state comes from a host mission-state source. Event searches run on SPICE kernels and cannot use it.`,
-    };
-  }
   if (spice && vs.kernelCount > 0 && form && coverage?.exact && coverage.status !== 'unknown') {
     const outside = windowOutsideCoverage(
       { start: form.startEt, end: form.endEt }, coverage.windows,

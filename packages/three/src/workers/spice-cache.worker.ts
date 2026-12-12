@@ -155,8 +155,8 @@ self.onmessage = async (event: MessageEvent) => {
       // dropped into the viewer has no URL to fetch, and the worker's SPICE
       // has to end up with the same kernels the main thread's has or its
       // searches answer a different question.
-      const { id, url, data, name } = msg as {
-        id: string; url?: string; data?: ArrayBuffer; name?: string;
+      const { id, url, data, name, bytes, sha256 } = msg as {
+        id: string; url?: string; data?: ArrayBuffer; name?: string; bytes?: number; sha256?: string;
       };
       try {
         if (!spice) throw new Error('SPICE not initialized');
@@ -171,7 +171,7 @@ self.onmessage = async (event: MessageEvent) => {
         }
 
         // Auto-detect gzip by magic bytes and decompress
-        const header = new Uint8Array(buffer, 0, 2);
+        const header = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
         if (header[0] === 0x1f && header[1] === 0x8b) {
           buffer = await decompressGzip(buffer);
         }
@@ -183,6 +183,14 @@ self.onmessage = async (event: MessageEvent) => {
         // with a name (a file the user dropped) keep it -- there is no URL, and
         // the host furnished it under that name too.
         const filename = name !== undefined ? name.replace(/\.gz$/i, '') : kernelNameFromUrl(url!);
+        if (bytes && buffer.byteLength !== bytes) {
+          throw new Error(`${filename}: got ${buffer.byteLength} bytes, manifest says ${bytes}`);
+        }
+        if (sha256 && globalThis.crypto?.subtle) {
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
+          const hex = Array.from(digest, (n) => n.toString(16).padStart(2, '0')).join('');
+          if (hex !== sha256) throw new Error(`${filename}: SHA-256 does not match the manifest`);
+        }
         await spice.furnish({
           type: 'buffer',
           data: buffer,

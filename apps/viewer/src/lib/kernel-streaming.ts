@@ -206,7 +206,7 @@ export class KernelStreaming {
   private readonly loadedBytes = new Map<string, number>();
   private readonly kindOf: Map<string, string>;
   /** Wall time spent in commits, for the console summary. */
-  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0 };
+  readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
 
   constructor(
     private readonly spice: HeritageSpice,
@@ -218,8 +218,14 @@ export class KernelStreaming {
     this.residency = new KernelResidency(manifest, {
       fetchBytes: (k, signal) => this.fetchKernel(k, signal),
       pool: {
-        furnish: (name, bytes) => spice.frames.furnish(name, bytes),
-        unload: (name) => spice.unload(name),
+        furnish: (name, bytes) => {
+          spice.frames.furnish(name, bytes);
+          this.stats.furnishes++;
+        },
+        unload: (name) => {
+          spice.unload(name);
+          this.stats.unloads++;
+        },
         // A kernel displaced behind an inserted one is re-furnished from its
         // staged copy, not fetched again.
         bytesOf: (name) => spice.frames.kernelBytes(name),
@@ -313,7 +319,7 @@ export class KernelStreaming {
   }
 
   private requiredAt(et: number): ManifestKernel[] {
-    const r = this.residency.readiness(et);
+    const r = this.residency.readiness(et, { positions: !this.scene });
     const names = r.status === 'pending' ? r.missing : r.status === 'failed' ? r.failed : [];
     return names.flatMap((n) => this.manifest.kernels.find((k) => k.name === n) ?? []);
   }
@@ -342,7 +348,7 @@ export class KernelStreaming {
         signal?.throwIfAborted();
         if (this.disposed) throw new Error('Kernel streaming was disposed during the first load');
         this.commitNow();
-        const r = this.residency.readiness(et);
+        const r = this.residency.readiness(et, { positions: true });
         if (r.status === 'ready') return;
         if (r.status === 'failed') throw new Error(`Could not load kernels for the first view: ${r.failed.join(', ')}`);
         // Wake on the next staged (or failed) fetch, on abort, or on dispose:
@@ -559,27 +565,7 @@ export class KernelStreaming {
   /** Epoch spans over which a kernel is required (see {@link bufferRanges}). */
   private requiredOver(k: ManifestKernel): [number, number][] {
     const pad = DEFAULT_RESIDENCY_POLICY.padSeconds;
-    const out: [number, number][] = [];
-    if (k.kind !== 'SPK') {
-      for (const [s, e] of k.coverage ?? []) out.push([s - pad, e + pad]);
-      return out;
-    }
-    // The trail span depends on the epoch: split time at the windows' edges.
-    const cuts = [-Infinity, ...this.config.trajectoryWindows.flatMap((w) => [w.from, w.until]).filter((x): x is number => x !== undefined), Infinity]
-      .sort((a, b) => a - b);
-    for (let i = 0; i + 1 < cuts.length; i++) {
-      const lo = cuts[i];
-      const hi = cuts[i + 1];
-      if (!(hi > lo)) continue;
-      const probe = Number.isFinite(lo) ? (Number.isFinite(hi) ? (lo + hi) / 2 : lo) : Number.isFinite(hi) ? hi - 1 : 0;
-      const [before, after] = this.spkSpan(probe);
-      for (const [s, e] of k.coverage ?? []) {
-        const a = Math.max(lo, s - pad - after);
-        const b = Math.min(hi, e + pad + before);
-        if (b > a) out.push([a, b]);
-      }
-    }
-    return out;
+    return (k.coverage ?? []).map(([s, e]) => [s - pad, e + pad]);
   }
 
   /**
@@ -590,11 +576,11 @@ export class KernelStreaming {
   buffer(start: number, end: number): BufferRange[] {
     const missing: Parameters<typeof bufferRanges>[0][number][] = [];
     for (const k of this.manifest.kernels) {
-      if (k.residency !== 'temporal') continue;
+      if (k.kind === 'CK') continue;
       const st = this.residency.state(k.name);
       if (st === 'resident') continue;
       const state = st === 'failed' ? 'failed' : st === 'absent' ? 'absent' : 'loading';
-      missing.push({ state, requiredOver: this.requiredOver(k) });
+      missing.push({ state, requiredOver: k.residency === 'temporal' ? this.requiredOver(k) : [[start, end]] });
     }
     if (this.residency.broken) return [{ start, end, state: 'failed' }];
     return bufferRanges(missing, start, end);

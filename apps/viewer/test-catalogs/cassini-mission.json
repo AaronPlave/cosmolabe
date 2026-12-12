@@ -1,6 +1,5 @@
 {
   "name": "Cassini Full Mission (streamed kernels)",
-  "displayNote": "Experimental (#440): 1997–2017 from NAIF's Cassini archive. SPICE kernels stream as the clock moves; far seeks pause until they arrive. The faint blue line is a precomputed full-mission overview (display only); Cassini itself and its white trail are always live CSPICE.",
   "defaultTime": "2004-07-01T02:48:00Z",
   "defaultViewpoint": "Saturn Orbit Insertion (2004-07-01)",
   "kernelStreaming": {

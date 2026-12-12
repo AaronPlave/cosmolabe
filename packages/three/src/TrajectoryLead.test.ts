@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Body, type Trajectory } from '@cosmolabe/core';
+import { TrajectoryCache } from './TrajectoryCache.js';
 import { TrajectoryLine } from './TrajectoryLine.js';
 import { leadFade, resolveLeadWindows, type LeadPolicy } from './TrajectoryLead.js';
 import { EVENT_LEAD_POLICY } from './UniverseRenderer.js';
@@ -150,6 +151,22 @@ describe('TrajectoryLine lead', () => {
     line.dispose();
   });
 
+  it('does not connect a partial cache to distant exact endpoints on a curved path', () => {
+    const trajectory = circular(10 * DAY);
+    const line = lineFor(trajectory, { leadDuration: DAY, trailDuration: 2 * DAY });
+    const et = DAY;
+    const start = et + DAY / 8;
+    const end = et + DAY / 2;
+    const cache = TrajectoryCache.build((t) => trajectory.stateAt(t).position, start, end);
+    line.setCache(cache);
+    line.update(et, 1);
+    const lead = line.drawnLead();
+    expect(lead.count).toBeGreaterThan(2);
+    expect(lead.times[0]).toBeCloseTo(start);
+    expect(lead.times[lead.count - 1]).toBeCloseTo(end);
+    line.dispose();
+  });
+
   it('draws no future path by default', () => {
     const line = lineFor(circular());
     line.update(DAY, 1);
@@ -288,7 +305,10 @@ describe('TrajectoryLine lead', () => {
     };
     line.setColorSegments([{ startEt: et - DAY, endEt: et + DAY, color: 0xff0000, future: false }]);
     line.update(et, 1);
-    expect(color()).toEqual([1, 1, 1]);
+    const future = new THREE.Color(line.trajectoryColors.future);
+    expect(color()[0]).toBeCloseTo(future.r);
+    expect(color()[1]).toBeCloseTo(future.g);
+    expect(color()[2]).toBeCloseTo(future.b);
     line.setColorSegments([{ startEt: et - DAY, endEt: et + DAY, color: 0xff0000, future: true }]);
     line.update(et, 1);
     expect(color()).toEqual([1, 0, 0]);

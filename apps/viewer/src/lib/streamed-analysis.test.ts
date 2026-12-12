@@ -194,6 +194,23 @@ describe('StreamedProfileSampler', () => {
     expect(calls.flat().length - asked).toBeLessThan(zoomed.ets.length);
   });
 
+  it('samples a singleton and both exact endpoints of a second-scale viewport', async () => {
+    const s = sampler(() => 4000, []);
+    const start = 12 * DAY + 0.125;
+    const point = { start, end: start };
+    s.series('p', 'range', bodies, point, 100);
+    await settle();
+    expect(s.series('p', 'range', bodies, point, 100).values).toEqual([4000]);
+    const window = { start, end: start + 12.5 };
+    s.series('p', 'range', bodies, window, 100);
+    await settle();
+    const done = s.series('p', 'range', bodies, window, 100);
+    expect(done.ets[0]).toBe(window.start);
+    expect(done.ets.at(-1)).toBe(window.end);
+    expect(done.pending.some(Boolean)).toBe(false);
+    expect(done.values.every((v) => v === 4000)).toBe(true);
+  });
+
   it('refines around a distance minimum so a brief flyby is drawn at its depth on a wide view', async () => {
     // A flyby happens where the orbits cross: near a broad minimum of the
     // distance, which the grid does see. Hours wide, on a view where one grid

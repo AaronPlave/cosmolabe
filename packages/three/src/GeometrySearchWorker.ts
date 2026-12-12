@@ -125,6 +125,7 @@ export class GeometrySearchWorker {
   private worker: SpiceCacheWorker | null = null;
   /** In-flight start, so concurrent first calls share one worker, not two. */
   private starting: Promise<SpiceCacheWorker> | null = null;
+  private startingWorker: SpiceCacheWorker | null = null;
   private active: WorkerGeometrySearch | null = null;
   private disposed = false;
   /**
@@ -165,8 +166,10 @@ export class GeometrySearchWorker {
     if (this.starting) return this.starting;
 
     const generation = this.generation;
+    this.furnishedFor = scope?.key ?? null;
     const attempt = (async (): Promise<SpiceCacheWorker> => {
       const worker = new SpiceCacheWorker(this.options.createWorker(), this.options.wasmUrl);
+      this.startingWorker = worker;
       try {
         await worker.waitUntilReady();
         await worker.loadKernels(await this.options.kernels(scope));
@@ -178,6 +181,7 @@ export class GeometrySearchWorker {
         worker.dispose();
         if (this.generation === generation) {
           this.starting = null;
+          this.startingWorker = null;
           this.worker = null;
         }
         throw err;
@@ -186,8 +190,8 @@ export class GeometrySearchWorker {
         worker.dispose();
         throw new Error('GeometrySearchWorker disposed');
       }
+      this.startingWorker = null;
       this.worker = worker;
-      this.furnishedFor = scope?.key ?? null;
       return worker;
     })();
 
@@ -202,6 +206,8 @@ export class GeometrySearchWorker {
   private restart(): void {
     this.generation += 1;
     this.worker?.dispose();
+    this.startingWorker?.dispose();
+    this.startingWorker = null;
     this.worker = null;
     this.starting = null;
     this.furnishedFor = null;
@@ -359,7 +365,7 @@ export class GeometrySearchWorker {
         // already finished, or never started, costs nothing to cancel.
         const holdingTheWorker = innerIsCurrent() && inner!.busy;
         if (innerIsCurrent()) inner!.cancel();
-        if (holdingTheWorker) this.restart();
+        if (holdingTheWorker || (outstanding > 0 && this.startingWorker && this.active === handle)) this.restart();
         if (this.active === handle) this.active = null;
         // A cancelled search leaves the worker idle as surely as a finished
         // one, and a user who gives up on a search is if anything less likely

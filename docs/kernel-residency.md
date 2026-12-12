@@ -519,3 +519,53 @@ SPK spanning 2024–2034. Under the span rule that file is `temporal` next to
 de440s, but it covers every epoch of the tour, so it is always required: it
 saves nothing. Clipper's payoff would come from time-windowed reconstructed SPKs
 and attitude CKs, once #410 pins them.
+
+## Fourth review: trajectory extents and streamed analysis
+
+The current epoch's position plan is independent of the trail duration.
+Historical and future SPKs compete for the existing optional temporal budget.
+Cassini's composite trail samples only the intersection of its arc coverage and
+the intervals served by the complete positional kernel set. If a cache covers
+only part of a lead, the line ends at a sampled vertex. The line resumes when
+further validated samples are available. The budget can still truncate a long
+request, and the Trajectory section reports the drawn envelope, which can contain
+gaps.
+
+Cassini's bus and instrument frame transforms wait for the complete epoch
+working set. This gate covers the pilot's Cassini frames. Other missions require
+their own frame dependency analysis. The Buffer strip reports position-kernel
+residency, with a separate attitude-gap strip. Its title shows the actual
+interval even where the display uses a minimum-width mark.
+
+Streamed profiles use exact endpoints and a nested time grid. Distance
+refinement is a display aid, and previous fine samples contribute extrema to
+the coarser display. Profile batches share the scope for their whole chunk,
+so every batch within a chunk can reuse one furnished worker. The workers
+verify the same prepared lengths and hashes as playback. Scope changes still
+recreate a worker and re-furnish its baseline, even if the HTTP cache has the
+bytes. Direct script profile sampling returns unavailable on streamed catalogs
+until it can use the asynchronous sampler. Distance Event Finder searches use
+the full SPK manifest. Searches requiring unsupported frame dependencies report
+unavailable.
+
+To exercise the review cases, start the viewer using the commands above, with
+`-- --force` on the Vite command when switching revisions. If Node is behind an
+HTTP proxy, use `NODE_USE_ENV_PROXY=1` with Node 24. The server reuses its original
+and prepared caches. Visiting specific epochs is enough for these checks.
+
+1. Pause at Saturn Orbit Insertion. Select Cassini, open Body Info and turn off
+   Mission overview. Set both durations to 200 d and choose two distinct
+   colors. Compare the rendered path and drawn extent as additional SPKs
+   arrive. Select Saturn to check its controls. Reset Cassini and jump to a
+   cruise viewpoint to see its phase-specific duration.
+2. Reload after that first visit and hover the timeline's position buffer.
+   Jump to a distant encounter and watch the position indicator and the
+   requested playhead. Use the Phoebe or Iapetus ISS NAC viewpoint to check
+   attitude-dependent navigation.
+3. Add a Cassini–Titan range profile and zoom through 2005-02-15 06:57:53 UTC.
+   Use a 12-second window and check that the line reaches both endpoints.
+   Pan away, return and widen the window to exercise sample reuse. Run a
+   range-minima search over January through June 2005 at a different playback
+   epoch to exercise the separate search pool.
+4. Open `?catalog=test-catalogs/inner-planets-keplerian` for an ordinary
+   catalog without streaming.

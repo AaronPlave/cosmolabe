@@ -39,6 +39,7 @@ export interface ColorSegment {
 export interface TrajectoryLineOptions {
   /** Placement provenance/coverage gate, also applied to cached paths and events. */
   sampleAvailable?: (et: number) => boolean;
+  sampleConnected?: (start: number, end: number) => boolean;
   /** Max number of rendered vertices. Default 32000. */
   maxPoints?: number;
   /**
@@ -139,6 +140,9 @@ export class TrajectoryLine extends THREE.Object3D {
   private readonly trailDuration: number;
   private readonly leadDuration: number;
   private readonly baseColor: THREE.Color;
+  private readonly defaultFutureColor: THREE.Color;
+  private readonly futureColor = new THREE.Color();
+  private colors: Partial<Record<'past' | 'future', string>> = {};
   // Color the trail vertices are written with — equals baseColor at rest, lerped
   // toward white when this line is hover-highlighted (so a faint additive trail
   // reads clearly brighter, not just slightly more opaque).
@@ -227,11 +231,13 @@ export class TrajectoryLine extends THREE.Object3D {
   private readonly fixedResolver?: PositionResolver;
   private userVisible = true;
   private readonly sampleAvailable?: (et: number) => boolean;
+  private readonly sampleConnected?: (start: number, end: number) => boolean;
 
   constructor(body: Body, options: TrajectoryLineOptions = {}) {
     super();
     this.body = body;
     this.sampleAvailable = options.sampleAvailable;
+    this.sampleConnected = options.sampleConnected;
     this.name = `${body.name}_trajectory`;
     this.cache = options.cache ?? null;
     this.cacheResampleInterval = Math.max(0, options.cacheResampleInterval ?? 300);
@@ -274,6 +280,7 @@ export class TrajectoryLine extends THREE.Object3D {
               body.labelColor[2],
             )
           : new THREE.Color(0x4488ff);
+    this.defaultFutureColor = this.baseColor.clone().lerp(new THREE.Color('#79bfff'), 0.55);
     this._activeColor.copy(this.baseColor);
     const colorHex = this.baseColor.getHex();
     this.staticOrbit = options.staticOrbit ?? false;
@@ -414,6 +421,18 @@ export class TrajectoryLine extends THREE.Object3D {
     };
   }
 
+  get trajectoryColors(): { past: string; future: string } {
+    return {
+      past: this.colors.past ?? `#${this.baseColor.getHexString()}`,
+      future: this.colors.future ?? `#${this.defaultFutureColor.getHexString()}`,
+    };
+  }
+
+  setTrajectoryColors(colors: Partial<Record<'past' | 'future', string>>): void {
+    this.colors = colors;
+    this.applyEmphasis(this._emphasis);
+  }
+
   /** The show/hide choice `setUserVisible` last made. */
   get isUserVisible(): boolean { return this.userVisible; }
 
@@ -552,6 +571,7 @@ export class TrajectoryLine extends THREE.Object3D {
    */
   private connected(t0: number, t1: number): boolean {
     const lo = Math.min(t0, t1), hi = Math.max(t0, t1);
+    if (this.sampleConnected && !this.sampleConnected(lo, hi)) return false;
     const run = this._run;
     if (run && lo >= run.start && hi <= run.end) return true;
     const availability = this.body.trajectory.availabilityAt?.(lo);
@@ -749,7 +769,8 @@ export class TrajectoryLine extends THREE.Object3D {
       connected: (t0, t1) => this.connected(t0, t1),
       head: tail && tail.t === et ? tail : null,
       coverage: this.coverage(),
-      color: this._activeColor,
+      color: this.leadDuration > 0 || this.colors.future ? this.futureColor : this._activeColor,
+      duration: this.leadDuration,
       colorSegments: this._colorSegments.filter((segment) => segment.future),
       // Same budget split as the trail: a pre-baked resolver is cheap.
       liveSamples: this.fixedResolver ? 2000 : 300,
@@ -1355,7 +1376,12 @@ export class TrajectoryLine extends THREE.Object3D {
     // Brighten the trail's vertex color toward white (faint additive trails need
     // a color bump, not just opacity, to read as highlighted). Force a recolor on
     // the next buffer write.
-    const nextColor = _emphTmp.copy(this.baseColor).lerp(TrajectoryLine._white, 0.55 * amount);
+    const nextColor = _emphTmp.copy(this.baseColor);
+    if (this.colors.past) nextColor.set(this.colors.past);
+    nextColor.lerp(TrajectoryLine._white, 0.55 * amount);
+    this.futureColor.copy(this.defaultFutureColor);
+    if (this.colors.future) this.futureColor.set(this.colors.future);
+    this.futureColor.lerp(TrajectoryLine._white, 0.55 * amount);
     if (!this._activeColor.equals(nextColor)) {
       this._activeColor.copy(nextColor);
       this._bufferDirty = true;

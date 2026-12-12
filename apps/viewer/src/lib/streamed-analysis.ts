@@ -21,7 +21,7 @@
  * already fetched is served from its HTTP cache; nothing here claims it was.
  */
 import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
-import type { GeometrySearch, GeometrySearchScope } from '@cosmolabe/three';
+import type { GeometrySearch, GeometrySearchScope, KernelSource } from '@cosmolabe/three';
 import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './geometry-kernels';
 import type { KernelManifest, ManifestKernel } from './kernel-residency';
 
@@ -76,6 +76,12 @@ export class StreamedAnalysisPlan {
     return this.kernelsFor(scope.window, scope.attitude).map((k) => new URL(k.url, this.manifestUrl).href);
   }
 
+  sourcesFor(scope: StreamedScope): KernelSource[] {
+    return this.kernelsFor(scope.window, scope.attitude).map(({ name, url, bytes, sha256 }) => ({
+      name, url: new URL(url, this.manifestUrl).href, bytes, sha256,
+    }));
+  }
+
   /**
    * Split `window` into consecutive chunks whose working sets each fit the
    * budget (greedy, by bisection on the chunk end). A chunk never shrinks below
@@ -83,6 +89,7 @@ export class StreamedAnalysisPlan {
    * said so by {@link temporalBytes}, rather than an endless split.
    */
   chunks(window: KernelWindow, attitude = false, minSpan = 86_400): KernelWindow[] {
+    if (window.start === window.end) return [window];
     const out: KernelWindow[] = [];
     let start = window.start;
     while (start < window.end) {
@@ -271,16 +278,25 @@ export function chunkedProvider(
     }
   }
 
+  const unsupported = () => Promise.reject(
+    new ChunkedSearchUnsupported('This streamed search requires frame dependencies outside the position kernel plan.'),
+  );
+  const inertial = (frame: string) => /^(J2000|ECLIPJ2000)$/i.test(frame);
   const provider: GeometryFinderProvider = {
     gfdist: (target, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfdist(target, abcorr, observer, relate, refval, adjust, step, cn),
         (p, et) => p.range!(target, abcorr, observer, et))),
+    // These can depend on arbitrary target, body-fixed and instrument frames.
+    // This pilot has no dependency closure for those yet.
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
-      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn))),
-    gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
-      serial(() => run('=', step, 0, cnfine, (p, cn) => p.gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cn))),
+      s1.toUpperCase() === 'POINT' && s2.toUpperCase() === 'POINT'
+        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn)))
+        : unsupported(),
+    gfoclt: unsupported,
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>
-      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfposc(target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cn))),
+      inertial(frame)
+        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfposc(target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cn)))
+        : unsupported(),
     // Single instants: answered from the working set of the chunk that holds
     // them, as it was searched, so a lookup after a search reuses its worker.
     range: (target, abcorr, observer, et) => lookup(et, (p) => p.range!(target, abcorr, observer, et)),

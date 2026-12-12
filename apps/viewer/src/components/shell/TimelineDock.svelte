@@ -117,6 +117,7 @@
     return {
       ranges: src.buffer(vs.scrubMin, vs.scrubMax).map((r) => ({
         start: timelineFraction(r.start), end: timelineFraction(r.end), state: r.state,
+        title: `${{ ready: 'Positions resident', loading: 'Positions loading', absent: 'Positions not resident', failed: 'Position kernels failed' }[r.state]} · ${etToUtcString(r.start)} – ${etToUtcString(r.end)}`,
       })),
       attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({ start: timelineFraction(a), end: timelineFraction(b) })),
       requested: src.holding ? timelineFraction(src.requestedEt) : null,

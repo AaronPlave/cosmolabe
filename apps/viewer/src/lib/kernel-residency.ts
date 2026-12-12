@@ -134,7 +134,7 @@ export interface ResidencyPolicy {
   /** Ceiling on decoded bytes of temporal kernels held; required kernels may exceed it. */
   readonly temporalByteBudget: number;
   /**
-   * Extra span, before and after the epoch, over which SPKs (only) are needed:
+   * Extra optional span, before and after the epoch, for SPKs:
    * the trajectory trail and lead the scene draws at that epoch. Attitude is
    * only ever asked at the epoch itself, so CKs keep the plain windows.
    */
@@ -223,7 +223,7 @@ export function planResidency(
   const required = new Set<string>();
   let temporalBytes = 0;
   for (const k of manifest.kernels) {
-    if (k.residency !== 'temporal' || overlaps(k, windowsOf(k).required)) {
+    if (k.residency !== 'temporal' || overlaps(k, plain.required)) {
       required.add(k.name);
       if (k.residency === 'temporal') temporalBytes += k.bytes ?? 0;
     }
@@ -234,7 +234,7 @@ export function planResidency(
     manifest.kernels
       .filter((k) => k.residency === 'temporal' && !wanted.has(k.name) && overlaps(k, pick(windowsOf(k))) && (!onlyResident || resident.has(k.name)))
       .sort(byDistance);
-  for (const k of [...optional((w) => w.prefetch, false), ...optional((w) => w.retain, true)]) {
+  for (const k of [...optional((w) => w.required, false), ...optional((w) => w.prefetch, false), ...optional((w) => w.retain, true)]) {
     if (wanted.has(k.name)) continue;
     const size = k.bytes ?? 0;
     if (temporalBytes + size > policy.temporalByteBudget) continue;
@@ -402,7 +402,8 @@ export class KernelResidency {
     const required = new Set(this.target.required);
     // Required first, then the rest, each in canonical order.
     this.queue = [
-      ...this.target.wanted.filter((n) => required.has(n)),
+      ...this.target.wanted.filter((n) => required.has(n) && this.byName.get(n)?.kind !== 'CK'),
+      ...this.target.wanted.filter((n) => required.has(n) && this.byName.get(n)?.kind === 'CK'),
       ...this.target.wanted.filter((n) => !required.has(n)),
     ].filter((n) => !this.loadedList.includes(n) && !this.staged.has(n) && !this.inflight.has(n) && !this.failed.has(n));
     this.pump();
