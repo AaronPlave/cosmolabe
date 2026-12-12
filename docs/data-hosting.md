@@ -343,7 +343,10 @@ node scripts/prepare-streamed-kernels.mjs --manifest /tmp/mission-indexed.json \
 The index records decoded size, hash and native coverage. Keep unsupported
 kernel types intact and baseline, and omit meta-kernels after expanding them
 into their ordered contents. Enable splitting only for validated CK products
-using whole type-3 segments. Choose overlap and seam epochs to compare against
+using whole type-3 segments. Optional render-only overview geometry can use
+`scripts/build-cassini-overview.ts --manifest … --target … --frame …
+--phases … --out-dir …`. Each phase supplies its output `file`, `center`,
+UTC `start` and `end`, and midpoint `toleranceKm`. Choose overlap and seam epochs to compare against
 the original eager pool, and include positions, a configured pointing frame
 and a supported search. Packaging records exact decoded and transfer identities
 and original CK provenance. The Cassini original index pins archival paths and

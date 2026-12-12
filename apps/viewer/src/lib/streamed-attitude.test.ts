@@ -21,8 +21,8 @@ it('gates configured frame consumers while a higher-priority kernel is pending',
   ready = true;
   expect(spice.pxform('LRO_SC_BUS', 'J2000', 0)).toBe('native result');
 
-  expect(viewpointNeedsAttitude(config.attitude, { name: 'Orbit', center: 'LRO', frame: 'J2000', longitude: 0 })).toBe(false);
-  expect(viewpointNeedsAttitude(config.attitude, { name: 'Body-fixed', center: 'LRO', longitude: 0 })).toBe(true);
+  expect(viewpointNeedsAttitude(config.attitude, { name: 'Orbit', center: 'LRO', frame: 'J2000', distance: 1 })).toBe(false);
+  expect(viewpointNeedsAttitude(config.attitude, { name: 'Body-fixed', center: 'LRO', distance: 1 })).toBe(true);
   expect(viewpointNeedsAttitude(config.attitude, { name: 'Boresight', center: 'LRO',
     from: { kind: 'axis', axis: '+Z', frame: 'camera_tracker' } })).toBe(true);
 });

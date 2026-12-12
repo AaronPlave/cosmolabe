@@ -17,7 +17,7 @@ export function viewpointNeedsAttitude(attitude: Attitude, def: ViewpointDefinit
   if (frames.some((name) => needsFrame(attitude, name))) return true;
   if (!center || !attitude.bodies.includes(center.toUpperCase())) return false;
   return frames.some((name) => name?.toUpperCase() === 'BODYFIXED') ||
-    (!frame && !def.eye && !from && (def.latitude !== undefined || def.longitude !== undefined));
+    (!frame && !def.eye && !from && def.distance !== undefined);
 }
 
 /** Guard CSPICE entry points individually: native calls do not go through the JS pxform wrapper. */

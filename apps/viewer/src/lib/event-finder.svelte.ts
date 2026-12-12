@@ -33,7 +33,6 @@ import {
   resolveEventQuery,
   SpiceTrajectory,
   CompositeTrajectory,
-  FixedPointTrajectory,
   type Body,
   MissionStateTrajectory,
   type ConfiguredEventQuery,
@@ -134,9 +133,6 @@ export function streamedSpiceName(body: Body | undefined): string | null {
     if (first instanceof SpiceTrajectory && trajectory.arcs.every(({ trajectory }) =>
       trajectory instanceof SpiceTrajectory && trajectory.spiceTarget === first.spiceTarget)) return first.spiceTarget;
   }
-  // The Cassini catalog places its solar reference at the world origin.
-  if (body.name === 'Sun' && body.classification === 'star' && !body.parentName &&
-      trajectory instanceof FixedPointTrajectory && trajectory.stateAt(0).position.every((x) => x === 0)) return 'SUN';
   return null;
 }
 

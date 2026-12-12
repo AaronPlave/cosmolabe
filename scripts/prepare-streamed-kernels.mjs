@@ -198,13 +198,21 @@ export async function prepare(defaults = {}) {
   const splitOver = Number(values['split-over-mb']) * 1e6;
   const chunkBytes = Number(values['chunk-mb']) * 1e6;
   const level = Number(values.level);
-  const original = JSON.parse(readFileSync(input, 'utf8'));
+  const manifestBytes = readFileSync(input);
+  const original = JSON.parse(manifestBytes);
+  if (original.schema !== 'cosmolabe.kernel-manifest/1' || !original.kernels?.length ||
+      original.kernels.some((k, order) => k.order !== order) ||
+      new Set(original.kernels.map((k) => k.name)).size !== original.kernels.length) {
+    throw new Error('Expected a nonempty manifest with unique names in canonical order');
+  }
   const indexFile = resolve(directory, publication ? '.index.json' : 'index.json');
   const index = existsSync(indexFile) ? JSON.parse(readFileSync(indexFile, 'utf8')) : {};
-  const settings = `${publication ? 'publication-v1 ' : ''}split>${splitOver} chunk<=${chunkBytes} gzip-${level}`;
-  if (index.settings !== settings) {
+  const settings = `split>${splitOver} chunk<=${chunkBytes} gzip-${level}`;
+  const publicationKey = publication ? sha256(manifestBytes) : undefined;
+  if (index.settings !== settings || index.publicationKey !== publicationKey) {
     for (const key of Object.keys(index)) delete index[key];
     index.settings = settings;
+    index.publicationKey = publicationKey;
   }
   index.files ??= {};
   const devCache = publication && defaults.directory ? resolve(defaults.directory) : null;
@@ -251,7 +259,7 @@ export async function prepare(defaults = {}) {
     const cached = index.files[k.name];
     let pieces = cached?.pieces;
     if (pieces?.some((p) => !existsSync(resolve(directory, dir, `${p.name}.gz`))) ||
-        (publication && (cached?.sourceHash !== k.sha256 || (k.sha256 === undefined && !existsSync(local))))) pieces = undefined;
+        (publication && (!cached?.sourceHash || (k.sha256 && cached.sourceHash !== k.sha256)))) pieces = undefined;
     if (!pieces) {
       const bytes = await load(k);
       if (!bytes) throw new Error(`Missing ${k.name} at ${local}`);

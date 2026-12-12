@@ -687,6 +687,16 @@ the data host. The LROC subset measures the NAC-to-bus transform. It needs
 a separate spacecraft CK for inertial pointing, so the fixture uses a nadir
 rotation for its display.
 
+On Cloud Chromium the static fixture used eight kernel objects totaling about
+59 MB gzip and 72 MB decoded. The cold view took 8.3 seconds and the warm
+reload took 5.0 seconds. The overlapping February seek moved positions in
+22 ms with the new CK held. State vectors and the NAC-to-bus matrix matched
+eager CSPICE within 1e-9 at all three dates. Both closest-approach epochs
+matched exactly in that run. The viewer drew three hours of past trajectory
+and one hour of lead, and reported unavailable position outside the pinned
+SPK. The missing CK produced a failed attitude state while position stayed
+ready.
+
 Run the Cassini workload against the Vite viewer and reuse the same browser
 executable, viewport and server caches when comparing revisions.
 

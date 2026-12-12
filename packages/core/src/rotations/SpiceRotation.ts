@@ -51,7 +51,7 @@ export class SpiceRotation implements RotationModel {
         throw new StateUnavailableError({
           available: false,
           reason: 'gap',
-          message: `No ${this.bodyFixedFrame} attitude at this time: the loaded attitude kernels have no data here.`,
+          message: err instanceof Error ? err.message : `No ${this.bodyFixedFrame} attitude at this epoch.`,
         });
       } else {
         throw err;

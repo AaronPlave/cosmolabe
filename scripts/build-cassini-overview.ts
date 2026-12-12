@@ -7,8 +7,7 @@
  * CSPICE with the manifest's own SPKs in its own order (the same residency
  * planner walks the mission forward, so no more than a window of kernels is
  * ever loaded), and written as Cosmographia .xyzv state files the catalog draws
- * as a separate, clearly labelled body. It is never used for the spacecraft's
- * live state, which stays CSPICE's.
+ * as a render-only overview. The spacecraft's live state stays in CSPICE.
  *
  * Sampling is adaptive: each step is bisected until cubic Hermite
  * interpolation between its end states reproduces CSPICE at the midpoint to
@@ -17,10 +16,14 @@
  * path is smooth.
  *
  * Usage: node_modules/.bin/jiti scripts/build-cassini-overview.ts
+ * Optional overrides: --manifest indexed.json --target NAIF_ID --frame J2000
+ *                     --phases phases.json --out-dir output/
  * Archive files come from (and go to) the dev server's NAIF cache.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createSpiceBindings } from 'cspice-wasm';
 import {
@@ -40,13 +43,17 @@ const NAIF = 'https://naif.jpl.nasa.gov';
 const DAY = 86_400;
 const MIN_STEP = 60;
 
-const PHASES = [
+interface Phase { file: string; center: string; start: string; end: string; toleranceKm: number }
+const PHASES: Phase[] = [
   { file: 'cruise.xyzv', center: 'SUN', start: '1997-10-15T09:30:00', end: '2004-06-01T00:00:00', toleranceKm: 200 },
   { file: 'tour.xyzv', center: 'SATURN', start: '2004-06-01T00:00:00', end: '2017-09-15T10:31:00', toleranceKm: 20 },
 ];
 
-async function bytesOf(url: string, cache: boolean): Promise<Uint8Array> {
-  if (!url.startsWith('../naif/')) return new Uint8Array(readFileSync(resolve(ROOT, 'apps/viewer/test-catalogs', url)));
+async function bytesOf(url: string, cache: boolean, manifestPath: string): Promise<Uint8Array> {
+  if (!url.startsWith('../naif/')) {
+    const bytes = readFileSync(resolve(dirname(manifestPath), url));
+    return new Uint8Array(bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes);
+  }
   const path = url.slice('../naif'.length);
   const local = resolve(CACHE, `.${path}`);
   if (existsSync(local)) return new Uint8Array(readFileSync(local));
@@ -62,7 +69,18 @@ async function bytesOf(url: string, cache: boolean): Promise<Uint8Array> {
 }
 
 async function main() {
-  const manifest = parseKernelManifest(JSON.parse(readFileSync(MANIFEST, 'utf8')));
+  const { values } = parseArgs({ options: {
+    manifest: { type: 'string', default: MANIFEST },
+    target: { type: 'string', default: 'CASSINI' },
+    frame: { type: 'string', default: 'J2000' },
+    phases: { type: 'string' },
+    'out-dir': { type: 'string', default: OUT_DIR },
+  } });
+  const phases: Phase[] = values.phases ? JSON.parse(readFileSync(values.phases, 'utf8')) : PHASES;
+  if (!Array.isArray(phases) || !phases.length || phases.some((p) =>
+    typeof p.file !== 'string' || basename(p.file) !== p.file || !p.file.endsWith('.xyzv') ||
+    !p.center || !p.start || !p.end || !(p.toleranceKm > 0))) throw new Error('Invalid overview phase list');
+  const manifest = parseKernelManifest(JSON.parse(readFileSync(values.manifest, 'utf8')));
   const byName = new Map(manifest.kernels.map((k) => [k.name, k]));
   const orderOf = (n: string) => byName.get(n)!.order;
   // Positions need only the clock, frames and SPKs.
@@ -82,7 +100,7 @@ async function main() {
     const kept = loaded.filter((n) => !ops.unload.includes(n));
     for (const n of ops.furnish) {
       const k = byName.get(n)!;
-      const bytes = held.get(n) ?? (await bytesOf(k.url, k.kind !== 'SPK'));
+      const bytes = held.get(n) ?? (await bytesOf(k.url, k.kind !== 'SPK', values.manifest));
       held.set(n, bytes);
       s.furnsh(n, bytes);
       kept.push(n);
@@ -90,13 +108,14 @@ async function main() {
     loaded = kept.sort((a, b) => orderOf(a) - orderOf(b));
   }
 
-  mkdirSync(OUT_DIR, { recursive: true });
-  for (const phase of PHASES) {
+  mkdirSync(values['out-dir'], { recursive: true });
+  for (const phase of phases) {
     await ensure(0);
     const t0 = s.str2et(phase.start);
     const t1 = s.str2et(phase.end);
+    if (t1 - t0 <= 2) throw new Error(`${phase.file}: overview requires an increasing time range`);
     const state = (et: number): StateRecord => {
-      const { position: p, velocity: v } = s.spkezr('CASSINI', et, 'J2000', 'NONE', phase.center);
+      const { position: p, velocity: v } = s.spkezr(values.target, et, values.frame, 'NONE', phase.center);
       return { et, julianDate: 2451545 + et / DAY, position: [p.x, p.y, p.z], velocity: [v.x, v.y, v.z] } as unknown as StateRecord;
     };
     const records: StateRecord[] = [];
@@ -127,9 +146,8 @@ async function main() {
       if (records.length % 5000 === 0) process.stderr.write(`  ${phase.file}: ${records.length} samples, at ${s.et2utc(a, 'ISOC', 0)}\n`);
     }
     const header = [
-      `# Cassini full-mission OVERVIEW (${phase.file.replace('.xyzv', '')}), precomputed for the streamed catalog (#440).`,
-      `# Sampled from CSPICE with NAIF's archived Cassini SPKs (cosp_1000) in manifest order: CASSINI relative to ${phase.center},`,
-      `# J2000, no aberration correction; adaptive steps so Hermite interpolation is within ${phase.toleranceKm} km of CSPICE.`,
+      `# Overview geometry for ${values.target} relative to ${phase.center}, from CSPICE in manifest order.`,
+      `# ${values.frame}, no aberration correction; Hermite midpoint tolerance ${phase.toleranceKm} km with a minimum time step.`,
       '# Display only: the spacecraft\'s live state is always computed by CSPICE.',
       '# JD(TDB) x y z (km) vx vy vz (km/s)',
     ];
@@ -138,7 +156,7 @@ async function main() {
       const v = r.velocity as unknown as number[];
       return `${(2451545 + r.et / DAY).toFixed(9)} ${p.map((x) => x.toFixed(3)).join(' ')} ${v.map((x) => x.toFixed(6)).join(' ')}`;
     });
-    writeFileSync(resolve(OUT_DIR, phase.file), header.concat(lines).join('\n') + '\n');
+    writeFileSync(resolve(values['out-dir'], phase.file), header.concat(lines).join('\n') + '\n');
     process.stderr.write(`${phase.file}: ${records.length} samples (${bisections} bisections)\n`);
   }
 }

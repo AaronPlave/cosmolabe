@@ -5688,7 +5688,8 @@ export class UniverseRenderer {
 
       // Only direct inertial arcs can reuse samples across CK changes. A
       // surface or historical frame can have dependencies outside the SPKs.
-      const fixedInertial = (frame: string) => /^(J2000|ECLIPJ2000)$/i.test(frame);
+      const fixedInertial = (frame: string) =>
+        this.universe.frames.sameFrame(frame, 'J2000') || this.universe.frames.sameFrame(frame, WORLD_FRAME);
       const samples = arc.trajectory instanceof SpiceTrajectory && this.options.trajectoryCacheMargin != null && !plotFrame &&
         !body.surfaceTrajectory && fixedInertial(sourceFrame) && fixedInertial(arc.trajectory.spiceFrame)
         ? new Map<number, [number, number, number]>() : null;

@@ -741,12 +741,9 @@
       "name": "Sun",
       "class": "star",
       "trajectory": {
-        "type": "FixedPoint",
-        "position": [
-          0,
-          0,
-          0
-        ]
+        "type": "Spice",
+        "target": "SUN",
+        "center": "SUN"
       },
       "geometry": {
         "type": "Globe",

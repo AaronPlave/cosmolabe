@@ -56,6 +56,7 @@ const references = epochs.map((et) => {
     rotation: [...eagerSpice.pxform('LRO_LROCNACL', 'LRO_SC_BUS', et)] };
 });
 
+const build = `fixture-${sha(readFileSync(join(product, 'coverage.json'))).slice(0, 12)}`;
 const registry = join(scratch, 'registry.json');
 const dataset = 'streamed-kernels/lro-fixture';
 json(registry, { version: 1, datasets: { [dataset]: {
@@ -108,7 +109,7 @@ try {
   // are served by this process, so start it asynchronously.
   const { spawn } = await import('node:child_process');
   const publish = spawn(process.execPath, [join(ROOT, 'scripts/publish-data.mjs'), dataset, '--registry', registry,
-    '--build', 'fixture-v1', '--local-dir', bucket, '--verify-url', data.url,
+    '--build', build, '--local-dir', bucket, '--verify-url', data.url,
     '--origin', app.url], { stdio: 'inherit' });
   assert.equal(await new Promise((done) => publish.on('exit', done)), 0, 'Publish and verify fixture');
   run('build-hosted-catalogs.mjs', '--registry', registry, '--dist', site, '--base-url', data.url);
@@ -170,13 +171,13 @@ try {
   const positionMs = performance.now() - seek;
   assert.ok(during.blocksPositionTransform && during.blocksStateTransform && during.earlierCkResident && during.positionReady);
   close({ state: during.state, rotation: references[1].rotation }, references[1]);
+  release();
+  await waitAttitude(epochs[1]);
+  close(await read(epochs[1]), references[1]);
   await page.evaluate((et) => window.renderer.timeController.setTime(et), epochs[2]);
   await page.waitForFunction((et) => window.renderer.timeController.et === et, epochs[2]);
-  release();
   await waitAttitude(epochs[2]);
   close(await read(epochs[2]), references[2]);
-  assert.ok(await page.evaluate((et) => window.kernelStreaming.residency.readiness(et).status === 'ready', epochs[1]));
-  close(await read(epochs[1]), references[1]);
   const readyMs = performance.now() - seek;
 
   const search = await page.evaluate(async (et) => {
@@ -187,12 +188,21 @@ try {
         window: { start: et, end: et + 4 * 3600 }, step: 60, abcorr: 'NONE' } });
     const receipt = await cosmo.runEventQuery('lro-minima', { timeoutMs: 45_000 });
     r.renderFrame();
-    return { status: receipt.status, count: cosmo.getEventResultPage('lro-minima').total, trail: r.trajectoryDurations('LRO') };
+    const results = cosmo.getEventResultPage('lro-minima');
+    return { status: receipt.status, count: results.total, minima: results.items.map(({ event }) => event.et),
+      trail: r.trajectoryDurations('LRO'), drawn: r.trajectoryDrawnExtents('LRO') };
   }, epochs[2]);
   const expectedMinima = eagerSpice.gfdist('301', 'NONE', '-85', 'LOCMIN', 0, 60, epochs[2], epochs[2] + 4 * 3600);
   assert.equal(search.status, 'complete');
   assert.ok(search.count > 0 && search.count === expectedMinima.length);
-  assert.ok(search.trail?.past > 0);
+  const maxEventDeltaSec = Math.max(...search.minima.map((et, i) => Math.abs(et - expectedMinima[i][0])));
+  assert.ok(maxEventDeltaSec < 1e-5);
+  assert.ok(search.trail?.past > 0 && search.drawn?.past > 0);
+  const outside = await page.evaluate(() => {
+    const u = window.renderer.universe;
+    return u.stateAvailability('LRO', u.spiceInstance.str2et('2025-03-16T00:00:00Z')).position;
+  });
+  assert.equal(outside.available, false);
   await page.screenshot({ path: join(scratch, 'lro-streamed.png') });
 
   await page.unroute('**/*2025031_2025060*.gz');
@@ -210,7 +220,7 @@ try {
     return stream.isReady(et) && stream.residency.readiness(et).status === 'failed';
   }, epochs[2]);
   assert.ok(!logs.slice(before).some(({ path }) => /^\/naif(?:-prepared)?\//.test(path)));
-  console.log(JSON.stringify({ coldMs, positionMs, readyMs, warmMs, search, missingAttitude: 'failed with position ready',
+  console.log(JSON.stringify({ coldMs, positionMs, readyMs, warmMs, search, maxEventDeltaSec, missingAttitude: 'failed with position ready',
     eagerComparison: 'three epochs within 1e-9' }, null, 2));
 } finally {
   release?.();
