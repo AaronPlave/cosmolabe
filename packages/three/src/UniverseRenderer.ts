@@ -5542,6 +5542,21 @@ export class UniverseRenderer {
   /** Complete position windows of the streamed pool, refreshed before rebuilding arcs. */
   streamedPositionWindows: readonly { start: number; end: number }[] | null = null;
 
+  private readonly streamedArcSamples = new WeakMap<TrajectoryLine, Map<number, [number, number, number]>>();
+  readonly streamedTrajectoryTiming = { sampleMs: 0, hits: 0, misses: 0 };
+
+  /** Forget samples whose source pool could have changed their exact state. */
+  invalidateStreamedArcSamples(changed?: readonly { start: number; end: number }[]): void {
+    for (const line of this.trajectoryCacheBuilders.keys()) {
+      const samples = this.streamedArcSamples.get(line);
+      if (!samples) continue;
+      if (!changed) samples.clear();
+      else for (const et of samples.keys()) {
+        if (changed.some(({ start, end }) => et >= start && et <= end)) samples.delete(et);
+      }
+    }
+  }
+
   private buildCompositeTrajectoryLines(body: Body, composite: CompositeTrajectory): void {
     for (let i = 0; i < composite.arcs.length; i++) {
       const arc = composite.arcs[i];
@@ -5597,7 +5612,7 @@ export class UniverseRenderer {
         this.streamedPositionWindows.some((w) => w.start <= lo && hi <= w.end);
       const sampleAvailable = (t: number) => sampleConnected(t, t) &&
         (!body.surfaceTrajectory || this.universe.trajectoryPlacementAvailable(body, t, { frame: arcFrame, centerName: arcCenterBodyName }));
-      const arcResolver: PositionResolver = (name, t) => sampleAvailable && !sampleAvailable(t)
+      const arcResolver: PositionResolver = (name, t) => !sampleAvailable(t)
         ? [NaN, NaN, NaN] : resolveArc(name, t);
 
       // An arc's own trajectoryPlot overrides the body's field by field: a
@@ -5671,6 +5686,14 @@ export class UniverseRenderer {
       this.trajectoryLines.set(`${body.name}__arc${i}`, tl);
       this.scene.add(tl);
 
+      // Only direct inertial arcs can reuse samples across CK changes. A
+      // surface or historical frame can have dependencies outside the SPKs.
+      const fixedInertial = (frame: string) => /^(J2000|ECLIPJ2000)$/i.test(frame);
+      const samples = arc.trajectory instanceof SpiceTrajectory && this.options.trajectoryCacheMargin != null && !plotFrame &&
+        !body.surfaceTrajectory && fixedInertial(sourceFrame) && fixedInertial(arc.trajectory.spiceFrame)
+        ? new Map<number, [number, number, number]>() : null;
+      if (samples) this.streamedArcSamples.set(tl, samples);
+
       // Build a per-arc TrajectoryCache. The single-trajectory path runs
       // `buildCacheSync` for long-duration spacecraft trails (above) —
       // composite-arc trails benefit equally, and skipping the cache
@@ -5710,10 +5733,23 @@ export class UniverseRenderer {
             // anchored plot coordinates for framed paths, historical world
             // coordinates otherwise. Reuse the exact runtime resolver.
             const cacheResolver = (t: number): [number, number, number] => {
+              const cached = samples?.get(t);
+              if (cached) {
+                this.streamedTrajectoryTiming.hits++;
+                return cached;
+              }
+              const start = samples ? performance.now() : 0;
               try {
-                return arcResolver(body.name, t);
+                const pos = arcResolver(body.name, t);
+                if (samples && Number.isFinite(pos[0])) samples.set(t, pos);
+                return pos;
               } catch {
                 return [NaN, NaN, NaN];
+              } finally {
+                if (samples) {
+                  this.streamedTrajectoryTiming.misses++;
+                  this.streamedTrajectoryTiming.sampleMs += performance.now() - start;
+                }
               }
             };
             const t0 = performance.now();
@@ -5731,10 +5767,15 @@ export class UniverseRenderer {
             }
             const cache = coverageWindows.length === 0 ? null : TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
               maxPoints: 100_000,
+              alignCoarseGrid: samples !== null,
               deviationThreshold: plotCfg.cacheToleranceKm,
               ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
               coverageWindows,
             });
+            if (samples) {
+              for (const t of samples.keys()) if (t < trajStart || t > trajEnd) samples.delete(t);
+              while (samples.size > 100_000) samples.delete(samples.keys().next().value!);
+            }
             if (cache && cache.count > 0) {
               tl.setCache(cache);
               console.log(

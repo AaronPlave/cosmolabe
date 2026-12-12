@@ -9,7 +9,6 @@
 import { configureMeasurementInput, resetMeasurementsForScene } from './spatial-measurements.svelte';
 import {
   Universe,
-  StateUnavailableError,
   loadCatalogFromUrl,
   etFromCalendarString,
   type CatalogFetcher,
@@ -71,6 +70,7 @@ import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './l
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
+import { guardStreamedAttitude, viewpointNeedsAttitude } from './streamed-attitude';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
 import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
@@ -161,6 +161,23 @@ export function trajectoryStreamingLimit(): number | null {
 
 export function getStreamedAnalysis(): { plan: StreamedAnalysisPlan; search: GeometrySearchWorker; profiles: GeometrySearchWorker } | null {
   return streamPlan && geometryWorker && analysisWorker ? { plan: streamPlan, search: geometryWorker, profiles: analysisWorker } : null;
+}
+/** Resolve acquisition-time SPICE frames from an attitude-complete query scope.
+ * Shares the Event Finder worker lifecycle and leaves playback where it is. */
+export async function acquireStreamedStateTransform(from: string, to: string, et: number, signal?: AbortSignal): Promise<number[]> {
+  const analysis = getStreamedAnalysis();
+  if (!analysis || !Number.isFinite(et)) throw new Error('An active streamed scene and a finite acquisition epoch are required');
+  signal?.throwIfAborted();
+  const scope = analysis.plan.scope({ start: et, end: et }, true);
+  const handle = analysis.search.search({ scope });
+  const cancel = () => handle.cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    return await handle.stateTransform(from, to, et);
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    handle.finish();
+  }
 }
 let cacheWorkerSynchronized = Promise.resolve(false);
 let cacheWorkerMissingDroppedKernels = false;
@@ -521,21 +538,7 @@ async function buildStreamedSceneSpice(
   const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
   const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
   streaming = stream;
-  // Cassini's bus and attached instrument frames depend on overlapping CKs.
-  // A partial pool can return successful, lower-priority pointing, so reject
-  // those transforms until the complete padded epoch is served.
-  const pxform = s.pxform.bind(s);
-  s.pxform = (from, to, at) => {
-    if (/^CASSINI_/i.test(from) || /^CASSINI_/i.test(to)) {
-      const status = stream.residency.readiness(at).status;
-      if (status !== 'ready') throw new StateUnavailableError({
-        available: false,
-        reason: status === 'pending' ? 'pending' : 'error',
-        message: status === 'pending' ? 'Cassini attitude kernels are loading' : 'Cassini attitude kernels failed to load',
-      });
-    }
-    return pxform(from, to, at);
-  };
+  guardStreamedAttitude(s, config.attitude, (at) => stream.residency.readiness(at).status);
   streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
   await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
     if (signal.aborted) return;
@@ -564,7 +567,8 @@ function attachStreaming(): void {
   r.refreshTrajectoryCaches(true);
   streaming.attach({
     timeController: r.timeController,
-    kernelsChanged: () => {
+    kernelsChanged: (changed) => {
+      r.invalidateStreamedArcSamples(changed);
       u.invalidateKernelPool();
       syncTrailCoverage();
       if (spice) setKernelCount(spice.totalLoaded());
@@ -608,14 +612,9 @@ function attachStreaming(): void {
   stream.onBufferChange(tryApply);
   r.applyNamedViewpoint = (name, opts = {}) => {
     const view = r.cameraController.getViewpoint(name);
-    const epoch = view?.epoch;
     pending = null;
-    const def = view?.definition;
-    const from = def?.from;
-    const up = def?.up;
-    const frames = [def?.frame, from && 'frame' in from ? from.frame : undefined, up && 'frame' in up ? up.frame : undefined];
-    const attitude = frames.some((frame) => frame && /^CASSINI_/i.test(frame)) ||
-      (def?.center === 'Cassini' && (def?.latitude !== undefined || def?.longitude !== undefined));
+    const attitude = viewpointNeedsAttitude(stream.config.attitude, view?.definition);
+    const epoch = view?.epoch ?? (attitude ? tc.et : undefined);
     if (epoch === undefined || !attitude && stream.isReady(epoch)) return apply(name, opts);
     const readiness = stream.residency.readiness(epoch, { positions: !attitude }).status;
     if (readiness === 'ready') return apply(name, opts);
@@ -639,6 +638,7 @@ function attachStreaming(): void {
   stream.onBufferChange(() => {
     if (streaming === stream) kernelBufferChanged();
   });
+  if (u.defaultViewpoint) r.applyNamedViewpoint(u.defaultViewpoint, { animate: true });
   if (!workspace.embedded) (window as unknown as { kernelStreaming: KernelStreaming }).kernelStreaming = streaming;
 }
 
@@ -997,7 +997,7 @@ function initScene(
 
   // Apply default viewpoint. Also seeks the clock if that viewpoint declares a
   // `time`, which is why `catalogEt` below is read after this and not before.
-  if (universe.defaultViewpoint) {
+  if (universe.defaultViewpoint && !streaming) {
     renderer.applyNamedViewpoint(universe.defaultViewpoint, { animate: true });
   }
 

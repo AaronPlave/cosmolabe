@@ -151,6 +151,34 @@ describe('chunkedProvider', () => {
     expect(scopes).toHaveLength(0);
   });
 
+  it('cancels in-flight result enrichment and never starts queued lookups', async () => {
+    const handles: { cancel: ReturnType<typeof vi.fn>; finish: ReturnType<typeof vi.fn> }[] = [];
+    let resolve!: (value: number) => void;
+    const run = chunkedProvider(plan, () => {
+      const handle = {
+        cancel: vi.fn(), finish: vi.fn(),
+        provider: {
+          gfdist: () => [{ start: DAY, end: DAY }],
+          range: () => new Promise<number>((done) => { resolve = done; }),
+          altitude: vi.fn(),
+        },
+      };
+      handles.push(handle);
+      return handle as unknown as GeometrySearch;
+    }, { start: 0, end: 2 * DAY });
+    const [event] = await run.provider.gfdist('A', 'NONE', 'B', 'LOCMIN', 0, 0, 900, [{ start: 0, end: 2 * DAY }]);
+    const range = run.provider.range!('A', 'NONE', 'B', event.start);
+    const altitude = run.provider.altitude!('A', 'NONE', 'B', event.start);
+    const replies = Promise.allSettled([range, altitude]);
+    await Promise.resolve();
+    run.cancel();
+    expect(handles[1].cancel).toHaveBeenCalledOnce();
+    resolve(123);
+    expect((await replies).map((result) => result.status)).toEqual(['rejected', 'rejected']);
+    expect(handles).toHaveLength(2);
+    expect(handles[1].finish).toHaveBeenCalledOnce();
+  });
+
   it('reports each local minimum once, including the brief flyby', async () => {
     const run = chunkedProvider(plan, fakeSearch(distance, []), window);
     const mins = await run.provider.gfdist('A', 'NONE', 'B', 'LOCMIN', 0, 0, 900, [window]);
@@ -162,7 +190,7 @@ describe('chunkedProvider', () => {
 
 describe('StreamedProfileSampler', () => {
   /** A worker whose states put B at |r| = distance(t) along x. */
-  function sampler(distance: (t: number) => number, calls: number[][]) {
+  function sampler(distance: (t: number, target: string) => number, calls: number[][]) {
     const plan = new StreamedAnalysisPlan(manifest(), 'http://x/m.json', { budgetBytes: 10_000 * MB });
     const worker = {
       search: () => ({
@@ -170,7 +198,7 @@ describe('StreamedProfileSampler', () => {
           calls.push([...ets]);
           const out = new Float64Array(ets.length * 6);
           ets.forEach((t, i) => {
-            const d = distance(t);
+            const d = distance(t, _t);
             out.set(Number.isFinite(d) ? [d, 0, 0, 1, 0, 0] : [NaN, NaN, NaN, NaN, NaN, NaN], i * 6);
           });
           return out;
@@ -203,6 +231,22 @@ describe('StreamedProfileSampler', () => {
     expect(zoomed.pending.filter((p) => !p).length).toBeGreaterThan(zoomed.ets.length / 3);
     await settle();
     expect(calls.flat().length - asked).toBeLessThan(zoomed.ets.length);
+  });
+
+  it.each(['range', 'phase-angle'] as const)('preserves a fine-scale %s gap when zoomed out', async (quantity) => {
+    const s = sampler((t, target) => t === 123 && target === (quantity === 'range' ? 'A' : 'SUN') ? NaN : 4000, []);
+    s.series('p', quantity, bodies, { start: 120, end: 126 }, 100);
+    await settle();
+    const window = { start: 0, end: 512 };
+    s.series('p', quantity, bodies, window, 4);
+    await settle();
+    const coarse = s.series('p', quantity, bodies, window, 4);
+    const gap = coarse.ets.indexOf(123);
+    expect(gap).toBeGreaterThan(0);
+    expect(coarse.values[gap]).toBeNull();
+    expect(coarse.pending[gap]).toBe(false);
+    expect(coarse.failed).toBe(false);
+    expect(coarse.progress).toBe(1);
   });
 
   it('samples a singleton and both exact endpoints of a second-scale viewport', async () => {

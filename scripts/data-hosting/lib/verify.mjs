@@ -134,6 +134,48 @@ export async function verifyBuild({
     }
     const missing = await get('__missing__.glb', withOrigin);
     if (missing.status !== 404) bad(`missing mesh tile returned HTTP ${missing.status}, expected 404`);
+  } else if (manifest.kind === 'streamed-kernels') {
+    const checkStatic = (res, key, forOrigin = origin) => {
+      checkCors(res, key, forOrigin);
+      if (!/immutable/.test(res.headers.get('cache-control') ?? '')) bad(`${key}: cache header is not immutable`);
+      if (res.headers.get('content-encoding')) bad(`${key}: unexpected Content-Encoding`);
+      if (!res.headers.get('etag')) bad(`${key}: missing ETag`);
+    };
+    const coverage = await get('coverage.json', withOrigin);
+    if (coverage.status !== 200) bad(`coverage.json: HTTP ${coverage.status}`);
+    else {
+      checkStatic(coverage, 'coverage.json');
+      const bytes = Buffer.from(await coverage.arrayBuffer());
+      if (createHash('sha256').update(bytes).digest('hex') !== manifest.coverage?.sha256) bad('coverage.json digest mismatch');
+      const index = JSON.parse(bytes);
+      const sizes = new Map(manifest.files.map((file) => [file.path, file.size]));
+      if (sizes.size !== index.kernels.length || index.kernels.some((k) => sizes.get(k.url) !== k.transferBytes)) {
+        bad('coverage.json and publisher inventory disagree');
+      }
+    }
+    const files = manifest.files;
+    const samples = [...new Set([files[0], files[Math.floor(files.length / 2)], files.at(-1)])];
+    await mapLimit(deepKernels ? files : samples, deepKernels ? Math.min(4, concurrency) : concurrency, async (f) => {
+      const res = await fetchImpl(url(f.path), { method: deepKernels ? 'GET' : 'HEAD', headers: withOrigin });
+      if (res.status !== 200) return bad(`${f.path}: HTTP ${res.status}`);
+      checkStatic(res, f.path);
+      if (!/^(application\/gzip|application\/octet-stream)/i.test(res.headers.get('content-type') ?? '') && f.gzip) {
+        bad(`${f.path}: expected opaque gzip media type`);
+      }
+      if (deepKernels) {
+        const bytes = Buffer.from(await res.arrayBuffer());
+        if (bytes.length !== f.size || createHash('sha256').update(bytes).digest('hex') !== f.sha256) bad(`${f.path}: encoded identity mismatch`);
+      } else if (Number(res.headers.get('content-length')) !== f.size) bad(`${f.path}: Content-Length mismatch`);
+    });
+    for (const other of origins.slice(1)) {
+      for (const key of ['coverage.json', samples[0].path]) {
+        const res = await fetchImpl(url(key), { method: 'HEAD', headers: { Origin: other } });
+        if (res.status !== 200) bad(`${key}: HEAD HTTP ${res.status} from ${other}`);
+        else checkStatic(res, key, other);
+      }
+    }
+    const missing = await get('objects/__missing__.bsp.gz', withOrigin);
+    if (missing.status !== 404) bad(`missing kernel returned HTTP ${missing.status}, expected 404`);
   } else if (manifest.kind === 'kernels') {
     await mapLimit(manifest.files, concurrency, async (f) => {
       const key = f.filename;

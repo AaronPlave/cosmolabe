@@ -202,7 +202,9 @@ export function chunkedProvider(
       if (cn.length === 0) continue;
       active = search(plan.scope(padded));
       try {
-        out.push({ chunk: c, result: await run(active.provider, cn, active), last: i === chunks.length - 1 });
+        const result = await run(active.provider, cn, active);
+        if (cancelled) throw new Error('Geometry search cancelled');
+        out.push({ chunk: c, result, last: i === chunks.length - 1 });
       } finally {
         active.finish();
         active = null;
@@ -233,6 +235,7 @@ export function chunkedProvider(
     }
     const parts = await perChunk(cnfine, step, async (p, cn) => {
       const intervals = await call(p, cn);
+      if (cancelled) throw new Error('Geometry search cancelled');
       const values = abs && rangeOf ? await Promise.all(intervals.map((iv) => rangeOf(p, iv.start))) : [];
       return { intervals, values };
     });
@@ -262,14 +265,19 @@ export function chunkedProvider(
   const lookup = (et: number, ask: (p: GeometryFinderProvider) => Promise<number> | number) => serial(() => lookupNow(et, ask));
 
   async function lookupNow(et: number, ask: (p: GeometryFinderProvider) => Promise<number> | number): Promise<number> {
+    if (cancelled) throw new Error('Geometry search cancelled');
     let i = chunks.findIndex((c) => et >= c.start && et <= c.end);
     if (i < 0) i = et < window.start ? 0 : chunks.length - 1;
     const c = chunks[i];
     const w = searched.get(i) ?? { start: c.start - plan.pad, end: c.end + plan.pad };
     const s = search(plan.scope(w));
+    active = s;
     try {
-      return await ask(s.provider);
+      const value = await ask(s.provider);
+      if (cancelled) throw new Error('Geometry search cancelled');
+      return value;
     } finally {
+      active = null;
       s.finish();
     }
   }

@@ -383,6 +383,8 @@ export class GeometrySearchWorker {
 
       states: (target: string, observer: string, ets: readonly number[]) =>
         held(async () => (await delegate()).states(target, observer, ets)),
+      stateTransform: (from, to, et) =>
+        held(async () => (await delegate()).stateTransform(from, to, et)),
 
       finish: () => {
         // Said by the caller when its whole search is done, which is the only

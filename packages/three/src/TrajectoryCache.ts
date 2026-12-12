@@ -18,6 +18,8 @@ export interface TrajectoryCacheConfig {
   maxPoints?: number;
   /** Coarse sampling interval in seconds for the initial pass. Default 3600 (1 hour). */
   coarseInterval?: number;
+  /** Use a fixed ET origin for the interior grid when extending a streamed window. */
+  alignCoarseGrid?: boolean;
   /** Minimum subdivision interval in seconds during refinement. Default 30. */
   minInterval?: number;
   /** Midpoint deviation ratio threshold triggering subdivision. Default 0.001 (0.1%). */
@@ -147,7 +149,7 @@ export class TrajectoryCache {
       const raw = adaptiveSample(
         resolver, segStart, segEnd,
         coarseInterval, minInterval, deviationThreshold,
-        Math.min(perSegBudget, maxRaw - totalRawCount),
+        Math.min(perSegBudget, maxRaw - totalRawCount), config?.alignCoarseGrid ?? false,
       );
       if (raw.count > 0) {
         allRaw.push(raw);
@@ -217,6 +219,7 @@ function adaptiveSample(
   minInterval: number,
   deviationThreshold: number,
   maxSamples: number,
+  alignCoarseGrid: boolean,
 ): SampleBuffer {
   const duration = endTime - startTime;
   if (duration <= 0) return EMPTY_BUFFER();
@@ -277,9 +280,17 @@ function adaptiveSample(
     skipped = false;
   };
 
-  for (let i = 0; i < numCoarse; i++) coarse(Math.min(startTime + i * coarseInterval, endTime));
+  if (alignCoarseGrid) {
+    coarse(startTime);
+    const first = Math.floor(startTime / coarseInterval) + 1;
+    const last = Math.ceil(endTime / coarseInterval);
+    for (let i = first; i < last; i++) coarse(i * coarseInterval);
+    coarse(endTime);
+  } else {
+    for (let i = 0; i < numCoarse; i++) coarse(Math.min(startTime + i * coarseInterval, endTime));
+  }
   // Ensure exact end time is included
-  if (coarseT.length > 0 && coarseT[coarseT.length - 1] < endTime) coarse(endTime);
+  if (!alignCoarseGrid && coarseT.length > 0 && coarseT[coarseT.length - 1] < endTime) coarse(endTime);
 
   if (coarseT.length < 2) {
     for (let i = 0; i < coarseT.length; i++) {

@@ -28,7 +28,43 @@ type Vec6 = Float64Array;
 /** Samples of one target-relative-to-observer state series, by epoch. */
 class Store {
   readonly failed = new Set<number>();
+  blocked = false;
+
+  hasFailed(et: number): boolean {
+    return this.failed.has(et) || (this.blocked && !this.states.has(et));
+  }
   readonly states = new Map<number, Vec6 | null>();
+  readonly gaps = new Set<number>();
+  private readonly days = new Map<number, Set<number>>();
+
+  set(et: number, state: Vec6 | null): void {
+    this.states.set(et, state);
+    const day = Math.floor(et / 86_400);
+    const epochs = this.days.get(day);
+    if (epochs) epochs.add(et);
+    else this.days.set(day, new Set([et]));
+    if (state) this.gaps.delete(et);
+    else this.gaps.add(et);
+    this.failed.delete(et);
+  }
+
+  delete(et: number): void {
+    this.states.delete(et);
+    this.gaps.delete(et);
+    const day = Math.floor(et / 86_400);
+    const epochs = this.days.get(day)!;
+    epochs.delete(et);
+    if (epochs.size === 0) this.days.delete(day);
+  }
+
+  *epochsIn(start: number, end: number): Iterable<number> {
+    const first = Math.floor(start / 86_400);
+    const last = Math.floor(end / 86_400);
+    for (const [day, epochs] of this.days) {
+      if (day < first || day > last) continue;
+      for (const et of epochs) if (et >= start && et <= end) yield et;
+    }
+  }
 }
 
 interface Job {
@@ -44,6 +80,10 @@ interface Job {
 const REFINE_POINTS = 24;
 const REFINE_DEPTH = 2;
 const BATCH = 512;
+const MAX_PAIR_SAMPLES = 100_000;
+const MAX_FAILED_SAMPLES = 4_096;
+const MAX_CACHED_SAMPLES = 200_000;
+const MAX_CACHED_PAIRS = 16;
 
 export interface StreamedSeries extends ProfileSeries {
   /** Per instant: still being computed. Null values that are not pending are unavailable. */
@@ -62,6 +102,7 @@ export class StreamedProfileSampler {
   private active: { job: Job; search: GeometrySearch } | null = null;
   /** Each requester's current view; a job for an older view is dropped. */
   private readonly views = new Map<string, number>();
+  private readonly visible = new Map<string, readonly string[]>();
   private viewSeq = 0;
   private disposed = false;
 
@@ -76,8 +117,22 @@ export class StreamedProfileSampler {
 
   private store(key: string): Store {
     let s = this.stores.get(key);
-    if (!s) this.stores.set(key, (s = new Store()));
+    if (s) this.stores.delete(key);
+    else s = new Store();
+    this.stores.set(key, s);
     return s;
+  }
+
+  private trim(): void {
+    let samples = 0;
+    for (const store of this.stores.values()) samples += store.states.size + store.failed.size;
+    const visible = new Set([...this.visible.values()].flat());
+    for (const [key, store] of this.stores) {
+      if (samples <= MAX_CACHED_SAMPLES && this.stores.size <= MAX_CACHED_PAIRS) break;
+      if (visible.has(key)) continue;
+      samples -= store.states.size + store.failed.size;
+      this.stores.delete(key);
+    }
   }
 
   /** The grid step for a window drawn `px` wide: a power of two seconds, about one sample per pixel. */
@@ -95,20 +150,42 @@ export class StreamedProfileSampler {
     grid.push(window.start);
     for (let t = Math.floor(window.start / step) * step + step; t < window.end; t += step) grid.push(t);
     if (window.end > window.start) grid.push(window.end);
-    const rel = this.store(`${bodies.target}|${bodies.observer}`);
+    const relKey = `${bodies.target}|${bodies.observer}`;
+    const rel = this.store(relKey);
     const sunKey = `${bodies.illuminator || 'SUN'}|${bodies.target}`;
     const sun = quantity === 'phase-angle' ? this.store(sunKey) : null;
 
+    this.visible.set(owner, sun ? [relKey, sunKey] : [relKey]);
+    this.trim();
+
     // Preserve extrema from finer views without drawing every historical sample.
+    // Preserve a break on both sides of each bin's known missing samples.
+    // Interior points in that bracket are omitted at this scale, so a line
+    // cannot cross another known gap within the same bin.
+    const gaps = new Map<number, { first: number; last: number }>();
+    for (const store of sun ? [rel, sun] : [rel]) {
+      for (const t of store.gaps) {
+        if (t <= window.start || t >= window.end) continue;
+        const bin = Math.floor(t / step);
+        const gap = gaps.get(bin);
+        if (gap) {
+          gap.first = Math.min(gap.first, t);
+          gap.last = Math.max(gap.last, t);
+        } else gaps.set(bin, { first: t, last: t });
+      }
+    }
     const gridSet = new Set(grid);
     const bins = new Map<number, { min: number; max: number; lo: number; hi: number }>();
-    for (const [t, state] of rel.states) {
+    for (const t of rel.epochsIn(window.start, window.end)) {
+      const state = rel.states.get(t);
       if (!state || t <= window.start || t >= window.end || gridSet.has(t)) continue;
       const illumination = sun?.states.get(t);
       if (sun && !illumination) continue;
       const value = valueOf(quantity, state, illumination ?? null);
       if (value === null) continue;
       const bin = Math.floor(t / step);
+      const gap = gaps.get(bin);
+      if (gap && t >= gap.first && t <= gap.last) continue;
       const pair = bins.get(bin);
       if (!pair) bins.set(bin, { min: value, max: value, lo: t, hi: t });
       else {
@@ -116,7 +193,11 @@ export class StreamedProfileSampler {
         if (value > pair.max) { pair.max = value; pair.hi = t; }
       }
     }
-    const ets = [...new Set([...grid, ...[...bins.values()].flatMap(({ lo, hi }) => [lo, hi])])].sort((a, b) => a - b);
+    const ets = [...new Set([
+      ...grid,
+      ...[...bins.values()].flatMap(({ lo, hi }) => [lo, hi]),
+      ...[...gaps.values()].flatMap(({ first, last }) => [first, last]),
+    ])].sort((a, b) => a - b);
 
     const values: (number | null)[] = [];
     const pending: boolean[] = [];
@@ -125,9 +206,10 @@ export class StreamedProfileSampler {
     for (const t of ets) {
       const r = rel.states.get(t);
       const s = sun ? sun.states.get(t) : null;
-      const error = rel.failed.has(t) || !!sun?.failed.has(t);
+      const error = rel.hasFailed(t) || !!sun?.hasFailed(t);
       failed ||= error;
-      const waiting = !error && (r === undefined || (sun !== null && s === undefined));
+      const knownGap = r === null || (sun !== null && s === null);
+      const waiting = !error && !knownGap && (r === undefined || (sun !== null && s === undefined));
       pending.push(waiting);
       values.push(waiting || !r || (sun && !s) ? null : valueOf(quantity, r, s ?? null));
     }
@@ -144,9 +226,9 @@ export class StreamedProfileSampler {
     const chunks = this.plan.chunks(window);
     const enq = (key: string, target: string, observer: string, ets: number[]) =>
       this.enqueue(owner, view, key, target, observer, ets, chunks);
-    const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.failed.has(t));
-    enq(`${bodies.target}|${bodies.observer}`, bodies.target, bodies.observer, missingRel);
-    if (sun) enq(sunKey, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.failed.has(t)));
+    const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
+    enq(relKey, bodies.target, bodies.observer, missingRel);
+    if (sun) enq(sunKey, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)));
     if (quantity === 'range' && missingRel.length === 0 && !failed) this.queueRefinement(enq, bodies, rel, grid, step);
     this.pump();
 
@@ -164,12 +246,17 @@ export class StreamedProfileSampler {
   /** Forget a requester (its row went away): its queued work is dropped. */
   release(owner: string): void {
     this.views.delete(owner);
+    this.visible.delete(owner);
+    this.trim();
     if (this.active?.job.owner === owner) this.active.search.cancel();
     this.queue = this.queue.filter((j) => j.owner !== owner);
   }
 
   retry(): void {
-    for (const store of this.stores.values()) store.failed.clear();
+    for (const store of this.stores.values()) {
+      store.failed.clear();
+      store.blocked = false;
+    }
     this.revision++;
     this.onChange?.();
   }
@@ -195,7 +282,7 @@ export class StreamedProfileSampler {
     step: number,
   ): void {
     const key = `${bodies.target}|${bodies.observer}`;
-    const sorted = [...rel.states.keys()].filter((t) => t >= grid[0] && t <= grid[grid.length - 1]).sort((a, b) => a - b);
+    const sorted = [...rel.epochsIn(grid[0], grid[grid.length - 1])].sort((a, b) => a - b);
     const d = sorted.map((t) => {
       const s = rel.states.get(t);
       return s ? Math.hypot(s[0], s[1], s[2]) : NaN;
@@ -214,7 +301,7 @@ export class StreamedProfileSampler {
       if (hi - lo < (2 * step) / (REFINE_POINTS / 2) ** REFINE_DEPTH) continue;
       for (let k = 1; k < REFINE_POINTS; k++) want.push(lo + ((hi - lo) * k) / REFINE_POINTS);
     }
-    if (want.length) enq(key, bodies.target, bodies.observer, [...new Set(want)].filter((t) => !rel.states.has(t) && !rel.failed.has(t)));
+    if (want.length) enq(key, bodies.target, bodies.observer, [...new Set(want)].filter((t) => !rel.states.has(t) && !rel.hasFailed(t)));
   }
 
   private async pump(): Promise<void> {
@@ -223,7 +310,7 @@ export class StreamedProfileSampler {
     try {
       while (!this.disposed && this.queue.length) {
         const job = this.queue.shift()!;
-        if (this.views.get(job.owner) !== job.view) continue;
+        if (this.views.get(job.owner) !== job.view || this.stores.get(job.key)?.blocked) continue;
         const s = this.worker.search({ scope: job.scope });
         this.active = { job, search: s };
         let states: Float64Array;
@@ -231,10 +318,15 @@ export class StreamedProfileSampler {
           states = await s.states(job.target, job.observer, job.ets);
         } catch (err) {
           if (this.disposed) return;
-          if (s.cancelled) continue;
+          if (s.cancelled || !this.views.has(job.owner)) continue;
           console.warn('[Cosmolabe] profile samples failed:', err);
           const store = this.store(job.key);
           for (const t of job.ets) store.failed.add(t);
+          if (store.failed.size >= MAX_FAILED_SAMPLES) {
+            store.blocked = true;
+            store.failed.clear();
+          }
+          this.trim();
           this.revision++;
           this.onChange?.();
           continue;
@@ -242,12 +334,16 @@ export class StreamedProfileSampler {
           this.active = null;
           s.finish();
         }
+        if (this.disposed || s.cancelled || !this.views.has(job.owner)) continue;
         const store = this.store(job.key);
         job.ets.forEach((t, i) => {
           const v = states.subarray(i * 6, i * 6 + 6);
-          store.states.set(t, Number.isFinite(v[0]) ? Float64Array.from(v) : null);
+          store.set(t, Number.isFinite(v[0]) ? Float64Array.from(v) : null);
         });
-        while (store.states.size > 100_000) store.states.delete(store.states.keys().next().value!);
+        while (store.states.size > MAX_PAIR_SAMPLES) {
+          store.delete(store.states.keys().next().value!);
+        }
+        this.trim();
         this.revision++;
         this.onChange?.();
       }

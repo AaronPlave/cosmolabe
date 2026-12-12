@@ -50,9 +50,9 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'stateTransform';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'stateTransform'];
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -115,6 +115,8 @@ function runGeometryCall(
       const [target, abcorr, observer, et] = args as [string, string, string, number];
       return spiceAltitude(s, target, abcorr, observer, et);
     }
+    case 'stateTransform':
+      return s.sxform(...(args as Parameters<HeritageSpice['sxform']>));
     case 'states': {
       // Geometric J2000 states of target relative to observer, one per epoch;
       // NaN where SPICE has no state (a true gap in what is furnished).
@@ -124,8 +126,10 @@ function runGeometryCall(
         try {
           const st = s.spkezr(target, ets[i], 'J2000', 'NONE', observer).state;
           for (let j = 0; j < 6; j++) out[i * 6 + j] = st[j];
-        } catch {
-          // left NaN
+        } catch (err) {
+          // Missing ephemeris is a gap in an otherwise valid loaded scope.
+          // Unexpected errors fail the batch so profiles can offer a retry.
+          if (!(err instanceof Error && 'shortMessage' in err && err.shortMessage === 'SPICE(SPKINSUFFDATA)')) throw err;
         }
       }
       return out;

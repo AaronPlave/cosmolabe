@@ -531,16 +531,19 @@ further validated samples are available. The budget can still truncate a long
 request, and the Trajectory section reports the drawn envelope, which can contain
 gaps.
 
-Cassini's bus and instrument frame transforms wait for the complete epoch
-working set. This gate covers the pilot's Cassini frames. Other missions require
-their own frame dependency analysis. The Buffer strip reports position-kernel
-residency, with a separate attitude-gap strip. Its title shows the actual
+Catalogs declare their attitude frame names, prefixes and body associations
+in `kernelStreaming.attitude`. Those transforms wait for the complete padded
+epoch working set, including overlapping kernels. Catalog authors must cover
+aliases and derived frames that use mission attitude. The Buffer strip reports
+position-kernel residency, with a separate attitude-gap strip. Its title shows the actual
 interval even where the display uses a minimum-width mark.
 
 Streamed profiles use exact endpoints and a nested time grid. Distance
 refinement is a display aid, and previous fine samples contribute extrema to
-the coarser display. Profile batches share the scope for their whole chunk,
-so every batch within a chunk can reuse one furnished worker. The workers
+the coarser display. Known state and illumination gaps break the line
+after zooming out. Unused source pairs are evicted under a scene-level cache
+budget. Profiles are sampled evidence at specific instants. Profile batches
+share one scope per chunk and can reuse its furnished worker. The workers
 verify the same prepared lengths and hashes as playback. Scope changes still
 recreate a worker and re-furnish its baseline, even if the HTTP cache has the
 bytes. Direct script profile sampling returns unavailable on streamed catalogs
@@ -570,7 +573,7 @@ and prepared caches. Visiting specific epochs is enough for these checks.
 4. Open `?catalog=test-catalogs/inner-planets-keplerian` for an ordinary
    catalog without streaming.
 
-### Fourth-review verification
+### Earlier browser and numerical verification
 
 In Cloud Chromium with SwiftShader and the local Vite proxy, the review head
 produced a 20-day tour cache and one 195-day future edge at SOI despite the
@@ -628,3 +631,75 @@ as cached or revalidated. An ephemeral Playwright context still transferred
 profile were 36.5 s and 31.3 s respectively, including local viewer startup and
 software rendering contention. HTTP cache behavior depends on the browser
 profile. These measurements do not account for worker traffic.
+
+### Portability and repeatable browser checks
+
+The streamed catalog block configures the coverage manifest relative to its
+catalog, trajectory residency windows and attitude consumers. The coverage
+manifest resolves kernel objects relative to itself. A body can keep a
+mission-long SPK resident while high-volume attitude files stream.
+
+```json
+{
+  "manifest": "coverage.json",
+  "attitude": {
+    "frames": ["MISSION_CAMERA"],
+    "framePrefixes": ["MISSION_BUS_"],
+    "bodies": ["Spacecraft"]
+  },
+  "trajectoryWindows": [{ "before": "4h", "after": "1h" }]
+}
+```
+
+Use `frames` for exact names, `framePrefixes` for explicitly selected
+families, and `bodies` for body-fixed viewpoint placement. List all aliases
+used in catalog viewpoints and identify any parent-frame dependencies before
+publishing. The guard covers transforms, state queries with an explicit frame
+and frame-bearing surface queries on the playback adapter. A scope for a
+specific acquisition epoch can include attitude independently of the playhead.
+The viewer has an internal `acquireStreamedStateTransform` helper for an exact
+CSPICE 6×6 transform from that scope. It uses the Event Finder worker's
+cancellation lifecycle. The observation archive UI is tracked separately.
+
+A source supported by the position analysis worker must be the object's actual
+SPICE trajectory. Streamed GF supports distance and point separation, plus
+coordinate searches in J2000 or ECLIPJ2000. Ellipsoidal occultation and other
+arbitrary-frame GF operations, direct synchronous profile reads and profiling
+mixed SPICE/analytic or host states remain outside this prototype.
+
+To reproduce the local static LRO acceptance, fetch the generic and LRO
+kernel sets as needed, build the viewer, and run the fixture. It downloads two
+pinned LROC orientation kernels, about 29 MB total, on the first run and
+retains all input/output files in the supplied scratch directory.
+
+```sh
+bash scripts/fetch-kernels.sh
+bash scripts/fetch-lro-kernels.sh
+npm run build
+npm run build -w apps/viewer
+node scripts/test-streamed-lro.mjs /tmp/cosmolabe-lro-stream /usr/bin/chromium
+```
+
+This uses two ordinary static origins for the app and published data. It
+checks a delayed overlapping CK, three CSPICE reference epochs, a
+closest-approach search, the drawn trail settings and a real HTTP 404 from
+the data host. The LROC subset measures the NAC-to-bus transform. It needs
+a separate spacecraft CK for inertial pointing, so the fixture uses a nadir
+rotation for its display.
+
+Run the Cassini workload against the Vite viewer and reuse the same browser
+executable, viewport and server caches when comparing revisions.
+
+```sh
+CHROMIUM_EXECUTABLE=/usr/bin/chromium \
+  node scripts/benchmark-cassini-trails.mjs http://localhost:5173/ /tmp/cassini-trails.png
+```
+
+The output includes actual scene-time movement, furnish/unload, commit,
+trajectory rebuild, exact sample reuse and CPU render-frame timings.
+Render-frame timing includes WebGL submission and may overlap with rebake
+time. It excludes asynchronous GPU execution and worker memory. Startup
+can include cold browser bytes even with a warm server cache. Separate
+those measurements when comparing runs.
+
+[Static publication and new-mission setup](data-hosting.md#streamed-spice-datasets)

@@ -52,6 +52,11 @@ export interface TrajectoryKernelWindow {
 export interface KernelStreamingConfig {
   readonly manifestUrl: string;
   readonly trajectoryWindows: readonly TrajectoryKernelWindow[];
+  readonly attitude?: {
+    readonly frames: readonly string[];
+    readonly framePrefixes: readonly string[];
+    readonly bodies: readonly string[];
+  };
 }
 
 /** Trail caches are baked this far either side of the epoch (UniverseRenderer's trajectoryCacheMargin). */
@@ -77,7 +82,7 @@ export interface StreamingScene {
     onTimeChange(fn: (et: number) => void): () => void;
   };
   /** Kernels changed: re-read coverage (Universe.invalidateKernelPool). */
-  kernelsChanged(): void;
+  kernelsChanged(changed?: readonly { start: number; end: number }[]): void;
   /**
    * Rebuild SPICE-backed trajectory caches from the pool as it is now, around
    * the displayed epoch: all of them (the SPK set changed) or only those whose
@@ -111,7 +116,18 @@ export function readStreamingConfig(
   const block = json.kernelStreaming as Record<string, unknown> | undefined;
   if (!block || typeof block.manifest !== 'string') return null;
   const windows = Array.isArray(block.trajectoryWindows) ? block.trajectoryWindows : [];
+  const attitude = block.attitude as Record<string, unknown> | undefined;
+  const names = (key: string): string[] => {
+    const list = attitude?.[key] ?? [];
+    if (!Array.isArray(list) || list.some((name) => typeof name !== 'string' || !name.trim())) {
+      throw new Error(`kernelStreaming.attitude.${key} must be a list of nonempty strings`);
+    }
+    return list.map((name: string) => name.trim().toUpperCase());
+  };
   return {
+    ...(attitude === undefined ? {} : { attitude: {
+      frames: names('frames'), framePrefixes: names('framePrefixes'), bodies: names('bodies'),
+    } }),
     manifestUrl: new URL(block.manifest, catalogUrl).href,
     trajectoryWindows: windows.map((w: Record<string, unknown>) => ({
       from: typeof w.from === 'string' ? str2et(w.from) : undefined,
@@ -208,10 +224,19 @@ export class KernelStreaming {
   /** Wall time spent in commits, for the console summary. */
   readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
 
+  /** Bounded diagnostic history, in ms, for controlled browser measurements. */
+  readonly timings = { commit: [] as number[], rebuild: [] as number[], furnish: [] as number[], unload: [] as number[] };
+
+  private record(kind: keyof KernelStreaming['timings'], ms: number): void {
+    const history = this.timings[kind];
+    if (history.length >= 512) history.shift();
+    history.push(ms);
+  }
+
   constructor(
     private readonly spice: HeritageSpice,
     readonly manifest: KernelManifest,
-    private readonly config: KernelStreamingConfig,
+    readonly config: KernelStreamingConfig,
     private readonly onKernelBytes?: (name: string, bytes: Uint8Array) => void,
   ) {
     this.kindOf = new Map(manifest.kernels.map((k) => [k.name, k.kind]));
@@ -219,11 +244,15 @@ export class KernelStreaming {
       fetchBytes: (k, signal) => this.fetchKernel(k, signal),
       pool: {
         furnish: (name, bytes) => {
+          const start = performance.now();
           spice.frames.furnish(name, bytes);
+          this.record('furnish', performance.now() - start);
           this.stats.furnishes++;
         },
         unload: (name) => {
+          const start = performance.now();
           spice.unload(name);
+          this.record('unload', performance.now() - start);
           this.stats.unloads++;
         },
         // A kernel displaced behind an inserted one is re-furnished from its
@@ -456,6 +485,7 @@ export class KernelStreaming {
     const n = this.scene.trajectoriesChanged(all);
     if (n === 0) return;
     const ms = performance.now() - t0;
+    this.record('rebuild', ms);
     this.stats.worstRebuildMs = Math.max(this.stats.worstRebuildMs, ms);
     this.stats.trailRebakes++;
     if (ms > 100) console.log(`[Cosmolabe] trail rebuild ${ms.toFixed(0)} ms (${n} line${n === 1 ? '' : 's'})`);
@@ -545,8 +575,15 @@ export class KernelStreaming {
     const before = new Set(this.residency.loaded);
     const resets = this.residency.resets;
     const t0 = performance.now();
-    if (!this.residency.commit()) return false;
+    // A partial CK set cannot serve configured attitude queries. Furnish the
+    // overlapping epoch dependencies together instead of repeatedly rebuilding
+    // the suffix as earlier CKs arrive, while letting position commits through.
+    const attitude = this.residency.readiness(et);
+    const deferCk = attitude.status === 'pending' &&
+      attitude.missing.some((name) => this.kindOf.get(name) === 'CK' && this.residency.state(name) !== 'staged');
+    if (!this.residency.commit((name) => !deferCk || this.kindOf.get(name) !== 'CK')) return false;
     const ms = performance.now() - t0;
+    this.record('commit', ms);
     this.stats.commits++;
     this.stats.resets += this.residency.resets - resets;
     this.stats.worstCommitMs = Math.max(this.stats.worstCommitMs, ms);
@@ -557,7 +594,12 @@ export class KernelStreaming {
     const spkChanged = changed.some((n) => this.kindOf.get(n) === 'SPK');
     // Coverage depends on SPKs: re-read it (which drops the trajectory caches);
     // attitude (and text) kernels only move frames.
-    if (spkChanged) this.scene?.kernelsChanged();
+    if (spkChanged) {
+      const touched = this.manifest.kernels.filter((k) => changed.includes(k.name) && k.kind !== 'CK');
+      const ranges = touched.every((k) => k.kind === 'SPK' && k.residency === 'temporal' && k.coverage?.length)
+        ? touched.flatMap((k) => this.requiredOver(k).map(([start, end]) => ({ start, end }))) : undefined;
+      this.scene?.kernelsChanged(ranges);
+    }
     else this.scene?.framesChanged();
     return spkChanged;
   }

@@ -318,3 +318,69 @@ a previously copied catalog tree. Keep `build: null` until publication is
 explicitly intended. References from other catalogs still fail strict hosted
 validation while the dataset is unpublished; this is not a global unpublished
 dataset exemption. The bounded Jezero cube product uses this scope.
+
+## Streamed SPICE datasets
+
+The viewer and catalog are static Pages files. The R2/CDN build contains one
+coverage manifest and independently compressed objects. Kernel evaluation
+remains in the browser. Keep developer manifest paths and Vite's NAIF
+middleware out of hosted catalogs.
+
+For a new mission, select versioned compatible SPKs, CKs, LSK, FK, SCLK, PCK
+and instrument files and record their upstream provenance. Put them in the
+mission's eager catalog or a small separate ordered inventory catalog.
+Furnish order controls both state and attitude precedence. Index that order
+offline and prepare a product directory.
+
+```sh
+npm run build
+node scripts/build-kernel-manifest.mjs path/to/eager.json \
+  --baseline mission-long.bsp --out /tmp/mission-indexed.json
+node scripts/prepare-streamed-kernels.mjs --manifest /tmp/mission-indexed.json \
+  --publication-dir /tmp/mission-product
+```
+
+The index records decoded size, hash and native coverage. Keep unsupported
+kernel types intact and baseline, and omit meta-kernels after expanding them
+into their ordered contents. Enable splitting only for validated CK products
+using whole type-3 segments. Choose overlap and seam epochs to compare against
+the original eager pool, and include positions, a configured pointing frame
+and a supported search. Packaging records exact decoded and transfer identities
+and original CK provenance. The Cassini original index pins archival paths and
+sizes for historical objects. Preparation records the decoded hash on first
+ingestion where an upstream hash was unavailable.
+
+Register the dataset as `streamed-kernels`, with a separate local product
+directory, catalog association and `build: null`. Configure the catalog
+with its attitude dependencies as described in [Kernel residency](kernel-residency.md).
+Use an immutable version for each complete product. The publisher validates
+the local coverage inventory, kernel headers and decoded hashes, resumes
+bounded uploads and uploads the coverage manifest after its objects. Before
+pinning, it verifies the encoded identity of every uploaded object over HTTP
+and leaves a compact receipt in `.data-hosting/`. Ordinary deploys check the
+coverage manifest and selected objects. Preserve the prior build and revert
+its registry pin if you need to roll back.
+
+For Cassini, reuse the NAIF and prepared caches with the archive-specific
+entry point. This command requires free disk for the original archive,
+roughly 11 GB, plus the complete staged compressed product. The prepared
+product stays outside the Pages artifact and git.
+
+```sh
+node scripts/prepare-cassini-mission-kernels.mjs --fetch \
+  --publication-dir apps/viewer/.naif-publication/cassini-mission
+node_modules/.bin/jiti scripts/check-prepared-ck-chunks.ts \
+  --manifest apps/viewer/.naif-publication/cassini-mission/coverage.json
+node scripts/publish-data.mjs streamed-kernels/cassini-mission \
+  --build cassini-v1 --concurrency 4
+```
+
+Run the existing annual-meta-kernel precedence check for representative
+cruise, tour and finale dates before promotion. Provide the normal R2 publisher
+credentials and `DATA_BASE_URL` in the publishing environment. Serve explicit
+`.gz` objects as `application/octet-stream` or `application/gzip` without
+`Content-Encoding`, with ETags, immutable cache headers, GET/HEAD CORS and
+Timing-Allow-Origin for the app origin. The hosted build rewrites the catalog
+to the pinned `coverage.json`. It leaves Cassini out of public discovery
+until the registry has a verified build. Check the published viewer from its
+Pages origin before advertising the experimental catalog.

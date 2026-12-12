@@ -51,6 +51,7 @@ function manifest() {
       k(3, 'later.bsp', 'temporal', [[2000 * DAY, 2100 * DAY]]),
       k(4, 'next.bsp', 'temporal', [[100 * DAY, 200 * DAY]]),
       k(5, 'late.bc', 'temporal', [[1000 * DAY, 1100 * DAY]]),
+      k(6, 'late-overlap.bc', 'temporal', [[1049 * DAY, 1100 * DAY]]),
     ],
   });
 }
@@ -178,9 +179,13 @@ describe('KernelStreaming driving a gated clock', () => {
     expect(tc.et).toBe(1050 * DAY); // shown without attitude
     expect(stream.residency.readiness(1050 * DAY).status).toBe('pending');
     expect(stream.residency.readiness(1050 * DAY, { positions: true }).status).toBe('ready');
+    net.release('late-overlap.bc');
+    await settle();
+    expect(stream.residency.loaded).not.toContain('late-overlap.bc');
+    expect(stream.residency.readiness(1050 * DAY).status).toBe('pending');
     net.release('late.bc');
     await settle();
-    expect(stream.residency.loaded).toContain('late.bc');
+    expect(stream.residency.loaded.slice(-2)).toEqual(['late.bc', 'late-overlap.bc']);
     expect(stream.residency.readiness(1050 * DAY).status).toBe('ready');
   });
 

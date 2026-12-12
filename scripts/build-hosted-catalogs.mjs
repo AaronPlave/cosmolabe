@@ -21,6 +21,7 @@ import { buildHostedCatalogs } from './data-hosting/lib/hosted-catalogs.mjs';
 const { values: opt } = parseArgs({
   options: {
     dist: { type: 'string', default: 'apps/viewer/dist' },
+    registry: { type: 'string' },
     'base-url': { type: 'string' },
     'allow-unpublished': { type: 'string', multiple: true },
   },
@@ -35,7 +36,7 @@ try {
   const record = await buildHostedCatalogs({
     dist: resolve(ROOT, opt.dist),
     baseUrl,
-    datasets: loadDatasets().datasets,
+    datasets: loadDatasets(opt.registry).datasets,
     // `--allow-unpublished all` waives the check entirely; otherwise name dataset ids.
     strict: !opt['allow-unpublished']?.includes('all'),
     allow: opt['allow-unpublished'] ?? [],

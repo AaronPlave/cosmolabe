@@ -39,7 +39,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { relative, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { performance } from 'node:perf_hooks';
@@ -271,6 +271,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const manifest = await buildManifest(positionals[0], {
     baseline: values.baseline ? values.baseline.split(',') : [],
     measure: values.measure,
+    ...(values.out ? { root: dirname(resolve(values.out)) } : {}),
   });
   summarize(manifest);
   if (values.out) {

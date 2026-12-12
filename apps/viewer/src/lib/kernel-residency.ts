@@ -461,10 +461,10 @@ export class KernelResidency {
    * revision needs bytes it does not have (a resident kernel displaced by an
    * insertion), those are requested and nothing changes.
    */
-  commit(): boolean {
+  commit(acceptStaged: (name: string) => boolean = () => true): boolean {
     if (this.disposed || this.brokenBy) return false;
     const loaded = new Set(this.loadedList);
-    const next = this.target.wanted.filter((n) => loaded.has(n) || this.staged.has(n));
+    const next = this.target.wanted.filter((n) => loaded.has(n) || (this.staged.has(n) && acceptStaged(n)));
     const ops = reconcileOps(this.loadedList, next, this.orderOf);
     // Displaced resident kernels: take their bytes back from the pool before
     // anything is unloaded, rather than fetching them again.
@@ -481,7 +481,8 @@ export class KernelResidency {
     const missing = ops.furnish.filter((n) => !this.staged.has(n));
     if (missing.length > 0) {
       // A displaced resident kernel. Evicting what nothing wants is still safe.
-      const evict = this.loadedList.filter((n) => !new Set(this.target.wanted).has(n));
+      const wanted = new Set(this.target.wanted);
+      const evict = this.loadedList.filter((n) => !wanted.has(n));
       this.request(missing);
       return this.applyUnloads(evict);
     }

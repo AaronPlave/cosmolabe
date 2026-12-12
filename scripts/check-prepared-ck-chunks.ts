@@ -50,10 +50,12 @@ interface Entry {
   residency: string;
 }
 
+let preparedPath = PREPARED_MANIFEST;
+
 function localPath(url: string): string {
   if (url.startsWith('../naif-prepared/')) return resolve(ROOT, 'apps/viewer/.naif-prepared', url.slice('../naif-prepared/'.length));
   if (url.startsWith('../naif/')) return resolve(ROOT, 'apps/viewer/.naif-cache', url.slice('../naif/'.length));
-  return resolve(TEST_CATALOGS, url);
+  return resolve(url.startsWith('objects/') ? dirname(preparedPath) : TEST_CATALOGS, url);
 }
 
 function load(url: string): Uint8Array {
@@ -83,9 +85,10 @@ function ask(s: SpiceBindings, et: number): Answer {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { samples: { type: 'string', default: '200' }, corrupt: { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { samples: { type: 'string', default: '200' }, corrupt: { type: 'boolean' }, manifest: { type: 'string' } } });
+  preparedPath = values.manifest ? resolve(values.manifest) : PREPARED_MANIFEST;
   const samples = Number(values.samples);
-  const prepared = JSON.parse(readFileSync(PREPARED_MANIFEST, 'utf8')).kernels as Entry[];
+  const prepared = JSON.parse(readFileSync(preparedPath, 'utf8')).kernels as Entry[];
   const original = JSON.parse(readFileSync(ORIGINAL_MANIFEST, 'utf8')).kernels as Entry[];
   const text = original.filter((k) => ['LSK', 'SCLK', 'FK'].includes(k.kind));
   const groups = new Map<string, Entry[]>();
@@ -197,7 +200,7 @@ async function main() {
   // requires must answer identically (spacecraft state, bus and NAC attitude).
   const { parseKernelManifest, planResidency, DEFAULT_RESIDENCY_POLICY } = await import('../apps/viewer/src/lib/kernel-residency');
   const om = parseKernelManifest(JSON.parse(readFileSync(ORIGINAL_MANIFEST, 'utf8')));
-  const pm = parseKernelManifest(JSON.parse(readFileSync(PREPARED_MANIFEST, 'utf8')));
+  const pm = parseKernelManifest(JSON.parse(readFileSync(preparedPath, 'utf8')));
   const lskEntry = original.find((k) => k.kind === 'LSK')!;
   const clock = await createSpiceBindings();
   clock.furnsh(lskEntry.name, load(lskEntry.url));

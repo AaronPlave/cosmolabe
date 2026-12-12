@@ -4,6 +4,10 @@
   "defaultViewpoint": "Saturn Orbit Insertion (2004-07-01)",
   "kernelStreaming": {
     "manifest": "cassini-mission.prepared.kernels.json",
+    "attitude": {
+      "framePrefixes": ["CASSINI_"],
+      "bodies": ["Cassini"]
+    },
     "trajectoryWindows": [
       {
         "until": "2004-06-01T00:00:00Z",

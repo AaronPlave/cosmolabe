@@ -1,0 +1,38 @@
+{
+  "name": "LRO streaming acceptance",
+  "defaultTime": "2025-01-15T00:00:00Z",
+  "defaultViewpoint": "January orbit",
+  "spiceKernels": [
+    "kernels/naif0012.tls",
+    "kernels/pck00011.tpc",
+    "kernels/de440s.bsp",
+    "kernels/lro/lro_frames_2014049_v01.tf.gz",
+    "kernels/lro/lro_clkcor_2025351_v00.tsc.gz",
+    "kernels/lro/lrorg_2024350_2025074_v01.bsp.gz",
+    "lrolc_2024366_2025032_v01.bc",
+    "lrolc_2025031_2025060_v01.bc"
+  ],
+  "items": [
+    {
+      "type": "Viewpoint", "name": "January orbit", "center": "LRO", "lookAt": "Moon",
+      "from": {"kind": "toward", "body": "Moon", "negate": true},
+      "distance": 5000, "time": "2025-01-15T00:00:00Z"
+    },
+    {
+      "name": "Earth", "class": "planet", "naifId": 399,
+      "trajectory": {"type": "FixedPoint", "position": [0, 0, 0]}
+    },
+    {
+      "name": "Moon", "class": "moon", "center": "Earth", "naifId": 301,
+      "trajectory": {"type": "Spice", "target": "301", "center": "399"},
+      "geometry": {"type": "Globe", "radius": 1737.4}
+    },
+    {
+      "name": "LRO", "class": "spacecraft", "center": "Moon", "naifId": -85,
+      "trajectory": {"type": "Spice", "target": "-85", "center": "301"},
+      "rotationModel": {"type": "Nadir", "target": "-85", "center": "301"},
+      "geometry": {"type": "Point"},
+      "trajectoryPlot": {"duration": "4h", "lead": "1h", "color": [0.7, 0.8, 1]}
+    }
+  ]
+}
