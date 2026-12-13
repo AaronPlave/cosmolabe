@@ -16,7 +16,7 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
 await page.routeWebSocket('**', () => {});
 page.on('pageerror', (error) => console.error(error.stack));
-const shot = (name) => screenshots && page.screenshot({ path: join(screenshots, name + '.png'), timeout: 60_000 });
+const shot = (name, clip) => screenshots && page.screenshot({ path: join(screenshots, name + '.png'), clip, timeout: 60_000 });
 const button = (name) => page.getByRole('button', { name, exact: true }).filter({ visible: true });
 const section = page.locator('[data-trajectory-section]');
 const duration = (side) => section.locator(`[data-trajectory-duration=${side}]`);
@@ -109,8 +109,15 @@ async function verifyInspector(name, past, future, initialUnit, convertedFuture)
     if (swatches.some(({ width, height }) => width < 24 || Math.abs(width - height) > 1)) throw new Error('Swatches should have square hit targets');
     return node.clientWidth;
   });
+  const snapshot = async (size) => {
+    if (!screenshots) return;
+    await section.evaluate(node => node.scrollIntoView({ block: 'nearest' }));
+    const box = await section.boundingBox();
+    assert.ok(box);
+    await shot(`trajectory-${name.toLowerCase()}-${size}`, box);
+  };
   const normal = await measuredWidth();
-  if (screenshots) await section.screenshot({ path: join(screenshots, `trajectory-${name.toLowerCase()}-normal.png`) });
+  await snapshot('normal');
   await page.setViewportSize({ width: 280, height: 850 });
   await page.waitForFunction((wide) => {
     const el = document.querySelector('[data-trajectory-section]');
@@ -118,7 +125,7 @@ async function verifyInspector(name, past, future, initialUnit, convertedFuture)
   }, normal);
   const narrow = await measuredWidth();
   assert.ok(narrow < normal);
-  if (screenshots) await section.screenshot({ path: join(screenshots, `trajectory-${name.toLowerCase()}-narrow.png`) });
+  await snapshot('narrow');
   console.log(`${name} inspector controls checked at ${normal}px and ${narrow}px.`);
   await page.setViewportSize({ width: 1280, height: 850 });
 }
