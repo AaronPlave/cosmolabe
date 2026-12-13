@@ -70,6 +70,14 @@ same single-epoch scope selects the same position set.
 | Iapetus encounter | 40.12 → 17.54 MB | 47.18 → 23.83 MB |
 | Final plunge | 43.45 → 20.87 MB | 56.70 → 33.35 MB |
 
+Local Chromium opened the viewer at orbit insertion with v1 and with the
+candidate. The viewer recorded 67.35 MB of compressed kernel payloads for v1
+and 44.81 MB for the candidate by the first position-ready sample. The
+candidate used locally served subsets and the same public v1 objects for
+unchanged kernels. These runs establish local transfer behavior. Hosted
+latency, warm-cache behavior and worker process memory require release
+acceptance on the deployed viewer.
+
 ## Native reference
 
 The reference furnishes every original SPK, LSK, PCK, FK and SCLK in the
@@ -87,14 +95,19 @@ The corrected native pool matched all comparable states exactly across
 1,187 epochs and reproduced the original reference coverage failures. The v1
 prototype differed by up to 123.42996 km and 0.00416005771 km/s on states it
 could compute, with 8,443 differing coverage outcomes across the query set.
+The 38 comparable close-range, aberration-corrected rays matched exactly.
+At the Iapetus encounter, the `CASSINI_ISS_NAC` rotation and apparent Iapetus
+vector also matched exactly with the same reconstructed `07252_07257ra.bc`
+furnished in both native pools.
 
 ## Mission metadata
 
 Regenerating the overview with `scripts/build-cassini-overview.ts --manifest`
 produced identical state rows for both cruise and tour. Re-running
 `scripts/cassini-flyby-times.mts --manifest` reproduced the 11 catalog flyby
-timestamps at one-second precision. The scene computes SPICE acquisition
-poses with the current renderer's geometry service. For #454, any persisted
+timestamps at one-second precision for the mission timeline in #448. The
+scene computes SPICE acquisition poses with the current renderer's geometry
+service. For #454, any persisted
 pose, footprint or illumination result derived from v1 needs the ephemeris
 revision in its cache identity and must be recomputed when that revision
 changes. Archive product metadata and image bytes are independent of the
