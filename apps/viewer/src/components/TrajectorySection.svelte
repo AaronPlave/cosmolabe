@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ChevronDown } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import { vs, getRenderer } from '../lib/viewer-state.svelte';
   import { setTrajectoryDurations, trajectoryStreamingLimit } from '../lib/loader';
@@ -125,9 +126,12 @@
                 aria-label="{label} trajectory duration in {units[key]}"
                 data-trajectory-duration={key}
               />
-              <select class="duration-unit ui-meta" bind:value={units[key]} aria-label="{label} trajectory duration unit">
-                {#each Object.keys(UNITS) as u (u)}<option value={u}>{u}</option>{/each}
-              </select>
+              <div class="duration-suffix">
+                <select class="duration-unit ui-meta" bind:value={units[key]} aria-label="{label} trajectory duration unit">
+                  {#each Object.keys(UNITS) as u (u)}<option value={u}>{u}</option>{/each}
+                </select>
+                <ChevronDown class="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2" size={10} aria-hidden="true" />
+              </div>
             </div>
           {/each}
         </div>
@@ -199,12 +203,18 @@
     appearance: none;
     margin: 0;
   }
-  .duration-unit {
-    width: 2.5rem;
+  .duration-suffix {
+    position: relative;
+    flex: 0 0 2.75rem;
     border-inline-start: 1px solid var(--color-border);
-    padding-inline-start: 0.3rem;
-    background: var(--color-surface-3);
     color: var(--color-text-secondary);
+  }
+  .duration-unit {
+    appearance: none;
+    width: 100%;
+    height: 100%;
+    padding-inline: var(--space-ui-1) var(--space-ui-4);
+    color: inherit;
     cursor: pointer;
   }
   .trajectory-color:hover,
