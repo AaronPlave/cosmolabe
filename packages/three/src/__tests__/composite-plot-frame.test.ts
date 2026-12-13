@@ -22,7 +22,7 @@ function fixture(frame: string, plot?: { frame: string }) {
   const lines = new Map<string, TrajectoryLine>(), frames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
   const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
     universe: u, trajectoryLines: lines, trajectoryPlotFrames: frames, trajectoryCacheBuilders: new Map(),
-    trajectoryCatalogDurations: new WeakMap(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
+    trajectoryDefaults: new Map(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
   }) as { buildCompositeTrajectoryLines(body: Body, trajectory: CompositeTrajectory): void };
   const body = u.getBody('Probe')!;
   renderer.buildCompositeTrajectoryLines(body, body.trajectory as CompositeTrajectory);
@@ -46,7 +46,7 @@ describe('composite trajectory plot frame defaults', () => {
     const lines = new Map<string, TrajectoryLine>(), frames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
     const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
       universe: u, trajectoryLines: lines, trajectoryPlotFrames: frames, trajectoryCacheBuilders: new Map(),
-      trajectoryCatalogDurations: new WeakMap(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
+      trajectoryDefaults: new Map(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
     }) as { buildCompositeTrajectoryLines(body: Body, trajectory: CompositeTrajectory): void };
     for (const name of ['Polaris-A', 'Polaris-B', 'Polaris-C', 'Polaris-D']) {
       const body = u.getBody(name)!, composite = body.trajectory as CompositeTrajectory;

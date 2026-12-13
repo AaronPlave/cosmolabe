@@ -23,7 +23,7 @@ function fixture(composite: boolean, plotted: boolean) {
     // Exercise the actual arc-resolver/plot wiring without constructing WebGL.
     const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
       universe, trajectoryLines: new Map(), trajectoryPlotFrames: new WeakMap(), trajectoryCacheBuilders: new Map(),
-      trajectoryCatalogDurations: new WeakMap(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
+      trajectoryDefaults: new Map(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
     });
     renderer.buildCompositeTrajectoryLines(body, arcs);
     line = renderer.trajectoryLines.get('Probe__arc0');
@@ -91,7 +91,7 @@ describe('surface provenance on trajectory paths and annotations', () => {
     universe.addBody(body);
     const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
       universe, trajectoryLines: new Map(), trajectoryPlotFrames: new WeakMap(), trajectoryCacheBuilders: new Map(),
-      trajectoryCatalogDurations: new WeakMap(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
+      trajectoryDefaults: new Map(), trajectoryColorOverrides: new Map(), scene: new THREE.Scene(),
     });
     renderer.buildCompositeTrajectoryLines(body, arcs);
     const second: TrajectoryLine = renderer.trajectoryLines.get('Two arcs__arc1');

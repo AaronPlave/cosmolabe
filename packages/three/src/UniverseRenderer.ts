@@ -3361,7 +3361,7 @@ export class UniverseRenderer {
   }
 
   trajectoryDrawnExtents(name: string): { past: number; future: number } {
-    const et = this.timeController.et;
+    const et = this.bodyPoseEpoch ?? this.timeController.et;
     let start = et;
     let end = et;
     for (const line of this.trajectoryLinesOf(name)) {

@@ -156,6 +156,7 @@ try {
     await page.waitForFunction(([et, direction]) => (window.renderer.timeController.et - et) * direction > 600,
       [start, sign], { timeout: 20_000 });
     await button('Pause').click();
+    await waitForClock(await page.evaluate(() => window.renderer.timeController.et));
     await verifyCassini(sign > 0 ? 'forward playback' : 'reverse playback');
   }
   await page.evaluate(() => window.cosmo.deselect());
@@ -174,10 +175,13 @@ try {
     await delayed;
     await route.continue().catch(() => {}); // superseded drag requests may abort
   });
-  await page.evaluate(async () => {
-    const { setScrubberWindow } = await import('/src/lib/viewer-state.svelte.ts');
+  await page.evaluate(() => {
     const r = window.renderer;
-    setScrubberWindow(r.timeController.et - 86400, r.universe.spiceInstance.str2et('2005-04-18T00:00:00Z'));
+    const end = r.universe.spiceInstance.str2et('2005-04-18T00:00:00Z');
+    if (!window.cosmo.setTimelineWindow(r.timeController.et - 86400, end) ||
+      Math.abs(window.cosmo.getTimelineWindow().end - end) > 1e-3) {
+      throw new Error('Could not set the distant scrub window');
+    }
   });
   const track = page.locator('.scrubber-wrapper .track');
   const box = await track.boundingBox();
