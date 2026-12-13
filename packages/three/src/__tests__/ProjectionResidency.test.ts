@@ -76,6 +76,13 @@ describe('ProjectionResidency', () => {
     expect(e).toMatchObject({ state: 'unavailable', reason: 'image-failed', message: 'HTTP 404' });
     r.setActive('a', false); r.setActive('a', true);
     expect(loader.calls).toHaveLength(1);
+    r.retryImage('a');
+    r.retryImage('a');
+    expect(loader.calls).toHaveLength(2);
+    loader.calls[1]!.resolve(image());
+    await flush();
+    expect(r.get('a')).toBe(e);
+    expect(e.state).toBe('ready');
   });
 
   it('evicts hidden, unpinned images least-recently-shown first, never a visible one', async () => {

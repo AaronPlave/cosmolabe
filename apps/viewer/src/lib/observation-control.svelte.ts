@@ -34,7 +34,8 @@ export function loadedObservations(): readonly LoadedObservation[] {
       const productId = group.recordId ?? null;
       const ref = { scene: sceneId(), observation: selection.name, groupIndex: selection.exposure.groupIndex };
       const runtimeSource = renderer.runtimeObservationSource(selection.name);
-      const label = runtimeSource || (!group.image && !group.previewImage) ? productId ?? observation.name
+      const label = runtimeSource ? productId ?? renderer.runtimeObservationLabel(selection.name) ?? observation.target
+        : !group.image && !group.previewImage ? productId ?? observation.name
         : observation.groups.length > 1 ? `${observation.name} · ${selection.exposure.groupIndex + 1}` : observation.name;
       rows.push({ selections, record: {
         ref, productId, label,
@@ -113,6 +114,8 @@ function seekObservation(item: ObservationEntry, openInspector = false, et = ite
   return true;
 }
 
+const replayPreparationRequired = 'Live replay requires geometry preparation. Use replayObservation to prepare it.';
+
 function assertReplay(item: ObservationEntry, prepared: boolean): void {
   const { renderer, selection } = item;
   const et = observationEpoch(item);
@@ -123,11 +126,23 @@ function assertReplay(item: ObservationEntry, prepared: boolean): void {
   const archive = observation && archiveReplay.get(observation);
   if (archive?.unavailable) throw new Error(archive.unavailable);
   if (!prepared && archive?.prepare && !archive.resident?.()) {
-    throw new Error('Live replay requires geometry preparation. Use replayObservation to prepare it.');
+    throw new Error(replayPreparationRequired);
   }
   if (!selection.sensor) throw new Error('This observation has no live instrument.');
   const unavailable = renderer.instrumentReplayUnavailable(selection.sensor, selection.target, et);
   if (unavailable) throw new Error(unavailable);
+}
+
+export function observationReplayLabel(row: LoadedObservation, component: number): string {
+  const item = entry(row.record.ref, component);
+  if (!item) return 'Replay unavailable';
+  try {
+    assertReplay(item, false);
+    return 'Replay available';
+  } catch (error) {
+    if (error instanceof Error && error.message === replayPreparationRequired) return 'Replay needs preparation';
+    return 'Replay unavailable';
+  }
 }
 
 function activateReplay(item: ObservationEntry, openInspector?: boolean): boolean {

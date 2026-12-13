@@ -636,7 +636,7 @@ try {
     });
     assert(first?.provenance === 'planned' && first.target === 'Earth', JSON.stringify(first));
     await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
-    await page.getByRole('list', { name: 'Loaded observations' }).getByRole('button', { name: /Host overflight/ }).click();
+    await page.getByRole('list', { name: 'Observations in scene' }).getByRole('button', { name: /Host overflight/ }).click();
     const report = await inPage(async record => {
       const { viewer, T0, sceneCatalog } = window.host;
       const selected = viewer.control.getSelected() === record.ref.observation;
@@ -652,6 +652,39 @@ try {
         after: viewer.control.listObservations().some(row => row.runtimeSource === 'host:planned-overflight') };
     }, first);
     deepEqual(report, { selected: true, stale: true, current: ['simulated'], after: false });
+  });
+  await check('host images can be shown and hidden directly from In scene', async () => {
+    const initial = await inPage(() => {
+      const { viewer, T0 } = window.host;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'orange';
+      ctx.fillRect(0, 0, 16, 16);
+      viewer.control.setPlaying(false);
+      viewer.observations.replace('camera-test', [{
+        name: 'Host camera image', target: 'Earth', coverage: { kind: 'unavailable' },
+        groups: [{ startEt: T0, endEt: T0 + 90, exposureEt: T0 + 45, obsRate: 0, recordId: 'host-detector-01',
+          image: { url: canvas.toDataURL(), provenance: 'simulated',
+            camera: { widthPx: 16, heightPx: 16, focalLengthPx: [16, 16], principalPointPx: [8, 8], calibrationSource: 'Fixture' },
+            acquisition: { source: 'explicit', positionKm: [0, 0, 7000], cameraToTarget: [0, 1, 0, 0] } },
+        }],
+      }]);
+      return viewer.control.getTime();
+    });
+    const tool = page.getByRole('button', { name: 'Observations', exact: true }).first();
+    if (!(await page.getByRole('list', { name: 'Observations in scene' }).isVisible())) await tool.click();
+    await page.getByLabel('Search observations in scene').fill('host-detector-01');
+    const row = page.getByRole('list', { name: 'Observations in scene' }).getByRole('listitem');
+    await row.getByText('Image available', { exact: true }).waitFor();
+    await row.getByRole('button', { name: 'Show on surface', exact: true }).click();
+    await page.waitForFunction(() => window.host.viewer.control.listObservationProjections().some(p =>
+      p.recordId === 'host-detector-01' && p.visible && p.timeDisplay === 'always' && p.state === 'ready'));
+    await row.getByRole('button', { name: 'Hide image', exact: true }).click();
+    await row.getByText('Hidden', { exact: true }).waitFor();
+    assert((await inPage(() => window.host.viewer.control.getTime())) === initial, 'Toggling the host image moved the clock');
+    await page.getByLabel('Search observations in scene').fill('');
+    await inPage(() => window.host.viewer.observations.remove('camera-test'));
   });
   await check('host activities clashing with a newly loaded catalog reject the load, naming the owner', async () => {
     const r = await inPage(async () => {
@@ -816,12 +849,12 @@ try {
       return viewer.control.getTime();
     });
     await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
-    await page.getByRole('button', { name: 'Archive search', exact: true }).click();
+    await page.getByRole('button', { name: 'Discover', exact: true }).click();
     await page.getByRole('button', { name: 'Find observations', exact: true }).click();
     const result = page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ });
     await result.click();
-    await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
-    await page.getByText('In scene · Footprint pinned', { exact: true }).waitFor();
+    await page.getByRole('checkbox', { name: 'Show persistent footprint', exact: true }).check();
+    await page.getByText('Keeps the outline across clock changes.', { exact: true }).waitFor();
     const current = await inPage(() => {
       const viewer = window.customArchiveViewer;
       return { time: viewer.control.getTime(), records: viewer.control.listObservations() };

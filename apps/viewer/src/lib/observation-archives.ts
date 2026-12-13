@@ -55,7 +55,10 @@ export async function materializeArchiveObservation(renderer: UniverseRenderer, 
   const loaders = image && id ? new Map([[observation.name, new Map([[id, image]])]]) : undefined;
   const name = existing && !loaders && JSON.stringify(observation) === JSON.stringify(existing) ? existing.name
     : renderer.replaceObservationSource(source, [observation], loaders, existingName)[0]!;
-  archiveReplay.set(renderer.getObservation(name)!, replay);
+  // Reinspection without the calibrated label can use a different, approximate epoch.
+  // Keep the replay request that matches the epoch of the retained calibrated image.
+  const retainedEpoch = oldGroup?.image && oldGroup.exposureEt !== nextGroup?.exposureEt;
+  archiveReplay.set(renderer.getObservation(name)!, retainedEpoch && oldReplay ? oldReplay : replay);
   return name;
 }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { etFromCalendarString } from '@cosmolabe/core';
   import { getSpice } from '../lib/loader';
   import { vs } from '../lib/viewer-state.svelte';
@@ -11,8 +12,11 @@
     initialTarget?: string;
     onChoose: (row: LoadedObservation) => void;
     onPreview: (row: LoadedObservation | null) => void;
+    rowControls?: Snippet<[LoadedObservation]>;
+    rowDetails?: Snippet<[LoadedObservation]>;
+    listActions?: Snippet;
   }
-  let { compact = false, initialTarget = '', onChoose, onPreview }: Props = $props();
+  let { compact = false, initialTarget = '', onChoose, onPreview, rowControls, rowDetails, listActions }: Props = $props();
   let query = $state('');
   let target = $derived(initialTarget);
   let instrument = $state('');
@@ -50,10 +54,9 @@
   const pageCount = $derived(Math.max(1, Math.ceil(matches.length / pageSize)));
   const current = $derived(Math.min(page, pageCount - 1));
   const displayed = $derived(matches.slice(current * pageSize, (current + 1) * pageSize));
-  const recorded = $derived(rows.filter(row => row.record.acquisitionEt !== null).length);
 </script>
 
-<input class="obs-input" aria-label="Search loaded observations" placeholder="Search product, target, campaign or time"
+<input class="obs-input" aria-label={compact ? "Search loaded observations" : "Search observations in scene"} placeholder="Search products or campaigns"
   bind:value={query} oninput={() => page = 0} />
 {#if !compact}
   <div class="grid grid-cols-2 gap-1">
@@ -65,34 +68,26 @@
       <option value="">All instruments</option>
       {#each instruments as name (name)}<option value={name}>{name}</option>{/each}
     </select>
-    <label class="ui-meta">From (UTC)
-      <input type="date" class="obs-input" bind:value={from} oninput={() => page = 0} />
-    </label>
-    <label class="ui-meta">Through (UTC)
-      <input type="date" class="obs-input" bind:value={through} oninput={() => page = 0} />
-    </label>
   </div>
+  <details class="ui-body text-text-secondary">
+    <summary>Date filters</summary>
+    <div class="mt-1 grid grid-cols-2 gap-1">
+      <label class="ui-label">From (UTC)
+        <input type="date" class="obs-input" bind:value={from} oninput={() => page = 0} />
+      </label>
+      <label class="ui-label">Through (UTC)
+        <input type="date" class="obs-input" bind:value={through} oninput={() => page = 0} />
+      </label>
+    </div>
+  </details>
 {/if}
-<p class="ui-meta" aria-live="polite">
-  {matches.length} of {rows.length} records{#if !compact && recorded !== rows.length} · {recorded} timed acquisitions{/if}
-</p>
+<div class="flex flex-wrap items-baseline justify-between gap-1">
+  <p class="ui-helper text-text-secondary" aria-live="polite">{matches.length} of {rows.length} observations</p>
+  {@render listActions?.()}
+</div>
 {#if !displayed.length}
   <p class="ui-body">{rows.length ? 'No observations match these filters.' : 'This scene has no loaded observation records.'}</p>
 {:else}
-  <ul class="records" aria-label="Loaded observations">
-    {#each displayed as { row } (observationKey(row.record.ref))}
-      {@const selected = row.selections.some(component => matchesObservation(vs.selectedObservation, component))}
-      {@const hovered = row.selections.some(component => matchesObservation(vs.observationPreview ?? vs.observationHover?.observation, component))}
-      <li>
-        <button class="record" class:selected class:hovered aria-pressed={selected} title={row.record.label}
-          onclick={() => onChoose(row)} onpointerenter={() => onPreview(row)} onpointerleave={() => onPreview(null)}
-          onfocus={() => onPreview(row)} onblur={() => onPreview(null)}>
-          <span class="label">{row.record.label}</span>
-          <span class="ui-meta label">{row.record.target} · {observationUtc(row.record.acquisitionEt ?? row.record.startEt)}</span>
-        </button>
-      </li>
-    {/each}
-  </ul>
   {#if pageCount > 1}
     <nav class="flex items-center justify-between" aria-label="Observation pages">
       <button class="obs-page" disabled={current === 0} onclick={() => page = current - 1}>Previous</button>
@@ -100,12 +95,32 @@
       <button class="obs-page" disabled={current + 1 >= pageCount} onclick={() => page = current + 1}>Next</button>
     </nav>
   {/if}
+  <ul class:compact class="records" aria-label={compact ? 'Loaded observations' : 'Observations in scene'}>
+    {#each displayed as { row } (observationKey(row.record.ref))}
+      {@const selected = row.selections.some(component => matchesObservation(vs.selectedObservation, component))}
+      {@const hovered = row.selections.some(component => matchesObservation(vs.observationPreview ?? vs.observationHover?.observation, component))}
+      <li class="entry">
+        <div class="flex items-center gap-2">
+          <button class="record ui-body" class:selected class:hovered aria-pressed={selected} title={row.record.label}
+            onclick={() => onChoose(row)} onpointerenter={() => onPreview(row)} onpointerleave={() => onPreview(null)}
+            onfocus={() => onPreview(row)} onblur={() => onPreview(null)}>
+            <span class="label font-medium">{row.record.label}</span>
+            <span class="ui-helper text-text-secondary label">{row.record.target} · {observationUtc(row.record.acquisitionEt ?? row.record.startEt)}</span>
+          </button>
+          {@render rowControls?.(row)}
+        </div>
+        {#if selected}{@render rowDetails?.(row)}{/if}
+      </li>
+    {/each}
+  </ul>
+
 {/if}
 
 <style>
   .obs-input { width: 100%; min-width: 0; color: var(--color-text-primary); background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
-  .records { max-height: min(30cqh, 215px); overflow-y: auto; overscroll-behavior: contain; }
-  .record { display: grid; text-align: left; width: 100%; padding: 4px 6px; border-radius: 4px; font-size: 12px; }
+  .records.compact { max-height: min(30cqh, 215px); overflow-y: auto; overscroll-behavior: contain; }
+  .record { display: grid; text-align: left; flex: 1; min-width: 0; padding: 6px; border-radius: 4px; }
+  .records:not(.compact) .entry + .entry { border-top: 1px solid var(--color-border); }
   .record:hover, .record.hovered { background: var(--color-surface-3); }
   .record.selected { color: var(--color-accent); background: var(--color-surface-3); }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

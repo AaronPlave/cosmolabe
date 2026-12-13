@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody, etToUtcString, comparisonExposure, compareObservationExposure } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
@@ -10,6 +10,15 @@
   import ImageryLayersSection from './ImageryLayersSection.svelte';
   import { isToolAvailable, openTool, shell } from '../lib/shell.svelte';
   import { observationProjectionControl } from '../lib/observation-projection-control';
+  import { loadedObservations, matchesObservation, observationUtc } from '../lib/observation-control.svelte';
+  import { formatObservationResolution } from '../lib/observation-format';
+
+  const observationRecord = $derived(loadedObservations().find(row =>
+    row.selections.some(component => matchesObservation(vs.selectedObservation, component)))?.record);
+  const observationTitle = $derived(vs.selectedObservation
+    ? observationRecord?.label ?? vs.selectedObservation.exposure?.recordId ??
+      getRenderer()?.runtimeObservationLabel(vs.selectedObservation.name) ?? vs.selectedObservation.name
+    : undefined);
 
   const observationImages = $derived.by(() => {
     void vs.frameTick;
@@ -309,9 +318,9 @@
 </script>
 
 {#if vs.bodyInfoOpen}
-  <InstrumentPanel key="info" title={vs.selectedBodyName ?? "Body Info"} width={320} onClose={closeBodyInfo}>
+  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={320} onClose={closeBodyInfo}>
     {#snippet actions()}
-      {#if vs.selectedBodyName}
+      {#if vs.selectedBodyName && !vs.selectedObservation}
       <button
         class="flex h-7 w-7 items-center justify-center rounded text-text-muted transition-colors hover:text-text-primary"
         onclick={flyTo}
@@ -350,42 +359,51 @@
 
     {#if vs.selectedObservation}
       {@const observation = vs.selectedObservation}
-      <div class="ui-section-label mt-2 mb-1">Surface observation</div>
-      {#if observation.exposure?.recordId}
-        <div class="ui-data-row"><span class="ui-label">Intended target</span><span class="ui-readout">{observation.exposure.intendedTarget ?? 'Unknown'}</span></div>
-      {/if}
-      <div class="ui-data-row"><span class="ui-label">Surface body</span><span class="ui-readout">{observation.target}</span></div>
-      {#if observationCoverage}
-        <div class="ui-data-row"><span class="ui-label">Coverage</span><span class="ui-readout">{observationCoverage}</span></div>
-      {/if}
-      {#if observation.sensor}
-        <div class="ui-data-row"><span class="ui-label">Instrument</span><span class="ui-readout">{observation.sensor}</span></div>
-      {/if}
-      {#if observation.exposure}
-        <div class="ui-data-row">
-          <span class="ui-label">Exposure time</span>
-          <span class="ui-readout">{etToUtcString(observation.exposure.et, true)}</span>
-        </div>
-        {#if observation.exposure.recordId}
-          <div class="ui-data-row"><span class="ui-label">Archive ID</span><span class="ui-readout break-all">{comparable?.image?.productId ?? observation.exposure.recordId}</span></div>
+      {@const productId = observationRecord?.productId ?? comparable?.image?.productId ?? observation.exposure?.recordId}
+      {@const instrument = observationRecord?.instrument ?? observation.sensor}
+      {@const intendedTarget = observation.exposure?.intendedTarget}
+      <section class="flex flex-col gap-2" aria-label="Surface observation">
+        <p class="ui-body font-medium">{observation.target}{instrument ? ` · ${instrument}` : ''}</p>
+        {#if productId && productId !== observationTitle}<p class="ui-readout break-all">{productId}</p>{/if}
+        {#if observationRecord?.acquisitionEt != null}
+          <p class="ui-body">Exposure <time class="ui-readout">{observationUtc(observationRecord.acquisitionEt)}</time></p>
+        {:else if observationRecord}
+          <p class="ui-body">Window starts <time class="ui-readout">{observationUtc(observationRecord.startEt)}</time></p>
+          {#if observationRecord.endEt !== observationRecord.startEt}
+            <p class="ui-body">Window ends <time class="ui-readout">{observationUtc(observationRecord.endEt)}</time></p>
+          {/if}
+        {:else if observation.exposure}
+          <p class="ui-body">Selected sample <time class="ui-readout">{observationUtc(observation.exposure.et)}</time></p>
+        {/if}
+        {#if observationRecord?.resolutionKm != null}
+          <p class="ui-body">{formatObservationResolution(observationRecord.resolutionKm)}{observationRecord.source === 'OPUS' ? ' at body center' : ''}</p>
+        {/if}
+        {#if intendedTarget && intendedTarget !== observation.target || observationCoverage || observationRecord?.source || observationRecord?.provenance}
+          <details class="ui-helper text-text-secondary">
+            <summary>Geometry and provenance</summary>
+            {#if intendedTarget && intendedTarget !== observation.target}<p>Intended target · {intendedTarget}</p>{/if}
+            {#if observationCoverage}<p>Coverage · {observationCoverage}</p>{/if}
+            {#if observationRecord?.sourceUrl}
+              <a class="underline" href={observationRecord.sourceUrl} target="_blank" rel="noreferrer">{observationRecord.source ?? 'Source product'}</a>
+            {:else if observationRecord?.source}<p>Source · {observationRecord.source}</p>{/if}
+            {#if observationRecord?.provenance}<p>Provenance · {observationRecord.provenance}</p>{/if}
+            {#if observationRecord?.projectionNote}<p>{observationRecord.projectionNote}</p>{/if}
+          </details>
         {/if}
         {#if observationPreview}
           {#if comparable && !comparing}
-            <Button size="sm" class="mt-2" onclick={compareExposure}>Compare exposure</Button>
+            <Button size="sm" class="self-start" onclick={compareExposure}>Compare with reconstruction</Button>
           {/if}
-          {#if comparisonError}<p class="ui-meta text-warning" role="alert">{comparisonError}</p>{/if}
-          <figure class="mt-3">
+          {#if comparisonError}<p class="ui-helper text-warning" role="alert">{comparisonError}</p>{/if}
+          <figure>
             <figcaption class="ui-body font-medium text-text-primary">Archived photograph</figcaption>
-            {#if !comparing}
-              <p class="ui-meta text-text-secondary">Selected exposure · {etToUtcString(observation.exposure.et, true)}</p>
-            {/if}
-            <a class="mt-2 block text-xs text-text-muted underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
-              <img class="mb-1 w-full rounded" src={observationPreview} alt={observation.name} />
+            <a class="mt-1 block ui-helper text-text-secondary underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
+              <img class="mb-1 w-full rounded" src={observationPreview} alt={observationTitle ?? 'Archived photograph'} />
               Open archived photograph
             </a>
           </figure>
         {/if}
-      {/if}
+      </section>
     {:else}
     <!-- CAMERA: camera-relative -->
     <div class="ui-section-label mb-1">Camera</div>

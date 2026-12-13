@@ -608,7 +608,7 @@ export class UniverseRenderer {
   private readonly _standaloneObservations = new Map<string, THREE.Object3D>();
   private readonly _observationImageLoaders = new Map<string, ReadonlyMap<string, ProjectionImageSource>>();
   private readonly _observationSources = new Map<string, string[]>();
-  private readonly _observationOwners = new Map<string, string>();
+  private readonly _observationOwners = new Map<string, { source: string; label: string }>();
   private observationSourceRevision = 0;
   private readonly _customVisuals = new Map<string, THREE.Object3D>();
 
@@ -963,6 +963,7 @@ export class UniverseRenderer {
         throw new Error('An observation upgrade must keep its target, exposure identities and registered images');
       }
     }
+    const retainedOwner = retainName === undefined ? undefined : this._observationOwners.get(retainName);
     const prepared = new Map<string, THREE.Object3D>();
     const revision = this.observationSourceRevision + 1;
     try {
@@ -1007,11 +1008,11 @@ export class UniverseRenderer {
     }
     for (const [name, visual] of prepared) {
       this._standaloneObservations.set(name, visual);
-      this._observationOwners.set(name, source);
       this.scene.add(visual);
     }
     const names = [...prepared.keys()];
     observations.forEach((observation, i) => {
+      this._observationOwners.set(names[i]!, retainedOwner ?? { source, label: observation.name });
       const loaders = imageLoaders?.get(observation.name);
       if (loaders) this._observationImageLoaders.set(names[i]!, new Map(loaders));
     });
@@ -1022,7 +1023,11 @@ export class UniverseRenderer {
   }
 
   runtimeObservationSource(name: string): string | null {
-    return this._observationOwners.get(name) ?? null;
+    return this._observationOwners.get(name)?.source ?? null;
+  }
+
+  runtimeObservationLabel(name: string): string | null {
+    return this._observationOwners.get(name)?.label ?? null;
   }
 
   getObservationIntervals(startEt: number, endEt: number, represented: ReadonlySet<string>): import('./plugins/PluginUI.js').TimeInterval[] {

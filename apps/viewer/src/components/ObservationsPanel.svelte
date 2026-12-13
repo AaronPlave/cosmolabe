@@ -2,51 +2,38 @@
   import Button from '$lib/components/ui/button/button.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import ObservationArchiveSearch from './ObservationArchiveSearch.svelte';
+  import ObservationPhoto from './ObservationPhoto.svelte';
+  import ObservationRecordList from './ObservationRecordList.svelte';
   import { defaultObservationProviders } from '../lib/observation-archives/builtins';
   import { workspace } from '../lib/workspace.svelte';
-  import ObservationRecordList from './ObservationRecordList.svelte';
   import {
-    loadedObservations, matchesObservation, observationControl as control, observationUtc, type LoadedObservation,
+    loadedObservations, matchesObservation, observationControl as control, observationReplayLabel, observationUtc, type LoadedObservation,
   } from '../lib/observation-control.svelte';
   import {
     compareObservationExposure, comparisonExposure, getRenderer, previewObservationSelection, vs,
   } from '../lib/viewer-state.svelte';
   import { observationProjectionControl as projections } from '../lib/observation-projection-control';
+  import { formatObservationResolution } from '../lib/observation-format';
+  import { imageDisplayAction, imageDisplayLabel, imageProjectionId, toggleSurfaceImage } from '../lib/observation-image-display';
   import { shell, toolDef } from '../lib/shell.svelte';
 
   let { onClose }: { onClose: () => void } = $props();
-  const selected = $derived(loadedObservations().find(row => row.selections.some(component =>
-    matchesObservation(vs.selectedObservation, component))));
-  const component = $derived(selected?.selections.findIndex(part => matchesObservation(vs.selectedObservation, part)) ?? 0);
-  const details = $derived(selected?.record.components[component]);
   const renderer = $derived.by(() => { void vs.observationRevision; return getRenderer(); });
   const providers = $derived(workspace.embedded ? workspace.observationArchives : defaultObservationProviders(renderer));
+  const count = $derived(loadedObservations().length);
   let archive = $state(false);
   let revision = $state(0);
   let error = $state('');
-  let preview = $state(false);
-  let previewRotation = $state(0);
-  const tick = $derived((void vs.frameTick, Math.floor(performance.now() / 250)));
-  const projection = $derived.by(() => {
+  let replaying = $state(false);
+  const images = $derived.by(() => {
     void tick; void revision;
-    const active = vs.selectedObservation;
-    return active?.exposure?.recordId ? projections.listObservationProjections().find(p =>
-      p.observation === active.name && p.recordId === active.exposure?.recordId) : undefined;
+    return new Map(renderer?.observationProjections.statuses().map(image => [image.id, image]));
   });
-  const coverage = $derived.by(() => {
-    void tick;
-    return vs.selectedObservation ? renderer?.getObservationCoverageStatus(vs.selectedObservation) : null;
-  });
+  const tick = $derived((void vs.frameTick, Math.floor(performance.now() / 200)));
   const pinned = $derived.by(() => {
-    void revision;
+    void tick; void revision;
     const selection = vs.selectedObservation;
-    return !!selection?.exposure && renderer?.getObservationsVisualizer().isPinned(selection.name, selection.exposure.groupIndex);
-  });
-  $effect(() => {
-    void vs.selectedObservation;
-    error = '';
-    preview = false;
-    previewRotation = 0;
+    return !!selection?.exposure && !!renderer?.getObservationsVisualizer().isPinned(selection.name, selection.exposure.groupIndex);
   });
   $effect(() => {
     const bound = renderer;
@@ -57,145 +44,173 @@
     try { action(); revision++; error = ''; }
     catch (e) { error = e instanceof Error ? e.message : String(e); }
   }
+
   async function choose(row: LoadedObservation, action: 'select' | 'seek' | 'fly' | 'instrument' = 'select', part = 0) {
+    if (action === 'instrument') replaying = true;
     try {
       const opts = { component: part };
       const ok = action === 'instrument' ? await control.replayObservation(row.record.ref, opts)
         : control.selectObservation(row.record.ref, { ...opts, action });
-      if (!ok) throw new Error('This action is unavailable in the loaded scene.');
+      if (!ok) throw new Error('This action is unavailable in the current scene.');
       revision++; error = '';
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
+    finally { if (action === 'instrument') replaying = false; }
   }
-  function outline(row: LoadedObservation | null) {
-    previewObservationSelection(row?.selections[0] ?? null);
+
+  function rowImageComponent(row: LoadedObservation) {
+    const selected = row.selections.findIndex(part => matchesObservation(vs.selectedObservation, part));
+    const hasImage = (index: number) => {
+      const id = imageProjectionId(row.selections[index]);
+      return !!(row.record.components[index]?.projectionId || (id && images.has(id)));
+    };
+    return hasImage(selected) ? selected : row.selections.findIndex((_, index) => hasImage(index));
   }
-  function project() {
-    const selection = vs.selectedObservation;
-    if (!selection?.exposure?.recordId) return;
-    const p = projections.showObservationImage(selection.name, selection.exposure.recordId);
-    if (!projection) projections.setObservationProjection(p.id, { timeDisplay: 'declared-window' });
+
+  function showFootprint(row: LoadedObservation, component: number, show: boolean) {
+    if (control.setObservationFootprintPinned(row.record.ref, show, { component }) && show && !vs.showObservations) {
+      control.setObservationDisplayMode('footprint', 'auto');
+    }
   }
-  const displayNotes: Record<string, string> = {
-    drawn: 'Displayed', hidden: 'Hidden', 'outside-display-window': 'Outside its display window',
-    'outside-view': 'Outside the view', 'occlusion-pending': 'Preparing surface visibility',
-    'placeholder-surface': 'Waiting for the surface', 'missing-surface': 'Surface unavailable',
-    'draw-budget': 'Draw limit reached', 'frame-mismatch': 'Surface frame differs',
-    'no-target-body': 'Target surface hidden or unavailable', 'unsupported-surface': 'Surface combination unsupported',
-  };
 </script>
 
 <InstrumentPanel key="observations" title="Observations" width={toolDef('observations').width} {onClose}>
-  <div class="flex flex-col gap-2 px-2 pb-2">
+  <div class="flex flex-col gap-2">
     {#if providers.length}
-      <div class="flex gap-1" role="group" aria-label="Observation browser mode">
-        <Button size="sm" variant={archive ? 'ghost' : 'secondary'} aria-pressed={!archive} onclick={() => archive = false}>Loaded</Button>
-        <Button size="sm" variant={archive ? 'secondary' : 'ghost'} aria-pressed={archive} onclick={() => archive = true}>Archive search</Button>
+      <div class="sticky top-0 z-10 flex gap-1 rounded bg-surface-1" role="group" aria-label="Observation browser mode">
+        <Button size="sm" variant={archive ? 'ghost' : 'secondary'} aria-pressed={!archive} onclick={() => { archive = false; error = ''; }}>
+          In scene ({count})
+        </Button>
+        <Button size="sm" variant={archive ? 'secondary' : 'ghost'} aria-pressed={archive} onclick={() => { archive = true; error = ''; }}>
+          Discover
+        </Button>
       </div>
-    {/if}
-    {#if providers.length}
       <div class="flex flex-col gap-2" class:hidden={!archive}>
         {#key renderer}<ObservationArchiveSearch active={archive} {providers} />{/key}
       </div>
     {/if}
     <div class="flex flex-col gap-2" class:hidden={archive && providers.length > 0}>
-      <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose} onPreview={outline} />
-      {#if selected && details}
-        {@const record = selected.record}
-        <section class="flex flex-col gap-1 border-t border-border pt-2" aria-label="Selected observation">
-          <p class="ui-label break-words">{record.label}</p>
-          <p class="ui-meta">{record.target}{#if record.instrument} · {record.instrument}{/if}{#if record.campaign} · {record.campaign}{/if}</p>
-          <p class="ui-meta">{record.acquisitionEt === null ? 'Window starts' : 'Exposure epoch'} {observationUtc(record.acquisitionEt ?? record.startEt)}
-            {#if record.endEt !== record.startEt && record.acquisitionEt === null} – {observationUtc(record.endEt)}{/if}
-          </p>
-          {#if record.resolutionKm !== null}<p class="ui-meta">{(record.resolutionKm * 1000).toPrecision(3)} m/px (archive)</p>{/if}
-          {#if record.illumination?.emissionDeg !== undefined}<p class="ui-meta">Boresight emission {record.illumination.emissionDeg.toFixed(1)}°</p>{/if}
-          {#if record.productId && record.productId !== record.label}
-            <details class="ui-meta">
-              <summary>Product ID</summary>
-              <span class="break-all">{record.productId}</span>
+      {#if error}<p class="ui-helper text-warning" role="alert">{error}</p>{/if}
+      <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose}
+        onPreview={row => previewObservationSelection(row?.selections[0] ?? null)}>
+        {#snippet listActions()}
+          {#if count}
+            <details class="ui-helper text-text-secondary">
+              <summary>Scene actions</summary>
+              <button class="underline" onclick={() => act(() => control.clearObservationFootprintPins())}>Clear persistent footprints</button>
+              <p>Footprints can still appear under the scene’s display settings.</p>
             </details>
           {/if}
-          {#if record.sourceUrl}<a class="ui-meta underline" href={record.sourceUrl} target="_blank" rel="noreferrer">{record.source ?? 'Source product'}</a>
-          {:else if record.source || record.provenance}<p class="ui-meta">{[record.source, record.provenance].filter(Boolean).join(' · ')}</p>{/if}
-          {#if record.components.length > 1}
-            <label class="ui-meta">Coverage component
-              <select class="mode" value={component} onchange={e => choose(selected, 'select', Number(e.currentTarget.value))}>
-                {#each record.components as part, i (i)}<option value={i}>{part.target}</option>{/each}
-              </select>
-            </label>
-          {/if}
-          {#if coverage}<p class="ui-meta">{coverage}</p>{/if}
-          {#if record.projectionNote}<p class="ui-meta text-warning">{record.projectionNote}</p>{/if}
-          <div class="flex flex-wrap gap-1">
-            <Button variant="outline" size="sm" onclick={() => choose(selected, 'fly', component)}>
-              {details.canFlyToFootprint ? 'Fly to footprint' : `Fly to ${details.target}`}
-            </Button>
+        {/snippet}
+        {#snippet rowControls(row)}
+          {@const selection = row.selections[rowImageComponent(row)]}
+          {@const id = imageProjectionId(selection)}
+          {@const image = id ? images.get(id) : undefined}
+          <div class="flex shrink-0 flex-col items-end gap-0.5 text-right">
+            <span class="ui-helper" class:text-text-primary={image?.display === 'drawn'} class:text-text-secondary={image?.display !== 'drawn'} data-surface-image-state>
+              {imageDisplayLabel(image, !!id)}
+            </span>
+            {#if selection?.exposure?.recordId && id}
+              {@const productId = selection.exposure.recordId}
+              <Button size="sm" variant={imageDisplayAction(image) === 'Hide image' ? 'outline' : 'default'}
+                onclick={() => act(() => toggleSurfaceImage(selection.name, productId, id))}>
+                {imageDisplayAction(image)}
+              </Button>
+            {/if}
           </div>
-          <details class="ui-meta">
-            <summary>Acquisition actions</summary>
-            <div class="flex flex-wrap gap-1 py-1">
-              <Button variant="outline" size="sm" onclick={() => choose(selected, 'seek', component)}>Seek clock</Button>
-              {#if vs.selectedObservation?.sensor && renderer?.getSensorNames().includes(vs.selectedObservation.sensor)}
-                <Button variant="outline" size="sm" onclick={() => choose(selected, 'instrument', component)}>Replay acquisition</Button>
+        {/snippet}
+        {#snippet rowDetails(row)}
+          {@const record = row.record}
+          {@const component = Math.max(0, row.selections.findIndex(part => matchesObservation(vs.selectedObservation, part)))}
+          {@const selection = row.selections[component]}
+          {@const imagePart = row.selections[rowImageComponent(row)]}
+          {@const imageId = imageProjectionId(imagePart)}
+          {@const image = imageId ? images.get(imageId) : undefined}
+          {@const details = record.components[component]}
+          {@const coverage = renderer?.getObservationCoverageStatus(selection)}
+          {@const compare = comparisonExposure(selection)}
+          {@const replayLabel = observationReplayLabel(row, component)}
+          <section class="my-1 flex flex-col gap-2 rounded bg-surface-2 p-2" aria-label="Selected observation">
+            {#if image}
+              <label class="ui-body flex items-center gap-2">Image opacity
+                <input class="min-w-0 flex-1" type="range" min="0" max="1" step="0.05" value={image.opacity} aria-label="Image opacity"
+                  oninput={e => act(() => { projections.setObservationProjection(image.id, { opacity: e.currentTarget.valueAsNumber }); })} />
+                <span class="ui-readout">{Math.round(image.opacity * 100)}%</span>
+              </label>
+            {/if}
+            {#if record.components.length > 1}
+              <label class="ui-label text-text-secondary">Surface
+                <select class="mode" value={component} onchange={e => choose(row, 'select', Number(e.currentTarget.value))}>
+                  {#each record.components as part, i (i)}<option value={i}>{part.target}</option>{/each}
+                </select>
+              </label>
+            {/if}
+            {#if details.coverage !== 'unavailable'}
+              <label class="ui-body flex items-center gap-2">
+                <input type="checkbox" checked={pinned} onchange={e => act(() => showFootprint(row, component, e.currentTarget.checked))} />
+                Show persistent footprint
+              </label>
+              <p class="ui-helper text-text-secondary">
+                {pinned ? vs.showObservations ? 'Keeps the outline across clock changes.' : 'Persistent outline · Footprints are off for the scene.'
+                  : 'Footprints can still appear while selected or under the scene’s display settings.'}
+              </p>
+            {/if}
+            <div class="flex flex-wrap gap-1">
+              {#if replayLabel !== 'Replay unavailable'}
+                <Button size="sm" variant="outline" disabled={replaying} onclick={() => choose(row, 'instrument', component)}>
+                  {replaying ? 'Preparing replay…' : 'Replay acquisition'}
+                </Button>
               {/if}
-              {#if details.coverage !== 'unavailable'}
-                <Button variant="outline" size="sm" onclick={() => act(() => {
-                  control.setObservationFootprintPinned(record.ref, !pinned, { component });
-                })}>{pinned ? 'Release footprint' : 'Pin footprint'}</Button>
-              {/if}
-              {#if record.previewUrl}
-                <Button variant="outline" size="sm" onclick={() => preview = !preview}>{preview ? 'Hide preview' : 'Preview'}</Button>
-              {/if}
-              {#if comparisonExposure(vs.selectedObservation)}
-                <Button variant="outline" size="sm" onclick={() => act(() => compareObservationExposure(vs.selectedObservation!))}>Compare</Button>
-              {/if}
+              <Button size="sm" variant="ghost" onclick={() => choose(row, 'fly', component)}>
+                {details.canFlyToFootprint ? 'Go to footprint' : `Go to ${details.target}`}
+              </Button>
             </div>
-          </details>
-          {#if preview && record.previewUrl}
-            <div class="grid place-items-center h-48 overflow-hidden">
-              <img class="max-w-48 max-h-48 object-contain" src={record.previewUrl} alt={record.label} referrerpolicy="no-referrer"
-                style:transform={`rotate(${previewRotation}deg)`} onerror={() => { preview = false; error = 'Preview image could not be loaded.'; }} />
-            </div>
-            <div class="flex gap-1">
-              <Button variant="ghost" size="sm" onclick={() => previewRotation = (previewRotation + 90) % 360}>Rotate preview</Button>
-              {#if previewRotation}<Button variant="ghost" size="sm" onclick={() => previewRotation = 0}>Reset rotation</Button>{/if}
-            </div>
-          {/if}
-          {#if record.runtimeSource?.startsWith('archive:')}
-            {@const source = record.runtimeSource}
-            <Button size="sm" variant="ghost" onclick={() => renderer?.replaceObservationSource(source, [])}>Remove from scene</Button>
-            {#if !details.projectionId && !projection}<p class="ui-meta">No supported calibrated detector product for projection.</p>{/if}
-          {/if}
-          {#if details.projectionId || projection}
-            <div class="flex flex-wrap items-center gap-1">
-              <Button variant="outline" size="sm" onclick={() => act(() => {
-                if (projection?.visible) projections.setObservationProjection(projection.id, { visible: false });
-                else if (projection) projections.setObservationProjection(projection.id, { visible: true });
-                else project();
-              })}>{projection?.visible ? 'Hide projected image' : 'Project image'}</Button>
-              {#if projection}
-                {@const p = projection}
-                <Button variant="outline" size="sm" onclick={() => act(() => {
-                  const pin = p.timeDisplay !== 'always';
-                  projections.setObservationProjection(p.id, { pinned: pin, timeDisplay: pin ? 'always' : 'declared-window' });
-                })}>{p.timeDisplay === 'always' ? 'Release image' : 'Pin image'}</Button>
-                <Button variant="ghost" size="sm" onclick={() => act(() => { projections.removeObservationProjection(p.id); })}>Remove image</Button>
-                <label class="ui-meta w-full flex items-center gap-2">Opacity
-                  <input type="range" min="0" max="1" step="0.05" value={p.opacity} aria-label="Projected image opacity"
-                    oninput={e => act(() => { projections.setObservationProjection(p.id, { opacity: Number(e.currentTarget.value) }); })} />
-                </label>
-                <span class="ui-meta">{p.visible ? 'Enabled' : 'Disabled'} · {p.message ?? displayNotes[p.display] ?? p.reason ?? p.state}</span>
-              {/if}
-            </div>
-          {/if}
-        </section>
-      {/if}
-      <button class="ui-meta self-start underline" onclick={() => act(() => control.clearObservationFootprintPins())}>Clear footprint pins</button>
-      {#if error}<p class="ui-meta text-warning" role="status">{error}</p>{/if}
+            {#if record.previewUrl}
+              {#key record.previewUrl}<ObservationPhoto url={record.previewUrl} label={record.label} />{/key}
+            {/if}
+            <details class="ui-helper text-text-secondary">
+              <summary>Product details and options</summary>
+              <div class="flex flex-col items-start gap-1 pt-1">
+                <p>{[record.instrument, record.campaign, record.productId === record.label ? null : record.productId].filter(Boolean).join(' · ')}</p>
+                <p>{record.acquisitionEt === null ? 'Window starts' : 'Exposure'} {observationUtc(record.acquisitionEt ?? record.startEt)}</p>
+                {#if record.acquisitionEt === null && record.endEt !== record.startEt}<p>Window ends {observationUtc(record.endEt)}</p>{/if}
+                {#if record.resolutionKm !== null}<p>{formatObservationResolution(record.resolutionKm)}{record.source === 'OPUS' ? ' at body center' : ''}</p>{/if}
+                {#if record.illumination?.emissionDeg !== undefined}<p>Boresight emission {record.illumination.emissionDeg.toFixed(1)}°</p>{/if}
+                {#if record.sourceUrl}<a class="underline" href={record.sourceUrl} target="_blank" rel="noreferrer">{record.source ?? 'Source product'}</a>{/if}
+                {#if record.provenance}<p>Provenance · {record.provenance}</p>{/if}
+                {#if record.projectionNote}<p>{record.projectionNote}</p>{/if}
+                {#if coverage}<p>{coverage}</p>{/if}
+                {#if image}
+                  <p>{image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined
+                    ? 'Image stays on across clock changes.' : 'Image follows a time window.'}</p>
+                  {#if image.message}<p>{image.message}</p>{/if}
+                  <Button size="sm" variant="ghost" onclick={() => act(() => {
+                    const always = image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined;
+                    projections.setObservationProjection(image.id, { timeDisplay: always ? 'declared-window' : 'always' });
+                  })}>{image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined ? 'Use observation window' : 'Show across clock changes'}</Button>
+                  {#if !image.visible && imagePart && row.record.components[row.selections.indexOf(imagePart)].projectionId}
+                    <Button size="sm" variant="ghost" onclick={() => act(() => { projections.removeObservationProjection(image.id); })}>Unload image resources</Button>
+                  {/if}
+                {/if}
+                {#if replayLabel !== 'Replay available'}<p>{replayLabel}</p>{/if}
+                <div class="flex flex-wrap gap-1">
+                  <Button size="sm" variant="ghost" onclick={() => choose(row, 'seek', component)}>Seek clock</Button>
+                  {#if compare}
+                    <Button size="sm" variant="ghost" onclick={() => act(() => compareObservationExposure(selection))}>Compare with reconstruction</Button>
+                  {/if}
+                  {#if record.runtimeSource?.startsWith('archive:')}
+                    {@const source = record.runtimeSource}
+                    <Button size="sm" variant="ghost" onclick={() => renderer?.replaceObservationSource(source, [])}>Remove from scene</Button>
+                  {/if}
+                </div>
+              </div>
+            </details>
+          </section>
+        {/snippet}
+      </ObservationRecordList>
     </div>
   </div>
 </InstrumentPanel>
 
 <style>
-  .mode { color: var(--color-text-primary); background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: 4px; padding: 3px; font-size: 12px; }
+  .mode { color: var(--color-text-primary); border: 1px solid var(--color-border); }
 </style>

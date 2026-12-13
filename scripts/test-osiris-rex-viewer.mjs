@@ -211,9 +211,24 @@ try {
   const observationsTool = page.getByRole('button', { name: 'Observations', exact: true }).first();
   await observationsTool.click();
   const selectedRecord = page.getByRole('region', { name: 'Selected observation' });
-  await selectedRecord.getByRole('button', { name: 'Project image', exact: true }).click();
-  await selectedRecord.getByRole('button', { name: 'Pin image', exact: true }).click();
-  await observationsTool.click();
+  const sceneList = page.getByRole('list', { name: 'Observations in scene' });
+  const reconRow = sceneList.locator('li').filter({ has: page.getByRole('button', { name: /Nightingale Recon C · PolyCam/ }) });
+  const cameraAndClock = () => page.evaluate(() => {
+    const { position, target, up, fov } = window.cosmo.getCamera();
+    return [window.cosmo.getTime(), ...[...position, ...target, ...up, fov].map(n => +n.toPrecision(12))];
+  });
+  await page.getByLabel('Search observations in scene').fill('Nightingale Recon C');
+  await reconRow.getByText('Image available', { exact: true }).waitFor();
+  const beforeReconImage = await cameraAndClock();
+  await reconRow.getByRole('button', { name: 'Show on surface', exact: true }).click();
+  assert.deepEqual(await cameraAndClock(), beforeReconImage);
+  await selectedRecord.getByRole('button', { name: 'View photo', exact: true }).click();
+  assert.deepEqual(await selectedRecord.getByRole('img', { name: 'Nightingale Recon C · PolyCam' }).evaluate(async img => {
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  }), [1024, 1024]);
+  await selectedRecord.getByRole('button', { name: 'Close photo', exact: true }).click();
+  assert.deepEqual(await cameraAndClock(), beforeReconImage);
   assert.ok(await waypoint('TAG · Contact at Nightingale'));
   await page.waitForFunction(id => window.cosmo.listObservationProjections().some(p =>
     p.id === id && p.display === 'drawn' && p.occlusion === 'resident-geometry'), recon.projectionId, { timeout: 45_000 });
@@ -221,14 +236,31 @@ try {
   assert.equal(contactWithRecon.et, touch.et);
   assert.equal(contactWithRecon.samplerVisible, true);
   assert.equal(contactWithRecon.tracked, touch.tracked);
+  await reconRow.getByText('Visible', { exact: true }).waitFor();
+  const atContact = await cameraAndClock();
+  await reconRow.getByRole('button', { name: 'Hide image', exact: true }).click();
+  await reconRow.getByText('Hidden', { exact: true }).waitFor();
+  await reconRow.getByRole('button', { name: 'Show on surface', exact: true }).click();
+  await reconRow.getByText('Visible', { exact: true }).waitFor();
+  await reconRow.getByRole('button', { name: /Nightingale Recon C · PolyCam/ }).click();
+  const opacity = selectedRecord.getByRole('slider', { name: 'Image opacity' });
+  await opacity.focus();
+  await opacity.press('ArrowLeft');
+  await selectedRecord.getByText('95%', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(id => window.cosmo.listObservationProjections().find(p => p.id === id).opacity,
+    recon.projectionId), 0.95);
+  const persistent = selectedRecord.getByRole('checkbox', { name: 'Show persistent footprint' });
+  await persistent.check();
+  await selectedRecord.getByText('Keeps the outline across clock changes.').waitFor();
+  await persistent.uncheck();
+  assert.deepEqual(await cameraAndClock(), atContact);
   if (process.env.CL_RECON_CAPTURE) {
-    await page.getByRole('button', { name: 'Body info', exact: true }).click();
+    await page.mouse.move(1250, 670);
     await page.screenshot({ path: process.env.CL_RECON_CAPTURE });
   }
+  await page.getByLabel('Search observations in scene').fill('');
+  await observationsTool.click();
   await page.evaluate(id => window.cosmo.removeObservationProjection(id), recon.projectionId);
-  if (process.env.CL_RECON_CAPTURE) {
-    await page.getByRole('button', { name: 'Body info', exact: true }).click();
-  }
 
   assert.ok(await waypoint('Benben Saxum: three PolyCam frames'));
   await page.waitForFunction(() => window.cosmo.listObservationProjections().every(p =>
@@ -243,8 +275,10 @@ try {
     if (!row || !window.cosmo.selectObservation(row.ref)) throw new Error('Could not select the replay projection');
   }, replayProjection);
   await observationsTool.click();
-  await selectedRecord.getByRole('button', { name: 'Pin image', exact: true }).click();
-  const keepPolycam = selectedRecord.getByRole('button', { name: 'Release image', exact: true });
+  const imageOptions = selectedRecord.getByText('Product details and options', { exact: true });
+  if (!(await imageOptions.evaluate(summary => summary.parentElement.open))) await imageOptions.click();
+  await selectedRecord.getByRole('button', { name: 'Show across clock changes', exact: true }).click();
+  const keepPolycam = selectedRecord.getByRole('button', { name: 'Use observation window', exact: true });
   assert.equal(await page.evaluate(image => window.cosmo.listObservationProjections().find(p =>
     p.id === image.projectionId).timeDisplay, replayProjection), 'always');
   await page.evaluate(image => {
@@ -269,9 +303,10 @@ try {
   assert.deepEqual(restored.displayWindow, campaignWindow);
   assert.equal(restored.opacity, 0.5);
   assert.equal(restored.visible, true);
-  await selectedRecord.getByRole('button', { name: 'Hide projected image', exact: true }).click();
+  const surveyRow = sceneList.locator('li').filter({ has: selectedRecord });
+  await surveyRow.getByRole('button', { name: 'Hide image', exact: true }).click();
   assert.equal((await projectionStatus()).opacity, 0.5);
-  await selectedRecord.getByRole('button', { name: 'Project image', exact: true }).click();
+  await surveyRow.getByRole('button', { name: 'Show on surface', exact: true }).click();
   assert.deepEqual((await projectionStatus()).displayWindow, campaignWindow);
   await observationsTool.click();
   await page.evaluate(() => window.cosmo.select('Bennu'));
@@ -292,7 +327,7 @@ try {
   const instrumentPanel = page.locator('[data-scene-occluder]').filter({ has: sensor });
   const compare = instrumentPanel.getByRole('button', { name: 'Compare exposure', exact: true });
   const live = instrumentPanel.getByRole('status').filter({ hasText: 'Live instrument' });
-  const archive = page.getByRole('img', { name: 'OCAMS PolyCam → Bennu' });
+  const archive = page.getByRole('region', { name: 'Surface observation' }).getByRole('img');
   const waitForComparison = async image => {
     assert.match(await archive.getAttribute('src'), new RegExp(image.productId.split('_')[0]));
     assert.equal(await archive.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 1024);
@@ -328,12 +363,12 @@ try {
   await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
   await live.waitFor();
   const infoPanel = page.locator('[data-scene-occluder]').filter({ has: archive });
-  await infoPanel.getByRole('button', { name: 'Compare exposure', exact: true }).click();
+  await infoPanel.getByRole('button', { name: 'Compare with reconstruction', exact: true }).click();
   await waitForComparison(images[1]);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await live.waitFor();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await page.getByText(/^Selected exposure ·/).waitFor();
+  await infoPanel.getByText('Exposure', { exact: false }).first().waitFor();
 
   await startComparison(images[2]);
   await page.getByRole('slider', { name: /Time scrubber/ }).press('ArrowLeft');
@@ -354,7 +389,7 @@ try {
   await page.evaluate(() => window.renderer.setInstrumentView('OCAMS PolyCam'));
   await live.waitFor();
   await compare.click();
-  await infoPanel.getByRole('button', { name: /Close OCAMS PolyCam/ }).click();
+  await infoPanel.getByRole('button', { name: /^Close / }).click();
   await live.waitFor();
   await archive.waitFor({ state: 'hidden' });
   await page.evaluate(et => {
@@ -378,7 +413,8 @@ try {
     const row = window.cosmo.listObservations().find(row => row.components.some(part => part.projectionId === image.projectionId));
     if (!row || !window.cosmo.selectObservation(row.ref)) throw new Error('Could not select the replay projection');
   }, replayProjection);
-  await selectedRecord.getByRole('button', { name: 'Pin image', exact: true }).click();
+  if (!(await imageOptions.evaluate(summary => summary.parentElement.open))) await imageOptions.click();
+  await selectedRecord.getByRole('button', { name: 'Show across clock changes', exact: true }).click();
   await keepPolycam.click();
   assert.deepEqual((await projectionStatus()).displayWindow, campaignWindow);
   assert.equal(await depthRenders(), depthBeforeToggle, 'changing only the time window does not refresh projected depth');

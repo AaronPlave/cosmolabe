@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import Button from '$lib/components/ui/button/button.svelte';
+  import ObservationPhoto from './ObservationPhoto.svelte';
+  import { formatArchiveTime, formatObservationResolution } from '../lib/observation-format';
+  import { imageDisplayAction, imageDisplayLabel, toggleSurfaceImage } from '../lib/observation-image-display';
   import type { ArchiveObservation } from '@cosmolabe/interop';
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
   import { ARCHIVE_PAGE_SIZE, archiveObservationSource, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
   import { loadedObservations, observationControl, observationUtc } from '../lib/observation-control.svelte';
-  import { observationProjectionControl as projections } from '../lib/observation-projection-control';
   import { surfaceSearchRegion, type ViewPoint } from '../lib/observation-search-region';
   import { getRenderer, vs } from '../lib/viewer-state.svelte';
 
@@ -58,12 +60,12 @@
   });
   const selectedAvailability = $derived(details?.availability ?? (selected ? provider?.availability?.(selected) : undefined));
   const replayLabel: Record<ObservationArchiveAvailability['replay'], string> = {
-    resident: 'Replay geometry resident', 'on-demand': 'Replay geometry available on demand',
-    none: 'No live replay', unverified: 'Replay unverified',
+    resident: 'Replay available', 'on-demand': 'Replay needs preparation',
+    none: 'Replay unavailable', unverified: 'Replay not checked',
   };
 
   const surfaceLabel: Record<ObservationArchiveAvailability['surface'], string> = {
-    image: 'Registered image', footprint: 'Footprint and preview', none: 'Metadata and preview', unverified: 'Surface availability unverified',
+    image: 'Image available', footprint: 'Footprint only · No surface image', none: 'No surface image', unverified: 'Projection not checked',
   };
 
   function cancel() {
@@ -197,7 +199,7 @@
     });
   }
 
-  function act(record: ArchiveObservation, info: ArchiveDetails, action: 'surface' | 'fly' | 'replay' | 'keep') {
+  function act(record: ArchiveObservation, info: ArchiveDetails, action: 'surface' | 'footprint' | 'fly' | 'replay' | 'keep') {
     const p = provider;
     const renderer = getRenderer();
     if (!renderer || !p) return;
@@ -209,81 +211,76 @@
       if (!row) throw new Error('This observation could not be added to the scene.');
       const ref = row.record.ref;
       if (action === 'surface') {
-        if (row.record.components[0]?.projectionId && row.record.productId) {
-          const id = row.record.components[0].projectionId;
-          const previous = renderer.observationProjections.status(id);
-          if (previous?.reason === 'image-failed') projections.removeObservationProjection(id);
-          const projection = projections.showObservationImage(ref.observation, row.record.productId);
-          if (previous?.reason === 'image-failed') {
-            const { opacity, pinned, displayWindow } = previous;
-            renderer.observationProjections.setDisplayWindow(id, displayWindow);
-            projections.setObservationProjection(id, { opacity, pinned });
-          } else if (!previous) projections.setObservationProjection(projection.id, { timeDisplay: 'always' });
-          if (vs.observationImageMode === 'off') observationControl.setObservationDisplayMode('image', 'auto');
-        } else if (observationControl.setObservationFootprintPinned(ref, true)) {
-          if (!vs.showObservations) observationControl.setObservationDisplayMode('footprint', 'auto');
-        } else throw new Error('This product has no supported surface placement.');
+        const id = row.record.components[0]?.projectionId;
+        if (!id || !row.record.productId) throw new Error('This product has no supported surface image.');
+        toggleSurfaceImage(ref.observation, row.record.productId, id);
+        preview(null);
+      } else if (action === 'footprint') {
+        if (!observationControl.setObservationFootprintPinned(ref, true)) throw new Error('This product has no supported footprint.');
+        if (!vs.showObservations) observationControl.setObservationDisplayMode('footprint', 'auto');
+        preview(null);
       } else if (action === 'fly' || action === 'replay') {
         const ok = action === 'replay' ? await observationControl.replayObservation(ref, { signal })
           : observationControl.selectObservation(ref, { action: 'fly' });
         if (!ok) {
           throw new Error('This action is unavailable in the current scene.');
         }
-      } else notice = 'Added to Loaded observations.';
+      } else notice = 'Added to the scene.';
       displayRevision++;
     });
   }
 
-  function displayState(row: typeof selectedRow, pinned: boolean, image: typeof imageStatus): string | undefined {
-    if (!row) return;
-    if (image) {
-      if (!image.visible || vs.observationImageMode === 'off') return 'In scene · Image hidden';
-      if (image.state === 'unavailable') return 'In scene · Image failed';
-      if (image.display === 'drawn') return 'In scene · Image drawn';
-      if (image.state === 'loading') return 'In scene · Image loading';
-      return 'In scene · Image enabled';
-    }
-    if (pinned) return vs.showObservations ? 'In scene · Footprint pinned' : 'In scene · Footprint hidden';
-    return 'In scene';
-  }
-
-  function changeDisplay(action: 'hide' | 'release' | 'remove') {
+  function changeDisplay(action: 'release' | 'remove') {
     const renderer = getRenderer();
     const row = selectedRow;
     if (!renderer || !row) return;
-    if (action === 'hide' && imageStatus) projections.setObservationProjection(imageStatus.id, { visible: false });
-    else if (action === 'release') observationControl.setObservationFootprintPinned(row.ref, false);
-    else if (action === 'remove' && row.runtimeSource) {
+    if (action === 'release') {
+      observationControl.setObservationFootprintPinned(row.ref, false);
+      preview(null);
+    } else if (row.runtimeSource) {
       renderer.replaceObservationSource(row.runtimeSource, []);
       preview(null);
     }
     displayRevision++;
   }
+
+  function changeImage(record: ArchiveObservation, info: ArchiveDetails) {
+    const id = selectedRow?.components[0]?.projectionId;
+    if (!id || !selectedRow?.productId) {
+      act(record, info, 'surface');
+      return;
+    }
+    try {
+      toggleSurfaceImage(selectedRow.ref.observation, selectedRow.productId, id);
+      displayRevision++;
+      error = '';
+    } catch (e) { error = e instanceof Error ? e.message : String(e); }
+  }
 </script>
 
 {#if provider}
   <form aria-label="Archive observation search" class="grid grid-cols-2 gap-1" onsubmit={event => { event.preventDefault(); submit(); }}>
-    <label class="ui-meta">Target
+    <label class="ui-helper text-text-secondary">Target
       <select class="field" aria-label="Target" value={selectedTarget} onchange={e => { target = e.currentTarget.value; detector = ''; pickedRegion = undefined; reset(); }}>
         {#each targets as name (name)}<option value={name}>{name}</option>{/each}
       </select>
     </label>
-    <label class="ui-meta">Instrument
+    <label class="ui-helper text-text-secondary">Instrument
       <select class="field" aria-label="Instrument" bind:value={detector}>
         <option value="">{provider.name}</option>
         {#each provider.detectors ?? [] as name (name)}<option value={name}>{name}</option>{/each}
       </select>
     </label>
-    <label class="ui-meta">Time
+    <label class="ui-helper text-text-secondary">Time
       <select class="field" aria-label="Archive time" value={timeMode} onchange={e => time = e.currentTarget.value}>
-        {#if provider.supportsReplay}<option value="replay">Available replay coverage</option>{/if}
+        {#if provider.supportsReplay}<option value="replay">Replay coverage</option>{/if}
         <option value="all">Entire archive</option>
         <option value="near">Within 12 hours of the clock</option>
         <option value="custom">Custom UTC range</option>
       </select>
     </label>
     {#if provider.supportsRegionBounds || provider.needsRegion}
-      <label class="ui-meta">Region
+      <label class="ui-helper text-text-secondary">Region
         <select class="field" aria-label="Region" bind:value={regionMode} onchange={() => { stopPicking?.(); pickedRegion = undefined; }}>
           <option value="anywhere" disabled={provider.needsRegion}>Anywhere</option>
           <option value="view">Current view</option><option value="point">Picked surface location</option>
@@ -292,23 +289,26 @@
       </label>
     {/if}
     {#if timeMode === 'custom'}
-      <label class="ui-meta">From (UTC)<input class="field" type="datetime-local" step="1" bind:value={start} /></label>
-      <label class="ui-meta">To (UTC)<input class="field" type="datetime-local" step="1" bind:value={end} /></label>
+      <label class="ui-helper text-text-secondary">From (UTC)<input class="field" type="datetime-local" step="1" bind:value={start} /></label>
+      <label class="ui-helper text-text-secondary">To (UTC)<input class="field" type="datetime-local" step="1" bind:value={end} /></label>
     {/if}
     {#if regionMode === 'point' || regionMode === 'draw'}
       <div class="col-span-2 flex items-center gap-1">
         <Button size="sm" variant="outline" onclick={pickRegion}>{regionMode === 'draw' ? 'Choose region corners' : pickedRegion ? 'Pick a different location' : 'Pick on surface'}</Button>
-        {#if picking}<span class="ui-meta">{regionMode === 'draw' ? firstCorner ? 'Click the opposite corner.' : 'Click the first corner.' : 'Click the target surface.'} Esc to cancel.</span>{/if}
+        {#if picking}<span class="ui-helper text-text-secondary">{regionMode === 'draw' ? firstCorner ? 'Click the opposite corner.' : 'Click the first corner.' : 'Click the target surface.'} Esc to cancel.</span>{/if}
       </div>
     {/if}
     {#if regionMode === 'bounds'}
-      <label class="ui-meta">West (°E)<input class="field" type="number" step="any" bind:value={west} /></label>
-      <label class="ui-meta">East (°E)<input class="field" type="number" step="any" bind:value={east} /></label>
-      <label class="ui-meta">South (°)<input class="field" type="number" step="any" bind:value={south} /></label>
-      <label class="ui-meta">North (°)<input class="field" type="number" step="any" bind:value={north} /></label>
+      <label class="ui-helper text-text-secondary">West (°E)<input class="field" type="number" step="any" bind:value={west} /></label>
+      <label class="ui-helper text-text-secondary">East (°E)<input class="field" type="number" step="any" bind:value={east} /></label>
+      <label class="ui-helper text-text-secondary">South (°)<input class="field" type="number" step="any" bind:value={south} /></label>
+      <label class="ui-helper text-text-secondary">North (°)<input class="field" type="number" step="any" bind:value={north} /></label>
     {/if}
-    <label class="ui-meta col-span-2">Product ID<input class="field" placeholder="Optional exact archive ID" bind:value={product} /></label>
-    <details class="col-span-2 ui-meta">
+    <label class="ui-helper text-text-secondary col-span-2">Product ID<input class="field" placeholder="Optional exact archive ID" bind:value={product} /></label>
+    {#if product.trim() && timeMode === 'replay' && provider.supportsReplay}
+      <p class="col-span-2 ui-helper text-text-secondary">Exact product search includes matches outside replay coverage.</p>
+    {/if}
+    <details class="col-span-2 ui-helper text-text-secondary">
       <summary>Search options</summary>
       {#if compatible.length > 1}
         <label>Archive <select class="field" bind:value={archive} onchange={() => { detector = ''; reset(); }}>
@@ -349,34 +349,17 @@
     </div>
   </form>
 {/if}
-{#if status || notice}<p class="ui-meta" role="status">{status || notice}</p>{/if}
-{#if error}<p class="ui-meta text-warning" role="status">{error}</p>{/if}
+{#if status || notice}<p class="ui-helper text-text-secondary" role="status">{status || notice}</p>{/if}
+{#if error}<p class="ui-helper text-text-secondary text-warning" role="status">{error}</p>{/if}
 {#if page && query && provider}
   {@const p = provider}
   {@const q = query}
   {@const result = page}
-  {#if result.status}<p class="ui-meta">{result.status}</p>{/if}
-  <p class="ui-meta" aria-live="polite">{result.records.length} shown{result.total === null ? '' : ` · ${result.total} archive results`}</p>
-  {#if !result.records.length}<p class="ui-meta">{q.replayOnly && !q.product
+  {#if result.status}<p class="ui-helper text-text-secondary">{result.status}</p>{/if}
+  <p class="ui-helper text-text-secondary" aria-live="polite">{result.records.length} shown{result.total === null ? '' : ` · ${result.total} archive results`}</p>
+  {#if !result.records.length}<p class="ui-helper text-text-secondary">{q.replayOnly && !q.product
     ? 'No verified replay records in this batch. Continue searching or choose Entire archive.'
     : 'The archive returned no observations.'}</p>{/if}
-  <ul class="results" aria-label="Archive results">
-    {#each result.records as record (record.id)}
-      {@const thumbnail = result.thumbnails?.get(record.id) ?? record.browseUrl}
-      {@const availability = p.availability?.(record)}
-      <li><button class="result" aria-pressed={selected?.id === record.id} onclick={() => inspect(record)}
-        onpointerenter={() => preview(record, selected?.id === record.id ? details ?? undefined : undefined)}
-        onpointerleave={() => preview(selected, details ?? undefined)}>
-        {#if thumbnail}<img class="size-10 rounded object-cover" loading="lazy" src={thumbnail} alt="" referrerpolicy="no-referrer" />{/if}
-        <span class="grid">
-          <span>{record.id}{#if record.resolutionKm !== undefined} · {(record.resolutionKm * 1000).toPrecision(3)} m/px{/if}</span>
-          <span class="ui-meta">{record.startTime} · {record.detector ?? record.instrument ?? p.name}</span>
-          {#if availability}<span class="ui-meta">{surfaceLabel[availability.surface]}{availability.replay === 'resident' || availability.replay === 'on-demand' ? ` · ${replayLabel[availability.replay]}` : ''}</span>{/if}
-          {#if sceneRows.has(archiveObservationSource(p, record))}<span class="ui-meta">In scene</span>{/if}
-        </span>
-      </button></li>
-    {/each}
-  </ul>
   <div class="flex justify-between">
     <Button size="sm" variant="ghost" disabled={!!status || !previous.length} onclick={() => {
       const offset = previous.at(-1)!; previous = previous.slice(0, -1); search(p, { ...q, offset });
@@ -386,67 +369,111 @@
       search(p, { ...q, offset: result.nextOffset ?? q.offset + ARCHIVE_PAGE_SIZE });
     }}>Next</Button>
   </div>
+  <ul class="results" aria-label="Archive results">
+    {#each result.records as record (record.id)}
+      {@const thumbnail = result.thumbnails?.get(record.id) ?? record.browseUrl}
+      {@const availability = selected?.id === record.id ? selectedAvailability : p.availability?.(record)}
+      {@const scene = sceneRows.get(archiveObservationSource(p, record))}
+      {@const id = scene?.components[0]?.projectionId}
+      {@const image = id ? projectionStatuses.get(id) : undefined}
+      <li class="border-b border-border last:border-b-0"><button class="result ui-body" aria-pressed={selected?.id === record.id} onclick={() => inspect(record)}
+        onpointerenter={() => preview(record, selected?.id === record.id ? details ?? undefined : undefined)}
+        onpointerleave={() => preview(selected, details ?? undefined)}>
+        {#if thumbnail}<img class="size-10 rounded object-cover" loading="lazy" src={thumbnail} alt="" referrerpolicy="no-referrer" />{/if}
+        <span class="min-w-0 break-words">
+          <span class="block font-medium">{record.id}</span>
+          {#if record.resolutionKm !== undefined}
+            <span class="block ui-helper text-text-secondary">{formatObservationResolution(record.resolutionKm)} {p.resolutionLabel ?? ''}</span>
+          {/if}
+          <span class="block ui-helper text-text-secondary">{formatArchiveTime(record.startTime, record.timeSystem)} · {record.detector ?? record.instrument ?? p.name}</span>
+          {#if scene || selected?.id !== record.id || !details}
+            <span class="block ui-helper text-text-secondary">
+              {#if scene}In scene{/if}
+              {#if selected?.id !== record.id || !details}
+                {#if scene} · {/if}
+                {#if id}{imageDisplayLabel(image, true)}
+                {:else if availability}{surfaceLabel[availability.surface]}
+                {:else}Projection not checked{/if}
+              {/if}
+            </span>
+          {/if}
+        </span>
+      </button>
+      {#if selected?.id === record.id}{@render selectedDetails(record)}{/if}
+      </li>
+    {/each}
+  </ul>
+
 {/if}
-{#if selected && details}
-  {@const record = selected}
-  {@const info = details}
-  {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
-  <section class="flex flex-col gap-1 border-t border-border pt-2" aria-label="Archive observation details">
-    <p class="ui-label">{record.id}</p>
-    <p class="ui-meta">{record.target ?? 'Target unavailable'} · {record.startTime} {record.timeSystem}</p>
-    {#if record.resolutionKm !== undefined}
-      <p class="ui-meta">{(record.resolutionKm * 1000).toPrecision(3)} m/px {provider?.resolutionLabel ?? ''}</p>
-    {/if}
-    {#if info.previewUrl}
-      <img class="max-h-44 self-center object-contain" src={info.previewUrl} alt={record.id} referrerpolicy="no-referrer"
-        onerror={() => error = 'The archive preview image could not be loaded.'} />
-    {/if}
-    {#if selectedAvailability}
-      <p class="ui-meta">{surfaceLabel[selectedAvailability.surface]} · {replayLabel[selectedAvailability.replay]}</p>
-      {#if selectedAvailability.message}<p class="ui-meta">{selectedAvailability.message}</p>{/if}
-    {/if}
-    {#if selectedRow}<p class="ui-meta" data-archive-display>{displayState(selectedRow, footprintPinned, imageStatus)}</p>{/if}
-    <div class="flex flex-wrap gap-1">
-      {#if surface === 'image' || surface === 'footprint'}
-        {#if surface === 'image' && imageStatus?.visible && vs.observationImageMode !== 'off' && imageStatus.reason !== 'image-failed'}
-          <Button size="sm" disabled={!!status} onclick={() => changeDisplay('hide')}>Hide image</Button>
-        {:else if surface === 'footprint' && footprintPinned && vs.showObservations}
-          <Button size="sm" disabled={!!status} onclick={() => changeDisplay('release')}>Release footprint</Button>
-        {:else}
-          <Button size="sm" disabled={!!status} onclick={() => act(record, info, 'surface')}>
-            {surface === 'image' ? imageStatus?.reason === 'image-failed' ? 'Retry image' : 'Show on surface' : 'Show footprint'}
-          </Button>
+{#snippet selectedDetails(record: ArchiveObservation)}
+  <section class="my-1 flex flex-col gap-2 rounded bg-surface-2 p-2" aria-label="Archive observation details">
+    {#if details}
+      {@const info = details}
+      {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
+      {#if surface === 'image'}
+        <div class="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant={imageDisplayAction(imageStatus) === 'Hide image' ? 'outline' : 'default'} disabled={!!status} onclick={() => changeImage(record, info)}>{imageDisplayAction(imageStatus)}</Button>
+          <span class="ui-helper text-text-secondary" data-archive-display>{imageDisplayLabel(imageStatus, true)}</span>
+        </div>
+      {:else}
+        <p class="ui-body" data-archive-display>{surface ? surfaceLabel[surface] : 'Projection not checked'}</p>
+      {/if}
+      {#if selectedAvailability}<p class="ui-helper text-text-secondary">{replayLabel[selectedAvailability.replay]}</p>{/if}
+      {#if imageStatus?.reason === 'image-failed'}
+        <p class="ui-helper text-warning">The image download failed. Retry to request it again.</p>
+      {:else if imageStatus?.state === 'unavailable' && imageStatus.message}
+        <p class="ui-helper text-warning">{imageStatus.message}</p>
+      {/if}
+      {#if surface === 'footprint' || surface === 'image' && (record.footprint?.length || selectedRow?.components[0]?.coverage && selectedRow.components[0].coverage !== 'unavailable')}
+        <label class="ui-body flex items-center gap-2">
+          <input type="checkbox" checked={footprintPinned} disabled={!!status}
+            onchange={event => event.currentTarget.checked ? act(record, info, 'footprint') : changeDisplay('release')} />
+          Show persistent footprint
+        </label>
+        {#if footprintPinned}
+          <p class="ui-helper text-text-secondary">{vs.showObservations ? 'Keeps the outline across clock changes.' : 'Persistent outline · Footprints are off for the scene.'}</p>
         {/if}
-        <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'fly')}>Fly to footprint</Button>
-      {:else if !selectedAvailability && !selectedRow}
-        <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'keep')}>Add to loaded observations</Button>
       {/if}
-      {#if provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
-        <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'replay')}>Replay acquisition</Button>
+      <div class="flex flex-wrap gap-1">
+        {#if provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
+          <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'replay')}>Replay acquisition</Button>
+        {/if}
+        {#if surface === 'image' || surface === 'footprint'}
+          <Button size="sm" variant="ghost" disabled={!!status} onclick={() => act(record, info, 'fly')}>Go to location</Button>
+        {/if}
+        {#if !selectedAvailability && !selectedRow}
+          <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'keep')}>Add to scene</Button>
+        {/if}
+      </div>
+      {#if info.previewUrl}
+        {#key info.previewUrl}<ObservationPhoto url={info.previewUrl} label={record.id} />{/key}
       {/if}
-    </div>
-    {#if imageStatus?.reason === 'image-failed'}
-      <p class="ui-meta text-warning">The image download failed. Retry to request it again.</p>
-    {:else if imageStatus?.state === 'unavailable' && imageStatus.message}
-      <p class="ui-meta text-warning">{imageStatus.message}</p>
+      <details class="ui-helper text-text-secondary">
+        <summary>Product details</summary>
+        <p>{record.target ?? 'Target unavailable'} · Start {formatArchiveTime(record.startTime, record.timeSystem)}</p>
+        {#if record.stopTime && record.stopTime !== record.startTime}<p>End {formatArchiveTime(record.stopTime, record.timeSystem)}</p>{/if}
+        {#if record.resolutionKm !== undefined}<p>{formatObservationResolution(record.resolutionKm)} {provider?.resolutionLabel ?? ''}</p>{/if}
+        {#if selectedAvailability?.message}<p>{selectedAvailability.message}</p>{/if}
+        {#if info.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
+        {#if info.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
+        {#if record.illumination}
+          <p>{[['Incidence', record.illumination.incidenceDeg], ['Emission', record.illumination.emissionDeg],
+            ['Phase', record.illumination.phaseDeg]].filter(([, angle]) => angle !== undefined)
+            .map(([label, angle]) => `${label} ${angle}°`).join(' · ')}</p>
+        {/if}
+        {#if selectedRow}<Button size="sm" variant="ghost" disabled={!!status} onclick={() => changeDisplay('remove')}>Remove from scene</Button>{/if}
+      </details>
+    {:else if status}
+      <p class="ui-body">Checking projection and replay…</p>
+    {:else}
+      <p class="ui-body">Product check failed</p>
+      <Button size="sm" variant="outline" class="self-start" onclick={() => inspect(record)}>Retry product check</Button>
     {/if}
-    <details class="ui-meta">
-      <summary>Product details</summary>
-      {#if selectedRow}<Button size="sm" variant="ghost" disabled={!!status} onclick={() => changeDisplay('remove')}>Remove from scene</Button>{/if}
-      {#if info.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
-      {#if info.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
-      {#if record.illumination}
-        <p>{[['Incidence', record.illumination.incidenceDeg], ['Emission', record.illumination.emissionDeg],
-          ['Phase', record.illumination.phaseDeg]].filter(([, angle]) => angle !== undefined)
-          .map(([label, angle]) => `${label} ${angle}°`).join(' · ')}</p>
-      {/if}
-    </details>
   </section>
-{/if}
+{/snippet}
 
 <style>
-  .field { display: block; width: 100%; min-width: 0; color: var(--color-text-primary); background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: 4px; padding: 3px 5px; font-size: 12px; }
-  .results { max-height: min(25cqh, 180px); overflow-y: auto; overscroll-behavior: contain; }
-  .result { display: flex; align-items: center; gap: 6px; text-align: left; width: 100%; padding: 4px 6px; border-radius: 4px; font-size: 12px; }
+  .field { display: block; width: 100%; min-width: 0; color: var(--color-text-primary); border: 1px solid var(--color-border); }
+  .result { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 6px; border-radius: 4px; }
   .result:hover, .result[aria-pressed='true'] { background: var(--color-surface-3); }
 </style>
