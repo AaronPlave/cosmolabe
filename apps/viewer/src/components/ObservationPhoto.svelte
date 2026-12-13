@@ -6,6 +6,7 @@
   let open = $state(false);
   let failed = $state(false);
   let rotation = $state(0);
+  const link = $derived(source ?? (/^(https?:|blob:)/i.test(url) ? url : undefined));
 </script>
 
 {#snippet photograph()}
@@ -31,9 +32,11 @@
           style:transform={`rotate(${rotation}deg)`} onerror={() => failed = true} />
       </div>
     {/if}
-    <a class="ui-control self-start underline" href={source ?? url} target="_blank" rel="noreferrer">
-      {source ? 'Open source product' : 'Open archived photograph'}
-    </a>
+    {#if link}
+      <a class="ui-control self-start underline" href={link} target="_blank" rel="noreferrer">
+        {source ? 'Open source product' : 'Open archived photograph'}
+      </a>
+    {/if}
   </figure>
 {/snippet}
 

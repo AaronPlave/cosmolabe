@@ -559,6 +559,8 @@ try {
   const attached = await page.evaluate(() => {
     const c = window.cosmo, r = window.renderer;
     const name = 'OSIRIS-REx';
+    // Check the tracked spacecraft's glyph with no other object selected.
+    c.deselect();
     const pose = c.getCamera();
     const state = () => {
       r.renderFrame();

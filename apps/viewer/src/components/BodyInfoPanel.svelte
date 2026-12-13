@@ -31,8 +31,12 @@
     return vs.selectedObservation ? getRenderer()?.getObservationCoverageStatus(vs.selectedObservation) : null;
   });
   const observationPreview = $derived.by(() => {
-    const url = vs.selectedObservation?.exposure?.previewImage;
-    return url && /^https?:\/\//i.test(url) ? url : undefined;
+    const path = vs.selectedObservation?.exposure?.previewImage;
+    if (!path) return;
+    try {
+      const url = new URL(path, document.baseURI);
+      if (['http:', 'https:', 'blob:'].includes(url.protocol) || /^data:image\//i.test(url.href)) return url.href;
+    } catch { /* The record did not supply a usable photo URL. */ }
   });
   const comparable = $derived(comparisonExposure(vs.selectedObservation));
   const comparing = $derived.by(() => {
