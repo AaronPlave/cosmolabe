@@ -183,6 +183,7 @@
   // Exact distinctions are the lanes'. Past three families, bands get too
   // thin to read and the overview becomes a density instead.
   const MAX_BANDS = 3;
+  const summaryActivities = $derived(vs.activities.filter(activity => activity.showInSummary !== false));
   const overviewEvents = $derived.by(() => {
     const events = visibleTimelineEvents();
     if (expanded) return events;
@@ -854,6 +855,10 @@
       </div>
     {/if}
   </div>
+
+  {#if !expanded && !vs.kernelBuffer && summaryActivities.length}
+    <MissionActivityTimeline items={summaryActivities} label="activity" {expanded} wide={wideLanes} {axis} />
+  {/if}
 
   {#if expanded}
     <!-- The shared-axis region: event lanes, then continuous profiles, all
