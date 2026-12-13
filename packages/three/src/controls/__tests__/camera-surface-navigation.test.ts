@@ -75,6 +75,29 @@ const overheadX = (): { position: THREE.Vector3; target: THREE.Vector3; up: THRE
 const close = (a: THREE.Vector3, b: THREE.Vector3, tol = 1e-6) => expect(a.distanceTo(b)).toBeLessThan(tol * Math.max(1, b.length()));
 
 describe('jumpToSurface', () => {
+  it('holds a DSK surface pivot in the rendered model frame as the body turns', () => {
+    const { camera, cc, mars, frame } = setup();
+    const attitude = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.8);
+    const dsk = fakeGlobe('Irregular body', new THREE.Vector3());
+    Object.assign(dsk.body, { geometryType: 'Dsk' });
+    dsk.bodyToWorldQuaternion = out => out.copy(attitude);
+    const pose = {
+      position: new THREE.Vector3(0, R + 100, 0),
+      target: new THREE.Vector3(0, R, 0),
+      up: new THREE.Vector3(1, 0, 0),
+    };
+    cc.focus(mars);
+    cc.flyToSurface(dsk, pose, { duration: 1 });
+    frame(1);
+    frame(0.016);
+    close(cc.controls.target, new THREE.Vector3(0, 0, R));
+    close(camera.position, new THREE.Vector3(0, 0, R + 100));
+    attitude.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.7);
+    frame(0.016);
+    close(cc.controls.target, new THREE.Vector3(0, 0, R).applyQuaternion(attitude));
+    close(camera.position, new THREE.Vector3(0, 0, R + 100).applyQuaternion(attitude));
+  });
+
   it('cuts to the pose, tracks the body and pivots on the surface point', () => {
     const { camera, cc, mars, frame } = setup();
     cc.jumpToSurface(mars, overheadX());

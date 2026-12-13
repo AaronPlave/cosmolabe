@@ -1,4 +1,5 @@
 {
+  "observationArchives": ["opus:cassini-iss"],
   "name": "Cassini Full Mission (streamed kernels)",
   "defaultTime": "2004-07-01T02:48:00Z",
   "defaultViewpoint": "Saturn Orbit Insertion (2004-07-01)",

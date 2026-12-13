@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { defaultObservationProviders } from './lib/observation-archives/builtins';
   import { onMount, untrack } from 'svelte';
   import HomeScreen from './components/HomeScreen.svelte';
   import LoadingScreen from './components/LoadingScreen.svelte';
@@ -26,8 +27,8 @@
   import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
     shell, toggleTool, closeTool, watchLayout,
-    reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
-    isToolOpen, openTool, setLayout, COMPACT_MAX_WIDTH, enableTool,
+    enableTool, disableTool, reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
+    isToolOpen, openTool, setLayout, COMPACT_MAX_WIDTH,
   } from './lib/shell.svelte';
   import { askAvailable } from './lib/ask/ask.svelte';
   import { ef, clearSelection } from './lib/event-finder.svelte';
@@ -57,6 +58,13 @@
   let rootEl = $state<HTMLDivElement>() as HTMLDivElement;
   const embedded = workspace.embedded;
   const ui = workspace.ui;
+  $effect(() => {
+    void vs.observationRevision;
+    const available = vs.sceneLoaded && (vs.observationsAvailable || (workspace.embedded
+      ? workspace.observationArchives.length : defaultObservationProviders(getRenderer()).length));
+    if (workspace.ui.analysisPanels && workspace.ui.observationBrowser && available) untrack(() => enableTool('observations'));
+    else untrack(() => disableTool('observations'));
+  });
   let commandPaletteOpen = $state(false);
   let uiHidden = $state(false);
   let contextMenu = $state<{ x: number; y: number; bodyName: string | null; surfacePoint: SurfacePoint | null } | null>(null);

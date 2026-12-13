@@ -624,6 +624,72 @@ try {
     });
     assert(err < 1e-3, `SC-1 after scene switch: ${err} km`);
   });
+  await check('host observation sources share the browser and clear stale selection on replacement and scene load', async () => {
+    const first = await inPage(() => {
+      const { viewer, T0 } = window.host;
+      viewer.observations.replace('planned-overflight', [{
+        name: 'Host overflight', target: 'Earth', archive: 'Host plan',
+        groups: [{ startEt: T0, endEt: T0 + 90, obsRate: 0, provenance: 'planned' }],
+        coverage: { kind: 'footprint', polygonLonLat: [[[10, 10], [11, 10], [11, 11], [10, 10]]] },
+      }]);
+      return viewer.control.listObservations().find(row => row.runtimeSource === 'host:planned-overflight');
+    });
+    assert(first?.provenance === 'planned' && first.target === 'Earth', JSON.stringify(first));
+    await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+    await page.getByRole('list', { name: 'Observations in scene' }).getByRole('button', { name: /Host overflight/ }).click();
+    const report = await inPage(async record => {
+      const { viewer, T0, sceneCatalog } = window.host;
+      const selected = viewer.control.getSelected() === record.ref.observation;
+      viewer.observations.replace('planned-overflight', [{
+        name: 'Host overflight', target: 'Earth',
+        groups: [{ startEt: T0 + 45, endEt: T0 + 90, obsRate: 0, provenance: 'simulated' }],
+        coverage: { kind: 'unavailable' },
+      }]);
+      const stale = !viewer.control.selectObservation(record.ref) && viewer.control.getSelected() === null;
+      const current = viewer.control.listObservations().filter(row => row.runtimeSource === 'host:planned-overflight');
+      await viewer.loadCatalog({ json: sceneCatalog(true), baseUrl: document.baseURI });
+      return { selected, stale, current: current.map(row => row.provenance),
+        after: viewer.control.listObservations().some(row => row.runtimeSource === 'host:planned-overflight') };
+    }, first);
+    deepEqual(report, { selected: true, stale: true, current: ['simulated'], after: false });
+  });
+  await check('host images can be shown and hidden from In scene in a narrow embed', async () => {
+    const initial = await inPage(() => {
+      const { viewer, T0 } = window.host;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'orange';
+      ctx.fillRect(0, 0, 16, 16);
+      viewer.control.setPlaying(false);
+      viewer.observations.replace('camera-test', [{
+        name: 'Host camera image', target: 'Earth', coverage: { kind: 'unavailable' },
+        groups: [{ startEt: T0, endEt: T0 + 90, exposureEt: T0 + 45, obsRate: 0, recordId: 'host-detector-01',
+          image: { url: canvas.toDataURL(), provenance: 'simulated',
+            camera: { widthPx: 16, heightPx: 16, focalLengthPx: [16, 16], principalPointPx: [8, 8], calibrationSource: 'Fixture' },
+            acquisition: { source: 'explicit', positionKm: [0, 0, 7000], cameraToTarget: [0, 1, 0, 0] } },
+        }],
+      }]);
+      return viewer.control.getTime();
+    });
+    await page.click('#narrow');
+    await page.locator('.compact-dock').waitFor();
+    const tool = page.getByRole('button', { name: 'Observations', exact: true }).first();
+    if (!(await page.getByRole('list', { name: 'Observations in scene' }).isVisible())) await tool.click();
+    await page.getByLabel('Search observations in scene').fill('host-detector-01');
+    const row = page.getByRole('list', { name: 'Observations in scene' }).getByRole('listitem');
+    await row.getByText('Image available', { exact: true }).waitFor();
+    await row.getByRole('button', { name: 'Show image on surface', exact: true }).click();
+    await page.waitForFunction(() => window.host.viewer.control.listObservationProjections().some(p =>
+      p.recordId === 'host-detector-01' && p.visible && p.timeDisplay === 'always' && p.state === 'ready'));
+    await row.getByRole('button', { name: 'Hide surface image', exact: true }).click();
+    await row.getByText('Hidden', { exact: true }).waitFor();
+    assert((await inPage(() => window.host.viewer.control.getTime())) === initial, 'Toggling the host image moved the clock');
+    await page.getByLabel('Search observations in scene').fill('');
+    await inPage(() => window.host.viewer.observations.remove('camera-test'));
+    await page.click('#narrow');
+    await page.locator('.compact-dock').waitFor({ state: 'hidden' });
+  });
   await check('host activities clashing with a newly loaded catalog reject the load, naming the owner', async () => {
     const r = await inPage(async () => {
       const { viewer, sceneCatalog } = window.host;
@@ -755,6 +821,76 @@ try {
       assert(r.liveContexts === 1 && !r.loadError, `scene torn down or error shown: ${JSON.stringify(r)}`);
     });
   }
+
+  await check('a custom non-PDS archive uses the same search and surface actions', async () => {
+    const start = await inPage(async () => {
+      const host = window.host;
+      await host.viewer.dispose();
+      const footprint = [[[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]];
+      let replayKnown = false;
+      window.reinspectSurvey = () => { replayKnown = true; };
+      const viewer = await host.mountCosmolabe(document.getElementById('viewer'), {
+        observationArchives: [{
+          id: 'survey-plans', name: 'Survey plans', targets: ['Earth'], defaults: { target: 'Earth' },
+          async search(query) {
+            if (query.target !== 'Earth') throw new Error('Expected scene target');
+            return { records: [{ id: 'survey-12', target: 'Earth', archive: 'Survey plans', timeSystem: 'UTC',
+              startTime: '2026-08-18T10:22:04Z', footprint }], total: 1, more: false };
+          },
+          async inspect() { return { availability: { surface: 'footprint', replay: replayKnown ? 'on-demand' : 'none' } }; },
+          async replay() { throw new Error('The fixture geometry source is offline.'); },
+          async load() {
+            return { observation: { name: 'survey-12', target: 'Earth', archive: 'Survey plans',
+              coverage: { kind: 'footprint', polygonLonLat: [footprint[0][0]] },
+              groups: [{ recordId: 'survey-12', obsRate: 0, startEt: host.T0 + 60, endEt: host.T0 + 90,
+                exposureEt: replayKnown ? host.T0 + 65 : undefined, provenance: 'planned' }] } };
+          },
+        }],
+      });
+      window.customArchiveViewer = viewer;
+      await viewer.loadCatalog({ json: host.sceneCatalog(false), baseUrl: document.baseURI });
+      viewer.control.setPlaying(false);
+      return viewer.control.getTime();
+    });
+    await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Discover', exact: true }).click();
+    await page.getByRole('button', { name: 'Find observations', exact: true }).click();
+    const result = page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ });
+    await result.click();
+    await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
+    await page.waitForFunction(() => window.customArchiveViewer.control.listObservations().some(row => row.productId === 'survey-12'));
+    await page.getByRole('button', { name: 'Release footprint', exact: true, pressed: true }).waitFor();
+    const current = await inPage(() => {
+      const viewer = window.customArchiveViewer;
+      return { time: viewer.control.getTime(), records: viewer.control.listObservations() };
+    });
+    assert(current.time === start, 'Showing the host footprint changed time');
+    assert(current.records.some(row => row.productId === 'survey-12' && row.provenance === 'planned'), 'The host product was not loaded');
+    await inPage(() => window.reinspectSurvey());
+    await result.click();
+    await page.getByRole('button', { name: 'Replay acquisition', exact: true }).click();
+    await page.getByText('The fixture geometry source is offline.', { exact: true }).waitFor();
+    const replay = await inPage(async () => {
+      const control = window.customArchiveViewer.control;
+      const row = control.listObservations().find(r => r.productId === 'survey-12');
+      const refused = !control.selectObservation(row.ref, { action: 'instrument' });
+      let error;
+      try { await control.replayObservation(row.ref); } catch (e) { error = e.message; }
+      const afterFailure = control.getTime();
+      const instrument = control.getInstrument();
+      const seek = control.selectObservation(row.ref, { action: 'seek' });
+      return { refused, error, afterFailure, instrument, seek, seekEt: control.getTime(), acquisitionEt: row.acquisitionEt, ref: row.ref };
+    });
+    assert(replay.refused && replay.error === 'The fixture geometry source is offline.', JSON.stringify(replay));
+    assert(replay.afterFailure === start && !replay.instrument, JSON.stringify(replay));
+    deepEqual(replay.ref, current.records.find(row => row.productId === 'survey-12').ref);
+    assert(replay.acquisitionEt !== null && replay.seek && replay.seekEt === replay.acquisitionEt, JSON.stringify(replay));
+    await page.getByRole('button', { name: 'Product details', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove from scene', exact: true }).click();
+    assert(!await inPage(() => window.customArchiveViewer.control.listObservations().some(r => r.productId === 'survey-12')),
+      'The product was still loaded after removing it from Search');
+    await inPage(() => window.customArchiveViewer.dispose());
+  });
 
   await check('no console errors or page errors', async () => {
     assert(problems.length === 0, problems.join('\n'));

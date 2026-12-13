@@ -4,6 +4,12 @@ import { opus, opusColumns, type OpusQuery } from './opus.js';
 import { ode } from './ode.js';
 import { ArchiveError, type FetchLike } from './types.js';
 
+it('extracts polygonal coverage from an ODE geometry collection', () => {
+  const polygons = parseWktPolygons('GEOMETRYCOLLECTION (POLYGON ((0 0,4 0,4 4,0 0),(1 1,2 1,2 2,1 1)), LINESTRING (0 0,1 1), MULTIPOLYGON (((5 5,6 5,6 6,5 5))))');
+  expect(polygons.map(polygon => polygon.length)).toEqual([2, 1]);
+  expect(polygons[0]?.[1]?.[0]).toEqual([1, 1]);
+});
+
 describe('parseWktPolygons', () => {
   it('reads a POLYGON with its ring closed as written', () => {
     const [poly] = parseWktPolygons('POLYGON ((10 -80, 11 -80, 11 -81, 10 -81, 10 -80))');

@@ -9,16 +9,17 @@
  * coordinates, and is the identity for the standalone page, whose root sits
  * at the viewport origin.
  */
-import type { WorkspaceUi } from '../embed-api';
+import type { ObservationArchiveProvider, WorkspaceUi } from '../embed-api';
 
 export type { WorkspaceUi };
 
 export const ALL_UI: Readonly<WorkspaceUi> = Object.freeze({
-  timeline: true, toolRail: true, analysisPanels: true, catalogBrowser: true, homeScreen: true, shortcuts: true,
+  timeline: true, toolRail: true, analysisPanels: true, observationBrowser: true, catalogBrowser: true, homeScreen: true, shortcuts: true,
 });
 
 export const workspace = $state({
   embedded: false,
+  observationArchives: [] as readonly ObservationArchiveProvider[],
   ui: { ...ALL_UI } as WorkspaceUi,
   /** Root size in CSS pixels, kept by a ResizeObserver. */
   width: 0,

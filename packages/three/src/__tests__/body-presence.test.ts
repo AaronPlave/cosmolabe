@@ -39,7 +39,7 @@ describe('custom visual presence', () => {
     const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
       universe: { getBody: () => body }, bodyMeshes: new Map([[body.name, bm]]),
       _customVisuals: new Map([[body.name, object]]),
-      _visualizers: new Map([['Custom', { updateVisual }]]), _sensorObservations: new Map(), scaleFactor: 1, _ctx: {},
+      _visualizers: new Map([['Custom', { updateVisual }]]), _standaloneObservations: new Map(), scaleFactor: 1, _ctx: {},
     }) as { updateCustomVisuals(et: number): void };
     renderer.updateCustomVisuals(0);
     expect(object.visible).toBe(true);
@@ -68,7 +68,7 @@ describe('custom visual presence', () => {
       universe: { getBody: () => body }, bodyMeshes: new Map([[body.name, bm]]),
       _customVisuals: new Map([[body.name, object]]),
       _visualizers: new Map([['Observations', { updateVisual, showsWhenAbsent: () => keep }]]),
-      _sensorObservations: new Map(), scaleFactor: 1, _ctx: {},
+      _standaloneObservations: new Map(), scaleFactor: 1, _ctx: {},
     }) as { updateCustomVisuals(et: number): void };
     bm.present = false;
     renderer.updateCustomVisuals(0);

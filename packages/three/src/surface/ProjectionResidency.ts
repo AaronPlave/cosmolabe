@@ -199,6 +199,15 @@ export class ProjectionResidency {
     if (!pinned) this.retryBudget();
   }
 
+  retryImage(id: string): void {
+    const entry = this.require(id);
+    if (entry.reason !== 'image-failed') return;
+    entry.state = 'idle';
+    entry.reason = undefined;
+    entry.message = undefined;
+    if (entry.active) this.want(entry);
+  }
+
   /** The layer marks what it drew this frame: the LRU order. */
   touch(id: string): void {
     const entry = this.entries.get(id);

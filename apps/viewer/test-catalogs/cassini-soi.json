@@ -1,4 +1,5 @@
 {
+  "observationArchives": ["opus:cassini-iss"],
   "name": "Cassini Saturn Tour",
   "defaultTime": "2004-07-01T02:48:00Z",
   "defaultViewpoint": "SOI (2004-07-01)",

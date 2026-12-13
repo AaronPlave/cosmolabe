@@ -1,4 +1,5 @@
 {
+  "observationArchives": ["ode:lro-lroc-nac"],
   "name": "Earth–Moon Scripted Tour",
   "version": "1.0",
   "require": ["base/earth-system.json"],

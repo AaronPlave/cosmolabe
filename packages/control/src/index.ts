@@ -3,7 +3,7 @@ export type { MeasurementDefinition, SpatialEndpoint, ReferenceVector, Geographi
 export type {
   ScriptExtremaRequest, ScriptExtremaResult, ScriptExtremaOptions,
   ScriptClosestApproachRequest, ScriptClosestApproachResult, ViewerControl, ScriptProfileDefinition, ScriptProfileInfo, ScriptProfileOptions, ScriptProfileSample, ScriptProfileSampleRequest, ScriptProfileData,
-  ScriptEventQuery, ScriptEventSearch, ScriptInstrument, ScriptBookmark, ScriptObservationProjection, ScriptObservationImageRequest, ScriptObservationImage, ScriptAcquisitionGeometry,
+  ScriptEventQuery, ScriptEventSearch, ScriptInstrument, ScriptBookmark, ScriptObservationRecord, ScriptObservationRef, ScriptObservationProjection, ScriptObservationImageRequest, ScriptObservationImage, ScriptAcquisitionGeometry,
   ScriptSpatialContext, ScriptGroundProjection, ScriptProbePoint, ScriptSurfacePolicy,
   ScriptEventReference, ScriptEventProvenance, ScriptEventQueryInfo, ScriptEventResultPage, ScriptEventVisualization, ScriptEventFocusReceipt,
   ScriptSceneOptions, ScriptGeographicLayer, ScriptGeographicFeature, ScriptSurfaceAppearance, ScriptReadiness, ScriptReadinessRequest,

@@ -1731,6 +1731,7 @@
         "type": "Observations",
         "sensor": "OCAMS MapCam",
         "campaign": "TAG descent",
+        "projectionNote": "No registered MapCam descent image is supplied for this acquisition.",
         "groups": [
           {
             "startTime": "2020-10-20T21:45:27.380Z",
@@ -1779,6 +1780,7 @@
         "type": "Observations",
         "sensor": "OCAMS SamCam",
         "campaign": "Nightingale before contact",
+        "projectionNote": "The recorded SamCam frame includes foreground sampling hardware.",
         "groups": [
           {
             "startTime": "2020-10-20T21:49:48.852Z",
@@ -1827,6 +1829,7 @@
         "type": "Observations",
         "sensor": "OCAMS SamCam",
         "campaign": "Nightingale during sampling",
+        "projectionNote": "Foreground hardware and moving material make this SamCam frame unsuitable for a static drape.",
         "groups": [
           {
             "startTime": "2020-10-20T21:49:56.160Z",
@@ -1875,6 +1878,7 @@
         "type": "Observations",
         "sensor": "OCAMS PolyCam",
         "campaign": "Post-TAG flyover",
+        "projectionNote": "The post-sampling surface differs from the reference shape. No registered revisit image is supplied.",
         "groups": [
           {
             "startTime": "2021-04-07T06:21:14.948Z",

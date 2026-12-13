@@ -39,6 +39,9 @@ export interface ArchiveObservation {
   /** The archive's own identifier (OPUS ID, PDS product ID). */
   readonly id: string;
   readonly instrument?: string;
+  readonly detector?: string;
+  readonly browseUrl?: string;
+  readonly sourceUrl?: string;
   readonly target?: string;
   /** Start time as the archive wrote it. */
   readonly startTime: string;

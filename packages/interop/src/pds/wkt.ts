@@ -1,10 +1,6 @@
-// A small Well-Known Text reader for the two geometry types planetary archives
-// use for footprints: POLYGON and MULTIPOLYGON (OGC 06-103r4 §7). Pure and
-// headless. ODE serves every product footprint this way, as lon/lat degrees.
-//
-// Deliberately not a GIS library: no POINT/LINESTRING/GEOMETRYCOLLECTION, no
-// Z/M ordinates beyond ignoring a trailing one, no CRS. Anything else is a
-// located error rather than a partial read.
+// A small Well-Known Text reader for archive footprints. ODE sometimes
+// includes polygons alongside zero-area components in a geometry collection.
+// Preserve its polygons and rings in the original east-positive lon/lat.
 
 /** A `[longitude, latitude]` pair in degrees, in the order WKT writes them. */
 export type LonLat = readonly [number, number];
@@ -21,12 +17,37 @@ export class WktError extends Error {
 }
 
 /**
- * Parse a WKT `POLYGON` or `MULTIPOLYGON` into polygons. A POLYGON returns one
- * element; `EMPTY` returns none.
+ * Extract polygons from WKT polygon, multipolygon or geometry collection.
+ * A polygon returns one element, and EMPTY returns none.
  */
 export function parseWktPolygons(text: string): WktPolygon[] {
-  const src = text.trim();
-  const head = /^(MULTIPOLYGON|POLYGON)\s*(?:(Z|M|ZM)\s*)?/i.exec(src);
+  return parseGeometry(text.trim(), 0);
+}
+
+function parseGeometry(src: string, level: number): WktPolygon[] {
+  if (level > 8) throw new WktError('WKT: geometry collection is too deeply nested');
+  const collection = /^GEOMETRYCOLLECTION\s*(?:(?:ZM|Z|M)\s*)?/i.exec(src);
+  if (collection) {
+    const content = src.slice(collection[0].length).trim();
+    if (/^EMPTY$/i.test(content)) return [];
+    if (!content.startsWith('(') || !content.endsWith(')')) throw new WktError('WKT: invalid geometry collection');
+    const polygons: WktPolygon[] = [];
+    let start = 1;
+    let depth = 0;
+    for (let i = 1; i < content.length; i++) {
+      const char = content[i];
+      if (char === ',' && depth === 0 || i === content.length - 1 && depth === 0) {
+        const member = content.slice(start, i).trim();
+        if (!/^(?:MULTI)?(?:POINT|LINESTRING)\b/i.test(member)) polygons.push(...parseGeometry(member, level + 1));
+        start = i + 1;
+      } else if (char === '(') depth++;
+      else if (char === ')') depth--;
+      if (depth < 0) throw new WktError('WKT: invalid geometry collection member');
+    }
+    if (depth !== 0 || start !== content.length) throw new WktError('WKT: unclosed geometry collection');
+    return polygons;
+  }
+  const head = /^(MULTIPOLYGON|POLYGON)\s*(?:(ZM|Z|M)\s*)?/i.exec(src);
   if (!head) {
     throw new WktError(`WKT: expected POLYGON or MULTIPOLYGON at offset 0, got ${JSON.stringify(src.slice(0, 24))}`);
   }

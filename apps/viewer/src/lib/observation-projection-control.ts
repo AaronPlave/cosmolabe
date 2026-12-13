@@ -23,21 +23,13 @@ function recordWindow(r: UniverseRenderer, id: string): { startEt: number; endEt
   return observation && p?.recordId ? observationRecordWindow(observation, p.recordId) : null;
 }
 
-export function setObservationImageAllTimes(id: string, enabled: boolean): void {
-  const r = guard();
-  if (enabled) {
-    observationProjectionControl.setObservationProjection(id, { timeDisplay: 'always' });
-    return;
-  }
+function declaredWindow(r: UniverseRenderer, id: string): { startEt: number; endEt: number } | null {
   const p = r.observationProjections.residency.get(id)?.projection;
   const observation = p?.observation ? r.getObservation(p.observation) : null;
-  if (observation?.groups.some(g => g.recordId === p?.recordId && g.image?.show === 'campaign')) {
-    const startEt = Math.min(...observation.groups.map(g => g.startEt));
-    const endEt = Math.max(...observation.groups.map(g => g.endEt));
-    r.observationProjections.setDisplayWindow(id, { startEt, endEt });
-  } else {
-    observationProjectionControl.setObservationProjection(id, { timeDisplay: 'observation' });
-  }
+  if (!observation?.groups.some(g => g.recordId === p?.recordId && g.image?.show === 'campaign')) return recordWindow(r, id);
+  return observation.groups.reduce((bounds, group) => ({
+    startEt: Math.min(bounds.startEt, group.startEt), endEt: Math.max(bounds.endEt, group.endEt),
+  }), { startEt: Infinity, endEt: -Infinity });
 }
 
 function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObservationProjection {
@@ -47,7 +39,7 @@ function view(r: UniverseRenderer, s: ObservationProjectionStatus): ScriptObserv
     id: s.id, observation: p?.observation ?? null, recordId: p?.recordId ?? null, productId: p?.productId ?? null,
     target: s.target, frame: s.frame, acquisitionEt: s.acquisitionEt, targetEpochEt: s.targetEpochEt,
     provenance: s.provenance, correction: s.correction, poseSource: s.poseSource, derivation: s.derivation ?? null,
-    state: s.state, reason: s.reason ?? null, visible: s.visible, opacity: s.opacity, pinned: s.pinned,
+    state: s.state, reason: s.reason ?? null, message: s.message, visible: s.visible, opacity: s.opacity, pinned: s.pinned,
     display: s.display, surface: s.surface, occlusion: s.occlusion,
     timeDisplay: w.startEt === undefined && w.endEt === undefined ? 'always'
       : own && w.startEt === own.startEt && w.endEt === own.endEt ? 'observation' : 'custom',
@@ -67,7 +59,7 @@ export function showDeclaredObservationImages(): void {
     if (!show) continue;
     try {
       observationProjectionControl.showObservationImage(i.observation, i.recordId);
-      setObservationImageAllTimes(i.projectionId, show === 'always');
+      observationProjectionControl.setObservationProjection(i.projectionId, { timeDisplay: show === 'always' ? 'always' : 'declared-window' });
     } catch (error) {
       console.warn(`[Cosmolabe] Could not show the declared image of ${i.observation} / ${i.recordId}:`, error);
     }
@@ -117,8 +109,8 @@ export const observationProjectionControl: Pick<Required<ViewerControl>,
     const layer = r.observationProjections;
     if (!layer.status(id)) return false;
     if (patch.opacity !== undefined && !(patch.opacity >= 0 && patch.opacity <= 1)) throw new Error('Projection opacity must be within [0, 1]');
-    if (patch.timeDisplay === 'observation') {
-      const own = recordWindow(r, id);
+    if (patch.timeDisplay === 'observation' || patch.timeDisplay === 'declared-window') {
+      const own = patch.timeDisplay === 'declared-window' ? declaredWindow(r, id) : recordWindow(r, id);
       if (!own) throw new Error(`Projection ${id} has no observation record to follow`);
       layer.setDisplayWindow(id, own);
     } else if (patch.timeDisplay === 'always') layer.setDisplayWindow(id, null);

@@ -144,6 +144,7 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
     undo.push(offCoverage, () => clearTimeout(revisionTimer));
 
     workspace.embedded = true;
+    workspace.observationArchives = [...(options.observationArchives ?? [])];
     workspace.ui = { ...EMBED_DEFAULT_UI, ...options.ui };
     setHostAskTransport(options.ask?.transport ?? null, options.capabilities, options.ask?.toolMode);
     undo.push(() => disposeAsk());
@@ -190,6 +191,14 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
         sourceIds: () => manager.sourceIds(),
         status: (id) => manager.status(id),
         onChange: (listener) => manager.onChange(listener),
+      }),
+      observations: guarded({
+        replace: (source, records) => {
+          const renderer = getRenderer();
+          if (!renderer) throw new Error('Load a scene before adding observations');
+          return renderer.replaceObservationSource(`host:${source}`, records);
+        },
+        remove: (source) => { getRenderer()?.replaceObservationSource(`host:${source}`, []); },
       }),
       activities: guarded({
         replace: (owner, specs) => {
@@ -252,6 +261,7 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
         emit('load', []);
         setSceneHooks({});
         workspace.embedded = false;
+        workspace.observationArchives = [];
         workspace.ui = { ...ALL_UI };
         workspace.width = 0;
         workspace.height = 0;
@@ -269,6 +279,7 @@ export async function mountCosmolabe(container: HTMLElement, options: MountOptio
     }
     setSceneHooks({});
     workspace.embedded = false;
+    workspace.observationArchives = [];
     workspace.ui = { ...ALL_UI };
     container.shadowRoot?.replaceChildren();
     document.head.querySelector('style[data-cosmolabe]')?.remove();
