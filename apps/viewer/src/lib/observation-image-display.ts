@@ -10,6 +10,7 @@ export function imageProjectionId(selection: ObservationSelection | undefined) {
 
 export function imageDisplayLabel(image: ObservationProjectionStatus | undefined, available: boolean): string {
   if (!image) return available ? 'Image available' : 'No surface image';
+  if (image.visible && vs.observationImageMode === 'off') return 'Images off for scene';
   if (image.display === 'hidden') return 'Hidden';
   if (image.reason === 'image-failed') return 'Image failed';
   if (image.state === 'unavailable') return 'Image unavailable';

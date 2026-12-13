@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { Info, SlidersHorizontal } from 'lucide-svelte';
+  import ObservationThumbnail from './ObservationThumbnail.svelte';
+  import * as Popover from '$lib/components/ui/popover';
   import Button from '$lib/components/ui/button/button.svelte';
   import ObservationPhoto from './ObservationPhoto.svelte';
   import { formatArchiveTime, formatObservationResolution } from '../lib/observation-format';
@@ -33,6 +36,9 @@
   let maxResolutionM = $state<number>();
   let illumination = $state<NonNullable<ObservationArchiveQuery['illumination']>>({});
   const angleLabels = { incidence: 'Incidence', emission: 'Emission', phase: 'Phase' };
+  let editingSearch = $state(true);
+  let searchForm: HTMLFormElement | undefined = $state();
+  let editButton: HTMLButtonElement | null = $state(null);
   let query = $state<ObservationArchiveQuery | null>(null);
   let page = $state.raw<Awaited<ReturnType<ObservationArchiveProvider['search']>> | null>(null);
   let previous = $state<number[]>([]);
@@ -103,6 +109,7 @@
   function reset() {
     cancel();
     preview(null);
+    editingSearch = true;
     page = null; query = null; selected = null; details = null; error = ''; notice = '';
   }
 
@@ -125,6 +132,14 @@
       const result = await p.search(q, signal);
       signal.throwIfAborted();
       page = result;
+      if (result.records.length) {
+        const restoreFocus = searchForm?.contains(document.activeElement);
+        editingSearch = false;
+        if (restoreFocus) {
+          await tick();
+          editButton?.focus();
+        }
+      }
     });
   }
 
@@ -258,19 +273,22 @@
   }
 </script>
 
-{#if provider}
-  <form aria-label="Archive observation search" class="grid grid-cols-2 gap-1" onsubmit={event => { event.preventDefault(); submit(); }}>
+<div class="archive-results">
+{#if provider && editingSearch}
+  <form bind:this={searchForm} aria-label="Archive observation search" class="grid grid-cols-2 gap-1" onsubmit={event => { event.preventDefault(); submit(); }}>
     <label class="ui-helper text-text-secondary">Target
       <select class="field" aria-label="Target" value={selectedTarget} onchange={e => { target = e.currentTarget.value; detector = ''; pickedRegion = undefined; reset(); }}>
         {#each targets as name (name)}<option value={name}>{name}</option>{/each}
       </select>
     </label>
-    <label class="ui-helper text-text-secondary">Instrument
-      <select class="field" aria-label="Instrument" bind:value={detector}>
-        <option value="">{provider.name}</option>
-        {#each provider.detectors ?? [] as name (name)}<option value={name}>{name}</option>{/each}
-      </select>
-    </label>
+    {#if provider.detectors?.length}
+      <label class="ui-helper text-text-secondary">Instrument
+        <select class="field" aria-label="Instrument" bind:value={detector}>
+          <option value="">{provider.name}</option>
+          {#each provider.detectors ?? [] as name (name)}<option value={name}>{name}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <label class="ui-helper text-text-secondary">Time
       <select class="field" aria-label="Archive time" value={timeMode} onchange={e => time = e.currentTarget.value}>
         {#if provider.supportsReplay}<option value="replay">Replay coverage</option>{/if}
@@ -304,52 +322,73 @@
       <label class="ui-helper text-text-secondary">South (°)<input class="field" type="number" step="any" bind:value={south} /></label>
       <label class="ui-helper text-text-secondary">North (°)<input class="field" type="number" step="any" bind:value={north} /></label>
     {/if}
-    <label class="ui-helper text-text-secondary col-span-2">Product ID<input class="field" placeholder="Optional exact archive ID" bind:value={product} /></label>
-    {#if product.trim() && timeMode === 'replay' && provider.supportsReplay}
-      <p class="col-span-2 ui-helper text-text-secondary">Exact product search includes matches outside replay coverage.</p>
-    {/if}
-    <details class="col-span-2 ui-helper text-text-secondary">
-      <summary>Search options</summary>
-      {#if compatible.length > 1}
-        <label>Archive <select class="field" bind:value={archive} onchange={() => { detector = ''; reset(); }}>
-          {#each compatible as p (p.id)}<option value={p.id}>{p.name}{p.archiveName ? ` · ${p.archiveName}` : ''}</option>{/each}
-        </select></label>
+    <div class="col-span-2 flex items-end gap-1">
+      <label class="ui-helper min-w-0 flex-1 text-text-secondary">Product ID<input class="field" placeholder="Exact archive ID" bind:value={product} /></label>
+      <Button size="sm" variant="secondary" type="submit">Find observations</Button>
+      {#if compatible.length > 1 || provider.supportsResolutionSort || provider.supportsResolutionFilter ||
+        provider.illuminationFilters?.length || provider.supportsContainment && regionMode !== 'anywhere'}
+        <Popover.Root>
+          <Popover.Trigger class="grid size-8 shrink-0 place-items-center rounded text-text-secondary hover:bg-surface-3"
+            aria-label="Search options" title="Search options"><SlidersHorizontal size={16} /></Popover.Trigger>
+          <Popover.Content role="dialog" aria-label="Search options" align="end" class="ui-body max-h-[min(60vh,24rem)] max-w-[calc(100cqw-24px)] overflow-y-auto">
+            {#if compatible.length > 1}
+              <label>Archive <select class="field" bind:value={archive} onchange={() => { detector = ''; reset(); }}>
+                {#each compatible as p (p.id)}<option value={p.id}>{p.name}{p.archiveName ? ` · ${p.archiveName}` : ''}</option>{/each}
+              </select></label>
+            {/if}
+            {#if provider.supportsResolutionSort}
+              <label>Sort archive results<select class="field" bind:value={sort}>
+                <option value="time">Acquisition time</option><option value="resolution">Finest published resolution</option>
+              </select></label>
+            {/if}
+            {#if provider.supportsResolutionFilter}
+              <label>Maximum metres per pixel<input class="field" type="number" step="any" min="0" bind:value={maxResolutionM} /></label>
+            {/if}
+            {#if provider.illuminationFilters?.length}
+              <div class="grid grid-cols-2 gap-1">
+                {#each provider.illuminationFilters as angle (angle)}
+                  {#each ['min', 'max'] as limit (limit)}
+                    <label>{angleLabels[angle]} {limit === 'min' ? 'minimum' : 'maximum'} (°)
+                      <input class="field" type="number" min="0" max="180" step="any"
+                        value={illumination[angle]?.[limit as 'min' | 'max']}
+                        oninput={e => { illumination[angle] = { ...illumination[angle],
+                          [limit]: Number.isNaN(e.currentTarget.valueAsNumber) ? undefined : e.currentTarget.valueAsNumber }; }} />
+                    </label>
+                  {/each}
+                {/each}
+              </div>
+            {/if}
+            {#if provider.supportsContainment && regionMode !== 'anywhere'}
+              <label>Footprint match<select class="field" bind:value={spatialMatch}>
+                <option value="overlap">Overlaps region</option><option value="inside">Fully inside region</option>
+              </select></label>
+            {/if}
+          </Popover.Content>
+        </Popover.Root>
       {/if}
-      {#if provider.supportsResolutionSort}
-        <label>Sort archive results<select class="field" bind:value={sort}>
-          <option value="time">Acquisition time</option><option value="resolution">Finest published resolution</option>
-        </select></label>
-      {/if}
-      {#if provider.supportsResolutionFilter}
-        <label>Maximum metres per pixel<input class="field" type="number" step="any" min="0" bind:value={maxResolutionM} /></label>
-      {/if}
-      {#if provider.illuminationFilters?.length}
-        <div class="grid grid-cols-2 gap-1">
-          {#each provider.illuminationFilters as angle (angle)}
-            {#each ['min', 'max'] as limit (limit)}
-              <label>{angleLabels[angle]} {limit === 'min' ? 'minimum' : 'maximum'} (°)
-                <input class="field" type="number" min="0" max="180" step="any"
-                  value={illumination[angle]?.[limit as 'min' | 'max']}
-                  oninput={e => { illumination[angle] = { ...illumination[angle],
-                    [limit]: Number.isNaN(e.currentTarget.valueAsNumber) ? undefined : e.currentTarget.valueAsNumber }; }} />
-              </label>
-            {/each}
-          {/each}
-        </div>
-      {/if}
-      {#if provider.supportsContainment && regionMode !== 'anywhere'}
-        <label>Footprint match<select class="field" bind:value={spatialMatch}>
-          <option value="overlap">Overlaps region</option><option value="inside">Fully inside region</option>
-        </select></label>
-      {/if}
-    </details>
-    <div class="col-span-2 flex gap-1">
-      <Button size="sm" type="submit">Find observations</Button>
-      {#if status}<Button size="sm" variant="outline" onclick={cancel}>Cancel</Button>{/if}
     </div>
   </form>
+{:else if query}
+  <div class="flex items-center justify-between gap-1">
+    <span class="ui-helper min-w-0 truncate text-text-secondary" title={[query.target, query.detector, query.product].filter(Boolean).join(' · ')}>
+      {[query.target, query.detector, query.product].filter(Boolean).join(' · ')}
+    </span>
+    <Button bind:ref={editButton} size="sm" variant="outline" onclick={async () => {
+      editingSearch = true;
+      await tick();
+      searchForm?.querySelector('select')?.focus();
+    }}>Edit search</Button>
+  </div>
 {/if}
-{#if status || notice}<p class="ui-helper text-text-secondary" role="status">{status || notice}</p>{/if}
+{#if editingSearch ? product.trim() && timeMode === 'replay' && provider?.supportsReplay : query?.product && query.replayOnly}
+  <p class="ui-helper text-text-secondary">Exact product search includes matches outside replay coverage.</p>
+{/if}
+{#if status || notice}
+  <div class="flex items-center justify-between gap-1">
+    <p class="ui-helper text-text-secondary" role="status">{status || notice}</p>
+    {#if status}<Button size="sm" variant="ghost" onclick={cancel}>Cancel</Button>{/if}
+  </div>
+{/if}
 {#if error}<p class="ui-helper text-text-secondary text-warning" role="status">{error}</p>{/if}
 {#if page && query && provider}
   {@const p = provider}
@@ -376,65 +415,67 @@
       {@const scene = sceneRows.get(archiveObservationSource(p, record))}
       {@const id = scene?.components[0]?.projectionId}
       {@const image = id ? projectionStatuses.get(id) : undefined}
-      <li class="border-b border-border last:border-b-0"><button class="result ui-body" aria-pressed={selected?.id === record.id} onclick={() => inspect(record)}
-        onpointerenter={() => preview(record, selected?.id === record.id ? details ?? undefined : undefined)}
-        onpointerleave={() => preview(selected, details ?? undefined)}>
-        {#if thumbnail}<img class="size-10 rounded object-cover" loading="lazy" src={thumbnail} alt="" referrerpolicy="no-referrer" />{/if}
-        <span class="min-w-0 break-words">
-          <span class="block font-medium">{record.id}</span>
-          {#if record.resolutionKm !== undefined}
-            <span class="block ui-helper text-text-secondary">{formatObservationResolution(record.resolutionKm)} {p.resolutionLabel ?? ''}</span>
-          {/if}
-          <span class="block ui-helper text-text-secondary">{formatArchiveTime(record.startTime, record.timeSystem)} · {record.detector ?? record.instrument ?? p.name}</span>
-          {#if scene || selected?.id !== record.id || !details}
-            <span class="block ui-helper text-text-secondary">
-              {#if scene}In scene{/if}
-              {#if selected?.id !== record.id || !details}
-                {#if scene} · {/if}
-                {#if id}{imageDisplayLabel(image, true)}
-                {:else if availability}{surfaceLabel[availability.surface]}
-                {:else}Projection not checked{/if}
-              {/if}
+      {@const selectedNow = selected?.id === record.id}
+      {@const display = id ? imageDisplayLabel(image, true) : availability ? surfaceLabel[availability.surface] : 'Projection not checked'}
+      {@const resolution = record.resolutionKm === undefined ? '' : `${formatObservationResolution(record.resolutionKm)} ${p.resolutionLabel ?? ''}`.trim()}
+      <li class="border-b border-border last:border-b-0">
+        <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[resolution, display].filter(Boolean).join(' · ')}`}
+          onclick={() => inspect(record)}
+          onpointerenter={() => preview(record, selectedNow ? details ?? undefined : undefined)}
+          onpointerleave={() => preview(selected, details ?? undefined)}>
+          <ObservationThumbnail url={thumbnail} />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-medium">{record.id}</span>
+            <span class="block truncate ui-helper text-text-secondary">
+              {formatArchiveTime(record.startTime, record.timeSystem).slice(0, 10)} · {record.detector ?? record.instrument ?? p.name}
             </span>
-          {/if}
-        </span>
-      </button>
-      {#if selected?.id === record.id}{@render selectedDetails(record)}{/if}
+          </span>
+          <span class="result-meta ui-helper text-right text-text-secondary">
+            {#if resolution}<span class="block truncate" title={resolution}>{formatObservationResolution(record.resolutionKm!)}</span>{/if}
+            <span class="block truncate" title={display} class:text-accent={display === 'Visible'}>{scene ? display : ''}</span>
+          </span>
+        </button>
       </li>
     {/each}
   </ul>
 
 {/if}
+</div>
+{#if selected}{@render selectedDetails(selected)}{/if}
 {#snippet selectedDetails(record: ArchiveObservation)}
-  <section class="my-1 flex flex-col gap-2 rounded bg-surface-2 p-2" aria-label="Archive observation details">
+  <section class="archive-selection" aria-label="Archive observation details">
     {#if details}
       {@const info = details}
       {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
-      {#if surface === 'image'}
-        <div class="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant={imageDisplayAction(imageStatus) === 'Hide image' ? 'outline' : 'default'} disabled={!!status} onclick={() => changeImage(record, info)}>{imageDisplayAction(imageStatus)}</Button>
-          <span class="ui-helper text-text-secondary" data-archive-display>{imageDisplayLabel(imageStatus, true)}</span>
-        </div>
-      {:else}
-        <p class="ui-body" data-archive-display>{surface ? surfaceLabel[surface] : 'Projection not checked'}</p>
-      {/if}
-      {#if selectedAvailability}<p class="ui-helper text-text-secondary">{replayLabel[selectedAvailability.replay]}</p>{/if}
-      {#if imageStatus?.reason === 'image-failed'}
-        <p class="ui-helper text-warning">The image download failed. Retry to request it again.</p>
-      {:else if imageStatus?.state === 'unavailable' && imageStatus.message}
-        <p class="ui-helper text-warning">{imageStatus.message}</p>
-      {/if}
+      <div class="flex items-center gap-1">
+        <h3 class="ui-body min-w-0 flex-1 truncate font-medium" title={record.id}>{record.id}</h3>
+        <Popover.Root>
+          <Popover.Trigger class="grid size-8 shrink-0 place-items-center rounded text-text-secondary hover:bg-surface-3"
+            aria-label="Product details" title="Product details"><Info size={16} /></Popover.Trigger>
+          <Popover.Content role="dialog" side="right" align="end" aria-label="Product details" class="ui-body max-h-[min(65vh,22rem)] max-w-[calc(100cqw-24px)] overflow-y-auto">
+            {@render productDetails(record, info)}
+          </Popover.Content>
+        </Popover.Root>
+      </div>
+      <div class="projection">
+        {#if surface === 'image'}
+          <span class="ui-body" data-archive-display>Surface projection · <span class="ui-helper text-text-secondary">{imageDisplayLabel(imageStatus, true)}</span></span>
+          <Button size="sm" variant="outline" disabled={!!status} onclick={() => changeImage(record, info)}>{imageDisplayAction(imageStatus)}</Button>
+        {:else}
+          <p class="ui-body" data-archive-display>{surface ? surfaceLabel[surface] : 'Projection not checked'}</p>
+        {/if}
+      </div>
       {#if surface === 'footprint' || surface === 'image' && (record.footprint?.length || selectedRow?.components[0]?.coverage && selectedRow.components[0].coverage !== 'unavailable')}
-        <label class="ui-body flex items-center gap-2">
+        <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Keep this outline across clock changes. Selected and time-active outlines can still appear.">
           <input type="checkbox" checked={footprintPinned} disabled={!!status}
             onchange={event => event.currentTarget.checked ? act(record, info, 'footprint') : changeDisplay('release')} />
-          Show persistent footprint
+          Persistent footprint
         </label>
-        {#if footprintPinned}
-          <p class="ui-helper text-text-secondary">{vs.showObservations ? 'Keeps the outline across clock changes.' : 'Persistent outline · Footprints are off for the scene.'}</p>
-        {/if}
       {/if}
-      <div class="flex flex-wrap gap-1">
+      <div class="flex flex-wrap items-center gap-1">
+        {#if info.previewUrl}
+          {#key info.previewUrl}<ObservationPhoto url={info.previewUrl} label={record.id} source={info.sourceUrl} />{/key}
+        {/if}
         {#if provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
           <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'replay')}>Replay acquisition</Button>
         {/if}
@@ -445,24 +486,9 @@
           <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'keep')}>Add to scene</Button>
         {/if}
       </div>
-      {#if info.previewUrl}
-        {#key info.previewUrl}<ObservationPhoto url={info.previewUrl} label={record.id} />{/key}
+      {#if selectedAvailability && selectedAvailability.replay !== 'resident' && selectedAvailability.replay !== 'on-demand'}
+        <p class="ui-helper text-text-secondary">{replayLabel[selectedAvailability.replay]}</p>
       {/if}
-      <details class="ui-helper text-text-secondary">
-        <summary>Product details</summary>
-        <p>{record.target ?? 'Target unavailable'} · Start {formatArchiveTime(record.startTime, record.timeSystem)}</p>
-        {#if record.stopTime && record.stopTime !== record.startTime}<p>End {formatArchiveTime(record.stopTime, record.timeSystem)}</p>{/if}
-        {#if record.resolutionKm !== undefined}<p>{formatObservationResolution(record.resolutionKm)} {provider?.resolutionLabel ?? ''}</p>{/if}
-        {#if selectedAvailability?.message}<p>{selectedAvailability.message}</p>{/if}
-        {#if info.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
-        {#if info.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
-        {#if record.illumination}
-          <p>{[['Incidence', record.illumination.incidenceDeg], ['Emission', record.illumination.emissionDeg],
-            ['Phase', record.illumination.phaseDeg]].filter(([, angle]) => angle !== undefined)
-            .map(([label, angle]) => `${label} ${angle}°`).join(' · ')}</p>
-        {/if}
-        {#if selectedRow}<Button size="sm" variant="ghost" disabled={!!status} onclick={() => changeDisplay('remove')}>Remove from scene</Button>{/if}
-      </details>
     {:else if status}
       <p class="ui-body">Checking projection and replay…</p>
     {:else}
@@ -472,8 +498,33 @@
   </section>
 {/snippet}
 
+{#snippet productDetails(record: ArchiveObservation, info: ArchiveDetails)}
+  <p>{record.target ?? 'Target unavailable'} · Start {formatArchiveTime(record.startTime, record.timeSystem)}</p>
+  {#if record.stopTime && record.stopTime !== record.startTime}<p>End {formatArchiveTime(record.stopTime, record.timeSystem)}</p>{/if}
+  {#if record.resolutionKm !== undefined}<p>{formatObservationResolution(record.resolutionKm)} {provider?.resolutionLabel ?? ''}</p>{/if}
+  {#if selectedAvailability?.message}<p>{selectedAvailability.message}</p>{/if}
+  {#if info.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
+  {#if info.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
+  {#if record.illumination}
+    <p>{[['Incidence', record.illumination.incidenceDeg], ['Emission', record.illumination.emissionDeg],
+      ['Phase', record.illumination.phaseDeg]].filter(([, angle]) => angle !== undefined)
+      .map(([label, angle]) => `${label} ${angle}°`).join(' · ')}</p>
+  {/if}
+  {#if selectedRow}<Button size="sm" variant="ghost" disabled={!!status} onclick={() => changeDisplay('remove')}>Remove from scene</Button>{/if}
+  {#if imageStatus?.message}<p>{imageStatus.message}</p>{/if}
+  {#if selectedAvailability}<p>{replayLabel[selectedAvailability.replay]}</p>{/if}
+{/snippet}
+
 <style>
   .field { display: block; width: 100%; min-width: 0; color: var(--color-text-primary); border: 1px solid var(--color-border); }
-  .result { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 6px; border-radius: 4px; }
+  .archive-results { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 4px; }
+  .archive-results > * { flex-shrink: 0; }
+  .archive-selection { display: flex; flex: none; flex-direction: column; gap: 4px; border-top: 1px solid var(--color-border-strong); padding: 3px 2px 0; }
+  .projection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px; padding: 4px 6px; border-radius: 4px; background: var(--color-surface-2); }
+  .result-meta { flex: none; max-width: 36%; }
+  .result { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 4px; border-radius: 4px; }
   .result:hover, .result[aria-pressed='true'] { background: var(--color-surface-3); }
+  @container observations (max-height: 400px) {
+    .archive-results { flex: none; overflow: visible; }
+  }
 </style>

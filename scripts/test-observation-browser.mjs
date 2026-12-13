@@ -16,18 +16,26 @@ const tool = () => page.getByRole('button', { name: 'Observations', exact: true 
 const recordList = () => page.getByRole('list', { name: 'Observations in scene' });
 const archiveRows = () => page.getByRole('list', { name: 'Archive results' }).locator(':scope > li > button');
 const discover = () => page.getByRole('button', { name: 'Discover', exact: true });
+const editSearch = async () => {
+  const button = page.getByRole('button', { name: 'Edit search', exact: true });
+  if (await button.isVisible()) await button.click();
+};
 const inScene = () => page.getByRole('button', { name: /^In scene \(/ });
-const footprint = () => page.getByRole('checkbox', { name: 'Show persistent footprint', exact: true });
+const footprint = () => page.getByRole('checkbox', { name: 'Persistent footprint', exact: true });
 const showFootprint = async () => {
   await footprint().check();
-  await page.getByText('Keeps the outline across clock changes.', { exact: true }).waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('label')].some(label =>
+    label.textContent.trim() === 'Persistent footprint' && label.querySelector('input')?.checked));
 };
 const pose = () => page.evaluate(() => {
   const { position, target, up, fov } = window.cosmo.getCamera();
   return [window.cosmo.getTime(), window.cosmo.getTracked(), ...[...position, ...target, ...up, fov].map(n => +n.toPrecision(12))];
 });
 const rowsInView = rows => rows.evaluateAll(items => {
-  const clip = items[0]?.closest('.instrument-body')?.getBoundingClientRect();
+  const item = items[0];
+  let scroller = item?.parentElement;
+  while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  const clip = scroller?.getBoundingClientRect();
   return items.filter(item => {
     const { top, bottom } = item.getBoundingClientRect();
     return clip && top >= clip.top && bottom <= clip.bottom;
@@ -59,14 +67,16 @@ try {
   await page.evaluate(() => window.cosmo.setPlaying(false));
   await tool().click();
   await checkPanelResize(recordList().locator(':scope > li'));
+  await page.getByRole('button', { name: /^Filter observations/ }).click();
   await page.getByLabel('Filter target').selectOption('Iapetus');
+  await page.keyboard.press('Escape');
   await page.getByLabel('Search observations in scene').fill('co-iss-n1467546410');
   const before = await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]);
   await recordList().getByRole('button', { name: /co-iss-n1467546410/ }).click();
   assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]), before);
   await showFootprint();
   await footprint().uncheck();
-  await page.getByText('Product details and options', { exact: true }).click();
+  await page.getByRole('button', { name: 'Product details and options', exact: true }).click();
   await page.getByRole('button', { name: 'Seek clock', exact: true }).click();
   assert.ok(await page.evaluate(() =>
     Math.abs(window.cosmo.getTime() - window.renderer.getContext().universe.spiceInstance.str2et('2004-07-03T11:22:33.392Z')) < 0.001));
@@ -98,6 +108,7 @@ try {
       await page.evaluate(() => window.renderer.getContext().universe.spiceInstance.str2et('2004-07-03T11:22:33.392Z')), before[1],
     ]);
 
+    await editSearch();
     await product.fill('');
     await page.getByLabel('Instrument', { exact: true }).selectOption('Narrow Angle');
     await find();
@@ -115,6 +126,7 @@ try {
       const et = await page.evaluate(() => window.cosmo.getTime());
       const targets = process.env.CL_OPUS_TARGETS?.split(',') ?? ['Iapetus', 'Titan'];
       for (const target of targets) {
+        await editSearch();
         await page.getByLabel('Target', { exact: true }).selectOption(target);
         await page.getByLabel('Instrument', { exact: true }).selectOption('Narrow Angle');
         await find();
@@ -181,10 +193,10 @@ try {
           if (process.env.CL_OBSERVATION_CAPTURE) await page.screenshot({ path: process.env.CL_OBSERVATION_CAPTURE });
           await inScene().click();
           await page.getByLabel('Search observations in scene').fill(id);
-          const sceneRow = recordList().locator('li').filter({ hasText: id }).filter({ has: page.getByRole('button', { name: 'Hide image', exact: true }) });
+          const sceneRow = recordList().locator('li').filter({ hasText: id }).filter({ has: page.getByRole('button', { name: 'Hide surface image', exact: true }) });
           await sceneRow.getByText('Visible', { exact: true }).waitFor();
-          await sceneRow.getByRole('button', { name: 'Hide image', exact: true }).click();
-          await recordList().getByRole('button', { name: 'Show on surface', exact: true }).click();
+          await sceneRow.getByRole('button', { name: 'Hide surface image', exact: true }).click();
+          await recordList().getByRole('button', { name: 'Show image on surface', exact: true }).click();
           await sceneRow.getByText('Visible', { exact: true }).waitFor();
           await discover().click();
         }
@@ -253,6 +265,7 @@ try {
     await showFootprint();
     assert.equal(await page.evaluate(() => window.cosmo.listObservations().filter(r => r.source === 'ODE' &&
       JSON.parse(r.runtimeSource.slice('archive:'.length))[0] === 'ode:lro-lroc-nac').length), 1);
+    await editSearch();
     await page.getByLabel('Region', { exact: true }).selectOption('anywhere');
     await page.getByLabel('Archive time', { exact: true }).selectOption('custom');
     const form = page.getByRole('form', { name: 'Archive observation search' });
@@ -262,14 +275,16 @@ try {
     await row.waitFor({ timeout: 30_000 });
     assert.ok(requests.some(r => odesearch.test(r.url) && new URL(r.url).searchParams.has('minobtime')
       && !new URL(r.url).searchParams.has('minlat')));
+    await editSearch();
     await page.getByLabel('Archive time', { exact: true }).selectOption('all');
     const lunarProduct = 'nac.m101014528lc';
     await page.getByLabel('Product ID', { exact: true }).fill(lunarProduct);
     await find();
     await results.filter({ hasText: lunarProduct }).click({ timeout: 30_000 });
     await showFootprint();
-    await details.getByText('Product details', { exact: true }).click();
-    await details.getByText(/Start 2009-06-30 15:21:01.040 UTC/).waitFor();
+    await details.getByRole('button', { name: 'Product details', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Product details' }).getByText(/Start 2009-06-30 15:21:01.040 UTC/).waitFor();
+    await page.keyboard.press('Escape');
     await inScene().click();
     await page.getByLabel('Search observations in scene').fill(lunarProduct);
     await recordList().getByRole('button', { name: new RegExp(lunarProduct) }).click();

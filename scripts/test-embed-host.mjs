@@ -653,7 +653,7 @@ try {
     }, first);
     deepEqual(report, { selected: true, stale: true, current: ['simulated'], after: false });
   });
-  await check('host images can be shown and hidden directly from In scene', async () => {
+  await check('host images can be shown and hidden from In scene in a narrow embed', async () => {
     const initial = await inPage(() => {
       const { viewer, T0 } = window.host;
       const canvas = document.createElement('canvas');
@@ -672,19 +672,23 @@ try {
       }]);
       return viewer.control.getTime();
     });
+    await page.click('#narrow');
+    await page.locator('.compact-dock').waitFor();
     const tool = page.getByRole('button', { name: 'Observations', exact: true }).first();
     if (!(await page.getByRole('list', { name: 'Observations in scene' }).isVisible())) await tool.click();
     await page.getByLabel('Search observations in scene').fill('host-detector-01');
     const row = page.getByRole('list', { name: 'Observations in scene' }).getByRole('listitem');
     await row.getByText('Image available', { exact: true }).waitFor();
-    await row.getByRole('button', { name: 'Show on surface', exact: true }).click();
+    await row.getByRole('button', { name: 'Show image on surface', exact: true }).click();
     await page.waitForFunction(() => window.host.viewer.control.listObservationProjections().some(p =>
       p.recordId === 'host-detector-01' && p.visible && p.timeDisplay === 'always' && p.state === 'ready'));
-    await row.getByRole('button', { name: 'Hide image', exact: true }).click();
+    await row.getByRole('button', { name: 'Hide surface image', exact: true }).click();
     await row.getByText('Hidden', { exact: true }).waitFor();
     assert((await inPage(() => window.host.viewer.control.getTime())) === initial, 'Toggling the host image moved the clock');
     await page.getByLabel('Search observations in scene').fill('');
     await inPage(() => window.host.viewer.observations.remove('camera-test'));
+    await page.click('#narrow');
+    await page.locator('.compact-dock').waitFor({ state: 'hidden' });
   });
   await check('host activities clashing with a newly loaded catalog reject the load, naming the owner', async () => {
     const r = await inPage(async () => {
@@ -853,8 +857,10 @@ try {
     await page.getByRole('button', { name: 'Find observations', exact: true }).click();
     const result = page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ });
     await result.click();
-    await page.getByRole('checkbox', { name: 'Show persistent footprint', exact: true }).check();
-    await page.getByText('Keeps the outline across clock changes.', { exact: true }).waitFor();
+    const pin = page.getByRole('checkbox', { name: 'Persistent footprint', exact: true });
+    await pin.check();
+    await page.waitForFunction(() => window.customArchiveViewer.control.listObservations().some(row => row.productId === 'survey-12'));
+    assert(await pin.isChecked(), 'The archive footprint was not pinned');
     const current = await inPage(() => {
       const viewer = window.customArchiveViewer;
       return { time: viewer.control.getTime(), records: viewer.control.listObservations() };
@@ -880,7 +886,7 @@ try {
     assert(replay.afterFailure === start && !replay.instrument, JSON.stringify(replay));
     deepEqual(replay.ref, current.records.find(row => row.productId === 'survey-12').ref);
     assert(replay.acquisitionEt !== null && replay.seek && replay.seekEt === replay.acquisitionEt, JSON.stringify(replay));
-    await page.getByText('Product details', { exact: true }).click();
+    await page.getByRole('button', { name: 'Product details', exact: true }).click();
     await page.getByRole('button', { name: 'Remove from scene', exact: true }).click();
     assert(!await inPage(() => window.customArchiveViewer.control.listObservations().some(r => r.productId === 'survey-12')),
       'The product was still loaded after removing it from Search');
