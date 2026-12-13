@@ -15,6 +15,8 @@ The rest of this page records the earlier offline work on the 31-kernel
 
 Open [Cassini Full Mission](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-mission)
 in the hosted viewer, or find it under **Experimental** in the catalog picker.
+Transient kernel download failures get up to three attempts. If a download still
+fails, use **Retry** in the status banner to resume loading the requested epoch.
 
 For local development:
 

@@ -72,8 +72,8 @@ function controlledFetch() {
   });
   return {
     requested,
-    release(name: string) {
-      for (const w of waiting.get(name) ?? []) w.resolve(new Response(new Uint8Array(4)));
+    release(name: string, response = new Response(new Uint8Array(4))) {
+      for (const w of waiting.get(name) ?? []) w.resolve(response);
       waiting.delete(name);
     },
   };
@@ -149,6 +149,30 @@ async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice
 
 describe('KernelStreaming driving a gated clock', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('retries a broken kernel response body while holding the requested seek', async () => {
+    const { net, stream, tc } = await primed();
+    vi.useFakeTimers();
+    try {
+      tc.setTime(1050 * DAY);
+      net.release('late.bsp', new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError('connection interrupted')); },
+      })));
+      await vi.advanceTimersByTimeAsync(499);
+      expect(tc.et).toBe(50 * DAY);
+      expect(stream.residency.state('late.bsp')).toBe('pending');
+      expect(net.requested.filter(name => name === 'late.bsp')).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(net.requested.filter(name => name === 'late.bsp')).toHaveLength(2);
+      net.release('late.bsp');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tc.et).toBe(1050 * DAY);
+      expect(stream.stats.fetches).toBe(3);
+    } finally {
+      stream.dispose();
+      vi.useRealTimers();
+    }
+  });
 
   it('holds the displayed epoch until the requested epoch is ready, then moves there', async () => {
     const { net, tc } = await primed();
