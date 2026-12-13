@@ -154,4 +154,41 @@ describe('@cosmolabe/frames M-0002 conformance', () => {
     expect(reordered.kernels().count).toBe(FIXTURES.length - 1);
     expect(reordered.kernels().setHash).not.toBe(info.setHash);
   });
+
+  it('a kernels() snapshot keeps hashing the bytes it saw after unload and re-furnish', async () => {
+    const { createHash } = await import('node:crypto');
+    const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+    const layer = await createFramesLayer();
+    const original = fixtureBytes('cassini-soi.bsp');
+    layer.furnish('k.bsp', original);
+    const before = layer.kernels(); // nothing hashed yet
+    const setBefore = before;
+
+    // Replace the kernel under the same name with different bytes.
+    layer.unload('k.bsp');
+    const replacement = fixtureBytes('de440s-inner-cassini.bsp');
+    layer.furnish('k.bsp', replacement);
+
+    expect(before.kernels[0]!.sha256).toBe(sha(original));
+    expect(layer.kernels().kernels[0]!.sha256).toBe(sha(replacement));
+    expect(setBefore.setHash).not.toBe(layer.kernels().setHash);
+
+    // Unloaded outright: still answers, from the copy taken at unload.
+    const snap = layer.kernels();
+    layer.unload('k.bsp');
+    expect(snap.kernels[0]!.sha256).toBe(sha(replacement));
+  });
+
+  it('clearAll leaves an empty pool and no staged files, and furnishing works after it', async () => {
+    const layer = await createFramesLayer();
+    layer.furnish('naif0012.tls', fixtureBytes('naif0012.tls'));
+    layer.furnish('k.bsp', fixtureBytes('cassini-soi.bsp'));
+    const snap = layer.kernels();
+    layer.clearAll();
+    expect(layer.furnishedNames()).toEqual([]);
+    expect(() => layer.kernelBytes('k.bsp')).toThrow();
+    expect(snap.kernels).toHaveLength(2); // a snapshot taken before still answers
+    layer.furnish('naif0012.tls', fixtureBytes('naif0012.tls'));
+    expect(layer.toEt('2004-07-01T00:00:00Z')).toBeGreaterThan(0);
+  });
 });

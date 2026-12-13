@@ -207,7 +207,13 @@ export function valueY(value: number, series: Pick<ProfileSeries, 'min' | 'max'>
  * SVG path data for a series drawn `width` × `height`. Gaps start a new
  * subpath rather than bridging across a coverage hole.
  */
-export function profilePath(series: ProfileSeries, width: number, height: number): string {
+export function profilePath(
+  series: ProfileSeries,
+  width: number,
+  height: number,
+  /** Where an instant falls across the plot, 0..1; by default samples are evenly spaced. */
+  xOf?: (et: number) => number,
+): string {
   const n = series.values.length;
   if (n < 2) return '';
   let d = '';
@@ -218,7 +224,7 @@ export function profilePath(series: ProfileSeries, width: number, height: number
       pen = false;
       continue;
     }
-    const x = (i / (n - 1)) * width;
+    const x = (xOf ? xOf(series.ets[i]) : i / (n - 1)) * width;
     const y = valueY(v, series, height);
     d += `${pen ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(2)}`;
     pen = true;
@@ -245,16 +251,21 @@ export function seriesValueAt(series: Pick<ProfileSeries, 'ets' | 'values'>, et:
   const { ets, values } = series;
   const n = ets.length;
   if (n < 2 || et < ets[0] || et > ets[n - 1]) return null;
-  const t = ((et - ets[0]) / (ets[n - 1] - ets[0])) * (n - 1);
-  const i = Math.min(n - 2, Math.floor(t));
-  const f = t - i;
-  const a = values[i];
-  const b = values[i + 1];
+  // The samples bracketing `et` (they need not be evenly spaced).
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (ets[mid] <= et) lo = mid;
+    else hi = mid;
+  }
+  const a = values[lo];
+  const b = values[hi];
   // On a sample exactly, that sample is the line, whatever lies beyond it.
-  if (f === 0) return a;
-  if (f === 1) return b;
+  if (et === ets[lo]) return a;
+  if (et === ets[hi]) return b;
   if (a == null || b == null) return null;
-  return a + (b - a) * f;
+  return a + ((b - a) * (et - ets[lo])) / (ets[hi] - ets[lo]);
 }
 
 /**

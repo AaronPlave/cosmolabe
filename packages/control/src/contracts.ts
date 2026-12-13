@@ -1096,7 +1096,7 @@ export interface ScriptProbePoint {
 /** IDs alone are positional within a search. A reference is valid for one live result batch. */
 export interface ScriptEventReference { scene: number; query: string; id: string; revision: number }
 export interface ScriptEventProvenance {
-  source: 'loaded-spice-kernels' | 'authoritative-trajectories'; kernelRevision: number; kernelCount: number;
+  source: 'loaded-spice-kernels' | 'streamed-spice-manifest' | 'authoritative-trajectories'; kernelRevision: number; kernelCount: number;
   contextFrame: string; calculationFrames: readonly string[];
   timeUnit: 'ET seconds past J2000'; stepUnit: 's'; abcorr: string;
   limitations: string[];

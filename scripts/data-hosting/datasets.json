@@ -545,6 +545,27 @@
       "localDir": "apps/viewer/test-catalogs/data/bennu-cube-albedo",
       "catalogPrefix": "data/bennu-cube-albedo/",
       "build": "ocams-registered-v1"
+    },
+    "streamed-kernels/cassini-mission": {
+      "kind": "streamed-kernels",
+      "name": "cassini-mission",
+      "catalogPrefix": "streamed-kernels/cassini-mission/",
+      "localDir": "apps/viewer/.naif-publication/cassini-mission",
+      "build": "cassini-v1",
+      "catalogs": [
+        "cassini-mission.json"
+      ],
+      "devManifests": [
+        "cassini-mission.kernels.json",
+        "cassini-mission.prepared.kernels.json"
+      ],
+      "discovery": {
+        "id": "cassini-mission",
+        "name": "Cassini Full Mission",
+        "catalog": "./cassini-mission.json",
+        "description": "Experimental Cassini mission replay from 1997 through 2017 with streamed ephemeris and pointing.",
+        "group": "Experimental"
+      }
     }
   }
 }

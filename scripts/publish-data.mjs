@@ -20,6 +20,7 @@
  *
  * Options
  *   --build <id>          required; letters, digits . _ -
+ *   --registry <file>   use an alternate dataset registry (e.g. a fixture)
  *   --src <dir>           override the dataset's localDir
  *   --concurrency <n>     parallel uploads (default 16)
  *   --dry-run             inventory + validate only
@@ -30,6 +31,7 @@
  *   --strict-provenance   kernels: fail if a file's upstream URL cannot be resolved
  */
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ROOT, assertBuildId, loadDatasets, remotePrefix, saveDatasets } from './data-hosting/lib/datasets.mjs';
@@ -40,6 +42,7 @@ import { kernelManifest, validateKernelHeader } from './data-hosting/lib/kernels
 import { cubeImageryManifest, cubeTerrainManifest, validateCubeImagery, validateCubeTerrain } from './data-hosting/lib/cube.mjs';
 import { scienceRasterManifest, validateScienceRaster } from './data-hosting/lib/science.mjs';
 import { IRREGULAR_SURFACE_PRODUCT, irregularSurfaceManifest, validateIrregularSurface } from './data-hosting/lib/irregular-surface.mjs';
+import { COVERAGE_FILE, streamedKernelsManifest } from './data-hosting/lib/streamed-kernels.mjs';
 import { verifyBuild } from './data-hosting/lib/verify.mjs';
 
 // The Pages site is served from its custom domain (aaronplave.github.io redirects there).
@@ -57,6 +60,7 @@ const { values: opt, positionals } = parseArgs({
   options: {
     build: { type: 'string' },
     src: { type: 'string' },
+    registry: { type: 'string' },
     concurrency: { type: 'string', default: '16' },
     'dry-run': { type: 'boolean', default: false },
     'local-dir': { type: 'string' },
@@ -79,7 +83,7 @@ async function main() {
     console.log('usage: publish-data.mjs <list | kind/name --build <id> [options]>  (see the header of this file)');
     return;
   }
-  const doc = loadDatasets();
+  const doc = loadDatasets(opt.registry);
   if (id === 'list') {
     for (const [k, ds] of Object.entries(doc.datasets)) {
       console.log(`${k.padEnd(28)} ${ds.build ? `build ${ds.build} → ${remotePrefix(ds)}` : 'unpublished'}`);
@@ -99,18 +103,21 @@ async function main() {
   console.log(`${id} → ${prefix}  (${storage?.name ?? 'dry run'})`);
 
   const isKernels = dataset.kind === 'kernels';
+  const isStreamed = dataset.kind === 'streamed-kernels';
   const product = PRODUCT_KINDS[dataset.kind];
   const result = await publishDirectory({
     storage, srcDir, prefix, concurrency, dryRun: opt['dry-run'],
     recursive: dataset.recursive !== false,
     // Entry points last, so a reader never finds one whose files are still uploading.
-    deferred: isKernels ? [] : product ? product[2] : ['layer.json'],
+    deferred: isStreamed ? [COVERAGE_FILE] : isKernels ? [] : product ? product[2] : ['layer.json'],
     stateDir: join(ROOT, '.data-hosting'),
     stateName: `${id.replace('/', '-')}-${build}`,
-    validate: isKernels
+    validate: isStreamed ? undefined : isKernels
       ? async (entries) => { for (const e of entries) await validateKernelHeader(join(srcDir, e.path)); }
       : product ? product[0] : validateTerrain,
-    buildManifest: isKernels
+    buildManifest: isStreamed
+      ? (entries, inventorySha256) => streamedKernelsManifest({ dataset, build, entries, inventorySha256, srcDir, gitCommit: commit })
+      : isKernels
       ? (entries, inventorySha256) => kernelManifest({
         dataset, build, entries, inventorySha256, srcDir, root: ROOT, gitCommit: commit, strictProvenance: opt['strict-provenance'],
       })
@@ -131,6 +138,7 @@ async function main() {
   }
   const check = await verifyBuild({
     baseUrl, prefix, origins: opt.origin?.length ? opt.origin : DEFAULT_ORIGINS, log: console.log,
+    deepKernels: isStreamed, concurrency: isStreamed ? Math.min(concurrency, 4) : concurrency,
   });
   if (!check.ok) {
     console.error(`Verification failed:\n${check.problems.map((p) => `  - ${p}`).join('\n')}`);
@@ -138,9 +146,11 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  if (isStreamed) writeFileSync(join(ROOT, '.data-hosting', `${id.replace('/', '-')}-${build}.verified.json`),
+    JSON.stringify({ prefix, baseUrl, inventory: result.manifest.inventory, objects: result.manifest.files.length, verifiedAt: new Date().toISOString() }) + '\n');
   if (opt['no-pin']) { console.log('Verified. Not pinning (--no-pin).'); return; }
   doc.datasets[id].build = build;
-  saveDatasets(doc);
+  saveDatasets(doc, opt.registry);
   console.log(`Verified. Pinned ${id} build ${build} in scripts/data-hosting/datasets.json — commit it.`);
 }
 

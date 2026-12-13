@@ -19,7 +19,7 @@
    */
   import {
     vs, togglePlay, reverse, faster, slower,
-    stepForward, stepBackward, scrubTo, setTime,
+    stepForward, stepBackward, scrubTo, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
   } from '../../lib/viewer-state.svelte';
@@ -110,6 +110,24 @@
   // would name a time it is not at.
   let currentFraction = $derived(timelineFraction(vs.et));
 
+  // A streamed catalog (#440): which spans of the visible range can be shown
+  // at once, which are on their way, which are not loaded; and the time asked
+  // for while the clock holds at the last ready one.
+  const kernelBuffer = $derived.by(() => {
+    void vs.kernelBufferRevision;
+    const src = vs.kernelBuffer;
+    if (!src || !(vs.scrubMax > vs.scrubMin)) return null;
+    return {
+      ranges: src.buffer(vs.scrubMin, vs.scrubMax).map((r) => ({
+        start: timelineFraction(r.start), end: timelineFraction(r.end), state: r.state,
+        title: `${{ ready: 'Positions resident', loading: 'Positions loading', absent: 'Positions not resident', failed: 'Position kernels failed' }[r.state]} · ${etToUtcString(r.start)} – ${etToUtcString(r.end)}`,
+      })),
+      attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({ start: timelineFraction(a), end: timelineFraction(b) })),
+    };
+  });
+  const requestedFraction = $derived(vs.kernelRequestedEt == null ? null : timelineFraction(vs.kernelRequestedEt));
+  let scrubRequest: number | undefined;
+
   let baseRange = $derived(vs.scrubBaseMax - vs.scrubBaseMin);
   let currentRange = $derived(vs.scrubMax - vs.scrubMin);
   let isZoomed = $derived(baseRange > 0 && currentRange < baseRange * 0.99);
@@ -168,6 +186,7 @@
   // Exact distinctions are the lanes'. Past three families, bands get too
   // thin to read and the overview becomes a density instead.
   const MAX_BANDS = 3;
+  const summaryActivities = $derived(vs.activities.filter(activity => activity.showInSummary !== false));
   const overviewEvents = $derived.by(() => {
     const events = visibleTimelineEvents();
     if (expanded) return events;
@@ -790,7 +809,8 @@
     <div bind:this={transportCellEl} class="transport-axis flex min-w-24 flex-1 items-center self-stretch" data-tl-row="transport" data-tl-no-axis>
       <TimeScrubber
         fraction={currentFraction}
-        onScrub={scrubTo}
+        onScrub={(fraction) => { scrubRequest = scrubTo(fraction); }}
+        onScrubCancel={() => cancelScrub(scrubRequest)}
         {hoverFraction}
         {hoverLabel}
         ghostLine={!gridded}
@@ -810,6 +830,8 @@
         trackHeight={20}
         {fitOptions}
         markers={overviewMarkers}
+        buffer={kernelBuffer}
+        {requestedFraction}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
         dense={familyCount > MAX_BANDS}
       />
@@ -909,8 +931,8 @@
     {/if}
   </div>
 
-  {#if !expanded && vs.activities.length}
-    <MissionActivityTimeline items={vs.activities} label="activity" {expanded} wide={wideLanes} {axis} />
+  {#if !expanded && !vs.kernelBuffer && summaryActivities.length}
+    <MissionActivityTimeline items={summaryActivities} label="activity" {expanded} wide={wideLanes} {axis} />
   {/if}
 
   {#if expanded}

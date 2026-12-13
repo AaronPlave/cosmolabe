@@ -50,7 +50,7 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   // Probe only the intersection: clipping is intentional, not missing ephemeris.
   const window = { start: Math.max(timeline.window.start, item.profile.window?.start ?? -Infinity), end: Math.min(timeline.window.end, item.profile.window?.end ?? Infinity) };
   const intersects = window.end > window.start;
-  const values = supported && intersects ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
+  const values = supported && intersects && !vs.kernelBuffer ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
     (body, et) => universe.absolutePositionOf(body, et), item.profile.window).values : [];
   const valid = values.filter(v => v !== null).length;
   const observed = rows.get(id);
@@ -63,7 +63,8 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   const notes = [...limitations];
   if (!supported) notes.push('Unsupported quantity or missing/distinct scene participants.');
   if (!intersects) notes.push('Profile window does not overlap the visible timeline window; no position coverage was assessed.');
-  if (intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
+  if (vs.kernelBuffer) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
+  if (!vs.kernelBuffer && intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
   if (timeline.missing) notes.push(`${timeline.missing} native timeline samples are missing; the trace contains gaps.`);
   if (values.length > valid) notes.push(`${values.length - valid} of ${values.length} bounded display probes are missing; probes do not certify continuous coverage.`);
   if (!timeline.present) notes.push('No current native timeline row observation; configured state alone does not prove timeline presence.');
@@ -104,6 +105,10 @@ function readProfileData(id: string, request: ScriptProfileSampleRequest, point:
   const u = getSceneUniverse()!, b = resolved.bodies;
   if (!spec || !b.observer || !b.target || b.observer === b.target || !u.getBody(b.observer) || !u.getBody(b.target) || spec.id === 'phase-angle' && !u.getBody(b.illuminator || 'Sun')) {
     result.limitations.push('Unsupported quantity or missing/distinct scene participants.');
+    return result;
+  }
+  if (vs.kernelBuffer) {
+    result.limitations.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
     return result;
   }
   const bodies = { observer: b.observer, target: b.target, illuminator: b.illuminator };

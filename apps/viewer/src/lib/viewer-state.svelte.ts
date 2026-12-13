@@ -143,6 +143,12 @@ export const vs = $state({
   activityMetadataAvailable: false,
   kernelCount: 0,
   kernelRevision: 0,
+  /** A streamed catalog's kernel buffer (#440), for the timeline; null otherwise. */
+  kernelBuffer: null as KernelBufferSource | null,
+  kernelBufferRevision: 0,
+  kernelRequestedEt: null as number | null,
+  /** Bumped when a streamed catalog's profile samples land (#440). */
+  streamedProfileRevision: 0,
   /** Bumped when host-supplied mission state changes at any epoch. */
   missionStateRevision: 0,
   /** Throttled invalidation for profiles that sample the entire timeline window. */
@@ -314,6 +320,32 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
   if (became) emit('ready', vs.bodies.map((b) => b.name));
 }
 /** Changes even when a replacement kernel set has the same file count. */
+/** What the timeline reads from a streamed scene's kernel pool. */
+export interface KernelBufferSource {
+  buffer(start: number, end: number): readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed' }[];
+  attitudeGaps(start: number, end: number): readonly (readonly [number, number])[];
+  /** Whether the playback pool can answer exactly at `et` (the clock may be shown there). */
+  ready(et: number): boolean;
+}
+
+export function setKernelBuffer(source: KernelBufferSource | null) {
+  vs.kernelBuffer = source;
+  vs.kernelRequestedEt = null;
+  vs.kernelBufferRevision++;
+}
+
+export function setKernelRequestedEt(et: number | null) {
+  vs.kernelRequestedEt = et;
+}
+
+export function kernelBufferChanged() {
+  vs.kernelBufferRevision++;
+}
+
+export function streamedProfilesChanged() {
+  vs.streamedProfileRevision++;
+}
+
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
 export function selectBody(name: string | null, observation?: ObservationSelection, keepComparison = false, revealTime = true) {
   vs.selectedBodyName = name;
@@ -1059,8 +1091,15 @@ export function runTo(seconds: number) {
 
 export function scrubTo(fraction: number) {
   if (!_renderer) return;
+  const clock = _renderer.timeController;
   const newEt = vs.scrubMin + fraction * (vs.scrubMax - vs.scrubMin);
-  _renderer.timeController.setTime(newEt);
+  clock.setTime(newEt);
+  return clock.requestedEt;
+}
+
+export function cancelScrub(requestedEt: number | undefined) {
+  const clock = _renderer?.timeController;
+  if (clock?.holding && clock.requestedEt === requestedEt) clock.setTime(clock.et);
 }
 
 /** The narrowest timeline window, in seconds: commands and faults are read at second scale. */

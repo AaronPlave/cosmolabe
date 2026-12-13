@@ -43,13 +43,28 @@ export class SpiceRotation implements RotationModel {
     try {
       m = this.spice.pxform(this.inertialFrame, this.bodyFixedFrame, et);
     } catch (err) {
-      // Catalogs with declared coverage should surface any failure within it.
-      // For legacy CK fallbacks, only an unresolved CK link can use the rest pose.
-      if (this.coverage || !this.fallbackFrame || !isMissingCkLink(err)) throw err;
-      m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
+      if (this.coverage) throw err;
+      if (this.fallbackFrame) {
+        if (!isMissingCkLink(err)) throw err;
+        m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
+      } else if (isCoverageGap(err)) {
+        throw new StateUnavailableError({
+          available: false,
+          reason: 'gap',
+          message: err instanceof Error ? err.message : `No ${this.bodyFixedFrame} attitude at this epoch.`,
+        });
+      } else {
+        throw err;
+      }
     }
     return rotationMatrixToQuaternion(m);
   }
+}
+
+/** SPICE's "insufficient information to transform" -- a frame with no data at the epoch, not a misconfiguration. */
+function isCoverageGap(err: unknown): boolean {
+  const e = err as { message?: string; shortMessage?: string } | null;
+  return /NOFRAMECONNECT/.test(e?.shortMessage ?? '') || /insufficient information available to transform/i.test(e?.message ?? '');
 }
 
 function isMissingCkLink(error: unknown): boolean {
