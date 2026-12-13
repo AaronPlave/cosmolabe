@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,6 +19,33 @@ import { serveStore, tmp, writeCubeProducts, writePyramid, writeKernels } from '
 
 const ORIGIN = 'https://pages.example.org';
 const quiet = () => {};
+
+it('verifies streamed coverage JSON on a CDN that compresses it by default', async () => {
+  const path = 'objects/example.bsp.gz';
+  const coverage = JSON.stringify({ kernels: [{ url: path, transferBytes: 3 }] });
+  const manifest = {
+    kind: 'streamed-kernels',
+    coverage: { sha256: createHash('sha256').update(coverage).digest('hex') },
+    files: [{ path, size: 3, gzip: true }],
+  };
+  const headers = { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=31536000, immutable', etag: '"example"' };
+  const fetchImpl = async (url, { headers: requestHeaders, method }) => {
+    if (url.endsWith('/manifest.json')) return Response.json(manifest, { headers });
+    if (url.endsWith('/coverage.json')) {
+      // Fetch decodes the response body while retaining the CDN's encoding header.
+      const responseHeaders = requestHeaders['Accept-Encoding'] === 'identity' ? headers : { ...headers, 'content-encoding': 'br' };
+      return new Response(method === 'HEAD' ? null : coverage, { headers: responseHeaders });
+    }
+    if (url.endsWith(`/${path}`) && method === 'HEAD') {
+      return new Response(null, { headers: { ...headers, 'content-length': '3', 'content-type': 'application/octet-stream' } });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const result = await verifyBuild({ baseUrl: 'https://data.example.org', prefix: 'streamed-kernels/demo/v1/',
+    origins: [ORIGIN, 'http://localhost:5173'], fetchImpl });
+  expect(result.problems).toEqual([]);
+  expect(result.ok).toBe(true);
+});
 
 async function publishTerrain({ storage, src, build = 'b1', failAfter, concurrency = 4 }) {
   const dataset = { kind: 'terrain', name: 'demo' };

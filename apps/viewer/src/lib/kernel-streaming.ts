@@ -33,6 +33,7 @@
  * the render thread.
  */
 import type { HeritageSpice } from '@cosmolabe/frames';
+import { fetchWithRetry } from '@cosmolabe/three';
 import {
   DEFAULT_RESIDENCY_POLICY,
   KernelResidency,
@@ -300,33 +301,22 @@ export class KernelStreaming {
 
   private async fetchKernel(k: ManifestKernel, signal: AbortSignal): Promise<Uint8Array> {
     const url = new URL(k.url, this.config.manifestUrl).href;
-    const res = await fetch(url, { signal });
-    if (!res.ok) throw new Error(`${k.name}: HTTP ${res.status}`);
     // Progress is reported in decoded bytes (what the badge and the budget
     // count), scaled from the bytes on the wire when the file is gzipped.
     const wireScale = k.transferBytes && k.bytes && url.endsWith('.gz') ? k.bytes / k.transferBytes : 1;
-    let wire: Uint8Array;
-    if (res.body && this.progressListener) {
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let got = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        got += value.byteLength;
-        this.loadedBytes.set(k.name, Math.round(got * wireScale));
-        this.reportProgress();
-      }
-      wire = new Uint8Array(got);
-      let at = 0;
-      for (const c of chunks) {
-        wire.set(c, at);
-        at += c.byteLength;
-      }
-    } else {
-      wire = new Uint8Array(await res.arrayBuffer());
-    }
+    let wire = new Uint8Array(0);
+    const res = await fetchWithRetry(url, { signal }, {
+      tries: 3,
+      // A transport error can arrive after headers, while reading the body.
+      fetchImpl: async (input, init) => {
+        this.loadedBytes.delete(k.name);
+        const response = await fetch(input, init);
+        if (response.ok) wire = await this.readKernelWire(response, k.name, wireScale);
+        else await response.body?.cancel().catch(() => {});
+        return response;
+      },
+    });
+    if (!res.ok) throw new Error(`${k.name}: HTTP ${res.status}`);
     // A prepared kernel is gzipped on its own and served as raw bytes. If a
     // server or proxy already undid that (Content-Encoding), the magic number
     // is gone and the bytes are used as they are: never decoded twice.
@@ -345,6 +335,30 @@ export class KernelStreaming {
     this.stats.transferredBytes += wire.byteLength;
     this.onKernelBytes?.(k.name, bytes);
     return bytes;
+  }
+
+  private async readKernelWire(res: Response, name: string, wireScale: number): Promise<Uint8Array<ArrayBuffer>> {
+    if (res.body && this.progressListener) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.byteLength;
+        this.loadedBytes.set(name, Math.round(got * wireScale));
+        this.reportProgress();
+      }
+      const wire = new Uint8Array(got);
+      let at = 0;
+      for (const c of chunks) {
+        wire.set(c, at);
+        at += c.byteLength;
+      }
+      return wire;
+    }
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   private requiredAt(et: number): ManifestKernel[] {
@@ -685,6 +699,10 @@ export class KernelStreaming {
       this.badge = document.createElement('div');
       this.badge.setAttribute('role', 'status');
       this.badge.dataset.kernelStreaming = '';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.style.cssText = 'margin-left:8px;font:inherit;padding:1px 8px;border-radius:4px;border:1px solid rgba(160,180,255,.5);background:#1b2540;color:inherit;cursor:pointer';
+      this.badge.append(document.createTextNode(''), button);
       document.body.appendChild(this.badge);
     }
     this.badge.style.cssText =
@@ -716,14 +734,15 @@ export class KernelStreaming {
       text = `${shown} · loading SPICE kernels for ${wanted}: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
         `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
     }
-    this.badge.textContent = text;
-    if (action) {
-      const b = document.createElement('button');
-      b.textContent = action.label;
-      b.style.cssText = 'margin-left:8px;font:inherit;padding:1px 8px;border-radius:4px;border:1px solid rgba(160,180,255,.5);background:#1b2540;color:inherit;cursor:pointer';
-      b.onclick = action.run;
-      this.badge.appendChild(b);
-    }
+    // Held playback updates the badge every frame. Keep the button mounted so
+    // a refresh between pointer down and up cannot swallow the click.
+    const message = this.badge.firstChild!;
+    if (message.nodeValue !== text) message.nodeValue = text;
+    const button = this.badge.lastElementChild as HTMLButtonElement;
+    const label = action?.label ?? '';
+    if (button.textContent !== label) button.textContent = label;
+    button.hidden = !action;
+    button.onclick = action?.run ?? null;
   }
 
   /** One line for the console and tests. */

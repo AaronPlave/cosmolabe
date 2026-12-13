@@ -1,5 +1,8 @@
 export type { SolarExposurePolicy } from './SolarRadiometry.js';
 
+/** @internal Shared by the viewer's streamed kernel loader. */
+export { fetchWithRetry } from './fetchWithRetry.js';
+
 // Main renderer
 export { UniverseRenderer } from './UniverseRenderer.js';
 export type { UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary } from './UniverseRenderer.js';

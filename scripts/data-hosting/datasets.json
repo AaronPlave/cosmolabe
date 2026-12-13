@@ -551,7 +551,7 @@
       "name": "cassini-mission",
       "catalogPrefix": "streamed-kernels/cassini-mission/",
       "localDir": "apps/viewer/.naif-publication/cassini-mission",
-      "build": null,
+      "build": "cassini-v1",
       "catalogs": [
         "cassini-mission.json"
       ],
