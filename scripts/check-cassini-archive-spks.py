@@ -75,6 +75,49 @@ def stream_paths(manifest, manifest_path, data, et):
     return paths
 
 
+def audit_precedence(candidate, manifest_path, data, annual, year_start):
+    # A target's winning segment can change only at a descriptor boundary.
+    # Compare each boundary and each interval in between, including targets
+    # outside the numerical query list. Test the full optional resident pool.
+    def descriptors(path):
+        with builder.read_segments(path) as (_, segments):
+            return [(bounds, name, fields) for _, name, (bounds, fields) in segments]
+
+    def by_target(kernels, lo, hi):
+        grouped = defaultdict(list)
+        for source, segments in kernels:
+            for (start, end), name, fields in segments:
+                if start < hi and end >= lo:
+                    grouped[fields[0]].append((max(start, lo), min(end, hi), (source, name, fields)))
+        return grouped
+
+    def selected(segments, et):
+        return next((identity for lo, hi, identity in reversed(segments) if lo <= et <= hi), None)
+
+    spks = [kernel for kernel in candidate["kernels"] if kernel["kind"] == "SPK"]
+    original_paths = {path for item in annual.values() for path in item["paths"] if path.startswith("spk/")}
+    if {kernel["sourcePath"] for kernel in spks} != original_paths:
+        raise ValueError("Candidate SPK source inventory differs from the pinned annual archive")
+    originals = {source: descriptors(data / source) for source in sorted(original_paths)}
+    derived = [(kernel["sourcePath"], originals[kernel["sourcePath"]] if kernel["url"].startswith("../naif/")
+                else descriptors(manifest_path.parent / kernel["url"])) for kernel in spks]
+    samples = 0
+    for year, item in annual.items():
+        lo, hi = year_start[year], year_start[year + 1]
+        reference = by_target(((source, originals[source]) for source in item["paths"] if source in originals), lo, hi)
+        actual = by_target(derived, lo, hi)
+        for target in reference.keys() | actual.keys():
+            expected, observed = reference[target], actual[target]
+            edges = sorted({lo, hi} | {t for a, b, _ in expected + observed for t in (a, b)})
+            epochs = edges[:-1] + [(a + b) / 2 for a, b in zip(edges, edges[1:])]
+            for et in epochs:
+                left, right = selected(expected, et), selected(observed, et)
+                if left != right:
+                    raise ValueError(f"{year}, target {target}, ET {et}: expected {left}, got {right}")
+            samples += len(epochs)
+    print(f"Precedence: {samples} target/epoch samples agree across all annual SPK intervals.", flush=True)
+
+
 def compare(label, reference, actual, statistics, problems):
     (epoch, query, expected), observed = reference, actual[2]
     if isinstance(expected, str) or isinstance(observed, str):
@@ -111,6 +154,7 @@ def main(args):
     lsk = next(path for item in annual.values() for path in item["paths"] if path.startswith("lsk/"))
     spice.furnsh(str(args.data / lsk))
     start = {year: spice.str2et(f"{year}-01-01T00:00:00") for year in range(1997, 2019)}
+    audit_precedence(candidate, args.candidate, args.data, annual, start)
     encounters = [spice.str2et(utc) for utc in ENCOUNTERS]
     rng = random.Random(459)
     statistics = defaultdict(lambda: [0, 0, 0, 0, 0, 0])

@@ -74,9 +74,10 @@ Local Chromium opened the viewer at orbit insertion with v1 and with the
 candidate. The viewer recorded 67.35 MB of compressed kernel payloads for v1
 and 44.81 MB for the candidate by the first position-ready sample. The
 candidate used locally served subsets and the same public v1 objects for
-unchanged kernels. These runs establish local transfer behavior. Hosted
-latency, warm-cache behavior and worker process memory require release
-acceptance on the deployed viewer.
+unchanged kernels. Reloading the same tab recorded 67.36 MB for v1 and 44.81 MB
+for the candidate in the viewer's kernel fetch counters. Hosted cache reuse,
+seek latency and worker process memory require release acceptance on the
+deployed viewer.
 
 ## Native reference
 
@@ -87,7 +88,10 @@ cover planet and satellite centers, barycenters, Earth, Moon, Sun and Cassini,
 including aberration-corrected directions and ranges at acquisition epochs.
 The verifier includes random epochs, encounters, calendar boundaries and SPK
 descriptor edges. It also runs forward and reverse residency sequences and
-tests the full candidate pool for effects from additional resident SPKs. The
+tests the full candidate pool for effects from additional resident SPKs. A
+descriptor audit across 25,278 target/epoch samples confirmed the same winning
+original source, segment identifier, center and frame at each boundary and
+within each interval for every target in the pinned annual inventory. The
 declared tolerances are 10 micrometers in position and 10 nanometers per
 second in velocity. The comparison does not establish CK equivalence.
 
