@@ -40,6 +40,8 @@ export interface TrajectoryLineOptions {
   /** Placement provenance/coverage gate, also applied to cached paths and events. */
   sampleAvailable?: (et: number) => boolean;
   sampleConnected?: (start: number, end: number) => boolean;
+  /** Streamed inertial arcs can draw resident runs even without a current sample. */
+  drawAroundGaps?: boolean;
   /** Max number of rendered vertices. Default 32000. */
   maxPoints?: number;
   /**
@@ -48,7 +50,7 @@ export interface TrajectoryLineOptions {
    */
   trailDuration?: number;
   /**
-   * Persistent future lead ahead of current time (seconds), drawn faintly by
+   * Persistent future lead ahead of current time (seconds), drawn by
    * the line's {@link TrajectoryLead}. Default 0: no future path unless a
    * consumer requests one (see {@link TrajectoryLine.setLeadRequest}).
    */
@@ -209,6 +211,7 @@ export class TrajectoryLine extends THREE.Object3D {
   // Window indices into cache (set by recomputeSamples when cache is used)
   private cacheWindowLo = 0;
   private cacheWindowHi = 0;
+  private writtenCacheCount = 0;
   // Live "tail" sample at current time — closes the gap between the last
   // sampled point (cache or legacy) and the actual current position.
   // Updated every frame, costs 1 SPICE call (~5µs).
@@ -232,12 +235,14 @@ export class TrajectoryLine extends THREE.Object3D {
   private userVisible = true;
   private readonly sampleAvailable?: (et: number) => boolean;
   private readonly sampleConnected?: (start: number, end: number) => boolean;
+  private readonly drawAroundGaps: boolean;
 
   constructor(body: Body, options: TrajectoryLineOptions = {}) {
     super();
     this.body = body;
     this.sampleAvailable = options.sampleAvailable;
     this.sampleConnected = options.sampleConnected;
+    this.drawAroundGaps = options.drawAroundGaps ?? false;
     this.name = `${body.name}_trajectory`;
     this.cache = options.cache ?? null;
     this.cacheResampleInterval = Math.max(0, options.cacheResampleInterval ?? 300);
@@ -349,8 +354,7 @@ export class TrajectoryLine extends THREE.Object3D {
         options.leadContextPad ??
         Math.min(Math.max(this.trailDuration * 0.05, 600), 2 * 86400),
     };
-    // A thin, quiet reference path. Event emphasis is a separate solid stroke.
-    this.lead = new TrajectoryLead(lead, this._baseTrailOpacity * 0.22);
+    this.lead = new TrajectoryLead(lead, this._baseTrailOpacity, this.leadDuration > 0);
     if (this.leadDuration > 0) {
       this.lead.setRequest(TrajectoryLine.BASE_LEAD, { duration: this.leadDuration });
     }
@@ -421,11 +425,15 @@ export class TrajectoryLine extends THREE.Object3D {
     };
   }
 
-  get trajectoryColors(): { past: string; future: string } {
+  get catalogColors(): { past: string; future: string } {
     return {
-      past: this.colors.past ?? `#${this.baseColor.getHexString()}`,
-      future: this.colors.future ?? `#${this.defaultFutureColor.getHexString()}`,
+      past: `#${this.baseColor.getHexString()}`,
+      future: `#${this.defaultFutureColor.getHexString()}`,
     };
+  }
+
+  get trajectoryColors(): { past: string; future: string } {
+    return { ...this.catalogColors, ...this.colors };
   }
 
   setTrajectoryColors(colors: Partial<Record<'past' | 'future', string>>): void {
@@ -513,7 +521,7 @@ export class TrajectoryLine extends THREE.Object3D {
   pathAlphaAt(sampleEt: number, et: number): number {
     const trail = this.trailAlphaAt(sampleEt, et);
     if (trail > 0 || sampleEt <= et) return trail;
-    return this.lead.alphaAt(sampleEt);
+    return this.lead.alphaAt(sampleEt, et, this.leadDuration);
   }
 
   /**
@@ -525,6 +533,7 @@ export class TrajectoryLine extends THREE.Object3D {
    * do not mutate.
    */
   drawnPath(): readonly DrawnTrail[] {
+    if (!this.userVisible || !this.visible) return [];
     const { positions, times, count } = this.drawnTrail();
     const trail: DrawnTrail[] = [];
     const starts = this.trailRunStarts;
@@ -551,7 +560,7 @@ export class TrajectoryLine extends THREE.Object3D {
    * {@link drawnPath} to follow the path. Read-only; do not mutate.
    */
   drawnTrail(): DrawnTrail {
-    const count = this.trailLine.visible ? this.trailLine.geometry.drawRange.count : 0;
+    const count = this.visible && this.trailLine.visible ? this.trailLine.geometry.drawRange.count : 0;
     return {
       positions: this.trailPositions,
       times: this.trailTimes,
@@ -572,6 +581,7 @@ export class TrajectoryLine extends THREE.Object3D {
   private connected(t0: number, t1: number): boolean {
     const lo = Math.min(t0, t1), hi = Math.max(t0, t1);
     if (this.sampleConnected && !this.sampleConnected(lo, hi)) return false;
+    if (this.drawAroundGaps) return true; // The renderer supplied this arc's own coverage.
     const run = this._run;
     if (run && lo >= run.start && hi <= run.end) return true;
     const availability = this.body.trajectory.availabilityAt?.(lo);
@@ -647,11 +657,13 @@ export class TrajectoryLine extends THREE.Object3D {
     vertexOffset?: [number, number, number],
   ): void {
     const sampleEt = Math.max(this.minTime ?? -Infinity, Math.min(et, this.maxTime ?? Infinity));
-    if (!this.sampleAvailableAt(sampleEt)) {
+    const sampleReady = this.sampleAvailableAt(sampleEt);
+    if (!this.drawAroundGaps && !sampleReady) {
       this.hideUnavailable();
       return;
     }
     if (!this.userVisible || this.cachePending) {
+      this.visible = false;
       this.lead.hide();
       return;
     }
@@ -664,7 +676,7 @@ export class TrajectoryLine extends THREE.Object3D {
     // lead is not: an event can request it before the playhead reaches the arc.
     const trailActive =
       !(this.minTime != null && et < this.minTime) &&
-      !(this.maxTime != null && (this.activeOnly ? et : et - this.trailDuration) > this.maxTime);
+      !(this.maxTime != null && (this.activeOnly ? et : et + this.leadDuration - this.trailDuration) > this.maxTime);
     this.trailLine.visible = trailActive;
     if (this.orbitLine) this.orbitLine.visible = trailActive;
     if (!trailActive) {
@@ -681,6 +693,14 @@ export class TrajectoryLine extends THREE.Object3D {
     }
     this.visible = true;
     this.stepEmphasis();
+
+    // Rewindow immediately when the head crosses a coverage boundary, even
+    // if the normal resample interval hasn't elapsed.
+    if (this.drawAroundGaps && Number.isFinite(this.lastComputedEt)) {
+      const last = Math.max(this.minTime ?? -Infinity, Math.min(this.lastComputedEt, this.maxTime ?? Infinity));
+      const lastReady = this.sampleAvailableAt(last);
+      if (sampleReady !== lastReady || sampleReady && !this.connected(last, sampleEt)) this._needsResample = true;
+    }
 
     if (this.cache) {
       // ── Cache path: throttled resample (binary search) + bridge + tail ──
@@ -1044,6 +1064,7 @@ export class TrajectoryLine extends THREE.Object3D {
     // Guard: if offset is NaN (e.g. SPICE kernel out of coverage), hide the line
     if (isNaN(offX) || isNaN(offY) || isNaN(offZ)) {
       this.trailLine.geometry.setDrawRange(0, 0);
+      this._bufferDirty = true;
       return;
     }
 
@@ -1113,13 +1134,17 @@ export class TrajectoryLine extends THREE.Object3D {
       const count = hi - lo;
       if (count <= 0) {
         this.trailLine.geometry.setDrawRange(0, 0);
+        if (needsFullWrite) this.writtenCacheCount = 0;
         return;
       }
 
-      if (needsFullWrite) {
+      // When reversing, appended bridge/head vertices may overwrite cache
+      // slots that are temporarily out of view. Refill them as they reappear.
+      const writeFrom = needsFullWrite ? 0 : this.writtenCacheCount;
+      if (writeFrom < count) {
         const cTimes = this.cache.times;
         const cPositions = this.cache.positions;
-        for (let i = 0; i < count; i++) {
+        for (let i = writeFrom; i < count; i++) {
           if (!this.sampleAvailableAt(this.cache.times[lo + i])) {
             this.hideUnavailable();
             return;
@@ -1151,8 +1176,9 @@ export class TrajectoryLine extends THREE.Object3D {
           this.trailColors[i * 3 + 1] = cg * fade;
           this.trailColors[i * 3 + 2] = cb * fade;
         }
-        this.recordNearestVertex(count, camera);
+        if (needsFullWrite) this.recordNearestVertex(count, camera);
       }
+      this.writtenCacheCount = count;
 
       // Append bridge samples + tail — fills the gap to current time with
       // a smooth curve instead of a single straight-line chord.
@@ -1196,7 +1222,7 @@ export class TrajectoryLine extends THREE.Object3D {
 
       this.setTrailRuns(runStarts, drawCount);
       // Only flag GPU upload when buffer contents actually changed
-      if (needsFullWrite || bridgeAndTail.length > 0) {
+      if (writeFrom < count || bridgeAndTail.length > 0) {
         this.trailLine.geometry.attributes.position.needsUpdate = true;
         this.trailLine.geometry.attributes.color.needsUpdate = true;
       }
@@ -1408,6 +1434,7 @@ export class TrajectoryLine extends THREE.Object3D {
     this.cachedSamples = [];
     this.cacheWindowLo = 0;
     this.cacheWindowHi = 0;
+    this.writtenCacheCount = 0;
     this.cacheRunStarts = [];
     this._run = null;
     this._tailSample = null;

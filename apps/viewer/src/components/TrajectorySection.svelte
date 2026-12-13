@@ -15,7 +15,6 @@
     void rev;
     void vs.bodies;
     void vs.et;
-    void vs.kernelBufferRevision;
     const r = getRenderer();
     if (!r) return null;
     const d = r.trajectoryDurations(bodyName);
@@ -24,7 +23,6 @@
     return {
       durations: d,
       colors: r.trajectoryColors(bodyName),
-      drawn: vs.kernelBuffer ? r.trajectoryDrawnExtents(bodyName) : null,
       visible: r.isTrajectoryVisible(bodyName),
       overview,
       overviewVisible: overview ? r.trajectoryOverviewVisible(bodyName) : false,
@@ -33,24 +31,27 @@
 
   const pickUnit = (s: number): Unit => (s >= 2 * UNITS.yr ? 'yr' : s >= 2 * UNITS.d ? 'd' : 'h');
   let unit = $state<Unit>('d');
-  const defaultUnit = $derived(info?.durations
-    ? pickUnit(Math.max(info.durations.past, info.durations.future)) : 'd');
+  let initializedUnit = $state(false);
   $effect(() => {
-    void bodyName;
-    unit = defaultUnit;
+    if (!initializedUnit && info?.durations) {
+      unit = pickUnit(Math.max(info.durations.past, info.durations.future));
+      initializedUnit = true;
+    }
   });
 
-  const fmt = (s: number) => {
-    const v = s / UNITS[unit];
-    return Number.isInteger(v) ? String(v) : v.toFixed(v < 10 ? 2 : 1);
-  };
+  const fmt = (s: number) => String(Number((s / UNITS[unit]).toPrecision(12)));
   const human = (s: number) => {
     const u = pickUnit(s);
     const v = s / UNITS[u];
     return `${Number.isInteger(v) ? v : v.toFixed(1)} ${u}`;
   };
-
-  let note = $state<string | null>(null);
+  const drawnExtent = $derived.by(() => {
+    if (!vs.kernelBuffer || !info?.durations?.overridden || info.visible === false) return null;
+    // Geometry is written on render, including while the displayed time is held.
+    void vs.frameTick;
+    const drawn = getRenderer()?.trajectoryDrawnExtents(bodyName);
+    return drawn ? `${human(drawn.past)} past · ${human(drawn.future)} future` : null;
+  });
 
   function apply(which: 'past' | 'future', text: string) {
     const d = info?.durations;
@@ -64,18 +65,13 @@
       rev++;
       return;
     }
-    const res = setTrajectoryDurations(bodyName, next);
-    const limit = res?.limit ?? null;
-    note = limit != null && Math.max(next.past, next.future) > limit
-      ? `Streamed catalog: kernels are kept for at most ${human(limit)} each way, so the line may stop short of this.`
-      : null;
+    setTrajectoryDurations(bodyName, next);
     rev++;
   }
 
   function reset() {
     setTrajectoryDurations(bodyName, null);
     getRenderer()?.resetTrajectoryColors(bodyName);
-    note = null;
     rev++;
   }
 
@@ -89,7 +85,9 @@
     rev++;
   }
 
-  const streamedLimit = $derived(trajectoryStreamingLimit());
+  const streamedLimit = $derived(vs.kernelBuffer ? trajectoryStreamingLimit() : null);
+  const outsideBudget = $derived(streamedLimit != null && info?.durations &&
+    Math.max(info.durations.past, info.durations.future) > streamedLimit);
 </script>
 
 {#if info}
@@ -134,8 +132,15 @@
             </span>
           </div>
         {/each}
-        {#if info.drawn && info.visible && info.durations.overridden}
-          <p class="hint">Drawn extent · {human(info.drawn.past)} past · {human(info.drawn.future)} future. Data gaps may split the line.</p>
+        {#if drawnExtent}
+          <p class="hint" data-trajectory-drawn>
+            Drawn extent · {drawnExtent}.
+            {#if vs.kernelRequestedEt != null}
+              Showing the last ready time.
+            {:else}
+              Kernel availability and coverage can shorten or split the line.
+            {/if}
+          </p>
         {/if}
         {#if !info.durations.overridden}
           <p class="hint">Catalog default. Changes apply to this object until reset.</p>
@@ -147,8 +152,8 @@
           <input type="checkbox" checked={info.overviewVisible} onchange={toggleOverview} data-trajectory-overview />
         </label>
       {/if}
-      {#if note}
-        <p class="hint warn">{note}</p>
+      {#if outsideBudget && streamedLimit != null}
+        <p class="hint warn">Trajectory settings can extend the kernel buffer up to {human(streamedLimit)} per side.</p>
       {:else if streamedLimit != null && info.durations}
         <p class="hint">Streamed detail can extend up to {human(streamedLimit)} each way.</p>
       {/if}

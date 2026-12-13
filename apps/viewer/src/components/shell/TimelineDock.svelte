@@ -19,7 +19,7 @@
    */
   import {
     vs, togglePlay, reverse, faster, slower,
-    stepForward, stepBackward, scrubTo, setTime,
+    stepForward, stepBackward, scrubTo, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, inspectObservationInterval,
   } from '../../lib/viewer-state.svelte';
@@ -120,9 +120,10 @@
         title: `${{ ready: 'Positions resident', loading: 'Positions loading', absent: 'Positions not resident', failed: 'Position kernels failed' }[r.state]} · ${etToUtcString(r.start)} – ${etToUtcString(r.end)}`,
       })),
       attitudeGaps: src.attitudeGaps(vs.scrubMin, vs.scrubMax).map(([a, b]) => ({ start: timelineFraction(a), end: timelineFraction(b) })),
-      requested: src.holding ? timelineFraction(src.requestedEt) : null,
     };
   });
+  const requestedFraction = $derived(vs.kernelRequestedEt == null ? null : timelineFraction(vs.kernelRequestedEt));
+  let scrubRequest: number | undefined;
 
   let baseRange = $derived(vs.scrubBaseMax - vs.scrubBaseMin);
   let currentRange = $derived(vs.scrubMax - vs.scrubMin);
@@ -748,7 +749,8 @@
     <div bind:this={transportCellEl} class="transport-axis flex min-w-24 flex-1 items-center self-stretch" data-tl-row="transport" data-tl-no-axis>
       <TimeScrubber
         fraction={currentFraction}
-        onScrub={scrubTo}
+        onScrub={(fraction) => { scrubRequest = scrubTo(fraction); }}
+        onScrubCancel={() => cancelScrub(scrubRequest)}
         {hoverFraction}
         {hoverLabel}
         ghostLine={!gridded}
@@ -769,6 +771,7 @@
         {fitOptions}
         markers={eventMarkers}
         buffer={kernelBuffer}
+        {requestedFraction}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
         dense={familyCount > MAX_BANDS}
       />
@@ -851,10 +854,6 @@
       </div>
     {/if}
   </div>
-
-  {#if !expanded && vs.activities.length}
-    <MissionActivityTimeline items={vs.activities} label="activity" {expanded} wide={wideLanes} {axis} />
-  {/if}
 
   {#if expanded}
     <!-- The shared-axis region: event lanes, then continuous profiles, all

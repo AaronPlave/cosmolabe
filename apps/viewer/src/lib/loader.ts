@@ -52,6 +52,7 @@ import {
   setSceneLoaded,
   setKernelCount,
   setKernelBuffer,
+  setKernelRequestedEt,
   kernelBufferChanged,
   streamedProfilesChanged,
   setLoadingState,
@@ -127,31 +128,20 @@ export function getStreamedProfileSampler(): StreamedProfileSampler | null {
   return profileSampler;
 }
 
-/** What analysis in a streamed scene runs on, or null for an ordinary scene. */
-/** Per-body runtime trajectory durations (the Selected Body panel); cleared with the scene. */
-const trajectoryOverrides = new Map<string, { past: number; future: number }>();
-
 /**
  * Draw `past` seconds of one object's trajectory behind the clock and
  * `future` ahead (null: the catalog's). In a streamed catalog the trail can
  * only be drawn where SPKs are resident, so the planner is told to keep the
- * longest overridden span resident too, up to a cap; `limit` reports it.
+ * longest overridden span resident too, up to its cap.
  */
 export function setTrajectoryDurations(
   name: string,
   durations: { past: number; future: number } | null,
-): { limit: number | null } | null {
+): void {
   const r = renderer;
-  if (!r || !r.getBodyMesh(name)) return null;
-  if (durations) trajectoryOverrides.set(name, durations);
-  else trajectoryOverrides.delete(name);
+  if (!r || !r.getBodyMesh(name)) return;
   r.setTrajectoryDurations(name, durations);
-  if (!streaming) return { limit: null };
-  const spans = [...trajectoryOverrides.values()];
-  streaming.setTrailOverride(spans.length
-    ? [Math.max(...spans.map((d) => d.past)), Math.max(...spans.map((d) => d.future))]
-    : null);
-  return { limit: KernelStreaming.MAX_TRAIL_OVERRIDE };
+  streaming?.setTrailOverride(r.trajectoryOverrideSpan());
 }
 
 /** The most a streamed catalog will make resident for a trail override, each way; null when nothing is streamed. */
@@ -631,10 +621,14 @@ function attachStreaming(): void {
   setKernelBuffer({
     buffer: (a, b) => stream.buffer(a, b),
     attitudeGaps: (a, b) => stream.attitudeGaps(a, b),
-    get requestedEt() { return tc.requestedEt; },
-    get holding() { return tc.holding; },
     ready: (et) => stream.isReady(et),
   });
+  const syncRequestedTime = () => {
+    if (streaming === stream) setKernelRequestedEt(tc.holding ? tc.requestedEt : null);
+  };
+  tc.onRequest(syncRequestedTime);
+  tc.onTimeChange(syncRequestedTime);
+  syncRequestedTime();
   stream.onBufferChange(() => {
     if (streaming === stream) kernelBufferChanged();
   });
@@ -657,7 +651,6 @@ function attachStreaming(): void {
  */
 function teardownScene(): void {
   resetMeasurementsForScene();
-  trajectoryOverrides.clear();
   // The debug handle would otherwise keep the old SPICE instance (and its
   // WASM heap) alive past the switch.
   const debug = window as unknown as { kernelStreaming?: KernelStreaming };

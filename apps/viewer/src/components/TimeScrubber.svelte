@@ -14,6 +14,7 @@
     onScrubStart?: () => void;
     /** Called when drag ends */
     onScrubEnd?: () => void;
+    onScrubCancel?: () => void;
     /**
      * The timeline's ghost playhead, as a fraction of the zoomed range, or
      * null. Hover, like the wheel, is the dock's interaction surface's — the
@@ -52,14 +53,14 @@
     isZoomed?: boolean;
     /**
      * A streamed catalog's kernel buffer over the zoomed range (#440): spans
-     * by state, spans with no attitude data at all, and the requested time
-     * while the clock holds short of it. Fractions of the zoomed range.
+     * by state and spans with no attitude data. Fractions of the zoomed range.
      */
     buffer?: {
       ranges: readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed'; title: string }[];
       attitudeGaps: readonly { start: number; end: number }[];
-      requested: number | null;
     } | null;
+    /** The held seek, updated independently of the kernel buffer ranges. */
+    requestedFraction?: number | null;
     /** Viewport start/end as fractions of full range */
     viewportStart?: number;
     viewportEnd?: number;
@@ -105,11 +106,11 @@
   }
 
   let {
-    fraction, onScrub, onScrubStart, onScrubEnd,
+    fraction, onScrub, onScrubStart, onScrubEnd, onScrubCancel,
     onResetZoom, onSetZoom,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
-    buffer = null,
+    buffer = null, requestedFraction = null,
     rangeLabel, trackHeight = 12, fitOptions = [], markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     onViewportPan, onViewportCenter,
@@ -122,7 +123,8 @@
   let pointerStartX = 0;
   let pointerMoved = false;
   let pendingMarkerSelect: (() => void) | undefined;
-  let markerPointerDown = false;
+  let markerPointerDown = $state(false);
+  let pointerId: number | null = null;
   let trackRect: DOMRect | null = null;
 
   /**
@@ -131,7 +133,9 @@
    */
   const MINIMAP_PX = $derived(Math.max(4, Math.min(6, Math.round(trackHeight * 0.27))));
 
-  let displayFraction = $derived(dragging ? dragFraction : fraction);
+  const scrubbing = $derived(dragging && !markerPointerDown);
+  const displayFraction = $derived(!buffer && scrubbing ? dragFraction : fraction);
+  const targetFraction = $derived(buffer && scrubbing ? dragFraction : requestedFraction);
 
   // ── Minimap: where the visible window sits in the whole mission ──
   //
@@ -161,7 +165,8 @@
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (!trackEl) return;
+    if (!trackEl || pointerId != null || e.button !== 0) return;
+    pointerId = e.pointerId;
     markerPointerDown = e.target instanceof Element && !!e.target.closest('.event-marker');
     if (!markerPointerDown) {
       pendingMarkerSelect = undefined;
@@ -180,7 +185,7 @@
   }
 
   function onPointerMove(e: PointerEvent) {
-    if (!dragging || !trackRect) return;
+    if (pointerId !== e.pointerId || !trackRect) return;
     const dx = e.clientX - lastClientX;
     if (Math.abs(e.clientX - pointerStartX) > 3) pointerMoved = true;
     if (markerPointerDown && pointerMoved) {
@@ -200,14 +205,23 @@
   }
 
   function onPointerUp(e: PointerEvent) {
-    if (!dragging) return;
-    trackEl?.releasePointerCapture(e.pointerId);
+    if (pointerId !== e.pointerId) return;
+    pointerId = null;
     dragging = false;
     if (!markerPointerDown) onScrubEnd?.();
     const select = pendingMarkerSelect;
     pendingMarkerSelect = undefined;
     markerPointerDown = false;
     if (!pointerMoved) select?.();
+  }
+
+  function onPointerCancel(e: PointerEvent) {
+    if (pointerId !== e.pointerId) return;
+    pointerId = null;
+    dragging = false;
+    if (!markerPointerDown) onScrubCancel?.();
+    pendingMarkerSelect = undefined;
+    markerPointerDown = false;
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -261,6 +275,8 @@
         onpointerdown={onPointerDown}
         onpointermove={onPointerMove}
         onpointerup={onPointerUp}
+        onpointercancel={onPointerCancel}
+        onlostpointercapture={onPointerCancel}
       >
         {#if buffer}
           <!-- Kernel buffer: solid where the time can be shown at once, striped
@@ -278,9 +294,9 @@
               {/if}
             {/each}
           </div>
-          {#if buffer.requested != null && inWindow(buffer.requested)}
-            <div class="requested-playhead" style="left: {buffer.requested * 100}%" title="Requested time: loading kernels"></div>
-          {/if}
+        {/if}
+        {#if targetFraction != null && inWindow(targetFraction)}
+          <div class="requested-playhead" style="left: {targetFraction * 100}%" title={scrubbing ? 'Scrub preview' : 'Requested time'}></div>
         {/if}
         <div class="marks">
           {#each markers as marker}
@@ -422,6 +438,7 @@
     width: 0;
     border-left: 2px dashed rgba(170, 190, 255, 0.9);
     pointer-events: none;
+    z-index: 3;
     transform: translateX(-1px);
   }
 

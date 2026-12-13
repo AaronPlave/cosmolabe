@@ -557,14 +557,21 @@ HTTP proxy, use `NODE_USE_ENV_PROXY=1` with Node 24. The server reuses its origi
 and prepared caches. Visiting specific epochs is enough for these checks.
 
 1. Pause at Saturn Orbit Insertion. Select Cassini, open Body Info and turn off
-   Mission overview. Set both durations to 200 d and choose two distinct
-   colors. Compare the rendered path and drawn extent as additional SPKs
-   arrive. Select Saturn to check its controls. Reset Cassini and jump to a
-   cruise viewpoint to see its phase-specific duration.
+   Mission overview. Set Past to 200 d and Future to 190 d and choose two
+   distinct colors. Seek across the cruise/tour boundary, play in both
+   directions and deselect/reselect Cassini. The requested values stay with
+   Cassini until Reset or scene reload. Compare them with **Drawn extent** as
+   SPKs arrive. Gaps or unavailable kernels can shorten or split the path.
+   Select Saturn to check its controls. Reset Cassini in the tour and cruise
+   arcs to see their respective catalog defaults.
 2. Reload after that first visit and hover the timeline's position buffer.
    Jump to a distant encounter and watch the position indicator and the
-   requested playhead. Use the Phoebe or Iapetus ISS NAC viewpoint to check
-   attitude-dependent navigation.
+   requested playhead. Drag quickly across the track, then release while a
+   distant request is loading. The scrub preview follows the pointer, the
+   requested marker stays at the released target and the solid playhead marks
+   the displayed epoch. Expand the timeline to open the mission-phase lanes.
+   Use the Phoebe or Iapetus ISS NAC viewpoint to check attitude-dependent
+   navigation.
 3. Add a Cassini–Titan range profile and zoom through 2005-02-15 06:57:53 UTC.
    Use a 12-second window and check that the line reaches both endpoints.
    Pan away, return and widen the window to exercise sample reuse. Run a
@@ -572,6 +579,14 @@ and prepared caches. Visiting specific epochs is enough for these checks.
    epoch to exercise the separate search pool.
 4. Open `?catalog=test-catalogs/inner-planets-keplerian` for an ordinary
    catalog without streaming.
+
+To repeat the trajectory and timeline checks in headless Chromium, provide the
+running Vite viewer URL and, optionally, an existing screenshot directory.
+
+```sh
+CHROMIUM_EXECUTABLE=/usr/bin/chromium \
+  node scripts/test-cassini-trail-controls.mjs http://localhost:5173/ /tmp
+```
 
 ### Earlier browser and numerical verification
 

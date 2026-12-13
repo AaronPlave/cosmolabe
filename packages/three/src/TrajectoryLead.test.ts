@@ -174,7 +174,7 @@ describe('TrajectoryLine lead', () => {
     expect(trailTimes(line)).toBeGreaterThan(0);
   });
 
-  it('draws a faint solid lead starting at the trail head', () => {
+  it('draws a solid persistent lead starting at the trail head', () => {
     const et = 2 * DAY;
     const line = lineFor(circular(), { leadDuration: DAY / 4 });
     line.update(et, 1);
@@ -191,7 +191,20 @@ describe('TrajectoryLine lead', () => {
     const material = (line.children.find((c) => c.name === 'lead') as THREE.LineSegments).material;
     expect(material).toBeInstanceOf(THREE.LineBasicMaterial);
     expect(material).not.toBeInstanceOf(THREE.LineDashedMaterial);
-    expect((material as THREE.LineBasicMaterial).opacity).toBeLessThan(0.2);
+    const trail = line.children.find((c) => c.name !== 'lead') as THREE.Line;
+    expect((material as THREE.LineBasicMaterial).opacity / ([trail.material].flat()[0] as THREE.LineBasicMaterial).opacity)
+      .toBeCloseTo(0.72);
+    expect(line.pathAlphaAt(et + DAY / 4, et)).toBeCloseTo(0.9);
+  });
+
+  it('keeps transient event leads quiet', () => {
+    const et = 2 * DAY;
+    const line = lineFor(circular());
+    line.setLeadRequest('preview', { duration: 3600 });
+    line.update(et, 1);
+    const lead = line.children.find((c) => c.name === 'lead') as THREE.LineSegments;
+    expect(line.drawnLead().count).toBeGreaterThan(2);
+    expect((lead.material as THREE.LineBasicMaterial).opacity).toBeLessThan(0.2);
   });
 
   it('keeps the trail historical: nothing on it is ahead of the playhead', () => {
@@ -322,10 +335,11 @@ describe('TrajectoryLine lead', () => {
     const opacity = () => ([trail.material].flat()[0] as THREE.LineBasicMaterial).opacity;
     line.update(DAY, 1);
     const rest = opacity();
+    const futureRest = (lead.material as THREE.LineBasicMaterial).opacity;
     line.setEventContext(true);
     line.update(DAY, 1);
     expect(opacity()).toBeCloseTo(rest * 0.35);
-    expect((lead.material as THREE.LineBasicMaterial).opacity).toBeLessThan(0.2);
+    expect((lead.material as THREE.LineBasicMaterial).opacity).toBe(futureRest);
     line.setEventContext(false);
     line.update(DAY, 1);
     expect(opacity()).toBe(rest);
@@ -334,6 +348,25 @@ describe('TrajectoryLine lead', () => {
 });
 
 describe('TrajectoryLine drawn path (trail + lead)', () => {
+  it('draws streamed runs on both sides of an unavailable playhead without a fake head or gap bridge', () => {
+    const windows = [{ start: 0, end: 30 }, { start: 70, end: 100 }];
+    const connected = (a: number, b: number) => windows.some(w => w.start <= a && b <= w.end);
+    const resolve = (t: number): [number, number, number] => [t, 1, 0];
+    const line = lineFor(circular(), {
+      trailDuration: 100, leadDuration: 50, maxTime: 100,
+      drawAroundGaps: true, sampleAvailable: t => connected(t, t), sampleConnected: connected,
+      fixedResolver: (_name, t) => resolve(t),
+      cache: TrajectoryCache.build(resolve, 0, 100, { coverageWindows: windows }),
+    });
+    line.update(25, 1);
+    line.update(50, 1);
+    const path = line.drawnPath().filter(r => r.count > 1);
+    expect(path.map(r => [r.times[0], r.times[r.count - 1]])).toEqual([[0, 30], [70, 100]]);
+    expect(path.every(run => Array.from(run.times).every(t => connected(t, t)))).toBe(true);
+    line.setUserVisible(false);
+    expect(line.drawnPath()).toEqual([]);
+  });
+
   it('ends the trail range at the playhead and adds the lead to the drawn envelope', () => {
     const et = 2 * DAY;
     const line = lineFor(circular(), { leadDuration: DAY / 4 });

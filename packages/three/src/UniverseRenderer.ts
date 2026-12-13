@@ -3298,21 +3298,31 @@ export class UniverseRenderer {
   }
 
   private readonly trajectoryOverrides = new Map<string, { past: number; future: number }>();
-  private readonly trajectoryCatalogDurations = new WeakMap<TrajectoryLine, { past: number; future: number }>();
   private readonly trajectoryColorOverrides = new Map<string, Partial<Record<'past' | 'future', string>>>();
+  private readonly trajectoryDefaults = new Map<string, {
+    durations: { past: number; future: number };
+    colors: { past: string; future: string };
+  }>();
 
-  private activeTrajectoryLine(name: string): TrajectoryLine | undefined {
-    const lines = [...this.trajectoryLinesOf(name)];
+  private activeTrajectoryDefaults(name: string) {
+    const trajectory = this.universe.getBody(name)?.trajectory;
+    if (!(trajectory instanceof CompositeTrajectory)) return this.trajectoryDefaults.get(name);
     const et = this.timeController.et;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (lines[i].containsTime(et)) return lines[i];
+    let first;
+    for (let i = trajectory.arcs.length - 1; i >= 0; i--) {
+      const defaults = this.trajectoryDefaults.get(`${name}__arc${i}`);
+      if (!defaults) continue;
+      const arc = trajectory.arcs[i];
+      if (et >= arc.startTime && et <= arc.endTime || i === trajectory.arcs.length - 1 && et >= arc.startTime) return defaults;
+      first = defaults;
     }
-    return lines[0];
+    return first;
   }
 
   trajectoryColors(name: string): { past: string; future: string; overridden: boolean } | null {
-    const colors = this.activeTrajectoryLine(name)?.trajectoryColors;
-    return colors ? { ...colors, overridden: this.trajectoryColorOverrides.has(name) } : null;
+    const override = this.trajectoryColorOverrides.get(name);
+    const defaults = this.activeTrajectoryDefaults(name)?.colors;
+    return defaults ? { ...defaults, ...override, overridden: !!override } : null;
   }
 
   setTrajectoryColor(name: string, side: 'past' | 'future', color: string): void {
@@ -3328,17 +3338,26 @@ export class UniverseRenderer {
   private lastEventResults: Parameters<UniverseRenderer['setEventResults']> | null = null;
 
   /**
-   * How much of one object's trajectory is drawn around the current time:
-   * `past` behind it and `future` ahead, in seconds, for the line (or the arc)
-   * in force now; `catalog` is what the catalog asked for, `overridden`
-   * whether {@link setTrajectoryDurations} replaced it. Null when it draws none.
+   * The requested past and future durations, in seconds. Without a runtime
+   * override, use the catalog defaults for the active arc.
    */
-  trajectoryDurations(name: string): { past: number; future: number; catalog: { past: number; future: number }; overridden: boolean } | null {
-    const line = this.activeTrajectoryLine(name);
-    if (!line) return null;
-    const now = line.durations;
-    const catalog = this.trajectoryCatalogDurations.get(line) ?? now;
-    return { ...now, catalog, overridden: this.trajectoryOverrides.has(name) };
+  trajectoryDurations(name: string): { past: number; future: number; catalog: { past: number; future: number } | null; overridden: boolean } | null {
+    const catalog = this.activeTrajectoryDefaults(name)?.durations ?? null;
+    const override = this.trajectoryOverrides.get(name);
+    const requested = override ?? catalog;
+    return requested ? { ...requested, catalog, overridden: !!override } : null;
+  }
+
+  /** The longest per-body overrides, each way, for shared kernel planning. */
+  trajectoryOverrideSpan(): readonly [number, number] | null {
+    if (this.trajectoryOverrides.size === 0) return null;
+    let past = 0;
+    let future = 0;
+    for (const requested of this.trajectoryOverrides.values()) {
+      past = Math.max(past, requested.past);
+      future = Math.max(future, requested.future);
+    }
+    return [past, future];
   }
 
   trajectoryDrawnExtents(name: string): { past: number; future: number } {
@@ -3365,6 +3384,7 @@ export class UniverseRenderer {
     const body = this.universe.getBody(name);
     if (!body) return;
     if (durations) {
+      if (!Number.isFinite(durations.past + durations.future)) return;
       const past = Math.max(0, durations.past);
       const future = Math.max(0, durations.future);
       if (!(past + future > 0)) return;
@@ -5465,7 +5485,7 @@ export class UniverseRenderer {
       else if (trajOpts.leadDuration == null) trajOpts.leadDuration = 0;
 
       const catalogFuture = trajOpts.leadDuration;
-      const catalogTotal = trajOpts.trailDuration;
+      const catalogTotal = trajOpts.trailDuration ?? 86400;
       const override = this.trajectoryOverrides?.get(body.name);
       if (override) {
         trajOpts.trailDuration = override.past + override.future;
@@ -5509,8 +5529,9 @@ export class UniverseRenderer {
       if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
       if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
       const tl = new TrajectoryLine(body, trajOpts);
-      if (catalogTotal != null) this.trajectoryCatalogDurations.set(tl, {
-        past: Math.max(0, catalogTotal - catalogFuture), future: catalogFuture,
+      this.trajectoryDefaults.set(body.name, {
+        durations: { past: Math.max(0, catalogTotal - catalogFuture), future: catalogFuture },
+        colors: tl.catalogColors,
       });
       tl.setTrajectoryColors(this.trajectoryColorOverrides.get(body.name) ?? {});
       if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
@@ -5607,9 +5628,19 @@ export class UniverseRenderer {
         );
       });
 
-      const usesSpice = arc.trajectory instanceof SpiceTrajectory;
-      const sampleConnected = (lo: number, hi: number) => !usesSpice || !this.streamedPositionWindows ||
-        this.streamedPositionWindows.some((w) => w.start <= lo && hi <= w.end);
+      const spiceArc = arc.trajectory instanceof SpiceTrajectory ? arc.trajectory : null;
+      const usesSpice = spiceArc !== null;
+      // Only direct inertial arcs can reuse samples across CK changes or
+      // draw at a current epoch where the arc has no sample.
+      const fixedInertial = (frame: string) =>
+        this.universe.frames.sameFrame(frame, 'J2000') || this.universe.frames.sameFrame(frame, WORLD_FRAME);
+      const drawAroundGaps = !!spiceArc && this.options.trajectoryCacheMargin != null && !plotFrame &&
+        !body.surfaceTrajectory && fixedInertial(sourceFrame) && fixedInertial(spiceArc.spiceFrame);
+      const sampleConnected = (lo: number, hi: number) => {
+        if (!spiceArc || !this.streamedPositionWindows) return true;
+        return this.streamedPositionWindows.some((w) => w.start <= lo && hi <= w.end) &&
+          (!drawAroundGaps || spiceArc.coverage.some((w) => w.start <= lo && hi <= w.end));
+      };
       const sampleAvailable = (t: number) => sampleConnected(t, t) &&
         (!body.surfaceTrajectory || this.universe.trajectoryPlacementAvailable(body, t, { frame: arcFrame, centerName: arcCenterBodyName }));
       const arcResolver: PositionResolver = (name, t) => !sampleAvailable(t)
@@ -5665,6 +5696,7 @@ export class UniverseRenderer {
         fixedResolver: arcResolver,
         sampleAvailable,
         sampleConnected,
+        drawAroundGaps,
         activeOnly: !!plotFrame && this.universe.frames.get(plotFrame.frame)?.kind === 'body-fixed',
         cacheResampleInterval: plotCfg.sampleInterval,
         fadeFraction: plotCfg?.fade ?? 1.0,
@@ -5677,22 +5709,20 @@ export class UniverseRenderer {
       });
       if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
       const catalogFuture = plotCfg.lead ?? 0;
-      this.trajectoryCatalogDurations.set(tl, { past: Math.max(0, trailDur - catalogFuture), future: catalogFuture });
+      const key = `${body.name}__arc${i}`;
+      this.trajectoryDefaults.set(key, {
+        durations: { past: Math.max(0, trailDur - catalogFuture), future: catalogFuture },
+        colors: tl.catalogColors,
+      });
       tl.setTrajectoryColors(this.trajectoryColorOverrides.get(body.name) ?? {});
       // Tag with arc center name so the update loop can position it correctly
       (tl as any)._arcCenterName = arcCenterName;
       tl.layers.set(OVERLAY_LAYER);
       tl.traverse(c => c.layers.set(OVERLAY_LAYER));
-      this.trajectoryLines.set(`${body.name}__arc${i}`, tl);
+      this.trajectoryLines.set(key, tl);
       this.scene.add(tl);
 
-      // Only direct inertial arcs can reuse samples across CK changes. A
-      // surface or historical frame can have dependencies outside the SPKs.
-      const fixedInertial = (frame: string) =>
-        this.universe.frames.sameFrame(frame, 'J2000') || this.universe.frames.sameFrame(frame, WORLD_FRAME);
-      const samples = arc.trajectory instanceof SpiceTrajectory && this.options.trajectoryCacheMargin != null && !plotFrame &&
-        !body.surfaceTrajectory && fixedInertial(sourceFrame) && fixedInertial(arc.trajectory.spiceFrame)
-        ? new Map<number, [number, number, number]>() : null;
+      const samples = drawAroundGaps ? new Map<number, [number, number, number]>() : null;
       if (samples) this.streamedArcSamples.set(tl, samples);
 
       // Build a per-arc TrajectoryCache. The single-trajectory path runs

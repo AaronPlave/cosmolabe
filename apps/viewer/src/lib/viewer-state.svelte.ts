@@ -146,6 +146,7 @@ export const vs = $state({
   /** A streamed catalog's kernel buffer (#440), for the timeline; null otherwise. */
   kernelBuffer: null as KernelBufferSource | null,
   kernelBufferRevision: 0,
+  kernelRequestedEt: null as number | null,
   /** Bumped when a streamed catalog's profile samples land (#440). */
   streamedProfileRevision: 0,
   /** Bumped when host-supplied mission state changes at any epoch. */
@@ -318,16 +319,18 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
 export interface KernelBufferSource {
   buffer(start: number, end: number): readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed' }[];
   attitudeGaps(start: number, end: number): readonly (readonly [number, number])[];
-  /** The time asked for, which the clock holds at the last ready time until it can be shown. */
-  readonly requestedEt: number;
-  readonly holding: boolean;
   /** Whether the playback pool can answer exactly at `et` (the clock may be shown there). */
   ready(et: number): boolean;
 }
 
 export function setKernelBuffer(source: KernelBufferSource | null) {
   vs.kernelBuffer = source;
+  vs.kernelRequestedEt = null;
   vs.kernelBufferRevision++;
+}
+
+export function setKernelRequestedEt(et: number | null) {
+  vs.kernelRequestedEt = et;
 }
 
 export function kernelBufferChanged() {
@@ -1040,8 +1043,15 @@ export function runTo(seconds: number) {
 
 export function scrubTo(fraction: number) {
   if (!_renderer) return;
+  const clock = _renderer.timeController;
   const newEt = vs.scrubMin + fraction * (vs.scrubMax - vs.scrubMin);
-  _renderer.timeController.setTime(newEt);
+  clock.setTime(newEt);
+  return clock.requestedEt;
+}
+
+export function cancelScrub(requestedEt: number | undefined) {
+  const clock = _renderer?.timeController;
+  if (clock?.holding && clock.requestedEt === requestedEt) clock.setTime(clock.et);
 }
 
 /** The narrowest timeline window, in seconds: commands and faults are read at second scale. */
