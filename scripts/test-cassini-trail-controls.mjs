@@ -128,6 +128,7 @@ async function verifyInspector(name, past, future, initialUnit, convertedFuture)
   await snapshot('narrow');
   console.log(`${name} inspector controls checked at ${normal}px and ${narrow}px.`);
   await page.setViewportSize({ width: 1280, height: 850 });
+  await page.waitForFunction((wide) => document.querySelector('[data-trajectory-section]')?.clientWidth >= wide, normal);
 }
 
 const waitForClock = (et) => page.waitForFunction((target) => {
@@ -282,7 +283,7 @@ try {
   await shot('cassini-gap-retained-runs');
   await page.unroute(gapSpk);
 
-  await button('Reset').click();
+  await button('Reset').press('Enter');
   await page.waitForFunction(() => window.renderer.trajectoryDurations('Cassini').past === 10 * 86400);
   assert.equal(await page.evaluate(() => window.renderer.trajectoryOverrideSpan()), null);
   assert.equal(await page.evaluate(() => window.renderer.trajectoryColors('Cassini').overridden), false);
@@ -290,7 +291,7 @@ try {
   assert.equal(await duration('future').inputValue(), '0');
   await editTrail({ ...requested, past: 100, future: 11 }, 'yr');
   await verifyInspector('Cassini', 100, 11, 'yr', 4017.75);
-  await button('Reset').click();
+  await button('Reset').press('Enter');
   assert.equal(await page.evaluate(() => window.renderer.trajectoryDurations('Cassini').past), 10 * day);
   assert.equal(await unit('past').inputValue(), 'yr');
   assert.equal(await page.evaluate(() => window.renderer.trajectoryColors('Cassini').overridden), false);
@@ -305,7 +306,7 @@ try {
   assert.equal(await color('Future').inputValue(), requested.futureColor);
   assert.ok(await page.evaluate(() => window.renderer.trajectoryDrawnExtents('Earth').future > 0));
   await verifyInspector('Earth', 30, 9, 'd', 216);
-  await button('Reset').click();
+  await button('Reset').press('Enter');
   assert.equal(await page.evaluate(() => window.renderer.trajectoryDurations('Earth').overridden), false);
   console.log('Nonstreamed Earth controls, geometry and Reset passed.');
 } finally {
