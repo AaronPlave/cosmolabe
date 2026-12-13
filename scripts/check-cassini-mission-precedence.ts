@@ -1,6 +1,7 @@
 /**
- * Does the full-mission Cassini manifest (#440) answer like NAIF's own per-year
- * meta-kernels?
+ * Check precedence within the reduced v1 prototype inventory (#440).
+ * Use check-cassini-archive-spks.py to compare positions with the original
+ * annual SPK inventory in native CSPICE.
  *
  * The manifest's order is the union of the archive's cas_YYYY_vNN.tm
  * meta-kernels at first appearance. That is only right if it keeps every

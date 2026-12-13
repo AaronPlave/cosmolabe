@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Measure a Cassini streaming candidate and v1 against original native CSPICE."""
+import argparse
+from collections import defaultdict
+import importlib.util
+import json
+from math import atan2, dist, hypot
+from pathlib import Path
+import random
+
+import spiceypy as spice
+from spiceypy.utils.exceptions import SpiceyError
+
+builder_spec = importlib.util.spec_from_file_location(
+    "cassini_builder", Path(__file__).with_name("build-cassini-archive-spks.py"))
+builder = importlib.util.module_from_spec(builder_spec)
+builder_spec.loader.exec_module(builder)
+
+# SPK geometry in inertial and body-fixed frames. Instrument pointing requires
+# comparing the selected CK solutions separately.
+QUERIES = [(str(body), "0", "J2000", "NONE") for body in (
+    *range(1, 11), 199, 299, 301, 399, 499, 599, 699, 799, 899, 999,
+    *range(601, 610), 610, 611, 612, 613, 614, 632, 634, 635, 649, 653, -82)]
+QUERIES += [(str(body), "-82", frame, correction) for body in (399, 599, 699, 601, 602, 606, 608)
+            for frame, correction in (("J2000", "NONE"), ("J2000", "CN+S"), ("IAU_SATURN", "LT+S"))]
+ENCOUNTERS = (
+    "1999-08-18T03:28:00", "2000-12-30T10:05:00", "2004-07-01T02:48:00",
+    "2005-07-14T19:55:00", "2007-09-10T14:16:00", "2015-10-28T15:22:00",
+    "2017-09-15T10:15:00",
+)
+GEOMETRY = builder.GEOMETRY
+TOLERANCE = (1e-8, 1e-11)  # km, km/s
+
+
+def state(query, et):
+    body, observer, frame, correction = query
+    try:
+        return spice.spkezr(body, et, frame, correction, observer)[0].tolist()
+    except SpiceyError as error:
+        return error.short
+
+
+def answer(loaded, paths, epochs):
+    # Native CSPICE appends newly furnished files at highest precedence.
+    # Keep the common prefix and re-furnish the changed suffix.
+    shared = 0
+    for previous, current in zip(loaded, paths):
+        if previous != current:
+            break
+        shared += 1
+    for path in reversed(loaded[shared:]):
+        spice.unload(str(path))
+    for path in paths[shared:]:
+        spice.furnsh(str(path))
+    loaded[:] = paths
+    return [(epoch, query, state(query, epoch)) for epoch in epochs for query in QUERIES]
+
+
+def stream_paths(manifest, manifest_path, data, et):
+    # Required SPK working set of planResidency. Skip CK and IK because these
+    # queries use inertial/body-fixed frames. Optional SPK residency is tested
+    # separately by the full candidate pool.
+    paths = []
+    for kernel in manifest["kernels"]:
+        if kernel["kind"].lower() not in GEOMETRY:
+            continue
+        if et is not None and kernel["residency"] == "temporal" and not any(
+                start <= et + 86400 and end >= et - 86400 for start, end in kernel["coverage"]):
+            continue
+        url = kernel["url"]
+        if "/data/" in url:
+            paths.append(data / url.rsplit("/data/", 1)[1])
+        else:
+            paths.append((manifest_path.parent / url).resolve())
+    return paths
+
+
+def compare(label, reference, actual, statistics, problems):
+    (epoch, query, expected), observed = reference, actual[2]
+    if isinstance(expected, str) or isinstance(observed, str):
+        if expected != observed:
+            problems[label]["coverage"] += 1
+            if label != "v1" and problems[label]["coverage"] <= 4:
+                print(label, epoch, query, expected, observed)
+        return
+    pos, vel = dist(expected[:3], observed[:3]), dist(expected[3:], observed[3:])
+    stats = statistics[label]
+    stats[0] = max(stats[0], pos)
+    stats[1] = max(stats[1], vel)
+    stats[2] += 1
+    if query[1] == "-82" and query[3] != "NONE":
+        old_range, new_range = hypot(*expected[:3]), hypot(*observed[:3])
+        if 0 < old_range <= 100_000 and new_range:
+            a = [value / old_range for value in expected[:3]]
+            b = [value / new_range for value in observed[:3]]
+            # Chord length is stable even for identical directions.
+            separation = 2 * atan2(dist(a, b), hypot(*(x + y for x, y in zip(a, b))))
+            stats[3] = max(stats[3], abs(old_range - new_range))
+            stats[4] = max(stats[4], separation)
+            stats[5] += 1
+    if pos > TOLERANCE[0] or vel > TOLERANCE[1]:
+        problems[label]["state"] += 1
+        if label != "v1" and problems[label]["state"] <= 8:
+            print(label, epoch, query, pos, vel)
+
+
+def main(args):
+    annual = dict(builder.annual_inventory(args.meta_kernels))
+    v1 = json.loads(args.v1.read_text())
+    candidate = json.loads(args.candidate.read_text())
+    lsk = next(path for item in annual.values() for path in item["paths"] if path.startswith("lsk/"))
+    spice.furnsh(str(args.data / lsk))
+    start = {year: spice.str2et(f"{year}-01-01T00:00:00") for year in range(1997, 2019)}
+    encounters = [spice.str2et(utc) for utc in ENCOUNTERS]
+    rng = random.Random(459)
+    statistics = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
+    problems = defaultdict(lambda: {"coverage": 0, "state": 0})
+    reference_by_epoch = {}
+    for year, item in annual.items():
+        lo, hi = start[year], start[year + 1]
+        epochs = {lo, lo + 1, hi - 1, *(rng.uniform(lo, hi) for _ in range(16))}
+        epochs.update(et + delta for et in encounters for delta in (-60, 0, 60) if lo <= et + delta < hi)
+        for kernel in candidate["kernels"]:
+            if kernel["kind"] != "SPK":
+                continue
+            for window in kernel["coverage"]:
+                epochs.update(et + dt for et in window for dt in (-1, 0, 1) if lo <= et + dt < hi)
+        spice.kclear()
+        paths = [args.data / path for path in item["paths"] if path.split("/")[0] in GEOMETRY]
+        for sample in answer([], paths, sorted(epochs)):
+            reference_by_epoch.setdefault(sample[0], []).append(sample)
+    epochs = sorted(reference_by_epoch)
+    labels = [
+        ("v1", v1, args.v1, epochs),
+        ("forward", candidate, args.candidate, epochs),
+        ("reverse", candidate, args.candidate, reversed(epochs)),
+        ("full-pool", candidate, args.candidate, epochs),
+    ]
+    for label, manifest, file, ordered in labels:
+        spice.kclear()
+        loaded = []
+        for epoch in ordered:
+            paths = stream_paths(manifest, file, args.data, None if label == "full-pool" else epoch)
+            for reference, actual in zip(reference_by_epoch[epoch], answer(loaded, paths, [epoch])):
+                compare(label, reference, actual, statistics, problems)
+        pos, vel, count, range_error, angle, rays = statistics[label]
+        print(f"{label}: {len(epochs)} epochs, {count} comparable states, "
+              f"max {pos:.9g} km / {vel:.9g} km/s, {problems[label]}, "
+              f"{rays} aberration-corrected close rays: max {range_error:.9g} km / {angle:.9g} rad", flush=True)
+    return any(any(problems[label].values()) for label in ("forward", "reverse", "full-pool"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--meta-kernels", type=Path, required=True)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--v1", type=Path, default=builder.CATALOGS / "cassini-mission.kernels.json")
+    raise SystemExit(main(parser.parse_args()))

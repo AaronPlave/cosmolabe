@@ -312,7 +312,13 @@ the slowest trail rebuild 102 ms. Software GL holds the frame rate near 8 fps, s
 frame times here measure stutters, not smoothness. Not measured: a real GPU,
 phones (#88).
 
-### Precedence against NAIF's per-year meta-kernels
+### Archive-faithful Cassini SPK candidate
+
+The [archive SPK validation](validation/cassini-archive-spks.md) describes the
+pinned annual reference, native extraction and working-set measurements for
+the candidate build.
+
+### Prototype v1 precedence check
 
 `scripts/check-cassini-mission-precedence.ts` asks whether the full-mission
 manifest answers like the archive's own `cas_YYYY_vNN.tm`.

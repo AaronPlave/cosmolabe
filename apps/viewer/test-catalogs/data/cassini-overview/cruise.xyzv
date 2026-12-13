@@ -1,6 +1,5 @@
-# Cassini full-mission OVERVIEW (cruise), precomputed for the streamed catalog (#440).
-# Sampled from CSPICE with NAIF's archived Cassini SPKs (cosp_1000) in manifest order: CASSINI relative to SUN,
-# J2000, no aberration correction; adaptive steps so Hermite interpolation is within 200 km of CSPICE.
+# Overview geometry for CASSINI relative to SUN, from CSPICE in manifest order.
+# J2000, no aberration correction; Hermite midpoint tolerance 200 km with a minimum time step.
 # Display only: the spacecraft's live state is always computed by CSPICE.
 # JD(TDB) x y z (km) vx vy vz (km/s)
 2450736.896576185 138191794.764 51481667.390 22319749.895 -5.332050 17.898953 8.581745
