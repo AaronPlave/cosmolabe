@@ -72,7 +72,7 @@ try {
   await page.keyboard.press('Escape');
   await page.getByLabel('Search observations in scene').fill('co-iss-n1467546410');
   const before = await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]);
-  await recordList().getByRole('button', { name: /co-iss-n1467546410/ }).click();
+  await recordList().getByRole('button', { name: /^co-iss-n1467546410 / }).click();
   assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]), before);
   await showFootprint();
   await footprint().uncheck();
@@ -287,7 +287,7 @@ try {
     await page.keyboard.press('Escape');
     await inScene().click();
     await page.getByLabel('Search observations in scene').fill(lunarProduct);
-    await recordList().getByRole('button', { name: new RegExp(lunarProduct) }).click();
+    await recordList().getByRole('button', { name: /^nac\.m101014528lc / }).click();
     await page.getByRole('button', { name: 'Body info', exact: true }).first().click();
     const inspector = page.getByRole('region', { name: 'Surface observation' });
     await inspector.getByText('2009-06-30 15:21:01.040 UTC', { exact: true }).waitFor();
