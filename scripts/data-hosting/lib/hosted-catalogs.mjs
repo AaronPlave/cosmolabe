@@ -10,6 +10,7 @@
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { publicDirCopyFilter } from './public-dir-filter.mjs';
+import { COVERAGE_FILE } from './streamed-kernels.mjs';
 import { joinUrl, remotePrefix } from './datasets.mjs';
 
 const MAX_JSON_BYTES = 10 * 1024 * 1024;
@@ -96,16 +97,45 @@ export async function buildHostedCatalogs({ dist, baseUrl, datasets, strict = tr
     Object.fromEntries(Object.entries(datasets).filter(([, ds]) => ds.localOnly)),
     join(dist, DIST_CATALOG_PREFIX),
   );
+  const streamed = Object.entries(datasets).filter(([, ds]) => ds.kind === 'streamed-kernels');
+  const devManifests = new Set(streamed.flatMap(([, ds]) => ds.devManifests ?? []));
   const excluded = [];
   const pending = []; // [abs, json, references]: written only once strictness has passed
   for await (const rel of jsonFiles(dist)) {
     if (rel === 'hosted-data.json') continue;
     const abs = join(dist, rel);
-    if (!keepLocalOnly(abs)) { excluded.push(abs); continue; }
+    const catalogPath = rel.startsWith(DIST_CATALOG_PREFIX) ? rel.slice(DIST_CATALOG_PREFIX.length) : null;
+    const stream = streamed.find(([, ds]) => ds.catalogs?.includes(catalogPath));
+    if (!keepLocalOnly(abs) || devManifests.has(catalogPath) || (stream && !stream[1].build)) {
+      excluded.push(abs);
+      continue;
+    }
     if ((await stat(abs)).size > MAX_JSON_BYTES) continue;
     let json;
     try { json = JSON.parse(await readFile(abs, 'utf8')); } catch { continue; }
     const r = rewriteCatalog(json, rel, datasets, baseUrl);
+    if (stream) {
+      const [id, ds] = stream;
+      if (!r.json.kernelStreaming?.manifest) throw new Error(`${rel}: missing kernelStreaming.manifest`);
+      r.json.kernelStreaming.manifest = joinUrl(baseUrl, remotePrefix(ds) + COVERAGE_FILE);
+      r.used.push(id);
+      r.changed++;
+    }
+    if ((catalogPath === 'index.json' || catalogPath === 'dev-index.json') && Array.isArray(r.json.catalogs)) {
+      const hidden = new Set(streamed.filter(([, ds]) => !ds.build).flatMap(([, ds]) => ds.catalogs ?? []));
+      r.json.catalogs = r.json.catalogs.filter((entry) => {
+        const keep = !hidden.has(resolveLocalPath(entry.catalog, rel));
+        if (!keep) r.changed++;
+        return keep;
+      });
+      if (catalogPath === 'index.json') {
+        for (const [, ds] of streamed) {
+          if (!ds.build || !ds.discovery || r.json.catalogs.some((entry) => entry.id === ds.discovery.id)) continue;
+          r.json.catalogs.push(ds.discovery);
+          r.changed++;
+        }
+      }
+    }
     r.unpublished.forEach((u) => unpublished.add(u));
     r.used.forEach((u) => used.add(u));
     if (r.changed) pending.push({ file: rel, abs, json: r.json, references: r.changed });

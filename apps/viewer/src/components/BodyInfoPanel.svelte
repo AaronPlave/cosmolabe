@@ -9,6 +9,7 @@
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
   import ObservationImagesSection from './ObservationImagesSection.svelte';
+  import TrajectorySection from './TrajectorySection.svelte';
 
   const observationCoverage = $derived.by(() => {
     void vs.frameTick;
@@ -451,6 +452,10 @@
         <span class="ui-readout {speAngle < 5 ? 'text-warning' : 'text-text-primary'}">{speAngle.toFixed(1)}&deg;</span>
       </div>
     {/if}
+
+    {#key vs.selectedBodyName}
+      <TrajectorySection bodyName={vs.selectedBodyName} />
+    {/key}
 
     <ImageryLayersSection />
     <ObservationImagesSection />

@@ -35,7 +35,8 @@ export interface CacheBuildRequest {
  * A kernel to furnish in the worker: a URL to fetch, or the bytes of one the
  * host already has (a file the user dropped, which has no URL).
  */
-export type KernelSource = string | { name: string; data: ArrayBuffer };
+export type KernelSource = string | { name: string; data: ArrayBuffer } |
+  { name: string; url: string; bytes?: number; sha256?: string };
 
 /**
  * Thrown into a caller whose search was cancelled or superseded.
@@ -84,6 +85,13 @@ export interface GeometrySearchOptions {
 export interface WorkerGeometrySearch {
   /** The provider to hand to `EventSearch`. */
   provider: GeometryFinderProvider;
+  /**
+   * Geometric J2000 states of `target` relative to `observer` (km, km/s), six
+   * numbers per epoch, NaN where the furnished kernels have no state.
+   */
+  states(target: string, observer: string, ets: readonly number[]): Promise<Float64Array>;
+  /** Row-major 6×6 SPICE frame transform at a specified acquisition epoch. */
+  stateTransform(from: string, to: string, et: number): Promise<number[]>;
   /**
    * Stops the search: every call still pending or yet to be made rejects with
    * {@link GeometrySearchCancelled}.
@@ -285,7 +293,7 @@ export class SpiceCacheWorker {
         this.worker.postMessage(
           typeof source === 'string'
             ? { type: 'loadKernel', id, url: source }
-            : { type: 'loadKernel', id, name: source.name, data: source.data },
+            : { type: 'loadKernel', id, ...source },
         );
       });
     }
@@ -352,7 +360,7 @@ export class SpiceCacheWorker {
       // progress callback there is nothing to ask for either, and the search
       // stays on CSPICE's simplified wrappers, exactly where it was before any
       // of this.
-      const reported = fn !== 'range' && fn !== 'altitude' && !!options?.onProgress;
+      const reported = fn.startsWith('gf') && !!options?.onProgress;
       if (reported) {
         this.geometryProgress.set(id, (p) => {
           progress = p;
@@ -380,6 +388,11 @@ export class SpiceCacheWorker {
       get cancelled() { return cancelled; },
       get progress() { return progress; },
       get busy() { return ids.size > 0; },
+
+      states: async (target: string, observer: string, ets: readonly number[]) =>
+        (await call('states', [target, observer, [...ets]])) as Float64Array,
+      stateTransform: async (from, to, et) =>
+        (await call('stateTransform', [from, to, et])) as number[],
 
       cancel: () => {
         if (cancelled) return;

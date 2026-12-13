@@ -14,6 +14,7 @@
     onScrubStart?: () => void;
     /** Called when drag ends */
     onScrubEnd?: () => void;
+    onScrubCancel?: () => void;
     /**
      * The timeline's ghost playhead, as a fraction of the zoomed range, or
      * null. Hover, like the wheel, is the dock's interaction surface's — the
@@ -50,6 +51,16 @@
     endLabel: string;
     /** Whether the scrubber is zoomed in */
     isZoomed?: boolean;
+    /**
+     * A streamed catalog's kernel buffer over the zoomed range (#440): spans
+     * by state and spans with no attitude data. Fractions of the zoomed range.
+     */
+    buffer?: {
+      ranges: readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed'; title: string }[];
+      attitudeGaps: readonly { start: number; end: number }[];
+    } | null;
+    /** The held seek, updated independently of the kernel buffer ranges. */
+    requestedFraction?: number | null;
     /** Viewport start/end as fractions of full range */
     viewportStart?: number;
     viewportEnd?: number;
@@ -95,10 +106,11 @@
   }
 
   let {
-    fraction, onScrub, onScrubStart, onScrubEnd,
+    fraction, onScrub, onScrubStart, onScrubEnd, onScrubCancel,
     onResetZoom, onSetZoom,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
+    buffer = null, requestedFraction = null,
     rangeLabel, trackHeight = 12, fitOptions = [], markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     onViewportPan, onViewportCenter,
@@ -111,7 +123,8 @@
   let pointerStartX = 0;
   let pointerMoved = false;
   let pendingMarkerSelect: (() => void) | undefined;
-  let markerPointerDown = false;
+  let markerPointerDown = $state(false);
+  let pointerId: number | null = null;
   let trackRect: DOMRect | null = null;
 
   /**
@@ -120,7 +133,9 @@
    */
   const MINIMAP_PX = $derived(Math.max(4, Math.min(6, Math.round(trackHeight * 0.27))));
 
-  let displayFraction = $derived(dragging ? dragFraction : fraction);
+  const scrubbing = $derived(dragging && !markerPointerDown);
+  const displayFraction = $derived(!buffer && scrubbing ? dragFraction : fraction);
+  const targetFraction = $derived(buffer && scrubbing ? dragFraction : requestedFraction);
 
   // ── Minimap: where the visible window sits in the whole mission ──
   //
@@ -150,7 +165,8 @@
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (!trackEl) return;
+    if (!trackEl || pointerId != null || e.button !== 0) return;
+    pointerId = e.pointerId;
     markerPointerDown = e.target instanceof Element && !!e.target.closest('.event-marker');
     if (!markerPointerDown) {
       pendingMarkerSelect = undefined;
@@ -169,7 +185,7 @@
   }
 
   function onPointerMove(e: PointerEvent) {
-    if (!dragging || !trackRect) return;
+    if (pointerId !== e.pointerId || !trackRect) return;
     const dx = e.clientX - lastClientX;
     if (Math.abs(e.clientX - pointerStartX) > 3) pointerMoved = true;
     if (markerPointerDown && pointerMoved) {
@@ -189,14 +205,23 @@
   }
 
   function onPointerUp(e: PointerEvent) {
-    if (!dragging) return;
-    trackEl?.releasePointerCapture(e.pointerId);
+    if (pointerId !== e.pointerId) return;
+    pointerId = null;
     dragging = false;
     if (!markerPointerDown) onScrubEnd?.();
     const select = pendingMarkerSelect;
     pendingMarkerSelect = undefined;
     markerPointerDown = false;
     if (!pointerMoved) select?.();
+  }
+
+  function onPointerCancel(e: PointerEvent) {
+    if (pointerId !== e.pointerId) return;
+    pointerId = null;
+    dragging = false;
+    if (!markerPointerDown) onScrubCancel?.();
+    pendingMarkerSelect = undefined;
+    markerPointerDown = false;
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -250,7 +275,29 @@
         onpointerdown={onPointerDown}
         onpointermove={onPointerMove}
         onpointerup={onPointerUp}
+        onpointercancel={onPointerCancel}
+        onlostpointercapture={onPointerCancel}
       >
+        {#if buffer}
+          <!-- Kernel buffer: solid where the time can be shown at once, striped
+               where it is downloading, empty where nothing is loaded, red where
+               it failed; amber ticks where no attitude kernel has data. -->
+          <div class="kbuffer" aria-label="Position kernel buffer">
+            {#each buffer.ranges as r}
+              {#if r.end > 0 && r.start < 1}
+                <div class="kbuffer-span {r.state}" title={r.title} style="left: {Math.max(0, r.start) * 100}%; width: {(Math.min(1, r.end) - Math.max(0, r.start)) * 100}%"></div>
+              {/if}
+            {/each}
+            {#each buffer.attitudeGaps as g}
+              {#if g.end > 0 && g.start < 1}
+                <div class="kbuffer-gap" style="left: {Math.max(0, g.start) * 100}%; width: max(1px, {(Math.min(1, g.end) - Math.max(0, g.start)) * 100}%)"></div>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+        {#if targetFraction != null && inWindow(targetFraction)}
+          <div class="requested-playhead" style="left: {targetFraction * 100}%" title={scrubbing ? 'Scrub preview' : 'Requested time'}></div>
+        {/if}
         <div class="marks">
           {#each markers as marker}
             {@const lifted = marker.selected || marker.preview || marker.previewed}
@@ -350,6 +397,49 @@
     flex-direction: column;
     gap: 0;
     min-width: 0;
+  }
+
+  /* ── Kernel buffer (streamed catalogs) ── */
+  .kbuffer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 6px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .kbuffer-span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+  .kbuffer-span { pointer-events: auto; }
+  .kbuffer-span:not(.absent) { min-width: 3px; z-index: 1; }
+  .kbuffer-span.ready {
+    background: rgba(170, 190, 255, 0.85);
+  }
+  .kbuffer-span.loading {
+    background: repeating-linear-gradient(90deg, rgba(170, 190, 255, 0.55) 0 3px, transparent 3px 6px);
+  }
+  .kbuffer-span.failed {
+    background: rgba(255, 110, 110, 0.75);
+  }
+  .kbuffer-gap {
+    position: absolute;
+    top: 6px;
+    height: 2px;
+    background: rgba(255, 190, 90, 0.7);
+  }
+  .requested-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 2px dashed rgba(170, 190, 255, 0.9);
+    pointer-events: none;
+    z-index: 3;
+    transform: translateX(-1px);
   }
 
   /* ── Main track ── */

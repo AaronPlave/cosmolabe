@@ -516,9 +516,14 @@ describe('hosted catalog rewriting', () => {
 });
 
 describe('the checked-in catalogs and datasets manifest', () => {
-  it('every dataset localDir sits under the catalog root at its catalogPrefix', () => {
+  it('keeps ordinary datasets under their catalog prefixes and streamed staging directories outside the bundle', () => {
     for (const [id, ds] of Object.entries(loadDatasets().datasets)) {
-      expect(ds.localDir, id).toBe(`${CATALOG_ROOT}/${ds.catalogPrefix.replace(/\/$/, '')}`);
+      if (ds.kind === 'streamed-kernels') {
+        // These products are staging directories, kept outside the Pages copy root.
+        expect(ds.localDir.startsWith(`${CATALOG_ROOT}/`), id).toBe(false);
+      } else {
+        expect(ds.localDir, id).toBe(`${CATALOG_ROOT}/${ds.catalogPrefix.replace(/\/$/, '')}`);
+      }
       expect(ds.kind).toBe(id.split('/')[0]);
       expect(ds.name).toBe(id.split('/')[1]);
     }

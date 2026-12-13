@@ -23,7 +23,7 @@ Activities are versioned metadata, independent of bodies, trajectory samples, li
 
 `enabled: false` retains records for discovery but disables selection, seeking and previous/next participation.
 
-Set `showInSummary: false` to omit the mark from the collapsed timeline overview. Every activity kind, including phases, appears in the overview by default. The picker, previous/next navigation, expanded lanes and host API all use the full activity list.
+The collapsed timeline shows activity marks on the transport track. Select a mark to inspect the activity and jump to its epoch. Set `showInSummary: false` to omit an activity from the collapsed marks and picker. Streamed catalogs use the collapsed space for the transport, marks and kernel buffer. Cassini uses this setting on its mission phases to leave room for encounter marks. Expand the timeline for the full activity lanes, picker and previous/next navigation. The host API also uses the full activity list.
 
 An optional `target` names the scene object to highlight alongside the vehicle on selection. Use the scene object's exact name. Object references remain metadata and their order has no effect on selection.
 

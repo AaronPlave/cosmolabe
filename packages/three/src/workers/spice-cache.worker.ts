@@ -50,9 +50,9 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'stateTransform';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'stateTransform'];
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -115,6 +115,25 @@ function runGeometryCall(
       const [target, abcorr, observer, et] = args as [string, string, string, number];
       return spiceAltitude(s, target, abcorr, observer, et);
     }
+    case 'stateTransform':
+      return s.sxform(...(args as Parameters<HeritageSpice['sxform']>));
+    case 'states': {
+      // Geometric J2000 states of target relative to observer, one per epoch;
+      // NaN where SPICE has no state (a true gap in what is furnished).
+      const [target, observer, ets] = args as [string, string, number[]];
+      const out = new Float64Array(ets.length * 6).fill(NaN);
+      for (let i = 0; i < ets.length; i++) {
+        try {
+          const st = s.spkezr(target, ets[i], 'J2000', 'NONE', observer).state;
+          for (let j = 0; j < 6; j++) out[i * 6 + j] = st[j];
+        } catch (err) {
+          // Missing ephemeris is a gap in an otherwise valid loaded scope.
+          // Unexpected errors fail the batch so profiles can offer a retry.
+          if (!(err instanceof Error && 'shortMessage' in err && err.shortMessage === 'SPICE(SPKINSUFFDATA)')) throw err;
+        }
+      }
+      return out;
+    }
   }
 }
 
@@ -140,8 +159,8 @@ self.onmessage = async (event: MessageEvent) => {
       // dropped into the viewer has no URL to fetch, and the worker's SPICE
       // has to end up with the same kernels the main thread's has or its
       // searches answer a different question.
-      const { id, url, data, name } = msg as {
-        id: string; url?: string; data?: ArrayBuffer; name?: string;
+      const { id, url, data, name, bytes, sha256 } = msg as {
+        id: string; url?: string; data?: ArrayBuffer; name?: string; bytes?: number; sha256?: string;
       };
       try {
         if (!spice) throw new Error('SPICE not initialized');
@@ -156,7 +175,7 @@ self.onmessage = async (event: MessageEvent) => {
         }
 
         // Auto-detect gzip by magic bytes and decompress
-        const header = new Uint8Array(buffer, 0, 2);
+        const header = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
         if (header[0] === 0x1f && header[1] === 0x8b) {
           buffer = await decompressGzip(buffer);
         }
@@ -168,6 +187,14 @@ self.onmessage = async (event: MessageEvent) => {
         // with a name (a file the user dropped) keep it -- there is no URL, and
         // the host furnished it under that name too.
         const filename = name !== undefined ? name.replace(/\.gz$/i, '') : kernelNameFromUrl(url!);
+        if (bytes && buffer.byteLength !== bytes) {
+          throw new Error(`${filename}: got ${buffer.byteLength} bytes, manifest says ${bytes}`);
+        }
+        if (sha256 && globalThis.crypto?.subtle) {
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
+          const hex = Array.from(digest, (n) => n.toString(16).padStart(2, '0')).join('');
+          if (hex !== sha256) throw new Error(`${filename}: SHA-256 does not match the manifest`);
+        }
         await spice.furnish({
           type: 'buffer',
           data: buffer,

@@ -216,6 +216,7 @@ export interface LeadFrame {
   head: { t: number; x: number; y: number; z: number } | null;
   /** Coverage the lead must stay inside. */
   coverage: LeadSpan;
+  duration?: number;
   /** Current trail color (base or hover-emphasised). */
   color: THREE.Color;
   /** The owning line's time-ranged color overrides. */
@@ -237,6 +238,15 @@ interface SampledWindow extends LeadSpan {
 const SAMPLE_SLACK = 0.1;
 /** A second at most, so an exact window boundary never misses by rounding. */
 const EPS = 1e-3;
+const PERSISTENT_OPACITY = 0.72;
+const CONTEXT_OPACITY = 0.22;
+
+function vertexFade(t: number, window: LeadWindow, targets: readonly LeadSpan[], et: number, duration: number): number {
+  if (duration > 0 && t <= et + duration) {
+    return targets.some(({ start, end }) => t >= start && t <= end) ? 1 : 1 - 0.1 * (t - et) / duration;
+  }
+  return leadFade(t, window, targets);
+}
 
 export class TrajectoryLead {
   readonly object: THREE.LineSegments;
@@ -259,9 +269,9 @@ export class TrajectoryLead {
   private readonly material: THREE.LineBasicMaterial;
   private baseOpacity: number;
 
-  constructor(policy: LeadPolicy, opacity: number) {
+  constructor(policy: LeadPolicy, opacity: number, persistent = false) {
     this.policy = { ...policy };
-    this.baseOpacity = opacity;
+    this.baseOpacity = opacity * (persistent ? PERSISTENT_OPACITY : CONTEXT_OPACITY);
     this.positions = new Float32Array(0);
     this.colors = new Float32Array(0);
     this.times = new Float64Array(0);
@@ -269,7 +279,7 @@ export class TrajectoryLead {
     this.material = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity,
+      opacity: this.baseOpacity,
       depthWrite: false,
       // Same blending as the trail, so the two read as one path whose future
       // half changes treatment, not hue.
@@ -348,13 +358,13 @@ export class TrajectoryLead {
    * an annotation on the future path can match it the way trail annotations
    * match the trail's fade.
    */
-  alphaAt(t: number): number {
+  alphaAt(t: number, et: number, duration: number): number {
     if (!this.object.visible) return 0;
     const w = this.windows.find((win) => t >= win.start - EPS && t <= win.end + EPS);
     if (!w) return 0;
     const targets: LeadSpan[] = [];
     for (const r of this.requests.values()) if (r.target) targets.push(r.target);
-    return leadFade(t, w, targets);
+    return vertexFade(t, w, targets, et, duration);
   }
 
   drawnLead(): DrawnLead {
@@ -451,7 +461,7 @@ export class TrajectoryLead {
         w.kind === "continuous" && frame.head && Math.abs(frame.head.t - w.start) <= EPS
           ? frame.head
           : null;
-      if (head) emit(head.t, head.x, head.y, head.z);
+      if (head && Number.isFinite(interpolate(src, head.t)[0])) emit(head.t, head.x, head.y, head.z);
       else {
         const p = interpolate(src, w.start);
         emit(w.start, p[0], p[1], p[2]);
@@ -514,7 +524,9 @@ export class TrajectoryLead {
         break;
       }
     }
-    const f = leadFade(t, w, targets);
+    const duration = frame.duration ?? 0;
+    const contextScale = duration > 0 && t > frame.et + duration ? CONTEXT_OPACITY / PERSISTENT_OPACITY : 1;
+    const f = vertexFade(t, w, targets, frame.et, duration) * contextScale;
     this.colors[i * 3] = c.r * f;
     this.colors[i * 3 + 1] = c.g * f;
     this.colors[i * 3 + 2] = c.b * f;
@@ -619,9 +631,12 @@ export class TrajectoryLead {
     const cache = frame.cache;
     if (cache && cache.count > 0) {
       const [lo, hi] = cache.getWindowIndices(start, end);
-      if (hi - lo >= 2) {
-        // Cache points inside the window, with exact endpoints.
-        if (cache.times[lo] > start) push(start, frame.resolve(start));
+      if (start <= cache.times[cache.count - 1] && end >= cache.times[0]) {
+        // Exact endpoints are safe only inside a sampled, connected segment.
+        // Outside it, interpolation must stop at the last sampled vertex.
+        if (lo < hi && cache.times[lo] > start && lo > 0 && cache.connects(lo)) {
+          push(start, frame.resolve(start));
+        }
         for (let i = lo; i < hi; i++) {
           push(cache.times[i], [
             cache.positions[i * 3],
@@ -629,7 +644,13 @@ export class TrajectoryLead {
             cache.positions[i * 3 + 2],
           ], i > 0 && !cache.connects(i));
         }
-        if (cache.times[hi - 1] < end) push(end, frame.resolve(end));
+        if (lo < hi && cache.times[hi - 1] < end && hi < cache.count && cache.connects(hi)) {
+          push(end, frame.resolve(end));
+        }
+        if (lo === hi && lo > 0 && lo < cache.count && cache.connects(lo)) {
+          push(start, frame.resolve(start));
+          push(end, frame.resolve(end));
+        }
         return { start, end, times, xyz };
       }
     }

@@ -1,0 +1,91 @@
+{
+  "catalog": "cassini-soi.json",
+  "policy": {
+    "padSeconds": 86400,
+    "prefetchWallSeconds": 30,
+    "minPrefetchSeconds": 172800,
+    "retainFactor": 2,
+    "temporalByteBudget": 100663296
+  },
+  "eager": {
+    "transfer": 99167167,
+    "decoded": 187585199,
+    "temporalDecoded": 154288128,
+    "baselineDecoded": 33297071,
+    "furnishMs": 172.2
+  },
+  "results": [
+    {
+      "scenario": "cold open at defaultTime, paused",
+      "frames": 1,
+      "transferMB": 56.8,
+      "firstReadyTransferMB": 56.8,
+      "peakResidentMB": 86.4,
+      "fetches": 14,
+      "refetches": 0,
+      "commits": 5,
+      "worstCommitMs": 33.7,
+      "waitedFrames": 1
+    },
+    {
+      "scenario": "play whole tour forward, 1 day/s",
+      "frames": 48001,
+      "transferMB": 99.2,
+      "firstReadyTransferMB": 47.7,
+      "peakResidentMB": 99.2,
+      "fetches": 31,
+      "refetches": 0,
+      "commits": 38,
+      "worstCommitMs": 45.4,
+      "waitedFrames": 1
+    },
+    {
+      "scenario": "play whole tour forward, 10 days/s",
+      "frames": 4801,
+      "transferMB": 100.5,
+      "firstReadyTransferMB": 47.7,
+      "peakResidentMB": 133.8,
+      "fetches": 32,
+      "refetches": 1,
+      "commits": 24,
+      "worstCommitMs": 53.1,
+      "waitedFrames": 1
+    },
+    {
+      "scenario": "play whole tour in reverse, 1 day/s",
+      "frames": 48001,
+      "transferMB": 99.2,
+      "firstReadyTransferMB": 39.7,
+      "peakResidentMB": 99.2,
+      "fetches": 31,
+      "refetches": 0,
+      "commits": 41,
+      "worstCommitMs": 56.3,
+      "waitedFrames": 1
+    },
+    {
+      "scenario": "100 random distant seeks, paused",
+      "frames": 100,
+      "transferMB": 441,
+      "firstReadyTransferMB": 47.7,
+      "peakResidentMB": 86.4,
+      "fetches": 65,
+      "refetches": 37,
+      "commits": 93,
+      "worstCommitMs": 36.6,
+      "waitedFrames": 44
+    },
+    {
+      "scenario": "40 crossings of one SPK seam (±3 d)",
+      "frames": 40,
+      "transferMB": 49.7,
+      "firstReadyTransferMB": 47.7,
+      "peakResidentMB": 76.3,
+      "fetches": 13,
+      "refetches": 0,
+      "commits": 5,
+      "worstCommitMs": 33.4,
+      "waitedFrames": 2
+    }
+  ]
+}

@@ -509,7 +509,7 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
       frames.unload(filename);
     },
     clear() {
-      for (const k of [...frames.kernels().kernels]) frames.unload(k.name);
+      for (const n of frames.furnishedNames()) frames.unload(n);
     },
     totalLoaded() {
       return bindings.ktotal('ALL');
@@ -679,9 +679,9 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
 
     spkcov(idcode) {
       const raw: [number, number][] = [];
-      for (const k of frames.kernels().kernels) {
-        if (!/\.bsp$/i.test(k.name)) continue;
-        raw.push(...bindings.spkCoverage(k.name, idcode));
+      for (const name of frames.furnishedNames()) {
+        if (!/\.bsp$/i.test(name)) continue;
+        raw.push(...bindings.spkCoverage(name, idcode));
       }
       return mergeWindows(raw);
     },

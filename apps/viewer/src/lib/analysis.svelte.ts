@@ -31,7 +31,7 @@ export const analysis = $state({
   items: [] as ConfiguredAnalysisItem[],
   quantities: [] as AnalysisQuantity[],
   eventResults: {} as Record<string, GeometryEvent[]>,
-  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number; kernelCount: number; query: EventQuery; contextFrame: string; complete: boolean }>,
+  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number | null; query: EventQuery; contextFrame: string; complete: boolean }>,
   /** Catalog activity intervals, independent of computed event searches and
    * their optional 3D explanatory overlays. */
   catalogActivities: [] as GeometryEvent[],
@@ -46,10 +46,15 @@ function queryContext(): AnalysisContext {
   return { bodies: analysis.bodies, reference: analysis.reference,
     window: { start: vs.scrubBaseMin, end: vs.scrubBaseMax }, currentTime: 0, quantities: [], eventResults: [] };
 }
+/** A streamed SPICE result belongs to its scene's immutable source inventory. */
+export function eventKernelRevision(kind: string): number | null {
+  return vs.kernelBuffer && kind !== 'trajectory-extremum' ? null : vs.kernelRevision;
+}
+
 export function currentEventResultRun(id: string) {
   const run = analysis.eventResultRuns[id], item = configuredItem(id);
   return run && item?.type === 'event-query' && run.complete && run.scene === sceneId()
-    && run.kernels === vs.kernelRevision && run.kernelCount === vs.kernelCount
+    && run.kernels === eventKernelRevision(run.query.kind)
     && (analysis.eventResults[id] ?? []).every(event => !event.trajectoryAnalysis || analysisResultGuards.get(`${id}/${event.id}`)?.())
     && run.contextFrame === analysis.reference.frame
     && eventQuerySignature(run.query) === eventQuerySignature(resolveEventQuery(item, queryContext())) ? run : null;
@@ -239,7 +244,7 @@ export function setEventResults(id: string, events: readonly GeometryEvent[], co
   analysis.eventResults[id] = [...events];
   const item = configuredItem(id);
   if (item?.type === 'event-query') analysis.eventResultRuns[id] = {
-    revision: ++resultSequence, scene: sceneId(), kernels: vs.kernelRevision, kernelCount: vs.kernelCount,
+    revision: ++resultSequence, scene: sceneId(), kernels: eventKernelRevision(item.query.kind),
     query: JSON.parse(JSON.stringify(resolveEventQuery(item, queryContext()))),
     contextFrame: analysis.reference.frame ?? 'J2000', complete,
   };

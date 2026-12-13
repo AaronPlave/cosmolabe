@@ -2,8 +2,11 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
-import { createReadStream, readFileSync, existsSync, cpSync, readdirSync, statSync, mkdirSync } from 'fs';
-import { gunzipSync } from 'zlib';
+import { createReadStream, readFileSync, existsSync, cpSync, readdirSync, statSync, mkdirSync, writeFileSync, renameSync } from 'fs';
+import { gunzipSync, gzipSync } from 'zlib';
+import { createHash } from 'crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Stats } from 'node:fs';
 import { loadDatasets, remotePrefix } from '../../scripts/data-hosting/lib/datasets.mjs';
 import { createDevCatalogResolver } from '../../scripts/data-hosting/lib/dev-catalogs.mjs';
 import { createDevAssetFallback } from '../../scripts/data-hosting/lib/dev-assets.mjs';
@@ -51,6 +54,146 @@ const fusedTerrainPlugin = {
       } catch (err: any) {
         res.statusCode = 500;
         res.end(`Failed to serve terrain tile: ${err?.message ?? err}`);
+      }
+    });
+  },
+};
+
+/** Revalidate local kernel files on a normal reload without resending their bodies. */
+function sendKernelFile(req: IncomingMessage, res: ServerResponse, file: string, stat: Stats, type: string, cache: string): void {
+  const tag = `W/"${stat.size}-${stat.mtimeMs}-${stat.ctimeMs}"`;
+  res.setHeader('ETag', tag);
+  res.setHeader('Cache-Control', cache);
+  const validators = req.headers['if-none-match']?.split(',').map((value) => value.trim());
+  if ((req.method === 'GET' || req.method === 'HEAD') && (validators?.includes(tag) || validators?.includes('*'))) {
+    res.statusCode = 304;
+    res.end();
+    return;
+  }
+  res.setHeader('Content-Type', type);
+  res.setHeader('Content-Length', String(stat.size));
+  if (req.method === 'HEAD') res.end();
+  else createReadStream(file).pipe(res);
+}
+
+// NAIF's archive sends no CORS headers, so a streamed catalog (#440) fetches
+// archive kernels same-origin through here. Files are kept on disk under
+// .naif-cache/ (gitignored): a kernel is downloaded from NAIF once per machine,
+// then served locally. Only /pub/naif/ is proxied.
+const NAIF_ORIGIN = 'https://naif.jpl.nasa.gov';
+const NAIF_CACHE_DIR = path.resolve(__dirname, '.naif-cache');
+const NAIF_PREPARED_DIR = path.resolve(__dirname, '.naif-prepared');
+const naifProxyPlugin = {
+  name: 'naif-kernel-proxy',
+  configureServer(server: any) {
+    const route = `${server.config.base}naif/`.replace(/\\/g, '/');
+    const inflight = new Map<string, Promise<string>>();
+    const download = (rel: string): Promise<string> => {
+      const dest = path.join(NAIF_CACHE_DIR, rel);
+      if (existsSync(dest)) return Promise.resolve(dest);
+      let p = inflight.get(rel);
+      if (!p) {
+        p = (async () => {
+          const t0 = Date.now();
+          const res = await fetch(`${NAIF_ORIGIN}/${rel}`);
+          if (!res.ok) throw Object.assign(new Error(`NAIF ${res.status} for ${rel}`), { status: res.status });
+          const bytes = Buffer.from(await res.arrayBuffer());
+          mkdirSync(path.dirname(dest), { recursive: true });
+          const tmp = `${dest}.part${process.pid}`;
+          writeFileSync(tmp, bytes);
+          renameSync(tmp, dest);
+          server.config.logger.info(`[naif] ${rel} ${(bytes.length / 1e6).toFixed(1)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+          return dest;
+        })().finally(() => inflight.delete(rel));
+        inflight.set(rel, p);
+      }
+      return p;
+    };
+    server.middlewares.use(async (req: any, res: any, next: any) => {
+      if (!req.url) return next();
+      const pathname = new URL(req.url, 'http://localhost').pathname;
+      if (!pathname.startsWith(route)) return next();
+      const rel = path.posix.normalize(pathname.slice(route.length));
+      if (!rel.startsWith('pub/naif/') || rel.includes('..')) {
+        res.statusCode = 403;
+        res.end('Only /pub/naif/ is proxied');
+        return;
+      }
+      try {
+        const file = await download(rel);
+        sendKernelFile(req, res, file, statSync(file), 'application/octet-stream', 'public, max-age=31536000, immutable');
+      } catch (err: any) {
+        res.statusCode = err?.status === 404 ? 404 : 502;
+        res.end(String(err?.message ?? err));
+      }
+    });
+
+    // Prepared kernels (scripts/prepare-cassini-mission-kernels.mjs): each file
+    // gzipped on its own, big CKs split into whole-segment chunks, served as
+    // raw .gz bytes (no Content-Encoding; the viewer gunzips and checks the
+    // decoded length and sha256 against the manifest). A file missing from
+    // .naif-prepared/ is made on first request from its archive original,
+    // which comes through the same NAIF cache as /naif/.
+    const preparedRoute = `${server.config.base}naif-prepared/`.replace(/\\/g, '/');
+    const preparing = new Map<string, Promise<string>>();
+    let preparedManifest: any = null;
+    const prepare = (rel: string): Promise<string> => {
+      const dest = path.join(NAIF_PREPARED_DIR, rel);
+      if (existsSync(dest)) return Promise.resolve(dest);
+      let p = preparing.get(rel);
+      if (!p) {
+        p = (async () => {
+          preparedManifest ??= JSON.parse(readFileSync(path.resolve(__dirname, 'test-catalogs/cassini-mission.prepared.kernels.json'), 'utf8'));
+          const entry = preparedManifest.kernels.find((k: any) => k.url === `../naif-prepared/${rel}`);
+          if (!entry) throw Object.assign(new Error(`${rel} is not in the prepared manifest`), { status: 404 });
+          const originalName: string = entry.preparedFrom ?? entry.name;
+          const original = JSON.parse(readFileSync(path.resolve(__dirname, 'test-catalogs/cassini-mission.kernels.json'), 'utf8'))
+            .kernels.find((k: any) => k.name === originalName);
+          if (!original?.url?.startsWith('../naif/')) throw new Error(`${rel}: no archive original`);
+          const t0 = Date.now();
+          const source = readFileSync(await download(original.url.slice('../naif/'.length)));
+          let bytes: Buffer = source;
+          if (entry.preparedFrom) {
+            const lib = await import('../../scripts/prepare-cassini-mission-kernels.mjs');
+            const chunkBytes = Number(/chunk<=(\d+)/.exec(preparedManifest.prepared?.settings ?? '')?.[1]);
+            const index = Number(/\.p(\d+)\.[^.]+$/.exec(entry.name)?.[1]) - 1;
+            const daf = lib.readDaf(source);
+            const group = lib.groupSegments(daf, chunkBytes)[index];
+            if (!group) throw new Error(`${rel}: no segment group ${index + 1} in ${originalName}`);
+            bytes = lib.writeDafSubset(daf, group, entry.name);
+          }
+          const hash = createHash('sha256').update(bytes).digest('hex');
+          if (bytes.length !== entry.bytes || (entry.sha256 && hash !== entry.sha256)) {
+            throw new Error(`${rel}: prepared bytes do not match the manifest (${bytes.length} B, sha256 ${hash.slice(0, 12)})`);
+          }
+          const gz = gzipSync(bytes, { level: 6 });
+          mkdirSync(path.dirname(dest), { recursive: true });
+          const tmp = `${dest}.part${process.pid}`;
+          writeFileSync(tmp, gz);
+          renameSync(tmp, dest);
+          server.config.logger.info(`[naif-prepared] ${rel} ${(gz.length / 1e6).toFixed(1)} MB gz in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+          return dest;
+        })().finally(() => preparing.delete(rel));
+        preparing.set(rel, p);
+      }
+      return p;
+    };
+    server.middlewares.use(async (req: any, res: any, next: any) => {
+      if (!req.url) return next();
+      const pathname = new URL(req.url, 'http://localhost').pathname;
+      if (!pathname.startsWith(preparedRoute)) return next();
+      const rel = path.posix.normalize(decodeURIComponent(pathname.slice(preparedRoute.length)));
+      if (rel.includes('..') || !rel.endsWith('.gz')) {
+        res.statusCode = 403;
+        res.end('Only prepared .gz kernels are served here');
+        return;
+      }
+      try {
+        const file = await prepare(rel);
+        sendKernelFile(req, res, file, statSync(file), 'application/gzip', 'public, max-age=31536000, immutable');
+      } catch (err: any) {
+        res.statusCode = err?.status === 404 ? 404 : 502;
+        res.end(String(err?.message ?? err));
       }
     });
   },
@@ -152,7 +295,12 @@ const testCatalogsPlugin = {
         }
         return;
       }
-      res.setHeader('Content-Type', contentTypes[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream');
+      const contentType = contentTypes[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+      if (relative.startsWith('kernels/')) {
+        sendKernelFile(req, res, filePath, stat, contentType, 'no-cache');
+        return;
+      }
+      res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', String(stat.size));
       res.setHeader('Cache-Control', 'no-cache');
       if (req.method === 'HEAD') {
@@ -200,6 +348,7 @@ export default defineConfig({
     svelte(),
     tailwindcss(),
     fusedTerrainPlugin,
+    naifProxyPlugin,
     testCatalogsPlugin,
     ...(bundleTestCatalogs ? [bundleTestCatalogsPlugin] : []),
   ],
@@ -225,6 +374,9 @@ export default defineConfig({
       // and stalls the dev server. The tiles are static; HMR isn't useful for
       // them. Same goes for the multi-GB source GeoTIFFs in scripts/.
       ignored: [
+        // Archive kernels cached by naifProxyPlugin.
+        '**/.naif-cache/**',
+        '**/.naif-prepared/**',
         // The embeddable build's output (npm run build:embed) is not app source.
         '**/dist-embed/**',
         '**/test-catalogs/data/mars-terrain-fused/**',
