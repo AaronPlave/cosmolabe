@@ -1,13 +1,13 @@
-import { observationProjectionId } from '@cosmolabe/core';
+import { bodyFixedToLonLat, observationProjectionId, surfacePointTarget } from '@cosmolabe/core';
 import type { ScriptObservationRecord, ScriptObservationRef, ViewerControl } from '@cosmolabe/control';
 import type { ObservationSelection, TimeInterval } from '@cosmolabe/three';
 import { resolvePluginTracks } from './plugin-tracks';
 import {
-  vs, etToUtcString, flyToBody, goToCoordinates, getRenderer, getSceneUniverse, inspectObservationInterval, sceneId, selectBody, setObservationDisplay,
+  vs, etToUtcString, flyToBody, goToCoordinates, getRenderer, getSceneUniverse, inspectObservationInterval, navigateToSurfaceTarget, sceneId, selectBody, setObservationDisplay,
 } from './viewer-state.svelte';
 import { getSpice } from './loader';
 import { openTool } from './shell.svelte';
-import { archiveReplay } from './observation-archives';
+import { archiveReplay, footprintFocus } from './observation-archives';
 
 export interface LoadedObservation {
   record: ScriptObservationRecord;
@@ -53,8 +53,7 @@ export function loadedObservations(): readonly LoadedObservation[] {
           const record = renderer.getObservation(component.name);
           const exposure = component.exposure && record?.groups[component.exposure.groupIndex];
           const coverage = record?.coverage;
-          const canFlyToFootprint = coverage?.kind === 'footprint' && !!coverage.focus &&
-            (!coverage.frame || coverage.frame === renderer.getBodyMesh(component.target)?.bodyFixedFrame);
+          const canFlyToFootprint = !!suppliedFocus(renderer, component);
           return { target: component.target, coverage: coverage?.kind ?? 'unavailable', canFlyToFootprint,
             projectionId: exposure?.image && exposure.recordId ? observationProjectionId(component.name, exposure.recordId) : null };
         }),
@@ -114,6 +113,41 @@ function seekObservation(item: ObservationEntry, openInspector = false, et = ite
   return true;
 }
 
+function suppliedFocus(renderer: ObservationEntry['renderer'], selection: ObservationSelection) {
+  const coverage = renderer.getObservation(selection.name)?.coverage;
+  const body = renderer.getBodyMesh(selection.target);
+  if (!body || coverage?.kind !== 'footprint' || (coverage.frame &&
+      coverage.frame.toUpperCase() !== body.bodyFixedFrame.toUpperCase())) return;
+  const radius = body.body.radii?.[0];
+  return coverage.focus ?? (radius ? footprintFocus(coverage.polygonLonLat, radius) : undefined);
+}
+
+export function observationLocationLabel(selection: ObservationSelection): string {
+  const renderer = getRenderer();
+  return renderer && (suppliedFocus(renderer, selection) || renderer.getObservationSurfaceFocus(selection))
+    ? 'Go to location' : `Go to ${selection.target}`;
+}
+
+function flyToObservation(renderer: ObservationEntry['renderer'], selection: ObservationSelection): boolean {
+  const coverage = suppliedFocus(renderer, selection);
+  if (coverage) {
+    const { lonLat: [lonDeg, latDeg], rangeKm } = coverage;
+    return goToCoordinates({ bodyName: selection.target, latDeg, lonDeg,
+      latitude: 'planetocentric', longitudeDirection: 'east' }, { rangeKm }).ok;
+  }
+  const focus = renderer.getObservationSurfaceFocus(selection);
+  if (!focus) return flyToBody(selection.target);
+  const [lonDeg, latDeg] = bodyFixedToLonLat(focus.positionKm);
+  const target = surfacePointTarget({
+    bodyName: selection.target, bodyFixedPositionKm: focus.positionKm,
+    source: focus.source, lonDeg, latDeg, latitudeKind: 'planetocentric',
+    hit: { heightKm: null, datum: null },
+  });
+  const vertical = renderer.camera.fov * Math.PI / 360;
+  const tangent = Math.tan(vertical) * Math.min(1, renderer.camera.aspect);
+  return navigateToSurfaceTarget(target, { rangeKm: 1.25 * focus.extentKm / tangent }).ok;
+}
+
 const replayPreparationRequired = 'Live replay requires geometry preparation. Use replayObservation to prepare it.';
 
 function assertReplay(item: ObservationEntry, prepared: boolean): void {
@@ -147,6 +181,7 @@ export function observationReplayLabel(row: LoadedObservation, component: number
 
 function activateReplay(item: ObservationEntry, openInspector?: boolean): boolean {
   if (!seekObservation(item, openInspector, observationEpoch(item))) return false;
+  item.renderer.endInstrumentImageComparison();
   item.renderer.setInstrumentView(item.selection.sensor!);
   openTool('instrument');
   return true;
@@ -171,17 +206,7 @@ export const observationControl: Pick<Required<ViewerControl>,
       return seekObservation(item, opts?.openInspector);
     }
     selectBody(selection.name, selection, false, false);
-    if (action === 'fly') {
-      const coverage = renderer.getObservation(selection.name)?.coverage;
-      if (coverage?.kind === 'footprint' && coverage.focus &&
-          (!coverage.frame || coverage.frame === renderer.getBodyMesh(selection.target)?.bodyFixedFrame)) {
-        const { lonLat: [lonDeg, latDeg], rangeKm } = coverage.focus;
-        const result = goToCoordinates({ bodyName: selection.target, latDeg, lonDeg,
-          latitude: 'planetocentric', longitudeDirection: 'east' }, { rangeKm });
-        return result.ok;
-      }
-      return flyToBody(selection.target);
-    }
+    if (action === 'fly') return flyToObservation(renderer, selection);
     return true;
   },
   async replayObservation(ref, opts) {

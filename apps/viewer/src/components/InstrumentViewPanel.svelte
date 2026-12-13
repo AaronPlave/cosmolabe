@@ -17,7 +17,7 @@
   import { resolvePluginTracks } from '../lib/plugin-tracks';
   import { presentationControl } from '../lib/presentation-control';
   import { CameraModeName } from '@cosmolabe/three';
-  import { vs, getRenderer, inspectObservationInterval, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, inspectObservationPhoto, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
   import { shell, toolDef, isFloating, isExpanded } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -159,7 +159,7 @@
         {#if comparable}
           <Button size="sm" class="mt-1" onclick={compareExposure}>Compare exposure</Button>
         {:else if currentRecord?.observation?.exposure?.previewImage}
-          <Button size="sm" variant="outline" class="mt-1" onclick={() => inspectObservationInterval(currentRecord)}>View archived photograph</Button>
+          <Button size="sm" variant="outline" class="mt-1" onclick={() => inspectObservationPhoto(currentRecord.observation!)}>View archived photograph</Button>
         {/if}
       {/if}
       {#if comparisonError}<p class="ui-meta text-warning" role="alert">{comparisonError}</p>{/if}

@@ -320,6 +320,7 @@ export function selectBody(name: string | null, observation?: ObservationSelecti
   _renderer?.setSelectedBody?.(name);
   const next = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
   if (!keepComparison && (next?.name !== vs.selectedObservation?.name ||
+      next?.exposure?.groupIndex !== vs.selectedObservation?.exposure?.groupIndex ||
       next?.exposure?.recordId !== vs.selectedObservation?.exposure?.recordId)) {
     _renderer?.endInstrumentImageComparison();
   }
@@ -345,7 +346,6 @@ export function openBodyInfo(name = vs.selectedBodyName ?? vs.trackedBodyName) {
   restorePanel('info');
 }
 export function closeBodyInfo() {
-  _renderer?.endInstrumentImageComparison();
   vs.bodyInfoOpen = false;
   if (shell.activeSheet === 'info') shell.activeSheet = null;
 }
@@ -921,6 +921,12 @@ export function comparisonExposure(selection: ObservationSelection | null | unde
   return _renderer?.getObservation(selection.name)?.groups.find(group =>
     group.recordId === exposure.recordId && group.image && group.exposureEt !== undefined &&
     (group.image.provenance ?? 'observed') === 'observed');
+}
+
+/** Opening the archived photo leaves the epoch, camera and same-record comparison in place. */
+export function inspectObservationPhoto(selection: ObservationSelection): void {
+  selectBody(selection.name, selection, false, false);
+  openBodyInfo(selection.name);
 }
 
 export function compareObservationExposure(selection: ObservationSelection): void {

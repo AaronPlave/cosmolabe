@@ -1,18 +1,18 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
-  import { Info, SlidersHorizontal } from 'lucide-svelte';
+  import { Image, Info, SlidersHorizontal } from 'lucide-svelte';
   import ObservationThumbnail from './ObservationThumbnail.svelte';
   import * as Popover from '$lib/components/ui/popover';
   import Button from '$lib/components/ui/button/button.svelte';
   import ObservationPhoto from './ObservationPhoto.svelte';
   import { formatArchiveTime, formatObservationResolution } from '../lib/observation-format';
-  import { imageDisplayAction, imageDisplayLabel, toggleSurfaceImage } from '../lib/observation-image-display';
+  import { imageDisplayAction, imageDisplayLabel, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
   import type { ArchiveObservation } from '@cosmolabe/interop';
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
   import { ARCHIVE_PAGE_SIZE, archiveObservationSource, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
-  import { loadedObservations, observationControl, observationUtc } from '../lib/observation-control.svelte';
+  import { loadedObservations, observationControl, observationLocationLabel, observationUtc } from '../lib/observation-control.svelte';
   import { surfaceSearchRegion, type ViewPoint } from '../lib/observation-search-region';
-  import { getRenderer, vs } from '../lib/viewer-state.svelte';
+  import { flyToBody, getRenderer, inspectObservationPhoto, vs } from '../lib/viewer-state.svelte';
 
   let { active, providers }: { active: boolean; providers: readonly ObservationArchiveProvider[] } = $props();
   let target = $state('');
@@ -416,7 +416,11 @@
       {@const id = scene?.components[0]?.projectionId}
       {@const image = id ? projectionStatuses.get(id) : undefined}
       {@const selectedNow = selected?.id === record.id}
-      {@const display = id ? imageDisplayLabel(image, true) : availability ? surfaceLabel[availability.surface] : 'Projection not checked'}
+      {@const capability = availability?.surface === 'footprint' ? 'Footprint only'
+        : availability?.surface === 'image' ? 'Surface image'
+        : availability?.surface === 'none' ? (record.browseUrl || thumbnail ? 'Photo only' : 'No projection')
+        : 'Projection unchecked'}
+      {@const display = id ? imageDisplayLabel(image, true) : capability}
       {@const resolution = record.resolutionKm === undefined ? '' : `${formatObservationResolution(record.resolutionKm)} ${p.resolutionLabel ?? ''}`.trim()}
       <li class="border-b border-border last:border-b-0">
         <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[resolution, display].filter(Boolean).join(' · ')}`}
@@ -432,7 +436,7 @@
           </span>
           <span class="result-meta ui-helper text-right text-text-secondary">
             {#if resolution}<span class="block truncate" title={resolution}>{formatObservationResolution(record.resolutionKm!)}</span>{/if}
-            <span class="block truncate" title={display} class:text-accent={display === 'Visible'}>{scene ? display : ''}</span>
+            <span class="block truncate" title={display} class:text-accent={display === 'Visible'}>{display}</span>
           </span>
         </button>
       </li>
@@ -443,10 +447,14 @@
 </div>
 {#if selected}{@render selectedDetails(selected)}{/if}
 {#snippet selectedDetails(record: ArchiveObservation)}
+  {@const loadedSelection = selectedRow && loadedObservations().find(row =>
+    row.record.ref.observation === selectedRow.ref.observation)?.selections[0]}
   <section class="archive-selection" aria-label="Archive observation details">
     {#if details}
       {@const info = details}
       {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
+      {@const target = loadedSelection?.target ?? record.target ?? selectedTarget}
+      {@const hasLocation = loadedSelection ? observationLocationLabel(loadedSelection) === 'Go to location' : !!record.footprint?.length}
       <div class="flex items-center gap-1">
         <h3 class="ui-body min-w-0 flex-1 truncate font-medium" title={record.id}>{record.id}</h3>
         <Popover.Root>
@@ -465,6 +473,14 @@
           <p class="ui-body" data-archive-display>{surface ? surfaceLabel[surface] : 'Projection not checked'}</p>
         {/if}
       </div>
+      {#if imageStatus}
+        {@const image = imageStatus}
+        <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Use the observation’s authored display window">
+          <input type="checkbox" checked={useAuthoredImageTiming(image)}
+            onchange={e => { setPersistentImage(image.id, !e.currentTarget.checked); displayRevision++; }} />
+          Follow observation time
+        </label>
+      {/if}
       {#if surface === 'footprint' || surface === 'image' && (record.footprint?.length || selectedRow?.components[0]?.coverage && selectedRow.components[0].coverage !== 'unavailable')}
         <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Keep this outline across clock changes. Selected and time-active outlines can still appear.">
           <input type="checkbox" checked={footprintPinned} disabled={!!status}
@@ -473,14 +489,21 @@
         </label>
       {/if}
       <div class="flex flex-wrap items-center gap-1">
-        {#if info.previewUrl}
+        {#if loadedSelection?.exposure?.previewImage}
+          <Button size="sm" variant="ghost" onclick={() => inspectObservationPhoto(loadedSelection)}>
+            <Image size={14} />View photo
+          </Button>
+        {:else if info.previewUrl}
           {#key info.previewUrl}<ObservationPhoto url={info.previewUrl} label={record.id} source={info.sourceUrl} />{/key}
         {/if}
         {#if provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
           <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'replay')}>Replay acquisition</Button>
         {/if}
         {#if surface === 'image' || surface === 'footprint'}
-          <Button size="sm" variant="ghost" disabled={!!status} onclick={() => act(record, info, 'fly')}>Go to location</Button>
+          <Button size="sm" variant="ghost" disabled={!!status} title="Move the main camera without changing the clock"
+            onclick={() => hasLocation ? act(record, info, 'fly') : flyToBody(target)}>
+            {hasLocation ? 'Go to location' : `Go to ${target}`}
+          </Button>
         {/if}
         {#if !selectedAvailability && !selectedRow}
           <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'keep')}>Add to scene</Button>

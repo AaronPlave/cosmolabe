@@ -5,6 +5,7 @@
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
+  import ObservationPhoto from './ObservationPhoto.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
@@ -395,13 +396,9 @@
             <Button size="sm" class="self-start" onclick={compareExposure}>Compare with reconstruction</Button>
           {/if}
           {#if comparisonError}<p class="ui-helper text-warning" role="alert">{comparisonError}</p>{/if}
-          <figure>
-            <figcaption class="ui-body font-medium text-text-primary">Archived photograph</figcaption>
-            <a class="mt-1 block ui-helper text-text-secondary underline" href={observationPreview} target="_blank" rel="noopener noreferrer">
-              <img class="mb-1 w-full rounded" src={observationPreview} alt={observationTitle ?? 'Archived photograph'} />
-              Open archived photograph
-            </a>
-          </figure>
+          {#key observationPreview}
+            <ObservationPhoto inline url={observationPreview} label={observationTitle ?? 'Archived photograph'} />
+          {/key}
         {/if}
       </section>
     {:else}

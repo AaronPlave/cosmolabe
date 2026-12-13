@@ -218,8 +218,17 @@ function sameSurfacePose(position: THREE.Vector3, target: THREE.Vector3, up: THR
     && up.clone().normalize().dot(pose.up.clone().normalize()) > Math.cos(1 * Math.PI / 180);
 }
 
+const SURFACE_LOCAL_TO_FIXED = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+
+/** Use the current model attitude on a DSK, whose hidden globe mesh can have a stale rotation. */
+function surfaceAttitude(body: BodyMesh): THREE.Quaternion {
+  return body.body.geometryType === 'Dsk'
+    ? body.bodyToWorldQuaternion(new THREE.Quaternion()).multiply(SURFACE_LOCAL_TO_FIXED)
+    : body.mesh.quaternion;
+}
+
 function surfaceFlightPose(f: SurfaceFlight, s: number, pos: THREE.Vector3, target: THREE.Vector3, up: THREE.Vector3): void {
-  const q = f.body.mesh.quaternion;
+  const q = surfaceAttitude(f.body);
   const center = f.body.position;
   if (f.path === 'line') {
     pos.lerpVectors(f.startPos, f.endPos, s);
@@ -771,7 +780,7 @@ export class CameraController {
       flight.endTarget.add(delta);
       return true;
     }
-    const world = delta.clone().applyQuaternion(bodyMesh.mesh.quaternion);
+    const world = delta.clone().applyQuaternion(surfaceAttitude(bodyMesh));
     if (this._pendingSurfacePivot && this._pendingOriginSwitch === bodyMesh) {
       this._pendingSurfacePivot.add(delta);
       this.camera.position.add(world);
@@ -834,7 +843,7 @@ export class CameraController {
     this._beginNavigation();
     if (this._frameOwnsCamera) this.setMode(CameraModeName.FREE_ORBIT);
     const center = this._rebaseOnto(bodyMesh);
-    const q = bodyMesh.mesh.quaternion;
+    const q = surfaceAttitude(bodyMesh);
     this.camera.position.copy(pose.position).applyQuaternion(q).add(center);
     this.camera.up.copy(pose.up).applyQuaternion(q).normalize();
     this.controls.target.copy(pose.target).applyQuaternion(q).add(center);
@@ -851,7 +860,7 @@ export class CameraController {
    * input, leaves the camera where it is facing that target.
    */
   flyToSurface(bodyMesh: BodyMesh, pose: SurfacePose, opts: SurfaceFlightOptions = {}): SurfaceFlightPlan {
-    const inv = bodyMesh.mesh.quaternion.clone().invert();
+    const inv = surfaceAttitude(bodyMesh).clone().invert();
     const center = bodyMesh.position;
     const toLocal = (v: THREE.Vector3) => v.clone().sub(center).applyQuaternion(inv);
     // Asked again for where it is, or where it is already going: a repeated
@@ -894,7 +903,7 @@ export class CameraController {
       // Never more than half the distance travelled, though: a hop between
       // nearby places stays low over the ground instead of climbing tens of
       // km and dropping the terrain's detail on the way.
-      const radius = renderedRadiusToward(bodyMesh, flight.endPos.clone().applyQuaternion(bodyMesh.mesh.quaternion));
+      const radius = renderedRadiusToward(bodyMesh, flight.endPos.clone().applyQuaternion(surfaceAttitude(bodyMesh)));
       const cruise = radius * (1.02 + 0.5 * turn);
       flight.rise = Math.max(0, Math.min(cruise - Math.sqrt(r0 * r1), 0.5 * chord));
     }
@@ -1641,9 +1650,10 @@ export class CameraController {
     // drawn, when it already was the origin).
     const center = wasAlreadyOrigin ? bodyPos : new THREE.Vector3();
     if (pivot) {
-      this.controls.target.copy(pivot).applyQuaternion(body.mesh.quaternion).add(center);
+      const q = surfaceAttitude(body);
+      this.controls.target.copy(pivot).applyQuaternion(q).add(center);
       this._prevTargetPos.copy(this.controls.target);
-      this._surfacePivot = { body, local: pivot, lastQuat: body.mesh.quaternion.clone() };
+      this._surfacePivot = { body, local: pivot, lastQuat: q.clone() };
     } else if (offset) {
       this.controls.target.copy(offset).add(center);
       this._prevTargetPos.copy(this.controls.target);
@@ -2196,7 +2206,7 @@ export class CameraController {
     if (pivot) {
       // Turn with the body so the ground under the pivot stays put on
       // screen, then hold the pivot on it.
-      const q = pivot.body.mesh.quaternion;
+      const q = surfaceAttitude(pivot.body);
       const center = pivot.body.position;
       const dq = this._tmpQ.copy(pivot.lastQuat).invert().premultiply(q);
       this.camera.position.sub(center).applyQuaternion(dq).add(center);

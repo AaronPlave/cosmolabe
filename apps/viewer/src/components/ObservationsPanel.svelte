@@ -1,22 +1,21 @@
 <script lang="ts">
-  import { CircleAlert, Clock3, Ellipsis, Eye, EyeOff, Focus, Info, LoaderCircle, Play, Scan } from 'lucide-svelte';
+  import { Ellipsis, Eye, EyeOff, Focus, Image, Info, Play, Scan } from 'lucide-svelte';
   import * as Popover from '$lib/components/ui/popover';
   import Button from '$lib/components/ui/button/button.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import ObservationArchiveSearch from './ObservationArchiveSearch.svelte';
-  import ObservationPhoto from './ObservationPhoto.svelte';
   import ObservationRecordList from './ObservationRecordList.svelte';
   import { defaultObservationProviders } from '../lib/observation-archives/builtins';
   import { workspace } from '../lib/workspace.svelte';
   import {
-    loadedObservations, matchesObservation, observationControl as control, observationReplayLabel, observationUtc, type LoadedObservation,
+    loadedObservations, matchesObservation, observationControl as control, observationLocationLabel, observationReplayLabel, observationUtc, type LoadedObservation,
   } from '../lib/observation-control.svelte';
   import {
-    compareObservationExposure, comparisonExposure, getRenderer, previewObservationSelection, vs,
+    compareObservationExposure, comparisonExposure, getRenderer, inspectObservationPhoto, previewObservationSelection, vs,
   } from '../lib/viewer-state.svelte';
   import { observationProjectionControl as projections } from '../lib/observation-projection-control';
   import { formatObservationResolution } from '../lib/observation-format';
-  import { imageDisplayAction, imageDisplayLabel, imageProjectionId, toggleSurfaceImage } from '../lib/observation-image-display';
+  import { imageDisplayAction, imageDisplayLabel, imageProjectionId, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
   import { shell, toolDef } from '../lib/shell.svelte';
 
   let { onClose }: { onClose: () => void } = $props();
@@ -57,6 +56,11 @@
       revision++; error = '';
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { if (action === 'instrument') replaying = false; }
+  }
+
+  function locationLabel(selection: LoadedObservation['selections'][number]) {
+    void tick;
+    return observationLocationLabel(selection);
   }
 
   function rowImageComponent(row: LoadedObservation) {
@@ -123,16 +127,12 @@
               aria-label={imageActionLabel(action)} title={`${imageActionLabel(action)} · ${state}`} data-surface-image-state={state}
               onclick={() => act(() => toggleSurfaceImage(selection.name, productId, id))}>
               {#if state === 'Visible'}<Eye size={16} />
-              {:else if state === 'Image failed' || state === 'Image unavailable'}<CircleAlert size={16} />
-              {:else if state === 'Outside time window'}<Clock3 size={16} />
-              {:else if state === 'Loading image' || state === 'Preparing surface image'}<LoaderCircle size={16} />
               {:else}<EyeOff size={16} />{/if}
               <span class="sr-only">{state}</span>
             </button>
           {:else if row.record.previewUrl}
-            {#key row.record.previewUrl}
-              <ObservationPhoto url={row.record.previewUrl} label={row.record.label} source={row.record.sourceUrl} iconOnly />
-            {/key}
+            <button class="photo-action ui-helper" aria-label={`View photo of ${row.record.label}`} title="View recorded photo"
+              onclick={() => inspectObservationPhoto(row.selections[0])}>Photo</button>
           {:else}
             <span class="icon-action" title={row.record.components.some(part => part.coverage !== 'unavailable') ? 'Footprint only' : 'No surface image'}><Scan size={15} /></span>
           {/if}
@@ -165,13 +165,7 @@
                     {#if record.projectionNote}<p>{record.projectionNote}</p>{/if}
                     {#if coverage}<p>{coverage}</p>{/if}
                     {#if image}
-                      <p>{image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined
-                        ? 'Image stays on across clock changes.' : 'Image follows a time window.'}</p>
                       {#if image.message}<p>{image.message}</p>{/if}
-                      <Button size="sm" variant="ghost" onclick={() => act(() => {
-                        const always = image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined;
-                        projections.setObservationProjection(image.id, { timeDisplay: always ? 'declared-window' : 'always' });
-                      })}>{image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined ? 'Use observation window' : 'Show across clock changes'}</Button>
                       {#if !image.visible && imagePart && row.record.components[row.selections.indexOf(imagePart)].projectionId}
                         <Button size="sm" variant="ghost" onclick={() => act(() => { projections.removeObservationProjection(image.id); })}>Unload image resources</Button>
                       {/if}
@@ -201,6 +195,11 @@
                   <Button size="sm" variant="outline" onclick={() => act(() => toggleSurfaceImage(imagePart.name, productId, imageId))}>{action}</Button>
                 </div>
                 {#if image}
+                  <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Use the observation’s authored display window">
+                    <input type="checkbox" checked={useAuthoredImageTiming(image)}
+                      onchange={e => act(() => setPersistentImage(image.id, !e.currentTarget.checked))} />
+                    Follow observation time
+                  </label>
                   <label class="ui-helper flex items-center gap-2 text-text-secondary">Opacity
                     <input class="min-w-0 flex-1" type="range" min="0" max="1" step="0.05" value={image.opacity} aria-label="Image opacity"
                       oninput={e => act(() => { projections.setObservationProjection(image.id, { opacity: e.currentTarget.valueAsNumber }); })} />
@@ -226,15 +225,17 @@
             </div>
             <div class="flex flex-wrap items-center gap-x-1">
               {#if record.previewUrl}
-                {#key record.previewUrl}<ObservationPhoto url={record.previewUrl} label={record.label} source={record.sourceUrl} />{/key}
-              {/if}
-              {#if replayLabel !== 'Replay unavailable'}
-                <Button size="sm" variant="ghost" disabled={replaying} aria-label="Replay acquisition" onclick={() => choose(row, 'instrument', component)}>
-                  <Play size={14} />{replaying ? 'Preparing replay…' : 'Replay'}
+                <Button size="sm" variant="ghost" onclick={() => inspectObservationPhoto(selection)}>
+                  <Image size={14} />View photo
                 </Button>
               {/if}
-              <Button size="sm" variant="ghost" title={details.canFlyToFootprint ? 'Go to footprint' : `Go to ${details.target}`} onclick={() => choose(row, 'fly', component)}>
-                <Focus size={14} />Go to location
+              {#if replayLabel !== 'Replay unavailable'}
+                <Button size="sm" variant="ghost" disabled={replaying} aria-label="Replay acquisition" title="Set clock to acquisition and open the live instrument" onclick={() => choose(row, 'instrument', component)}>
+                  <Play size={14} />{replaying ? 'Preparing replay…' : 'Replay acquisition'}
+                </Button>
+              {/if}
+              <Button size="sm" variant="ghost" title="Move the main camera without changing the clock" onclick={() => choose(row, 'fly', component)}>
+                <Focus size={14} />{locationLabel(selection)}
               </Button>
             </div>
           </section>
@@ -245,6 +246,8 @@
 </InstrumentPanel>
 
 <style>
+  .photo-action { width: 2rem; flex: none; color: var(--color-text-secondary); border-radius: 4px; }
+  .photo-action:hover { color: var(--color-text-primary); background: var(--color-surface-3); }
   .observation-browser {
     container: observations / size;
     display: flex;

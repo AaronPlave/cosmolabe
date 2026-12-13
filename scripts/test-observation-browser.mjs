@@ -252,6 +252,7 @@ try {
     await find();
     const row = results.first();
     await row.waitFor({ timeout: 30_000 });
+    await row.getByText('Footprint only', { exact: true }).waitFor();
     assert.ok(requests.some(r => odesearch.test(r.url) && Number(new URL(r.url).searchParams.get('minlat')) < -88));
     const counts = await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked(), window.cosmo.listObservations().length]);
     await row.hover();
@@ -281,6 +282,24 @@ try {
     await page.getByLabel('Product ID', { exact: true }).fill(lunarProduct);
     await find();
     await results.filter({ hasText: lunarProduct }).click({ timeout: 30_000 });
+    const lunarPose = await pose();
+    const viewerUrl = page.url();
+    const viewPhoto = details.getByRole('button', { name: 'View photo', exact: true });
+    await viewPhoto.click({ timeout: 30_000 });
+    const preview = page.getByRole('dialog', { name: `Photo of ${lunarProduct}` });
+    await preview.getByRole('img', { name: lunarProduct }).evaluate(async img => {
+      await img.decode();
+      if (!img.naturalWidth) throw new Error('Expected an actual LROC browse image');
+    });
+    assert.equal(page.url(), viewerUrl);
+    assert.deepEqual(await pose(), lunarPose);
+    await preview.getByRole('button', { name: 'Close photo', exact: true }).click();
+    await details.getByRole('button', { name: 'Go to location', exact: true }).click();
+    await page.waitForFunction(() => window.cosmo.getTracked() === 'Moon' &&
+      !!window.renderer.cameraController.surfacePivot && !window.renderer.cameraController.flight);
+    assert.equal(await page.evaluate(() => window.cosmo.getTime()), lunarPose[0]);
+    assert.equal(page.url(), viewerUrl);
+    if (process.env.CL_LRO_LOCATION_CAPTURE) await page.screenshot({ path: process.env.CL_LRO_LOCATION_CAPTURE });
     await showFootprint();
     await details.getByRole('button', { name: 'Product details', exact: true }).click();
     await page.getByRole('dialog', { name: 'Product details' }).getByText(/Start 2009-06-30 15:21:01.040 UTC/).waitFor();

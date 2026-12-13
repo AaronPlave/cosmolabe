@@ -27,6 +27,8 @@ import {
   observationRecordWindow,
   resolveObservationImageProjection,
   observationProjectionId,
+  pixelRayInTarget,
+  type Vec3,
   type AcquisitionProvenance,
   type ObservationAcquisitionGeometry,
   type PinholeCamera,
@@ -104,6 +106,7 @@ import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
 import { GeographicVectorLayer, sameGeographicFeature } from './geographic/GeographicVectorLayer.js';
 import { ObservationProjectionLayer, type ObservationProjectionStatus } from './surface/ObservationProjectionLayer.js';
+import { ReferenceEllipsoidSurface } from './surface/ReferenceEllipsoidSurface.js';
 import type { ProjectionImageSource } from './surface/ProjectionResidency.js';
 import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
@@ -595,6 +598,58 @@ export class UniverseRenderer {
   getObservationCoverageStatus(selection: ObservationSelection): string | null {
     const object = this._customVisuals.get(selection.name) ?? this._standaloneObservations.get(selection.name);
     return object && selection.exposure ? this._observations.coverageStatus(object, selection.exposure) : null;
+  }
+
+  private readonly observationImageFocus = new WeakMap<ObservationSelection, { positionKm: Vec3; extentKm: number; source: 'dsk' | 'ellipsoid' }>();
+
+  /** Physical coverage in the displayed body-fixed frame, independent of the current clock. */
+  getObservationSurfaceFocus(selection: ObservationSelection): { positionKm: Vec3; extentKm: number; source: 'dsk' | 'ellipsoid' } | null {
+    const { exposure, target, name } = selection;
+    const body = this.bodyMeshes.get(target);
+    if (!body || !exposure || exposure.shutterEnabled === false) return null;
+    const cached = this.observationImageFocus.get(selection);
+    if (cached) return cached;
+    const source: 'dsk' | 'ellipsoid' = body.dskPhysicalMetadata ? 'dsk' : 'ellipsoid';
+    const extent = (positionKm: Vec3, points: Vec3[], shape: 'dsk' | 'ellipsoid') => {
+      const extentKm = Math.max(0, ...points.map(p => Math.hypot(p[0] - positionKm[0], p[1] - positionKm[1], p[2] - positionKm[2])));
+      return extentKm > 0 ? { positionKm, extentKm, source: shape } : null;
+    };
+
+    const registered = exposure.recordId && this.observationProjections.residency.get(observationProjectionId(name, exposure.recordId));
+    let projection = registered ? registered.projection : null;
+    const observation = exposure.recordId && this.getObservation(name);
+    if (!projection && observation && exposure.recordId && observation.groups[exposure.groupIndex]?.image) {
+      try { projection = this.resolveImageProjection(observation, { recordId: exposure.recordId }); }
+      catch { /* A declared image without a resolved pose supplies no coverage. */ }
+    }
+    const radii = body.body.radii;
+    if (projection?.pose.frame === body.bodyFixedFrame && (source === 'dsk' || body.body.geometryType === 'Globe' && radii)) {
+      const reference = source === 'ellipsoid' && radii ? new ReferenceEllipsoidSurface(target, body.bodyFixedFrame, radii) : null;
+      const { widthPx, heightPx } = projection.camera;
+      const points: Vec3[] = [];
+      // Use the registered detector centre and edges, including edge midpoints
+      // when corners miss the limb. All rays share the frozen acquisition pose.
+      for (const [x, y] of [[.5, .5], [0, 0], [.5, 0], [1, 0], [1, .5], [1, 1], [.5, 1], [0, 1], [0, .5]]) {
+        const { originKm: [xKm, yKm, zKm], direction } = pixelRayInTarget(projection, x * widthPx, y * heightPx);
+        const ray = { origin: { xKm, yKm, zKm }, direction, nearKm: 0, farKm: Math.hypot(xKm, yKm, zKm) * 2 };
+        const options = { maxMeshErrorKm: 0.001 };
+        const hit = reference ? reference.intersectRay(ray, options) : body.intersectDskRay(ray, options);
+        if (hit?.kind === 'hit') points.push([hit.position.xKm, hit.position.yKm, hit.position.zKm]);
+      }
+      const focus = points.length > 1 ? extent(points[0], points, source) : null;
+      if (focus) {
+        this.observationImageFocus.set(selection, focus);
+        return focus;
+      }
+    }
+
+    const visual = this._customVisuals.get(name) ?? this._standaloneObservations.get(name);
+    const computed = visual && this._observations.exposureFootprint(visual, exposure, body.bodyFixedFrame);
+    if (!computed) return null;
+    const { footprint } = computed;
+    const points = footprint.contour ?? footprint.boundary.filter((point): point is Vec3 => point !== null);
+    const center = footprint.interior ?? footprint.boresight ?? points[0];
+    return center ? extent(center, points, computed.source) : null;
   }
 
   previewObservation(selection: ObservationSelection | null): void {

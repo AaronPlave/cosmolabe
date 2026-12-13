@@ -11,7 +11,7 @@ export function imageProjectionId(selection: ObservationSelection | undefined) {
 export function imageDisplayLabel(image: ObservationProjectionStatus | undefined, available: boolean): string {
   if (!image) return available ? 'Image available' : 'No surface image';
   if (image.visible && vs.observationImageMode === 'off') return 'Images off for scene';
-  if (image.display === 'hidden') return 'Hidden';
+  if (!image.visible) return 'Hidden';
   if (image.reason === 'image-failed') return 'Image failed';
   if (image.state === 'unavailable') return 'Image unavailable';
   if (image.opacity === 0) return 'Transparent';
@@ -31,9 +31,17 @@ export function imageDisplayLabel(image: ObservationProjectionStatus | undefined
 }
 
 export function imageDisplayAction(image?: ObservationProjectionStatus): string {
-  if (image?.reason === 'image-failed' && image.display !== 'hidden' && image.display !== 'outside-display-window') return 'Retry image';
-  return image?.visible && image.display !== 'hidden' && image.display !== 'outside-display-window'
-    ? 'Hide image' : 'Show on surface';
+  if (!image?.visible || vs.observationImageMode === 'off') return 'Show on surface';
+  if (image.reason === 'image-failed') return 'Retry image';
+  return 'Hide image';
+}
+
+export function useAuthoredImageTiming(image: ObservationProjectionStatus): boolean {
+  return image.displayWindow.startEt !== undefined || image.displayWindow.endEt !== undefined;
+}
+
+export function setPersistentImage(id: string, persistent: boolean): void {
+  projections.setObservationProjection(id, { timeDisplay: persistent ? 'always' : 'declared-window' });
 }
 
 export function toggleSurfaceImage(observation: string, recordId: string, id: string) {
@@ -48,10 +56,8 @@ export function toggleSurfaceImage(observation: string, recordId: string, id: st
   }
   if (action === 'Show on surface') {
     projections.showObservationImage(observation, recordId);
-    if (!previous || previous.display === 'outside-display-window') {
-      projections.setObservationProjection(id, { timeDisplay: 'always' });
-    }
+    if (!previous) setPersistentImage(id, true);
+    if (vs.observationImageMode === 'off') observationControl.setObservationDisplayMode('image', 'auto');
   }
-  if (vs.observationImageMode === 'off') observationControl.setObservationDisplayMode('image', 'auto');
   if (previous?.reason === 'image-failed') layer.residency.retryImage(id);
 }

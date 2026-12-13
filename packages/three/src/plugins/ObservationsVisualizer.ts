@@ -324,6 +324,15 @@ export class ObservationsVisualizer implements BodyVisualizer {
     return 'Computed surface intersection';
   }
 
+  /** Acquisition-time intercepts already computed for this exact exposure. */
+  exposureFootprint(object: THREE.Object3D, exposure: ObservationExposure, frame: string): { footprint: Footprint; source: 'dsk' | 'ellipsoid' } | null {
+    const state = object.userData.observation as ObservationState | undefined;
+    if (exposure.shutterEnabled === false || state?.sensor?.fixref.toUpperCase() !== frame.toUpperCase()) return null;
+    const footprint = state.groups[exposure.groupIndex]?.prints[exposure.sampleIndex];
+    if (footprint?.et !== exposure.et) return null;
+    return { footprint, source: state.sensor.method.trim().toUpperCase().startsWith('DSK') ? 'dsk' : 'ellipsoid' };
+  }
+
   /** The observation record a visual draws, if any. */
   observation(object: THREE.Object3D): Observation | null {
     return (object.userData.observation as ObservationState | undefined)?.obs ?? null;
