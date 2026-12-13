@@ -63,6 +63,7 @@ import {
   formatBytes,
 } from './viewer-state.svelte';
 import { createViewerControl } from './viewer-control';
+import { configureObservationProviders } from './observation-archives/builtins';
 import { showDeclaredObservationImages } from './observation-projection-control';
 import { absolutizeCatalogAssets, catalogsUseDsk } from './catalog-assets';
 import { textKernelFrameNames } from './geometry-frames';
@@ -981,6 +982,7 @@ function initScene(
 
   // Bind reactive state
   configureMeasurementInput(renderer);
+  if (!workspace.embedded) configureObservationProviders(renderer, catalogs.at(-1)?.observationArchives);
   bindRenderer(renderer, universe);
   const caption = catalogs.at(-1)?.displayNote;
   displayNote(typeof caption === 'string' ? caption : '');

@@ -17,7 +17,7 @@ const status = (patch: Partial<ObservationProjectionStatus> = {}): ObservationPr
 describe('observation surface imagery', () => {
   it.each([
     [{ visible: false, display: 'hidden' }, 'Hidden', 'Show on surface'],
-    [{ display: 'outside-display-window' }, 'Outside time window', 'Hide image'],
+    [{ display: 'outside-display-window' }, 'Outside time window', 'Show on surface'],
     [{ opacity: 0 }, 'Transparent', 'Hide image'],
     [{ state: 'loading', display: 'not-ready' }, 'Loading image', 'Hide image'],
     [{ state: 'unavailable', display: 'not-ready' }, 'Image unavailable', 'Hide image'],
@@ -30,7 +30,7 @@ describe('observation surface imagery', () => {
     expect(imageDisplayAction(image)).toBe(action);
   });
 
-  it('restores the scene image channel without disabling the image or changing its authored timing', () => {
+  it('restores the scene image channel and makes explicit Show persistent without disabling the image', () => {
     vs.observationImageMode = 'off';
     const image = status({ display: 'hidden' });
     vi.mocked(getRenderer).mockReturnValue({ observationProjections: { status: () => image } } as unknown as ReturnType<typeof getRenderer>);
@@ -40,7 +40,7 @@ describe('observation surface imagery', () => {
       toggleSurfaceImage('observation', 'exposure', 'projection');
       expect(observationProjectionControl.showObservationImage).toHaveBeenCalledWith('observation', 'exposure');
       expect(observationControl.setObservationDisplayMode).toHaveBeenCalledWith('image', 'auto');
-      expect(observationProjectionControl.setObservationProjection).not.toHaveBeenCalled();
+      expect(observationProjectionControl.setObservationProjection).toHaveBeenCalledWith('projection', { timeDisplay: 'always' });
     } finally {
       vs.observationImageMode = 'auto';
     }

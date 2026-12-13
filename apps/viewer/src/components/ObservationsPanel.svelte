@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Ellipsis, Eye, EyeOff, Focus, Image, Info, Play, Scan } from 'lucide-svelte';
+  import { Ellipsis, Eye, EyeOff, Image, Scan, RotateCw } from 'lucide-svelte';
   import * as Popover from '$lib/components/ui/popover';
   import Button from '$lib/components/ui/button/button.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
+  import ObservationProductId from './ObservationProductId.svelte';
   import ObservationArchiveSearch from './ObservationArchiveSearch.svelte';
   import ObservationRecordList from './ObservationRecordList.svelte';
   import { defaultObservationProviders } from '../lib/observation-archives/builtins';
@@ -15,7 +16,7 @@
   } from '../lib/viewer-state.svelte';
   import { observationProjectionControl as projections } from '../lib/observation-projection-control';
   import { formatObservationResolution } from '../lib/observation-format';
-  import { imageDisplayAction, imageDisplayLabel, imageProjectionId, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
+  import { imageDisplayAction, imageDisplayLabel, imageProjectionId, imageWindowLabel, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
   import { shell, toolDef } from '../lib/shell.svelte';
 
   let { onClose }: { onClose: () => void } = $props();
@@ -26,16 +27,38 @@
   let revision = $state(0);
   let error = $state('');
   let replaying = $state(false);
+  let scene = $state.raw<ReturnType<typeof getRenderer>>();
+  $effect(() => {
+    const current = renderer;
+    if (current !== scene) {
+      scene = current;
+      archive = false;
+      error = '';
+    }
+  });
+
+  function photoProvider(id: string | null) {
+    return id ? providers.find(provider => provider.photo?.matches(id))?.photo : undefined;
+  }
+
+  function viewPhoto(row: LoadedObservation, component: number) {
+    const { productId, sourceUrl } = row.record;
+    const selection = row.selections[component];
+    const photo = photoProvider(productId);
+    inspectObservationPhoto(selection, photo && productId && !selection.exposure?.previewImage
+      ? { photo, productId, sourceUrl: sourceUrl ?? undefined } : undefined);
+  }
+
+  function isPinned(row: LoadedObservation, component: number) {
+    void tick; void revision;
+    const selection = row.selections[component];
+    return !!selection.exposure && !!renderer?.getObservationsVisualizer().isPinned(selection.name, selection.exposure.groupIndex);
+  }
   const images = $derived.by(() => {
     void tick; void revision;
     return new Map(renderer?.observationProjections.statuses().map(image => [image.id, image]));
   });
   const tick = $derived((void vs.frameTick, Math.floor(performance.now() / 200)));
-  const pinned = $derived.by(() => {
-    void tick; void revision;
-    const selection = vs.selectedObservation;
-    return !!selection?.exposure && !!renderer?.getObservationsVisualizer().isPinned(selection.name, selection.exposure.groupIndex);
-  });
   $effect(() => {
     const bound = renderer;
     return () => { if (getRenderer() === bound) previewObservationSelection(null); };
@@ -102,7 +125,8 @@
     {/if}
     <div class="observation-view scene" class:hidden={archive && providers.length > 0}>
       {#if error}<p class="ui-helper text-warning" role="alert">{error}</p>{/if}
-      <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose}
+      {#key renderer}
+      <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose} active={!archive} {photoProvider}
         onPreview={row => previewObservationSelection(row?.selections[0] ?? null)}>
         {#snippet listActions()}
           {#if count}
@@ -123,18 +147,25 @@
             {@const productId = selection.exposure.recordId}
             {@const action = imageDisplayAction(image)}
             {@const state = imageDisplayLabel(image, true)}
-            <button class="icon-action" class:drawn={state === 'Visible'} class:text-warning={state === 'Image failed' || state === 'Image unavailable'}
+            <button class="icon-action" class:drawn={state === 'Visible'} class:text-warning={action === 'Retry image'}
               aria-label={imageActionLabel(action)} title={`${imageActionLabel(action)} · ${state}`} data-surface-image-state={state}
+              data-image-enabled={image?.visible ?? false}
               onclick={() => act(() => toggleSurfaceImage(selection.name, productId, id))}>
-              {#if state === 'Visible'}<Eye size={16} />
+              {#if action === 'Retry image'}<RotateCw size={16} />
+              {:else if action === 'Hide image'}<Eye size={16} />
               {:else}<EyeOff size={16} />{/if}
               <span class="sr-only">{state}</span>
             </button>
-          {:else if row.record.previewUrl}
-            <button class="photo-action ui-helper" aria-label={`View photo of ${row.record.label}`} title="View recorded photo"
-              onclick={() => inspectObservationPhoto(row.selections[0])}>Photo</button>
+          {:else if row.record.previewUrl || photoProvider(row.record.productId)}
+            <button class="icon-action" aria-label={`View photo of ${row.record.label}`} title="View recorded photo"
+              onclick={() => viewPhoto(row, 0)}><Image size={16} /></button>
+          {:else if row.record.components[0]?.coverage === 'footprint'}
+            {@const pinned = isPinned(row, 0)}
+            <button class="icon-action" class:drawn={pinned} aria-pressed={pinned}
+              aria-label="Persistent footprint" title={pinned ? 'Release persistent footprint' : 'Keep footprint across clock changes'}
+              onclick={() => act(() => showFootprint(row, 0, !pinned))}><Scan size={16} /></button>
           {:else}
-            <span class="icon-action" title={row.record.components.some(part => part.coverage !== 'unavailable') ? 'Footprint only' : 'No surface image'}><Scan size={15} /></span>
+            <span class="empty-action"></span>
           {/if}
         {/snippet}
         {#snippet rowDetails(row)}
@@ -148,14 +179,21 @@
           {@const coverage = renderer?.getObservationCoverageStatus(selection)}
           {@const compare = comparisonExposure(selection)}
           {@const replayLabel = observationReplayLabel(row, component)}
+          {@const location = locationLabel(selection)}
+          {@const hasPhoto = !!record.previewUrl || !!photoProvider(record.productId)}
+          {@const pinned = isPinned(row, component)}
           <section class="selected-observation" aria-label="Selected observation">
-            <div class="flex items-center gap-1">
-              <h3 class="ui-body min-w-0 flex-1 truncate font-medium" title={record.label}>{record.label}</h3>
+            <div class="selection-header">
+              <div class="min-w-0 flex-1">
+                <h3 class="ui-body truncate font-medium" title={record.label}>{record.label}</h3>
+                <p class="ui-helper truncate text-text-secondary">{record.instrument ?? record.target} · {observationUtc(record.acquisitionEt ?? record.startEt).slice(0, 10)}</p>
+              </div>
               <Popover.Root>
-                <Popover.Trigger class="icon-action" title="Product details and options" aria-label="Product details and options"><Info size={16} /></Popover.Trigger>
-                <Popover.Content role="dialog" side="right" align="end" aria-label="Product details and options" class="ui-body max-h-[min(65vh,22rem)] max-w-[calc(100cqw-24px)] overflow-y-auto">
-                  <div class="flex flex-col items-start gap-1 pt-1">
-                    <p>{[record.instrument, record.campaign, record.productId === record.label ? null : record.productId].filter(Boolean).join(' · ')}</p>
+                <Popover.Trigger class="icon-action" title="Product details and options" aria-label="Product details and options"><Ellipsis size={16} /></Popover.Trigger>
+                <Popover.Content role="dialog" side="right" align="end" aria-label="Product details and options" class="ui-body w-[min(24rem,calc(100vw-2rem))] max-h-[min(65vh,25rem)] overflow-y-auto overflow-x-hidden [overflow-wrap:anywhere]">
+                  <div class="grid min-w-0 gap-2">
+                    {#if record.productId}<ObservationProductId value={record.productId} />{/if}
+                    {#if record.campaign}<p>{record.campaign}</p>{/if}
                     <p>{record.acquisitionEt === null ? 'Window starts' : 'Exposure'} {observationUtc(record.acquisitionEt ?? record.startEt)}</p>
                     {#if record.acquisitionEt === null && record.endEt !== record.startEt}<p>Window ends {observationUtc(record.endEt)}</p>{/if}
                     {#if record.resolutionKm !== null}<p>{formatObservationResolution(record.resolutionKm)}{record.source === 'OPUS' ? ' at body center' : ''}</p>{/if}
@@ -166,9 +204,34 @@
                     {#if coverage}<p>{coverage}</p>{/if}
                     {#if image}
                       {#if image.message}<p>{image.message}</p>{/if}
+                      {#if image.visible && imageDisplayAction(image) !== 'Hide image'}
+                        <Button size="sm" variant="ghost" class="justify-self-start"
+                          onclick={() => act(() => { projections.setObservationProjection(image.id, { visible: false }); })}>Hide image</Button>
+                      {/if}
                       {#if !image.visible && imagePart && row.record.components[row.selections.indexOf(imagePart)].projectionId}
                         <Button size="sm" variant="ghost" onclick={() => act(() => { projections.removeObservationProjection(image.id); })}>Unload image resources</Button>
                       {/if}
+                    {/if}
+                    {#if details.coverage !== 'unavailable'}
+                      <label class="ui-body flex items-center gap-2" title="Selected and time-active outlines can still appear">
+                        <input type="checkbox" checked={pinned} onchange={e => act(() => showFootprint(row, component, e.currentTarget.checked))} />
+                        Persistent footprint
+                      </label>
+                    {/if}
+                    {#if record.components.length > 1}
+                      <label class="ui-body">Surface
+                        <select class="mode max-w-full" value={component} onchange={e => choose(row, 'select', Number(e.currentTarget.value))}>
+                          {#each record.components as part, i (i)}<option value={i}>{part.target}</option>{/each}
+                        </select>
+                      </label>
+                    {/if}
+                    {#if image}
+                      <label class="ui-body flex items-center gap-2">
+                        <input type="checkbox" checked={useAuthoredImageTiming(image)}
+                          onchange={e => act(() => setPersistentImage(image.id, !e.currentTarget.checked))} />
+                        Follow observation time
+                      </label>
+                      {#if useAuthoredImageTiming(image)}<p class="ui-helper text-text-secondary">{imageWindowLabel(image)}</p>{/if}
                     {/if}
                     {#if replayLabel !== 'Replay available'}<p>{replayLabel}</p>{/if}
                     <div class="flex flex-wrap gap-1">
@@ -185,75 +248,64 @@
                 </Popover.Content>
               </Popover.Root>
             </div>
-            {#if imageId && imagePart?.exposure?.recordId}
-              {@const productId = imagePart.exposure.recordId}
-              {@const action = imageDisplayAction(image)}
-              {@const state = imageDisplayLabel(image, true)}
-              <div class="projection">
-                <div class="flex flex-wrap items-center justify-between gap-x-1">
-                  <span class="ui-body">Surface projection <span class="ui-helper" class:drawn={state === 'Visible'} class:text-text-secondary={state !== 'Visible'}>· {state}</span></span>
-                  <Button size="sm" variant="outline" onclick={() => act(() => toggleSurfaceImage(imagePart.name, productId, imageId))}>{action}</Button>
+            <div class="projection">
+              {#if imageId && imagePart?.exposure?.recordId}
+                {@const productId = imagePart.exposure.recordId}
+                {@const action = imageDisplayAction(image)}
+                {@const state = imageDisplayLabel(image, true)}
+                <div class="projection-heading">
+                  <div class="min-w-0">
+                    <p class="ui-body font-medium truncate">Surface projection</p>
+                    <p class="ui-helper truncate" class:drawn={state === 'Visible'} class:text-text-secondary={state !== 'Visible'} title={state}>{state}</p>
+                  </div>
+                  <Button size="sm" class="min-h-[var(--size-control)]" variant={action === 'Show on surface' ? 'default' : 'outline'}
+                    onclick={() => act(() => toggleSurfaceImage(imagePart.name, productId, imageId))}>{action}</Button>
                 </div>
-                {#if image}
-                  <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Use the observation’s authored display window">
-                    <input type="checkbox" checked={useAuthoredImageTiming(image)}
-                      onchange={e => act(() => setPersistentImage(image.id, !e.currentTarget.checked))} />
-                    Follow observation time
-                  </label>
-                  <label class="ui-helper flex items-center gap-2 text-text-secondary">Opacity
-                    <input class="min-w-0 flex-1" type="range" min="0" max="1" step="0.05" value={image.opacity} aria-label="Image opacity"
-                      oninput={e => act(() => { projections.setObservationProjection(image.id, { opacity: e.currentTarget.valueAsNumber }); })} />
-                    <span class="ui-readout">{Math.round(image.opacity * 100)}%</span>
-                  </label>
-                {/if}
-              </div>
-            {/if}
-            <div class="flex flex-wrap items-center gap-x-2">
-              {#if details.coverage !== 'unavailable'}
-                <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Keep this outline across clock changes. Selected and time-active outlines can still appear.">
-                  <input type="checkbox" checked={pinned} onchange={e => act(() => showFootprint(row, component, e.currentTarget.checked))} />
-                  Persistent footprint
+                <label class="ui-helper flex min-w-0 items-center gap-2 text-text-secondary">Opacity
+                  <input class="min-w-0 flex-1" type="range" min="0" max="1" step="0.05" value={image?.opacity ?? 1}
+                    disabled={!image} aria-label="Image opacity"
+                    oninput={e => act(() => { projections.setObservationProjection(imageId, { opacity: e.currentTarget.valueAsNumber }); })} />
+                  <span class="ui-readout">{Math.round((image?.opacity ?? 1) * 100)}%</span>
                 </label>
-              {/if}
-              {#if record.components.length > 1}
-                <label class="ui-helper text-text-secondary">Surface
-                  <select class="mode" value={component} onchange={e => choose(row, 'select', Number(e.currentTarget.value))}>
-                    {#each record.components as part, i (i)}<option value={i}>{part.target}</option>{/each}
-                  </select>
-                </label>
+              {:else}
+                <div class="projection-heading">
+                  <div class="min-w-0">
+                    <p class="ui-body font-medium">Surface projection</p>
+                    <p class="ui-helper text-text-secondary">
+                      {details.coverage !== 'unavailable' ? (hasPhoto ? 'Photo and footprint' : 'Footprint only') : hasPhoto ? 'Photo only' : 'No image supplied'}
+                    </p>
+                  </div>
+                </div>
+                <p class="ui-helper truncate text-text-secondary" title={record.projectionNote ?? 'No registered image supplied'}>
+                  {record.projectionNote ?? 'No registered image supplied'}
+                </p>
               {/if}
             </div>
-            <div class="flex flex-wrap items-center gap-x-1">
-              {#if record.previewUrl}
-                <Button size="sm" variant="ghost" onclick={() => inspectObservationPhoto(selection)}>
-                  <Image size={14} />View photo
-                </Button>
-              {/if}
-              {#if replayLabel !== 'Replay unavailable'}
-                <Button size="sm" variant="ghost" disabled={replaying} aria-label="Replay acquisition" title="Set clock to acquisition and open the live instrument" onclick={() => choose(row, 'instrument', component)}>
-                  <Play size={14} />{replaying ? 'Preparing replay…' : 'Replay acquisition'}
-                </Button>
-              {/if}
-              <Button size="sm" variant="ghost" title="Move the main camera without changing the clock" onclick={() => choose(row, 'fly', component)}>
-                <Focus size={14} />{locationLabel(selection)}
-              </Button>
+            <div class="acquisition-actions">
+              <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" disabled={!hasPhoto} title={hasPhoto ? 'View recorded photo' : 'No archive photo is supplied'}
+                onclick={() => viewPhoto(row, component)}>View photo</Button>
+              <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" aria-label={location} title={`${location} without changing the clock`}
+                onclick={() => choose(row, 'fly', component)}>Locate</Button>
+              <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" disabled={replaying || replayLabel === 'Replay unavailable'}
+                aria-label="Replay acquisition" title={replayLabel === 'Replay unavailable' ? replayLabel : 'Set clock to acquisition and open the live instrument'}
+                onclick={() => choose(row, 'instrument', component)}>{replaying ? 'Preparing…' : 'Replay'}</Button>
             </div>
           </section>
         {/snippet}
       </ObservationRecordList>
+      {/key}
     </div>
   </div>
 </InstrumentPanel>
 
 <style>
-  .photo-action { width: 2rem; flex: none; color: var(--color-text-secondary); border-radius: 4px; }
-  .photo-action:hover { color: var(--color-text-primary); background: var(--color-surface-3); }
   .observation-browser {
     container: observations / size;
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
+    min-width: 0;
     gap: 4px;
     padding: var(--space-ui-2) var(--space-ui-3);
   }
@@ -262,11 +314,16 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+    min-width: 0;
     gap: 4px;
   }
   .observation-view.hidden { display: none; }
-  .selected-observation { flex: none; padding: 3px 2px 0; border-top: 1px solid var(--color-border-strong); }
-  .projection { display: grid; gap: 3px; background: var(--color-surface-2); border-radius: 4px; padding: 4px 6px; margin-bottom: 4px; }
+  .selected-observation { flex: none; min-width: 0; display: grid; gap: var(--space-ui-2); padding-top: var(--space-ui-2); border-top: 1px solid var(--color-border-strong); }
+  .selection-header { display: flex; align-items: center; gap: var(--space-ui-2); padding-inline: var(--space-ui-2); }
+  .projection { display: grid; grid-template-rows: 36px 20px; gap: var(--space-ui-1); min-width: 0; background: var(--color-surface-2); border-radius: var(--radius-sm); padding: var(--space-ui-2); }
+  .projection-heading { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--space-ui-2); }
+  .acquisition-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--color-border); padding-top: var(--space-ui-1); }
+  .empty-action { flex: none; width: 32px; }
   .icon-action {
     display: grid;
     flex: none;

@@ -6,6 +6,8 @@
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import ObservationPhoto from './ObservationPhoto.svelte';
+  import ObservationProductId from './ObservationProductId.svelte';
+  import { resolveObservationPhoto } from '../lib/observation-photos';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
@@ -17,10 +19,10 @@
 
   const observationRecord = $derived(loadedObservations().find(row =>
     row.selections.some(component => matchesObservation(vs.selectedObservation, component)))?.record);
-  const observationTitle = $derived(vs.selectedObservation
+  const observationTitle = $derived(vs.observationPhoto?.label ?? (vs.selectedObservation
     ? observationRecord?.label ?? vs.selectedObservation.exposure?.recordId ??
       getRenderer()?.runtimeObservationLabel(vs.selectedObservation.name) ?? vs.selectedObservation.name
-    : undefined);
+    : undefined));
 
   const observationImages = $derived.by(() => {
     void vs.frameTick;
@@ -31,8 +33,27 @@
     void vs.frameTick;
     return vs.selectedObservation ? getRenderer()?.getObservationCoverageStatus(vs.selectedObservation) : null;
   });
+  let resolvedPhoto = $state<string>();
+  let photoStatus = $state('');
+  let photoRetry = $state(0);
+  $effect(() => {
+    void photoRetry;
+    const inspection = vs.observationPhoto;
+    resolvedPhoto = undefined;
+    photoStatus = '';
+    if (!inspection?.photo || !inspection.productId || inspection.url) return;
+    const request = new AbortController();
+    photoStatus = 'Loading archived photograph…';
+    void resolveObservationPhoto(inspection.photo, inspection.productId, 'browse', request.signal).then(url => {
+      if (request.signal.aborted) return;
+      resolvedPhoto = url;
+      photoStatus = url ? '' : 'The archive has no browse photograph for this product.';
+    }).catch(() => { if (!request.signal.aborted) photoStatus = 'The archive photograph could not be retrieved.'; });
+    return () => request.abort();
+  });
   const observationPreview = $derived.by(() => {
-    const path = vs.selectedObservation?.exposure?.previewImage;
+    const path = vs.observationPhoto?.url ?? resolvedPhoto ??
+      (vs.observationPhoto?.label ? undefined : vs.selectedObservation?.exposure?.previewImage);
     if (!path) return;
     try {
       const url = new URL(path, document.baseURI);
@@ -323,10 +344,23 @@
   }
 </script>
 
+{#snippet archivedPhoto(source?: string | null)}
+  {#if observationPreview}
+    {#key observationPreview}
+      <ObservationPhoto url={observationPreview} label={observationTitle ?? 'Archived photograph'} {source} />
+    {/key}
+  {:else if photoStatus}
+    <p class="ui-body" role="status">{photoStatus}</p>
+    {#if photoStatus === 'The archive photograph could not be retrieved.'}
+      <Button size="sm" variant="outline" class="self-start" onclick={() => photoRetry++}>Retry photo</Button>
+    {/if}
+  {/if}
+{/snippet}
+
 {#if vs.bodyInfoOpen}
-  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={320} onClose={closeBodyInfo}>
+  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={observationTitle ? 380 : 320} onClose={closeBodyInfo}>
     {#snippet actions()}
-      {#if vs.selectedBodyName && !vs.selectedObservation}
+      {#if vs.selectedBodyName && !observationTitle}
       <button
         class="flex h-7 w-7 items-center justify-center rounded text-text-muted transition-colors hover:text-text-primary"
         onclick={flyTo}
@@ -338,7 +372,20 @@
       {/if}
     {/snippet}
 
-    {#if !vs.selectedBodyName}
+    {#if vs.observationPhoto?.label}
+      {@const photo = vs.observationPhoto}
+      <section class="flex min-w-0 flex-col gap-2" aria-label="Archive observation">
+        <h3 class="ui-body font-medium [overflow-wrap:anywhere]">{photo.label}</h3>
+        {#if photo.subtitle}<p class="ui-helper text-text-secondary [overflow-wrap:anywhere]">{photo.subtitle}</p>{/if}
+        {@render archivedPhoto(photo.sourceUrl)}
+        {#if photo.productId}
+          <details class="ui-body text-text-secondary">
+            <summary>Product details</summary>
+            <ObservationProductId value={photo.productId} />
+          </details>
+        {/if}
+      </section>
+    {:else if !vs.selectedBodyName}
       <p class="text-xs text-text-muted">Select a body</p>
     {:else}
     {#if bodyEntry?.classification}
@@ -356,7 +403,7 @@
         <p class="text-xs text-text-muted mb-2">{message}</p>
       {/each}
     {/if}
-    {#if description}
+    {#if description && !vs.selectedObservation}
       <p class="text-xs text-text-muted mb-3">{description}</p>
     {/if}
     {#if arcDescription}
@@ -369,8 +416,9 @@
       {@const instrument = observationRecord?.instrument ?? observation.sensor}
       {@const intendedTarget = observation.exposure?.intendedTarget}
       <section class="flex flex-col gap-2" aria-label="Surface observation">
-        <p class="ui-body font-medium">{observation.target}{instrument ? ` · ${instrument}` : ''}</p>
-        {#if productId && productId !== observationTitle}<p class="ui-readout break-all">{productId}</p>{/if}
+        <h3 class="ui-body font-medium [overflow-wrap:anywhere]">{observationTitle}</h3>
+        <p class="ui-helper text-text-secondary">{observation.target}{instrument ? ` · ${instrument}` : ''}</p>
+        {@render archivedPhoto(observationRecord?.sourceUrl)}
         {#if observationRecord?.acquisitionEt != null}
           <p class="ui-body">Exposure <time class="ui-readout">{observationUtc(observationRecord.acquisitionEt)}</time></p>
         {:else if observationRecord}
@@ -384,9 +432,11 @@
         {#if observationRecord?.resolutionKm != null}
           <p class="ui-body">{formatObservationResolution(observationRecord.resolutionKm)}{observationRecord.source === 'OPUS' ? ' at body center' : ''}</p>
         {/if}
-        {#if intendedTarget && intendedTarget !== observation.target || observationCoverage || observationRecord?.source || observationRecord?.provenance}
-          <details class="ui-helper text-text-secondary">
+        {#if intendedTarget && intendedTarget !== observation.target || observationCoverage || observationRecord?.source || observationRecord?.provenance || description || productId}
+          <details class="ui-body text-text-secondary [overflow-wrap:anywhere]">
             <summary>Geometry and provenance</summary>
+            {#if productId}<ObservationProductId value={productId} />{/if}
+            {#if description}<p>{description}</p>{/if}
             {#if intendedTarget && intendedTarget !== observation.target}<p>Intended target · {intendedTarget}</p>{/if}
             {#if observationCoverage}<p>Coverage · {observationCoverage}</p>{/if}
             {#if observationRecord?.sourceUrl}
@@ -401,9 +451,6 @@
             <Button size="sm" class="self-start" onclick={compareExposure}>Compare with reconstruction</Button>
           {/if}
           {#if comparisonError}<p class="ui-helper text-warning" role="alert">{comparisonError}</p>{/if}
-          {#key observationPreview}
-            <ObservationPhoto inline url={observationPreview} label={observationTitle ?? 'Archived photograph'} />
-          {/key}
         {/if}
       </section>
     {:else}

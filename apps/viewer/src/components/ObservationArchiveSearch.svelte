@@ -1,18 +1,20 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
-  import { Image, Info, SlidersHorizontal } from 'lucide-svelte';
+  import { Ellipsis, SlidersHorizontal } from 'lucide-svelte';
+  import { archiveTimeToEt } from '@cosmolabe/core';
   import ObservationThumbnail from './ObservationThumbnail.svelte';
   import * as Popover from '$lib/components/ui/popover';
   import Button from '$lib/components/ui/button/button.svelte';
-  import ObservationPhoto from './ObservationPhoto.svelte';
+  import ObservationProductId from './ObservationProductId.svelte';
   import { formatArchiveTime, formatObservationResolution } from '../lib/observation-format';
-  import { imageDisplayAction, imageDisplayLabel, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
+  import { imageDisplayAction, imageDisplayLabel, imageWindowLabel, setPersistentImage, toggleSurfaceImage, useAuthoredImageTiming } from '../lib/observation-image-display';
   import type { ArchiveObservation } from '@cosmolabe/interop';
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
-  import { ARCHIVE_PAGE_SIZE, archiveObservationSource, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
+  import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveObservationSource, https, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
   import { loadedObservations, observationControl, observationLocationLabel, observationUtc } from '../lib/observation-control.svelte';
+  import { observationProjectionControl } from '../lib/observation-projection-control';
   import { surfaceSearchRegion, type ViewPoint } from '../lib/observation-search-region';
-  import { flyToBody, getRenderer, inspectObservationPhoto, vs } from '../lib/viewer-state.svelte';
+  import { flyToBody, getRenderer, inspectObservationPhoto, setTime, vs } from '../lib/viewer-state.svelte';
 
   let { active, providers }: { active: boolean; providers: readonly ObservationArchiveProvider[] } = $props();
   let target = $state('');
@@ -24,7 +26,7 @@
   const compatible = $derived(providers.filter(p => p.targets.includes(selectedTarget)));
   const provider = $derived(compatible.find(p => p.id === archive) ?? compatible[0]);
   let time = $state('');
-  const timeMode = $derived(time || (provider?.supportsReplay ? 'replay' : 'all'));
+  const timeMode = $derived(time || (provider?.supportsReplay && (provider.defaultReplayOnly?.(selectedTarget) ?? true) ? 'replay' : 'all'));
   let start = $state('');
   let end = $state('');
   let product = $state('');
@@ -71,7 +73,7 @@
   };
 
   const surfaceLabel: Record<ObservationArchiveAvailability['surface'], string> = {
-    image: 'Image available', footprint: 'Footprint only · No surface image', none: 'No surface image', unverified: 'Projection not checked',
+    image: 'Image available', footprint: 'Footprint only', none: 'Projection unavailable', unverified: 'Projection not checked',
   };
 
   function cancel() {
@@ -88,7 +90,8 @@
     catch { renderer.setArchiveFootprintPreview(null); }
   }
 
-  onDestroy(() => { cancel(); preview(null); });
+  const boundRenderer = untrack(getRenderer);
+  onDestroy(() => { cancel(); if (getRenderer() === boundRenderer) preview(null); });
   $effect(() => { if (!active) { cancel(); preview(null); } });
 
   $effect(() => {
@@ -259,6 +262,29 @@
     displayRevision++;
   }
 
+  function photoFor(record: ArchiveObservation) {
+    const photo = provider?.photo;
+    return photo?.matches(record.id) ? photo : undefined;
+  }
+
+  function showPhoto(record: ArchiveObservation, info?: ArchiveDetails) {
+    const url = info?.previewUrl ?? record.browseUrl;
+    inspectObservationPhoto(null, {
+      label: record.id, productId: record.id, url, sourceUrl: https(info?.sourceUrl ?? record.sourceUrl), photo: photoFor(record),
+      subtitle: [record.target, record.detector ?? record.instrument ?? provider?.name,
+        formatArchiveTime(record.startTime, record.timeSystem)].filter(Boolean).join(' · '),
+    });
+  }
+
+  function seekEpoch(record: ArchiveObservation): number | undefined {
+    const renderer = getRenderer();
+    if (!renderer) return;
+    try {
+      const et = archiveTimeToEt(record.startTime, record.timeSystem, time => archiveEpoch(renderer, time, record.timeSystem));
+      if (et >= renderer.timeController.minEt && et <= renderer.timeController.maxEt) return et;
+    } catch { /* This timestamp cannot be interpreted by the current scene. */ }
+  }
+
   function changeImage(record: ArchiveObservation, info: ArchiveDetails) {
     const id = selectedRow?.components[0]?.projectionId;
     if (!id || !selectedRow?.productId) {
@@ -427,7 +453,7 @@
           onclick={() => inspect(record)}
           onpointerenter={() => preview(record, selectedNow ? details ?? undefined : undefined)}
           onpointerleave={() => preview(selected, details ?? undefined)}>
-          <ObservationThumbnail url={thumbnail} />
+          <ObservationThumbnail url={thumbnail} photo={active ? photoFor(record) : undefined} productId={record.id} />
           <span class="min-w-0 flex-1">
             <span class="block truncate font-medium">{record.id}</span>
             <span class="block truncate ui-helper text-text-secondary">
@@ -449,85 +475,77 @@
 {#snippet selectedDetails(record: ArchiveObservation)}
   {@const loadedSelection = selectedRow && loadedObservations().find(row =>
     row.record.ref.observation === selectedRow.ref.observation)?.selections[0]}
+  {@const info = details}
+  {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
+  {@const target = loadedSelection?.target ?? record.target ?? selectedTarget}
+  {@const hasLocation = loadedSelection ? observationLocationLabel(loadedSelection) === 'Go to location'
+    : provider?.previewFootprint ? !!provider.previewFootprint(record, info ?? undefined) : !!record.footprint?.length}
+  {@const canLocate = surface === 'image' || surface === 'footprint'}
+  {@const canReplay = !!provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
+  {@const canView = !!(loadedSelection?.exposure?.previewImage || info?.previewUrl || record.browseUrl || photoFor(record))}
   <section class="archive-selection" aria-label="Archive observation details">
-    {#if details}
-      {@const info = details}
-      {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
-      {@const target = loadedSelection?.target ?? record.target ?? selectedTarget}
-      {@const hasLocation = loadedSelection ? observationLocationLabel(loadedSelection) === 'Go to location' : !!record.footprint?.length}
-      <div class="flex items-center gap-1">
-        <h3 class="ui-body min-w-0 flex-1 truncate font-medium" title={record.id}>{record.id}</h3>
-        <Popover.Root>
-          <Popover.Trigger class="grid size-8 shrink-0 place-items-center rounded text-text-secondary hover:bg-surface-3"
-            aria-label="Product details" title="Product details"><Info size={16} /></Popover.Trigger>
-          <Popover.Content role="dialog" side="right" align="end" aria-label="Product details" class="ui-body max-h-[min(65vh,22rem)] max-w-[calc(100cqw-24px)] overflow-y-auto">
-            {@render productDetails(record, info)}
-          </Popover.Content>
-        </Popover.Root>
+    <div class="selection-header">
+      <div class="min-w-0 flex-1">
+        <h3 class="ui-body truncate font-medium" title={record.id}>{record.id}</h3>
+        <p class="ui-helper truncate text-text-secondary">{record.detector ?? record.instrument ?? provider?.name} · {formatArchiveTime(record.startTime, record.timeSystem).slice(0, 10)}</p>
       </div>
-      <div class="projection">
-        {#if surface === 'image'}
-          <span class="ui-body" data-archive-display>Surface projection · <span class="ui-helper text-text-secondary">{imageDisplayLabel(imageStatus, true)}</span></span>
-          <Button size="sm" variant="outline" disabled={!!status} onclick={() => changeImage(record, info)}>{imageDisplayAction(imageStatus)}</Button>
-        {:else}
-          <p class="ui-body" data-archive-display>{surface ? surfaceLabel[surface] : 'Projection not checked'}</p>
-        {/if}
+      <Popover.Root>
+        <Popover.Trigger class="grid size-8 shrink-0 place-items-center rounded text-text-secondary hover:bg-surface-3"
+          aria-label="Product details" title="Product details"><Ellipsis size={16} /></Popover.Trigger>
+        <Popover.Content role="dialog" side="right" align="end" aria-label="Product details"
+          class="ui-body w-[min(24rem,calc(100vw-2rem))] max-h-[min(65vh,25rem)] overflow-y-auto overflow-x-hidden [overflow-wrap:anywhere]">
+          {@render productDetails(record, info)}
+        </Popover.Content>
+      </Popover.Root>
+    </div>
+    <div class="projection">
+      <div class="min-w-0">
+        <p class="ui-body font-medium">Surface projection</p>
+        <p class="ui-helper truncate" class:text-accent={imageStatus?.display === 'drawn'}
+          class:text-text-secondary={imageStatus?.display !== 'drawn'} data-archive-display title={selectedAvailability?.projectionReason}>
+          {surface === 'image' ? imageDisplayLabel(imageStatus, true) : surface ? surfaceLabel[surface] : status ? 'Checking product…' : 'Projection not checked'}
+        </p>
       </div>
-      {#if imageStatus}
-        {@const image = imageStatus}
-        <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Use the observation’s authored display window">
-          <input type="checkbox" checked={useAuthoredImageTiming(image)}
-            onchange={e => { setPersistentImage(image.id, !e.currentTarget.checked); displayRevision++; }} />
-          Follow observation time
-        </label>
+      {#if surface === 'image' && info}
+        {@const action = imageDisplayAction(imageStatus)}
+        <Button size="sm" class="min-h-[var(--size-control)]" variant={action === 'Show on surface' ? 'default' : 'outline'} disabled={!!status} onclick={() => changeImage(record, info)}>{action}</Button>
+      {:else if surface === 'footprint' && info}
+        <Button size="sm" class="min-h-[var(--size-control)]" variant="outline" aria-pressed={footprintPinned} disabled={!!status}
+          title="Selected and time-active footprints can still appear"
+          onclick={() => footprintPinned ? changeDisplay('release') : act(record, info, 'footprint')}>
+          {footprintPinned ? 'Release footprint' : 'Show footprint'}
+        </Button>
+      {:else if !info && !status}
+        <Button size="sm" variant="outline" onclick={() => inspect(record)}>Retry product check</Button>
       {/if}
-      {#if surface === 'footprint' || surface === 'image' && (record.footprint?.length || selectedRow?.components[0]?.coverage && selectedRow.components[0].coverage !== 'unavailable')}
-        <label class="ui-helper flex items-center gap-1.5 text-text-secondary" title="Keep this outline across clock changes. Selected and time-active outlines can still appear.">
-          <input type="checkbox" checked={footprintPinned} disabled={!!status}
-            onchange={event => event.currentTarget.checked ? act(record, info, 'footprint') : changeDisplay('release')} />
-          Persistent footprint
-        </label>
-      {/if}
-      <div class="flex flex-wrap items-center gap-1">
-        {#if loadedSelection?.exposure?.previewImage}
-          <Button size="sm" variant="ghost" onclick={() => inspectObservationPhoto(loadedSelection)}>
-            <Image size={14} />View photo
-          </Button>
-        {:else if info.previewUrl}
-          {#key info.previewUrl}<ObservationPhoto url={info.previewUrl} label={record.id} source={info.sourceUrl} />{/key}
-        {/if}
-        {#if provider?.replay && (selectedAvailability?.replay === 'resident' || selectedAvailability?.replay === 'on-demand')}
-          <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'replay')}>Replay acquisition</Button>
-        {/if}
-        {#if surface === 'image' || surface === 'footprint'}
-          <Button size="sm" variant="ghost" disabled={!!status} title="Move the main camera without changing the clock"
-            onclick={() => hasLocation ? act(record, info, 'fly') : flyToBody(target)}>
-            {hasLocation ? 'Go to location' : `Go to ${target}`}
-          </Button>
-        {/if}
-        {#if !selectedAvailability && !selectedRow}
-          <Button size="sm" variant="outline" disabled={!!status} onclick={() => act(record, info, 'keep')}>Add to scene</Button>
-        {/if}
-      </div>
-      {#if selectedAvailability && selectedAvailability.replay !== 'resident' && selectedAvailability.replay !== 'on-demand'}
-        <p class="ui-helper text-text-secondary">{replayLabel[selectedAvailability.replay]}</p>
-      {/if}
-    {:else if status}
-      <p class="ui-body">Checking projection and replay…</p>
-    {:else}
-      <p class="ui-body">Product check failed</p>
-      <Button size="sm" variant="outline" class="self-start" onclick={() => inspect(record)}>Retry product check</Button>
+    </div>
+    <div class="acquisition-actions">
+      <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" disabled={!canView} onclick={() => loadedSelection?.exposure?.previewImage
+        ? inspectObservationPhoto(loadedSelection) : showPhoto(record, info ?? undefined)}>View photo</Button>
+      <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" disabled={!!status || !canLocate || !info}
+        aria-label={hasLocation ? 'Go to location' : `Go to ${target}`} title="Move the main camera without changing the clock"
+        onclick={() => hasLocation && info ? act(record, info, 'fly') : flyToBody(target)}>Locate</Button>
+      <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" disabled={!!status || !canReplay || !info}
+        aria-label="Replay acquisition" title={selectedAvailability?.replayReason ?? (canReplay ? 'Set clock to acquisition and open the live instrument' : 'Replay unavailable')}
+        onclick={() => info && act(record, info, 'replay')}>Replay</Button>
+    </div>
+    {#if info && !selectedAvailability && !selectedRow}
+      <Button size="sm" variant="outline" class="self-start" disabled={!!status} onclick={() => act(record, info, 'keep')}>Add to scene</Button>
     {/if}
   </section>
 {/snippet}
 
-{#snippet productDetails(record: ArchiveObservation, info: ArchiveDetails)}
+{#snippet productDetails(record: ArchiveObservation, info: ArchiveDetails | null)}
+  {@const epoch = seekEpoch(record)}
+  <div class="grid min-w-0 gap-2">
+  <ObservationProductId value={record.id} />
   <p>{record.target ?? 'Target unavailable'} · Start {formatArchiveTime(record.startTime, record.timeSystem)}</p>
   {#if record.stopTime && record.stopTime !== record.startTime}<p>End {formatArchiveTime(record.stopTime, record.timeSystem)}</p>{/if}
   {#if record.resolutionKm !== undefined}<p>{formatObservationResolution(record.resolutionKm)} {provider?.resolutionLabel ?? ''}</p>{/if}
   {#if selectedAvailability?.message}<p>{selectedAvailability.message}</p>{/if}
-  {#if info.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
-  {#if info.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
+  {#if selectedAvailability?.projectionReason}<p>{selectedAvailability.projectionReason}</p>{/if}
+  {#if info?.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
+  {#if info?.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
   {#if record.illumination}
     <p>{[['Incidence', record.illumination.incidenceDeg], ['Emission', record.illumination.emissionDeg],
       ['Phase', record.illumination.phaseDeg]].filter(([, angle]) => angle !== undefined)
@@ -535,15 +553,38 @@
   {/if}
   {#if selectedRow}<Button size="sm" variant="ghost" disabled={!!status} onclick={() => changeDisplay('remove')}>Remove from scene</Button>{/if}
   {#if imageStatus?.message}<p>{imageStatus.message}</p>{/if}
-  {#if selectedAvailability}<p>{replayLabel[selectedAvailability.replay]}</p>{/if}
+  {#if selectedAvailability}<p>{selectedAvailability.replayReason ?? replayLabel[selectedAvailability.replay]}</p>{/if}
+  {#if epoch !== undefined}
+    <Button size="sm" variant="ghost" class="justify-self-start" onclick={() => setTime(epoch)}>Seek clock to start</Button>
+  {:else}
+    <p class="ui-helper text-text-secondary">Archive start is outside the scene clock range or could not be resolved.</p>
+  {/if}
+  {#if imageStatus}
+    {@const image = imageStatus}
+    <label class="ui-body flex items-center gap-2">
+      <input type="checkbox" checked={useAuthoredImageTiming(image)}
+        onchange={event => { setPersistentImage(image.id, !event.currentTarget.checked); displayRevision++; }} />
+      Follow observation time
+    </label>
+    {#if useAuthoredImageTiming(image)}<p class="ui-helper text-text-secondary">{imageWindowLabel(image)}</p>{/if}
+    {#if image.visible && imageDisplayAction(image) !== 'Hide image'}
+      <Button size="sm" variant="ghost" class="justify-self-start" onclick={() => {
+        observationProjectionControl.setObservationProjection(image.id, { visible: false });
+        displayRevision++;
+      }}>Hide image</Button>
+    {/if}
+  {/if}
+  </div>
 {/snippet}
 
 <style>
   .field { display: block; width: 100%; min-width: 0; color: var(--color-text-primary); border: 1px solid var(--color-border); }
-  .archive-results { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 4px; }
+  .archive-results { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 4px; }
   .archive-results > * { flex-shrink: 0; }
-  .archive-selection { display: flex; flex: none; flex-direction: column; gap: 4px; border-top: 1px solid var(--color-border-strong); padding: 3px 2px 0; }
-  .projection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px; padding: 4px 6px; border-radius: 4px; background: var(--color-surface-2); }
+  .archive-selection { display: grid; flex: none; min-width: 0; gap: var(--space-ui-2); border-top: 1px solid var(--color-border-strong); padding-top: var(--space-ui-2); }
+  .selection-header { display: flex; align-items: center; gap: var(--space-ui-2); padding-inline: var(--space-ui-2); }
+  .projection { display: flex; align-items: center; justify-content: space-between; gap: var(--space-ui-2); min-height: 50px; padding: var(--space-ui-2); border-radius: var(--radius-sm); background: var(--color-surface-2); }
+  .acquisition-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--color-border); padding-top: var(--space-ui-1); }
   .result-meta { flex: none; max-width: 36%; }
   .result { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 4px; border-radius: 4px; }
   .result:hover, .result[aria-pressed='true'] { background: var(--color-surface-3); }

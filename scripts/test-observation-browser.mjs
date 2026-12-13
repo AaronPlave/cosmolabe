@@ -23,9 +23,8 @@ const editSearch = async () => {
 const inScene = () => page.getByRole('button', { name: /^In scene \(/ });
 const footprint = () => page.getByRole('checkbox', { name: 'Persistent footprint', exact: true });
 const showFootprint = async () => {
-  await footprint().check();
-  await page.waitForFunction(() => [...document.querySelectorAll('label')].some(label =>
-    label.textContent.trim() === 'Persistent footprint' && label.querySelector('input')?.checked));
+  await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
+  await page.getByRole('button', { name: 'Release footprint', exact: true, pressed: true }).waitFor();
 };
 const pose = () => page.evaluate(() => {
   const { position, target, up, fov } = window.cosmo.getCamera();
@@ -44,18 +43,20 @@ const rowsInView = rows => rows.evaluateAll(items => {
 async function checkPanelResize(rows) {
   await page.getByRole('button', { name: 'Float Observations', exact: true }).click();
   const grip = page.getByTitle('Resize', { exact: true });
-  const box = await grip.boundingBox();
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  const resize = async (from, to) => {
-    await page.mouse.move(x, from);
+  const resize = async delta => {
+    await grip.evaluate(element => Promise.all(element.closest('[data-scene-occluder]')
+      .getAnimations().map(animation => animation.finished)));
+    const box = await grip.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(x, to, { steps: 4 });
+    await page.mouse.move(x, y + delta, { steps: 6 });
     await page.mouse.up();
   };
+  await resize(190);
   const tall = await rowsInView(rows);
-  await resize(y, y - 240);
+  await resize(-290);
   const short = await rowsInView(rows);
-  await resize(y - 240, y);
   await page.getByRole('button', { name: 'Return Observations to dock', exact: true }).click();
   assert.ok(tall > 3 && tall > short, `Resizing the panel should expose more rows (${tall} tall, ${short} short)`);
 }
@@ -74,13 +75,26 @@ try {
   const before = await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]);
   await recordList().getByRole('button', { name: /^co-iss-n1467546410 / }).click();
   assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]), before);
-  await showFootprint();
-  await footprint().uncheck();
   await page.getByRole('button', { name: 'Product details and options', exact: true }).click();
+  await footprint().check();
+  await footprint().uncheck();
   await page.getByRole('button', { name: 'Seek clock', exact: true }).click();
   assert.ok(await page.evaluate(() =>
     Math.abs(window.cosmo.getTime() - window.renderer.getContext().universe.spiceInstance.str2et('2004-07-03T11:22:33.392Z')) < 0.001));
   assert.equal(await page.evaluate(() => window.cosmo.listObservations().filter(r => r.productId?.startsWith('co-iss-')).length), 299);
+  await page.keyboard.press('Escape');
+  const loaded = page.getByRole('region', { name: 'Selected observation' });
+  if (process.env.CL_LIVE_ARCHIVES === '1') {
+    await recordList().locator('[data-thumbnail="ready"]').waitFor({ timeout: 20_000 });
+    assert.ok(requests.filter(({ url }) => url.includes('/image/thumb/co-iss-')).length < 25,
+      'The archive should only resolve thumbnails for visible loaded records');
+    const loadedPose = await pose();
+    await loaded.getByRole('button', { name: 'View photo' }).click();
+    await page.getByRole('region', { name: 'Surface observation' }).getByRole('img', { name: 'co-iss-n1467546410' })
+      .evaluate(img => img.decode());
+    assert.deepEqual(await pose(), loadedPose);
+    await page.getByRole('button', { name: 'Close co-iss-n1467546410', exact: true }).click();
+  }
   const overview = page.locator('[data-ev-kind="observation"][aria-label="co-iss-n1467546410"]');
   await overview.hover();
   await page.locator('.event-callout').getByText('co-iss-n1467546410', { exact: true }).waitFor();
@@ -100,10 +114,9 @@ try {
     await product.fill(noGeometryProduct);
     await find();
     await results.filter({ hasText: noGeometryProduct }).click({ timeout: 30_000 });
-    await details.getByText('Replay unavailable', { exact: true }).waitFor();
-    await details.getByText('No surface image', { exact: true }).waitFor();
+    await details.getByText('Projection unavailable', { exact: true }).waitFor();
     await page.getByText('Exact product search includes matches outside replay coverage.').waitFor();
-    assert.equal(await details.getByRole('button', { name: 'Replay acquisition' }).count(), 0);
+    assert.equal(await details.getByRole('button', { name: 'Replay acquisition' }).isDisabled(), true);
     assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked()]), [
       await page.evaluate(() => window.renderer.getContext().universe.spiceInstance.str2et('2004-07-03T11:22:33.392Z')), before[1],
     ]);
@@ -138,7 +151,8 @@ try {
           const row = rows.nth(index);
           id = (await row.innerText()).match(/co-iss-[nw]\d+/)?.[0];
           await row.click();
-          await details.locator('[data-archive-display]').waitFor({ timeout: 30_000 });
+          await page.getByRole('button', { name: 'Cancel', exact: true }).waitFor({ state: 'hidden', timeout: 30_000 });
+          await details.locator('[data-archive-display]').waitFor();
           if (await details.getByRole('button', { name: 'Show on surface', exact: true }).count()) break;
           id = undefined;
         }
@@ -151,7 +165,7 @@ try {
             : route.fallback();
           await page.route(products, failLabel);
           await results.filter({ hasText: id }).click();
-          await details.getByText('Footprint only · No surface image', { exact: true }).waitFor();
+          await details.getByText('Footprint only', { exact: true }).waitFor();
           await showFootprint();
           const footprint = await page.evaluate(id => window.cosmo.listObservations()
             .find(r => r.productId === id && r.runtimeSource?.startsWith('archive:')), id);
@@ -205,14 +219,46 @@ try {
       }
       assert.equal(await page.evaluate(ids => window.cosmo.listObservationProjections().filter(p =>
         ids.includes(p.productId) && p.timeDisplay === 'always').length, shown), shown.length);
+      const lastProduct = shown.at(-1);
+      await inScene().click();
+      await page.getByRole('button', { name: /^Filter observations/ }).click();
+      await page.getByLabel('Filter target').selectOption('');
+      await page.keyboard.press('Escape');
+      await page.getByLabel('Search observations in scene').fill(lastProduct);
+      await recordList().getByRole('button', { name: new RegExp(`^${lastProduct} `) }).first().click();
+      await loaded.getByRole('button', { name: 'Product details and options' }).click();
+      await page.getByRole('button', { name: 'Compare with reconstruction', exact: true }).click();
+      await page.waitForFunction(id => window.cosmo.getInstrument()?.comparisonProductId === id, lastProduct);
+      const comparedTime = await page.evaluate(() => window.cosmo.getTime());
+      assert.notEqual(comparedTime, et);
+      await discover().click();
       await details.getByRole('button', { name: 'Replay acquisition', exact: true }).click();
       await page.waitForFunction(() => {
         const view = window.renderer.getInstrumentViewInfo();
-        return view?.pointing === 'spice' && view.fresh;
+        return view?.pointing === 'spice' && view.fresh && !view.comparisonProductId;
       }, null, { timeout: 20_000 });
-      assert.notEqual(await page.evaluate(() => window.cosmo.getTime()), et);
+      assert.equal(await page.evaluate(() => window.cosmo.getTime()), comparedTime);
       console.log('Replay reached the acquisition with a current SPICE instrument attitude.');
     }
+    await editSearch();
+    await product.fill('');
+    await page.getByLabel('Target', { exact: true }).selectOption('Saturn');
+    await find();
+    const saturnResult = results.first();
+    await saturnResult.waitFor({ timeout: 45_000 });
+    const saturnProduct = (await saturnResult.innerText()).match(/co-iss-[nw]\d+/)[0];
+    await saturnResult.locator('[data-thumbnail="ready"]').waitFor({ timeout: 25_000 });
+    await saturnResult.click();
+    const saturnPose = await pose();
+    await details.getByRole('button', { name: 'View photo' }).click();
+    await page.getByRole('region', { name: 'Archive observation' }).getByRole('img', { name: saturnProduct })
+      .evaluate(img => img.decode());
+    assert.deepEqual(await pose(), saturnPose);
+    await page.getByRole('button', { name: `Close ${saturnProduct}`, exact: true }).click();
+    await details.getByRole('button', { name: 'Product details', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Product details' }).getByText(/Saturn clouds and rings/).waitFor();
+    await page.keyboard.press('Escape');
+    console.log(`Decoded a loaded Cassini photograph and archive-only Saturn photograph ${saturnProduct}.`);
     await inScene().click();
     await page.getByLabel('Search observations in scene').fill('co-iss-n1467546410');
   }
@@ -258,9 +304,10 @@ try {
     await row.hover();
     await page.waitForFunction(() => window.renderer._archiveFootprintPreview?.visible === true);
     await row.click();
-    await footprint().waitFor({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Show footprint', exact: true }).waitFor({ timeout: 30_000 });
+    await row.locator('[data-thumbnail=ready]').waitFor({ timeout: 25_000 });
     const details = page.getByRole('region', { name: 'Archive observation details' });
-    await details.getByText('Footprint only · No surface image', { exact: true }).waitFor();
+    await details.getByText('Footprint only', { exact: true }).waitFor();
     assert.equal(await details.getByRole('button', { name: 'Show on surface', exact: true }).count(), 0);
     assert.deepEqual(await page.evaluate(() => [window.cosmo.getTime(), window.cosmo.getTracked(), window.cosmo.listObservations().length]), counts);
     await showFootprint();
@@ -286,14 +333,16 @@ try {
     const viewerUrl = page.url();
     const viewPhoto = details.getByRole('button', { name: 'View photo', exact: true });
     await viewPhoto.click({ timeout: 30_000 });
-    const preview = page.getByRole('dialog', { name: `Photo of ${lunarProduct}` });
+    const preview = page.getByRole('region', { name: 'Archive observation' });
     await preview.getByRole('img', { name: lunarProduct }).evaluate(async img => {
       await img.decode();
       if (!img.naturalWidth) throw new Error('Expected an actual LROC browse image');
     });
     assert.equal(page.url(), viewerUrl);
     assert.deepEqual(await pose(), lunarPose);
-    await preview.getByRole('button', { name: 'Close photo', exact: true }).click();
+    assert.equal(await page.getByRole('img', { name: lunarProduct, exact: true }).count(), 1);
+    if (process.env.CL_LRO_PHOTO_CAPTURE) await page.screenshot({ path: process.env.CL_LRO_PHOTO_CAPTURE });
+    await page.getByRole('button', { name: `Close ${lunarProduct}`, exact: true }).click();
     await details.getByRole('button', { name: 'Go to location', exact: true }).click();
     await page.waitForFunction(() => window.cosmo.getTracked() === 'Moon' &&
       !!window.renderer.cameraController.surfacePivot && !window.renderer.cameraController.flight);
@@ -303,6 +352,9 @@ try {
     await showFootprint();
     await details.getByRole('button', { name: 'Product details', exact: true }).click();
     await page.getByRole('dialog', { name: 'Product details' }).getByText(/Start 2009-06-30 15:21:01.040 UTC/).waitFor();
+    await page.getByRole('dialog', { name: 'Product details' }).getByText(/NAC strip projection is not implemented/).waitFor();
+    await page.getByRole('dialog', { name: 'Product details' }).getByText(/no live LRO spacecraft/).waitFor();
+
     await page.keyboard.press('Escape');
     await inScene().click();
     await page.getByLabel('Search observations in scene').fill(lunarProduct);
@@ -339,6 +391,31 @@ try {
     return { selected, cleared, remaining: c.listObservations().some(row => row.runtimeSource === 'host:test') };
   });
   assert.deepEqual(hostLifecycle, { selected: true, cleared: true, remaining: false });
+  if (process.env.CL_LIVE_ARCHIVES === '1') {
+    await discover().click();
+    const switchCatalog = async (catalog, body) => {
+      await page.evaluate(catalog => {
+        const url = new URL(location.href);
+        url.searchParams.set('catalog', `test-catalogs/${catalog}`);
+        history.pushState(null, '', url);
+        dispatchEvent(new PopStateEvent('popstate'));
+      }, catalog);
+      await page.waitForFunction(body => window.cosmo?.getScene()?.ready && window.renderer?.getBodyMesh(body),
+        body, { timeout: 120_000 });
+    };
+    await switchCatalog('voyagers', 'Voyager 1');
+    assert.equal(await discover().count(), 0);
+    await switchCatalog('osiris-rex', 'OSIRIS-REx');
+    if (!await recordList().isVisible()) await tool().click();
+    await recordList().getByText('Nightingale Recon C · PolyCam', { exact: true }).waitFor();
+    assert.equal(await discover().count(), 0);
+    await switchCatalog('cassini-observations', 'Cassini');
+    await inScene().waitFor();
+    assert.equal(await inScene().getAttribute('aria-pressed'), 'true');
+    await discover().click();
+    await page.getByLabel('Target', { exact: true }).getByRole('option', { name: 'Saturn', exact: true }).waitFor({ state: 'attached' });
+    assert.equal(await page.getByLabel('Target', { exact: true }).getByRole('option', { name: 'Moon', exact: true }).count(), 0);
+  }
   assert.deepEqual(errors, []);
   console.log('Observation browsing, explicit seek, footprint pinning and compact timeline chooser passed.');
 } finally {

@@ -3,6 +3,7 @@
   import ObservationThumbnail from './ObservationThumbnail.svelte';
   import * as Popover from '$lib/components/ui/popover';
   import type { Snippet } from 'svelte';
+  import type { ObservationArchiveProvider } from '../embed-api';
   import { etFromCalendarString } from '@cosmolabe/core';
   import { getSpice } from '../lib/loader';
   import { vs } from '../lib/viewer-state.svelte';
@@ -12,14 +13,16 @@
 
   interface Props {
     compact?: boolean;
+    active?: boolean;
     initialTarget?: string;
     onChoose: (row: LoadedObservation) => void;
     onPreview: (row: LoadedObservation | null) => void;
     rowControls?: Snippet<[LoadedObservation]>;
     rowDetails?: Snippet<[LoadedObservation]>;
     listActions?: Snippet;
+    photoProvider?: (productId: string | null) => ObservationArchiveProvider['photo'];
   }
-  let { compact = false, initialTarget = '', onChoose, onPreview, rowControls, rowDetails, listActions }: Props = $props();
+  let { compact = false, active = true, initialTarget = '', onChoose, onPreview, rowControls, rowDetails, listActions, photoProvider }: Props = $props();
   let query = $state('');
   let target = $derived(initialTarget);
   let instrument = $state('');
@@ -122,16 +125,20 @@
   <ul class:compact class="records" aria-label={compact ? 'Loaded observations' : 'Observations in scene'}>
     {#each displayed as { row } (observationKey(row.record.ref))}
       {@const selected = row.selections.some(component => matchesObservation(vs.selectedObservation, component))}
+      {@const suffix = / · \d+$/.exec(row.record.label)?.[0]}
       {@const hovered = row.selections.some(component => matchesObservation(vs.observationPreview ?? vs.observationHover?.observation, component))}
       <li class="entry" class:selected class:hovered>
         <button class="record ui-body" aria-pressed={selected} title={row.record.label}
           onclick={() => onChoose(row)} onpointerenter={() => onPreview(row)} onpointerleave={() => onPreview(null)}
           onfocus={() => onPreview(row)} onblur={() => onPreview(null)}>
           {#if !compact}
-            <ObservationThumbnail url={row.record.previewUrl} />
+            <ObservationThumbnail url={row.record.previewUrl} productId={row.record.productId} photo={active ? photoProvider?.(row.record.productId) : undefined} />
           {/if}
           <span class="min-w-0">
-            <span class="label block font-medium">{row.record.label}</span>
+            <span class="flex min-w-0 font-medium">
+              <span class="label">{suffix ? row.record.label.slice(0, -suffix.length) : row.record.label}</span>
+              {#if suffix}<span class="shrink-0 whitespace-pre">{suffix}</span>{/if}
+            </span>
             <span class="label block ui-helper text-text-secondary">
               {#if compact}{row.record.target} · {observationUtc(row.record.acquisitionEt ?? row.record.startEt)}
               {:else}{dateLabel(row.record.acquisitionEt ?? row.record.startEt)} · {row.record.instrument ?? row.record.target}{/if}
@@ -148,7 +155,7 @@
 
 <style>
   .obs-input { width: 100%; min-width: 0; color: var(--color-text-primary); background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
-  .records { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .records { min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .records:not(.compact) { flex: 1 1 0; scrollbar-gutter: stable; }
   .records.compact { max-height: min(30cqh, 215px); }
   .entry { display: flex; align-items: center; padding-right: 3px; border-radius: 4px; }

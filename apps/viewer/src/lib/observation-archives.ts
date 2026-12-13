@@ -35,6 +35,7 @@ export async function materializeArchiveObservation(renderer: UniverseRenderer, 
   if (existing) {
     observation = { ...existing, ...observation, name: existing.name,
       sensor: observation.sensor ?? existing.sensor,
+      projectionNote: oldGroup?.image ? existing.projectionNote : observation.projectionNote,
       coverage: observation.coverage.kind === 'unavailable' ? existing.coverage : observation.coverage,
       groups: observation.groups.map((group, i) => {
         const old = existing.groups[i];
@@ -91,7 +92,7 @@ export function normalizeArchiveRecord(renderer: UniverseRenderer, record: Archi
   const focus = input.coverage.kind === 'footprint' && radius
     ? footprintFocus(input.coverage.polygonLonLat, radius) : undefined;
   return {
-    ...input, sourceUrl: https(details.sourceUrl),
+    ...input, sourceUrl: https(details.sourceUrl), projectionNote: details.availability?.projectionReason,
     coverage: focus && input.coverage.kind === 'footprint' ? { ...input.coverage, focus } : input.coverage,
     groups: [{ ...input.groups[0]!, recordId: record.id, intendedTarget: target,
       previewImage: https(details.previewUrl), provenance: 'observed' }],

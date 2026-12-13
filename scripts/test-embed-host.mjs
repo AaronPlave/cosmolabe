@@ -857,10 +857,9 @@ try {
     await page.getByRole('button', { name: 'Find observations', exact: true }).click();
     const result = page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /survey-12/ });
     await result.click();
-    const pin = page.getByRole('checkbox', { name: 'Persistent footprint', exact: true });
-    await pin.check();
+    await page.getByRole('button', { name: 'Show footprint', exact: true }).click();
     await page.waitForFunction(() => window.customArchiveViewer.control.listObservations().some(row => row.productId === 'survey-12'));
-    assert(await pin.isChecked(), 'The archive footprint was not pinned');
+    await page.getByRole('button', { name: 'Release footprint', exact: true, pressed: true }).waitFor();
     const current = await inPage(() => {
       const viewer = window.customArchiveViewer;
       return { time: viewer.control.getTime(), records: viewer.control.listObservations() };

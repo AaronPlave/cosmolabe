@@ -1,3 +1,4 @@
+import type { ObservationPhotoInspection } from './observation-photos';
 import type { ObservationSelection, SensorFrustumMode } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
@@ -203,6 +204,7 @@ export const vs = $state({
   // Selected body (set on dblclick, cleared on dismiss)
   selectedBodyName: null as string | null,
   bodyInfoOpen: false,
+  observationPhoto: null as ObservationPhotoInspection | null,
   observationPreview: null as ObservationSelection | null,
   observationHover: null as { observation: ObservationSelection; x: number; y: number } | null,
   selectedObservation: null as ObservationSelection | null,
@@ -348,6 +350,7 @@ export function streamedProfilesChanged() {
 
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
 export function selectBody(name: string | null, observation?: ObservationSelection, keepComparison = false, revealTime = true) {
+  vs.observationPhoto = null;
   vs.selectedBodyName = name;
   _renderer?.setSelectedBody?.(name);
   const next = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
@@ -379,6 +382,7 @@ export function openBodyInfo(name = vs.selectedBodyName ?? vs.trackedBodyName) {
 }
 export function closeBodyInfo() {
   vs.bodyInfoOpen = false;
+  vs.observationPhoto = null;
   if (shell.activeSheet === 'info') shell.activeSheet = null;
 }
 /** The active tool owns the compact sheet. Otherwise prefer a pinned probe readout. */
@@ -956,9 +960,10 @@ export function comparisonExposure(selection: ObservationSelection | null | unde
 }
 
 /** Opening the archived photo leaves the epoch, camera and same-record comparison in place. */
-export function inspectObservationPhoto(selection: ObservationSelection): void {
-  selectBody(selection.name, selection, false, false);
-  openBodyInfo(selection.name);
+export function inspectObservationPhoto(selection: ObservationSelection | null, photo?: ObservationPhotoInspection): void {
+  if (selection) selectBody(selection.name, selection, false, false);
+  vs.observationPhoto = photo ?? null;
+  openBodyInfo(selection?.name ?? vs.selectedBodyName);
 }
 
 export function compareObservationExposure(selection: ObservationSelection): void {

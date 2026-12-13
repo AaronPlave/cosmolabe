@@ -114,6 +114,7 @@ const sorted = [...items.values()]
   .sort((a, b) => a.groups[0].startTime.localeCompare(b.groups[0].startTime) || a.target.localeCompare(b.target));
 
 const catalog = {
+  observationArchives: ['opus:cassini-iss'],
   name: 'Cassini ISS Observations (SOI)',
   description:
     `Real Cassini ISS frames of Saturn orbit insertion, 2004 DOY 183-185, as Cosmographia observations. ` +

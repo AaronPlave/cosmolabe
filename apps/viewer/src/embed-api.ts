@@ -81,6 +81,8 @@ export interface ObservationArchiveAvailability {
   surface: 'image' | 'footprint' | 'none' | 'unverified';
   replay: 'resident' | 'on-demand' | 'none' | 'unverified';
   message?: string;
+  projectionReason?: string;
+  replayReason?: string;
 }
 
 export interface ObservationArchiveDetails {
@@ -104,6 +106,12 @@ export interface ObservationArchiveProvider {
   readonly illuminationFilters?: readonly ('incidence' | 'emission' | 'phase')[];
   readonly supportsContainment?: boolean;
   readonly supportsReplay?: boolean;
+  defaultReplayOnly?(target: string): boolean;
+  /** Match catalog product IDs and resolve archive imagery independently of geometry. */
+  photo?: {
+    matches(productId: string): boolean;
+    resolve(productId: string, size: 'thumbnail' | 'browse', signal: AbortSignal): Promise<string | undefined>;
+  };
   previewFootprint?(record: ArchiveObservation, details?: ObservationArchiveDetails): Observation | null;
   availability?(record: ArchiveObservation): ObservationArchiveAvailability;
   /** Whether the live scene can replay this inspected acquisition immediately. */

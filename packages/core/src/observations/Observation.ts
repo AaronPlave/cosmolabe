@@ -215,6 +215,7 @@ export interface CosmographiaObservationGeometry {
   groups: (Omit<ObservationGroup, 'startEt' | 'endEt' | 'exposureEt' | 'obsRate'> & {
     startTime: string | number; endTime: string | number; exposureTime?: string | number; obsRate?: number;
   })[];
+  projectionNote?: string;
   footprintColor?: number[];
   footprintOpacity?: number;
   showResWithColor?: boolean;
@@ -381,7 +382,7 @@ export function observationFromCosmographia(
     coverage,
     groups: parseGroups(geometry.groups, parseTime, where),
   };
-  for (const k of ['campaign', 'instrument', 'archive', 'surfaceMethod'] as const) {
+  for (const k of ['campaign', 'instrument', 'archive', 'surfaceMethod', 'projectionNote'] as const) {
     if (typeof geometry[k] === 'string') out[k] = geometry[k];
   }
   const color = geometry.footprintColor;
@@ -491,6 +492,7 @@ export function observationToCosmographia(
       ...(exposureEt === undefined ? {} : { exposureTime: formatTime(exposureEt) }),
     })),
   };
+  if (obs.projectionNote) g.projectionNote = obs.projectionNote;
   if (obs.footprintColor) g.footprintColor = [...obs.footprintColor];
   for (const k of OPTIONAL_NUMBERS) if (obs[k] !== undefined) g[k] = obs[k];
   for (const k of OPTIONAL_BOOLEANS) if (obs[k] !== undefined) g[k] = obs[k];

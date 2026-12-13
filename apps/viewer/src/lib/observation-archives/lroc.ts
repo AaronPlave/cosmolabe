@@ -5,9 +5,20 @@ import { ARCHIVE_PAGE_SIZE, https, normalizeArchiveRecord } from '../observation
 
 const angleSlugs = { incidence: 'inangle', emission: 'emangle', phase: 'phangle' } as const;
 
+async function odePhoto(productId: string, size: 'thumbnail' | 'browse', signal: AbortSignal) {
+  const url = new URL(ODE_API);
+  url.search = new URLSearchParams({
+    query: size, target: 'moon', pdsid: productId, ihid: 'LRO', iid: 'LROC', pt: 'CDRNAC4',
+  }).toString();
+  const response = await fetch(url, { method: 'HEAD', signal });
+  if (!response.ok) throw new Error(`Lunar ODE returned HTTP ${response.status}`);
+  return response.headers.get('content-type')?.startsWith('image/') ? url.href : undefined;
+}
+
 const odeProvider: ObservationArchiveProvider = {
   id: 'ode:lro-lroc-nac', name: 'LRO LROC NAC', archiveName: 'Lunar ODE', targets: ['Moon'],
   defaults: { target: 'Moon' }, supportsRegionBounds: true, supportsContainment: true, illuminationFilters: ['incidence', 'emission', 'phase'],
+  photo: { matches: id => /^nac\.m\d+[lr]c$/i.test(id), resolve: odePhoto },
   async search(q, signal) {
     const params: Record<string, string> = { target: 'moon', ihid: 'LRO', iid: 'LROC', pt: 'CDRNAC4', results: 'opmf', order: 'oba' };
     if (q.region) Object.assign(params, { loc: q.spatialMatch === 'inside' ? 'o' : 'f',
@@ -25,13 +36,9 @@ const odeProvider: ObservationArchiveProvider = {
     return { records, total: null, more: records.length === ARCHIVE_PAGE_SIZE };
   },
   async inspect(record, signal) {
-    const url = new URL(ODE_API);
-    url.search = new URLSearchParams({ query: 'browse', target: 'moon', pdsid: record.id, ihid: 'LRO', iid: 'LROC', pt: 'CDRNAC4' }).toString();
-    const preview = await fetch(url, { method: 'HEAD', signal });
     return {
       sourceUrl: https(record.sourceUrl),
-      availability: { surface: record.footprint?.length ? 'footprint' : 'none', replay: 'none' },
-      previewUrl: https(record.browseUrl) ?? (preview.ok && preview.headers.get('content-type')?.startsWith('image/') ? url.href : undefined),
+      previewUrl: https(record.browseUrl) ?? await odePhoto(record.id, 'browse', signal),
     };
   },
 };
@@ -48,6 +55,8 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
   const frameMatches = renderer.getBodyMesh('Moon')?.bodyFixedFrame === 'MOON_ME_DE421';
   const availability: NonNullable<ObservationArchiveProvider['availability']> = record => ({
     surface: frameMatches && record.footprint?.length ? 'footprint' : 'none', replay: 'none',
+    projectionReason: 'NAC strip projection is not implemented.',
+    replayReason: 'This archive integration has no live LRO spacecraft and instrument replay.',
     ...(!frameMatches ? { message: 'LROC footprints require the Moon mean-Earth frame.' } : {}),
   });
   return {

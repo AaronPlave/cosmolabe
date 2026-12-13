@@ -9,9 +9,9 @@ import { acquisitionFootprint, acquisitionGeometry, acquisitionPose, withAcquisi
 import { opusArchive } from './opus';
 
 const opusProvider = opusArchive({ instrument: 'Cassini ISS', campaignColumn: 'CASSINIobsname', detectorColumn: 'COISScamera',
-  calibratedProductType: 'coiss_calib', calibratedFile: /\.IMG$/i, surfaceColumns: true });
+  productId: /^co-iss-[nw]\d+$/i, calibratedProductType: 'coiss_calib', calibratedFile: /\.IMG$/i, surfaceColumns: true });
 
-const targets = ['Mimas', 'Enceladus', 'Tethys', 'Dione', 'Rhea', 'Titan', 'Hyperion', 'Iapetus', 'Phoebe'];
+const targets = ['Mimas', 'Enceladus', 'Tethys', 'Dione', 'Rhea', 'Titan', 'Hyperion', 'Iapetus', 'Phoebe', 'Saturn'];
 const cameras = {
   'Narrow Angle': { sensor: 'ISS NAC', instrumentFrame: 'CASSINI_ISS_NAC', id: -82360 },
   'Wide Angle': { sensor: 'ISS WAC', instrumentFrame: 'CASSINI_ISS_WAC', id: -82361 },
@@ -107,16 +107,21 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
     } catch { return undefined; }
   }
 
+  const saturn = (record: ArchiveObservation) => record.target?.toLowerCase() === 'saturn';
+  const saturnProjection = 'Saturn clouds and rings are outside the solid-surface projection supported by this integration.';
+
   function availability(record: ArchiveObservation): ObservationArchiveAvailability {
     try {
       const found = locate(record);
-      if (!found) return { surface: 'none', replay: 'none', message: 'This scene lacks the target frame or instrument.' };
+      if (!found) return { surface: 'none', replay: 'none', message: 'This scene lacks the target frame or instrument.',
+        projectionReason: saturn(record) ? saturnProjection : undefined };
       const { request } = found;
       const pool = renderer.getContext().universe.spiceInstance;
       const available = pool && acquisitionPose(pool, request).status === 'resolved';
       const stream = acquisitionGeometry(renderer);
       return {
-        surface: available || stream ? 'unverified' : 'none',
+        surface: !saturn(record) && (available || stream) ? 'unverified' : 'none',
+        projectionReason: saturn(record) ? saturnProjection : undefined,
         replay: replayWindow(request.et) ? available ? 'resident' : stream ? 'unverified' : 'none' : 'none',
         ...(!available && !stream ? { message: 'This scene has no position or attitude at the acquisition time.' } : {}),
       };
@@ -126,7 +131,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
   return {
     ...opusProvider, id: 'opus:cassini-iss', name: 'Cassini ISS', archiveName: 'OPUS', resolutionLabel: 'at body center',
     supportsRegionBounds: true, detectors: detectorNames, targets: compatible, defaults: { target: compatible[0]! },
-    supportsReplay: true, supportsResolutionSort: true, supportsResolutionFilter: true, availability,
+    supportsReplay: true, defaultReplayOnly: target => target !== 'Saturn', supportsResolutionSort: true, supportsResolutionFilter: true, availability,
     async search(query, signal) {
       if (!query.replayOnly || query.product) return opusProvider.search(query, signal);
       const window = searchWindow();
@@ -156,7 +161,10 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
           : 'Showing records with replay geometry from the results checked so far.' : undefined };
     },
     async inspect(record, signal) {
-      const details = await opusProvider.inspect(record, signal);
+      const details = saturn(record) ? {
+        previewUrl: await opusProvider.photo!.resolve(record.id, 'browse', signal),
+        sourceUrl: `https://opus.pds-rings.seti.org/opus/#/view=detail&detail=${encodeURIComponent(record.id)}`,
+      } : await opusProvider.inspect(record, signal);
       const result: ObservationArchiveDetails = { ...details, availability: availability(record) };
       const found = locate(record);
       if (!found || !result.availability) return result;
@@ -186,7 +194,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
           const pose = acquisitionPose(pool, request);
           if (pose.status !== 'resolved') throw new Error(pose.message);
           let footprint: ReturnType<typeof acquisitionFootprint> | undefined;
-          try { footprint = acquisitionFootprint(pool, request, found.camera.id, found.radii); }
+          try { if (!saturn(record)) footprint = acquisitionFootprint(pool, request, found.camera.id, found.radii); }
           catch (error) { failure ??= error instanceof Error ? error.message : String(error); }
           return { pose: pose.pose, footprint };
 
@@ -203,10 +211,11 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
         const replay = resident(request) ? 'resident'
           : replayWindow(request.et) && acquisitionGeometry(renderer) ? 'on-demand' : 'none';
         result.availability = { surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
-          ...(failure ? { message: failure } : {}) };
+          projectionReason: saturn(record) ? saturnProjection : !image
+            ? failure ?? 'No supported calibrated projection product was found for this acquisition.' : undefined };
       } catch (error) {
         signal.throwIfAborted();
-        result.availability = { surface: 'none', replay: 'none', message: error instanceof Error ? error.message : String(error) };
+        result.availability = { ...result.availability, surface: 'none', replay: 'none', message: error instanceof Error ? error.message : String(error) };
       }
       return result;
     },

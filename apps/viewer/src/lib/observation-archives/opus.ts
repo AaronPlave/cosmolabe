@@ -9,10 +9,21 @@ interface OpusInstrument {
   calibratedProductType?: string;
   calibratedFile?: RegExp;
   surfaceColumns?: boolean;
+  productId: RegExp;
 }
 
-export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProvider, 'search' | 'inspect'> {
+export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProvider, 'search' | 'inspect' | 'photo'> {
+  async function preview(productId: string, size: 'thumbnail' | 'browse', signal: AbortSignal) {
+    const kind = size === 'thumbnail' ? 'thumb' : 'med';
+    const response = await fetch(`${OPUS_API}/image/${kind}/${encodeURIComponent(productId)}.json`, { signal });
+    if (response.status === 404) return;
+    if (!response.ok) throw new Error(`OPUS returned HTTP ${response.status}`);
+    const result: { data?: { opus_id: string; url?: string }[] } = await response.json();
+    return https(result.data?.find(image => image.opus_id === productId)?.url);
+  }
+
   return {
+    photo: { matches: id => config.productId.test(id), resolve: preview },
     async search(q, signal) {
       const params: Record<string, string> = {
         instrument: config.instrument, observationtype: 'Image', target: q.target,
@@ -69,14 +80,14 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
     async inspect(record, signal) {
       const id = encodeURIComponent(record.id);
       const type = config.calibratedProductType;
-      const [preview, files] = await Promise.allSettled([
-        json<{ data?: { opus_id: string; url?: string }[] }>(`${OPUS_API}/image/med/${id}.json`, signal),
+      const [photo, files] = await Promise.allSettled([
+        preview(record.id, 'browse', signal),
         type ? json<{ data?: Record<string, Record<string, string[]>> }>(
           `${OPUS_API}/files/${id}.json?types=${encodeURIComponent(type)}`, signal) : undefined,
       ]);
       signal.throwIfAborted();
       return {
-        previewUrl: preview.status === 'fulfilled' ? https(preview.value.data?.find(image => image.opus_id === record.id)?.url) : undefined,
+        previewUrl: photo.status === 'fulfilled' ? photo.value : undefined,
         sourceUrl: `https://opus.pds-rings.seti.org/opus/#/view=detail&detail=${id}`,
         calibratedUrl: type && files.status === 'fulfilled' ? https(files.value?.data?.[record.id]?.[type]?.find(url => config.calibratedFile?.test(url) ?? true)) : undefined,
       };
