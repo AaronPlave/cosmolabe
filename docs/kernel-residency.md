@@ -1,11 +1,10 @@
 # Coverage-indexed kernel residency (#440)
 
-Status: **experimental prototype, opt-in per catalog.** Catalogs without a
+Status: **experimental, opt-in per catalog.** Catalogs without a
 `kernelStreaming` block are loaded exactly as before (`buildSceneSpice`
-furnishes every kernel). One catalog opts in:
-`apps/viewer/test-catalogs/cassini-mission.json`, the whole Cassini mission
-(1997-10-15 to 2017-09-15) with kernels streamed from NAIF's PDS archive as the
-clock moves. See [Full-mission Cassini prototype](#full-mission-cassini-prototype).
+furnishes every kernel). Cassini Full Mission covers 1997-10-15 to 2017-09-15
+and streams an immutable, prepared dataset derived from NAIF's PDS archive.
+See [Full-mission Cassini prototype](#full-mission-cassini-prototype).
 
 The rest of this page records the earlier offline work on the 31-kernel
 `cassini-soi.json` catalog (stage 1 and the correctness core of stages 2–3).
@@ -13,6 +12,11 @@ The rest of this page records the earlier offline work on the 31-kernel
 ## Full-mission Cassini prototype
 
 ### Try it
+
+Open [Cassini Full Mission](https://aaronplave.com/cosmolabe/?catalog=test-catalogs/cassini-mission)
+in the hosted viewer, or find it under **Experimental** in the catalog picker.
+
+For local development:
 
 ```bash
 npm ci
@@ -127,9 +131,8 @@ worker is.
 - **Trails:** Cassini has two arcs. During cruise (to 2004-06-01) the trail is
   1 year around the Sun; in the tour it is 10 days around Saturn. The
   full-mission path is the precomputed overview line, not a live trail.
-- **Not checked:** memory on phones (#88), a production host for the archive
-  files (#137), real-GPU browsers (every number here is from software GL in a
-  container).
+- **Prototype benchmarks:** the measurements below used software GL in a
+  container. Phone memory remains unmeasured (#88).
 
 ### Measured in the prototype
 

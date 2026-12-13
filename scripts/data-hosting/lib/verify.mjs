@@ -141,7 +141,8 @@ export async function verifyBuild({
       if (res.headers.get('content-encoding')) bad(`${key}: unexpected Content-Encoding`);
       if (!res.headers.get('etag')) bad(`${key}: missing ETag`);
     };
-    const coverage = await get('coverage.json', withOrigin);
+    // CDNs can compress JSON in transit. Check the stored representation explicitly.
+    const coverage = await get('coverage.json', { ...withOrigin, 'Accept-Encoding': 'identity' });
     if (coverage.status !== 200) bad(`coverage.json: HTTP ${coverage.status}`);
     else {
       checkStatic(coverage, 'coverage.json');
@@ -169,7 +170,7 @@ export async function verifyBuild({
     });
     for (const other of origins.slice(1)) {
       for (const key of ['coverage.json', samples[0].path]) {
-        const res = await fetchImpl(url(key), { method: 'HEAD', headers: { Origin: other } });
+        const res = await fetchImpl(url(key), { method: 'HEAD', headers: { Origin: other, 'Accept-Encoding': 'identity' } });
         if (res.status !== 200) bad(`${key}: HEAD HTTP ${res.status} from ${other}`);
         else checkStatic(res, key, other);
       }
