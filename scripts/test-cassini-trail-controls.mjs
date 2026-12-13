@@ -21,6 +21,8 @@ const button = (name) => page.getByRole('button', { name, exact: true }).filter(
 const section = page.locator('[data-trajectory-section]');
 const duration = (side) => section.locator(`[data-trajectory-duration=${side}]`);
 const color = (side) => section.getByLabel(`${side} trajectory color`, { exact: true });
+const unit = (side) => section.getByLabel(new RegExp(`^${side} trajectory duration unit$`, 'i'));
+const unitSeconds = { h: 3600, d: day, yr: 365.25 * day };
 const wantedSeconds = [requested.past * day, requested.future * day];
 
 async function showCatalog(catalog, streamed) {
@@ -33,9 +35,9 @@ async function showCatalog(catalog, streamed) {
   await button('Play').waitFor({ timeout: 100_000 });
 }
 
-async function editTrail({ past, future, pastColor, futureColor }) {
-  await section.getByLabel('Duration unit').selectOption('d');
+async function editTrail({ past, future, pastColor, futureColor }, units = 'd') {
   for (const [side, value] of [['past', past], ['future', future]]) {
+    await unit(side).selectOption(units);
     await duration(side).fill(String(value));
     await duration(side).press('Tab');
   }
@@ -44,9 +46,8 @@ async function editTrail({ past, future, pastColor, futureColor }) {
 }
 
 async function verifyCassini(label) {
-  const unit = await section.getByLabel('Duration unit').inputValue();
-  const scale = { h: 3600, d: day, yr: 365.25 * day }[unit];
-  assert.deepEqual([Number(await duration('past').inputValue()) * scale, Number(await duration('future').inputValue()) * scale],
+  const seconds = async (side) => Number(await duration(side).inputValue()) * unitSeconds[await unit(side).inputValue()];
+  assert.deepEqual([await seconds('past'), await seconds('future')],
     wantedSeconds, label);
   assert.deepEqual([await color('Past').inputValue(), await color('Future').inputValue()], [requested.pastColor, requested.futureColor], label);
   const state = await page.evaluate(() => {
@@ -85,6 +86,41 @@ async function verifyCassini(label) {
   }
   console.log(JSON.stringify({ label, ...state, saturn: undefined }));
   return state;
+}
+
+async function verifyInspector(name, past, future, initialUnit, convertedFuture) {
+  const getSettings = () => page.evaluate((body) => window.renderer.trajectoryDurations(body), name);
+  const settings = await getSettings();
+  assert.deepEqual([settings.past, settings.future], [past, future].map(value => value * unitSeconds[initialUnit]));
+  await unit('future').selectOption(initialUnit === 'yr' ? 'd' : 'h');
+  assert.equal(await duration('future').inputValue(), String(convertedFuture));
+  assert.equal(await unit('past').inputValue(), initialUnit);
+  assert.deepEqual(await getSettings(), settings, 'Unit selection should only change display');
+  await unit('future').selectOption(initialUnit);
+
+  const measuredWidth = async () => section.evaluate(node => {
+    const rects = (selector) => [...node.querySelectorAll(selector)].map(el => el.getBoundingClientRect());
+    for (const selector of ['input[type="color"]', 'input[type="number"]', 'select']) {
+      const [a, b] = rects(selector);
+      if (!a || !b || Math.abs(a.left - b.left) > 1 || Math.abs(a.width - b.width) > 1 ||
+        b.right > node.getBoundingClientRect().right + 1) throw new Error(`Misaligned ${selector} columns`);
+    }
+    const swatches = rects('input[type="color"]');
+    if (swatches.some(({ width, height }) => width < 24 || Math.abs(width - height) > 1)) throw new Error('Swatches should have square hit targets');
+    return node.clientWidth;
+  });
+  const normal = await measuredWidth();
+  if (screenshots) await section.screenshot({ path: join(screenshots, `trajectory-${name.toLowerCase()}-normal.png`) });
+  await page.setViewportSize({ width: 280, height: 850 });
+  await page.waitForFunction((wide) => {
+    const el = document.querySelector('[data-trajectory-section]');
+    return el && el.clientWidth > 0 && el.clientWidth < wide;
+  }, normal);
+  const narrow = await measuredWidth();
+  assert.ok(narrow < normal);
+  if (screenshots) await section.screenshot({ path: join(screenshots, `trajectory-${name.toLowerCase()}-narrow.png`) });
+  console.log(`${name} inspector controls checked at ${normal}px and ${narrow}px.`);
+  await page.setViewportSize({ width: 1280, height: 850 });
 }
 
 const waitForClock = (et) => page.waitForFunction((target) => {
@@ -245,6 +281,12 @@ try {
   assert.equal(await page.evaluate(() => window.renderer.trajectoryColors('Cassini').overridden), false);
   assert.equal(await duration('past').inputValue(), '10');
   assert.equal(await duration('future').inputValue(), '0');
+  await editTrail({ ...requested, past: 100, future: 11 }, 'yr');
+  await verifyInspector('Cassini', 100, 11, 'yr', 4017.75);
+  await button('Reset').click();
+  assert.equal(await page.evaluate(() => window.renderer.trajectoryDurations('Cassini').past), 10 * day);
+  assert.equal(await unit('past').inputValue(), 'yr');
+  assert.equal(await page.evaluate(() => window.renderer.trajectoryColors('Cassini').overridden), false);
 
   await showCatalog('inner-planets-keplerian', false);
   await page.evaluate(() => window.cosmo.select('Earth'));
@@ -255,6 +297,7 @@ try {
   assert.equal(await duration('future').inputValue(), '9');
   assert.equal(await color('Future').inputValue(), requested.futureColor);
   assert.ok(await page.evaluate(() => window.renderer.trajectoryDrawnExtents('Earth').future > 0));
+  await verifyInspector('Earth', 30, 9, 'd', 216);
   await button('Reset').click();
   assert.equal(await page.evaluate(() => window.renderer.trajectoryDurations('Earth').overridden), false);
   console.log('Nonstreamed Earth controls, geometry and Reset passed.');

@@ -558,7 +558,9 @@ and prepared caches. Visiting specific epochs is enough for these checks.
 
 1. Pause at Saturn Orbit Insertion. Select Cassini, open Body Info and turn off
    Mission overview. Set Past to 200 d and Future to 190 d and choose two
-   distinct colors. Seek across the cruise/tour boundary, play in both
+   distinct colors. Each row has a color swatch and unit selector. Changing a
+   unit converts the display while keeping the requested duration. Seek across
+   the cruise/tour boundary, play in both
    directions and deselect/reselect Cassini. The requested values stay with
    Cassini until Reset or scene reload. Compare them with **Drawn extent** as
    SPKs arrive. Gaps or unavailable kernels can shorten or split the path.
