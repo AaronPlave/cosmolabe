@@ -178,7 +178,7 @@ try {
   await page.evaluate(() => {
     const r = window.renderer;
     const end = r.universe.spiceInstance.str2et('2005-04-18T00:00:00Z');
-    if (!window.cosmo.setTimelineWindow(r.timeController.et - 86400, end) ||
+    if (!window.cosmo.setTimelineWindow({ kind: 'et', et: r.timeController.et - 86400 }, { kind: 'et', et: end }) ||
       Math.abs(window.cosmo.getTimelineWindow().end - end) > 1e-3) {
       throw new Error('Could not set the distant scrub window');
     }
