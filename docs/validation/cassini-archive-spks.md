@@ -75,9 +75,12 @@ candidate. The viewer recorded 67.35 MB of compressed kernel payloads for v1
 and 44.81 MB for the candidate by the first position-ready sample. The
 candidate used locally served subsets and the same public v1 objects for
 unchanged kernels. Reloading the same tab recorded 67.36 MB for v1 and 44.81 MB
-for the candidate in the viewer's kernel fetch counters. Hosted cache reuse,
-seek latency and worker process memory require release acceptance on the
-deployed viewer.
+for the candidate in the viewer's kernel fetch counters. With the required
+objects served locally, Chromium completed position seeks to Iapetus and the
+final plunge in 54.8 s and 3.6 s respectively. Its reported JavaScript heap
+was 199 MB and 389 MB at those samples. These single runs include viewer and
+software-rendering work. Hosted cache reuse, comparative seek timing and
+worker process memory require release acceptance on the deployed viewer.
 
 ## Native reference
 
