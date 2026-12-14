@@ -70,7 +70,8 @@ try {
   // turn the grazing gate off (`minAcquisitionFacing: 0`); the globe section checks the gate itself.
   // CL_SECTIONS=7,9 runs only those sections (1, 2, 4 = 3–6, 7, 8, 9, 10); default all.
   const sections = process.env.CL_SECTIONS?.split(',').map(x => x.trim()) ?? null;
-  const result = await page.evaluate(async (sections) => {
+  const benchRadialK1 = Number(process.env.CL_BENCH_RADIAL_K1 ?? 0);
+  const result = await page.evaluate(async ({ sections, benchRadialK1 }) => {
     const want = (k) => !sections || sections.includes(k);
     const { THREE, ObservationProjectionLayer, CpuMeshSurface, createImageProjection, lookAtCameraToTarget, projectTargetPoint } = window.projectionTest;
     const SCALE = 1e-6, SIZE = 256, IMG = 256;
@@ -243,6 +244,18 @@ try {
         }
         return { pixels: n, drawn: drawnThere }; })();
       results.globePng = canvas.toDataURL('image/png');
+
+      // A curved detector boundary and corrected sampling share one rectilinear
+      // occlusion pass. Use enough distortion to catch a pinhole-only shader.
+      const distorted = createImageProjection({
+        ...projection, id: 'radial-globe',
+        camera: { ...projection.camera, radialK1: 0.14, principalPointPx: [124, 111] },
+      });
+      const distortedLayer = new ObservationProjectionLayer(SCALE, { maxDepthSize: 1024 });
+      distortedLayer.add({ projection: distorted, image: { kind: 'image', image: codedImage() } });
+      await flush();
+      results.radialGlobe = score(draw(distortedLayer, body, scene, cam), body, cam, distorted, sphere, visible, 1, fading);
+      distortedLayer.dispose();
 
       // ── 3. Stable placement: move/rotate the body and advance the clock ──
       body.place(new THREE.Vector3(-7, 4, 1), new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.2, 0.3, 2.5)));
@@ -776,7 +789,8 @@ try {
       const { scene, cam } = setup(body, [3000, 600, 900], [0, 0, 0]);
       const layer = new ObservationProjectionLayer(SCALE, { minAcquisitionFacing: 0, maxResidentBytes: 1 << 30 });
       const BIG = 1024;
-      const big = { kind: 'pinhole', widthPx: BIG, heightPx: BIG, focalLengthPx: [1000, 1000], principalPointPx: [BIG / 2, BIG / 2] };
+      const big = { kind: 'pinhole', widthPx: BIG, heightPx: BIG, focalLengthPx: [1000, 1000],
+        principalPointPx: [BIG / 2, BIG / 2], radialK1: benchRadialK1 };
       const make = (id, lon) => {
         const C = [2500 * Math.cos(lon), 2500 * Math.sin(lon), 300 + 100 * lon];
         return createImageProjection({ id, provenance: 'simulated', camera: big,
@@ -812,7 +826,7 @@ try {
       layer.dispose();
     }
     return results;
-  }, sections);
+  }, { sections, benchRadialK1 });
 
   const write = async (name, dataUrl) => writeFile(`${output}/${name}`, Buffer.from(dataUrl.split(',')[1], 'base64'));
   for (const name of ['globe', 'concave', 'concaveModel', 'site', 'ridge']) if (result[`${name}Png`]) await write(`${name}.png`, result[`${name}Png`]);
@@ -830,6 +844,10 @@ try {
   assert.ok(globe.missingImage <= 0.002 * globe.checked, `globe: gaps on the visible side (${globe.missingImage})`);
   assert.ok(globe.gated.pixels > 500 && globe.gated.drawn <= 0.002 * globe.gated.pixels, `globe: grazing receivers left undrawn (${JSON.stringify(globe.gated)})`);
   assert.ok(globe.registrationPx.p95 < 1.5, `globe registration p95 ${globe.registrationPx.p95} px`);
+  const radial = result.radialGlobe;
+  assert.ok(radial.projected > 2000 && radial.registrationPx.p95 < 1.5, 'distorted globe: calibrated detector registration');
+  assert.ok(radial.falseImage <= 0.002 * radial.checked && radial.missingImage <= 0.002 * radial.checked,
+    'distorted globe: acquisition limb and detector coverage');
   // 3. Stable placement
   assert.ok(globeMoved.registrationPx.p95 < 1.5 && globeMoved.falseImage <= 0.002 * globeMoved.checked, 'placement is body-fixed');
   assert.equal(globeMoved.depthRendersTotal, 1, 'moving the body does not re-render the body-fixed depth map');

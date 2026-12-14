@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ImageProjection } from '@cosmolabe/core';
+import { rectilinearPaddingPx, type ImageProjection } from '@cosmolabe/core';
 import { SURFACE_DRAPE_VERTEX, SURFACE_DRAPE_FADE } from '../geographic/SurfaceDrapeShader.js';
 import { tileFade } from '../geographic/TileFade.js';
 import {
@@ -14,7 +14,7 @@ import {
  * second pass over the exact triangles the body already drew (the proxy
  * pattern of `SouthPolarRasterLayer` and geographic vectors). For each
  * fragment the shader takes its body-fixed position, transforms it with the
- * frozen camera → target pose, projects it through the pinhole intrinsics, and
+ * frozen camera → target pose, projects it through the calibrated intrinsics, and
  * keeps it only when it is
  *
  *  1. in front of the camera and on the detector (frustum rejection),
@@ -272,6 +272,7 @@ const DEPTH_VERTEX = /* glsl */`
   uniform mat4 projLocalToCamera;
   uniform vec4 projIntrinsics;
   uniform vec2 projSize;
+  uniform vec2 projPadding;
   uniform vec3 vectorDisplacement;
   uniform sampler2D vectorDisplacementMap;
   uniform mat3 vectorDisplacementTransform;
@@ -287,10 +288,9 @@ const DEPTH_VERTEX = /* glsl */`
     vec4 q = projLocalToCamera * vec4(transformed, 1.0);
     projDepthKm = q.z;
     for (int i = 0; i < ${MAX_SITES}; i++) projSitePos[i] = (projLocalToSite[i] * vec4(transformed, 1.0)).xyz;
-    // Pinhole: NDC x = 2·sample/W − 1, y = 2·line/H − 1 (line 0 at texture v = 0).
-    float s = projIntrinsics.x * q.x + projIntrinsics.z * q.z;
-    float l = projIntrinsics.y * q.y + projIntrinsics.w * q.z;
-    gl_Position = vec4(2.0 * s / projSize.x - q.z, 2.0 * l / projSize.y - q.z, 0.0, q.z);
+    // A rectilinear depth map preserves straight triangles and perspective-correct depth.
+    vec2 s = projIntrinsics.xy * q.xy + (projIntrinsics.zw + projPadding) * q.z;
+    gl_Position = vec4(2.0 * s / (projSize + 2.0 * projPadding) - q.z, 0.0, q.z);
   }
 `;
 
@@ -326,6 +326,8 @@ const DRAPE_FRAGMENT = /* glsl */`
   uniform vec3 projAnchorInCamera;
   uniform vec4 projIntrinsics;
   uniform vec2 projSize;
+  uniform vec2 projPadding;
+  uniform float projRadialK1;
   uniform vec2 projNearFar;
   uniform float projTexelAngle;
   uniform float projMinFacing;
@@ -344,7 +346,21 @@ const DRAPE_FRAGMENT = /* glsl */`
     // Camera-frame position: rotation of a small offset plus a CPU double-precision term.
     vec3 q = projBodyToCamera * offset + projAnchorInCamera;
     if (q.z <= 0.0) discard;
-    vec2 pix = vec2(projIntrinsics.x * q.x / q.z + projIntrinsics.z, projIntrinsics.y * q.y / q.z + projIntrinsics.w);
+    vec2 ideal = q.xy / q.z;
+    vec2 idealPixel = projIntrinsics.xy * ideal + projIntrinsics.zw;
+    vec2 depthUv = (idealPixel + projPadding) / (projSize + 2.0 * projPadding);
+    vec2 pix = idealPixel;
+    if (projRadialK1 > 0.0) {
+      if (any(lessThan(depthUv, vec2(0.0))) || any(greaterThan(depthUv, vec2(1.0)))) discard;
+      float a = projRadialK1 * dot(ideal, ideal);
+      float scale = 1.0;
+      // Same monotone radial inverse as cameraDirectionToPixel, inside the padded frustum.
+      for (int i = 0; i < 5; i++) {
+        float aScaleSq = a * scale * scale;
+        scale -= (scale * (1.0 + aScaleSq) - 1.0) / (1.0 + 3.0 * aScaleSq);
+      }
+      pix = projIntrinsics.xy * ideal * scale + projIntrinsics.zw;
+    }
     if (any(lessThan(pix, vec2(0.0))) || any(greaterThan(pix, projSize))) discard;
     vec3 toCamera = -normalize(q);
     float facing = dot(normalize(projBodyToCamera * n), toCamera);
@@ -361,7 +377,7 @@ const DRAPE_FRAGMENT = /* glsl */`
       sampled = smoothstep(projMinFacing, projMinFacing + 0.1, gateFacing);
     }
     vec2 uv = pix / projSize;
-    float stored = unpackRGBAToDepth(texture2D(projDepth, uv));
+    float stored = unpackRGBAToDepth(texture2D(projDepth, depthUv));
     float range = projNearFar.y - projNearFar.x;
     float mapped = projNearFar.x + stored * range;
     // One depth texel's extent along the slope, plus packing precision.
@@ -394,6 +410,8 @@ const drapeUniforms = () => ({
   projAnchorInCamera: { value: new THREE.Vector3() },
   projIntrinsics: { value: new THREE.Vector4() },
   projSize: { value: new THREE.Vector2() },
+  projPadding: { value: new THREE.Vector2() },
+  projRadialK1: { value: 0 },
   projNearFar: { value: new THREE.Vector2(0, 1) },
   projTexelAngle: { value: 0 },
   projMinFacing: { value: 0 },
@@ -412,6 +430,7 @@ const depthUniforms = () => ({
   projLocalToCamera: { value: new THREE.Matrix4() },
   projIntrinsics: { value: new THREE.Vector4() },
   projSize: { value: new THREE.Vector2() },
+  projPadding: { value: new THREE.Vector2() },
   projNearFar: { value: new THREE.Vector2(0, 1) },
   vectorDisplacement: { value: new THREE.Vector3() },
   vectorDisplacementMap: { value: null as THREE.Texture | null },
@@ -500,9 +519,10 @@ function sphereInView(projection: ImageProjection, sphere: THREE.Sphere, bodyToC
   if (c.z + r <= 0) return false;
   if (c.length() <= r) return true;
   const { focalLengthPx: [fx, fy], principalPointPx: [cx, cy], widthPx, heightPx } = projection.camera;
+  const [padX, padY] = rectilinearPaddingPx(projection.camera);
   // Tangent half-planes of the image rectangle; a sphere wholly outside any one is out of view.
   const planes: [number, number, number][] = [
-    [fx, 0, cx], [-fx, 0, widthPx - cx], [0, fy, cy], [0, -fy, heightPx - cy],
+    [fx, 0, cx + padX], [-fx, 0, widthPx - cx + padX], [0, fy, cy + padY], [0, -fy, heightPx - cy + padY],
   ];
   for (const [a, b, d] of planes) {
     const n = new THREE.Vector3(a, b, d);
@@ -931,7 +951,13 @@ export class ObservationProjectionLayer {
     u.projIntrinsics.value.set(p.camera.focalLengthPx[0], p.camera.focalLengthPx[1], p.camera.principalPointPx[0], p.camera.principalPointPx[1]);
     u.projSize.value.set(p.camera.widthPx, p.camera.heightPx);
     u.projNearFar.value.set(...depth.nearFar);
-    u.projTexelAngle.value = (p.camera.widthPx / depth.target.width) / Math.min(...p.camera.focalLengthPx);
+    const padding = rectilinearPaddingPx(p.camera);
+    u.projPadding.value.set(...padding);
+    u.projRadialK1.value = p.camera.radialK1 ?? 0;
+    u.projTexelAngle.value = Math.max(
+      (p.camera.widthPx + 2 * padding[0]) / depth.target.width / p.camera.focalLengthPx[0],
+      (p.camera.heightPx + 2 * padding[1]) / depth.target.height / p.camera.focalLengthPx[1],
+    );
     u.projMinFacing.value = this.minAcquisitionFacing;
     const c = this.highlightColor;
     u.projOutline.value.set(c.r, c.g, c.b, outline ? 1 : 0);
@@ -1082,6 +1108,7 @@ export class ObservationProjectionLayer {
     u.projIntrinsics.value.set(p.camera.focalLengthPx[0], p.camera.focalLengthPx[1], p.camera.principalPointPx[0], p.camera.principalPointPx[1]);
     u.projSize.value.set(p.camera.widthPx, p.camera.heightPx);
     u.projNearFar.value.set(near, far);
+    u.projPadding.value.set(...rectilinearPaddingPx(p.camera));
     sites.forEach((site, i) => { u.projSiteMin.value[i].copy(site.min); u.projSiteMax.value[i].copy(site.max); });
     this.depthScene.clear();
     for (const { proxy: d, clip } of occluders) {

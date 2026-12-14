@@ -1225,7 +1225,7 @@ export interface ScriptObservationImageRequest {
   recordId: string;
   /** Image in detector order (row 0 = line 1), exactly the calibrated size. */
   imageUrl?: string;
-  camera?: { widthPx: number; heightPx: number; focalLengthPx: [number, number]; principalPointPx: [number, number]; calibrationSource: string };
+  camera?: { widthPx: number; heightPx: number; focalLengthPx: [number, number]; principalPointPx: [number, number]; radialK1?: number; calibrationSource: string };
   acquisition?: ScriptAcquisitionGeometry;
   productId?: string;
   /** Required for an exposure without a recorded shutter time unless its data declares one. */

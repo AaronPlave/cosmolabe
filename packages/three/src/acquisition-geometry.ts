@@ -1,6 +1,7 @@
 import {
-  computeFootprint, footprintGeometryProviderOf, resolveSpiceAcquisitionPose,
-  type LonLat, type ObservationCoverage, type ObservationImageProduct, type SpiceInstance,
+  computeFootprint, footprintGeometryProviderOf, mat3Vec, observationImageCamera, pixelToCameraDirection,
+  quatToMat3, resolveSpiceAcquisitionPose, type LonLat, type ObservationCoverage, type ObservationImageCamera,
+  type ObservationImageProduct, type SpiceInstance,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
 
@@ -29,12 +30,33 @@ export function acquisitionPose(pool: SpiceInstance, { acquisition, target, fram
 }
 
 export function acquisitionFootprint(pool: SpiceInstance, request: AcquisitionGeometryRequest, instrumentId: number,
-  radii: readonly [number, number, number]) {
+  radii: readonly [number, number, number], detector?: ObservationImageCamera) {
   const { acquisition, target, frame, et } = request;
   const provider = footprintGeometryProviderOf(pool);
   if (!provider) throw new Error('The scene has no instrument footprint geometry provider.');
-  const footprint = computeFootprint(provider, {
+  const camera = detector && observationImageCamera(detector);
+  const mounting = acquisition.cameraToInstrument && quatToMat3([...acquisition.cameraToInstrument]);
+  const geometry = camera ? {
+    spkpos: provider.spkpos?.bind(provider),
+    sincpt: provider.sincpt.bind(provider),
+    ilumin: provider.ilumin.bind(provider),
+    getfov: () => {
+      const { widthPx: w, heightPx: h } = camera;
+      const ray = (s: number, l: number) => {
+        const d = pixelToCameraDirection(camera, s, l);
+        return mounting ? mat3Vec(mounting, d) : d;
+      };
+      // Follow the curved detector edge in sample order. SPICE still owns
+      // the per-ray light time, aberration, intercept and illumination.
+      const t = Array.from({ length: 8 }, (_, i) => i / 8);
+      const bounds = [...t.map(u => ray(w * u, 0)), ...t.map(u => ray(w, h * u)),
+        ...t.map(u => ray(w * (1 - u), h)), ...t.map(u => ray(0, h * (1 - u)))];
+      return { shape: 'POLYGON' as const, frame: acquisition.instrumentFrame, boresight: ray(w / 2, h / 2), bounds };
+    },
+  } : provider;
+  const footprint = computeFootprint(geometry, {
     instrumentId, observer: acquisition.observer, target, fixref: frame, et, abcorr: acquisition.abcorr ?? 'LT+S', radii: [...radii],
+    sideDivisions: camera ? 1 : undefined,
   });
   const boundary = footprint.contour ?? (footprint.complete ? footprint.boundary : []);
   const vertices = boundary.filter(point => point !== null);
@@ -58,7 +80,7 @@ export function acquisitionFootprint(pool: SpiceInstance, request: AcquisitionGe
 
 export interface AcquisitionGeometryQuery {
   request: AcquisitionGeometryRequest;
-  instrument?: { id: number; radii: readonly [number, number, number] };
+  instrument?: { id: number; radii: readonly [number, number, number]; camera?: ObservationImageCamera };
   ckQuality?: Record<string, AcquisitionAttitudeSource['quality']>;
 }
 
@@ -85,7 +107,7 @@ export function queryAcquisitionGeometry(pool: SpiceInstance, { request, instrum
   const attitude = acquisitionAttitudeSource(pool as HeritageSpice, request, ckQuality);
   if (!instrument || pose.status !== 'resolved' || attitude?.quality === 'predicted') return { pose, attitude };
   try {
-    return { pose, attitude, footprint: acquisitionFootprint(pool, request, instrument.id, instrument.radii) };
+    return { pose, attitude, footprint: acquisitionFootprint(pool, request, instrument.id, instrument.radii, instrument.camera) };
   } catch (error) {
     return { pose, attitude, footprintError: error instanceof Error ? error.message : String(error) };
   }

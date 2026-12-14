@@ -40,6 +40,7 @@ export {
   acquisitionPoseProblems,
   pixelToCameraDirection,
   cameraDirectionToPixel,
+  rectilinearPaddingPx,
   pixelOnDetector,
   pixelRayInTarget,
   projectTargetPoint,

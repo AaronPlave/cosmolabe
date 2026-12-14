@@ -36,7 +36,7 @@ A projection is an immutable descriptor (`@cosmolabe/core`, `createImageProjecti
 
 | Field | Meaning |
 | --- | --- |
-| `camera` | A calibrated **pinhole** camera: `widthPx`, `heightPx`, `focalLengthPx [fx, fy]`, `principalPointPx [cx, cy]`, and `calibration.source`. |
+| `camera` | A calibrated framing camera with `widthPx`, `heightPx`, `focalLengthPx [fx, fy]`, `principalPointPx [cx, cy]`, and `calibration.source`. Set `radialK1` for the supported one-coefficient radial model. |
 | `pose.target`, `pose.frame` | The observed body and its body-fixed frame. The frame must match the body's rendered frame, or the drape reports `frame-mismatch`. |
 | `pose.acquisitionEt` | Observer (shutter) epoch, ET (TDB seconds past J2000). |
 | `pose.targetEpochEt` | Epoch at which the target frame is evaluated. It equals `acquisitionEt` for `NONE`. |
@@ -673,11 +673,19 @@ longest consecutive run:
 
 ## Limitations
 
-- **Pinhole only.** There is no lens distortion, CAHVOR/CAHVORE or line-scan
-  timing. An IK `getfov` frustum is not a calibration: build the camera from the
-  calibrated focal length, pixel pitch and principal point, and record where
-  they came from. Distortion support belongs to #282. Line-scan and
-  control-point warping are later extensions.
+- **Framing optics.** Derive the focal length and principal point from a
+  detector calibration and record its source. The optional `radialK1`
+  corrects normalized distorted coordinates `d` to ideal coordinates
+  `d · (1 + radialK1 · dot(d,d))`. Use a finite nonnegative coefficient with
+  at most 10% conservative frustum expansion at the detector edges. For
+  a source coefficient in inverse square millimetres, multiply by the
+  square of the focal length in millimetres. The projector corrects image
+  sampling and keeps its occlusion map rectilinear. The rendered **Compare
+  exposure** pane uses the calibrated pose and central projection. Its
+  image plane is rectilinear.
+- CAHVOR/CAHVORE and timed line-scan models require separate contracts. For
+  example, LROC NAC needs per-line exposure and spacecraft pose to project
+  a strip. The single framing pose applies to a shutter exposure.
 - **Rigid light-time correction** (see above). Its error is measured per scene,
   not guaranteed.
 - **Occlusion uses resident display geometry.** On streamed terrain
@@ -741,6 +749,7 @@ Recommendations:
   (ONC) acquisition is still to do: those PDS products are served by
   sbnarchive.psi.edu, which the environment used for this slice could not
   reach.
-- **#282.** When the shared pixel-ray contract arrives, replace
-  `pixelToCameraDirection` and the shader's pinhole step with it. Keep the depth
-  map and the status model.
+- **#282.** The shared framing model accepts calibrated intrinsics and a radial
+  coefficient directly from a host with an explicit pose, or from an archive
+  adapter with reconstructed SPICE geometry. The camera math is the same in
+  either case.

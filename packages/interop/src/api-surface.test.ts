@@ -121,6 +121,7 @@ interface SnapArchiveObservation {
   readonly browseUrl?: string;
   readonly sourceUrl?: string;
   readonly target?: string;
+  readonly archiveTarget?: string;
   readonly startTime: string;
   readonly stopTime?: string;
   readonly timeSystem: string;

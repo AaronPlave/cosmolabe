@@ -8,7 +8,7 @@ export const ARCHIVE_PAGE_SIZE = 24;
 export type ArchiveDetails = ObservationArchiveDetails;
 
 export const archiveObservationSource = (provider: ObservationArchiveProvider, record: ArchiveObservation) =>
-  `archive:${JSON.stringify([provider.id, record.id])}`;
+  `archive:${JSON.stringify(record.archiveTarget ? [provider.id, record.id, record.target] : [provider.id, record.id])}`;
 
 interface ArchiveReplay {
   resident?: () => boolean;
@@ -103,7 +103,8 @@ export function normalizeArchiveRecord(renderer: UniverseRenderer, record: Archi
   return {
     ...input, sourceUrl: https(details.sourceUrl), projectionNote: details.availability?.projectionReason,
     coverage: focus && input.coverage.kind === 'footprint' ? { ...input.coverage, focus } : input.coverage,
-    groups: [{ ...input.groups[0]!, recordId: record.id, intendedTarget: target,
+    groups: [{ ...input.groups[0]!, recordId: record.id, intendedTarget: record.archiveTarget ?? target,
+      ...(record.archiveTarget ? { archiveTarget: record.archiveTarget } : {}),
       previewImage: https(details.previewUrl), provenance: 'observed' }],
   };
 }
