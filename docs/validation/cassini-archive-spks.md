@@ -1,9 +1,11 @@
 # Cassini archive SPK validation
 
-The candidate uses the complete SPK inventory of all 21 pinned annual Cassini
+The `cassini-v2` build uses the complete SPK inventory of all 21 pinned annual Cassini
 meta-kernels. It keeps original files for all but two sources, preserves their
 furnish precedence, and extracts the two large SPKs with native CSPICE N0067.
-The published catalog currently references `cassini-v1`.
+The catalog registry pins [cassini-v2](https://data.aaronplave.com/streamed-kernels/cassini-mission/cassini-v2/coverage.json).
+Restore `cassini-v1` in `scripts/data-hosting/datasets.json` and redeploy the
+viewer to roll back. Both immutable builds remain available on the data host.
 
 ## Build and check
 
@@ -44,6 +46,10 @@ npm run build
 node scripts/check-cassini-archive-runtime.mjs "$work_dir/reference.json" \
   apps/viewer/.naif-publication/cassini-mission "$work_dir/publication"
 ```
+
+For public HTTP delivery, pass the two HTTPS `coverage.json` URLs instead of
+directories. The instrumented viewer uses the data host's allowed loopback
+origin at `http://127.0.0.1:5173`.
 
 ## Extraction and working set
 
@@ -131,8 +137,36 @@ both runs. The same software run reached the final plunge in 1.54 s and
 1.62 s, respectively. The earlier 54.8 s Iapetus observation did not recur
 in either renderer. Its original bottleneck remains undetermined.
 
-Hosted delivery, cache reuse and browser comparison on the deployed viewer
-remain release checks.
+## Published product
+
+The immutable v2 manifest SHA-256 is
+`39c6acb27e6a2425b4198b6e42e7d70ac583d6beea599098a295e85aa39a091a`.
+The publisher verified all 1,431 encoded kernel objects against the manifest.
+Public HTTP checks passed for the custom domain, GitHub Pages and localhost.
+
+The instrumented Chromium build fetched the public v1 and v2 products over
+HTTPS. CDP measured **77.17 MB → 54.57 MB** of cold kernel transfers, with
+zero kernel transfer bytes on a warm revisit (30 and 32 cached requests).
+The eight native samples passed in both directions through playback and the
+independent worker using the published v2 product.
+
+| Public data, Chrome with Metal | v1 | v2 |
+| --- | ---: | ---: |
+| Cold startup | 3.57 s | 3.69 s |
+| Warm startup | 2.06 s | 2.08 s |
+| Iapetus position ready and drawn | 465 ms | 598 ms |
+| Iapetus last observed HTTP response complete | 297 ms | 432 ms |
+| Iapetus last fetched kernel decoded and checked | 358 ms | 518 ms |
+| Iapetus CSPICE furnish / trail rebuild / render callbacks | 1 / 21 / 108 ms | 2 / 26 / 137 ms |
+| Final plunge position ready and drawn | 502 ms | 561 ms |
+| Renderer RSS before / with the worker | 1.01 / 0.98 GB | 1.30 / 1.01 GB |
+
+These are single-run timings and renderer process snapshots. The deployed
+viewer also passed a separate candidate check using a browser-only catalog
+override. It rendered reconstructed NAC pointing at Iapetus, completed
+the cruise, Titan T3 and finale seeks, and returned 14 Event Finder minima
+without moving the playhead. The override test exercised the production
+origin before promotion of the catalog pin.
 
 ## Native reference
 

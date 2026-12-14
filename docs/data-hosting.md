@@ -364,18 +364,21 @@ and leaves a compact receipt in `.data-hosting/`. Ordinary deploys check the
 coverage manifest and selected objects. Preserve the prior build and revert
 its registry pin if you need to roll back.
 
-For Cassini, reuse the NAIF and prepared caches with the archive-specific
-entry point. This command requires free disk for the original archive,
-roughly 11 GB, plus the complete staged compressed product. The prepared
-product stays outside the Pages artifact and git.
+For Cassini, generate the source manifest from the pinned annual NAIF
+meta-kernels as described in [Cassini archive SPK validation](validation/cassini-archive-spks.md).
+Reuse the NAIF and prepared caches. Allow space for the original archive
+and the complete staged compressed product. The prepared product stays
+outside the Pages artifact and git.
+Set `cassini_build` to a new immutable build ID before publishing.
 
 ```sh
 node scripts/prepare-cassini-mission-kernels.mjs --fetch \
+  --manifest "$work_dir/coverage.json" \
   --publication-dir apps/viewer/.naif-publication/cassini-mission
 node_modules/.bin/jiti scripts/check-prepared-ck-chunks.ts \
   --manifest apps/viewer/.naif-publication/cassini-mission/coverage.json
 node scripts/publish-data.mjs streamed-kernels/cassini-mission \
-  --build cassini-v1 --concurrency 4
+  --build "$cassini_build" --concurrency 4 --no-pin
 ```
 
 Run the existing annual-meta-kernel precedence check for representative
@@ -385,5 +388,6 @@ credentials and `DATA_BASE_URL` in the publishing environment. Serve explicit
 `Content-Encoding`, with ETags, immutable cache headers, GET/HEAD CORS and
 Timing-Allow-Origin for the app origin. The hosted build rewrites the catalog
 to the pinned `coverage.json`. It leaves Cassini out of public discovery
-until the registry has a verified build. Check the published viewer from its
-Pages origin before advertising the experimental catalog.
+until the registry has a verified build. Check the candidate in the viewer
+from its Pages origin, then record the new build in the registry. Retain
+the previous immutable build for rollback.

@@ -1,5 +1,6 @@
-// Compare the prepared products using the same viewer build and local HTTP transport.
-// Usage: node scripts/check-cassini-archive-runtime.mjs reference.json V1_DIR CANDIDATE_DIR
+// Compare the prepared products using the same viewer build.
+// Usage: node scripts/check-cassini-archive-runtime.mjs reference.json V1_SOURCE CANDIDATE_SOURCE
+// Each source is a prepared directory or an HTTPS coverage manifest URL.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
@@ -11,8 +12,8 @@ import { chromium } from 'playwright';
 import { build } from 'vite';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 
-const [referencePath, v1Dir, candidateDir] = process.argv.slice(2);
-assert.ok(candidateDir, 'Supply the native reference JSON and both prepared product directories.');
+const [referencePath, v1Source, candidateSource] = process.argv.slice(2);
+assert.ok(candidateSource, 'Supply the native reference JSON and both prepared product sources.');
 const samples = JSON.parse(await readFile(referencePath, 'utf8'));
 const viewer = resolve('apps/viewer');
 const temporary = await mkdtemp(join(tmpdir(), 'cassini-runtime-'));
@@ -20,14 +21,20 @@ const output = join(temporary, 'viewer');
 const catalog = JSON.parse(await readFile(join(viewer, 'test-catalogs/cassini-mission.json'), 'utf8'));
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.json': 'application/json', '.gz': 'application/gzip' };
-const products = { v1: resolve(v1Dir), candidate: resolve(candidateDir) };
+const sources = { v1: v1Source, candidate: candidateSource };
+const hosted = source => source.startsWith('https://');
+// The public data host allows this localhost origin for browser development.
+const port = Object.values(sources).some(hosted) ? 5173 : 0;
+const products = Object.fromEntries(Object.entries(sources).filter(([, source]) => !hosted(source))
+  .map(([revision, source]) => [revision, resolve(source)]));
 const server = createServer(async (request, response) => {
   try {
     const path = new URL(request.url, 'http://127.0.0.1').pathname;
     const revision = /^\/test-catalogs\/(v1|candidate)\.json$/.exec(path)?.[1];
     if (revision) {
       response.setHeader('Content-Type', 'application/json');
-      response.end(JSON.stringify({ ...catalog, kernelStreaming: { ...catalog.kernelStreaming, manifest: '/' + revision + '/coverage.json' } }));
+      const manifest = hosted(sources[revision]) ? sources[revision] : '/' + revision + '/coverage.json';
+      response.end(JSON.stringify({ ...catalog, kernelStreaming: { ...catalog.kernelStreaming, manifest } }));
       return;
     }
     const folder = Object.keys(products).find(key => path.startsWith('/' + key + '/'));
@@ -61,6 +68,8 @@ async function run(revision) {
   const context = await chromium.launchPersistentContext(join(temporary, 'profile-' + revision), viewerBrowserOptions());
   try {
     const browserCdp = await context.browser().newBrowserCDPSession();
+    const { gpu } = await browserCdp.send('SystemInfo.getInfo');
+    console.log(revision, gpu.auxAttributes?.glRenderer ?? gpu.devices[0]?.deviceString);
     const rss = async () => {
       const { processInfo } = await browserCdp.send('SystemInfo.getProcessInfo');
       const pids = processInfo.filter(process => process.type === 'renderer').map(process => process.id);
@@ -70,20 +79,41 @@ async function run(revision) {
     };
     const page = context.pages()[0];
     await page.setViewportSize({ width: 1280, height: 850 });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Network.enable');
+    const requests = new Map();
+    const kernelBase = hosted(sources[revision]) ? new URL('.', sources[revision]).href
+      : 'http://127.0.0.1:' + server.address().port + '/' + revision + '/';
+    cdp.on('Network.requestWillBeSent', ({ requestId, request }) => {
+      if (request.url.startsWith(kernelBase) && request.url.endsWith('.gz')) {
+        requests.set(requestId, { cached: false, bytes: 0, complete: false });
+      }
+    });
+    cdp.on('Network.requestServedFromCache', ({ requestId }) => {
+      const request = requests.get(requestId);
+      if (request) request.cached = true;
+    });
+    cdp.on('Network.responseReceived', ({ requestId, response }) => {
+      const request = requests.get(requestId);
+      if (request && response.fromDiskCache) request.cached = true;
+    });
+    cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
+      const request = requests.get(requestId);
+      if (request) Object.assign(request, { bytes: encodedDataLength, complete: true });
+    });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const source = 'http://127.0.0.1:' + server.address().port + '/?catalog=test-catalogs/' + revision;
     const boot = async (load, phase) => {
+      requests.clear();
       const start = performance.now();
       await load();
       await page.waitForFunction(() => window.cosmo?.getScene()?.ready && window.kernelStreaming,
         null, { timeout: 180_000 });
-      const net = await page.evaluate(() => {
-        window.cosmo.setPlaying(false);
-        const kernels = performance.getEntriesByType('resource').filter(entry => entry.name.endsWith('.gz'));
-        return { bytes: kernels.reduce((total, entry) => total + entry.transferSize, 0),
-          cached: kernels.filter(entry => entry.transferSize === 0).length, requests: kernels.length };
-      });
+      await page.evaluate(() => window.cosmo.setPlaying(false));
+      const kernels = [...requests.values()].filter(request => request.complete);
+      const net = { bytes: sum(kernels.map(request => request.bytes)),
+        cached: kernels.filter(request => request.cached).length, requests: kernels.length };
       console.log(revision, phase, { ms: Math.round(performance.now() - start), ...net, rendererRss: await rss() });
       return net;
     };
@@ -202,7 +232,10 @@ try {
         return code + '\nObject.assign(globalThis, { cassiniStreamedAnalysis: getStreamedAnalysis });\n';
       }
     } }] });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
   await run('v1');
   await run('candidate');
 } finally {
