@@ -1,0 +1,201 @@
+opus_id,target,query_start_utc,query_end_utc,detector,sample_order,start_utc,center_km_per_pixel,vicar_mode,vicar_format,shutter,calibrated_product,photo,projection_availability,primary_limitation,replay_availability,footprint
+co-iss-n1568127025,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:15:24.107,0.0142,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568127165,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:17:44.167,0.01429,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568126885,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:13:04.048,0.01438,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568127311,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:20:10.166,0.01467,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568126740,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:10:38.969,0.01485,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568127472,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:22:51.205,0.0154,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568126582,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:08:00.886,0.01565,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568127660,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:25:59.203,0.01661,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568126415,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:05:13.871,0.01678,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568126318,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:03:36.872,0.01755,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568126253,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:02:31.872,0.0181,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568126188,Iapetus,2007-09-10,2007-09-11,Narrow Angle,resolution,2007-09-10T14:01:26.873,0.01868,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1568091418,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T04:21:25.653,1.00258,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Clipped footprint
+co-iss-n1568091632,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T04:25:30.163,0.49807,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1568091916,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T04:30:14.458,0.98816,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Clipped footprint
+co-iss-n1568092554,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T04:40:21.654,0.48534,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1568093341,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T04:53:28.649,0.47429,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1568094029,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T05:04:56.644,0.46463,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1568094578,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T05:14:05.641,0.45692,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568095198,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T05:24:25.648,0.44822,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1568124492,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T13:33:10.791,0.07748,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1568124872,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T13:39:26.849,0.06769,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1568125340,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T13:47:18.770,0.05594,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1568125898,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T13:56:36.875,0.02157,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1568128220,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T14:35:19.048,0.04356,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1568128339,Iapetus,2007-09-10,2007-09-11,Narrow Angle,chrono,2007-09-10T14:37:17.427,0.04615,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-w1568127025,Iapetus,2007-09-10,2007-09-11,Wide Angle,resolution,2007-09-10T14:15:24.377,0.14162,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568127165,Iapetus,2007-09-10,2007-09-11,Wide Angle,resolution,2007-09-10T14:17:44.387,0.14252,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568126885,Iapetus,2007-09-10,2007-09-11,Wide Angle,resolution,2007-09-10T14:13:04.368,0.14344,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568127311,Iapetus,2007-09-10,2007-09-11,Wide Angle,resolution,2007-09-10T14:20:10.391,0.14631,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568126740,Iapetus,2007-09-10,2007-09-11,Wide Angle,resolution,2007-09-10T14:10:39.359,0.1481,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568127472,Iapetus,2007-09-10,2007-09-11,Wide Angle,resolution,2007-09-10T14:22:51.390,0.1536,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568126582,Iapetus,2007-09-10,2007-09-11,Wide Angle,resolution,2007-09-10T14:08:01.366,0.15608,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568094202,Iapetus,2007-09-10,2007-09-11,Wide Angle,chrono,2007-09-10T05:08:21.375,4.60815,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1568125439,Iapetus,2007-09-10,2007-09-11,Wide Angle,chrono,2007-09-10T13:48:58.317,0.26708,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568126041,Iapetus,2007-09-10,2007-09-11,Wide Angle,chrono,2007-09-10T13:58:58.441,0.40098,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1568126396,Iapetus,2007-09-10,2007-09-11,Wide Angle,chrono,2007-09-10T14:04:53.439,0.33771,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1568129430,Iapetus,2007-09-10,2007-09-11,Wide Angle,chrono,2007-09-10T14:55:29.413,0.36356,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Complete detector footprint
+co-iss-w1568132957,Iapetus,2007-09-10,2007-09-11,Wide Angle,chrono,2007-09-10T15:54:16.379,0.84193,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1568160072,Iapetus,2007-09-10,2007-09-11,Wide Angle,chrono,2007-09-10T23:25:39.218,4.63079,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-n1824733853,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:27:26.375,0.36506,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733820,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:26:54.316,0.36689,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733765,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:25:57.568,0.37004,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733676,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:24:29.377,0.37504,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733621,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:23:35.317,0.37812,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733566,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:22:38.569,0.38128,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733453,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:20:46.378,0.38767,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733398,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:19:52.318,0.39077,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733343,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:18:55.571,0.39395,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733255,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:17:28.371,0.39894,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733200,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:16:34.312,0.40205,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824733145,Enceladus,2015-10-27,2015-10-30,Narrow Angle,resolution,2015-10-28T13:15:37.572,0.40524,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824725635,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T11:10:29.556,0.85205,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824727643,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T11:43:57.527,0.73269,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824727958,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T11:49:04.425,0.71393,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824728235,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T11:53:42.839,0.69715,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824730178,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T12:26:12.519,0.57959,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824758255,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T20:13:54.412,1.05705,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824758921,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T20:25:08.608,1.10804,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824759557,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T20:35:36.404,1.15691,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824760223,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T20:46:50.600,1.20954,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824760781,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-28T20:56:08.596,1.254,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824799396,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-29T07:39:40.150,5.00885,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824800052,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-29T07:50:41.546,5.06958,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824800580,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-29T07:59:29.543,5.1178,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1824801156,Enceladus,2015-10-27,2015-10-30,Narrow Angle,chrono,2015-10-29T08:09:00.139,5.16969,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-w1824757802,Enceladus,2015-10-27,2015-10-30,Wide Angle,resolution,2015-10-28T20:06:36.396,10.21038,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1824760966,Enceladus,2015-10-27,2015-10-30,Wide Angle,resolution,2015-10-28T20:59:20.360,12.65939,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1824799169,Enceladus,2015-10-27,2015-10-30,Wide Angle,resolution,2015-10-29T07:36:02.787,49.75657,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1824802769,Enceladus,2015-10-27,2015-10-30,Wide Angle,resolution,2015-10-29T08:36:03.079,52.99956,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1824806369,Enceladus,2015-10-27,2015-10-30,Wide Angle,resolution,2015-10-29T09:36:03.056,56.02531,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-n1467426249,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T01:59:49.178,,FULL,REAL,ENABLED,yes,yes,none,Missing CK pointing,none,Unavailable
+co-iss-n1467453628,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:34:50.612,2.04747,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467453755,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:38:14.026,2.04756,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467453843,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:39:01.630,2.04761,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467454230,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:44:34.608,2.04795,FULL,REAL,ENABLED,yes,yes,image,,resident,Complete detector footprint
+co-iss-n1467454349,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:48:09.023,2.04815,FULL,REAL,ENABLED,yes,yes,image,,resident,Complete detector footprint
+co-iss-n1467454437,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:48:55.626,2.04825,FULL,REAL,ENABLED,yes,yes,image,,resident,Complete detector footprint
+co-iss-n1467454768,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:53:50.604,2.04875,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467454865,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:56:44.019,2.049,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467454985,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T09:57:53.622,2.04919,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467455338,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T10:03:20.600,2.04995,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467455443,Titan,2004-07-02,2004-07-03,Narrow Angle,resolution,2004-07-02T10:06:20.819,2.05031,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467426187,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T01:58:13.775,2.44491,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467426944,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T02:10:50.766,2.42424,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467436835,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T04:56:14.117,2.19924,FULL,REAL,ENABLED,yes,yes,image,,resident,Complete detector footprint
+co-iss-n1467437394,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T05:05:20.694,2.18938,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467443211,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T06:42:13.664,2.10491,FULL,REAL,ENABLED,yes,yes,image,,resident,Complete detector footprint
+co-iss-n1467443607,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T06:49:03.457,2.1004,FULL,REAL,ENABLED,yes,yes,image,,resident,Complete detector footprint
+co-iss-n1467444206,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T06:58:48.642,2.0941,FULL,REAL,ENABLED,yes,yes,image,,resident,Clipped footprint
+co-iss-n1467450340,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T08:40:02.617,4.10446,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,resident,Complete detector footprint
+co-iss-n1467450852,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T08:49:53.449,2.05055,FULL,REAL,ENABLED,yes,yes,image,,resident,Complete detector footprint
+co-iss-n1467453706,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T09:37:15.615,4.09506,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,resident,Clipped footprint
+co-iss-n1467454520,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T09:50:59.990,4.0968,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,resident,Clipped footprint
+co-iss-n1467455234,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T10:01:36.597,4.0994,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,resident,Clipped footprint
+co-iss-n1467455804,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T10:11:06.593,4.10241,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,resident,Complete detector footprint
+co-iss-n1467456278,Titan,2004-07-02,2004-07-03,Narrow Angle,chrono,2004-07-02T10:20:04.583,4.10571,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,resident,Clipped footprint
+co-iss-w1467450952,Titan,2004-07-02,2004-07-03,Wide Angle,resolution,2004-07-02T08:51:36.528,20.4512,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467456957,Titan,2004-07-02,2004-07-03,Wide Angle,resolution,2004-07-02T10:31:41.554,20.5039,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467449422,Titan,2004-07-02,2004-07-03,Wide Angle,resolution,2004-07-02T08:26:06.588,20.50437,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467447862,Titan,2004-07-02,2004-07-03,Wide Angle,resolution,2004-07-02T08:00:06.598,20.58637,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467458753,Titan,2004-07-02,2004-07-03,Wide Angle,resolution,2004-07-02T11:01:37.507,20.59975,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467446302,Titan,2004-07-02,2004-07-03,Wide Angle,resolution,2004-07-02T07:34:06.608,20.69621,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467460553,Titan,2004-07-02,2004-07-03,Wide Angle,resolution,2004-07-02T11:31:37.485,20.73192,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467431905,Titan,2004-07-02,2004-07-03,Wide Angle,chrono,2004-07-02T03:34:09.707,22.94311,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467436401,Titan,2004-07-02,2004-07-03,Wide Angle,chrono,2004-07-02T04:49:05.678,22.01573,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467441321,Titan,2004-07-02,2004-07-03,Wide Angle,chrono,2004-07-02T06:11:05.645,21.22922,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467444746,Titan,2004-07-02,2004-07-03,Wide Angle,chrono,2004-07-02T07:08:10.618,20.83321,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467465953,Titan,2004-07-02,2004-07-03,Wide Angle,chrono,2004-07-02T13:01:37.040,21.33692,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467474146,Titan,2004-07-02,2004-07-03,Wide Angle,chrono,2004-07-02T15:18:10.427,22.79815,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-w1467480082,Titan,2004-07-02,2004-07-03,Wide Angle,chrono,2004-07-02T16:57:06.378,24.20622,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,resident,Clipped footprint
+co-iss-n1818541756,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T21:26:29.892,0.40914,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818541791,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T21:27:04.891,0.41057,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818541842,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T21:27:55.891,0.41266,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818542188,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T21:33:41.889,0.42688,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818520283,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T15:28:37.028,0.43817,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818520248,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T15:28:02.029,0.43962,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818542534,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T21:39:27.887,0.44114,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818519890,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T15:22:04.031,0.45446,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818519853,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T15:21:27.031,0.456,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1818519573,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T15:16:47.041,0.46766,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818519540,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T15:16:14.033,0.46903,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818515399,Dione,2015-08-16,2015-08-20,Narrow Angle,resolution,2015-08-17T14:07:13.060,0.64646,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1818508766,Dione,2015-08-16,2015-08-20,Narrow Angle,chrono,2015-08-17T12:16:40.117,0.9531,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-w1818541016,Dione,2015-08-16,2015-08-20,Wide Angle,resolution,2015-08-17T21:14:09.912,3.77982,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818520283,Dione,2015-08-16,2015-08-20,Wide Angle,resolution,2015-08-17T15:28:37.053,4.37065,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818515568,Dione,2015-08-16,2015-08-20,Wide Angle,resolution,2015-08-17T14:10:02.026,6.37415,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818515513,Dione,2015-08-16,2015-08-20,Wide Angle,resolution,2015-08-17T14:09:07.082,6.39825,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818515458,Dione,2015-08-16,2015-08-20,Wide Angle,resolution,2015-08-17T14:08:12.079,6.42239,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818493376,Dione,2015-08-16,2015-08-20,Wide Angle,resolution,2015-08-17T08:00:10.215,17.84542,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818490720,Dione,2015-08-16,2015-08-20,Wide Angle,resolution,2015-08-17T07:15:54.232,19.46406,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818486008,Dione,2015-08-16,2015-08-20,Wide Angle,chrono,2015-08-17T05:57:22.262,22.45868,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818487576,Dione,2015-08-16,2015-08-20,Wide Angle,chrono,2015-08-17T06:23:30.252,21.44515,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1818489148,Dione,2015-08-16,2015-08-20,Wide Angle,chrono,2015-08-17T06:49:42.242,20.44594,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-n1646247204,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:09:10.920,0.08813,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646247309,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:10:55.908,0.09351,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646247422,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:12:48.915,0.0993,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646247520,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:14:26.914,0.10432,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646247700,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:17:26.921,0.11355,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646247864,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:20:10.904,0.12196,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646248027,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:22:53.903,0.13032,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646248200,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:25:46.917,0.1392,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646248441,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:29:47.900,0.15157,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1646247248,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:09:53.768,0.1807,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247265,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:10:11.818,0.1825,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247282,Rhea,2010-03-01,2010-03-05,Narrow Angle,resolution,2010-03-02T18:10:28.848,0.18424,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247371,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:11:56.767,0.1933,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247486,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:13:52.817,0.20514,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247597,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:15:43.816,0.21652,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247666,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:16:52.517,0.22358,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247760,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:18:26.815,0.23324,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247829,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:19:35.516,0.2403,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247940,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:21:26.843,0.2517,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646247992,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:22:18.515,0.25702,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646248114,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:24:20.842,0.26956,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646248183,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:25:29.513,0.27663,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646248286,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:27:12.841,0.28722,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646248354,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:28:20.580,0.29418,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646248405,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T18:29:11.500,0.29942,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1646250276,Rhea,2010-03-01,2010-03-05,Narrow Angle,chrono,2010-03-02T19:00:22.897,0.24598,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-w1646247309,Rhea,2010-03-01,2010-03-05,Wide Angle,resolution,2010-03-02T18:10:55.958,0.93271,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1646248441,Rhea,2010-03-01,2010-03-05,Wide Angle,resolution,2010-03-02T18:29:47.950,1.51187,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1646249565,Rhea,2010-03-01,2010-03-05,Wide Angle,resolution,2010-03-02T18:48:31.932,2.08823,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1646249598,Rhea,2010-03-01,2010-03-05,Wide Angle,resolution,2010-03-02T18:49:04.927,2.10518,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1646249633,Rhea,2010-03-01,2010-03-05,Wide Angle,resolution,2010-03-02T18:49:39.391,2.12301,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1646250111,Rhea,2010-03-01,2010-03-05,Wide Angle,resolution,2010-03-02T18:57:37.938,2.36875,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1646251239,Rhea,2010-03-01,2010-03-05,Wide Angle,resolution,2010-03-02T19:16:25.930,2.94965,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-w1646258631,Rhea,2010-03-01,2010-03-05,Wide Angle,chrono,2010-03-02T21:19:37.862,6.83803,FULL,REAL,ENABLED,yes,yes,footprint,Unsupported WAC calibration,on-demand,Clipped footprint
+co-iss-n1602274088,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:29:08.212,0.14317,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1602274348,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:33:28.211,0.17071,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1602274610,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:37:50.209,0.19843,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602274753,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:40:13.208,0.21355,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602274900,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:42:40.197,0.22907,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602275039,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:44:59.206,0.24374,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602275201,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:47:41.220,0.26082,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Complete detector footprint
+co-iss-n1602275390,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:50:50.219,0.28072,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602275534,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:53:14.202,0.29586,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602274173,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:30:31.290,0.30415,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1602274190,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:30:48.293,0.30775,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1602275681,Enceladus,2008-10-08,2008-10-11,Narrow Angle,resolution,2008-10-09T19:55:41.201,0.3113,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602216758,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T03:33:38.588,3.16616,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602223977,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T05:33:47.672,2.96709,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602263943,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T16:40:03.062,0.90443,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602264286,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T16:45:45.391,0.87129,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602268816,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T18:01:16.220,0.41407,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602274293,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T19:32:31.300,0.32957,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1602274528,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T19:36:27.295,0.37942,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1602274716,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T19:39:35.906,0.41924,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Clipped footprint
+co-iss-n1602274989,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T19:44:09.224,0.47693,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Clipped footprint
+co-iss-n1602275273,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T19:48:53.234,0.5368,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Complete detector footprint
+co-iss-n1602275828,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T19:58:08.200,0.32672,FULL,REAL,ENABLED,yes,yes,image,,on-demand,Clipped footprint
+co-iss-n1602276540,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T20:09:58.285,0.80204,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Clipped footprint
+co-iss-n1602276834,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T20:14:52.263,0.86316,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Clipped footprint
+co-iss-n1602277213,Enceladus,2008-10-08,2008-10-11,Narrow Angle,chrono,2008-10-09T20:21:11.260,0.94164,SUM2,REAL,ENABLED,yes,yes,footprint,Unsupported NAC detector mode,on-demand,Clipped footprint
+co-iss-w1602213873,Enceladus,2008-10-08,2008-10-11,Wide Angle,resolution,2008-10-09T02:44:25.724,,FULL,REAL,ENABLED,yes,yes,none,Unsupported WAC calibration,on-demand,No intercept
+co-iss-w1602213967,Enceladus,2008-10-08,2008-10-11,Wide Angle,resolution,2008-10-09T02:46:35.727,,FULL,REAL,ENABLED,yes,yes,none,Unsupported WAC calibration,on-demand,No intercept
+co-iss-w1602214037,Enceladus,2008-10-08,2008-10-11,Wide Angle,resolution,2008-10-09T02:48:05.735,,SUM2,REAL,ENABLED,yes,yes,none,Unsupported WAC calibration,on-demand,No intercept
+co-iss-w1602214286,Enceladus,2008-10-08,2008-10-11,Wide Angle,resolution,2008-10-09T02:51:18.705,,FULL,REAL,ENABLED,yes,yes,none,Unsupported WAC calibration,on-demand,No intercept
+co-iss-w1602214380,Enceladus,2008-10-08,2008-10-11,Wide Angle,resolution,2008-10-09T02:53:28.713,,FULL,REAL,ENABLED,yes,yes,none,Unsupported WAC calibration,on-demand,No intercept
+co-iss-w1602214450,Enceladus,2008-10-08,2008-10-11,Wide Angle,resolution,2008-10-09T02:54:58.716,,SUM2,REAL,ENABLED,yes,yes,none,Unsupported WAC calibration,on-demand,No intercept

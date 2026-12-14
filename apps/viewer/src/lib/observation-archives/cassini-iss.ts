@@ -233,7 +233,12 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
           if (attitude?.quality === 'predicted') {
             throw new Error('The selected instrument pointing is predicted for this acquisition.');
           }
-          if (pose.status !== 'resolved') throw new Error(pose.message);
+          if (pose.status !== 'resolved') {
+            const reason = pose.reason === 'missing-attitude' ? 'Cassini instrument pointing is missing at this acquisition time.'
+              : pose.reason === 'missing-geometry' ? `Cassini’s position relative to ${request.target} is missing at this acquisition time.`
+                : pose.reason === 'missing-frame' ? `The body-fixed frame for ${request.target} is missing at this acquisition time.` : pose.message;
+            throw new Error(reason, { cause: pose.message });
+          }
           let footprint: ReturnType<typeof acquisitionFootprint> | undefined;
           try { if (!saturn(record)) footprint = acquisitionFootprint(pool, request, found.camera.id, found.radii); }
           catch (error) { failure ??= error instanceof Error ? error.message : String(error); }
