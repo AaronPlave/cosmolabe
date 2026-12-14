@@ -18,7 +18,8 @@ python scripts/build-cassini-archive-spks.py \
   --objects "$work_dir/subsets" --out "$work_dir/coverage.json" --fetch --measure
 python scripts/check-cassini-archive-spks.py \
   --meta-kernels "$work_dir/mk" --data "$work_dir/data" \
-  --candidate "$work_dir/coverage.json"
+  --candidate "$work_dir/coverage.json" \
+  --runtime-reference "$work_dir/reference.json"
 ```
 
 The builder pins the meta-kernel filenames and SHA-256, indexes archive SPK
@@ -34,6 +35,15 @@ its archive `/data` directory from the geometry files already downloaded by
 the builder when both caches are on the same machine. Use the existing
 [immutable publisher](../data-hosting.md) and verify the new prefix before
 promoting a catalog pin.
+
+After preparing both the baseline and candidate, pass their directories to
+the Chromium check. Each must contain `coverage.json` and `objects/`.
+
+```sh
+npm run build
+node scripts/check-cassini-archive-runtime.mjs "$work_dir/reference.json" \
+  apps/viewer/.naif-publication/cassini-mission "$work_dir/publication"
+```
 
 ## Extraction and working set
 
@@ -70,17 +80,59 @@ same single-epoch scope selects the same position set.
 | Iapetus encounter | 40.12 → 17.54 MB | 47.18 → 23.83 MB |
 | Final plunge | 43.45 → 20.87 MB | 56.70 → 33.35 MB |
 
-Local Chromium opened the viewer at orbit insertion with v1 and with the
-candidate. The viewer recorded 67.35 MB of compressed kernel payloads for v1
-and 44.81 MB for the candidate by the first position-ready sample. The
-candidate used locally served subsets and the same public v1 objects for
-unchanged kernels. Reloading the same tab recorded 67.36 MB for v1 and 44.81 MB
-for the candidate in the viewer's kernel fetch counters. With the required
-objects served locally, Chromium completed position seeks to Iapetus and the
-final plunge in 54.8 s and 3.6 s respectively. Its reported JavaScript heap
-was 199 MB and 389 MB at those samples. These single runs include viewer and
-software-rendering work. Hosted cache reuse, comparative seek timing and
-worker process memory require release acceptance on the deployed viewer.
+The complete staged product contains 1,431 kernel objects and 5.470 GB of
+compressed kernel payloads. V1 contains 1,389 objects and 5.315 GB. Retaining
+both therefore adds about 5.470 GB and 1,431 kernel object writes, plus the
+small publication metadata, while the new product transfers less at the
+three measured playback epochs.
+
+## Prepared viewer and worker
+
+Chromium loaded the actual gzip objects and complete coverage manifests
+through the viewer's playback and geometry-worker paths. Eight samples ran
+in ascending and descending order, including both sides of the 2008 seam,
+Daphnis, and a genuine gap for Jupiter's center at Saturn orbit insertion.
+Playback agreed with native CSPICE for geometric and CN+S states. The
+worker agreed for geometric states and CN+S range, preserved the gap, and
+left the playhead fixed. The worker API exposes geometric state vectors
+and apparent range for these calls. Playback additionally checks the
+apparent vector against the native reference.
+
+With both products served over loopback and the same Chromium viewer build,
+cold orbit-insertion kernel transfers were **77.08 MB for v1** and
+**54.51 MB for the candidate**, including CK requests and HTTP overhead.
+A warm revisit transferred zero kernel bytes for either product. Across two
+Metal runs, Chromium sampled total renderer RSS before the first matched
+Iapetus worker query at 1.16–1.32 GB for v1 and 1.16–1.56 GB for the candidate.
+With the worker active it sampled 1.31–1.35 GB and 1.08–1.31 GB, respectively.
+These are process snapshots that include worker memory and reclamation,
+so the differences cannot isolate the worker allocation.
+
+For the orbit-insertion-to-Iapetus seek, timing is measured to a rendered
+position-ready epoch. Fetch timings are elapsed from the request. Furnish,
+trail rebuild and render timings are cumulative across the sampled work
+and can overlap other stages. Render time includes WebGL submission.
+
+| Example Iapetus seek, Chromium with Metal | v1 | Candidate |
+| --- | ---: | ---: |
+| Position ready and drawn | 349 ms | 388 ms |
+| Last observed HTTP response complete | 183 ms | 195 ms |
+| Last fetched kernel decoded and checked | 337 ms | 291 ms |
+| CSPICE furnish | 4 ms | 3 ms |
+| Trail rebuild | 20 ms | 25 ms |
+| Render callbacks | 79 ms | 88 ms |
+
+The second Metal run reached Iapetus in 0.37 s and 0.46 s, and the final
+plunge in 0.31 s and 0.48 s, for v1 and the candidate respectively.
+With SwiftShader, the same Iapetus seek took 0.89 s for v1 and 1.36 s for the
+candidate. Render callbacks accounted for 0.74 s and 1.17 s of cumulative
+work, respectively. Furnish and trail rebuild were each under 21 ms in
+both runs. The same software run reached the final plunge in 1.54 s and
+1.62 s, respectively. The earlier 54.8 s Iapetus observation did not recur
+in either renderer. Its original bottleneck remains undetermined.
+
+Hosted delivery, cache reuse and browser comparison on the deployed viewer
+remain release checks.
 
 ## Native reference
 
@@ -107,6 +159,46 @@ At the Iapetus encounter, the `CASSINI_ISS_NAC` rotation and apparent Iapetus
 vector also matched exactly with the same reconstructed `07252_07257ra.bc`
 furnished in both native pools.
 
+### Where v1 differs
+
+The largest sampled displacement was **123.42996 km** for Enceladus relative
+to the Solar System barycenter, at `1997-10-14T23:58:56.817633Z`, in J2000
+with no aberration correction. The largest velocity difference was
+**4.16006 m/s** for Iapetus relative to Cassini at
+`1997-11-27T06:03:14.572254Z`, in IAU Saturn with `LT+S` correction. These
+are different queries, near launch and in early cruise, respectively.
+
+| Target, relative to the Solar System barycenter | Comparable epochs | Median / max position difference (km) |
+| --- | ---: | ---: |
+| Sun | 1,187 | 0 / 118.530 |
+| Earth | 1,187 | 0 / 118.533 |
+| Moon | 1,165 | 0 / 0 |
+| Mars | 1,035 | 0 / 0 |
+| Jupiter | 112 | 0 / 0 |
+| Saturn | 1,167 | 0 / 118.872 |
+| Mimas | 1,167 | 0 / 115.038 |
+| Enceladus | 1,167 | 0 / 123.430 |
+| Tethys | 1,167 | 0 / 117.312 |
+| Dione | 1,167 | 0 / 117.558 |
+| Rhea | 1,167 | 0 / 118.677 |
+| Titan | 1,167 | 0 / 119.085 |
+| Iapetus | 1,167 | 0 / 103.857 |
+| Cassini | 1,165 | 0 / 0 |
+
+The native archive returned **7,185** states where v1 returned
+`SPICE(SPKINSUFFDATA)`, and **1,258** v1 states were unavailable in the
+archive. No comparisons flipped between two error codes. Daphnis accounts
+for 1,187 of the recovered states relative to the barycenter. At the 2007
+Iapetus flyby the archive also yields a Cassini-relative Daphnis ray with a
+range of 3,465,862.823 km, which v1 could not compute.
+
+| Cassini-relative sample (J2000, CN+S) | UTC | Archive range (km) | v1 range / direction difference |
+| --- | --- | ---: | ---: |
+| Iapetus flyby | 2007-09-10 14:15:48 | 2,368.608 | 0 km / 0 rad |
+| Titan T3 | 2005-02-15 06:57:53 | 4,153.971 | 0 km / 0 rad |
+| Enceladus E21 | 2015-10-28 15:22:42 | 297.429 | 0 km / 0 rad |
+| Titan, ISS exposure `N1467454230` | 2004-07-02 09:45:24.608 | 341,776.173 | 0 km / 0 rad |
+
 ## Mission metadata
 
 Regenerating the overview with `scripts/build-cassini-overview.ts --manifest`
@@ -114,8 +206,10 @@ produced identical state rows for both cruise and tour. Re-running
 `scripts/cassini-flyby-times.mts --manifest` reproduced the 11 catalog flyby
 timestamps at one-second precision for the mission timeline in #448. The
 scene computes SPICE acquisition poses with the current renderer's geometry
-service. For #454, any persisted
-pose, footprint or illumination result derived from v1 needs the ephemeris
-revision in its cache identity and must be recomputed when that revision
-changes. Archive product metadata and image bytes are independent of the
-ephemeris revision.
+service. For #454, include the resolved immutable coverage-manifest URL
+or its content digest in the cache identity for persisted poses, footprints,
+and illumination. Re-resolve geometry when that identity changes, including
+when switching to the rollback build. Keep the acquisition epoch, resolved
+observer, target, instrument frame and selected attitude solution in the
+geometry identity. Archive product metadata and image bytes can retain
+their existing identifiers.

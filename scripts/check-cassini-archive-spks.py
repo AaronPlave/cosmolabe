@@ -7,6 +7,7 @@ import json
 from math import atan2, dist, hypot
 from pathlib import Path
 import random
+from statistics import median
 
 import spiceypy as spice
 from spiceypy.utils.exceptions import SpiceyError
@@ -30,6 +31,13 @@ ENCOUNTERS = (
 )
 GEOMETRY = builder.GEOMETRY
 TOLERANCE = (1e-8, 1e-11)  # km, km/s
+MAJOR_BODIES = (10, 399, 301, 499, 599, 699, 601, 602, 603, 604, 605, 606, 608, 653, -82)
+RAY_CASES = (
+    ("Iapetus flyby", "2007-09-10T14:15:48", "608"),
+    ("Titan T3", "2005-02-15T06:57:53", "606"),
+    ("Enceladus E21", "2015-10-28T15:22:42", "602"),
+    ("ISS N1467454230", "2004-07-02T09:45:24.608", "606"),
+)
 
 
 def state(query, et):
@@ -38,6 +46,68 @@ def state(query, et):
         return spice.spkezr(body, et, frame, correction, observer)[0].tolist()
     except SpiceyError as error:
         return error.short
+
+
+def report_v1(reference, observed, names, errors, extremes):
+    et, query, expected = reference
+    actual = observed[2]
+    if isinstance(expected, str) or isinstance(actual, str):
+        if expected != actual:
+            outcome = (actual if isinstance(actual, str) else "state", expected if isinstance(expected, str) else "state")
+            errors["all"][outcome] += 1
+            if query == ("653", "0", "J2000", "NONE"):
+                errors["Daphnis"][outcome] += 1
+        return
+    pos, vel = dist(expected[:3], actual[:3]), dist(expected[3:], actual[3:])
+    for label, value in (("position", pos), ("velocity", vel)):
+        if value > extremes.get(label, (-1,))[0]:
+            extremes[label] = (value, et, query)
+    if query[1:] == ("0", "J2000", "NONE"):
+        names[query[0]].append(pos)
+
+
+def report_rays(data, annual, v1, manifest_path, runtime_reference):
+    # The seam samples straddle the UTC transition. Jupiter's center has a
+    # genuine gap at SOI even though Cassini's state is available there.
+    cases = [
+        *RAY_CASES,
+        ("Before 2008 seam", "2007-12-31T23:59:59", "606"),
+        ("After 2008 seam", "2008-01-01T00:00:01", "606"),
+        ("Daphnis", "2007-09-10T14:15:48", "653"),
+        ("Jupiter center gap at SOI", "2004-07-01T02:48:00", "599"),
+    ]
+    spice.kclear()
+    lsk = next(path for path in annual[1997]["paths"] if path.startswith("lsk/"))
+    spice.furnsh(str(data / lsk))
+    epochs = [spice.str2et(utc) for _, utc, _ in cases]
+    samples = []
+    print("Cassini-relative J2000 CN+S (v1 vs archive):")
+    for (label, utc, target), et in zip(cases, epochs):
+        paths = annual[int(utc[:4])]["paths"]
+        spice.kclear()
+        for path in paths:
+            if path.split("/")[0] in GEOMETRY:
+                spice.furnsh(str(data / path))
+        geometric = state((target, "-82", "J2000", "NONE"), et)
+        query = (target, "-82", "J2000", "CN+S")
+        expected = state(query, et)
+        samples.append(dict(label=label, utc=utc, et=et, target=target, geometric=geometric, apparent=expected))
+        spice.kclear()
+        for path in stream_paths(v1, manifest_path, data, et):
+            spice.furnsh(str(path))
+        actual = state(query, et)
+        if isinstance(expected, str) or isinstance(actual, str):
+            archive = expected if isinstance(expected, str) else f"state at {hypot(*expected[:3]):.9g} km"
+            print(f"  {label} {utc} {target}: {actual if isinstance(actual, str) else 'state'} -> "
+                  f"{archive}")
+            continue
+        a = [value / hypot(*actual[:3]) for value in actual[:3]]
+        b = [value / hypot(*expected[:3]) for value in expected[:3]]
+        separation = 2 * atan2(dist(a, b), hypot(*(x + y for x, y in zip(a, b))))
+        print(f"  {label} {utc} {target}: {hypot(*actual[:3]) - hypot(*expected[:3]):+.9g} km, "
+              f"{separation:.9g} rad; archive range {hypot(*expected[:3]):.9g} km")
+    if runtime_reference:
+        runtime_reference.write_text(json.dumps(samples) + "\n")
 
 
 def answer(loaded, paths, epochs):
@@ -159,6 +229,7 @@ def main(args):
     rng = random.Random(459)
     statistics = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     problems = defaultdict(lambda: {"coverage": 0, "state": 0})
+    v1_differences, v1_errors, v1_extremes = defaultdict(list), defaultdict(lambda: defaultdict(int)), {}
     reference_by_epoch = {}
     for year, item in annual.items():
         lo, hi = start[year], start[year + 1]
@@ -187,10 +258,22 @@ def main(args):
             paths = stream_paths(manifest, file, args.data, None if label == "full-pool" else epoch)
             for reference, actual in zip(reference_by_epoch[epoch], answer(loaded, paths, [epoch])):
                 compare(label, reference, actual, statistics, problems)
+                if label == "v1":
+                    report_v1(reference, actual, v1_differences, v1_errors, v1_extremes)
         pos, vel, count, range_error, angle, rays = statistics[label]
         print(f"{label}: {len(epochs)} epochs, {count} comparable states, "
               f"max {pos:.9g} km / {vel:.9g} km/s, {problems[label]}, "
               f"{rays} aberration-corrected close rays: max {range_error:.9g} km / {angle:.9g} rad", flush=True)
+    for label, errors in v1_errors.items():
+        print(f"V1 {label} coverage outcomes (v1 -> archive):", dict(errors))
+    for quantity, (value, et, query) in v1_extremes.items():
+        print(f"V1 worst {quantity}: {value:.12g}, {spice.et2utc(et, 'ISOC', 6)} UTC (ET {et:.9f}), {query}")
+    print("V1 J2000 geometric displacement relative to the Solar System barycenter (median/max km):")
+    for body in MAJOR_BODIES:
+        values = v1_differences[str(body)]
+        print(f"  {body}: {median(values):.9g} / {max(values):.9g} ({len(values)} comparable)" if values
+              else f"  {body}: no comparable states")
+    report_rays(args.data, annual, v1, args.v1, args.runtime_reference)
     return any(any(problems[label].values()) for label in ("forward", "reverse", "full-pool"))
 
 
@@ -200,4 +283,5 @@ if __name__ == "__main__":
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--v1", type=Path, default=builder.CATALOGS / "cassini-mission.kernels.json")
+    parser.add_argument("--runtime-reference", type=Path, help="Write a small native state fixture for the runtime check")
     raise SystemExit(main(parser.parse_args()))
