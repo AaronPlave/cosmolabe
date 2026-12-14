@@ -1,0 +1,86 @@
+{
+  "1997": {
+    "name": "cas_1997_v24.tm",
+    "sha256": "6748353c59af8b0f0ff9782ee60c3e9713574a10856e0635f0bc608ff805870c"
+  },
+  "1998": {
+    "name": "cas_1998_v24.tm",
+    "sha256": "75a7f21a55e29df43e053805bdba0a485c5aaaec60d7ecf905a4bba0570111fb"
+  },
+  "1999": {
+    "name": "cas_1999_v24.tm",
+    "sha256": "939a181437f7bd3e1c6c67f706abc81b11ea75df4604883739d1cd00d7a639f6"
+  },
+  "2000": {
+    "name": "cas_2000_v26.tm",
+    "sha256": "49f1fddec4aba69b02530aea8f80e21b39ba4a19aae65d7a7968b6e55bf7b608"
+  },
+  "2001": {
+    "name": "cas_2001_v27.tm",
+    "sha256": "082eb9cef29bdb4a0a985181584a10646fef88e36d865e53afb8aeed84433a40"
+  },
+  "2002": {
+    "name": "cas_2002_v26.tm",
+    "sha256": "70f27d2b34b65a74a2388901f128c61d2267607939c4977285c6d0cc2aa531b4"
+  },
+  "2003": {
+    "name": "cas_2003_v28.tm",
+    "sha256": "ff9762350fd7a78660ebf0d77cb57c056da66127fe30f56aae16af1b9fb20181"
+  },
+  "2004": {
+    "name": "cas_2004_v28.tm",
+    "sha256": "8d723da4032e4091167eda542a0a0fabf44d60caa424825a62a958b4bc3040c8"
+  },
+  "2005": {
+    "name": "cas_2005_v29.tm",
+    "sha256": "04a059dab7e3f85caaae6d4cf33ae8d9db88c994bfe85d213b14aef4d1a72ec8"
+  },
+  "2006": {
+    "name": "cas_2006_v28.tm",
+    "sha256": "10faafd5b1557c5ca35009709e75cde87a12a904f4a13485a813022005c8cf33"
+  },
+  "2007": {
+    "name": "cas_2007_v26.tm",
+    "sha256": "e2c5665b278bfb70397c2bb606451460138fad275d0bcb827b752f7a5c4b3d04"
+  },
+  "2008": {
+    "name": "cas_2008_v24.tm",
+    "sha256": "8a027139f8d600b31ad8e9ff98b5fdcd33c791e6f96d48a8f7445083ace2986f"
+  },
+  "2009": {
+    "name": "cas_2009_v21.tm",
+    "sha256": "56bad4afdcb66e9c8327265a790799a226b8dd294a0a4784d1e83ae8174b3171"
+  },
+  "2010": {
+    "name": "cas_2010_v20.tm",
+    "sha256": "57356e5b9e863e97854d3a2705a67a7a14b78d92e05d52710ef5056b4b199b86"
+  },
+  "2011": {
+    "name": "cas_2011_v19.tm",
+    "sha256": "9975697fefe81b09a4fdb5f8392cd7e22dabbbd24fd70dc6846d25db46d25102"
+  },
+  "2012": {
+    "name": "cas_2012_v16.tm",
+    "sha256": "a2444ffb49d80b1c0a5871c081a03fd908fe04cd265fff6acb7b7406043ce709"
+  },
+  "2013": {
+    "name": "cas_2013_v14.tm",
+    "sha256": "faad2c5123a414f76c5a1efff1fa9fb7a08787ce1bb3625086256d904e97429f"
+  },
+  "2014": {
+    "name": "cas_2014_v10.tm",
+    "sha256": "b5f697ae6cb99c02b1ce8e28c08de3d3bd6095561989bb9b0bc7843b404652dd"
+  },
+  "2015": {
+    "name": "cas_2015_v10.tm",
+    "sha256": "a15ab184fd0b97db3b50e7ee9120e77758a742bd56f96d09f4fb92defbeef32a"
+  },
+  "2016": {
+    "name": "cas_2016_v08.tm",
+    "sha256": "07c379095d691b0ebf1f87a293dd801d0c49c4c89017ecbf5d1c0c3c48afef6f"
+  },
+  "2017": {
+    "name": "cas_2017_v05.tm",
+    "sha256": "ea94dae3d2ae46fb5bb251ed0541d18f83f0c4408d31403e000ade7f1be86cba"
+  }
+}

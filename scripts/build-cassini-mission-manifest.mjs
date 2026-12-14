@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Build the kernel manifest for the full-mission Cassini streaming catalog
- * (apps/viewer/test-catalogs/cassini-mission.json, #440).
+ * Build the v1 prototype kernel manifest for the full-mission Cassini catalog
+ * (#440). For the archive-faithful SPK workflow, use build-cassini-archive-spks.py.
  *
  * The inventory and its order are NAIF's, not ours: the union of the Cassini
  * PDS archive's per-year meta-kernels (cosp_1000/extras/mk/cas_YYYY_vNN.tm,

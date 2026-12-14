@@ -6,7 +6,7 @@
  * dev server), and the Cassini-target distance is minimized (60 s scan, then
  * golden-section to 0.01 s). Prints UTC and range, to paste into the catalog.
  *
- *   npx tsx scripts/cassini-flyby-times.mts [--server http://localhost:5199]
+ *   node_modules/.bin/jiti scripts/cassini-flyby-times.mts [--manifest indexed.json] [--server http://localhost:5199]
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -14,12 +14,17 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { createSpiceBindings } from 'cspice-wasm';
-import { DEFAULT_RESIDENCY_POLICY, planResidency, type KernelManifest } from '../apps/viewer/src/lib/kernel-residency.ts';
+import { DEFAULT_RESIDENCY_POLICY, parseKernelManifest, planResidency, reconcileOps } from '../apps/viewer/src/lib/kernel-residency.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CATALOGS = resolve(ROOT, 'apps/viewer/test-catalogs');
-const { values } = parseArgs({ options: { server: { type: 'string', default: 'http://localhost:5199' } } });
-const manifest = JSON.parse(readFileSync(resolve(CATALOGS, 'cassini-mission.prepared.kernels.json'), 'utf8')) as KernelManifest;
+const { values } = parseArgs({ options: {
+  server: { type: 'string', default: 'http://localhost:5199' },
+  manifest: { type: 'string', default: resolve(CATALOGS, 'cassini-mission.prepared.kernels.json') },
+} });
+const manifest = parseKernelManifest(JSON.parse(readFileSync(values.manifest, 'utf8')));
+const byName = new Map(manifest.kernels.map(k => [k.name, k]));
+const geometryKinds = new Set(['LSK', 'SPK']);
 
 export const FLYBYS: [id: string, target: string, nominalUtc: string][] = [
   ['venus-1', 'VENUS', '1998-04-26T13:44'],
@@ -36,8 +41,8 @@ export const FLYBYS: [id: string, target: string, nominalUtc: string][] = [
 ];
 
 async function bytesOf(url: string): Promise<Uint8Array> {
-  const local = url.startsWith('../naif-prepared/') ? resolve(ROOT, 'apps/viewer/.naif-prepared', url.slice(17))
-    : url.startsWith('../naif/') ? resolve(ROOT, 'apps/viewer/.naif-cache', url.slice(8)) : resolve(CATALOGS, url);
+  const local = url.startsWith('../naif-prepared/') ? resolve(ROOT, 'apps/viewer/.naif-prepared', url.slice('../naif-prepared/'.length))
+    : url.startsWith('../naif/') ? resolve(ROOT, 'apps/viewer/.naif-cache', url.slice('../naif/'.length)) : resolve(dirname(values.manifest), url);
   let b: Uint8Array;
   if (existsSync(local)) b = readFileSync(local);
   else {
@@ -49,17 +54,18 @@ async function bytesOf(url: string): Promise<Uint8Array> {
 }
 
 const spice = await createSpiceBindings();
-const loaded = new Set<string>();
-for (const k of manifest.kernels) if (k.residency === 'baseline') { spice.furnsh(k.name, await bytesOf(k.url)); loaded.add(k.name); }
+let loaded: string[] = [];
+async function ensure(names: string[]) {
+  const ops = reconcileOps(loaded, names, name => byName.get(name)!.order);
+  for (const name of ops.unload) spice.unload(name);
+  for (const name of ops.furnish) spice.furnsh(name, await bytesOf(byName.get(name)!.url));
+  loaded = names;
+}
+await ensure(manifest.kernels.filter(k => k.kind === 'LSK').map(k => k.name));
 for (const [id, target, utc] of FLYBYS) {
   const nominal = spice.str2et(utc);
-  const need = planResidency(manifest, nominal, 0, new Set(), { ...DEFAULT_RESIDENCY_POLICY, temporalByteBudget: 0, spkSpan: () => [86400, 86400] }).required;
-  // Positions only: load what is required in canonical order, SPKs only.
-  for (const k of manifest.kernels) {
-    if (k.residency !== 'temporal' || k.kind !== 'SPK' || !need.includes(k.name) || loaded.has(k.name)) continue;
-    spice.furnsh(k.name, await bytesOf(k.url));
-    loaded.add(k.name);
-  }
+  const plan = planResidency(manifest, nominal, 0, new Set(), { ...DEFAULT_RESIDENCY_POLICY, temporalByteBudget: 0 });
+  await ensure(plan.required.filter(name => geometryKinds.has(byName.get(name)!.kind)));
   const range = (et: number) => {
     const p = spice.spkpos(target, et, 'J2000', 'NONE', 'CASSINI').position;
     return Math.hypot(p.x, p.y, p.z);
