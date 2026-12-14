@@ -101,10 +101,10 @@ apparent vector against the native reference.
 With both products served over loopback and the same Chromium viewer build,
 cold orbit-insertion kernel transfers were **77.08 MB for v1** and
 **54.51 MB for the candidate**, including CK requests and HTTP overhead.
-A warm revisit transferred zero kernel bytes for either product. Across two
+A warm revisit transferred zero kernel bytes for either product. Across three
 Metal runs, Chromium sampled total renderer RSS before the first matched
-Iapetus worker query at 1.16–1.32 GB for v1 and 1.16–1.56 GB for the candidate.
-With the worker active it sampled 1.31–1.35 GB and 1.08–1.31 GB, respectively.
+Iapetus worker query at 0.98–1.32 GB for v1 and 1.05–1.56 GB for the candidate.
+With the worker active it sampled 1.18–1.35 GB and 1.08–1.31 GB, respectively.
 These are process snapshots that include worker memory and reclamation,
 so the differences cannot isolate the worker allocation.
 

@@ -15,7 +15,8 @@ const [referencePath, v1Dir, candidateDir] = process.argv.slice(2);
 assert.ok(candidateDir, 'Supply the native reference JSON and both prepared product directories.');
 const samples = JSON.parse(await readFile(referencePath, 'utf8'));
 const viewer = resolve('apps/viewer');
-const output = await mkdtemp(join(tmpdir(), 'cassini-runtime-'));
+const temporary = await mkdtemp(join(tmpdir(), 'cassini-runtime-'));
+const output = join(temporary, 'viewer');
 const catalog = JSON.parse(await readFile(join(viewer, 'test-catalogs/cassini-mission.json'), 'utf8'));
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.json': 'application/json', '.gz': 'application/gzip' };
@@ -57,7 +58,7 @@ function compareState(actual, expected, label) {
 }
 
 async function run(revision) {
-  const context = await chromium.launchPersistentContext(join(output, 'profile-' + revision), viewerBrowserOptions());
+  const context = await chromium.launchPersistentContext(join(temporary, 'profile-' + revision), viewerBrowserOptions());
   try {
     const browserCdp = await context.browser().newBrowserCDPSession();
     const rss = async () => {
@@ -206,5 +207,5 @@ try {
   await run('candidate');
 } finally {
   server.close();
-  await rm(output, { recursive: true, force: true });
+  await rm(temporary, { recursive: true, force: true });
 }
