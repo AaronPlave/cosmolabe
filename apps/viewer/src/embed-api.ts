@@ -83,12 +83,15 @@ export interface ObservationArchiveAvailability {
   message?: string;
   projectionReason?: string;
   replayReason?: string;
+  retryInspection?: boolean;
 }
 
 export interface ObservationArchiveDetails {
   previewUrl?: string;
   sourceUrl?: string;
   calibratedUrl?: string;
+  calibratedLookupFailed?: boolean;
+  geometrySourceRevision?: string;
   availability?: ObservationArchiveAvailability;
 }
 

@@ -26,6 +26,7 @@ import {
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { UniverseRenderer, SpiceCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
+import { streamedAcquisitionGeometry } from './streamed-acquisition';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from './observation-geometry';
 import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
 import { execute, parse, type ExecutionReport, type ViewerControl } from '@cosmolabe/control';
@@ -942,7 +943,10 @@ function initScene(
       ? { mode: 'fixed-reference' }
       : undefined,
   });
-  const acquisitionGeometry = hooks.acquisitionGeometry?.(renderer);
+  const wasmUrl = hooks.cspiceWasmUrl ?? cspiceWasmUrl;
+  const acquisitionGeometry = hooks.acquisitionGeometry?.(renderer) ?? (streaming && streamPlan
+    ? streamedAcquisitionGeometry(renderer, streaming, streamPlan, () => createHeritageSpice({ locateFile: () => wasmUrl }))
+    : undefined);
   if (acquisitionGeometry) setSceneAcquisitionGeometry(renderer, acquisitionGeometry);
 
   recordLoadDuration('renderer initialization', rendererStart);

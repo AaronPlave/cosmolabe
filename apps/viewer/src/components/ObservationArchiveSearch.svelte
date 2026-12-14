@@ -519,6 +519,13 @@
         <Button size="sm" variant="outline" onclick={() => inspect(record)}>Retry product check</Button>
       {/if}
     </div>
+    {#if selectedAvailability?.projectionReason && surface !== 'image'}
+      <p class="ui-helper text-text-secondary">{selectedAvailability.projectionReason}</p>
+    {/if}
+    {#if info && selectedAvailability?.retryInspection}
+      <Button size="sm" variant="outline" class="self-start" disabled={!!status}
+        onclick={() => inspect(record)}>Retry product check</Button>
+    {/if}
     <div class="acquisition-actions">
       <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" disabled={!canView} onclick={() => loadedSelection?.exposure?.previewImage
         ? inspectObservationPhoto(loadedSelection) : showPhoto(record, info ?? undefined)}>View photo</Button>
@@ -543,7 +550,6 @@
   {#if record.stopTime && record.stopTime !== record.startTime}<p>End {formatArchiveTime(record.stopTime, record.timeSystem)}</p>{/if}
   {#if record.resolutionKm !== undefined}<p>{formatObservationResolution(record.resolutionKm)} {provider?.resolutionLabel ?? ''}</p>{/if}
   {#if selectedAvailability?.message}<p>{selectedAvailability.message}</p>{/if}
-  {#if selectedAvailability?.projectionReason}<p>{selectedAvailability.projectionReason}</p>{/if}
   {#if info?.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
   {#if info?.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
   {#if record.illumination}

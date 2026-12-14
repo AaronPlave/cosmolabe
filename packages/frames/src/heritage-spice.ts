@@ -385,6 +385,7 @@ export interface HeritageSpice {
    */
   spkSegments(): HSpkSegment[];
   ckcov(idcode: number, options?: CkCoverageOptions): HTimeWindow[];
+  ckFileCoverage(filename: string, idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckobj(filename: string): number[];
   getfov(instId: number, maxBounds?: number): HInstrumentFov;
   /**
@@ -731,6 +732,10 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
       return bindings
         .ckCoverageAll(idcode, options)
         .map(([start, end]) => ({ start, end }));
+    },
+
+    ckFileCoverage(filename, idcode, options) {
+      return bindings.ckCoverage(filename, idcode, options).map(([start, end]) => ({ start, end }));
     },
 
     /** The CK structure ids a furnished C-kernel carries (ckobj). */

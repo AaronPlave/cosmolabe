@@ -221,6 +221,11 @@ export class KernelStreaming {
   private badge: HTMLElement | null = null;
   private progressListener: ((p: StreamingProgress) => void) | null = null;
   private readonly loadedBytes = new Map<string, number>();
+  private readonly acquisitionBytes = new Map<string, Uint8Array>();
+  private acquisitionByteCount = 0;
+  private readonly lifetime = new AbortController();
+  get signal(): AbortSignal { return this.lifetime.signal; }
+
   private readonly kindOf: Map<string, string>;
   /** Wall time spent in commits, for the console summary. */
   readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
@@ -242,7 +247,12 @@ export class KernelStreaming {
   ) {
     this.kindOf = new Map(manifest.kernels.map((k) => [k.name, k.kind]));
     this.residency = new KernelResidency(manifest, {
-      fetchBytes: (k, signal) => this.fetchKernel(k, signal),
+      fetchBytes: async (k, signal) => {
+        const bytes = await this.fetchKernel(k, signal);
+        signal.throwIfAborted();
+        this.onKernelBytes?.(k.name, bytes);
+        return bytes;
+      },
       pool: {
         furnish: (name, bytes) => {
           const start = performance.now();
@@ -299,7 +309,28 @@ export class KernelStreaming {
     return this.trailOverride;
   }
 
+  async fetchAcquisitionKernel(k: ManifestKernel, signal: AbortSignal): Promise<Uint8Array> {
+    signal.throwIfAborted();
+    if (this.residency.loaded.includes(k.name)) return this.spice.frames.kernelBytes(k.name);
+    const bytes = await this.fetchKernel(k, signal);
+    signal.throwIfAborted();
+    const limit = 128 * MB;
+    if (bytes.byteLength > limit) return bytes;
+    if (this.acquisitionBytes.delete(k.name)) this.acquisitionByteCount -= bytes.byteLength;
+    this.acquisitionBytes.set(k.name, bytes);
+    this.acquisitionByteCount += bytes.byteLength;
+    for (const [name, cached] of this.acquisitionBytes) {
+      if (this.acquisitionByteCount <= limit) break;
+      this.acquisitionBytes.delete(name);
+      this.acquisitionByteCount -= cached.byteLength;
+    }
+    return bytes;
+  }
+
   private async fetchKernel(k: ManifestKernel, signal: AbortSignal): Promise<Uint8Array> {
+    signal.throwIfAborted();
+    const cached = this.acquisitionBytes.get(k.name);
+    if (cached) return cached;
     const url = new URL(k.url, this.config.manifestUrl).href;
     // Progress is reported in decoded bytes (what the badge and the budget
     // count), scaled from the bytes on the wire when the file is gzipped.
@@ -333,7 +364,6 @@ export class KernelStreaming {
     this.stats.fetches++;
     this.stats.fetchedBytes += bytes.byteLength;
     this.stats.transferredBytes += wire.byteLength;
-    this.onKernelBytes?.(k.name, bytes);
     return bytes;
   }
 
@@ -756,6 +786,9 @@ export class KernelStreaming {
   }
 
   dispose(): void {
+    this.lifetime.abort();
+    this.acquisitionBytes.clear();
+    this.acquisitionByteCount = 0;
     this.disposed = true;
     if (this.planTimer) clearTimeout(this.planTimer);
     this.planTimer = null;

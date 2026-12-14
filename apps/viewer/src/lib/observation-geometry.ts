@@ -11,12 +11,22 @@ export interface AcquisitionGeometryRequest {
   target: string;
   frame: string;
   et: number;
+  attitudeStructureId?: number;
+}
+
+export interface AcquisitionAttitudeSource {
+  name: string;
+  quality: 'reconstructed' | 'predicted' | 'unknown';
 }
 
 /** A scene with kernel streaming supplies an independent acquisition pool and a
  * clock-residency gate. Eager scenes query their existing SPICE pool directly. */
 export interface SceneAcquisitionGeometry {
-  withGeometry<T>(request: AcquisitionGeometryRequest, signal: AbortSignal, query: (pool: SpiceInstance) => T): Promise<T>;
+  readonly sourceRevision?: string;
+  readonly indexedWindow?: { start: number; end: number };
+  indexedAt?(et: number): boolean;
+  liveReady?(et: number): boolean;
+  withGeometry<T>(request: AcquisitionGeometryRequest, signal: AbortSignal, query: (pool: SpiceInstance, attitude?: AcquisitionAttitudeSource) => T): Promise<T>;
   prepareReplay(request: AcquisitionGeometryRequest, signal: AbortSignal): Promise<void>;
 }
 
@@ -38,7 +48,7 @@ export function acquisitionPose(pool: SpiceInstance, { acquisition, target, fram
 }
 
 export async function withAcquisitionGeometry<T>(
-  renderer: UniverseRenderer, request: AcquisitionGeometryRequest, signal: AbortSignal, query: (pool: SpiceInstance) => T,
+  renderer: UniverseRenderer, request: AcquisitionGeometryRequest, signal: AbortSignal, query: (pool: SpiceInstance, attitude?: AcquisitionAttitudeSource) => T,
 ): Promise<T> {
   signal.throwIfAborted();
   const service = acquisitionGeometry(renderer);
@@ -70,5 +80,8 @@ export function acquisitionFootprint(pool: SpiceInstance, request: AcquisitionGe
     };
     coverage = { kind: 'footprint', frame, polygonLonLat: [vertices.map(lonLat)], ...(focus ? { focus } : {}) };
   }
-  return { coverage, illumination: footprint.illumination };
+  return {
+    coverage, illumination: footprint.illumination,
+    intersects: !!(footprint.boresight || footprint.interior || vertices.length || footprint.boundary.some(Boolean)),
+  };
 }

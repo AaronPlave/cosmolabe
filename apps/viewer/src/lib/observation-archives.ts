@@ -2,6 +2,7 @@ import { archiveToObservation, catalogTimeParser, type LonLat, type Observation 
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { ObservationArchiveDetails, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
 import type { UniverseRenderer } from '@cosmolabe/three';
+import { acquisitionGeometry } from './observation-geometry';
 
 export const ARCHIVE_PAGE_SIZE = 24;
 export type ArchiveDetails = ObservationArchiveDetails;
@@ -16,11 +17,16 @@ interface ArchiveReplay {
 }
 
 export const archiveReplay = new WeakMap<Observation, ArchiveReplay>();
+const geometryRevisions = new WeakMap<Observation, string>();
 
 /** Retain richer products when reinspection temporarily loses access to a file or geometry. */
 export async function materializeArchiveObservation(renderer: UniverseRenderer, provider: ObservationArchiveProvider,
   record: ArchiveObservation, details: ArchiveDetails, signal: AbortSignal, existingName?: string): Promise<string> {
   const source = archiveObservationSource(provider, record);
+  const currentRevision = acquisitionGeometry(renderer)?.sourceRevision;
+  if (details.geometrySourceRevision !== undefined && details.geometrySourceRevision !== currentRevision) {
+    details = await provider.inspect(record, signal);
+  }
   const loaded = provider.load ? await provider.load(record, details, signal) : {
     observation: normalizeArchiveRecord(renderer, record, details),
   };
@@ -29,7 +35,8 @@ export async function materializeArchiveObservation(renderer: UniverseRenderer, 
     throw new Error('The observation was removed while its archive products were loading.');
   }
   let { observation, image } = loaded;
-  const existing = existingName ? renderer.getObservation(existingName) : null;
+  const previous = existingName ? renderer.getObservation(existingName) : null;
+  const existing = previous && geometryRevisions.get(previous) === details.geometrySourceRevision ? previous : null;
   const oldGroup = existing?.groups[0];
   const nextGroup = observation.groups[0];
   if (existing) {
@@ -59,7 +66,9 @@ export async function materializeArchiveObservation(renderer: UniverseRenderer, 
   // Reinspection without the calibrated label can use a different, approximate epoch.
   // Keep the replay request that matches the epoch of the retained calibrated image.
   const retainedEpoch = oldGroup?.image && oldGroup.exposureEt !== nextGroup?.exposureEt;
-  archiveReplay.set(renderer.getObservation(name)!, retainedEpoch && oldReplay ? oldReplay : replay);
+  const materialized = renderer.getObservation(name)!;
+  archiveReplay.set(materialized, retainedEpoch && oldReplay ? oldReplay : replay);
+  if (details.geometrySourceRevision) geometryRevisions.set(materialized, details.geometrySourceRevision);
   return name;
 }
 

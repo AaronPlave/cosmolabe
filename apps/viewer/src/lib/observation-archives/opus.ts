@@ -89,6 +89,7 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
       return {
         previewUrl: photo.status === 'fulfilled' ? photo.value : undefined,
         sourceUrl: `https://opus.pds-rings.seti.org/opus/#/view=detail&detail=${id}`,
+        ...(files.status === 'rejected' ? { calibratedLookupFailed: true } : {}),
         calibratedUrl: type && files.status === 'fulfilled' ? https(files.value?.data?.[record.id]?.[type]?.find(url => config.calibratedFile?.test(url) ?? true)) : undefined,
       };
     },
