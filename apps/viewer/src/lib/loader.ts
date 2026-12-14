@@ -123,7 +123,7 @@ let cacheWorker: SpiceCacheWorker | null = null;
 let streaming: KernelStreaming | null = null;
 /** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
 let streamPlan: StreamedAnalysisPlan | null = null;
-/** A streamed scene's profile-sampling worker (event searches use `geometryWorker`). */
+/** The shared worker for profiles and acquisition geometry. Event Finder owns its search worker. */
 let analysisWorker: GeometrySearchWorker | null = null;
 
 /** A streamed scene's profile sampler; its samples outlive the playback pool. */

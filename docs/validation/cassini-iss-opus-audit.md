@@ -43,8 +43,24 @@ Chromium discovered the following acquisitions through mission-wide replay cover
 
 ## Projector limb check
 
-The existing globe WebGL acceptance test sampled 35,909 pixels and reported zero false image pixels beyond the acquisition limb and zero missing pixels within the expected drape. This was a controlled renderer check. Actual archive products and replay use the full-mission browser scene. [WebGL test](../../scripts/test-image-projection-webgl.mjs)
+For the review regression, a controlled Chromium run withheld the clipped contour of Iapetus acquisition `co-iss-n1568126188` while retaining its real intercept, pose and OPUS VICAR pixels. **Show on surface** drew the acquisition with depth-map occlusion and no footprint polygon. The provider regression also verifies that a no-intercept acquisition supplies neither an image nor a pixel loader. In the globe WebGL limb check, 35,909 tested pixels produced zero false image pixels beyond the acquisition limb and zero missing pixels within the expected drape. [WebGL test](../../scripts/test-image-projection-webgl.mjs)
 
 ## Live replay
 
-In the same Chromium scene, the genuine Titan pointing gap left **View photo** enabled and **Replay** disabled. For Iapetus `co-iss-n1568127025`, the test delayed live temporal kernel fetches at the start of replay. The playhead stayed at the initial epoch and the instrument stayed closed. Clicking **Cancel** cleared the held seek. On retry, the test allowed SPKs to load while delaying CKs. The clock reached the acquisition epoch and the instrument stayed closed until CK readiness. After the CKs were released, the live ISS NAC feed opened with fresh SPICE pointing at `2007-09-10T14:15:24.267Z`, with Iapetus at image center.
+The genuine Titan pointing gap left **View photo** enabled and **Replay** disabled. The replay regression used Iapetus `co-iss-n1568126188` in full-mission Chromium. In each attempt the required SPKs had staged while three CK downloads were held. The displayed and requested clock both stayed at `2004-07-01T02:48:00Z`, and the instrument remained closed. Both cancelling and a forced CK download failure left the scene at that epoch. After release on the next attempt, the playhead moved to `2007-09-10T14:01:27.153Z` and the live ISS NAC view opened with fresh SPICE pointing and Iapetus at image center. Tests also cover failed live pose validation and newer seeks or replays taking precedence over pending preparation.
+
+## Historical worker measurements
+
+A desktop Chromium run inspected five live OPUS products with the full-mission scene paused at Saturn orbit insertion. It started a 512-sample profile batch and an independent Event Finder distance query alongside the first Iapetus inspection. Both returned results. Profile batches and archive inspections take turns on one short-job worker. Event Finder keeps its own worker so cancelling a long search cannot interrupt inspection or profiles. The live playback pool retained the same 110.9 MiB of decoded kernels throughout the run.
+
+| OPUS product | Inspection wall time (s) | Decoded bytes furnished (MiB) | Reused from playback (MiB) | Longest page task (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `co-iss-n1568127025` | 15.46 | 76.4 | 12.5 | 538 |
+| `co-iss-n1568126188` | 1.52 | 0.0 | 0.0 | 52 |
+| `co-iss-n1646247204` | 7.69 | 30.8 | 6.3 | 527 |
+| `co-iss-n1824733853` | 8.78 | 30.7 | 6.3 | 210 |
+| `co-iss-n1467453628` | 8.21 | 77.3 | 77.3 | 248 |
+
+The first row includes furnishes for all three jobs. The second Iapetus exposure reused the same furnished acquisition scope and required no new kernel loads. The Titan scope used only live resident kernel bytes, transferred one kernel at a time. Other kernels use the same immutable URLs and the browser's HTTP cache. CSPICE acquisition queries took 59–1,010 ms in the worker. The Long Tasks API recorded whole-page tasks during each inspection, including rendering and live kernel transfers.
+
+Chromium renderer processes measured 588 MiB proportional set size (PSS) at baseline, 867 MiB at the sampled peak, 858 MiB with both workers warm, and 661 MiB after both worker instances terminated at idle. The 197 MiB decrease includes reclaiming the workers' WASM memory. Reopening the Iapetus product recreated the short-job worker, verified the image, and brought renderer PSS to 763 MiB. Renderer PSS also includes application and asset memory. The acquisition path checks its 400 MiB decoded working-set cap in the planner and again before furnishing in the worker. The previous 128 MiB application-level decoded-byte cache and separate acquisition WASM instance were removed.
