@@ -18,7 +18,7 @@
  * - Work is ordered: what the current view needs, then refinement; a new view
  *   drops queued work for the old one (computed samples stay).
  */
-import type { GeometrySearch, GeometrySearchWorker } from '@cosmolabe/three';
+import type { GeometrySearchWorker } from '@cosmolabe/three';
 import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
 import type { ProfileBodies, ProfileQuantityId, ProfileSeries } from './profile-sampling';
 import { plotBounds } from './profile-sampling';
@@ -99,7 +99,7 @@ export class StreamedProfileSampler {
   private readonly stores = new Map<string, Store>();
   private queue: Job[] = [];
   private running = false;
-  private active: { job: Job; search: GeometrySearch } | null = null;
+  private active: { job: Job; cancel: AbortController } | null = null;
   /** Each requester's current view; a job for an older view is dropped. */
   private readonly views = new Map<string, number>();
   private readonly visible = new Map<string, readonly string[]>();
@@ -222,7 +222,7 @@ export class StreamedProfileSampler {
     this.queue = this.queue.filter((j) => j.owner !== owner);
     const active = this.active;
     if (active?.job.owner === owner &&
-        (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.search.cancel();
+        (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.cancel.abort();
     const chunks = this.plan.chunks(window);
     const enq = (key: string, target: string, observer: string, ets: number[]) =>
       this.enqueue(owner, view, key, target, observer, ets, chunks);
@@ -248,7 +248,7 @@ export class StreamedProfileSampler {
     this.views.delete(owner);
     this.visible.delete(owner);
     this.trim();
-    if (this.active?.job.owner === owner) this.active.search.cancel();
+    if (this.active?.job.owner === owner) this.active.cancel.abort();
     this.queue = this.queue.filter((j) => j.owner !== owner);
   }
 
@@ -311,14 +311,14 @@ export class StreamedProfileSampler {
       while (!this.disposed && this.queue.length) {
         const job = this.queue.shift()!;
         if (this.views.get(job.owner) !== job.view || this.stores.get(job.key)?.blocked) continue;
-        const s = this.worker.search({ scope: job.scope });
-        this.active = { job, search: s };
+        const cancel = new AbortController();
+        this.active = { job, cancel };
         let states: Float64Array;
         try {
-          states = await s.states(job.target, job.observer, job.ets);
+          states = await this.worker.runScoped(job.scope, cancel.signal, s => s.states(job.target, job.observer, job.ets));
         } catch (err) {
           if (this.disposed) return;
-          if (s.cancelled || !this.views.has(job.owner)) continue;
+          if (cancel.signal.aborted || !this.views.has(job.owner)) continue;
           console.warn('[Cosmolabe] profile samples failed:', err);
           const store = this.store(job.key);
           for (const t of job.ets) store.failed.add(t);
@@ -332,9 +332,8 @@ export class StreamedProfileSampler {
           continue;
         } finally {
           this.active = null;
-          s.finish();
         }
-        if (this.disposed || s.cancelled || !this.views.has(job.owner)) continue;
+        if (this.disposed || cancel.signal.aborted || !this.views.has(job.owner)) continue;
         const store = this.store(job.key);
         job.ets.forEach((t, i) => {
           const v = states.subarray(i * 6, i * 6 + 6);
@@ -354,7 +353,7 @@ export class StreamedProfileSampler {
 
   dispose(): void {
     this.disposed = true;
-    this.active?.search.cancel();
+    this.active?.cancel.abort();
     this.queue = [];
     this.stores.clear();
   }

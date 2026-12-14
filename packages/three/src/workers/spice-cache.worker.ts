@@ -23,6 +23,7 @@
 
 import { createHeritageSpice, kernelNameFromUrl, SpiceSearchCancelled, type HeritageSpice, type HGfReport } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
+import { queryAcquisitionGeometry, type AcquisitionGeometryQuery } from '../acquisition-geometry.js';
 import { spiceAltitude } from '../spice-altitude.js';
 import { TrajectoryCache, type TrajectoryCacheConfig, type CoverageWindow } from '../TrajectoryCache.js';
 
@@ -50,9 +51,9 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'stateTransform';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'stateTransform' | 'acquisition';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'stateTransform'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'stateTransform', 'acquisition'];
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -115,6 +116,8 @@ function runGeometryCall(
       const [target, abcorr, observer, et] = args as [string, string, string, number];
       return spiceAltitude(s, target, abcorr, observer, et);
     }
+    case 'acquisition':
+      return queryAcquisitionGeometry(s, args[0] as AcquisitionGeometryQuery);
     case 'stateTransform':
       return s.sxform(...(args as Parameters<HeritageSpice['sxform']>));
     case 'states': {
@@ -159,8 +162,8 @@ self.onmessage = async (event: MessageEvent) => {
       // dropped into the viewer has no URL to fetch, and the worker's SPICE
       // has to end up with the same kernels the main thread's has or its
       // searches answer a different question.
-      const { id, url, data, name, bytes, sha256 } = msg as {
-        id: string; url?: string; data?: ArrayBuffer; name?: string; bytes?: number; sha256?: string;
+      const { id, url, data, name, bytes, sha256, remainingBytes } = msg as {
+        id: string; url?: string; data?: ArrayBuffer; name?: string; bytes?: number; sha256?: string; remainingBytes?: number;
       };
       try {
         if (!spice) throw new Error('SPICE not initialized');
@@ -190,6 +193,9 @@ self.onmessage = async (event: MessageEvent) => {
         if (bytes && buffer.byteLength !== bytes) {
           throw new Error(`${filename}: got ${buffer.byteLength} bytes, manifest says ${bytes}`);
         }
+        if (remainingBytes !== undefined && buffer.byteLength > remainingBytes) {
+          throw new Error('The acquisition kernel set exceeds the historical geometry memory limit.');
+        }
         if (sha256 && globalThis.crypto?.subtle) {
           const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
           const hex = Array.from(digest, (n) => n.toString(16).padStart(2, '0')).join('');
@@ -201,7 +207,7 @@ self.onmessage = async (event: MessageEvent) => {
           filename,
         });
 
-        (self as unknown as Worker).postMessage({ type: 'kernelLoaded', id });
+        (self as unknown as Worker).postMessage({ type: 'kernelLoaded', id, decodedBytes: buffer.byteLength });
       } catch (e) {
         (self as unknown as Worker).postMessage({
           type: 'error', id,

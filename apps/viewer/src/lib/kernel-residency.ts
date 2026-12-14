@@ -459,12 +459,17 @@ export class KernelResidency {
    * bytes are not here yet, and minus required ones likewise -- loaded required
    * kernels stay loaded, so an epoch that was ready stays ready. If even that
    * revision needs bytes it does not have (a resident kernel displaced by an
-   * insertion), those are requested and nothing changes.
+   * insertion), those are requested and unrelated kernels may still be evicted.
+   * A caller validating a pending seek can preserve already resident kernels
+   * from the displayed epoch until it accepts or discards the seek.
    */
-  commit(acceptStaged: (name: string) => boolean = () => true): boolean {
+  commit(acceptStaged: (name: string) => boolean = () => true, preserveResident: readonly string[] = []): boolean {
     if (this.disposed || this.brokenBy) return false;
     const loaded = new Set(this.loadedList);
-    const next = this.target.wanted.filter((n) => loaded.has(n) || (this.staged.has(n) && acceptStaged(n)));
+    const wanted = this.target.wanted.filter(n => loaded.has(n) || (this.staged.has(n) && acceptStaged(n)));
+    const next = preserveResident.length
+      ? [...new Set([...wanted, ...preserveResident.filter(n => loaded.has(n))])].sort((a, b) => this.orderOf(a) - this.orderOf(b))
+      : wanted;
     const ops = reconcileOps(this.loadedList, next, this.orderOf);
     // Displaced resident kernels: take their bytes back from the pool before
     // anything is unloaded, rather than fetching them again.
@@ -481,7 +486,7 @@ export class KernelResidency {
     const missing = ops.furnish.filter((n) => !this.staged.has(n));
     if (missing.length > 0) {
       // A displaced resident kernel. Evicting what nothing wants is still safe.
-      const wanted = new Set(this.target.wanted);
+      const wanted = new Set(next);
       const evict = this.loadedList.filter((n) => !wanted.has(n));
       this.request(missing);
       return this.applyUnloads(evict);

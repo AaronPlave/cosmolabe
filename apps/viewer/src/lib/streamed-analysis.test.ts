@@ -193,7 +193,7 @@ describe('StreamedProfileSampler', () => {
   function sampler(distance: (t: number, target: string) => number, calls: number[][]) {
     const plan = new StreamedAnalysisPlan(manifest(), 'http://x/m.json', { budgetBytes: 10_000 * MB });
     const worker = {
-      search: () => ({
+      runScoped: (_scope: unknown, _signal: AbortSignal, run: (search: unknown) => unknown) => run({
         states: async (_t: string, _o: string, ets: readonly number[]) => {
           calls.push([...ets]);
           const out = new Float64Array(ets.length * 6);
@@ -203,7 +203,6 @@ describe('StreamedProfileSampler', () => {
           });
           return out;
         },
-        finish() {},
       }),
     };
     return new StreamedProfileSampler(plan, worker as never);

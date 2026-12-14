@@ -239,3 +239,8 @@ export type {
 } from './surface/ObservationProjectionLayer.js';
 export { ProjectionResidency, projectionImageBytes } from './surface/ProjectionResidency.js';
 export type { ProjectionImage, ProjectionImageSource, ProjectionState, ProjectionUnavailableReason, ResidencyOptions } from './surface/ProjectionResidency.js';
+
+export {
+  acquisitionAttitudeSource, acquisitionPose, queryAcquisitionGeometry,
+  type AcquisitionGeometryRequest, type AcquisitionGeometryQuery, type AcquisitionGeometryResult,
+} from './acquisition-geometry.js';

@@ -4,7 +4,7 @@ import type { UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
 import { cassiniVicarLabelSize, cassiniVicarLayout, decodeCassiniVicar, MAX_VICAR_LABEL_BYTES } from '../cassini-vicar';
 import { archiveEpoch, normalizeArchiveRecord } from '../observation-archives';
-import { acquisitionFootprint, acquisitionGeometry, acquisitionPose, withAcquisitionGeometry, type AcquisitionGeometryRequest } from '../observation-geometry';
+import { acquisitionGeometry, acquisitionPose, querySceneAcquisitionGeometry, type AcquisitionGeometryRequest } from '../observation-geometry';
 import { getSpice } from '../loader';
 import { opusArchive } from './opus';
 
@@ -100,7 +100,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
     const start = toEt(record.startTime);
     const stop = record.stopTime ? toEt(record.stopTime) : start;
     const et = (start + stop) / 2;
-    const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et, attitudeStructureId: -82000 };
+    const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et, attitudeStructureId: -82000, sensor: camera.sensor };
     return { camera, radii: body.body.radii, request };
   }
 
@@ -139,6 +139,8 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
   const saturn = (record: ArchiveObservation) => record.target?.toLowerCase() === 'saturn';
   const saturnProjection = 'Saturn clouds and rings are outside the solid-surface projection supported by this integration.';
 
+  const wacProjection = 'Wide-angle camera calibration is unavailable for surface projection.';
+
   function availability(record: ArchiveObservation): ObservationArchiveAvailability {
     try {
       const found = locate(record);
@@ -150,7 +152,8 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
       const available = stream ? resident(request) : !!pool && acquisitionPose(pool, request).status === 'resolved';
       return {
         surface: !saturn(record) && (available || stream) ? 'unverified' : 'none',
-        projectionReason: saturn(record) ? saturnProjection : undefined,
+        projectionReason: saturn(record) ? saturnProjection : record.detector === 'Wide Angle' ? wacProjection : undefined,
+        imageCalibrationUnsupported: record.detector === 'Wide Angle' || undefined,
         replay: replayWindow(request.et) ? stream ? 'unverified' : available ? 'resident' : 'none' : 'none',
         ...(!available && !stream ? { message: 'This scene has no position or attitude at the acquisition time.' } : {}),
       };
@@ -207,7 +210,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
       let retryInspection = details.calibratedLookupFailed ?? false;
       let failure: string | undefined = details.calibratedLookupFailed ? 'Calibrated product lookup failed. Retry the product check.'
         : !details.calibratedUrl ? 'OPUS lists no calibrated VICAR pixels for this acquisition.'
-        : record.detector !== 'Narrow Angle' ? 'Wide-angle camera calibration is unavailable for surface projection.' : undefined;
+        : record.detector === 'Wide Angle' ? wacProjection : undefined;
       if (record.detector === 'Narrow Angle' && details.calibratedUrl && /\.IMG$/i.test(new URL(details.calibratedUrl).pathname) && result.availability.surface !== 'none') {
         try {
           const midTime = await fullDetectorEpoch(details.calibratedUrl, signal);
@@ -228,34 +231,33 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
       if (result.availability.surface === 'none' && result.availability.replay === 'none') return result;
       try {
         signal.throwIfAborted();
-        const geometry = await withAcquisitionGeometry(renderer, request, signal, (pool, attitude) => {
-          const pose = acquisitionPose(pool, request);
-          if (attitude?.quality === 'predicted') {
-            throw new Error('The selected instrument pointing is predicted for this acquisition.');
-          }
-          if (pose.status !== 'resolved') {
-            const reason = pose.reason === 'missing-attitude' ? 'Cassini instrument pointing is missing at this acquisition time.'
-              : pose.reason === 'missing-geometry' ? `Cassini’s position relative to ${request.target} is missing at this acquisition time.`
-                : pose.reason === 'missing-frame' ? `The body-fixed frame for ${request.target} is missing at this acquisition time.` : pose.message;
-            throw new Error(reason, { cause: pose.message });
-          }
-          let footprint: ReturnType<typeof acquisitionFootprint> | undefined;
-          try { if (!saturn(record)) footprint = acquisitionFootprint(pool, request, found.camera.id, found.radii); }
-          catch (error) { failure ??= error instanceof Error ? error.message : String(error); }
-          return { pose: pose.pose, footprint, attitude };
-        });
+        const geometry = await querySceneAcquisitionGeometry(renderer, {
+          request, instrument: saturn(record) ? undefined : { id: found.camera.id, radii: found.radii },
+        }, signal);
+        signal.throwIfAborted();
+        const { pose } = geometry;
+        if (geometry.attitude?.quality === 'predicted') {
+          throw new Error('The selected instrument pointing is predicted for this acquisition.');
+        }
+        if (pose.status !== 'resolved') {
+          const reason = pose.reason === 'missing-attitude' ? 'Cassini instrument pointing is missing at this acquisition time.'
+            : pose.reason === 'missing-geometry' ? `Cassini’s position relative to ${request.target} is missing at this acquisition time.`
+              : pose.reason === 'missing-frame' ? `The body-fixed frame for ${request.target} is missing at this acquisition time.` : pose.message;
+          throw new Error(reason, { cause: pose.message });
+        }
+        failure ??= geometry.footprintError;
         const image: ObservationImageProduct | undefined = product && geometry.footprint?.intersects && details.calibratedUrl ? {
           url: details.calibratedUrl, productId: record.id, provenance: 'observed',
           camera: { widthPx: 1024, heightPx: 1024, focalLengthPx: [2003.44 / 0.012, 2003.44 / 0.012], principalPointPx: [512, 512],
             calibrationSource: 'NAIF CAS ISS NAC INS-82360, full-detector pinhole approximation' },
-          acquisition: { source: 'explicit', positionKm: geometry.pose.positionKm, cameraToTarget: geometry.pose.cameraToTarget,
-            correction: geometry.pose.correction, targetEpochEt: geometry.pose.targetEpochEt, frame: request.frame,
+          acquisition: { source: 'explicit', positionKm: pose.pose.positionKm, cameraToTarget: pose.pose.cameraToTarget,
+            correction: pose.pose.correction, targetEpochEt: pose.pose.targetEpochEt, frame: request.frame,
             derivation: `Acquisition-time scene SPICE, Cassini ISS NAC IK, LT+S${sourceRevision ? ` · ${sourceRevision}` : ''}${geometry.attitude ? ` · ${geometry.attitude.name} (${geometry.attitude.quality})` : ''}` },
         } : undefined;
         verified.set(result, { request, product: image, footprint: geometry.footprint });
         const replay = resident(request) ? 'resident'
           : replayWindow(request.et) && acquisitionGeometry(renderer) ? 'on-demand' : 'none';
-        result.availability = { surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
+        result.availability = { ...result.availability, surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
           projectionReason: saturn(record) ? saturnProjection : !image
             ? failure ?? (geometry.footprint?.intersects === false ? 'The instrument field of view has no surface intercept.'
               : 'Surface intersection could not be determined.') : undefined,
@@ -263,7 +265,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
       } catch (error) {
         signal.throwIfAborted();
         const reason = error instanceof Error ? error.message : String(error);
-        result.availability = { surface: 'none', replay: 'none', projectionReason: failure ?? reason, replayReason: reason,
+        result.availability = { ...result.availability, surface: 'none', replay: 'none', projectionReason: failure ?? reason, replayReason: reason,
           message: reason, retryInspection: retryInspection || reason.includes('Retry the product check') };
       }
       return result;

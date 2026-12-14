@@ -445,11 +445,11 @@
       {@const capability = availability?.surface === 'footprint' ? 'Footprint only'
         : availability?.surface === 'image' ? 'Surface image'
         : availability?.surface === 'none' ? (record.browseUrl || thumbnail ? 'Photo only' : 'No projection')
-        : 'Projection unchecked'}
+        : availability?.imageCalibrationUnsupported ? 'Image calibration unavailable' : 'Projection unchecked'}
       {@const display = id ? imageDisplayLabel(image, true) : capability}
       {@const resolution = record.resolutionKm === undefined ? '' : `${formatObservationResolution(record.resolutionKm)} ${p.resolutionLabel ?? ''}`.trim()}
       <li class="border-b border-border last:border-b-0">
-        <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[resolution, display].filter(Boolean).join(' · ')}`}
+        <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[resolution, display, availability?.projectionReason].filter(Boolean).join(' · ')}`}
           onclick={() => inspect(record)}
           onpointerenter={() => preview(record, selectedNow ? details ?? undefined : undefined)}
           onpointerleave={() => preview(selected, details ?? undefined)}>
@@ -503,7 +503,7 @@
         <p class="ui-body font-medium">Surface projection</p>
         <p class="ui-helper truncate" class:text-accent={imageStatus?.display === 'drawn'}
           class:text-text-secondary={imageStatus?.display !== 'drawn'} data-archive-display title={selectedAvailability?.projectionReason}>
-          {surface === 'image' ? imageDisplayLabel(imageStatus, true) : surface ? surfaceLabel[surface] : status ? 'Checking product…' : 'Projection not checked'}
+          {surface === 'image' ? imageDisplayLabel(imageStatus, true) : surface === 'unverified' && selectedAvailability?.imageCalibrationUnsupported ? 'Image calibration unavailable' : surface ? surfaceLabel[surface] : status ? 'Checking product…' : 'Projection not checked'}
         </p>
       </div>
       {#if surface === 'image' && info}

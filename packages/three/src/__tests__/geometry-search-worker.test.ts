@@ -90,6 +90,28 @@ const aSearch = (p: { gfdist: (...a: never[]) => unknown }): unknown =>
   ]);
 
 describe('GeometrySearchWorker', () => {
+  it('queues acquisition behind a profile batch and cancels only the queued job', async () => {
+    const { geometry, built } = harness();
+    const profile = geometry.runScoped({ key: 'profile' }, new AbortController().signal,
+      search => search.states('A', 'B', [0]));
+    const cancel = new AbortController();
+    const queued = geometry.runScoped({ key: 'acquisition' }, cancel.signal, () => Promise.resolve(1));
+    const cancelled = expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    await settle();
+    const worker = built[0]!;
+    expect(built).toHaveLength(1);
+    expect(worker.last('geometry')?.fn).toBe('states');
+    cancel.abort();
+    await cancelled;
+    expect(worker.terminated).toBe(false);
+    const states = new Float64Array(6);
+    worker.reply({ type: 'geometryResult', id: worker.last('geometry')!.id, value: states });
+    await expect(profile).resolves.toEqual(states);
+    await expect(geometry.runScoped({ key: 'profile' }, new AbortController().signal, async () => true)).resolves.toBe(true);
+    expect(worker.terminated).toBe(false);
+    geometry.dispose();
+  });
+
   it('builds no worker until a search actually calls', async () => {
     const { built, geometry } = harness();
     expect(built).toHaveLength(0);

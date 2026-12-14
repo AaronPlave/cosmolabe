@@ -213,6 +213,76 @@ describe('KernelStreaming driving a gated clock', () => {
     expect(stream.residency.readiness(1050 * DAY).status).toBe('ready');
   });
 
+  it.each(['cancel', 'CK failure', 'missing live pose', 'success'])(
+    'holds replay at the original epoch after SPKs stage: %s', async outcome => {
+      const { net, stream, tc, log, calls } = await primed();
+      const cancel = new AbortController();
+      const initial = tc.et;
+      const validate = vi.fn(() => {
+        expect(tc.et).toBe(initial);
+        expect(stream.residency.readiness(1050 * DAY).status).toBe('ready');
+        if (outcome === 'missing live pose') throw new Error('No live pointing');
+      });
+      const replay = stream.prepareReplay(1050 * DAY, cancel.signal, validate);
+      const result = replay.catch(error => error);
+      net.release('late.bsp');
+      await settle();
+      expect(stream.residency.state('late.bsp')).toBe('staged');
+      expect(tc.et).toBe(initial);
+      expect(tc.requestedEt).toBe(initial);
+      expect(validate).not.toHaveBeenCalled();
+      expect(log).not.toContain('-early.bsp');
+
+      if (outcome === 'cancel') cancel.abort();
+      else {
+        net.release('late-overlap.bc');
+        net.release('late.bc', outcome === 'CK failure' ? new Response(null, { status: 404 }) : undefined);
+      }
+
+      if (outcome === 'success') {
+        await expect(result).resolves.toBeUndefined();
+        expect(tc.et).toBe(1050 * DAY);
+        expect(validate).toHaveBeenCalledOnce();
+      } else {
+        expect(await result).toMatchObject(outcome === 'cancel' ? { name: 'AbortError' }
+          : { message: outcome === 'CK failure' ? 'Live geometry failed to load. Retry replay.' : 'No live pointing' });
+        expect(tc.et).toBe(initial);
+        expect(tc.requestedEt).toBe(initial);
+        expect(stream.residency.state('early.bsp')).toBe('resident');
+        expect(calls.hidden).toEqual([]);
+      }
+    },
+  );
+
+  it('leaves a newer seek to the replay epoch in control of the clock', async () => {
+    const { net, stream, tc } = await primed();
+    const cancel = new AbortController();
+    const target = 1050 * DAY;
+    const validate = vi.fn();
+    const replay = stream.prepareReplay(target, cancel.signal, validate);
+    const result = expect(replay).rejects.toMatchObject({ name: 'AbortError' });
+    tc.setTime(target);
+    cancel.abort();
+    net.release('late.bsp');
+    await result;
+    await settle();
+    expect(tc.et).toBe(target);
+    expect(validate).not.toHaveBeenCalled();
+  });
+
+  it('does not roll back a newer replay when an old caller cancels', async () => {
+    const { net, stream, tc } = await primed();
+    const cancel = new AbortController();
+    const first = stream.prepareReplay(1050 * DAY, cancel.signal, vi.fn());
+    const superseded = expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    const second = stream.prepareReplay(2050 * DAY, new AbortController().signal, vi.fn());
+    cancel.abort();
+    net.release('later.bsp');
+    await superseded;
+    await second;
+    expect(tc.et).toBe(2050 * DAY);
+  });
+
   it('lets the latest request win over a slower earlier one', async () => {
     const { net, tc } = await primed();
     tc.setTime(1050 * DAY);
