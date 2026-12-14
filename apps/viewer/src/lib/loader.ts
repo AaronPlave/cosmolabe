@@ -26,6 +26,7 @@ import {
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { UniverseRenderer, SpiceCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
+import { streamedAcquisitionGeometry } from './streamed-acquisition';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from './observation-geometry';
 import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
 import { execute, parse, type ExecutionReport, type ViewerControl } from '@cosmolabe/control';
@@ -122,7 +123,7 @@ let cacheWorker: SpiceCacheWorker | null = null;
 let streaming: KernelStreaming | null = null;
 /** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
 let streamPlan: StreamedAnalysisPlan | null = null;
-/** A streamed scene's profile-sampling worker (event searches use `geometryWorker`). */
+/** The shared worker for profiles and acquisition geometry. Event Finder owns its search worker. */
 let analysisWorker: GeometrySearchWorker | null = null;
 
 /** A streamed scene's profile sampler; its samples outlive the playback pool. */
@@ -157,21 +158,15 @@ export function getStreamedAnalysis(): { plan: StreamedAnalysisPlan; search: Geo
   return streamPlan && geometryWorker && analysisWorker ? { plan: streamPlan, search: geometryWorker, profiles: analysisWorker } : null;
 }
 /** Resolve acquisition-time SPICE frames from an attitude-complete query scope.
- * Shares the Event Finder worker lifecycle and leaves playback where it is. */
+ * Uses the shared short-job analysis worker and leaves playback where it is. */
 export async function acquireStreamedStateTransform(from: string, to: string, et: number, signal?: AbortSignal): Promise<number[]> {
-  const analysis = getStreamedAnalysis();
-  if (!analysis || !Number.isFinite(et)) throw new Error('An active streamed scene and a finite acquisition epoch are required');
-  signal?.throwIfAborted();
-  const scope = analysis.plan.scope({ start: et, end: et }, true);
-  const handle = analysis.search.search({ scope });
-  const cancel = () => handle.cancel();
-  signal?.addEventListener('abort', cancel, { once: true });
-  try {
-    return await handle.stateTransform(from, to, et);
-  } finally {
-    signal?.removeEventListener('abort', cancel);
-    handle.finish();
-  }
+  const worker = analysisWorker;
+  const plan = streamPlan;
+  const lifetime = streaming?.signal;
+  if (!worker || !plan || !lifetime || !Number.isFinite(et)) throw new Error('An active streamed scene and a finite acquisition epoch are required');
+  const scope = plan.scope({ start: et, end: et }, true);
+  return worker.runScoped(scope, signal ? AbortSignal.any([lifetime, signal]) : lifetime,
+    handle => handle.stateTransform(from, to, et));
 }
 let cacheWorkerSynchronized = Promise.resolve(false);
 let cacheWorkerMissingDroppedKernels = false;
@@ -793,16 +788,16 @@ function startSceneWorkers(): void {
   profileSampler = null;
   analysisWorker?.dispose();
   analysisWorker = null;
-  if (TEST_MODE) return;
   // A streamed scene's kernels come and go with the clock, so its trails are
   // built on the main thread from the playback pool. Analysis is not: event
   // searches and profile samples each get a worker furnished from the full
   // manifest for the window they ask about (streamed-analysis.ts).
   if (streaming && streamPlan) {
     const plan = streamPlan;
+    const stream = streaming;
     const kernels = (scope?: GeometrySearchScope) =>
       scope && 'window' in scope ? plan.sourcesFor(scope as StreamedScope) : plan.sourcesFor(plan.scope({ start: 0, end: 0 }));
-    geometryWorker = new GeometrySearchWorker({
+    if (!TEST_MODE) geometryWorker = new GeometrySearchWorker({
       createWorker: () => new SpiceCacheRelayWorker(),
       wasmUrl: hooks.cspiceWasmUrl,
       kernels,
@@ -812,13 +807,16 @@ function startSceneWorkers(): void {
       createWorker: () => new SpiceCacheRelayWorker(),
       wasmUrl: hooks.cspiceWasmUrl,
       kernels,
+      readResident: name => stream.readResidentKernel(name),
       idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
     });
-    profileSampler = new StreamedProfileSampler(plan, analysisWorker);
-    profileSampler.onChange = streamedProfilesChanged;
+    if (!TEST_MODE) {
+      profileSampler = new StreamedProfileSampler(plan, analysisWorker);
+      profileSampler.onChange = streamedProfilesChanged;
+    }
     return;
   }
-  if (workerKernels(furnished).length === 0) return;
+  if (TEST_MODE || workerKernels(furnished).length === 0) return;
 
   try {
     cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker(), hooks.cspiceWasmUrl);
@@ -942,7 +940,9 @@ function initScene(
       ? { mode: 'fixed-reference' }
       : undefined,
   });
-  const acquisitionGeometry = hooks.acquisitionGeometry?.(renderer);
+  const acquisitionGeometry = hooks.acquisitionGeometry?.(renderer) ?? (streaming && streamPlan && analysisWorker
+    ? streamedAcquisitionGeometry(renderer, streaming, streamPlan, analysisWorker)
+    : undefined);
   if (acquisitionGeometry) setSceneAcquisitionGeometry(renderer, acquisitionGeometry);
 
   recordLoadDuration('renderer initialization', rendererStart);

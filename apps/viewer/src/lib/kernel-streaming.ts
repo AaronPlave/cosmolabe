@@ -77,6 +77,8 @@ export interface StreamingScene {
     readonly holding: boolean;
     readonly rate: number;
     readonly playing: boolean;
+    pause(): void;
+    setTime(et: number): void;
     setGate(gate: ((et: number) => boolean) | null): void;
     releaseHold(): boolean;
     onRequest(fn: (et: number) => void): () => void;
@@ -221,6 +223,14 @@ export class KernelStreaming {
   private badge: HTMLElement | null = null;
   private progressListener: ((p: StreamingProgress) => void) | null = null;
   private readonly loadedBytes = new Map<string, number>();
+  private replay: { et: number; validate(): void; finish(error?: { cause: unknown }, replan?: boolean): void } | undefined;
+
+  private get desiredEt(): number {
+    return this.replay?.et ?? this.scene?.timeController.requestedEt ?? this.primeEt;
+  }
+  private readonly lifetime = new AbortController();
+  get signal(): AbortSignal { return this.lifetime.signal; }
+
   private readonly kindOf: Map<string, string>;
   /** Wall time spent in commits, for the console summary. */
   readonly stats = { commits: 0, worstCommitMs: 0, worstRebuildMs: 0, fetchedBytes: 0, transferredBytes: 0, fetches: 0, trailRebakes: 0, resets: 0, furnishes: 0, unloads: 0 };
@@ -242,7 +252,12 @@ export class KernelStreaming {
   ) {
     this.kindOf = new Map(manifest.kernels.map((k) => [k.name, k.kind]));
     this.residency = new KernelResidency(manifest, {
-      fetchBytes: (k, signal) => this.fetchKernel(k, signal),
+      fetchBytes: async (k, signal) => {
+        const bytes = await this.fetchKernel(k, signal);
+        signal.throwIfAborted();
+        this.onKernelBytes?.(k.name, bytes);
+        return bytes;
+      },
       pool: {
         furnish: (name, bytes) => {
           const start = performance.now();
@@ -295,11 +310,51 @@ export class KernelStreaming {
   setTrailOverride(span: readonly [number, number] | null): readonly [number, number] | null {
     const cap = KernelStreaming.MAX_TRAIL_OVERRIDE;
     this.trailOverride = span ? [Math.min(cap, Math.max(0, span[0])), Math.min(cap, Math.max(0, span[1]))] : null;
-    if (this.scene) this.plan(this.scene.timeController.requestedEt);
+    if (this.scene) this.plan(this.desiredEt);
     return this.trailOverride;
   }
 
+  /** A fresh, transferable copy of resident decoded bytes for the analysis worker. */
+  readResidentKernel(name: string): ArrayBuffer | undefined {
+    if (!this.residency.loaded.includes(name)) return;
+    const bytes = this.spice.frames.kernelBytes(name);
+    return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer
+      ? bytes.buffer : Uint8Array.from(bytes).buffer;
+  }
+
+  async prepareReplay(et: number, callerSignal: AbortSignal, validate: () => void): Promise<void> {
+    const signal = AbortSignal.any([callerSignal, this.signal]);
+    const tc = this.scene?.timeController;
+    signal.throwIfAborted();
+    if (!tc) throw new Error('The live scene is unavailable.');
+    this.replay?.finish({ cause: new DOMException('Replay superseded.', 'AbortError') }, false);
+    tc.pause();
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => finish({ cause: signal.reason });
+      const finish = (error?: { cause: unknown }, replan = true) => {
+        signal.removeEventListener('abort', cancel);
+        this.replay = undefined;
+        if (error) {
+          if (replan && !this.disposed) this.plan(tc.requestedEt);
+          reject(error.cause);
+        } else {
+          tc.setTime(et);
+          if (tc.requestedEt === et && !this.replay && !this.disposed) this.plan(et);
+          resolve();
+        }
+      };
+      if (this.planTimer) clearTimeout(this.planTimer);
+      this.planTimer = null;
+      this.replay = { et, validate, finish };
+      signal.addEventListener('abort', cancel, { once: true });
+      this.residency.retryFailed();
+      this.plan(et);
+      this.renderBadge();
+    });
+  }
+
   private async fetchKernel(k: ManifestKernel, signal: AbortSignal): Promise<Uint8Array> {
+    signal.throwIfAborted();
     const url = new URL(k.url, this.config.manifestUrl).href;
     // Progress is reported in decoded bytes (what the badge and the budget
     // count), scaled from the bytes on the wire when the file is gzipped.
@@ -333,7 +388,6 @@ export class KernelStreaming {
     this.stats.fetches++;
     this.stats.fetchedBytes += bytes.byteLength;
     this.stats.transferredBytes += wire.byteLength;
-    this.onKernelBytes?.(k.name, bytes);
     return bytes;
   }
 
@@ -369,7 +423,7 @@ export class KernelStreaming {
 
   private reportProgress(): void {
     if (!this.progressListener) return;
-    const et = this.scene?.timeController.requestedEt ?? this.primeEt;
+    const et = this.desiredEt;
     const pending = this.requiredAt(et);
     const totalBytes = pending.reduce((s, k) => s + (k.bytes ?? 0), 0);
     const loadedBytes = pending.reduce((s, k) => s + Math.min(this.loadedBytes.get(k.name) ?? 0, k.bytes ?? 0), 0);
@@ -442,6 +496,8 @@ export class KernelStreaming {
   private planTimer: ReturnType<typeof setTimeout> | null = null;
 
   private onRequest(et: number): void {
+    const superseded = this.replay;
+    superseded?.finish({ cause: new DOMException('Replay superseded by a time request.', 'AbortError') }, false);
     const now = performance.now();
     const tc = this.scene!.timeController;
     const rate = tc.playing ? tc.rate : 0;
@@ -463,9 +519,9 @@ export class KernelStreaming {
       // pointer passes through. Plan once it rests (or the next request comes).
       this.planTimer = setTimeout(() => {
         this.planTimer = null;
-        if (this.scene) this.plan(this.scene.timeController.requestedEt);
+        if (this.scene) this.plan(this.desiredEt);
       }, 150);
-    } else if (stale || due) {
+    } else if (stale || due || superseded) {
       this.plan(et);
     }
     this.renderBadge();
@@ -521,7 +577,22 @@ export class KernelStreaming {
       // not at the old epoch and then again at the new one.
       this.suppressRebake = true;
       try {
-        tc.releaseHold();
+        const replay = this.replay;
+        if (replay) {
+          const status = this.residency.readiness(replay.et).status;
+          if (status === 'failed') {
+            replay.finish({ cause: new Error('Live geometry failed to load. Retry replay.') });
+          } else if (status === 'ready') {
+            try {
+              replay.validate();
+              replay.finish();
+            } catch (cause) {
+              replay.finish({ cause });
+            }
+          }
+        } else {
+          tc.releaseHold();
+        }
       } finally {
         this.suppressRebake = false;
       }
@@ -568,7 +639,7 @@ export class KernelStreaming {
     // epoch still on screen is drawn from, and furnish successors that a later
     // arrival would displace. A requested epoch that cannot load at all leaves
     // the pool alone too.
-    const et = this.scene?.timeController.requestedEt ?? this.primeEt;
+    const et = this.desiredEt;
     if (this.residency.broken) return false;
     if (!this.residency.targetCovers(et)) {
       // Re-plan for the request, without scheduling another commit: this one
@@ -583,7 +654,8 @@ export class KernelStreaming {
     }
     // Positions first: a commit that makes the epoch showable goes ahead while
     // its attitude kernels are still arriving; they are added as they land.
-    const r = this.residency.readiness(et, { positions: true });
+    const replay = this.replay;
+    const r = this.residency.readiness(et, { positions: !replay });
     if (r.status === 'failed') return false;
     if (r.status === 'pending' && r.missing.some((n) => this.residency.state(n) !== 'staged')) return false;
     const before = new Set(this.residency.loaded);
@@ -595,7 +667,10 @@ export class KernelStreaming {
     const attitude = this.residency.readiness(et);
     const deferCk = attitude.status === 'pending' &&
       attitude.missing.some((name) => this.kindOf.get(name) === 'CK' && this.residency.state(name) !== 'staged');
-    if (!this.residency.commit((name) => !deferCk || this.kindOf.get(name) !== 'CK')) return false;
+    // Keep the displayed epoch's required kernels through live validation.
+    // The next plan drops this temporary protection once replay commits or fails.
+    const preserve = replay && this.scene ? this.residency.requiredAt(this.scene.timeController.et) : [];
+    if (!this.residency.commit(name => !deferCk || this.kindOf.get(name) !== 'CK', preserve)) return false;
     const ms = performance.now() - t0;
     this.record('commit', ms);
     this.stats.commits++;
@@ -680,14 +755,14 @@ export class KernelStreaming {
   /** Try failed kernels again and re-plan the requested epoch (the status panel's Retry). */
   retry(): void {
     this.residency.retryFailed();
-    if (this.scene) this.plan(this.scene.timeController.requestedEt);
+    if (this.scene) this.plan(this.desiredEt);
   }
 
   private renderBadge(): void {
     this.bufferChanged();
     if (typeof document === 'undefined' || !this.scene) return;
     const tc = this.scene.timeController;
-    const et = tc.requestedEt;
+    const et = this.desiredEt;
     const r = this.residency.readiness(et);
     const blocking = this.displayInvalid || !!this.residency.broken;
     if (r.status === 'ready' && !tc.holding && !blocking) {
@@ -726,7 +801,7 @@ export class KernelStreaming {
     } else if (blocking) {
       text = `Scene hidden while SPICE kernels for ${wanted} are reloaded after an error: ` +
         `${missing.length} file${missing.length === 1 ? '' : 's'}, ${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB`;
-    } else if (!tc.holding && this.isReady(et)) {
+    } else if (!this.replay && !tc.holding && this.isReady(et)) {
       // Positions are shown; only attitude (CKs) is still on its way.
       text = `${shown} · attitude loading: ${missing.length} file${missing.length === 1 ? '' : 's'}, ` +
         `${(got / MB).toFixed(0)} / ${(total / MB).toFixed(0)} MB; until then the spacecraft is a marker`;
@@ -757,6 +832,7 @@ export class KernelStreaming {
 
   dispose(): void {
     this.disposed = true;
+    this.lifetime.abort();
     if (this.planTimer) clearTimeout(this.planTimer);
     this.planTimer = null;
     if (this.bufferNotify) clearTimeout(this.bufferNotify);

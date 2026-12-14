@@ -28,6 +28,6 @@ describe('CISSCAL VICAR conversion', () => {
   it('refuses unsupported dimensions and truncated payloads', () => {
     const bytes = detector('RIEEE');
     expect(() => decodeCassiniVicar(bytes, 4)).toThrow(/unsupported/i);
-    expect(() => decodeCassiniVicar(bytes.slice(0, 155), 2)).toThrow(/unsupported/i);
+    expect(() => decodeCassiniVicar(bytes.slice(0, 155), 2)).toThrow(/truncated/i);
   });
 });

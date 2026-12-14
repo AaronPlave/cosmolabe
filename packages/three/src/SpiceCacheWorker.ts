@@ -1,3 +1,4 @@
+import type { AcquisitionGeometryQuery, AcquisitionGeometryResult } from './acquisition-geometry.js';
 /**
  * Main-thread client for the SPICE trajectory cache Web Worker.
  *
@@ -91,6 +92,7 @@ export interface WorkerGeometrySearch {
    */
   states(target: string, observer: string, ets: readonly number[]): Promise<Float64Array>;
   /** Row-major 6×6 SPICE frame transform at a specified acquisition epoch. */
+  acquisition(query: AcquisitionGeometryQuery): Promise<AcquisitionGeometryResult>;
   stateTransform(from: string, to: string, et: number): Promise<number[]>;
   /**
    * Stops the search: every call still pending or yet to be made rejects with
@@ -183,7 +185,7 @@ export class SpiceCacheWorker {
       case 'kernelLoaded': {
         const pending = this.pendingRequests.get(msg.id as string);
         if (pending) {
-          pending.resolve(undefined);
+          pending.resolve(msg.decodedBytes);
           this.pendingRequests.delete(msg.id as string);
         }
         break;
@@ -268,34 +270,40 @@ export class SpiceCacheWorker {
    * reassigned, because `buildCache` waits on the latest promise, and a bare
    * reassignment would let it run while the earlier load was still going.
    */
-  async loadKernels(sources: KernelSource[]): Promise<void> {
+  async loadKernels(sources: KernelSource[], options?: { maxBytes?: number; readResident?: (name: string) => ArrayBuffer | undefined }): Promise<void> {
     const loaded = this.kernelsLoadedPromise;
     // Store the loading promise so buildCache() can await it
     this.kernelsLoadedPromise = (async () => {
       // Its rejection belongs to whoever asked for that load, not to this one;
       // what matters here is only that its furnishes finished first.
       await loaded.catch(() => {});
-      await this._loadKernelsSequential(sources);
+      await this._loadKernelsSequential(sources, options);
     })();
     return this.kernelsLoadedPromise;
   }
 
-  private async _loadKernelsSequential(sources: KernelSource[]): Promise<void> {
+  private async _loadKernelsSequential(sources: KernelSource[], options?: {
+    maxBytes?: number;
+    readResident?: (name: string) => ArrayBuffer | undefined;
+  }): Promise<void> {
     await this.readyPromise;
+    let remainingBytes = options?.maxBytes;
     for (const source of sources) {
       if (this.disposed) return;
       const id = `kernel_${this.nextId++}`;
-      await new Promise<void>((resolve, reject) => {
-        this.pendingRequests.set(id, {
-          resolve: resolve as (v: unknown) => void,
-          reject,
-        });
+      const kernel = typeof source === 'string' ? { url: source } : source;
+      // The resident reader supplies a fresh copy, so transfer it without
+      // cloning it again or detaching an existing caller's kernel buffer.
+      const resident = 'name' in kernel && 'url' in kernel ? options?.readResident?.(kernel.name) : undefined;
+      const decodedBytes = await new Promise<number>((resolve, reject) => {
+        this.pendingRequests.set(id, { resolve: resolve as (v: unknown) => void, reject });
         this.worker.postMessage(
-          typeof source === 'string'
-            ? { type: 'loadKernel', id, url: source }
-            : { type: 'loadKernel', id, ...source },
+          { type: 'loadKernel', id, ...kernel, ...(resident && { data: resident }),
+            ...(remainingBytes !== undefined && { remainingBytes }) },
+          resident ? [resident] : [],
         );
       });
+      if (remainingBytes !== undefined) remainingBytes -= decodedBytes;
     }
   }
 
@@ -391,6 +399,7 @@ export class SpiceCacheWorker {
 
       states: async (target: string, observer: string, ets: readonly number[]) =>
         (await call('states', [target, observer, [...ets]])) as Float64Array,
+      acquisition: async query => (await call('acquisition', [query])) as AcquisitionGeometryResult,
       stateTransform: async (from, to, et) =>
         (await call('stateTransform', [from, to, et])) as number[],
 

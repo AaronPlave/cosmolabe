@@ -82,13 +82,18 @@ export interface ObservationArchiveAvailability {
   replay: 'resident' | 'on-demand' | 'none' | 'unverified';
   message?: string;
   projectionReason?: string;
+  /** Image calibration is known to be unsupported even if footprint geometry is unchecked. */
+  imageCalibrationUnsupported?: boolean;
   replayReason?: string;
+  retryInspection?: boolean;
 }
 
 export interface ObservationArchiveDetails {
   previewUrl?: string;
   sourceUrl?: string;
   calibratedUrl?: string;
+  calibratedLookupFailed?: boolean;
+  geometrySourceRevision?: string;
   availability?: ObservationArchiveAvailability;
 }
 

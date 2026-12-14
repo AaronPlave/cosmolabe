@@ -445,11 +445,11 @@
       {@const capability = availability?.surface === 'footprint' ? 'Footprint only'
         : availability?.surface === 'image' ? 'Surface image'
         : availability?.surface === 'none' ? (record.browseUrl || thumbnail ? 'Photo only' : 'No projection')
-        : 'Projection unchecked'}
+        : availability?.imageCalibrationUnsupported ? 'Image calibration unavailable' : 'Projection unchecked'}
       {@const display = id ? imageDisplayLabel(image, true) : capability}
       {@const resolution = record.resolutionKm === undefined ? '' : `${formatObservationResolution(record.resolutionKm)} ${p.resolutionLabel ?? ''}`.trim()}
       <li class="border-b border-border last:border-b-0">
-        <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[resolution, display].filter(Boolean).join(' · ')}`}
+        <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[resolution, display, availability?.projectionReason].filter(Boolean).join(' · ')}`}
           onclick={() => inspect(record)}
           onpointerenter={() => preview(record, selectedNow ? details ?? undefined : undefined)}
           onpointerleave={() => preview(selected, details ?? undefined)}>
@@ -503,7 +503,7 @@
         <p class="ui-body font-medium">Surface projection</p>
         <p class="ui-helper truncate" class:text-accent={imageStatus?.display === 'drawn'}
           class:text-text-secondary={imageStatus?.display !== 'drawn'} data-archive-display title={selectedAvailability?.projectionReason}>
-          {surface === 'image' ? imageDisplayLabel(imageStatus, true) : surface ? surfaceLabel[surface] : status ? 'Checking product…' : 'Projection not checked'}
+          {surface === 'image' ? imageDisplayLabel(imageStatus, true) : surface === 'unverified' && selectedAvailability?.imageCalibrationUnsupported ? 'Image calibration unavailable' : surface ? surfaceLabel[surface] : status ? 'Checking product…' : 'Projection not checked'}
         </p>
       </div>
       {#if surface === 'image' && info}
@@ -519,6 +519,13 @@
         <Button size="sm" variant="outline" onclick={() => inspect(record)}>Retry product check</Button>
       {/if}
     </div>
+    {#if selectedAvailability?.projectionReason && surface !== 'image'}
+      <p class="ui-helper text-text-secondary">{selectedAvailability.projectionReason}</p>
+    {/if}
+    {#if info && selectedAvailability?.retryInspection}
+      <Button size="sm" variant="outline" class="self-start" disabled={!!status}
+        onclick={() => inspect(record)}>Retry product check</Button>
+    {/if}
     <div class="acquisition-actions">
       <Button size="sm" class="min-h-[var(--size-control)]" variant="ghost" disabled={!canView} onclick={() => loadedSelection?.exposure?.previewImage
         ? inspectObservationPhoto(loadedSelection) : showPhoto(record, info ?? undefined)}>View photo</Button>
@@ -543,7 +550,6 @@
   {#if record.stopTime && record.stopTime !== record.startTime}<p>End {formatArchiveTime(record.stopTime, record.timeSystem)}</p>{/if}
   {#if record.resolutionKm !== undefined}<p>{formatObservationResolution(record.resolutionKm)} {provider?.resolutionLabel ?? ''}</p>{/if}
   {#if selectedAvailability?.message}<p>{selectedAvailability.message}</p>{/if}
-  {#if selectedAvailability?.projectionReason}<p>{selectedAvailability.projectionReason}</p>{/if}
   {#if info?.sourceUrl}<a class="block underline" href={info.sourceUrl} target="_blank" rel="noreferrer">Archive product</a>{/if}
   {#if info?.calibratedUrl}<a class="block underline" href={info.calibratedUrl} target="_blank" rel="noreferrer">Calibrated science product</a>{/if}
   {#if record.illumination}

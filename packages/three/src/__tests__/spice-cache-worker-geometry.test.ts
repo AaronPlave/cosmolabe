@@ -29,9 +29,11 @@ beforeAll(() => {
 /** A worker that records what it was sent and answers when the test says so. */
 class FakeWorker extends FakeWorkerBase {
   sent: Record<string, unknown>[] = [];
+  transfers: unknown[][] = [];
 
-  override postMessage(message: unknown): void {
+  override postMessage(message: unknown, transfer: unknown[] = []): void {
     this.sent.push(message as Record<string, unknown>);
+    this.transfers.push(transfer);
     // The real worker announces itself once its SPICE instance is up.
     if ((message as { type?: string }).type === 'init') this.reply({ type: 'ready' });
   }
@@ -286,6 +288,26 @@ describe('SpiceCacheWorker geometry searches', () => {
     expect(second).toMatchObject({ name: 'mission.bsp', data });
     fake.reply({ type: 'kernelLoaded', id: second.id });
     await expect(loading).resolves.toBeUndefined();
+  });
+
+  it('transfers resident bytes in furnish order and charges the actual decoded size against the scope budget', async () => {
+    const { fake, worker } = client();
+    const data = new ArrayBuffer(8);
+    const loading = worker.loadKernels([
+      { name: 'resident.bsp', url: 'https://example.com/resident.bsp.gz' },
+      { name: 'attitude.bc', url: 'https://example.com/attitude.bc.gz' },
+    ], { maxBytes: 10, readResident: name => name === 'resident.bsp' ? data : undefined });
+    await settle();
+    const first = fake.last('loadKernel')!;
+    expect(first).toMatchObject({ name: 'resident.bsp', data, remainingBytes: 10 });
+    expect(fake.transfers.at(-1)).toEqual([data]);
+    fake.reply({ type: 'kernelLoaded', id: first.id, decodedBytes: 8 });
+    await settle();
+    const second = fake.last('loadKernel')!;
+    expect(second).toMatchObject({ name: 'attitude.bc', remainingBytes: 2 });
+    expect(second).not.toHaveProperty('data');
+    fake.reply({ type: 'error', id: second.id, message: 'The acquisition kernel set exceeds the historical geometry memory limit.' });
+    await expect(loading).rejects.toThrow('memory limit');
   });
 
   it('rejects outstanding searches when the worker is disposed', async () => {

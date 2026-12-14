@@ -2,10 +2,10 @@ import { archiveTimeToEt, type ObservationImageProduct, type ObservationCoverage
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
-import { getSpice } from '../loader';
-import { decodeCassiniVicar } from '../cassini-vicar';
+import { cassiniVicarLabelSize, cassiniVicarLayout, decodeCassiniVicar, MAX_VICAR_LABEL_BYTES } from '../cassini-vicar';
 import { archiveEpoch, normalizeArchiveRecord } from '../observation-archives';
-import { acquisitionFootprint, acquisitionGeometry, acquisitionPose, withAcquisitionGeometry, type AcquisitionGeometryRequest } from '../observation-geometry';
+import { acquisitionGeometry, acquisitionPose, querySceneAcquisitionGeometry, type AcquisitionGeometryRequest } from '../observation-geometry';
+import { getSpice } from '../loader';
 import { opusArchive } from './opus';
 
 const opusProvider = opusArchive({ instrument: 'Cassini ISS', campaignColumn: 'CASSINIobsname', detectorColumn: 'COISScamera',
@@ -25,7 +25,11 @@ const MAX_VICAR_BYTES = 5 * 1024 * 1024;
 async function calibratedPixels(url: string, signal: AbortSignal) {
   const response = await fetch(url, { signal });
   const size = Number(response.headers.get('content-length'));
-  if (!response.ok || !response.body || size > MAX_VICAR_BYTES) throw new Error('Calibrated product is unavailable or too large');
+  if (!response.ok || !response.body || size > MAX_VICAR_BYTES) {
+    await response.body?.cancel();
+    throw new Error(!response.ok ? `Calibrated pixels could not be fetched (HTTP ${response.status}).`
+      : 'Calibrated pixels exceed the download limit or have no response body.');
+  }
   const reader = response.body.getReader();
   const buffer = new Uint8Array(MAX_VICAR_BYTES);
   let length = 0;
@@ -45,15 +49,39 @@ async function calibratedPixels(url: string, signal: AbortSignal) {
 }
 
 async function fullDetectorEpoch(url: string, signal: AbortSignal): Promise<string | undefined> {
-  const response = await fetch(url, { headers: { Range: 'bytes=0-4095' }, signal });
-  if (response.status !== 206 || Number(response.headers.get('content-length')) !== 4096) {
+  const response = await fetch(url, { headers: { Range: `bytes=0-${MAX_VICAR_LABEL_BYTES - 1}` }, signal });
+  if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error('The calibrated archive product did not return its detector label.');
+    throw new Error(`The calibrated detector label could not be fetched (HTTP ${response.status}). Retry the product check.`);
   }
-  const header = new TextDecoder('ascii').decode(await response.arrayBuffer());
-  if (!/\bINSTRUMENT_MODE_ID='FULL'/.test(header) || !/\bNS=1024\b/.test(header) || !/\bNL=1024\b/.test(header) ||
-      !/\bSHUTTER_STATE_ID='ENABLED'/.test(header)) throw new Error('Projection supports shutter-enabled full-detector NAC images.');
-  return /\bIMAGE_MID_TIME='([^']+)'/.exec(header)?.[1];
+  const reader = response.body.getReader();
+  const header = new Uint8Array(MAX_VICAR_LABEL_BYTES);
+  let length = 0;
+  let labelSize: number | undefined;
+  try {
+    while (length < (labelSize ?? header.byteLength)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const part = value.subarray(0, header.byteLength - length);
+      header.set(part, length);
+      length += part.byteLength;
+      if (length >= 64) labelSize ??= cassiniVicarLabelSize(header);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const bytes = header.subarray(0, length);
+  const label = new TextDecoder('ascii').decode(bytes.subarray(0, labelSize));
+  if (!/\bINSTRUMENT_MODE_ID\s*=\s*'FULL'/.test(label) ||
+      !/\bSHUTTER_STATE_ID\s*=\s*'ENABLED'/.test(label)) {
+    throw new Error('Projection requires a shutter-enabled 1024 × 1024 full-detector NAC exposure.');
+  }
+  const { minimumBytes } = cassiniVicarLayout(bytes, 1024);
+  const size = Number(response.status === 206 ? response.headers.get('content-range')?.split('/')[1]
+    : response.headers.get('content-length') ?? undefined);
+  if (minimumBytes > MAX_VICAR_BYTES || size > MAX_VICAR_BYTES) throw new Error('Calibrated VICAR pixels exceed the download limit.');
+  if (Number.isFinite(size) && minimumBytes > size) throw new Error('Calibrated VICAR pixels are truncated.');
+  return /\bIMAGE_MID_TIME\s*=\s*'([^']+)'/.exec(label)?.[1];
 }
 
 export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchiveProvider | undefined {
@@ -72,24 +100,25 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
     const start = toEt(record.startTime);
     const stop = record.stopTime ? toEt(record.stopTime) : start;
     const et = (start + stop) / 2;
-    const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et };
+    const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et, attitudeStructureId: -82000, sensor: camera.sensor };
     return { camera, radii: body.body.radii, request };
   }
 
   function replayWindow(et: number) {
     const universe = renderer.getContext().universe;
+    const stream = acquisitionGeometry(renderer);
     return et >= renderer.timeController.minEt && et <= renderer.timeController.maxEt &&
-      universe.getBody('Cassini')?.existsAt(et) === true;
+      (stream ? stream.indexedAt?.(et) ?? true : universe.getBody('Cassini')?.existsAt(et) === true);
   }
 
   function resident(request: AcquisitionGeometryRequest) {
     const pool = renderer.getContext().universe.spiceInstance;
-    return !!pool && replayWindow(request.et) && acquisitionPose(pool, request).status === 'resolved';
+    return !!pool && (acquisitionGeometry(renderer)?.liveReady?.(request.et) ?? true) && replayWindow(request.et) && acquisitionPose(pool, request).status === 'resolved';
   }
 
   function searchWindow() {
     const pool = getSpice();
-    if (!pool || acquisitionGeometry(renderer)) return undefined;
+    if (!pool || acquisitionGeometry(renderer)) return acquisitionGeometry(renderer)?.indexedWindow;
     try {
       const observerCoverage = pool.spkcov(-82);
       // The ISS frames are fixed relative to the Cassini spacecraft bus.
@@ -110,19 +139,22 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
   const saturn = (record: ArchiveObservation) => record.target?.toLowerCase() === 'saturn';
   const saturnProjection = 'Saturn clouds and rings are outside the solid-surface projection supported by this integration.';
 
+  const wacProjection = 'Wide-angle camera calibration is unavailable for surface projection.';
+
   function availability(record: ArchiveObservation): ObservationArchiveAvailability {
     try {
       const found = locate(record);
       if (!found) return { surface: 'none', replay: 'none', message: 'This scene lacks the target frame or instrument.',
         projectionReason: saturn(record) ? saturnProjection : undefined };
       const { request } = found;
-      const pool = renderer.getContext().universe.spiceInstance;
-      const available = pool && acquisitionPose(pool, request).status === 'resolved';
       const stream = acquisitionGeometry(renderer);
+      const pool = renderer.getContext().universe.spiceInstance;
+      const available = stream ? resident(request) : !!pool && acquisitionPose(pool, request).status === 'resolved';
       return {
         surface: !saturn(record) && (available || stream) ? 'unverified' : 'none',
-        projectionReason: saturn(record) ? saturnProjection : undefined,
-        replay: replayWindow(request.et) ? available ? 'resident' : stream ? 'unverified' : 'none' : 'none',
+        projectionReason: saturn(record) ? saturnProjection : record.detector === 'Wide Angle' ? wacProjection : undefined,
+        imageCalibrationUnsupported: record.detector === 'Wide Angle' || undefined,
+        replay: replayWindow(request.et) ? stream ? 'unverified' : available ? 'resident' : 'none' : 'none',
         ...(!available && !stream ? { message: 'This scene has no position or attitude at the acquisition time.' } : {}),
       };
     } catch { return { surface: 'none', replay: 'none', message: 'The acquisition epoch could not be resolved.' }; }
@@ -138,21 +170,25 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
       if (window && window.start > window.end) return { records: [], more: false, total: 0,
         status: 'The loaded scene has no overlapping spacecraft position and attitude coverage.' };
       const pool = getSpice();
-      const bounded = window && pool ? {
-        start: pool.et2utc(window.start - 1, 'ISOC', 0), end: pool.et2utc(window.end + 1, 'ISOC', 0),
-      } : {};
+      let start = query.start;
+      let end = query.end;
+      if (window && pool) {
+        if (!start || archiveEpoch(renderer, start) < window.start) start = pool.et2utc(window.start - 1, 'ISOC', 0);
+        if (!end || archiveEpoch(renderer, end) > window.end) end = pool.et2utc(window.end + 1, 'ISOC', 0);
+        if (archiveEpoch(renderer, start) > archiveEpoch(renderer, end)) return { records: [], more: false, total: 0 };
+      }
       const records: ArchiveObservation[] = [];
       const thumbnails = new Map<string, string>();
       let offset = query.offset;
       let more = true;
       for (let i = 0; i < 4 && more && records.length < 12; i++) {
-        const batch = await opusProvider.search({ ...query, ...bounded, offset }, signal);
+        const batch = await opusProvider.search({ ...query, start, end, offset }, signal);
         records.push(...batch.records.filter(record => {
           const status = availability(record).replay;
           return status === 'resident' || status === 'unverified' && !!acquisitionGeometry(renderer);
         }));
         for (const [id, url] of batch.thumbnails ?? []) thumbnails.set(id, url);
-        more = batch.more;
+        more = batch.more && batch.records.length > 0;
         offset += batch.records.length;
       }
       return { records, thumbnails, total: null, more, nextOffset: offset,
@@ -165,12 +201,16 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
         previewUrl: await opusProvider.photo!.resolve(record.id, 'browse', signal),
         sourceUrl: `https://opus.pds-rings.seti.org/opus/#/view=detail&detail=${encodeURIComponent(record.id)}`,
       } : await opusProvider.inspect(record, signal);
-      const result: ObservationArchiveDetails = { ...details, availability: availability(record) };
+      const sourceRevision = acquisitionGeometry(renderer)?.sourceRevision;
+      const result: ObservationArchiveDetails = { ...details, availability: availability(record), geometrySourceRevision: sourceRevision };
       const found = locate(record);
       if (!found || !result.availability) return result;
       const { request } = found;
       let product = false;
-      let failure: string | undefined;
+      let retryInspection = details.calibratedLookupFailed ?? false;
+      let failure: string | undefined = details.calibratedLookupFailed ? 'Calibrated product lookup failed. Retry the product check.'
+        : !details.calibratedUrl ? 'OPUS lists no calibrated VICAR pixels for this acquisition.'
+        : record.detector === 'Wide Angle' ? wacProjection : undefined;
       if (record.detector === 'Narrow Angle' && details.calibratedUrl && /\.IMG$/i.test(new URL(details.calibratedUrl).pathname) && result.availability.surface !== 'none') {
         try {
           const midTime = await fullDetectorEpoch(details.calibratedUrl, signal);
@@ -185,37 +225,48 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
         } catch (error) {
           signal.throwIfAborted();
           failure = error instanceof Error ? error.message : String(error);
+          retryInspection ||= /fetch|readable detector label/i.test(failure);
         }
       }
       if (result.availability.surface === 'none' && result.availability.replay === 'none') return result;
       try {
         signal.throwIfAborted();
-        const geometry = await withAcquisitionGeometry(renderer, request, signal, pool => {
-          const pose = acquisitionPose(pool, request);
-          if (pose.status !== 'resolved') throw new Error(pose.message);
-          let footprint: ReturnType<typeof acquisitionFootprint> | undefined;
-          try { if (!saturn(record)) footprint = acquisitionFootprint(pool, request, found.camera.id, found.radii); }
-          catch (error) { failure ??= error instanceof Error ? error.message : String(error); }
-          return { pose: pose.pose, footprint };
-
-        });
-        const image: ObservationImageProduct | undefined = product && geometry.footprint?.coverage.kind === 'footprint' && details.calibratedUrl ? {
+        const geometry = await querySceneAcquisitionGeometry(renderer, {
+          request, instrument: saturn(record) ? undefined : { id: found.camera.id, radii: found.radii },
+        }, signal);
+        signal.throwIfAborted();
+        const { pose } = geometry;
+        if (geometry.attitude?.quality === 'predicted') {
+          throw new Error('The selected instrument pointing is predicted for this acquisition.');
+        }
+        if (pose.status !== 'resolved') {
+          const reason = pose.reason === 'missing-attitude' ? 'Cassini instrument pointing is missing at this acquisition time.'
+            : pose.reason === 'missing-geometry' ? `Cassini’s position relative to ${request.target} is missing at this acquisition time.`
+              : pose.reason === 'missing-frame' ? `The body-fixed frame for ${request.target} is missing at this acquisition time.` : pose.message;
+          throw new Error(reason, { cause: pose.message });
+        }
+        failure ??= geometry.footprintError;
+        const image: ObservationImageProduct | undefined = product && geometry.footprint?.intersects && details.calibratedUrl ? {
           url: details.calibratedUrl, productId: record.id, provenance: 'observed',
           camera: { widthPx: 1024, heightPx: 1024, focalLengthPx: [2003.44 / 0.012, 2003.44 / 0.012], principalPointPx: [512, 512],
             calibrationSource: 'NAIF CAS ISS NAC INS-82360, full-detector pinhole approximation' },
-          acquisition: { source: 'explicit', positionKm: geometry.pose.positionKm, cameraToTarget: geometry.pose.cameraToTarget,
-            correction: geometry.pose.correction, targetEpochEt: geometry.pose.targetEpochEt, frame: request.frame,
-            derivation: 'Acquisition-time scene SPICE, Cassini ISS NAC IK, LT+S' },
+          acquisition: { source: 'explicit', positionKm: pose.pose.positionKm, cameraToTarget: pose.pose.cameraToTarget,
+            correction: pose.pose.correction, targetEpochEt: pose.pose.targetEpochEt, frame: request.frame,
+            derivation: `Acquisition-time scene SPICE, Cassini ISS NAC IK, LT+S${sourceRevision ? ` · ${sourceRevision}` : ''}${geometry.attitude ? ` · ${geometry.attitude.name} (${geometry.attitude.quality})` : ''}` },
         } : undefined;
         verified.set(result, { request, product: image, footprint: geometry.footprint });
         const replay = resident(request) ? 'resident'
           : replayWindow(request.et) && acquisitionGeometry(renderer) ? 'on-demand' : 'none';
-        result.availability = { surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
+        result.availability = { ...result.availability, surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
           projectionReason: saturn(record) ? saturnProjection : !image
-            ? failure ?? 'No supported calibrated projection product was found for this acquisition.' : undefined };
+            ? failure ?? (geometry.footprint?.intersects === false ? 'The instrument field of view has no surface intercept.'
+              : 'Surface intersection could not be determined.') : undefined,
+          retryInspection };
       } catch (error) {
         signal.throwIfAborted();
-        result.availability = { ...result.availability, surface: 'none', replay: 'none', message: error instanceof Error ? error.message : String(error) };
+        const reason = error instanceof Error ? error.message : String(error);
+        result.availability = { ...result.availability, surface: 'none', replay: 'none', projectionReason: failure ?? reason, replayReason: reason,
+          message: reason, retryInspection: retryInspection || reason.includes('Retry the product check') };
       }
       return result;
     },
@@ -242,7 +293,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
     async replay(_record, details, signal) {
       const request = verified.get(details)?.request;
       if (!request || !replayWindow(request.et)) throw new Error('Live replay is unavailable at this acquisition time.');
-      if (!resident(request)) await acquisitionGeometry(renderer)?.prepareReplay(request, signal);
+      await acquisitionGeometry(renderer)?.prepareReplay(request, signal);
       signal.throwIfAborted();
       if (!resident(request)) {
         throw new Error('The live scene cannot supply spacecraft position and instrument attitude at this time.');
