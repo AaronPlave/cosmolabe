@@ -81,6 +81,8 @@ describe('ImageProjection descriptor', () => {
     };
     expect(bad({ camera: { ...CAMERA, focalLengthPx: [0, 800] } })).toBe('invalid-calibration');
     expect(bad({ camera: { ...CAMERA, widthPx: 0.5 } })).toBe('invalid-calibration');
+    expect(bad({ camera: { ...CAMERA, radialK1: -1 } })).toBe('invalid-calibration');
+    expect(bad({ camera: { ...CAMERA, radialK1: 20 } })).toBe('invalid-calibration');
     expect(bad({ camera: { ...CAMERA, kind: 'cahvore' } as unknown as PinholeCamera })).toBe('invalid-calibration');
     expect(bad({ camera: undefined as unknown as PinholeCamera })).toBe('invalid-calibration');
     expect(bad({ pose: syntheticPose({ cameraToTarget: [1, 1, 0, 0] }) })).toBe('invalid-geometry');
@@ -90,9 +92,9 @@ describe('ImageProjection descriptor', () => {
     expect(bad({ provenance: 'guessed' as 'observed' })).toBe('invalid-geometry');
   });
 
-  it('pixel → ray → point → pixel round-trips, with pixel centres at +0.5', () => {
-    const p = createImageProjection(input());
-    const d = pixelToCameraDirection(CAMERA, 321.5, 238.25);
+  it.each([undefined, 0.3])('pixel → ray → point → pixel round-trips (radialK1 %s)', radialK1 => {
+    const p = createImageProjection(input({ camera: { ...CAMERA, radialK1 } }));
+    const d = pixelToCameraDirection(p.camera, 321.5, 238.25);
     expect(d).toEqual([0, 0, 1]);
     for (const [s, l] of [[0.5, 0.5], [639.5, 0.5], [100, 400], [600.25, 479.5]]) {
       const ray = pixelRayInTarget(p, s!, l!);

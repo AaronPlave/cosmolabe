@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveObservationImageProjection } from '@cosmolabe/core';
+import { cameraDirectionToPixel, mat3Vec, pixelToCameraDirection, quatToMat3, resolveObservationImageProjection } from '@cosmolabe/core';
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import { materializeArchiveObservation } from '../observation-archives';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from '../observation-geometry';
-import { cassiniIssProvider } from './cassini-iss';
+import { cassiniIssProvider, reaimRefinedPointing } from './cassini-iss';
 
 vi.mock('../loader', () => ({ getSpice: () => null }));
 
@@ -14,7 +14,7 @@ const record: ArchiveObservation = {
 };
 const calibratedUrl = 'https://example.com/ISS.IMG';
 
-function setup(intersects: boolean) {
+function setup(intersects: boolean, detector = 'Narrow Angle', mode = 'FULL', filter = 'CL2', productId = record.id) {
   const replace = vi.fn<UniverseRenderer['replaceObservationSource']>();
   const getObservation = vi.fn<UniverseRenderer['getObservation']>();
   replace.mockImplementation((_, observations) => {
@@ -25,8 +25,8 @@ function setup(intersects: boolean) {
   const renderer = {
     getSensorNames: () => ['ISS NAC', 'ISS WAC'],
     timeController: { minEt: 0, maxEt: Infinity },
-    getBodyMesh: (name: string) => name === 'Iapetus' ? {
-      bodyFixedFrame: 'IAU_IAPETUS', body: { name, radii: [735, 735, 735] },
+    getBodyMesh: (name: string) => name === 'Iapetus' || name === 'Enceladus' ? {
+      bodyFixedFrame: `IAU_${name.toUpperCase()}`, body: { name, radii: [735, 735, 735] },
     } : undefined,
     getContext: () => ({ universe: { spiceInstance: { str2et: (time: string) => Date.parse(time)/1000 } } }),
     replaceObservationSource: replace,
@@ -45,19 +45,22 @@ function setup(intersects: boolean) {
     prepareReplay: async () => {},
   };
   setSceneAcquisitionGeometry(renderer, geometry);
-  const bytes = new Uint8Array(4096 + 4096 * 1024);
+  const size = mode === 'SUM2' ? 512 : 1024;
+  const instrument = detector === 'Wide Angle' ? 'ISSWA' : 'ISSNA';
+  const bytes = new Uint8Array(4096 + size * size * 4);
   bytes.set(new TextEncoder().encode(
-    "LBLSIZE=4096 FORMAT='REAL' ORG='BSQ' NB=1 NS=1024 NL=1024 NBB=0 NLB=0 RECSIZE=4096 REALFMT='RIEEE' " +
-    "INSTRUMENT_MODE_ID='FULL' SHUTTER_STATE_ID='ENABLED'",
+    `LBLSIZE=4096 FORMAT='REAL' ORG='BSQ' NB=1 NS=${size} NL=${size} NBB=0 NLB=0 RECSIZE=${size * 4} REALFMT='RIEEE' ` +
+    `INSTRUMENT_ID='${instrument}' INSTRUMENT_MODE_ID='${mode}' SHUTTER_STATE_ID='ENABLED' FILTER_NAME=('CL1','${filter}') ` +
+    "START_TIME='2007-09-10T14:00:00Z' EXPOSURE_DURATION=1000 IMAGE_MID_TIME='2007-09-10T14:00:00.500Z'",
   ));
   new DataView(bytes.buffer).setFloat32(4096, 1, true);
   const fetchProduct = vi.fn(async (input: string, options?: RequestInit) => {
-    if (input.includes('/files/')) return Response.json({ data: { [record.id]: { coiss_calib: [calibratedUrl] } } });
+    if (input.includes('/files/')) return Response.json({ data: { [productId]: { coiss_calib: [calibratedUrl] } } });
     if (input === calibratedUrl) return new Response(options?.headers ? bytes.slice(0, 4096) : bytes);
     return Response.json({ data: [] });
   });
   vi.stubGlobal('fetch', fetchProduct);
-  return { renderer, provider: cassiniIssProvider(renderer)!, replace, fetchProduct };
+  return { renderer, provider: cassiniIssProvider(renderer)!, replace, fetchProduct, geometry };
 }
 
 describe('Cassini archive projection eligibility', () => {
@@ -86,16 +89,147 @@ describe('Cassini archive projection eligibility', () => {
     }
   });
 
-  it('reports WAC calibration before inspection while leaving geometry and replay checkable', async () => {
-    const { provider, fetchProduct } = setup(true);
-    const wac = { ...record, detector: 'Wide Angle' };
-    expect(provider.availability?.(wac)).toMatchObject({
-      imageCalibrationUnsupported: true, surface: 'unverified', replay: 'unverified',
-      projectionReason: expect.stringContaining('Wide-angle camera calibration'),
+  it.each([
+    ['Wide Angle', 'FULL', 'CL2', 1024, 0.030686185145638, 0.99905791427845], // W1568127025
+    ['Wide Angle', 'SUM2', 'VIO', 512, 0.030607275049036, 0.99906275550045], // W1568126041
+    ['Narrow Angle', 'SUM2', 'UV3', 512, 0.0030630833275908, 0.99999061747651], // N1646247248
+  ] as const)('uses calibrated %s %s %s detector rays and reads native pixels', async (detector, mode, filter, size, corner, z) => {
+    const { provider } = setup(true, detector, mode, filter);
+    const exposure = { ...record, detector };
+    const signal = new AbortController().signal;
+    const inspected = await provider.inspect(exposure, signal);
+    expect(inspected.availability).toMatchObject({ replay: 'on-demand', surface: 'image' });
+    const { observation, image } = await provider.load!(exposure, inspected, signal);
+    const projection = resolveObservationImageProjection({ observation, recordId: record.id, frame: 'IAU_IAPETUS' }, {});
+    expect(projection.pose.acquisitionEt).toBe(Date.parse(record.startTime) / 1000 + 0.5);
+    expect(projection.camera.widthPx).toBe(size);
+    expect(projection.camera.principalPointPx).toEqual([size / 2, size / 2]);
+    // Actual EDRs queried with USGS ISIS campt at sample 1, line 1.
+    const ray = pixelToCameraDirection(projection.camera, 0.5, 0.5);
+    expect(ray[0]).toBeCloseTo(-corner / z, 12);
+    expect(ray[1]).toBeCloseTo(-corner / z, 12);
+    const pixel = cameraDirectionToPixel(projection.camera, [corner, -corner, z])!;
+    expect(pixel[0]).toBeCloseTo(size - 0.5, 7);
+    expect(pixel[1]).toBeCloseTo(0.5, 7);
+    expect(image?.kind).toBe('loader');
+    if (image?.kind === 'loader') await expect(image.load(signal)).resolves.toMatchObject({ width: size, height: size });
+  });
+
+  it('states the registration basis of reconstructed pointing', async () => {
+    const iapetus = await setup(true).provider.inspect(record, new AbortController().signal);
+    expect(iapetus.registration?.join(' ')).toMatch(/reconstructed Cassini attitude.*reference ellipsoid.*equatorial ridge/);
+  });
+
+  describe('refined pointing', () => {
+    const enceladus = { ...record, id: 'co-iss-n1637463944', target: 'Enceladus' };
+    const manifest = 'https://data.example/usgs/enceladus.json';
+    const epoch = Date.parse('2007-09-10T14:00:00Z') / 1000 + 0.5;
+    const source = {
+      schema: 'cosmolabe.refined-pointing/1', name: 'USGS test network', target: 'ENCELADUS', frame: 'IAU_ENCELADUS',
+      observer: 'CASSINI', attitudeStructureId: -82000, replacesSceneKinds: ['PCK'],
+      kernels: [
+        { name: 'test.bc', url: 'test.bc.gz', kind: 'CK', bytes: 1, sha256: 'a', coverage: [[epoch - 60, epoch + 60]] },
+        { name: 'other.bc', url: 'other.bc.gz', kind: 'CK', bytes: 1, sha256: 'b', coverage: [[0, 1]] },
+        { name: 'shape.tpc', url: 'shape.tpc', kind: 'PCK', bytes: 1, sha256: 'c' },
+        { name: 'near.bsp', url: 'near.bsp.gz', kind: 'SPK', bytes: 1, sha256: 'd', coverage: [[epoch - 1e5, epoch + 1e5]] },
+        { name: 'far.bsp', url: 'far.bsp.gz', kind: 'SPK', bytes: 1, sha256: 'e', coverage: [[0, 1]] },
+      ],
+    };
+    // A small turn about +X, from 2 km beside the scene's spacecraft position.
+    const refinedPose = { positionKm: [2, 0, -450000] as [number, number, number], cameraToTarget: [Math.cos(1e-4), Math.sin(1e-4), 0, 0] as [number, number, number, number] };
+    const radii = [735, 735, 735] as const;
+
+    function refinedSetup(manifestResponse: () => Response, inBundle = true) {
+      const base = setup(true, 'Narrow Angle', 'FULL', 'CL2', enceladus.id);
+      const nominal = base.geometry.queryGeometry;
+      const pools: unknown[] = [];
+      base.geometry.queryGeometry = async (query, signal, pool) => {
+        const result = await nominal(query, signal);
+        if (!pool) return result;
+        pools.push(pool);
+        if (!inBundle || result.pose.status !== 'resolved') return { pose: { status: 'unresolved', reason: 'missing-attitude', message: 'no attitude' } } as never;
+        return { pose: { ...result.pose, pose: { ...result.pose.pose, ...refinedPose } }, attitude: { name: 'test.bc', quality: 'reconstructed' },
+          footprint: { coverage: { kind: 'footprint', frame: 'IAU_ENCELADUS', polygonLonLat: [[[0, 0], [1, 0], [1, 1]]] }, illumination: undefined, intersects: true } };
+      };
+      const productFetch = globalThis.fetch;
+      vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => input === manifest ? manifestResponse() : productFetch(input, init));
+      return { ...base, pools, provider: cassiniIssProvider(base.renderer, { refinedPointing: [{ target: 'Enceladus', manifest }] })! };
+    }
+
+    it('solves from the covering source kernels, and draws, footprints and locates with them', async () => {
+      const { provider, pools } = refinedSetup(() => Response.json(source));
+      const signal = new AbortController().signal;
+      const inspected = await provider.inspect(enceladus, signal);
+      expect(pools).toEqual([{ id: manifest, replacesKinds: ['PCK'], kernels: ['test.bc.gz', 'shape.tpc', 'near.bsp.gz'].map(url =>
+        expect.objectContaining({ url: `https://data.example/usgs/${url}` })) }]);
+      expect(inspected.registration?.[1]).toContain('bundle-adjusted (USGS test network), solved from its published kernels');
+      const { observation } = await provider.load!(enceladus, inspected, signal);
+      expect(observation.coverage).toMatchObject({ kind: 'footprint', frame: 'IAU_ENCELADUS' });
+      const image = observation.groups[0]?.image;
+      expect(image?.registration).toEqual(inspected.registration);
+      expect(image?.acquisition).toMatchObject({ positionKm: [0, 0, -450000], derivation: expect.stringContaining('USGS test network (test.bc)') });
+      if (image?.acquisition.source !== 'explicit') throw new Error('Expected an explicit acquisition');
+      expect(image.acquisition.cameraToTarget).toEqual(reaimRefinedPointing(refinedPose, [0, 0, -450000], radii));
     });
-    expect(provider.availability?.(record)?.imageCalibrationUnsupported).toBeUndefined();
-    const inspected = await provider.inspect(wac, new AbortController().signal);
-    expect(inspected.availability).toMatchObject({ replay: 'on-demand', imageCalibrationUnsupported: true });
-    expect(fetchProduct.mock.calls.some(([url]) => url === calibratedUrl)).toBe(false);
+
+    it('keeps reconstructed pointing when the source is unavailable or omits the exposure', async () => {
+      const signal = new AbortController().signal;
+      const failed = await refinedSetup(() => new Response('missing', { status: 404 })).provider.inspect(enceladus, signal);
+      expect(failed.availability?.surface).toBe('image');
+      expect(failed.registration?.[1]).toMatch(/reconstructed Cassini attitude.*could not be loaded \(HTTP 404\)/);
+      const outside = refinedSetup(() => Response.json(source), false);
+      const details = await outside.provider.inspect(enceladus, signal);
+      expect(outside.pools).toHaveLength(1);
+      expect(details.registration?.[1]).toMatch(/^Pointing: reconstructed Cassini attitude, not ground-controlled; close-range images can be offset by tens of pixels or more\.$/);
+      const { observation } = await outside.provider.load!(enceladus, details, signal);
+      expect(observation.groups[0]?.image?.acquisition).toMatchObject({ cameraToTarget: [1, 0, 0, 0] });
+    });
+
+    it('keeps the refined boresight on its surface point, and its limb aim off the body', () => {
+      const boresight = (q: readonly number[]) => mat3Vec(quatToMat3(q as [number, number, number, number]), [0, 0, 1]);
+      const miss = (from: readonly number[], d: readonly number[], point: readonly number[]) => {
+        const v = point.map((x, i) => x - from[i]!);
+        const along = v.reduce((sum, x, i) => sum + x * d[i]!, 0);
+        return Math.hypot(...v.map((x, i) => x - along * d[i]!));
+      };
+      const scene = [0, 0, -450000];
+      // From the same position the solution is drawn unchanged.
+      reaimRefinedPointing({ positionKm: scene, cameraToTarget: refinedPose.cameraToTarget }, scene, radii)
+        .forEach((v, i) => expect(v).toBeCloseTo(refinedPose.cameraToTarget[i]!, 12));
+      for (const angle of [1e-4, 0.01]) { // On the disk; past the limb (735 km at 450,000 km is 0.0016 rad).
+        const pose = { positionKm: refinedPose.positionKm, cameraToTarget: [Math.cos(angle / 2), Math.sin(angle / 2), 0, 0] };
+        const d = boresight(pose.cameraToTarget);
+        const t = angle < 0.0016 ? undefined : -pose.positionKm.reduce((sum, x, i) => sum + x * d[i]!, 0);
+        const point = t === undefined ? (() => {
+          const a = 1, b = pose.positionKm.reduce((sum, x, i) => sum + x * d[i]!, 0), c = Math.hypot(...pose.positionKm) ** 2 - 735 ** 2;
+          return pose.positionKm.map((x, i) => x + (-b - Math.sqrt(b * b - a * c)) * d[i]!);
+        })() : pose.positionKm.map((x, i) => x + t * d[i]!);
+        const reaimed = reaimRefinedPointing(pose, scene, radii);
+        expect(miss(scene, boresight(reaimed), point)).toBeLessThan(1e-6);
+      }
+    });
+  });
+
+  it('retains footprint and replay when WAC filters lack an ISIS calibration', async () => {
+    const { provider } = setup(true, 'Wide Angle', 'SUM2', 'UV3');
+    const details = await provider.inspect({ ...record, detector: 'Wide Angle' }, new AbortController().signal);
+    expect(details.availability).toMatchObject({
+      replay: 'on-demand', projectionReason: 'No ISSWA focal calibration for filters CL1_UV3.',
+    });
+  });
+
+  it('uses the indexed moon surface for an exact product with a different intended target', async () => {
+    const { provider, fetchProduct } = setup(true);
+    fetchProduct.mockImplementation(async input => {
+      const url = new URL(input);
+      if (url.pathname.endsWith('/data.json')) return Response.json({
+        page: url.searchParams.get('surfacegeometrytargetname') === 'Iapetus'
+          ? [[record.id, record.startTime, record.stopTime, 'Saturn', 'Cassini ISS', 'campaign', 'Narrow Angle', '0.0142']]
+          : [],
+      });
+      return Response.json({ data: [] });
+    });
+    const { records } = await provider.search({ target: 'Iapetus', product: record.id, offset: 0 }, new AbortController().signal);
+    expect(records).toMatchObject([{ id: record.id, target: 'Iapetus', archiveTarget: 'Saturn', resolutionKm: 0.0142 }]);
   });
 });

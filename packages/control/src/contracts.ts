@@ -1149,13 +1149,18 @@ export interface ScriptObservationRecord {
   ref: ScriptObservationRef;
   productId: string | null;
   label: string;
+  /** Body the observation is drawn on. */
   target: string;
+  /** Archive's planned target, when it differs from `target`. */
+  intendedTarget: string | null;
   instrument: string | null;
   spacecraft: string | null;
   campaign: string | null;
   source: string | null;
   sourceUrl: string | null;
   projectionNote: string | null;
+  /** Basis and known limits of the image's registration, when an image is supplied. */
+  registration: readonly string[] | null;
   runtimeSource: string | null;
   provenance: 'observed' | 'planned' | 'simulated' | null;
   startEt: number;
@@ -1225,7 +1230,7 @@ export interface ScriptObservationImageRequest {
   recordId: string;
   /** Image in detector order (row 0 = line 1), exactly the calibrated size. */
   imageUrl?: string;
-  camera?: { widthPx: number; heightPx: number; focalLengthPx: [number, number]; principalPointPx: [number, number]; calibrationSource: string };
+  camera?: { widthPx: number; heightPx: number; focalLengthPx: [number, number]; principalPointPx: [number, number]; radialK1?: number; calibrationSource: string };
   acquisition?: ScriptAcquisitionGeometry;
   productId?: string;
   /** Required for an exposure without a recorded shutter time unless its data declares one. */

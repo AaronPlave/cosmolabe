@@ -86,6 +86,13 @@ export function absolutizeCatalogAssets(catalog: unknown, catalogUrl: string): v
       return;
     }
     if (!isObj(node)) return;
+    if (Array.isArray(node.observationArchives)) {
+      for (const entry of node.observationArchives) {
+        if (isObj(entry) && Array.isArray(entry.refinedPointing)) {
+          for (const source of entry.refinedPointing) if (isObj(source)) fix(source, 'manifest');
+        }
+      }
+    }
 
     // Cosmographia spells a DSK `{ "type": "DSK", "kernel": ... }`; ours is
     // `Dsk` / `source`. Both are catalog-relative.

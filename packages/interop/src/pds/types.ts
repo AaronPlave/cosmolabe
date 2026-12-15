@@ -43,6 +43,8 @@ export interface ArchiveObservation {
   readonly browseUrl?: string;
   readonly sourceUrl?: string;
   readonly target?: string;
+  /** Archive's intended target when discovery explicitly selects a different surface target. */
+  readonly archiveTarget?: string;
   /** Start time as the archive wrote it. */
   readonly startTime: string;
   /** Stop time as the archive wrote it, when it gives one. */

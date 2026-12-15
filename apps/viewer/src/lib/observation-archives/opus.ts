@@ -1,5 +1,5 @@
 import { opus, OPUS_API } from '@cosmolabe/interop';
-import type { ObservationArchiveProvider } from '../../embed-api';
+import type { ObservationArchiveProvider, ObservationArchiveQuery } from '../../embed-api';
 import { ARCHIVE_PAGE_SIZE, https, json } from '../observation-archives';
 
 interface OpusInstrument {
@@ -12,7 +12,9 @@ interface OpusInstrument {
   productId: RegExp;
 }
 
-export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProvider, 'search' | 'inspect' | 'photo'> {
+export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProvider, 'inspect' | 'photo'> & {
+  search(q: ObservationArchiveQuery, signal: AbortSignal, surfaceTarget?: boolean): ReturnType<ObservationArchiveProvider['search']>;
+} {
   async function preview(productId: string, size: 'thumbnail' | 'browse', signal: AbortSignal) {
     const kind = size === 'thumbnail' ? 'thumb' : 'med';
     const response = await fetch(`${OPUS_API}/image/${kind}/${encodeURIComponent(productId)}.json`, { signal });
@@ -24,7 +26,7 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
 
   return {
     photo: { matches: id => config.productId.test(id), resolve: preview },
-    async search(q, signal) {
+    async search(q, signal, surfaceTarget = false) {
       const params: Record<string, string> = {
         instrument: config.instrument, observationtype: 'Image', target: q.target,
         'qtype-time': 'any', 'unit-time': 'ymdhms',
@@ -46,6 +48,11 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
         params[`qtype-${lon}`] = 'any';
       }
       const resolutionColumn = config.surfaceColumns ? `SURFACEGEO${q.target.toLowerCase()}_centerresolution1` : undefined;
+      if (surfaceTarget && resolutionColumn) {
+        delete params.target;
+        params.surfacegeometrytargetname = q.target;
+        params[resolutionColumn] = '0';
+      }
       if (resolutionColumn && q.maxResolutionM !== undefined) params[resolutionColumn.replace(/1$/, '2')] = String(q.maxResolutionM / 1000);
       if (resolutionColumn && q.sort === 'resolution') params.order = resolutionColumn + ',opusid';
       let total: number | null = null;
@@ -53,7 +60,7 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
         params, limit: ARCHIVE_PAGE_SIZE, startObs: q.offset + 1,
         campaignColumn: config.campaignColumn, detectorColumn: config.detectorColumn, resolutionColumn,
       };
-      const records = await opus.search(query, async url => {
+      const rows = await opus.search(query, async url => {
         const res = await fetch(url, { signal });
         return {
           ok: res.ok, status: res.status,
@@ -64,6 +71,8 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
           },
         };
       });
+      const records = surfaceTarget ? rows.map(record => record.target && record.target.toLowerCase() !== q.target.toLowerCase()
+        ? { ...record, target: q.target, archiveTarget: record.target } : record) : rows;
       const thumbnails = new Map<string, string>();
       if (records.length) {
         const url = opus.url(query).replace('/data.json?', '/images/thumb.json?');

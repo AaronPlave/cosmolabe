@@ -432,7 +432,7 @@
         {#if observationRecord?.resolutionKm != null}
           <p class="ui-body">{formatObservationResolution(observationRecord.resolutionKm)}{observationRecord.source === 'OPUS' ? ' at body center' : ''}</p>
         {/if}
-        {#if intendedTarget && intendedTarget !== observation.target || observationCoverage || observationRecord?.source || observationRecord?.provenance || description || productId}
+        {#if intendedTarget && intendedTarget !== observation.target || observationCoverage || observationRecord?.registration || observationRecord?.source || observationRecord?.provenance || description || productId}
           <details class="ui-body text-text-secondary [overflow-wrap:anywhere]">
             <summary>Geometry and provenance</summary>
             {#if productId}<ObservationProductId value={productId} />{/if}
@@ -444,6 +444,9 @@
             {:else if observationRecord?.source}<p>Source · {observationRecord.source}</p>{/if}
             {#if observationRecord?.provenance}<p>Provenance · {observationRecord.provenance}</p>{/if}
             {#if observationRecord?.projectionNote}<p>{observationRecord.projectionNote}</p>{/if}
+            {#if observationRecord?.registration}
+              <ul class="grid gap-1" aria-label="Registration basis">{#each observationRecord.registration as line (line)}<li>{line}</li>{/each}</ul>
+            {/if}
           </details>
         {/if}
         {#if observationPreview}

@@ -1,6 +1,8 @@
 import { queryAcquisitionGeometry, type AcquisitionGeometryQuery, type AcquisitionGeometryRequest,
   type AcquisitionGeometryResult, type UniverseRenderer } from '@cosmolabe/three';
+import type { AlternatePool } from './streamed-analysis';
 export { acquisitionPose, type AcquisitionGeometryRequest } from '@cosmolabe/three';
+export type { AlternatePool } from './streamed-analysis';
 
 /** A scene with kernel streaming supplies a scoped acquisition query and a
  * clock-residency gate. Eager scenes query their existing SPICE pool directly. */
@@ -9,7 +11,8 @@ export interface SceneAcquisitionGeometry {
   readonly indexedWindow?: { start: number; end: number };
   indexedAt?(et: number): boolean;
   liveReady?(et: number): boolean;
-  queryGeometry(query: AcquisitionGeometryQuery, signal: AbortSignal): Promise<AcquisitionGeometryResult>;
+  /** With `pool`, solves in a separate worker scope furnished from that source instead of the scene's own data. */
+  queryGeometry(query: AcquisitionGeometryQuery, signal: AbortSignal, pool?: AlternatePool): Promise<AcquisitionGeometryResult>;
   prepareReplay(request: AcquisitionGeometryRequest, signal: AbortSignal): Promise<void>;
 }
 
@@ -24,11 +27,12 @@ export function acquisitionGeometry(renderer: UniverseRenderer): SceneAcquisitio
 }
 
 export async function querySceneAcquisitionGeometry(renderer: UniverseRenderer, query: AcquisitionGeometryQuery,
-  signal: AbortSignal): Promise<AcquisitionGeometryResult> {
+  signal: AbortSignal, pool?: AlternatePool): Promise<AcquisitionGeometryResult> {
   signal.throwIfAborted();
   const service = acquisitionGeometry(renderer);
-  if (service) return service.queryGeometry(query, signal);
-  const pool = renderer.getContext().universe.spiceInstance;
-  if (!pool) throw new Error('This scene has no SPICE geometry source.');
-  return queryAcquisitionGeometry(pool, query);
+  if (service) return service.queryGeometry(query, signal, pool);
+  if (pool) throw new Error('Only scenes with streamed kernels can load another geometry source.');
+  const spice = renderer.getContext().universe.spiceInstance;
+  if (!spice) throw new Error('This scene has no SPICE geometry source.');
+  return queryAcquisitionGeometry(spice, query);
 }

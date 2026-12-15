@@ -82,8 +82,12 @@ export interface CatalogJson {
   surfaceRasters?: SurfaceRasterDefinition[];
   /** Viewer: geographic names initially enabled on these bodies (otherwise opt-in). */
   defaultGeographicNames?: string[];
-  /** Archive adapters enabled when this catalog is opened as a scene. */
-  observationArchives?: string[];
+  /**
+   * Archive adapters enabled when this catalog is opened as a scene: an id, or
+   * `{ id, refinedPointing }` naming, per target body, catalog-relative source
+   * manifests of independently refined pointing the adapter may use.
+   */
+  observationArchives?: (string | { id: string; refinedPointing?: { target: string; manifest: string }[] })[];
   name?: string;
   /** Viewer caption shown until a script replaces or clears it. */
   displayNote?: string;

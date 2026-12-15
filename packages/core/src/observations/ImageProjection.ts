@@ -12,8 +12,8 @@
  *  - **Simulation clock** governs only *whether* the historical image is shown
  *    (a renderer's display window), never its placement.
  *
- * Camera model, first slice: a short-exposure **pinhole** (no lens distortion,
- * no line-scan timing). An IK `getfov` frustum is not a calibration; a camera
+ * Camera model: a short-exposure framing camera, optionally with radial
+ * distortion. An IK `getfov` frustum is not a calibration; a camera
  * built from one must say so in `calibration.source`.
  *
  * Axes and pixels:
@@ -22,7 +22,7 @@
  *    sample (image right), +Y toward increasing line (image down).
  *  - Continuous pixel coordinates `(sample, line)`: `(0, 0)` is the outer
  *    corner of the top-left pixel and pixel centres are at `+0.5`.
- *    `sample = cx + fx · x/z`, `line = cy + fy · y/z`.
+ *    For a pinhole, `sample = cx + fx · x/z`, `line = cy + fy · y/z`.
  *  - Pose: `positionKm` is the optical centre in the target's body-fixed frame
  *    (km) at `targetEpochEt`; `cameraToTarget` is the scalar-first unit
  *    quaternion taking camera-frame vector coordinates to target-frame
@@ -40,7 +40,7 @@ import type { Quaternion } from '../rotations/RotationModel.js';
 import { mat3Mul, mat3ToQuat, mat3Transpose, mat3Vec, quatToMat3 } from '../frames/mat3.js';
 import { ObservationError, type Observation, type ObservationAcquisitionGeometry, type ObservationGroup, type ObservationImageCamera } from './Observation.js';
 
-/** A calibrated short-exposure pinhole camera. */
+/** A calibrated short-exposure camera with a pinhole or radial optical model. */
 export interface PinholeCamera {
   readonly kind: 'pinhole';
   readonly widthPx: number;
@@ -49,6 +49,8 @@ export interface PinholeCamera {
   readonly focalLengthPx: readonly [number, number];
   /** Principal point, continuous pixel coordinates. */
   readonly principalPointPx: readonly [number, number];
+  /** Distorted → ideal scale is 1 + k1 r², with r in normalized focal coordinates. */
+  readonly radialK1?: number;
   /** Where the intrinsics come from (a calibration report, an IK with its caveats, a synthetic fixture). */
   readonly calibration?: { readonly source: string; readonly note?: string };
 }
@@ -122,7 +124,7 @@ function freezeDeep<T>(value: T): T {
 export function pinholeCameraProblems(camera: PinholeCamera | undefined | null): string[] {
   if (!camera) return ['no camera model'];
   const problems: string[] = [];
-  if (camera.kind !== 'pinhole') problems.push(`camera kind ${JSON.stringify((camera as { kind?: unknown }).kind)} is not supported (pinhole only)`);
+  if (camera.kind !== 'pinhole') problems.push(`camera kind ${JSON.stringify((camera as { kind?: unknown }).kind)} is not supported`);
   for (const k of ['widthPx', 'heightPx'] as const) {
     const v = camera[k];
     if (!Number.isInteger(v) || v < 1 || v > MAX_PROJECTION_IMAGE_PX) problems.push(`${k} must be a whole number from 1 to ${MAX_PROJECTION_IMAGE_PX}`);
@@ -131,6 +133,11 @@ export function pinholeCameraProblems(camera: PinholeCamera | undefined | null):
   if (!Array.isArray(f) || f.length !== 2 || !f.every(v => finite(v) && v > 0)) problems.push('focalLengthPx must be two positive finite numbers');
   const c = camera.principalPointPx;
   if (!Array.isArray(c) || c.length !== 2 || !c.every(finite)) problems.push('principalPointPx must be two finite numbers');
+  if (camera.radialK1 !== undefined && (!finite(camera.radialK1) || camera.radialK1 < 0 ||
+    (!problems.length && Math.max(...rectilinearPaddingPx(camera).map((p, i) =>
+      p / (i === 0 ? camera.widthPx : camera.heightPx))) > 0.1))) {
+    problems.push('radialK1 must be finite, nonnegative and within the supported detector expansion (10%)');
+  }
   return problems;
 }
 
@@ -177,20 +184,42 @@ export function createImageProjection(input: ImageProjectionInput): ImageProject
 
 /** Camera-frame direction (not normalised, z = 1) through a continuous pixel coordinate. */
 export function pixelToCameraDirection(camera: PinholeCamera, sample: number, line: number): Vec3 {
-  return [
-    (sample - camera.principalPointPx[0]) / camera.focalLengthPx[0],
-    (line - camera.principalPointPx[1]) / camera.focalLengthPx[1],
-    1,
-  ];
+  const x = (sample - camera.principalPointPx[0]) / camera.focalLengthPx[0];
+  const y = (line - camera.principalPointPx[1]) / camera.focalLengthPx[1];
+  const scale = camera.radialK1 ? 1 + camera.radialK1 * (x * x + y * y) : 1;
+  return [x * scale, y * scale, 1];
 }
 
 /** Continuous pixel coordinate of a camera-frame direction; null when it points behind the camera. */
 export function cameraDirectionToPixel(camera: PinholeCamera, d: Vec3): [number, number] | null {
   if (!(d[2] > 0)) return null;
+  const x = d[0] / d[2], y = d[1] / d[2];
+  let scale = 1;
+  if (camera.radialK1) {
+    const a = camera.radialK1 * (x * x + y * y);
+    if (!Number.isFinite(a)) return null;
+    // Solve scale + a·scale³ = 1 on its unique positive branch.
+    scale = Math.min(1, Math.cbrt(1 / a));
+    for (let i = 0; i < 5; i++) {
+      const aScaleSq = a * scale * scale;
+      scale -= (scale * (1 + aScaleSq) - 1) / (1 + 3 * aScaleSq);
+    }
+  }
   return [
-    camera.principalPointPx[0] + camera.focalLengthPx[0] * d[0] / d[2],
-    camera.principalPointPx[1] + camera.focalLengthPx[1] * d[1] / d[2],
+    camera.principalPointPx[0] + camera.focalLengthPx[0] * x * scale,
+    camera.principalPointPx[1] + camera.focalLengthPx[1] * y * scale,
   ];
+}
+
+/** Per-axis padding to fit the curved detector boundary in a rectilinear frustum. */
+export function rectilinearPaddingPx(camera: PinholeCamera): [number, number] {
+  if (!camera.radialK1) return [0, 0];
+  const [cx, cy] = camera.principalPointPx;
+  const [fx, fy] = camera.focalLengthPx;
+  const x = Math.max(Math.abs(cx), Math.abs(camera.widthPx - cx));
+  const y = Math.max(Math.abs(cy), Math.abs(camera.heightPx - cy));
+  const expansion = camera.radialK1 * ((x / fx) ** 2 + (y / fy) ** 2);
+  return [x * expansion, y * expansion];
 }
 
 /** Whether a continuous pixel coordinate lies on the detector. */
@@ -490,10 +519,11 @@ export function observationExposure(observation: Observation, recordId: string):
   return group;
 }
 
-/** The pinhole camera an observation's declared image product describes. */
+/** The framing camera an observation's declared image product describes. */
 export function observationImageCamera(c: ObservationImageCamera): PinholeCamera {
   return { kind: 'pinhole', widthPx: c.widthPx, heightPx: c.heightPx, focalLengthPx: [c.focalLengthPx[0], c.focalLengthPx[1]],
-    principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]], calibration: { source: c.calibrationSource } };
+    principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]],
+    ...(c.radialK1 === undefined ? {} : { radialK1: c.radialK1 }), calibration: { source: c.calibrationSource } };
 }
 
 /** How far (s) a pose epoch may differ from the record's shutter epoch or window. */

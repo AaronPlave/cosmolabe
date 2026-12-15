@@ -56,12 +56,13 @@ export interface ObservationGroup {
 /** Scalar-first unit quaternion `[w, x, y, z]`. */
 type Quat = readonly [number, number, number, number];
 
-/** A calibrated pinhole detector (pixel units; see `PinholeCamera`). */
+/** A calibrated framing detector (pixel units; see `PinholeCamera`). */
 export interface ObservationImageCamera {
   readonly widthPx: number;
   readonly heightPx: number;
   readonly focalLengthPx: readonly [number, number];
   readonly principalPointPx: readonly [number, number];
+  readonly radialK1?: number;
   /** Where the calibration came from (an IK, a calibration report). */
   readonly calibrationSource: string;
 }
@@ -94,6 +95,8 @@ export interface ObservationImageProduct {
   readonly provenance?: 'observed' | 'planned' | 'simulated';
   /** Short credit or license line for the pixels. */
   readonly credit?: string;
+  /** What the image's registration rests on (detector, pointing, surface) and its known limits. Not an accuracy claim. */
+  readonly registration?: readonly string[];
   /**
    * Project it when the scene loads. `observation` follows this exposure, `campaign` spans
    * the exposure windows of this observation item, and `always` ignores simulation time.
@@ -300,6 +303,9 @@ function parseImageProduct(raw: unknown, at: string, parseTime: ParseTime): Obse
     || !isNumbers(c.principalPointPx, 2) || typeof c.calibrationSource !== 'string' || !c.calibrationSource) {
     throw new ObservationError(`${at}.camera needs widthPx, heightPx, focalLengthPx [fx, fy], principalPointPx [cx, cy] and calibrationSource`);
   }
+  if (c.radialK1 !== undefined && c.radialK1 !== 0 && !positive(c.radialK1)) {
+    throw new ObservationError(`${at}.camera.radialK1 must be finite and nonnegative`);
+  }
   const a = o.acquisition as Record<string, unknown> | undefined;
   let acquisition: ObservationAcquisitionGeometry;
   if (a?.source === 'spice') {
@@ -331,6 +337,9 @@ function parseImageProduct(raw: unknown, at: string, parseTime: ParseTime): Obse
   if (o.provenance !== undefined && o.provenance !== 'observed' && o.provenance !== 'planned' && o.provenance !== 'simulated') {
     throw new ObservationError(`${at}.provenance must be observed, planned or simulated`);
   }
+  if (o.registration !== undefined && (!Array.isArray(o.registration) || !o.registration.every(line => typeof line === 'string' && line))) {
+    throw new ObservationError(`${at}.registration must be an array of non-empty strings`);
+  }
   if (o.show !== undefined && o.show !== 'observation' && o.show !== 'campaign' && o.show !== 'always') {
     throw new ObservationError(`${at}.show must be observation, campaign or always`);
   }
@@ -339,10 +348,12 @@ function parseImageProduct(raw: unknown, at: string, parseTime: ParseTime): Obse
     ...(o.show ? { show: o.show as ObservationImageProduct['show'] } : {}),
     ...(typeof o.productId === 'string' ? { productId: o.productId } : {}),
     camera: { widthPx: c.widthPx as number, heightPx: c.heightPx as number, focalLengthPx: [c.focalLengthPx[0], c.focalLengthPx[1]],
-      principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]], calibrationSource: c.calibrationSource },
+      principalPointPx: [c.principalPointPx[0], c.principalPointPx[1]], calibrationSource: c.calibrationSource,
+      ...(typeof c.radialK1 === 'number' ? { radialK1: c.radialK1 } : {}) },
     acquisition,
     ...(o.provenance ? { provenance: o.provenance as 'observed' | 'planned' | 'simulated' } : {}),
     ...(typeof o.credit === 'string' ? { credit: o.credit } : {}),
+    ...(o.registration ? { registration: [...o.registration as string[]] } : {}),
   };
 }
 
