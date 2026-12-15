@@ -12,6 +12,7 @@ const MB = 1024 * 1024;
 function manifest() {
   const kernels: ManifestKernel[] = [
     { order: 0, name: 'naif.tls', url: 'naif.tls', kind: 'LSK', residency: 'baseline', bytes: 1 },
+    { order: 1, name: 'scene.tpc', url: 'scene.tpc', kind: 'PCK', residency: 'baseline', bytes: 1 },
   ];
   for (let i = 0; i < 10; i++) {
     kernels.push({
@@ -27,14 +28,23 @@ describe('StreamedAnalysisPlan', () => {
   const plan = new StreamedAnalysisPlan(manifest(), 'http://x/m.json', { budgetBytes: 250 * MB });
 
   it('plans a window from coverage, in canonical order, without attitude unless asked', () => {
-    expect(plan.kernelsFor({ start: 150 * DAY, end: 160 * DAY }).map((k) => k.name)).toEqual(['naif.tls', 's1.bsp']);
-    expect(plan.kernelsFor({ start: 150 * DAY, end: 160 * DAY }, true).map((k) => k.name)).toEqual(['naif.tls', 's1.bsp', 'a.bc']);
+    expect(plan.kernelsFor({ start: 150 * DAY, end: 160 * DAY }).map((k) => k.name)).toEqual(['naif.tls', 'scene.tpc', 's1.bsp']);
+    expect(plan.kernelsFor({ start: 150 * DAY, end: 160 * DAY }, true).map((k) => k.name)).toEqual(['naif.tls', 'scene.tpc', 's1.bsp', 'a.bc']);
     // The pad reaches across a coverage edge.
-    expect(plan.kernelsFor({ start: 199.5 * DAY, end: 199.6 * DAY }).map((k) => k.name)).toEqual(['naif.tls', 's1.bsp', 's2.bsp']);
+    expect(plan.kernelsFor({ start: 199.5 * DAY, end: 199.6 * DAY }).map((k) => k.name)).toEqual(['naif.tls', 'scene.tpc', 's1.bsp', 's2.bsp']);
     expect(plan.sourcesFor(plan.scope({ start: 150 * DAY, end: 160 * DAY }))).toMatchObject([
       { name: 'naif.tls', url: 'http://x/naif.tls', bytes: 1 },
+      { name: 'scene.tpc' },
       { name: 's1.bsp', url: 'http://x/s1.bsp', bytes: 100 * MB },
     ]);
+  });
+
+  it('furnishes another solution over the baseline, never with the scene\'s temporal or replaced kernels', () => {
+    const pool = { id: 'http://y/source.json', replacesKinds: ['PCK'], kernels: [
+      { name: 'other.tpc', url: 'http://y/other.tpc' }, { name: 'other.bc', url: 'http://y/other.bc' }] };
+    const scope = plan.scope({ start: 150 * DAY, end: 160 * DAY }, true, pool);
+    expect(plan.sourcesFor(scope).map((k) => typeof k === 'string' ? k : k.name)).toEqual(['naif.tls', 'other.tpc', 'other.bc']);
+    expect(scope.key).not.toBe(plan.scope({ start: 150 * DAY, end: 160 * DAY }, true).key);
   });
 
   it('splits a window whose working set exceeds the budget into chunks that each fit', () => {

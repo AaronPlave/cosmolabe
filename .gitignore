@@ -38,6 +38,8 @@ apps/viewer/test-catalogs/kernels/voyager/
 apps/viewer/test-catalogs/kernels/rosetta/
 apps/viewer/test-catalogs/kernels/osiris-rex/
 apps/viewer/test-catalogs/kernels/near-earth-surfaces/
+# USGS refined Enceladus pointing: scripts/fetch-usgs-enceladus-kernels.sh (the source manifest is tracked)
+apps/viewer/test-catalogs/kernels/usgs-enceladus/*.tpc
 # Archive downloads the Rosetta set is rebuilt from — scripts/fetch-rosetta-kernels.sh
 .cache/
 apps/viewer/test-catalogs/data/bennu-surface/

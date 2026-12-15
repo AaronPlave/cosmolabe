@@ -95,6 +95,8 @@ export interface ObservationImageProduct {
   readonly provenance?: 'observed' | 'planned' | 'simulated';
   /** Short credit or license line for the pixels. */
   readonly credit?: string;
+  /** What the image's registration rests on (detector, pointing, surface) and its known limits. Not an accuracy claim. */
+  readonly registration?: readonly string[];
   /**
    * Project it when the scene loads. `observation` follows this exposure, `campaign` spans
    * the exposure windows of this observation item, and `always` ignores simulation time.
@@ -335,6 +337,9 @@ function parseImageProduct(raw: unknown, at: string, parseTime: ParseTime): Obse
   if (o.provenance !== undefined && o.provenance !== 'observed' && o.provenance !== 'planned' && o.provenance !== 'simulated') {
     throw new ObservationError(`${at}.provenance must be observed, planned or simulated`);
   }
+  if (o.registration !== undefined && (!Array.isArray(o.registration) || !o.registration.every(line => typeof line === 'string' && line))) {
+    throw new ObservationError(`${at}.registration must be an array of non-empty strings`);
+  }
   if (o.show !== undefined && o.show !== 'observation' && o.show !== 'campaign' && o.show !== 'always') {
     throw new ObservationError(`${at}.show must be observation, campaign or always`);
   }
@@ -348,6 +353,7 @@ function parseImageProduct(raw: unknown, at: string, parseTime: ParseTime): Obse
     acquisition,
     ...(o.provenance ? { provenance: o.provenance as 'observed' | 'planned' | 'simulated' } : {}),
     ...(typeof o.credit === 'string' ? { credit: o.credit } : {}),
+    ...(o.registration ? { registration: [...o.registration as string[]] } : {}),
   };
 }
 

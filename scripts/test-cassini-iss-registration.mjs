@@ -5,7 +5,7 @@
  * pairs that a checkout before calibrated WAC and SUM2 support can draw, and run
  * the same script against that checkout for the before views.
  * --refined-pointing captures Enceladus images covered by the USGS bundle
- * adjustment; CL_NOMINAL_POINTING=1 withholds the corrections for the before views.
+ * adjustment; CL_NOMINAL_POINTING=1 withholds the USGS source for the before views.
  */
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -45,8 +45,8 @@ try {
       'access-control-allow-origin': '*', 'content-type': path.endsWith('.json') ? 'application/json' : 'application/gzip',
     } });
   });
-  if (process.env.CL_NOMINAL_POINTING) await page.route('**/cassini-iss-enceladus-pointing.json*', route =>
-    route.fulfill({ contentType: 'text/javascript', body: 'export const corrections = {}; export default { corrections };' }));
+  if (process.env.CL_NOMINAL_POINTING) await page.route('**/usgs-enceladus/enceladus-2019-pointing.json', route =>
+    route.fulfill({ status: 404, body: 'withheld' }));
   await page.route('**/test-catalogs/cassini-mission.json', async route => {
     const response = await route.fetch();
     const catalog = await response.json();
@@ -111,7 +111,8 @@ try {
       cosmo.setObservationProjection(active, { visible: false });
       await nextFrame();
       await nextFrame();
-      return { drawn, surface, bare: window.__cosmolabe.capture(), clock: cosmo.getTime(), camera: projection.camera };
+      return { drawn, surface, bare: window.__cosmolabe.capture(), clock: cosmo.getTime(), camera: projection.camera,
+        pose: { positionKm: projection.pose.positionKm, cameraToTarget: Array.from(projection.cameraToTargetMatrix) } };
     }, { id, reference });
     assert.equal(receipt.clock, initialClock, id);
     assert.equal(receipt.drawn?.display, 'drawn', id);
@@ -120,8 +121,17 @@ try {
       await writeFile(join(output, `${id}-${label}-${image}.png`),
         Buffer.from(receipt[image].split(',')[1], 'base64'));
     }
+    await writeFile(join(output, `${id}-${label}-pose.json`), JSON.stringify(receipt.pose));
     console.log(id, receipt.drawn.frame, receipt.camera.calibration.source);
   }
+  // The basis stays with the loaded observation, not just the discovery details.
+  const first = 'co-iss-' + pairs[0][1];
+  await page.getByRole('button', { name: /^In scene/ }).click();
+  await page.getByRole('list', { name: 'Observations in scene' }).getByRole('button', { name: new RegExp(first) }).click();
+  await page.getByRole('button', { name: 'Product details and options' }).click();
+  const options = page.getByRole('dialog', { name: 'Product details and options' });
+  assert.match(await options.getByRole('list', { name: 'Registration basis' }).innerText(), /Detector:[\s\S]*Pointing:[\s\S]*Surface:/);
+  await options.screenshot({ path: join(output, `${first}-${label}-in-scene.png`) });
   assert.deepEqual(failures, []);
 } finally {
   await browser.close();

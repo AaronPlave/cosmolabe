@@ -29,21 +29,20 @@ export function streamedAcquisitionGeometry(
     },
     indexedAt,
     liveReady: et => !stream.signal.aborted && stream.residency.readiness(et).status === 'ready',
-    async queryGeometry(query: AcquisitionGeometryQuery, callerSignal) {
+    async queryGeometry(query: AcquisitionGeometryQuery, callerSignal, pool) {
       const signal = AbortSignal.any([callerSignal, stream.signal]);
       signal.throwIfAborted();
       const window = { start: query.request.et, end: query.request.et };
       const maxKernelBytes = plan.budgetBytes;
-      const kernels = plan.kernelsFor(window, true);
-      if (kernels.reduce((bytes, k) => bytes + (k.bytes ?? 0), 0) > maxKernelBytes) {
+      const scope = plan.scope(window, true, pool);
+      if (plan.sourcesFor(scope).reduce((bytes, k) => bytes + (typeof k !== 'string' && 'bytes' in k ? k.bytes ?? 0 : 0), 0) > maxKernelBytes) {
         throw new Error('The acquisition kernel set exceeds the historical geometry memory limit.');
       }
-      const scope = plan.scope(window, true);
       // Include the limit in the key so an unbounded position-only scope can
       // never be reused for an acquisition that needs its decoded size checked.
       try {
         return await worker.runScoped({ ...scope, key: `acquisition:${scope.key}`, maxKernelBytes }, signal,
-          search => search.acquisition({ ...query, ckQuality: qualities }));
+          search => search.acquisition({ ...query, ckQuality: pool ? query.ckQuality : qualities }));
       } catch (cause) {
         signal.throwIfAborted();
         if (cause instanceof Error && cause.message.includes('historical geometry memory limit')) throw cause;

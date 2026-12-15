@@ -186,7 +186,7 @@
             <div class="selection-header">
               <div class="min-w-0 flex-1">
                 <h3 class="ui-body truncate font-medium" title={record.label}>{record.label}</h3>
-                <p class="ui-helper truncate text-text-secondary">{record.instrument ?? record.target} · {observationUtc(record.acquisitionEt ?? record.startEt).slice(0, 10)}</p>
+                <p class="ui-helper truncate text-text-secondary">{record.target} · {observationUtc(record.acquisitionEt ?? record.startEt).slice(0, 10)}{record.instrument ? ` · ${record.instrument}` : ''}</p>
               </div>
               <Popover.Root>
                 <Popover.Trigger class="icon-action" title="Product details and options" aria-label="Product details and options"><Ellipsis size={16} /></Popover.Trigger>
@@ -200,7 +200,11 @@
                     {#if record.illumination?.emissionDeg !== undefined}<p>Boresight emission {record.illumination.emissionDeg.toFixed(1)}°</p>{/if}
                     {#if record.sourceUrl}<a class="underline" href={record.sourceUrl} target="_blank" rel="noreferrer">{record.source ?? 'Source product'}</a>{/if}
                     {#if record.provenance}<p>Provenance · {record.provenance}</p>{/if}
+                    {#if record.intendedTarget}<p>Intended target · {record.intendedTarget}</p>{/if}
                     {#if record.projectionNote}<p>{record.projectionNote}</p>{/if}
+                    {#if record.registration}
+                      <ul class="grid gap-1" aria-label="Registration basis">{#each record.registration as line (line)}<li>{line}</li>{/each}</ul>
+                    {/if}
                     {#if coverage}<p>{coverage}</p>{/if}
                     {#if image}
                       {#if image.message}<p>{image.message}</p>{/if}

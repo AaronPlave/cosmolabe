@@ -1,10 +1,11 @@
-import { archiveTimeToEt, mat3Mul, mat3ToQuat, quatToMat3, type ObservationImageProduct, type ObservationCoverage, type ObservationIllumination } from '@cosmolabe/core';
+import { archiveTimeToEt, mat3Mul, mat3ToQuat, mat3Vec, quatToMat3, type ObservationImageProduct, type ObservationCoverage, type ObservationIllumination } from '@cosmolabe/core';
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
 import { cassiniVicarLabelSize, cassiniVicarLayout, decodeCassiniVicar, MAX_VICAR_LABEL_BYTES } from '../cassini-vicar';
 import { archiveEpoch, normalizeArchiveRecord } from '../observation-archives';
 import { acquisitionGeometry, acquisitionPose, querySceneAcquisitionGeometry, type AcquisitionGeometryRequest } from '../observation-geometry';
+import type { ObservationProviderOptions } from './builtins';
 import { getSpice } from '../loader';
 import { cassiniIssCalibration } from './cassini-iss-calibration';
 import { opusArchive } from './opus';
@@ -24,19 +25,63 @@ const acquisition = (instrumentFrame: string): AcquisitionGeometryRequest['acqui
 
 const MAX_VICAR_BYTES = 5 * 1024 * 1024;
 
-type Quaternion = [number, number, number, number];
-/** USGS bundle-adjusted Enceladus pointing, as camera-frame corrections (scripts/build-cassini-enceladus-pointing.py). */
-const enceladusPointing = Object.values(import.meta.glob<Record<string, Quaternion>>(
-  './cassini-iss-enceladus-pointing.json', { import: 'corrections' }))[0]!;
-const refinedPointing = async (target: string, productId: string) =>
-  target.toLowerCase() === 'enceladus' ? (await enceladusPointing())[productId.toLowerCase()] : undefined;
+type Vec3 = [number, number, number];
+interface RefinedKernel { name: string; url: string; kind: string; bytes: number; sha256: string; coverage?: [number, number][] }
+/** A refined-pointing source manifest (scripts/build-usgs-enceladus-pointing.py). */
+interface RefinedSource {
+  url: string; name: string; target: string; frame: string; observer: string; attitudeStructureId: number;
+  replacesSceneKinds: string[]; kernels: RefinedKernel[];
+}
+
+async function fetchRefinedSource(url: string, signal: AbortSignal): Promise<RefinedSource> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const json = await response.json() as Partial<RefinedSource> & { schema?: string };
+  if (json.schema !== 'cosmolabe.refined-pointing/1' || typeof json.target !== 'string' || typeof json.frame !== 'string' ||
+      typeof json.observer !== 'string' || typeof json.attitudeStructureId !== 'number' || !Array.isArray(json.kernels) ||
+      !json.kernels.every(k => typeof k?.name === 'string' && typeof k.url === 'string' && typeof k.sha256 === 'string' && Number.isFinite(k.bytes))) {
+    throw new Error('unrecognized source manifest');
+  }
+  return { ...json as RefinedSource, url, replacesSceneKinds: json.replacesSceneKinds ?? [],
+    kernels: json.kernels.map(k => ({ ...k, url: new URL(k.url, url).href })) };
+}
+
+/** Boresight intercept with the reference ellipsoid, or the ray's closest approach to the centre off the limb. */
+function boresightPoint(origin: Vec3, d: Vec3, radii: readonly [number, number, number]): Vec3 {
+  const a = d.reduce((sum, v, i) => sum + (v / radii[i]!) ** 2, 0);
+  const b = d.reduce((sum, v, i) => sum + v * origin[i]! / radii[i]! ** 2, 0);
+  const c = origin.reduce((sum, v, i) => sum + (v / radii[i]!) ** 2, 0) - 1;
+  const disc = b * b - a * c;
+  const t = disc > 0 ? (-b - Math.sqrt(disc)) / a : -origin.reduce((sum, v, i) => sum + v * d[i]!, 0);
+  return [origin[0] + t * d[0], origin[1] + t * d[1], origin[2] + t * d[2]];
+}
+
+/**
+ * The refined camera attitude, seen from the scene's spacecraft position: turned about the camera
+ * so its boresight reaches the body-fixed point the refined solution aims at. The twist is the solution's.
+ */
+export function reaimRefinedPointing(refined: { positionKm: readonly number[]; cameraToTarget: readonly number[] },
+  scenePositionKm: readonly number[], radii: readonly [number, number, number]) {
+  const attitude = quatToMat3([...refined.cameraToTarget] as [number, number, number, number]);
+  const from = [...refined.positionKm] as Vec3;
+  const target = boresightPoint(from, mat3Vec(attitude, [0, 0, 1]) as Vec3, radii);
+  const unit = (v: Vec3) => { const n = Math.hypot(...v); return v.map(x => x / n) as Vec3; };
+  const a = unit([target[0] - from[0], target[1] - from[1], target[2] - from[2]]);
+  const b = unit([target[0] - scenePositionKm[0]!, target[1] - scenePositionKm[1]!, target[2] - scenePositionKm[2]!]);
+  const cross: Vec3 = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const w = 1 + a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const n = Math.hypot(w, ...cross);
+  const align = quatToMat3([w / n, cross[0] / n, cross[1] / n, cross[2] / n]);
+  return mat3ToQuat(mat3Mul(align, attitude));
+}
 
 /** Concise statement of what the drawn registration rests on. Not an accuracy claim. */
-function registrationNotes(target: string, relief: boolean, refined: boolean) {
+function registrationNotes(target: string, relief: boolean, refined: string | undefined, refinedFailure?: string) {
   return [
     'Detector: USGS ISS calibration (focal length, lens distortion).',
-    refined ? 'Pointing: USGS bundle-adjusted (2019 Enceladus control network).'
-      : 'Pointing: reconstructed Cassini attitude, not ground-controlled; close-range images can be offset by tens of pixels or more.',
+    refined ? `Pointing: bundle-adjusted (${refined}), solved from its published kernels. Its body frame is taken as the scene’s; their rotation models differ by up to 0.4°.`
+      : `Pointing: reconstructed Cassini attitude, not ground-controlled; close-range images can be offset by tens of pixels or more.${
+        refinedFailure ? ` Refined pointing could not be loaded (${refinedFailure}).` : ''}`,
     relief ? `Surface: ${target} relief at kilometre scale; finer terrain is not modelled.`
       : `Surface: ${target} reference ellipsoid; topography is not modelled.`,
     ...target === 'Iapetus' ? ['Iapetus’s equatorial ridge (up to ~20 km high) is missing: no public Iapetus topography exists.'] : [],
@@ -104,11 +149,49 @@ async function calibratedDetector(url: string, labelId: 'ISSNA' | 'ISSWA', signa
   return detector;
 }
 
-export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchiveProvider | undefined {
+export function cassiniIssProvider(renderer: UniverseRenderer, options: ObservationProviderOptions = {}): ObservationArchiveProvider | undefined {
   const sensors = renderer.getSensorNames();
   const detectorNames = (Object.keys(cameras) as (keyof typeof cameras)[]).filter(key => sensors.includes(cameras[key].sensor));
   const compatible = targets.filter(name => renderer.getBodyMesh(name));
   if (!detectorNames.length || !compatible.length) return;
+  const sources = new Map<string, Promise<RefinedSource>>();
+  const refinedSource = (url: string) => {
+    let source = sources.get(url);
+    if (!source) {
+      // Not tied to one inspection's signal: a cancelled check must not poison the cache.
+      source = fetchRefinedSource(url, AbortSignal.timeout(30_000));
+      sources.set(url, source);
+      source.catch(() => sources.delete(url));
+    }
+    return source;
+  };
+
+  /**
+   * Geometry from a refined solution that covers this exposure, solved in its own
+   * worker scope from its own kernels. Undefined when no source covers it.
+   */
+  async function refinedGeometry(request: AcquisitionGeometryRequest, instrument: { id: number; radii: readonly [number, number, number]; camera: ObservationImageProduct['camera'] },
+    signal: AbortSignal) {
+    for (const { target, manifest } of options.refinedPointing ?? []) {
+      if (target.toUpperCase() !== request.target.toUpperCase()) continue;
+      const source = await refinedSource(manifest);
+      signal.throwIfAborted();
+      if (source.target !== request.target.toUpperCase() || source.observer !== request.acquisition.observer ||
+          source.attitudeStructureId !== request.attitudeStructureId) continue;
+      const covers = (k: RefinedKernel) => k.coverage?.some(([start, end]) => request.et >= start && request.et <= end);
+      const ck = source.kernels.find(k => k.kind === 'CK' && covers(k));
+      if (!ck) continue;
+      const kernels = source.kernels.filter(k => k.kind !== 'CK' && k.kind !== 'SPK' || k === ck || k.kind === 'SPK' && covers(k))
+        .map(({ name, url, bytes, sha256 }) => ({ name, url, bytes, sha256 }));
+      const geometry = await querySceneAcquisitionGeometry(renderer, {
+        request: { ...request, frame: source.frame }, instrument, ckQuality: { [ck.name]: 'reconstructed' },
+      }, signal, { id: source.url, replacesKinds: source.replacesSceneKinds, kernels });
+      // The CK's windows span whole flybys; an exposure outside the bundle has no attitude in it.
+      if (geometry.pose.status !== 'resolved' || geometry.attitude?.name !== ck.name) continue;
+      return { source, ck, geometry, pose: geometry.pose.pose };
+    }
+  }
+
   const verified = new WeakMap<ObservationArchiveDetails, { request: AcquisitionGeometryRequest; product?: ObservationImageProduct; footprint?: { coverage: ObservationCoverage; illumination?: ObservationIllumination } }>();
 
   function locate(record: ArchiveObservation) {
@@ -271,25 +354,36 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
               : pose.reason === 'missing-frame' ? `The body-fixed frame for ${request.target} is missing at this acquisition time.` : pose.message;
           throw new Error(reason, { cause: pose.message });
         }
-        failure ??= geometry.footprintError;
-        const refined = camera && await refinedPointing(request.target, record.id);
-        signal.throwIfAborted();
-        const cameraToTarget = refined ? mat3ToQuat(mat3Mul(quatToMat3(pose.pose.cameraToTarget), quatToMat3(refined))) : pose.pose.cameraToTarget;
-        const pointing = refined ? 'USGS 2019 Enceladus bundle adjustment' : geometry.attitude ? `${geometry.attitude.name} (${geometry.attitude.quality})` : '';
-        const image: ObservationImageProduct | undefined = camera && geometry.footprint?.intersects && details.calibratedUrl ? {
+        let refined: Awaited<ReturnType<typeof refinedGeometry>>;
+        let refinedFailure: string | undefined;
+        if (camera && !saturn(record)) {
+          try {
+            refined = await refinedGeometry(request, { id: found.camera.id, radii: found.radii, camera }, signal);
+          } catch (error) {
+            signal.throwIfAborted();
+            refinedFailure = error instanceof Error ? error.message : String(error);
+          }
+        }
+        // Coverage, Locate and the drawn pose all follow the selected pointing.
+        const footprint = refined ? refined.geometry.footprint : geometry.footprint;
+        failure ??= refined ? refined.geometry.footprintError : geometry.footprintError;
+        const cameraToTarget = refined ? reaimRefinedPointing(refined.pose, pose.pose.positionKm, found.radii) : pose.pose.cameraToTarget;
+        const pointing = refined ? `${refined.source.name} (${refined.ck.name})`
+          : geometry.attitude ? `${geometry.attitude.name} (${geometry.attitude.quality})` : '';
+        const image: ObservationImageProduct | undefined = camera && footprint?.intersects && details.calibratedUrl ? {
           url: details.calibratedUrl, productId: record.id, provenance: 'observed',
-          camera,
+          camera, registration: registrationNotes(request.target, found.relief, refined?.source.name, refinedFailure),
           acquisition: { source: 'explicit', positionKm: pose.pose.positionKm, cameraToTarget,
             correction: pose.pose.correction, targetEpochEt: pose.pose.targetEpochEt, frame: request.frame,
             derivation: `Acquisition-time scene SPICE, ${request.acquisition.instrumentFrame}, USGS ISS detector orientation, LT+S${sourceRevision ? ` · ${sourceRevision}` : ''}${pointing ? ` · ${pointing}` : ''}` },
         } : undefined;
-        verified.set(result, { request, product: image, footprint: geometry.footprint });
-        if (image) result.registration = registrationNotes(request.target, found.relief, !!refined);
+        verified.set(result, { request, product: image, footprint });
+        if (image) result.registration = image.registration;
         const replay = resident(request) ? 'resident'
           : replayWindow(request.et) && acquisitionGeometry(renderer) ? 'on-demand' : 'none';
-        result.availability = { ...result.availability, surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
+        result.availability = { ...result.availability, surface: image ? 'image' : footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
           projectionReason: saturn(record) ? saturnProjection : !image
-            ? failure ?? (geometry.footprint?.intersects === false ? 'The instrument field of view has no surface intercept.'
+            ? failure ?? (footprint?.intersects === false ? 'The instrument field of view has no surface intercept.'
               : 'Surface intersection could not be determined.') : undefined,
           retryInspection };
       } catch (error) {

@@ -11,7 +11,7 @@
   import type { ArchiveObservation } from '@cosmolabe/interop';
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
   import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveObservationSource, https, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
-  import { loadedObservations, observationControl, observationLocationLabel, observationUtc } from '../lib/observation-control.svelte';
+  import { loadedObservations, observationControl, observationLocationLabel, observationUtc, parseObservationUtc } from '../lib/observation-control.svelte';
   import { observationProjectionControl } from '../lib/observation-projection-control';
   import { surfaceSearchRegion, type ViewPoint } from '../lib/observation-search-region';
   import { flyToBody, getRenderer, inspectObservationPhoto, setTime, vs } from '../lib/viewer-state.svelte';
@@ -158,9 +158,18 @@
       error = 'Put the selected target in view or pick a point on its surface.';
       return;
     }
-    let from = start, to = end;
+    const format = (et: number) => observationUtc(et).replace(' ', 'T').replace(/ UTC$/, '');
+    let from = '', to = '';
+    if (timeMode === 'custom') {
+      const [fromEt, toEt] = [parseObservationUtc(start), parseObservationUtc(end)];
+      if ((start.trim() && fromEt === null) || (end.trim() && toEt === null)) {
+        error = 'Enter UTC times such as 2009-11-21 02:00:00, or leave a bound empty.';
+        return;
+      }
+      from = fromEt === null ? '' : format(fromEt);
+      to = toEt === null ? '' : format(toEt);
+    }
     if (timeMode === 'near' && Number.isFinite(vs.et)) {
-      const format = (et: number) => observationUtc(et).replace(' ', 'T').replace(/ UTC$/, '');
       try { from = format(vs.et - 12 * 3600); to = format(vs.et + 12 * 3600); }
       catch { error = 'The current clock could not be converted to UTC.'; return; }
     }
@@ -333,8 +342,9 @@
       </label>
     {/if}
     {#if timeMode === 'custom'}
-      <label class="ui-helper text-text-secondary">From (UTC)<input class="field" type="datetime-local" step="1" bind:value={start} /></label>
-      <label class="ui-helper text-text-secondary">To (UTC)<input class="field" type="datetime-local" step="1" bind:value={end} /></label>
+      <label class="ui-helper text-text-secondary">From (UTC)<input class="field font-mono" placeholder="2009-11-21 02:00:00" bind:value={start} /></label>
+      <label class="ui-helper text-text-secondary">To (UTC)<input class="field font-mono" placeholder="2009-11-21 03:00:00" bind:value={end} /></label>
+      <p class="col-span-2 ui-helper text-text-secondary">Finds exposures overlapping this range, both ends inclusive. A date alone means 00:00 UTC.</p>
     {/if}
     {#if regionMode === 'point' || regionMode === 'draw'}
       <div class="col-span-2 flex items-center gap-1">

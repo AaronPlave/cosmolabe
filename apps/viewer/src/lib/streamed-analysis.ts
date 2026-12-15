@@ -30,6 +30,20 @@ const MB = 1024 * 1024;
 export interface StreamedScope extends GeometrySearchScope {
   readonly window: KernelWindow;
   readonly attitude: boolean;
+  readonly pool?: AlternatePool;
+}
+
+/**
+ * Another solution's kernels over the scene's baseline: its own temporal
+ * kernels instead of the scene's, and its own kernels of `replacesKinds` in
+ * place of the scene's. Nothing of the scene's temporal set is loaded, so a
+ * gap in the alternative fails instead of falling back to the scene's data.
+ */
+export interface AlternatePool {
+  /** Identity of the source, e.g. its manifest URL. */
+  readonly id: string;
+  readonly replacesKinds: readonly string[];
+  readonly kernels: readonly { name: string; url: string; bytes?: number; sha256?: string }[];
 }
 
 export interface StreamedAnalysisOptions {
@@ -67,15 +81,24 @@ export class StreamedAnalysisPlan {
     return this.kernelsFor(window, attitude).reduce((s, k) => s + (k.residency === 'temporal' ? k.bytes ?? 0 : 0), 0);
   }
 
-  scope(window: KernelWindow, attitude = false): StreamedScope {
+  scope(window: KernelWindow, attitude = false, pool?: AlternatePool): StreamedScope {
+    if (pool) {
+      const names = [...this.poolBaseline(pool).map((k) => k.name), ...pool.kernels.map((k) => k.name)];
+      return { key: `${pool.id}|${kernelSetKey(names)}`, window, attitude, pool };
+    }
     return { key: kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)), window, attitude };
+  }
+
+  private poolBaseline(pool: AlternatePool): ManifestKernel[] {
+    return this.manifest.kernels.filter((k) => k.residency !== 'temporal' && !pool.replacesKinds.includes(k.kind));
   }
 
   /** Canonical worker sources, including the manifest's decoded identity checks. */
   sourcesFor(scope: StreamedScope): KernelSource[] {
-    return this.kernelsFor(scope.window, scope.attitude).map(({ name, url, bytes, sha256 }) => ({
+    const scene = scope.pool ? this.poolBaseline(scope.pool) : this.kernelsFor(scope.window, scope.attitude);
+    return [...scene.map(({ name, url, bytes, sha256 }) => ({
       name, url: new URL(url, this.manifestUrl).href, bytes, sha256,
-    }));
+    })), ...scope.pool?.kernels ?? []];
   }
 
   /**

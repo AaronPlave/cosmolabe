@@ -199,6 +199,17 @@
       ],
       "build": "2026-10-02"
     },
+    "kernels/usgs-enceladus": {
+      "kind": "kernels",
+      "name": "usgs-enceladus",
+      "localDir": "apps/viewer/test-catalogs/kernels/usgs-enceladus",
+      "catalogPrefix": "kernels/usgs-enceladus/",
+      "fetchScripts": [
+        "scripts/fetch-usgs-enceladus-kernels.sh"
+      ],
+      "attribution": "USGS Astrogeology Science Center, Enceladus 2019 control network (ISIS jigsaw) and the Cassini kernels it was solved with. Mirrored unmodified (gzip for binaries); see upstreamUrl per file.",
+      "build": null
+    },
     "kernels/europa-clipper": {
       "kind": "kernels",
       "name": "europa-clipper",

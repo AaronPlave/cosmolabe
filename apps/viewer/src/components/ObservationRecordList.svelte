@@ -4,11 +4,9 @@
   import * as Popover from '$lib/components/ui/popover';
   import type { Snippet } from 'svelte';
   import type { ObservationArchiveProvider } from '../embed-api';
-  import { etFromCalendarString } from '@cosmolabe/core';
-  import { getSpice } from '../lib/loader';
   import { vs } from '../lib/viewer-state.svelte';
   import {
-    loadedObservations, matchesObservation, observationKey, observationUtc, type LoadedObservation,
+    loadedObservations, matchesObservation, observationKey, observationUtc, parseObservationUtc, type LoadedObservation,
   } from '../lib/observation-control.svelte';
 
   interface Props {
@@ -33,23 +31,19 @@
   const rows = $derived(loadedObservations());
   const targets = $derived([...new Set(rows.map(row => row.record.target))].sort());
   const instruments = $derived([...new Set(rows.flatMap(row => row.record.instrument ?? []))].sort());
-  function dayEt(date: string): number {
-    try {
-      return getSpice()?.str2et(`${date}T00:00:00Z`) ?? etFromCalendarString(`${date}T00:00:00Z`);
-    } catch { return etFromCalendarString(`${date}T00:00:00Z`); }
-  }
+  const fromEt = $derived(parseObservationUtc(from));
+  const throughEt = $derived(parseObservationUtc(through));
   const searchRows = $derived(rows.map(row => {
     const r = row.record;
-    return { row, search: [r.label, r.productId, r.target, r.spacecraft, r.instrument, r.campaign, r.source].join(' ').toLowerCase() };
+    return { row, search: [r.label, r.productId, r.target, r.intendedTarget, r.spacecraft, r.instrument, r.campaign, r.source].join(' ').toLowerCase() };
   }));
   const words = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
-  const endDay = $derived(through ? new Date(Date.parse(`${through}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : '');
   const matches = $derived.by(() => {
-    const min = from ? dayEt(from) : -Infinity;
-    const max = endDay ? dayEt(endDay) : Infinity;
+    const min = fromEt ?? -Infinity;
+    const max = throughEt ?? Infinity;
     return searchRows.filter(({ row: { record }, search }) => {
       if ((target && record.target !== target) || (instrument && record.instrument !== instrument) ||
-          record.endEt < min || record.startEt >= max) return false;
+          record.endEt < min || record.startEt > max) return false;
       const missing = words.filter(word => !search.includes(word));
       if (!missing.length) return true;
       if (!missing.every(word => /^[\d:t.-]+z?$/.test(word))) return false;
@@ -93,14 +87,15 @@
             {#each instruments as name (name)}<option value={name}>{name}</option>{/each}
           </select>
         </label>
-        <div class="grid grid-cols-2 gap-1">
-          <label class="ui-helper text-text-secondary">From (UTC)
-            <input type="date" class="obs-input" bind:value={from} oninput={() => page = 0} />
-          </label>
-          <label class="ui-helper text-text-secondary">Through (UTC)
-            <input type="date" class="obs-input" bind:value={through} oninput={() => page = 0} />
-          </label>
-        </div>
+        <label class="ui-helper text-text-secondary">From (UTC)
+          <input class="obs-input font-mono" class:invalid={!!from.trim() && fromEt === null} aria-invalid={!!from.trim() && fromEt === null}
+            placeholder="2009-11-21 02:00:00" bind:value={from} oninput={() => page = 0} />
+        </label>
+        <label class="ui-helper text-text-secondary">Through (UTC)
+          <input class="obs-input font-mono" class:invalid={!!through.trim() && throughEt === null} aria-invalid={!!through.trim() && throughEt === null}
+            placeholder="2009-11-21 03:00:00" bind:value={through} oninput={() => page = 0} />
+        </label>
+        <p class="ui-helper text-text-secondary">Both times inclusive; a date alone means 00:00 UTC. Unreadable times are ignored.</p>
         {#if filtersActive}
           <button class="ui-control self-start underline" onclick={() => { target = ''; instrument = ''; from = ''; through = ''; page = 0; }}>Clear filters</button>
         {/if}
@@ -141,7 +136,7 @@
             </span>
             <span class="label block ui-helper text-text-secondary">
               {#if compact}{row.record.target} · {observationUtc(row.record.acquisitionEt ?? row.record.startEt)}
-              {:else}{dateLabel(row.record.acquisitionEt ?? row.record.startEt)} · {row.record.instrument ?? row.record.target}{/if}
+              {:else}{row.record.target} · {dateLabel(row.record.acquisitionEt ?? row.record.startEt)}{row.record.instrument ? ` · ${row.record.instrument}` : ''}{/if}
             </span>
           </span>
         </button>
@@ -154,6 +149,7 @@
 {#if selectedRow}{@render rowDetails?.(selectedRow)}{/if}
 
 <style>
+  .obs-input.invalid { border-color: var(--color-warning); }
   .obs-input { width: 100%; min-width: 0; color: var(--color-text-primary); background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
   .records { min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .records:not(.compact) { flex: 1 1 0; scrollbar-gutter: stable; }

@@ -1,4 +1,4 @@
-import { bodyFixedToLonLat, observationProjectionId, surfacePointTarget } from '@cosmolabe/core';
+import { bodyFixedToLonLat, etFromCalendarString, observationProjectionId, surfacePointTarget } from '@cosmolabe/core';
 import type { ScriptObservationRecord, ScriptObservationRef, ViewerControl } from '@cosmolabe/control';
 import type { ObservationSelection, TimeInterval } from '@cosmolabe/three';
 import { resolvePluginTracks } from './plugin-tracks';
@@ -39,11 +39,13 @@ export function loadedObservations(): readonly LoadedObservation[] {
         : observation.groups.length > 1 ? `${observation.name} · ${selection.exposure.groupIndex + 1}` : observation.name;
       rows.push({ selections, record: {
         ref, productId, label,
-        target: group.intendedTarget || observation.target,
+        target: observation.target,
+        intendedTarget: group.intendedTarget && group.intendedTarget !== observation.target ? group.intendedTarget : null,
         instrument: observation.instrument ?? selection.sensor ?? null,
         spacecraft: selection.sensor ? getSceneUniverse()?.getBody(selection.sensor)?.parentName ?? null : null,
         campaign: selection.campaign ?? null,
         source: observation.archive ?? null, sourceUrl: observation.sourceUrl ?? null, projectionNote: observation.projectionNote ?? null,
+        registration: group.image?.registration ?? null,
         runtimeSource,
         provenance: group.provenance ?? group.image?.provenance ?? (group.exposureEt !== undefined ? 'observed' : null),
         startEt: interval.startEt, endEt: interval.endEt,
@@ -72,6 +74,16 @@ export function observationUtc(et: number): string {
     if (utc) return `${utc.replace('T', ' ')} UTC`;
   } catch { /* SPICE-free scenes retain the viewer's calendar fallback. */ }
   return etToUtcString(et, true);
+}
+
+/** UTC text (any SPICE str2et form, or ISO without SPICE) to ET; null when empty or unreadable. */
+export function parseObservationUtc(text: string): number | null {
+  const value = text.trim();
+  if (!value) return null;
+  try {
+    const et = getSpice()?.str2et(value) ?? etFromCalendarString(value.replace(/ UTC$/i, ''));
+    return Number.isFinite(et) ? et : null;
+  } catch { return null; }
 }
 
 export function observationKey(ref: ScriptObservationRef): string {

@@ -1149,13 +1149,18 @@ export interface ScriptObservationRecord {
   ref: ScriptObservationRef;
   productId: string | null;
   label: string;
+  /** Body the observation is drawn on. */
   target: string;
+  /** Archive's planned target, when it differs from `target`. */
+  intendedTarget: string | null;
   instrument: string | null;
   spacecraft: string | null;
   campaign: string | null;
   source: string | null;
   sourceUrl: string | null;
   projectionNote: string | null;
+  /** Basis and known limits of the image's registration, when an image is supplied. */
+  registration: readonly string[] | null;
   runtimeSource: string | null;
   provenance: 'observed' | 'planned' | 'simulated' | null;
   startEt: number;
