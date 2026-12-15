@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build Cassini Full Mission displacement PNGs from the pinned elevation GeoTIFFs.
 
-Usage: python3 scripts/build-cassini-moon-relief.py ENCELADUS.tif RHEA.tif
+Usage: python3 scripts/build-cassini-moon-relief.py ENCELADUS.tif RHEA.tif [ENCELADUS_SPC.bds]
 Requires NumPy, Pillow and SciPy. Source links and datum are in the texture inventory.
+With the SSD SPC DSK (and SpiceyPy), also re-measures the Enceladus frame tie.
 """
 
 from hashlib import sha256
@@ -11,10 +12,17 @@ import sys
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import gaussian_filter, map_coordinates
+
+# The scene orients Enceladus with the SSD 2025 PCK. The Schenk and McKinnon
+# grid uses IAU 2009 longitudes, 0.33-0.87 degrees from SSD over the mission.
+# High-pass correlation of that grid with the SSD SPC shape, which shares the
+# SSD frame, gives a fixed tie: Schenk longitude = SSD longitude + 0.72 degrees.
+# Regional estimates span 0.46-0.86 degrees. No image or pointing enters it.
+ENCELADUS_TIE_DEG = 0.72
 
 
-def build(source, output, digest, axes, origin, spacing, map_radius, bias, scale, absolute_radius):
+def build(source, output, digest, axes, origin, spacing, map_radius, bias, scale, absolute_radius, tie_deg=0.0):
     if sha256(source.read_bytes()).hexdigest() != digest:
         raise ValueError(f"{source} differs from the archived input")
     grid = np.asarray(Image.open(source))
@@ -29,6 +37,7 @@ def build(source, output, digest, axes, origin, spacing, map_radius, bias, scale
     radius = np.linalg.norm(ellipsoid, axis=0)
     lon = np.arctan2(ellipsoid[1], ellipsoid[0])
     lat = np.arctan2(ellipsoid[2], np.hypot(ellipsoid[0], ellipsoid[1]))
+    lon = lon + np.deg2rad(tie_deg)
     # The source rasters are centred at 180° east. The origin in the TIFF is
     # the outside pixel corner, while interpolation uses pixel centres.
     x = ((lon % (2 * np.pi) - np.pi) * map_radius - origin[0]) / spacing - 0.5
@@ -47,13 +56,49 @@ def build(source, output, digest, axes, origin, spacing, map_radius, bias, scale
     print(f"{output.name}: {local_km.min():.3f} to {local_km.max():.3f} km before encoding")
 
 
+def measure_enceladus_tie(dem_path, dsk_path):
+    """Longitude shift that best aligns the SPC and Schenk relief at 0.25 degrees."""
+    import spiceypy as sp
+    from scipy.interpolate import griddata
+    handle = sp.dasopr(str(dsk_path))
+    dla = sp.dlabfs(handle)
+    vertices = np.array(sp.dskv02(handle, dla, 1, sp.dskz02(handle, dla)[0]))
+    sp.dascls(handle)
+    axes = np.array([256.2, 251.4, 248.6])
+    r = np.linalg.norm(vertices, axis=1)
+    lat, lon = np.degrees(np.arcsin(vertices[:, 2] / r)), np.degrees(np.arctan2(vertices[:, 1], vertices[:, 0]))
+    height = r - 1 / np.linalg.norm(vertices / r[:, None] / axes, axis=1)
+    grid_lon, grid_lat = np.meshgrid(np.arange(-180, 180, .25) + .125, np.arange(-70, 70, .25) + .125)
+    spc = griddata(np.r_[np.c_[lon, lat], np.c_[lon + 360, lat], np.c_[lon - 360, lat]], np.tile(height, 3),
+                   (grid_lon, grid_lat), method='linear')
+    dem = np.asarray(Image.open(dem_path)).astype(float)
+    valid = dem > -100
+    weight = gaussian_filter(valid.astype(float), 5)
+    smooth = gaussian_filter(np.where(valid, dem, 0), 5) / np.maximum(weight, 1e-6)
+    high = lambda a: a - gaussian_filter(a, 8, mode='wrap')
+    a = high(spc)
+    scores = []
+    for tie in np.arange(0, 1.5, .02):
+        x = ((grid_lon + tie) % 360 - 180) * np.pi / 180 * 256200 / 200 + 805000 / 200 - .5
+        y = (402600 - np.radians(grid_lat) * 256200) / 200 - .5
+        b = high(map_coordinates(smooth, [y, x], order=1, mode='nearest'))
+        keep = np.isfinite(a) & (map_coordinates(weight, [y, x], order=1) > .9)
+        scores.append((np.corrcoef(a[keep], b[keep])[0, 1], tie))
+    return max(scores)[1]
+
+
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__)
+    if len(sys.argv) == 4:
+        tie = measure_enceladus_tie(Path(sys.argv[1]), Path(sys.argv[3]))
+        print(f"Measured Enceladus tie {tie:.2f} degrees")
+        if abs(tie - ENCELADUS_TIE_DEG) > .05:
+            raise SystemExit('The measured tie differs from ENCELADUS_TIE_DEG')
     textures = Path(__file__).resolve().parents[1] / 'apps/viewer/test-catalogs/textures'
     build(Path(sys.argv[1]), textures / 'cassini-enceladus-relief.png',
           '7c08c46238cde6528c9143f0c667d42cd3bc6ac60c572595a7e6cad2d6775f91',
-          (256.2, 251.4, 248.6), (-805000, 402600), 200, 256200, -3, 6, False)
+          (256.2, 251.4, 248.6), (-805000, 402600), 200, 256200, -3, 6, False, ENCELADUS_TIE_DEG)
     build(Path(sys.argv[2]), textures / 'cassini-rhea-relief.png',
           'a4d49eb12bfe5c0d97513d3d4692c78c7b5dd7179f8c2097203a37a4834bb51d',
           (765.0, 763.1, 762.4), (-2398605.9910158, 1199302.9955079), 2153.874190046, 763500, -9, 17, True)

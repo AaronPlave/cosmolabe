@@ -81,13 +81,18 @@ coarser detail than the input grids. The full-mission SPICE frames remain
 - **Enceladus.** Schenk and McKinnon (2024), Cassini stereo and photogrammetric
   elevations on the Thomas et al. (2016) ellipsoid, 256.2 × 251.4 × 248.6 km.
   The published post spacing is about 400 m and stated vertical precision is
-  25–100 m. Gaps fall back to the reference ellipsoid. [USGS product and label](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-dem-200m-schenk) · [Source GeoTIFF](https://asc-astropedia.s3.us-west-2.amazonaws.com/Enceladus/Cassini/Enceladus_Cassini_DEM_global_200m_schenk2024.tif)
+  25–100 m. Gaps fall back to the reference ellipsoid. The grid uses IAU 2009
+  longitudes. The scene orients Enceladus with the SSD 2025 PCK, so the build
+  samples Schenk longitude = SSD longitude + 0.72°. That tie is measured
+  against the SSD SPC DSK ([validation](../../../../docs/validation/cassini-close-flyby-registration.md#frames)). [USGS product and label](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-dem-200m-schenk) · [Source GeoTIFF](https://asc-astropedia.s3.us-west-2.amazonaws.com/Enceladus/Cassini/Enceladus_Cassini_DEM_global_200m_schenk2024.tif)
 - **Rhea.** Weirich et al. (2025), SPC global radius grid `rhea_radius_g.tif`
   in metres from the body centre. The source map grid is about 2.15 km.
   Subtract the PCK figure along each surface ray to encode the displacement.
   [PDS bundle and assessment](https://doi.org/10.26033/tqxb-q714) · [Source GeoTIFF](https://sbnarchive.psi.edu/pds4/cassini/satellite-rhea.cassini.shape-models-maps/data/rhea_radius_g.tif)
 
-The Iapetus full-mission globe uses the NAIF PCK reference ellipsoid.
+The Iapetus full-mission globe uses the NAIF PCK reference ellipsoid, which main
+already resolved from the kernel. No measured Iapetus topography is public, so
+the equatorial ridge is unmodelled.
 
 ### Provenance gap
 

@@ -1,7 +1,9 @@
 /** Capture live OPUS close-flyby drapes from the same camera pose.
  * CL_VIEWER_URL points at Vite. CL_CASSINI_KERNEL_DIR can supply the published
  * cassini-v2 directory for an origin without hosted kernel CORS.
- * Use --baseline to restore main's geometry and detector for the NAC comparisons.
+ * CL_CAPTURE_LABEL names the build in the output files. Pass --nac-full for the
+ * pairs that a checkout before calibrated WAC and SUM2 support can draw, and run
+ * the same script against that checkout for the before views.
  */
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -12,14 +14,16 @@ import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 const viewer = new URL(process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5173/');
 const archive = 'https://data.aaronplave.com/streamed-kernels/cassini-mission/cassini-v2/';
 const output = process.env.CL_CAPTURE_DIR ?? '/tmp/cassini-iss-registration';
-const baseline = process.argv.includes('--baseline');
+const label = process.env.CL_CAPTURE_LABEL ?? 'new';
+const nacFull = process.argv.includes('--nac-full');
 const pairs = [
   ['Iapetus', 'n1568126415', 'n1568126318'],
   ['Iapetus', 'n1568127025', 'n1568126885'],
   ['Iapetus', 'n1568126188'],
   ['Enceladus', 'n1637463028', 'n1637462964'],
+  ['Enceladus', 'n1637462964', 'n1637462909'],
   ['Rhea', 'n1646247309', 'n1646247422'],
-  ...baseline ? [] : [['Rhea', 'n1673415704', 'w1673415704'], ['Rhea', 'n1673415674'], ['Iapetus', 'w1568126041']],
+  ...nacFull ? [] : [['Rhea', 'n1673415704', 'w1673415704'], ['Rhea', 'n1673415674'], ['Iapetus', 'w1568126041']],
 ];
 
 await mkdir(output, { recursive: true });
@@ -39,21 +43,11 @@ try {
     const response = await route.fetch();
     const catalog = await response.json();
     catalog.kernelStreaming.manifest = archive + 'coverage.json';
-    if (baseline) {
-      const radii = { Iapetus: [718, 718, 718], Enceladus: [256.3, 247.3, 244.6], Rhea: [764, 764, 764] };
-      for (const system of catalog.items) for (const body of system.items ?? []) {
-        if (!radii[body.name]) continue;
-        body.geometry.radii = radii[body.name];
-        delete body.geometry.displacementMap;
-        delete body.geometry.displacementBias;
-        delete body.geometry.displacementScale;
-      }
-    }
     await route.fulfill({ response, json: catalog });
   });
   const url = new URL(viewer);
   url.search = 'catalog=test-catalogs/cassini-mission&test=1';
-  await page.goto(url);
+  await page.goto(url.href);
   await page.waitForFunction(() => window.cosmo?.getScene()?.ready && window.__cosmolabe?.assetsReady, null, { timeout: 150_000 });
   const initialClock = await page.evaluate(() => {
     window.cosmo.setPlaying(false);
@@ -75,7 +69,7 @@ try {
     await rows.getByRole('button', { name: new RegExp(id) }).click({ timeout: 60_000 });
     await details.getByRole('button', { name: 'Show on surface', exact: true }).click({ timeout: 60_000 });
     const reference = 'co-iss-' + first;
-    const receipt = await page.evaluate(async ({ id, reference, baseline }) => {
+    const receipt = await page.evaluate(async ({ id, reference }) => {
       const { renderer, cosmo } = window;
       const layer = renderer.observationProjections;
       const status = () => cosmo.listObservationProjections().find(item => item.productId === id);
@@ -88,12 +82,6 @@ try {
       window.registrationViews ??= new Map();
       window.registrationViews.set(id, projection);
       const view = window.registrationViews.get(reference);
-      if (baseline) {
-        renderer.projectObservationImage({
-          observation: projection.observation, recordId: projection.recordId, display: null,
-          camera: { ...projection.camera, radialK1: undefined, focalLengthPx: [2003.44 / 0.012, 2003.44 / 0.012] },
-        });
-      }
       const body = renderer.getBodyMesh(view.pose.target);
       const Vector = renderer.camera.position.constructor;
       const rotation = body.bodyToWorldQuaternion(body.mesh.quaternion.clone());
@@ -115,12 +103,12 @@ try {
       await nextFrame();
       await nextFrame();
       return { drawn, surface, bare: window.__cosmolabe.capture(), clock: cosmo.getTime(), camera: projection.camera };
-    }, { id, reference, baseline });
+    }, { id, reference });
     assert.equal(receipt.clock, initialClock, id);
     assert.equal(receipt.drawn?.display, 'drawn', id);
     assert.equal(receipt.drawn.occlusion, 'depth-map', id);
     for (const image of ['surface', 'bare']) {
-      await writeFile(join(output, `${id}-${baseline ? 'old' : 'new'}-${image}.png`),
+      await writeFile(join(output, `${id}-${label}-${image}.png`),
         Buffer.from(receipt[image].split(',')[1], 'base64'));
     }
     console.log(id, receipt.drawn.frame, receipt.camera.calibration.source);
