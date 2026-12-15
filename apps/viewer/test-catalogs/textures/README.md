@@ -27,11 +27,10 @@ was a 1.1 MiB download and 230 MiB on the GPU).
 | `dione-1k.jpg` | 1024×512 | JPG | 0.2 | 3 | `dione.dds` at its 1024×512 mip (#94) | home-screen hero (`src/lib/hero.ts`) |
 | `dione.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/dione.dds` | base/saturn-major-moons, cassini-soi |
 | `earth-5k.jpg` | 5400×2700 | JPG | 2.2 | 74 | **NASA Blue Marble NG** July 2004 topo-bathy, NASA's own 5400 release, see [below](#earth-5kjpg) | base/earth-system, solar-system, iss, lro-moon, moonfall-shackleton, atmosphere-earth-* |
-| `enceladus-relief-iau.png` | 1024×512 | PNG (8-bit grey) | 0.3 | 5 | **Schenk and McKinnon (2024) DEM**, IAU longitudes, see [below](#saturnian-moon-surfaces) | base/saturn-major-moons, cassini-soi |
-| `enceladus-schenk-iau.jpg` | 4096×2048 | JPG (grey) | 2.1 | 43 | **Schenk and McKinnon (2024) 100 m mosaic**, IAU longitudes, see [below](#saturnian-moon-surfaces) | base/saturn-major-moons, cassini-soi |
-| `enceladus-schenk-ssd.jpg` | 4096×2048 | JPG (grey) | 2.1 | 43 | The same mosaic on the SSD SPC shape model's frame, see [below](#saturnian-moon-surfaces) | cassini-mission |
+| `enceladus-schenk-ssd.jpg` | 4096×2048 | JPG (grey) | 2.1 | 43 | **Schenk and McKinnon (2024) 100 m mosaic** on the SSD SPC shape model's frame, see [below](#saturnian-moon-surfaces) | base/saturn-major-moons, cassini-soi, cassini-mission |
 | `europa.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/europa.dds` | base/jupiter-galilean, europa-clipper |
 | `ganymede.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/ganymede.dds` | base/jupiter-galilean, europa-clipper |
+| `hyperion-itzimcool.jpg` | 2048×1024 | JPG | 0.2 | 11 | ItzImcool (CC BY 4.0) artist map from Cassini images, CelestiaContent, carried onto the Thomas plates; **approximate**, see [below](#saturnian-moon-surfaces) | base/saturn-major-moons, cassini-soi, cassini-mission |
 | `iapetus.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/iapetus.dds` | base/saturn-major-moons, cassini-soi |
 | `io.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/io.dds` | base/jupiter-galilean, europa-clipper |
 | `jupiter.jpg` | 4096×2048 | JPG | 0.9 | 43 | **Cassini PIA07782** lossless original, see [below](#jupiterjpg) | base/jupiter, europa-clipper, solar-system |
@@ -48,9 +47,7 @@ was a 1.1 MiB download and 230 MiB on the GPU).
 | `neptune.jpg` | 1024×512 | JPG | 0.01 | 3 | Cosmographia `data/textures/neptune.jpg` | base/neptune-system, voyagers |
 | `oberon.dds` | 2048×1024 | DXT1 + 12 mips | 1.3 | 1 | Cosmographia `data/textures/oberon.dds`, rotated 180° ([Orientation](#orientation)) | base/uranus-system |
 | `pluto.jpg` | 4096×2048 | JPG | 1.4 | 43 | **USGS New Horizons global mosaic** + **PDS MVIC colour**, see [below](#plutojpg) | base/pluto-system |
-| `rhea.dds` | 4096×2048 | DXT1 + 13 mips | 5.3 | 5 | Cosmographia `data/textures/rhea.dds` | base/saturn-major-moons, cassini-soi |
-| `rhea-relief.png` | 1024×512 | PNG (8-bit grey) | 0.2 | 5 | **Weirich et al. (2025) SPC radius grid**, see [below](#saturnian-moon-surfaces) | base/saturn-major-moons, cassini-soi |
-| `rhea-spc-albedo.jpg` | 2048×1024 | JPG (grey) | 0.4 | 11 | **Weirich et al. (2025) SPC albedo grid**, see [below](#saturnian-moon-surfaces) | cassini-mission |
+| `rhea-spc-albedo.jpg` | 2048×1024 | JPG (grey) | 0.4 | 11 | **Weirich et al. (2025) SPC albedo grid**, see [below](#saturnian-moon-surfaces) | base/saturn-major-moons, cassini-soi, cassini-mission |
 | `saturn-rings.png` | 4096×2 | PNG (RGBA) | 0.007 | 0.04 | **Cassini PIA11142** colour, **Cassini RSS** optical depth, see [below](#saturn-ringspng) | base/saturn, cassini-soi, oem-ingest, atmosphere-saturn-shadow, home-screen hero |
 | `saturn.jpg` | 1024×512 | JPG | 0.03 | 3 | Cosmographia `data/textures/saturn.jpg` | base/saturn, solar-system, cassini-soi, oem-ingest, atmosphere-saturn-shadow |
 | `sun.jpg` | 512×256 | JPG | 0.1 | 1 | Cosmographia `data/textures/sun.jpg` | base/sun, solar-system |
@@ -79,53 +76,60 @@ checks their hashes and rebuilds these maps with
 `scripts/build-saturn-moon-textures.py`. Every map samples planetocentric,
 east-positive coordinates.
 
-The full-mission catalog draws Enceladus and Rhea as SPICE shape models
-(DSKs) with streamed refinement, and drapes a basemap on them. The base and
-SOI catalogs keep displaced globes in IAU frames. Each catalog's maps use the
-frame its rotation comes from:
+Every catalog that draws Enceladus, Rhea or Hyperion (base, built-in, SOI and
+full mission) uses one definition: the SPICE shape model (DSK), loaded only
+up close, streamed refinement for Enceladus and Rhea, and one base map.
+`packages/core/src/__tests__/shared-moon-surfaces.test.ts` keeps them equal.
 
-- **Enceladus, full mission.** The archive's SSD 2025 PCK and SSD SPC DSK
-  (`cas_enceladus_ssd_spc_0128icq_v2.bds`, the one every annual Cassini
-  meta-kernel loads). `enceladus-schenk-ssd.jpg` samples Schenk longitude =
-  SSD longitude + 0.72°. That tie is measured against the DSK
-  ([validation](../../../../docs/validation/cassini-close-flyby-registration.md#frames)),
-  and the build re-measures it when given the DSK.
-- **Enceladus, base and SOI.** pck00011 (IAU), the Schenk products' own
-  longitudes, so `enceladus-relief-iau.png` and `enceladus-schenk-iau.jpg`
-  apply no tie.
+- **Enceladus.** The SSD SPC DSK (`cas_enceladus_ssd_spc_0128icq_v2.bds`, the
+  one every annual Cassini meta-kernel loads) is in `IAU_ENCELADUS` as the SSD
+  PCK `enceladus_ssd_250728_v2.tpc` orients it. Every catalog loads that PCK
+  after pck00010 or pck00011, as its comments require; it differs from
+  pck00011 by 0.14–0.83° depending on the date. `enceladus-schenk-ssd.jpg`
+  samples Schenk longitude = SSD longitude + 0.72°, a fixed body-fixed tie
+  measured against the DSK
+  ([validation](../../../../docs/validation/cassini-close-flyby-registration.md#frames));
+  the build re-measures it when given the DSK.
 - **Rhea.** Weirich et al. (2025) built their SPC model with the IAU Rhea
   rotation, which pck00010 and pck00011 share, so no catalog applies a tie.
+- **Hyperion.** No PCK gives a Hyperion rotation, so the shape is not turned.
 
 Sources:
 
 - **Enceladus.** Schenk and McKinnon (2024), Cassini stereo and photogrammetric
   elevations on the Thomas et al. (2016) ellipsoid, 256.2 × 251.4 × 248.6 km.
   The published post spacing is about 400 m and stated vertical precision is
-  25–100 m. Gaps fall back to the reference ellipsoid. The relief PNG encodes
-  24 m steps. The 100 m controlled mosaic shares the DEM's control; the JPGs
-  area-average it to about 390 m per equatorial texel, contrast-stretched to
+  25–100 m. The build uses the DEM only to re-measure the tie. The 100 m
+  controlled mosaic shares the DEM's control; the JPG area-averages it to about 390 m per equatorial texel, contrast-stretched to
   8 bits, with the data-free pole rows filled with the mean.
   [DEM product](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-dem-200m-schenk) · [DEM GeoTIFF](https://asc-astropedia.s3.us-west-2.amazonaws.com/Enceladus/Cassini/Enceladus_Cassini_DEM_global_200m_schenk2024.tif) · [Mosaic product](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-mosaic-100m-schenk) · [Mosaic GeoTIFF](https://asc-astropedia.s3.us-west-2.amazonaws.com/Enceladus/Cassini/Enceladus_Cassini_mosaic_global_100m_schenk2024.tif)
-- **Rhea.** Weirich et al. (2025), SPC global radius grid `rhea_radius_g.tif`
-  in metres from the body centre, and the matching albedo grid
-  `rhea_albedo_g.tif`. The source map grid is about 2.15 km. The relief PNG
-  subtracts the PCK figure along each surface ray and encodes 67 m steps. The
+- **Rhea.** Weirich et al. (2025), the SPC albedo grid `rhea_albedo_g.tif`
+  matching their shape models. The source map grid is about 2.15 km. The
   albedo JPG is resampled to 2048 × 1024 without smoothing.
   [PDS bundle and assessment](https://doi.org/10.26033/tqxb-q714) · [Radius GeoTIFF](https://sbnarchive.psi.edu/pds4/cassini/satellite-rhea.cassini.shape-models-maps/data/rhea_radius_g.tif) · [Albedo GeoTIFF](https://sbnarchive.psi.edu/pds4/cassini/satellite-rhea.cassini.shape-models-maps/data/rhea_albedo_g.tif)
-- **Hyperion.** Untextured. Every catalog draws the Thomas (2018) PDS shape
-  model as a DSK. No controlled Cassini Hyperion mosaic is public, and no PCK
-  gives a Hyperion rotation, so the shape is not turned.
+- **Hyperion.** An approximate artist map, not a controlled mosaic. ItzImcool
+  painted it from Cassini images (NASA/JPL-Caltech/SSI) on the Thomas (2018)
+  plates; CelestiaContent publishes it under CC BY 4.0
+  (`textures/medres/hyperion.jpg.license`) with the plates under CC0, at the
+  pinned commit 85134337. The build checks that the cmod's vertices are the
+  Thomas vertices (within 17 mm) and carries each texel through the matching
+  plate's texture coordinates, so the map lands where it was painted. Its
+  features are not registered to the shape: high-passed brightness and local
+  relief correlate at r ≈ 0.00 at every scale and longitude shift tried, in
+  this map and in the cmod's own texture space, though the two large basins
+  sit roughly where the shape has them. The viewer labels the layer
+  "Approximate artist map". The controlled 50 m mosaic of Zubarev and
+  Nadezhdina (2025) is unreleased; when it is, it replaces this (#466).
 
-The displacement globes resolve coarser detail than the input grids. The
-Iapetus full-mission globe uses the NAIF PCK reference ellipsoid. No measured
+The Iapetus full-mission globe uses the NAIF PCK reference ellipsoid. No measured
 Iapetus topography is public, so the equatorial ridge is unmodelled.
 
 ### Provenance gap
 
 `scripts/fetch-cosmographia-data.sh` declines to vendor Cosmographia data
 because that repository has no license, which makes redistributing it from
-this Apache-2.0 repo "a rights question we have no answer to". 28 of the
-committed maps (19 here, 9 under `../models/`) are exactly such copies (or,
+this Apache-2.0 repo "a rights question we have no answer to". 27 of the
+committed maps (18 here, 9 under `../models/`) are exactly such copies (or,
 for six of them, lossless 180° rotations of one). The
 underlying imagery is mostly NASA/JPL mission data, but the derived maps
 themselves carry no stated terms. Resolving that is the owner's call: obtain

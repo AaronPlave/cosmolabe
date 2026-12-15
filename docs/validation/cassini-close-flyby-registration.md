@@ -128,22 +128,27 @@ On Enceladus, the 1024 × 512 8-bit texture is the larger term. A dense mesh wit
 
 ### Shape models (#456)
 
-The full-mission catalog now draws Enceladus and Rhea as shape models rather than displaced globes, so the drape lands on the plates the source published:
+Every Saturn catalog (ordinary Solar System, built-in, SOI and full mission) draws Enceladus and Rhea from one definition: the SPICE shape model, loaded up close, streamed refinement, and one base map. The drape lands on the plates the source published.
 
-- **Enceladus.** The annual meta-kernels' SSD SPC DSK, `cas_enceladus_ssd_spc_0128icq_v2.bds` (about 500 m), carries physical queries. The same model's 1024 ICQ (`…_1024icq_v2.bds`) is streamed as refinement tiles quantized to 8 m, and the Schenk mosaic is streamed on them at 100 m.
-- **Rhea.** A DSK written from the Weirich and Gaskell (2025) `rhea_128` plates (8.6 km) carries physical queries, with `rhea_512` (2.15 km) streamed as refinement tiles quantized to 25 m.
+- **Enceladus.** The annual meta-kernels' SSD SPC DSK, `cas_enceladus_ssd_spc_0128icq_v2.bds` (about 500 m), carries SPICE queries. The same model's 1024 ICQ (`…_1024icq_v2.bds`) is streamed as refinement tiles quantized to 8 m, and the Schenk mosaic is streamed on them at 100 m. Both are in `IAU_ENCELADUS` as `enceladus_ssd_250728_v2.tpc` orients it. Every catalog loads that PCK after its generic PCK; it differs from pck00011 by 0.56° (2005-03), 0.83° (2008-10), 0.77° (2010-11), 0.51° (2015-10) and 0.14° (2026-12), so the base catalogs no longer orient Enceladus differently from the mission.
+- **Rhea.** A DSK written from the Weirich and Gaskell (2025) `rhea_128` plates (8.6 km) carries SPICE queries, with `rhea_512` (2.15 km) streamed as refinement tiles quantized to 25 m, in `IAU_RHEA`. No vertex is moved.
 
-Both use their source's frame, `IAU_ENCELADUS` with the SSD PCK and `IAU_RHEA`. The Rhea DSK agrees with the PDS radius grid to a median −0.05 km, with 90% within 1 km. No vertex is moved.
+Radial differences along 40,000 random directions (`dskx02`, outermost plate):
 
-Recaptured in Chrome from the same poses, against main's relief globes:
+| Comparison | Median | 50% within | 90% within | 99% within | Max |
+| --- | --: | --: | --: | --: | --: |
+| Enceladus SPICE DSK (0128) − drawn (1024) | −3 m | 19 m | 61 m | 143 m | 316 m |
+| Rhea SPICE DSK (128) − drawn (512) | −25 m | 214 m | 545 m | 900 m | 1.55 km |
+| Rhea drawn (512) − PDS radius grid | −5 m | 232 m | 768 m | 1.62 km | 3.39 km |
 
-- **Enceladus 2009 drapes.** They land where they did against the basemap, and on the streamed mosaic at close range.
-- **Rhea 2010 drapes.** They agree with the albedo basemap. One thin dark sliver appears inside `n1646247309` near the fracture. It is not in the image or the bare render, and is probably an occlusion artifact of the streamed cut.
-- **Grazing Rhea 2011.** `n1673415704` and `w1673415704` drew no pixels on the relief globe. On the shape model they draw a diagonal band, 3% and 5% of the capture. The rest stays hidden behind or below the 2.15 km surface, so this case remains shape-limited.
+The streamed pages add at most √3 × (half a lattice step + Float32 rounding): 7 m on Enceladus and 22 m on Rhea. That is the bound canonical queries report, and the one coordinate navigation and the probe use. SPICE footprints and limb tests use the coarser kernel; they agree with what is drawn only to the first two rows, never at the finer scale.
 
-With streamed refinement the projection reports `resident-geometry` occlusion instead of `depth-map`.
+**Footprints.** The `cassini-v3` streamed archive carries both DSKs as baseline kernels (7 MB gzip), and Cassini ISS archive footprints and catalog observations use `DSK/UNPRIORITIZED` on them. No catalog overrides it to `ELLIPSOID` any more. The Enceladus and Rhea frames above all draw with DSK footprints. The two grazing Rhea 2011 frames still draw only a diagonal band: most of the field of view misses or is hidden by the shape.
 
-Instrument footprints keep `ELLIPSOID` (`geometry.surfaceMethod`). The streamed Cassini kernel archive does not furnish the DSK, so `DSK/UNPRIORITIZED` would fail there.
+**Rhea `n1646247309`.** A thin dark wedge, about 0.5% of the drape, appears inside the image near the fracture. It is not in the image or the bare render. It comes from the occlusion test against the resident streamed cut and does not move the registration, so it stays a bounded limitation.
+
+**Lazy loading.** Measured in Chrome, ordinary Solar System: at start the only Saturn-moon request is the 8 KB SSD PCK. A distant Saturn view adds none (60 fps). Flying to Enceladus fetches the DSK (3.1 MB), the base map (2.1 MB), the tileset (0.6 MB) and then the tiles and mosaic in view (10 MB and 2.3 MB at 7 km). Rhea fetches 3.7 MB, 0.45 MB and 17 MB. Hyperion fetches 0.6 MB and 0.2 MB. Frame rate stayed at 60 fps close and distant. A cold coordinate target landed on the drawn product within its bound: Enceladus (−80°, 150°) at 248.1054 km against 248.1063 km for the source, and Rhea (10°, 20°) at 764.624 km against 764.629 km. The full-mission catalog also loads the two DSKs as baseline SPICE kernels, so drawing them fetches the same bytes a second time from the shape-kernel prefix.
+
 
 ## Accuracy target
 

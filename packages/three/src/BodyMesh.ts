@@ -351,8 +351,10 @@ export class BodyMesh extends THREE.Object3D {
     signal.throwIfAborted();
     const ray = this.dskRadialRay(direction);
     if (!ray) return null;
-    const options = { maxMeshErrorKm: 0.001 };
-    return source === 'native' ? this.intersectDskRay(ray, options) : this.requestDskIntersections(ray, options, signal);
+    // The canonical product answers to its own quantization bound (8 m for Enceladus,
+    // 25 m for Rhea), which the result reports; a tighter request would always fail.
+    if (source === 'native') return this.intersectDskRay(ray, { maxMeshErrorKm: 0.001 });
+    return this.requestDskIntersections(ray, { maxMeshErrorKm: Math.max(0.001, this.dskQuery?.deviationKm ?? 0) }, signal);
   }
   get hasShadowReceiving(): boolean { return this.shadowEnabled; }
   /** True when `displayRadius` reflects real geometry rather than a classification fallback. */

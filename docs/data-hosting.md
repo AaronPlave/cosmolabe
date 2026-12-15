@@ -369,7 +369,10 @@ meta-kernels as described in [Cassini archive SPK validation](validation/cassini
 Reuse the NAIF and prepared caches. Allow space for the original archive
 and the complete staged compressed product. The prepared product stays
 outside the Pages artifact and git.
-Set `cassini_build` to a new immutable build ID before publishing.
+Set `cassini_build` to a new immutable build ID before publishing. The shape step adds the Enceladus and Rhea DSKs (from
+`kernels/saturn-moon-shapes`, byte for byte) as baseline kernels after the
+frame kernels, in the development manifests too; `cassini-v3` is the first
+build with them.
 
 ```sh
 node scripts/prepare-cassini-mission-kernels.mjs --fetch \
@@ -377,6 +380,8 @@ node scripts/prepare-cassini-mission-kernels.mjs --fetch \
   --publication-dir apps/viewer/.naif-publication/cassini-mission
 node_modules/.bin/jiti scripts/check-prepared-ck-chunks.ts \
   --manifest apps/viewer/.naif-publication/cassini-mission/coverage.json
+node scripts/add-cassini-shape-kernels.mjs \
+  --publication-dir apps/viewer/.naif-publication/cassini-mission
 node scripts/publish-data.mjs streamed-kernels/cassini-mission \
   --build "$cassini_build" --concurrency 4 --no-pin
 ```

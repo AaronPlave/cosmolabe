@@ -298,7 +298,7 @@ export function onShapeModel(target: SurfaceNavigationTarget, positionKm: Vec3 |
   if (!positionKm) return { ...target, notes: [...target.notes, SHAPE_PENDING_NOTE] };
   return {
     ...target, positionKm, referencePositionKm: target.referencePositionKm ?? target.positionKm, ...latitudes(positionKm, target.up),
-    height: { from: 'shape-model', km: null, sourceId },
+    height: { from: 'shape-model', km: null, sourceId }, notes: target.notes.filter((n) => n !== SHAPE_PENDING_NOTE),
   };
 }
 

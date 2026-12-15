@@ -1,4 +1,4 @@
-import { archiveTimeToEt, mat3Mul, mat3ToQuat, mat3Vec, quatToMat3, type ObservationImageProduct, type ObservationCoverage, type ObservationIllumination } from '@cosmolabe/core';
+import { archiveTimeToEt, resolveSurfaceMethod, mat3Mul, mat3ToQuat, mat3Vec, quatToMat3, type ObservationImageProduct, type ObservationCoverage, type ObservationIllumination } from '@cosmolabe/core';
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
@@ -207,7 +207,8 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
     const start = toEt(record.startTime);
     const stop = record.stopTime ? toEt(record.stopTime) : start;
     const et = (start + stop) / 2;
-    const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et, attitudeStructureId: -82000, sensor: camera.sensor };
+    const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et, attitudeStructureId: -82000, sensor: camera.sensor,
+      surfaceMethod: resolveSurfaceMethod({}, body.body.geometryData) };
     const geometry = body.body.geometryData;
     const surface: RegistrationSurface = body.body.geometryType === 'Dsk'
       ? { kind: 'shape', source: (geometry?.refinement as { sourceVersion?: string } | undefined)?.sourceVersion }

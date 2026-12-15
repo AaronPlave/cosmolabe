@@ -29,7 +29,8 @@
  *   - py_as_flown CKs (4.4 GB of predicted attitude) and instrument
  *     articulation CKs (CAPS, LEMMS, CDA, SKR). Only spacecraft-bus
  *     reconstructions remain (ra, rb, rc, ra_hf, pd, pa_gapfill).
- *   - the DSK.
+ *   - the DSK, which scripts/add-cassini-shape-kernels.mjs adds (with Rhea's)
+ *     after the preparer.
  *
  * Usage: node scripts/build-cassini-mission-manifest.mjs [--out path]
  */

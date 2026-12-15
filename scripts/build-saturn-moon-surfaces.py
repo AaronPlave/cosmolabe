@@ -6,8 +6,10 @@ Usage: python3 scripts/build-saturn-moon-surfaces.py CACHE [--skip-refinement]
 CACHE holds the pinned sources below (scripts/fetch-saturn-moon-surfaces.sh downloads them).
 Requires NumPy, SciPy, Pillow and SpiceyPy. Outputs:
 
-  kernels/saturn-moon-shapes/   the annual-meta-kernel Enceladus DSK, unmodified and gzipped,
+  kernels/saturn-moon-shapes/   the annual-meta-kernel Enceladus DSK (gzipped) and SSD PCK, unmodified,
                                 and DSKs written from the Rhea and Hyperion plate models
+  textures/hyperion-itzimcool.jpg
+                                the CelestiaContent Hyperion map carried onto the Thomas plates
   CACHE/*-refinement.glb        plate models as raw body-fixed km GLB for pack-irregular-mesh.mjs
   data/enceladus-surface-*/mosaic/{z}/{x}/{y}.webp
                                 the Schenk 100 m controlled mosaic in the SSD frame
@@ -36,12 +38,17 @@ RHEA_SURFACE = CATALOGS / 'data/rhea-surface-v1'
 ENCELADUS_TIE_DEG = 0.72
 
 SOURCES = {
+    'enceladus_ssd_250728_v2.tpc': '21577baf51ef428b77eeda488c03ca6df90fa764da8c6ba7d3ca7a4d879e6c04',
     'cas_enceladus_ssd_spc_0128icq_v2.bds': 'e6c828757ecdc364ee267e4ff07c08ede8caed6d2257fe614107d4a5c43f85ba',
     'cas_enceladus_ssd_spc_1024icq_v2.bds': '3f7972b000d21fa272ebaf3a7949709e312c191adc4051852b1285aee33b875b',
     'rhea_128_p.tab': 'c01aaab5c85124e0c7e9a6c59163f9c4b644dbc4deb009fedfeea8799e1cbc52',
     'rhea_512_p.tab': 'd53f113ba53696ca12193f586fa57daf847eb4cf7f1ff44cd227fa00cb6b8227',
     'hyperion_30k_plt.tab': 'cf90156a297d3078375583a99c2367bfe265bc5175710772e173544a25c37002',
     'Enceladus_Cassini_mosaic_global_100m_schenk2024.tif': '1738c5cf8e856c7ae262d858261af0fbb32503a68a524884d36194afb23afcc5',
+    # CelestiaContent 85134337: the Thomas (2018) plates with texture coordinates (CC0), and
+    # ItzImcool's Hyperion map from Cassini images (CC BY 4.0).
+    'hyperion.cmod': '60265117c78f3880f4054a3b9a44f56983bc54120c567a9ed36cef48feeaa2c8',
+    'hyperion.jpg': 'b32fa8f4f98a1989f55ab3971d153adf2e3eb25d459969f550aefa310143c207',
 }
 
 
@@ -209,6 +216,119 @@ def enceladus_mosaic_pyramid(source, output, max_level=5):
     print(f'mosaic pyramid z0-{max_level}: stretched {lo:.4f} to {hi:.4f}')
 
 
+def read_cmod(path):
+    """Positions, texture coordinates and triangles of a single-mesh binary Celestia cmod."""
+    data = path.read_bytes()
+    if not data.startswith(b'#celmodel_binary'):
+        raise ValueError(f'{path} is not a binary cmod')
+    at = 16
+    u16 = lambda: struct.unpack_from('<H', data, at)[0]
+    value_sizes = {1: 4, 2: 8, 3: 12, 4: 16, 6: 4, 7: 12}
+
+    def skip_value():
+        nonlocal at
+        kind = u16()
+        at += 2
+        at += 2 + u16() if kind == 5 else value_sizes.get(kind, 0)
+
+    while u16() == 1001:  # materials
+        at += 2
+        while (token := u16()) != 1002:
+            at += 2
+            if token == 1007:
+                at += 2  # texture semantic
+            skip_value()
+        at += 2
+    if u16() != 1009 or struct.unpack_from('<H', data, at + 2)[0] != 1011:
+        raise ValueError(f'{path} has no mesh')
+    at += 4
+    layout, stride = {}, 0
+    while (semantic := u16()) != 1012:
+        fmt = struct.unpack_from('<H', data, at + 2)[0]
+        layout[semantic] = (stride, fmt)
+        stride += (4, 8, 12, 16, 4)[fmt]
+        at += 4
+    at += 2
+    if u16() != 1013:
+        raise ValueError(f'{path} has no vertices')
+    count = struct.unpack_from('<I', data, at + 2)[0]
+    at += 6
+    raw = np.frombuffer(data, np.uint8, count * stride, at).reshape(count, stride)
+    at += count * stride
+    field = lambda semantic, width: raw[:, layout[semantic][0]:layout[semantic][0] + 4 * width].copy().view('<f4')
+    positions, uv = field(0, 3).astype(float), field(5, 2).astype(float)
+    triangles = []
+    while (kind := u16()) != 1010:
+        n = struct.unpack_from('<I', data, at + 6)[0]
+        index = np.frombuffer(data, '<u4', n, at + 10).astype(np.int64)
+        at += 10 + 4 * n
+        if kind != 0:
+            raise ValueError(f'{path}: only triangle lists are supported')
+        triangles.append(index.reshape(-1, 3))
+    return positions, uv, np.concatenate(triangles)
+
+
+def hyperion_map(cache, dsk, output, width=2048):
+    """Carry the Celestia Hyperion map onto a DSK base map through the shared Thomas plates.
+
+    The cmod's vertices are the Thomas vertices (axis order differs). Each base map texel takes
+    the texture coordinate of the outermost plate along its planetocentric direction. The
+    artist's map is not a controlled mosaic; this only moves it onto the plates it was painted on.
+    """
+    import spiceypy as sp
+    from scipy.spatial import cKDTree
+    model, _ = checked(cache, 'hyperion.cmod')
+    texture, _ = checked(cache, 'hyperion.jpg')
+    positions, uv, triangles = read_cmod(model)
+    vertices, plates = read_plt(cache / 'hyperion_30k_plt.tab', False)
+    tree = cKDTree(vertices)
+    best = None
+    for perm in ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)):
+        for sign in np.array(np.meshgrid([1, -1], [1, -1], [1, -1])).T.reshape(-1, 3):
+            distance, match = tree.query(positions[:, perm] * sign)
+            if best is None or distance.max() < best[0]:
+                best = distance.max(), match, perm, sign
+    if best[0] > 1e-3:
+        raise ValueError(f'The cmod vertices are not the Thomas vertices ({best[0]:.4f} km)')
+    match = best[1]
+    print(f'hyperion.cmod: axes {best[2]} signs {best[3]} match the Thomas vertices within {best[0] * 1e6:.0f} mm')
+    corner_uv = {}
+    for tri in triangles:
+        corner_uv[tuple(sorted(match[tri]))] = {match[v]: uv[v] for v in tri}
+    missing = sum(tuple(sorted(p)) not in corner_uv for p in plates)
+    if missing:
+        raise ValueError(f'{missing} Thomas plates have no cmod triangle')
+    image = np.asarray(Image.open(texture).convert('RGB'), dtype=np.float32)
+    th, tw = image.shape[:2]
+    height = width // 2
+    lon = 2 * np.pi * (np.arange(width) + 0.5) / width
+    lat = np.pi * (0.5 - (np.arange(height) + 0.5) / height)
+    lon, lat = np.meshgrid(lon, lat)
+    direction = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1).reshape(-1, 3)
+    handle = sp.dasopr(str(dsk))
+    dla = sp.dlabfs(handle)
+    # Outermost intercept: a ray from outside toward the centre.
+    hits = [sp.dskx02(handle, dla, 400 * d, -d) for d in direction]
+    sp.dascls(handle)
+    plate = np.array([h[0] for h in hits]) - 1
+    point = np.array([h[1] for h in hits])
+    corners = plates[plate]
+    a, b, c = (vertices[corners[:, k]] for k in range(3))
+    v0, v1, v2 = b - a, c - a, point - a
+    dot = lambda x, y: (x * y).sum(1)
+    d00, d01, d11, d20, d21 = dot(v0, v0), dot(v0, v1), dot(v1, v1), dot(v2, v0), dot(v2, v1)
+    denominator = d00 * d11 - d01 * d01
+    wb = (d11 * d20 - d01 * d21) / denominator
+    wc = (d00 * d21 - d01 * d20) / denominator
+    lookup = [corner_uv[tuple(sorted(p))] for p in corners]
+    texel = np.array([(1 - u - v) * k[p[0]] + u * k[p[1]] + v * k[p[2]] for u, v, k, p in zip(wb, wc, lookup, corners)])
+    x, y = (texel[:, 0] % 1) * tw - 0.5, (1 - texel[:, 1] % 1) * th - 0.5
+    out = np.stack([map_coordinates(image[..., k], [y, x], order=1, mode='grid-wrap') for k in range(3)], -1)
+    Image.fromarray(np.rint(out.reshape(height, width, 3)).clip(0, 255).astype(np.uint8)).save(
+        output, quality=88, optimize=True)
+    print(f'{output.name}: {width}x{height} from the Celestia map')
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
@@ -219,6 +339,10 @@ def main():
     # Enceladus: the archive's own DSK, byte for byte.
     path, _ = checked(cache, 'cas_enceladus_ssd_spc_0128icq_v2.bds')
     gzip_copy(path, KERNELS / f'{path.name}.gz')
+    # and the SSD PCK whose IAU_ENCELADUS the DSK, tiles and mosaic are in; every catalog loads it
+    # after pck00010 or pck00011, as its comments require.
+    path, _ = checked(cache, 'enceladus_ssd_250728_v2.tpc')
+    (KERNELS / path.name).write_bytes(path.read_bytes())
 
     # Rhea: Weirich et al. (2025) PLT shapes, IAU_RHEA (cpck31Oct2017 equals pck00010 for Rhea).
     path, digest = checked(cache, 'rhea_128_p.tab')
@@ -251,6 +375,7 @@ orients it: the frame label IAU_HYPERION names the axes only. Do not use this ke
 historical orientation. Written for Cosmolabe by scripts/build-saturn-moon-surfaces.py.""")
     gzip_copy(dsk, KERNELS / f'{dsk.name}.gz')
     print(f'{dsk.name}: {len(vertices)} vertices, {len(plates)} plates')
+    hyperion_map(cache, dsk, CATALOGS / 'textures/hyperion-itzimcool.jpg')
 
     if not refinement:
         return

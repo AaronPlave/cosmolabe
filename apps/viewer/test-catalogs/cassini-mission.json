@@ -967,8 +967,13 @@
             "radius": 252.1,
             "deferLoad": true,
             "source": "kernels/saturn-moon-shapes/cas_enceladus_ssd_spc_0128icq_v2.bds.gz",
-            "surfaceMethod": "ELLIPSOID",
             "baseMap": "textures/enceladus-schenk-ssd.jpg",
+            "baseMapDetails": {
+              "name": "Schenk controlled mosaic",
+              "description": "Schenk and McKinnon (2024) 100 m controlled Cassini mosaic, area-averaged to about 390 m per equatorial texel and contrast-stretched, in the SSD frame (Schenk longitude = SSD longitude + 0.72°). Close up, the streamed 100 m mosaic takes over.",
+              "resolutionMeters": 390,
+              "attribution": "NASA/JPL/SSI; Schenk and McKinnon (2024), USGS Astrogeology"
+            },
             "refinement": {
               "url": "data/enceladus-surface-v1/tileset.json",
               "frame": "IAU_ENCELADUS",
@@ -1083,8 +1088,13 @@
             "radius": 763.5,
             "deferLoad": true,
             "source": "kernels/saturn-moon-shapes/rhea_weirich2025_spc_128_v1.bds.gz",
-            "surfaceMethod": "ELLIPSOID",
             "baseMap": "textures/rhea-spc-albedo.jpg",
+            "baseMapDetails": {
+              "name": "SPC albedo",
+              "description": "Weirich and Gaskell (2025) SPC albedo grid in IAU_RHEA (about 2.15 km), resampled to 2048 × 1024 without smoothing.",
+              "resolutionMeters": 2150,
+              "attribution": "Weirich and Gaskell (2025), PSI; NASA/JPL/SSI"
+            },
             "refinement": {
               "url": "data/rhea-surface-v1/tileset.json",
               "frame": "IAU_RHEA",
@@ -1152,7 +1162,15 @@
           "geometry": {
             "type": "Dsk",
             "radius": 135,
-            "source": "kernels/saturn-moon-shapes/hyperion_thomas2018_30k_v1.bds.gz"
+            "deferLoad": true,
+            "source": "kernels/saturn-moon-shapes/hyperion_thomas2018_30k_v1.bds.gz",
+            "baseMap": "textures/hyperion-itzimcool.jpg",
+            "baseMapDetails": {
+              "name": "Approximate artist map",
+              "description": "Artist composite from Cassini images, painted on these Thomas (2018) plates. Not a controlled mosaic: its features are not registered to the shape or to the images, and no orientation is implied.",
+              "resolutionMeters": 414,
+              "attribution": "ItzImcool (CC BY 4.0), from NASA/JPL-Caltech/SSI Cassini images"
+            }
           },
           "label": {
             "color": [

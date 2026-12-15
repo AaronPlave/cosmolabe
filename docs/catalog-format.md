@@ -425,10 +425,14 @@ ellipsoid-plus-heightfield cannot represent.
   Refinement asset URLs resolve relative to the declaring catalog. Use
   versioned URLs for production tiles so revisits can reuse cached responses,
   and a renderable root that covers the entire body during refinement.
-- `surfaceMethod` overrides the SPICE shape method that observation
-  footprints use for this target, which is `DSK/UNPRIORITIZED` by default for
-  a `Dsk`. Set `"ELLIPSOID"` when the scene's SPICE kernels do not furnish the
-  DSK, as the full-mission Cassini catalog does for Enceladus and Rhea.
+- `surfaceMethod` overrides the SPICE shape method that observation and
+  archive-image footprints use for this target, which is `DSK/UNPRIORITIZED`
+  by default for a `Dsk`. That default needs the DSK in the scene's SPICE
+  kernels (`spiceKernels`, or a streamed manifest); set `"ELLIPSOID"` when
+  they do not furnish it.
+- `baseMapDetails` (`name`, `description`, `resolutionMeters`,
+  `attribution`) describes `baseMap` in the imagery panel; `name` defaults to
+  "Normal albedo".
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 

@@ -232,7 +232,7 @@
       "fetchScripts": [
         "scripts/fetch-saturn-moon-surfaces.sh"
       ],
-      "attribution": "Enceladus: R.S. Park, SSD/JPL, Cassini PDS SPICE archive (mirrored unmodified, gzip). Rhea: Weirich and Gaskell (2025), PSI/PDS SBN. Hyperion: Thomas (2018), PDS SBN. Rhea and Hyperion DSKs are written from the published plates without changing a vertex.",
+      "attribution": "Enceladus: R.S. Park, SSD/JPL, Cassini PDS SPICE archive (DSK gzip and SSD PCK, mirrored unmodified). Rhea: Weirich and Gaskell (2025), PSI/PDS SBN. Hyperion: Thomas (2018), PDS SBN. Rhea and Hyperion DSKs are written from the published plates without changing a vertex.",
       "derivedKernels": {
         "rhea_weirich2025_spc_128_v1.bds": {
           "sourceUrls": [
@@ -253,7 +253,7 @@
           ]
         }
       },
-      "build": "2026-12-15"
+      "build": "2026-12-15-ssd"
     },
     "kernels/europa-clipper": {
       "kind": "kernels",
@@ -607,7 +607,7 @@
       "name": "cassini-mission",
       "catalogPrefix": "streamed-kernels/cassini-mission/",
       "localDir": "apps/viewer/.naif-publication/cassini-mission",
-      "build": "cassini-v2",
+      "build": "cassini-v3",
       "catalogs": [
         "cassini-mission.json"
       ],

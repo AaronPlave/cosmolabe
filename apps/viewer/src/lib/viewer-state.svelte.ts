@@ -18,7 +18,7 @@ import {
 import type { BodyMesh, CameraFlightOutcome, FlightPath, ImageryLightingMode, InitialAssetsSummary, SurfacePoint, UniverseRenderer } from '@cosmolabe/three';
 import {
   CameraModeName, rateLabel, coordinateDecimals, navigationShapeOf, terrainGroundRadius, dskRadialSurfaceKm, surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint,
-  surfaceNavigable, bodyFixedToMeshLocal, SurfaceTerrainAnchor,
+  bodyFixedToMeshLocal, SurfaceTerrainAnchor, SurfaceShapeAnchor, surfaceAttitude,
 } from '@cosmolabe/three';
 import * as THREE from 'three';
 import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTargetHeight } from './surface-nav-debug';
@@ -1614,10 +1614,13 @@ export function navigateToSurfaceTarget(
   clearSurfaceTargetPresentation();
   vs.surfaceTarget = describeTarget(target, placement.viewpoint, undefined, opts.place);
   syncFlightState();
-  // A coordinate target on a terrain body stays anchored while tiles refine.
-  _terrainAnchor = target.origin.kind === 'coordinates' && target.datum?.origin === 'terrain'
+  // A coordinate target stays anchored while terrain tiles refine or a shape model arrives.
+  const coordinates = target.origin.kind === 'coordinates';
+  _terrainAnchor = coordinates && target.datum?.origin === 'terrain'
     ? { anchor: new SurfaceTerrainAnchor(target, bm), viewpoint: placement.viewpoint }
-    : null;
+    : coordinates && navigationShapeOf(bm).irregular
+      ? { anchor: new SurfaceShapeAnchor(target, bm), viewpoint: placement.viewpoint }
+      : null;
   return { ok: true, target };
 }
 
@@ -1632,7 +1635,7 @@ export function navigateToSurfaceTarget(
  * basin as LOD refines. The handoff is final when other navigation takes
  * the camera (the anchor is dropped then), never on the first sample.
  */
-let _terrainAnchor: { anchor: SurfaceTerrainAnchor; viewpoint: ViewpointDefinition } | null = null;
+let _terrainAnchor: { anchor: SurfaceTerrainAnchor | SurfaceShapeAnchor; viewpoint: ViewpointDefinition } | null = null;
 
 function refineAnchoredTerrain() {
   const held = _terrainAnchor;
@@ -1707,7 +1710,7 @@ export function navigateToSurfacePoint(
   point: SurfacePoint,
   opts: { animate?: boolean; from?: 'click' | 'pin'; verb?: SurfacePointVerb } = {},
 ): boolean {
-  if (!_renderer || !surfaceNavigable(point)) return false;
+  if (!_renderer) return false;
   const bm = navigableMesh(point.bodyName);
   if (!bm) return false;
   _terrainAnchor = null;
@@ -1717,7 +1720,7 @@ export function navigateToSurfacePoint(
   const rangeKm = pointFrameRangeKm(target.scaleKm);
   let clear = opts.from === 'click';
   if (!clear) {
-    const inv = bm.mesh.quaternion.clone().invert();
+    const inv = surfaceAttitude(bm).clone().invert();
     const eye = _renderer.camera.position.clone().sub(bm.position).applyQuaternion(inv).divideScalar(sf);
     // Body-fixed Z-up from the mesh's Y-up frame.
     const toEye: [number, number, number] = [eye.x - target.positionKm[0], -eye.z - target.positionKm[1], eye.y - target.positionKm[2]];

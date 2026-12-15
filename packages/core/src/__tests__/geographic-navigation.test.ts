@@ -64,6 +64,7 @@ describe('shape-model (DSK) bodies', () => {
     const pending = onShapeModel(t, null, 'x');
     expect(pending.positionKm).toEqual(t.positionKm);
     expect(pending.notes).toContain(SHAPE_PENDING_NOTE);
+    expect(onShapeModel(pending, dir.map((v) => v * 251) as Vec3, 'x').notes).not.toContain(SHAPE_PENDING_NOTE);
   });
 });
 

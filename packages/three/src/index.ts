@@ -81,14 +81,14 @@ export { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRela
 // Controls
 export { TimeController, rateLabel } from './controls/TimeController.js';
 export type { TimeListener } from './controls/TimeController.js';
-export { CameraController, SURFACE_PIVOT_CLEARANCE_KM } from './controls/CameraController.js';
+export { CameraController, SURFACE_PIVOT_CLEARANCE_KM, surfaceAttitude } from './controls/CameraController.js';
 export type {
   CameraFlight, CameraFlightOutcome, CameraViewpoint, FlightPath, FlyToOptions, ViewpointPose,
   SurfacePose, SurfaceFlightPath, SurfaceFlightOptions, SurfaceFlightPlan,
 } from './controls/CameraController.js';
 export {
   bodyFixedToMeshLocal, meshLocalToBodyFixed, navigationShapeOf, terrainGroundRadius, dskRadialSurfaceKm,
-  surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint, surfacePointCoordinatePair, surfaceNavigable, SurfaceTerrainAnchor, SURFACE_ZOOM_FRACTION, SURFACE_ZOOM_MIN_RANGE_KM,
+  surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint, surfacePointCoordinatePair, SurfaceTerrainAnchor, SurfaceShapeAnchor, SURFACE_ZOOM_FRACTION, SURFACE_ZOOM_MIN_RANGE_KM,
 } from './SurfaceNavigation.js';
 export type { AnchorTerrain } from './SurfaceNavigation.js';
 export { applyNamedViewpoint } from './controls/applyNamedViewpoint.js';
