@@ -76,13 +76,17 @@ export function reaimRefinedPointing(refined: { positionKm: readonly number[]; c
 }
 
 /** Concise statement of what the drawn registration rests on. Not an accuracy claim. */
-function registrationNotes(target: string, relief: boolean, refined: string | undefined, refinedFailure?: string) {
+/** What the drape lands on: a shape model (with its product name), a relief texture, or the ellipsoid. */
+type RegistrationSurface = { kind: 'shape'; source?: string } | { kind: 'relief' | 'ellipsoid' };
+
+function registrationNotes(target: string, surface: RegistrationSurface, refined: string | undefined, refinedFailure?: string) {
   return [
     'Detector: USGS ISS calibration (focal length, lens distortion).',
     refined ? `Pointing: bundle-adjusted (${refined}), solved from its published kernels. Its body frame is taken as the scene’s; their rotation models differ by up to 0.4°.`
       : `Pointing: reconstructed Cassini attitude, not ground-controlled; close-range images can be offset by tens of pixels or more.${
         refinedFailure ? ` Refined pointing could not be loaded (${refinedFailure}).` : ''}`,
-    relief ? `Surface: ${target} relief at kilometre scale; finer terrain is not modelled.`
+    surface.kind === 'shape' ? `Surface: ${target} shape model${surface.source ? ` (${surface.source})` : ''}; terrain finer than its resolution is not modelled.`
+      : surface.kind === 'relief' ? `Surface: ${target} relief at kilometre scale; finer terrain is not modelled.`
       : `Surface: ${target} reference ellipsoid; topography is not modelled.`,
     ...target === 'Iapetus' ? ['Iapetus’s equatorial ridge (up to ~20 km high) is missing: no public Iapetus topography exists.'] : [],
     `Compare exposure omits lens distortion (under 1 NAC pixel, up to ~3 WAC pixels at the corners).${refined ? ' Live replay uses reconstructed pointing.' : ''}`,
@@ -204,7 +208,11 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
     const stop = record.stopTime ? toEt(record.stopTime) : start;
     const et = (start + stop) / 2;
     const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et, attitudeStructureId: -82000, sensor: camera.sensor };
-    return { camera, radii: body.body.radii, relief: !!body.body.geometryData?.displacementMap, request };
+    const geometry = body.body.geometryData;
+    const surface: RegistrationSurface = body.body.geometryType === 'Dsk'
+      ? { kind: 'shape', source: (geometry?.refinement as { sourceVersion?: string } | undefined)?.sourceVersion }
+      : { kind: geometry?.displacementMap ? 'relief' : 'ellipsoid' };
+    return { camera, radii: body.body.radii, surface, request };
   }
 
   function replayWindow(et: number) {
@@ -372,7 +380,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
           : geometry.attitude ? `${geometry.attitude.name} (${geometry.attitude.quality})` : '';
         const image: ObservationImageProduct | undefined = camera && footprint?.intersects && details.calibratedUrl ? {
           url: details.calibratedUrl, productId: record.id, provenance: 'observed',
-          camera, registration: registrationNotes(request.target, found.relief, refined?.source.name, refinedFailure),
+          camera, registration: registrationNotes(request.target, found.surface, refined?.source.name, refinedFailure),
           acquisition: { source: 'explicit', positionKm: pose.pose.positionKm, cameraToTarget,
             correction: pose.pose.correction, targetEpochEt: pose.pose.targetEpochEt, frame: request.frame,
             derivation: `Acquisition-time scene SPICE, ${request.acquisition.instrumentFrame}, USGS ISS detector orientation, LT+S${sourceRevision ? ` · ${sourceRevision}` : ''}${pointing ? ` · ${pointing}` : ''}` },

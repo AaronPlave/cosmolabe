@@ -237,9 +237,15 @@ Where it lands:
 - Coordinates resolve through `@cosmolabe/core`'s geographic navigation
   against the body's declared physical shape: its terrain datum when it
   streams terrain, otherwise its catalog radii — never the renderer's display
-  radius. A body with neither, an irregular (DSK) body, or one without a
-  rotation model is refused with the reason; so is planetographic latitude on
-  a triaxial body. Out-of-range input is refused, never clamped.
+  radius. A body with neither, or one without a rotation model, is refused
+  with the reason; so is planetographic latitude on a triaxial body.
+  Out-of-range input is refused, never clamped.
+- On an irregular (DSK) body, coordinates are planetocentric only. They name
+  a direction from the body's centre, and the place goes on the outermost
+  plate of the resident shape model along it, the way SPICE's `LATSRF` does.
+  If the shape model has not loaded, the place goes on the reference surface,
+  and a note says so. A placement's eye clears the shape model, and the camera
+  floor keeps it clear.
 - On a terrain body the place is raised onto the decoded terrain sample;
   where the terrain has not loaded yet the place goes on the reference
   surface for now and says so. The place stays anchored by its coordinates

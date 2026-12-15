@@ -963,17 +963,34 @@
             "type": "Builtin"
           },
           "geometry": {
-            "type": "Globe",
-            "radii": [
-              256.2,
-              251.4,
-              248.6
-            ],
-            "baseMap": "textures/cassini-enceladus-schenk.jpg",
-            "displacementMap": "textures/cassini-enceladus-relief.png",
-            "displacementScale": 6,
-            "displacementBias": -3,
-            "bumpScale": 1
+            "type": "Dsk",
+            "radius": 252.1,
+            "deferLoad": true,
+            "source": "kernels/saturn-moon-shapes/cas_enceladus_ssd_spc_0128icq_v2.bds.gz",
+            "surfaceMethod": "ELLIPSOID",
+            "baseMap": "textures/enceladus-schenk-ssd.jpg",
+            "refinement": {
+              "url": "data/enceladus-surface-v1/tileset.json",
+              "frame": "IAU_ENCELADUS",
+              "sourceVersion": "SSD SPC 1024 ICQ v2",
+              "physicalProduct": {
+                "version": "enceladus-ssd-spc-1024icq-v2-1",
+                "quantizationMeters": 8
+              },
+              "interiorRadiusMeters": 247000,
+              "outerRadiusMeters": 258000,
+              "imagery": [
+                {
+                  "id": "schenk-mosaic",
+                  "name": "Schenk 100 m controlled mosaic",
+                  "url": "data/enceladus-surface-v1/mosaic/{z}/{x}/{y}.webp",
+                  "attribution": "NASA/JPL/SSI; Schenk and McKinnon (2024), USGS Astrogeology",
+                  "maxLevel": 5,
+                  "resolutionMeters": 100,
+                  "illumination": "baked"
+                }
+              ]
+            }
           },
           "label": {
             "color": [
@@ -1062,17 +1079,24 @@
             "type": "Builtin"
           },
           "geometry": {
-            "type": "Globe",
-            "radii": [
-              765.0,
-              763.1,
-              762.4
-            ],
-            "baseMap": "textures/rhea.dds",
-            "displacementMap": "textures/cassini-rhea-relief.png",
-            "displacementScale": 17,
-            "displacementBias": -9,
-            "bumpScale": 1
+            "type": "Dsk",
+            "radius": 763.5,
+            "deferLoad": true,
+            "source": "kernels/saturn-moon-shapes/rhea_weirich2025_spc_128_v1.bds.gz",
+            "surfaceMethod": "ELLIPSOID",
+            "baseMap": "textures/rhea-spc-albedo.jpg",
+            "refinement": {
+              "url": "data/rhea-surface-v1/tileset.json",
+              "frame": "IAU_RHEA",
+              "sourceVersion": "Weirich and Gaskell (2025) SPC 512",
+              "physicalProduct": {
+                "version": "rhea-weirich2025-spc-512-1",
+                "quantizationMeters": 25
+              },
+              "interiorRadiusMeters": 755000,
+              "outerRadiusMeters": 772000,
+              "imagery": []
+            }
           },
           "label": {
             "color": [
@@ -1125,14 +1149,10 @@
             "target": "HYPERION",
             "center": "SATURN"
           },
-          "rotationModel": {
-            "type": "Uniform",
-            "period": "4.9d",
-            "inclination": 30
-          },
           "geometry": {
-            "type": "Mesh",
-            "source": "models/hyperion.cmod"
+            "type": "Dsk",
+            "radius": 135,
+            "source": "kernels/saturn-moon-shapes/hyperion_thomas2018_30k_v1.bds.gz"
           },
           "label": {
             "color": [

@@ -2,6 +2,7 @@
   "name": "Saturn Major Moons",
   "version": "1.0",
   "require": ["saturn.json"],
+  "spiceKernels": ["../kernels/naif0012.tls", "../kernels/pck00011.tpc"],
   "items": [
     {
       "name": "Mimas",
@@ -18,7 +19,7 @@
       "center": "Saturn",
       "trajectory": { "type": "Builtin", "name": "Enceladus" },
       "rotationModel": { "type": "Builtin", "name": "IAU Enceladus" },
-      "geometry": { "type": "Globe", "radius": 252, "baseMap": "textures/enceladus.dds" },
+      "geometry": { "type": "Globe", "radii": [256.2, 251.4, 248.6], "baseMap": "textures/enceladus-schenk-iau.jpg", "displacementMap": "textures/enceladus-relief-iau.png", "displacementScale": 6, "displacementBias": -3, "bumpScale": 1 },
       "label": { "color": [0.95, 0.95, 1.0] }
     },
     {
@@ -45,7 +46,7 @@
       "center": "Saturn",
       "trajectory": { "type": "Builtin", "name": "Rhea" },
       "rotationModel": { "type": "Builtin", "name": "IAU Rhea" },
-      "geometry": { "type": "Globe", "radius": 764, "baseMap": "textures/rhea.dds" },
+      "geometry": { "type": "Globe", "radii": [765.0, 763.1, 762.4], "baseMap": "textures/rhea.dds", "displacementMap": "textures/rhea-relief.png", "displacementScale": 17, "displacementBias": -9, "bumpScale": 1 },
       "label": { "color": [0.75, 0.75, 0.7] }
     },
     {
@@ -62,7 +63,7 @@
       "class": "moon",
       "center": "Saturn",
       "trajectory": { "type": "Builtin", "name": "Hyperion" },
-      "geometry": { "type": "Mesh", "source": "models/hyperion.cmod" },
+      "geometry": { "type": "Dsk", "radius": 135, "source": "kernels/saturn-moon-shapes/hyperion_thomas2018_30k_v1.bds.gz" },
       "label": { "color": [0.6, 0.55, 0.5] }
     },
     {

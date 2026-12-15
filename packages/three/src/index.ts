@@ -87,7 +87,7 @@ export type {
   SurfacePose, SurfaceFlightPath, SurfaceFlightOptions, SurfaceFlightPlan,
 } from './controls/CameraController.js';
 export {
-  bodyFixedToMeshLocal, meshLocalToBodyFixed, navigationShapeOf, terrainGroundRadius,
+  bodyFixedToMeshLocal, meshLocalToBodyFixed, navigationShapeOf, terrainGroundRadius, dskRadialSurfaceKm,
   surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint, surfacePointCoordinatePair, surfaceNavigable, SurfaceTerrainAnchor, SURFACE_ZOOM_FRACTION, SURFACE_ZOOM_MIN_RANGE_KM,
 } from './SurfaceNavigation.js';
 export type { AnchorTerrain } from './SurfaceNavigation.js';

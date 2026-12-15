@@ -211,7 +211,7 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 |---|---|---|
 | `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `atmosphere`, `imagery`, `terrain` |
 | `Mesh` | A 3D model (GLTF/GLB, OBJ, CMOD, 3DS) | `source`, `size`, `meshRotation` |
-| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`; `"DSK"` is accepted for the type |
+| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`, `surfaceMethod`; `"DSK"` is accepted for the type |
 | `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `frustumColor`, `frustumOpacity` |
 | `Rings` | Planetary rings | `innerRadius`, `outerRadius`, `texture` |
 | `Axes` | Reference frame axes (no renderer yet) | `length` |
@@ -425,6 +425,10 @@ ellipsoid-plus-heightfield cannot represent.
   Refinement asset URLs resolve relative to the declaring catalog. Use
   versioned URLs for production tiles so revisits can reuse cached responses,
   and a renderable root that covers the entire body during refinement.
+- `surfaceMethod` overrides the SPICE shape method that observation
+  footprints use for this target, which is `DSK/UNPRIORITIZED` by default for
+  a `Dsk`. Set `"ELLIPSOID"` when the scene's SPICE kernels do not furnish the
+  DSK, as the full-mission Cassini catalog does for Enceladus and Rhea.
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 

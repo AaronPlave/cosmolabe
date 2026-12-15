@@ -9,6 +9,20 @@
       "catalogPrefix": "data/bennu-surface-v21/",
       "build": "ola-v21-ptm-cm-dense-v1"
     },
+    "irregular-surface/enceladus": {
+      "kind": "irregular-surface",
+      "name": "enceladus",
+      "localDir": "apps/viewer/test-catalogs/data/enceladus-surface-v1",
+      "catalogPrefix": "data/enceladus-surface-v1/",
+      "build": "ssd-spc-1024icq-v2-1"
+    },
+    "irregular-surface/rhea": {
+      "kind": "irregular-surface",
+      "name": "rhea",
+      "localDir": "apps/viewer/test-catalogs/data/rhea-surface-v1",
+      "catalogPrefix": "data/rhea-surface-v1/",
+      "build": "weirich2025-spc-512-1"
+    },
     "science-raster/moon-minirf-south-pole": {
       "kind": "science-raster",
       "name": "moon-minirf-south-pole",
@@ -208,6 +222,37 @@
         "scripts/fetch-usgs-enceladus-kernels.sh"
       ],
       "attribution": "USGS Astrogeology Science Center, Enceladus 2019 control network (ISIS jigsaw) and the Cassini kernels it was solved with. Mirrored unmodified (gzip for binaries); see upstreamUrl per file.",
+      "build": "2026-12-15"
+    },
+    "kernels/saturn-moon-shapes": {
+      "kind": "kernels",
+      "name": "saturn-moon-shapes",
+      "localDir": "apps/viewer/test-catalogs/kernels/saturn-moon-shapes",
+      "catalogPrefix": "kernels/saturn-moon-shapes/",
+      "fetchScripts": [
+        "scripts/fetch-saturn-moon-surfaces.sh"
+      ],
+      "attribution": "Enceladus: R.S. Park, SSD/JPL, Cassini PDS SPICE archive (mirrored unmodified, gzip). Rhea: Weirich and Gaskell (2025), PSI/PDS SBN. Hyperion: Thomas (2018), PDS SBN. Rhea and Hyperion DSKs are written from the published plates without changing a vertex.",
+      "derivedKernels": {
+        "rhea_weirich2025_spc_128_v1.bds": {
+          "sourceUrls": [
+            "https://sbnarchive.psi.edu/pds4/cassini/satellite-rhea.cassini.shape-models-maps/data/rhea_128_p.tab"
+          ],
+          "scripts": [
+            "scripts/fetch-saturn-moon-surfaces.sh",
+            "scripts/build-saturn-moon-surfaces.py"
+          ]
+        },
+        "hyperion_thomas2018_30k_v1.bds": {
+          "sourceUrls": [
+            "https://sbnarchive.psi.edu/pds4/cassini/saturn_satellite_shape_models_V1_0/data/hyperion_30k_plt.tab"
+          ],
+          "scripts": [
+            "scripts/fetch-saturn-moon-surfaces.sh",
+            "scripts/build-saturn-moon-surfaces.py"
+          ]
+        }
+      },
       "build": "2026-12-15"
     },
     "kernels/europa-clipper": {

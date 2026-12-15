@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   navigationReference, resolveGeographicTarget, surfacePointTarget, surfaceViewPlacement, withTerrainElevation,
   parseLatitudeText, parseLongitudeText, defaultSurfaceRangeKm, GeographicNavigationError, describeNavigationTarget,
-  withoutTerrainCoverage, refineWithTerrain, parseCoordinatePair, compactTargetLabel, pointFrameRangeKm,
+  withoutTerrainCoverage, refineWithTerrain, parseCoordinatePair, compactTargetLabel, pointFrameRangeKm, onShapeModel, SHAPE_PENDING_NOTE,
   type GeographicCoordinateInput, type NavigationReference,
 } from '../geographic/navigation.js';
 import { bodyFixedToGeodetic } from '../geographic/coordinates.js';
@@ -36,9 +36,34 @@ describe('navigationReference', () => {
     });
     expect(r.ok && r.reference.datum.origin).toBe('terrain');
   });
-  it('gates irregular and non-globe bodies', () => {
-    expect(navigationReference({ name: 'Bennu', radii: [0.29, 0.28, 0.25], irregular: true }).ok).toBe(false);
+  it('gates non-globe bodies, and shape-model bodies without radii', () => {
     expect(navigationReference({ name: 'Cassini', radii: [0.01, 0.01, 0.01], geometryType: 'Mesh' }).ok).toBe(false);
+    expect(navigationReference({ name: 'Hyperion', geometryType: 'Dsk', irregular: true }).ok).toBe(false);
+  });
+});
+
+describe('shape-model (DSK) bodies', () => {
+  const ENCELADUS = (() => {
+    const r = navigationReference({ name: 'Enceladus', radii: [256.2, 251.4, 248.6], geometryType: 'Dsk', terrainDatum: null });
+    if (!r.ok) throw new Error(r.reason);
+    return r.reference;
+  })();
+  it('resolves planetocentric directions on the reference radii, never planetographic', () => {
+    expect(ENCELADUS).toMatchObject({ irregular: true, shape: 'triaxial' });
+    expect(() => resolveGeographicTarget(input('Enceladus', 10, 20, { latitude: 'planetographic' }), ENCELADUS)).toThrow(/planetocentric/);
+  });
+  it('moves onto the shape model along the same radius, or says the shape was not loaded', () => {
+    const t = resolveGeographicTarget(input('Enceladus', -80, 150), ENCELADUS);
+    const dir = t.positionKm.map((v) => v / Math.hypot(...t.positionKm));
+    const onShape = onShapeModel(t, dir.map((v) => v * 250.9) as Vec3, 'cas_enceladus_ssd_spc_0128icq_v2.bds');
+    expect(onShape.height).toEqual({ from: 'shape-model', km: null, sourceId: 'cas_enceladus_ssd_spc_0128icq_v2.bds' });
+    expect(onShape.latCentricDeg).toBeCloseTo(-80, 9);
+    expect(onShape.lonEastDeg).toBe(150);
+    expect(Math.hypot(...onShape.positionKm)).toBeCloseTo(250.9, 9);
+    expect(onShape.referencePositionKm).toEqual(t.positionKm);
+    const pending = onShapeModel(t, null, 'x');
+    expect(pending.positionKm).toEqual(t.positionKm);
+    expect(pending.notes).toContain(SHAPE_PENDING_NOTE);
   });
 });
 

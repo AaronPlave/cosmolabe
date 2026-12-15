@@ -10,14 +10,14 @@ import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
  */
 import {
   etToDate, geodeticToBodyFixed, navigationReference, resolveGeographicTarget, surfacePointTarget, surfaceViewPlacement, pointFrameRangeKm,
-  withTerrainElevation, withoutTerrainCoverage, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
+  withTerrainElevation, withoutTerrainCoverage, onShapeModel, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
   resolveViewpoint, presetViewpoint, observationProjectionId,
   type TerrainDatum, type Universe, type PlaceIndex, type GeographicCoordinateInput, type SurfaceNavigationTarget, type SurfaceViewPreset,
   type ViewDirection, type ViewPreset, type ViewpointDefinition,
 } from '@cosmolabe/core';
 import type { BodyMesh, CameraFlightOutcome, FlightPath, ImageryLightingMode, InitialAssetsSummary, SurfacePoint, UniverseRenderer } from '@cosmolabe/three';
 import {
-  CameraModeName, rateLabel, coordinateDecimals, navigationShapeOf, terrainGroundRadius, surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint,
+  CameraModeName, rateLabel, coordinateDecimals, navigationShapeOf, terrainGroundRadius, dskRadialSurfaceKm, surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint,
   surfaceNavigable, bodyFixedToMeshLocal, SurfaceTerrainAnchor,
 } from '@cosmolabe/three';
 import * as THREE from 'three';
@@ -1514,7 +1514,9 @@ export function resolveCoordinateTarget(input: GeographicCoordinateInput): Surfa
     if (e instanceof GeographicNavigationError) return { ok: false, error: e.message };
     throw e;
   }
-  if (reference.reference.datum.origin === 'terrain') {
+  if (reference.reference.irregular) {
+    target = onShapeModel(target, dskRadialSurfaceKm(bm, target.positionKm), bm.dskPhysicalMetadata?.source.id ?? 'shape model');
+  } else if (reference.reference.datum.origin === 'terrain') {
     const sample = bm.sampleTerrain(target.latGraphicDeg, target.lonEastDeg);
     target = sample
       ? withTerrainElevation(target, sample.elevationKm, sample.source.id, sample.tileId)
@@ -1554,6 +1556,7 @@ function describeTarget(target: SurfaceNavigationTarget, viewpoint?: ViewpointDe
       ? `${input.latitude}, ${input.longitudeDirection}-positive`
       : origin.kind === 'surface-point' ? `${origin.latitudeKind}, east-positive; picked on ${origin.source}` : '',
     surface: target.height.from === 'terrain-sample' ? `on terrain (${target.height.sourceId})`
+      : target.height.from === 'shape-model' ? `on the shape model (${target.height.sourceId})`
       : target.height.from === 'surface-point' ? 'the picked point'
       : `on the ${shape}`,
     notes: target.notes,

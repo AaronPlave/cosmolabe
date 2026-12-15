@@ -106,9 +106,9 @@ The bundle brings overlapping images to within 1–3 px of each other, which rem
 
 ISIS was run with pck00010 alone, and its Enceladus body axes were 0.87° from the scene's. The scene also loads the archive's `enceladus_ssd_250728_v2.tpc` after pck00010. That kernel is Park's 2025 SSD rotation, and its spin angle differs from IAU 2009 by 0.86° in October 2008, 0.87° in November 2009 and 0.33° in October 2015. Iapetus and Rhea matched ISIS to within 5 × 10⁻⁵°. With the SSD kernel added to ISIS `TargetAttitudeShape`, `campt` centre ground points agreed with ours to within 17 m (1.4 px) on both 2009 frames. With pck00010 alone they differed by 1.0 km. The scene keeps the archive's SSD orientation.
 
-The Schenk DEM and mosaic use IAU 2009 longitudes, so in the SSD frame they would sit about 3 km off. High-pass correlation of the Schenk DEM with the SSD SPC DSK (`cas_enceladus_ssd_spc_0128icq_v2.bds`), which shares the SSD frame, gives a fixed tie. Schenk longitude equals SSD longitude plus 0.72°, with regional estimates of 0.46–0.86° and no latitude offset. The relief texture is rebuilt with that tie. The tie uses shape only, with no imagery or pointing. With the tie, the SSD frame matches or beats pck00010 against the Schenk mosaic on every 2009 frame, for example 26 versus 29 px on `n1637463515`. Rebuild the texture with `scripts/build-cassini-moon-relief.py`. Passing the DSK makes the script re-measure the tie and check it. The tie is provisional: it comes from shape alone, varies regionally, and is not tuned against images.
+The Schenk DEM and mosaic use IAU 2009 longitudes, so in the SSD frame they would sit about 3 km off. High-pass correlation of the Schenk DEM with the SSD SPC DSK (`cas_enceladus_ssd_spc_0128icq_v2.bds`), which shares the SSD frame, gives a fixed tie. Schenk longitude equals SSD longitude plus 0.72°, with regional estimates of 0.46–0.86° and no latitude offset. The relief texture is rebuilt with that tie. The tie uses shape only, with no imagery or pointing. With the tie, the SSD frame matches or beats pck00010 against the Schenk mosaic on every 2009 frame, for example 26 versus 29 px on `n1637463515`. Rebuild the textures with `scripts/fetch-saturn-moon-surfaces.sh --textures`, which runs `scripts/build-saturn-moon-textures.py` with the DSK so it re-measures the tie and checks it. The tie is provisional: it comes from shape alone, varies regionally, and is not tuned against images.
 
-The full-mission catalog now uses the Schenk and McKinnon [100 m controlled mosaic](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-mosaic-100m-schenk) as its Enceladus basemap. It is area-averaged to 4096 × 2048 (about 390 m per equatorial texel) with the same tie, by the same script, and hosted like the other catalog textures. It replaces Cosmographia's `enceladus.dds`, whose provenance is unknown and whose frame correlates only weakly with the Schenk mosaic, with a shift under 0.5°. The base and SOI catalogs still use the DDS. The lower row of the figure above shows a drape on the new basemap.
+The full-mission catalog now uses the Schenk and McKinnon [100 m controlled mosaic](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-mosaic-100m-schenk) as its Enceladus basemap. It is area-averaged to 4096 × 2048 (about 390 m per equatorial texel) with the same tie, by the same script, and hosted like the other catalog textures. It replaced Cosmographia's `enceladus.dds`, whose provenance is unknown and whose frame correlates only weakly with the Schenk mosaic, with a shift under 0.5°. Since #456 the base and SOI catalogs use the same mosaic in IAU longitudes, and the DDS is gone. The lower row of the figure above shows a drape on the new basemap.
 
 ## Camera reference
 
@@ -126,6 +126,25 @@ The drape lands on the displaced mesh, not on the source grid. A dense 16 × 16 
 
 On Enceladus, the 1024 × 512 8-bit texture is the larger term. A dense mesh with the same texture still gives a 17–23 m median. On Rhea, the 9 km vertex spacing dominates, and the texture alone gives 51–85 m. Neither term changes the relative pair statistics by more than 0.2 px. The 2.15 km Rhea source grid cannot support the 2.8 m near-approach frame, so that case is shape-limited.
 
+### Shape models (#456)
+
+The full-mission catalog now draws Enceladus and Rhea as shape models rather than displaced globes, so the drape lands on the plates the source published:
+
+- **Enceladus.** The annual meta-kernels' SSD SPC DSK, `cas_enceladus_ssd_spc_0128icq_v2.bds` (about 500 m), carries physical queries. The same model's 1024 ICQ (`…_1024icq_v2.bds`) is streamed as refinement tiles quantized to 8 m, and the Schenk mosaic is streamed on them at 100 m.
+- **Rhea.** A DSK written from the Weirich and Gaskell (2025) `rhea_128` plates (8.6 km) carries physical queries, with `rhea_512` (2.15 km) streamed as refinement tiles quantized to 25 m.
+
+Both use their source's frame, `IAU_ENCELADUS` with the SSD PCK and `IAU_RHEA`. The Rhea DSK agrees with the PDS radius grid to a median −0.05 km, with 90% within 1 km. No vertex is moved.
+
+Recaptured in Chrome from the same poses, against main's relief globes:
+
+- **Enceladus 2009 drapes.** They land where they did against the basemap, and on the streamed mosaic at close range.
+- **Rhea 2010 drapes.** They agree with the albedo basemap. One thin dark sliver appears inside `n1646247309` near the fracture. It is not in the image or the bare render, and is probably an occlusion artifact of the streamed cut.
+- **Grazing Rhea 2011.** `n1673415704` and `w1673415704` drew no pixels on the relief globe. On the shape model they draw a diagonal band, 3% and 5% of the capture. The rest stays hidden behind or below the 2.15 km surface, so this case remains shape-limited.
+
+With streamed refinement the projection reports `resident-geometry` occlusion instead of `depth-map`.
+
+Instrument footprints keep `ELLIPSOID` (`geometry.surfaceMethod`). The streamed Cassini kernel archive does not furnish the DSK, so `DSK/UNPRIORITIZED` would fail there.
+
 ## Accuracy target
 
 Implementation contributions should stay below 10 detector pixels at the median, well under the 0.15–0.43 mrad attitude-limited residual measured above. The camera rays match ISIS, ground points agree within 1.4 px given the same PCK, and rendered relief adds a median 2–3 px on Enceladus and Rhea. Iapetus misses the target only through unmodelled ridge relief. **Compare exposure** renders from the calibrated pose, focal length and principal point, but with a rectilinear image plane. The omitted radial term is at most 0.44 px at a FULL NAC corner and 3.4 px at a FULL WAC corner. No offset is fitted to any image. The only per-exposure corrections are the published USGS bundle solutions.
@@ -137,7 +156,7 @@ The unchanged [200-product sample](cassini-iss-opus-sample.csv) had 103 eligible
 ## Status
 
 - **Enceladus.** Overlapping images covered by the USGS bundle adjustment now register within a few pixels in the viewer. The closest 2009 sequence is not covered. It keeps reconstructed pointing and a 26–72 px absolute residual.
-- **Rhea.** No measurable improvement. Both relative and absolute residuals are reconstructed-attitude error, and no refined Rhea pointing is published.
+- **Rhea.** No measurable improvement in residuals. Both relative and absolute residuals are reconstructed-attitude error, and no refined Rhea pointing is published. Since #456 the drape lands on the SPC shape model.
 - **Iapetus.** Unchanged. The ridge relief is missing, and no measured Iapetus topography is public.
 
 The original three-moon acceptance in #453 is therefore not met. Remaining work moves to #456 and a registration follow-up: Rhea and Iapetus pointing and shape, finer terrain and level of detail, and requests for Iapetus terrain to its authors.

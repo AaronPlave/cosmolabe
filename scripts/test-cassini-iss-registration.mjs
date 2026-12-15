@@ -116,7 +116,8 @@ try {
     }, { id, reference });
     assert.equal(receipt.clock, initialClock, id);
     assert.equal(receipt.drawn?.display, 'drawn', id);
-    assert.equal(receipt.drawn.occlusion, 'depth-map', id);
+    // A DSK target with streamed refinement occludes with its resident visual cut.
+    assert.ok(['depth-map', 'resident-geometry'].includes(receipt.drawn.occlusion), id);
     for (const image of ['surface', 'bare']) {
       await writeFile(join(output, `${id}-${label}-${image}.png`),
         Buffer.from(receipt[image].split(',')[1], 'base64'));

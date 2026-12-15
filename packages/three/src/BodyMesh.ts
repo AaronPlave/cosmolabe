@@ -337,14 +337,20 @@ export class BodyMesh extends THREE.Object3D {
     return this.dskQuery?.intersect(query, options, signal) ?? Promise.resolve(null);
   }
 
-  async requestDskRadialSurface(direction: SurfaceRay['direction'], source: 'canonical' | 'native',
-    signal: AbortSignal): Promise<SurfaceIntersection | IrregularQueryResult | null> {
-    signal.throwIfAborted();
+  /** Inward ray from outside the shape along body-fixed `direction`: its first hit is the outermost plate there. */
+  dskRadialRay(direction: SurfaceRay['direction']): SurfaceRay | null {
     const length = Math.hypot(...direction);
     if (!length) return null;
     const radius = this.dskNavigationLimitKm / length;
-    const ray: SurfaceRay = { origin: { xKm: direction[0] * radius, yKm: direction[1] * radius, zKm: direction[2] * radius },
+    return { origin: { xKm: direction[0] * radius, yKm: direction[1] * radius, zKm: direction[2] * radius },
       direction: [-direction[0], -direction[1], -direction[2]], nearKm: 0, farKm: this.dskNavigationLimitKm };
+  }
+
+  async requestDskRadialSurface(direction: SurfaceRay['direction'], source: 'canonical' | 'native',
+    signal: AbortSignal): Promise<SurfaceIntersection | IrregularQueryResult | null> {
+    signal.throwIfAborted();
+    const ray = this.dskRadialRay(direction);
+    if (!ray) return null;
     const options = { maxMeshErrorKm: 0.001 };
     return source === 'native' ? this.intersectDskRay(ray, options) : this.requestDskIntersections(ray, options, signal);
   }

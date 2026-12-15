@@ -34,17 +34,28 @@ export function navigationShapeOf(bm: BodyMesh): NavigationBodyShape {
     radii: bm.body.radii,
     geometryType: bm.body.geometryType,
     terrainDatum: bm.terrainDatum,
-    irregular: bm.getDskMeshes().length > 0,
+    irregular: bm.body.geometryType === 'Dsk' || bm.getDskMeshes().length > 0,
   };
+}
+
+/** The resident shape model's outermost point along body-fixed `p`, km; null when it is not loaded. */
+export function dskRadialSurfaceKm(bm: BodyMesh, p: readonly number[]): Vec3 | null {
+  const ray = bm.dskRadialRay([p[0], p[1], p[2]]);
+  const hit = ray && bm.intersectDskRay(ray, { maxMeshErrorKm: 0.001 });
+  return hit?.kind === 'hit' ? [hit.position.xKm, hit.position.yKm, hit.position.zKm] : null;
 }
 
 /**
  * The ground's distance from the body's centre along body-fixed `p`, from
- * decoded terrain; null without coverage there. For lifting a placement's eye
+ * decoded terrain or the resident shape model; null without coverage there. For lifting a placement's eye
  * clear of a hill before the camera ever gets there.
  */
 export function terrainGroundRadius(bm: BodyMesh): (p: readonly number[]) => number | null {
   return (p) => {
+    if (bm.body.geometryType === 'Dsk') {
+      const ground = dskRadialSurfaceKm(bm, p);
+      return ground && Math.hypot(...ground);
+    }
     if (!bm.hasTerrain) return null;
     const point = { xKm: p[0], yKm: p[1], zKm: p[2] };
     const cube = bm.terrainNavigationSurface(point);
