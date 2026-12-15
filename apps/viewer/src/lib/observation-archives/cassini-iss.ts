@@ -1,4 +1,4 @@
-import { archiveTimeToEt, type ObservationImageProduct, type ObservationCoverage, type ObservationIllumination } from '@cosmolabe/core';
+import { archiveTimeToEt, mat3Mul, mat3ToQuat, quatToMat3, type ObservationImageProduct, type ObservationCoverage, type ObservationIllumination } from '@cosmolabe/core';
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
@@ -23,6 +23,26 @@ const acquisition = (instrumentFrame: string): AcquisitionGeometryRequest['acqui
   ({ source: 'spice', observer: 'CASSINI', instrumentFrame, cameraToInstrument: [0, 0, 0, 1], abcorr: 'LT+S' });
 
 const MAX_VICAR_BYTES = 5 * 1024 * 1024;
+
+type Quaternion = [number, number, number, number];
+/** USGS bundle-adjusted Enceladus pointing, as camera-frame corrections (scripts/build-cassini-enceladus-pointing.py). */
+const enceladusPointing = Object.values(import.meta.glob<Record<string, Quaternion>>(
+  './cassini-iss-enceladus-pointing.json', { import: 'corrections' }))[0]!;
+const refinedPointing = async (target: string, productId: string) =>
+  target.toLowerCase() === 'enceladus' ? (await enceladusPointing())[productId.toLowerCase()] : undefined;
+
+/** Concise statement of what the drawn registration rests on. Not an accuracy claim. */
+function registrationNotes(target: string, relief: boolean, refined: boolean) {
+  return [
+    'Detector: USGS ISS calibration (focal length, lens distortion).',
+    refined ? 'Pointing: USGS bundle-adjusted (2019 Enceladus control network).'
+      : 'Pointing: reconstructed Cassini attitude, not ground-controlled; close-range images can be offset by tens of pixels or more.',
+    relief ? `Surface: ${target} relief at kilometre scale; finer terrain is not modelled.`
+      : `Surface: ${target} reference ellipsoid; topography is not modelled.`,
+    ...target === 'Iapetus' ? ['Iapetus’s equatorial ridge (up to ~20 km high) is missing: no public Iapetus topography exists.'] : [],
+    `Compare exposure omits lens distortion (under 1 NAC pixel, up to ~3 WAC pixels at the corners).${refined ? ' Live replay uses reconstructed pointing.' : ''}`,
+  ];
+}
 
 async function calibratedPixels(url: string, sizePx: number, signal: AbortSignal) {
   const response = await fetch(url, { signal });
@@ -101,7 +121,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
     const stop = record.stopTime ? toEt(record.stopTime) : start;
     const et = (start + stop) / 2;
     const request = { acquisition: acquisition(camera.instrumentFrame), target: body.body.name, frame: body.bodyFixedFrame, et, attitudeStructureId: -82000, sensor: camera.sensor };
-    return { camera, radii: body.body.radii, request };
+    return { camera, radii: body.body.radii, relief: !!body.body.geometryData?.displacementMap, request };
   }
 
   function replayWindow(et: number) {
@@ -252,14 +272,19 @@ export function cassiniIssProvider(renderer: UniverseRenderer): ObservationArchi
           throw new Error(reason, { cause: pose.message });
         }
         failure ??= geometry.footprintError;
+        const refined = camera && await refinedPointing(request.target, record.id);
+        signal.throwIfAborted();
+        const cameraToTarget = refined ? mat3ToQuat(mat3Mul(quatToMat3(pose.pose.cameraToTarget), quatToMat3(refined))) : pose.pose.cameraToTarget;
+        const pointing = refined ? 'USGS 2019 Enceladus bundle adjustment' : geometry.attitude ? `${geometry.attitude.name} (${geometry.attitude.quality})` : '';
         const image: ObservationImageProduct | undefined = camera && geometry.footprint?.intersects && details.calibratedUrl ? {
           url: details.calibratedUrl, productId: record.id, provenance: 'observed',
           camera,
-          acquisition: { source: 'explicit', positionKm: pose.pose.positionKm, cameraToTarget: pose.pose.cameraToTarget,
+          acquisition: { source: 'explicit', positionKm: pose.pose.positionKm, cameraToTarget,
             correction: pose.pose.correction, targetEpochEt: pose.pose.targetEpochEt, frame: request.frame,
-            derivation: `Acquisition-time scene SPICE, ${request.acquisition.instrumentFrame}, USGS ISS detector orientation, LT+S${sourceRevision ? ` · ${sourceRevision}` : ''}${geometry.attitude ? ` · ${geometry.attitude.name} (${geometry.attitude.quality})` : ''}` },
+            derivation: `Acquisition-time scene SPICE, ${request.acquisition.instrumentFrame}, USGS ISS detector orientation, LT+S${sourceRevision ? ` · ${sourceRevision}` : ''}${pointing ? ` · ${pointing}` : ''}` },
         } : undefined;
         verified.set(result, { request, product: image, footprint: geometry.footprint });
+        if (image) result.registration = registrationNotes(request.target, found.relief, !!refined);
         const replay = resident(request) ? 'resident'
           : replayWindow(request.et) && acquisitionGeometry(renderer) ? 'on-demand' : 'none';
         result.availability = { ...result.availability, surface: image ? 'image' : geometry.footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,

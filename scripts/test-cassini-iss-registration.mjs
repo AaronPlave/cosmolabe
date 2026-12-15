@@ -4,6 +4,8 @@
  * CL_CAPTURE_LABEL names the build in the output files. Pass --nac-full for the
  * pairs that a checkout before calibrated WAC and SUM2 support can draw, and run
  * the same script against that checkout for the before views.
+ * --refined-pointing captures Enceladus images covered by the USGS bundle
+ * adjustment; CL_NOMINAL_POINTING=1 withholds the corrections for the before views.
  */
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -16,7 +18,11 @@ const archive = 'https://data.aaronplave.com/streamed-kernels/cassini-mission/ca
 const output = process.env.CL_CAPTURE_DIR ?? '/tmp/cassini-iss-registration';
 const label = process.env.CL_CAPTURE_LABEL ?? 'new';
 const nacFull = process.argv.includes('--nac-full');
-const pairs = [
+const refinedPointing = process.argv.includes('--refined-pointing');
+const pairs = refinedPointing ? [
+  ['Enceladus', 'n1637463944', 'n1637464050'],
+  ['Enceladus', 'n1602274900', 'n1602275039'],
+] : [
   ['Iapetus', 'n1568126415', 'n1568126318'],
   ['Iapetus', 'n1568127025', 'n1568126885'],
   ['Iapetus', 'n1568126188'],
@@ -39,6 +45,8 @@ try {
       'access-control-allow-origin': '*', 'content-type': path.endsWith('.json') ? 'application/json' : 'application/gzip',
     } });
   });
+  if (process.env.CL_NOMINAL_POINTING) await page.route('**/cassini-iss-enceladus-pointing.json*', route =>
+    route.fulfill({ contentType: 'text/javascript', body: 'export const corrections = {}; export default { corrections };' }));
   await page.route('**/test-catalogs/cassini-mission.json', async route => {
     const response = await route.fetch();
     const catalog = await response.json();
@@ -68,6 +76,7 @@ try {
     await page.getByRole('button', { name: 'Find observations', exact: true }).click();
     await rows.getByRole('button', { name: new RegExp(id) }).click({ timeout: 60_000 });
     await details.getByRole('button', { name: 'Show on surface', exact: true }).click({ timeout: 60_000 });
+    await details.screenshot({ path: join(output, `${id}-${label}-details.png`) });
     const reference = 'co-iss-' + first;
     const receipt = await page.evaluate(async ({ id, reference }) => {
       const { renderer, cosmo } = window;

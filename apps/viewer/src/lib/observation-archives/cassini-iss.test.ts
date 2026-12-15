@@ -14,7 +14,7 @@ const record: ArchiveObservation = {
 };
 const calibratedUrl = 'https://example.com/ISS.IMG';
 
-function setup(intersects: boolean, detector = 'Narrow Angle', mode = 'FULL', filter = 'CL2') {
+function setup(intersects: boolean, detector = 'Narrow Angle', mode = 'FULL', filter = 'CL2', productId = record.id) {
   const replace = vi.fn<UniverseRenderer['replaceObservationSource']>();
   const getObservation = vi.fn<UniverseRenderer['getObservation']>();
   replace.mockImplementation((_, observations) => {
@@ -25,8 +25,8 @@ function setup(intersects: boolean, detector = 'Narrow Angle', mode = 'FULL', fi
   const renderer = {
     getSensorNames: () => ['ISS NAC', 'ISS WAC'],
     timeController: { minEt: 0, maxEt: Infinity },
-    getBodyMesh: (name: string) => name === 'Iapetus' ? {
-      bodyFixedFrame: 'IAU_IAPETUS', body: { name, radii: [735, 735, 735] },
+    getBodyMesh: (name: string) => name === 'Iapetus' || name === 'Enceladus' ? {
+      bodyFixedFrame: `IAU_${name.toUpperCase()}`, body: { name, radii: [735, 735, 735] },
     } : undefined,
     getContext: () => ({ universe: { spiceInstance: { str2et: (time: string) => Date.parse(time)/1000 } } }),
     replaceObservationSource: replace,
@@ -55,7 +55,7 @@ function setup(intersects: boolean, detector = 'Narrow Angle', mode = 'FULL', fi
   ));
   new DataView(bytes.buffer).setFloat32(4096, 1, true);
   const fetchProduct = vi.fn(async (input: string, options?: RequestInit) => {
-    if (input.includes('/files/')) return Response.json({ data: { [record.id]: { coiss_calib: [calibratedUrl] } } });
+    if (input.includes('/files/')) return Response.json({ data: { [productId]: { coiss_calib: [calibratedUrl] } } });
     if (input === calibratedUrl) return new Response(options?.headers ? bytes.slice(0, 4096) : bytes);
     return Response.json({ data: [] });
   });
@@ -113,6 +113,25 @@ describe('Cassini archive projection eligibility', () => {
     expect(pixel[1]).toBeCloseTo(0.5, 7);
     expect(image?.kind).toBe('loader');
     if (image?.kind === 'loader') await expect(image.load(signal)).resolves.toMatchObject({ width: size, height: size });
+  });
+
+  it('states the registration basis, and applies USGS bundle-adjusted Enceladus pointing', async () => {
+    const signal = new AbortController().signal;
+    const iapetus = await setup(true).provider.inspect(record, signal);
+    expect(iapetus.registration?.join(' ')).toMatch(/reconstructed Cassini attitude.*reference ellipsoid.*equatorial ridge/);
+
+    const enceladus = { ...record, id: 'co-iss-n1637463944', target: 'Enceladus' };
+    const { provider } = setup(true, 'Narrow Angle', 'FULL', 'CL2', enceladus.id);
+    const inspected = await provider.inspect(enceladus, signal);
+    expect(inspected.registration?.[1]).toContain('bundle-adjusted');
+    const { observation } = await provider.load!(enceladus, inspected, signal);
+    const acquisition = observation.groups[0]?.image?.acquisition;
+    const corrections = Object.values(import.meta.glob<Record<string, number[]>>(
+      './cassini-iss-enceladus-pointing.json', { import: 'corrections', eager: true }))[0]!;
+    // The mocked nominal pose is the identity, so the drawn pose is the correction itself.
+    expect(acquisition).toMatchObject({ derivation: expect.stringContaining('USGS 2019 Enceladus bundle adjustment') });
+    if (acquisition?.source !== 'explicit') throw new Error('Expected an explicit acquisition');
+    acquisition.cameraToTarget.forEach((v, i) => expect(v).toBeCloseTo(corrections['co-iss-n1637463944']![i]!, 9));
   });
 
   it('retains footprint and replay when WAC filters lack an ISIS calibration', async () => {

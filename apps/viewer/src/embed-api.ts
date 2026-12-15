@@ -95,6 +95,8 @@ export interface ObservationArchiveDetails {
   calibratedLookupFailed?: boolean;
   geometrySourceRevision?: string;
   availability?: ObservationArchiveAvailability;
+  /** What a drawn image's registration rests on (detector, pointing, surface), and its known limits. */
+  registration?: readonly string[];
 }
 
 export interface ObservationArchiveProvider {

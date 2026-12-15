@@ -522,6 +522,11 @@
     {#if selectedAvailability?.projectionReason && surface !== 'image'}
       <p class="ui-helper text-text-secondary">{selectedAvailability.projectionReason}</p>
     {/if}
+    {#if surface === 'image' && info?.registration?.length}
+      <ul class="ui-helper text-text-secondary" aria-label="Registration basis" data-archive-registration>
+        {#each info.registration as note (note)}<li>{note}</li>{/each}
+      </ul>
+    {/if}
     {#if info && selectedAvailability?.retryInspection}
       <Button size="sm" variant="outline" class="self-start" disabled={!!status}
         onclick={() => inspect(record)}>Retry product check</Button>

@@ -90,6 +90,14 @@ coarser detail than the input grids. The full-mission SPICE frames remain
   Subtract the PCK figure along each surface ray to encode the displacement.
   [PDS bundle and assessment](https://doi.org/10.26033/tqxb-q714) · [Source GeoTIFF](https://sbnarchive.psi.edu/pds4/cassini/satellite-rhea.cassini.shape-models-maps/data/rhea_radius_g.tif)
 
+`cassini-enceladus-schenk.jpg` (4096 × 2048 grey JPG, 2.1 MB) is the
+full-mission Enceladus basemap: the Schenk and McKinnon (2024) 100 m controlled
+mosaic, area-averaged to about 390 m per equatorial texel and contrast-stretched
+to 8 bits. The same script builds it with the relief's 0.72° tie, since both
+products share one control network. The pole rows that have no data are filled
+with the mean. The base and SOI catalogs keep `enceladus.dds`.
+[USGS product and label](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-mosaic-100m-schenk) · [Source GeoTIFF](https://asc-astropedia.s3.us-west-2.amazonaws.com/Enceladus/Cassini/Enceladus_Cassini_mosaic_global_100m_schenk2024.tif)
+
 The Iapetus full-mission globe uses the NAIF PCK reference ellipsoid, which main
 already resolved from the kernel. No measured Iapetus topography is public, so
 the equatorial ridge is unmodelled.
