@@ -21,7 +21,8 @@
   import { shell } from '../lib/shell.svelte';
   import { browseLabel, featuredEntries } from '../lib/catalog-nav';
   import type { CatalogEntry } from '../lib/catalog-sources';
-  import { ChevronRight } from 'lucide-svelte';
+  import { ChevronRight, Pause, Play } from 'lucide-svelte';
+  import { heroPaused, setHeroPaused } from '../lib/hero';
 
   interface Props {
     /** The renderer's backdrop scene is drawn and can show through (lib/hero.ts). */
@@ -32,6 +33,12 @@
   }
 
   let { backdrop = false, onSelect, onDrop, onFiles }: Props = $props();
+
+  let motionPaused = $state(heroPaused());
+  function toggleMotion() {
+    motionPaused = !motionPaused;
+    setHeroPaused(motionPaused);
+  }
 
   let dragging = $state(false);
 
@@ -129,6 +136,13 @@
       </span>
     </footer>
   </main>
+
+  {#if backdrop}
+    {@const motionLabel = motionPaused ? 'Play background motion' : 'Pause background motion'}
+    <button type="button" class="motion" aria-label={motionLabel} title={motionLabel} onclick={toggleMotion}>
+      {#if motionPaused}<Play size={16} aria-hidden="true" />{:else}<Pause size={16} aria-hidden="true" />{/if}
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -372,5 +386,33 @@
   }
   .links a:hover {
     color: var(--color-text-secondary);
+  }
+
+  .motion {
+    position: fixed;
+    right: max(0.75rem, env(safe-area-inset-right));
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid rgb(255 255 255 / 20%);
+    border-radius: 50%;
+    background: rgb(0 0 0 / 60%);
+    color: var(--color-text-secondary);
+    cursor: pointer;
+  }
+  .motion:hover {
+    background: rgb(0 0 0 / 85%);
+    color: var(--color-text-primary);
+  }
+  .motion:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-chrome);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .motion { display: none; }
+    .home::before { transition: none; }
   }
 </style>

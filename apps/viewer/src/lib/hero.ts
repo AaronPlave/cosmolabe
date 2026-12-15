@@ -1,84 +1,69 @@
 /**
- * The home screen's backdrop (issue #94): the edge of Saturn, its rings and
- * Dione, drawn by the real renderer on the viewer's own canvas while no
- * catalog is up.
+ * The home screen's presentation-only backdrop (#94, #421) uses the shared
+ * canvas and ordinary renderer. It never loads a viewer catalog or changes
+ * viewer state. The loader takes the canvas as soon as a real scene loads.
  *
- * Real, not staged: the Sun, Saturn and Dione are where the built-in
- * ephemerides put them, lit by the actual Sun and at their true sizes
- * (minBodyPixels 0). The moment is a real one, Dione's shadow transit of
- * 14 October 2024: the rings' shadow lies on the planet as a band beside them,
- * Dione's shadow crosses the disc, and the clock runs on from there. The
- * picture comes only from the camera: held still with a long lens and a roll,
- * so part of the disc and a diagonal of ring sit at the right and the rest of
- * the frame stays black. Dione is the only moon in the scene.
- *
- * Presentation only. It is not a catalog load: nothing here goes through the
- * loader, touches viewer state, the URL or the window title, or binds the
- * renderer the UI drives, so the home screen above it still means "no scene".
- * Its camera takes no input — pointer and keyboard controls are switched off
- * (the keyboard ones listen on the window, so this matters even with the home
- * screen covering the canvas).
- *
- * Cheap on purpose: no SPICE (analytical theories, no kernels), about 200 KB
- * of texture and the star catalog every scene already loads. The loader stops
- * it before a real scene takes the canvas (`initScene`), and the app stops it
- * as soon as a load begins, so the two never render at once.
+ * The observer follows Europa Clipper's predicted trajectory through the
+ * December 2031 Europa flyby. The asset contains offline-sampled SPICE states
+ * and a fixed, authored pointing. See docs/home-encounter.md for provenance.
  */
 import * as THREE from 'three';
-import { Universe, builtinCatalogs } from '@cosmolabe/core';
+import { InterpolatedStatesTrajectory, Universe, builtinCatalogs } from '@cosmolabe/core';
 import { UniverseRenderer, type RendererPlugin } from '@cosmolabe/three';
-const canonicalSaturn = builtinCatalogs.saturn.items![0];
 
 const SCALE = 1e-6;
-const SATURN_RADIUS = 60268; // km, equatorial
-/** The event the scene opens on: Dione's shadow crossing Saturn on 14 October 2024, one of
- *  the last transits with the Sun still a few degrees above the rings (so their shadow lies
- *  on the planet as a band beside them) before the 2025 equinox. Mid-transit is found from
- *  the ephemerides at startup; the clock starts a little before it and runs on from there. */
-const NEAR = '2024-10-14T04:00:00Z';
-/** How long before mid-transit the scene opens, in simulated seconds: with the shadow just
- *  in over the limb, to cross the disc over the next couple of hours (about a minute
- *  at RATE) while Dione drifts up through the black. */
-const LEAD = 4800;
-/** Simulated seconds per real second. */
-const RATE = 100;
-/** End after the shadow has crossed the disc: 4 simulated hours, 144 real seconds. */
-const TRAIL = 9600;
-/** The camera, fixed relative to Saturn: this many Saturn radii out, this far round Saturn's
- *  pole from the Sun's direction, this many degrees below the Sun (which sets Dione above
- *  its shadow, out in the black clear of the disc), and rolled so the rings cross the frame
- *  on a diagonal. */
-const CAM_DISTANCE = 16;
-const CAM_BEARING = 0;
-const CAM_BELOW_SUN = 10;
-const CAM_ROLL = -28;
-/** A long lens, close on the edge of the planet. */
-const FOV = 11.2;
+const FADE_SECONDS = 1.2;
 
-/** Where Saturn's centre sits, as a fraction of the viewport (past the right edge), for each shape of it. */
+/** TDB seconds past J2000, then ECLIPJ2000 position (km) and velocity (km/s). */
+type Sample = [number, number, number, number, number, number, number];
+type Vector = [number, number, number];
+
+interface BodySamples {
+  samples: Sample[];
+  texture?: string;
+}
+
+export interface Encounter {
+  window: { start: number; end: number };
+  bodies: Record<string, BodySamples>;
+  shot: {
+    direction: Vector;
+    up: Vector;
+    fovDeg: number;
+    rate: number;
+    posterEt: number;
+  };
+}
+
+/** Where the look direction lands in the viewport and how tightly it is cropped. */
 function framing(width: number, height: number): { x: number; y: number; zoom: number } {
   const aspect = width / height;
-  // A phone: the planet's edge above the title.
-  if (aspect < 0.8) return { x: 1.05, y: 0.02, zoom: 0.6 };
-  // Tablets and narrow windows.
-  if (aspect < 1.45) return { x: 1.07, y: 0.58, zoom: 0.85 };
-  return { x: 0.99, y: 0.58, zoom: 1 };
+  // On phones the clipped limb sits beside the title, with Jupiter above it.
+  if (aspect < 0.8) return { x: 1.02, y: 0.23, zoom: 0.5 };
+  if (aspect < 1.45) return { x: 0.79, y: 0.43, zoom: 0.8 };
+  if (width < 1280) return { x: 0.84, y: 0.52, zoom: 0.8 };
+  return { x: 0.82, y: 0.52, zoom: 1 };
 }
 
-const MOON = { name: 'Dione', radius: 562 };
-
-function toEt(utc: string): number {
-  // No SPICE to parse it: ET is TDB seconds past J2000, near enough UTC plus
-  // the 69.184 s TT offset for a backdrop.
-  return (Date.parse(utc) - Date.parse('2000-01-01T12:00:00Z')) / 1000 + 69.184;
+function samples(body: BodySamples) {
+  return body.samples.map(([et, x, y, z, vx, vy, vz]) => ({
+    et, position: [x, y, z] as Vector, velocity: [vx, vy, vz] as Vector,
+  }));
 }
 
-function heroCatalog(): Record<string, unknown> {
-  const asset = (path: string) => new URL(`${import.meta.env.BASE_URL}${path}`, location.href).href;
-  // As the base library has them (base/sun.json, saturn.json,
-  // saturn-major-moons.json). Without kernels, Saturn follows its built-in
-  // orbital elements and Dione TASS17; Dione's map is the library's own, at a
-  // quarter of its resolution.
+function heroCatalog(encounter: Encounter) {
+  const planets = builtinCatalogs.jupiter.items!;
+  const moons = builtinCatalogs.jupiterGalilean.items!;
+  const items = [...planets, ...moons].flatMap((item) => {
+    const body = encounter.bodies[item.name as string];
+    if (!body?.texture) return [];
+    const baseMap = new URL(`${import.meta.env.BASE_URL}hero/${body.texture}`, location.href).href;
+    return [{
+      ...item,
+      trajectory: { type: 'InterpolatedStates', samples: samples(body) },
+      geometry: { ...(item.geometry as object), baseMap },
+    }];
+  });
   return {
     name: 'Home',
     items: [
@@ -88,137 +73,101 @@ function heroCatalog(): Record<string, unknown> {
         trajectory: { type: 'FixedPoint', position: [0, 0, 0] },
         geometry: { type: 'Globe', radius: 695000, emissive: true },
       },
-      {
-        name: 'Saturn',
-        class: 'planet',
-        center: 'Sun',
-        trajectory: { type: 'Builtin', name: 'Saturn' },
-        // Share the ordinary catalog's frame and IAU rotation semantics.
-        bodyFrame: canonicalSaturn.bodyFrame,
-        rotationModel: canonicalSaturn.rotationModel,
-        geometry: {
-          type: 'Globe',
-          radii: [SATURN_RADIUS, SATURN_RADIUS, 54364],
-          baseMap: asset('hero/saturn.jpg'),
-          atmosphere: 'Saturn',
-        },
-        items: [
-          {
-            name: 'Saturn Rings',
-            class: 'other',
-            center: 'Saturn',
-            geometry: {
-              type: 'Rings',
-              innerRadius: 74660,
-              outerRadius: 140220,
-              texture: asset('hero/saturn-rings.png'),
-            },
-          },
-        ],
-      },
-      {
-        name: MOON.name,
-        class: 'moon',
-        center: 'Saturn',
-        trajectory: { type: 'Builtin', name: MOON.name },
-        rotationModel: { type: 'Builtin', name: `IAU ${MOON.name}` },
-        geometry: { type: 'Globe', radius: MOON.radius, baseMap: asset('hero/dione-1k.jpg') },
-      },
+      ...items,
     ],
   };
 }
 
-type Vec = THREE.Vector3;
-const vec = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
-
-/** Saturn's north pole in world space. */
-function saturnPole(universe: Universe, et: number): Vec {
-  const q = universe.bodyToWorldQuat('Saturn', et)!;
-  return new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(q[1], q[2], q[3], q[0]));
-}
-
-/** Direction from Saturn to the Sun. */
-function sunDirection(universe: Universe, et: number): Vec {
-  return vec(universe.getBody('Saturn')!.stateAt(et).position).negate().normalize();
-}
-
-/** Mid-transit near `NEAR`: when Dione's shadow is closest to the middle of the disc. */
-function midTransit(universe: Universe): number {
-  const moon = universe.getBody(MOON.name)!;
-  const near = toEt(NEAR);
-  let mid = near;
-  let best = Infinity;
-  for (let et = near - 12 * 3600; et <= near + 12 * 3600; et += 60) {
-    const sun = sunDirection(universe, et);
-    const m = vec(moon.stateAt(et).position);
-    const along = m.dot(sun);
-    if (along <= 0) continue;
-    const off = m.addScaledVector(sun, -along).length();
-    if (off < best) { best = off; mid = et; }
-  }
-  return mid;
-}
-
-/**
- * The camera, in km relative to Saturn, fixed for the whole scene: out along a
- * direction CAM_BEARING degrees round Saturn's pole from the Sun and
- * CAM_BELOW_SUN degrees under it, looking at the planet's centre.
- */
-function planShot(universe: Universe, et: number) {
-  const pole = saturnPole(universe, et);
-  const sun = sunDirection(universe, et);
-  const sunInPlane = sun.clone().addScaledVector(pole, -sun.dot(pole)).normalize();
-  const sunEl = Math.asin(sun.dot(pole));
-  const el = sunEl - THREE.MathUtils.degToRad(CAM_BELOW_SUN);
-  const dir = sunInPlane
-    .applyAxisAngle(pole, THREE.MathUtils.degToRad(CAM_BEARING))
-    .multiplyScalar(Math.cos(el))
-    .addScaledVector(pole, Math.sin(el))
-    .normalize();
-  const position = dir.clone().multiplyScalar(CAM_DISTANCE * SATURN_RADIUS);
-  const up = pole.clone().applyAxisAngle(dir, THREE.MathUtils.degToRad(CAM_ROLL));
-  return { position, up };
-}
-
-/**
- * Each frame, after the camera controller and before drawing, hold the camera
- * on the shot. The scene's origin is Saturn (the tracked body), so the shot's
- * Saturn-relative km map straight into it.
- */
-function shotCamera(renderer: UniverseRenderer, shot: ReturnType<typeof planShot>): RendererPlugin {
-  const position = shot.position.clone().multiplyScalar(SCALE);
-  const target = new THREE.Vector3();
+/** The renderer tracks Europa as the origin. Place the camera at Clipper with fixed inertial pointing. */
+function shotCamera(
+  renderer: UniverseRenderer,
+  universe: Universe,
+  observer: InterpolatedStatesTrajectory,
+  shot: Encounter['shot'],
+): RendererPlugin {
+  const europa = universe.getBody('Europa')!;
+  const position = new THREE.Vector3();
+  const moonPosition = new THREE.Vector3();
+  const look = new THREE.Vector3(...shot.direction);
   return {
     name: 'home-shot-camera',
-    onBeforeRender() {
+    onBeforeRender(et) {
       const cam = renderer.camera;
-      cam.position.copy(position);
-      cam.up.copy(shot.up);
-      renderer.cameraController.controls.target.copy(target);
+      position.set(...observer.stateAt(et).position).sub(moonPosition.set(...europa.stateAt(et).position));
+      cam.position.copy(position).multiplyScalar(SCALE);
+      cam.up.set(...shot.up);
+      // The orbit target sets the scale of the near plane.
+      const target = renderer.cameraController.controls.target;
+      target.copy(cam.position).addScaledVector(look, position.length() * SCALE);
       cam.lookAt(target);
     },
   };
 }
 
-let hero: { renderer: UniverseRenderer; universe: Universe; removeVisibility: () => void } | null = null;
+interface Hero {
+  renderer: UniverseRenderer;
+  universe: Universe;
+  canvas: HTMLCanvasElement;
+  dispose: () => void;
+}
+
+let hero: Hero | null = null;
+/** Bumped by every start and stop, so a stale asset fetch knows to give up. */
+let generation = 0;
+/** The generation whose asset fetch is still in flight, or 0. */
+let pending = 0;
+let paused = false;
+/** Its assets failed this session: keep the plain home screen, and do not keep retrying. */
+let unavailable = false;
+
+function reducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Whether the backdrop should be moving: visible, and neither paused nor asked to keep still. */
+function shouldAnimate(): boolean {
+  return !document.hidden && !paused && !reducedMotion();
+}
 
 /**
  * Start the backdrop on `canvas`, unless it is already running. `onReady`
- * fires once its textures and stars have landed, so the home screen can fade
- * it in instead of showing it half-drawn; it never fires if WebGL is
- * unavailable, which leaves the home screen on its plain background.
+ * fires once its ephemeris, textures and stars have landed, so the home screen
+ * can fade it in instead of showing it half-drawn; it never fires if WebGL or
+ * the assets are unavailable, which leaves the home screen on its plain
+ * background.
  */
 export function startHero(canvas: HTMLCanvasElement, onReady: () => void): void {
-  if (hero) return;
+  if (hero || pending || unavailable) return;
+  const mine = ++generation;
+  pending = mine;
+  const url = new URL(`${import.meta.env.BASE_URL}hero/encounter.json`, location.href).href;
+  void fetch(url)
+    .then((res) => {
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      return res.json() as Promise<Encounter>;
+    })
+    .then((encounter) => {
+      if (mine !== generation) return;
+      pending = 0;
+      build(canvas, encounter, onReady);
+    })
+    .catch((err) => {
+      if (mine !== generation) return;
+      pending = 0;
+      unavailable = true;
+      console.warn('[Cosmolabe] Home backdrop unavailable:', err);
+    });
+}
+function build(canvas: HTMLCanvasElement, encounter: Encounter, onReady: () => void): void {
   let renderer: UniverseRenderer;
   let universe: Universe;
+  const { window: span, shot } = encounter;
   try {
     universe = new Universe();
-    universe.loadCatalog(heroCatalog() as never);
-    const mid = midTransit(universe);
-    const start = mid - LEAD;
-    const shot = planShot(universe, mid);
-    universe.setTime(start);
+    universe.loadCatalog(heroCatalog(encounter) as never);
+    const observer = new InterpolatedStatesTrajectory(samples(encounter.bodies['Europa Clipper']));
+    const opening = reducedMotion() ? shot.posterEt : span.start;
+    universe.setTime(opening);
 
     renderer = new UniverseRenderer(canvas, universe, {
       scaleFactor: SCALE,
@@ -237,38 +186,123 @@ export function startHero(canvas: HTMLCanvasElement, onReady: () => void): void 
     const controller = renderer.cameraController;
     controller.controls.enabled = false;
     controller.keyboard.enabled = false;
-    // Tracking Saturn makes it the scene's origin; the shot plugin then
-    // places the camera itself every frame.
-    const saturn = renderer.getBodyMesh('Saturn');
-    if (saturn) controller.track(saturn);
-    renderer.camera.fov = FOV;
-    renderer.use(shotCamera(renderer, shot));
-    renderer.timeController.setTime(universe.time);
-    renderer.timeController.setRate(RATE);
-    // Reset the clock before the next render; camera and physical orientation
-    // stay authored, and all changing geometry comes from simulation time.
-    renderer.timeController.onTimeChange((et) => {
-      if (et >= mid + TRAIL) renderer.timeController.setTime(start);
-    });
+    // Tracking the moon makes it the scene's origin, close to the camera; the
+    // shot plugin then places the camera itself every frame.
+    const moon = renderer.getBodyMesh('Europa');
+    if (moon) controller.track(moon);
+    renderer.camera.fov = shot.fovDeg;
+    renderer.use(shotCamera(renderer, universe, observer, shot));
+    renderer.timeController.setBounds(span.start, span.end);
+    renderer.timeController.setTime(opening);
+    // Held until the assets are in: the pass starts when it can be seen.
+    renderer.timeController.setRate(0);
   } catch (err) {
     console.warn('[Cosmolabe] Home backdrop unavailable:', err);
     return;
   }
 
-  const onVisibility = () => {
-    if (document.hidden) renderer.stop();
-    else renderer.start();
+  const clock = renderer.timeController;
+  let restarting: ReturnType<typeof setTimeout> | undefined;
+  let ready = false;
+  const fadeMs = FADE_SECONDS * 1000;
+  const cancelRestart = () => {
+    clearTimeout(restarting);
+    restarting = undefined;
+    canvas.style.transition = '';
+    canvas.style.opacity = '';
   };
-  document.addEventListener('visibilitychange', onVisibility);
+  const fadeAtEnd = (et: number) => {
+    if (!ready || !shouldAnimate() || et < span.end || restarting !== undefined) return;
+    clock.setRate(0);
+    canvas.style.transition = `opacity ${FADE_SECONDS}s ease`;
+    canvas.style.opacity = '0';
+    restarting = setTimeout(() => {
+      if (!shouldAnimate()) {
+        cancelRestart();
+        return;
+      }
+      restarting = undefined;
+      clock.setTime(span.start);
+      renderer.renderFrame();
+      canvas.style.opacity = '';
+      clock.setRate(shot.rate);
+      // The clock can pause itself at the bound while rendering continues.
+      clock.play();
+    }, fadeMs);
+  };
+  const removeTime = clock.onTimeChange(fadeAtEnd);
+
+  const sync = () => {
+    if (document.hidden) {
+      cancelRestart();
+      renderer.stop();
+    } else if (!ready) {
+      renderer.start();
+    } else if (!shouldAnimate()) {
+      cancelRestart();
+      clock.setRate(0);
+      stillFrame(renderer);
+    } else {
+      if (clock.et === span.end) fadeAtEnd(clock.et);
+      if (restarting === undefined) clock.setRate(shot.rate);
+      renderer.start();
+    }
+  };
+  const motion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const onMotion = () => {
+    if (reducedMotion()) clock.setTime(shot.posterEt);
+    sync();
+  };
+  document.addEventListener('visibilitychange', sync);
+  motion?.addEventListener?.('change', onMotion);
   hero = {
-    renderer, universe,
-    removeVisibility: () => document.removeEventListener('visibilitychange', onVisibility),
+    renderer, universe, canvas,
+    dispose: () => {
+      document.removeEventListener('visibilitychange', sync);
+      motion?.removeEventListener?.('change', onMotion);
+      removeTime();
+      cancelRestart();
+    },
   };
+  syncHero = sync;
   resizeHero(window.innerWidth, window.innerHeight);
-  onVisibility();
-  void renderer.waitForInitialAssets().then(() => {
-    if (hero?.renderer === renderer) onReady();
+  // Draw (unless hidden) until the assets are in, whatever the motion
+  // setting: a still frame has to be drawn with its textures.
+  sync();
+  void renderer.waitForInitialAssets().then((summary) => {
+    if (hero?.renderer !== renderer) return;
+    // A missing map would show a blank moon: better the plain home screen.
+    if (summary?.failures?.length || summary?.timedOut) {
+      console.warn('[Cosmolabe] Home backdrop unavailable: assets failed to load', summary.failures);
+      unavailable = true;
+      stopHero();
+      return;
+    }
+    ready = true;
+    sync();
+    onReady();
   });
+}
+
+/** Re-apply the motion state to the running backdrop (set by `build`). */
+let syncHero: () => void = () => {};
+
+/** Draw one more frame (so a resize or the last texture shows), then hold it. */
+function stillFrame(renderer: UniverseRenderer): void {
+  renderer.stop();
+  requestAnimationFrame(() => {
+    if (hero?.renderer === renderer && !document.hidden && !shouldAnimate()) renderer.renderFrame();
+  });
+}
+
+/** Pause or resume the backdrop's motion (the home screen's pause control). */
+export function setHeroPaused(value: boolean): void {
+  paused = value;
+  if (hero) syncHero();
+}
+
+export function heroPaused(): boolean {
+  return paused;
 }
 
 /**
@@ -280,20 +314,24 @@ export function resizeHero(w: number, h: number): void {
   if (!hero) return;
   const { renderer } = hero;
   renderer.resize(w, h);
-  // An off-axis frame rather than a turned camera: the planet moves toward
-  // the edge without the perspective stretching it into an egg.
+  // An off-axis frame rather than a turned camera: the composition moves
+  // across the screen without the perspective changing.
   const f = framing(w, h);
   renderer.camera.zoom = f.zoom;
   renderer.camera.setViewOffset(w, h, (0.5 - f.x) * w, (0.5 - f.y) * h, w, h);
   renderer.camera.updateProjectionMatrix();
+  if (!shouldAnimate() && !document.hidden) stillFrame(renderer);
 }
 
 /** Stop the backdrop and release it, leaving the canvas free for a scene. */
 export function stopHero(): void {
+  generation++;
+  pending = 0;
   if (!hero) return;
-  const { renderer, universe, removeVisibility } = hero;
+  const { renderer, universe, dispose } = hero;
   hero = null;
-  removeVisibility();
+  syncHero = () => {};
+  dispose();
   renderer.stop();
   renderer.camera.clearViewOffset();
   renderer.dispose();
