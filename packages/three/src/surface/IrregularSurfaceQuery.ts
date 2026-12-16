@@ -31,7 +31,8 @@ export class IrregularSurfaceQuery {
     controller: AbortController; resolve: (result: IrregularQueryResult) => void; reject: (reason: unknown) => void;
   }>();
   private readonly url: string;
-  private readonly deviationKm: number;
+  /** Bound on the finest pages' displacement from the source triangles. */
+  readonly deviationKm: number;
   residency: { bytes: number; leaves: number; decodes: number } | null = null;
 
   constructor(url: string, private readonly product: IrregularPhysicalProduct,

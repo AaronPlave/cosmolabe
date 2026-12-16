@@ -2,7 +2,7 @@
   // Every action here is one of the shared navigation verbs (docs/navigation.md):
   // the menu chooses which, and does not re-derive what any of them means.
   import { openBodyInfo, selectBody, trackBody, frameBody, flyToBody, lookAtBody, resetCamera, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
-  import { surfaceNavigable, type SurfacePoint } from '@cosmolabe/three';
+  import type { SurfacePoint } from '@cosmolabe/three';
   import { Info, Eye, Navigation, Focus, Maximize, MousePointerClick, RotateCcw, Route, ZoomIn, Copy } from 'lucide-svelte';
   import { copySurfacePointCoordinates } from '../lib/surface-coordinates';
   import { workspaceSize } from '../lib/workspace.svelte';
@@ -49,7 +49,7 @@
   }
 
   // Clamp position to viewport
-  let menuStyle = $derived(`left: ${Math.min(x, workspaceSize().width - 200)}px; top: ${Math.min(y, workspaceSize().height - (surfacePoint && surfaceNavigable(surfacePoint) ? 360 : 290))}px;`);
+  let menuStyle = $derived(`left: ${Math.min(x, workspaceSize().width - 200)}px; top: ${Math.min(y, workspaceSize().height - (surfacePoint ? 360 : 290))}px;`);
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -79,7 +79,7 @@
       </button>
       <div class="h-px bg-border my-1"></div>
     {/if}
-    {#if surfacePoint && surfaceNavigable(surfacePoint)}
+    {#if surfacePoint}
       <!-- Actions on the point clicked; its full readout is the Point Probe's. -->
       <button class="ctx-item" onclick={toPoint('zoom', false)} title="Move a step closer along this line of sight and orbit about this point">
         <ZoomIn size={13} /> Zoom to here

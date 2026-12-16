@@ -44,6 +44,7 @@ import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
+import { buildIndirectBvh } from './IndirectBvh.js';
 import { DskBaseMap, injectDskBaseMap, type DskBaseMapDetails } from './DskBaseMap.js';
 import { DskVisualTiles, type DskView, type DskVisualTilesConfig } from './DskVisualTiles.js';
 import { IrregularSurfaceQuery, type IrregularQueryResult } from './surface/IrregularSurfaceQuery.js';
@@ -337,16 +338,24 @@ export class BodyMesh extends THREE.Object3D {
     return this.dskQuery?.intersect(query, options, signal) ?? Promise.resolve(null);
   }
 
-  async requestDskRadialSurface(direction: SurfaceRay['direction'], source: 'canonical' | 'native',
-    signal: AbortSignal): Promise<SurfaceIntersection | IrregularQueryResult | null> {
-    signal.throwIfAborted();
+  /** Inward ray from outside the shape along body-fixed `direction`: its first hit is the outermost plate there. */
+  dskRadialRay(direction: SurfaceRay['direction']): SurfaceRay | null {
     const length = Math.hypot(...direction);
     if (!length) return null;
     const radius = this.dskNavigationLimitKm / length;
-    const ray: SurfaceRay = { origin: { xKm: direction[0] * radius, yKm: direction[1] * radius, zKm: direction[2] * radius },
+    return { origin: { xKm: direction[0] * radius, yKm: direction[1] * radius, zKm: direction[2] * radius },
       direction: [-direction[0], -direction[1], -direction[2]], nearKm: 0, farKm: this.dskNavigationLimitKm };
-    const options = { maxMeshErrorKm: 0.001 };
-    return source === 'native' ? this.intersectDskRay(ray, options) : this.requestDskIntersections(ray, options, signal);
+  }
+
+  async requestDskRadialSurface(direction: SurfaceRay['direction'], source: 'canonical' | 'native',
+    signal: AbortSignal): Promise<SurfaceIntersection | IrregularQueryResult | null> {
+    signal.throwIfAborted();
+    const ray = this.dskRadialRay(direction);
+    if (!ray) return null;
+    // The canonical product answers to its own quantization bound (8 m for Enceladus,
+    // 25 m for Rhea), which the result reports; a tighter request would always fail.
+    if (source === 'native') return this.intersectDskRay(ray, { maxMeshErrorKm: 0.001 });
+    return this.requestDskIntersections(ray, { maxMeshErrorKm: Math.max(0.001, this.dskQuery?.deviationKm ?? 0) }, signal);
   }
   get hasShadowReceiving(): boolean { return this.shadowEnabled; }
   /** True when `displayRadius` reflects real geometry rather than a classification fallback. */
@@ -668,7 +677,10 @@ export class BodyMesh extends THREE.Object3D {
     if (config.solarShadows) this.dskSolarShadow = new IrregularSolarShadow(
       config.outerRadiusMeters ?? this.displayRadius * 1000, config.interiorRadiusMeters);
     for (const layer of config.imagery) {
-      if (!this.dskImagery.has(layer.id)) this.dskImagery.set(layer.id, new DskBaseMap(layer.url, layer.attribution));
+      // Finer streamed detail of the static base map is one product: it shares
+      // the base map's row, visibility, opacity and interpolation.
+      if (layer.refinesBaseMap && this.dskBaseMap && !choices) this.dskImagery.set(layer.id, this.dskBaseMap);
+      else if (!this.dskImagery.has(layer.id)) this.dskImagery.set(layer.id, new DskBaseMap(layer.url, layer.attribution));
       this.dskImagery.get(layer.id)!.interpolationSupported = true;
     }
     if (choices) {
@@ -1011,7 +1023,12 @@ export class BodyMesh extends THREE.Object3D {
     mesh.userData.dskRoundingKm = roundingKm * Math.sqrt(3);
     // Accelerate this authoritative surface only; preserve native plate/index
     // order for probe normals and provenance. Other scene meshes are untouched.
-    mesh.geometry.boundsTree = new MeshBVH(mesh.geometry, { indirect: true });
+    mesh.geometry.boundsTree = await buildIndirectBvh(mesh.geometry);
+    if (signal?.aborted) {
+      mesh.geometry.dispose();
+      material.dispose();
+      signal.throwIfAborted();
+    }
     mesh.geometry.addEventListener('dispose', () => { mesh.geometry.boundsTree = undefined; });
     mesh.raycast = acceleratedRaycast;
     mesh.userData.dskSurface = true;
@@ -2225,7 +2242,7 @@ export class BodyMesh extends THREE.Object3D {
     const layers: ImageryLayerInfo[] = this.dskBaseMap ? [this.dskBaseMap.info] : [];
     for (const details of this.dskTileConfig?.imagery ?? []) {
       const layer = this.dskImagery.get(details.id);
-      if (!layer) continue;
+      if (!layer || layer === this.dskBaseMap) continue;
       const status = this.dskTiles?.info(details.id);
       const info: ImageryLayerInfo = { ...layer.info, ...status, id: details.id,
         opacity: layer.info.opacity, visible: layer.info.visible, interpolation: layer.info.interpolation,
@@ -2258,7 +2275,9 @@ export class BodyMesh extends THREE.Object3D {
   setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
     const layer = this.dskImagery.get(id);
     const changed = layer?.setInterpolation(interpolation) ?? this.terrainManager?.setImageryLayerInterpolation(id, interpolation) ?? false;
-    if (layer && changed) this.dskTiles?.setLayerInterpolation(id, interpolation);
+    if (layer && changed) {
+      for (const [shared, state] of this.dskImagery) if (state === layer) this.dskTiles?.setLayerInterpolation(shared, interpolation);
+    }
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }

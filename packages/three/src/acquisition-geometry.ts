@@ -15,6 +15,8 @@ export interface AcquisitionGeometryRequest {
   attitudeStructureId?: number;
   /** Scene sensor used for live replay, if this acquisition supports it. */
   sensor?: string;
+  /** sincpt/ilumin shape method (`resolveSurfaceMethod`); ELLIPSOID when absent. */
+  surfaceMethod?: string;
 }
 
 export interface AcquisitionAttitudeSource {
@@ -56,6 +58,7 @@ export function acquisitionFootprint(pool: SpiceInstance, request: AcquisitionGe
   } : provider;
   const footprint = computeFootprint(geometry, {
     instrumentId, observer: acquisition.observer, target, fixref: frame, et, abcorr: acquisition.abcorr ?? 'LT+S', radii: [...radii],
+    method: request.surfaceMethod,
     sideDivisions: camera ? 1 : undefined,
   });
   const boundary = footprint.contour ?? (footprint.complete ? footprint.boundary : []);

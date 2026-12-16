@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { ImageryInterpolation, ImageryLayerInfo } from './ImageryLayers.js';
 
 export interface DskBaseMapDetails {
+  /** Layer name; "Normal albedo" when absent. */
+  name?: string;
   description: string;
   resolutionMeters: number;
   attribution: string;
@@ -21,7 +23,7 @@ export class DskBaseMap {
 
   get info(): ImageryLayerInfo {
     return {
-      id: 'dsk-basemap', name: 'Normal albedo', attribution: this.attribution,
+      id: 'dsk-basemap', name: this.details?.name ?? 'Normal albedo', attribution: this.attribution,
       role: 'overlay', optional: true, visible: this.visible, opacity: this.configuredOpacity,
       latitudeConvention: 'planetocentric', bounds: null, minZoom: 0, maxLevel: 0,
       metersPerPixel: null, resolutionMeters: this.details?.resolutionMeters ?? null, status: this.status, requests: this.requests,
@@ -62,12 +64,19 @@ export class DskBaseMap {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const blob = await response.blob();
       signal.throwIfAborted();
-      const objectUrl = URL.createObjectURL(blob);
       let texture: THREE.Texture;
-      try {
-        texture = await new THREE.TextureLoader().loadAsync(objectUrl);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
+      if (typeof createImageBitmap === 'function') {
+        // Decode off the main thread; an <img> decodes during the GL upload.
+        const bitmap = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        texture = new THREE.Texture(bitmap);
+        texture.addEventListener('dispose', () => bitmap.close());
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        try {
+          texture = await new THREE.TextureLoader().loadAsync(objectUrl);
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
       }
       if (signal.aborted) {
         texture.dispose();

@@ -220,8 +220,12 @@ function sameSurfacePose(position: THREE.Vector3, target: THREE.Vector3, up: THR
 
 const SURFACE_LOCAL_TO_FIXED = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
-/** Use the current model attitude on a DSK, whose hidden globe mesh can have a stale rotation. */
-function surfaceAttitude(body: BodyMesh): THREE.Quaternion {
+/**
+ * Orientation of the frame `SurfacePose` is in (mesh-local, Y-up). On a DSK it
+ * comes from the current model attitude, whose hidden globe mesh can have a
+ * stale rotation. Read-only: on a globe it is the mesh's own quaternion.
+ */
+export function surfaceAttitude(body: BodyMesh): THREE.Quaternion {
   return body.body.geometryType === 'Dsk'
     ? body.bodyToWorldQuaternion(new THREE.Quaternion()).multiply(SURFACE_LOCAL_TO_FIXED)
     : body.mesh.quaternion;

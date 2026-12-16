@@ -38,6 +38,12 @@ export interface NavigationReference {
   bodyName: string;
   datum: SurfaceDatum;
   shape: 'sphere' | 'oblate' | 'triaxial';
+  /**
+   * Drawn from an irregular shape model (DSK). The radii only name the
+   * planetocentric directions; the target belongs on the shape model along
+   * that radius (`onShapeModel`), as SPICE's LATSRF places it.
+   */
+  irregular?: boolean;
 }
 
 export type NavigationReferenceResult =
@@ -53,24 +59,23 @@ export interface NavigationBodyShape {
   geometryType?: string;
   /** The datum of the body's streamed terrain product, when it has one. */
   terrainDatum?: TerrainDatum | null;
-  /** True for an irregular shape model (DSK) — no universal lat/lon surface. */
+  /** True for an irregular shape model (DSK): planetocentric coordinates only. */
   irregular?: boolean;
 }
 
 /**
  * The reference a body's coordinates resolve against, or why there is none.
- * Capability-gated on purpose: an irregular body or one without declared
- * radii gets a reason, never an invented sphere.
+ * Capability-gated on purpose: a body without declared radii gets a reason,
+ * never an invented sphere. An irregular (DSK) body with radii resolves
+ * planetocentric coordinates as directions from its centre (`irregular`).
  */
 export function navigationReference(body: NavigationBodyShape): NavigationReferenceResult {
-  if (body.irregular) {
-    return { ok: false, reason: `${body.name} is an irregular shape model; latitude/longitude navigation needs a reference sphere or ellipsoid` };
-  }
-  if (body.geometryType !== undefined && body.geometryType !== 'Globe' && body.geometryType !== 'Ellipsoid') {
+  const irregular = body.irregular === true || body.geometryType === 'Dsk';
+  if (!irregular && body.geometryType !== undefined && body.geometryType !== 'Globe' && body.geometryType !== 'Ellipsoid') {
     return { ok: false, reason: `${body.name} has no globe to place coordinates on` };
   }
   const terrain = body.terrainDatum;
-  if (terrain && isSupportedGeodeticDatum(terrain)) {
+  if (!irregular && terrain && isSupportedGeodeticDatum(terrain)) {
     const shape = terrain.referenceShape.kind === 'sphere' ? 'sphere' : 'oblate';
     return { ok: true, reference: { bodyName: body.name, shape, datum: { ...terrain, origin: 'terrain' } } };
   }
@@ -79,11 +84,12 @@ export function navigationReference(body: NavigationBodyShape): NavigationRefere
     return { ok: false, reason: `${body.name} declares no physical radii, so its coordinates have no reference surface` };
   }
   const [a, b, c] = r;
+  const flag = irregular ? { irregular: true } : {};
   if (a === b && b === c) {
     return {
       ok: true,
       reference: {
-        bodyName: body.name, shape: 'sphere',
+        ...flag, bodyName: body.name, shape: 'sphere',
         datum: { referenceShape: { kind: 'sphere', radiusKm: a }, verticalDatum: 'reference-sphere', heightConvention: 'radial', origin: 'body-shape' },
       },
     };
@@ -91,7 +97,7 @@ export function navigationReference(body: NavigationBodyShape): NavigationRefere
   return {
     ok: true,
     reference: {
-      bodyName: body.name, shape: a === b ? 'oblate' : 'triaxial',
+      ...flag, bodyName: body.name, shape: a === b ? 'oblate' : 'triaxial',
       datum: { referenceShape: { kind: 'ellipsoid', radiiKm: [a, b, c] }, verticalDatum: 'ellipsoid', heightConvention: a === b ? 'geodetic-normal' : 'radial', origin: 'body-shape' },
     },
   };
@@ -115,7 +121,7 @@ export interface SurfaceNavigationTarget {
   latCentricDeg: number;
   /** Where the height of `positionKm` comes from. */
   height: {
-    from: 'reference-surface' | 'terrain-sample' | 'surface-point';
+    from: 'reference-surface' | 'terrain-sample' | 'surface-point' | 'shape-model';
     /** Above the datum, km; null where the datum defines none (DSK). */
     km: number | null;
     sourceId?: string;
@@ -219,6 +225,9 @@ export function resolveGeographicTarget(input: GeographicCoordinateInput, refere
   if (input.bodyName !== reference.bodyName) {
     throw new GeographicNavigationError(`The reference surface is ${reference.bodyName}'s, not ${input.bodyName}'s`);
   }
+  if (reference.irregular && input.latitude === 'planetographic') {
+    throw new GeographicNavigationError(`${input.bodyName} is an irregular shape model; use planetocentric latitude`);
+  }
   if (reference.shape === 'triaxial' && input.latitude === 'planetographic') {
     throw new GeographicNavigationError(`${input.bodyName} is triaxial; use planetocentric latitude`);
   }
@@ -272,6 +281,24 @@ export function withTerrainElevation(target: SurfaceNavigationTarget, elevationK
     height: { from: 'terrain-sample', km: elevationKm, sourceId, ...(tileId ? { tileId } : {}) },
     awaitingTerrain: false,
     notes: target.notes.filter((n) => n !== TERRAIN_PENDING_NOTE),
+  };
+}
+
+/** The shape model was not resident when the target was resolved. */
+export const SHAPE_PENDING_NOTE = 'The shape model is not loaded: the target is on the reference surface';
+
+/**
+ * Move a coordinate target on an irregular body onto its shape model, at
+ * `positionKm` (the outermost plate along the target's radius), or note
+ * that the shape was not loaded when `positionKm` is null. The direction,
+ * so the planetocentric coordinates, are unchanged; the datum defines no
+ * height there.
+ */
+export function onShapeModel(target: SurfaceNavigationTarget, positionKm: Vec3 | null, sourceId: string): SurfaceNavigationTarget {
+  if (!positionKm) return { ...target, notes: [...target.notes, SHAPE_PENDING_NOTE] };
+  return {
+    ...target, positionKm, referencePositionKm: target.referencePositionKm ?? target.positionKm, ...latitudes(positionKm, target.up),
+    height: { from: 'shape-model', km: null, sourceId }, notes: target.notes.filter((n) => n !== SHAPE_PENDING_NOTE),
   };
 }
 

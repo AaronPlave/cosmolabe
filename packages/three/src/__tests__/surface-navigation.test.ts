@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { parseCoordinatePair, pointFrameRangeKm } from '@cosmolabe/core';
+import { navigationReference, onShapeModel, parseCoordinatePair, pointFrameRangeKm, resolveGeographicTarget, type NavigationReference } from '@cosmolabe/core';
 import {
-  bodyFixedToMeshLocal, meshLocalToBodyFixed, surfaceNavigable, surfacePoseFromBodyFixed, zoomTowardSurfacePoint,
-  frameSurfacePoint, surfacePointCoordinatePair,
+  bodyFixedToMeshLocal, meshLocalToBodyFixed, surfacePoseFromBodyFixed, zoomTowardSurfacePoint,
+  frameSurfacePoint, surfacePointCoordinatePair, SurfaceShapeAnchor,
 } from '../SurfaceNavigation.js';
 import type { BodyMesh } from '../BodyMesh.js';
 import type { SurfacePoint } from '../SceneHit.js';
@@ -39,20 +39,28 @@ describe('surface navigation helpers', () => {
     expect(zoomTowardSurfacePoint(bm, camera, { ...point([0, 0, 1]), bodyName: 'Mars' } as SurfacePoint, 1)).toBeNull();
   });
 
-  it('is not offered for a DSK pick, whose frame is the rotated shape model\'s', () => {
-    // 67P-like: the model container turned away from the globe mesh frame.
+  it('places a DSK pick in the rotated shape model\'s frame, not the globe mesh\'s', () => {
+    // 67P-like: the model container turned away from a stale globe mesh frame.
     const model = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 1.1);
     const bm = {
-      body: { name: '67P' }, position: new THREE.Vector3(), mesh: { quaternion: new THREE.Quaternion() },
+      body: { name: '67P', geometryType: 'Dsk' }, position: new THREE.Vector3(5, 0, 0), mesh: { quaternion: new THREE.Quaternion() },
       bodyToWorldQuaternion: (out: THREE.Quaternion) => out.copy(model),
     } as unknown as BodyMesh;
     const camera = new THREE.PerspectiveCamera();
-    camera.position.set(0, 0, 20);
+    camera.position.set(5, 0, 20);
     const dsk = { bodyName: '67P', bodyFixedPositionKm: [0, 0, 2], source: 'dsk' } as unknown as SurfacePoint;
-    expect(surfaceNavigable(dsk)).toBe(false);
-    expect(zoomTowardSurfacePoint(bm, camera, dsk, 1)).toBeNull();
-    expect(surfaceNavigable({ source: 'terrain' })).toBe(true);
+    const pose = zoomTowardSurfacePoint(bm, camera, dsk, 1)!;
+    // Mesh-local Y-up -> body-fixed Z-up -> world, as the camera controller places it.
+    const q = model.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+    const world = (v: THREE.Vector3) => v.clone().applyQuaternion(q).add(bm.position);
+    const picked = new THREE.Vector3(0, 0, 2).applyQuaternion(model).add(bm.position);
+    expect(world(pose.target).distanceTo(picked)).toBeLessThan(1e-9);
+    const before = camera.position.clone().sub(picked);
+    const after = world(pose.position).sub(picked);
+    expect(after.length()).toBeCloseTo(before.length() / 4, 6);
+    expect(after.normalize().dot(before.normalize())).toBeCloseTo(1, 9);
   });
+
 });
 
 describe('Frame here', () => {
@@ -104,11 +112,10 @@ describe('Frame here', () => {
     expect(ranges[2]).toBeCloseTo(ranges[1] / 4, 6);
   });
 
-  it('refuses a bad range, a DSK pick and another body', () => {
+  it('refuses a bad range and another body', () => {
     const camera = new THREE.PerspectiveCamera();
     camera.position.set(10, 0, 3000);
     expect(frameSurfacePoint(bm, camera, point([0, -1737, 0]), 1, 0)).toBeNull();
-    expect(frameSurfacePoint(bm, camera, { ...point([0, 0, 1]), source: 'dsk' } as SurfacePoint, 1, 5)).toBeNull();
     expect(frameSurfacePoint(bm, camera, { ...point([0, 0, 1]), bodyName: 'Mars' } as SurfacePoint, 1, 5)).toBeNull();
   });
 });
@@ -145,5 +152,43 @@ describe('surfacePointCoordinatePair', () => {
 
   it('keeps no more digits than the pick resolves, and wraps longitude to ±180', () => {
     expect(surfacePointCoordinatePair({ ...earthPick(0, 200, 0.05) })).toBe('0.00° N, 160.00° W');
+  });
+});
+
+describe('SurfaceShapeAnchor', () => {
+  const reference = navigationReference({ name: 'Enceladus', radii: [252, 252, 252], geometryType: 'Dsk' });
+  const cold = resolveGeographicTarget({ bodyName: 'Enceladus', latDeg: 0, lonDeg: 0, latitude: 'planetocentric', longitudeDirection: 'east' },
+    (reference as { reference: NavigationReference }).reference);
+  const shifts: number[][] = [];
+  const apply = (s: readonly number[]) => { shifts.push([...s]); return true; };
+
+  it('moves a cold-load target onto the canonical product once it answers', async () => {
+    const bm = {
+      hasCanonicalDskQuery: true,
+      requestDskRadialSurface: async () => ({ kind: 'hits', hits: [{ position: { xKm: 250.5, yKm: 0, zKm: 0 }, metadata: { source: { id: 'fine-1' } } }] }),
+    } as unknown as BodyMesh;
+    const anchor = new SurfaceShapeAnchor(onShapeModel(cold, null, 'coarse'), bm);
+    await Promise.resolve();
+    const moved = anchor.update(bm, apply);
+    expect(moved && moved !== 'released' && moved.height).toEqual({ from: 'shape-model', km: null, sourceId: 'fine-1' });
+    expect(shifts.pop()![0]).toBeCloseTo(-1.5, 9);
+    expect(anchor.update(bm, apply)).toBeNull();
+  });
+
+  it('without a canonical product, waits for the native DSK to be resident', () => {
+    let resident = false;
+    const bm = {
+      hasCanonicalDskQuery: false,
+      dskPhysicalMetadata: { source: { id: 'native-128' } },
+      dskRadialRay: () => ({}),
+      intersectDskRay: () => resident ? { kind: 'hit', position: { xKm: 253, yKm: 0, zKm: 0 } } : { kind: 'unavailable' },
+    } as unknown as BodyMesh;
+    const anchor = new SurfaceShapeAnchor(onShapeModel(cold, null, 'native-128'), bm);
+    expect(anchor.update(bm, apply)).toBeNull();
+    resident = true;
+    const moved = anchor.update(bm, apply);
+    expect(moved && moved !== 'released' && moved.positionKm[0]).toBeCloseTo(253, 9);
+    expect(shifts.pop()![0]).toBeCloseTo(1, 9);
+    expect(anchor.update(bm, apply)).toBeNull();
   });
 });

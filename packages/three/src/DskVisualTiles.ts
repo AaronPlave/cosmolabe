@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { MeshBVH } from 'three-mesh-bvh';
+import type { MeshBVH } from 'three-mesh-bvh';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { Tile } from '3d-tiles-renderer';
 import { TilesRenderer } from '3d-tiles-renderer/three';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/three/plugins';
 import { CubeImageryLayer } from './CubeImageryLayer.js';
 import { DskBaseMap, injectDskBaseMap } from './DskBaseMap.js';
+import { buildIndirectBvh } from './IndirectBvh.js';
 import type { ImageryInterpolation } from './ImageryLayers.js';
 import type { IrregularPhysicalProduct } from './surface/IrregularSurfaceQuery.js';
 import type { IrregularTileAssets } from './surface/IrregularTileAssets.js';
@@ -30,6 +31,8 @@ export interface DskTileImagery {
   maxLevel: number;
   resolutionMeters: number;
   illumination: ImageryIllumination;
+  /** Finer detail of the body's static `baseMap`, shown and toggled as one product with it. */
+  refinesBaseMap?: boolean;
 }
 export interface DskVisualTilesConfig {
   url: string;
@@ -89,7 +92,7 @@ export class DskVisualTiles {
   private readonly fallback = new THREE.Group();
   private readonly committed: Tile[] = [];
   private readonly navigationMeshes = new WeakMap<THREE.Mesh, {
-    bodyToMesh: THREE.Matrix4; meshToBody: THREE.Matrix4; bounds: THREE.Box3; tree?: MeshBVH;
+    bodyToMesh: THREE.Matrix4; meshToBody: THREE.Matrix4; bounds: THREE.Box3; tree?: MeshBVH | Promise<MeshBVH>;
   }>();
   private readonly fallbackMap = { value: null as THREE.Texture | null };
   private readonly fallbackOpacity = { value: 0 };
@@ -106,6 +109,8 @@ export class DskVisualTiles {
   get shadowCasters() { return this.shadowCut.casters; }
   get localShadowCasters() { return this.localShadowCut.casters; }
   private active = false;
+  private programRequested = false;
+  private programReady = false;
   lastActiveAt = 0;
 
   constructor(readonly config: DskVisualTilesConfig, outerRadiusKm: number, bodyId: string,
@@ -130,6 +135,8 @@ export class DskVisualTiles {
     tiles.lruCache.minSize = 480;
     tiles.lruCache.maxBytesSize = 128 * 1024 ** 2;
     tiles.lruCache.minBytesSize = 112 * 1024 ** 2;
+    // Decode streamed buffers in the decoder's own workers, not the frame.
+    if (typeof Worker !== 'undefined') MeshoptDecoder.useWorkers(2);
     tiles.registerPlugin(new GLTFExtensionsPlugin({ meshoptDecoder: MeshoptDecoder }));
     if (assets) tiles.registerPlugin({
       fetchData: async (url: string, options: RequestInit) => {
@@ -285,8 +292,17 @@ export class DskVisualTiles {
     // The estimate is optional. Keep the selection envelope for large fixed
     // roots, multi-mesh roots, or angular directions the coarse mesh misses.
     if (!this.imagery || meshes.length !== 1 || triangles > 150_000) return;
-    const tree = new MeshBVH(mesh.geometry, { indirect: true });
-    const meshToBody = mesh.matrixWorld.clone(), bodyToMesh = meshToBody.clone().invert();
+    // The registered transform, read now: the tiles renderer adds its own later.
+    const meshToBody = mesh.matrixWorld.clone();
+    const built = buildIndirectBvh(mesh.geometry);
+    if (built instanceof Promise) {
+      void built.then(tree => { if (!this.abort.signal.aborted) this.setImageryDetailBounds(tree, meshToBody, rootErrorMeters); });
+    } else this.setImageryDetailBounds(built, meshToBody, rootErrorMeters);
+  }
+
+  private setImageryDetailBounds(tree: MeshBVH, meshToBody: THREE.Matrix4, rootErrorMeters: number): void {
+    if (!this.imagery) return;
+    const bodyToMesh = meshToBody.clone().invert();
     const ray = new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(bodyToMesh));
     const hitPoint = new THREE.Vector3();
     const ranges = new Map<string, readonly [number, number]>();
@@ -412,8 +428,7 @@ export class DskVisualTiles {
       if (!nav) return;
       this.shadowMeshRay.copy(ray).applyMatrix4(nav.bodyToMesh);
       if (!this.shadowMeshRay.intersectsBox(nav.bounds)) return;
-      nav.tree ??= new MeshBVH(mesh.geometry, { indirect: true });
-      const hit = nav.tree.raycastFirst(this.shadowMeshRay, THREE.DoubleSide);
+      const hit = this.navigationTree(mesh, nav)?.raycastFirst(this.shadowMeshRay, THREE.DoubleSide);
       if (hit) distance = Math.min(distance, hit.point.applyMatrix4(nav.meshToBody).distanceTo(this.eye));
     });
     if (!Number.isFinite(distance) || distance > radius * 0.5) {
@@ -422,6 +437,15 @@ export class DskVisualTiles {
     }
     ray.at(distance, this.shadowReceiver);
     return distance;
+  }
+
+  /** A tile's tree, or none while a worker builds it (the caller then uses other tiles or the physical shape). */
+  private navigationTree(mesh: THREE.Mesh, nav: { tree?: MeshBVH | Promise<MeshBVH> }): MeshBVH | undefined {
+    if (!nav.tree) {
+      nav.tree = buildIndirectBvh(mesh.geometry);
+      if (nav.tree instanceof Promise) void nav.tree.then(tree => { nav.tree = tree; });
+    }
+    return nav.tree instanceof Promise ? undefined : nav.tree;
   }
 
   navigationRadiusKm(rayKm: THREE.Ray): number | null {
@@ -436,8 +460,7 @@ export class DskVisualTiles {
       if (!nav) return;
       localRay.copy(ray).applyMatrix4(nav.bodyToMesh);
       if (!localRay.intersectsBox(nav.bounds)) return;
-      nav.tree ??= new MeshBVH(mesh.geometry, { indirect: true });
-      const hit = nav.tree.raycastFirst(localRay, THREE.DoubleSide);
+      const hit = this.navigationTree(mesh, nav)?.raycastFirst(localRay, THREE.DoubleSide);
       if (hit) farthest = Math.max(farthest, hit.point.applyMatrix4(nav.meshToBody).dot(ray.direction) * -0.001);
     });
     for (const tile of this.committed) test(tile);
@@ -564,14 +587,25 @@ export class DskVisualTiles {
     }
     for (const tile of [...this.committed, ...this.shadowCut.tiles, ...this.localShadowCut.tiles]) if (tile !== this.tiles.root) this.tiles.lruCache.markUnused(tile);
     this.tiles.update();
-    const covered = this.commitCover();
+    const rootModel = this.tiles.root && this.models.get(this.tiles.root);
+    if (rootModel && !this.programRequested) {
+      // Compile the tiles' shared program without stalling a frame
+      // (KHR_parallel_shader_compile); the coarse shape stays drawn meanwhile.
+      this.programRequested = true;
+      let scene: THREE.Object3D = this.tiles.group;
+      while (scene.parent) scene = scene.parent;
+      const ready = () => { this.programReady = true; };
+      renderer.compileAsync(rootModel, camera, scene instanceof THREE.Scene ? scene : null).then(ready, ready);
+    }
+    const covered = this.programReady && this.commitCover();
     this.commitShadowCut(false);
     this.commitShadowCut(true);
     this.imagery?.update(this.cameras[0], this.tiles.group.matrixWorld, pixelAngle, renderer, true, now < this.movingUntil ? 5 / 3 : 1, imageryViews.slice(1));
-    const stats = this.imagery?.stats;
+    // Keep the static map under the streamed layers. They composite over it
+    // per fragment by their actual page coverage and opacity, so it shows
+    // wherever they are hidden, loading, failed or missing.
     this.fallbackMap.value = this.baseMap?.texture ?? null;
-    this.fallbackOpacity.value = this.fallbackMap.value && (!stats || stats.maxDisplayedLevel < 0 || stats.baseUncoveredBlocks)
-      ? this.baseMap!.opacity.value : 0;
+    this.fallbackOpacity.value = this.fallbackMap.value ? this.baseMap!.opacity.value : 0;
     return covered;
   }
 

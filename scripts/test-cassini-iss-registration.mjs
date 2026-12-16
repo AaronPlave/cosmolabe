@@ -1,6 +1,6 @@
 /** Capture live OPUS close-flyby drapes from the same camera pose.
  * CL_VIEWER_URL points at Vite. CL_CASSINI_KERNEL_DIR can supply the published
- * cassini-v2 directory for an origin without hosted kernel CORS.
+ * cassini-v3 directory for an origin without hosted kernel CORS.
  * CL_CAPTURE_LABEL names the build in the output files. Pass --nac-full for the
  * pairs that a checkout before calibrated WAC and SUM2 support can draw, and run
  * the same script against that checkout for the before views.
@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 
 const viewer = new URL(process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5173/');
-const archive = 'https://data.aaronplave.com/streamed-kernels/cassini-mission/cassini-v2/';
+const archive = 'https://data.aaronplave.com/streamed-kernels/cassini-mission/cassini-v3/';
 const output = process.env.CL_CAPTURE_DIR ?? '/tmp/cassini-iss-registration';
 const label = process.env.CL_CAPTURE_LABEL ?? 'new';
 const nacFull = process.argv.includes('--nac-full');
@@ -116,7 +116,8 @@ try {
     }, { id, reference });
     assert.equal(receipt.clock, initialClock, id);
     assert.equal(receipt.drawn?.display, 'drawn', id);
-    assert.equal(receipt.drawn.occlusion, 'depth-map', id);
+    // A DSK target with streamed refinement occludes with its resident visual cut.
+    assert.ok(['depth-map', 'resident-geometry'].includes(receipt.drawn.occlusion), id);
     for (const image of ['surface', 'bare']) {
       await writeFile(join(output, `${id}-${label}-${image}.png`),
         Buffer.from(receipt[image].split(',')[1], 'base64'));

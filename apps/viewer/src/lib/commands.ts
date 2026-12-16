@@ -2,7 +2,7 @@
  * Command registry — all actions accessible via the command palette.
  * Combines built-in commands with plugin-contributed commands.
  */
-import { surfaceNavigable, type UniverseRenderer } from '@cosmolabe/three';
+import type { UniverseRenderer } from '@cosmolabe/three';
 import {
   vs, bodyChoices, togglePlay, reverse, faster, slower, stepForward, stepBackward,
   setDisplayOption, setObservationDisplay, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
@@ -95,7 +95,7 @@ function getBuiltinCommands(): Command[] {
     { id: 'probe:toggle', label: vs.probeActive ? 'Stop probing' : 'Probe point', shortcut: shortcutFor('probe:toggle'), category: 'Inspect', execute: () => toggleProbe() },
     ...(vs.probePin ? [
       { id: 'probe:clear', label: 'Clear probed point', category: 'Inspect', execute: () => clearProbePin() },
-      ...(surfaceNavigable(vs.probePin) ? [{ id: 'probe:fly', label: 'Fly to probed point', category: 'Camera', execute: () => { if (vs.probePin) navigateToSurfacePoint(vs.probePin, { animate: true, from: 'pin', verb: 'frame' }); } }] : []),
+      ...(vs.probePin ? [{ id: 'probe:fly', label: 'Fly to probed point', category: 'Camera', execute: () => { if (vs.probePin) navigateToSurfacePoint(vs.probePin, { animate: true, from: 'pin', verb: 'frame' }); } }] : []),
     ] : []),
 
     // Surface layers

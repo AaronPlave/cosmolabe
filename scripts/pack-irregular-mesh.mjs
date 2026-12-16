@@ -8,13 +8,16 @@ import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import { buildIrregularPageBounds } from './irregular-page-bounds.mjs';
 
 const [source, destination, version = 'ola-v20-ptm-cm-v1', ...options] = process.argv.slice(2);
-if (!source || !destination || options.some(option => !['full', 'float32', 'dense-parents'].includes(option))) {
-  throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory [version] [full] [float32] [dense-parents]');
+if (!source || !destination || options.some(option => !['full', 'float32', 'dense-parents'].includes(option)
+  && !/^lattice=\d+(\.\d+)?$/.test(option))) {
+  throw new Error('Usage: node scripts/pack-irregular-mesh.mjs input.glb output-directory [version] [full] [float32] [dense-parents] [lattice=metres]');
 }
 const quantized = !options.includes('float32');
 const denseParents = options.includes('dense-parents');
-const centimetre = 0.01;
-const positionError = quantized ? Math.sqrt(3) * centimetre / 2 : 0;
+// Int16 positions on a common lattice: 1 cm fits a 327 m body such as Bennu.
+// Larger bodies pass a coarser lattice, e.g. lattice=8 for Enceladus (257.7 km).
+const lattice = Number(options.find(option => option.startsWith('lattice='))?.slice(8) ?? 0.01);
+const positionError = quantized ? Math.sqrt(3) * lattice / 2 : 0;
 const input = readFileSync(source);
 assert.equal(input.toString('ascii', 0, 4), 'glTF');
 const jsonLength = input.readUInt32LE(12);
@@ -34,7 +37,7 @@ function sourceArray(index, ArrayType, type, width) {
 // checked against the IAU_BENNU DSK. Work in Cartesian Z-up metres throughout.
 const positions = Float32Array.from(sourceArray(primitive.attributes.POSITION, Float32Array, 5126, 3), km => km * 1000);
 if (quantized) for (const value of positions) {
-  assert.ok(Math.abs(value) <= 327.67, 'This product does not fit the common centimetre lattice');
+  assert.ok(Math.abs(value) <= 32767 * lattice, 'This product does not fit the lattice');
 }
 const sourceIndices = sourceArray(primitive.indices, Uint32Array, 5125, 1);
 const geometry = new BufferGeometry();
@@ -56,7 +59,7 @@ function writeGlb(name, indices, coords, normal) {
     // glTF Y-up; the 3D Tiles loader reverses this rotation for the Cartesian tileset.
     const x = coords[i * 3], y = coords[i * 3 + 2], z = -coords[i * 3 + 1];
     const n = [normal[i * 3], normal[i * 3 + 2], -normal[i * 3 + 1]];
-    points.set(quantized ? [x, y, z].map(v => Math.round(v / centimetre)) : [x, y, z], j);
+    points.set(quantized ? [x, y, z].map(v => Math.round(v / lattice)) : [x, y, z], j);
     directions.set(quantized ? n.map(v => Math.round(v * 127)) : n, j);
     for (let axis = 0; axis < 3; axis++) {
       min[axis] = Math.min(min[axis], points[j + axis]);
@@ -95,7 +98,7 @@ function writeGlb(name, indices, coords, normal) {
   const extensions = ['EXT_meshopt_compression', ...(quantized ? ['KHR_mesh_quantization'] : [])];
   const doc = {
     asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0, ...(quantized ? { scale: [centimetre, centimetre, centimetre] } : {}) }],
+    nodes: [{ mesh: 0, ...(quantized ? { scale: [lattice, lattice, lattice] } : {}) }],
     extensionsUsed: extensions, extensionsRequired: extensions,
     buffers: [{ byteLength: compressedOffset }, {
       byteLength: fallbackOffset, extensions: { EXT_meshopt_compression: { fallback: true } },
@@ -171,8 +174,10 @@ function tile(indices, name, depth) {
   // Lock every exterior edge of a partition. A child and a coarser adjacent
   // tile keep the same original vertices and edges along their shared seam.
   const target = denseParents ? (depth === 0 ? 96000 : depth <= 2 ? 48000 : 24000) : (depth === 0 ? 24000 : 12000);
+  // The error cap scales with the lattice (4 m at Bennu's 1 cm). A fixed 4 m
+  // cap stopped Enceladus's root at 7 M of its 12.6 M source triangles.
   const [simplified, error] = children.length
-    ? MeshoptSimplifier.simplify(indices, positions, 3, target, 4,
+    ? MeshoptSimplifier.simplify(indices, positions, 3, target, 400 * lattice,
       ['LockBorder', 'Sparse', 'ErrorAbsolute'])
     : [indices, 0];
   radialBounds?.add(simplified);

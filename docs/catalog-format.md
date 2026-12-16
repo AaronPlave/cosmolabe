@@ -211,7 +211,7 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 |---|---|---|
 | `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `atmosphere`, `imagery`, `terrain` |
 | `Mesh` | A 3D model (GLTF/GLB, OBJ, CMOD, 3DS) | `source`, `size`, `meshRotation` |
-| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`; `"DSK"` is accepted for the type |
+| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`, `surfaceMethod`; `"DSK"` is accepted for the type |
 | `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `frustumColor`, `frustumOpacity` |
 | `Rings` | Planetary rings | `innerRadius`, `outerRadius`, `texture` |
 | `Axes` | Reference frame axes (no renderer yet) | `length` |
@@ -411,7 +411,11 @@ ellipsoid-plus-heightfield cannot represent.
   body-fixed frame, and `sourceVersion` to the visual shape's product version.
   Its `imagery` entries declare `id`, `name`, `url`, `attribution`, `maxLevel`,
   native `resolutionMeters` and `illumination` (`reflectance`, `baked`, or
-  `unknown`). `type: "cube"` points at a registered cube imagery manifest.
+  `unknown`). `refinesBaseMap: true` marks an entry as finer detail of the
+  body's own `baseMap` (the same source at a higher resolution): the two are
+  listed as one imagery layer, whose visibility, opacity and interpolation
+  apply to both, and the base map shows wherever the detail is not drawing.
+  `type: "cube"` points at a registered cube imagery manifest.
   The default `type: "xyz"` uses `{z}/{x}/{y}` for a north-origin geographic
   grid with two 256-pixel columns and one row at level zero. The viewer maps
   both sources from body-fixed fragment positions and streams imagery
@@ -425,6 +429,14 @@ ellipsoid-plus-heightfield cannot represent.
   Refinement asset URLs resolve relative to the declaring catalog. Use
   versioned URLs for production tiles so revisits can reuse cached responses,
   and a renderable root that covers the entire body during refinement.
+- `surfaceMethod` overrides the SPICE shape method that observation and
+  archive-image footprints use for this target, which is `DSK/UNPRIORITIZED`
+  by default for a `Dsk`. That default needs the DSK in the scene's SPICE
+  kernels (`spiceKernels`, or a streamed manifest); set `"ELLIPSOID"` when
+  they do not furnish it.
+- `baseMapDetails` (`name`, `description`, `resolutionMeters`,
+  `attribution`) describes `baseMap` in the imagery panel; `name` defaults to
+  "Normal albedo".
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 

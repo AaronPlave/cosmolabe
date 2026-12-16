@@ -40,10 +40,15 @@ apps/viewer/test-catalogs/kernels/osiris-rex/
 apps/viewer/test-catalogs/kernels/near-earth-surfaces/
 # USGS refined Enceladus pointing: scripts/fetch-usgs-enceladus-kernels.sh (the source manifest is tracked)
 apps/viewer/test-catalogs/kernels/usgs-enceladus/*.tpc
+# Saturnian moon shape kernels: scripts/fetch-saturn-moon-surfaces.sh
+apps/viewer/test-catalogs/kernels/saturn-moon-shapes/
 # Archive downloads the Rosetta set is rebuilt from — scripts/fetch-rosetta-kernels.sh
 .cache/
 apps/viewer/test-catalogs/data/bennu-surface/
 apps/viewer/test-catalogs/data/bennu-surface-v21/
+# Saturnian moon refinement tiles: scripts/fetch-saturn-moon-surfaces.sh --surfaces
+apps/viewer/test-catalogs/data/enceladus-surface-v*/
+apps/viewer/test-catalogs/data/rhea-surface-v*/
 apps/viewer/test-catalogs/data/bennu-cube-*/
 
 # Self-hosted Mars terrain — see scripts/build-mars-terrain/
