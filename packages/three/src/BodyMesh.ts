@@ -44,6 +44,7 @@ import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
+import { buildIndirectBvh } from './IndirectBvh.js';
 import { DskBaseMap, injectDskBaseMap, type DskBaseMapDetails } from './DskBaseMap.js';
 import { DskVisualTiles, type DskView, type DskVisualTilesConfig } from './DskVisualTiles.js';
 import { IrregularSurfaceQuery, type IrregularQueryResult } from './surface/IrregularSurfaceQuery.js';
@@ -1019,7 +1020,12 @@ export class BodyMesh extends THREE.Object3D {
     mesh.userData.dskRoundingKm = roundingKm * Math.sqrt(3);
     // Accelerate this authoritative surface only; preserve native plate/index
     // order for probe normals and provenance. Other scene meshes are untouched.
-    mesh.geometry.boundsTree = new MeshBVH(mesh.geometry, { indirect: true });
+    mesh.geometry.boundsTree = await buildIndirectBvh(mesh.geometry);
+    if (signal?.aborted) {
+      mesh.geometry.dispose();
+      material.dispose();
+      signal.throwIfAborted();
+    }
     mesh.geometry.addEventListener('dispose', () => { mesh.geometry.boundsTree = undefined; });
     mesh.raycast = acceleratedRaycast;
     mesh.userData.dskSurface = true;

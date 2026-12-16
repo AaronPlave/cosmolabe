@@ -979,7 +979,7 @@
               "frame": "IAU_ENCELADUS",
               "sourceVersion": "SSD SPC 1024 ICQ v2",
               "physicalProduct": {
-                "version": "enceladus-ssd-spc-1024icq-v2-1",
+                "version": "enceladus-ssd-spc-1024icq-v2-2",
                 "quantizationMeters": 8
               },
               "interiorRadiusMeters": 247000,
@@ -1100,7 +1100,7 @@
               "frame": "IAU_RHEA",
               "sourceVersion": "Weirich and Gaskell (2025) SPC 512",
               "physicalProduct": {
-                "version": "rhea-weirich2025-spc-512-1",
+                "version": "rhea-weirich2025-spc-512-2",
                 "quantizationMeters": 25
               },
               "interiorRadiusMeters": 755000,

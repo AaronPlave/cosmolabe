@@ -385,7 +385,7 @@ historical orientation. Written for Cosmolabe by scripts/build-saturn-moon-surfa
     if descriptor.center != 602:
         raise ValueError(f'{path} is not an Enceladus DSK')
     write_glb(cache / 'enceladus-refinement.glb', vertices, plates)
-    surface_product(ENCELADUS_SURFACE, 'enceladus-ssd-spc-1024icq-v2-1', 'IAU_ENCELADUS',
+    surface_product(ENCELADUS_SURFACE, 'enceladus-ssd-spc-1024icq-v2-2', 'IAU_ENCELADUS',
                     'https://naif.jpl.nasa.gov/pub/naif/pds/data/co-s_j_e_v-spice-6-v1.0/cosp_1000/data/dsk/'
                     'cas_enceladus_ssd_spc_1024icq_v2.bds', digest, len(plates), 'R.S. Park, SSD/JPL',
                     [{'id': 'mosaic', 'maxLevel': 5, 'nativeSamplingMetres': 100, 'illumination': 'baked',
@@ -401,7 +401,7 @@ historical orientation. Written for Cosmolabe by scripts/build-saturn-moon-surfa
     vertices, plates = read_plt(path, True)
     plates = outward(vertices, plates)
     write_glb(cache / 'rhea-refinement.glb', vertices, plates)
-    surface_product(RHEA_SURFACE, 'rhea-weirich2025-spc-512-1', 'IAU_RHEA',
+    surface_product(RHEA_SURFACE, 'rhea-weirich2025-spc-512-2', 'IAU_RHEA',
                     'https://sbnarchive.psi.edu/pds4/cassini/satellite-rhea.cassini.shape-models-maps/data/rhea_512_p.tab',
                     digest, len(plates), 'J.R. Weirich and R. Gaskell, PSI')
     print(f'rhea-refinement.glb: {len(vertices)} vertices, {len(plates)} plates')

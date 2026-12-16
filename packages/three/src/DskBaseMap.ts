@@ -64,12 +64,19 @@ export class DskBaseMap {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const blob = await response.blob();
       signal.throwIfAborted();
-      const objectUrl = URL.createObjectURL(blob);
       let texture: THREE.Texture;
-      try {
-        texture = await new THREE.TextureLoader().loadAsync(objectUrl);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
+      if (typeof createImageBitmap === 'function') {
+        // Decode off the main thread; an <img> decodes during the GL upload.
+        const bitmap = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        texture = new THREE.Texture(bitmap);
+        texture.addEventListener('dispose', () => bitmap.close());
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        try {
+          texture = await new THREE.TextureLoader().loadAsync(objectUrl);
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
       }
       if (signal.aborted) {
         texture.dispose();

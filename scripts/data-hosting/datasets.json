@@ -14,14 +14,14 @@
       "name": "enceladus",
       "localDir": "apps/viewer/test-catalogs/data/enceladus-surface-v1",
       "catalogPrefix": "data/enceladus-surface-v1/",
-      "build": "ssd-spc-1024icq-v2-1"
+      "build": "ssd-spc-1024icq-v2-2"
     },
     "irregular-surface/rhea": {
       "kind": "irregular-surface",
       "name": "rhea",
       "localDir": "apps/viewer/test-catalogs/data/rhea-surface-v1",
       "catalogPrefix": "data/rhea-surface-v1/",
-      "build": "weirich2025-spc-512-1"
+      "build": "weirich2025-spc-512-2"
     },
     "science-raster/moon-minirf-south-pole": {
       "kind": "science-raster",

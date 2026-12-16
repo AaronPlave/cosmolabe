@@ -62,7 +62,7 @@ if [[ "${1:-}" == --surfaces ]]; then
   DATA="$ROOT/apps/viewer/test-catalogs/data"
   # Int16 lattice: 8 m spans Enceladus (257.7 km), 25 m spans Rhea (770.7 km).
   node --max-old-space-size=12000 "$ROOT/scripts/pack-irregular-mesh.mjs" "$CACHE/enceladus-refinement.glb" \
-    "$DATA/enceladus-surface-v1" enceladus-ssd-spc-1024icq-v2-1 dense-parents lattice=8
+    "$DATA/enceladus-surface-v1" enceladus-ssd-spc-1024icq-v2-2 dense-parents lattice=8
   node "$ROOT/scripts/pack-irregular-mesh.mjs" "$CACHE/rhea-refinement.glb" \
-    "$DATA/rhea-surface-v1" rhea-weirich2025-spc-512-1 dense-parents lattice=25
+    "$DATA/rhea-surface-v1" rhea-weirich2025-spc-512-2 dense-parents lattice=25
 fi

@@ -174,8 +174,10 @@ function tile(indices, name, depth) {
   // Lock every exterior edge of a partition. A child and a coarser adjacent
   // tile keep the same original vertices and edges along their shared seam.
   const target = denseParents ? (depth === 0 ? 96000 : depth <= 2 ? 48000 : 24000) : (depth === 0 ? 24000 : 12000);
+  // The error cap scales with the lattice (4 m at Bennu's 1 cm). A fixed 4 m
+  // cap stopped Enceladus's root at 7 M of its 12.6 M source triangles.
   const [simplified, error] = children.length
-    ? MeshoptSimplifier.simplify(indices, positions, 3, target, 4,
+    ? MeshoptSimplifier.simplify(indices, positions, 3, target, 400 * lattice,
       ['LockBorder', 'Sparse', 'ErrorAbsolute'])
     : [indices, 0];
   radialBounds?.add(simplified);
