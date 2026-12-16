@@ -527,7 +527,7 @@ async function buildStreamedSceneSpice(
   const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
   const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
   streaming = stream;
-  guardStreamedAttitude(s, config.attitude, (at) => stream.residency.readiness(at).status);
+  guardStreamedAttitude(s, config.attitude, (at, frames) => stream.attitudeReadiness(at, frames));
   streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
   await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
     if (signal.aborted) return;
@@ -585,9 +585,17 @@ function attachStreaming(): void {
   // The clock arrives once positions are in; attitude can still be on its
   // way (positions first), so the viewpoint waits for every kernel its epoch
   // requires, or for a failure that settles it.
+  // Attitude for a viewpoint is the configured attitude frames' CKs (and
+  // asking for them plans them), not every articulation the manifest holds.
+  const viewpointReadiness = (epoch: number, attitude: boolean) => {
+    const positions = stream.residency.readiness(epoch, { positions: true }).status;
+    if (!attitude || positions !== 'ready') return positions;
+    const frames = stream.config.attitude?.frames ?? [];
+    return frames.length ? stream.attitudeReadiness(epoch, frames) : stream.residency.readiness(epoch).status;
+  };
   const tryApply = () => {
     if (!pending || tc.et !== pending.epoch || streaming !== stream) return;
-    const readiness = stream.residency.readiness(pending.epoch, { positions: !pending.attitude }).status;
+    const readiness = viewpointReadiness(pending.epoch, pending.attitude);
     if (readiness === 'pending') return;
     if (readiness === 'failed') {
       pending = null;
@@ -605,7 +613,7 @@ function attachStreaming(): void {
     const attitude = viewpointNeedsAttitude(stream.config.attitude, view?.definition);
     const epoch = view?.epoch ?? (attitude ? tc.et : undefined);
     if (epoch === undefined || !attitude && stream.isReady(epoch)) return apply(name, opts);
-    const readiness = stream.residency.readiness(epoch, { positions: !attitude }).status;
+    const readiness = viewpointReadiness(epoch, attitude);
     if (readiness === 'ready') return apply(name, opts);
     if (readiness === 'failed') {
       tc.setTime(epoch);

@@ -147,3 +147,4 @@ apps/viewer/test-catalogs/data/earth-bluemarble-cube/
 apps/viewer/.naif-cache/
 apps/viewer/.naif-prepared/
 apps/viewer/.naif-publication/
+apps/viewer/.naif-sources/

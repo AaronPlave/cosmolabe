@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { joinUrl } from './datasets.mjs';
 import { mapLimit } from './publish.mjs';
 import { hasMagic } from './cube.mjs';
+import { segmentIndexes } from './streamed-kernels.mjs';
 
 const QM_HEADER_BYTES = 88;
 
@@ -150,7 +151,9 @@ export async function verifyBuild({
       if (createHash('sha256').update(bytes).digest('hex') !== manifest.coverage?.sha256) bad('coverage.json digest mismatch');
       const index = JSON.parse(bytes);
       const sizes = new Map(manifest.files.map((file) => [file.path, file.size]));
-      if (sizes.size !== index.kernels.length || index.kernels.some((k) => sizes.get(k.url) !== k.transferBytes)) {
+      const indexes = segmentIndexes(index);
+      if (sizes.size !== index.kernels.length + indexes.length || index.kernels.some((k) => sizes.get(k.url) !== k.transferBytes) ||
+          indexes.some((ref) => sizes.get(ref.url) !== ref.bytes)) {
         bad('coverage.json and publisher inventory disagree');
       }
     }

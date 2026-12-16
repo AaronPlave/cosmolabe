@@ -26,6 +26,7 @@ function fixture(budgetBytes = 400) {
   const lifetime = new AbortController();
   const stream = {
     manifest, config: { manifestUrl: 'https://example.com/coverage.json' }, signal: lifetime.signal,
+    structuresFor: () => null,
   };
   const pool = {
     frames: { furnishedNames: () => manifest.kernels.map(k => k.name) },

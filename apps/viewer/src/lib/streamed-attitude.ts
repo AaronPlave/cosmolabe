@@ -24,12 +24,14 @@ export function viewpointNeedsAttitude(attitude: Attitude, def: ViewpointDefinit
 export function guardStreamedAttitude(
   spice: HeritageSpice,
   attitude: Attitude,
-  readiness: (et: number) => 'ready' | 'pending' | 'failed',
+  /** Readiness of the attitude `frames` need at `et` (only the CKs those frames depend on). */
+  readiness: (et: number, frames: readonly string[]) => 'ready' | 'pending' | 'failed',
 ): void {
   if (!attitude) return;
-  const check = (et: number, ...frames: string[]) => {
-    if (!frames.some((frame) => needsFrame(attitude, frame))) return;
-    const status = readiness(et);
+  const check = (et: number, ...frames: (string | undefined)[]) => {
+    const needed = frames.filter((frame): frame is string => needsFrame(attitude, frame)).map((f) => f.trim().toUpperCase());
+    if (!needed.length) return;
+    const status = readiness(et, needed);
     if (status === 'ready') return;
     throw new StateUnavailableError({
       available: false,

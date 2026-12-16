@@ -1,6 +1,7 @@
 import { queryAcquisitionGeometry, type AcquisitionGeometryQuery, type AcquisitionGeometryRequest,
   type AcquisitionGeometryResult, type UniverseRenderer } from '@cosmolabe/three';
 import type { AlternatePool } from './streamed-analysis';
+import type { NativeAttitude } from './native-attitude';
 export { acquisitionPose, type AcquisitionGeometryRequest } from '@cosmolabe/three';
 export type { AlternatePool } from './streamed-analysis';
 
@@ -10,10 +11,16 @@ export interface SceneAcquisitionGeometry {
   readonly sourceRevision?: string;
   readonly indexedWindow?: { start: number; end: number };
   indexedAt?(et: number): boolean;
-  liveReady?(et: number): boolean;
+  liveReady?(et: number, frames?: readonly string[]): boolean;
   /** With `pool`, solves in a separate worker scope furnished from that source instead of the scene's own data. */
   queryGeometry(query: AcquisitionGeometryQuery, signal: AbortSignal, pool?: AlternatePool): Promise<AcquisitionGeometryResult>;
   prepareReplay(request: AcquisitionGeometryRequest, signal: AbortSignal): Promise<void>;
+  /**
+   * The archive's native attitude for [start, end], for the CK structures
+   * `frames` need, as an alternate pool. Undefined when the scene publishes no
+   * thinned attitude there, or has no route to the archive.
+   */
+  nativeAttitude?(start: number, end: number, frames: readonly string[], signal: AbortSignal): Promise<NativeAttitude | undefined>;
 }
 
 const services = new WeakMap<UniverseRenderer, SceneAcquisitionGeometry>();

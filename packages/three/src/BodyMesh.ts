@@ -1540,6 +1540,7 @@ export class BodyMesh extends THREE.Object3D {
     this.axesHelper?.scale.setScalar(this.axesLengthKm() * scaleFactor);
 
     // Apply rotation if available (try/catch: CK-based rotations may not cover all times)
+    if (this.body.attached && !this.userVisible) return;
     try {
       const q = this.body.rotationAt(et);
       const rotation = this.body.rotation;

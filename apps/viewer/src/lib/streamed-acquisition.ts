@@ -3,6 +3,7 @@ import { acquisitionAttitudeSource, acquisitionPose, type AcquisitionGeometryQue
 import type { KernelStreaming } from './kernel-streaming';
 import type { SceneAcquisitionGeometry } from './observation-geometry';
 import { mergeIntervals, type StreamedAnalysisPlan } from './streamed-analysis';
+import { hasNativeSource, nativeAttitude, type NativeAttitude, type PublishedKernel } from './native-attitude';
 
 export function streamedAcquisitionGeometry(
   renderer: UniverseRenderer, stream: KernelStreaming, plan: StreamedAnalysisPlan, worker: GeometrySearchWorker,
@@ -13,14 +14,40 @@ export function streamedAcquisitionGeometry(
   const positionSpan = plan.span;
   const indexedAt = (et: number) => (!pointing.length || pointing.some(w => et >= w.start && et <= w.end)) &&
     (!positionSpan || et >= positionSpan.start && et <= positionSpan.end);
-  const qualities = Object.fromEntries(ck.map(({ name }) => {
-    // NAIF's Cassini CK naming convention marks reconstruction with r and predict with p.
-    const type = stream.manifest.catalog === 'cassini-mission.json' ? /^\d{5}_\d{5}([rp])/i.exec(name)?.[1]?.toLowerCase() : undefined;
-    return [name, type === 'r' ? 'reconstructed' : type === 'p' ? 'predicted' : 'unknown'] as const;
+  const qualities = Object.fromEntries(ck.map((k) => {
+    // A manifest may say what each CK is; otherwise NAIF's Cassini CK naming
+    // convention marks reconstruction with r and predict with p.
+    const declared = (k as { quality?: string }).quality;
+    if (declared === 'reconstructed' || declared === 'predicted') return [k.name, declared] as const;
+    const type = stream.manifest.catalog === 'cassini-mission.json' ? /^\d{5}_\d{5}([rp])/i.exec(k.name)?.[1]?.toLowerCase() : undefined;
+    return [k.name, type === 'r' ? 'reconstructed' : type === 'p' ? 'predicted' : 'unknown'] as const;
   }));
+  const natives = new Map<string, Promise<NativeAttitude | undefined>>();
 
   return {
     sourceRevision: stream.config.manifestUrl,
+    async nativeAttitude(start, end, frames, signal) {
+      signal.throwIfAborted();
+      const route = stream.config.nativeArchive;
+      const consumer = stream.structuresFor(frames);
+      if (!consumer) return;
+      // Native segments only for the structures published as thinned over the interval.
+      const thinned = new Set((stream.manifest.kernels as readonly PublishedKernel[])
+        .filter(k => hasNativeSource(k) && (k.coverage ?? []).some(([s, e]) => e >= start && s <= end))
+        .flatMap(k => k.ck?.map(c => c.id) ?? []).filter(id => consumer.has(id)));
+      if (!thinned.size) return;
+      if (!route) throw new Error('This scene has no Range-capable archive mirror configured.');
+      const key = `${start}|${end}|${[...consumer].sort().join(',')}`;
+      let result = natives.get(key);
+      if (!result) {
+        // Shared across callers, so it runs under the stream's lifetime, not one caller's signal.
+        result = nativeAttitude({ manifest: stream.manifest, manifestUrl: stream.config.manifestUrl, start, end,
+          structures: thinned, consumer, route, base: stream.config.manifestUrl, signal: stream.signal });
+        result.catch(() => natives.delete(key));
+        natives.set(key, result);
+      }
+      return result;
+    },
     get indexedWindow() {
       return pointing.length ? {
         start: Math.max(clock.minEt, pointing[0]!.start, positionSpan?.start ?? -Infinity),
@@ -28,13 +55,17 @@ export function streamedAcquisitionGeometry(
       } : undefined;
     },
     indexedAt,
-    liveReady: et => !stream.signal.aborted && stream.residency.readiness(et).status === 'ready',
+    liveReady: (et, frames) => !stream.signal.aborted && (frames
+      ? stream.isReady(et) && stream.attitudeReadiness(et, frames) === 'ready'
+      : stream.residency.readiness(et).status === 'ready'),
     async queryGeometry(query: AcquisitionGeometryQuery, callerSignal, pool) {
       const signal = AbortSignal.any([callerSignal, stream.signal]);
       signal.throwIfAborted();
       const window = { start: query.request.et, end: query.request.et };
       const maxKernelBytes = plan.budgetBytes;
-      const scope = plan.scope(window, true, pool);
+      // Only the CKs the instrument's frame chain needs (null: every CK).
+      const structures = stream.structuresFor([query.request.acquisition.instrumentFrame, query.request.frame]);
+      const scope = plan.scope(window, structures ?? true, pool);
       if (plan.sourcesFor(scope).reduce((bytes, k) => bytes + (typeof k !== 'string' && 'bytes' in k ? k.bytes ?? 0 : 0), 0) > maxKernelBytes) {
         throw new Error('The acquisition kernel set exceeds the historical geometry memory limit.');
       }
@@ -60,7 +91,7 @@ export function streamedAcquisitionGeometry(
         if (source?.quality === 'predicted') throw new Error('Only predicted instrument pointing is available in the live scene.');
         const reason = request.sensor && renderer.instrumentReplayUnavailable(request.sensor, request.target, request.et);
         if (reason) throw new Error(reason);
-      });
+      }, [request.acquisition.instrumentFrame, request.frame]);
     },
   };
 }

@@ -24,12 +24,17 @@ import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
 import type { GeometrySearch, GeometrySearchScope, KernelSource } from '@cosmolabe/three';
 import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './geometry-kernels';
 import type { KernelManifest, ManifestKernel } from './kernel-residency';
+import { ckKernelWanted } from './frame-dependencies';
+
+/** Attitude a working set includes: none, every CK, or the CKs carrying these structures. */
+export type AttitudeScope = boolean | ReadonlySet<number>;
+const attitudeKey = (attitude: AttitudeScope) => typeof attitude === 'boolean' ? '' : `|ck:${[...attitude].sort((a, b) => a - b).join(',')}`;
 
 const MB = 1024 * 1024;
 
 export interface StreamedScope extends GeometrySearchScope {
   readonly window: KernelWindow;
-  readonly attitude: boolean;
+  readonly attitude: AttitudeScope;
   readonly pool?: AlternatePool;
 }
 
@@ -67,26 +72,26 @@ export class StreamedAnalysisPlan {
   }
 
   /** Every kernel analysis over `window` can reach, in canonical order. */
-  kernelsFor(window: KernelWindow, attitude = false): ManifestKernel[] {
+  kernelsFor(window: KernelWindow, attitude: AttitudeScope = false): ManifestKernel[] {
     const start = window.start - this.pad;
     const end = window.end + this.pad;
     return this.manifest.kernels.filter((k) => {
       if (k.residency !== 'temporal') return true;
-      if (k.kind === 'CK' && !attitude) return false;
+      if (k.kind === 'CK' && (!attitude || (attitude !== true && !ckKernelWanted(k, attitude)))) return false;
       return (k.coverage ?? []).some(([s, e]) => e >= start && s <= end);
     });
   }
 
-  temporalBytes(window: KernelWindow, attitude = false): number {
+  temporalBytes(window: KernelWindow, attitude: AttitudeScope = false): number {
     return this.kernelsFor(window, attitude).reduce((s, k) => s + (k.residency === 'temporal' ? k.bytes ?? 0 : 0), 0);
   }
 
-  scope(window: KernelWindow, attitude = false, pool?: AlternatePool): StreamedScope {
+  scope(window: KernelWindow, attitude: AttitudeScope = false, pool?: AlternatePool): StreamedScope {
     if (pool) {
       const names = [...this.poolBaseline(pool).map((k) => k.name), ...pool.kernels.map((k) => k.name)];
       return { key: `${pool.id}|${kernelSetKey(names)}`, window, attitude, pool };
     }
-    return { key: kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)), window, attitude };
+    return { key: kernelSetKey(this.kernelsFor(window, attitude).map((k) => k.name)) + attitudeKey(attitude), window, attitude };
   }
 
   private poolBaseline(pool: AlternatePool): ManifestKernel[] {
@@ -107,7 +112,7 @@ export class StreamedAnalysisPlan {
    * `minSpan`, so a single huge kernel still yields a chunk -- over budget, and
    * said so by {@link temporalBytes}, rather than an endless split.
    */
-  chunks(window: KernelWindow, attitude = false, minSpan = 86_400): KernelWindow[] {
+  chunks(window: KernelWindow, attitude: AttitudeScope = false, minSpan = 86_400): KernelWindow[] {
     if (window.start === window.end) return [window];
     const out: KernelWindow[] = [];
     let start = window.start;

@@ -133,9 +133,9 @@ function scene(tc: TimeController, calls: Calls): StreamingScene {
   };
 }
 
-async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}) {
+async function primed(log: string[] = [], spiceOpts: Parameters<typeof fakeSpice>[1] = {}, coverage = manifest()) {
   const net = controlledFetch();
-  const stream = new KernelStreaming(fakeSpice(log, spiceOpts), manifest(), { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
+  const stream = new KernelStreaming(fakeSpice(log, spiceOpts), coverage, { manifestUrl: 'http://x/m.json', trajectoryWindows: [] });
   const ready = stream.prime(50 * DAY, () => {});
   await settle();
   net.release('naif.tls');
@@ -268,6 +268,34 @@ describe('KernelStreaming driving a gated clock', () => {
     await settle();
     expect(tc.et).toBe(target);
     expect(validate).not.toHaveBeenCalled();
+  });
+
+  it('loads the replay instrument CK with no live consumer and skips unrelated CKs', async () => {
+    const base = manifest();
+    const kernels = base.kernels.map(kernel => kernel.kind === 'CK'
+      ? { ...kernel, ck: [{ id: kernel.name === 'late.bc' ? -85000 : -85020, refs: [1] }] }
+      : kernel);
+    const { net, stream, tc } = await primed([], {}, { ...base, kernels });
+    vi.spyOn(stream, 'structuresFor').mockReturnValue(new Set([-85000]));
+    const target = 1050 * DAY;
+    const initial = tc.et;
+    const validate = vi.fn(() => {
+      expect(tc.et).toBe(initial);
+      expect(stream.residency.loaded).toContain('late.bc');
+    });
+    try {
+      const replay = stream.prepareReplay(target, new AbortController().signal, validate, ['CAMERA']);
+      net.release('late.bsp');
+      await settle();
+      expect(validate).not.toHaveBeenCalled();
+      expect(net.requested).not.toContain('late-overlap.bc');
+      net.release('late.bc');
+      await replay;
+      expect(tc.et).toBe(target);
+      expect(validate).toHaveBeenCalledOnce();
+    } finally {
+      stream.dispose();
+    }
   });
 
   it('does not roll back a newer replay when an old caller cancels', async () => {
