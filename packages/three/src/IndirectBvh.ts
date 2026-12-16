@@ -13,6 +13,11 @@ function startWorker(): Worker {
   started.onmessage = ({ data }: MessageEvent<{ id: number; serialized: Serialized }>) => {
     pending.get(data.id)?.(data.serialized);
     pending.delete(data.id);
+    // Stop when idle: a disposed viewer must leave no worker running.
+    if (!pending.size && worker === started) {
+      worker = null;
+      started.terminate();
+    }
   };
   started.onerror = () => {
     for (const resolve of pending.values()) resolve(null);

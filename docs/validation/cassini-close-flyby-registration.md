@@ -149,6 +149,19 @@ The streamed pages add at most √3 × (half a lattice step + Float32 rounding):
 
 **Lazy loading.** Measured in Chrome, ordinary Solar System: at start the only Saturn-moon request is the 8 KB SSD PCK. A distant Saturn view adds none (60 fps). Flying to Enceladus fetches the DSK (3.1 MB), the base map (2.1 MB), the tileset (0.6 MB) and then the tiles and mosaic in view (10 MB and 2.3 MB at 7 km). Rhea fetches 3.7 MB, 0.45 MB and 17 MB. Hyperion fetches 0.6 MB and 0.2 MB. Frame rate stayed at 60 fps close and distant. A cold coordinate target landed on the drawn product within its bound: Enceladus (−80°, 150°) at 248.1054 km against 248.1063 km for the source, and Rhea (10°, 20°) at 764.624 km against 764.629 km. The full-mission catalog also loads the two DSKs as baseline SPICE kernels, so drawing them fetches the same bytes a second time from the shape-kernel prefix.
 
+**Cold approach.** Measured in Chrome with rAF frame times, long-task entries and a CPU profile, starting from a distant Saturn view. The packer's simplification cap now scales with the lattice. A fixed 4 m cap had left Enceladus's root tile at 7 M of 12.6 M triangles (24 MB); it is now 146 KB, and every leaf tile is byte-identical, so physical queries are unchanged. Collision and navigation BVHs are built in a worker, tile meshes are decoded by meshopt workers, the base map is decoded with `createImageBitmap`, and the tile program compiles with `compileAsync` before the tiles replace the static shape.
+
+| Step | Worst frame or long task, before | After |
+| --- | --: | --: |
+| Fly to Enceladus | 624 ms | 133 ms (one frame) |
+| Enceladus (−80°, 150°) oblique | 2,105 ms (navigation BVH on the root) | 17 ms |
+| Rhea (10°, 20°) oblique | 544 ms | 17 ms |
+| Bennu approach and close-up | — | 33 ms |
+
+One known stall remains. Flying to Rhea or Saturn straight after an Enceladus close-up costs one 250–430 ms frame, which the GPU process spends waiting in `SwapBuffers`. It was present before (283 ms), it does not occur when the camera skips Enceladus, and no main-thread task accounts for it.
+
+**Static map under streamed imagery.** The static map was hidden whenever the mosaic reported coverage, so the surface went black wherever the mosaic was not drawing. It now always sits under the streamed layers, which mix over it per fragment, and keeps the user's visibility and opacity. Mosaic levels up to 5 were seen at close range. When mosaic tile requests failed, or were delayed by 8 s, the 390 m static map stayed visible.
+
 
 ## Accuracy target
 
