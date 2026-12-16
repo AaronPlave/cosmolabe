@@ -35,12 +35,12 @@ export class ContourOcclusion {
     // leave this mesh to the analytic test until it is ready.
     let tree = this.trees.get(geometry) ?? geometry.boundsTree as MeshBVH | undefined;
     if (!tree) {
+      if (this.building.has(geometry)) return null;
       const built = buildIndirectBvh(geometry);
       if (built instanceof Promise) {
-        if (!this.building.has(geometry)) {
-          this.building.add(geometry);
-          void built.then(done => this.trees.set(geometry, done));
-        }
+        this.building.add(geometry);
+        void built.then(done => this.trees.set(geometry, done), () => {})
+          .finally(() => this.building.delete(geometry));
         return null;
       }
       this.trees.set(geometry, tree = built);

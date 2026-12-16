@@ -677,7 +677,10 @@ export class BodyMesh extends THREE.Object3D {
     if (config.solarShadows) this.dskSolarShadow = new IrregularSolarShadow(
       config.outerRadiusMeters ?? this.displayRadius * 1000, config.interiorRadiusMeters);
     for (const layer of config.imagery) {
-      if (!this.dskImagery.has(layer.id)) this.dskImagery.set(layer.id, new DskBaseMap(layer.url, layer.attribution));
+      // Finer streamed detail of the static base map is one product: it shares
+      // the base map's row, visibility, opacity and interpolation.
+      if (layer.refinesBaseMap && this.dskBaseMap && !choices) this.dskImagery.set(layer.id, this.dskBaseMap);
+      else if (!this.dskImagery.has(layer.id)) this.dskImagery.set(layer.id, new DskBaseMap(layer.url, layer.attribution));
       this.dskImagery.get(layer.id)!.interpolationSupported = true;
     }
     if (choices) {
@@ -2239,7 +2242,7 @@ export class BodyMesh extends THREE.Object3D {
     const layers: ImageryLayerInfo[] = this.dskBaseMap ? [this.dskBaseMap.info] : [];
     for (const details of this.dskTileConfig?.imagery ?? []) {
       const layer = this.dskImagery.get(details.id);
-      if (!layer) continue;
+      if (!layer || layer === this.dskBaseMap) continue;
       const status = this.dskTiles?.info(details.id);
       const info: ImageryLayerInfo = { ...layer.info, ...status, id: details.id,
         opacity: layer.info.opacity, visible: layer.info.visible, interpolation: layer.info.interpolation,
@@ -2272,7 +2275,9 @@ export class BodyMesh extends THREE.Object3D {
   setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
     const layer = this.dskImagery.get(id);
     const changed = layer?.setInterpolation(interpolation) ?? this.terrainManager?.setImageryLayerInterpolation(id, interpolation) ?? false;
-    if (layer && changed) this.dskTiles?.setLayerInterpolation(id, interpolation);
+    if (layer && changed) {
+      for (const [shared, state] of this.dskImagery) if (state === layer) this.dskTiles?.setLayerInterpolation(shared, interpolation);
+    }
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }

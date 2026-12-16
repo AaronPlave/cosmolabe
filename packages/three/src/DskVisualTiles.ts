@@ -31,6 +31,8 @@ export interface DskTileImagery {
   maxLevel: number;
   resolutionMeters: number;
   illumination: ImageryIllumination;
+  /** Finer detail of the body's static `baseMap`, shown and toggled as one product with it. */
+  refinesBaseMap?: boolean;
 }
 export interface DskVisualTilesConfig {
   url: string;

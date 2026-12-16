@@ -992,7 +992,8 @@
                   "attribution": "NASA/JPL/SSI; Schenk and McKinnon (2024), USGS Astrogeology",
                   "maxLevel": 5,
                   "resolutionMeters": 100,
-                  "illumination": "baked"
+                  "illumination": "baked",
+                  "refinesBaseMap": true
                 }
               ]
             }

@@ -411,7 +411,11 @@ ellipsoid-plus-heightfield cannot represent.
   body-fixed frame, and `sourceVersion` to the visual shape's product version.
   Its `imagery` entries declare `id`, `name`, `url`, `attribution`, `maxLevel`,
   native `resolutionMeters` and `illumination` (`reflectance`, `baked`, or
-  `unknown`). `type: "cube"` points at a registered cube imagery manifest.
+  `unknown`). `refinesBaseMap: true` marks an entry as finer detail of the
+  body's own `baseMap` (the same source at a higher resolution): the two are
+  listed as one imagery layer, whose visibility, opacity and interpolation
+  apply to both, and the base map shows wherever the detail is not drawing.
+  `type: "cube"` points at a registered cube imagery manifest.
   The default `type: "xyz"` uses `{z}/{x}/{y}` for a north-origin geographic
   grid with two 256-pixel columns and one row at level zero. The viewer maps
   both sources from body-fixed fragment positions and streams imagery
