@@ -293,6 +293,56 @@ cursor's dot is placed by interpolating the drawn series
 (`seriesValueAt`), so it always sits on the visible line, even where the
 display sampling smooths a fast oscillation.
 
+## Surface point → target geometry
+
+The pinned **Point Probe** inspector has a **Target** selector (default the
+Sun; any other loaded body or spacecraft except the point's own body and
+barycenters). For the current mission time it shows the target's geometric
+**center elevation**, **azimuth** and **slant range** from the pinned physical
+point, recomputed as time seeks or plays and unchanged by camera motion. For
+the Sun only it adds **local solar time** and **hour angle**. *Show direction to
+…* draws the existing Reference Geometry direction from the point to the target.
+The calculation is `surfacePointTargetGeometry` in
+`packages/core/src/geometry/surface-target.ts`; it is target-agnostic and takes
+a `SurfacePoint` or a saved surface-point endpoint, so other features can reuse
+it.
+
+- **Observer and epoch**: the point's stored body-fixed position in its declared
+  frame (e.g. `MOON_ME_DE421`), the target's center, the body's center and
+  orientation, all at one epoch. Never center-to-center: a nearby target shows
+  its parallax at the surface. Geometric (`NONE`): no light-time or stellar
+  aberration correction; the one-way light time is reported for reference.
+- **Local up** is the normal of the point's declared reference shape: the
+  ellipsoid normal at the point's foot (planetodetic up) or the sphere's radial
+  normal. A point with no reference shape (a DSK plate surface) uses radial up
+  and says so. Rendered terrain or mesh normals never define the horizon.
+- **Azimuth** is degrees clockwise from local north toward east, [0, 360).
+  East = pole × up, north = up × east. Exactly at a pole, east is taken along
+  the point's longitude meridian and the result is flagged. Within 0.01° of the
+  zenith or nadir the azimuth is marked unstable, and exactly there undefined.
+- **Elevation 0° is the reference tangent plane, not visibility.** No terrain
+  or ridge masking, refraction or link budget is applied. When the target's
+  disc straddles the plane while its center is above or below it, the
+  inspector says so.
+- **Local solar time** is 12:00 when the Sun's center crosses the local
+  meridian, from planetocentric longitudes as SPICE `ET2LST` computes it, but
+  measured in the direction the Sun moves (so it also runs forward on retrograde
+  rotators). It is undefined for a body that does not rotate relative to the Sun.
+- **Provenance and availability**: the Details section names the frame and
+  whether SPICE or a catalog rotation model orients it. A missing body, target
+  state, body orientation (e.g. outside a PCK/CK), or a site that coincides with
+  the target is reported as unavailable with its reason; nothing falls back to
+  a held state or the body center.
+
+Validation: `surface-target.test.ts` (closed-form fixtures: signs, wrap,
+zenith/nadir, poles, ellipsoid vs radial up, parallax, retrograde Sun) and
+`surface-target-spice.test.ts` (DE440s, DE421 lunar frames, LRO, PCK00011:
+Moon equator and Shackleton → Sun/Earth/LRO vs independent `spkpos` + a
+latitude/longitude ENU, local solar time vs `ET2LST`, a Jezero → areostationary
+relay case on the Mars ellipsoid, and unavailable coverage). Horizon-crossing
+events and point-relative closest approach (#217 phase 2) are not yet
+implemented. Captures: [docs/validation/issue-217](validation/issue-217/).
+
 ## Reference geometry
 
 Velocity vectors, frame axes and angles between directions are spatial

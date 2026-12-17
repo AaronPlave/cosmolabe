@@ -7,11 +7,14 @@
   import {
     coordinateDecimals, describeDatum, describeSource, formatHeight, formatLatitude, formatLongitude, surfacePointToText,
   } from '@cosmolabe/three';
-  import { Copy, Check, Ruler, Navigation, Maximize } from 'lucide-svelte';
+  import { Copy, Check, Ruler, Navigation, Maximize, MoveUpRight } from 'lucide-svelte';
+  import { formatLocalSolarTime, formatSpatialDistance, surfacePointEndpoint, surfacePointTargetGeometry, type SurfaceTargetResult } from '@cosmolabe/core';
   import { Button } from '$lib/components/ui/button';
-  import { vs, getRenderer, clearProbePin, navigateToSurfacePoint } from '../lib/viewer-state.svelte';
+  import { vs, getRenderer, clearProbePin, navigateToSurfacePoint, bodyChoices } from '../lib/viewer-state.svelte';
+  import { getUniverse } from '../lib/loader';
+  import { probeTarget, probeTargetChoices, effectiveProbeTarget, formatSignedDegrees } from '../lib/probe-target.svelte';
   import SurfaceScienceReadings from './SurfaceScienceReadings.svelte';
-  import { measureFromHere } from '../lib/spatial-measurements.svelte';
+  import { measureFromHere, showReference } from '../lib/spatial-measurements.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
 
   interface Props {
@@ -55,6 +58,23 @@
     const world = r.surfacePointScenePosition(point);
     return world ? world.distanceTo(r.camera.position) / r.scaleFactor : null;
   });
+
+  // Point → target geometry (#217): one coherent epoch, from the physical
+  // site, never from the camera; recomputed as mission time moves.
+  const targetChoices = $derived(point ? probeTargetChoices(bodyChoices(), point.bodyName) : []);
+  const targetName = $derived(effectiveProbeTarget(targetChoices, probeTarget.name));
+  const target = $derived.by((): SurfaceTargetResult | null => {
+    const universe = getUniverse();
+    if (!point || !targetName || !universe) return null;
+    return surfacePointTargetGeometry(universe, point, targetName, vs.et);
+  });
+  const solar = $derived(target?.available && target.solar && 'localSolarTimeHours' in target.solar ? target.solar : null);
+  const upLabels = { 'ellipsoid-normal': 'Ellipsoid normal (planetodetic)', 'sphere-radial': 'Sphere normal (radial)', 'radial-no-datum': 'Radial (no reference shape)' } as const;
+
+  function showTargetDirection() {
+    if (!point || !targetName) return;
+    showReference({ kind: 'direction', from: surfacePointEndpoint(point, `${point.bodyName} probe point`), to: targetName });
+  }
 
   const datumShape = $derived.by(() => {
     if (!point?.altitude.datum) return 'No defined altitude datum';
@@ -124,6 +144,43 @@
       </div>
     {/if}
 
+    {#if targetChoices.length}
+      <div class="mt-2 border-t border-border pt-1.5" data-testid="probe-target">
+        <div class="row">
+          <label for="probe-target" class="k">Target</label>
+          <select id="probe-target" class="ui-control bg-surface-2 text-text-primary" value={targetName} onchange={(e) => (probeTarget.name = e.currentTarget.value)}>
+            {#each targetChoices as choice (choice.name)}<option value={choice.name}>{choice.name}</option>{/each}
+          </select>
+        </div>
+        {#if target?.available}
+          <div class="row">
+            <span class="k" title="Geometric elevation of the target's center above this point's reference tangent plane. 0° is the reference horizon, not visibility: no terrain, refraction or disc size.">Center elevation</span>
+            <span class="v">{formatSignedDegrees(target.elevationDeg)}</span>
+          </div>
+          <div class="row">
+            <span class="k" title="Degrees clockwise from local north toward east">Azimuth</span>
+            <span class="v">{target.azimuthDeg === null ? 'Undefined (zenith/nadir)' : `${target.azimuthDeg.toFixed(3)}°${target.azimuth === 'unstable' ? ' · unstable' : ''}`}</span>
+          </div>
+          <div class="row"><span class="k" title="Slant range from this physical point to the target's center">Range</span><span class="v">{formatSpatialDistance(target.rangeKm)}</span></div>
+          {#if solar}
+            <div class="row"><span class="k" title="Local true solar time: 12:00 when the Sun's center crosses the local meridian, 24 local hours per solar day">Local solar time</span><span class="v">{formatLocalSolarTime(solar.localSolarTimeHours)}</span></div>
+            <div class="row"><span class="k" title="Sun hour angle: 0° at local noon, positive in the afternoon">Hour angle</span><span class="v">{formatSignedDegrees(solar.hourAngleDeg)}</span></div>
+          {:else if target.solar && 'unavailable' in target.solar}
+            <div class="row"><span class="k">Local solar time</span><span class="v">Undefined</span></div>
+          {/if}
+          <p class="ui-meta mt-0.5">
+            Geometric center vs. reference horizon — not visibility.{#if target.discStraddlesHorizon} {target.targetName}'s disc straddles the reference horizon.{/if}{#if target.polarConvention || target.nearPole} At the pole azimuth uses the point's longitude meridian as north.{/if}
+          </p>
+          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={showTargetDirection} title="Draw the direction from this point to the target in the scene">
+            <MoveUpRight size={13} /> Show direction to {target.targetName}
+          </Button>
+        {:else if target}
+          <div class="row"><span class="k">{target.targetName}</span><span class="v">Unavailable</span></div>
+          <p class="ui-meta mt-0.5" role="status">{target.message}</p>
+        {/if}
+      </div>
+    {/if}
+
     <SurfaceScienceReadings {point} />
 
     <!-- Camera navigation to the pinned point (#190): the same surface point,
@@ -164,6 +221,15 @@
         {#each ['X', 'Y', 'Z'] as axis, i (axis)}
           <div class="row"><span class="k">{axis} body-fixed</span><span class="v">{point.bodyFixedPositionKm[i].toFixed(4)} km</span></div>
         {/each}
+        {#if target?.available}
+          <div class="row"><span class="k" title="Local up defines the reference tangent plane; rendered terrain normals never do">Local up</span><span class="v">{upLabels[target.up]}</span></div>
+          <div class="row"><span class="k">Orientation</span><span class="v truncate" title={target.orientation.model ?? target.orientation.kind}>{target.orientation.frame} · {target.orientation.kind === 'spice' ? 'SPICE' : target.orientation.kind === 'catalog-model' ? `catalog ${target.orientation.model ?? 'model'}` : 'declared frame'}</span></div>
+          <div class="row"><span class="k" title="No light-time or stellar aberration correction is applied">Correction</span><span class="v">Geometric (none)</span></div>
+          <div class="row"><span class="k">Light time</span><span class="v">{target.lightTimeS.toFixed(3)} s</span></div>
+          {#if target.angularRadiusDeg !== undefined}
+            <div class="row"><span class="k" title="Apparent angular radius of the target's mean sphere from this point">Angular radius</span><span class="v">{target.angularRadiusDeg.toFixed(4)}°</span></div>
+          {/if}
+        {/if}
         {#if slantRangeKm != null}
           <div class="row"><span class="k">Camera range</span><span class="v">{fmtRange(slantRangeKm)}</span></div>
         {/if}

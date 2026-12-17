@@ -247,6 +247,7 @@ export * from './geographic/index.js';
 export * from './surface-plan/index.js';
 
 export * from './geometry/surface-point.js';
+export * from './geometry/surface-target.js';
 
 export * from './MissionActivity.js';
 export { surfaceTrajectoryAvailability } from './geometry/surface-trajectory.js';
