@@ -1,8 +1,10 @@
 export { Body, catalogObjectRole } from './Body.js';
 export type { CatalogObjectRole, BodyProperties, TrajectoryPlotConfig, TrajectoryOverviewConfig, BodyChangeField, BodyChangeCallback, LegacyTrajectoryFrame } from './Body.js';
 export { Universe } from './Universe.js';
-export { StateUnavailableError } from './availability.js';
-export type { StateAvailability, UnavailableReason, CoverageInterval } from './availability.js';
+export { StateUnavailableError, intersectCoverage, coverageAround } from './availability.js';
+export type { StateAvailability, UnavailableReason, CoverageInterval, KernelCoverage, StateDependency } from './availability.js';
+export { kernelSourcesOf } from './kernel-sources.js';
+export type { KernelSourceProvider } from './kernel-sources.js';
 export { MissionStateManager, MissionStateTrajectory, MissionStateRotation } from './mission-state.js';
 export type {
   MissionStateSource, MissionStateSink, MissionStateChannel, MissionStateChange, PositionConvention, AttitudeConvention,
@@ -108,8 +110,10 @@ export {
   bodyFixedOffsetToWorld,
   subPointOf,
   bodyFixedVelocityMagnitudeOf,
+  subPointAt,
+  bodyFixedSpeedAt,
 } from './kinematics.js';
-export type { BodyLookup } from './kinematics.js';
+export type { BodyLookup, SubPointGeometry, GeometryResult } from './kinematics.js';
 
 // The SPICE surface core still calls — transitional, and deliberately narrow:
 // only what core's own call sites use, not the heritage adapter's full surface.

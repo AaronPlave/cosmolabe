@@ -442,7 +442,7 @@ export class Universe {
    */
   stateAvailability(bodyName: string, et: number): { position: StateAvailability; attitude?: StateAvailability } {
     const body = this.getBody(bodyName);
-    if (!body) return { position: { available: false, reason: 'unbound', message: `No body named ${bodyName}.` } };
+    if (!body) return { position: { available: false, reason: 'unbound', message: `No body named ${bodyName}.`, epoch: et } };
     const evaluated = body.trajectory.stateWithAvailabilityAt?.(et);
     let position = evaluated?.availability ?? body.trajectory.availabilityAt?.(et)
       ?? (isNaN(body.stateAt(et).position[0]) ? { available: false, message: 'Ephemeris unavailable at this epoch.' } : { available: true });
@@ -467,7 +467,10 @@ export class Universe {
         }
       }
     }
-    return { position, attitude };
+    // Every answer names the epoch it is about (#43), so a fault read later
+    // (an inspector, a host, a bug report) still says when it was true.
+    const stamp = (a: StateAvailability): StateAvailability => a.epoch === undefined ? { ...a, epoch: et } : a;
+    return { position: stamp(position), attitude: attitude && stamp(attitude) };
   }
 
   /** A body's position relative to its active parent, in the scene frame. */

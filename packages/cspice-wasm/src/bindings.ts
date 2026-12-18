@@ -1055,6 +1055,42 @@ export class SpiceBindings {
     });
   }
 
+  /**
+   * The loaded C-kernels that carry `inst`, in load order, each with its own
+   * coverage of it: {@link ckCoverageAll} before the union, so a caller can
+   * name the file behind an attitude window (#43).
+   *
+   * The loaded set and the structures each file carries are CSPICE's answers
+   * (kdata_c over the 'CK' kind, ckobj_c), and each window is ckcov_c's, with
+   * the options of {@link ckCoverage}. A file that does not carry `inst` is
+   * left out rather than reported with an empty window.
+   */
+  loadedCkSources(
+    inst: number,
+    options: CkCoverageOptions = {},
+  ): { file: string; windows: [number, number][] }[] {
+    const { needAv = false, level = 'SEGMENT', tol = 0, timeSystem = 'TDB' } = options;
+    const out: { file: string; windows: [number, number][] }[] = [];
+    for (const path of this.loadedKernelPaths('CK')) {
+      const carries = this.scope(() => {
+        const { cell } = this.makeIntCell(CK_MAX_OBJECTS);
+        this.call('ckobj_c', this.str(path), cell);
+        this.checkFailed();
+        return this.readIntCell(cell).includes(inst);
+      });
+      if (!carries) continue;
+      const windows = this.scope(() => {
+        const { cell } = this.makeWindowCell(2 * CK_MAX_INTERVALS);
+        this.call('ckcov_c', this.str(path), inst, needAv ? 1 : 0, this.str(level), tol, this.str(timeSystem), cell);
+        this.checkFailed();
+        return this.readWindowCell(cell);
+      });
+      const file = path.startsWith(`${KERNEL_DIR}/`) ? path.slice(KERNEL_DIR.length + 1) : path;
+      out.push({ file, windows });
+    }
+    return out;
+  }
+
   /** Ephemeris seconds past J2000 (ET) to continuous encoded SCLK ticks (sce2c). */
   sce2c(sc: number, et: number): number {
     return this.scope(() => {

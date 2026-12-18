@@ -1,5 +1,6 @@
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
-import type { CoverageInterval, StateAvailability } from '../availability.js';
+import type { CoverageInterval, KernelCoverage, StateAvailability } from '../availability.js';
+import { kernelSourcesOf } from '../kernel-sources.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
 
 // Trajectories, including composite arcs, share the generation of their pool.
@@ -10,6 +11,20 @@ export function invalidateSpiceCoverage(spice: SpiceInstance): void {
   if (generation) generation.current++;
 }
 
+/**
+ * The counter `invalidateSpiceCoverage` advances for this pool. Anything that
+ * caches a coverage answer (SPK or CK) holds it against this, so a furnish or
+ * unload reported to the universe refreshes every cached window together.
+ */
+export function spiceCoverageGeneration(spice: SpiceInstance): { readonly current: number } {
+  let generation = coverageGenerations.get(spice);
+  if (!generation) {
+    generation = { current: 0 };
+    coverageGenerations.set(spice, generation);
+  }
+  return generation;
+}
+
 export class SpiceTrajectory implements Trajectory {
   private errorLogged = false;
   private _coverageGeneration = -1;
@@ -17,6 +32,7 @@ export class SpiceTrajectory implements Trajectory {
   private _startTime: number | undefined;
   private _endTime: number | undefined;
   private _coverage: CoverageInterval[] = [];
+  private _kernels: readonly KernelCoverage[] | undefined;
 
   /** True if SPICE calls have failed for this trajectory */
   get failed(): boolean { return this.errorLogged; }
@@ -52,8 +68,7 @@ export class SpiceTrajectory implements Trajectory {
     private readonly center: string,
     private readonly spiceFrameName: string,
   ) {
-    this.poolGeneration = coverageGenerations.get(spice) ?? { current: 0 };
-    coverageGenerations.set(spice, this.poolGeneration);
+    this.poolGeneration = spiceCoverageGeneration(spice) as { current: number };
   }
 
   private queryCoverage(): void {
@@ -61,6 +76,7 @@ export class SpiceTrajectory implements Trajectory {
     if (this._coverageGeneration === generation) return;
     this._coverageGeneration = generation;
     this._coverage = [];
+    this._kernels = undefined;
     this._startTime = undefined;
     this._endTime = undefined;
     try {
@@ -73,6 +89,9 @@ export class SpiceTrajectory implements Trajectory {
       }
       const windows = this.spice.spkcov(idcode);
       if (windows.length === 0) return;
+      // The files behind those windows, when the engine can name them (#43).
+      const sources = kernelSourcesOf(this.spice)?.spkSources(idcode);
+      if (sources?.length) this._kernels = sources;
       this._coverage = [...windows].sort((a, b) => a.start - b.start);
       // Union all coverage windows to get the overall bounds
       let min = Infinity;
@@ -101,16 +120,22 @@ export class SpiceTrajectory implements Trajectory {
     const coverage = this._coverage;
     if (coverage.length && !coverage.some(c => et >= c.start && et <= c.end)) {
       const reason = et < coverage[0].start ? 'before-coverage' : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap';
-      return { state: null, availability: { available: false, coverage, reason } };
+      const message = reason === 'before-coverage' ? `Before ${this.target}'s SPK coverage.`
+        : reason === 'after-coverage' ? `After ${this.target}'s SPK coverage.` : `In a gap in ${this.target}'s SPK coverage.`;
+      return { state: null, availability: { available: false, coverage, reason, message, epoch: et, ...this.kernelsField() } };
     }
     const state = this.stateAt(et);
     const available = !isNaN(state.position[0]);
     const availability: StateAvailability = coverage.length === 0
-      ? { available }
+      ? { available, epoch: et }
       : available
-        ? { available, coverage }
-        : { available, coverage, reason: 'error', message: `SPICE has no state for ${this.target} relative to ${this.center} at this epoch.` };
+        ? { available, coverage, epoch: et, ...this.kernelsField() }
+        : { available, coverage, epoch: et, ...this.kernelsField(), reason: 'error', message: `SPICE has no state for ${this.target} relative to ${this.center} at this epoch.` };
     return { state: available ? state : null, availability };
+  }
+
+  private kernelsField(): { kernels?: readonly KernelCoverage[] } {
+    return this._kernels ? { kernels: this._kernels } : {};
   }
 
   stateAt(et: number): CartesianState {

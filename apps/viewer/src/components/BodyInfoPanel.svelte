@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
+  import { faultDetails } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
@@ -501,6 +502,15 @@
               <span class="ui-label">{label}</span>
               <span class="ui-readout {a.available ? '' : 'text-warning'}" title={a.sourceId ? `Source ${a.sourceId}` : undefined}>{availabilityText(a)}</span>
             </div>
+            {#if !a.available}
+              <!-- Why it is missing (#43): the window, the epoch and the kernel behind it. -->
+              {#each faultDetails(a, (et) => etToUtcString(et)) as d (d.label)}
+                <div class="ui-data-row pl-3" data-fault-detail={d.label}>
+                  <span class="ui-label">{d.label}</span>
+                  <span class="ui-readout">{d.value}</span>
+                </div>
+              {/each}
+            {/if}
           {/if}
         {/each}
       </div>

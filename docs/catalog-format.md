@@ -185,13 +185,22 @@ Picked by `rotationModel.type`:
 | `Fixed` | A constant orientation. Fields: `quaternion: [w, x, y, z]`, or `inclination`, `ascendingNode`, `meridianAngle`; optional `inertialFrame` |
 | `FixedEuler` | A constant orientation given as Euler angles. Fields: `sequence: "XYZ"`, `angles: [a, b, c]` (degrees); optional `inertialFrame` |
 | `Interpolated` | Tabulated quaternions, SLERP-interpolated. Fields: `source` (a `.q` file) or inline `records: [{ "et": …, "q": [w, x, y, z] }, …]`; optional `inertialFrame` |
-| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default is the item's `trajectoryFrame`), optional `coverage` and `fallbackFrame` |
+| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default is the item's `trajectoryFrame`), optional `coverage`, `fallbackFrame` and `ckId` |
 
 A `Spice` rotation can declare inclusive `coverage` windows as
 `[{ "start": epoch, "end": epoch }]`. Outside those windows it reports
 pointing unavailable or uses the declared `fallbackFrame`. Within a
 declared window, SPICE failures retain their diagnostics. Catalogs without
 declared coverage can use `fallbackFrame` for a SPICE-reported missing CK link.
+
+`ckId` names the CK structure whose coverage governs the attitude (`-82000`
+for the Cassini bus). With it, an epoch outside the loaded C-kernels'
+`ckcov` windows reports *before coverage*, *after coverage* or a *gap*,
+together with those windows, the epoch and the C-kernels that carry the
+structure, and the inspector shows them under the body's **State** rows.
+The id is never inferred from the frame name, and an id that no loaded CK
+carries leaves the attitude to SPICE, as without it. Declared `coverage`
+takes precedence over `ckId`.
 | `Nadir` | Spacecraft pointed at a target body's nadir vector. Fields: `target`, `center`, optional `inertialFrame` |
 | `SurfaceUp` | A surface vehicle whose +X axis follows local up on its parent. No fields |
 

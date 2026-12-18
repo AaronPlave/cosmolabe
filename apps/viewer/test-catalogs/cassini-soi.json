@@ -299,7 +299,8 @@
           },
           "rotationModel": {
             "type": "Spice",
-            "bodyFrame": "CASSINI_SC_COORD"
+            "bodyFrame": "CASSINI_SC_COORD",
+            "ckId": -82000
           },
           "geometry": {
             "type": "Mesh",

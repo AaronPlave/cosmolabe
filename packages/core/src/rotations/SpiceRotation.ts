@@ -1,10 +1,23 @@
 import type { SpiceInstance } from '../spice-injection.js';
-import { StateUnavailableError, type CoverageInterval } from '../availability.js';
+import { StateUnavailableError, type CoverageInterval, type KernelCoverage, type StateAvailability } from '../availability.js';
+import { kernelSourcesOf } from '../kernel-sources.js';
+import { spiceCoverageGeneration } from '../trajectories/SpiceTrajectory.js';
 import type {
   InertialFrameName,
   Quaternion,
   RotationModel,
 } from './RotationModel.js';
+
+/** Options a catalog can add to a SPICE rotation. */
+export interface SpiceRotationOptions {
+  /**
+   * The CK structure whose coverage governs this attitude (`-82000` for the
+   * Cassini bus). With it, the rotation reports `ckcov`'s windows and the
+   * C-kernels behind them, so an out-of-coverage epoch is a structured fault
+   * (#43) rather than a bare SPICE error. Never inferred from the frame name.
+   */
+  readonly ckId?: number;
+}
 
 export class SpiceRotation implements RotationModel {
   /** The inertial frame the rotation is sourced FROM. Same value as the
@@ -27,31 +40,123 @@ export class SpiceRotation implements RotationModel {
      *  rest pose through a gap rather than in whatever pose it last had. */
     readonly fallbackFrame?: string,
     readonly coverage?: readonly CoverageInterval[],
+    private readonly options: SpiceRotationOptions = {},
   ) {
     this.sourceFrame = inertialFrame;
+    this.poolGeneration = spiceCoverageGeneration(spice);
+  }
+
+  private readonly poolGeneration: { readonly current: number };
+  private ckGeneration = -1;
+  private ckCoverage: readonly CoverageInterval[] | undefined;
+  private ckKernels: readonly KernelCoverage[] | undefined;
+
+  /** The CK structure this attitude's coverage is read from, when declared. */
+  get ckId(): number | undefined { return this.options.ckId; }
+
+  /**
+   * The C-kernels carrying this attitude's CK structure, each with its own
+   * windows, as SPICE reports them for the pool as it is now. Undefined
+   * without a declared `ckId` or an engine that can name kernels.
+   */
+  get kernels(): readonly KernelCoverage[] | undefined {
+    this.queryCk();
+    return this.ckKernels;
+  }
+
+  /**
+   * The windows this attitude is evaluable in: the catalog's declared
+   * coverage when it states one, else `ckcov` of the declared CK structure.
+   */
+  get effectiveCoverage(): readonly CoverageInterval[] | undefined {
+    if (this.coverage) return this.coverage;
+    this.queryCk();
+    // No loaded CK carrying the structure is not a window of nothing: the
+    // kernel may still be on its way, so pxform stays the judge.
+    return this.ckCoverage?.length ? this.ckCoverage : undefined;
+  }
+
+  private queryCk(): void {
+    const ckId = this.options.ckId;
+    if (ckId === undefined || this.ckGeneration === this.poolGeneration.current) return;
+    this.ckGeneration = this.poolGeneration.current;
+    this.ckCoverage = undefined;
+    this.ckKernels = undefined;
+    const sources = kernelSourcesOf(this.spice);
+    if (!sources) return;
+    try {
+      const kernels = sources.ckSources(ckId);
+      this.ckKernels = kernels.length ? kernels : undefined;
+      this.ckCoverage = unionCoverage(kernels.flatMap(k => k.coverage));
+    } catch {
+      // A coverage query that fails leaves the attitude to pxform, as before.
+    }
+  }
+
+  /** The fault for an epoch outside `coverage`, with everything that explains it. */
+  private outsideCoverage(et: number, coverage: readonly CoverageInterval[], declared: boolean): StateAvailability {
+    const what = declared ? 'declared pointing coverage' : 'CK coverage';
+    const reason = coverage.length === 0 ? 'gap'
+      : et < coverage[0].start ? 'before-coverage'
+        : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap';
+    const message = coverage.length === 0 ? `No ${what} for ${this.bodyFixedFrame}.`
+      : reason === 'before-coverage' ? `Before ${this.bodyFixedFrame} ${what}.`
+        : reason === 'after-coverage' ? `After ${this.bodyFixedFrame} ${what}.`
+          : `In a gap in ${this.bodyFixedFrame} ${what}.`;
+    return { available: false, reason, message, coverage, epoch: et, ...this.sourceFields() };
+  }
+
+  private sourceFields(): { kernels?: readonly KernelCoverage[] } {
+    this.queryCk();
+    return this.ckKernels ? { kernels: this.ckKernels } : {};
+  }
+
+  /**
+   * Whether `rotationAt(et)` has an attitude, and why not: the window it falls
+   * outside, the epoch, and the C-kernels that would have supplied it. A
+   * frame SPICE does not know, or any other failure that is not a coverage
+   * question, is `error` with SPICE's message.
+   */
+  availabilityAt(et: number): StateAvailability {
+    try {
+      this.rotationAt(et);
+    } catch (err) {
+      if (err instanceof StateUnavailableError) return err.availability;
+      return { available: false, reason: 'error', message: err instanceof Error ? err.message : String(err), epoch: et };
+    }
+    const coverage = this.effectiveCoverage;
+    return { available: true, epoch: et, ...(coverage ? { coverage } : {}), ...this.sourceFields() };
   }
 
   rotationAt(et: number): Quaternion {
-    if (this.coverage && !this.coverage.some(({ start, end }) => et >= start && et <= end)) {
+    const declared = this.coverage !== undefined;
+    const coverage = this.effectiveCoverage;
+    if (coverage && !coverage.some(({ start, end }) => et >= start && et <= end)) {
       if (this.fallbackFrame) {
         return rotationMatrixToQuaternion(this.spice.pxform(this.inertialFrame, this.fallbackFrame, et));
       }
-      throw new StateUnavailableError({ available: false, reason: 'gap', coverage: this.coverage,
-        message: `No declared pointing coverage for ${this.bodyFixedFrame} at ET ${et}` });
+      throw new StateUnavailableError(this.outsideCoverage(et, coverage, declared));
     }
     let m;
     try {
       m = this.spice.pxform(this.inertialFrame, this.bodyFixedFrame, et);
     } catch (err) {
-      if (this.coverage) throw err;
+      if (declared) throw err;
       if (this.fallbackFrame) {
         if (!isMissingCkLink(err)) throw err;
         m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
       } else if (isCoverageGap(err)) {
+        // Inside the segment windows (or with none known): SPICE found no
+        // pointing here, e.g. between a segment's interpolation intervals.
+        const noCk = this.options.ckId !== undefined && kernelSourcesOf(this.spice) && !this.ckKernels;
         throw new StateUnavailableError({
           available: false,
           reason: 'gap',
-          message: err instanceof Error ? err.message : `No ${this.bodyFixedFrame} attitude at this epoch.`,
+          message: noCk ? `No loaded C-kernel carries CK structure ${this.options.ckId} for ${this.bodyFixedFrame}.`
+            : err instanceof Error ? err.message : `No ${this.bodyFixedFrame} attitude at this epoch.`,
+          epoch: et,
+          ...(coverage ? { coverage } : {}),
+          ...this.sourceFields(),
         });
       } else {
         throw err;
@@ -59,6 +164,18 @@ export class SpiceRotation implements RotationModel {
     }
     return rotationMatrixToQuaternion(m);
   }
+}
+
+/** Ascending, merged union of possibly overlapping intervals. */
+function unionCoverage(windows: readonly CoverageInterval[]): CoverageInterval[] {
+  const sorted = [...windows].sort((a, b) => a.start - b.start);
+  const out: { start: number; end: number }[] = [];
+  for (const w of sorted) {
+    const last = out[out.length - 1];
+    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
+    else out.push({ start: w.start, end: w.end });
+  }
+  return out;
 }
 
 /** SPICE's "insufficient information to transform" -- a frame with no data at the epoch, not a misconfiguration. */

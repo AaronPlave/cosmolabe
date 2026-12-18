@@ -263,6 +263,13 @@ export interface ScriptAvailability {
   readonly message?: string;
   readonly sourceId?: string;
   readonly classification?: string;
+  /**
+   * The loaded kernels that supply this part of the state, each with the
+   * windows it covers; when unavailable, the ones that would have supplied it.
+   * Present only where SPICE names the file (a CK rotation that declares its
+   * `ckId`, a SPICE trajectory).
+   */
+  readonly kernels?: readonly { readonly kernel: string; readonly coverage: readonly { readonly start: number; readonly end: number }[] }[];
 }
 
 /** An object's state as an external system states it; see `getObjectState`. */
