@@ -98,6 +98,70 @@ describe('cube-sphere CPU grid source', () => {
     source.dispose();
   });
 
+  it('shares one tile mesh preparation between interleaved queries without corrupting the cache', async () => {
+    const data = manifest(), width = 65;
+    data.grid.width = width; data.grid.height = width;
+    data.geometry = { kind: 'radial-lattice', referenceRadiusKm: R };
+    const fresh = async () => {
+      const source = new CubeSphereGridSource(data, async () => new Float32Array(width * width).fill(100).buffer, { residentLevel: 0 });
+      await source.ready;
+      return source;
+    };
+    const run = (steps: Generator<void, unknown>, limit = Infinity) => {
+      let chunks = 0, step = steps.next();
+      while (!step.done && chunks < limit) { chunks++; step = steps.next(); }
+      return { chunks, done: step.done, value: step.value };
+    };
+    const whole = run((await fresh()).sampleResidentSteps(-90, 0));
+    const expected = { tileId: 'nz/0/0/0', elevationKm: expect.closeTo(0.1, 6) };
+
+    // Two cooperative queries take turns on the same cold tile.
+    let source = await fresh();
+    const a = source.sampleResidentSteps(-90, 0), b = source.sampleResidentSteps(-90, 0);
+    expect(run(a, 5).done).toBe(false);
+    expect(run(b, 5).done).toBe(false);
+    const bDone = run(b), aDone = run(a);
+    expect(bDone.value).toMatchObject(expected);
+    expect(aDone.value).toMatchObject(expected);
+    // B finished the shared build, so A only had to finish its own ray.
+    expect(aDone.chunks).toBeLessThan(whole.chunks / 2);
+    source.dispose();
+
+    // A synchronous query finishes the build under a suspended cooperative one.
+    source = await fresh();
+    const suspended = source.sampleResidentSteps(-90, 0);
+    expect(run(suspended, Math.floor(whole.chunks / 2)).done).toBe(false);
+    expect(source.sampleResident(-90, 0)).toMatchObject(expected);
+    expect(run(suspended).value).toMatchObject(expected);
+    // The cache still holds the finished mesh: a later query only marches.
+    const hit = run(source.sampleResidentSteps(-90, 0));
+    expect(hit.value).toMatchObject(expected);
+    expect(hit.chunks).toBeLessThan(whole.chunks / 2);
+    source.dispose();
+  });
+
+  it('does not publish a tile mesh whose tile was invalidated while its preparation was suspended', async () => {
+    const data = manifest(), width = 65;
+    data.grid.width = width; data.grid.height = width;
+    data.geometry = { kind: 'radial-lattice', referenceRadiusKm: R };
+    const source = new CubeSphereGridSource(data, async () => new Float32Array(width * width).fill(100).buffer, { residentLevel: 0 });
+    await source.ready;
+    const run = (steps: Generator<void, unknown>, limit = Infinity) => {
+      let chunks = 0, step = steps.next();
+      while (!step.done && chunks < limit) { chunks++; step = steps.next(); }
+      return { chunks, done: step.done, value: step.value };
+    };
+    const query = source.sampleResidentSteps(-90, 0);
+    expect(run(query, 10).done).toBe(false);
+    (source as unknown as { querySurface: { invalidate(id: string): void } }).querySurface.invalidate('nz/0/0/0');
+    const late = run(query);
+    expect(late.value).toMatchObject({ tileId: 'nz/0/0/0' });
+    // The superseded mesh was not cached, so the next query prepares afresh.
+    const next = run(source.sampleResidentSteps(-90, 0));
+    expect(next.chunks).toBeGreaterThan(late.chunks);
+    source.dispose();
+  });
+
   it('loads the tile chain a query asks for, independently of any renderer', async () => {
     const { source, fetched } = fixtureSource();
     await source.ready;

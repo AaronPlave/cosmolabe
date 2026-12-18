@@ -409,6 +409,15 @@ function* cubeTileMeshSteps(tile: CubeHeightTile, radiusKm: number): Generator<v
  * finest along it, so `requestSurfaceIntersection(surface, ray, options, signal,
  * surface)` is one bounded load attempt, then a requery.
  */
+/** A CPU mesh build shared by every query that needs the same tile. */
+interface PreparedMesh {
+  readonly tile: CubeHeightTile;
+  readonly steps: Generator<void, CpuMeshSurface>;
+  surface?: CpuMeshSurface;
+  failed?: boolean;
+  error?: unknown;
+}
+
 export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
   readonly metadata: PhysicalSurfaceMetadata;
   private readonly meshes = new Map<string, { tile: CubeHeightTile; surface: CpuMeshSurface }>();
@@ -416,7 +425,7 @@ export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
    * (a terrain revision elsewhere, a moved readout) leaves its partly built
    * mesh here, so the next query for the same tile resumes instead of
    * restarting; continuous grid arrivals then cannot starve cold readouts. */
-  private readonly preparing = new Map<string, { tile: CubeHeightTile; steps: Generator<void, CpuMeshSurface> }>();
+  private readonly preparing = new Map<string, PreparedMesh>();
   private readonly radiusKm: number;
 
   constructor(
@@ -769,13 +778,28 @@ export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
     }
     // Drive the shared preparation without delegating to it: closing this
     // query's generator must not close the preparation another query resumes.
+    // Another consumer may finish (or fail) it while this one is suspended, so
+    // the outcome lives on the shared record and is read before each advance:
+    // a finished generator would otherwise answer done with no value.
     for (;;) {
+      if (prepared.surface) return prepared.surface;
+      if (prepared.failed) throw prepared.error;
       let step: IteratorResult<void, CpuMeshSurface>;
       try { step = prepared.steps.next(); }
-      catch (error) { if (this.preparing.get(id) === prepared) this.preparing.delete(id); throw error; }
-      if (step.done) {
+      catch (error) {
+        prepared.failed = true; prepared.error = error;
         if (this.preparing.get(id) === prepared) this.preparing.delete(id);
-        this.meshes.set(id, { tile, surface: step.value });
+        throw error;
+      }
+      if (step.done) {
+        prepared.surface = step.value;
+        // Publish only while this preparation is still the current one for the
+        // id: an invalidation or a replacement tile that arrived while it was
+        // suspended must not be overwritten by the superseded mesh.
+        if (this.preparing.get(id) === prepared) {
+          this.preparing.delete(id);
+          this.meshes.set(id, { tile, surface: step.value });
+        }
         return step.value;
       }
       yield;
