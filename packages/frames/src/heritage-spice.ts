@@ -401,11 +401,11 @@ export interface HeritageSpice {
    */
   ckSources(idcode: number, options?: CkCoverageOptions): HKernelCoverage[];
   /**
-   * The loaded SP-kernels with segments for body `idcode`, in load order, each
-   * with the merged windows of those segments. Satisfies core's
-   * `KernelSourceProvider`.
+   * Every body in the loaded SP-kernels, from one pass over the segment table:
+   * body id to the files with segments for it, in load order, each with the
+   * merged windows of those segments. Satisfies core's `KernelSourceProvider`.
    */
-  spkSources(idcode: number): HKernelCoverage[];
+  spkSourceIndex(): Map<number, HKernelCoverage[]>;
   getfov(instId: number, maxBounds?: number): HInstrumentFov;
   /**
    * Read a DSK's type-2 segments as one mesh. The bytes are read, not furnished:
@@ -769,15 +769,20 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
       }));
     },
 
-    spkSources(idcode) {
-      const byFile = new Map<string, [number, number][]>();
+    spkSourceIndex() {
+      const byBody = new Map<number, Map<string, [number, number][]>>();
       for (const seg of bindings.loadedSpkSegments()) {
-        if (seg.body !== idcode) continue;
+        let byFile = byBody.get(seg.body);
+        if (!byFile) byBody.set(seg.body, byFile = new Map());
         const windows = byFile.get(seg.file) ?? [];
         windows.push([seg.start, seg.end]);
         byFile.set(seg.file, windows);
       }
-      return [...byFile].map(([kernel, windows]) => ({ kernel, coverage: mergeWindows(windows) }));
+      const index = new Map<number, HKernelCoverage[]>();
+      for (const [body, byFile] of byBody) {
+        index.set(body, [...byFile].map(([kernel, windows]) => ({ kernel, coverage: mergeWindows(windows) })));
+      }
+      return index;
     },
 
     getfov(instId, maxBounds = 20) {

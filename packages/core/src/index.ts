@@ -1,9 +1,9 @@
 export { Body, catalogObjectRole } from './Body.js';
 export type { CatalogObjectRole, BodyProperties, TrajectoryPlotConfig, TrajectoryOverviewConfig, BodyChangeField, BodyChangeCallback, LegacyTrajectoryFrame } from './Body.js';
 export { Universe } from './Universe.js';
-export { StateUnavailableError, intersectCoverage, coverageAround } from './availability.js';
-export type { StateAvailability, UnavailableReason, CoverageInterval, KernelCoverage, StateDependency } from './availability.js';
-export { kernelSourcesOf } from './kernel-sources.js';
+export { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround, unionCoverage, shrinkCoverage } from './availability.js';
+export type { StateAvailability, UnavailableReason, CoverageInterval, KernelCoverage, KernelCandidate, StateDependency } from './availability.js';
+export { kernelSourcesOf, spkSourcesOf } from './kernel-sources.js';
 export type { KernelSourceProvider } from './kernel-sources.js';
 export { MissionStateManager, MissionStateTrajectory, MissionStateRotation } from './mission-state.js';
 export type {

@@ -2,7 +2,8 @@ import type { Body } from './Body.js';
 import type { InertialFrameName, Quaternion, RotationModel } from './rotations/RotationModel.js';
 import { BODY_FIXED, DEFAULT_FRAMES, type FrameRegistry } from './frames/FrameRegistry.js';
 import { mat3ToQuat, mat3Vec } from './frames/mat3.js';
-import { StateUnavailableError, intersectCoverage, type StateAvailability, type StateDependency } from './availability.js';
+import { CompositeTrajectory } from './trajectories/CompositeTrajectory.js';
+import { StateUnavailableError, intersectCoverage, shrinkCoverage, type StateAvailability, type StateDependency } from './availability.js';
 
 /**
  * Frame-aware kinematics: the low-level primitives (frame alignment,
@@ -295,12 +296,39 @@ function jointCoverage(inputs: readonly StateAvailability[]): StateAvailability[
   return joint;
 }
 
+/**
+ * Where a central difference of half-width `dt` is evaluable: the inputs'
+ * joint windows shrunk by `dt` at each edge, and, for a body that switches
+ * parent between arcs, kept inside the current arc. Undefined when that
+ * cannot be established (an input with no declared windows): no coverage
+ * is better than an optimistic one.
+ */
+function speedCoverage(body: Body, et: number, dt: number, inputs: readonly StateAvailability[]): StateAvailability['coverage'] {
+  const joint = jointCoverage(inputs);
+  if (!joint) return undefined;
+  let windows = shrinkCoverage(joint, dt);
+  const trajectory = body.trajectory;
+  if (trajectory instanceof CompositeTrajectory) {
+    const arc = trajectory.arcAt(et);
+    if (et < arc.startTime || et > arc.endTime) return undefined;
+    windows = intersectCoverage(windows, shrinkCoverage([{ start: arc.startTime, end: arc.endTime }], dt));
+  }
+  // A window list that does not hold the epoch it is reported with would
+  // contradict the answer; say nothing instead.
+  return windows.some(c => et >= c.start && et <= c.end) ? windows : undefined;
+}
+
+/** A computed value that is not a number: never reported as available. */
+function notFinite(body: Body, et: number): StateAvailability {
+  return { available: false, reason: 'error', message: `${body.name}'s body-fixed geometry is not finite at this epoch.`, epoch: et };
+}
+
 /** The structured reason a thrown evaluation failed: an input's own unavailability, else an error. */
 function thrownFault(err: unknown, et: number, parent: Body): StateAvailability {
   if (err instanceof StateUnavailableError) {
     return dependencyFault(et, [{ body: parent.name, channel: 'attitude', availability: { ...err.availability, epoch: err.availability.epoch ?? et } }]);
   }
-  return { available: false, reason: 'error', message: err instanceof Error ? err.message : String(err), epoch: et };
+  return { available: false, reason: 'error', message: `Geometry relative to ${parent.name}'s body-fixed frame could not be evaluated.`, diagnostic: err instanceof Error ? err.message : String(err), epoch: et };
 }
 
 /**
@@ -308,14 +336,23 @@ function thrownFault(err: unknown, et: number, parent: Body): StateAvailability 
  * parent's attitude. Unavailable ones are returned as dependencies; the
  * available answers are returned for the joint coverage.
  */
-function checkInputs(pair: Pair, et: number): { missing: StateDependency[]; answers: StateAvailability[] } {
-  const position = positionAvailability(pair.body, et);
-  const attitude = attitudeAvailability(pair.parentRotation, et);
+function checkInputs(pair: Pair, et: number): { missing: StateDependency[]; answers: StateAvailability[] } | StateAvailability {
+  let position: StateAvailability;
+  let attitude: StateAvailability;
+  try {
+    position = positionAvailability(pair.body, et);
+    attitude = attitudeAvailability(pair.parentRotation, et);
+  } catch (err) {
+    // An availability provider that throws is itself a failure to report, not to propagate.
+    return { available: false, reason: 'error', message: 'The inputs could not be checked at this epoch.', diagnostic: err instanceof Error ? err.message : String(err), epoch: et };
+  }
   const missing: StateDependency[] = [];
   if (!position.available) missing.push({ body: pair.body.name, channel: 'position', availability: position });
   if (!attitude.available) missing.push({ body: pair.parent.name, channel: 'attitude', availability: attitude });
   return { missing, answers: [position, attitude] };
 }
+
+const isFault = (c: ReturnType<typeof checkInputs>): c is StateAvailability => 'available' in c;
 
 /** Lunar surface queries follow the same declared realization as placement.
  * A named IAU_MOON input cannot be treated as the selected ME body frame. */
@@ -348,12 +385,13 @@ export function subPointAt(
   if (!isPair(pair)) return { value: null, availability: pair };
   const { body, parent, parentRotation } = pair;
   const inputs = checkInputs(pair, et);
+  if (isFault(inputs)) return { value: null, availability: inputs };
   if (inputs.missing.length) return { value: null, availability: dependencyFault(et, inputs.missing) };
   let state;
   try {
     state = body.stateAt(et);
   } catch (err) {
-    return { value: null, availability: { available: false, reason: 'error', message: err instanceof Error ? err.message : String(err), epoch: et } };
+    return { value: null, availability: { available: false, reason: 'error', message: `${body.name}'s position could not be evaluated.`, diagnostic: err instanceof Error ? err.message : String(err), epoch: et } };
   }
   if (!state || !state.position.every(Number.isFinite)) {
     const position: StateAvailability = { available: false, message: 'Ephemeris unavailable at this epoch.', epoch: et };
@@ -384,8 +422,10 @@ export function subPointAt(
   const surfaceRadius = parent.radii
     ? Math.max(parent.radii[0], parent.radii[1])
     : 0;
+  const altKm = r - surfaceRadius;
+  if (![lat, lon, altKm].every(Number.isFinite)) return { value: null, availability: notFinite(body, et) };
   const coverage = jointCoverage(inputs.answers);
-  return { value: { lat, lon, altKm: r - surfaceRadius }, availability: { available: true, epoch: et, ...(coverage ? { coverage } : {}) } };
+  return { value: { lat, lon, altKm }, availability: { available: true, epoch: et, ...(coverage ? { coverage } : {}) } };
 }
 
 /** {@link subPointAt}'s value alone: null when the sub-point cannot be
@@ -419,9 +459,18 @@ export function bodyFixedSpeedAt(
   const pair = activeParentPair(lookup, bodyName, et);
   if (!isPair(pair)) return { value: null, availability: pair };
   const { body, parent, parentRotation } = pair;
+  // A central difference across a change of parent compares two frames.
+  if (body.activeParentAt(et - dt) !== parent.name || body.activeParentAt(et + dt) !== parent.name) {
+    return { value: null, availability: {
+      available: false, reason: 'unmodeled', epoch: et,
+      message: `${body.name} changes parent within ${dt} s of this epoch, so a body-fixed speed is undefined here.`,
+    } };
+  }
   const before = checkInputs(pair, et - dt);
+  if (isFault(before)) return { value: null, availability: before };
   if (before.missing.length) return { value: null, availability: dependencyFault(et - dt, before.missing) };
   const after = checkInputs(pair, et + dt);
+  if (isFault(after)) return { value: null, availability: after };
   if (after.missing.length) return { value: null, availability: dependencyFault(et + dt, after.missing) };
   const parentFrame = parentRotation.sourceFrame;
   // Body-fixed bodies pass through (state.position is already in parent's
@@ -450,11 +499,10 @@ export function bodyFixedSpeedAt(
     const dvx = (bfB[0] - bfA[0]) / (2 * dt);
     const dvy = (bfB[1] - bfA[1]) / (2 * dt);
     const dvz = (bfB[2] - bfA[2]) / (2 * dt);
-    const coverage = jointCoverage([...before.answers, ...after.answers]);
-    return {
-      value: Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz),
-      availability: { available: true, epoch: et, ...(coverage ? { coverage } : {}) },
-    };
+    const speed = Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz);
+    if (!Number.isFinite(speed)) return { value: null, availability: notFinite(body, et) };
+    const coverage = speedCoverage(body, et, dt, [...before.answers, ...after.answers]);
+    return { value: speed, availability: { available: true, epoch: et, ...(coverage ? { coverage } : {}) } };
   } catch (err) {
     return { value: null, availability: thrownFault(err, et, parent) };
   }

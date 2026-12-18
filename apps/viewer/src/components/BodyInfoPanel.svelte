@@ -1,9 +1,9 @@
 <script lang="ts">
   import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
-  import { faultDetails } from '../lib/state-fault';
+  import { stateNotices, provenanceNote } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import type { InfoRow } from '@cosmolabe/three';
-  import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
+  import { CompositeTrajectory } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import ObservationPhoto from './ObservationPhoto.svelte';
@@ -105,17 +105,11 @@
     void vs.frameTick;
     return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.terrainFrameAvailability : null;
   });
-  const attitudeUnavailable = $derived.by(() => {
+  // The renderer's own attitude fault, for rotations with no structured answer.
+  const renderedAttitudeFault = $derived.by(() => {
     void vs.frameTick;
     const mesh = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined;
-    if (!mesh?.present) return null;
-    switch (mesh.attitudeUnavailableReason) {
-      case 'coverage': return 'Outside pointing coverage';
-      case 'pending': return 'Waiting for pointing data';
-      case 'unavailable': return 'Pointing unavailable';
-      case 'error': return 'Pointing could not be resolved';
-      default: return null;
-    }
+    return mesh?.present ? mesh.attitudeUnavailableReason : null;
   });
 
   // Camera and mesh positions can change while the clock is paused.
@@ -246,22 +240,16 @@
    * (host mission-state sources, #43's structured reasons): the same answer
    * the scene draws from, so the panel says why the model or marker is absent.
    */
-  let stateStatus = $derived.by(() => {
+  // One compact line per missing state product (#43), details collapsed;
+  // nothing while state is healthy.
+  let notices = $derived(stateNotices(selectedStateAvailability, renderedAttitudeFault, (et) => etToUtcString(et)));
+  // A quiet line only for a healthy answer that carries a real distinction.
+  let provenance = $derived.by(() => {
     const s = selectedStateAvailability;
-    const u = getUniverse();
-    const name = vs.selectedBodyName;
-    const body = name ? u?.getBody(name) : undefined;
-    if (!s || !body) return null;
-    const aware = !!body.trajectory.availabilityAt || !!body.rotation?.availabilityAt;
-    if (!aware && s.position.available && s.attitude?.available !== false) return null;
-    return s;
+    if (!s) return [];
+    const rows: [string, string | null][] = [['Position', provenanceNote(s.position)], ['Pointing', provenanceNote(s.attitude)]];
+    return rows.filter((row): row is [string, string] => row[1] !== null);
   });
-
-  function availabilityText(a: StateAvailability): string {
-    if (!a.available) return a.message ?? 'Unavailable';
-    const kind = a.classification === 'planned' ? 'Predicted' : a.classification ? a.classification[0].toUpperCase() + a.classification.slice(1) : 'Available';
-    return a.authority === 'exploratory' ? `${kind} · exploratory` : kind;
-  }
 
   // SPE angle (Sun-Probe-Earth) — comm geometry, independent of target body
   let speAngle = $derived.by(() => {
@@ -395,9 +383,27 @@
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
-    {#if attitudeUnavailable}
-      <div class="ui-data-row"><span class="ui-label">Attitude</span><span class="ui-readout">{attitudeUnavailable}</span></div>
-    {/if}
+    {#each notices as n (n.channel)}
+      <details class="state-notice" data-state-notice={n.channel} data-availability={n.reason}>
+        <summary class="ui-data-row">
+          <span class="ui-label">{n.label}</span>
+          <span class="ui-readout text-warning">{n.headline}{#if n.details.length}<span class="state-notice-chevron" aria-hidden="true">›</span>{/if}</span>
+        </summary>
+        {#if n.details.length}
+          <dl class="state-notice-details">
+            {#each n.details as d (d.label)}
+              <div class="ui-data-row" data-fault-detail={d.label}>
+                <dt class="ui-label">{d.label}</dt>
+                <dd class="ui-readout">{d.value}</dd>
+              </div>
+            {/each}
+          </dl>
+        {/if}
+      </details>
+    {/each}
+    {#each provenance as [label, note] (label)}
+      <div class="ui-data-row" data-state-provenance={label}><span class="ui-label">{label}</span><span class="ui-readout">{note}</span></div>
+    {/each}
     {#if surfaceProvenance}
       <p class="text-xs text-text-muted mb-2">Absolute positions · {surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · Synthetic demo' : ''}</p>
       {#each surfaceProvenance.messages as message}
@@ -493,29 +499,6 @@
       </div>
     {/if}
 
-    {#if stateStatus}
-      <div class="ui-section-label mt-2 mb-1 pt-2 border-t border-border">State</div>
-      <div class="flex flex-col gap-0.5" data-state-status>
-        {#each [['Position', stateStatus.position], ['Attitude', stateStatus.attitude]] as const as [label, a] (label)}
-          {#if a}
-            <div class="ui-data-row" data-availability={a.available ? 'available' : a.reason ?? 'unavailable'}>
-              <span class="ui-label">{label}</span>
-              <span class="ui-readout {a.available ? '' : 'text-warning'}" title={a.sourceId ? `Source ${a.sourceId}` : undefined}>{availabilityText(a)}</span>
-            </div>
-            {#if !a.available}
-              <!-- Why it is missing (#43): the window, the epoch and the kernel behind it. -->
-              {#each faultDetails(a, (et) => etToUtcString(et)) as d (d.label)}
-                <div class="ui-data-row pl-3" data-fault-detail={d.label}>
-                  <span class="ui-label">{d.label}</span>
-                  <span class="ui-readout">{d.value}</span>
-                </div>
-              {/each}
-            {/if}
-          {/if}
-        {/each}
-      </div>
-    {/if}
-
     <!-- ORBIT: this body's motion relative to its parent -->
     {#if stateInfo && bodyAltitudes.parentBmName}
       <div class="ui-section-label mt-2 mb-1 pt-2 border-t border-border">Orbit</div>
@@ -581,6 +564,28 @@
 {/if}
 
 <style>
+  .state-notice > summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  .state-notice > summary::-webkit-details-marker { display: none; }
+  .state-notice > summary:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-chrome);
+  }
+  .state-notice-chevron {
+    display: inline-block;
+    margin-left: var(--space-ui-1);
+    transition: transform 120ms ease;
+  }
+  .state-notice[open] .state-notice-chevron { transform: rotate(90deg); }
+  .state-notice-details {
+    margin: 0 0 var(--space-ui-2);
+    padding-left: var(--space-ui-3);
+    border-left: 1px solid var(--color-border-strong);
+  }
+  .state-notice-details dt, .state-notice-details dd { margin: 0; }
+  .state-notice-details dd { overflow-wrap: anywhere; text-align: right; min-width: 0; }
   .body-kind {
     width: fit-content;
     margin-bottom: var(--space-ui-3);

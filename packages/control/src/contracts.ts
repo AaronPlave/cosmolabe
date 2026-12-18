@@ -264,12 +264,16 @@ export interface ScriptAvailability {
   readonly sourceId?: string;
   readonly classification?: string;
   /**
-   * The loaded kernels that supply this part of the state, each with the
-   * windows it covers; when unavailable, the ones that would have supplied it.
-   * Present only where SPICE names the file (a CK rotation that declares its
-   * `ckId`, a SPICE trajectory).
+   * On an unavailable answer, the loaded kernels around the epoch, each with
+   * its windows and how it bears on the epoch. Candidates only: the segment
+   * SPICE would evaluate is not determined. Present only where SPICE names the
+   * files (a CK rotation that declares its `ckId`, a SPICE trajectory).
    */
-  readonly kernels?: readonly { readonly kernel: string; readonly coverage: readonly { readonly start: number; readonly end: number }[] }[];
+  readonly kernels?: readonly {
+    readonly kernel: string;
+    readonly coverage: readonly { readonly start: number; readonly end: number }[];
+    readonly relation: 'covers-epoch' | 'last-before' | 'next-after';
+  }[];
 }
 
 /** An object's state as an external system states it; see `getObjectState`. */

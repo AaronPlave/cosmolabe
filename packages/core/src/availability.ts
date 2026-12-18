@@ -46,6 +46,20 @@ export interface KernelCoverage {
   readonly coverage: readonly CoverageInterval[];
 }
 
+/**
+ * A loaded kernel whose windows bear on one epoch, and how.
+ *
+ * `covers-epoch`: one of its windows contains the epoch. That makes it a
+ * candidate, not the file SPICE evaluated: where windows overlap, SPICE picks
+ * the highest-priority segment, and nothing here resolves which one that was
+ * (reconstructed and predicted pointing can both cover an epoch).
+ * `last-before` / `next-after`: it holds the coverage boundary nearest the
+ * epoch on that side, so it is the file a gap or an edge belongs to.
+ */
+export interface KernelCandidate extends KernelCoverage {
+  readonly relation: 'covers-epoch' | 'last-before' | 'next-after';
+}
+
 /** One state product a derived quantity was computed from, and its answer. */
 export interface StateDependency {
   readonly body: string;
@@ -74,11 +88,24 @@ export interface StateAvailability {
   /** The requested epoch this answer is about, ET. */
   readonly epoch?: number;
   /**
-   * Loaded kernels that supply this product, with the windows each covers.
-   * On an unavailable answer these are the kernels that would have supplied
-   * it nearer in time; omitted when SPICE cannot name the file.
+   * On an unavailable answer, the loaded kernels whose windows bear on the
+   * epoch: those covering it, else those holding the nearest coverage
+   * boundary on each side (see {@link KernelCandidate}). Candidates only; the
+   * segment SPICE would evaluate is not determined. Omitted when the source is
+   * unknown (the engine cannot name files) and on available answers.
    */
-  readonly kernels?: readonly KernelCoverage[];
+  readonly kernels?: readonly KernelCandidate[];
+  /**
+   * Set on an available attitude evaluated in the rotation's fallback frame
+   * (a part's rest pose) because its primary frame had no data. The value is
+   * deliberate but is not the primary attitude, and no kernel is attributed.
+   */
+  readonly fallbackFrame?: string;
+  /**
+   * The engine's own error text behind `message`, for a details view. `message`
+   * stays a plain sentence; this is never shown by default.
+   */
+  readonly diagnostic?: string;
   /**
    * For a derived quantity (a sub-point, a body-fixed speed): the inputs that
    * are unavailable, each with its own answer. `reason` is then `dependency`
@@ -105,6 +132,51 @@ export function intersectCoverage(
     if (a[i].end < b[j].end) i++; else j++;
   }
   return out;
+}
+
+/**
+ * The kernels among `kernels` that bear on `et`, each tagged with how
+ * (see {@link KernelCandidate}): those with a window containing `et`; else the
+ * ones holding the last window end before it and the first window start after
+ * it. A kernel can be both, across a gap inside one file.
+ */
+export function kernelsAround(kernels: readonly KernelCoverage[], et: number): KernelCandidate[] {
+  const covering = kernels.filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
+  if (covering.length) return covering.map(k => ({ ...k, relation: 'covers-epoch' as const }));
+  let lastEnd = -Infinity;
+  let nextStart = Infinity;
+  for (const k of kernels) {
+    for (const c of k.coverage) {
+      if (c.end < et && c.end > lastEnd) lastEnd = c.end;
+      if (c.start > et && c.start < nextStart) nextStart = c.start;
+    }
+  }
+  const out: KernelCandidate[] = [];
+  for (const k of kernels) if (k.coverage.some(c => c.end === lastEnd)) out.push({ ...k, relation: 'last-before' });
+  for (const k of kernels) if (k.coverage.some(c => c.start === nextStart)) out.push({ ...k, relation: 'next-after' });
+  return out;
+}
+
+/** Ascending union of possibly overlapping or touching intervals. */
+export function unionCoverage(windows: readonly CoverageInterval[]): CoverageInterval[] {
+  const sorted = [...windows].sort((a, b) => a.start - b.start);
+  const out: { start: number; end: number }[] = [];
+  for (const w of sorted) {
+    const last = out[out.length - 1];
+    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
+    else out.push({ start: w.start, end: w.end });
+  }
+  return out;
+}
+
+/**
+ * The epochs `t` with all of `[t - margin, t + margin]` inside `coverage`:
+ * where a central difference of half-width `margin` is evaluable.
+ */
+export function shrinkCoverage(coverage: readonly CoverageInterval[], margin: number): CoverageInterval[] {
+  return unionCoverage(coverage)
+    .map(c => ({ start: c.start + margin, end: c.end - margin }))
+    .filter(c => c.start <= c.end);
 }
 
 /** The interval containing `et`, else the nearest one before and after it. */

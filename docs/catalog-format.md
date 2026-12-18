@@ -196,8 +196,11 @@ declared coverage can use `fallbackFrame` for a SPICE-reported missing CK link.
 `ckId` names the CK structure whose coverage governs the attitude (`-82000`
 for the Cassini bus). With it, an epoch outside the loaded C-kernels'
 `ckcov` windows reports *before coverage*, *after coverage* or a *gap*,
-together with those windows, the epoch and the C-kernels that carry the
-structure, and the inspector shows them under the body's **State** rows.
+together with those windows, the epoch and the C-kernels around it (the
+ones holding the nearest coverage boundary), and the inspector shows them
+behind a compact pointing notice. These are candidates, not the segment
+SPICE evaluated: where reconstructed and predicted CKs overlap, which one
+supplied an epoch is not determined.
 The id is never inferred from the frame name, and an id that no loaded CK
 carries leaves the attitude to SPICE, as without it. Declared `coverage`
 takes precedence over `ckId`.

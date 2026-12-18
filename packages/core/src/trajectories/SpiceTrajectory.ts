@@ -1,6 +1,6 @@
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
-import type { CoverageInterval, KernelCoverage, StateAvailability } from '../availability.js';
-import { kernelSourcesOf } from '../kernel-sources.js';
+import { kernelsAround, type CoverageInterval, type KernelCandidate, type StateAvailability } from '../availability.js';
+import { spkSourcesOf } from '../kernel-sources.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
 
 // Trajectories, including composite arcs, share the generation of their pool.
@@ -32,7 +32,7 @@ export class SpiceTrajectory implements Trajectory {
   private _startTime: number | undefined;
   private _endTime: number | undefined;
   private _coverage: CoverageInterval[] = [];
-  private _kernels: readonly KernelCoverage[] | undefined;
+  private _idcode: number | undefined;
 
   /** True if SPICE calls have failed for this trajectory */
   get failed(): boolean { return this.errorLogged; }
@@ -76,7 +76,7 @@ export class SpiceTrajectory implements Trajectory {
     if (this._coverageGeneration === generation) return;
     this._coverageGeneration = generation;
     this._coverage = [];
-    this._kernels = undefined;
+    this._idcode = undefined;
     this._startTime = undefined;
     this._endTime = undefined;
     try {
@@ -87,11 +87,9 @@ export class SpiceTrajectory implements Trajectory {
         if (resolved == null) return;
         idcode = resolved;
       }
+      this._idcode = idcode;
       const windows = this.spice.spkcov(idcode);
       if (windows.length === 0) return;
-      // The files behind those windows, when the engine can name them (#43).
-      const sources = kernelSourcesOf(this.spice)?.spkSources(idcode);
-      if (sources?.length) this._kernels = sources;
       this._coverage = [...windows].sort((a, b) => a.start - b.start);
       // Union all coverage windows to get the overall bounds
       let min = Infinity;
@@ -122,20 +120,28 @@ export class SpiceTrajectory implements Trajectory {
       const reason = et < coverage[0].start ? 'before-coverage' : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap';
       const message = reason === 'before-coverage' ? `Before ${this.target}'s SPK coverage.`
         : reason === 'after-coverage' ? `After ${this.target}'s SPK coverage.` : `In a gap in ${this.target}'s SPK coverage.`;
-      return { state: null, availability: { available: false, coverage, reason, message, epoch: et, ...this.kernelsField() } };
+      return { state: null, availability: { available: false, coverage, reason, message, epoch: et, ...this.kernelsField(et) } };
     }
     const state = this.stateAt(et);
     const available = !isNaN(state.position[0]);
     const availability: StateAvailability = coverage.length === 0
       ? { available, epoch: et }
       : available
-        ? { available, coverage, epoch: et, ...this.kernelsField() }
-        : { available, coverage, epoch: et, ...this.kernelsField(), reason: 'error', message: `SPICE has no state for ${this.target} relative to ${this.center} at this epoch.` };
+        ? { available, coverage, epoch: et }
+        : { available, coverage, epoch: et, ...this.kernelsField(et), reason: 'error', message: `SPICE has no state for ${this.target} relative to ${this.center} at this epoch.` };
     return { state: available ? state : null, availability };
   }
 
-  private kernelsField(): { kernels?: readonly KernelCoverage[] } {
-    return this._kernels ? { kernels: this._kernels } : {};
+  /**
+   * The SP-kernels around `et` for a fault (#43): diagnostic only, so it is
+   * looked up lazily, from the pool's shared index, and only for unavailable
+   * answers. Coverage never depends on it; a failed lookup names no kernel.
+   */
+  private kernelsField(et: number): { kernels?: readonly KernelCandidate[] } {
+    if (this._idcode === undefined) return {};
+    const sources = spkSourcesOf(this.spice, this.poolGeneration.current, this._idcode);
+    const kernels = sources?.length ? kernelsAround(sources, et) : [];
+    return kernels.length ? { kernels } : {};
   }
 
   stateAt(et: number): CartesianState {

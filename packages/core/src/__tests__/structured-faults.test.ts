@@ -1,7 +1,7 @@
 /**
  * Structured faults (#43): an unavailable state says why, with the coverage
- * window that explains it, the epoch, and the kernel that would have
- * supplied it, rather than a bare null or a SPICE error string.
+ * window that explains it, the epoch, and the kernels around that epoch,
+ * rather than a bare null or a SPICE error string.
  *
  * The SPICE half runs on real Cassini SOI kernels: the reconstructed-attitude
  * CK covers 2004 days 183–185, the SCPSE SPK days 179–185, so day 181 is a
@@ -15,7 +15,11 @@ import { createHeritageSpice, type HeritageSpice } from '@cosmolabe/frames';
 import { Universe } from '../Universe.js';
 import { Body } from '../Body.js';
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
-import { StateUnavailableError, intersectCoverage, coverageAround, type StateAvailability } from '../availability.js';
+import { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround, shrinkCoverage, type StateAvailability } from '../availability.js';
+import { spkSourcesOf } from '../kernel-sources.js';
+import { SpiceTrajectory } from '../trajectories/SpiceTrajectory.js';
+import { CompositeTrajectory } from '../trajectories/CompositeTrajectory.js';
+import type { SpiceInstance } from '../spice-injection.js';
 import { subPointAt, bodyFixedSpeedAt, subPointOf, type BodyLookup } from '../kinematics.js';
 import { FixedPointTrajectory } from '../trajectories/FixedPoint.js';
 import type { Quaternion, RotationModel } from '../rotations/RotationModel.js';
@@ -43,6 +47,26 @@ describe('coverage helpers', () => {
     expect(coverageAround(c, 15)).toEqual({ before: c[0], after: c[1] });
     expect(coverageAround(c, -1)).toEqual({ before: undefined, after: c[0] });
     expect(coverageAround(c, 31)).toEqual({ before: c[1] });
+  });
+
+  it('tags kernels by how they bear on an epoch, without picking one', () => {
+    const recon = { kernel: 'recon.bc', coverage: [{ start: 0, end: 10 }, { start: 20, end: 30 }] };
+    const pred = { kernel: 'pred.bc', coverage: [{ start: 5, end: 25 }] };
+    const late = { kernel: 'late.bc', coverage: [{ start: 40, end: 50 }] };
+    // Overlapping windows: both are candidates, neither is called the source.
+    expect(kernelsAround([recon, pred, late], 7).map(k => [k.kernel, k.relation]))
+      .toEqual([['recon.bc', 'covers-epoch'], ['pred.bc', 'covers-epoch']]);
+    // In a gap: only the files holding the nearest boundary on each side.
+    expect(kernelsAround([recon, pred, late], 35).map(k => [k.kernel, k.relation]))
+      .toEqual([['recon.bc', 'last-before'], ['late.bc', 'next-after']]);
+    expect(kernelsAround([recon], 15).map(k => k.relation)).toEqual(['last-before', 'next-after']);
+    expect(kernelsAround([recon, late], -1).map(k => [k.kernel, k.relation])).toEqual([['recon.bc', 'next-after']]);
+  });
+
+  it('shrinks windows by a difference half-width, merging touching ones first', () => {
+    expect(shrinkCoverage([{ start: 0, end: 100 }], 1)).toEqual([{ start: 1, end: 99 }]);
+    expect(shrinkCoverage([{ start: 0, end: 50 }, { start: 50, end: 100 }], 1)).toEqual([{ start: 1, end: 99 }]);
+    expect(shrinkCoverage([{ start: 0, end: 1 }, { start: 10, end: 20 }], 1)).toEqual([{ start: 11, end: 19 }]);
   });
 });
 
@@ -74,27 +98,37 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     expect(busRotation(-82000).kernels?.map(k => k.kernel)).toEqual(['04183_04185ra.bc']);
   });
 
-  it('names the SP-kernel behind a position', () => {
-    const sources = spice.spkSources(-82);
+  it('indexes the SP-kernels behind every body in one pass, shared per pool generation', () => {
+    const sources = spice.spkSourceIndex().get(-82) ?? [];
     expect(sources.map(s => s.kernel)).toEqual([SOI_SPK]);
     expect(sources[0].coverage[0].start).toBeLessThan(ckStart);
+
+    let scans = 0;
+    const counting = { ckSources: () => [], spkSourceIndex: () => { scans++; return spice.spkSourceIndex(); } };
+    expect(spkSourcesOf(counting, 0, -82)?.map(k => k.kernel)).toEqual([SOI_SPK]);
+    spkSourcesOf(counting, 0, 699);
+    spkSourcesOf(counting, 0, -82);
+    expect(scans).toBe(1);
+    spkSourcesOf(counting, 1, -82);
+    expect(scans).toBe(2);
   });
 
-  it('reports available attitude with its coverage and source', () => {
+  it('reports available attitude with its coverage, and attributes no kernel to it', () => {
     const et = (ckStart + ckEnd) / 2;
     const a = busRotation(-82000).availabilityAt(et);
     expect(a).toMatchObject({ available: true, epoch: et });
     expect(a.coverage?.length).toBeGreaterThan(0);
-    expect(a.kernels?.[0].kernel).toBe('04183_04185ra.bc');
+    // Which segment SPICE evaluated is not determined, so none is named.
+    expect(a.kernels).toBeUndefined();
   });
 
-  it('reports an epoch before the CK as before-coverage, with window, epoch and kernel', () => {
+  it('reports an epoch before the CK as before-coverage, with window, epoch and the kernel where coverage starts', () => {
     const et = ckStart - 86400;
     const rotation = busRotation(-82000);
     const a = rotation.availabilityAt(et);
     expect(a).toMatchObject({ available: false, reason: 'before-coverage', epoch: et });
     expect(a.coverage?.[0].start).toBe(ckStart);
-    expect(a.kernels?.map(k => k.kernel)).toEqual(['04183_04185ra.bc']);
+    expect(a.kernels?.map(k => [k.kernel, k.relation])).toEqual([['04183_04185ra.bc', 'next-after']]);
     expect(a.message).toMatch(/CASSINI_SC_COORD/);
     let thrown: unknown;
     try { rotation.rotationAt(et); } catch (e) { thrown = e; }
@@ -106,6 +140,15 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const a = busRotation(-82000).availabilityAt(ckEnd + 3600);
     expect(a).toMatchObject({ available: false, reason: 'after-coverage' });
     expect(a.coverage?.[a.coverage.length - 1].end).toBe(ckEnd);
+    expect(a.kernels?.map(k => [k.kernel, k.relation])).toEqual([['04183_04185ra.bc', 'last-before']]);
+  });
+
+  it('marks an attitude shown in the fallback frame, and attributes no CK to it', () => {
+    const rotation = new SpiceRotation(spice, 'CASSINI_SC_COORD', 'J2000', 'J2000', undefined, { ckId: -82000 });
+    const a = rotation.availabilityAt(ckStart - 86400);
+    expect(a).toMatchObject({ available: true, fallbackFrame: 'J2000' });
+    expect(a.kernels).toBeUndefined();
+    expect(rotation.availabilityAt((ckStart + ckEnd) / 2).fallbackFrame).toBeUndefined();
   });
 
   it('names no kernel without a declared CK structure, and never guesses one', () => {
@@ -129,9 +172,12 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     expect(a.reason).toBe('before-coverage');
     const inside = new SpiceRotation(spice, 'NO_SUCH_FRAME', 'J2000').availabilityAt((ckStart + ckEnd) / 2);
     expect(inside.reason).toBe('error');
+    // A plain sentence by default; SPICE's own text only as the diagnostic.
+    expect(inside.message).toBe('NO_SUCH_FRAME attitude could not be evaluated.');
+    expect(inside.diagnostic).toMatch(/NO_SUCH_FRAME|SPICE/);
   });
 
-  it('acceptance: a body whose CK runs out mid-scene carries both coverage windows, the epoch and the kernel', () => {
+  it('acceptance: a body whose CK runs out mid-scene carries both coverage windows, the epoch and the kernels', () => {
     const catalog: CatalogJson = {
       name: 'Cassini CK fault',
       items: [
@@ -155,14 +201,36 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const { position, attitude } = universe.stateAvailability('Cassini', et);
     expect(position).toMatchObject({ available: true, epoch: et });
     expect(position.coverage?.[0].start).toBeLessThan(et);
-    expect(position.kernels?.map(k => k.kernel)).toEqual([SOI_SPK]);
+    expect(position.kernels).toBeUndefined();
 
     expect(attitude).toMatchObject({ available: false, reason: 'before-coverage', epoch: et });
     expect(attitude?.coverage?.[0].start).toBe(ckStart);
-    expect(attitude?.kernels?.map(k => k.kernel)).toEqual(['04183_04185ra.bc']);
+    expect(attitude?.kernels?.map(k => [k.kernel, k.relation])).toEqual([['04183_04185ra.bc', 'next-after']]);
 
     // The body stays in the scene: its position is still drawn.
     expect(universe.absolutePositionOf('Cassini', et).every(Number.isFinite)).toBe(true);
+
+    // Before the SPK, the position fault names the file its coverage starts in.
+    const spkStart = position.coverage![0].start;
+    const early = universe.stateAvailability('Cassini', spkStart - 86400).position;
+    expect(early).toMatchObject({ available: false, reason: 'before-coverage' });
+    expect(early.kernels?.map(k => [k.kernel, k.relation])).toEqual([[SOI_SPK, 'next-after']]);
+  });
+
+  it('keeps SPK coverage when kernel attribution fails', () => {
+    const throwing = new Proxy(spice, {
+      get(target, key, receiver) {
+        if (key === 'spkSourceIndex') return () => { throw new Error('segment table unreadable'); };
+        const v = Reflect.get(target, key, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    }) as unknown as SpiceInstance;
+    const trajectory = new SpiceTrajectory(throwing, 'CASSINI', 'SATURN', 'J2000');
+    expect(trajectory.coverage.length).toBeGreaterThan(0);
+    const before = trajectory.availabilityAt(trajectory.coverage[0].start - 86400);
+    expect(before).toMatchObject({ available: false, reason: 'before-coverage' });
+    expect(before.coverage?.length).toBeGreaterThan(0);
+    expect(before.kernels).toBeUndefined();
   });
 
   it('refuses a ckId that is not a CK structure id', () => {
@@ -206,13 +274,28 @@ class WindowedRotation implements RotationModel {
     return et >= 0 && et <= 100
       ? { available: true, coverage: this.coverage, epoch: et }
       : { available: false, reason: et < 0 ? 'before-coverage' : 'after-coverage', coverage: this.coverage, epoch: et,
-        kernels: [{ kernel: 'planet.bc', coverage: this.coverage }] };
+        kernels: [{ kernel: 'planet.bc', coverage: this.coverage, relation: et < 0 ? 'next-after' : 'last-before' }] };
   }
   rotationAt(et: number): Quaternion {
     const a = this.availabilityAt(et);
     if (!a.available) throw new StateUnavailableError(a);
     return [1, 0, 0, 0];
   }
+}
+
+/** Position only inside [0, 100], declared the way a coverage-aware model does. */
+class WindowedTrajectory extends FixedPointTrajectory {
+  readonly coverage = [{ start: 0, end: 100 }];
+  constructor() { super([6800, 0, 0]); }
+  availabilityAt(et: number): StateAvailability {
+    return et >= 0 && et <= 100
+      ? { available: true, coverage: this.coverage, epoch: et }
+      : { available: false, reason: et < 0 ? 'before-coverage' : 'after-coverage', coverage: this.coverage, epoch: et };
+  }
+}
+
+class ThrowingAvailabilityRotation extends IdentityRotation {
+  availabilityAt(): StateAvailability { throw new Error('provider exploded'); }
 }
 
 class BrokenRotation implements RotationModel {
@@ -257,7 +340,22 @@ describe('subPointAt / bodyFixedSpeedAt', () => {
 
     const threw = subPointAt(scene(new BrokenRotation()), 'Sat', 0);
     expect(threw.availability).toMatchObject({ available: false, reason: 'error' });
-    expect(threw.availability.message).toMatch(/quaternion table is empty/);
+    expect(threw.availability.message).not.toMatch(/quaternion table/);
+    expect(threw.availability.diagnostic).toMatch(/quaternion table is empty/);
+  });
+
+  it('turns a throwing availability provider into a fault, not an exception', () => {
+    const look = scene(new ThrowingAvailabilityRotation());
+    const sub = subPointAt(look, 'Sat', 0);
+    expect(sub).toMatchObject({ value: null, availability: { available: false, reason: 'error' } });
+    expect(sub.availability.diagnostic).toMatch(/provider exploded/);
+    expect(bodyFixedSpeedAt(look, 'Sat', 0).availability.reason).toBe('error');
+  });
+
+  it('never reports a non-finite result as available', () => {
+    const r = subPointAt(scene(new IdentityRotation(), new FixedPointTrajectory([Infinity, 0, 0])), 'Sat', 0);
+    expect(r.value).toBeNull();
+    expect(r.availability.available).toBe(false);
   });
 
   it('reports a missing body position as a position dependency', () => {
@@ -279,5 +377,28 @@ describe('subPointAt / bodyFixedSpeedAt', () => {
     expect(edge.availability).toMatchObject({ reason: 'dependency', epoch: 101 });
     expect(bodyFixedSpeedAt(scene(undefined), 'Sat', 0).availability.reason).toBe('unmodeled');
     expect(bodyFixedSpeedAt(scene(new BrokenRotation()), 'Sat', 0).availability.reason).toBe('error');
+  });
+
+  it('reports a speed window shrunk by the difference half-width', () => {
+    const look = scene(new WindowedRotation(), new WindowedTrajectory());
+    const r = bodyFixedSpeedAt(look, 'Sat', 50, 1);
+    expect(r.value).toBeCloseTo(0, 9);
+    expect(r.availability.coverage).toEqual([{ start: 1, end: 99 }]);
+    const sub = subPointAt(look, 'Sat', 50);
+    expect(sub.availability.coverage).toEqual([{ start: 0, end: 100 }]);
+  });
+
+  it('does not difference across a change of parent', () => {
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]), rotation: new IdentityRotation(), radii: [6378, 6378, 6357] }));
+    u.addBody(new Body({ name: 'Moon', trajectory: new FixedPointTrajectory([384400, 0, 0]), parentName: 'Earth', rotation: new IdentityRotation(), radii: [1737, 1737, 1737] }));
+    const arcs = new CompositeTrajectory([
+      { trajectory: new FixedPointTrajectory([6800, 0, 0]), startTime: 0, endTime: 50, centerName: 'Earth' },
+      { trajectory: new FixedPointTrajectory([1800, 0, 0]), startTime: 50, endTime: 100, centerName: 'Moon' },
+    ]);
+    u.addBody(new Body({ name: 'Lander', trajectory: arcs, parentName: 'Earth', trajectoryFrame: 'ecliptic' }));
+    const look: BodyLookup = (name) => u.getBody(name);
+    expect(bodyFixedSpeedAt(look, 'Lander', 50, 1).availability).toMatchObject({ available: false, reason: 'unmodeled' });
+    expect(bodyFixedSpeedAt(look, 'Lander', 25, 1).availability.available).toBe(true);
   });
 });

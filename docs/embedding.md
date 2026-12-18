@@ -141,11 +141,12 @@ position (km) and attitude (scalar-first quaternion, v_body = q ⊗ v_frame ⊗ 
 in any frame the scene can resolve, with availability and reasons — the same
 evaluation the scene draws. A requested frame or centre that cannot be evaluated
 is reported as unavailable with its reason (`error`, `unbound`, `dependency`),
-never as available with a null value. Where SPICE can name the file, each
-availability also lists the `kernels` that supply that part of the state, with
-the windows each covers; for attitude past the end of a CK (a rotation that
-declares its `ckId`), that is the window it ran out of and the C-kernel that
-would have supplied it. Velocity is not part of the readout yet:
+never as available with a null value. Where SPICE can name the files, an
+unavailable answer also lists the `kernels` around the requested epoch, each
+with its windows and its `relation`: `covers-epoch`, `last-before` or
+`next-after` (for attitude past the end of a CK whose rotation declares its
+`ckId`, the C-kernel its coverage ended in). They are candidates, never a
+claim about which segment SPICE would evaluate. Velocity is not part of the readout yet:
 in a rotating frame it needs the frame's rate, which the frame registry does
 not provide. `getTimelineWindow()` / `setTimelineWindow(start,
 end)` navigate the timeline without touching the clock or the scene.
