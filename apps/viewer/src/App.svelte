@@ -9,6 +9,7 @@
   import GeographicLabels from './components/GeographicLabels.svelte';
   import ObservationCallout from './components/ObservationCallout.svelte';
   import GeographicEditOverlay from './components/GeographicEditOverlay.svelte';
+  import ObservationRegionOverlay from './components/ObservationRegionOverlay.svelte';
   import DrawToolbar from './components/DrawToolbar.svelte';
   import {
     edits, finishDraft, removeLastVertex, cancelDrawing, deleteSelectedVertex, undo, redo, editingFeature, undoDelete,
@@ -46,6 +47,7 @@
   } from './lib/catalog-nav';
   import { cancelMeasurementPick, measurements, selectMeasurement } from './lib/spatial-measurements.svelte';
   import { cancelAppearancePick } from './lib/surface-appearance-pick.svelte';
+  import { escapeRegionPick } from './lib/observation-region-pick';
   import { heldCameraBindingForCode, matchKeyBinding } from './lib/keymap';
   import { navigateTimeline } from './lib/timeline.svelte';
   import { startHeldCameraMove, stopHeldCameraMove, stopAllHeldCameraMoves } from './lib/held-camera-moves';
@@ -318,6 +320,7 @@
       case 'help:toggle': shell.shortcutsOpen = !shell.shortcutsOpen; return;
       case 'shell:zen': uiHidden = !uiHidden; return;
       case 'cam:escape':
+        if (escapeRegionPick()) return;
         if (cancelAppearancePick()) return;
         if (cancelMeasurementPick()) return;
         if (shell.shortcutsOpen) shell.shortcutsOpen = false;
@@ -755,6 +758,7 @@
     <GeographicCallout />
     <ObservationCallout />
     <GeographicEditOverlay />
+    <ObservationRegionOverlay />
     <DrawToolbar />
 
     <!-- Instruments overlay the scene; none of them places itself, and any of
