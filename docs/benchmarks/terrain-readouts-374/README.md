@@ -1,18 +1,16 @@
 # Terrain readouts and place labels — issue #374
 
-Controlled comparison on 2026-11-28. Main: 347c0c982008f3db3c42cc7fabd559f35c0a1468. Implementation: 05049b6 (the later report commit only adds evidence).
+One paired comparison on 2026-11-28: main 347c0c982008f3db3c42cc7fabd559f35c0a1468 against implementation 05049b6. The raw JSON reports and main/head screenshots from that run are kept with the PR, at [7b667677](https://github.com/AaronPlave/cosmolabe/tree/7b667677822c7354ae95b3861795755b98fe1dd2/docs/benchmarks/terrain-readouts-374), rather than in the repository.
 
-## Conditions
+## Method
 
-The same two checkouts ran sequentially in the same Cloud environment, with separate npm workspace installs. The browser was 156.0.8078.79, Node v24.22.3, SwiftShader, 1280×900 CSS pixels, DPR 1. Both runs froze ET at 678747677.5888 and used the pinned Ingenuity/Jezero catalog. Camera positions, targets, visible tile counts and admitted name sets match across all 12 cases. Each capture contains 120 renderer frames; the harness waits for 20 stable terrain-coverage frames with no queued/downloading/parsing work before capture.
+Both checkouts ran one after the other in the same Cloud environment with separate npm installs: browser 156.0.8078.79, Node v24.22.3, SwiftShader, 1280×900 CSS pixels, DPR 1. Both froze ET at 678747677.5888 and used the pinned Ingenuity/Jezero catalog. Camera poses, targets, visible tile counts and admitted name sets match across all 12 cases. Each capture is 120 renderer frames, taken after 20 stable terrain-coverage frames with no queued, downloading or parsing work.
 
-This is explicitly a CPU-isolation comparison: WebGL draw entry points are disabled, while scene updates, geometry, LOD selection, texture/program setup and annotation queries remain active. These measurements support main-thread work claims. They do not establish physical-GPU FPS or reproduce the user’s hardware frame rate. Real draws are tested separately below.
+The three scenes are Ingenuity at 3.5 km range, Sakarya Vallis horizon (3.5 km radial, 50 km lateral offset) and Gale (3.5 km radial, 10 km lateral). Body Info selects Ingenuity in the first scene and Mars in the others. Names are enabled and disabled independently.
 
-Ingenuity tracks the body at 3.5 km range. The horizon fixture looks at Sakarya Vallis with a 3.5 km radial and 50 km lateral camera offset. Gale uses a 3.5 km radial and 10 km lateral offset. Body Info selects Ingenuity in the first scene and Mars in the other two. Names are independently enabled/disabled.
+This is a CPU-isolation comparison: WebGL draw calls are disabled, while scene updates, geometry, LOD selection, texture and program setup and annotation queries still run.
 
-## Profile call stacks
-
-For the Ingenuity capture with both features enabled, inclusive CPU samples in PlaceNames.update fall from about 811 ms to 382 ms. Analytical terrain sampling falls from about 563 ms to no captured samples. BodyInfoPanel accounts for about 301 ms on main; the head trace is below useful sampling precision (its small signed time-delta total is negative). These profiler estimates overlap and must not be added; the callback/task measurements below are the elapsed-time evidence.
+## Results
 
 ## All controlled cases
 
@@ -33,40 +31,23 @@ Each cell is main → head. Task counts are traced renderer-main-thread RunTask 
 | gale | open | off | 34.7 → 11.5 | 10.2 → 10.2 | 13 → 18 | 2 → 1 | 0.00 → 0.00 | 0.00 → 0.00 |
 | gale | open | on | 47.6 → 42.6 | 1.0 → 13.4 | 54 → 24 | 9 → 3 | 1.10 → 0.00 | 2.20 → 1.62 |
 
-Resident readouts make no further queries after warming at an unchanged location/revision in these static captures. Ingenuity remains 10 m above Mars terrain on both revisions. Moving readouts refresh on a 200 ms cadence and advance cold work by at most 64 chunks or a 1 ms deadline per call. Missing data remains unknown/reference fallback. A changed body or terrain revision cancels stale pending readout work.
+For Ingenuity with both features enabled, inclusive profiler samples in PlaceNames.update fall from about 811 ms to 382 ms, and analytical terrain sampling from about 563 ms to no captured samples. Head makes no analytical terrain reads in any case.
 
-Place LOS and attachment use an incremental triangle scan with at most 128 triangles per chunk, a shared 2 ms scheduling deadline, and a 16-chunk cold / 64-chunk accepted-label turn. Cold physical grid construction, copying, validation and group bounds also yield, so scheduling is not merely a deadline check around a full synchronous sample. Last completed label results are reprojected while refresh work is pending. A terrain visibility/LOD handoff restarts in-flight queries before publication. Each ray query pins body poses across frames and retains its actual camera/point snapshot, preserving placement during body motion. Horizontal altitude changes hold a complete prior reading; vertical motion over the same subpoint reuses the ground sample without resampling. Cold admission respects candidate priority; explicit source heights and datum-normal locations remain intact.
+A separate four-frame run with real WebGL draws (DPR 0.25) agreed with the synchronous rendered-surface line-of-sight query for every accepted visible label, and attached each label to the visible triangles within 1 m. Common visible anchors differ by at most 0.00155 m between revisions.
 
-Task populations differ: for Gale with both UI features, main has 2,899 traced tasks and head has 981, so the all-task p95 can increase despite fewer long tasks. Assess frame callbacks and threshold counts alongside that percentile.
+## Limitations
 
-The remaining callback and task outliers include unchanged terrain/render work, projection/layout, browser scheduling and GC. The complete table includes baseline-only cases and noise/regressions; this is one paired run, not a claim that every frame becomes faster.
-
-## Rendered and precision checks
-
-Both revisions also ran real WebGL draws in natural lighting at the same 1280×900 CSS viewport with DPR 0.25 (320×225 backing buffer) to make visual smoke checks practical on SwiftShader. These four-frame captures are visual/LOS checks, not performance percentile evidence. All three head captures agree with the existing synchronous rendered-surface LOS query for every accepted visible label. A short datum-normal segment through each head label also verifies attachment to the current visible triangles within 1 m. The harness waits for this attachment check before capturing; no attachment or horizon-occlusion regression was observed in these fixtures.
-
-The maximum position difference for common visible anchors across the DPR-1 CPU captures is 0.00154963 m. A synthetic differing-reference-shape test additionally compares cooperative placement to the old analytical location, checks that no analytical sample is invoked, and preserves explicit source heights.
-
-| Scene | Main | Head |
-|---|---|---|
-| ingenuity | ![Main ingenuity](main-ingenuity.png) | ![Head ingenuity](head-ingenuity.png) |
-| horizon | ![Main horizon](main-horizon.png) | ![Head horizon](head-horizon.png) |
-| gale | ![Main gale](main-gale.png) | ![Head gale](head-gale.png) |
-
-## Validation
-
-The full repository run executed 4,187 cases: 4,182 passed, three were skipped, and two pre-existing fixture tests failed. The catalog inventory omitted the existing moonfall-science catalog; the GF progress test could complete its first pass before the 100 ms reporting throttle fired. The fixture list was refreshed and the same GF window now uses a one-second step. Both affected suites then passed 52/52 cases. An unchanged-main run independently reproduced the catalog-list failure.
-
-After the final motion/coherence changes, all 51 focused renderer/readout/physical-surface tests passed, including moving-and-rotating-body and mid-query LOD handoff tests. Package build, test/viewer TypeScript checks, Svelte checks (zero errors/warnings), and repository lint passed. A one-line writable-derived opacity cleanup resolves the pre-existing Svelte lint violation without changing raster controls.
+- One paired run, not a claim that every frame becomes faster. Some cases show noise or regressions.
+- SwiftShader CPU timings support main-thread work claims only. They do not measure physical-GPU frame rate or the user's hardware.
+- Task populations differ (Gale with both features: 2,899 traced tasks on main, 981 on head), so the all-task p95 can rise despite fewer long tasks. Read it alongside frame callbacks and the threshold counts.
+- Static, warmed captures of 05049b6. They predate the later cooperative line-of-sight and view-jump changes on this branch, and say nothing about motion, seeking or streaming LOD. Those need an interactive check.
 
 ## Reproduce
 
-Use the standard build/test setup in CONTRIBUTING.md. Fetch the Mars DDS and Ingenuity GLB with Git LFS; pointers cause texture/model errors and invalidate the scene. Start each checkout’s Vite server separately. Cloud Node processes may need NODE_USE_ENV_PROXY=1 for the inherited proxy to reach pinned hosted datasets.
-
-Run the same head-side harness against each server, sequentially:
+Use the standard setup in CONTRIBUTING.md, and fetch the Mars DDS and Ingenuity GLB with Git LFS (pointer files invalidate the scene). Start each checkout's Vite server separately. Cloud Node processes may need NODE_USE_ENV_PROXY=1 to reach the pinned hosted datasets. Then run, one at a time:
 
     CHROME=/usr/bin/chromium CL_CPU_ONLY=1 node scripts/test-terrain-readout-performance.mjs http://localhost:3000/ /tmp/374-head
     CHROME=/usr/bin/chromium CL_CPU_ONLY=1 node scripts/test-terrain-readout-performance.mjs http://localhost:3001/ /tmp/374-main
     CHROME=/usr/bin/chromium CL_VISUAL=1 CL_FRAMES=4 CL_DPR=.25 node scripts/test-terrain-readout-performance.mjs http://localhost:3000/ /tmp/374-visual
 
-For physical-GPU profiling, omit CL_CPU_ONLY, use CL_GPU=hardware, and keep the default DPR 1 and 120 frames. CHROME may point to another Chrome installation. The harness saves CPU profiles, task/callback statistics, query/ray counts, exact poses, visible anchors and screenshots. Raw tabular evidence is committed beside this report. No performance HUD or product frame-rate/resolution cap was added.
+For physical-GPU profiling, omit CL_CPU_ONLY and use CL_GPU=hardware with the default DPR 1 and 120 frames. The harness writes CPU profiles, task and callback statistics, query and ray counts, exact poses, visible anchors and screenshots to the output folder.
