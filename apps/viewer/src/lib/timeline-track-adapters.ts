@@ -29,7 +29,12 @@ export interface TimelineTrackAdapter {
   selectedId: string | null | undefined;
   /** Actions the track's records support, beyond select and seek. */
   actions: readonly RecordAction[];
-  run(id: string, action: RecordAction): unknown;
+  /**
+   * Act on a record. `select` and `seek` are synchronous; `fly` and `replay`
+   * may return a promise (archive replay prepares geometry first), and take
+   * a signal so a superseded request never activates late.
+   */
+  run(id: string, action: RecordAction, opts?: { signal?: AbortSignal }): unknown;
 }
 
 /** What the adapters call into: injected so the model stays testable. */
@@ -42,10 +47,13 @@ export interface TrackOperations {
   selectEvent(event: GeometryEvent): void;
   observationKey(ref: LoadedObservation['record']['ref']): string;
   isSelectedObservation(row: LoadedObservation): boolean;
-  observation(row: LoadedObservation, action: RecordAction): unknown;
+  observation(row: LoadedObservation, action: RecordAction, opts?: { signal?: AbortSignal }): unknown;
   replayAvailable(row: LoadedObservation): boolean;
   /** Seek for a record with no domain selection (a plain plugin interval). */
   seekTo(et: number): void;
+  /** The selected plain plugin interval, as `{ trackId, recordId }`, if any. */
+  selectedInterval(): { trackId: string; recordId: string } | null;
+  selectInterval(trackId: string, recordId: string): void;
   profileObserver(item: ConfiguredContinuousProfile): string | null;
 }
 
@@ -54,7 +62,14 @@ export interface TrackInputs {
   eventQueries: readonly ConfiguredEventQuery[];
   eventResults: Readonly<Record<string, readonly GeometryEvent[]>>;
   eventLaneTitle(item: ConfiguredEventQuery): string;
+  /** Plugin tracks resolved for the current window: what the lanes draw. */
   pluginTracks: readonly ResolvedTrack[];
+  /**
+   * The same tracks resolved over every loaded exposure's span, not the
+   * window: which track an exposure belongs to must not change as the
+   * window pans or zooms, or the navigator would lose records.
+   */
+  membershipTracks?: readonly ResolvedTrack[];
   observations: readonly LoadedObservation[];
   profiles: readonly ConfiguredContinuousProfile[];
   profileTitle(item: ConfiguredContinuousProfile): string;
@@ -75,17 +90,44 @@ export function eventTrackId(queryId: string): string { return `event:${queryId}
 export function pluginTrackId(trackId: string): string { return `plugin:${trackId}`; }
 export function profileTrackId(itemId: string): string { return `profile:${itemId}`; }
 
-/** The observation records a plugin track stands for: those it names, else all. */
-export function trackObservations(resolved: ResolvedTrack, observations: readonly LoadedObservation[]): LoadedObservation[] {
+/** The observation names a resolved track's intervals stand for. */
+function trackNames(resolved: ResolvedTrack): Set<string> {
   const names = new Set<string>();
   for (const iv of resolved.intervals) {
     if (iv.observation) names.add(iv.observation.name);
     for (const alt of iv.observationAlternatives ?? []) names.add(alt.name);
   }
-  // The viewer's own observation track stands for every exposure when its
-  // intervals in the window name none.
-  if (!names.size) return resolved.track.id === OBSERVATION_WINDOWS ? [...observations] : [];
-  return observations.filter(row => row.selections.some(s => names.has(s.name)));
+  return names;
+}
+
+/**
+ * Which plugin track each loaded exposure belongs to: the first track (in
+ * track order) whose intervals name it. Every exposure lands on exactly one
+ * track — those no contributed track names go to the viewer's own
+ * observation track — so counts never double and nothing is lost.
+ */
+export function assignExposures(
+  tracks: readonly ResolvedTrack[], exposures: readonly LoadedObservation[],
+): Map<string, LoadedObservation[]> {
+  const out = new Map<string, LoadedObservation[]>();
+  const assigned = new Set<LoadedObservation>();
+  for (const resolved of tracks) {
+    if (resolved.track.id === OBSERVATION_WINDOWS) continue;
+    const names = trackNames(resolved);
+    if (!names.size) continue;
+    const rows = exposures.filter(row => !assigned.has(row) && row.selections.some(s => names.has(s.name)));
+    if (!rows.length) continue;
+    for (const row of rows) assigned.add(row);
+    out.set(resolved.track.id, rows);
+  }
+  const rest = exposures.filter(row => !assigned.has(row));
+  if (rest.length) out.set(OBSERVATION_WINDOWS, rest);
+  return out;
+}
+
+/** A plain plugin interval's record id: stable across windows. */
+export function intervalRecordId(iv: { startEt: number; endEt: number; label?: string }): string {
+  return `${iv.startEt}:${iv.endEt}:${iv.label ?? ''}`;
 }
 
 const exposureEt = (row: LoadedObservation) => row.record.acquisitionEt ?? row.record.startEt;
@@ -105,49 +147,68 @@ export function buildTrackAdapters(input: TrackInputs, ops: TrackOperations): Ti
       noun: 'exposure',
       records: sortNavRecords(rows.map(row => ({
         id: ops.observationKey(row.record.ref), label: row.record.label, et: exposureEt(row), end: row.record.endEt,
+        keywords: [row.record.productId, row.record.target, row.record.instrument, row.record.spacecraft].filter(Boolean).join(' '),
       }))),
       selectedId: selected ? ops.observationKey(selected.record.ref) : null,
       actions: ['fly', ...(selected && ops.replayAvailable(selected) ? ['replay' as const] : [])],
-      run: (recordId, action) => {
+      run: (recordId, action, opts) => {
         const row = byId.get(recordId);
-        if (row) return ops.observation(row, action);
+        if (row) return ops.observation(row, action, opts);
       },
     };
   };
-  let exposureTrack = false;
-
-  for (const resolved of input.pluginTracks) {
-    const rows = trackObservations(resolved, exposures);
-    const id = pluginTrackId(resolved.track.id);
-    if (rows.length) {
-      exposureTrack = true;
-      out.push(exposureAdapter(id, resolved.track.label, rows));
-    } else {
-      // A plain plugin track: its intervals in the window, with no domain
-      // selection — the navigator keeps its own cursor and can only seek.
-      const records = sortNavRecords(resolved.intervals.map(iv => ({
-        id: `${iv.startEt}:${iv.endEt}:${iv.label ?? ''}`, label: iv.label ?? resolved.track.label, et: iv.startEt, end: iv.endEt,
-      })));
-      const byId = new Map(records.map(r => [r.id, r]));
-      out.push({
-        descriptor: { id, kind: 'plugin', label: resolved.track.label, entity: null },
-        noun: 'interval',
-        records,
-        selectedId: undefined,
-        actions: [],
-        run: (recordId, action) => {
-          const r = byId.get(recordId);
-          if (r && action === 'seek') ops.seekTo(r.et);
-        },
-      });
-    }
+  // Track order and membership come from the window-independent resolve
+  // where there is one; tracks that only the window has (plain plugin
+  // tracks with nothing to resolve over the exposures' span) follow.
+  const membership = input.membershipTracks ?? input.pluginTracks;
+  const byExposureTrack = assignExposures(membership, exposures);
+  const windowById = new Map(input.pluginTracks.map(t => [t.track.id, t]));
+  const ordered: { id: string; label: string }[] = [];
+  const seen = new Set<string>();
+  for (const t of [...membership, ...input.pluginTracks]) {
+    if (seen.has(t.track.id)) continue;
+    seen.add(t.track.id);
+    ordered.push({ id: t.track.id, label: t.track.label });
+  }
+  if (byExposureTrack.has(OBSERVATION_WINDOWS) && !seen.has(OBSERVATION_WINDOWS)) {
+    ordered.push({ id: OBSERVATION_WINDOWS, label: 'Observations' });
   }
 
-  // Exposures stay navigable when the window holds none of them: the
-  // observation track is then absent from the plugin tracks, but its records
-  // are not.
-  if (!exposureTrack && exposures.length) {
-    out.push(exposureAdapter(pluginTrackId(OBSERVATION_WINDOWS), 'Observations', exposures));
+  const selectedInterval = ops.selectedInterval();
+  for (const { id: trackKey, label } of ordered) {
+    const id = pluginTrackId(trackKey);
+    const rows = byExposureTrack.get(trackKey);
+    if (rows?.length) {
+      out.push(exposureAdapter(id, label, rows));
+      continue;
+    }
+    const resolved = windowById.get(trackKey);
+    // The viewer's own observation track only stands for exposures; with
+    // none assigned to it, it has nothing to show.
+    if (trackKey === OBSERVATION_WINDOWS || !resolved) continue;
+    // A plain plugin track: its intervals in the window (records beyond the
+    // window are a follow-up), selected through the shared interval
+    // selection so a mark click and the navigator agree.
+    const records = sortNavRecords(resolved.intervals.map(iv => ({
+      id: intervalRecordId(iv), label: iv.label ?? label, et: iv.startEt, end: iv.endEt,
+    })));
+    const byId = new Map(records.map(r => [r.id, r]));
+    out.push({
+      descriptor: { id, kind: 'plugin', label, entity: null },
+      noun: 'interval',
+      records,
+      selectedId: selectedInterval?.trackId === id && byId.has(selectedInterval.recordId) ? selectedInterval.recordId : null,
+      actions: [],
+      run: (recordId, action) => {
+        const r = byId.get(recordId);
+        if (!r) return;
+        if (action === 'select') ops.selectInterval(id, recordId);
+        else if (action === 'seek') {
+          ops.selectInterval(id, recordId);
+          ops.seekTo(r.et);
+        }
+      },
+    });
   }
 
   for (const series of input.activitySeries) {

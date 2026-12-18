@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { vs, detachTimelineFollow, recenterOnPlayhead, resetScrubberZoom, setZoomDuration, followTimelinePlayhead } from '../viewer-state.svelte';
+import { vs, detachTimelineFollow, recenterOnPlayhead, resetScrubberZoom, setZoomDuration } from '../viewer-state.svelte';
 import { panTimelineByPixels } from '../timeline.svelte';
 
 /** Follow playhead (#344): on until a deliberate manual pan or zoom. */
@@ -35,12 +35,5 @@ describe('timeline follow', () => {
     resetScrubberZoom();
     expect(vs.followPlayhead).toBe(true);
     expect([vs.scrubMin, vs.scrubMax]).toEqual([0, 10_000]);
-  });
-
-  it('can follow again without moving the window (a deliberate seek)', () => {
-    detachTimelineFollow();
-    followTimelinePlayhead();
-    expect(vs.followPlayhead).toBe(true);
-    expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 2000]);
   });
 });

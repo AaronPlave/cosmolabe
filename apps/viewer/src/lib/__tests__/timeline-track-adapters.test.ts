@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfiguredEventQuery, GeometryEvent, MissionActivity } from '@cosmolabe/core';
-import { buildTrackAdapters, OBSERVATION_WINDOWS, type TrackInputs, type TrackOperations } from '../timeline-track-adapters';
+import { buildTrackAdapters, intervalRecordId, OBSERVATION_WINDOWS, type TrackInputs, type TrackOperations } from '../timeline-track-adapters';
+import { navigatorPosition } from '../timeline-navigator';
 import type { LoadedObservation } from '../observation-control.svelte';
 import type { ResolvedTrack } from '../plugin-tracks';
 
@@ -14,7 +15,15 @@ function exposure(n: number, et: number): LoadedObservation {
   } as unknown as LoadedObservation;
 }
 
-function setup(overrides: Partial<TrackInputs> = {}) {
+function issTrack(...names: string[]): ResolvedTrack {
+  return {
+    track: { id: 'iss', label: 'ISS', color: '#fff', getIntervals: () => [] },
+    intervals: names.map((name, i) => ({ startEt: 10 * (i + 1), endEt: 10 * (i + 1) + 1, observation: { name } as never })),
+  };
+}
+const ids = (adapters: { descriptor: { id: string } }[]) => adapters.map(a => a.descriptor.id);
+
+function setup(overrides: Partial<TrackInputs> = {}, state = { interval: null as { trackId: string; recordId: string } | null }) {
   const calls: string[] = [];
   const ops: TrackOperations = {
     isSelectedEvent: e => e.id === 'a2',
@@ -25,9 +34,11 @@ function setup(overrides: Partial<TrackInputs> = {}) {
     selectEvent: e => { calls.push(`select+seek ${e.id}`); },
     observationKey: ref => `${ref.observation}:${ref.groupIndex}`,
     isSelectedObservation: row => row.record.label === 'Image 2',
-    observation: (row, action) => { calls.push(`${action} ${row.record.label}`); },
+    observation: (row, action, opts) => { calls.push(`${action} ${row.record.label}${opts?.signal ? ' with signal' : ''}`); },
     replayAvailable: () => true,
     seekTo: et => { calls.push(`seekTo ${et}`); },
+    selectedInterval: () => state.interval,
+    selectInterval: (trackId, recordId) => { state.interval = { trackId, recordId }; calls.push(`selectInterval ${recordId}`); },
     profileObserver: () => 'CASSINI',
   };
   const input: TrackInputs = {
@@ -41,7 +52,7 @@ function setup(overrides: Partial<TrackInputs> = {}) {
     profileTitle: () => 'Range',
     ...overrides,
   };
-  return { adapters: buildTrackAdapters(input, ops), calls };
+  return { adapters: buildTrackAdapters(input, ops), calls, state };
 }
 
 describe('timeline track adapters', () => {
@@ -70,29 +81,72 @@ describe('timeline track adapters', () => {
     expect(calls.slice(2)).toEqual(['select a3', 'seek a3', 'select+seek e1', 'fly Image 3']);
   });
 
-  it('navigates the exposures a plugin track names', () => {
-    const resolved: ResolvedTrack = {
-      track: { id: 'iss', label: 'ISS', color: '#fff', getIntervals: () => [] },
-      intervals: [{ startEt: 20, endEt: 21, observation: { name: 'obs2' } as never }],
-    };
-    const { adapters } = setup({ pluginTracks: [resolved] });
-    expect(adapters[0]!.descriptor.id).toBe('plugin:iss');
-    expect(adapters[0]!.records.map(r => r.label)).toEqual(['Image 2']);
-    // The exposures the track does not cover stay navigable on their own track.
-    expect(adapters.some(a => a.descriptor.id === `plugin:${OBSERVATION_WINDOWS}`)).toBe(false);
+  it('keeps every loaded exposure navigable, on exactly one track', () => {
+    // The window shows only obs2; over the exposures' span the ISS track
+    // names obs2 and obs3. obs1 is on no contributed track.
+    const { adapters } = setup({ pluginTracks: [issTrack('obs2')], membershipTracks: [issTrack('obs2', 'obs3')] });
+    expect(ids(adapters).slice(0, 2)).toEqual(['plugin:iss', `plugin:${OBSERVATION_WINDOWS}`]);
+    expect(adapters[0]!.records.map(r => r.label)).toEqual(['Image 2', 'Image 3']);
+    expect(adapters[1]!.records.map(r => r.label)).toEqual(['Image 1']);
+    expect(new Set(ids(adapters)).size).toBe(adapters.length);
+    const all = adapters.filter(a => a.noun === 'exposure').flatMap(a => a.records.map(r => r.id));
+    expect(all.sort()).toEqual(['obs1:0', 'obs2:0', 'obs3:0']);
   });
 
-  it('keeps a cursor for plain plugin intervals, which can only seek', () => {
-    const resolved: ResolvedTrack = {
-      track: { id: 'power', label: 'Power', color: '#fff', getIntervals: () => [] },
-      intervals: [{ startEt: 70, endEt: 80, label: 'Low' }],
+  it('does not change a track\'s records or counts as the window pans or zooms', () => {
+    const membershipTracks = [issTrack('obs2', 'obs3')];
+    const windows = [[issTrack('obs2')], [issTrack('obs3')], [], [issTrack()]];
+    const shapes = windows.map(pluginTracks => setup({ pluginTracks, membershipTracks }).adapters
+      .filter(a => a.descriptor.kind === 'plugin').map(a => `${a.descriptor.id}=${a.records.map(r => r.id).join(',')}`));
+    for (const shape of shapes) expect(shape).toEqual(shapes[0]);
+  });
+
+  it('steps to the next exposure even when it is outside the window', () => {
+    // Window holds obs2 only; obs3 is beyond its end.
+    const { adapters } = setup({ pluginTracks: [issTrack('obs2')], membershipTracks: [issTrack('obs2', 'obs3')] });
+    const iss = adapters[0]!;
+    expect(iss.selectedId).toBe('obs2:0');
+    const position = navigatorPosition(iss.records, iss.selectedId, 20);
+    expect(position.next?.id).toBe('obs3:0');
+    expect(navigatorPosition(iss.records, 'obs3:0', 20).previous?.id).toBe('obs2:0');
+  });
+
+  it('merges the viewer\'s own observation track with unassigned exposures, without a duplicate id', () => {
+    const own: ResolvedTrack = {
+      track: { id: OBSERVATION_WINDOWS, label: 'Observations', color: '#fff', getIntervals: () => [] },
+      intervals: [{ startEt: 10, endEt: 11, observation: { name: 'obs1' } as never }],
     };
-    const { adapters, calls } = setup({ pluginTracks: [resolved], observations: [] });
-    const power = adapters[0]!;
-    expect(power.selectedId).toBeUndefined();
-    power.run(power.records[0]!.id, 'select');
-    power.run(power.records[0]!.id, 'seek');
-    expect(calls).toEqual(['seekTo 70']);
+    const { adapters } = setup({ pluginTracks: [own], membershipTracks: [issTrack('obs3'), own] });
+    expect(ids(adapters).filter(id => id.startsWith('plugin:'))).toEqual(['plugin:iss', `plugin:${OBSERVATION_WINDOWS}`]);
+    expect(adapters[1]!.records.map(r => r.label)).toEqual(['Image 1', 'Image 2']);
+  });
+
+  it('selects a plain plugin interval through the shared selection, and seeks to the one selected', () => {
+    const power: ResolvedTrack = {
+      track: { id: 'power', label: 'Power', color: '#fff', getIntervals: () => [] },
+      intervals: [{ startEt: 70, endEt: 80, label: 'Low' }, { startEt: 90, endEt: 95, label: 'Low' }],
+    };
+    const first = setup({ pluginTracks: [power, issTrack('obs2')], membershipTracks: [issTrack('obs2')] });
+    const track = first.adapters.find(a => a.descriptor.id === 'plugin:power')!;
+    expect(track.noun).toBe('interval');
+    expect(track.selectedId).toBeNull();
+    // A bar click and the navigator share one record id.
+    const clicked = intervalRecordId(power.intervals[1]!);
+    track.run(clicked, 'select');
+    expect(first.state.interval).toEqual({ trackId: 'plugin:power', recordId: clicked });
+    const again = setup({ pluginTracks: [power, issTrack('obs2')], membershipTracks: [issTrack('obs2')] }, first.state);
+    const selected = again.adapters.find(a => a.descriptor.id === 'plugin:power')!;
+    expect(selected.selectedId).toBe(clicked);
+    selected.run(selected.selectedId!, 'seek');
+    expect(again.calls).toEqual([`selectInterval ${clicked}`, 'seekTo 90']);
+    // The mixed scene keeps its exposure track too.
+    expect(again.adapters.some(a => a.descriptor.id === 'plugin:iss' && a.noun === 'exposure')).toBe(true);
+  });
+
+  it('passes a signal to Replay, so a superseded request can be cancelled', () => {
+    const { adapters, calls } = setup();
+    adapters[0]!.run('obs3:0', 'replay', { signal: new AbortController().signal });
+    expect(calls).toEqual(['replay Image 3 with signal']);
   });
 
   it('gives profiles a track with nothing to step through', () => {

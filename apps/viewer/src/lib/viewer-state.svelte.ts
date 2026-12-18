@@ -835,7 +835,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
     vs.rate = renderer.timeController.rate;
     vs.rateText = rateLabel(renderer.timeController.rate);
     _timeCause = _hostTimeChange ? 'host' : renderer.timeController.playing ? 'playback' : 'viewer';
-    if (_timeCause === 'playback') followPlayback(newEt);
+    if (_timeCause === 'playback') followClock(newEt);
     notifyPlayback(vs.playing, vs.rate);
     emit('time', newEt);
     _timeCause = 'viewer';
@@ -1027,11 +1027,15 @@ export function reverse() {
 }
 
 export function stepForward() {
-  _renderer?.timeController.stepForward();
+  if (!_renderer) return;
+  _renderer.timeController.stepForward();
+  seekedTo(_renderer.timeController.requestedEt);
 }
 
 export function stepBackward() {
-  _renderer?.timeController.stepBackward();
+  if (!_renderer) return;
+  _renderer.timeController.stepBackward();
+  seekedTo(_renderer.timeController.requestedEt);
 }
 
 export function faster() {
@@ -1050,11 +1054,16 @@ export function slower() {
  * Jump the playhead to `newEt`. The timeline keeps its zoom — it slides to
  * bring the new time into view if needed — and is rebuilt only when the new
  * time falls outside its range altogether.
+ *
+ * From the viewer (a click, a key, the navigator, a script) this is a
+ * deliberate seek; inside `asHostTimeChange` it is an incoming clock update
+ * from the host, which respects a detached window (see Follow below).
  */
 export function setTime(newEt: number) {
   if (!_renderer) return;
   _renderer.timeController.setTime(newEt);
-  keepPlayheadInWindow(newEt);
+  if (_hostTimeChange) followClock(newEt);
+  else seekedTo(newEt);
 }
 
 /**
@@ -1062,14 +1071,34 @@ export function setTime(newEt: number) {
  * and as playback runs off either end, so the timeline and the profiles
  * sampled across it describe the time being shown.
  */
+// ── Follow playhead (#344) ──
+//
+// One policy for the timeline window, by why it or the clock moved:
+//
+// - Deliberate viewport navigation (pan, wheel zoom, minimap drag, any fit,
+//   cluster zoom) detaches the window from the playhead:
+//   `detachTimelineFollow`.
+// - A deliberate seek (scrubber, step keys, Seek, an activity or event jump,
+//   `setTime` from the viewer or a script) means you are watching the
+//   playhead: Follow comes back on and the window brings it into view
+//   (`seekedTo`). So do a named range, Mission and Recenter.
+// - Clock updates nobody asked the timeline for — playback ticks and a
+//   host's `setTime` — move the window only while Follow is on
+//   (`followClock`). Play and pause change nothing.
+
+/** A deliberate seek: follow again and bring the playhead into view. */
+function seekedTo(et: number) {
+  vs.followPlayhead = true;
+  keepPlayheadInWindow(et);
+}
+
 /**
- * Playback's half of `keepPlayheadInWindow` (#344): the window follows the
- * playhead only while Follow is on. Detached by a manual pan or zoom, it
- * stays where the user put it — a time beyond the whole navigable range
- * still extends that range, so the playhead stays reachable. A seek is
- * deliberate navigation and always brings the window (`setTime`).
+ * An incoming clock update (playback, a host): the window follows the
+ * playhead only while Follow is on. Detached, it stays where the user put it;
+ * a time beyond the whole navigable range still extends that range, so the
+ * playhead stays reachable.
  */
-function followPlayback(et: number) {
+function followClock(et: number) {
   if (vs.followPlayhead) keepPlayheadInWindow(et);
   else if (et < vs.scrubBaseMin || et > vs.scrubBaseMax) extendTimelineBase(et, et);
 }
@@ -1131,6 +1160,8 @@ export function scrubTo(fraction: number) {
   const clock = _renderer.timeController;
   const newEt = vs.scrubMin + fraction * (vs.scrubMax - vs.scrubMin);
   clock.setTime(newEt);
+  // Scrubbing is a deliberate seek inside the window: Follow comes back on.
+  vs.followPlayhead = true;
   return clock.requestedEt;
 }
 
@@ -1237,9 +1268,9 @@ export function setZoomDuration(seconds: number) {
 }
 
 /**
- * Detach the window from the playhead: a deliberate manual pan or zoom. The
- * window then stays put through playback, seeks and clock changes until
- * `recenterOnPlayhead`.
+ * Detach the window from the playhead: a deliberate manual pan, zoom or fit.
+ * The window then stays put through playback and host clock updates until a
+ * deliberate seek, a named range or `recenterOnPlayhead`.
  */
 export function detachTimelineFollow() {
   if (vs.followPlayhead) vs.followPlayhead = false;
@@ -1252,11 +1283,6 @@ export function recenterOnPlayhead() {
   if (!(span > 0)) return;
   if (vs.et < vs.scrubBaseMin || vs.et > vs.scrubBaseMax) extendTimelineBase(vs.et, vs.et);
   setScrubberWindow(vs.et - span / 2, vs.et + span / 2);
-}
-
-/** Follow the playhead again (a deliberate seek), without moving the window. */
-export function followTimelinePlayhead() {
-  if (!vs.followPlayhead) vs.followPlayhead = true;
 }
 
 export function resetScrubberZoom() {

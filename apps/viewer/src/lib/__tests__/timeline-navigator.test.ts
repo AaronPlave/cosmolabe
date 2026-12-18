@@ -41,5 +41,7 @@ describe('timeline navigator', () => {
   it('filters by every word, in any order', () => {
     expect(filterNavRecords(records, 'hop fourth').map(r => r.id)).toEqual(['d']);
     expect(filterNavRecords(records, '  ')).toHaveLength(4);
+    // Keywords, such as an exposure's product id, are searchable too.
+    expect(filterNavRecords([{ id: 'x', label: 'Saturn rings', et: 0, keywords: 'co-iss-n1467546410 ISS' }], 'N1467546410').map(r => r.id)).toEqual(['x']);
   });
 });

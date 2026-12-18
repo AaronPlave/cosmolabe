@@ -33,6 +33,12 @@
   const sizes = Object.entries(TRACK_SIZE_SHORTCUTS) as [keyof typeof TRACK_SIZE_SHORTCUTS, number][];
   const layout = $derived(trackLayout.layout);
 
+  /** Body shown beside a name wherever the group heading doesn't already say it. */
+  const showEntity = $derived(layout.grouping !== 'entity' || !arranged.showGroupHeaders);
+  function entityOf(track: TrackDescriptor) {
+    return track.entity && !track.label.includes(track.entity) ? track.entity : null;
+  }
+
   function onRowKey(event: KeyboardEvent, id: string) {
     if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
@@ -64,7 +70,7 @@
               <li class="manager-row" onkeydown={e => onRowKey(e, track.id)}>
                 <button class="tl-icon-btn" aria-label={`Hide ${track.label}`} title="Hide from the timeline (its analysis stays)"
                   onclick={() => setTimelineTrackHidden(track.id, true)}><Eye size={12} /></button>
-                <span class="manager-name" title={track.entity ? `${track.entity} · ${track.label}` : track.label}>{track.label}</span>
+                <span class="manager-name" title={track.entity ? `${track.entity} · ${track.label}` : track.label}>{track.label}{#if showEntity && entityOf(track)}<span class="manager-entity"> · {entityOf(track)}</span>{/if}</span>
                 <span class="sizes" role="group" aria-label={`${track.label} height`}>
                   {#each sizes as [name, px] (name)}
                     <button aria-pressed={height === px} title={`${px} px`} onclick={() => setTimelineTrackHeight(track.id, height === px ? null : px)}>{name}</button>
@@ -83,14 +89,14 @@
               <li class="manager-row hidden-track">
                 <button class="tl-icon-btn" aria-label={`Show ${track.label}`} title="Show on the timeline"
                   onclick={() => setTimelineTrackHidden(track.id, false)}><EyeOff size={12} /></button>
-                <span class="manager-name">{track.label}</span>
+                <span class="manager-name" title={track.entity ? `${track.entity} · ${track.label}` : track.label}>{track.label}{#if entityOf(track)}<span class="manager-entity"> · {entityOf(track)}</span>{/if}</span>
               </li>
             {/each}
           {/if}
           {#if !tracks.length}<li class="manager-empty">No tracks in this scene yet.</li>{/if}
         </ul>
         <div class="manager-foot">
-          <span class="hint">Drag a row's lower edge to resize it.</span>
+          <span class="hint">Order is within each group. Drag a row's lower edge to resize it.</span>
           <button class="reset" disabled={isDefaultTrackLayout(layout)} onclick={resetTimelineLayout}>Reset layout</button>
         </div>
       </div>
@@ -99,24 +105,25 @@
 </Popover.Root>
 
 <style>
-  :global(.track-manager-btn) { gap: 4px; font-size: 11px; }
-  .manager { display:flex; flex-direction:column; gap:6px; font-size:12px; }
+  :global(.track-manager-btn) { gap: 4px; font-size: var(--text-label); }
+  .manager { display:flex; flex-direction:column; gap:6px; font-size:var(--text-label); }
   .manager-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
   .segmented { display:flex; gap:1px; padding:1px; border-radius:4px; background:var(--color-surface-2, #171b20); }
-  .segmented button { padding:2px 7px; border-radius:3px; color:var(--color-text-secondary); font-size:11px; }
+  .segmented button { padding:2px 7px; border-radius:3px; color:var(--color-text-secondary); font-size:var(--text-label); }
   .segmented button[aria-checked="true"] { background:var(--color-control-hover); color:var(--color-text-primary); }
   .manager-list { list-style:none; margin:0; padding:0; max-height:min(320px, 50vh); overflow-y:auto; overscroll-behavior:contain; }
-  .manager-group { padding:6px 4px 2px; color:var(--color-text-muted); font-size:10px; text-transform:uppercase; letter-spacing:.04em; }
+  .manager-group { padding:6px 4px 2px; color:var(--color-text-muted); font-size:var(--text-section); text-transform:uppercase; letter-spacing:.04em; }
   .manager-row { display:flex; align-items:center; gap:2px; padding:1px 0; }
   .manager-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .hidden-track .manager-name { color:var(--color-text-muted); }
   .sizes { display:flex; gap:1px; }
-  .sizes button { width:18px; padding:1px 0; border-radius:3px; color:var(--color-text-muted); font-size:10px; }
+  .sizes button { width:20px; padding:1px 0; border-radius:3px; color:var(--color-text-muted); font-size:var(--text-section); }
   .sizes button:hover { color:var(--color-text-primary); background:var(--color-control-hover); }
   .sizes button[aria-pressed="true"] { color:var(--color-text-primary); background:var(--color-control-hover); }
   .manager-empty { padding:6px 4px; color:var(--color-text-muted); }
   .manager-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; border-top:1px solid var(--color-chrome-border); padding-top:6px; }
-  .hint { color:var(--color-text-muted); font-size:11px; }
+  .manager-entity { color:var(--color-text-muted); }
+  .hint { color:var(--color-text-muted); font-size:var(--text-label); }
   .reset { padding:2px 8px; border-radius:3px; color:var(--color-text-secondary); }
   .reset:hover:not(:disabled) { background:var(--color-control-hover); color:var(--color-text-primary); }
   .reset:disabled { opacity:.45; }

@@ -11,12 +11,15 @@
    * Every record kind goes through its track adapter, so an activity
    * selects through activity-control and an exposure through
    * observation-control: the navigator never has its own idea of what
-   * "selected" means. A track with no domain selection (a plain plugin
-   * interval) keeps a cursor here instead.
+   * "selected" means. A track with no domain selection keeps a cursor here.
+   *
+   * Compact (the collapsed timeline, narrow docks) keeps the one-action
+   * workflow — Previous, the record, Next, Next & seek — and moves the
+   * other actions into a More menu.
    */
-  import { tick } from 'svelte';
-  import { ChevronDown, ChevronLeft, ChevronRight, SkipBack, SkipForward } from 'lucide-svelte';
-  import { vs, setPlaying, setScrubberWindow, etToUtcString, followTimelinePlayhead } from '../../lib/viewer-state.svelte';
+  import { tick, untrack } from 'svelte';
+  import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, SkipBack, SkipForward } from 'lucide-svelte';
+  import { vs, setPlaying, setScrubberWindow, etToUtcString, detachTimelineFollow } from '../../lib/viewer-state.svelte';
   import { filterNavRecords, navigatorCountText, navigatorPosition, type NavRecord } from '../../lib/timeline-navigator';
   import type { RecordAction, TimelineTrackAdapter } from '../../lib/timeline-track-adapters';
 
@@ -55,16 +58,65 @@
   const matches = $derived(filterNavRecords(track.records, search));
   const choices = $derived(matches.slice(0, shown));
 
-  function run(record: NavRecord | undefined, action: RecordAction) {
+  function run(record: NavRecord | undefined, action: 'select' | 'seek') {
     if (!record) return;
     if (track.selectedId === undefined) cursors[track.descriptor.id] = record.id;
-    if (action === 'seek') {
-      // Seeking is deliberate navigation: the clock stops at the record and
-      // the window follows the playhead again.
-      setPlaying(false);
-      followTimelinePlayhead();
+    // Seeking stops the clock at the record; the seek itself turns Follow
+    // back on (viewer-state's Follow policy).
+    if (action === 'seek') setPlaying(false);
+    track.run(record.id, action);
+  }
+
+  // Fly to and Replay can take a while (archive replay prepares geometry
+  // first) and can fail or be cancelled. One request at a time; stepping to
+  // another record or track cancels it, so a superseded replay never
+  // activates late. Failure shows here, next to the action, until the next
+  // action or selection.
+  let pending = $state<RecordAction | null>(null);
+  let actionError = $state('');
+  let request: AbortController | null = null;
+  function cancelAction() {
+    request?.abort();
+    request = null;
+    pending = null;
+  }
+  async function act(record: NavRecord | undefined, action: 'fly' | 'replay') {
+    if (!record) return;
+    moreMenu?.hidePopover();
+    cancelAction();
+    const current = request = new AbortController();
+    pending = action;
+    actionError = '';
+    try {
+      const ok = await track.run(record.id, action, { signal: current.signal });
+      if (!current.signal.aborted && ok === false) {
+        actionError = action === 'replay' ? `Replay is unavailable for this ${track.noun}.` : `Can't fly to this ${track.noun} in this scene.`;
+      }
+    } catch (e) {
+      if (!current.signal.aborted) actionError = e instanceof Error ? e.message : String(e);
+    } finally {
+      if (request === current) { request = null; pending = null; }
     }
-    void track.run(record.id, action);
+  }
+  let lastKey = '';
+  $effect(() => {
+    const key = `${track.descriptor.id}|${selectedId}`;
+    if (key === lastKey) return;
+    lastKey = key;
+    untrack(() => { cancelAction(); actionError = ''; });
+  });
+  $effect(() => () => request?.abort());
+
+  let moreMenu = $state<HTMLDivElement>();
+  let moreTrigger = $state<HTMLButtonElement>();
+  let moreLeft = $state(0);
+  let moreBottom = $state(0);
+  function openMore() {
+    if (!moreMenu || !moreTrigger) return;
+    const rect = moreTrigger.getBoundingClientRect();
+    moreLeft = Math.max(8, Math.min(rect.left, innerWidth - 200));
+    moreBottom = innerHeight - rect.top + 6;
+    moreMenu.togglePopover();
   }
 
   /** Previous / next: select only. With `seek`, select and seek. */
@@ -78,6 +130,9 @@
 
   function fit() {
     if (!selected) return;
+    moreMenu?.hidePopover();
+    // Fitting is viewport navigation, like the range menu's fits: it detaches.
+    detachTimelineFollow();
     const end = selected.end ?? selected.et;
     const pad = (end - selected.et) * 0.08;
     setScrubberWindow(selected.et - pad, end + pad);
@@ -150,21 +205,55 @@
   <button class="tl-icon-btn" aria-label={`Next ${track.noun}`} title={`Next ${track.noun} (])`}
     disabled={!position.next} onclick={() => step(1)}><ChevronRight size={14} /></button>
 
-  <span class="nav-actions">
-    <button class="nav-btn" disabled={!selected} onclick={() => run(selected, 'seek')}
+  {#snippet seekBtn()}
+    <button class="nav-btn" disabled={!selected} onclick={() => { moreMenu?.hidePopover(); run(selected, 'seek'); }}
       title={selected ? `Move the clock to ${time(selected.et)}` : `Select ${track.noun === 'interval' ? 'an' : 'a'} ${track.noun} to seek`}>Seek</button>
+  {/snippet}
+  {#snippet actionBtns()}
     {#if canFit}<button class="nav-btn" onclick={fit} title="Fit the window to the selected {track.noun}">Fit</button>{/if}
     {#if track.actions.includes('fly')}
-      <button class="nav-btn" disabled={!selected} onclick={() => run(selected, 'fly')} title="Fly the camera to the selected {track.noun}">Fly to</button>
+      <button class="nav-btn" disabled={!selected || pending === 'replay'} aria-busy={pending === 'fly'}
+        onclick={() => pending === 'fly' ? cancelAction() : act(selected, 'fly')}
+        title="Fly the camera to the selected {track.noun}">{pending === 'fly' ? 'Flying…' : 'Fly to'}</button>
     {/if}
     {#if track.actions.includes('replay')}
-      <button class="nav-btn" disabled={!selected} onclick={() => run(selected, 'replay')} title="Replay the selected {track.noun}">Replay</button>
+      <button class="nav-btn" disabled={!selected} aria-busy={pending === 'replay'}
+        aria-label={pending === 'replay' ? 'Cancel replay' : undefined}
+        onclick={() => pending === 'replay' ? cancelAction() : act(selected, 'replay')}
+        title={pending === 'replay' ? 'Preparing the replay · click to cancel' : `Replay the selected ${track.noun}`}>{pending === 'replay' ? 'Preparing…' : 'Replay'}</button>
     {/if}
+  {/snippet}
+  {#snippet prevSeekBtn()}
     <button class="tl-icon-btn" aria-label={`Previous ${track.noun} and seek`} title="Previous & seek (Shift+[)"
-      disabled={!position.previous} onclick={() => step(-1, true)}><SkipBack size={13} /></button>
+      disabled={!position.previous} onclick={() => { moreMenu?.hidePopover(); step(-1, true); }}><SkipBack size={14} /></button>
+  {/snippet}
+  {#snippet nextSeekBtn()}
     <button class="tl-icon-btn" aria-label={`Next ${track.noun} and seek`} title="Next & seek (Shift+])"
-      disabled={!position.next} onclick={() => step(1, true)}><SkipForward size={13} /></button>
-  </span>
+      disabled={!position.next} onclick={() => step(1, true)}><SkipForward size={14} /></button>
+  {/snippet}
+
+  {#if compact}
+    <span class="nav-actions">
+      {@render nextSeekBtn()}
+      <button bind:this={moreTrigger} class="tl-icon-btn" aria-label={`More ${track.noun} actions`} title="Seek, previous & seek and more"
+        aria-haspopup="menu" onclick={openMore}><Ellipsis size={14} /></button>
+    </span>
+    <div bind:this={moreMenu} popover="auto" class="nav-more" role="menu" aria-label={`${track.noun} actions`}
+      style={`left:${moreLeft}px; bottom:${moreBottom}px`} data-tl-no-axis>
+      {@render seekBtn()}
+      {@render actionBtns()}
+      <button class="nav-btn" disabled={!position.previous} onclick={() => { moreMenu?.hidePopover(); step(-1, true); }}
+        title="Shift+[">Previous &amp; seek</button>
+    </div>
+  {:else}
+    <span class="nav-actions">
+      {@render seekBtn()}
+      {@render actionBtns()}
+      {@render prevSeekBtn()}
+      {@render nextSeekBtn()}
+    </span>
+  {/if}
+  {#if actionError}<span class="nav-error" role="status">{actionError}</span>{/if}
 
   <div bind:this={chooser} id={chooserId} popover="auto" class="nav-chooser" role="dialog" aria-label={`Choose ${track.noun}`}
     style={`left:${chooserLeft}px; bottom:${chooserBottom}px`} ontoggle={toggleChooser} onkeydowncapture={chooserKey} tabindex="-1" data-tl-no-axis>
@@ -173,7 +262,7 @@
     <p class="result-count" role="status">{matches.length === 0 ? `No ${plural} found` : `${matches.length} ${matches.length === 1 ? track.noun : plural}${matches.length > choices.length ? ` · first ${choices.length} shown` : ''}`}</p>
     <ul>
       {#each choices as record (record.id)}
-        <li><button class="choice" aria-pressed={record.id === selectedId} disabled={record.enabled === false} onclick={() => choose(record)}>
+        <li><button class="choice" data-record-id={record.id} aria-pressed={record.id === selectedId} disabled={record.enabled === false} onclick={() => choose(record)}>
           <span>{record.label}</span><small>{time(record.et)} UTC</small>
         </button></li>
       {/each}
@@ -183,9 +272,9 @@
 </div>
 
 <style>
-  .navigator { display:flex; align-items:center; gap:3px; min-width:0; padding:3px 6px; border-top:1px solid rgba(255,255,255,.08); font-size:11px; }
+  .navigator { display:flex; align-items:center; gap:3px; min-width:0; padding:3px 6px; border-top:1px solid rgba(255,255,255,.08); font-size:var(--text-label); }
   .nav-track, .nav-track-name { flex:none; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text-secondary); }
-  .nav-track { padding:3px 4px; border-radius:4px; background:var(--color-surface-2, #171b20); color:var(--color-text-primary); font-size:11px; }
+  .nav-track { padding:3px 4px; border-radius:4px; background:var(--color-surface-2, #171b20); color:var(--color-text-primary); font-size:var(--text-label); }
   .nav-track-name { padding:0 4px; }
   .nav-record { display:flex; flex:1 1 200px; max-width:320px; min-width:0; align-items:center; gap:6px; padding:3px 6px; border-radius:4px; background:var(--color-surface-2, #171b20); text-align:left; }
   .nav-record-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -194,15 +283,20 @@
   .nav-btn { padding:2px 6px; border-radius:3px; color:var(--color-text-secondary); white-space:nowrap; }
   .nav-btn:hover:not(:disabled) { background:var(--color-control-hover); color:var(--color-text-primary); }
   .nav-btn:disabled { opacity:.45; cursor:default; }
+  .nav-btn[aria-busy="true"] { color:var(--color-text-primary); }
+  .nav-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-warning, #e0b062); }
+  .nav-more { position:fixed; top:auto; right:auto; margin:0; display:flex; flex-direction:column; align-items:stretch; gap:2px; padding:4px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:var(--text-label); }
+  .nav-more:not(:popover-open) { display:none; }
+  .nav-more .nav-btn { text-align:left; padding:5px 8px; }
   .compact .nav-track { max-width:110px; }
   .compact .nav-record { flex-basis:120px; }
   @media (max-width: 719px) {
     .navigator { flex-wrap:wrap; }
     .nav-actions { margin-left:0; }
   }
-  .nav-chooser { position:fixed; top:auto; right:auto; margin:0; width:min(320px, calc(100vw - 16px)); max-height:min(340px, 55vh); overflow:hidden; padding:8px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:12px; }
+  .nav-chooser { position:fixed; top:auto; right:auto; margin:0; width:min(320px, calc(100vw - 16px)); max-height:min(340px, 55vh); overflow:hidden; padding:8px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:var(--text-label); }
   .nav-chooser input { width:100%; padding:6px; background:var(--color-surface-2, #171b20); color:inherit; border-radius:4px; }
-  .result-count { margin:6px 0; color:var(--color-text-secondary); font-size:11px; }
+  .result-count { margin:6px 0; color:var(--color-text-secondary); font-size:var(--text-label); }
   .nav-chooser ul { list-style:none; padding:0; margin:0; max-height:calc(min(340px, 55vh) - 84px); overflow-y:auto; overscroll-behavior:contain; }
   .choice { display:flex; flex-direction:column; gap:1px; width:100%; padding:6px; text-align:left; border-radius:3px; }
   .choice span, .choice small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

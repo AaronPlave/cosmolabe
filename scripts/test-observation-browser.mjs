@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { navigateTrack, openRecordChooser } from './lib/timeline-navigator.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5218/';
 const browser = await chromium.launch(viewerBrowserOptions());
@@ -265,9 +266,10 @@ try {
 
   await page.setViewportSize({ width: 480, height: 840 });
   await page.getByTitle('Expand the observation timeline').click();
-  await page.getByRole('button', { name: 'Choose observation', exact: true }).click();
-  await page.getByLabel('Search loaded observations').last().fill('co-iss-n1467546410');
-  await page.getByRole('list', { name: 'Loaded observations' }).getByRole('button', { name: /co-iss-n1467546410/ }).click();
+  await navigateTrack(page, 'exposure');
+  const exposureMenu = await openRecordChooser(page);
+  await exposureMenu.getByRole('searchbox').fill('co-iss-n1467546410');
+  await exposureMenu.locator('.choice').filter({ hasText: /co-iss-n1467546410/ }).first().click();
   if (process.env.CL_LIVE_ARCHIVES === '1') {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(new URL('?catalog=test-catalogs/lro-moon', base).href);

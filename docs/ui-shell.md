@@ -57,11 +57,18 @@ height and which track has focus; the components only draw what it returns.
   **Seek**, or Shift+[ / Shift+] (Previous / Next & seek), moves the clock.
   Inside the timeline, [ and ] step the navigator. A track label click
   focuses that track. Hover, playback and the 3D view never move the focus.
-  The collapsed timeline shows the navigator in compact form.
-- **Follow playhead.** Playback keeps the playhead in view until you pan or
-  zoom the timeline by hand. A **Recenter** button then appears. Play and
-  pause do not turn Follow back on; Recenter, Seek, a named range and
-  **Mission** do.
+  The collapsed timeline shows the navigator in compact form, with streamed
+  catalogs too: Previous, the record, Next and Next & seek stay visible, and
+  Seek, Fit, Fly to, Replay and Previous & seek sit in its **More** menu.
+  Fly to and Replay show progress while they prepare; clicking again
+  cancels, and a failure shows a short note beside the navigator.
+- **Follow playhead.** Playback keeps the playhead in view until you pan,
+  zoom or Fit the timeline by hand. A **Recenter** button then appears. A
+  deliberate seek (Seek, & seek, a scrub, a step, a typed time) turns Follow
+  back on, as do Recenter, a named range and **Mission**; play and pause do
+  not. Clock changes from an embedding host follow the same rule as
+  playback: they keep the playhead in view while Follow is on and leave a
+  detached window where it is (`followClock` in `viewer-state`).
 - **Range.** One control names the visible span (Hour, Day, Week, Month,
   Year, Mission) with its extent. Its menu holds the named spans, the fit
   options and the mission overview toggle.

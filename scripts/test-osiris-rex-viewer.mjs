@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { navigateTrack } from './lib/timeline-navigator.mjs';
 
 const url = new URL('?catalog=test-catalogs/osiris-rex&profileLoad=1', process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5426/');
 const browser = await chromium.launch(viewerBrowserOptions());
@@ -160,7 +161,9 @@ try {
   if (process.env.CL_MISSION_CAPTURE) await page.screenshot({ path: process.env.CL_MISSION_CAPTURE });
 
   await page.getByRole('button', { name: '8 exposures', exact: true }).click();
-  await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
+  // Exposure stepping is on the timeline navigator; "and seek" moves the clock too.
+  await navigateTrack(page, 'exposure');
+  await page.getByRole('button', { name: 'Previous exposure and seek', exact: true }).click();
   await coverageReady();
 
   assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Nightingale before contact · SamCam');
@@ -186,21 +189,21 @@ try {
     const samcam = [...r.sensorFrustums.values()].find(sensor => sensor.body.name === 'OCAMS SamCam');
     return Math.abs(window.cosmo.getTime() - epoch) < 0.05 && samcam?.spiceFovFrame === "ORX_OCAMS_SAMCAM";
   }));
-  await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
+  await page.getByRole('button', { name: 'Next exposure and seek', exact: true }).click();
   await coverageReady();
   assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Nightingale during sampling · SamCam');
   const duringImage = page.getByRole('img', { name: 'Nightingale during sampling · SamCam' });
   assert.ok(await duringImage.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
-  await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
+  await page.getByRole('button', { name: 'Next exposure and seek', exact: true }).click();
   await coverageReady();
-  await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
-  await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
-  await page.getByRole('button', { name: 'Previous exposure', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous exposure and seek', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous exposure and seek', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous exposure and seek', exact: true }).click();
   await coverageReady();
 
   assert.ok(await waypoint('Nightingale Recon C'));
   await page.evaluate(() => window.cosmo.select('Bennu'));
-  await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
+  await page.getByRole('button', { name: 'Next exposure and seek', exact: true }).click();
   assert.equal(await page.evaluate(() => window.cosmo.getSelected()), 'Nightingale Recon C · PolyCam');
   const reconArchive = page.getByRole('img', { name: 'Nightingale Recon C · PolyCam' });
   await reconArchive.waitFor();
@@ -506,7 +509,8 @@ try {
   assert.equal(await page.getByText('Unknown', { exact: true }).count(), 0);
   const expand = page.getByRole('button', { name: 'Expand timeline', exact: true });
   if (await expand.count()) await expand.first().click();
-  await page.getByRole('button', { name: 'Next exposure', exact: true }).click();
+  await navigateTrack(page, 'exposure');
+  await page.getByRole('button', { name: 'Next exposure and seek', exact: true }).click();
   await live.waitFor();
   const infoPanel = page.locator('[data-scene-occluder]').filter({ has: archive });
   await infoPanel.getByRole('button', { name: 'Compare with reconstruction', exact: true }).click();

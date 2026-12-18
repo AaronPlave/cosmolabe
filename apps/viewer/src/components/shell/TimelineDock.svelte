@@ -26,7 +26,7 @@
   } from '../../lib/viewer-state.svelte';
   import {
     timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
-    eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, profileRowHeight,
+    eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
   import { eventEnd, eventStart } from '@cosmolabe/core';
@@ -176,6 +176,20 @@
   const observationRows = $derived(loadedObservations());
   const exposures = $derived(observationRows.filter(row => row.record.acquisitionEt !== null || row.record.productId !== null)
     .sort((a, b) => (a.record.acquisitionEt ?? a.record.startEt) - (b.record.acquisitionEt ?? b.record.startEt)));
+  // The same tracks over every loaded exposure's span, so which track an
+  // exposure belongs to — and so the navigator's records and counts — does
+  // not change as the window pans or zooms. Re-asked only when the
+  // observations change.
+  const membershipTracks = $derived.by(() => {
+    void vs.observationRevision;
+    if (!vs.sceneLoaded || !exposures.length) return [];
+    let min = Infinity, max = -Infinity;
+    for (const row of exposures) {
+      min = Math.min(min, row.record.startEt);
+      max = Math.max(max, row.record.endEt);
+    }
+    return untrack(() => resolvePluginTracks(getRenderer(), min, max));
+  });
   const externalObservationPreview = $derived(vs.observationPreview ?? vs.observationHover?.observation);
 
   // ── Tracks (#344) ──
@@ -205,13 +219,15 @@
     selectEvent: event => { selectEvent(event); },
     observationKey,
     isSelectedObservation: row => row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
-    observation: (row, action: RecordAction) => {
-      if (action === 'replay') return observationControl.replayObservation(row.record.ref);
+    observation: (row, action: RecordAction, opts) => {
+      if (action === 'replay') return observationControl.replayObservation(row.record.ref, { signal: opts?.signal });
       if (action === 'select') return void selectExposure(row);
       return observationControl.selectObservation(row.record.ref, { action, openInspector: true });
     },
     replayAvailable: row => observationReplayLabel(row, 0) !== 'Replay unavailable',
     seekTo: et => setTime(et),
+    selectedInterval: () => timeline.selectedInterval,
+    selectInterval: (trackId, recordId) => selectTimelineInterval(trackId, recordId),
     profileObserver: item => resolveProfile(item).bodies.observer ?? null,
   };
   const trackAdapters = $derived(buildTrackAdapters({
@@ -220,13 +236,27 @@
     eventResults: analysis.eventResults,
     eventLaneTitle: item => eventLaneTitle(item, EVENT_KINDS.find(k => k.kind === item.query.kind)?.label),
     pluginTracks,
+    membershipTracks,
     observations: observationRows,
     profiles: profileItems,
     profileTitle: item => profileQuantity(item.profile.quantity)?.label ?? item.profile.quantity,
   }, trackOps));
   const trackDescriptors = $derived(trackAdapters.map(a => a.descriptor));
   const arranged = $derived(arrangeTracks(trackDescriptors, trackLayout.layout));
-  const resolvedById = $derived(new Map(pluginTracks.map(t => [pluginTrackId(t.track.id), t])));
+  // What each plugin lane draws: the window's intervals, else (a track whose
+  // exposures are all outside the window) the track with nothing in view.
+  const resolvedById = $derived.by(() => {
+    const byId = new Map(pluginTracks.map(t => [pluginTrackId(t.track.id), t]));
+    for (const a of trackAdapters) {
+      if (a.descriptor.kind !== 'plugin' || byId.has(a.descriptor.id)) continue;
+      const known = membershipTracks.find(t => pluginTrackId(t.track.id) === a.descriptor.id);
+      byId.set(a.descriptor.id, known ?? {
+        track: { id: a.descriptor.id.slice('plugin:'.length), label: a.descriptor.label, color: '#6cadd4', getIntervals: () => [] },
+        intervals: [],
+      });
+    }
+    return byId;
+  });
   const seriesById = $derived(new Map(missionActivitySeries.map(s => [activityTrackId(s.id), s])));
   const eventById = $derived(new Map(eventLanes.map(item => [eventTrackId(item.id), item])));
   const profileById = $derived(new Map(profileItems.map((item, i) => [profileTrackId(item.id), { item, i }])));
@@ -1053,7 +1083,7 @@
     {/if}
   </div>
 
-  {#if !expanded && !vs.kernelBuffer && navTrack}
+  {#if !expanded && navTrack}
     <TimelineNavigator bind:this={navigator} tracks={navTracks} track={navTrack} compact onTrackChange={focusTrack} />
   {/if}
 
@@ -1428,7 +1458,7 @@
     padding: 3px 0 2px calc(var(--tl-label-inset) - 4px);
     border-top: 1px solid rgba(255, 255, 255, 0.13);
     color: var(--color-text-muted);
-    font-size: 10px;
+    font-size: var(--text-section);
     letter-spacing: 0.04em;
     text-transform: uppercase;
     text-align: left;
@@ -1441,7 +1471,7 @@
   }
   .recenter {
     gap: 4px;
-    font-size: 11px;
+    font-size: var(--text-label);
   }
   .lane-region {
     position: relative;

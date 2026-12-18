@@ -17,6 +17,8 @@ export interface NavRecord {
   end?: number;
   /** Disabled records are listed but skipped by previous / next. */
   enabled?: boolean;
+  /** Extra words the chooser's search matches, such as a product id. */
+  keywords?: string;
 }
 
 export interface NavigatorPosition {
@@ -70,7 +72,7 @@ export function filterNavRecords<T extends NavRecord>(records: readonly T[], que
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...records];
   return records.filter(r => {
-    const label = r.label.toLowerCase();
-    return words.every(w => label.includes(w));
+    const text = (r.keywords ? `${r.label} ${r.keywords}` : r.label).toLowerCase();
+    return words.every(w => text.includes(w));
   });
 }

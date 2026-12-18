@@ -10,7 +10,9 @@
   import type { ResolvedTrack } from '../../lib/plugin-tracks';
   import { intervalsAt, observationTrackMarks, sameExposure } from '../../lib/plugin-tracks';
   import { vs, previewObservationSelection, selectObservationInterval } from '../../lib/viewer-state.svelte';
-  import { timeline, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, ghostEt, focusTrack, selectTimelineInterval, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { intervalRecordId } from '../../lib/timeline-track-adapters';
+  import type { TimeInterval } from '@cosmolabe/three';
   import { observationUtc } from '../../lib/observation-control.svelte';
   import PlotCursor from './PlotCursor.svelte';
 
@@ -28,6 +30,18 @@
   const H = $derived(height ?? (wide ? 24 : TL_HEAD_PX + 24));
   const focused = $derived(timeline.focusedTrack === trackId);
   const rowId = $derived(`plugin:${resolved.track.id}`);
+
+  /** A bar click: an observation selects its record; a plain interval selects
+   *  the navigator's record for this track. Neither moves the clock. */
+  function choose(interval: TimeInterval) {
+    if (interval.observation) {
+      selectObservationInterval(interval);
+      focusTrack(trackId);
+    } else {
+      selectTimelineInterval(trackId, intervalRecordId(interval));
+    }
+  }
+  const selectedInterval = $derived(timeline.selectedInterval?.trackId === trackId ? timeline.selectedInterval.recordId : null);
 
   const bars = $derived(observationTrackMarks(resolved, vs.scrubMin, vs.scrubMax, vs.selectedObservation));
   const preview = $derived(vs.observationPreview ?? vs.observationHover?.observation ?? null);
@@ -65,7 +79,8 @@
     {#each bars as bar (bar.id)}
       {@const selected = sameExposure(bar.interval.observation, vs.selectedObservation) ||
         (!!bar.interval.observation && !bar.interval.observation.exposure && (bar.interval.observation.campaign ? bar.interval.observation.campaign === vs.selectedObservation?.campaign
-          : bar.interval.observation.name === vs.selectedObservation?.name))}
+          : bar.interval.observation.name === vs.selectedObservation?.name)) ||
+        (!bar.interval.observation && selectedInterval === intervalRecordId(bar.interval))}
       <button
         type="button"
         class="lane-bar"
@@ -73,13 +88,13 @@
         class:previewed={timeline.previewEventId === bar.id || sameExposure(bar.interval.observation, preview)}
         class:campaign={bar.interval.observation?.campaign && !bar.interval.observation.exposure}
         class:instant={bar.interval.startEt === bar.interval.endEt}
-        aria-pressed={bar.interval.observation ? selected : undefined}
+        aria-pressed={selected}
         class:active={vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
         style="left: {bar.fraction * 100}%; width: {Math.max(0, bar.endFraction - bar.fraction) * 100}%; --bar: {bar.interval.color ?? resolved.track.color}"
         title={bar.interval.observation ? undefined : bar.interval.label ?? resolved.track.label}
         aria-label={bar.interval.label ?? resolved.track.label}
         data-tl-event-mark
-        onclick={() => { selectObservationInterval(bar.interval); focusTrack(trackId); }}
+        onclick={() => choose(bar.interval)}
         onfocus={() => previewObservationSelection(bar.interval.observation ?? null)}
         onblur={() => previewObservationSelection(null)}
       ></button>
