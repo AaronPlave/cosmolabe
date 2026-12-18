@@ -12,7 +12,7 @@
   import { Button } from '$lib/components/ui/button';
   import { vs, getRenderer, clearProbePin, navigateToSurfacePoint, bodyChoices } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
-  import { probeTarget, probeTargetChoices, effectiveProbeTarget, formatSignedDegrees } from '../lib/probe-target.svelte';
+  import { probeTarget, probeTargetChoices, effectiveProbeTarget, formatSignedDegrees, formatAzimuth, poleNote, probeStateKey } from '../lib/probe-target.svelte';
   import SurfaceScienceReadings from './SurfaceScienceReadings.svelte';
   import { measureFromHere, showReference } from '../lib/spatial-measurements.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
@@ -64,11 +64,16 @@
   const targetChoices = $derived(point ? probeTargetChoices(bodyChoices(), point.bodyName) : []);
   const targetName = $derived(effectiveProbeTarget(targetChoices, probeTarget.name));
   const target = $derived.by((): SurfaceTargetResult | null => {
+    // Kernels, mission state and streamed residency can change at a paused
+    // epoch; getUniverse() is not reactive, so key on their revisions.
+    void probeStateKey(vs);
     const universe = getUniverse();
     if (!point || !targetName || !universe) return null;
     return surfacePointTargetGeometry(universe, point, targetName, vs.et);
   });
   const solar = $derived(target?.available && target.solar && 'localSolarTimeHours' in target.solar ? target.solar : null);
+  const solarUnavailable = $derived(target?.available && target.solar && 'unavailable' in target.solar ? target.solar.unavailable : null);
+  const pole = $derived(target?.available ? poleNote(target) : null);
   const upLabels = { 'ellipsoid-normal': 'Ellipsoid normal (planetodetic)', 'sphere-radial': 'Sphere normal (radial)', 'radial-no-datum': 'Radial (no reference shape)' } as const;
 
   function showTargetDirection() {
@@ -159,20 +164,21 @@
           </div>
           <div class="row">
             <span class="k" title="Degrees clockwise from local north toward east">Azimuth</span>
-            <span class="v">{target.azimuthDeg === null ? 'Undefined (zenith/nadir)' : `${target.azimuthDeg.toFixed(3)}°${target.azimuth === 'unstable' ? ' · unstable' : ''}`}</span>
+            <span class="v">{target.azimuthDeg === null ? 'Undefined (zenith/nadir)' : `${formatAzimuth(target.azimuthDeg)}${target.azimuth === 'unstable' ? ' · unstable' : ''}`}</span>
           </div>
           <div class="row"><span class="k" title="Slant range from this physical point to the target's center">Range</span><span class="v">{formatSpatialDistance(target.rangeKm)}</span></div>
           {#if solar}
             <div class="row"><span class="k" title="Local true solar time: 12:00 when the Sun's center crosses the local meridian, 24 local hours per solar day">Local solar time</span><span class="v">{formatLocalSolarTime(solar.localSolarTimeHours)}</span></div>
             <div class="row"><span class="k" title="Sun hour angle: 0° at local noon, positive in the afternoon">Hour angle</span><span class="v">{formatSignedDegrees(solar.hourAngleDeg)}</span></div>
-          {:else if target.solar && 'unavailable' in target.solar}
+          {:else if solarUnavailable}
             <div class="row"><span class="k">Local solar time</span><span class="v">Undefined</span></div>
+            <p class="ui-meta" role="status">{solarUnavailable}</p>
           {/if}
           <p class="ui-meta mt-0.5">
-            Geometric center vs. reference horizon — not visibility.{#if target.discStraddlesHorizon} {target.targetName}'s disc straddles the reference horizon.{/if}{#if target.polarConvention || target.nearPole} At the pole azimuth uses the point's longitude meridian as north.{/if}
+            Geometric center vs. reference horizon — not visibility.{#if target.discStraddlesHorizon} {target.targetName}'s disc straddles the reference horizon{target.angularRadiusApproximate ? ' (approximate: mean-radius disc of a nonspherical body)' : ''}.{/if}{#if pole} {pole}{/if}
           </p>
-          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={showTargetDirection} title="Draw the direction from this point to the target in the scene">
-            <MoveUpRight size={13} /> Show direction to {target.targetName}
+          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={showTargetDirection} title="Adds a saved direction measurement from this point to the target and opens Measure, where it can be removed. Not a visibility test.">
+            <MoveUpRight size={13} /> Save direction to {target.targetName}
           </Button>
         {:else if target}
           <div class="row"><span class="k">{target.targetName}</span><span class="v">Unavailable</span></div>
@@ -223,11 +229,11 @@
         {/each}
         {#if target?.available}
           <div class="row"><span class="k" title="Local up defines the reference tangent plane; rendered terrain normals never do">Local up</span><span class="v">{upLabels[target.up]}</span></div>
-          <div class="row"><span class="k">Orientation</span><span class="v truncate" title={target.orientation.model ?? target.orientation.kind}>{target.orientation.frame} · {target.orientation.kind === 'spice' ? 'SPICE' : target.orientation.kind === 'catalog-model' ? `catalog ${target.orientation.model ?? 'model'}` : 'declared frame'}</span></div>
+          <div class="row"><span class="k">Orientation</span><span class="v truncate" title={target.orientation.model ?? target.orientation.kind}>{target.orientation.frame} · {target.orientation.kind === 'spice' ? 'SPICE' : target.orientation.kind === 'catalog-model' ? `catalog ${target.orientation.model ?? 'model'}` : target.orientation.kind === 'analytic-model' ? `analytic ${target.orientation.model ?? 'model'} (no SPICE)` : 'declared frame'}</span></div>
           <div class="row"><span class="k" title="No light-time or stellar aberration correction is applied">Correction</span><span class="v">Geometric (none)</span></div>
           <div class="row"><span class="k">Light time</span><span class="v">{target.lightTimeS.toFixed(3)} s</span></div>
           {#if target.angularRadiusDeg !== undefined}
-            <div class="row"><span class="k" title="Apparent angular radius of the target's mean sphere from this point">Angular radius</span><span class="v">{target.angularRadiusDeg.toFixed(4)}°</span></div>
+            <div class="row"><span class="k" title="Apparent angular radius of the target's mean sphere from this point">Angular radius</span><span class="v">{target.angularRadiusApproximate ? '≈' : ''}{target.angularRadiusDeg.toFixed(4)}°</span></div>
           {/if}
         {/if}
         {#if slantRangeKm != null}

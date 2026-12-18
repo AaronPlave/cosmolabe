@@ -37,3 +37,36 @@ export function formatSignedDegrees(deg: number, digits = 3): string {
   if (Number(fixed) === 0) return `${(0).toFixed(digits)}°`;
   return `${deg > 0 ? '+' : ''}${fixed}°`;
 }
+
+/** Azimuth in [0, 360) at a display precision: never shows `360.000°`. */
+export function formatAzimuth(deg: number, digits = 3): string {
+  let fixed = Number(deg.toFixed(digits));
+  if (fixed >= 360) fixed = 0;
+  return `${fixed.toFixed(digits)}°`;
+}
+
+/**
+ * The scientific state a probe readout depends on besides the point, target
+ * and ET: furnished kernels, host mission state, a streamed scene's resident
+ * kernels and the catalog itself. A readout keyed on these updates when any of
+ * them changes at a fixed, paused epoch.
+ */
+export function probeStateKey(state: { kernelRevision: number; missionStateRevision: number; kernelBufferRevision: number; bodies: readonly unknown[] }): string {
+  return `${state.kernelRevision}:${state.missionStateRevision}:${state.kernelBufferRevision}:${state.bodies.length}`;
+}
+
+const lonLabel = (deg: number) => `${Math.abs(Math.round(deg * 1000) / 1000)}°${deg < 0 ? 'W' : 'E'}`;
+
+/** Longitude (deg, ±180) a horizontal body-fixed direction points along at a pole. */
+function meridianOf(v: readonly number[]): number {
+  return Math.atan2(v[1], v[0]) * 180 / Math.PI;
+}
+
+/** What the azimuth convention means at, or near, a pole; null elsewhere. */
+export function poleNote(g: { polarConvention: boolean; nearPole: boolean; enu: { east: readonly number[]; north: readonly number[] } }): string | null {
+  if (g.polarConvention) {
+    return `Exact pole: every horizontal direction leaves the pole along a meridian. By this point's longitude convention, azimuth 0° points along ${lonLabel(meridianOf(g.enu.north))} and 90° along ${lonLabel(meridianOf(g.enu.east))}.`;
+  }
+  if (g.nearPole) return 'Within 0.01° of the pole: local north turns quickly with position, so the azimuth is very sensitive to the point\'s exact location.';
+  return null;
+}

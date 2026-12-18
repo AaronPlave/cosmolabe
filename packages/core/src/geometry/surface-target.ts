@@ -32,6 +32,7 @@ import type { SurfaceDatum, SurfacePointAnchor, SurfacePointEndpoint } from './s
 import type { UnavailableReason } from '../availability.js';
 import { WORLD_FRAME, bodyFixedFrameName, normalizeFrameKey } from '../frames/FrameRegistry.js';
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
+import { quatToMat3 } from '../frames/mat3.js';
 
 const DEG = 180 / Math.PI;
 /** Speed of light, km/s. */
@@ -42,7 +43,7 @@ const AZIMUTH_UNDEFINED = 1e-12;
 const AZIMUTH_UNSTABLE_DEG = 89.99;
 /** Within this colatitude (deg) of a pole the point is flagged near-pole. */
 const NEAR_POLE_DEG = 0.01;
-/** Step (s) used to find which way a body turns under the Sun. */
+/** Step (s) used to find the body's sidereal spin sense. */
 const ROTATION_SENSE_STEP_S = 60;
 
 /** The site a geometry is computed from: a pinned or saved surface point. */
@@ -65,12 +66,15 @@ export interface OrientationSource {
   /** The body-fixed frame the site is stated in. */
   frame: string;
   /**
-   * `spice`: SPICE frame kernels (PCK/CK/FK). `catalog-model`: the body's
-   * catalog rotation model (an IAU-style or custom analytic model).
+   * `spice`: SPICE frame kernels (PCK/CK/FK), evaluated directly with no
+   * fallback frame. `catalog-model`: the body's catalog rotation model (an
+   * IAU-style or custom analytic model the scene declares). `analytic-model`:
+   * a built-in analytic approximation used because SPICE could not supply the
+   * frame (ITRF from IAU-76/80 theory without an Earth binary PCK).
    * `frame-registry`: a declared non-SPICE frame.
    */
-  kind: 'spice' | 'catalog-model' | 'frame-registry';
-  /** The model class for a catalog model, e.g. `UniformRotation`. */
+  kind: 'spice' | 'catalog-model' | 'analytic-model' | 'frame-registry';
+  /** The model, e.g. `UniformRotation` or `IAU-76/80 Earth orientation`. */
   model?: string;
 }
 
@@ -78,13 +82,17 @@ export interface SolarTimeReadout {
   /**
    * Local true solar time in "local hours" (24 per solar day at this body),
    * 12 when the Sun's center is on the local meridian. From planetocentric
-   * longitudes, as SPICE ET2LST computes it, but measured in the direction
-   * the Sun actually moves (so it also runs forward on retrograde rotators).
+   * longitudes, as SPICE ET2LST computes it. The sign follows the body's
+   * sidereal spin about its +Z pole, never the instantaneous apparent motion
+   * of the Sun: on a prograde body this is exactly ET2LST; on a retrograde
+   * one the hour angle is mirrored so local time still runs forward. Apparent
+   * solar motion can reverse (Mercury near perihelion) without the
+   * convention switching.
    */
   localSolarTimeHours: number;
   /** Sun hour angle, degrees, (-180, 180]: 0 at local noon, positive afternoon. */
   hourAngleDeg: number;
-  /** `prograde`: the Sun's body-fixed longitude decreases with time. */
+  /** Sidereal spin about the body's +Z axis: `prograde` is counterclockwise seen from +Z. */
   rotationSense: 'prograde' | 'retrograde';
 }
 
@@ -121,6 +129,8 @@ export interface SurfaceTargetGeometry {
    * straddles the tangent plane even though its center is above or below.
    */
   angularRadiusDeg?: number;
+  /** True when the target is not a sphere, so the mean-radius disc is an approximation. */
+  angularRadiusApproximate?: boolean;
   /** Center below / above but disc crossing the reference tangent plane. */
   discStraddlesHorizon?: boolean;
   /** Only for the Sun as target; a reason string when it cannot be defined. */
@@ -132,7 +142,7 @@ export interface SurfaceTargetUnavailable {
   et: number;
   bodyName: string;
   targetName: string;
-  reason: UnavailableReason | 'coincident' | 'no-orientation';
+  reason: UnavailableReason | 'coincident' | 'no-orientation' | 'undefined-up';
   message: string;
 }
 
@@ -171,17 +181,17 @@ export function surfacePointTargetGeometry(universe: Universe, input: SurfaceTar
   if (!center.every(Number.isFinite)) return fail('dependency', `${body.name}'s position is unavailable at this epoch.`);
   if (!targetWorld.every(Number.isFinite)) return fail('dependency', `${target.name}'s position is unavailable at this epoch.`);
 
-  const toFixed = worldToFixed(universe, frame, et);
-  if (!toFixed) {
-    const why = siteState.attitude && !siteState.attitude.available ? ` ${siteState.attitude.message ?? ''}` : '';
-    return fail('no-orientation', `${body.name}'s body-fixed frame ${frame} cannot be oriented at this epoch.${why}`.trim());
-  }
+  const oriented = resolveSiteOrientation(universe, body.name, frame, et);
+  if (!oriented.ok) return fail('no-orientation', oriented.message);
+  const toFixed = oriented.toFixed;
   const targetFixed = toFixed(sub(targetWorld, center));
   const rel = sub(targetFixed, [position[0], position[1], position[2]]);
   const rangeKm = Math.hypot(...rel);
   if (!(rangeKm > 1e-9)) return fail('coincident', `The site and ${target.name}'s center coincide; direction is undefined.`);
 
-  const { up, convention } = localUp(site, position);
+  const local = localUp(site, position);
+  if (!local) return fail('undefined-up', 'Local up is undefined here: the point lies deep inside its reference ellipsoid on the plane of its shortest axis, where the nearest surface point is not unique.');
+  const { up, convention } = local;
   const pole: Vec3 = [0, 0, 1];
   let east = cross(pole, up);
   const eastLength = Math.hypot(...east);
@@ -205,7 +215,7 @@ export function surfacePointTargetGeometry(universe: Universe, input: SurfaceTar
 
   const result: SurfaceTargetGeometry = {
     available: true, et, bodyName: body.name, targetName: target.name, aberration: 'NONE',
-    orientation: orientationSource(universe, body.name, frame), up: convention,
+    orientation: oriented.source, up: convention,
     elevationDeg, azimuthDeg: azimuthDeg === null ? null : azimuthDeg >= 360 ? 0 : azimuthDeg, azimuth,
     polarConvention, nearPole: colatitude < NEAR_POLE_DEG,
     rangeKm, lightTimeS: rangeKm / C_KM_S, siteToTargetBodyFixedKm: rel, enu: { east, north, up },
@@ -215,37 +225,90 @@ export function surfacePointTargetGeometry(universe: Universe, input: SurfaceTar
     const mean = (radii[0] + radii[1] + radii[2]) / 3;
     const angularRadiusDeg = mean >= rangeKm ? 90 : Math.asin(mean / rangeKm) * DEG;
     result.angularRadiusDeg = angularRadiusDeg;
+    result.angularRadiusApproximate = !(radii[0] === radii[1] && radii[1] === radii[2]);
     result.discStraddlesHorizon = Math.abs(elevationDeg) < angularRadiusDeg;
   }
   if (isSun(target.name, target.naifId)) {
     result.solar = target.name === body.name
       ? { unavailable: 'The site is on the Sun.' }
-      : solarTime(universe, body.name, frame, target.name, position, targetFixed, et);
+      : solarTime(universe, body.name, frame, position, targetFixed, et, oriented.toFixed);
   }
   return result;
 }
 
-/** World (ECLIPJ2000) → site body-fixed, or null when the frame cannot be oriented. */
-function worldToFixed(universe: Universe, frame: string, et: number): ((v: Vec3) => Vec3) | null {
-  let m: ReturnType<Universe['frames']['rotation']>;
-  try { m = universe.frames.rotation(WORLD_FRAME, frame, et); } catch { return null; }
-  if (!m || !m.every(Number.isFinite)) return null;
-  return v => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+type Orientation =
+  | { ok: true; toFixed: (v: Vec3) => Vec3; source: OrientationSource }
+  | { ok: false; message: string };
+
+const ANALYTIC_FRAMES: Record<string, string> = { ITRF: 'IAU-76/80 Earth orientation' };
+
+/**
+ * World (ECLIPJ2000) → the site's body-fixed frame at `et`, through the path
+ * that actually produced it, and that path's provenance.
+ *
+ * Stricter than the display registry on purpose:
+ * - A SPICE-driven body (`SpiceRotation`) is evaluated with `pxform` directly.
+ *   Its display fallback frame (a rest pose through a CK gap) is never used,
+ *   and a declared coverage gap is unavailable rather than held.
+ * - A catalog rotation model the scene declares for the frame is used and
+ *   labelled as such.
+ * - Any other frame is asked of SPICE first; only when SPICE cannot supply it
+ *   does a built-in analytic model (ITRF) or a declared frame answer, each
+ *   labelled distinctly. A SPICE-only frame SPICE cannot orient is unavailable.
+ */
+export function resolveSiteOrientation(universe: Universe, bodyName: string, frame: string, et: number): Orientation {
+  const key = normalizeFrameKey(frame);
+  const unavailable = (why: string): Orientation => ({ ok: false, message: `${bodyName}'s body-fixed frame ${frame} cannot be oriented at this epoch: ${why}` });
+  const rotation = universe.getBody(bodyName)?.rotation;
+  const spice = universe.spiceInstance;
+  if (rotation && normalizeFrameKey(rotation.bodyFixedFrame ?? bodyFixedFrameName(bodyName)) === key) {
+    if (rotation instanceof SpiceRotation) {
+      if (rotation.coverage && !rotation.coverage.some(({ start, end }) => et >= start && et <= end)) return unavailable('outside the declared orientation coverage.');
+      if (!spice) return unavailable('no SPICE instance is loaded.');
+      try {
+        return withMatrix(spice.pxform(WORLD_FRAME, rotation.bodyFixedFrame, et), { frame, kind: 'spice' }) ?? unavailable('SPICE returned no rotation.');
+      } catch (e) { return unavailable(messageOf(e)); }
+    }
+    let q;
+    try { q = rotation.rotationAt(et); } catch (e) { return unavailable(messageOf(e)); }
+    const sourceToWorld = universe.frames.rotation(rotation.sourceFrame, WORLD_FRAME, et);
+    if (!sourceToWorld) return unavailable(`its rotation's source frame ${rotation.sourceFrame} is not resolvable.`);
+    // rotationAt is source → body-fixed; compose world → source → body-fixed.
+    const m = mul(quatToMat3(q), transpose(sourceToWorld));
+    return withMatrix(m, { frame, kind: 'catalog-model', model: rotation.constructor.name }) ?? unavailable('the catalog model returned no rotation.');
+  }
+  const spiceName = universe.frames.spiceName(frame);
+  let spiceError = '';
+  if (spice && spiceName) {
+    try {
+      const m = withMatrix(spice.pxform(WORLD_FRAME, spiceName, et), { frame, kind: 'spice' });
+      if (m) return m;
+    } catch (e) { spiceError = messageOf(e); }
+  }
+  const def = universe.frames.get(frame);
+  const analytic = def ? ANALYTIC_FRAMES[normalizeFrameKey(def.name)] : undefined;
+  const declared = def && !def.spiceName;
+  if (analytic || declared) {
+    let m;
+    try { m = universe.frames.rotation(WORLD_FRAME, frame, et); } catch { m = undefined; }
+    const source: OrientationSource = analytic ? { frame, kind: 'analytic-model', model: analytic } : { frame, kind: 'frame-registry' };
+    if (m) return withMatrix(m, source) ?? unavailable('the frame returned no rotation.');
+  }
+  return unavailable(spiceError || (spice ? 'SPICE has no orientation for it.' : 'no SPICE kernels or catalog rotation model define it.'));
 }
 
-/** Which source orients the site's frame, so the readout can say so rather than imply SPICE. */
-export function orientationSource(universe: Universe, bodyName: string, frame: string): OrientationSource {
-  const rotation = universe.getBody(bodyName)?.rotation;
-  const key = normalizeFrameKey(frame);
-  if (rotation && normalizeFrameKey(rotation.bodyFixedFrame ?? bodyFixedFrameName(bodyName)) === key) {
-    return rotation instanceof SpiceRotation ? { frame, kind: 'spice' } : { frame, kind: 'catalog-model', model: rotation.constructor.name };
-  }
-  // The registry resolves an IAU_ frame from the body's model when it has one
-  // and otherwise from SPICE; any other name is a SPICE or declared frame.
-  const def = universe.frames.get(frame);
-  if (def?.spiceName && universe.spiceInstance) return { frame, kind: 'spice' };
-  return { frame, kind: 'frame-registry' };
+/** Which source orients the site's frame at `et`, or null when none can. */
+export function orientationSource(universe: Universe, bodyName: string, frame: string, et = 0): OrientationSource | null {
+  const o = resolveSiteOrientation(universe, bodyName, frame, et);
+  return o.ok ? o.source : null;
 }
+
+function withMatrix(m: readonly number[] | undefined, source: OrientationSource): Orientation | null {
+  if (!m || m.length < 9 || !m.every(Number.isFinite)) return null;
+  return { ok: true, source, toFixed: v => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]] };
+}
+
+function messageOf(e: unknown): string { return e instanceof Error ? e.message : String(e); }
 
 /**
  * Local up from the point's declared reference shape. For an ellipsoid this
@@ -253,7 +316,7 @@ export function orientationSource(universe: Universe, bodyName: string, frame: s
  * point), which equals planetodetic up at any height and is exact for
  * triaxial shapes too.
  */
-export function localUp(site: SurfaceTargetSite, position: readonly [number, number, number]): { up: Vec3; convention: LocalUpConvention } {
+export function localUp(site: SurfaceTargetSite, position: readonly [number, number, number]): { up: Vec3; convention: LocalUpConvention } | null {
   const datum = site.hit?.datum ?? site.altitude?.datum ?? null;
   const p: Vec3 = [position[0], position[1], position[2]];
   const radial = scale(p, 1 / Math.hypot(...p));
@@ -262,18 +325,27 @@ export function localUp(site: SurfaceTargetSite, position: readonly [number, num
   if (shape.kind === 'sphere') return { up: radial, convention: 'sphere-radial' };
   const [a, b, c] = shape.radiiKm;
   if (a === b && b === c) return { up: radial, convention: 'sphere-radial' };
-  return { up: ellipsoidNormal(p, [a, b, c]), convention: 'ellipsoid-normal' };
+  const up = ellipsoidNormal(p, [a, b, c]);
+  return up ? { up, convention: 'ellipsoid-normal' } : null;
 }
 
-/** Outward unit normal at the point of the ellipsoid closest to `p`. */
-export function ellipsoidNormal(p: Vec3, radii: readonly [number, number, number]): Vec3 {
+/**
+ * Outward unit normal at the point of the ellipsoid closest to `p`, or null
+ * where that point is not unique. That happens only for a point deep inside
+ * the ellipsoid on the center plane of its shortest axis (e.g. [1, 0, 0] in
+ * radii [10, 10, 5]): the nearest surface points are a symmetric pair either
+ * side of the plane, and no single "up" exists. Never silently radial.
+ */
+export function ellipsoidNormal(p: Vec3, radii: readonly [number, number, number]): Vec3 | null {
   const a2 = radii.map(r => r * r);
+  const min = Math.min(...a2);
   // The foot point is a²ᵢ pᵢ / (a²ᵢ + t) for the root t > −min a² of
   // f(t) = Σ a²ᵢ pᵢ² / (a²ᵢ + t)² − 1, which decreases monotonically there.
   const f = (t: number) => a2.reduce((s, ai, i) => s + ai * p[i] * p[i] / ((ai + t) * (ai + t)), 0) - 1;
-  let lo = -Math.min(...a2) * (1 - 1e-15), hi = Math.max(...a2);
+  let lo = -min * (1 - 1e-15), hi = Math.max(...a2);
   while (f(hi) > 0) hi *= 2;
-  if (f(lo) < 0) lo = -Math.min(...a2) + Number.EPSILON; // point on/near the smallest axis' center plane
+  // No root above the singularity: the foot is the singular, two-sided solution.
+  if (!(f(lo) > 0)) return null;
   for (let i = 0; i < 200 && hi - lo > Math.abs(hi) * 1e-16 + 1e-300; i++) {
     const mid = (lo + hi) / 2;
     if (f(mid) > 0) lo = mid; else hi = mid;
@@ -281,31 +353,46 @@ export function ellipsoidNormal(p: Vec3, radii: readonly [number, number, number
   const t = (lo + hi) / 2;
   const n: Vec3 = [p[0] / (a2[0] + t), p[1] / (a2[1] + t), p[2] / (a2[2] + t)];
   const length = Math.hypot(...n);
-  return length > 0 && Number.isFinite(length) ? scale(n, 1 / length) : scale(p, 1 / Math.hypot(...p));
+  return length > 0 && Number.isFinite(length) ? scale(n, 1 / length) : null;
 }
 
 function isSun(name: string, naifId?: number): boolean {
   return naifId === 10 || normalizeFrameKey(name) === 'SUN';
 }
 
-function solarTime(universe: Universe, bodyName: string, frame: string, sunName: string, site: readonly number[], sunFixed: Vec3, et: number): SolarTimeReadout | { unavailable: string } {
-  const sunLonAt = (t: number): number | null => {
-    if (t === et) return Math.atan2(sunFixed[1], sunFixed[0]) * DEG;
-    const toFixed = worldToFixed(universe, frame, t);
-    if (!toFixed) return null;
-    const v = toFixed(sub(universe.absolutePositionOf(sunName, t), universe.absolutePositionOf(bodyName, t)));
-    return v.every(Number.isFinite) ? Math.atan2(v[1], v[0]) * DEG : null;
-  };
+/**
+ * Sidereal spin sense about the frame's +Z axis, from the frame's own
+ * orientation at two nearby epochs (not from the Sun). Tries after `et`, then
+ * before it, so a coverage boundary on one side still answers.
+ */
+function spinSense(universe: Universe, bodyName: string, frame: string, et: number, toFixed: (v: Vec3) => Vec3): 1 | -1 | null | 'still' {
+  const x0 = toFixed([1, 0, 0]), y0 = toFixed([0, 1, 0]);
+  for (const step of [ROTATION_SENSE_STEP_S, -ROTATION_SENSE_STEP_S]) {
+    const other = resolveSiteOrientation(universe, bodyName, frame, et + step);
+    if (!other.ok) continue;
+    // A world vector fixed in inertial space appears to turn clockwise about
+    // +Z in a prograde (counterclockwise) spinning frame.
+    const x1 = other.toFixed([1, 0, 0]), y1 = other.toFixed([0, 1, 0]);
+    const turn = (angleAboutZ(x0, x1) + angleAboutZ(y0, y1)) / 2 / step;
+    if (!(Math.abs(turn) > 1e-14)) return 'still';
+    return turn < 0 ? 1 : -1;
+  }
+  return null;
+}
+
+function angleAboutZ(a: Vec3, b: Vec3): number {
+  return wrap180((Math.atan2(b[1], b[0]) - Math.atan2(a[1], a[0])) * DEG) / DEG;
+}
+
+function solarTime(universe: Universe, bodyName: string, frame: string, site: readonly number[], sunFixed: Vec3, et: number, toFixed: (v: Vec3) => Vec3): SolarTimeReadout | { unavailable: string } {
   if (Math.hypot(sunFixed[0], sunFixed[1]) < 1e-9 * Math.hypot(...sunFixed)) return { unavailable: `The Sun is over ${bodyName}'s pole; the solar meridian is undefined.` };
-  const now = sunLonAt(et)!;
-  let later = sunLonAt(et + ROTATION_SENSE_STEP_S), step = ROTATION_SENSE_STEP_S;
-  if (later === null) { later = sunLonAt(et - ROTATION_SENSE_STEP_S); step = -ROTATION_SENSE_STEP_S; }
-  if (later === null) return { unavailable: `${bodyName}'s rotation is not available around this epoch.` };
-  const drift = wrap180(later - now) / step;
-  if (!(Math.abs(drift) > 1e-12)) return { unavailable: `${bodyName} does not rotate relative to the Sun here; local solar time is undefined.` };
-  const sense = drift < 0 ? 1 : -1;
+  if (Math.hypot(site[0], site[1]) < 1e-9 * Math.hypot(site[0], site[1], site[2])) return { unavailable: 'The point is at a pole, where every meridian meets; local solar time is undefined.' };
+  const sense = spinSense(universe, bodyName, frame, et, toFixed);
+  if (sense === null) return { unavailable: `${bodyName}'s rotation is not available within ${ROTATION_SENSE_STEP_S} s of this epoch, so its spin sense is unknown.` };
+  if (sense === 'still') return { unavailable: `${bodyName}'s frame does not rotate; local solar time is undefined.` };
+  const sunLon = Math.atan2(sunFixed[1], sunFixed[0]) * DEG;
   const siteLon = Math.atan2(site[1], site[0]) * DEG;
-  let hourAngleDeg = wrap180(sense * (siteLon - now));
+  let hourAngleDeg = wrap180(sense * (siteLon - sunLon));
   if (hourAngleDeg === -180) hourAngleDeg = 180;
   const localSolarTimeHours = ((12 + hourAngleDeg / 15) % 24 + 24) % 24;
   return { localSolarTimeHours, hourAngleDeg, rotationSense: sense > 0 ? 'prograde' : 'retrograde' };
@@ -323,4 +410,10 @@ function clamp(x: number): number { return Math.max(-1, Math.min(1, x)); }
 function sub(a: readonly number[], b: readonly number[]): Vec3 { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 function dot(a: Vec3, b: Vec3): number { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 function scale(a: Vec3, s: number): Vec3 { return [a[0] * s, a[1] * s, a[2] * s]; }
+function transpose(m: readonly number[]): number[] { return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]; }
+function mul(a: readonly number[], b: readonly number[]): number[] {
+  const out = new Array<number>(9);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+  return out;
+}
 function cross(a: Vec3, b: Vec3): Vec3 { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }

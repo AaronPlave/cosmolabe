@@ -300,8 +300,11 @@ Sun; any other loaded body or spacecraft except the point's own body and
 barycenters). For the current mission time it shows the target's geometric
 **center elevation**, **azimuth** and **slant range** from the pinned physical
 point, recomputed as time seeks or plays and unchanged by camera motion. For
-the Sun only it adds **local solar time** and **hour angle**. *Show direction to
-…* draws the existing Reference Geometry direction from the point to the target.
+the Sun only it adds **local solar time** and **hour angle**. *Save direction to
+…* adds a saved Reference Geometry direction measurement from the point to the
+target and opens Measure (it persists until removed there). The readout also
+refreshes at a paused epoch when kernels, host mission state, streamed kernel
+residency or the catalog change.
 The calculation is `surfacePointTargetGeometry` in
 `packages/core/src/geometry/surface-target.ts`; it is target-agnostic and takes
 a `SurfacePoint` or a saved surface-point endpoint, so other features can reuse
@@ -315,21 +318,36 @@ it.
 - **Local up** is the normal of the point's declared reference shape: the
   ellipsoid normal at the point's foot (planetodetic up) or the sphere's radial
   normal. A point with no reference shape (a DSK plate surface) uses radial up
-  and says so. Rendered terrain or mesh normals never define the horizon.
+  and says so. Rendered terrain or mesh normals never define the horizon. Deep
+  inside an ellipsoid on the center plane of its shortest axis the nearest
+  surface point is not unique; up is then reported undefined, never radial.
 - **Azimuth** is degrees clockwise from local north toward east, [0, 360).
-  East = pole × up, north = up × east. Exactly at a pole, east is taken along
-  the point's longitude meridian and the result is flagged. Within 0.01° of the
-  zenith or nadir the azimuth is marked unstable, and exactly there undefined.
+  East = pole × up, north = up × east. Exactly at a pole, east is taken 90° east
+  of the point's stored longitude meridian and north = up × east; the inspector
+  names the meridians azimuth 0° and 90° point along. Within 0.01° of a pole
+  (but not on it) the azimuth is flagged as position-sensitive. Within 0.01° of
+  the zenith or nadir it is marked unstable, and exactly there undefined.
 - **Elevation 0° is the reference tangent plane, not visibility.** No terrain
   or ridge masking, refraction or link budget is applied. When the target's
   disc straddles the plane while its center is above or below it, the
-  inspector says so.
+  inspector says so (from the mean-radius disc, labelled approximate for a
+  nonspherical target).
 - **Local solar time** is 12:00 when the Sun's center crosses the local
-  meridian, from planetocentric longitudes as SPICE `ET2LST` computes it, but
-  measured in the direction the Sun moves (so it also runs forward on retrograde
-  rotators). It is undefined for a body that does not rotate relative to the Sun.
-- **Provenance and availability**: the Details section names the frame and
-  whether SPICE or a catalog rotation model orients it. A missing body, target
+  meridian, from planetocentric longitudes as SPICE `ET2LST` computes it. Its
+  sign follows the body's sidereal spin about its +Z pole (from the frame's own
+  orientation 60 s either side), never the Sun's instantaneous apparent motion:
+  on a prograde body it is exactly `ET2LST`; on a retrograde one the hour angle
+  is mirrored so time runs forward. Where apparent solar motion reverses
+  (Mercury near perihelion) local time runs backward continuously rather than
+  switching convention. It is undefined, with the reason shown, at a pole, for
+  a non-rotating frame, or when the spin sense cannot be determined.
+- **Provenance and availability**: the Details section names the frame and the
+  path that actually oriented it. A SPICE-driven body is evaluated with `pxform`
+  directly: its display fallback (rest-pose) frame is never used, and a declared
+  CK coverage gap is unavailable. A catalog rotation model is labelled as such;
+  other frames are asked of SPICE first and only then answered by a built-in
+  analytic model (ITRF from IAU-76/80, labelled "analytic … (no SPICE)") or a
+  declared frame. A missing body, target
   state, body orientation (e.g. outside a PCK/CK), or a site that coincides with
   the target is reported as unavailable with its reason; nothing falls back to
   a held state or the body center.
@@ -341,7 +359,7 @@ Moon equator and Shackleton → Sun/Earth/LRO vs independent `spkpos` + a
 latitude/longitude ENU, local solar time vs `ET2LST`, a Jezero → areostationary
 relay case on the Mars ellipsoid, and unavailable coverage). Horizon-crossing
 events and point-relative closest approach (#217 phase 2) are not yet
-implemented. Captures: [docs/validation/issue-217](validation/issue-217/).
+implemented.
 
 ## Reference geometry
 
