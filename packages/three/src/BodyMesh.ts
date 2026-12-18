@@ -1827,9 +1827,6 @@ export class BodyMesh extends THREE.Object3D {
    */
   get terrainRevision(): number | null { return this.terrainManager?.cpuRevision ?? null; }
 
-  /** Changes whenever the drawn terrain tile set changes (null without terrain). */
-  get renderedTerrainGeneration(): number | null { return this.terrainManager?.renderedGeneration ?? null; }
-
   /** Get the terrain tile group for raycasting (null if no terrain or not visible) */
   get terrainTileGroup(): THREE.Object3D | null {
     return this.terrainManager?.group ?? null;

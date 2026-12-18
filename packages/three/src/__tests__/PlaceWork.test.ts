@@ -65,7 +65,6 @@ describe('cooperative rendered place placement', () => {
         referenceShape: { kind: 'sphere', radiusKm: 10 } } }, { kind: 'local-file', identity: 'sites.geojson' });
     const place = new PlaceIndex([layer]).places[0];
     const datum = { referenceShape: { kind: 'sphere' as const, radiusKm: 10 }, verticalDatum: 'reference-sphere' as const, heightConvention: 'radial' as const };
-    let generation = 0;
     const body = new Group() as unknown as BodyMesh;
     const globe = new Mesh(); globe.visible = false;
     // North pole: body-fixed +Z is globe-mesh +Y.
@@ -78,7 +77,6 @@ describe('cooperative rendered place placement', () => {
     Object.assign(body, { body: { name: 'Mars' }, mesh: globe, hasTerrain: true, terrainDatum: datum,
       displayRadius: 10, getDskMeshes: () => [], terrainTileGroup: tiles,
       terrainBodyFixedToGeodetic: (point: Parameters<typeof bodyFixedToGeodetic>[0]) => bodyFixedToGeodetic(point, datum) });
-    Object.defineProperty(body, 'renderedTerrainGeneration', { get: () => generation });
     body.updateMatrixWorld(true);
     const camera = new PerspectiveCamera(); camera.position.set(3, 30, 0);
     const context = Object.setPrototypeOf({ bodyMeshes: new Map([['Mars', body]]), scaleFactor: 1, camera,
@@ -92,7 +90,7 @@ describe('cooperative rendered place placement', () => {
       expect(work.next().done).toBe(false);
     };
     const finish = () => { let step = work.next(); while (!step.done) step = work.next(); return step.value!; };
-    return { tiles, coarse, tile, body, context, toLineOfSight, finish, bump: () => { generation++; body.updateMatrixWorld(true); } };
+    return { tiles, coarse, tile, body, context, work, toLineOfSight, finish, bump: () => body.updateMatrixWorld(true) };
   }
 
   it('re-attaches when the attached tile is replaced (detached) during the line-of-sight scan', () => {
@@ -125,8 +123,26 @@ describe('cooperative rendered place placement', () => {
     const result = finish();
     expect(result.anchor.offsetKm.y).toBeCloseTo(11, 9);
     expect(result.hidden).toBe(false);
-    // Attachment, LOS, one re-attachment; no restarted transaction.
-    expect(context.placeNames.metrics.raycasts).toBe(3);
+    // The LOS scan picks the new tile up as it settles, and the attachment
+    // rescans only that tile; no restarted transaction.
+    expect(context.placeNames.metrics.raycasts).toBe(2);
     expect(context.placeNames.metrics.revalidations).toBe(1);
+  });
+  it('rechecks line of sight when an occluder arrives while the attachment is being revalidated', () => {
+    const { tiles, tile, context, work, toLineOfSight, finish, bump } = scene();
+    toLineOfSight();
+    // An unrelated tile arrives, so the attachment must be revalidated after LOS.
+    const elsewhere = tile(0); elsewhere.position.x = 50; tiles.add(elsewhere); bump();
+    while (context.placeNames.metrics.revalidations === 0) expect(work.next().done).toBe(false);
+    // Mid-revalidation, a ridge tile loads between the camera (3, 30, 0) and
+    // the label (0, 11, 0). It is off the label's own datum normal, so the
+    // label stays on the same surface point.
+    const ridge = new Mesh(new PlaneGeometry(1, 1, 4, 4), new MeshBasicMaterial({ side: DoubleSide }));
+    ridge.position.set(1.5, 20.5, 0); ridge.rotation.x = -Math.PI / 2;
+    tiles.add(ridge); bump();
+    const result = finish();
+    expect(result.anchor.offsetKm.y).toBeCloseTo(11, 9);
+    expect(result.hidden).toBe(true);
+    expect(context.placeNames.metrics.raycasts).toBe(2);
   });
 });

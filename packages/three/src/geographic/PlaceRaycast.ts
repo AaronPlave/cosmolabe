@@ -1,53 +1,132 @@
 import { BackSide, DoubleSide, Matrix4, Mesh, Ray, Vector3, type BufferGeometry, type Object3D } from 'three';
 import type { BodyMesh } from '../BodyMesh.js';
+import { authoritativeSurfaceTargets, renderedSurfaceIsDrawn, renderedSurfaceReachable } from '../RenderedSurfaceQuery.js';
 
-/** Whether `mesh` is drawn as part of `root`: every ancestor is visible and
- * the chain actually reaches `root`. Tile renderers hide a tile by removing
- * its scene from the tile group, so a detached mesh (or one under a detached
- * group) keeps `visible === true` but is no longer drawn. Without `root` only
- * the visibility flags are checked. */
-export function placeMeshIsVisible(mesh: Object3D, root?: Object3D): boolean {
-  let reached = !root;
-  for (let object: Object3D | null = mesh; object; object = object.parent) {
-    if (!object.visible) return false;
-    if (object === root) reached = true;
+export interface PlaceRayHit { body: BodyMesh; point: Vector3; distance: number; object: Mesh; geometry: BufferGeometry }
+
+/** What a scan saw of one object, to tell later which parts of the drawn
+ * scene changed. Children are kept by identity: a tile replaced by another
+ * under the same parent leaves the child count unchanged. */
+interface Seen { body: BodyMesh; parent: Object3D | null; visible: boolean; children: Set<Object3D>; geometry?: BufferGeometry }
+
+interface Pending { object: Object3D; body: BodyMesh }
+
+/** Cooperative annotation-only triangle query over the same authoritative
+ * targets and broad phase as `castRenderedSurfaces`. Each step tests at most
+ * 128 triangles; no BVH/CPU mesh construction or source mutation occurs here.
+ * Picking and scientific queries retain their existing synchronous path.
+ *
+ * The scan spans animation frames, so tiles can load, unload, show or hide
+ * under it (REPLACE and ADD refinement handoffs). The query remembers every
+ * object it visited and brings its result up to date by scanning only what
+ * changed since: added or re-shown objects, and meshes whose geometry was
+ * swapped. Only losing the hit itself forces a full rescan, so unrelated
+ * tile churn costs work in proportion to the churn, never a restart. */
+export class PlaceRayQuery {
+  /** Nearest hit on the geometry drawn when the query last settled. */
+  best: PlaceRayHit | null = null;
+  private readonly seen = new Map<Object3D, Seen>();
+  private readonly roots = new Map<BodyMesh, Set<Object3D>>();
+  private readonly reachable = new Map<BodyMesh, boolean>();
+  private readonly poses = new Map<BodyMesh, Matrix4>();
+
+  constructor(readonly ray: Ray, readonly far: number, readonly bodies: readonly BodyMesh[], scaleFactor: number) {
+    const unitScale = new Vector3(1, 1, 1);
+    // Meshes may be visited in later animation frames. Keep each body at the
+    // query's pose while allowing its resident LOD geometry to remain shared.
+    for (const body of bodies) {
+      this.poses.set(body, new Matrix4().compose(body.position, body.mesh.quaternion, unitScale));
+      this.reachable.set(body, renderedSurfaceReachable(ray, body, scaleFactor));
+    }
   }
-  return reached;
-}
 
-/** Cooperative annotation-only triangle query. Each step tests at most 128
- * triangles; no BVH/CPU mesh construction or source mutation occurs here.
- * Picking and scientific queries retain their existing synchronous path. */
-export function* placeRaycast(ray: Ray, far: number, bodies: readonly BodyMesh[]):
-  Generator<void, { body: BodyMesh; point: Vector3; distance: number; object: Mesh; geometry: BufferGeometry } | null> {
-  const unitScale = new Vector3(1, 1, 1);
-  // Meshes may be visited in later animation frames. Keep each body at the
-  // query's pose while allowing its resident LOD geometry to remain shared.
-  const poses = new Map(bodies.map(body => [body, new Matrix4().compose(body.position, body.mesh.quaternion, unitScale)]));
-  for (;;) {
-    let best: { body: BodyMesh; point: Vector3; distance: number; object: Mesh; geometry: BufferGeometry } | null = null;
-    const watched: Array<{ object: Object3D; parent: Object3D | null; visible: boolean; children: number; geometry?: BufferGeometry }> = [];
-    const queue = bodies.map(body => ({ object: body as Object3D, body }));
+  /** Scan from scratch, then settle against the scene drawn at the end. */
+  *run(): Generator<void, PlaceRayHit | null> {
+    yield* this.rescan();
+    yield* this.revalidate();
+    return this.best;
+  }
+
+  /** Whether the result still describes the drawn scene. Synchronous, so
+   * queries checked back to back describe the same frame. */
+  isCurrent(): boolean {
+    const delta = this.delta(false);
+    return !delta.rescan && delta.pending.length === 0;
+  }
+
+  /** Bring the result up to date with the drawn scene. Returns whether it
+   * changed (a full rescan always counts as a change). */
+  *revalidate(): Generator<void, boolean> {
+    const before = this.best;
+    let changed = false;
+    for (;;) {
+      const delta = this.delta(true);
+      if (delta.rescan) { changed = true; yield* this.rescan(); continue; }
+      if (!delta.pending.length) return changed || this.best !== before;
+      yield* this.scan(delta.pending);
+    }
+  }
+
+  private targets(body: BodyMesh): Object3D[] {
+    return authoritativeSurfaceTargets(body, this.reachable.get(body) ?? false);
+  }
+
+  private *rescan(): Generator<void> {
+    this.best = null;
+    this.seen.clear();
+    const pending: Pending[] = [];
+    for (const body of this.bodies) {
+      const targets = this.targets(body);
+      this.roots.set(body, new Set(targets));
+      for (const object of targets) pending.push({ object, body });
+    }
+    yield* this.scan(pending);
+  }
+
+  /** What changed since the objects were seen. `apply` records new targets. */
+  private delta(apply: boolean): { rescan: boolean; pending: Pending[] } {
+    const best = this.best;
+    if (best && (!renderedSurfaceIsDrawn(best.object, best.body) || best.object.geometry !== best.geometry
+      || !this.targets(best.body).some(root => isWithin(best.object, root)))) return { rescan: true, pending: [] };
+    const pending: Pending[] = [];
+    for (const body of this.bodies) {
+      const before = this.roots.get(body), now = this.targets(body);
+      for (const root of now) if (!before?.has(root)) pending.push({ object: root, body });
+      if (apply) this.roots.set(body, new Set(now));
+    }
+    for (const [object, seen] of this.seen) {
+      if (object.parent !== seen.parent || object.visible !== seen.visible) {
+        // Re-shown or moved: its whole subtree may now be drawn. Hidden or
+        // detached objects only remove triangles, which cannot bring a hit
+        // nearer; losing the hit itself was handled above.
+        if (renderedSurfaceIsDrawn(object, seen.body)) pending.push({ object, body: seen.body });
+        continue;
+      }
+      if (object instanceof Mesh && seen.geometry && object.geometry !== seen.geometry) pending.push({ object, body: seen.body });
+      let added = false;
+      for (const child of object.children) if (!seen.children.has(child)) { added = true; pending.push({ object: child, body: seen.body }); }
+      // The new children are about to be scanned: they are no longer news.
+      if (added && apply) seen.children = new Set(object.children);
+    }
+    return { rescan: false, pending };
+  }
+
+  private *scan(queue: Pending[]): Generator<void> {
+    const unitScale = new Vector3(1, 1, 1);
     const a = new Vector3(), b = new Vector3(), c = new Vector3(), hit = new Vector3();
+    const { ray, far } = this;
     while (queue.length) {
       yield;
       const { object, body } = queue.pop()!;
-      watched.push({ object, parent: object.parent, visible: object.visible, children: object.children.length,
+      this.seen.set(object, { body, parent: object.parent, visible: object.visible, children: new Set(object.children),
         geometry: object instanceof Mesh ? object.geometry : undefined });
-      if (!placeMeshIsVisible(object, body)) continue;
-      // Only authoritative geometry: globe, DSK and terrain.
-      if (object === body) {
-        queue.push({ object: body.mesh, body });
-        for (const mesh of body.getDskMeshes()) queue.push({ object: mesh, body });
-        if (body.terrainTileGroup) queue.push({ object: body.terrainTileGroup, body });
-        continue;
-      }
+      if (!renderedSurfaceIsDrawn(object, body)) continue;
       for (const child of object.children) queue.push({ object: child, body });
       if (!(object instanceof Mesh) || (object.layers.mask & 1) === 0) continue;
       const geometry = object.geometry, position = geometry.getAttribute('position');
       if (!position) continue;
       const currentPoseInverse = new Matrix4().compose(body.position, body.mesh.quaternion, unitScale).invert();
-      const matrix = new Matrix4().multiplyMatrices(poses.get(body)!, currentPoseInverse).multiply(object.matrixWorld);
+      const matrix = new Matrix4().multiplyMatrices(this.poses.get(body)!, currentPoseInverse).multiply(object.matrixWorld);
       const local = ray.clone().applyMatrix4(new Matrix4().copy(matrix).invert());
       if (geometry.boundingSphere && !local.intersectsSphere(geometry.boundingSphere)) continue;
       if (geometry.boundingBox && !local.intersectsBox(geometry.boundingBox)) continue;
@@ -69,15 +148,19 @@ export function* placeRaycast(ray: Ray, far: number, bodies: readonly BodyMesh[]
           if (!point) continue;
           point.applyMatrix4(matrix);
           const distance = point.distanceTo(ray.origin);
-          if (distance <= far && (!best || distance < best.distance)) best = { body, distance, point: point.clone(), object, geometry };
+          if (distance <= far && (!this.best || distance < this.best.distance)) this.best = { body, distance, point: point.clone(), object, geometry };
         }
       }
     }
-    // A query can span a REPLACE/ADD handoff. Do not publish a hit from a
-    // hidden parent, or omit geometry that arrived while its branch was scanned.
-    const changed = watched.some(w => w.object.visible !== w.visible || w.object.parent !== w.parent
-      || w.object.children.length !== w.children || w.geometry && (w.object as Mesh).geometry !== w.geometry);
-    if (changed) { yield; continue; }
-    return best;
   }
+}
+
+function isWithin(object: Object3D, root: Object3D): boolean {
+  for (let o: Object3D | null = object; o; o = o.parent) if (o === root) return true;
+  return false;
+}
+
+/** One settled cooperative place ray; see `PlaceRayQuery`. */
+export function* placeRaycast(ray: Ray, far: number, bodies: readonly BodyMesh[], scaleFactor: number): Generator<void, PlaceRayHit | null> {
+  return yield* new PlaceRayQuery(ray, far, bodies, scaleFactor).run();
 }
