@@ -143,7 +143,8 @@ export async function verifyBuild({
       if (!res.headers.get('etag')) bad(`${key}: missing ETag`);
     };
     // CDNs can compress JSON in transit. Check the stored representation explicitly.
-    const coverage = await get('coverage.json', { ...withOrigin, 'Accept-Encoding': 'identity' });
+    const storedHeaders = { ...withOrigin, 'Accept-Encoding': 'identity' };
+    const coverage = await get('coverage.json', storedHeaders);
     if (coverage.status !== 200) bad(`coverage.json: HTTP ${coverage.status}`);
     else {
       checkStatic(coverage, 'coverage.json');
@@ -160,7 +161,7 @@ export async function verifyBuild({
     const files = manifest.files;
     const samples = [...new Set([files[0], files[Math.floor(files.length / 2)], files.at(-1)])];
     await mapLimit(deepKernels ? files : samples, deepKernels ? Math.min(4, concurrency) : concurrency, async (f) => {
-      const res = await fetchImpl(url(f.path), { method: deepKernels ? 'GET' : 'HEAD', headers: withOrigin });
+      const res = await fetchImpl(url(f.path), { method: deepKernels ? 'GET' : 'HEAD', headers: storedHeaders });
       if (res.status !== 200) return bad(`${f.path}: HTTP ${res.status}`);
       checkStatic(res, f.path);
       if (!/^(application\/gzip|application\/octet-stream)/i.test(res.headers.get('content-type') ?? '') && f.gzip) {

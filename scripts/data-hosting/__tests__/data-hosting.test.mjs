@@ -20,29 +20,37 @@ import { serveStore, tmp, writeCubeProducts, writePyramid, writeKernels } from '
 const ORIGIN = 'https://pages.example.org';
 const quiet = () => {};
 
-it('verifies streamed coverage JSON on a CDN that compresses it by default', async () => {
+it('verifies streamed coverage and segment indexes on a CDN that compresses JSON by default', async () => {
   const path = 'objects/example.bsp.gz';
-  const coverage = JSON.stringify({ kernels: [{ url: path, transferBytes: 3 }] });
+  const kernel = Buffer.from([0, 1, 2]);
+  const segments = Buffer.from('{"segments":[]}');
+  const segmentIndex = { url: 'objects/example.segments.json', bytes: segments.length };
+  const coverage = JSON.stringify({ kernels: [{ url: path, transferBytes: kernel.length, derivedFrom: { segmentIndex } }] });
+  const sha256 = body => createHash('sha256').update(body).digest('hex');
   const manifest = {
     kind: 'streamed-kernels',
-    coverage: { sha256: createHash('sha256').update(coverage).digest('hex') },
-    files: [{ path, size: 3, gzip: true }],
+    coverage: { sha256: sha256(coverage) },
+    files: [
+      { path, size: kernel.length, gzip: true, sha256: sha256(kernel) },
+      { path: segmentIndex.url, size: segments.length, sha256: sha256(segments) },
+    ],
   };
   const headers = { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=31536000, immutable', etag: '"example"' };
   const fetchImpl = async (url, { headers: requestHeaders, method }) => {
     if (url.endsWith('/manifest.json')) return Response.json(manifest, { headers });
-    if (url.endsWith('/coverage.json')) {
+    const jsonBody = url.endsWith('/coverage.json') ? coverage : url.endsWith(`/${segmentIndex.url}`) ? segments : null;
+    if (jsonBody !== null) {
       // Fetch decodes the response body while retaining the CDN's encoding header.
       const responseHeaders = requestHeaders['Accept-Encoding'] === 'identity' ? headers : { ...headers, 'content-encoding': 'br' };
-      return new Response(method === 'HEAD' ? null : coverage, { headers: responseHeaders });
+      return new Response(method === 'HEAD' ? null : jsonBody, { headers: responseHeaders });
     }
-    if (url.endsWith(`/${path}`) && method === 'HEAD') {
-      return new Response(null, { headers: { ...headers, 'content-length': '3', 'content-type': 'application/octet-stream' } });
+    if (url.endsWith(`/${path}`)) {
+      return new Response(method === 'HEAD' ? null : kernel, { headers: { ...headers, 'content-type': 'application/octet-stream' } });
     }
     return new Response(null, { status: 404 });
   };
   const result = await verifyBuild({ baseUrl: 'https://data.example.org', prefix: 'streamed-kernels/demo/v1/',
-    origins: [ORIGIN, 'http://localhost:5173'], fetchImpl });
+    origins: [ORIGIN, 'http://localhost:5173'], deepKernels: true, fetchImpl });
   expect(result.problems).toEqual([]);
   expect(result.ok).toBe(true);
 });

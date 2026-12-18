@@ -1,27 +1,27 @@
 # LRO full-mission performance and validation
 
-## Reduction snapshot
+## Full-mission reduction
 
-The active reduction had completed 777 of 2,548 sources
-(191.9 GB of 716.8 GB) when this snapshot was taken.
-The ledger had 0 invalid entries. The table covers completed inputs.
-Sizes are decimal GB before packaging. Retention percentiles use each input
+All 2,548 source kernels (716.8 GB) were processed with zero invalid outputs.
+Sizes are decimal GB. Reduced sizes are before packaging, and compressed
+sizes cover kernel objects. Retention percentiles use each input
 file as one observation. The pointing p99 is the percentile of the per-file
 CSPICE maxima. Each file uses deterministic probes at boundaries, in gaps
 and between original knots.
 
-| Family | Inputs processed | Source GB | Reduced GB | Median / p95 retained | p99 / max CSPICE error |
-| --- | --- | --- | --- | --- | --- |
-| LRO SPK | 22 / 68 | 0.176 | 0.176 | — | — |
-| DE421 SPK | 1 / 1 | 0.017 | 0.017 | — | — |
-| Bus | 175 / 683 | 65.723 | 0.630 | 0.58% / 2.29% | 8.996″ / 8.997″ |
-| LROC | 67 / 208 | 1.007 | 1.007 | — | — |
-| Diviner | 68 / 208 | 13.605 | 0.125 | 0.83% / 0.88% | 0.000″ / 0.000″ |
-| Solar array | 214 / 683 | 55.361 | 0.086 | 0.06% / 0.34% | 53.998″ / 53.998″ |
-| High-gain antenna | 216 / 683 | 55.989 | 0.200 | 0.35% / 0.46% | 53.999″ / 53.999″ |
-| Supporting kernels | 14 / 14 | 0.005 | 0.005 | — | — |
+| Family | Inputs | Source GB | Reduced GB | Compressed GB | Median / p95 retained | p99 / max CSPICE error |
+| --- | --- | --- | --- | --- | --- | --- |
+| LRO SPK | 68 | 0.530 | 0.530 | 0.450 | — | — |
+| DE421 SPK | 1 | 0.017 | 0.017 | 0.016 | — | — |
+| Bus | 683 | 322.724 | 9.237 | 8.228 | 1.82% / 10.46% | 8.9969″ / 8.9999″ |
+| LROC | 208 | 3.171 | 3.171 | 1.787 | — | — |
+| Diviner | 208 | 42.323 | 0.412 | 0.036 | 0.87% / 1.06% | 0.0000″ / 0.0000″ |
+| Solar array | 683 | 173.987 | 0.259 | 0.158 | 0.05% / 0.33% | 53.9960″ / 53.9981″ |
+| High-gain antenna | 683 | 174.034 | 0.603 | 0.421 | 0.33% / 0.45% | 53.9986″ / 53.9991″ |
+| Supporting kernels | 14 | 0.005 | 0.005 | 0.002 | — | — |
 
-The least compressible bus file so far is `lrosc_2009170_2009172_v01.bc` from commissioning.
+The bus file with the highest retained fraction is
+`lrosc_2009170_2009172_v01.bc` from commissioning.
 It retains 71.8% of its knots and shrinks from
 55.4 MB to 39.8 MB before gzip.
 The lossless Diviner merge retained identical angle solutions in the CSPICE
@@ -30,21 +30,17 @@ angular velocity records at the retained knots. The angular tolerance applies
 to orientation. Use archive-native kernels when the original angular
 velocity values are needed.
 
-## Prepared development product
+## Prepared full-mission product
 
-The browser fixture contains 131 source kernels packaged into 216 entries,
-with 597 MB decoded and 348 MB of compressed kernel objects. Its coverage
-manifest is 271.2 kB raw and
-34.5 kB gzipped. The largest compressed CK
-chunk in this fixture is 3.68 MB.
-The full product uses an 8 MB split threshold and a 4 MB target for whole
-segments. Measure the final manifest and chunk distribution after the
-reduction completes.
+The complete package contains 7,353 files totaling 11.223 GB. Its coverage
+manifest is 6.96 MB raw and 764 kB gzipped. Packaging used an 8 MB split
+threshold and a 4 MB target for whole segments. Bus CK chunks compressed
+to a median of 3.27 MB, a p95 of 5.54 MB and a maximum of 5.57 MB.
+The larger chunks preserve individual segments. LROC chunks were at most
+2.96 MB compressed.
 
-A separate local rehearsal prepared these same 131 inputs through the
-complete-product path and passed the publisher's dry run. A local HTTP
-publication also verified all 308 objects, including the segment indexes.
-The publisher refuses the original partial coverage manifest.
+Build `lro-v1` passed public verification, including SHA-256 checks of
+coverage, kernel objects and native segment indexes. [Public coverage manifest](https://data.aaronplave.com/streamed-kernels/lro-mission/lro-v1/coverage.json)
 
 ## Native NAC acquisition
 
@@ -77,9 +73,9 @@ rate, which the newer table replaces with a fitted rate.
 
 ## Browser acceptance
 
-The 2009 development product was checked in Chromium with ANGLE Metal on
-an Apple M4 Max. Live LRO states agreed with eager CSPICE to the reported
-precision at separated epochs and on both sides of a bus CK seam. At
+The full-mission product passed in Chromium with ANGLE Metal on an Apple
+M4 Max. Live LRO states agreed with eager CSPICE to the reported
+precision in 2009, 2014, 2025 and 2026 and on both sides of a 2009 bus CK seam. At
 epochs with attitude, the five checked transforms for the bus, solar array,
 antenna, left NAC and Diviner were identical in the two pools. Diviner's
 rendered boresight followed the eager transform while its gimbal moved
@@ -95,28 +91,31 @@ and end and left the clock parked while resolving native geometry.
 Replay then opened the live left NAC view at the acquisition epoch.
 
 At a parked October 2009 epoch, the streamed timeline plotted a four-hour
-range profile from March 2010 with 468 samples and no missing points.
+range profile from March 2010 with 452 samples and no missing points.
 Event Finder reported two closest approaches in that window, both matching
 eager CSPICE at the reported precision. The clock stayed parked.
 
-| Measurement | 2009 development run |
+| Measurement | Full-mission local run |
 | --- | --- |
-| Cold scene / five frames ready | 3.22 s / 3.99 s, 49.47 MB transferred |
-| Warm-process navigation, five frames ready | 3.89 s, 49.47 MB transferred |
-| Position ready during held bus request | 0.32 s |
-| Startup residency | 24 kernels, 60.83 MB decoded with 39.38 MB windowed |
-| Chromium JavaScript heap at startup | 436.85 MB |
+| Cold scene / five frames ready | 6.24 s / 6.83 s, 61.55 MB transferred |
+| Warm-process navigation, five frames ready | 5.20 s, 65.00 MB transferred |
+| Position ready during held bus request | 0.56 s |
+| Startup residency | 28 kernels, 66.05 MB decoded with 44.60 MB windowed |
+| Chromium JavaScript heap at startup | 545.47 MB |
 | Incremental articulation at the NAC epoch | 2.54 MB of compressed array and antenna working-set CKs |
-| Native NAC inspection | 43.45 s including published and native poses, 6.41 MB over the archive route |
-| Bus seam playback | 0.63 s forward, 0.61 s reverse for at least 60 seconds of simulated time each |
+| Native NAC inspection | 11.35 s including published and native poses, 6.41 MB over the archive route |
+| Bus seam playback | 0.62 s each way for at least 60 seconds of simulated time |
 
-A return seek to the NAC epoch after the held request took 0.36 s
-and transferred 16.92 MB. The subsequent nearby
-and seam seeks transferred 0.00 MB in total.
+A return seek to the NAC epoch after the held request took 0.61 s
+and transferred 16.92 MB. The subsequent nearby and seam seeks transferred
+0.00 MB in total. Seeks to 2014 and 2026 transferred 16.10 MB and 43.88 MB.
 Browser transfer numbers use Resource Timing. JavaScript heap is a
 point measurement and excludes GPU allocation.
 
-The full-mission timing and transfer measurements require the completed
-archive product. The local validation job is queued behind the reduction.
+The production viewer build also loaded the verified R2 assets in Chromium
+under the production origin. Position and all five attitude frames became
+ready at the 2009, 2014, 2025 and 2026 test epochs. The four seeks took
+0.93–3.41 s from the time each seek was requested.
+
 The [LRO guide](../lro-mission.md) contains the build, acceptance and release
 commands.
