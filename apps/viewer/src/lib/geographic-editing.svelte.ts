@@ -33,6 +33,8 @@ import {
 import type { GeographicFeatureRef, UniverseRenderer } from '@cosmolabe/three';
 import { excludeFromProbe, getRenderer, onViewerEvent, setProbeActive } from './viewer-state.svelte';
 import { cancelMeasurementPick } from './spatial-measurements.svelte';
+import { cancelAppearancePick } from './surface-appearance-pick.svelte';
+import { cancelRegionPick } from './observation-region-pick';
 import { getUniverse } from './loader';
 import { geo, geographicLayer, selectFeature, showSelectedDetails } from './geographic-layers.svelte';
 import { resettable } from './session.svelte';
@@ -349,6 +351,8 @@ export function setDrawTool(tool: DrawTool | null, body: string | null = null, l
   edits.target = target;
   setProbeActive(false);
   cancelMeasurementPick();
+  cancelAppearancePick();
+  cancelRegionPick();
   // Drawing replaces the selection; a new shape is selected when finished.
   if (geo.selected) selectFeature(null);
   edits.vertex = null;

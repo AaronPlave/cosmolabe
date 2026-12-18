@@ -2,6 +2,7 @@ import type { SurfaceAppearanceSettings, UniverseRenderer } from '@cosmolabe/thr
 import { excludeFromProbe, getRenderer, setProbeActive } from './viewer-state.svelte';
 import { cancelMeasurementPick } from './spatial-measurements.svelte';
 import { applySurfaceAppearance } from './appearance-control';
+import { cancelRegionPick } from './observation-region-pick';
 import { resettable } from './session.svelte';
 
 let owner: UniverseRenderer | null = null;
@@ -17,6 +18,7 @@ resettable(appearancePick);
 
 export function startAppearancePick(bodyName: string, bound: 'minKm' | 'maxKm'): void {
   cancelAppearancePick();
+  cancelRegionPick();
   setProbeActive(false);
   cancelMeasurementPick();
   owner = getRenderer();

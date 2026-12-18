@@ -63,7 +63,14 @@ export interface WorkspaceUi {
 }
 
 export interface ObservationArchiveQuery {
+  /** The selected target. Ignored when `allTargets` is set. */
   target: string;
+  /**
+   * Search every archive target at once (providers with `supportsAllTargets`).
+   * Requires a UTC range or product ID; body-specific filters (region,
+   * resolution) do not apply. Records carry the archive's own target labels.
+   */
+  allTargets?: boolean;
   start?: string;
   end?: string;
   product?: string;
@@ -113,6 +120,8 @@ export interface ObservationArchiveProvider {
   readonly illuminationFilters?: readonly ('incidence' | 'emission' | 'phase')[];
   readonly supportsContainment?: boolean;
   readonly supportsReplay?: boolean;
+  /** The archive can search UTC ranges and product IDs without naming a target. */
+  readonly supportsAllTargets?: boolean;
   defaultReplayOnly?(target: string): boolean;
   /** Match catalog product IDs and resolve archive imagery independently of geometry. */
   photo?: {
