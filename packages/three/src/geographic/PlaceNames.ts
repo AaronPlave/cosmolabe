@@ -11,13 +11,31 @@ export function placeLabelBox(x: number, y: number, textWidth: number, fontSize 
   const half = Math.min(272, textWidth) / 2;
   return { x0: x - half - 3, y0: y - fontSize / 2 - 3, x1: x + half + 3, y1: y + fontSize / 2 + 3 };
 }
+/** Longest a higher-priority label still waiting on its first surface query
+ * may keep a conflicting lower-priority label from entering. */
+export const PLACE_ADMISSION_HOLD_MS = 250;
+/** A change of view, within one frame, larger than this fraction of the
+ * camera's distance to a body's center (measured in that body's own frame, so
+ * a time seek that turns or moves the body counts) is a jump rather than
+ * motion. Ordinary motion, however long a query takes, keeps the last good
+ * line-of-sight result while a refresh runs. A jump makes every result taken
+ * before it obsolete: such a result never admits a name, and a name already
+ * on screen keeps its place only until its own query from the new view, which
+ * the scheduler runs first, says whether it is still visible. */
+export const PLACE_VIEW_JUMP = 0.1;
+const rectsOverlap = (a: ScreenRect, b: ScreenRect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
 interface Projection extends LabelCandidate {
   place: Place;
   world: Vector3;
   source: PlaceAnchor['source'];
   font: number;
 }
-interface Visibility { anchor: NonNullable<ReturnType<typeof placeAnchor>>; eye: Vector3; point: Vector3; hidden: boolean; at: number }
+export interface PlaceWorkResult { anchor: PlaceAnchor; hidden: boolean; eye?: Vector3; point?: Vector3 }
+/** `at` is when the result completed (refresh scheduling); `takenAt` is the
+ * frame its query started from, which is what decides whether it still
+ * describes the view. */
+interface Visibility { anchor: NonNullable<ReturnType<typeof placeAnchor>>; eye: Vector3; point: Vector3; hidden: boolean; at: number; takenAt: number; anchoredAt: number; revision: number | null; body: BodyMesh }
 
 /** Text-only cartographic annotations over the existing scientific features.
  * Cheap projection covers every relevant indexed point before admission; only
@@ -27,7 +45,7 @@ export class PlaceNames {
   selectedRef: string | null = null;
   readonly bodies = new Set<string>();
   readonly hiddenLayers = new Set<string>();
-  metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: 0, exits: 0, losChecks: 0, losDeferred: 0, handoffs: 0 };
+  metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: 0, exits: 0, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
   indexBuildMs = 0;
   private drawn: Array<{ place: Place; box: ScreenRect }> = [];
   private readonly labels = new Map<string, HTMLDivElement>();
@@ -36,6 +54,12 @@ export class PlaceNames {
   private readonly widths = new Map<string, number>();
   private readonly visibility = new Map<string, Visibility>();
   private readonly anchors = new Map<string, { offset: Vector3; normal: Vector3 }>();
+  private readonly advancedAt = new Map<string, number>();
+  /** When each still-unanswered candidate first waited for its surface query. */
+  private readonly waitingSince = new Map<string, number>();
+  private readonly pending = new Map<string, { body: BodyMesh; takenAt: number; steps: Generator<void, Visibility | null> }>();
+  /** Last view of each body (camera in its body-fixed frame) and when it last jumped. */
+  private readonly views = new Map<BodyMesh, { eye: Vector3; jumpedAt: number }>();
   private readonly unsubscribe: () => void;
 
   constructor(universe: Universe, private readonly container: HTMLElement) {
@@ -43,7 +67,8 @@ export class PlaceNames {
     const rebuild = () => {
       const start = performance.now();
       this.index = new PlaceIndex(universe.geographicLayers.layers);
-      this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear();
+      for (const pending of this.pending.values()) pending.steps.return(null); this.pending.clear();
+      this.advancedAt.clear(); this.waitingSince.clear(); this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear();
       for (const place of this.index.places) {
         if (place.feature.geometry.type !== 'Point') continue;
         const pos = place.feature.geometry.coordinates, p = geodeticToBodyFixed(pos, place.layer.datum);
@@ -64,9 +89,10 @@ export class PlaceNames {
 
   update(camera: PerspectiveCamera, meshes: ReadonlyMap<string, BodyMesh>, scale: number, width: number, height: number,
     obstacles: readonly ScreenRect[], occluded: (world: Vector3) => boolean,
-    renderedAnchor?: (place: Place, body: BodyMesh, anchor: PlaceAnchor) => PlaceAnchor | null): void {
+    renderedAnchor?: (place: Place, body: BodyMesh, anchor: PlaceAnchor) => PlaceAnchor | null,
+    work?: (place: Place, body: BodyMesh, anchor: PlaceAnchor | undefined, refresh: boolean) => Generator<void, PlaceWorkResult | null>): void {
     const start = performance.now();
-    this.metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: this.layout.enters, exits: this.layout.exits, losChecks: 0, losDeferred: 0, handoffs: 0 };
+    this.metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: this.layout.enters, exits: this.layout.exits, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
     const candidates: Projection[] = [];
     const invalidated = new Set<string>();
     const considered = new Set<string>();
@@ -78,6 +104,17 @@ export class PlaceNames {
       const body = meshes.get(name);
       if (!body?.visible) continue;
       const eye = camera.position.clone().sub(body.position).applyQuaternion(body.mesh.quaternion.clone().invert());
+      const view = this.views.get(body);
+      if (!view) this.views.set(body, { eye: eye.clone(), jumpedAt: -Infinity });
+      else {
+        if (eye.distanceTo(view.eye) > PLACE_VIEW_JUMP * view.eye.length()) {
+          // Work started from the view just left can only produce obsolete
+          // results; start again from this one.
+          view.jumpedAt = start;
+          for (const [id, pending] of this.pending) if (pending.body === body && pending.takenAt < start) { pending.steps.return(null); this.pending.delete(id); }
+        }
+        view.eye.copy(eye);
+      }
       const lat = Math.atan2(eye.y, Math.hypot(eye.x, eye.z)) * 180 / Math.PI;
       const lon = Math.atan2(-eye.z, eye.x) * 180 / Math.PI;
       // A camera can be below the reference ellipsoid in a terrain basin.
@@ -148,22 +185,53 @@ export class PlaceNames {
     for (const id of this.layout.states.keys()) if (!candidates.some(p => p.id === id)) invalidated.add(id);
     this.metrics.candidates = projected.length;
     const budget = new AnnotationBudget(2);
+    // Results whose line of sight was taken from a view the user has left.
+    const obsolete = new Set<string>();
     // Oldest result first guarantees refresh progress during continuous motion.
     const scheduled = [...projected].sort((a,b) => Number(!!b.selected) - Number(!!a.selected)
       || Number(!!this.layout.states.get(b.id)?.accepted) - Number(!!this.layout.states.get(a.id)?.accepted)
+      || (this.advancedAt.get(a.id) ?? -Infinity) - (this.advancedAt.get(b.id) ?? -Infinity)
       || (this.visibility.get(a.id)?.at ?? -Infinity) - (this.visibility.get(b.id)?.at ?? -Infinity) || b.priority - a.priority);
     for (const p of scheduled) {
       const body = meshes.get(p.place.layer.body)!;
       const los = this.visibility.get(p.id);
       const tolerance = Math.max(1e-10, camera.position.distanceTo(p.world) * .002);
-      const due = !los || start - los.at >= 200 || los.eye.distanceTo(camera.position) > tolerance || los.point.distanceTo(p.world) > tolerance * .1;
+      const due = !los || los.body !== body || los.revision !== body.terrainRevision || start - los.at >= 200 || los.eye.distanceTo(camera.position) > tolerance || los.point.distanceTo(p.world) > tolerance * .1;
       if (due) {
-        const result = budget.run(() => {
-          let anchor = placeAnchor(p.place, body);
-          if (anchor && renderedAnchor && anchor.source !== 'source-height') anchor = renderedAnchor(p.place, body, anchor) ?? anchor;
+        let result: { value: Visibility | null } | undefined;
+        if (work) {
+          let pending = this.pending.get(p.id);
+          if (pending && pending.body !== body) { pending.steps.return(null); this.pending.delete(p.id); pending = undefined; }
+          if (!pending) {
+            const eye = camera.position.clone(), revision = body.terrainRevision;
+            const refresh = !los || los.body !== body || los.revision !== revision || start - los.anchoredAt >= 200;
+            const query = work(p.place, body, los?.body === body ? los.anchor : undefined, refresh);
+            const steps = (function* (): Generator<void, Visibility | null> {
+              const value = yield* query;
+              if (!value) return null;
+              const point = value.point ?? value.anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+              return { ...value, point, eye: value.eye ?? eye, at: performance.now(), takenAt: start, anchoredAt: refresh || value.anchor !== los?.anchor ? performance.now() : los!.anchoredAt, revision, body };
+            })();
+            pending = { body, takenAt: start, steps };
+            this.pending.set(p.id, pending);
+          }
+          // Advance small chunks under one shared deadline, including cold queries.
+          let step = budget.run(() => pending!.steps.next());
+          let chunks = 0;
+          const turnLimit = this.layout.states.get(p.id)?.accepted ? 64 : 16;
+          while (step) {
+            this.advancedAt.set(p.id, start);
+            if (step.value.done) { result = { value: step.value.value }; this.pending.delete(p.id); break; }
+            if (++chunks >= turnLimit) break;
+            step = budget.run(() => pending!.steps.next());
+          }
+        } else result = budget.run(() => {
+          const refreshAnchor = !los || los.body !== body || los.revision !== body.terrainRevision || start - los.anchoredAt >= 200;
+          let anchor = refreshAnchor ? placeAnchor(p.place, body, 'resident') : los.anchor;
+          if (refreshAnchor && anchor && renderedAnchor && anchor.source !== 'source-height') anchor = renderedAnchor(p.place, body, anchor) ?? anchor;
           if (!anchor) return null;
           const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
-          return { anchor, eye: camera.position.clone(), point: world, hidden: occluded(world), at: start };
+          return { anchor, eye: camera.position.clone(), point: world, hidden: occluded(world), at: start, takenAt: start, anchoredAt: refreshAnchor ? start : los!.anchoredAt, revision: body.terrainRevision, body };
         });
         if (result) {
           if (result.value) this.visibility.set(p.id, result.value);
@@ -175,6 +243,11 @@ export class PlaceNames {
       if (!checked) continue;
       p.source = checked.anchor.source;
       p.world.copy(checked.anchor.offsetKm).multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+      // The surface anchor is body-fixed and survives any view change, but
+      // `hidden` holds only for the view the query started from. Judge it by
+      // that frame, never by when it finished: a result taken before the
+      // body's last jump or seek is obsolete.
+      if (checked.takenAt < (this.views.get(body)?.jumpedAt ?? -Infinity)) obsolete.add(p.id);
       // Refinement can move a point. Cheap projection still runs every frame,
       // using the last completed surface anchor if expensive work is deferred.
       const screen = p.world.clone().project(camera);
@@ -187,16 +260,43 @@ export class PlaceNames {
       p.eligibility = p.selected ? 10 : extent * scale * focalPixels / Math.max(1e-12, depth) / p.place.label.minPixels;
       if (p.box.x0 < 8 || p.box.x1 > width - 8 || p.box.y0 < 8 || p.box.y1 > height - 8) p.eligibility = 0;
     }
-    for (const p of projected) if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
-    const visible = projected.filter(p => !invalidated.has(p.id) && this.visibility.get(p.id)?.hidden === false);
+    // An obsolete result says nothing about the current view, so it admits no
+    // name: a cold one waits for a query from the new view. A name already on
+    // screen holds its place until that query answers (incumbents are queried
+    // first), so a jump that still sees it does not make it flash out and back.
+    const unproven = (id: string) => obsolete.has(id) && !this.layout.states.has(id);
+    for (const p of projected) {
+      if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
+    }
     // Area-aware spacing: sparse at a whole globe, progressively more at a
     // regional/surface view. This is a layout clearance, not a source footprint.
-    const layoutCandidates = visible.map(p => {
+    const clearance = (p: Projection) => {
       const body = meshes.get(p.place.layer.body)!;
       const disk = body.displayRadius * scale * focalPixels / Math.max(1e-12, camera.position.distanceTo(body.position));
       const spacing = p.selected ? 6 : Math.max(12, Math.min(100, 45000 / Math.max(200, disk)));
       const gap = Math.max(12, spacing * .25);
-      const entryBox = { x0:p.box.x0-spacing-gap, x1:p.box.x1+spacing+gap, y0:p.box.y0-spacing*.45-gap, y1:p.box.y1+spacing*.45+gap };
+      return { spacing, entryBox: { x0:p.box.x0-spacing-gap, x1:p.box.x1+spacing+gap, y0:p.box.y0-spacing*.45-gap, y1:p.box.y1+spacing*.45+gap } };
+    };
+    // Cooperative completion order must not let a cheap low-priority query
+    // claim incumbency before a higher-priority cold candidate has answered.
+    // A waiting candidate holds back only lower-priority candidates whose
+    // entry footprint overlaps its own (a plausible layout conflict), and only
+    // for PLACE_ADMISSION_HOLD_MS; unrelated labels enter as soon as their own
+    // query completes. Existing labels remain eligible throughout.
+    const holding: ScreenRect[] = [];
+    const admitted = new Set<string>();
+    for (const p of projected) {
+      const waiting = (!this.visibility.has(p.id) || unproven(p.id)) && !invalidated.has(p.id);
+      if (!waiting) this.waitingSince.delete(p.id);
+      else if (!this.waitingSince.has(p.id)) this.waitingSince.set(p.id, start);
+      const { entryBox } = clearance(p);
+      if (!work || this.layout.states.get(p.id)?.accepted || !holding.some(box => rectsOverlap(box, entryBox))) admitted.add(p.id);
+      if (work && waiting && start - this.waitingSince.get(p.id)! < PLACE_ADMISSION_HOLD_MS) holding.push(entryBox);
+    }
+    const visible = projected.filter(p => admitted.has(p.id) && !invalidated.has(p.id) && !unproven(p.id)
+      && this.visibility.get(p.id)?.hidden === false);
+    const layoutCandidates = visible.map(p => {
+      const { spacing, entryBox } = clearance(p);
       // Entry clearance applies to viewport edges as well as neighboring names.
       // A collision loser near an edge must not briefly reclaim a departing
       // neighbor's slot just before its own text leaves the viewport. Incumbents
@@ -234,7 +334,12 @@ export class PlaceNames {
     // Keep offscreen samples in the current region: deleting them on a
     // frustum exit would admit their provisional reference points again next
     // frame and repeatedly raycast them. Bound the warm cache independently.
+    for (const id of this.advancedAt.keys()) if (!considered.has(id)) this.advancedAt.delete(id);
+    for (const id of this.waitingSince.keys()) if (!considered.has(id)) this.waitingSince.delete(id);
+    const live = new Set(meshes.values());
+    for (const body of this.views.keys()) if (!live.has(body)) this.views.delete(body);
     for (const id of this.visibility.keys()) if (!considered.has(id)) this.visibility.delete(id);
+    for (const [id, pending] of this.pending) if (!considered.has(id)) { pending.steps.return(null); this.pending.delete(id); }
     if (this.visibility.size > 1024) {
       const cold = [...this.visibility].filter(([id]) => !projectedIds.has(id)).sort((a,b) => a[1].at-b[1].at);
       for (const [id] of cold) { if (this.visibility.size <= 1024) break; this.visibility.delete(id); }
@@ -244,5 +349,5 @@ export class PlaceNames {
     this.metrics.enters = this.layout.enters; this.metrics.exits = this.layout.exits;
     this.metrics.cpuMs = performance.now() - start;
   }
-  dispose(): void { this.unsubscribe(); for (const label of this.labels.values()) label.remove(); this.labels.clear(); this.layout.clear(); }
+  dispose(): void { for (const pending of this.pending.values()) pending.steps.return(null); this.pending.clear(); this.unsubscribe(); for (const label of this.labels.values()) label.remove(); this.labels.clear(); this.layout.clear(); }
 }

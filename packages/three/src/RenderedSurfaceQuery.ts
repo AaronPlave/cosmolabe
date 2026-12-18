@@ -25,6 +25,42 @@ export function surfaceNormalWorld(hit: THREE.Intersection): THREE.Vector3 | nul
   return hit.face.normal.clone().applyMatrix3(_normalMatrix.getNormalMatrix(hit.object.matrixWorld)).normalize();
 }
 
+/** Whether `object` is drawn: every ancestor is visible (imagery draw
+ * sources excepted, as for picking) and, given `root`, the chain actually
+ * reaches it. Tile renderers hide a tile by removing its scene from the tile
+ * group, so a detached mesh keeps `visible === true` but is not drawn. */
+export function renderedSurfaceIsDrawn(object: THREE.Object3D, root?: THREE.Object3D): boolean {
+  let reached = !root;
+  for (let o: THREE.Object3D | null = object; o; o = o.parent) {
+    if (!o.visible && !isDrawnCubeImagerySource(o)) return false;
+    if (o === root) reached = true;
+  }
+  return reached;
+}
+
+/** Broad phase: whether the ray can reach the body's true-scale surface, with
+ * room for relief above the datum (Olympus Mons is ~22 km) and overlay
+ * offsets. The globe mesh may be enlarged to a minimum on-screen size, so it
+ * is never subject to this test. */
+export function renderedSurfaceReachable(ray: THREE.Ray, bm: BodyMesh, scaleFactor: number): boolean {
+  const radiusKm = bm.displayRadius * 1.01 + 30;
+  return ray.intersectsSphere(new THREE.Sphere(bm.getWorldPosition(new THREE.Vector3()), radiusKm * scaleFactor));
+}
+
+/** The objects whose drawn triangles are authoritative surface for a body:
+ * its globe (never a DSK body's display placeholder: a missing measured
+ * shape cannot certify or occlude a surface point), its DSK meshes, and its
+ * terrain tiles where the ray can reach them. */
+export function authoritativeSurfaceTargets(bm: BodyMesh, reachable: boolean): THREE.Object3D[] {
+  if (!bm.visible) return [];
+  const targets: THREE.Object3D[] = [];
+  if (bm.mesh.visible && bm.body.geometryType !== 'Dsk') targets.push(bm.mesh);
+  targets.push(...bm.getDskMeshes());
+  const tg = bm.terrainTileGroup;
+  if (tg && tg.visible && reachable) targets.push(tg);
+  return targets;
+}
+
 /** Visible authoritative geometry only. CPU grids and visual-only site reconstructions
  * do not certify attachment. Hidden cache entries are excluded; imagery draw sources
  * retain the same exception as picking. Annotation callers may include visual-only
@@ -33,18 +69,11 @@ export function surfaceNormalWorld(hit: THREE.Intersection): THREE.Vector3 | nul
 export function castRenderedSurfaces(raycaster: THREE.Raycaster, bodies: readonly BodyMesh[], scaleFactor: number, options: { visualBlockers?: boolean } = {}): SurfaceRayHit | null {
     // Broad phase. Terrain tiles and surface overlays can be hundreds of
     // meshes, and this runs at hover rate while probing; a body whose
-    // true-scale surface the ray cannot reach skips them all. The globe mesh
-    // is one object (and may be enlarged to a minimum on-screen size), so it
-    // is always left to the raycaster's own bounding test.
+    // true-scale surface the ray cannot reach skips them all.
     const reachable = new Set<BodyMesh>();
-    const center = new THREE.Vector3();
-    const reach = new THREE.Sphere();
     for (const bm of bodies) {
       if (!bm.visible || (!bm.terrainTileGroup && bm.getSurfaceOverlays().length === 0)) continue;
-      bm.getWorldPosition(center);
-      // Room for relief above the datum (Olympus Mons is ~22 km) and overlay offsets.
-      const radiusKm = bm.displayRadius * 1.01 + 30;
-      if (raycaster.ray.intersectsSphere(reach.set(center, radiusKm * scaleFactor))) reachable.add(bm);
+      if (renderedSurfaceReachable(raycaster.ray, bm, scaleFactor)) reachable.add(bm);
     }
 
     // Main scene: globe spheres, authoritative DSKs and terrain tiles. The raycaster
@@ -52,21 +81,12 @@ export function castRenderedSurfaces(raycaster: THREE.Raycaster, bodies: readonl
     const mainTargets: THREE.Object3D[] = [];
     const visualOwners = new Map<THREE.Object3D, BodyMesh>();
     for (const bm of bodies) {
-      if (!bm.visible) continue;
-      // A DSK's distant dot is an entity target only. A missing measured
-      // shape cannot certify a surface point on the display placeholder.
-      if (bm.mesh.visible && bm.body.geometryType !== 'Dsk') mainTargets.push(bm.mesh);
-      mainTargets.push(...bm.getDskMeshes());
-      const tg = bm.terrainTileGroup;
-      if (tg && tg.visible && reachable.has(bm)) mainTargets.push(tg);
-      if (options.visualBlockers && reachable.has(bm)) for (const overlay of bm.getSurfaceOverlays()) {
+      mainTargets.push(...authoritativeSurfaceTargets(bm, reachable.has(bm)));
+      if (options.visualBlockers && bm.visible && reachable.has(bm)) for (const overlay of bm.getSurfaceOverlays()) {
         if (overlay.group.visible) { mainTargets.push(overlay.group); visualOwners.set(overlay.group, bm); }
       }
     }
-    const visible = (hit: THREE.Intersection) => {
-      for (let object: THREE.Object3D | null = hit.object; object; object = object.parent) if (!object.visible && !isDrawnCubeImagerySource(object)) return false;
-      return true;
-    };
+    const visible = (hit: THREE.Intersection) => renderedSurfaceIsDrawn(hit.object);
     // Three raycasts cached hidden meshes too. A point pick must follow the
     // currently visible LOD rather than a nearer, inactive cached tile.
     const mainHits = raycaster.intersectObjects(mainTargets, true).filter(visible);
