@@ -205,6 +205,27 @@ describe('optional geographic name annotations', () => {
     while (now < 300) frame();
     expect(f.elements.map(e => (e as unknown as { textContent: string }).textContent)).toEqual(['Colliding']);
   });
+  it('does not admit a label from a line-of-sight query that a camera jump made obsolete', () => {
+    const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const camera = f.camera;
+    // A ridge hides the label from any eye east of x = 1; the label stays on
+    // the front hemisphere throughout.
+    const work = function* () {
+      const eye = camera.position.clone();
+      for (let i = 0; i < 24; i++) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: eye.x > 1, eye };
+    };
+    const frame = () => { f.names.update(camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 16; };
+    const view = (x: number, z: number) => { camera.position.set(x, 0, z); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); };
+    frame(); // A cold query starts from a view that sees the label...
+    view(2, 3.5); // ...and the camera jumps behind the ridge before it finishes.
+    for (let i = 0; i < 6; i++) { frame(); expect(f.elements).toHaveLength(0); }
+    // A query from a view that does see the label admits it.
+    view(.5, 3.9);
+    for (let i = 0; i < 30 && !f.names.metrics.drawn; i++) frame();
+    expect(f.names.metrics.drawn).toBe(1);
+  });
   it('cancels unfinished work when the body mesh is replaced', () => {
     const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
     let cancelled = 0;

@@ -14,6 +14,12 @@ export function placeLabelBox(x: number, y: number, textWidth: number, fontSize 
 /** Longest a higher-priority label still waiting on its first surface query
  * may keep a conflicting lower-priority label from entering. */
 export const PLACE_ADMISSION_HOLD_MS = 250;
+/** Largest camera or label displacement, as a fraction of the camera's
+ * distance to the label, across which a completed line-of-sight result still
+ * describes the view. Ordinary motion stays inside it and keeps the last good
+ * result while a refresh runs; a jump or time seek leaves it, and the result
+ * is obsolete until a query from the new view completes. */
+export const PLACE_LOS_CONTINUITY = 0.02;
 const rectsOverlap = (a: ScreenRect, b: ScreenRect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 interface Projection extends LabelCandidate {
@@ -160,6 +166,8 @@ export class PlaceNames {
     for (const id of this.layout.states.keys()) if (!candidates.some(p => p.id === id)) invalidated.add(id);
     this.metrics.candidates = projected.length;
     const budget = new AnnotationBudget(2);
+    // Results whose line of sight was taken from a view the user has left.
+    const obsolete = new Set<string>();
     // Oldest result first guarantees refresh progress during continuous motion.
     const scheduled = [...projected].sort((a,b) => Number(!!b.selected) - Number(!!a.selected)
       || Number(!!this.layout.states.get(b.id)?.accepted) - Number(!!this.layout.states.get(a.id)?.accepted)
@@ -216,6 +224,12 @@ export class PlaceNames {
       if (!checked) continue;
       p.source = checked.anchor.source;
       p.world.copy(checked.anchor.offsetKm).multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+      // The surface anchor is body-fixed and survives any view change, but
+      // `hidden` holds only for the eye and point the query actually used. A
+      // cold query can span a camera jump or seek; when it finishes, judge it
+      // by how far that view is from the current one, never by when it ended.
+      const reach = camera.position.distanceTo(p.world) * PLACE_LOS_CONTINUITY;
+      if (checked.eye.distanceTo(camera.position) > reach || checked.point.distanceTo(p.world) > reach) obsolete.add(p.id);
       // Refinement can move a point. Cheap projection still runs every frame,
       // using the last completed surface anchor if expensive work is deferred.
       const screen = p.world.clone().project(camera);
@@ -228,7 +242,7 @@ export class PlaceNames {
       p.eligibility = p.selected ? 10 : extent * scale * focalPixels / Math.max(1e-12, depth) / p.place.label.minPixels;
       if (p.box.x0 < 8 || p.box.x1 > width - 8 || p.box.y0 < 8 || p.box.y1 > height - 8) p.eligibility = 0;
     }
-    for (const p of projected) if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
+    for (const p of projected) if (!obsolete.has(p.id) && this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
     // Area-aware spacing: sparse at a whole globe, progressively more at a
     // regional/surface view. This is a layout clearance, not a source footprint.
     const clearance = (p: Projection) => {
@@ -247,14 +261,15 @@ export class PlaceNames {
     const holding: ScreenRect[] = [];
     const admitted = new Set<string>();
     for (const p of projected) {
-      const waiting = !this.visibility.has(p.id) && !invalidated.has(p.id);
+      const waiting = (!this.visibility.has(p.id) || obsolete.has(p.id)) && !invalidated.has(p.id);
       if (!waiting) this.waitingSince.delete(p.id);
       else if (!this.waitingSince.has(p.id)) this.waitingSince.set(p.id, start);
       const { entryBox } = clearance(p);
       if (!work || this.layout.states.get(p.id)?.accepted || !holding.some(box => rectsOverlap(box, entryBox))) admitted.add(p.id);
       if (work && waiting && start - this.waitingSince.get(p.id)! < PLACE_ADMISSION_HOLD_MS) holding.push(entryBox);
     }
-    const visible = projected.filter(p => admitted.has(p.id) && !invalidated.has(p.id) && this.visibility.get(p.id)?.hidden === false);
+    const visible = projected.filter(p => admitted.has(p.id) && !invalidated.has(p.id) && !obsolete.has(p.id)
+      && this.visibility.get(p.id)?.hidden === false);
     const layoutCandidates = visible.map(p => {
       const { spacing, entryBox } = clearance(p);
       // Entry clearance applies to viewport edges as well as neighboring names.
