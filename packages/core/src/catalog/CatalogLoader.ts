@@ -316,6 +316,8 @@ export interface RotationModelSpec {
   fallbackFrame?: string;
   /** Inclusive CK coverage, using catalog epochs. */
   coverage?: { start: string | number; end: string | number }[];
+  /** Spice rotation: the CK structure whose `ckcov` windows govern this attitude (#43). */
+  ckId?: number;
   /** For Nadir type: SPICE target name (e.g. "LRO", "-85") */
   target?: string;
   /** For Nadir type: SPICE center body name (e.g. "MOON") */
@@ -1541,12 +1543,16 @@ export class CatalogLoader {
           }
           return { start: a, end: b };
         });
+        if (spec.ckId !== undefined && !Number.isInteger(spec.ckId)) {
+          throw new Error(`Invalid ckId for "${item.name}": ${String(spec.ckId)} is not a CK structure id`);
+        }
         return new SpiceRotation(
           this.spice,
           spec.bodyFrame ?? bodyFixedFrameName(item.name),
           this.spiceFrame(spec.inertialFrame ?? frameName(item.trajectoryFrame), item.center),
           spec.fallbackFrame,
           coverage,
+          { ckId: spec.ckId },
         );
       }
 

@@ -263,6 +263,17 @@ export interface ScriptAvailability {
   readonly message?: string;
   readonly sourceId?: string;
   readonly classification?: string;
+  /**
+   * On an unavailable answer, the loaded kernels around the epoch, each with
+   * its windows and how it bears on the epoch. Candidates only: the segment
+   * SPICE would evaluate is not determined. Present only where SPICE names the
+   * files (a CK rotation that declares its `ckId`, a SPICE trajectory).
+   */
+  readonly kernels?: readonly {
+    readonly kernel: string;
+    readonly coverage: readonly { readonly start: number; readonly end: number }[];
+    readonly relation: 'covers-epoch' | 'last-before' | 'next-after';
+  }[];
 }
 
 /** An object's state as an external system states it; see `getObjectState`. */
