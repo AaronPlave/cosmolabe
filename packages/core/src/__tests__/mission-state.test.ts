@@ -542,3 +542,245 @@ describe('request orchestration', () => {
     }
   });
 });
+
+describe('fallback sources', () => {
+  /** Observed sc1 with a live feed, and a predicted source answering any window from a slightly different orbit. */
+  function observedOverPredicted(validity: CoverageInterval = { start: -86400, end: 86400 }) {
+    const m = new MissionStateManager();
+    const u = scene(m, { trajectory: { type: 'MissionState', source: 'sc1', fallback: ['sc1-predicted'] } });
+    let sink!: MissionStateSink;
+    m.addSource({ id: 'sc1', position: J2000_POS, staleAfterMs: 1000, subscribe: (s) => { sink = s; return () => {}; } });
+    const offset = (t: number) => { const s = orbit(t); return { ...s, position: s.position.map((x) => x + 0.5) }; };
+    m.addSource({
+      id: 'sc1-predicted', position: J2000_POS,
+      coverage: { position: validity },
+      request: async (_c, w) => adapter.supply(positionBatch(Math.ceil(w.start / 60) * 60, w.end, 60, offset), prov('planned')),
+    });
+    return { m, u, sink: () => sink };
+  }
+
+  it('answers each epoch from the first source that has state, and says which', async () => {
+    const { m, u, sink } = observedOverPredicted();
+    sink().setConnection('live');
+    sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+    // Observed again after a two-minute outage.
+    sink().push('position', adapter.supply(positionBatch(780, 1200), prov()));
+    m.focus(700);
+    await flush();
+    const at = (et: number) => u.stateAvailability('SC-1', et).position;
+    expect(at(300)).toMatchObject({ available: true, sourceId: 'sc1', classification: 'authoritative' });
+    expect(at(700)).toMatchObject({ available: true, sourceId: 'sc1-predicted', classification: 'planned' });
+    expect(at(900)).toMatchObject({ available: true, sourceId: 'sc1' });
+    expect(u.getBody('SC-1')!.stateAt(300).position[0]).toBeCloseTo(orbit(300).position[0], 2);
+    // The outage reads the predicted orbit, not an extrapolation of the observed one.
+    expect(u.getBody('SC-1')!.stateAt(720).position[0]).toBeCloseTo(orbit(720).position[0] + 0.5, 2);
+    // Each source keeps its own account of the outage.
+    expect(m.availability('sc1', 'position', 700).available).toBe(false);
+  });
+
+  it('does not extend past the predicted validity, and reports the primary source\'s reason there', async () => {
+    const { m, u } = observedOverPredicted({ start: 0, end: 3600 });
+    m.focus(4000);
+    await flush();
+    expect(u.stateAvailability('SC-1', 4000).position).toMatchObject({ available: false, sourceId: 'sc1' });
+    expect(isNaN(u.getBody('SC-1')!.stateAt(4000).position[0])).toBe(true);
+    m.focus(3000);
+    await flush();
+    expect(u.stateAvailability('SC-1', 3000).position).toMatchObject({ available: true, sourceId: 'sc1-predicted' });
+  });
+
+  it('rejects a fallback in another frame instead of mixing frames', () => {
+    const m = new MissionStateManager();
+    const u = scene(m, { trajectory: { type: 'MissionState', source: 'sc1', fallback: 'sc1-predicted' } });
+    m.addSource({ id: 'sc1', position: J2000_POS });
+    m.addSource({ id: 'sc1-predicted', position: { ...J2000_POS, frame: 'ECLIPJ2000' } });
+    expect(m.availability('sc1-predicted', 'position', 0)).toMatchObject({ reason: 'error', message: expect.stringMatching(/must share its frame/) });
+    expect(u.stateAvailability('SC-1', 0).position.available).toBe(false);
+  });
+
+  it('survives replacing either source', async () => {
+    const { m, u, sink } = observedOverPredicted();
+    sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+    m.replaceSource({ id: 'sc1', position: J2000_POS });
+    m.focus(300);
+    await flush();
+    expect(u.stateAvailability('SC-1', 300).position.sourceId).toBe('sc1-predicted');
+  });
+  describe('one frame per trajectory, whatever the registration order', () => {
+    const ECLIP_POS: PositionConvention = { ...J2000_POS, frame: 'ECLIPJ2000' };
+    const twoSources = () => {
+      const m = new MissionStateManager();
+      const u = scene(m, { trajectory: { type: 'MissionState', source: 'sc1', fallback: ['sc1-predicted'] } });
+      return { m, u, trajectory: () => u.getBody('SC-1')!.trajectory };
+    };
+    const error = (m: MissionStateManager, id: string) => m.status(id)?.position?.error;
+
+    it('checks a fallback registered first against the primary once it arrives', () => {
+      const { m, trajectory } = twoSources();
+      m.addSource({ id: 'sc1-predicted', position: ECLIP_POS });
+      // Alone, the fallback sets the frame.
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+      expect(trajectory().frame).toBe('ECLIPJ2000');
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      expect(error(m, 'sc1')).toBeUndefined();
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      expect(trajectory().frame).toBe('J2000');
+    });
+
+    it('revalidates the fallback when the primary is replaced in another frame, and recovers', () => {
+      const { m, trajectory } = twoSources();
+      const changes: string[] = [];
+      m.onChange((c) => changes.push(c.sourceId));
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      m.addSource({ id: 'sc1-predicted', position: J2000_POS });
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+      m.replaceSource({ id: 'sc1', position: ECLIP_POS });
+      expect(trajectory().frame).toBe('ECLIPJ2000');
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      expect(changes).toContain('sc1-predicted');
+      m.replaceSource({ id: 'sc1', position: J2000_POS });
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+    });
+
+    it('lets a fallback set the frame once the primary is removed, and rechecks it when the primary returns', async () => {
+      const { m, u, trajectory } = twoSources();
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      m.addSource({
+        id: 'sc1-predicted', position: ECLIP_POS,
+        request: async (_c, w) => adapter.supply(positionBatch(Math.ceil(w.start / 60) * 60, w.end), prov('planned')),
+      });
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      m.removeSource('sc1');
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+      expect(trajectory().frame).toBe('ECLIPJ2000');
+      m.focus(300);
+      await flush();
+      expect(u.stateAvailability('SC-1', 300).position).toMatchObject({ available: true, sourceId: 'sc1-predicted' });
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      expect(trajectory().frame).toBe('J2000');
+      // Never read in the primary's frame: no state at all rather than a reinterpreted one.
+      expect(u.stateAvailability('SC-1', 300).position.available).toBe(false);
+    });
+  });
+
+  describe('position reads on dense telemetry', () => {
+    /** Half a day of 1 s telemetry with a gap every hour: 36 012 samples in 12 runs, within the default buffer. */
+    function denseObserved(withFallback: boolean) {
+      const { m, u, sink } = withFallback ? observedOverPredicted() : (() => {
+        const m = new MissionStateManager();
+        const u = scene(m, { trajectory: { type: 'MissionState', source: 'sc1' } });
+        let sink!: MissionStateSink;
+        m.addSource({ id: 'sc1', position: J2000_POS, subscribe: (s) => { sink = s; return () => {}; } });
+        return { m, u, sink: () => sink };
+      })();
+      sink().setConnection('live');
+      for (let h = 0; h < 12; h++) sink().push('position', adapter.supply(positionBatch(h * 3600, h * 3600 + 3000, 1), prov()));
+      return { m, u, sink };
+    }
+
+    it.each([false, true])('reads state without asking for coverage (fallback: %s)', async (withFallback) => {
+      const { m, u } = denseObserved(withFallback);
+      m.focus(24_900);
+      await flush();
+      const availability = vi.spyOn(m, 'availability');
+      const body = u.getBody('SC-1')!;
+      for (let et = 0; et < 43_200; et += 3) body.stateAt(et);
+      expect(availability).not.toHaveBeenCalled();
+      expect(body.stateAt(1800).position[0]).toBeCloseTo(orbit(1800).position[0], 6);
+      if (withFallback) expect(body.stateAt(24_900).position[0]).toBeCloseTo(orbit(24_900).position[0] + 0.5, 2);
+    });
+
+    it('finds runs once per change to the samples, not once per query', () => {
+      const { m, sink } = denseObserved(false);
+      const runs = m.evaluable('sc1', 'position');
+      expect(runs).toHaveLength(12);
+      expect(m.evaluable('sc1', 'position')).toBe(runs);
+      expect(m.availability('sc1', 'position', 23_000).coverage).toEqual([{ start: 21_600, end: 24_600 }]);
+      sink().push('position', adapter.supply(positionBatch(3000, 3600, 1), prov()));
+      const after = m.evaluable('sc1', 'position');
+      expect(after).not.toBe(runs);
+      expect(after).toHaveLength(11);
+      expect(after[0]).toEqual({ start: 0, end: 6600 });
+    });
+
+    it('answers availability across half a day of samples quickly', () => {
+      const { m } = denseObserved(false);
+      const t0 = performance.now();
+      for (let et = 0; et < 43_200; et += 2) m.availability('sc1', 'position', et);
+      // A walk along each run would take seconds here; a search over cached runs takes milliseconds.
+      expect(performance.now() - t0).toBeLessThan(1000);
+    });
+  });
+
+  describe('runs that one source answers alone', () => {
+    it('reports a prediction\'s run only between the observed runs either side of an outage', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      sink().push('position', adapter.supply(positionBatch(780, 1200), prov()));
+      m.focus(700);
+      await flush();
+      const coverage = (et: number) => u.stateAvailability('SC-1', et).position.coverage;
+      expect(coverage(300)).toEqual([{ start: 0, end: 600 }]);
+      // The prediction holds everything, but answers only the outage, and not
+      // the observed epochs that bound it.
+      const [outage] = coverage(700)!;
+      expect(outage.start).toBeGreaterThan(600);
+      expect(outage.start).toBeCloseTo(600, 9);
+      expect(outage.end).toBeLessThan(780);
+      expect(outage.end).toBeCloseTo(780, 9);
+      expect(coverage(900)).toEqual([{ start: 780, end: 1200 }]);
+    });
+
+    it('gives the observed source the exact epochs where it hands off', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      sink().push('position', adapter.supply(positionBatch(780, 1200), prov()));
+      m.focus(700);
+      await flush();
+      const at = (et: number) => u.stateAvailability('SC-1', et).position;
+      for (const et of [600, 780]) {
+        expect(at(et)).toMatchObject({ available: true, sourceId: 'sc1' });
+        // The position read there agrees: observed, not the prediction 0.5 km off.
+        expect(u.getBody('SC-1')!.stateAt(et).position[0]).toBeCloseTo(orbit(et).position[0], 6);
+      }
+      expect(at(700).sourceId).toBe('sc1-predicted');
+    });
+
+    it('splits a prediction around an isolated observed sample, sharing no epoch with it', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      sink().push('position', adapter.supply(positionBatch(900, 900), prov()));
+      m.focus(900);
+      await flush();
+      const at = (et: number) => u.stateAvailability('SC-1', et).position;
+      expect(at(900)).toMatchObject({ available: true, sourceId: 'sc1', coverage: [{ start: 900, end: 900 }] });
+      const [before] = at(800).coverage!, [after] = at(1000).coverage!;
+      expect(at(800).sourceId).toBe('sc1-predicted');
+      expect(before.end).toBeLessThan(900);
+      expect(after.start).toBeGreaterThan(900);
+      expect(before.start).toBeGreaterThan(600);
+      expect(u.getBody('SC-1')!.stateAt(900).position[0]).toBeCloseTo(orbit(900).position[0], 6);
+    });
+
+    it('splits a prediction\'s run when observed state is backfilled inside it', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      m.focus(1500);
+      await flush();
+      const coverage = (et: number) => u.stateAvailability('SC-1', et).position.coverage![0];
+      const near = (x: number, edge: number, side: 1 | -1) => { expect(Math.sign(x - edge)).toBe(side); expect(x).toBeCloseTo(edge, 9); };
+      near(coverage(1000).start, 600, 1);
+      expect(coverage(1000).end).toBeGreaterThan(1500);
+      sink().push('position', adapter.supply(positionBatch(900, 1080), prov()));
+      near(coverage(700).start, 600, 1);
+      near(coverage(700).end, 900, -1);
+      expect(u.stateAvailability('SC-1', 1000).position.sourceId).toBe('sc1');
+      near(coverage(1200).start, 1080, 1);
+    });
+  });
+});

@@ -257,6 +257,8 @@ class Channel {
   declared?: CoverageInterval;
   /** Rejected against the bound catalog (frame, centre). */
   error?: string;
+  /** Evaluable runs, computed once per change to the samples or segments (see `evaluableRuns`). */
+  runs?: CoverageInterval[];
   constructor(readonly kind: MissionStateChannel, readonly convention: PositionConvention | AttitudeConvention) {}
 
   abortAll(): void {
@@ -272,6 +274,16 @@ class SourceEntry {
   unsubscribe?: () => void;
   invalidateTimer?: ReturnType<typeof setTimeout>;
   constructor(readonly source: MissionStateSource, readonly generation: number) {}
+}
+
+function fallbackIdsOf(spec: unknown, what: string): string[] {
+  const fallback = (spec as { fallback?: unknown }).fallback;
+  if (fallback === undefined) return [];
+  const ids = typeof fallback === 'string' ? [fallback] : fallback;
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && id.trim())) {
+    throw new Error(`${what} MissionState "fallback" must be a source id or a list of them`);
+  }
+  return ids;
 }
 
 function sourceIdOf(spec: unknown, what: string): string {
@@ -302,9 +314,15 @@ export class MissionStateManager {
     this.invalidateDelayMs = options.invalidateDelayMs ?? 200;
   }
 
-  /** `UniverseOptions.trajectoryFactories` entry: `{ "type": "MissionState", "source": id }`. */
+  /**
+   * `UniverseOptions.trajectoryFactories` entry: `{ "type": "MissionState", "source": id }`,
+   * optionally with `"fallback": [id, …]`: sources evaluated, in order, only
+   * where the ones before them have no state (e.g. a predicted ephemeris
+   * beneath observed telemetry). Each stays its own source, so availability
+   * names which one answered and its classification.
+   */
   readonly trajectoryFactories: Record<string, TrajectoryFactory> = {
-    MissionState: ({ spec, item }) => new MissionStateTrajectory(this, sourceIdOf(spec, `${item.name} trajectory`)),
+    MissionState: ({ spec, item }) => new MissionStateTrajectory(this, sourceIdOf(spec, `${item.name} trajectory`), fallbackIdsOf(spec, `${item.name} trajectory`)),
   };
   readonly rotationFactories: Record<string, RotationFactory> = {
     MissionState: ({ spec, item }) => new MissionStateRotation(this, sourceIdOf(spec, `${item.name} rotation`)),
@@ -332,6 +350,7 @@ export class MissionStateManager {
     if (!entry) return false;
     this.release(entry);
     this.entries.delete(id);
+    this.revalidatePeers(id);
     this.invalidateBodies(id);
     this.emit({ sourceId: id });
     return true;
@@ -343,7 +362,7 @@ export class MissionStateManager {
     const entry = this.entries.get(id);
     if (!entry) return undefined;
     const channel = (ch?: Channel): ChannelCoverage | undefined => ch && {
-      declared: ch.declared, loaded: [...ch.loaded], evaluable: evaluableRuns(ch), samples: ch.times.length,
+      declared: ch.declared, loaded: [...ch.loaded], evaluable: [...evaluableRuns(ch)], samples: ch.times.length,
       error: ch.error,
     };
     return { id, connection: entry.connection, position: channel(entry.channels.position), attitude: channel(entry.channels.attitude) };
@@ -405,6 +424,33 @@ export class MissionStateManager {
     return ch.times.length ? { start: ch.times[0], end: ch.times[ch.times.length - 1] } : undefined;
   }
 
+  /** The runs of a channel that can be evaluated now (none for an unknown, unbound or failed channel). Cached; do not mutate. */
+  evaluable(id: string, kind: MissionStateChannel): readonly CoverageInterval[] {
+    const ch = this.entries.get(id)?.channels[kind];
+    return ch && !ch.error ? evaluableRuns(ch) : [];
+  }
+
+  /** Whether `id` can evaluate `kind` at `et`: the cheap check behind `availability`, without its coverage or reasons. */
+  hasState(id: string, kind: MissionStateChannel, et: number): boolean {
+    const ch = this.entries.get(id)?.channels[kind];
+    return !!ch && this.bracket(ch, et) >= 0;
+  }
+
+  /**
+   * The position convention a trajectory reading `ids` is interpreted in: its
+   * first registered source's, so the primary when it is registered, else the
+   * first registered fallback. Every other source of the trajectory must share
+   * its frame (each must already use the catalog center); one that does not is
+   * unavailable rather than reinterpreted.
+   */
+  trajectoryConvention(ids: readonly string[]): { sourceId: string; convention: PositionConvention } | undefined {
+    for (const id of ids) {
+      const convention = this.positionConvention(id);
+      if (convention) return { sourceId: id, convention };
+    }
+    return undefined;
+  }
+
   availability(id: string, kind: MissionStateChannel, et: number): StateAvailability {
     const entry = this.entries.get(id);
     const ch = entry?.channels[kind];
@@ -417,7 +463,7 @@ export class MissionStateManager {
       // Between two samples, the later one's provenance (both share authority and classification).
       const meta = ch.meta[ch.times[i] === et ? i : i + 1];
       return {
-        available: true, sourceId: id, coverage: [runAround(ch, i)],
+        available: true, sourceId: id, coverage: [{ ...runAround(ch, i) }],
         classification: meta.classification, authority: meta.authority, provenance: meta.provenance,
       };
     }
@@ -601,12 +647,13 @@ export class MissionStateManager {
         b++;
       }
     }
-    ch.times = times; ch.values = values; ch.meta = metas;
+    ch.times = times; ch.values = values; ch.meta = metas; ch.runs = undefined;
     ch.loaded = union(ch.loaded, window);
     // An empty answer is the source saying "nothing here": a hard break.
     // Only the intervals this batch may speak for: predicted data can neither
     // reopen nor close what observed data said (an observed empty answer stays a break).
     ch.segments = replace.reduce((segs, r) => (parsed.length ? union(segs, r) : segs.flatMap((x) => subtract([x], r))), ch.segments);
+    ch.runs = undefined;
     if (!planned) ch.observed = union(ch.observed, window);
     if (ch.failure && ch.failure.window.start >= window.start && ch.failure.window.end <= window.end) ch.failure = undefined;
     this.evict(entry, ch);
@@ -633,9 +680,10 @@ export class MissionStateManager {
     }
     const keepFrom = lo > 0 ? ch.times[lo] : -Infinity;
     const keepTo = hi < ch.times.length ? ch.times[hi - 1] : Infinity;
-    ch.times = ch.times.slice(lo, hi); ch.values = ch.values.slice(lo, hi); ch.meta = ch.meta.slice(lo, hi);
+    ch.times = ch.times.slice(lo, hi); ch.values = ch.values.slice(lo, hi); ch.meta = ch.meta.slice(lo, hi); ch.runs = undefined;
     ch.loaded = clip(ch.loaded, { start: keepFrom, end: keepTo });
     ch.segments = clip(ch.segments, { start: keepFrom, end: keepTo });
+    ch.runs = undefined;
     ch.observed = clip(ch.observed, { start: keepFrom, end: keepTo });
   }
 
@@ -707,6 +755,7 @@ export class MissionStateManager {
       }
     }
     if (replacing) this.release(replacing);
+    this.revalidatePeers(source.id);
     this.invalidateBodies(source.id);
     this.emit({ sourceId: source.id });
     if (this.focusEt !== null) this.focus(this.focusEt);
@@ -733,9 +782,13 @@ export class MissionStateManager {
     const pos = entry.channels.position, att = entry.channels.attitude;
     const resolvable = (frame: string) => u.frames.get(frame) !== undefined && u.frames.isResolvable(frame, u.time);
     for (const body of u.getAllBodies()) {
-      if (pos && body.trajectory instanceof MissionStateTrajectory && body.trajectory.sourceId === id) {
+      if (pos && body.trajectory instanceof MissionStateTrajectory && body.trajectory.sourceIds.includes(id)) {
         const c = pos.convention as PositionConvention;
-        if (body.parentName !== c.center) pos.error = `Source "${id}" positions are relative to ${c.center}, but ${body.name}'s catalog center is ${body.parentName ?? 'none'}.`;
+        const ref = this.trajectoryConvention(body.trajectory.sourceIds);
+        const other = ref && ref.sourceId !== id ? ref : undefined;
+        if (other && !u.frames.sameFrame(other.convention.frame, c.frame)) {
+          pos.error = `Source "${id}" positions are in ${c.frame}, but ${body.name}'s source "${other.sourceId}" is in ${other.convention.frame}; every source of one trajectory must share its frame.`;
+        } else if (body.parentName !== c.center) pos.error = `Source "${id}" positions are relative to ${c.center}, but ${body.name}'s catalog center is ${body.parentName ?? 'none'}.`;
         else if (body.declaredFrame && !u.frames.sameFrame(body.declaredFrame, c.frame)) pos.error = `Source "${id}" positions are in ${c.frame}, but ${body.name} declares trajectoryFrame ${body.declaredFrame}.`;
         else if (!resolvable(c.frame)) pos.error = `Frame ${c.frame} (source "${id}") cannot be resolved in this scene.`;
       }
@@ -746,6 +799,30 @@ export class MissionStateManager {
     }
     for (const ch of Object.values(entry.channels)) {
       if (ch.error) { ch.abortAll(); console.warn(`[Cosmolabe] ${ch.error}`); }
+    }
+  }
+
+  /**
+   * Revalidate the other sources of every trajectory that reads `id`: adding,
+   * replacing or removing one source can change the frame the others are
+   * checked against, whatever order they were registered in.
+   */
+  private revalidatePeers(id: string): void {
+    const peers = new Set<string>();
+    for (const body of this.universe?.getAllBodies() ?? []) {
+      if (body.trajectory instanceof MissionStateTrajectory && body.trajectory.sourceIds.includes(id)) {
+        for (const peer of body.trajectory.sourceIds) if (peer !== id) peers.add(peer);
+      }
+    }
+    for (const peer of peers) {
+      const entry = this.entries.get(peer);
+      if (!entry) continue;
+      const before = entry.channels.position?.error;
+      this.validateBinding(entry);
+      if (entry.channels.position?.error !== before) {
+        this.emit({ sourceId: peer, channel: 'position' });
+        if (this.focusEt !== null) this.focus(this.focusEt);
+      }
     }
   }
 
@@ -763,7 +840,7 @@ export class MissionStateManager {
   /** Re-announce the bound bodies' trajectories so trail caches for those bodies alone are rebuilt. */
   private invalidateBodies(id: string): void {
     for (const body of this.universe?.getAllBodies() ?? []) {
-      if (body.trajectory instanceof MissionStateTrajectory && body.trajectory.sourceId === id) body.setTrajectory(body.trajectory);
+      if (body.trajectory instanceof MissionStateTrajectory && body.trajectory.sourceIds.includes(id)) body.setTrajectory(body.trajectory);
     }
   }
 
@@ -805,19 +882,27 @@ function linked(ch: Channel, i: number): boolean {
 
 /** The contiguous evaluable run containing sample `i`. */
 function runAround(ch: Channel, i: number): CoverageInterval {
-  let a = i, b = i;
-  while (linked(ch, a - 1)) a--;
-  while (linked(ch, b)) b++;
-  return { start: ch.times[a], end: ch.times[b] };
+  const runs = evaluableRuns(ch), t = ch.times[i];
+  let lo = 0, hi = runs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (runs[mid].start <= t) lo = mid; else hi = mid - 1;
+  }
+  return runs[lo];
 }
 
+/**
+ * Every evaluable run, in one pass over the samples, cached on the channel
+ * until its samples or segments change. Lookups (availability on every trail
+ * sample) then cost a binary search instead of a walk along the run.
+ */
 function evaluableRuns(ch: Channel): CoverageInterval[] {
+  if (ch.runs) return ch.runs;
   const runs: CoverageInterval[] = [];
-  for (let i = 0; i < ch.times.length;) {
-    const run = runAround(ch, i);
-    runs.push(run);
-    i = floorIndex(ch.times, run.end) + 1;
+  for (let i = 0, first = 0; i < ch.times.length; i++) {
+    if (!linked(ch, i)) { runs.push({ start: ch.times[first], end: ch.times[i] }); first = i + 1; }
   }
+  ch.runs = runs;
   return runs;
 }
 
@@ -826,20 +911,84 @@ function nearestRuns(ch: Channel, et: number): CoverageInterval[] {
   if (ch.error || ch.times.length === 0) return [];
   const i = floorIndex(ch.times, et);
   const out: CoverageInterval[] = [];
-  if (i >= 0) out.push(runAround(ch, i));
-  if (i + 1 < ch.times.length) out.push(runAround(ch, i + 1));
+  if (i >= 0) out.push({ ...runAround(ch, i) });
+  if (i + 1 < ch.times.length) out.push({ ...runAround(ch, i + 1) });
   return out;
 }
 
-/** A body trajectory read from a host mission-state source. */
+/**
+ * A body trajectory read from a host mission-state source, then from its
+ * fallback sources in order where the earlier ones have no state. Samples of
+ * two sources are never blended: each epoch is answered by exactly one, and
+ * the coverage it reports is the run that one source answers alone, so a
+ * renderer never joins positions from two sources into one continuous path.
+ *
+ * The trajectory's frame is its first registered source's (the primary when
+ * registered); a source that disagrees with it is unavailable.
+ */
 export class MissionStateTrajectory implements Trajectory {
-  constructor(private readonly manager: MissionStateManager, readonly sourceId: string) {}
-  get frame(): string | undefined { return this.manager.positionConvention(this.sourceId)?.frame; }
-  get startTime(): number | undefined { return this.manager.extent(this.sourceId, 'position')?.start; }
-  get endTime(): number | undefined { return this.manager.extent(this.sourceId, 'position')?.end; }
-  stateAt(et: number): CartesianState { return this.manager.evaluatePosition(this.sourceId, et); }
-  availabilityAt(et: number): StateAvailability { return this.manager.availability(this.sourceId, 'position', et); }
+  readonly sourceIds: readonly string[];
+  constructor(private readonly manager: MissionStateManager, readonly sourceId: string, readonly fallback: readonly string[] = []) {
+    this.sourceIds = [sourceId, ...fallback];
+  }
+  get frame(): string | undefined { return this.manager.trajectoryConvention(this.sourceIds)?.convention.frame; }
+  get startTime(): number | undefined { return this.extremum('start'); }
+  get endTime(): number | undefined { return this.extremum('end'); }
+  /** Cheap: a single-source trajectory evaluates directly; with fallbacks, only which source has state is asked, not its coverage. */
+  stateAt(et: number): CartesianState { return this.manager.evaluatePosition(this.select(et), et); }
+  /** The first source with state at `et`, else the primary source's reason it has none. */
+  availabilityAt(et: number): StateAvailability { return this.answering(et); }
+
+  private select(et: number): string {
+    if (this.fallback.length === 0) return this.sourceId;
+    for (const id of this.sourceIds) if (this.manager.hasState(id, 'position', et)) return id;
+    return this.sourceId;
+  }
+
+  private answering(et: number): StateAvailability {
+    const primary = this.manager.availability(this.sourceId, 'position', et);
+    if (primary.available) return primary;
+    for (const [k, id] of this.fallback.entries()) {
+      const a = this.manager.availability(id, 'position', et);
+      if (a.available) return { ...a, coverage: this.alone(a.coverage ?? [], this.sourceIds.slice(0, k + 1), et) };
+    }
+    return primary;
+  }
+
+  /**
+   * The part of a fallback's run around `et` where none of the sources before
+   * it has state. Their runs are closed, so the epochs at their ends are theirs:
+   * the piece stops one representable epoch short of each, and an isolated
+   * sample of theirs splits the fallback into two pieces that share nothing.
+   */
+  private alone(coverage: readonly CoverageInterval[], before: readonly string[], et: number): CoverageInterval[] {
+    let pieces = [...coverage];
+    for (const id of before) {
+      for (const run of this.manager.evaluable(id, 'position')) pieces = pieces.flatMap((p) => without(p, run));
+    }
+    const piece = pieces.find((p) => et >= p.start && et <= p.end);
+    return [piece ?? { start: et, end: et }];
+  }
+
+  private extremum(edge: 'start' | 'end'): number | undefined {
+    const values = this.sourceIds.map((id) => this.manager.extent(id, 'position')?.[edge]).filter((v): v is number => v !== undefined);
+    if (!values.length) return undefined;
+    return edge === 'start' ? Math.min(...values) : Math.max(...values);
+  }
 }
+
+/** `p` less the closed interval `cut`: what remains excludes `cut`'s ends. */
+function without(p: CoverageInterval, cut: CoverageInterval): CoverageInterval[] {
+  if (cut.end < p.start || cut.start > p.end) return [p];
+  const out: CoverageInterval[] = [];
+  if (p.start < cut.start) out.push({ start: p.start, end: below(cut.start) });
+  if (p.end > cut.end) out.push({ start: above(cut.end), end: p.end });
+  return out.filter((x) => x.end >= x.start);
+}
+
+/** Just below / above `x`: within two representable doubles, never `x` itself. */
+const below = (x: number) => (x === 0 ? -Number.MIN_VALUE : x - Math.abs(x) * Number.EPSILON);
+const above = (x: number) => (x === 0 ? Number.MIN_VALUE : x + Math.abs(x) * Number.EPSILON);
 
 /** A body attitude read from a host mission-state source; throws `StateUnavailableError` outside its data. */
 export class MissionStateRotation implements RotationModel {
