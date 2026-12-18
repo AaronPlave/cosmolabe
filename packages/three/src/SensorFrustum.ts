@@ -426,8 +426,19 @@ export class SensorFrustum extends THREE.Object3D {
   }
 }
 
-/** Lifted toward the sensor by this much, so the outline is not hidden in the surface it lies on. */
-const FOOTPRINT_LIFT_KM = 0.5;
+/**
+ * How far the outline is lifted toward the sensor, so it is not hidden in the
+ * surface it lies on: a small fraction of the sensor-to-ground range, which
+ * the (logarithmic) depth buffer resolves at any scale, capped so an orbital
+ * footprint stays within half a kilometre of the ground. It scales down with
+ * altitude, so a sensor a few kilometres up is lifted metres, never most of
+ * the way back to itself.
+ */
+export function footprintLiftKm(rangeKm: number): number {
+  return Math.min(Math.max(rangeKm, 0) * FOOTPRINT_LIFT_FRACTION, FOOTPRINT_LIFT_MAX_KM);
+}
+const FOOTPRINT_LIFT_FRACTION = 1e-3;
+const FOOTPRINT_LIFT_MAX_KM = 0.5;
 
 /**
  * The ground outline: each perimeter edge whose two ends both hit a surface.
@@ -439,7 +450,8 @@ export function footprintSegments(perimeter: readonly FovPerimeterSample[], scal
   const n = perimeter.length;
   const out: number[] = [];
   const end = (s: FovPerimeterSample) => {
-    const k = Math.max(0, s.distanceKm - FOOTPRINT_LIFT_KM) * scaleFactor;
+    const range = s.hit?.surfaceDistanceKm ?? s.distanceKm;
+    const k = (range - footprintLiftKm(range)) * scaleFactor;
     out.push(s.direction[0] * k, s.direction[1] * k, s.direction[2] * k);
   };
   for (let i = 0; i < n; i++) {

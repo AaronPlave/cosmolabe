@@ -245,9 +245,28 @@ fallback is not written into the primary, so the primary still reports its gap
 (`viewer.missionState` / `m.availability('sc1', …)`) while the body is drawn from
 the prediction. `stateAvailability` names the source that answered (`sourceId`)
 and its classification, so a prediction marked `planned` is shown as
-*Predicted*. Fallbacks must share the primary's frame and center; outside every
-source's state the primary's reason is reported. Only position falls back: a
-prediction says nothing about where the spacecraft was pointed.
+*Predicted*. Outside every source's state the primary's reason is reported.
+Only position falls back: a prediction says nothing about where the spacecraft
+was pointed.
+
+Every source of one trajectory uses the catalog center and one frame: the
+primary's when it is registered, otherwise the first registered fallback's. A
+source in another frame is reported as an `error` rather than reinterpreted, and
+this is rechecked whenever any of them is added, replaced or removed, in any
+order.
+
+The coverage a fallback reports is only the run it answers alone (its own run
+less the earlier sources' runs), so a trail breaks at every handoff instead of
+joining an observed position to a predicted one, and a backfill of observed data
+splits the predicted run. Trail segments from `planned` state are drawn dimmer
+than observed ones.
+
+`tlePredictionSource({ id, line1, line2, validFrom, validTo, step?, adapter })`
+builds such a prediction from one element set: SGP4 rotated from TEME to J2000,
+classified `planned`, and empty outside its validity. Each request is sampled on
+the step grid plus its own ends, so state reaches validity bounds that fall off
+the grid, a validity shorter than one step still has state, and adjacent
+requests meet on a shared sample.
 
 Without position the body, label, sensors and its trail segment are absent;
 without attitude (position valid) the model is replaced by its position marker,

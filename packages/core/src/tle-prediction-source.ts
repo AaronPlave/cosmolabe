@@ -55,15 +55,29 @@ export function tlePredictionSource(o: TlePredictionOptions): TlePredictionSourc
     // Cheap to compute: keep an orbit or two either side for trails.
     prefetch: { behind: 4 * 3600, ahead: 2 * 3600 },
     async request(_channel, window) {
-      const from = Math.max(window.start, start), to = Math.min(window.end, end);
       const samples = [];
-      for (let k = Math.ceil(from / step); k * step <= to; k++) {
-        const s = predictedState(tle, k * step);
-        if (s) samples.push({ t: k * step, ...s });
+      for (const t of sampleTimes(window.start, window.end, start, end, step)) {
+        const s = predictedState(tle, t);
+        if (s) samples.push({ t, ...s });
       }
       return o.adapter.supply({ window: { start: window.start, end: window.end }, samples }, provenance);
     },
   };
+}
+
+/**
+ * Epochs to sample in a request: the step grid inside the request ∩ validity,
+ * plus that interval's own ends. The ends let the manager interpolate right up
+ * to an off-grid validity boundary, give a window shorter than one step state
+ * at all, and make adjacent requests meet on a shared sample.
+ */
+function sampleTimes(from: number, to: number, validFrom: number, validTo: number, step: number): number[] {
+  const lo = Math.max(from, validFrom), hi = Math.min(to, validTo);
+  if (!(hi >= lo)) return [];
+  const times = [lo];
+  for (let k = Math.floor(lo / step) + 1; k * step < hi; k++) times.push(k * step);
+  if (hi > lo) times.push(hi);
+  return times;
 }
 
 /** J2000 state at `et`, or null where SGP4 fails (it reports failure as a zero vector). */

@@ -594,7 +594,7 @@ describe('fallback sources', () => {
     const u = scene(m, { trajectory: { type: 'MissionState', source: 'sc1', fallback: 'sc1-predicted' } });
     m.addSource({ id: 'sc1', position: J2000_POS });
     m.addSource({ id: 'sc1-predicted', position: { ...J2000_POS, frame: 'ECLIPJ2000' } });
-    expect(m.availability('sc1-predicted', 'position', 0)).toMatchObject({ reason: 'error', message: expect.stringMatching(/fallback must share its frame/) });
+    expect(m.availability('sc1-predicted', 'position', 0)).toMatchObject({ reason: 'error', message: expect.stringMatching(/must share its frame/) });
     expect(u.stateAvailability('SC-1', 0).position.available).toBe(false);
   });
 
@@ -605,5 +605,93 @@ describe('fallback sources', () => {
     m.focus(300);
     await flush();
     expect(u.stateAvailability('SC-1', 300).position.sourceId).toBe('sc1-predicted');
+  });
+  describe('one frame per trajectory, whatever the registration order', () => {
+    const ECLIP_POS: PositionConvention = { ...J2000_POS, frame: 'ECLIPJ2000' };
+    const twoSources = () => {
+      const m = new MissionStateManager();
+      const u = scene(m, { trajectory: { type: 'MissionState', source: 'sc1', fallback: ['sc1-predicted'] } });
+      return { m, u, trajectory: () => u.getBody('SC-1')!.trajectory };
+    };
+    const error = (m: MissionStateManager, id: string) => m.status(id)?.position?.error;
+
+    it('checks a fallback registered first against the primary once it arrives', () => {
+      const { m, trajectory } = twoSources();
+      m.addSource({ id: 'sc1-predicted', position: ECLIP_POS });
+      // Alone, the fallback sets the frame.
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+      expect(trajectory().frame).toBe('ECLIPJ2000');
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      expect(error(m, 'sc1')).toBeUndefined();
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      expect(trajectory().frame).toBe('J2000');
+    });
+
+    it('revalidates the fallback when the primary is replaced in another frame, and recovers', () => {
+      const { m, trajectory } = twoSources();
+      const changes: string[] = [];
+      m.onChange((c) => changes.push(c.sourceId));
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      m.addSource({ id: 'sc1-predicted', position: J2000_POS });
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+      m.replaceSource({ id: 'sc1', position: ECLIP_POS });
+      expect(trajectory().frame).toBe('ECLIPJ2000');
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      expect(changes).toContain('sc1-predicted');
+      m.replaceSource({ id: 'sc1', position: J2000_POS });
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+    });
+
+    it('lets a fallback set the frame once the primary is removed, and rechecks it when the primary returns', async () => {
+      const { m, u, trajectory } = twoSources();
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      m.addSource({
+        id: 'sc1-predicted', position: ECLIP_POS,
+        request: async (_c, w) => adapter.supply(positionBatch(Math.ceil(w.start / 60) * 60, w.end), prov('planned')),
+      });
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      m.removeSource('sc1');
+      expect(error(m, 'sc1-predicted')).toBeUndefined();
+      expect(trajectory().frame).toBe('ECLIPJ2000');
+      m.focus(300);
+      await flush();
+      expect(u.stateAvailability('SC-1', 300).position).toMatchObject({ available: true, sourceId: 'sc1-predicted' });
+      m.addSource({ id: 'sc1', position: J2000_POS });
+      expect(error(m, 'sc1-predicted')).toMatch(/must share its frame/);
+      expect(trajectory().frame).toBe('J2000');
+      // Never read in the primary's frame: no state at all rather than a reinterpreted one.
+      expect(u.stateAvailability('SC-1', 300).position.available).toBe(false);
+    });
+  });
+
+  describe('runs that one source answers alone', () => {
+    it('reports a prediction\'s run only between the observed runs either side of an outage', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      sink().push('position', adapter.supply(positionBatch(780, 1200), prov()));
+      m.focus(700);
+      await flush();
+      const coverage = (et: number) => u.stateAvailability('SC-1', et).position.coverage;
+      expect(coverage(300)).toEqual([{ start: 0, end: 600 }]);
+      // The prediction holds everything, but answers only the outage.
+      expect(coverage(700)).toEqual([{ start: 600, end: 780 }]);
+      expect(coverage(900)).toEqual([{ start: 780, end: 1200 }]);
+    });
+
+    it('splits a prediction\'s run when observed state is backfilled inside it', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      m.focus(1500);
+      await flush();
+      const coverage = (et: number) => u.stateAvailability('SC-1', et).position.coverage![0];
+      expect(coverage(1000).start).toBe(600);
+      expect(coverage(1000).end).toBeGreaterThan(1500);
+      sink().push('position', adapter.supply(positionBatch(900, 1080), prov()));
+      expect(coverage(700)).toEqual({ start: 600, end: 900 });
+      expect(u.stateAvailability('SC-1', 1000).position.sourceId).toBe('sc1');
+      expect(coverage(1200).start).toBe(1080);
+    });
   });
 });

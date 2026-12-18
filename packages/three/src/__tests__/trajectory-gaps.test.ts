@@ -373,3 +373,99 @@ describe('single-sample runs', () => {
     line.dispose();
   });
 });
+
+// ── observed telemetry over a predicted ephemeris ──
+
+describe('trail handoffs between observed and predicted state', () => {
+  /** 50 km off the observed orbit: a prediction that visibly disagrees with the measurements. */
+  const predicted = (t: number): [number, number, number] => { const p = leo(t); return [p[0] + 50, p[1], p[2]]; };
+  const plannedProv = { id: 'prediction', kind: 'trajectory' as const, classification: 'planned' as const };
+
+  function observedOverPredicted() {
+    const m = new MissionStateManager({ invalidateDelayMs: 0 });
+    const u = new Universe(undefined, { trajectoryFactories: m.trajectoryFactories, rotationFactories: m.rotationFactories });
+    u.loadCatalog({
+      name: 'telemetry-over-prediction',
+      items: [
+        { name: 'Earth', trajectory: { type: 'FixedPoint', position: [0, 0, 0] } },
+        { name: 'SC', center: 'Earth', class: 'spacecraft', trajectory: { type: 'MissionState', source: 'sc', fallback: ['sc-predicted'] } },
+      ],
+    } as unknown as CatalogJson);
+    m.bind(u);
+    let sink!: MissionStateSink;
+    m.addSource({ id: 'sc', position: POS, subscribe: (s) => { sink = s; return () => {}; } });
+    m.addSource({
+      id: 'sc-predicted', position: POS, coverage: { position: { start: -3600, end: 9000 } },
+      request: async (_c, w) => {
+        const samples = [];
+        for (let t = Math.ceil(w.start / 10) * 10; t <= w.end; t += 10) {
+          samples.push({ t, position: predicted(t), velocity: [-R * W * Math.sin(W * t), R * W * Math.cos(W * t), 0] });
+        }
+        return adapter.supply({ window: w, samples }, plannedProv);
+      },
+    });
+    const body = u.getBody('SC')!;
+    return { m, u, body, push: (start: number, end: number) => sink.push('position', adapter.supply(batch(start, end), prov)) };
+  }
+
+  /** Every run is one source: its vertices all predicted or all observed, and each lies on that source's orbit. */
+  function expectRunsOfOneSource(line: TrajectoryLine): boolean[] {
+    const kinds: boolean[] = [];
+    for (const run of trailRunsOnly(line)) {
+      const planned = line.plannedAt(run.times[0]);
+      for (let i = 0; i < run.count; i++) {
+        const t = run.times[i];
+        expect(line.plannedAt(t), `vertex at ${t} differs from its run`).toBe(planned);
+        const want = planned ? predicted(t) : leo(t);
+        const got = [run.positions[i * 3], run.positions[i * 3 + 1], run.positions[i * 3 + 2]];
+        expect(Math.hypot(got[0] - want[0], got[1] - want[1], got[2] - want[2]), `vertex at ${t}`).toBeLessThan(1);
+      }
+      kinds.push(planned);
+    }
+    return kinds;
+  }
+
+  /** Trail vertex brightness (max channel) at drawn index `i`. */
+  function brightness(line: TrajectoryLine, t: number): number {
+    const { times, count } = line.drawnTrail();
+    const trail = line.children.find((o) => o instanceof THREE.Line && o.name !== 'lead') as THREE.Line;
+    const colors = trail.geometry.getAttribute('color').array as Float32Array;
+    for (let i = 0; i < count; i++) if (times[i] === t) return Math.max(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
+    throw new Error(`no vertex at ${t}`);
+  }
+
+  it('breaks at each handoff of an outage and dims the predicted run', async () => {
+    const { m, body, push } = observedOverPredicted();
+    push(0, 3000);
+    push(3180, 5400);
+    m.focus(3100);
+    await flush();
+    const line = new TrajectoryLine(body, { trailDuration: 5400, fadeFraction: 0 });
+    line.update(5400, 1);
+    // Each run is one strip, so no strip joins an observed position to a predicted one, either way across the outage.
+    expect(expectRunsOfOneSource(line)).toEqual([false, true, false]);
+    const [before, middle] = trailRunsOnly(line);
+    expect(brightness(line, middle.times[0])).toBeLessThan(brightness(line, before.times[1]) * 0.5);
+    line.dispose();
+  });
+
+  it('splits a predicted trail where observed state is backfilled, and joins nothing across the new handoffs', async () => {
+    const { m, u, body, push } = observedOverPredicted();
+    m.focus(3000);
+    await flush();
+    const line = new TrajectoryLine(body, { trailDuration: 5400, fadeFraction: 0 });
+    line.update(5400, 1);
+    expect(expectRunsOfOneSource(line)).toEqual([true]);
+    // As the renderer does: a re-announced trajectory invalidates the body's lines.
+    const changed = vi.fn(({ body: b }: { body: unknown }) => { if (b === body) line.invalidate(); });
+    u.events.on('body:trajectoryChanged', changed);
+    push(2000, 3000);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(changed).toHaveBeenCalled();
+    line.update(5400, 1);
+    expect(expectRunsOfOneSource(line)).toEqual([true, false, true]);
+    line.dispose();
+  });
+});
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
