@@ -5,7 +5,7 @@ import { PlaceNames } from '../geographic/PlaceNames.js';
 import { placeAnchor, type PlaceAnchor } from '../geographic/PlaceSurface.js';
 import type { BodyMesh } from '../BodyMesh.js';
 
-function fixture(collisionLon = -90) {
+function fixture(collisionLon = -90, collisionLat = 0) {
   let now = 0;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   const elements: Array<{ style: Record<string, string>; dataset: Record<string, string> }> = [];
@@ -15,7 +15,7 @@ function fixture(collisionLon = -90) {
     coordinates: { latitude: 'planetographic' as const, longitudeDirection: 'east' as const, longitudeDomain: '-180..180' as const, referenceShape: { kind: 'sphere' as const, radiusKm: 1 } } };
   const layer = parseGeographicGeoJson(JSON.stringify({ type: 'FeatureCollection', features: [
     { type: 'Feature', id: 'front', properties: { name: 'Front <script>', diameterKm: 1, labelImportance: 90 }, geometry: { type: 'Point', coordinates: [-90, 0] } },
-    { type: 'Feature', id: 'collision', properties: { name: 'Colliding', diameterKm: 1 }, geometry: { type: 'Point', coordinates: [collisionLon, 0] } },
+    { type: 'Feature', id: 'collision', properties: { name: 'Colliding', diameterKm: 1 }, geometry: { type: 'Point', coordinates: [collisionLon, collisionLat] } },
     { type: 'Feature', id: 'back', properties: { name: 'Backside', diameterKm: 1 }, geometry: { type: 'Point', coordinates: [90, 0] } },
   ] }), definition, { kind: 'local-file', identity: 'sites.geojson' });
   universe.geographicLayers.replaceCatalog('scene', [{ id: layer.id, source: layer.source, status: 'ready', layer, diagnostics: [] }]);
@@ -175,6 +175,35 @@ describe('optional geographic name annotations', () => {
     }
     expect(f.elements[0]).toMatchObject({ textContent: 'Front <script>' });
     expect(f.names.pick(400, 400)?.featureId).toBe('string:front');
+  });
+  it('admits a completed non-overlapping label while a higher-priority query is still running', () => {
+    // 'Colliding' sits 60 degrees north of 'Front', clear of its entry footprint.
+    const f = fixture(-90, 60); f.names.setBodyVisible('Moon', true);
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* (place: Place) {
+      if (place.name.startsWith('Front')) for (;;) yield;
+      return { anchor: { offsetKm: place.name === 'Colliding' ? new Vector3(0, .866, .5) : new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false };
+    };
+    for (let i = 0; i < 3; i++) {
+      f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+      now += 16;
+    }
+    expect(now).toBeLessThan(100);
+    expect(f.elements.map(e => (e as unknown as { textContent: string }).textContent)).toEqual(['Colliding']);
+  });
+  it('bounds how long an unanswered higher-priority query holds back an overlapping label', () => {
+    const f = fixture(); f.names.setBodyVisible('Moon', true);
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* (place: Place) {
+      if (place.name.startsWith('Front')) for (;;) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false };
+    };
+    const frame = () => { f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 16; };
+    while (now < 200) frame();
+    // Within the hold the overlapping lower-priority label waits for 'Front'.
+    expect(f.elements).toHaveLength(0);
+    while (now < 300) frame();
+    expect(f.elements.map(e => (e as unknown as { textContent: string }).textContent)).toEqual(['Colliding']);
   });
   it('cancels unfinished work when the body mesh is replaced', () => {
     const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;

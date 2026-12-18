@@ -11,6 +11,11 @@ export function placeLabelBox(x: number, y: number, textWidth: number, fontSize 
   const half = Math.min(272, textWidth) / 2;
   return { x0: x - half - 3, y0: y - fontSize / 2 - 3, x1: x + half + 3, y1: y + fontSize / 2 + 3 };
 }
+/** Longest a higher-priority label still waiting on its first surface query
+ * may keep a conflicting lower-priority label from entering. */
+export const PLACE_ADMISSION_HOLD_MS = 250;
+const rectsOverlap = (a: ScreenRect, b: ScreenRect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
 interface Projection extends LabelCandidate {
   place: Place;
   world: Vector3;
@@ -38,6 +43,8 @@ export class PlaceNames {
   private readonly visibility = new Map<string, Visibility>();
   private readonly anchors = new Map<string, { offset: Vector3; normal: Vector3 }>();
   private readonly advancedAt = new Map<string, number>();
+  /** When each still-unanswered candidate first waited for its surface query. */
+  private readonly waitingSince = new Map<string, number>();
   private readonly pending = new Map<string, { body: BodyMesh; steps: Generator<void, Visibility | null> }>();
   private readonly unsubscribe: () => void;
 
@@ -47,7 +54,7 @@ export class PlaceNames {
       const start = performance.now();
       this.index = new PlaceIndex(universe.geographicLayers.layers);
       for (const pending of this.pending.values()) pending.steps.return(null); this.pending.clear();
-      this.advancedAt.clear(); this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear();
+      this.advancedAt.clear(); this.waitingSince.clear(); this.widths.clear(); this.visibility.clear(); this.anchors.clear(); this.layout.clear();
       for (const place of this.index.places) {
         if (place.feature.geometry.type !== 'Point') continue;
         const pos = place.feature.geometry.coordinates, p = geodeticToBodyFixed(pos, place.layer.datum);
@@ -222,24 +229,34 @@ export class PlaceNames {
       if (p.box.x0 < 8 || p.box.x1 > width - 8 || p.box.y0 < 8 || p.box.y1 > height - 8) p.eligibility = 0;
     }
     for (const p of projected) if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
-    // Cooperative completion order must not let a cheap low-priority query
-    // claim incumbency before a higher-priority cold candidate has answered.
-    // Existing labels remain eligible while any other work is deferred.
-    let awaitingHigher = false;
-    const admitted = new Set<string>();
-    for (const p of projected) {
-      if (!this.visibility.has(p.id) && !invalidated.has(p.id)) awaitingHigher = true;
-      if (!work || !awaitingHigher || this.layout.states.get(p.id)?.accepted) admitted.add(p.id);
-    }
-    const visible = projected.filter(p => admitted.has(p.id) && !invalidated.has(p.id) && this.visibility.get(p.id)?.hidden === false);
     // Area-aware spacing: sparse at a whole globe, progressively more at a
     // regional/surface view. This is a layout clearance, not a source footprint.
-    const layoutCandidates = visible.map(p => {
+    const clearance = (p: Projection) => {
       const body = meshes.get(p.place.layer.body)!;
       const disk = body.displayRadius * scale * focalPixels / Math.max(1e-12, camera.position.distanceTo(body.position));
       const spacing = p.selected ? 6 : Math.max(12, Math.min(100, 45000 / Math.max(200, disk)));
       const gap = Math.max(12, spacing * .25);
-      const entryBox = { x0:p.box.x0-spacing-gap, x1:p.box.x1+spacing+gap, y0:p.box.y0-spacing*.45-gap, y1:p.box.y1+spacing*.45+gap };
+      return { spacing, entryBox: { x0:p.box.x0-spacing-gap, x1:p.box.x1+spacing+gap, y0:p.box.y0-spacing*.45-gap, y1:p.box.y1+spacing*.45+gap } };
+    };
+    // Cooperative completion order must not let a cheap low-priority query
+    // claim incumbency before a higher-priority cold candidate has answered.
+    // A waiting candidate holds back only lower-priority candidates whose
+    // entry footprint overlaps its own (a plausible layout conflict), and only
+    // for PLACE_ADMISSION_HOLD_MS; unrelated labels enter as soon as their own
+    // query completes. Existing labels remain eligible throughout.
+    const holding: ScreenRect[] = [];
+    const admitted = new Set<string>();
+    for (const p of projected) {
+      const waiting = !this.visibility.has(p.id) && !invalidated.has(p.id);
+      if (!waiting) this.waitingSince.delete(p.id);
+      else if (!this.waitingSince.has(p.id)) this.waitingSince.set(p.id, start);
+      const { entryBox } = clearance(p);
+      if (!work || this.layout.states.get(p.id)?.accepted || !holding.some(box => rectsOverlap(box, entryBox))) admitted.add(p.id);
+      if (work && waiting && start - this.waitingSince.get(p.id)! < PLACE_ADMISSION_HOLD_MS) holding.push(entryBox);
+    }
+    const visible = projected.filter(p => admitted.has(p.id) && !invalidated.has(p.id) && this.visibility.get(p.id)?.hidden === false);
+    const layoutCandidates = visible.map(p => {
+      const { spacing, entryBox } = clearance(p);
       // Entry clearance applies to viewport edges as well as neighboring names.
       // A collision loser near an edge must not briefly reclaim a departing
       // neighbor's slot just before its own text leaves the viewport. Incumbents
@@ -278,6 +295,7 @@ export class PlaceNames {
     // frustum exit would admit their provisional reference points again next
     // frame and repeatedly raycast them. Bound the warm cache independently.
     for (const id of this.advancedAt.keys()) if (!considered.has(id)) this.advancedAt.delete(id);
+    for (const id of this.waitingSince.keys()) if (!considered.has(id)) this.waitingSince.delete(id);
     for (const id of this.visibility.keys()) if (!considered.has(id)) this.visibility.delete(id);
     for (const [id, pending] of this.pending) if (!considered.has(id)) { pending.steps.return(null); this.pending.delete(id); }
     if (this.visibility.size > 1024) {
