@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Ray, Raycaster, SphereGeometry, Vector3 } from 'three';
 import type { BodyMesh } from '../BodyMesh.js';
-import { placeRaycast } from '../geographic/PlaceRaycast.js';
+import { placeMeshIsVisible, placeRaycast } from '../geographic/PlaceRaycast.js';
 
 describe('cooperative place raycasts', () => {
   it('restarts across a rendered LOD visibility handoff', () => {
@@ -60,5 +60,15 @@ describe('cooperative place raycasts', () => {
     expect(step.value?.point.distanceTo(expected.point)).toBeLessThan(1e-9);
     const miss = placeRaycast(ray, 1, [body]); let next = miss.next(); while (!next.done) next = miss.next();
     expect(next.value).toBeNull();
+  });
+  it('treats a tile removed from its tile group as not drawn, even though it stays visible', () => {
+    const body = new Group(), terrain = new Group(), tile = new Group(), mesh = new Mesh();
+    tile.add(mesh); terrain.add(tile); body.add(terrain);
+    expect(placeMeshIsVisible(mesh, body)).toBe(true);
+    terrain.remove(tile);
+    expect(mesh.visible && tile.visible).toBe(true);
+    expect(placeMeshIsVisible(mesh, body)).toBe(false);
+    terrain.add(tile); terrain.visible = false;
+    expect(placeMeshIsVisible(mesh, body)).toBe(false);
   });
 });

@@ -1,9 +1,18 @@
 import { BackSide, DoubleSide, Matrix4, Mesh, Ray, Vector3, type BufferGeometry, type Object3D } from 'three';
 import type { BodyMesh } from '../BodyMesh.js';
 
-export function placeMeshIsVisible(mesh: Object3D): boolean {
-  for (let object: Object3D | null = mesh; object; object = object.parent) if (!object.visible) return false;
-  return true;
+/** Whether `mesh` is drawn as part of `root`: every ancestor is visible and
+ * the chain actually reaches `root`. Tile renderers hide a tile by removing
+ * its scene from the tile group, so a detached mesh (or one under a detached
+ * group) keeps `visible === true` but is no longer drawn. Without `root` only
+ * the visibility flags are checked. */
+export function placeMeshIsVisible(mesh: Object3D, root?: Object3D): boolean {
+  let reached = !root;
+  for (let object: Object3D | null = mesh; object; object = object.parent) {
+    if (!object.visible) return false;
+    if (object === root) reached = true;
+  }
+  return reached;
 }
 
 /** Cooperative annotation-only triangle query. Each step tests at most 128
@@ -25,7 +34,7 @@ export function* placeRaycast(ray: Ray, far: number, bodies: readonly BodyMesh[]
       const { object, body } = queue.pop()!;
       watched.push({ object, parent: object.parent, visible: object.visible, children: object.children.length,
         geometry: object instanceof Mesh ? object.geometry : undefined });
-      if (!placeMeshIsVisible(object)) continue;
+      if (!placeMeshIsVisible(object, body)) continue;
       // Only authoritative geometry: globe, DSK and terrain.
       if (object === body) {
         queue.push({ object: body.mesh, body });

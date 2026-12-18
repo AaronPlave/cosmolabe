@@ -28,7 +28,7 @@ export class PlaceNames {
   selectedRef: string | null = null;
   readonly bodies = new Set<string>();
   readonly hiddenLayers = new Set<string>();
-  metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: 0, exits: 0, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0 };
+  metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: 0, exits: 0, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
   indexBuildMs = 0;
   private drawn: Array<{ place: Place; box: ScreenRect }> = [];
   private readonly labels = new Map<string, HTMLDivElement>();
@@ -71,7 +71,7 @@ export class PlaceNames {
     renderedAnchor?: (place: Place, body: BodyMesh, anchor: PlaceAnchor) => PlaceAnchor | null,
     work?: (place: Place, body: BodyMesh, anchor: PlaceAnchor | undefined, refresh: boolean) => Generator<void, PlaceWorkResult | null>): void {
     const start = performance.now();
-    this.metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: this.layout.enters, exits: this.layout.exits, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0 };
+    this.metrics = { scanned: 0, candidates: 0, drawn: 0, terrain: 0, rendered: 0, reference: 0, cpuMs: 0, enters: this.layout.enters, exits: this.layout.exits, losChecks: 0, losDeferred: 0, handoffs: 0, raycasts: 0, revalidations: 0 };
     const candidates: Projection[] = [];
     const invalidated = new Set<string>();
     const considered = new Set<string>();

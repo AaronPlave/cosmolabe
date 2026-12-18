@@ -48,7 +48,7 @@ export class ReadoutTerrain {
    */
   altitude(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body): number | null {
     const revision = body.terrainRevision;
-    const current = (r: Reading | null): r is Reading => !!r && r.body === body && r.subject === subject
+    const current = (r: Reading): boolean => r.body === body && r.subject === subject
       && r.revision === revision && separationDeg(r.position, position) <= READOUT_JUMP_DEG;
     if (this.pending && !current(this.pending)) {
       // Work for another subject, terrain revision or a location left behind by

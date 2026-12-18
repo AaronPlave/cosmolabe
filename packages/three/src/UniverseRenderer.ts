@@ -369,6 +369,9 @@ export function eventLeadRequest(
  * real terrain near a distant point (400 m at 100 km for 0.4%).
  */
 export const OVERLAY_HEIGHT_TOLERANCE_KM = 0.003;
+/** How far a re-attached place label may move (body-fixed km) and still
+ * reuse a line-of-sight result computed against the previous drawn surface. */
+const PLACE_ATTACHMENT_TOLERANCE_KM = 0.001;
 /** The grazing cap: the sine below which the stop-short distance stops growing (~1.7°). */
 const OVERLAY_MIN_GRAZING_SINE = 0.03;
 /**
@@ -3978,42 +3981,78 @@ export class UniverseRenderer {
     for (;;) {
       // Reference/source height conversion is cheap; rendered triangles supply
       // heightless label attachment without an analytical CPU terrain sample.
-      let attachment: { object: THREE.Mesh; geometry: THREE.BufferGeometry } | undefined;
+      let attachment: { object: THREE.Mesh; geometry: THREE.BufferGeometry; offsetKm: THREE.Vector3 } | undefined;
       let anchor = refresh ? placeAnchor(place, body, 'reference') : previous;
       if (!anchor) return null;
-      const scale = this.scaleFactor, rotation = body.mesh.quaternion.clone(), origin = body.position.clone();
       const bodies = [...this.bodyMeshes.values()];
+      // Attachment and line of sight are one transaction over the rendered
+      // surface. Note the drawn tile set it started from.
+      const terrainRoot = body.terrainTileGroup, generation = body.renderedTerrainGeneration;
+      let surfaceRay: { local: THREE.Vector3; normal: THREE.Vector3 } | undefined;
       if (refresh && body.hasTerrain && anchor.source !== 'source-height') {
-        const local = anchor.offsetKm.clone();
-        let normal = local.clone().normalize();
-        const datum = body.terrainDatum;
-        const geo = body.terrainBodyFixedToGeodetic({ xKm: local.x, yKm: -local.z, zKm: local.y });
-        // Keep the old sampler's location when the place and terrain declare
-        // different reference shapes. Only the coordinate conversion is needed;
-        // rendered triangles supply the height along that same datum normal.
-        if (datum && geo && isSupportedGeodeticDatum(datum)) {
-          const zero = geodeticToBodyFixed({ ...geo, heightKm: 0 }, datum);
-          const above = geodeticToBodyFixed({ ...geo, heightKm: 1 }, datum);
-          local.set(zero.xKm, zero.zKm, -zero.yKm);
-          normal = new THREE.Vector3(above.xKm-zero.xKm, above.zKm-zero.zKm, -(above.yKm-zero.yKm)).normalize();
-        }
-        const world = local.multiplyScalar(scale).applyQuaternion(rotation).add(origin);
-        const up = normal.applyQuaternion(rotation);
-        const span = (body.displayRadius * .01 + 30) * scale;
-        this.placeNames.metrics.raycasts++;
-        const hit = yield* placeRaycast(new THREE.Ray(world.clone().addScaledVector(up, span), up.negate()), span * 2, [body]);
-        if (hit) { attachment = hit; anchor = { offsetKm: hit.point.sub(origin).applyQuaternion(rotation.clone().invert()).divideScalar(scale), source: 'rendered-surface' }; }
+        surfaceRay = this._placeSurfaceRay(body, anchor);
+        attachment = (yield* this._attachPlace(body, surfaceRay)) ?? undefined;
+        if (attachment) anchor = { offsetKm: attachment.offsetKm.clone(), source: 'rendered-surface' };
         else if (previous) anchor = previous;
       }
+      const scale = this.scaleFactor;
       const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
       const eye = this.camera.position.clone(), direction = world.clone().sub(eye), distance = direction.length();
       this.placeNames.metrics.raycasts++;
       const hit = yield* placeRaycast(new THREE.Ray(eye, direction.divideScalar(distance)), distance, bodies);
-      if (attachment && (!placeMeshIsVisible(attachment.object) || attachment.object.geometry !== attachment.geometry)) {
-        refresh = true; previous = undefined; yield; continue;
+      if (attachment && surfaceRay) {
+        // The attached tile must still be drawn under this body's current
+        // terrain root, with the geometry it was hit on.
+        let valid = body.terrainTileGroup === terrainRoot && placeMeshIsVisible(attachment.object, body)
+          && attachment.object.geometry === attachment.geometry;
+        // A tile loaded, evicted, shown or hidden while the multi-frame LOS
+        // scan ran (a REPLACE or ADD handoff) can make different triangles
+        // authoritative under the label without touching the attached mesh.
+        // Re-attach against the surface drawn now: the LOS result stands
+        // only if that surface still puts the label at the same point.
+        if (valid && body.renderedTerrainGeneration !== generation) {
+          this.placeNames.metrics.revalidations++;
+          const again = yield* this._attachPlace(body, surfaceRay);
+          valid = !!again && again.offsetKm.distanceTo(attachment.offsetKm) <= PLACE_ATTACHMENT_TOLERANCE_KM;
+        }
+        if (!valid) { refresh = true; previous = undefined; yield; continue; }
       }
       return { anchor, eye, point: world, hidden: !!hit && hit.distance < distance - .01 * scale };
     }
+  }
+
+  /** Body-fixed (globe mesh axes, km) start point and datum normal of a
+   * place's attachment ray. */
+  private _placeSurfaceRay(body: BodyMesh, anchor: PlaceAnchor): { local: THREE.Vector3; normal: THREE.Vector3 } {
+    const local = anchor.offsetKm.clone();
+    let normal = local.clone().normalize();
+    const datum = body.terrainDatum;
+    const geo = body.terrainBodyFixedToGeodetic({ xKm: local.x, yKm: -local.z, zKm: local.y });
+    // Keep the old sampler's location when the place and terrain declare
+    // different reference shapes. Only the coordinate conversion is needed;
+    // rendered triangles supply the height along that same datum normal.
+    if (datum && geo && isSupportedGeodeticDatum(datum)) {
+      const zero = geodeticToBodyFixed({ ...geo, heightKm: 0 }, datum);
+      const above = geodeticToBodyFixed({ ...geo, heightKm: 1 }, datum);
+      local.set(zero.xKm, zero.zKm, -zero.yKm);
+      normal = new THREE.Vector3(above.xKm-zero.xKm, above.zKm-zero.zKm, -(above.yKm-zero.yKm)).normalize();
+    }
+    return { local, normal };
+  }
+
+  /** Cooperative hit of a place's datum normal on the surface drawn for
+   * `body`, in body-fixed km at the pose the query started in. */
+  private *_attachPlace(body: BodyMesh, ray: { local: THREE.Vector3; normal: THREE.Vector3 }):
+    Generator<void, { object: THREE.Mesh; geometry: THREE.BufferGeometry; offsetKm: THREE.Vector3 } | null> {
+    const scale = this.scaleFactor, rotation = body.mesh.quaternion.clone(), origin = body.position.clone();
+    const world = ray.local.clone().multiplyScalar(scale).applyQuaternion(rotation).add(origin);
+    const up = ray.normal.clone().applyQuaternion(rotation);
+    const span = (body.displayRadius * .01 + 30) * scale;
+    this.placeNames.metrics.raycasts++;
+    const hit = yield* placeRaycast(new THREE.Ray(world.clone().addScaledVector(up, span), up.negate()), span * 2, [body]);
+    if (!hit) return null;
+    return { object: hit.object, geometry: hit.geometry,
+      offsetKm: hit.point.sub(origin).applyQuaternion(rotation.invert()).divideScalar(scale) };
   }
 
   private _renderedPlaceAnchor(body: BodyMesh, anchor: PlaceAnchor): PlaceAnchor | null {

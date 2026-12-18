@@ -1584,7 +1584,11 @@ export class TerrainManager {
     }
 
     // Customize tile materials as they load
+    // Any change to which tile meshes are drawn changes the rendered surface
+    // that annotations attach to and test line of sight against.
+    this.tiles.addEventListener('tile-visibility-change', () => { this._renderedGeneration++; });
     this.tiles.addEventListener('load-model', (event: { scene: THREE.Object3D; tile: any }) => {
+      this._renderedGeneration++;
       this.loadedModels++;
       this.residentModels.add(event.scene);
       this.customizeTileMaterial(event.scene, event.tile);
@@ -1598,6 +1602,7 @@ export class TerrainManager {
       this.applyGraticule(event.scene);
     });
     this.tiles.addEventListener('dispose-model', (event: { tile: any; scene: THREE.Object3D }) => {
+      this._renderedGeneration++;
       this.residentModels.delete(event.scene);
       this.cubeScenes.delete(event.scene);
       if (event.scene) this.surfaceStyle?.forget(event.scene);
@@ -2010,6 +2015,14 @@ export class TerrainManager {
    * adds or evicts. A consumer that keeps something on the terrain (a
    * surface-navigation anchor) re-samples when it moves.
    */
+  /**
+   * Counts changes to the drawn tile set: a tile mesh loaded, disposed, shown
+   * or hidden (REPLACE and ADD refinement handoffs). Unlike `cpuRevision` it
+   * follows the rendered surface, not the CPU sampling source.
+   */
+  get renderedGeneration(): number { return this._renderedGeneration; }
+  private _renderedGeneration = 0;
+
   get cpuRevision(): number {
     return this.cubeConfigured ? this.cubeRevision : this.sampler.revision;
   }
