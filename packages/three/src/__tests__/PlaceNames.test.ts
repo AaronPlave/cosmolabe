@@ -211,9 +211,10 @@ describe('optional geographic name annotations', () => {
     const camera = f.camera;
     // A ridge hides the label from any eye east of x = 1; the label stays on
     // the front hemisphere throughout.
+    let chunks = 24;
     const work = function* () {
       const eye = camera.position.clone();
-      for (let i = 0; i < 24; i++) yield;
+      for (let i = 0; i < chunks; i++) yield;
       return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: eye.x > 1, eye };
     };
     const frame = () => { f.names.update(camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 16; };
@@ -225,6 +226,13 @@ describe('optional geographic name annotations', () => {
     view(.5, 3.9);
     for (let i = 0; i < 30 && !f.names.metrics.drawn; i++) frame();
     expect(f.names.metrics.drawn).toBe(1);
+    // A shown name leaves at once on a jump behind the ridge, while the query
+    // from the new view is still running, and stays out once it says hidden.
+    chunks = 200;
+    view(2, 3.5); frame();
+    expect(f.names.metrics.drawn).toBe(0);
+    for (let i = 0; i < 6; i++) frame();
+    expect(f.names.metrics.drawn).toBe(0);
   });
   it('cancels unfinished work when the body mesh is replaced', () => {
     const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;

@@ -242,7 +242,11 @@ export class PlaceNames {
       p.eligibility = p.selected ? 10 : extent * scale * focalPixels / Math.max(1e-12, depth) / p.place.label.minPixels;
       if (p.box.x0 < 8 || p.box.x1 > width - 8 || p.box.y0 < 8 || p.box.y1 > height - 8) p.eligibility = 0;
     }
-    for (const p of projected) if (!obsolete.has(p.id) && this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
+    // An obsolete result says nothing about the current view: a name on screen
+    // leaves at once, as if hidden, and a cold one waits for a fresh query.
+    for (const p of projected) {
+      if (obsolete.has(p.id) ? this.layout.states.has(p.id) : this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
+    }
     // Area-aware spacing: sparse at a whole globe, progressively more at a
     // regional/surface view. This is a layout clearance, not a source footprint.
     const clearance = (p: Projection) => {
