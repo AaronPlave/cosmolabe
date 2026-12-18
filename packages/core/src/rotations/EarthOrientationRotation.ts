@@ -9,10 +9,17 @@ import { mat3ToQuat } from '../frames/mat3.js';
  * model leaves precession out, which by 2026 puts the prime meridian about
  * 0.4° away from where an Earth-fixed position says it is.
  *
- * Polar motion is neglected, so this realizes PEF rather than ITRF. It
- * declares no `bodyFixedFrame`: like the IAU fallback it replaces, it is the
- * drawn globe that a SPICE-free `IAU_EARTH` resolves through, so surface
- * points stay on it.
+ * Polar motion is neglected and UT1 is taken as UTC, so this realizes PEF
+ * rather than ITRF, within about 0.4 km at the surface.
+ *
+ * It declares no `bodyFixedFrame`. Like the IAU fallback it replaces, it is
+ * the drawn globe that `IAU_EARTH` and `BodyFixed` resolve through, so
+ * imagery, geographic coordinates and body-fixed children stay on it. It
+ * deliberately does not declare `PEF` or `ITRF`: the registry aliases both to
+ * ITRF, which resolves through SPICE's ITRF93 when a binary Earth PCK is
+ * loaded, and the globe would then claim a frame it does not realize. With a
+ * PCK that orients `IAU_EARTH`, the loader uses SPICE instead and nothing here
+ * applies.
  */
 export class EarthOrientationRotation implements RotationModel {
   readonly sourceFrame = 'EquatorJ2000';
