@@ -15,6 +15,8 @@
   import { probeTarget, probeTargetChoices, effectiveProbeTarget, formatSignedDegrees, formatAzimuth, poleNote, probeStateKey } from '../lib/probe-target.svelte';
   import SurfaceScienceReadings from './SurfaceScienceReadings.svelte';
   import { measureFromHere, showReference } from '../lib/spatial-measurements.svelte';
+  import { profileControl } from '../lib/profile-control';
+  import { TrendingUp } from 'lucide-svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
 
   interface Props {
@@ -75,6 +77,19 @@
   const solarUnavailable = $derived(target?.available && target.solar && 'unavailable' in target.solar ? target.solar.unavailable : null);
   const pole = $derived(target?.available ? poleNote(target) : null);
   const upLabels = { 'ellipsoid-normal': 'Ellipsoid normal (planetodetic)', 'sphere-radial': 'Sphere normal (radial)', 'radial-no-datum': 'Radial (no reference shape)' } as const;
+
+  /** Adds the point → target elevation profile to the analysis timeline (#217). */
+  let profileError = $state<string | null>(null);
+  function plotElevation() {
+    if (!point || !targetName) return;
+    const site = surfacePointEndpoint(point, `${point.bodyName} probe point`);
+    const id = `site-elevation-${targetName}-${point.latDeg.toFixed(4)}-${point.lonDeg.toFixed(4)}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+    try {
+      profileControl.upsertProfile({ id, label: `${targetName} elevation`, enabled: true, visible: true,
+        profile: { quantity: 'site-elevation', bodies: { observer: point.bodyName, target: targetName }, site } });
+      profileError = null;
+    } catch (e) { profileError = e instanceof Error ? e.message : String(e); }
+  }
 
   function showTargetDirection() {
     if (!point || !targetName) return;
@@ -180,6 +195,10 @@
           <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={showTargetDirection} title="Adds a saved direction measurement from this point to the target and opens Measure, where it can be removed. Not a visibility test.">
             <MoveUpRight size={13} /> Save direction to {target.targetName}
           </Button>
+          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={plotElevation} data-testid="probe-plot-elevation" title="Add this point's geometric center elevation of the target versus time to the analysis timeline">
+            <TrendingUp size={13} /> Plot elevation on timeline
+          </Button>
+          {#if profileError}<p class="ui-meta mt-0.5" role="alert">{profileError}</p>{/if}
         {:else if target}
           <div class="row"><span class="k">{target.targetName}</span><span class="v">Unavailable</span></div>
           <p class="ui-meta mt-0.5" role="status">{target.message}</p>

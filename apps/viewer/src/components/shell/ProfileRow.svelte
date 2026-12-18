@@ -123,8 +123,16 @@
   });
   onDestroy(() => getStreamedProfileSampler()?.release(item.id));
 
+  // A site-relative quantity (#217) is measured from the profile's surface
+  // site on the scene itself, never through the streamed body-pair sampler.
+  const siteContext = $derived.by(() => {
+    void vs.sceneLoaded;
+    const universe = getRenderer()?.getContext().universe;
+    return spec?.site && item.profile.site && universe ? { universe, site: item.profile.site } : undefined;
+  });
+
   const series = $derived.by(() => {
-    if (vs.kernelBuffer) return streamedSeries;
+    if (vs.kernelBuffer && !spec?.site) return streamedSeries;
     // `getRenderer()` is not reactive; the scene flag is what changes with it.
     void vs.sceneLoaded;
     void vs.kernelRevision;
@@ -133,7 +141,7 @@
     if (!shown || !spec || !bodies || !pos || !(axisWidth > 0)) return null;
     return sampleProfile(
       spec, bodies, { start: vs.scrubMin, end: vs.scrubMax },
-      sampleCountFor(axisWidth), pos, item.profile.window,
+      sampleCountFor(axisWidth), pos, item.profile.window, siteContext,
     );
   });
 
@@ -165,8 +173,8 @@
     // A streamed scene's playback pool answers exactly only where it is
     // ready; elsewhere the readout comes from the exact samples around it.
     const buffer = vs.kernelBuffer;
-    if (buffer) return streamedSeries ? { value: seriesValueAt(streamedSeries, at), approx: true } : null;
-    return { value: quantityAt(spec.id, bodies, at, pos), approx: false };
+    if (buffer && !spec.site) return streamedSeries ? { value: seriesValueAt(streamedSeries, at), approx: true } : null;
+    return { value: quantityAt(spec.id, bodies, at, pos, siteContext), approx: false };
   });
   const readout = $derived(readoutAt?.value ?? null);
   const readoutApprox = $derived(readoutAt?.approx ?? false);
@@ -195,7 +203,7 @@
     configOpen = false;
   }
 
-  const pair = $derived(bodies ? `${bodies.observer} → ${bodies.target}` : 'choose bodies');
+  const pair = $derived(bodies ? spec?.site && item.profile.site ? `${item.profile.site.label ?? `${bodies.observer} site`} → ${bodies.target}` : `${bodies.observer} → ${bodies.target}` : 'choose bodies');
   const rangeText = $derived(series && hasData && spec ? `${spec.format(series.min)} – ${spec.format(series.max)}` : '');
   const readoutText = $derived(readout != null && spec ? `${readoutApprox ? '≈ ' : ''}${spec.format(readout)}` : '—');
   const icon = $derived(wide ? 11 : 13);

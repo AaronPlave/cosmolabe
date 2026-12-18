@@ -13,6 +13,7 @@
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import EventDetails from './EventDetails.svelte';
+  import SurfaceSiteParam from './SurfaceSiteParam.svelte';
   import { getSpice } from '../lib/loader';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
@@ -327,6 +328,8 @@
             checked={form.params[param.key] === 'true'}
             onchange={(e) => setParam(param.key, (e.target as HTMLInputElement).checked ? 'true' : 'false')}
           />
+        {:else if param.kind === 'surface-site'}
+          <SurfaceSiteParam id={`event-param-${param.key}`} value={form.params[param.key]} onchange={(json) => setParam(param.key, json)} />
         {:else if param.kind === 'text'}
           <input id={`event-param-${param.key}`}
             type="text"
@@ -353,6 +356,16 @@
     {#each (kind.params ?? []).filter(p => kind.engine !== 'trajectory-analysis' && !p.advanced && visibleParam(p)) as param}
       {@render parameter(param)}
     {/each}
+    {#if kind.engine === 'site-analysis' && (kind.params ?? []).some(p => p.advanced)}
+      <details class="mb-2 ui-helper">
+        <summary class="cursor-pointer">More options</summary>
+        <div class="mt-2">
+          {#each (kind.params ?? []).filter(p => p.advanced && visibleParam(p)) as param}
+            {@render parameter(param)}
+          {/each}
+        </div>
+      </details>
+    {/if}
     <!-- One window choice; only Custom exposes the editable timestamps. -->
     <div class="flex items-center gap-2 mb-1.5">
       <div class="w-20 shrink-0 flex items-center gap-1">

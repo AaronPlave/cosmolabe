@@ -1,4 +1,4 @@
-import { builtinEventKinds, defaultParams, eventStart, eventEnd, type ConfiguredEventQuery, type EventQuery, type GeometryEvent } from '@cosmolabe/core';
+import { builtinEventKinds, validateSurfaceSite, defaultParams, eventStart, eventEnd, type ConfiguredEventQuery, type EventQuery, type GeometryEvent } from '@cosmolabe/core';
 import { ViewStateError } from '@cosmolabe/control';
 import { validateTrajectoryExtremaQuery, type TrajectoryExtremaQuery } from '@cosmolabe/core';
 
@@ -102,6 +102,7 @@ export function validateEventLinkState(value: unknown): EventLinkState {
       else if (spec.kind === 'boolean') check(typeof param === 'boolean', `invalid ${spec.key}.`);
       else if (spec.kind === 'activities') check(Array.isArray(param) && param.length <= 128 && param.every(text), `invalid ${spec.key}.`);
       else if (spec.kind === 'text') check(text(param), `invalid ${spec.key}.`);
+      else if (spec.kind === 'surface-site') check(!validateSurfaceSite(param), `invalid ${spec.key}: ${validateSurfaceSite(param)}`);
       else check(spec.options.some(o => o.value === param), `invalid ${spec.key}.`);
       params[spec.key] = param;
     }

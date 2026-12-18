@@ -4,6 +4,7 @@ import { configuredItem, configuredProfiles, createConfiguredProfile, updateConf
 import { getSceneUniverse, sceneId, etToUtcString, vs } from './viewer-state.svelte';
 import { setTimelineDepth } from './shell.svelte';
 import { PROFILE_QUANTITIES, profileQuantity, quantityAt, sampleProfile } from './profile-sampling';
+import { validateSurfaceSite } from '@cosmolabe/core';
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -50,8 +51,9 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   // Probe only the intersection: clipping is intentional, not missing ephemeris.
   const window = { start: Math.max(timeline.window.start, item.profile.window?.start ?? -Infinity), end: Math.min(timeline.window.end, item.profile.window?.end ?? Infinity) };
   const intersects = window.end > window.start;
-  const values = supported && intersects && !vs.kernelBuffer ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
-    (body, et) => universe.absolutePositionOf(body, et), item.profile.window).values : [];
+  const site = spec?.site && item.profile.site ? { universe, site: item.profile.site } : undefined;
+  const values = supported && intersects && (!vs.kernelBuffer || site) ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
+    (body, et) => universe.absolutePositionOf(body, et), item.profile.window, site).values : [];
   const valid = values.filter(v => v !== null).length;
   const observed = rows.get(id);
   if (observed?.signature === profileSignature(id)) {
@@ -63,8 +65,9 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   const notes = [...limitations];
   if (!supported) notes.push('Unsupported quantity or missing/distinct scene participants.');
   if (!intersects) notes.push('Profile window does not overlap the visible timeline window; no position coverage was assessed.');
-  if (vs.kernelBuffer) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
-  if (!vs.kernelBuffer && intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
+  if (vs.kernelBuffer && !site) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
+  if (site) notes.push('Site elevation: geometric target-center elevation above the site\'s reference tangent plane (Point Probe convention), not visibility.');
+  if ((!vs.kernelBuffer || site) && intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
   if (timeline.missing) notes.push(`${timeline.missing} native timeline samples are missing; the trace contains gaps.`);
   if (values.length > valid) notes.push(`${values.length - valid} of ${values.length} bounded display probes are missing; probes do not certify continuous coverage.`);
   if (!timeline.present) notes.push('No current native timeline row observation; configured state alone does not prove timeline presence.');
@@ -107,13 +110,15 @@ function readProfileData(id: string, request: ScriptProfileSampleRequest, point:
     result.limitations.push('Unsupported quantity or missing/distinct scene participants.');
     return result;
   }
-  if (vs.kernelBuffer) {
+  const site = spec.site && item.profile.site ? { universe: u, site: item.profile.site } : undefined;
+  if (spec.site && !site) { result.limitations.push('A site-relative profile needs a surface site.'); return result; }
+  if (vs.kernelBuffer && !site) {
     result.limitations.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
     return result;
   }
   const bodies = { observer: b.observer, target: b.target, illuminator: b.illuminator };
   const pos = (body: string, et: number) => u.absolutePositionOf(body, et);
-  const series = point ? { ets: [start], values: [quantityAt(spec.id, bodies, start, pos)] } : sampleProfile(spec, bodies, window, count, pos);
+  const series = point ? { ets: [start], values: [quantityAt(spec.id, bodies, start, pos, site)] } : sampleProfile(spec, bodies, window, count, pos, undefined, site);
   result.sampling.stepSeconds = point ? null : (window.end - window.start) / (count - 1);
   result.samples = series.ets.map((et, i) => ({ et, utc: etToUtcString(et), value: Number.isFinite(series.values[i]) ? series.values[i] : null }));
   let gap: ScriptProfileData['gaps'][number] | undefined;
@@ -145,7 +150,9 @@ export const profileControl: Pick<Required<ViewerControl>, 'getProfileOptions' |
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id) || Object.hasOwn(Object.prototype, id)) throw new Error('Invalid profile ID');
     if (label !== undefined && (typeof label !== 'string' || label.length > 160)) throw new Error('Invalid profile label');
     if (enabled !== undefined && typeof enabled !== 'boolean' || visible !== undefined && typeof visible !== 'boolean') throw new Error('Invalid profile flags');
-    if (!record(profile) || !profileQuantity(profile.quantity) || Object.keys(profile).some(k => !['quantity','bodies','window'].includes(k))) throw new Error('Unsupported profile quantity or parameters; see getProfileOptions');
+    if (!record(profile) || !profileQuantity(profile.quantity) || Object.keys(profile).some(k => !['quantity','bodies','window','site'].includes(k))) throw new Error('Unsupported profile quantity or parameters; see getProfileOptions');
+    if (profile.site !== undefined && validateSurfaceSite(profile.site)) throw new Error(`Invalid surface site: ${validateSurfaceSite(profile.site)}`);
+    if (profileQuantity(profile.quantity)!.site && profile.site === undefined) throw new Error('A site-relative profile needs a surface site');
     if (profile.window !== undefined && (!record(profile.window) || Object.keys(profile.window).some(k => !['start','end'].includes(k)) || !Number.isFinite(profile.window.start) || !Number.isFinite(profile.window.end) || profile.window.end <= profile.window.start)) throw new Error('Invalid profile time window');
     if (profile.bodies !== undefined && (!record(profile.bodies) || Object.entries(profile.bodies).some(([k,v]) => !['observer','target','illuminator'].includes(k) || typeof v !== 'string' || !getSceneUniverse()!.getBody(v)))) throw new Error('Missing scene participant');
     const prior = configuredItem(id);
@@ -155,6 +162,7 @@ export const profileControl: Pick<Required<ViewerControl>, 'getProfileOptions' |
     const observer = resolved.bodies.observer ?? vs.trackedBodyName;
     if (!observer || !resolved.bodies.target || observer === resolved.bodies.target || !getSceneUniverse()!.getBody(observer) || !getSceneUniverse()!.getBody(resolved.bodies.target)) throw new Error('A distinct observer and target in this scene are required');
     if (profile.quantity === 'phase-angle' && !getSceneUniverse()!.getBody(resolved.bodies.illuminator || 'Sun')) throw new Error('Missing illuminator');
+    if (profile.site && observer !== profile.site.point.bodyName) throw new Error('A site-relative profile\'s observer is the site\'s body');
     if (!prior && configuredProfiles().length >= 64) throw new Error('Profile limit is 64');
     if (prior) updateConfiguredProfile(id, copy(profile), label);
     else createConfiguredProfile(copy(profile), label ?? profileQuantity(profile.quantity)!.label, id);

@@ -47,6 +47,7 @@ import {
   type CoverageAssessment,
   type CoverageSource,
   type SpkSegmentInfo,
+  universeSiteAnalysis,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
@@ -339,6 +340,10 @@ export function currentSearchUnavailable(): EventSearchFault | null {
 }
 
 function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, coverage: CoverageAssessment | null, abcorr = searchAbcorr(kind)): EventSearchFault | null {
+  if (kind.engine === 'site-analysis') {
+    if (!getUniverse()) return { code: 'unavailable', message: 'Load a catalog first.' };
+    return null;
+  }
   if (kind.engine === 'trajectory-analysis') {
     if (!getUniverse()) return { code:'unavailable',message:'Load a catalog with trajectory states first.' };
     const reason = trajectoryMetricAvailability(form?.bodies.center, form?.params.frame, form?.params.radiusKm)[form?.params.metric ?? ''];
@@ -1089,7 +1094,7 @@ function configuredQueryForm(kind: EventKind<never>, item: ConfiguredEventQuery)
   const form = formForKind(kind, window);
   form.bodies = { ...(item.query.bodies ?? {}) };
   form.params = Object.fromEntries(
-    Object.entries(item.query.params ?? {}).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)]),
+    Object.entries(item.query.params ?? {}).map(([key, value]) => [key, value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value)]),
   );
   for (const [key, value] of Object.entries(defaultParams(kind))) {
     if (form.params[key] === undefined) form.params[key] = String(value);
@@ -1228,7 +1233,7 @@ export async function runSearch() {
   ensureCoverageCurrent();
   const spice = getSpice();
   const unavailable = currentSearchUnavailable();
-  const numerical = currentKind().engine === 'trajectory-analysis';
+  const numerical = currentKind().engine === 'trajectory-analysis' || currentKind().engine === 'site-analysis';
   if ((!spice && !numerical) || unavailable) {
     ef.events = [];
     ef.searched = false;
@@ -1251,6 +1256,7 @@ export async function runSearch() {
 
   const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt });
   active = running;
+  const siteUniverse = currentKind().engine === 'site-analysis' ? getUniverse() : null;
   const search = new EventSearch({
     registry,
     provider: withSpiceNames(running.provider, getStreamedAnalysis()
@@ -1260,6 +1266,13 @@ export async function runSearch() {
       const options = { signal: running.signal ?? { get aborted() { return running.cancelled; } }, onProgress: (fraction: number) => { if (active === running) ef.progress = { fraction }; } };
       return runTrajectoryEventQuery(query,options);
     },
+    // Surface-site kinds (#217) evaluate the Point Probe geometry on the
+    // scene itself: the same site, frames and availability as the inspector.
+    ...(siteUniverse ? { siteAnalysis: {
+      ...universeSiteAnalysis(siteUniverse),
+      signal: running.signal ?? { get aborted() { return running.cancelled; } },
+      onProgress: (fraction: number) => { if (active === running) { ef.progress = { fraction }; emit('events', {}); } },
+    } } : {}),
     onProgress: (fraction) => {
       if (active === running) { ef.progress = { fraction }; emit('events', {}); }
     },
@@ -1294,7 +1307,7 @@ export async function runSearch() {
     if (token !== inFlight || running.cancelled) return;
 
     if (result.ok) {
-      if (numerical) ef.sort = 'metric';
+      if (currentKind().engine === 'trajectory-analysis') ef.sort = 'metric';
       ef.events = result.events;
       setEventResults(item.id, result.events);
       ef.fault = null;
@@ -1497,7 +1510,7 @@ export async function restoreSharedEvents(input: EventLinkState | undefined, sig
         ef.kind = kind.kind;
         ef.form = formForKind(kind, draft.query.window);
         ef.form.bodies = { ...draft.query.bodies };
-        ef.form.params = Object.fromEntries(Object.entries(draft.query.params ?? {}).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v) : String(v)]));
+        ef.form.params = Object.fromEntries(Object.entries(draft.query.params ?? {}).map(([k, v]) => [k, v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)]));
         ef.form.step = draft.query.step!;
         ef.windowPinned = draft.windowMode === 'explicit';
         ef.windowSource = ef.windowPinned ? 'custom' : 'suggested';

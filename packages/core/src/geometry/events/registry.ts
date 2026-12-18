@@ -18,6 +18,8 @@ export interface EventKindContext {
   /** Known source coverage for this query geometry, before search margins or clipping. */
   sourceCoverage?: readonly EtInterval[];
   trajectoryAnalysis?: (query: EventQuery) => Promise<import('@cosmolabe/interop').TrajectoryExtremaResponse>;
+  /** Surface-site geometry for `engine: 'site-analysis'` kinds (#217). */
+  siteAnalysis?: import('../site-geometry.js').SiteAnalysisHost;
   reportFault?(fault: EventSearchFault): void;
   provider: GeometryFinderProvider;
   /**
@@ -42,7 +44,7 @@ export interface EventKind<P = Record<string, unknown>> {
   resultNotice?: string;
   /** Numerical trajectories use the catalog/state/physical-surface service,
    * independent of SPICE GF kernel availability. */
-  engine?: 'trajectory-analysis';
+  engine?: 'trajectory-analysis' | 'site-analysis';
   /** Stable identifier used in `EventQuery.kind`. */
   kind: string;
   /** Human label for pickers and result grouping. */

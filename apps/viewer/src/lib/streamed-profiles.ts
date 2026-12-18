@@ -377,6 +377,9 @@ function valueOf(quantity: ProfileQuantityId, r: Vec6, sunWrtTarget: Vec6 | null
       const cos = (s[0] * -r[0] + s[1] * -r[1] + s[2] * -r[2]) / (ms * dist);
       return Math.acos(Math.max(-1, Math.min(1, cos))) * (180 / Math.PI);
     }
+    case 'site-elevation':
+      // Site-relative: sampled on the scene from the profile's surface site, never here.
+      return null;
   }
 }
 

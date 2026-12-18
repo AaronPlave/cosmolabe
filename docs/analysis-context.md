@@ -357,9 +357,57 @@ zenith/nadir, poles, ellipsoid vs radial up, parallax, retrograde Sun) and
 `surface-target-spice.test.ts` (DE440s, DE421 lunar frames, LRO, PCK00011:
 Moon equator and Shackleton → Sun/Earth/LRO vs independent `spkpos` + a
 latitude/longitude ENU, local solar time vs `ET2LST`, a Jezero → areostationary
-relay case on the Mars ellipsoid, and unavailable coverage). Horizon-crossing
-events and point-relative closest approach (#217 phase 2) are not yet
-implemented.
+relay case on the Mars ellipsoid, and unavailable coverage).
+
+### Surface-site events and elevation profile
+
+The Event Finder has three **site-analysis** kinds that take a portable
+surface-site endpoint (`params.site`, `{kind:'surface-point',version:1,point}`)
+instead of an observer body. A site comes from the pinned Point Probe point
+(*Use pinned point*) or typed coordinates (body, latitude, east longitude,
+height above the reference shape). SPICE GF cannot use a surface site as an
+observer, so these run a bounded scalar search in
+`packages/core/src/geometry/scalar-search.ts`: the window is sampled at the
+query step, sign changes and extrema are bracketed, and each is refined to the
+time tolerance (default 0.01 s; *More options*). As with any step-sampled
+search, a crossing pair or extremum entirely between two samples can be missed:
+use a step shorter than the shortest event of interest.
+
+- **Horizon crossing** (`site-horizon`): intervals when the target's center,
+  upper limb (first/last contact) or lower limb is above or below the
+  reference horizon, the same elevation the inspector shows. Each interval says
+  whether it began and ended at a crossing, the search window or a gap in the
+  data, and carries its duration, max/min elevation and rise/set azimuth. A
+  tangency that never crosses is reported as a grazing instant; a window with
+  no crossing reports the condition it stays in. Limbs use the mean radius
+  (approximate for nonspherical targets). Geometric: no refraction, terrain
+  masking or light time.
+- **Closest approach** (`site-closest-approach`): every local minimum (each
+  pass) or the global minimum of the **slant range** (site → target center) or
+  the **ground-track distance** (geodesic on the site body's reference
+  ellipsoid between the site and the target's sub-point: the nearest point
+  on the ellipsoid, i.e. geodetic nadir). An optional maximum distance filters
+  the passes. Each event also reports elevation and the target's height above
+  the reference. Ground track needs a sphere or oblate spheroid and is
+  undefined within 0.5° of the antipode.
+- **Distance threshold** (`site-range`): intervals when the slant range is
+  below or above a distance, with min/max range; a touch is an instant.
+
+Missing body orientation or target state inside the window is reported as an
+unavailable gap with its time range and never bridged; the search budget and
+cancellation are honored. *Save site → target segment* on a selected event
+adds the site → target direction to Reference Geometry.
+
+**Plot elevation on timeline** in the inspector adds a **Site elevation**
+profile (`site-elevation`, °, `profile.site` in links and the control API) for
+the pinned point and target, sampled with the same geometry as the readout.
+
+Validation: `site-events.test.ts` (closed-form sunrise/sunset with surface
+parallax, polar day, limb vs center, window and gap boundaries, grazing,
+orbiting passes, thresholds, triaxial refusal, cancellation, rotating site) and
+`site-events-spice.test.ts` (LRO passes over Shackleton and threshold windows
+vs dense independent sampling, lunar sunrise, Earth never setting at the
+south pole with the LRO SPK edge found as a gap, and Jezero → Mars relay).
 
 ## Reference geometry
 

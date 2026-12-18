@@ -1,4 +1,4 @@
-import type { ConfiguredContinuousProfile, ContinuousProfileConfiguration } from '@cosmolabe/core';
+import { validateSurfaceSite, type ConfiguredContinuousProfile, type ContinuousProfileConfiguration, type SurfacePointEndpoint } from '@cosmolabe/core';
 import { ViewStateError } from '@cosmolabe/control';
 import { PROFILE_QUANTITIES } from './profile-sampling';
 
@@ -56,6 +56,8 @@ export function validateProfileLinkState(value: unknown): ProfileLinkState {
     }
     if (p.frame !== undefined) { check(text(p.frame), 'invalid frame.'); profile.frame = p.frame; }
     if (p.abcorr !== undefined) { check(typeof p.abcorr === 'string' && ABCORR.includes(p.abcorr), 'invalid aberration correction.'); profile.abcorr = p.abcorr; }
+    if (p.site !== undefined) { check(!validateSurfaceSite(p.site), 'invalid surface site.'); profile.site = p.site as SurfacePointEndpoint; }
+    if (PROFILE_QUANTITIES.find(q => q.id === p.quantity)?.site) check(profile.site, 'a site-relative profile needs a surface site.');
     if (p.step !== undefined) { check(typeof p.step === 'number' && Number.isFinite(p.step) && p.step > 0, 'invalid step.'); profile.step = p.step; }
     return { profile, label: entry.label, enabled: entry.enabled, visible: entry.visible };
   });

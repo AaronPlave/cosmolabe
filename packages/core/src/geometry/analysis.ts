@@ -82,6 +82,12 @@ export interface ContinuousProfileConfiguration {
   abcorr?: string;
   /** Requested sample spacing in seconds, when the sampler supports it. */
   step?: EtSeconds;
+  /**
+   * The fixed surface site a site-relative quantity (`site-elevation`, #217)
+   * is measured from. Its local frame is the Point Probe's: reference-shape
+   * up, ENU, geometric target center.
+   */
+  site?: import('./surface-point.js').SurfacePointEndpoint;
 }
 
 export interface ConfiguredContinuousProfile extends ConfiguredAnalysisItemBase {
