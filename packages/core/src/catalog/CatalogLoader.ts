@@ -3,7 +3,7 @@ import { parseMissionActivities, type MissionActivity, type MissionActivitySpec 
 import { validateSurfaceTrajectoryProvenance, type SurfaceTrajectoryProvenance } from '../geometry/surface-trajectory.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import type { GeographicCoordinates, GeographicLayerDefinition } from '../geographic/model.js';
-import { Body, type TrajectoryPlotConfig } from '../Body.js';
+import { Body, type TrajectoryOverviewConfig, type TrajectoryPlotConfig } from '../Body.js';
 import type { Trajectory } from '../trajectories/Trajectory.js';
 import { FixedPointTrajectory } from '../trajectories/FixedPoint.js';
 import { KeplerianTrajectory } from '../trajectories/Keplerian.js';
@@ -82,6 +82,12 @@ export interface CatalogJson {
   surfaceRasters?: SurfaceRasterDefinition[];
   /** Viewer: geographic names initially enabled on these bodies (otherwise opt-in). */
   defaultGeographicNames?: string[];
+  /**
+   * Archive adapters enabled when this catalog is opened as a scene: an id, or
+   * `{ id, refinedPointing }` naming, per target body, catalog-relative source
+   * manifests of independently refined pointing the adapter may use.
+   */
+  observationArchives?: (string | { id: string; refinedPointing?: { target: string; manifest: string }[] })[];
   name?: string;
   /** Viewer caption shown until a script replaces or clears it. */
   displayNote?: string;
@@ -114,6 +120,7 @@ export interface CatalogJson {
 export interface TrajectoryPlotSpec {
   frame?: string;
   sampleInterval?: string;
+  cacheToleranceKm?: number;
   timelineLabel?: string;
   duration?: string;
   lead?: string;
@@ -128,6 +135,7 @@ export interface CatalogItem {
   name: string;
   type?: string;
   center?: string;
+  attached?: boolean;
   class?: string;
   /** A frame name, or Cosmographia's structured form
    *  (`{ "type": "BodyFixed", "body": "Mars" }`). Normalized to a name when
@@ -151,9 +159,20 @@ export interface CatalogItem {
   arcs?: ArcSpec[];
   /** Item-scoped SPICE kernels (accumulate with catalog-level `spiceKernels`). */
   spiceKernels?: KernelRef[];
+  /** A display-only whole-mission path drawn with the body's trail. A cosmolabe extension. */
+  trajectoryOverview?: TrajectoryOverviewSpec;
+}
+
+export interface TrajectoryOverviewSpec {
+  frame?: string;
+  segments: { center: string; frame?: string; trajectory: TrajectorySpec; fadeNear?: number; showBeyond?: number }[];
+  color?: unknown;
+  opacity?: number;
+  label?: string;
 }
 
 export interface ArcSpec {
+  description?: string;
   center?: string;
   trajectoryFrame?: string | TrajectoryFrameSpec;
   trajectory: TrajectorySpec;
@@ -294,6 +313,8 @@ export interface RotationModelSpec {
   inertialFrame?: string;
   /** Spice rotation: frame to use where `bodyFrame` has no data (a CK gap), e.g. an articulated part's zero frame. */
   fallbackFrame?: string;
+  /** Inclusive CK coverage, using catalog epochs. */
+  coverage?: { start: string | number; end: string | number }[];
   /** For Nadir type: SPICE target name (e.g. "LRO", "-85") */
   target?: string;
   /** For Nadir type: SPICE center body name (e.g. "MOON") */
@@ -943,15 +964,17 @@ export class CatalogLoader {
       trajectory,
       rotation,
       parentName: parentName ?? item.center,
+      attached: item.attached,
       radii,
       mass: typeof item.mass === 'number' ? item.mass : this.parseMass(item.mass),
       classification: item.class,
       labelColor: item.label?.color ? this.parseColor(item.label.color) : undefined,
-      labelVisible: item.label?.visible !== false,
+      labelVisible: item.label?.visible,
       geometryType: geometry?.type as string | undefined,
       geometryData: geometry,
       surfaceTrajectory: item.surfaceTrajectory,
       trajectoryPlot,
+      trajectoryOverview: item.trajectoryOverview ? this.buildTrajectoryOverview(item) : undefined,
       trajectoryFrame,
       existsFrom: this.existenceBound(item, 'startTime'),
       existsUntil: this.existenceBound(item, 'endTime'),
@@ -1041,6 +1064,39 @@ export class CatalogLoader {
     return rotationArcs.length > 0 ? new CompositeRotation(rotationArcs, itemRotation, this.frames) : itemRotation;
   }
 
+  /**
+   * Only precomputed, sampled trajectories qualify: an overview is a picture of
+   * samples, and must never become a second position provider.
+   */
+  private buildTrajectoryOverview(item: CatalogItem): TrajectoryOverviewConfig | undefined {
+    const spec = item.trajectoryOverview!;
+    const segments: TrajectoryOverviewConfig['segments'][number][] = [];
+    for (const seg of spec.segments ?? []) {
+      if (seg.trajectory?.type !== 'InterpolatedStates') {
+        console.warn(`[Cosmolabe] ${item.name}: trajectoryOverview segments must be InterpolatedStates; skipped one`);
+        continue;
+      }
+      const trajectory = this.buildTrajectory(seg.trajectory, item);
+      const epochs = (trajectory as { epochs?: readonly number[] }).epochs;
+      if (!epochs || epochs.length < 2) continue;
+      segments.push({
+        center: seg.center,
+        frame: frameName(seg.frame ?? spec.frame) ?? 'J2000',
+        trajectory,
+        epochs,
+        fadeNear: seg.fadeNear ?? 0,
+        showBeyond: seg.showBeyond ?? 0,
+      });
+    }
+    if (segments.length === 0) return undefined;
+    return {
+      segments,
+      color: spec.color !== undefined ? this.parseColor(spec.color as never) : undefined,
+      opacity: spec.opacity ?? 0.3,
+      label: spec.label,
+    };
+  }
+
   private buildItemTrajectory(item: CatalogItem): Trajectory {
     // Top-level arcs (Cassini pattern: multiple mission phases at item level)
     if (item.arcs && item.arcs.length > 0) {
@@ -1084,6 +1140,7 @@ export class CatalogLoader {
         showLine: arc.showLine,
         numKeySamples: arc.numKeySamples,
         plot: arc.trajectoryPlot ? this.parseTrajectoryPlot(arc.trajectoryPlot) : undefined,
+        description: arc.description,
       };
     });
 
@@ -1092,6 +1149,9 @@ export class CatalogLoader {
 
   private buildTrajectory(spec: TrajectorySpec | undefined, item: CatalogItem): Trajectory {
     if (!spec) {
+      // A Cosmographia observation item names no trajectory: it is a body on
+      // its target, at the target's centre, and SPICE has never heard of it.
+      if (item.geometry?.type === 'Observations') return new FixedPointTrajectory([0, 0, 0]);
       if (this.spice) {
         return new SpiceTrajectory(this.spice, item.name, item.center ?? 'SUN', this.spiceFrame(frameName(item.trajectoryFrame), item.center ?? 'SUN'));
       }
@@ -1453,12 +1513,13 @@ export class CatalogLoader {
             builtin.poleRaDeg * Math.PI / 180,
             builtin.poleDecDeg * Math.PI / 180,
             'EquatorJ2000',
+            bodyFixedFrameName(item.name),
           );
         }
         return undefined;
       }
 
-      case 'Spice':
+      case 'Spice': {
         if (!this.spice) {
           const target = spec.bodyFrame ?? bodyFixedFrameName(item.name);
           if (!/^(MOON_ME|MOON_PA)(_|$)/i.test(target)) return undefined;
@@ -1467,12 +1528,22 @@ export class CatalogLoader {
             rotationAt: () => { throw new Error(`Orientation unavailable for ${item.name}: SPICE is required`); },
           };
         }
+        const coverage = spec.coverage?.map(({ start, end }) => {
+          const a = this.tryParseEpochValue(start);
+          const b = this.tryParseEpochValue(end);
+          if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b) || b < a) {
+            throw new Error(`Invalid pointing coverage for "${item.name}": ${start} through ${end}`);
+          }
+          return { start: a, end: b };
+        });
         return new SpiceRotation(
           this.spice,
           spec.bodyFrame ?? bodyFixedFrameName(item.name),
           this.spiceFrame(spec.inertialFrame ?? frameName(item.trajectoryFrame), item.center),
           spec.fallbackFrame,
+          coverage,
         );
+      }
 
       case 'Nadir': {
         const target = spec.target ?? item.name;
@@ -1719,6 +1790,11 @@ export class CatalogLoader {
       const interval = parseValueWithUnit(spec.sampleInterval, 0);
       if (!(interval > 0) || !Number.isFinite(interval)) throw new Error('trajectoryPlot.sampleInterval must be finite and positive');
       config.sampleInterval = interval;
+    }
+    if (spec.cacheToleranceKm != null) {
+      const tolerance = spec.cacheToleranceKm;
+      if (!(tolerance > 0) || !Number.isFinite(tolerance)) throw new Error('trajectoryPlot.cacheToleranceKm must be finite and positive');
+      config.cacheToleranceKm = tolerance;
     }
     if (spec.duration != null) config.duration = parseValueWithUnit(spec.duration, 0);
     if (spec.lead != null) config.lead = parseValueWithUnit(spec.lead, 0);

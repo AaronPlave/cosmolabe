@@ -1,6 +1,6 @@
 import { etFromCalendarString } from './time.js';
 
-export const ACTIVITY_KINDS = ['flight', 'drive', 'hop', 'descent', 'landing', 'phase', 'other'] as const;
+export const ACTIVITY_KINDS = ['flight', 'drive', 'hop', 'descent', 'landing', 'flyby', 'phase', 'other'] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 export interface ActivityProvenance {
   source: string;
@@ -29,7 +29,13 @@ export interface MissionActivity {
   site?: string;
   parent?: string;
   group?: string;
+  /** Set to false to omit the activity mark from the collapsed timeline overview. */
+  showInSummary?: boolean;
+  /** Scene object to highlight alongside the vehicle when selected. */
+  target?: string;
   references?: { trajectory?: string; sourceSegment?: string; location?: string; viewpoint?: string; objects?: string[] };
+  /** How the activity ended, when known. A failed activity keeps its true start and end. */
+  outcome?: { status: 'completed' | 'failed'; reason?: string };
 }
 export type MissionActivitySpec = Omit<MissionActivity, 'start' | 'end'> & (
   { timeSystem: 'ET'; start: number; end: number } |
@@ -60,6 +66,7 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
     for (const key of ['id', 'name', 'vehicle', 'body'] as const) if (!nonempty(a[key])) fail(`${key} required`);
     if (a.version !== 1) fail('unsupported version');
     if (a.enabled !== undefined && typeof a.enabled !== 'boolean') fail('invalid enabled flag');
+    if (a.showInSummary !== undefined && typeof a.showInSummary !== 'boolean') fail('invalid showInSummary flag');
     if (ids.has(a.id)) fail('duplicate id');
     ids.add(a.id);
     if (!ACTIVITY_KINDS.includes(a.kind)) fail('invalid kind');
@@ -69,12 +76,14 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
       !['observed', 'authored', 'estimated', 'inferred'].includes(p.authority) ||
       !['exact', 'estimated', 'bounded'].includes(p.timing)) fail('provenance required (source, version, authority, timing, limitations)');
     if (p.uncertaintySeconds !== undefined && (!Number.isFinite(p.uncertaintySeconds) || p.uncertaintySeconds < 0)) fail('invalid uncertainty');
-    for (const key of ['mission', 'site', 'parent', 'group'] as const) if (a[key] !== undefined && !nonempty(a[key])) fail(`invalid ${key}`);
+    for (const key of ['mission', 'site', 'parent', 'group', 'target'] as const) if (a[key] !== undefined && !nonempty(a[key])) fail(`invalid ${key}`);
     if (a.references !== undefined) {
       if (!a.references || typeof a.references !== 'object' || Array.isArray(a.references)) fail('invalid references');
       for (const key of ['trajectory', 'sourceSegment', 'location', 'viewpoint'] as const) if (a.references[key] !== undefined && !nonempty(a.references[key])) fail(`invalid reference ${key}`);
       if (a.references.objects !== undefined && (!Array.isArray(a.references.objects) || !a.references.objects.every(nonempty))) fail('invalid object references');
     }
+    if (a.outcome !== undefined && (!a.outcome || !['completed', 'failed'].includes(a.outcome.status) ||
+      (a.outcome.reason !== undefined && !nonempty(a.outcome.reason)))) fail('invalid outcome');
     let start: number, end: number;
     if (a.timeSystem === 'ET' && typeof a.start === 'number' && typeof a.end === 'number') {
       start = a.start; end = a.end;
@@ -84,7 +93,10 @@ export function parseMissionActivities(input: unknown, utcToEt = etFromCalendarS
     } else return fail('explicit ET numbers or UTC ISO timestamps ending in Z required');
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || (a.temporality === 'instant' ? end !== start : end === start)) fail('invalid time bounds');
     const { timeSystem: _system, ...record } = a;
-    return { ...record, start, end, provenance: { ...p }, references: a.references ? { ...a.references, objects: a.references.objects?.slice() } : undefined } as MissionActivity;
+    const { outcome: _outcome, ...rest } = record;
+    // An unknown outcome stays absent: a key set to undefined would read as a stated one.
+    return { ...rest, start, end, provenance: { ...p }, references: a.references ? { ...a.references, objects: a.references.objects?.slice() } : undefined,
+      ...(a.outcome ? { outcome: { status: a.outcome.status, ...(a.outcome.reason !== undefined ? { reason: a.outcome.reason } : {}) } } : {}) } as MissionActivity;
   }).sort(compareActivities);
 }
 
@@ -102,6 +114,7 @@ export class MissionActivityStore {
     const validated = parseMissionActivities(records.map(a => ({ ...a, timeSystem: 'ET' })));
     for (const a of validated) {
       Object.freeze(a.provenance);
+      if (a.outcome) Object.freeze(a.outcome);
       if (a.references) { if (a.references.objects) Object.freeze(a.references.objects); Object.freeze(a.references); }
       Object.freeze(a);
     }

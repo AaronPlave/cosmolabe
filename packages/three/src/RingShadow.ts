@@ -11,6 +11,10 @@ import * as THREE from 'three';
 export const RING_VISIBILITY_GLSL = /* glsl */`
 #ifndef COSMOLABE_RING_VISIBILITY
 #define COSMOLABE_RING_VISIBILITY
+#ifdef COSMOLABE_NO_RING_MAP
+// A ringless body: no lookup, and no texture unit (#209 hit the 16-unit limit).
+float computeRingVisibility(vec3 worldPos) { return 1.0; }
+#else
 uniform sampler2D uRingMap;
 uniform vec3      uRingCenterWorld;
 uniform vec3      uRingNormalWorld;
@@ -45,6 +49,7 @@ float computeRingVisibility(vec3 worldPos) {
   return 1.0 - a * coverage;
 }
 #endif
+#endif
 `;
 
 export const RING_SHADOW_FRAG_PARS = /* glsl */`
@@ -59,6 +64,10 @@ export type RingShadowUniforms = {
   uRingInnerRadius: { value: number };
   uRingOuterRadius: { value: number };
 };
+
+/** Fully transparent ring: receivers compile the ring variant before the real texture loads (or if it fails). */
+export const RING_TEXTURE_PENDING = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+RING_TEXTURE_PENDING.needsUpdate = true;
 
 export function makeRingShadowUniforms(): RingShadowUniforms {
   return {

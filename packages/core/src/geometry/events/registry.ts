@@ -1,6 +1,7 @@
 import type { EventGeometryDependencies } from './coverage.js';
 import type { GeometryFinderProvider } from './provider.js';
 import type {
+  EtInterval,
   EtSeconds,
   EventParamSpec,
   EventParticipants,
@@ -14,6 +15,8 @@ import type {
 
 /** What a kind's `run` is handed: the GF boundary plus result-id minting. */
 export interface EventKindContext {
+  /** Known source coverage for this query geometry, before search margins or clipping. */
+  sourceCoverage?: readonly EtInterval[];
   trajectoryAnalysis?: (query: EventQuery) => Promise<import('@cosmolabe/interop').TrajectoryExtremaResponse>;
   reportFault?(fault: EventSearchFault): void;
   provider: GeometryFinderProvider;

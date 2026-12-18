@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { Universe, EventBus, StateStore, UniverseState } from '@cosmolabe/core';
+import type { ImageryProvider } from '../RuntimeImagery.js';
 import type { BodyMesh } from '../BodyMesh.js';
 import type { TrajectoryLine } from '../TrajectoryLine.js';
 import type { AttachedVisual, AttachOptions } from './AttachedVisual.js';
@@ -10,6 +11,9 @@ import type { RendererEventMap } from '../events/RendererEventMap.js';
  * Replaces the previous (scene: unknown, camera: unknown, universe) pattern.
  */
 export interface RendererContext {
+  /** Register a trusted scene-local imagery contribution. Returns an idempotent disposer. */
+  registerImageryProvider(provider: ImageryProvider): () => void;
+
   /**
    * Shared scene. Directional lights are reserved for solar illumination:
    * atmospheric body/terrain materials attenuate every directional light with

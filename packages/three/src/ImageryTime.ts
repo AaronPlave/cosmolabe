@@ -16,8 +16,8 @@
  *   instead of one per frame.
  */
 
-/** What the dated image depicts. Only acquisition-dated products are supported so far. */
-export type ImageryTimeSemantics = 'acquisition' | 'valid';
+/** What the date represents, when the source declares it. */
+export type ImageryTimeSemantics = 'acquisition' | 'valid' | 'unspecified';
 
 /** Source cadence. Daily is the pilot; the field exists so others can follow. */
 export type ImageryCadence = 'day';
@@ -44,7 +44,7 @@ export type ImageryOutOfRange = 'hide' | 'nearest';
  * How the image's lighting relates to the simulated Sun. Daily true-colour
  * products have the *acquisition-time* Sun baked in. The renderer does not remove it: imagery tiles are still shaded by the simulated Sun, so the two lightings stack.
  */
-export type ImageryIllumination = 'baked' | 'reflectance';
+export type ImageryIllumination = 'baked' | 'reflectance' | 'unknown';
 
 /** The optional temporal block of a `Globe.imagery` layer. */
 export interface ImageryTemporalConfig {
@@ -145,8 +145,9 @@ export function parseTimeExtent(values: readonly string[]): ImageryAvailability 
       const [a, b, period] = part.trim().split('/');
       const first = dayNumber(a?.slice(0, 10));
       if (first === null) continue;
-      // A coarser period than a day is a different cadence; its gaps are not daily data.
-      if (b !== undefined && period !== undefined && period !== 'P1D') continue;
+      // A coarser period than a day is a different cadence; its gaps are not daily data. A one-day
+      // interval is one day whatever its period (GIBS lists yearly composites as `2016-01-01/2016-01-01/P1Y`).
+      if (b !== undefined && period !== undefined && period !== 'P1D' && b.slice(0, 10) !== a.slice(0, 10)) continue;
       const last = b === undefined ? first : dayNumber(b.slice(0, 10));
       if (last === null || last < first) continue;
       runs.push([first, last]);

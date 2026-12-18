@@ -76,9 +76,9 @@ try {
       await page.getByRole('textbox', { name: 'Request', exact: true }).fill(scenario.prompt);
       await page.getByRole('button', { name: 'Send request', exact: true }).click();
       for (let poll = 0; poll < 600; poll++) {
-        if (scenario.id.startsWith('psyche-')) {
+        if (scenario.id.startsWith('psyche-') && await page.evaluate(() => window.__askSmoke.running)) {
           assert.equal(await page.locator('.ask-turn').last().locator('.ask-status').count(), 1);
-          if (!progressCaptured && await page.locator('.ask-status').last().innerText() !== 'Request completed') {
+          if (!progressCaptured && await page.locator('.ask-status').last().isVisible()) {
             await page.screenshot({ path: `${output}/${scenario.id}-${mode}-progress.png` }); progressCaptured = true;
           }
         }
@@ -191,7 +191,7 @@ try {
         await page.getByRole('button', { name: 'Send request', exact: true }).click();
         await page.waitForFunction(() => window.__askSmoke.turns.length === 2 && window.__askSmoke.turns.at(-1).status !== 'running', null, { timeout: 120000 });
         assert.equal(await page.locator('.ask-turn').count(), 2);
-        assert.equal(await page.locator('.ask-turn').last().locator('.ask-status').count(), 1);
+        assert.equal(await page.locator('.ask-turn').last().locator('.ask-status').count(), 0);
         assert.equal(await page.getByRole('button', { name: 'Approve once', exact: true }).count(), 0);
         const followup = await state(page);
         assert.equal(followup.status, 'done');

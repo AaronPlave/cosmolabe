@@ -4,6 +4,7 @@ import { MAX_SHADOW_OCCLUDERS } from './EclipseShadow.js';
 import { normalizeAtmosphere, type AtmosphereModel } from './AtmosphereModel.js';
 import { ATMOSPHERE_PROFILES_GLSL, makeAtmosphereProfileUniforms } from './AtmosphereProfiles.js';
 import { buildTransmittanceLUT } from './TransmittanceLUT.js';
+import { buildSkyIrradianceLUT } from './SkyIrradianceLUT.js';
 import { SkyViewLUT, SKY_VIEW_BASIS_GLSL } from './SkyViewLUT.js';
 import { SOLAR_DISPLAY_GLSL, solarIrradiance, SOLAR_REFERENCE_DISTANCE_KM, solarDisplayExposure, makeSolarDisplayUniforms } from './SolarRadiometry.js';
 
@@ -218,29 +219,18 @@ void main() {
   float tEnter = max(-bHalf - sqrtDiscAtm, 0.0);
   float tExit  = -bHalf + sqrtDiscAtm;
 
-  // Cap at planet hit so samples don't traverse the planet's interior.
-  // Use a smoothstep blend across the silhouette so the path length varies
-  // continuously between "ray misses planet" (full atm path → bright limb)
-  // and "ray hits planet" (truncated path → dimmer). Without this, adjacent
-  // proxy vertices straddling the silhouette have wildly different path
-  // lengths and the linear interpolation produces visible blob artifacts.
-  // The fudged blend region only affects fragments inside the body silhouette
-  // which the body mesh occludes anyway.
+  // Cap at the planet hit so samples never traverse the planet's interior.
+  // Vertex colors are used only while the camera is inside the shell (outside
+  // views ray-march per fragment), where an old smoothstep silhouette blend
+  // marched below-horizon rays through the solid body at surface density and
+  // smeared that radiance across horizon triangles.
   float effectivePlanetR = max(0.0, planetR - planetCapBias);
   float cPlanet = dot(eyePos, eyePos) - effectivePlanetR * effectivePlanetR;
   float discPlanet = bHalf * bHalf - cPlanet;
   float tEnd = tExit;
   if (discPlanet > 0.0) {
     float tPlanet = -bHalf - sqrt(discPlanet);
-    if (tPlanet > tEnter) {
-      // Wider blend (0.0..0.1) than before — the transition spreads further
-      // around the silhouette so adjacent vertices have closer path lengths
-      // and the linear-interpolated triangles look smoother. The transition
-      // region is body-occluded by the body mesh at the fragment level, so
-      // the fudged intermediate path lengths aren't directly visible.
-      float blendT = smoothstep(0.0, 0.1, discPlanet);
-      tEnd = mix(tExit, tPlanet, blendT);
-    }
+    if (tPlanet > tEnter) tEnd = tPlanet;
   }
   float pathLen = tEnd - tEnter;
   if (pathLen <= 0.0) {
@@ -390,7 +380,7 @@ void main() {
       gl_FragColor = texture2D(uSkyViewLUT, vec2(
         (azimuth + 3.14159265358979) / (2.0 * 3.14159265358979),
         skyVFromTheta(theta, skyHorizonTheta(eye, capR))));
-      gl_FragColor.rgb = radianceToDisplay(gl_FragColor.rgb);
+      gl_FragColor.rgb = radianceToDisplay(lightColor * gl_FragColor.rgb);
       #include <colorspace_fragment>
       return;
     }
@@ -592,6 +582,7 @@ export class AtmosphereMesh extends THREE.Mesh {
       (this.material as THREE.ShaderMaterial).uniforms.uAtmHasTransmittanceLUT.value = true;
       this._lutTexture = buildMultiScatterLUT(renderer, model, planetRadius, shellRadius, this._transmittanceTarget.texture);
       (this.material as THREE.ShaderMaterial).uniforms.uMultiScatterLUT.value = this._lutTexture;
+      this._skyIrradianceTarget = buildSkyIrradianceLUT(renderer, model, planetRadius, this._transmittanceTarget.texture, this._lutTexture);
       this._skyView = new SkyViewLUT((this.material as THREE.ShaderMaterial).uniforms);
       (this.material as THREE.ShaderMaterial).uniforms.uSkyViewLUT.value = this._skyView.target.texture;
       (this.material as THREE.ShaderMaterial).uniforms.uHasSkyViewLUT.value = true;
@@ -604,6 +595,9 @@ export class AtmosphereMesh extends THREE.Mesh {
   /** Expose the LUT so AerialPerspective uniforms on the same body share it. */
   get multiScatterLUT(): THREE.Texture | null { return this._lutTexture; }
   get transmittanceLUT(): THREE.Texture | null { return this._transmittanceTarget?.texture ?? null; }
+  private _skyIrradianceTarget: THREE.WebGLRenderTarget | null = null;
+  /** Horizontal-surface sky irradiance per unit solar irradiance (#209), for surface and model lighting. */
+  get skyIrradianceLUT(): THREE.Texture | null { return this._skyIrradianceTarget?.texture ?? null; }
 
   /**
    * Update per-frame uniforms: camera position, light direction, and optional eclipse shadow.
@@ -718,6 +712,7 @@ export class AtmosphereMesh extends THREE.Mesh {
     (this.material as THREE.Material).dispose();
     this._lutTexture?.dispose();
     this._transmittanceTarget?.dispose();
+    this._skyIrradianceTarget?.dispose();
     this._skyView?.dispose();
     this._instrumentSkyView?.dispose();
   }

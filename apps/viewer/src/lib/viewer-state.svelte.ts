@@ -1,3 +1,5 @@
+import type { ObservationPhotoInspection } from './observation-photos';
+import type { ObservationSelection, SensorFrustumMode } from '@cosmolabe/three';
 import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
 /**
  * Reactive viewer state — bridges UniverseRenderer ↔ Svelte reactivity.
@@ -8,28 +10,28 @@ import { normalizeGridSettings, type GridSettings } from '@cosmolabe/control';
  */
 import {
   etToDate, geodeticToBodyFixed, navigationReference, resolveGeographicTarget, surfacePointTarget, surfaceViewPlacement, pointFrameRangeKm,
-  withTerrainElevation, withoutTerrainCoverage, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
-  resolveViewpoint, presetViewpoint,
+  withTerrainElevation, withoutTerrainCoverage, onShapeModel, describeNavigationTarget, compactTargetLabel, GeographicNavigationError, ViewpointError,
+  resolveViewpoint, presetViewpoint, observationProjectionId,
   type TerrainDatum, type Universe, type PlaceIndex, type GeographicCoordinateInput, type SurfaceNavigationTarget, type SurfaceViewPreset,
   type ViewDirection, type ViewPreset, type ViewpointDefinition,
 } from '@cosmolabe/core';
 import type { BodyMesh, CameraFlightOutcome, FlightPath, ImageryLightingMode, InitialAssetsSummary, SurfacePoint, UniverseRenderer } from '@cosmolabe/three';
 import {
-  CameraModeName, rateLabel, coordinateDecimals, navigationShapeOf, terrainGroundRadius, surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint,
-  surfaceNavigable, bodyFixedToMeshLocal, SurfaceTerrainAnchor,
+  CameraModeName, rateLabel, coordinateDecimals, navigationShapeOf, terrainGroundRadius, dskRadialSurfaceKm, surfacePoseFromBodyFixed, zoomTowardSurfacePoint, frameSurfacePoint,
+  bodyFixedToMeshLocal, SurfaceTerrainAnchor, SurfaceShapeAnchor, surfaceAttitude,
 } from '@cosmolabe/three';
 import * as THREE from 'three';
 import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTargetHeight } from './surface-nav-debug';
-import { loadPrefs, savePrefs } from './persistence';
+import { surfaceBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
-import { openTool, closeTool, isToolOpen, isPanelVisible } from './shell.svelte';
+import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
 import { faultIdentity, clearViewerFault, recordViewerFault, recordViewerLog, setViewerFault } from './viewer-log.svelte';
 import { navigateToPlace, selectPlace, viewportPlace } from './places';
 import { setCatalogActivities } from './analysis.svelte';
 import { activityEvent } from './mission-activities';
-import type { MissionActivity } from '@cosmolabe/core';
+import { catalogObjectRole, type CatalogObjectRole, type MissionActivity } from '@cosmolabe/core';
 import { resettable } from './session.svelte';
 
 // ── Exported types ──
@@ -37,6 +39,7 @@ import { resettable } from './session.svelte';
 export interface BodyEntry {
   name: string;
   visible: boolean;
+  role: CatalogObjectRole;
   classification?: string;
   parentName?: string;
 }
@@ -141,6 +144,16 @@ export const vs = $state({
   activityMetadataAvailable: false,
   kernelCount: 0,
   kernelRevision: 0,
+  /** A streamed catalog's kernel buffer (#440), for the timeline; null otherwise. */
+  kernelBuffer: null as KernelBufferSource | null,
+  kernelBufferRevision: 0,
+  kernelRequestedEt: null as number | null,
+  /** Bumped when a streamed catalog's profile samples land (#440). */
+  streamedProfileRevision: 0,
+  /** Bumped when host-supplied mission state changes at any epoch. */
+  missionStateRevision: 0,
+  /** Throttled invalidation for profiles that sample the entire timeline window. */
+  missionStateProfileRevision: 0,
 
   // Display
   showTrajectories: true,
@@ -149,6 +162,7 @@ export const vs = $state({
   grid: normalizeGridSettings(),
   showAxes: false,
   showSensors: true,
+  sensorFrustumMode: 'all' as SensorFrustumMode,
   showSensorLabels: true,
   showStats: false,
   imageryLightingMode: 'original' as ImageryLightingMode,
@@ -189,6 +203,18 @@ export const vs = $state({
 
   // Selected body (set on dblclick, cleared on dismiss)
   selectedBodyName: null as string | null,
+  bodyInfoOpen: false,
+  observationPhoto: null as ObservationPhotoInspection | null,
+  observationPreview: null as ObservationSelection | null,
+  observationHover: null as { observation: ObservationSelection; x: number; y: number } | null,
+  selectedObservation: null as ObservationSelection | null,
+  showObservations: true,
+  observationOpacity: 1,
+  showAllObservationTimes: false,
+  observationImageMode: 'auto' as 'off' | 'auto' | 'all',
+  observationRevision: 0,
+  observationsAvailable: false,
+  accumulateObservations: false,
   navigateMode: 'places' as 'places' | 'coordinates',
   places: null as PlaceIndex | null,
   selectedPlaceRef: null as string | null,
@@ -258,7 +284,7 @@ let _unsubscribers: (() => void)[] = [];
 
 const MAX_SAFE_ET = 7.5e9;
 
-export function etToUtcString(etValue: number): string {
+export function etToUtcString(etValue: number, milliseconds = false): string {
   if (!isFinite(etValue) || Math.abs(etValue) > MAX_SAFE_ET) {
     const years = etValue / 31556952;
     return `J2000 ${years >= 0 ? '+' : ''}${years.toFixed(1)} yr`;
@@ -266,7 +292,8 @@ export function etToUtcString(etValue: number): string {
   // Round the displayed second: truncating a SPICE TDB/TT millisecond offset
   // can label an exact authored whole-second UTC epoch as the preceding second.
   const utc = etToDate(etValue);
-  return new Date(Math.round(utc.getTime() / 1000) * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  const date = milliseconds ? utc : new Date(Math.round(utc.getTime() / 1000) * 1000);
+  return date.toISOString().replace('T', ' ').slice(0, milliseconds ? 23 : 19) + ' UTC';
 }
 
 export function etToShortDate(etValue: number): string {
@@ -295,10 +322,84 @@ export function setAssetsReady(v: boolean, summary: InitialAssetsSummary | null 
   if (became) emit('ready', vs.bodies.map((b) => b.name));
 }
 /** Changes even when a replacement kernel set has the same file count. */
+/** What the timeline reads from a streamed scene's kernel pool. */
+export interface KernelBufferSource {
+  buffer(start: number, end: number): readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed' }[];
+  attitudeGaps(start: number, end: number): readonly (readonly [number, number])[];
+  /** Whether the playback pool can answer exactly at `et` (the clock may be shown there). */
+  ready(et: number): boolean;
+}
+
+export function setKernelBuffer(source: KernelBufferSource | null) {
+  vs.kernelBuffer = source;
+  vs.kernelRequestedEt = null;
+  vs.kernelBufferRevision++;
+}
+
+export function setKernelRequestedEt(et: number | null) {
+  vs.kernelRequestedEt = et;
+}
+
+export function kernelBufferChanged() {
+  vs.kernelBufferRevision++;
+}
+
+export function streamedProfilesChanged() {
+  vs.streamedProfileRevision++;
+}
+
 export function setKernelCount(v: number) { vs.kernelCount = v; vs.kernelRevision++; }
-export function selectBody(name: string | null) {
+export function selectBody(name: string | null, observation?: ObservationSelection, keepComparison = false, revealTime = true) {
+  vs.observationPhoto = null;
   vs.selectedBodyName = name;
+  _renderer?.setSelectedBody?.(name);
+  const next = observation ?? (name ? _renderer?.describeObservation?.(name) ?? null : null);
+  if (!keepComparison && (next?.name !== vs.selectedObservation?.name ||
+      next?.exposure?.groupIndex !== vs.selectedObservation?.exposure?.groupIndex ||
+      next?.exposure?.recordId !== vs.selectedObservation?.exposure?.recordId)) {
+    _renderer?.endInstrumentImageComparison();
+  }
+  vs.selectedObservation = next;
+  // A selected observation stays drawn outside its own window (they are
+  // contextual otherwise); selecting anything else releases it.
+  _renderer?.getObservationsVisualizer().setFocus(name ? [name] : []);
+  _renderer?.getObservationsVisualizer().setSelection?.(vs.selectedObservation);
+  if (revealTime && observation?.exposure) {
+    const { et } = observation.exposure;
+    if (et < vs.scrubMin || et > vs.scrubMax) {
+      const half = (vs.scrubMax - vs.scrubMin) / 2;
+      setScrubberWindow(et - half, et + half);
+    }
+  }
   emit('select', name);
+}
+
+/** Explicit inspection leaves navigation independent of panel visibility. */
+export function openBodyInfo(name = vs.selectedBodyName ?? vs.trackedBodyName) {
+  if (name && name !== vs.selectedBodyName) selectBody(name);
+  vs.bodyInfoOpen = true;
+  restorePanel('info');
+}
+export function closeBodyInfo() {
+  vs.bodyInfoOpen = false;
+  vs.observationPhoto = null;
+  if (shell.activeSheet === 'info') shell.activeSheet = null;
+}
+/** The active tool owns the compact sheet. Otherwise prefer a pinned probe readout. */
+export function effectiveCompactSheet() {
+  if (shell.activeSheet !== null) return shell.activeSheet;
+  if (vs.probePin && !isMinimized('probe')) return 'probe';
+  if (vs.bodyInfoOpen && !isMinimized('info')) return 'info';
+  return null;
+}
+
+export function bodyInfoVisible() {
+  return vs.bodyInfoOpen && !isMinimized('info') && (shell.layout !== 'compact' || effectiveCompactSheet() === 'info');
+}
+export function toggleBodyInfo() {
+  if (bodyInfoVisible()) closeBodyInfo();
+  else if (vs.bodyInfoOpen) openBodyInfo(vs.selectedBodyName);
+  else openBodyInfo();
 }
 
 /** Enter or leave Point Probe mode. Leaving keeps the pinned point. */
@@ -334,8 +435,8 @@ export function clearProbePin() {
  *
  * Built from the renderer's existing emphasis surfaces rather than a new one:
  * every highlighted body's label is pinned so it survives collision arbitration
- * and the self-size fade, and the first one is set as the renderer's hovered
- * body, which brightens its trajectory the same way pointing at it would. Both
+ * and the self-size fade, with persistent trajectory emphasis independent of
+ * selection and transient pointer hover. These operations
  * are idempotent and reversible, so the previous highlight is unpinned before
  * the next is applied and a host that never highlights sees no change at all.
  *
@@ -352,7 +453,6 @@ export function highlightBodies(names: readonly string[]) {
   for (const name of next) _renderer?.setLabelPinned(name, true);
 
   _highlightedBodies = next;
-  _renderer?.setHoveredBody(next[0] ?? null);
   vs.highlightedBodies = next;
 }
 
@@ -559,6 +659,27 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   _sceneId++;
   _renderer = renderer;
   _universe = universe;
+  vs.observationsAvailable = renderer.hasObservations;
+  vs.observationRevision++;
+  _unsubscribers.push(renderer.events.on('observations:changed', ({ removed, updated }) => {
+    if (vs.selectedObservation && removed.includes(vs.selectedObservation.name)) selectBody(null);
+    const selected = vs.selectedObservation;
+    if (selected && updated.includes(selected.name)) {
+      const next = renderer.getObservationIntervals(-Infinity, Infinity, new Set())
+        .find(interval => interval.observation?.name === selected.name &&
+          interval.observation?.exposure?.groupIndex === selected.exposure?.groupIndex)?.observation;
+      if (next) selectBody(next.name, next, true, false);
+    }
+    const changed = [...removed, ...updated];
+    if (vs.observationPreview && changed.includes(vs.observationPreview.name)) previewObservationSelection(null);
+    if (vs.observationHover && changed.includes(vs.observationHover.observation.name)) vs.observationHover = null;
+    vs.observationsAvailable = renderer.hasObservations;
+    vs.observationRevision++;
+    const bounds = renderer.getObservationIntervals(-Infinity, Infinity, new Set()).reduce(
+      ([min, max], interval) => [Math.min(min!, interval.startEt), Math.max(max!, interval.endEt)], [Infinity, -Infinity],
+    );
+    extendTimelineBase(bounds[0]!, bounds[1]!);
+  }));
   renderer.cameraController.onCameraInput = () => emit('cameraInput', {});
   renderer.cameraController.onFlightEnd = (flight, outcome) =>
     emit('flightEnd', { id: flight.id, target: flight.destination?.body.name ?? null, path: flight.path, outcome });
@@ -574,6 +695,8 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   syncPlaces();
   _unsubscribers.push(universe.events.on('geographic:changed', syncPlaces));
   // Other features are Surface layers' (geographic-layers.svelte.ts).
+  vs.observationHover = null;
+  _unsubscribers.push(renderer.events.on('observation:hover', hit => { vs.observationHover = hit; }));
   _unsubscribers.push(renderer.events.on('geographic:click', ref => {
     const place = viewportPlace(ref);
     if (place) selectPlace(place);
@@ -607,12 +730,33 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
 
   // Restore persisted display preferences
   const prefs = loadPrefs();
+  if (Object.keys(prefs.surfaceBasemaps ?? {}).length || Object.keys(prefs.surfaceInterpolation ?? {}).length) {
+    for (const body of universe.getAllBodies()) {
+      const mesh = renderer.getBodyMesh(body.name);
+      if (!mesh?.surfaceBasemaps) continue;
+      const key = surfaceBasemapPreferenceKey(mesh);
+      const choice = prefs.surfaceBasemaps?.[key];
+      if (choice === null || typeof choice === 'string') mesh.setSurfaceBasemap(choice);
+      for (const { id } of mesh.surfaceBasemaps.choices) {
+        const interpolation = prefs.surfaceInterpolation?.[key]?.[id];
+        if (interpolation === 'nearest' || interpolation === 'smooth') mesh.setImageryLayerInterpolation(id, interpolation);
+      }
+    }
+  }
   vs.showTrajectories = prefs.showTrajectories;
   vs.showLabels = prefs.showLabels;
   vs.showGrid = prefs.showGrid;
   vs.grid = prefs.grid;
   vs.showAxes = prefs.showAxes;
-  vs.showSensors = prefs.showSensors;
+  vs.showObservations = true;
+  vs.observationOpacity = 1;
+  vs.showAllObservationTimes = false;
+  vs.observationImageMode = 'auto';
+  vs.accumulateObservations = false;
+  const frustumMode = prefs.sensorFrustumMode;
+  vs.sensorFrustumMode = frustumMode === 'auto' || frustumMode === 'all' || frustumMode === 'off'
+    ? frustumMode : !prefs.showSensors ? 'off' : renderer.hasObservations ? 'auto' : 'all';
+  vs.showSensors = vs.sensorFrustumMode !== 'off';
   vs.showSensorLabels = prefs.showSensorLabels;
   vs.imageryLightingMode = 'original';
   vs.lightingMode = prefs.lightingMode;
@@ -623,7 +767,8 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   renderer.showBodyGrid(prefs.showGrid);
   renderer.showBodyAxes(prefs.showAxes);
   renderer.setSensorLabelsVisible(prefs.showSensorLabels);
-  renderer.setSensorsVisible(prefs.showSensors);
+  if (renderer.setSensorFrustumMode) renderer.setSensorFrustumMode(vs.sensorFrustumMode);
+  else renderer.setSensorsVisible(vs.showSensors);
   renderer.setLightingMode(prefs.lightingMode);
   renderer.setTerrainShadowMode(prefs.terrainShadowMode);
   // Not re-saved: this is restoring what was saved, not a new choice.
@@ -640,6 +785,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
   vs.assetSummary = null;
   setPhaseProgress('assets', 0, { label: 'Loading models and textures', detail: '', count: '', figures: '' });
   _unsubscribers.push(renderer.events.on('assets:progress', (p) => {
+    if (vs.assetsReady) return; // A late asset can finish after the initial deadline.
     // `total` still grows as nested assets are discovered, so this is a floor on
     // real progress, not a countdown — which is why setPhaseProgress clamps the
     // bar monotonic and nothing here claims 100% before 'assets:ready'.
@@ -681,6 +827,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
     vs.rate = renderer.timeController.rate;
     vs.rateText = rateLabel(renderer.timeController.rate);
     _timeCause = _hostTimeChange ? 'host' : renderer.timeController.playing ? 'playback' : 'viewer';
+    if (_timeCause === 'playback') keepPlayheadInWindow(newEt);
     notifyPlayback(vs.playing, vs.rate);
     emit('time', newEt);
     _timeCause = 'viewer';
@@ -726,6 +873,9 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
 
 export function unbindRenderer() {
   vs.activities = [];
+  vs.observationsAvailable = false;
+  vs.observationHover = null;
+  vs.observationPreview = null;
   vs.activityMetadataAvailable = false;
   setCatalogActivities([]);
   for (const unsub of _unsubscribers) unsub();
@@ -736,6 +886,7 @@ export function unbindRenderer() {
   }
   _renderer = null;
   _universe = null;
+  closeBodyInfo();
   if (vs.selectedBodyName !== null) selectBody(null);
   vs.probePin = null;
   vs.instrumentSensor = null;
@@ -779,6 +930,15 @@ export function showNextInstrument() {
   openTool('instrument'); // raise it, so the change is seen
 }
 
+/** Browser and timeline hover share the renderer preview without changing selection. */
+export function previewObservationSelection(selection: ObservationSelection | null): void {
+  vs.observationPreview = selection;
+  _renderer?.previewObservation(selection);
+  const layer = _renderer?.observationProjections;
+  if (layer) layer.highlighted = selection?.exposure?.recordId
+    ? observationProjectionId(selection.name, selection.exposure.recordId) : null;
+}
+
 export function getRenderer(): UniverseRenderer | null {
   return _renderer;
 }
@@ -789,6 +949,49 @@ export function getSceneUniverse(): Universe | null {
 }
 
 // ── Commands ──
+
+export function comparisonExposure(selection: ObservationSelection | null | undefined) {
+  const exposure = selection?.exposure;
+  if (!selection?.sensor || !exposure?.recordId || exposure.shutterEnabled === false ||
+      !exposure.previewImage || !/^https?:\/\//i.test(exposure.previewImage)) return undefined;
+  return _renderer?.getObservation(selection.name)?.groups.find(group =>
+    group.recordId === exposure.recordId && group.image && group.exposureEt !== undefined &&
+    (group.image.provenance ?? 'observed') === 'observed');
+}
+
+/** Opening the archived photo leaves the epoch, camera and same-record comparison in place. */
+export function inspectObservationPhoto(selection: ObservationSelection | null, photo?: ObservationPhotoInspection): void {
+  if (selection) selectBody(selection.name, selection, false, false);
+  vs.observationPhoto = photo ?? null;
+  openBodyInfo(selection?.name ?? vs.selectedBodyName);
+}
+
+export function compareObservationExposure(selection: ObservationSelection): void {
+  const group = comparisonExposure(selection);
+  if (!group?.recordId || !_renderer?.setInstrumentImageComparison(selection.name, group.recordId)) {
+    throw new Error('This exposure comparison is unavailable.');
+  }
+  // Update the archive selection without ending the comparison we just opened.
+  selectBody(selection.name, selection, true);
+  openBodyInfo(selection.name);
+  keepPlayheadInWindow(_renderer.timeController.et);
+  openTool('instrument');
+}
+
+export function inspectObservationInterval(interval: import('@cosmolabe/three').TimeInterval, opts?: {
+  et?: number; openInspector?: boolean;
+}): void {
+  if (!interval.observation) { setTime(interval.startEt); return; }
+  const selection = interval.observation;
+  if (_renderer?.timeController.playing) togglePlay();
+  selectBody(selection.name, selection);
+  if (opts?.openInspector !== false && selection.exposure?.previewImage) openBodyInfo(selection.name);
+  setTime(opts?.et ?? selection.exposure?.et ?? interval.startEt);
+  if (!selection.exposure && interval.endEt > interval.startEt) {
+    const padding = (interval.endEt - interval.startEt) * 0.06;
+    setScrubberWindow(interval.startEt - padding, interval.endEt + padding);
+  }
+}
 
 export function togglePlay() {
   if (!_renderer) return;
@@ -831,17 +1034,27 @@ export function slower() {
 export function setTime(newEt: number) {
   if (!_renderer) return;
   _renderer.timeController.setTime(newEt);
+  keepPlayheadInWindow(newEt);
+}
+
+/**
+ * Move the timeline window to show `et` when it has left it — after a seek,
+ * and as playback runs off either end, so the timeline and the profiles
+ * sampled across it describe the time being shown.
+ */
+function keepPlayheadInWindow(et: number) {
+  if (et >= vs.scrubMin && et <= vs.scrubMax) return;
   const next = windowFollowing(
-    newEt,
+    et,
     { min: vs.scrubMin, max: vs.scrubMax },
     { min: vs.scrubBaseMin, max: vs.scrubBaseMax },
   );
   if (!next) {
     initScrubberRange();
-    // A seek outside everything the scene's data spans (a host following a
+    // A time outside everything the scene's data spans (a host following a
     // live feed, an activity beyond the trajectories) extends the timeline to
     // it rather than leaving the playhead off the end.
-    extendTimelineBase(newEt, newEt);
+    extendTimelineBase(et, et);
     return;
   }
   vs.scrubMin = next.min;
@@ -883,9 +1096,19 @@ export function runTo(seconds: number) {
 
 export function scrubTo(fraction: number) {
   if (!_renderer) return;
+  const clock = _renderer.timeController;
   const newEt = vs.scrubMin + fraction * (vs.scrubMax - vs.scrubMin);
-  _renderer.timeController.setTime(newEt);
+  clock.setTime(newEt);
+  return clock.requestedEt;
 }
+
+export function cancelScrub(requestedEt: number | undefined) {
+  const clock = _renderer?.timeController;
+  if (clock?.holding && clock.requestedEt === requestedEt) clock.setTime(clock.et);
+}
+
+/** The narrowest timeline window, in seconds: commands and faults are read at second scale. */
+export const MIN_WINDOW_SECONDS = 2;
 
 /**
  * Zoom the timeline window by one step about `anchorEt` — the pointer, when
@@ -893,7 +1116,7 @@ export function scrubTo(fraction: number) {
  */
 export function zoomScrubber(zoomIn: boolean, anchorEt: number = vs.et) {
   const ZOOM_FACTOR = 0.8;
-  const MIN_RANGE = 10; // seconds
+  const MIN_RANGE = MIN_WINDOW_SECONDS;
   const factor = zoomIn ? ZOOM_FACTOR : 1 / ZOOM_FACTOR;
 
   // Clamp anchor to the current view so playback drift doesn't blow up the range
@@ -936,7 +1159,7 @@ export function panScrubber(centerFraction: number) {
  * minimum span allow — the framing presets (fit results, fit an event).
  */
 export function setScrubberWindow(min: number, max: number) {
-  const MIN_RANGE = 10; // seconds, as zoomScrubber
+  const MIN_RANGE = MIN_WINDOW_SECONDS;
   const base = vs.scrubBaseMax - vs.scrubBaseMin;
   if (!(base > 0) || !Number.isFinite(min) || !Number.isFinite(max)) return;
   const span = Math.min(base, Math.max(MIN_RANGE, max - min));
@@ -993,7 +1216,7 @@ export function setBodyVisible(name: string, visible: boolean) {
 
 export function showAllBodies() {
   if (!_renderer) return;
-  for (const b of vs.bodies) {
+  for (const b of bodyChoices()) {
     b.visible = true;
     _renderer.setBodyVisible(b.name, true);
   }
@@ -1001,7 +1224,7 @@ export function showAllBodies() {
 
 export function hideAllBodies() {
   if (!_renderer) return;
-  for (const b of vs.bodies) {
+  for (const b of bodyChoices()) {
     b.visible = false;
     _renderer.setBodyVisible(b.name, false);
   }
@@ -1030,9 +1253,9 @@ export const DEFAULT_FLIGHT_PATH: FlightPath = 'direct';
  * stale or foreign position — hundreds of thousands of km off after a switch.
  */
 function navigableMesh(name: string): BodyMesh | undefined {
-  const bm = _renderer?.getBodyMesh(name);
+  const bm = _renderer?.getBodyMesh(flightDestination(name));
   if (!bm) return undefined;
-  _renderer!.refreshBodyPose(name);
+  _renderer!.refreshBodyPose(bm.body.name);
   return bm;
 }
 
@@ -1143,10 +1366,24 @@ export function flyToTracked(path?: FlightPath): boolean {
  * "Go to this body", as the body browser, the palette and a double-click in
  * the scene mean it: select it, and fly there.
  */
-export function selectAndFlyTo(name: string): boolean {
-  if (!hasBody(name)) return false;
-  selectBody(name);
-  return flyToBody(name);
+export function selectAndFlyTo(name: string, observation?: ObservationSelection): boolean {
+  if (!observation && !hasBody(name)) return false;
+  selectBody(name, observation);
+  return flyToBody(flightDestination(name));
+}
+
+/**
+ * Where the camera goes for a body. An observation is a footprint on its
+ * target: its catalog body sits at the target's centre with no size of its
+ * own, so a flight "to" it lands a few hundred km from the centre — inside
+ * Titan or Saturn — and tracks a point nobody can see. Its target is the
+ * destination instead; the observation stays the selection.
+ */
+export function flightDestination(name: string): string {
+  const observation = _renderer?.describeObservation?.(name);
+  if (observation) return observation.target;
+  const body = _renderer?.getBodyMesh(name)?.body;
+  return body && catalogObjectRole(body) === 'observation' && body.parentName ? body.parentName : name;
 }
 
 /**
@@ -1161,9 +1398,10 @@ export function gotoObject(
   name: string,
   opts: { animate?: boolean; duration?: number } = {},
 ): boolean {
+  const destination = flightDestination(name);
   return opts.animate
-    ? flyToBody(name, { path: 'direct', seconds: opts.duration })
-    : jumpToBody(name);
+    ? flyToBody(destination, { path: 'direct', seconds: opts.duration })
+    : jumpToBody(destination);
 }
 
 /**
@@ -1176,6 +1414,8 @@ export function flyToRegion(bodyName: string, bounds: readonly [number, number, 
   if (!bm) return false;
   const view = bm.imageryRegionView(bounds, _renderer.camera.aspect, _renderer.camera.fov, latitudeConvention);
   if (!view) return false;
+  _terrainAnchor = null;
+  clearSurfaceTargetPresentation();
   // Preserve the imagery coordinate convention and rendered surface height;
   // land with the regional image as the orbit pivot, rather than the body centre.
   _renderer.cameraController.flyToSurface(bm, {
@@ -1274,7 +1514,9 @@ export function resolveCoordinateTarget(input: GeographicCoordinateInput): Surfa
     if (e instanceof GeographicNavigationError) return { ok: false, error: e.message };
     throw e;
   }
-  if (reference.reference.datum.origin === 'terrain') {
+  if (reference.reference.irregular) {
+    target = onShapeModel(target, dskRadialSurfaceKm(bm, target.positionKm), bm.dskPhysicalMetadata?.source.id ?? 'shape model');
+  } else if (reference.reference.datum.origin === 'terrain') {
     const sample = bm.sampleTerrain(target.latGraphicDeg, target.lonEastDeg);
     target = sample
       ? withTerrainElevation(target, sample.elevationKm, sample.source.id, sample.tileId)
@@ -1314,6 +1556,7 @@ function describeTarget(target: SurfaceNavigationTarget, viewpoint?: ViewpointDe
       ? `${input.latitude}, ${input.longitudeDirection}-positive`
       : origin.kind === 'surface-point' ? `${origin.latitudeKind}, east-positive; picked on ${origin.source}` : '',
     surface: target.height.from === 'terrain-sample' ? `on terrain (${target.height.sourceId})`
+      : target.height.from === 'shape-model' ? `on the shape model (${target.height.sourceId})`
       : target.height.from === 'surface-point' ? 'the picked point'
       : `on the ${shape}`,
     notes: target.notes,
@@ -1371,10 +1614,13 @@ export function navigateToSurfaceTarget(
   clearSurfaceTargetPresentation();
   vs.surfaceTarget = describeTarget(target, placement.viewpoint, undefined, opts.place);
   syncFlightState();
-  // A coordinate target on a terrain body stays anchored while tiles refine.
-  _terrainAnchor = target.origin.kind === 'coordinates' && target.datum?.origin === 'terrain'
+  // A coordinate target stays anchored while terrain tiles refine or a shape model arrives.
+  const coordinates = target.origin.kind === 'coordinates';
+  _terrainAnchor = coordinates && target.datum?.origin === 'terrain'
     ? { anchor: new SurfaceTerrainAnchor(target, bm), viewpoint: placement.viewpoint }
-    : null;
+    : coordinates && navigationShapeOf(bm).irregular
+      ? { anchor: new SurfaceShapeAnchor(target, bm), viewpoint: placement.viewpoint }
+      : null;
   return { ok: true, target };
 }
 
@@ -1389,7 +1635,7 @@ export function navigateToSurfaceTarget(
  * basin as LOD refines. The handoff is final when other navigation takes
  * the camera (the anchor is dropped then), never on the first sample.
  */
-let _terrainAnchor: { anchor: SurfaceTerrainAnchor; viewpoint: ViewpointDefinition } | null = null;
+let _terrainAnchor: { anchor: SurfaceTerrainAnchor | SurfaceShapeAnchor; viewpoint: ViewpointDefinition } | null = null;
 
 function refineAnchoredTerrain() {
   const held = _terrainAnchor;
@@ -1464,7 +1710,7 @@ export function navigateToSurfacePoint(
   point: SurfacePoint,
   opts: { animate?: boolean; from?: 'click' | 'pin'; verb?: SurfacePointVerb } = {},
 ): boolean {
-  if (!_renderer || !surfaceNavigable(point)) return false;
+  if (!_renderer) return false;
   const bm = navigableMesh(point.bodyName);
   if (!bm) return false;
   _terrainAnchor = null;
@@ -1474,7 +1720,7 @@ export function navigateToSurfacePoint(
   const rangeKm = pointFrameRangeKm(target.scaleKm);
   let clear = opts.from === 'click';
   if (!clear) {
-    const inv = bm.mesh.quaternion.clone().invert();
+    const inv = surfaceAttitude(bm).clone().invert();
     const eye = _renderer.camera.position.clone().sub(bm.position).applyQuaternion(inv).divideScalar(sf);
     // Body-fixed Z-up from the mesh's Y-up frame.
     const toEye: [number, number, number] = [eye.x - target.positionKm[0], -eye.z - target.positionKm[1], eye.y - target.positionKm[2]];
@@ -1789,7 +2035,8 @@ export function hasBody(name: string): boolean {
  * name that cannot work.
  */
 export function bodyNames(): string[] {
-  return _renderer?.getBodyNames() ?? [];
+  const auxiliary = new Set(vs.bodies.filter(body => body.role === 'observation' || body.role === 'instrument').map(body => body.name));
+  return _renderer?.getBodyNames().filter(name => !auxiliary.has(name)) ?? [];
 }
 
 /**
@@ -1864,6 +2111,35 @@ export function setBodyGridOption(name: string, key: 'visible' | 'labels', value
   if (key === 'visible' && value) setDisplayOption('grid', true, opts);
 }
 
+export function setObservationDisplay(settings: { visible?: boolean; opacity?: number; accumulate?: boolean; allTimes?: boolean }) {
+  const visualizer = _renderer?.getObservationsVisualizer();
+  if (!visualizer) return;
+  if (settings.visible !== undefined) {
+    vs.showObservations = settings.visible;
+    visualizer.setVisible(settings.visible);
+  }
+  if (settings.opacity !== undefined) {
+    vs.observationOpacity = settings.opacity;
+    visualizer.setOpacityScale(settings.opacity);
+  }
+  if (settings.allTimes !== undefined || settings.accumulate !== undefined) {
+    vs.showAllObservationTimes = settings.allTimes ?? false;
+    visualizer.setShowAllTimes(vs.showAllObservationTimes);
+  }
+  if (settings.accumulate !== undefined) {
+    vs.accumulateObservations = settings.accumulate;
+    visualizer.setShowAll(settings.accumulate);
+  }
+}
+
+export function setSensorFrustumMode(mode: SensorFrustumMode): void {
+  if (!_renderer) return;
+  _renderer.setSensorFrustumMode(mode);
+  vs.sensorFrustumMode = mode;
+  vs.showSensors = mode !== 'off';
+  savePrefs({ showSensors: vs.showSensors, sensorFrustumMode: mode });
+}
+
 export function setDisplayOption(
   option: DisplayOption,
   value: boolean,
@@ -1895,7 +2171,8 @@ export function setDisplayOption(
     case 'sensors':
       vs.showSensors = value;
       _renderer.setSensorsVisible(value);
-      if (persist) savePrefs({ showSensors: value });
+      vs.sensorFrustumMode = _renderer.sensorFrustumMode ?? (value ? 'all' : 'off');
+      if (persist) savePrefs({ showSensors: value, sensorFrustumMode: vs.sensorFrustumMode });
       break;
     case 'sensorLabels':
       vs.showSensorLabels = value;
@@ -1973,12 +2250,18 @@ export function resetCamera() {
   syncCameraState();
 }
 
+/** Physical objects in the loaded scene, with instruments opt-in for observer roles. */
+export function bodyChoices(allowInstruments = false): BodyEntry[] {
+  return vs.bodies.filter(body => body.role !== 'observation' && (allowInstruments || body.role !== 'instrument'));
+}
+
 export function syncBodies(universe: Universe) {
   const allBodies = universe.getAllBodies();
   vs.bodies = allBodies.map(b => ({
     name: b.name,
     visible: true,
     classification: b.classification,
+    role: catalogObjectRole(b),
     parentName: b.parentName,
   }));
   emit('load', vs.bodies.map(b => b.name));

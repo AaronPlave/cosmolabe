@@ -45,7 +45,7 @@ export interface CubeImageryManifest {
   };
   tileSize: number;
   gutter: number;
-  encoding: 'png' | 'jpeg';
+  encoding: 'png' | 'jpeg' | 'webp';
   /** `srgb`: texel bytes are sRGB-encoded reflectance for display. `linear`: data (e.g. a coordinate fixture), never converted. */
   colorSpace: 'srgb' | 'linear';
   minLevel: number;
@@ -75,7 +75,7 @@ export function validateCubeImageryManifest(manifest: CubeImageryManifest): Cube
   const { tileSize, gutter, minLevel, maxLevel } = manifest;
   if (!Number.isSafeInteger(tileSize) || tileSize < 1 || !Number.isSafeInteger(gutter) || gutter < 0) throw new Error('Malformed cube imagery tile size/gutter');
   if (!Number.isSafeInteger(minLevel) || !Number.isSafeInteger(maxLevel) || minLevel < 0 || maxLevel > MAX_LEVEL || minLevel > maxLevel) throw new Error('Malformed cube imagery level range');
-  if (manifest.encoding !== 'png' && manifest.encoding !== 'jpeg') throw new Error(`Unsupported cube imagery encoding ${String(manifest.encoding)}`);
+  if (manifest.encoding !== 'png' && manifest.encoding !== 'jpeg' && manifest.encoding !== 'webp') throw new Error(`Unsupported cube imagery encoding ${String(manifest.encoding)}`);
   if (manifest.colorSpace !== 'srgb' && manifest.colorSpace !== 'linear') throw new Error(`Unsupported cube imagery color space ${String(manifest.colorSpace)}`);
   if (typeof manifest.uri !== 'string' || !Array.isArray(manifest.tiles)) throw new Error('Malformed cube imagery manifest');
   const ids = new Set(manifest.tiles);
@@ -180,8 +180,11 @@ export function imageryLevelFor(texelAtLevel0Km: number, distanceKm: number, pix
 
 /** Tile ids a product holds, with ancestor lookups. */
 export class CubeImageryAvailability {
-  private readonly ids: Set<string>;
-  constructor(tiles: Iterable<string>, readonly minLevel = 0, readonly maxLevel = MAX_LEVEL) { this.ids = new Set(tiles); }
+  private readonly ids: { has(id: string): boolean; readonly size?: number };
+  /** A finite tile list, or a computed set-like inventory (virtual sources, #136). */
+  constructor(tiles: Iterable<string> | { has(id: string): boolean }, readonly minLevel = 0, readonly maxLevel = MAX_LEVEL) {
+    this.ids = typeof (tiles as Iterable<string>)[Symbol.iterator] === 'function' && !(tiles instanceof Set) ? new Set(tiles as Iterable<string>) : tiles as { has(id: string): boolean };
+  }
   has(a: ImageryAddress): boolean { return this.ids.has(cubeTileId(a)); }
   /** `a` itself or its deepest present ancestor; null only above the product's root level. */
   deepestAncestor(a: ImageryAddress): ImageryAddress | null {
@@ -195,7 +198,8 @@ export class CubeImageryAvailability {
     for (let i = 0; i < 4; i++) if (this.ids.has(cubeTileId({ face: a.face, level: a.level + 1, x: 2 * a.x + (i & 1), y: 2 * a.y + (i >> 1) }))) return true;
     return false;
   }
-  get size(): number { return this.ids.size; }
+  /** Tile count of a finite inventory; Infinity for a computed one. */
+  get size(): number { return this.ids.size ?? Infinity; }
 }
 
 /** A square of a geometry tile drawn with one imagery tile. `level ≥` the geometry level; `image` is what it wants. */
@@ -240,6 +244,12 @@ export function blockBoundingBox(a: ImageryAddress, radiusRangeKm: readonly [num
     min[axis] = Math.min(...values); max[axis] = Math.max(...values);
   }
   return { min, max };
+}
+
+export function distanceToBlockBox(box: ReturnType<typeof blockBoundingBox>, eye: Vec3): number {
+  return Math.hypot(Math.max(0, box.min[0] - eye[0], eye[0] - box.max[0]),
+    Math.max(0, box.min[1] - eye[1], eye[1] - box.max[1]),
+    Math.max(0, box.min[2] - eye[2], eye[2] - box.max[2]));
 }
 
 /** A box is occulted only if every corner is behind a known inner sphere.

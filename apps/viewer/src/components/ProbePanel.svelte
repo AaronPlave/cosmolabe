@@ -5,7 +5,7 @@
    * numbers are measured from.
    */
   import {
-    coordinateDecimals, surfaceNavigable, describeDatum, describeSource, formatHeight, formatLatitude, formatLongitude, surfacePointToText,
+    coordinateDecimals, describeDatum, describeSource, formatHeight, formatLatitude, formatLongitude, surfacePointToText,
   } from '@cosmolabe/three';
   import { Copy, Check, Ruler, Navigation, Maximize } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
@@ -24,6 +24,27 @@
   const decimals = $derived(point ? coordinateDecimals(point) : { lat: 4, lon: 4 });
   let copied = $state(false);
   let copiedTimer = 0;
+  let querySource = $state<'canonical' | 'native'>('canonical');
+  let radial = $state('Pending');
+  const canonicalAvailable = $derived(point ? getRenderer()?.getBodyMesh(point.bodyName)?.hasCanonicalDskQuery === true : false);
+  $effect(() => {
+    const source = querySource;
+    const mesh = point && getRenderer()?.getBodyMesh(point.bodyName);
+    if (!point || !canonicalAvailable || !mesh) return;
+    const request = new AbortController();
+    radial = 'Pending';
+    void mesh.requestDskRadialSurface(point.bodyFixedPositionKm, source, request.signal).then(result => {
+      if (request.signal.aborted) return;
+      const hit = result?.kind === 'hits' ? result.hits[0] : result?.kind === 'hit' ? result : null;
+      if (hit) {
+        const { xKm, yKm, zKm } = hit.position;
+        radial = `${fmtRange(Math.hypot(xKm, yKm, zKm))} · ${hit.metadata.source.id}`;
+      } else {
+        radial = result?.kind === 'miss' ? 'No intercept' : 'Surface unavailable';
+      }
+    }).catch(() => { if (!request.signal.aborted) radial = 'Surface unavailable'; });
+    return () => request.abort();
+  });
 
   /** Camera-to-point slant range, live: it changes as the camera moves, the point does not. */
   const slantRangeKm = $derived.by(() => {
@@ -90,12 +111,23 @@
       <div class="row"><span class="k">Radial distance</span><span class="v">{fmtRange(Math.hypot(...point.bodyFixedPositionKm))}</span></div>
       <div class="row"><span class="k">Altitude</span><span class="v">Unavailable (no defined datum)</span></div>
     {/if}
+    {#if canonicalAvailable}
+      <div class="row">
+        <label for="probe-mesh-source" class="k">Surface query source</label>
+        <select id="probe-mesh-source" class="ui-control bg-surface-2 text-text-primary" bind:value={querySource}>
+          <option value="canonical">Detailed mesh</option>
+          <option value="native">Mission DSK</option>
+        </select>
+      </div>
+      <div class="row" title="Distance from the body's center to the outermost mesh intercept along this body's radial direction">
+        <span class="k">Mesh radial intercept</span><span class="v">{radial}</span>
+      </div>
+    {/if}
 
     <SurfaceScienceReadings {point} />
 
     <!-- Camera navigation to the pinned point (#190): the same surface point,
          not re-entered coordinates. Separate from measuring. -->
-    {#if surfaceNavigable(point)}
     <div class="mt-3 flex gap-1.5">
       <Button variant="secondary" size="sm" class="ui-control flex-1" onclick={() => navigateToSurfacePoint(point, { animate: true, from: 'pin', verb: 'frame' })} title="Fly to a local view of this point and orbit about it">
         <Navigation size={13} /> Fly to here
@@ -104,8 +136,7 @@
         <Maximize size={13} /> Frame here
       </Button>
     </div>
-    {/if}
-    <Button variant="secondary" size="sm" class="ui-control w-full {surfaceNavigable(point) ? 'mt-1.5' : 'mt-3'}" onclick={() => measureFromHere(point)}>
+    <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={() => measureFromHere(point)}>
       <Ruler size={13} /> Measure from here
     </Button>
 

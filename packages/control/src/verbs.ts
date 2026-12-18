@@ -1,3 +1,4 @@
+import type { ImagerySelection } from './imagery.js';
 import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates } from '@cosmolabe/core';
 /**
  * The verb table — one vocabulary, three faces.
@@ -26,6 +27,7 @@ import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperati
 import type {
   CircleDirection,
   ScriptCancelSignal,
+  ScriptImageryLayer,
   ScriptReadinessRequest,
   FlightPath,
   ScriptTime,
@@ -192,7 +194,7 @@ const parsed = (v: unknown): Record<string, unknown> => { try { const o = JSON.p
 const state = (read: keyof ViewerControl, args: readonly unknown[], path: string, equals: unknown): Predicate => ({ p: 'state', read, args, path, equals });
 const opaque = (namespace: string, writes: readonly StateDomain[], unobservable: string): OperationContract => ({ namespace, writes, unobservable, expect: () => [] });
 const RELATIVE = 'a relative camera move has no absolute end state; state the intended view (inView, range) as a goal';
-const eventRef = (v: unknown) => parsed(v) as { query?: string; id?: string };
+const eventRef = (v: unknown) => (v && typeof v === 'object' ? v : parsed(v)) as { query?: string; id?: string };
 
 // Coerced-argument accessors. `parse` has already checked arity and type, so
 // these assert rather than validate — a mismatch here is a bug in the table
@@ -271,7 +273,7 @@ export const VERB_LIST: readonly VerbSpec[] = [
   { name: 'seekActivity', contract: { namespace: 'activities', writes: ['time'], idempotent: true, expect: (a, h) => { const act = h.listActivities?.().find(x => x.id === a.activity); const et = a.edge === 'end' ? act?.end : act?.start; return et === undefined || h.isPlaying() ? [] : [{ p: 'epoch', et }]; }, guide: 'Seeking does not pause. To show an activity, pause first, then select and seek it, then frame its vehicle or its referenced viewpoint; seeking alone does not present it. Leave playback running only when asked to play.' }, params: [{ name: 'activity', type: 'activity' }, { name: 'edge', type: 'enum', values: ['start', 'end'], optional: true }],
     category: 'Time', method: 'seekActivity', resolvesName: 'activity', help: 'Seek an activity edge; both edges of a milestone mean its one epoch.',
     invoke: (h, a) => h.seekActivity!(str(a[0]), optStr(a[1]) as 'start' | 'end' | undefined) },
-  { name: 'navigateActivity', contract: opaque('activities', ['selection'], 'which activity comes next is the viewer\'s ordering; read the selected activity'), params: [{ name: 'direction', type: 'enum', values: ['previous', 'next'] }, { name: 'vehicle', type: 'object', optional: true }, { name: 'kind', type: 'enum', values: ['flight', 'drive', 'hop', 'descent', 'landing', 'phase', 'other'], optional: true }],
+  { name: 'navigateActivity', contract: opaque('activities', ['selection'], 'which activity comes next is the viewer\'s ordering; read the selected activity'), params: [{ name: 'direction', type: 'enum', values: ['previous', 'next'] }, { name: 'vehicle', type: 'object', optional: true }, { name: 'kind', type: 'enum', values: ['flight', 'drive', 'hop', 'descent', 'landing', 'flyby', 'phase', 'other'], optional: true }],
     category: 'Time', method: 'navigateActivity', help: 'Select previous/next in start/end/ID order, optionally within a vehicle and kind. Does not seek.',
     invoke: (h, a) => h.navigateActivity!(str(a[0]) as 'previous' | 'next', { vehicle: optStr(a[1]), kind: optStr(a[2]) }) },
 
@@ -598,6 +600,31 @@ export const VERB_LIST: readonly VerbSpec[] = [
     invoke: (host, a, signal) => host.restoreViewState!(data(a[0]), { signal }),
   },
   {
+    name: 'showObservationImage', category: 'Display', method: 'showObservationImage',
+    params: [{ name: 'observation', type: 'text' }, { name: 'recordId', type: 'text' }],
+    contract: { namespace: 'observations', writes: ['observations'], idempotent: true, observes: ['listObservationImages'],
+      expect: a => [state('listObservationImages', [], `[recordId=${s(a.recordId)}].projected`, true)] },
+    help: 'Project one exposure\'s declared image product (from listObservationImages) at its acquisition-time pose, or show it again if it is hidden. Shown while the clock is inside its observation unless its time display is `always`; never moves time or camera.',
+    invoke: (h, a) => h.showObservationImage!(str(a[0]), str(a[1])),
+  },
+  {
+    name: 'setObservationProjection', category: 'Display', method: 'setObservationProjection',
+    params: [{ name: 'id', type: 'text' }, { name: 'visible', type: 'boolean' }, { name: 'opacity', type: 'number', optional: true },
+      { name: 'timeDisplay', type: 'enum', values: ['observation', 'always'], optional: true }],
+    contract: { namespace: 'observations', writes: ['observations'], idempotent: true, observes: ['listObservationProjections'],
+      expect: a => [state('listObservationProjections', [], `[id=${s(a.id)}].visible`, a.visible),
+        ...(typeof a.opacity === 'number' ? [state('listObservationProjections', [], `[id=${s(a.id)}].opacity`, a.opacity)] : []),
+        ...(typeof a.timeDisplay === 'string' ? [state('listObservationProjections', [], `[id=${s(a.id)}].timeDisplay`, a.timeDisplay)] : [])] },
+    help: 'Show or hide one projected observation image by its exact id from listObservationProjections, optionally with an opacity 0–1 and a time display: `observation` draws it only inside its record\'s window, `always` at any simulation time (to compare historical acquisitions without moving the clock). Never moves time or camera.',
+    invoke: (h, a) => h.setObservationProjection!(str(a[0]), { visible: bool(a[1]), ...(a[2] === undefined ? {} : { opacity: Number(a[2]) }),
+      ...(a[3] === undefined ? {} : { timeDisplay: str(a[3]) as 'observation' | 'always' }) }),
+  },
+  {
+    name: 'removeObservationProjection', category: 'Display', method: 'removeObservationProjection', params: [{ name: 'id', type: 'text' }],
+    contract: { namespace: 'observations', writes: ['observations'], destructive: () => true, observes: ['listObservationProjections'], expect: a => [state('listObservationProjections', [], `[id=${s(a.id)}].id`, null)] },
+    help: 'Remove one projected observation image by its exact id; its observation record is untouched.', invoke: (h, a) => h.removeObservationProjection!(str(a[0])),
+  },
+  {
     name: 'selectInstrument', contract: { namespace: 'instruments', writes: ['instruments'], idempotent: true, observes: ['getInstrument'], expect: a => [state('getInstrument', [], 'sensor', s(a.name) || null)] }, params: [{ name: 'name', type: 'instrument' }], category: 'Display', method: 'selectInstrument',
     help: 'Open an existing synthetic instrument feed; empty name closes it. Does not manufacture pointing or observations.',
     invoke: (host, a) => host.selectInstrument!(str(a[0]) || null),
@@ -642,12 +669,15 @@ export const VERB_LIST: readonly VerbSpec[] = [
   },
   {
     name: 'findClosestApproach', contract: { namespace: 'events', writes: ['events', 'analysis', 'time', 'camera'], observes: ['getEventVisualization', 'getEventResultPage'], expect: (_a, _h, data) => {
-      const r = data as { query?: string; status?: string; searchStarted?: boolean; sampledEpochSelected?: boolean; samples?: { minimum?: { et: number } | null } | null; result?: { items?: { reference: { query: string; id: string } }[] }; presentation?: unknown } | undefined;
+      const r = data as { query?: string; status?: string; searchStarted?: boolean; sampledEpochSelected?: boolean; samples?: { minimum?: { et: number } | null; maximum?: { et: number } | null } | null; result?: { items?: { reference: { query: string; id: string } }[] }; presentation?: unknown } | undefined;
       const ref = r?.result?.items?.[0]?.reference;
-      return r?.status === 'computed' && ref && _a.present === false ? [{ p: 'eventRun', query: ref.query }] : r?.status === 'computed' && ref && r.presentation ? [{ p: 'eventSelected', query: ref.query, id: ref.id, pick: 'closest' }, { p: 'paused', value: true }, { p: 'eventEpoch', query: ref.query }, { p: 'eventFramed', query: ref.query, framing: 'pair' }, { p: 'eventDrawn', query: ref.query }] : r?.query && r.status !== 'computed' ? [{ p: 'eventSelected', query: r.query, pick: 'closest', pendingSearch: !r.searchStarted }, ...(r.sampledEpochSelected && r.samples?.minimum ? [{ p: 'epoch' as const, et: r.samples.minimum.et }, { p: 'paused' as const, value: true }] : [])] : [];
-    }, unobservable: 'No verified computed event presentation; inspect the structured status and retain the original event goal.' }, sceneEdit: true, params: [{ name: 'observer', type: 'object' }, { name: 'target', type: 'object' }, { name: 'windowMode', type: 'enum', values: ['coverage','interval'] }, { name: 'start', type: 'time', optional: true }, { name: 'end', type: 'time', optional: true }, { name: 'present', type: 'boolean', optional: true }], category: 'Camera', method: 'findClosestApproach',
-    help: 'Find and show the smallest computed center-distance approach in one bounded operation using existing coverage, Event Finder, ranking and verified presentation. Use for routine closest-approach questions; a separation/release or other transition investigation asks how a quantity changes, not its minimum. Use bounded profile samples around the relevant authored/scene interval for that method, without replacing the investigative goal with closest approach; granular tools remain for custom work. Exact scene observer/target names. Explicit windowMode: coverage for an unqualified request over assessed catalog overlap; interval for a dated/phase request (during landing/descent), supplying BOTH start/end as UTC strings or ET numbers. Never use coverage for a requested phase. Authored dates may bound a search, never prove its result. Limits: 4 windows, 1 million steps, 30 seconds. present defaults true. A missing frame returns a structured failure with a separate qualified 32-sample center-distance alternative and optional localized seek (explicit interval <=1 day, spacing <=15 minutes, no gaps, samples on both sides of the minimum); broad traces remain exploratory without changing time/camera; interval/count/gaps/units remain explicit and computedEventVerified stays false. Sampled alternatives complete navigation for this request: preserve the returned epoch/view or exploratory trace, without additional granular camera/time changes. State the structured status and limits; samples never satisfy the computed-event goal. Not physical clearance or first touchdown. Call checkGoal eventSelected pick:closest before invoking; a center-distance minimum does not require encounter:true. An executed search is final in this request; one corrected no-search preflight is allowed; changing windows, IDs or frames cannot repair missing dependencies.',
-    invoke: async (host, a, signal) => { await host.findClosestApproach!({ observer: str(a[0]), target: str(a[1]), windowMode: str(a[2]) as 'coverage' | 'interval', start: a[3] === undefined ? undefined : time(a[3]).kind === 'et' ? (time(a[3]) as { kind: 'et'; et: number }).et : (time(a[3]) as { kind: 'calendar'; text: string }).text, end: a[4] === undefined ? undefined : time(a[4]).kind === 'et' ? (time(a[4]) as { kind: 'et'; et: number }).et : (time(a[4]) as { kind: 'calendar'; text: string }).text, present: a[5] === undefined ? undefined : bool(a[5]) }, { signal }); },
+      const pick = _a.extremum === 'farthest' ? 'farthest' as const : 'closest' as const;
+      const sampled = pick === 'farthest' ? r?.samples?.maximum : r?.samples?.minimum;
+      const incomplete = r?.status !== 'computed' && (r as { reason?: string } | undefined)?.reason === 'presentation-incomplete' && ref && _a.present !== false;
+      return r?.status === 'computed' && ref && _a.present === false ? [{ p: 'eventRun', query: ref.query }] : (r?.status === 'computed' && r.presentation || incomplete) && ref ? [{ p: 'eventSelected', query: ref.query, id: ref.id, pick }, { p: 'paused', value: true }, { p: 'eventEpoch', query: ref.query }, { p: 'eventFramed', query: ref.query, framing: 'pair' }, { p: 'eventDrawn', query: ref.query }] : r?.query && r.status !== 'computed' ? [{ p: 'eventSelected', query: r.query, pick, pendingSearch: !r.searchStarted }, ...(r.sampledEpochSelected && sampled ? [{ p: 'epoch' as const, et: sampled.et }, { p: 'paused' as const, value: true }] : [])] : [];
+    }, unobservable: 'No verified computed event presentation; inspect the structured status and retain the original event goal.' }, sceneEdit: true, params: [{ name: 'observer', type: 'object' }, { name: 'target', type: 'object' }, { name: 'windowMode', type: 'enum', values: ['coverage','interval'] }, { name: 'start', type: 'time', optional: true }, { name: 'end', type: 'time', optional: true }, { name: 'present', type: 'boolean', optional: true }, { name: 'extremum', type: 'enum', values: ['closest','farthest'], optional: true }], category: 'Camera', method: 'findClosestApproach',
+    help: 'Find and show the smallest (extremum closest, default) or largest (extremum farthest) computed center-to-center distance between two objects in one bounded operation using existing coverage, Event Finder, ranking and verified presentation. "Distance from X", "closest to X", "farthest/furthest from X", apoapsis/periapsis questions are center range: use this, never a height/altitude metric (analyzeTrajectoryExtrema is only for altitude, height or terrain clearance the person names). For a requested mission phase, use a genuinely sourced or user-supplied epoch for its bounds. A viewpoint title or observed flyby/periapsis does not establish a phase boundary: coverage may start after insertion. Ask for the missing UTC boundary before searching. Only perform a proxy search the person explicitly approves and identify its actual interval. State the actual searched interval and that its maximum is step-limited, not certified global. An interval-boundary result is an evaluated search-window end. Call it a source coverage boundary only when the returned location explicitly says coverage-boundary. Use for routine closest-approach questions; a separation/release or other transition investigation asks how a quantity changes, not its minimum. Use bounded profile samples around the relevant authored/scene interval for that method, without replacing the investigative goal with closest approach; granular tools remain for custom work. Exact scene observer/target names. Explicit windowMode: coverage for an unqualified request over assessed catalog overlap; interval for a dated/phase request (during landing/descent), supplying BOTH start/end as UTC strings or ET numbers. Never use coverage for a requested phase. Authored dates may bound a search, never prove its result. Limits: 4 windows, 1 million steps, 30 seconds. present defaults true. A missing frame returns a structured failure with a separate qualified 32-sample center-distance alternative and optional localized seek (explicit interval <=1 day, spacing <=15 minutes, no gaps, samples on both sides of the minimum); broad traces remain exploratory without changing time/camera; interval/count/gaps/units remain explicit and computedEventVerified stays false. Sampled alternatives complete navigation for this request: preserve the returned epoch/view or exploratory trace, without additional granular camera/time changes. State the structured status and limits; samples never satisfy the computed-event goal. Not physical clearance or first touchdown. Call checkGoal eventSelected pick:closest before invoking; a center-distance minimum does not require encounter:true. An executed search is final in this request; one corrected no-search preflight is allowed; changing windows, IDs or frames cannot repair missing dependencies.',
+    invoke: async (host, a, signal) => { await host.findClosestApproach!({ observer: str(a[0]), target: str(a[1]), windowMode: str(a[2]) as 'coverage' | 'interval', start: a[3] === undefined ? undefined : time(a[3]).kind === 'et' ? (time(a[3]) as { kind: 'et'; et: number }).et : (time(a[3]) as { kind: 'calendar'; text: string }).text, end: a[4] === undefined ? undefined : time(a[4]).kind === 'et' ? (time(a[4]) as { kind: 'et'; et: number }).et : (time(a[4]) as { kind: 'calendar'; text: string }).text, present: a[5] === undefined ? undefined : bool(a[5]), extremum: a[6] === undefined ? undefined : str(a[6]) as 'closest' | 'farthest' }, { signal }); },
   },
   {
     name: 'runEventQuery', contract: { namespace: 'events', writes: ['events'], expect: a => [{ p: 'eventRun', query: s(a.id) }] }, params: [{ name: 'id', type: 'event-query' }, { name: 'timeoutMs', type: 'number', optional: true }], category: 'Analysis', method: 'runEventQuery',
@@ -660,12 +690,12 @@ export const VERB_LIST: readonly VerbSpec[] = [
   },
   {
     name: 'focusEventResult', contract: { namespace: 'events', writes: ['events', 'time'], expect: a => { const r = eventRef(a.reference); return r.query ? [{ p: 'eventSelected', query: r.query, ...(r.id ? { id: r.id } : {}) }] : []; } }, params: [{ name: 'reference', type: 'text' }, { name: 'anchor', type: 'enum', values: ['inspect', 'start', 'middle', 'end'], optional: true }], category: 'Analysis', method: 'focusEventResult',
-    help: 'reference is JSON text of the entire {scene,query,id,revision} reference from getEventResultPage, never a bare ID. anchor middle seeks; inspect preserves time. Refuse stale references; camera framing stays separate. Use waitUntilReady with an event predicate before deterministic capture.',
+    help: 'Use the entire {scene,query,id,revision} reference from getEventResultPage, never a bare ID. anchor middle seeks; inspect preserves time. Refuse stale references; camera framing stays separate. Use waitUntilReady with an event predicate before deterministic capture.',
     invoke: (host, a, signal) => { const result = host.focusEventResult!(data(a[0]), optStr(a[1]) as 'inspect' | 'start' | 'middle' | 'end' | undefined, { signal }); if (!['observed', 'partial'].includes(result.status)) throw new Error(`Event focus ${result.status}`); },
   },
   {
     name: 'presentEventResult', contract: { namespace: 'events', writes: ['events', 'time', 'camera'], expect: a => { const r = eventRef(a.reference); const framing = a.framing === 'target' ? 'target' as const : 'pair' as const; return r.query ? [{ p: 'eventSelected', query: r.query, ...(r.id ? { id: r.id } : {}) }, { p: 'paused', value: true }, { p: 'eventEpoch', query: r.query }, { p: 'eventFramed', query: r.query, framing }, { p: 'eventDrawn', query: r.query }] : []; }, guide: 'After comparing computed approaches, retain both native query results and present the closer result last; selecting or seeking alone leaves the previous camera target unchanged. To show a computed result, presentEventResult with the exact run reference: it pauses, seeks and frames the encounter in one operation; focusEventResult only selects. A range minimum is a flyby only when its result says encounter true; when the person asks for a flyby or encounter and no result qualifies, say so plainly and do not present a distant minimum as one.' }, params: [{ name: 'reference', type: 'text' }, { name: 'framing', type: 'enum', values: ['pair','target'], optional: true }], category: 'Camera', method: 'presentEventResult',
-    help: 'Show a computed encounter: JSON reference is the exact {scene,query,id,revision} from a ranked result page. Pauses, seeks its middle epoch, fits observer and target together (pair, default), and observes native draw state. target frames only the target. Respects cancellation/manual takeover. No solver or new query. Partial draw is not visible-pixels proof.',
+    help: 'Show a computed encounter: Use the exact {scene,query,id,revision} from a ranked result page. Pauses, seeks its middle epoch, fits observer and target together (pair, default), and observes native draw state. target frames only the target. Respects cancellation/manual takeover. No solver or new query. Partial draw is not visible-pixels proof.',
     invoke: async (host, a, signal) => { const result = await host.presentEventResult!(data(a[0]), optStr(a[1]) as 'pair' | 'target' | undefined, { signal }); if (!['observed','partial'].includes(result.status)) throw new Error(`Event presentation ${result.status}`); },
   },
   {
@@ -695,6 +725,27 @@ export const VERB_LIST: readonly VerbSpec[] = [
     invoke: (host, a) => host.moveImageryLayer!(str(a[0]), str(a[1]), num(a[2])),
   },
   {
+    name: 'addImagery',
+    contract: { namespace: 'surface', writes: ['imagery'], observes: ['getImagery'], expect: (a, _host, result) => {
+      const id = (result as { id?: string } | undefined)?.id;
+      return id ? [state('getImagery', [s(a.object)], `layers[id=${id}].id`, id)] : [];
+    } },
+    params: [{ name: 'object', type: 'object' }, { name: 'json', type: 'text' }],
+    category: 'Display', method: 'addImagery', resolvesName: 'object',
+    help: 'Add a session overlay. JSON specifies {kind:"wmts",url,layer,matrixSet,format,time?}, {kind:"provider",provider,product}, or an explicitly registered XYZ/TMS grid. Use discovery to get actual service identifiers.',
+    invoke: (host, a, signal) => host.addImagery!(str(a[0]), data<ImagerySelection>(a[1]), { signal }),
+  },
+  {
+    name: 'removeImagery',
+    contract: { namespace: 'surface', writes: ['imagery'], observes: ['getImagery'], expect: a => [
+      state('getImagery', [s(a.object)], `layers[id=${s(a.layer)}].id`, null),
+    ] },
+    params: [{ name: 'object', type: 'object' }, { name: 'layer', type: 'imagery' }],
+    category: 'Display', method: 'removeImagery', resolvesName: 'imagery',
+    help: 'Remove a session-added imagery layer by its current body and layer ID.',
+    invoke: (host, a) => host.removeImagery!(str(a[0]), str(a[1])),
+  },
+  {
     name: 'setImageryOpacity',
     contract: { namespace: 'surface', writes: ['imagery'], idempotent: true, observes: ['getImagery'], expect: a => [state('getImagery', [s(a.object)], `layers[id=${s(a.layer)}].opacity`, a.opacity)] },
     params: [
@@ -707,6 +758,20 @@ export const VERB_LIST: readonly VerbSpec[] = [
     resolvesName: 'imagery',
     help: "Set one imagery layer's opacity, 0 to 1.",
     invoke: (host, a) => host.setImageryOpacity!(str(a[0]), str(a[1]), num(a[2])),
+  },
+  {
+    name: 'setImageryInterpolation',
+    contract: { namespace: 'surface', writes: ['imagery'], idempotent: true, observes: ['getImagery'], expect: a => [state('getImagery', [s(a.object)], `layers[id=${s(a.layer)}].interpolation`, a.interpolation)] },
+    params: [
+      { name: 'object', type: 'object' },
+      { name: 'layer', type: 'imagery' },
+      { name: 'interpolation', type: 'enum', values: ['smooth', 'nearest'] satisfies NonNullable<ScriptImageryLayer['interpolation']>[] },
+    ],
+    category: 'Display',
+    method: 'setImageryInterpolation',
+    resolvesName: 'imagery',
+    help: 'Set pixel sampling on an imagery layer that reports interpolation in getImagery. Smooth blends pixels; nearest preserves sample values.',
+    invoke: (host, a) => host.setImageryInterpolation!(str(a[0]), str(a[1]), str(a[2]) as NonNullable<ScriptImageryLayer['interpolation']>),
   },
   {
     name: 'showBodyGrid', contract: { namespace: 'grids', writes: ['grid'], idempotent: true, observes: ['getViewerState'], expect: a => [state('getViewerState', [], `grid.perBody.${s(a.object)}.visible`, a.visible)] }, params: [{ name: 'object', type: 'object' }, { name: 'visible', type: 'boolean' }],

@@ -250,6 +250,15 @@ export class SpiceBindings {
     this.checkFailed();
   }
 
+  /** Delete every staged kernel file (after kclear, when nothing references them). */
+  discardStagedKernels(): void {
+    const dir = KERNEL_DIR;
+    if (!this.mod.FS.analyzePath(dir).exists) return;
+    for (const f of this.mod.FS.readdir(dir)) {
+      if (f !== '.' && f !== '..') this.mod.FS.unlink(`${dir}/${f}`);
+    }
+  }
+
   ktotal(kind = 'ALL'): number {
     return this.scope(() => {
       const out = this.scratch(4);

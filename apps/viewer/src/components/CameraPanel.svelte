@@ -6,7 +6,7 @@
    * its own. Opening it changes nothing about the view.
    */
   import { Save, Download, Upload } from 'lucide-svelte';
-  import { vs, getRenderer, setFov, setCameraMode, trackBody, lookAtBody, clearLookAt, frameBody, flyToTracked, resetCamera, applyViewpoint } from '../lib/viewer-state.svelte';
+  import { bodyChoices, vs, getRenderer, setFov, setCameraMode, trackBody, lookAtBody, clearLookAt, frameBody, flyToTracked, resetCamera, applyViewpoint } from '../lib/viewer-state.svelte';
   import { presentationControl } from '../lib/presentation-control';
   import { exportCameraView, importCameraViewFromFile } from '../lib/camera-view-io';
   import { shortcutFor } from '../lib/keymap';
@@ -29,7 +29,7 @@
     { id: 'instrument', label: 'Instrument', help: 'Looks along a sensor’s boresight; the sensor sets the field of view.' },
   ] as const;
 
-  const bodies = $derived(vs.bodies.map(b => b.name));
+  const bodies = $derived(bodyChoices().map(b => b.name));
   const tracked = $derived(vs.trackedBodyName);
   const mode = $derived(MODES.find(m => m.id === vs.cameraMode));
   const hasSubject = $derived((void vs.frameTick, !!getRenderer()?.cameraController.modeSubject));

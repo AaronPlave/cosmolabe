@@ -4,35 +4,27 @@ Three.js rendering layer for [Cosmolabe](https://github.com/AaronPlave/cosmolabe
 
 ## Components
 
-- **`UniverseRenderer`** — scene graph sync, origin-shifting for precision at planetary scales, multi-pass depth (log-depth scene + surface tiles + models + pick marker)
-- **`BodyMesh`** — textured spheres with DDS / JPG surface maps, correct rotation, GLTF model support
-- **`TerrainManager`** — streaming terrain via [3d-tiles-renderer](https://github.com/NASA-AMMOS/3DTilesRendererJS): quantized mesh, 3D Tiles, Cesium Ion
-- **`SurfaceTileOverlay`** — WMS / WMTS / TMS imagery overlay on terrain
-- **`TrajectoryLine`** — orbit trails with configurable duration, fade, and per-segment colors (`setColorSegments()` / `clearColorSegments()`)
-- **`TrajectoryCache` + `SpiceCacheWorker`** — off-thread adaptive sampling with Visvalingam-Whyatt simplification
-- **`SensorFrustum`** / **`InstrumentView`** — instrument FOV cones; CAHVORE camera frustums with projected imagery
-- **`EclipseShadow`** — analytical body-to-body umbra/penumbra shading via GLSL injection (up to 4 occluders)
-- **`AtmosphereMesh`** — Rayleigh + Mie limb scattering (adapted from Celestia's algorithm)
-- **`RingMesh`** — planetary rings
-- **`StarField`** — naked-eye stars from the HYG catalog with magnitude-based filtering
-- **`LabelManager`**, **`GeometryReadout`**, **`EventMarkers`** — UI overlays
-- **`CameraController`** — orbit camera, body tracking, smooth transitions, keyboard shortcuts. Surface Explorer mode (ground-level navigation) is *experimental*.
-- **`TimeController`** — play/pause/rate/scrub
-- **Stock plugins** — `TrajectoryColorPlugin`, `ManeuverVectorPlugin`, `CommLinkPlugin`, `ScreenshotPlugin`. `GroundTrackPlugin` is planned.
+- **Scene and navigation:** UniverseRenderer, BodyMesh, CameraController and
+  TimeController manage rendering, picking, tracking, playback and camera frames.
+- **Spatial data:** configured cube and tiled terrain, runtime imagery and
+  geographic layers. See the [viewer guide](../../docs/viewer-overview.md)
+  for product availability and frame limitations.
+- **Mission geometry:** adaptive trajectory trails, sensor frustums, instrument
+  views, and observation footprints. General archived image projection is
+  [separate work](https://github.com/AaronPlave/cosmolabe/issues/150).
+- **Appearance:** atmosphere, eclipse and ring shadows, solar illumination and
+  stars; the data and renderer settings affect what is visible.
+- **Extensions:** scene-scoped renderer plugins and stock trajectory colors,
+  maneuver vectors, communication links and capture.
 
-## Install
-
-```bash
-npm install @cosmolabe/three @cosmolabe/core @cosmolabe/frames three
-```
-
-`three` is a peer dependency.
+Build this private workspace package from the repository root. Three.js is a
+peer dependency. See [exports](src/index.ts) for the actual API.
 
 ## Quick example
 
 ```ts
 import { Universe } from '@cosmolabe/core';
-import { UniverseRenderer } from '@cosmolabe/three';
+import { UniverseRenderer, TrajectoryColorPlugin } from '@cosmolabe/three';
 
 const universe = new Universe(spice);
 const renderer = new UniverseRenderer({
@@ -40,9 +32,9 @@ const renderer = new UniverseRenderer({
   container: document.getElementById('viewer')!,
 });
 
-renderer.use(new TrajectoryColorPlugin({
-  segments: [{ bodyName: 'Cassini', startEt, endEt, color: '#ff8800' }],
-}));
+const colors = new TrajectoryColorPlugin();
+colors.setSegments([{ bodyName: 'Cassini', startEt, endEt, color: '#ff8800' }]);
+renderer.use(colors);
 
 renderer.start();
 ```

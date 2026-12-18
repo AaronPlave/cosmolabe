@@ -31,6 +31,10 @@
     type PositionOf, type ProfileBodies,
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
+  import { onDestroy } from 'svelte';
+  import { getStreamedProfileSampler } from '../../lib/loader';
+  import { streamedSpiceName } from '../../lib/event-finder.svelte';
+  import type { StreamedSeries } from '../../lib/streamed-profiles';
   import { Eye, EyeOff, ChevronsUpDown, ChevronsDownUp, Trash2 } from 'lucide-svelte';
   import PlotCursor from './PlotCursor.svelte';
   import * as Popover from '$lib/components/ui/popover';
@@ -90,10 +94,41 @@
     return (body, et) => universe.absolutePositionOf(body, et);
   }
 
+  /**
+   * A streamed catalog (#440) samples in the analysis worker from the full
+   * manifest, not from the playback pool, when every body is a SPICE body;
+   * the SPICE names it asks for. Null for an ordinary scene.
+   */
+  const streamedBodies = $derived.by((): ProfileBodies | null => {
+    void vs.sceneLoaded;
+    void vs.kernelBuffer;
+    if (!bodies || !getStreamedProfileSampler()) return null;
+    const universe = getRenderer()?.getContext().universe;
+    const toSpice = (name: string) => streamedSpiceName(universe?.getBody(name));
+    const observer = toSpice(bodies.observer);
+    const target = toSpice(bodies.target);
+    const illuminator = bodies.illuminator ? toSpice(bodies.illuminator) : 'SUN';
+    return observer && target && illuminator ? { observer, target, illuminator } : null;
+  });
+
+  const streamedSeries = $derived.by((): StreamedSeries | null => {
+    void vs.streamedProfileRevision;
+    const sampler = getStreamedProfileSampler();
+    if (!sampler || !streamedBodies || !shown || !spec || !(axisWidth > 0)) return null;
+    const limit = item.profile.window;
+    const start = Math.max(vs.scrubMin, limit?.start ?? -Infinity);
+    const end = Math.min(vs.scrubMax, limit?.end ?? Infinity);
+    if (!(end > start)) return null;
+    return sampler.series(item.id, spec.id, streamedBodies, { start, end }, axisWidth);
+  });
+  onDestroy(() => getStreamedProfileSampler()?.release(item.id));
+
   const series = $derived.by(() => {
+    if (vs.kernelBuffer) return streamedSeries;
     // `getRenderer()` is not reactive; the scene flag is what changes with it.
     void vs.sceneLoaded;
     void vs.kernelRevision;
+    void vs.missionStateProfileRevision;
     const pos = positionOf();
     if (!shown || !spec || !bodies || !pos || !(axisWidth > 0)) return null;
     return sampleProfile(
@@ -107,7 +142,7 @@
   const PAD = $derived(tall ? 8 : 3);
   const IH = $derived(Math.max(1, PH - 2 * PAD));
   const yOf = (value: number) => PAD + valueY(value, series!, IH);
-  const path = $derived(series ? profilePath(series, W, IH) : '');
+  const path = $derived(series ? profilePath(series, W, IH, streamedSeries && series === streamedSeries ? timelineFraction : undefined) : '');
   const hasData = $derived(!!series && series.values.some((v) => v != null));
   $effect(() => observeProfileRow(item.id, {
     signature: profileSignature(item.id), samples: series?.values.length ?? 0,
@@ -119,11 +154,22 @@
   // Value at the ghost when previewing, otherwise at committed time —
   // computed exactly at that instant rather than read off the nearest sample.
   const ghost = $derived(ghostEt());
-  const readout = $derived.by(() => {
+  /**
+   * The value at the cursor, and whether it is read off sampled values rather
+   * than computed at that instant.
+   */
+  const readoutAt = $derived.by((): { value: number | null; approx: boolean } | null => {
     const pos = positionOf();
     if (!shown || !spec || !bodies || !pos) return null;
-    return quantityAt(spec.id, bodies, ghost ?? vs.et, pos);
+    const at = ghost ?? vs.et;
+    // A streamed scene's playback pool answers exactly only where it is
+    // ready; elsewhere the readout comes from the exact samples around it.
+    const buffer = vs.kernelBuffer;
+    if (buffer) return streamedSeries ? { value: seriesValueAt(streamedSeries, at), approx: true } : null;
+    return { value: quantityAt(spec.id, bodies, at, pos), approx: false };
   });
+  const readout = $derived(readoutAt?.value ?? null);
+  const readoutApprox = $derived(readoutAt?.approx ?? false);
 
   // The readout is exact; the dot sits on the *drawn* trace at the cursor, so
   // at wide spans, where the display sampling smooths fast oscillation, the
@@ -151,7 +197,7 @@
 
   const pair = $derived(bodies ? `${bodies.observer} → ${bodies.target}` : 'choose bodies');
   const rangeText = $derived(series && hasData && spec ? `${spec.format(series.min)} – ${spec.format(series.max)}` : '');
-  const readoutText = $derived(readout != null && spec ? spec.format(readout) : '—');
+  const readoutText = $derived(readout != null && spec ? `${readoutApprox ? '≈ ' : ''}${spec.format(readout)}` : '—');
   const icon = $derived(wide ? 11 : 13);
   const closing = $derived(spec?.id === 'range-rate' && readout != null && readout < 0);
 </script>
@@ -276,6 +322,12 @@
       {/if}
       {#if !bodies}
         <span class="plot-note tl-secondary">Choose a From and To body</span>
+      {:else if streamedSeries?.failed}
+        <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
+      {:else if vs.kernelBuffer && !streamedBodies}
+        <span class="plot-note tl-secondary">Streamed profiles require SPICE-backed bodies</span>
+      {:else if streamedSeries && streamedSeries.progress < 1}
+        <span class="plot-note tl-secondary">Computing exact SPICE samples… {Math.round(streamedSeries.progress * 100)}%</span>
       {:else if series && !hasData}
         <span class="plot-note tl-secondary">No state for this pair in view</span>
       {/if}

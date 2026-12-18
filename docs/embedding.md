@@ -21,6 +21,10 @@ resizing, scene switching and remounting.
 
 ## Build and install
 
+Build with Node.js 24 or newer from the repository root, after installing its
+workspace dependencies. The viewer is a private workspace package; build and
+pack it locally rather than assuming a registry release.
+
 ```sh
 npm run build:embed          # → apps/viewer/dist-embed/
 (cd apps/viewer && npm pack) # → cosmolabe-viewer-<version>.tgz, installable anywhere
@@ -123,7 +127,7 @@ catalog loads and end with their disposer or the viewer's disposal.
 bound, so place refs, imagery layer IDs and activity IDs held across a
 `loadCatalog` can be recognised as belonging to the previous scene. Places
 (`searchPlaces`, `getPlace`, `gotoPlace`) and imagery (`getImagery`,
-`setImageryVisible`, `setImageryOpacity`) are described in
+`setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) are described in
 [scripting](scripting.md#places-and-imagery).
 
 `viewer.agentTools` is the same control as typed tools for a language-model
@@ -268,7 +272,7 @@ bound bodies' trails, coalesced. The playback range is the timeline's: it starts
 loaded data) and grows as live coverage extends or the host seeks beyond it
 (`setTimelineWindow` navigates it explicitly) — the scene is never rebuilt.
 
-A Yamcs (or other ground-system) adapter is host code implementing `request`
+A ground-system adapter is host code implementing `request`
 and `subscribe` over its archive and live APIs; the reference host's
 `TelemetryArchive` shows the seam.
 
@@ -289,6 +293,68 @@ that scene — each owner is all in or all out — and the load rejects with
 `activities.replace` or `remove` resolves the clash. A selected activity whose record disappears is deselected; a later
 record with the same ID is not reselected.
 
+### Renderer plugins
+
+A host draws its own state in the scene with trusted renderer plugins, passed
+at mount. Each registration is offered every scene the workspace loads, after
+the built-in mission plugins; a scene it applies to gets a fresh plugin from
+`create`, which the workspace disposes when the scene is replaced or the
+workspace unmounts. Ids are unique across the built-in and host plugins: a host
+registration whose id is already taken, by a built-in plugin or an earlier
+registration, is ignored. A registration that throws, or a plugin whose setup
+throws, disables only itself (the plugin is removed and disposed) and the scene
+loads normally; a plugin whose disposer throws is reported, and teardown goes on.
+Plugins are disposed before the rest of the scene, while what they release into
+still exists. Catalogs stay data: they never name or load a plugin.
+
+The stock communication-link plugin is in the optional
+`@cosmolabe/viewer/renderer-plugins` entry. It draws a line between two bodies
+for each of the host's contact windows, as host data:
+
+```ts
+import { mountCosmolabe, HostDataAdapter } from '@cosmolabe/viewer';
+import { createCommLinkRegistration } from '@cosmolabe/viewer/renderer-plugins';
+
+const links = createCommLinkRegistration();
+const viewer = await mountCosmolabe(el, { rendererPlugins: [links] });
+const adapter = new HostDataAdapter('ground');
+
+// The transmitter has been on since `aosEt`, according to telemetry through `lastEt`.
+links.setContactWindows(adapter.supply(
+  [{ spacecraft: 'Probe', station: 'DSS-14', startEt: aosEt, endEt: lastEt }],
+  { id: 'contacts', kind: 'analysis', classification: 'reconstructed', validity: { startEt: aosEt, endEt: lastEt } },
+));
+```
+
+- **Time.** A link shows while the displayed time is inside its window and the
+  supply's `provenance.validity`, if given. A live link is a window up to the
+  latest time the host knows it held, extended as telemetry arrives; scrubbing
+  past it hides the line rather than presenting stale contact as current.
+- **Clearing.** A supply with no windows means no contacts, and
+  `setContactWindows(undefined)` removes them. Either way the workspace never
+  substitutes its own line-of-sight estimate for the host's schedule.
+- **Missing endpoints.** A body the scene lacks, or one with no state at the
+  displayed time, hides that link only.
+- **Scenes.** The registration keeps a validated, frozen copy of the latest
+  supply and gives it to each new scene's plugin, so later changes to the
+  host's arrays, windows or validity bounds have no effect. An invalid window or
+  validity range throws and changes nothing.
+
+Links are drawn with the bodies and depth-tested against them, so a body or
+streamed terrain in front hides them; they are not an always-on-top annotation.
+That includes streamed site meshes (surface tiles), which draw in a later pass
+of their own: tiles in front of a link hide it, and tiles behind it leave it
+visible. A custom plugin's object gets the same treatment when it enables
+`SURFACE_TILE_HOLDOUT_LAYER` from `@cosmolabe/three` on its layers.
+A link that runs past the camera (up from a site toward a spacecraft overhead,
+seen from above) is drawn up to just in front of the camera. They are not
+measurements: they add nothing to `listMeasurements`.
+
+A custom plugin implements `RendererPlugin` from `@cosmolabe/three` (its hooks
+receive the scene, camera and body meshes); the packaged types keep that context
+opaque because hosts do not install three.js. Keep host-specific interpretation
+in the host and hand the plugin its result, as above.
+
 ### Analysis tools
 
 External spacecraft drive the 3D scene, inspector, measurements that read scene
@@ -308,4 +374,15 @@ engine.
   answers, replacement, live/stale/disconnected, resize, scene switch, isolation,
   disposal (listeners, workers, WebGL contexts) and remount.
 - `node scripts/test-embed-package.mjs` — the packed tarball in an independent
-  project.
+  project, including a host's renderer plugins across a scene reload.
+
+
+### Host imagery providers
+
+The core entry includes the generic imagery browser and custom WMTS, XYZ, and TMS registration. Import adapters from `@cosmolabe/viewer/imagery-providers` if the host chooses to offer them. For example, a Mars-only application can pass `{ imageryProviders: [createCtxImageryProvider()] }` to `mountCosmolabe`. Registration uses the renderer’s scene plugin lifecycle. Adapters make requests when queried.
+
+Pass trusted imagery providers in `mountCosmolabe(container, { imageryProviders })`. Each provider has an ID and label, implements `search({ body, query, offset, limit, refresh, signal })`, and resolves a selected product with `resolve({ body, product, choice, time, signal })`. Return a stable slice starting at `offset` with up to `limit` products. Return `{ products, more, total }` to report whether more are available and, when known, the total count. An array is also accepted and signals another page when it fills the requested limit. Search can advertise matrix and format choices, dimensions, and a date range. Resolve returns a generic WMTS selection or explicit XYZ/TMS grid plus product metadata, honoring the user's choice and date policy when supplied. Pass through attribution, license, and illumination. If the provider independently verified the WMTS source’s exact fixed frame, supply it as `metadata.verifiedFrame`. Consumers can inspect the returned layer’s `runtime.registration` and `source.frameRegistration`. A new catalog gets fresh runtime imagery state and the same host provider registrations.
+
+Providers appear beside the custom service and template inputs in **Imagery → Add imagery** on eligible configured surfaces. Discovery does not establish rendering compatibility. Runtime additions are scoped to the current body and scene; an ordinary globe without a configured streamed surface cannot accept overlays yet. See the [capability inventory](../CAPABILITIES.md). Embedding hosts can use `viewer.control.listImageryProviders()`, `discoverImagery`, `addImagery`, `getImagery`, and `removeImagery` through the same typed workspace interface. See [session imagery](scripting.md#session-imagery) for request examples.
+
+Use `viewer.control.setImageryInterpolation(body, layer, 'nearest', { scene })` to change sampling in the current scene. Pass `'smooth'` to blend adjacent pixels. Surfaces with fixed interpolation omit the setting in `getImagery` and return `false` on a valid setter call.

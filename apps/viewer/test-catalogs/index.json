@@ -28,8 +28,8 @@
     {
       "id": "cassini-soi",
       "name": "Cassini at Saturn",
-      "catalog": "./cassini-soi.json",
-      "description": "Follow Cassini into Saturn orbit and past Enceladus.",
+      "catalog": "./cassini-observations.json",
+      "description": "Replay Cassini’s Saturn orbit insertion and browse 299 archived camera exposures.",
       "group": "Missions",
       "featured": true
     },
@@ -68,6 +68,14 @@
       "catalog": "./msl-dingo-gap.json",
       "description": "Visit Curiosity at Dingo Gap in Gale crater.",
       "group": "Missions"
+    },
+    {
+      "id": "osiris-rex",
+      "name": "OSIRIS-REx at Bennu",
+      "catalog": "./osiris-rex.json",
+      "description": "Replay NASA’s Bennu mapping, Nightingale sampling and sample capsule return to Earth.",
+      "group": "Missions",
+      "featured": true
     },
     {
       "id": "rosetta",

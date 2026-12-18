@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   GLYPH_FULL_PX, GLYPH_GONE_PX, NATURAL_RING_GONE_PX, PositionGlyphs,
-  glyphReplacesPlaceholder, glyphWeight, isNaturalBody, placeholderMeshScale, ringWeight, rasterizeGlyph, wantsGlyph, wantsPointMarker,
+  glyphDrawn, glyphReplacesPlaceholder, glyphWeight, isNaturalBody, placeholderMeshScale, ringWeight, rasterizeGlyph, wantsGlyph, wantsPointMarker,
 } from '../PositionGlyphs.js';
 import type { BodyMesh } from '../BodyMesh.js';
 
@@ -58,6 +58,27 @@ function settle(g: PositionGlyphs, bodies: BodyMesh[], cam: THREE.PerspectiveCam
 
 /** Projected radius in px of a radius-r body at distance d for the test camera. */
 const pxFor = (r: number, d: number) => r / (2 * Math.tan((50 * Math.PI / 180) / 2) * d) * CSS.height;
+
+it('draws a fixed-size position marker through a model attitude gap and hands it back on recovery', () => {
+  const glyphs = new PositionGlyphs(3);
+  const cam = camera();
+  const body = fakeBody('Probe', new THREE.Vector3(), { displayRadius: 10 });
+  Object.defineProperty(body, 'hasModel', { value: true });
+  body.attitudeAvailable = false;
+  const context = ctx({ isEligible: bm => glyphDrawn(bm, false, false), labelState: () => null });
+  for (const zoom of [100, 10, 1_000]) {
+    cam.position.z = zoom;
+    cam.updateMatrixWorld(true);
+    settle(glyphs, [body], cam, context);
+    const [marker] = glyphs.readout();
+    expect(marker.glyphWeight).toBe(1);
+    expect(marker.footprintPx).toBeGreaterThan(0);
+  }
+  body.attitudeAvailable = true;
+  glyphs.update([body], cam, context);
+  expect(drawn(glyphs)).toBe(0);
+  glyphs.dispose();
+});
 
 describe('glyphWeight', () => {
   it('is full while unresolved, gone once resolved, monotonic between', () => {
@@ -218,7 +239,7 @@ describe('PositionGlyphs.update', () => {
     expect(sprites()[1].visible).toBe(true);
     const selectedScale = sprites()[1].scale.x;
 
-    g.update([sc], cam, ctx({ isPinned: () => true, trackedName: 'Clipper' }));
+    g.update([sc], cam, ctx({ isPinned: () => false, trackedName: 'Clipper' }));
     expect(g.readout()[0].ring).toBe('tracked');
     expect(sprites()[1].scale.x).toBeGreaterThan(selectedScale);
 
@@ -395,13 +416,23 @@ describe('label-coordinated LOD (#337 live-testing feedback)', () => {
     settle(g, [sc], cam, ctx({ ...culled, isPinned: () => true }));
     expect(g.readout()[0].ring).toBe('selected');
     expect(g.readout()[0].visibility).toBeGreaterThan(0.95);
-    settle(g, [sc], cam, ctx({ ...culled, isPinned: () => true, trackedName: 'Clipper' }));
+    settle(g, [sc], cam, ctx({ ...culled, isPinned: () => false, trackedName: 'Clipper' }));
     expect(g.readout()[0].ring).toBe('tracked');
     expect(g.readout()[0].visibility).toBeGreaterThan(0.95);
     // Hover alone is not focus: with the label culled it earns nothing.
     const g2 = new PositionGlyphs(2);
     settle(g2, [sc], cam, ctx({ ...culled, hoveredName: 'Clipper' }));
     expect(g2.readout()).toHaveLength(0);
+  });
+
+  it('selection suppresses other tracking rings and wins on the tracked object', () => {
+    const g = new PositionGlyphs(2), cam = camera();
+    const a = fakeBody('Earth', new THREE.Vector3(), {classification: 'planet', geometryType: 'Globe', displayRadius: 1e-9});
+    const b = fakeBody('Moon', new THREE.Vector3(2, 0, 0), {classification: 'moon', geometryType: 'Globe', displayRadius: 1e-9});
+    settle(g, [a, b], cam, ctx({isPinned: n => n === 'Earth', selectionActive: true, trackedName: 'Moon'}));
+    expect(g.readout().filter(r => r.ring !== 'none').map(r => [r.name, r.ring])).toEqual([['Earth', 'selected']]);
+    settle(g, [a, b], cam, ctx({isPinned: n => n === 'Moon', selectionActive: true, trackedName: 'Moon'}));
+    expect(g.readout().filter(r => r.ring !== 'none').map(r => [r.name, r.ring])).toEqual([['Moon', 'selected']]);
   });
 
   it('turning labels off turns every marker off, the selected/tracked locator included', () => {
@@ -435,14 +466,14 @@ describe('label-coordinated LOD (#337 live-testing feedback)', () => {
     // A body with no label at all has nothing to turn off: a selected one keeps its locator.
     const g2 = new PositionGlyphs(2);
     settle(g2, [sc], cam, ctx({ ...focus, labelState: () => null }));
-    expect(g2.readout().map((r) => r.ring)).toEqual(['tracked']);
+    expect(g2.readout().map((r) => r.ring)).toEqual(['selected']);
   });
 
   it('draws the whole glyph or none: dot and ring share one visibility, and occlusion removes both', () => {
     const g = new PositionGlyphs(2);
     const cam = camera();
     const sc = fakeBody('Clipper', new THREE.Vector3());
-    const pinned = { isPinned: () => true, trackedName: 'Clipper' as string | null };
+    const pinned = { isPinned: () => false, trackedName: 'Clipper' as string | null };
     const op = (i: number) => (sprites(g)[i].material as THREE.SpriteMaterial).opacity;
     for (const occlusion of [1, 0.7, 0.4, 0.1]) {
       settle(g, [sc], cam, ctx({ ...pinned, labelState: () => ({ legible: true, occlusion, enabled: true }) }), 3);
@@ -477,7 +508,7 @@ describe('label-coordinated LOD (#337 live-testing feedback)', () => {
     expect(sel[0].visible).toBe(false); // dot sprite
     expect(sel[1].visible).toBe(true);  // ring sprite
     expect(g.readout()[0].footprintPx).toBeGreaterThan(8);
-    settle(g, [planet], cam, ctx({ isPinned: () => true, trackedName: 'Jupiter' }));
+    settle(g, [planet], cam, ctx({ isPinned: () => false, trackedName: 'Jupiter' }));
     expect(g.readout()[0].ring).toBe('tracked');
     expect(sel[0].visible).toBe(false);
     // Its label need not be legible for the locator (focus), and hover alone adds nothing.

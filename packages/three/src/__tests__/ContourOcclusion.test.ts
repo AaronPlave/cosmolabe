@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { MeshBVH } from 'three-mesh-bvh';
+import { describe, expect, it, vi } from 'vitest';
 import { ContourOcclusion } from '../ContourOcclusion.js';
 
 describe('contour annotation occlusion', () => {
@@ -32,5 +33,30 @@ describe('contour annotation occlusion', () => {
     expect(queries.intersects(mesh, ray, 4)).toBe(false);
     expect(queries.intersects(mesh, ray, 6)).toBe(true);
     geometry.dispose(); material.dispose();
+  });
+});
+
+describe('contour annotation occlusion with a pending worker build', () => {
+  it('submits one build per geometry while it is pending, and retries after a failure', async () => {
+    vi.resetModules();
+    const jobs: Array<{ resolve: (tree: MeshBVH) => void; reject: (error: Error) => void }> = [];
+    vi.doMock('../IndirectBvh.js', () => ({
+      buildIndirectBvh: vi.fn(() => new Promise<MeshBVH>((resolve, reject) => jobs.push({ resolve, reject }))),
+    }));
+    const { ContourOcclusion: Pending } = await import('../ContourOcclusion.js');
+    const geometry = new THREE.PlaneGeometry(100, 100), mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+    mesh.updateMatrixWorld(true);
+    const queries = new Pending(), ray = new THREE.Ray(new THREE.Vector3(0, 0, 5), new THREE.Vector3(0, 0, -1));
+    for (let i = 0; i < 5; i++) expect(queries.intersects(mesh, ray, 10)).toBe(false);
+    expect(jobs).toHaveLength(1);
+    jobs[0].reject(new Error('worker failed'));
+    await new Promise(resolve => setTimeout(resolve));
+    expect(queries.intersects(mesh, ray, 10)).toBe(false);
+    expect(jobs).toHaveLength(2);
+    jobs[1].resolve(new MeshBVH(geometry, { indirect: true }));
+    await new Promise(resolve => setTimeout(resolve));
+    expect(queries.intersects(mesh, ray, 10)).toBe(true);
+    expect(jobs).toHaveLength(2);
+    vi.doUnmock('../IndirectBvh.js');
   });
 });

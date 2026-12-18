@@ -7,9 +7,9 @@
  * renderer's display radius.
  */
 import * as THREE from 'three';
-import { refineWithTerrain, surfacePointTarget, type NavigationBodyShape, type SurfaceNavigationTarget, type SurfacePoint } from '@cosmolabe/core';
+import { onShapeModel, refineWithTerrain, surfacePointTarget, type NavigationBodyShape, type SurfaceNavigationTarget, type SurfacePoint } from '@cosmolabe/core';
 import type { BodyMesh } from './BodyMesh.js';
-import type { SurfacePose } from './controls/CameraController.js';
+import { surfaceAttitude, type SurfacePose } from './controls/CameraController.js';
 import { coordinateDecimals, formatLatitude, formatLongitude } from './SceneHit.js';
 
 type Vec3 = [number, number, number];
@@ -34,17 +34,28 @@ export function navigationShapeOf(bm: BodyMesh): NavigationBodyShape {
     radii: bm.body.radii,
     geometryType: bm.body.geometryType,
     terrainDatum: bm.terrainDatum,
-    irregular: bm.getDskMeshes().length > 0,
+    irregular: bm.body.geometryType === 'Dsk' || bm.getDskMeshes().length > 0,
   };
+}
+
+/** The resident shape model's outermost point along body-fixed `p`, km; null when it is not loaded. */
+export function dskRadialSurfaceKm(bm: BodyMesh, p: readonly number[]): Vec3 | null {
+  const ray = bm.dskRadialRay([p[0], p[1], p[2]]);
+  const hit = ray && bm.intersectDskRay(ray, { maxMeshErrorKm: 0.001 });
+  return hit?.kind === 'hit' ? [hit.position.xKm, hit.position.yKm, hit.position.zKm] : null;
 }
 
 /**
  * The ground's distance from the body's centre along body-fixed `p`, from
- * decoded terrain; null without coverage there. For lifting a placement's eye
+ * decoded terrain or the resident shape model; null without coverage there. For lifting a placement's eye
  * clear of a hill before the camera ever gets there.
  */
 export function terrainGroundRadius(bm: BodyMesh): (p: readonly number[]) => number | null {
   return (p) => {
+    if (bm.body.geometryType === 'Dsk') {
+      const ground = dskRadialSurfaceKm(bm, p);
+      return ground && Math.hypot(...ground);
+    }
     if (!bm.hasTerrain) return null;
     const point = { xKm: p[0], yKm: p[1], zKm: p[2] };
     const cube = bm.terrainNavigationSurface(point);
@@ -69,17 +80,6 @@ export function surfacePoseFromBodyFixed(
   };
 }
 
-/**
- * Whether surface navigation can go to `point`. A DSK pick is in the shape
- * model's native Z-up frame, oriented by the model container
- * (`bodyToWorldQuaternion`), not the globe mesh frame `SurfacePose` is in;
- * until navigation handles that frame, it is not offered there rather than
- * landing somewhere else on an irregular body (#107).
- */
-export function surfaceNavigable(point: Pick<SurfacePoint, 'source'>): boolean {
-  return point.source !== 'dsk';
-}
-
 /** How much closer "Zoom to here" brings the camera, and its nearest approach. */
 export const SURFACE_ZOOM_FRACTION = 0.25;
 export const SURFACE_ZOOM_MIN_RANGE_KM = 0.01;
@@ -87,15 +87,14 @@ export const SURFACE_ZOOM_MIN_RANGE_KM = 0.01;
 /**
  * The camera on its own line of sight to `point`, at a range chosen from the
  * current one (both scene units), keeping the view direction and up. Null
- * when the point is not on `bm`, is a DSK pick (`surfaceNavigable`), or the
- * camera is on it.
+ * when the point is not on `bm` or the camera is on it.
  */
 function alongLineOfSight(
   bm: BodyMesh, camera: THREE.Camera, point: SurfacePoint, scaleFactor: number,
   rangeFrom: (current: number) => number,
 ): SurfacePose | null {
-  if (point.bodyName !== bm.body.name || !surfaceNavigable(point)) return null;
-  const inv = bm.mesh.quaternion.clone().invert();
+  if (point.bodyName !== bm.body.name) return null;
+  const inv = surfaceAttitude(bm).clone().invert();
   const target = bodyFixedToMeshLocal(point.bodyFixedPositionKm, scaleFactor);
   const eye = camera.position.clone().sub(bm.position).applyQuaternion(inv);
   const back = eye.clone().sub(target);
@@ -115,7 +114,7 @@ function alongLineOfSight(
  * That segment is the ray the point was seen along, so the new position is
  * clear of the surface by construction; no flight over the globe is needed.
  * Already nearer than that, the camera stays and only pivots on the point.
- * Null when the point is not on `bm`, or is a DSK pick (`surfaceNavigable`).
+ * Null when the point is not on `bm`.
  */
 export function zoomTowardSurfacePoint(
   bm: BodyMesh, camera: THREE.Camera, point: SurfacePoint, scaleFactor: number,
@@ -193,5 +192,44 @@ export class SurfaceTerrainAnchor {
     if (!apply(refined.shiftKm)) return 'released';
     this.target = refined.target;
     return refined.target;
+  }
+}
+
+/**
+ * Keeps a coordinate target on a shape model (DSK) while the shape arrives,
+ * with `SurfaceTerrainAnchor`'s contract. A cold load resolves the target on
+ * the reference sphere, and a resident native DSK may be coarser than what is
+ * drawn. The target moves once onto the canonical published product when the
+ * body has one (queried whether or not its tiles are resident), or else onto
+ * the native DSK as soon as that is resident.
+ */
+export class SurfaceShapeAnchor {
+  private answer: { positionKm: Vec3; sourceId: string } | null = null;
+  private canonical: boolean;
+
+  constructor(public target: SurfaceNavigationTarget, bm: BodyMesh) {
+    this.canonical = bm.hasCanonicalDskQuery;
+    if (!this.canonical) return;
+    const direction = target.referencePositionKm ?? target.positionKm;
+    void bm.requestDskRadialSurface([direction[0], direction[1], direction[2]], 'canonical', new AbortController().signal).then((result) => {
+      const hit = result?.kind === 'hits' ? result.hits[0] : undefined;
+      if (hit) this.answer = { positionKm: [hit.position.xKm, hit.position.yKm, hit.position.zKm], sourceId: hit.metadata.source.id };
+      else this.canonical = false;
+    }, () => { this.canonical = false; });
+  }
+
+  update(bm: BodyMesh, apply: (shiftKm: readonly [number, number, number]) => boolean): SurfaceNavigationTarget | null | 'released' {
+    let answer = this.answer;
+    if (!answer && !this.canonical && this.target.height.from !== 'shape-model') {
+      const positionKm = dskRadialSurfaceKm(bm, this.target.referencePositionKm ?? this.target.positionKm);
+      if (positionKm) answer = { positionKm, sourceId: bm.dskPhysicalMetadata?.source.id ?? 'shape model' };
+    }
+    if (!answer) return null;
+    this.answer = null;
+    const from = this.target.positionKm;
+    const refined = onShapeModel(this.target, answer.positionKm, answer.sourceId);
+    if (!apply([answer.positionKm[0] - from[0], answer.positionKm[1] - from[1], answer.positionKm[2] - from[2]])) return 'released';
+    this.target = refined;
+    return refined;
   }
 }

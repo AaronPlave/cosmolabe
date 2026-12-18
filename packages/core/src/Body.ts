@@ -17,6 +17,8 @@ export interface TrajectoryPlotConfig {
   frame?: string;
   /** Maximum initial cache sampling interval in seconds; a rendering policy. */
   sampleInterval?: number;
+  /** Chord deviation in km used to subdivide the display cache. */
+  cacheToleranceKm?: number;
   /** Opt into timeline navigation of sampled composite arcs, using this label. */
   timelineLabel?: string;
   /** Trail duration in seconds */
@@ -35,6 +37,32 @@ export interface TrajectoryPlotConfig {
   sampleCount?: number;
 }
 
+/**
+ * A display-only, whole-mission path drawn with a body's trail (#440, #448):
+ * precomputed samples, never a position source. Each segment is relative to
+ * its own center, in `frame`.
+ */
+export interface TrajectoryOverviewConfig {
+  readonly segments: readonly {
+    readonly center: string;
+    readonly frame: string;
+    readonly trajectory: Trajectory;
+    /** Sample epochs to draw (ET seconds), in order. */
+    readonly epochs: readonly number[];
+    /** Hidden within this distance of the camera (km): the samples are an approximation. */
+    readonly fadeNear: number;
+    /**
+     * Camera distance from `center`, km, beyond which the segment is fully
+     * drawn; it fades out closer in, gone inside a third of it (0: always
+     * drawn). The overview is the big picture: close in, the live trail is.
+     */
+    readonly showBeyond: number;
+  }[];
+  readonly color?: [number, number, number];
+  readonly opacity: number;
+  readonly label?: string;
+}
+
 export interface BodyProperties {
   name: string;
   /** Human-readable source/model qualifications, shown in the inspector. */
@@ -44,6 +72,8 @@ export interface BodyProperties {
   surfaceTrajectory?: SurfaceTrajectoryProvenance;
   rotation?: RotationModel;
   parentName?: string;
+  /** Draw this articulated component only with its resolved parent model. */
+  attached?: boolean;
   radii?: Vec3;            // [equatorial, equatorial, polar] in km
   mass?: number;           // kg
   mu?: number;             // gravitational parameter km^3/s^2
@@ -54,6 +84,7 @@ export interface BodyProperties {
   geometryType?: string;   // 'Globe' | 'Mesh' | 'Axes' | 'Sensor' | etc.
   geometryData?: Record<string, unknown>;
   trajectoryPlot?: TrajectoryPlotConfig;
+  trajectoryOverview?: TrajectoryOverviewConfig;
   /** Frame the trajectory output is expressed in, by name: any `FrameRegistry`
    *  frame (`ECLIPJ2000`, `EME2000`/`J2000`, `ICRF`, `TEME`, `ITRF`,
    *  `IAU_<BODY>`, `BODY_FIXED`, a SPICE or declared frame). The legacy
@@ -95,6 +126,7 @@ export class Body {
   private _trajectory: Trajectory;
   private _rotation?: RotationModel;
   readonly parentName?: string;
+  readonly attached: boolean;
   readonly radii?: Vec3;
   readonly mass?: number;
   readonly mu?: number;
@@ -104,6 +136,7 @@ export class Body {
   readonly geometryType?: string;
   readonly geometryData?: Record<string, unknown>;
   readonly trajectoryPlot?: TrajectoryPlotConfig;
+  readonly trajectoryOverview?: TrajectoryOverviewConfig;
   /** The frame the body's own properties declared, canonicalized; undefined
    *  when none was given. `frame` is what to use. */
   readonly declaredFrame?: string;
@@ -122,15 +155,17 @@ export class Body {
     this._trajectory = props.trajectory;
     this._rotation = props.rotation;
     this.parentName = props.parentName;
+    this.attached = props.attached === true;
     this.radii = props.radii;
     this.mass = props.mass;
     this.mu = props.mu;
     this.labelColor = props.labelColor;
-    this.labelVisible = props.labelVisible !== false;
+    this.labelVisible = props.labelVisible ?? !this.attached;
     this.classification = props.classification;
     this.geometryType = props.geometryType;
     this.geometryData = props.geometryData;
     this.trajectoryPlot = props.trajectoryPlot;
+    this.trajectoryOverview = props.trajectoryOverview;
     this.declaredFrame = props.trajectoryFrame !== undefined
       ? canonicalFrame(props.trajectoryFrame)
       : undefined;
@@ -227,4 +262,13 @@ export class Body {
     }
     return this.parentName;
   }
+}
+
+/** Role of a catalog entry in object navigation and analysis. */
+export type CatalogObjectRole = 'body' | 'observation' | 'instrument';
+
+export function catalogObjectRole(body: Pick<Body, 'geometryType' | 'classification'>): CatalogObjectRole {
+  if (body.geometryType === 'Observations') return 'observation';
+  if (body.geometryType === 'Sensor' && body.classification === 'instrument') return 'instrument';
+  return 'body';
 }

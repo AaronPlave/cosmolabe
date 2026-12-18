@@ -18,6 +18,7 @@ export class UniformRotation implements RotationModel {
     private readonly poleRA: number,        // radians
     private readonly poleDec: number,       // radians
     sourceFrame: InertialFrameName = 'EquatorJ2000',
+    readonly bodyFixedFrame?: string,
   ) {
     this.sourceFrame = sourceFrame;
   }

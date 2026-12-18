@@ -310,6 +310,14 @@ describe('places and imagery', () => {
     expect(host.imagery.Titan.layers[1]).toMatchObject({ visible: true, opacity: 0.5 });
   });
 
+  it('sets imagery interpolation by layer ID and validates the mode', async () => {
+    const host = new FakeViewer();
+    await run(host, 'setImageryInterpolation Titan radar nearest');
+    expect(host.getImagery('Titan')?.layers[1].interpolation).toBe('nearest');
+    expect(() => parse('setImageryInterpolation Titan radar cubic')).toThrow(/unknown interpolation "cubic"/);
+    expect((await failure(host, 'setImageryInterpolation Titan iss nearest')).message).toContain('"iss" has fixed interpolation');
+  });
+
   it('names the layers there are when the layer is wrong, and the object when that is', async () => {
     const host = new FakeViewer();
     expect((await failure(host, 'showImagery Titan radr on')).message).toBe('line 1: showImagery: no imagery layer "radr" on Titan (did you mean "radar"?)');

@@ -1,0 +1,256 @@
+{
+  "name": "Lunar observation validation",
+  "description": "Synthetic footprints on a spherical Moon with real imagery. Test acquisitions run 12:01–12:03 and 12:05–12:07 UTC on 2000-01-01. No terrain heights or SPICE required.",
+  "defaultTime": "2000-01-01T12:02:00Z",
+  "defaultViewpoint": "Wide orbital",
+  "items": [
+    {
+      "name": "Sun",
+      "class": "star",
+      "trajectory": {"type": "FixedPoint", "position": [105000000, 100000000, -40000000]},
+      "geometry": {
+        "type": "Globe",
+        "radius": 695700
+      }
+    },
+    {
+      "name": "Moon",
+      "class": "moon",
+      "trajectory": {"type": "FixedPoint", "position": [0, 0, 0]},
+      "rotationModel": {"type": "Fixed", "quaternion": [1, 0, 0, 0], "inertialFrame": "ECLIPJ2000"},
+      "geometry": {
+        "type": "Globe",
+        "radius": 1737.4,
+        "baseMap": "textures/moon-2k.jpg"
+      }
+    },
+    {
+      "name": "100 m footprint",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[-0.00164889, -0.00164889], [0.00164889, -0.00164889], [0.00164889, 0.00164889], [-0.00164889, 0.00164889]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.15, 0.68, 0.92],
+        "footprintOpacity": 0.5,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "2 km footprint",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[12.06702211, -0.03297789], [12.13297789, -0.03297789], [12.13297789, 0.03297789], [12.06702211, 0.03297789]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.89, 0.48, 0.13],
+        "footprintOpacity": 0.4,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "500 km orbital footprint",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[-8.37165582, 1.75552845], [8.37165582, 1.75552845], [8.37165582, 18.24447155], [-8.37165582, 18.24447155]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.15, 0.68, 0.92],
+        "footprintOpacity": 0.18,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "Overlap A",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[19, 2], [23, 2], [23, 6], [19, 6]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.15, 0.68, 0.92],
+        "footprintOpacity": 0.22,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "Overlap B",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[21, 3], [25, 3], [25, 7], [21, 7]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:20Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.89, 0.48, 0.13],
+        "footprintOpacity": 0.22,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "Overlap C",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[20, 4], [24, 4], [24, 8], [20, 8]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:40Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.67, 0.48, 0.9],
+        "footprintOpacity": 0.22,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "Polygon with hole",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[9, 9], [15, 9], [15, 15], [9, 15]]], "holesLonLat": [[[[11, 11], [13, 11], [13, 13], [11, 13]]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.89, 0.48, 0.13],
+        "footprintOpacity": 0.22,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "Concave polygon",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[17, 11], [21, 11], [21, 12], [18, 12], [18, 15], [17, 15]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.67, 0.48, 0.9],
+        "footprintOpacity": 0.22,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "Antimeridian crossing",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[178, -4], [-178, -4], [-178, 4], [178, 4]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.15, 0.68, 0.92],
+        "footprintOpacity": 0.4,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "South pole",
+      "class": "observation",
+      "center": "Moon",
+      "label": {"visible": false},
+      "geometry": {
+        "type": "Observations",
+        "coverage": {"kind": "footprint", "polygonLonLat": [[[0, -86], [-90, -86], [180, -86], [90, -86]]]},
+        "groups": [{"startTime": "2000-01-01T12:01:00Z", "endTime": "2000-01-01T12:03:00Z", "obsRate": 0}, {"startTime": "2000-01-01T12:05:00Z", "endTime": "2000-01-01T12:07:00Z", "obsRate": 0}],
+        "footprintColor": [0.67, 0.48, 0.9],
+        "footprintOpacity": 0.45,
+        "fillInObservations": true
+      }
+    },
+    {
+      "name": "Wide orbital",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [3861.13590079, 542.6472624, 547.98016772],
+      "target": [1703.74803526, 239.446171, 241.79934561],
+      "up": [0, 0, 1],
+      "fov": 60,
+      "time": "2000-01-01T12:02:00Z"
+    },
+    {
+      "name": "Local overhead",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [1701.73394525, 364.82014688, 0.0],
+      "target": [1698.80059554, 364.19129119, 0.0],
+      "up": [0, 0, 1],
+      "fov": 60,
+      "time": "2000-01-01T12:02:00Z"
+    },
+    {
+      "name": "Low altitude · 100 m",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [1737.62, 0.0, 0.0],
+      "target": [1737.4, 0.0, 0.0],
+      "up": [0, 0, 1],
+      "fov": 42,
+      "time": "2000-01-01T12:02:00Z"
+    },
+    {
+      "name": "Grazing · 100 m",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [1737.58178401, -11.52424777, 0.0],
+      "target": [1737.4, 0.0, 0.0],
+      "up": [0, 0, 1],
+      "fov": 1.8,
+      "time": "2000-01-01T12:02:00Z"
+    },
+    {
+      "name": "Overlap",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [1789.49043708, 723.00106746, 168.855536],
+      "target": [1604.75930907, 648.36484702, 151.42438745],
+      "up": [0, 0, 1],
+      "fov": 60,
+      "time": "2000-01-01T12:02:00Z"
+    },
+    {
+      "name": "Hole and concave edges",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [1868.28317148, 500.60496703, 411.12457742],
+      "target": [1641.5268444, 439.84579231, 361.22577163],
+      "up": [0, 0, 1],
+      "fov": 60,
+      "time": "2000-01-01T12:02:00Z"
+    },
+    {
+      "name": "Antimeridian",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [-2167.4, 0.0, 0.0],
+      "target": [-1737.4, 0.0, 0.0],
+      "up": [0, 0, 1],
+      "fov": 60,
+      "time": "2000-01-01T12:02:00Z"
+    },
+    {
+      "name": "South pole",
+      "type": "Viewpoint",
+      "center": "Moon",
+      "frame": "BodyFixed",
+      "eye": [39.92063448, 0.0, -2287.0516179],
+      "target": [30.32181094, 0.0, -1737.13538556],
+      "up": [0, 0, 1],
+      "fov": 60,
+      "time": "2000-01-01T12:02:00Z"
+    }
+  ]
+}

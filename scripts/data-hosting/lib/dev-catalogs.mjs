@@ -7,6 +7,7 @@ import { matchDataset, resolveLocalPath, rewriteCatalog } from './hosted-catalog
 import { validateCubeTerrain, validateCubeImagery } from './cube.mjs';
 import { validateTerrain } from './terrain.mjs';
 import { validateKernelHeader } from './kernels.mjs';
+import { validateIrregularSurface } from './irregular-surface.mjs';
 import { directorySignature, invalidateTerrainValidation, checkTerrainValidation, saveTerrainValidation, terrainValidationSnapshot } from './dev-terrain-cache.mjs';
 
 export const DEFAULT_DEV_DATA_BASE_URL = 'https://data.aaronplave.com';
@@ -121,12 +122,14 @@ export function createDevCatalogResolver({
           const { entries } = await inventory(dir, ds.recursive !== false);
           if (ds.kind === 'cube-terrain') validateCubeTerrain(entries, dir);
           else if (ds.kind === 'cube-imagery') validateCubeImagery(entries, dir);
+          else if (ds.kind === 'irregular-surface') validateIrregularSurface(entries, dir);
           else throw new Error(`unsupported product kind ${ds.kind}`);
         }
       }
       // Also check catalog entry points, beyond the publisher's product checks.
       for (const p of paths) {
-        const info = await stat(join(dir, p));
+        const sample = ds.kind === 'irregular-surface' ? p.replace(/\{[xyz]\}/g, '0') : p;
+        const info = await stat(join(dir, sample));
         if (p && !p.endsWith('/') && (!info.isFile() || info.size === 0)) throw new Error(`${p} is empty or not a file`);
       }
       return null;

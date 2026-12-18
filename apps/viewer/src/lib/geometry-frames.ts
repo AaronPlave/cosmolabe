@@ -1,4 +1,4 @@
-import { frameAvailability, type Universe } from '@cosmolabe/core';
+import { catalogObjectRole, frameAvailability, type Universe } from '@cosmolabe/core';
 
 /** Discover names in text kernels; resolution remains the frame registry's job.
  * Only data sections count: kernel documentation often contains example frames.
@@ -24,7 +24,7 @@ export function geometryFrameOptions(universe: Universe, missionFrames: readonly
   // Keep the standard SPICE spelling visible even when the registry treats it as an alias.
   options.set('J2000', { name: 'J2000', label: 'J2000', group: FRAME_GROUPS[0] });
   for (const name of missionFrames) options.set(name, { name, label: name, group: FRAME_GROUPS[2] });
-  for (const body of universe.getAllBodies().filter(body => body.rotation)) {
+  for (const body of universe.getAllBodies().filter(body => body.rotation && catalogObjectRole(body) !== 'observation')) {
     const name = universe.frames.bodyFixedFrameFor(body.name);
     options.set(name, { name, label: `${body.name} body axes (catalog attitude)`, group: FRAME_GROUPS[1] });
   }

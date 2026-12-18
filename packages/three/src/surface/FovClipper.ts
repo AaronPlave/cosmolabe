@@ -154,42 +154,47 @@ function toBodyFixed(m: readonly number[], v: Vec3): BodyFixedCartesian {
 }
 
 /** Bounding-sphere test: can the ray reach the candidate within `farKm`? */
-function mayIntersect(origin: Vec3, dir: Vec3, c: FovSurfaceCandidate, farKm: number): boolean {
+function boundEntryDistance(origin: Vec3, dir: Vec3, c: FovSurfaceCandidate): number {
   const rel: Vec3 = [c.centerKm[0] - origin[0], c.centerKm[1] - origin[1], c.centerKm[2] - origin[2]];
   const r = c.boundingRadiusKm, d2 = dot(rel, rel);
-  if (d2 <= r * r) return true;
+  if (d2 <= r * r) return 0;
   const along = dot(rel, dir);
-  if (along <= 0) return false;
-  if (d2 - along * along > r * r) return false;
-  return along - Math.sqrt(Math.max(0, r * r - (d2 - along * along))) <= farKm;
+  if (along <= 0) return Infinity;
+  const discriminant = r * r - (d2 - along * along);
+  return discriminant < 0 ? Infinity : along - Math.sqrt(discriminant);
 }
 
 /** Nearest eligible physical-surface hit along one ray, or null. */
 export function resolveFovRay(
   originKm: Vec3, direction: Vec3, candidates: readonly FovSurfaceCandidate[],
   maxRangeKm: number, query: SurfaceQueryOptions = DEFAULTS.surfaceQuery,
+  onUnavailable?: (boundEntryKm: number) => void,
 ): FovRayHit | null {
   const dir = normalize(direction);
   let best: FovRayHit | null = null;
   for (const c of candidates) {
     const farKm: number = best ? best.surfaceDistanceKm : maxRangeKm;
-    if (!mayIntersect(originKm, dir, c, farKm)) continue;
+    const entry = boundEntryDistance(originKm, dir, c);
+    if (entry > farKm || !Number.isFinite(entry)) continue;
     const m = c.bodyToWorld;
     const origin = toBodyFixed(m, [originKm[0] - c.centerKm[0], originKm[1] - c.centerKm[1], originKm[2] - c.centerKm[2]]);
     const bf = toBodyFixed(m, dir);
     const ray: SurfaceRay = { origin, direction: [bf.xKm, bf.yKm, bf.zKm], nearKm: 0, farKm };
     let fellBack = false;
+    let answered = false;
     for (const surface of c.surfaces) {
       // An observer inside a reference shape (e.g. a rover below the datum) is
       // not occluded by it; that ray's exit point is not a physical surface.
       if (surface instanceof ReferenceEllipsoidSurface && surface.contains(origin)) break;
       const result: SurfaceIntersection = surface.intersectRay(ray, query);
       if (result.kind === 'unavailable') { fellBack = true; continue; }
+      answered = true;
       if (result.kind === 'hit' && result.distanceKm <= farKm) {
         best = { candidateId: c.id, surfaceDistanceKm: result.distanceKm, source: surfaceSource(surface), detail: result.detail, fallback: fellBack };
       }
       break;
     }
+    if (fellBack && !answered) onUnavailable?.(entry);
   }
   return best;
 }

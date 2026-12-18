@@ -58,6 +58,7 @@ export interface LabelDeviceViewport {
 
 interface LabelEntry {
   sprite: THREE.Sprite;
+  requestedVisible: boolean;
   bodyMesh: BodyMesh;
   priority: number;
   // Device-pixel ratio this entry's canvas texture was rasterized for. The
@@ -145,12 +146,10 @@ export class LabelManager {
   private readonly _bodyScreen = new THREE.Vector3();
   private readonly _pinnedNames = new Set<string>();
   private _trackedName: string | null = null;
-  // Hover highlight: at most one label highlighted at a time. `_hoverPinned`
-  // tracks whether *we* pinned it (so un-highlight only unpins if a host's
-  // selection didn't also pin the same label).
+  // Pointer hover owns no host pins; persistent highlights have separate ownership.
   private _highlightedName: string | null = null;
   private readonly _emphasisClock = new EmphasisClock();
-  private _hoverPinned: string | null = null;
+  private _persistentHighlights = new Set<string>();
   private _globalVisible = true;
   private _reserved: LabelScreenRect[] = [];
   private readonly _reservationSources = new Map<string, LabelScreenRect[]>();
@@ -185,6 +184,7 @@ export class LabelManager {
       sizeAttenuation: false,
     });
     const sprite = new THREE.Sprite(material);
+    sprite.visible = this._globalVisible;
 
     // Placeholder scale — update() rewrites this every frame with the formula
     // that maps fontSize px to NDC for the current viewport + FOV.
@@ -198,6 +198,7 @@ export class LabelManager {
 
     this.labels.set(name, {
       sprite,
+      requestedVisible: true,
       bodyMesh,
       priority: priorityFor(bodyMesh.body),
       texPixelRatio: this._pixelRatio,
@@ -222,12 +223,20 @@ export class LabelManager {
     });
   }
 
-  setLabelVisible(name: string, visible: boolean): void {
+  /**
+   * Show or hide one label. A label the catalog hid at load was never created,
+   * so showing it creates it from `bodyMesh` when one is given.
+   */
+  setLabelVisible(name: string, visible: boolean, bodyMesh?: BodyMesh): void {
+    if (visible && !this.labels.has(name) && bodyMesh) this.addLabel(bodyMesh);
     const entry = this.labels.get(name);
-    if (entry) entry.sprite.visible = visible && this._globalVisible;
+    if (entry) {
+      entry.requestedVisible = visible;
+      entry.sprite.visible = visible && this._globalVisible;
+    }
   }
 
-  /** The show/hide choice for one object's label; null when it has none. */
+  /** A label's visibility after the global switch; null when it has none. */
   isLabelVisible(name: string): boolean | null {
     const entry = this.labels.get(name);
     return entry ? entry.sprite.visible : null;
@@ -242,9 +251,9 @@ export class LabelManager {
     this._trackedName = name;
   }
 
-  /** Pinned by the host (selection / event highlight), by hover, or tracked. */
+  /** Effective pin from host/analysis, selection, pointer hover or tracking. */
   private isPinned(name: string): boolean {
-    return this._pinnedNames.has(name) || name === this._trackedName;
+    return this._pinnedNames.has(name) || this._persistentHighlights.has(name) || name === this._highlightedName || name === this._trackedName;
   }
 
   /**
@@ -252,7 +261,7 @@ export class LabelManager {
    * Transient hover pins do not count.
    */
   isFocused(name: string): boolean {
-    return this.isLabelPinnedByHost(name) || name === this._trackedName;
+    return this.isLabelPinnedByHost(name) || this._persistentHighlights.has(name) || name === this._trackedName;
   }
 
   /**
@@ -275,19 +284,15 @@ export class LabelManager {
     };
   }
 
-  /**
-   * Whether the host pinned this label (selected/tracked focus). The transient
-   * pin `setLabelHighlighted` adds while a body is hovered does not count, so
-   * hover alone never reads as selection.
-   */
+  /** Host/analysis ownership only; selection and pointer hover are independent. */
   isLabelPinnedByHost(name: string): boolean {
-    return this._pinnedNames.has(name) && this._hoverPinned !== name;
+    return this._pinnedNames.has(name);
   }
 
   setAllVisible(visible: boolean): void {
     this._globalVisible = visible;
     for (const entry of this.labels.values()) {
-      entry.sprite.visible = visible;
+      entry.sprite.visible = visible && entry.requestedVisible;
     }
   }
 
@@ -366,23 +371,22 @@ export class LabelManager {
    *  stands out by getting brighter rather than by dimming the rest. */
   private static readonly _baseLabelOpacity = 0.92;
 
+  /** Persistent emphasis from selection and host/analysis sources. */
+  setPersistentHighlights(names: Iterable<string>): void {
+    this._persistentHighlights = new Set(names);
+    for (const [name, entry] of this.labels) entry.emphasisTarget =
+      (this._persistentHighlights.has(name) || name === this._highlightedName) ? 1 : LabelManager._baseLabelOpacity;
+  }
+
   /**
    * Highlight a single label on hover (or pass null to clear). Opacity-only: the
    * hovered label keeps its exact size and weight, is bumped from the baseline
    * opacity to full, and is pinned so the collision / self-size fades can't hide
    * it while the user points at it. Single-slot — highlighting a new label
-   * restores the previous one. Composes with host-set pins: un-highlight only
-   * unpins if *we* pinned it.
+   * restores the previous one. Host pins and persistent emphasis remain independent.
    */
   setLabelHighlighted(name: string | null): void {
     if (this._highlightedName === name) return;
-
-    // Restore the previously highlighted label's pin.
-    const prev = this._highlightedName;
-    if (prev && this._hoverPinned === prev) {
-      this._pinnedNames.delete(prev);
-      this._hoverPinned = null;
-    }
 
     this._highlightedName = name;
     const entry = name ? this.labels.get(name) : undefined;
@@ -391,13 +395,7 @@ export class LabelManager {
     // Hovered label → full opacity; everything else → baseline.
     for (const [n, e] of this.labels) {
       e.emphasisTarget =
-        n === this._highlightedName ? 1 : LabelManager._baseLabelOpacity;
-    }
-
-    if (!entry) return;
-    if (!this._pinnedNames.has(name!)) {
-      this._pinnedNames.add(name!);
-      this._hoverPinned = name;
+        (n === this._highlightedName || this._persistentHighlights.has(n)) ? 1 : LabelManager._baseLabelOpacity;
     }
   }
 
@@ -435,7 +433,7 @@ export class LabelManager {
       this.labels.delete(name);
       this._pinnedNames.delete(name);
       if (this._highlightedName === name) this._highlightedName = null;
-      if (this._hoverPinned === name) this._hoverPinned = null;
+      this._persistentHighlights.delete(name);
     }
   }
 

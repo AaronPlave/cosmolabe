@@ -6,9 +6,11 @@ observation — plus the no-eval `verb arg…` script language written against i
 Zero runtime imports, no DOM. This package names no renderer, no framework and no
 global; the viewer implements the port, and everything else programs against it.
 
-```
-npm i @cosmolabe/control
-```
+Build the private workspace package from the repository root. See
+[scripting](../../docs/scripting.md) and
+[discovery and permissions](../../docs/discoverable-capabilities.md)
+for supported automation. Host capability is distinct from what is allowed to
+a model.
 
 ## One vocabulary, three faces
 

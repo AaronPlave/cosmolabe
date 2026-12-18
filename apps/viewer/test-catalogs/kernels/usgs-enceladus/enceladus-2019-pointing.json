@@ -1,0 +1,434 @@
+{
+ "schema": "cosmolabe.refined-pointing/1",
+ "name": "USGS 2019 Enceladus control network",
+ "source": "USGS Astrogeology ISIS jigsaw bundle adjustment of 625 Cassini ISS images (2019-09-05; sigma0 0.216 px is a fit residual, not an accuracy).",
+ "generator": "scripts/build-usgs-enceladus-pointing.py",
+ "target": "ENCELADUS",
+ "frame": "IAU_ENCELADUS",
+ "observer": "CASSINI",
+ "attitudeStructureId": -82000,
+ "replacesSceneKinds": [
+  "PCK"
+ ],
+ "frameTie": "The 2019 network body frame is taken as the scene body frame. Both are tied to observed features; taken literally, their rotation models differ by 0.07-0.41 degrees.",
+ "kernels": [
+  {
+   "name": "Enceladus_CISS_2019Shape_camera.bc",
+   "url": "Enceladus_CISS_2019Shape_camera.bc.gz",
+   "kind": "CK",
+   "bytes": 752616,
+   "sha256": "13cf7c12160383338395a804f0da3677f8f1db53ab0e7604d5846cdf1a429f06",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/ck/Enceladus_CISS_2019Shape_camera.bc",
+   "coverage": [
+    [
+     161878681.452,
+     161881488.45
+    ],
+    [
+     163623359.517,
+     163630701.641
+    ],
+    [
+     174634710.827,
+     174648455.702
+    ],
+    [
+     211109534.983,
+     211109586.145
+    ],
+    [
+     258615609.931,
+     258618777.914
+    ],
+    [
+     271757779.201,
+     271762415.042
+    ],
+    [
+     276847165.45,
+     276853915.439
+    ],
+    [
+     278741406.065,
+     278747952.024
+    ],
+    [
+     312041303.684,
+     312051066.566
+    ],
+    [
+     327437094.852,
+     327445649.897
+    ],
+    [
+     335007693.99,
+     335016341.509
+    ],
+    [
+     344397150.295,
+     344400195.217
+    ],
+    [
+     346169741.098,
+     346174490.612
+    ],
+    [
+     349724201.568,
+     349730729.593
+    ],
+    [
+     369224627.07,
+     369229709.828
+    ],
+    [
+     370752709.658,
+     370753449.679
+    ],
+    [
+     372293475.926,
+     372295517.904
+    ],
+    [
+     373837680.143,
+     373838394.564
+    ],
+    [
+     376937233.537,
+     376939321.245
+    ],
+    [
+     386148701.167,
+     386153226.129
+    ],
+    [
+     389232829.609,
+     389233361.632
+    ],
+    [
+     499310262.621,
+     499310882.631
+    ],
+    [
+     533496682.97,
+     533499936.94
+    ]
+   ]
+  },
+  {
+   "name": "cpck15Dec2017_2019Shape.tpc",
+   "url": "cpck15Dec2017_2019Shape.tpc",
+   "kind": "PCK",
+   "bytes": 312384,
+   "sha256": "aabc2b07183ce9d18f25e5d89519e45a865da64f3b1f1a1d6807c0410c971bd7",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/pck/cpck15Dec2017_2019Shape.tpc"
+  },
+  {
+   "name": "180628RU_SCPSE_05034_05060.bsp",
+   "url": "180628RU_SCPSE_05034_05060.bsp.gz",
+   "kind": "SPK",
+   "bytes": 5346304,
+   "sha256": "2d44fb630712ce4cc92f0ab6c2763a3c37ac9a61f24a456487dbf291b097a90d",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_05034_05060.bsp",
+   "coverage": [
+    [
+     160704000.0,
+     162950400.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_05060_05081.bsp",
+   "url": "180628RU_SCPSE_05060_05081.bsp.gz",
+   "kind": "SPK",
+   "bytes": 4049920,
+   "sha256": "b18130b107c3f8f77902b55eb4b4cc58dc737d751299cf86f4179d1894e5bf0c",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_05060_05081.bsp",
+   "coverage": [
+    [
+     162950400.0,
+     164725200.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_05186_05205.bsp",
+   "url": "180628RU_SCPSE_05186_05205.bsp.gz",
+   "kind": "SPK",
+   "bytes": 3082240,
+   "sha256": "f4e9a5e9dcd2bc44a280a4fb9df3e3104610e113e6fb7534b4b5f2fe8f0bf448",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_05186_05205.bsp",
+   "coverage": [
+    [
+     173836800.0,
+     175478401.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_06240_06260.bsp",
+   "url": "180628RU_SCPSE_06240_06260.bsp.gz",
+   "kind": "SPK",
+   "bytes": 4414464,
+   "sha256": "7bda5832d71e6548e0819e0e0e41025da0f799993c9f752c1a6975d915ae1cb7",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_06240_06260.bsp",
+   "coverage": [
+    [
+     210016800.0,
+     211766400.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_08067_08078.bsp",
+   "url": "180628RU_SCPSE_08067_08078.bsp.gz",
+   "kind": "SPK",
+   "bytes": 1915904,
+   "sha256": "065d253b37f7528bd1296f5e0241017ed4959dc39a238d711f5765338f7967aa",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_08067_08078.bsp",
+   "coverage": [
+    [
+     258163200.0,
+     259113600.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_08220_08272.bsp",
+   "url": "180628RU_SCPSE_08220_08272.bsp.gz",
+   "kind": "SPK",
+   "bytes": 12613632,
+   "sha256": "db90b3ae8665eced2a929cfb9e276d9205a42d915d4a95551e84337549c2500b",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_08220_08272.bsp",
+   "coverage": [
+    [
+     271360800.0,
+     275875200.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_08272_08294.bsp",
+   "url": "180628RU_SCPSE_08272_08294.bsp.gz",
+   "kind": "SPK",
+   "bytes": 4102144,
+   "sha256": "360d649ad6a557862b6b2e95a06b8fb9c97a9c723c20537ba6b30da21ea70552",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_08272_08294.bsp",
+   "coverage": [
+    [
+     275875200.0,
+     277797600.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_08294_08319.bsp",
+   "url": "180628RU_SCPSE_08294_08319.bsp.gz",
+   "kind": "SPK",
+   "bytes": 5766144,
+   "sha256": "b59a6b922f28192d1367f8f7eb52f612779c562cb7738f7ba52b446c6efe290d",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_08294_08319.bsp",
+   "coverage": [
+    [
+     277797600.0,
+     279936000.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_09317_09339.bsp",
+   "url": "180628RU_SCPSE_09317_09339.bsp.gz",
+   "kind": "SPK",
+   "bytes": 4793344,
+   "sha256": "8aad8c040082fd47153766f18b45c4999d536b4cd34f9167a2b74865a734bf23",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_09317_09339.bsp",
+   "coverage": [
+    [
+     311425200.0,
+     313308000.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_10132_10146.bsp",
+   "url": "180628RU_SCPSE_10132_10146.bsp.gz",
+   "kind": "SPK",
+   "bytes": 2339840,
+   "sha256": "c9c5c3fee309de88efb45eead5bc13e9966c85e765d433cf751d74fd16707888",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_10132_10146.bsp",
+   "coverage": [
+    [
+     326937600.0,
+     328125600.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_10216_10256.bsp",
+   "url": "180628RU_SCPSE_10216_10256.bsp.gz",
+   "kind": "SPK",
+   "bytes": 4927488,
+   "sha256": "b8196a5b0fd1f745986f255df5291244920a65db3f4ba1b1aeddc7b1c1bde48f",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_10216_10256.bsp",
+   "coverage": [
+    [
+     334159200.0,
+     337626000.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_10326_10344.bsp",
+   "url": "180628RU_SCPSE_10326_10344.bsp.gz",
+   "kind": "SPK",
+   "bytes": 1890304,
+   "sha256": "2c2ea698c906b8d0a3aea73f340c941a36528e67ee1aa2458109c56580ed9b3b",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_10326_10344.bsp",
+   "coverage": [
+    [
+     343677600.0,
+     345268800.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_10344_11003.bsp",
+   "url": "180628RU_SCPSE_10344_11003.bsp.gz",
+   "kind": "SPK",
+   "bytes": 1980416,
+   "sha256": "2480f2ee954b6ba16b118b93510523623f938678ec0757be48a804e1598b3fe6",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_10344_11003.bsp",
+   "coverage": [
+    [
+     345268800.0,
+     347328000.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_11003_11041.bsp",
+   "url": "180628RU_SCPSE_11003_11041.bsp.gz",
+   "kind": "SPK",
+   "bytes": 4254720,
+   "sha256": "e0e36a3ac63f6dbc775400ac6f6e4cc6018825d81b33c614a08722816a16144e",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_11003_11041.bsp",
+   "coverage": [
+    [
+     347328000.0,
+     350589600.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_11246_11267.bsp",
+   "url": "180628RU_SCPSE_11246_11267.bsp.gz",
+   "kind": "SPK",
+   "bytes": 2705408,
+   "sha256": "681f7872c96c4b8d6a1bf34ae2f8fb5f0cb30c59da5d9722b40bc06892333652",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_11246_11267.bsp",
+   "coverage": [
+    [
+     368301600.0,
+     370116000.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_11267_11303.bsp",
+   "url": "180628RU_SCPSE_11267_11303.bsp.gz",
+   "kind": "SPK",
+   "bytes": 3801088,
+   "sha256": "e930a84a1e78e5c82f8b0e850aa832a6102b8ce298d466fd0204cd0f6fa321b4",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_11267_11303.bsp",
+   "coverage": [
+    [
+     370116000.0,
+     373226400.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_11303_11337.bsp",
+   "url": "180628RU_SCPSE_11303_11337.bsp.gz",
+   "kind": "SPK",
+   "bytes": 3871744,
+   "sha256": "3e56f0a50a078e564de9a930132efd2a7ebac9be6c42cb8156f3812786104992",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_11303_11337.bsp",
+   "coverage": [
+    [
+     373226400.0,
+     376185600.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_11337_11357.bsp",
+   "url": "180628RU_SCPSE_11337_11357.bsp.gz",
+   "kind": "SPK",
+   "bytes": 2586624,
+   "sha256": "18bf261244db8237a8c14a9f6907c814b92966cfe7e5375c39f8eb082b6b22c1",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_11337_11357.bsp",
+   "coverage": [
+    [
+     376185600.0,
+     377935200.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_12077_12098.bsp",
+   "url": "180628RU_SCPSE_12077_12098.bsp.gz",
+   "kind": "SPK",
+   "bytes": 2581504,
+   "sha256": "491c472854711b0701b9ad10816fda2ee9122b24462588c6acb9d734932fbd24",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_12077_12098.bsp",
+   "coverage": [
+    [
+     385257600.0,
+     387039600.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_12116_12136.bsp",
+   "url": "180628RU_SCPSE_12116_12136.bsp.gz",
+   "kind": "SPK",
+   "bytes": 2582528,
+   "sha256": "50d1d439a54bd7555c720ecdaf3ab739bd9251ae1afd43d30d695dcfae987422",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_12116_12136.bsp",
+   "coverage": [
+    [
+     388591200.0,
+     390319200.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_15295_15310.bsp",
+   "url": "180628RU_SCPSE_15295_15310.bsp.gz",
+   "kind": "SPK",
+   "bytes": 2211840,
+   "sha256": "e7ab40bd13863b8f376ac62863494078613b66396c1973feca54407cbfa01a90",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_15295_15310.bsp",
+   "coverage": [
+    [
+     498751200.0,
+     500097600.0
+    ]
+   ]
+  },
+  {
+   "name": "180628RU_SCPSE_16329_16363.bsp",
+   "url": "180628RU_SCPSE_16329_16363.bsp.gz",
+   "kind": "SPK",
+   "bytes": 3945472,
+   "sha256": "259c8ae046d6aacfd03f5bfdc86e6cd85b4c57dc5cf504e882881c5885382cd2",
+   "sourceUrl": "https://asc-isisdata.s3.us-west-2.amazonaws.com/usgs_data/cassini/kernels/spk/180628RU_SCPSE_16329_16363.bsp",
+   "coverage": [
+    [
+     533296800.0,
+     536187601.0
+    ]
+   ]
+  }
+ ]
+}

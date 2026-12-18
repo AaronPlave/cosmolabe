@@ -13,32 +13,29 @@ For guidance on which renderer fits your project, see [CHOOSING_A_RENDERER.md](.
 | `TrajectoryTrail` | Orbit path polyline |
 | `SurfacePoints` | Lat/lon markers — landing sites, ground stations |
 | `CameraManager` | Camera control + viewpoint transitions |
-| `GlobeSetup` | Imagery presets (Bing, OSM, GEBCO, custom WMS) |
+| `createGlobeViewer` | Globe setup with built-in imagery presets or a custom URL |
 | `EntityStyle` | Unified styling (colors, sizes, transparency) |
 
 ## Install
 
-```bash
-npm install @cosmolabe/cesium @cosmolabe/core @cosmolabe/cesium-adapter cesium
-```
-
-`cesium` is a peer dependency.
+Build this private workspace package from the repository root. Cesium is a peer
+dependency. This renderer does not mount the Three.js mission workspace; see
+[Capabilities](../../CAPABILITIES.md) for that tool set.
 
 ## Quick example
 
 ```ts
+import * as Cesium from 'cesium';
 import { Universe } from '@cosmolabe/core';
 import { CesiumRenderer } from '@cosmolabe/cesium';
 
 const universe = new Universe(spice);
-const renderer = new CesiumRenderer({
-  universe,
-  container: 'cesium-container',
-  imageryPreset: 'bing',
+universe.loadCatalog(catalog);
+const renderer = new CesiumRenderer('cesium-container', universe, Cesium, {
+  imagery: 'blue-marble',
 });
-
-renderer.addBody('ISS');
-renderer.start();
+renderer.setTime(et);
+renderer.focusBody('ISS');
 ```
 
 The `apps/cesium-viewer` demo in the main repo wires this up alongside live ISS telemetry, eclipse highlighting, and a TDRSS-style comm relay.

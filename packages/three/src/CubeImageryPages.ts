@@ -56,6 +56,12 @@ export class CubeImageryPages {
     this.tableUniform.value.needsUpdate = true;
   }
 
+  get pageBytes(): number {
+    let size = this.span, pixels = 0;
+    while (size > 0) { pixels += size * size; size = Math.floor(size / 2); }
+    return pixels * 4;
+  }
+
   has(id: string): boolean { return this.slots.has(id); }
   /** A proven all-zero alpha tile overrides its ancestor, without a GPU page. */
   transparent(id: string): void { this.slots.set(id, -2); }

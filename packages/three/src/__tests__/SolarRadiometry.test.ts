@@ -106,7 +106,7 @@ it('passes fixed exposure to the solar disk without changing the linear source',
     expect(sun.material.toneMapped).toBe(false);
     expect(sun.material.fragmentShader).toContain('sourcePass');
     // The source pass continues to emit linear radiance before display response.
-    expect(sun.material.fragmentShader).toContain('radiance / (sourceScale * sourceScale)');
+    expect(sun.material.fragmentShader).toContain('gl_FragColor = vec4(radiance, limb)');
   } finally {
     sun.material.dispose();
   }

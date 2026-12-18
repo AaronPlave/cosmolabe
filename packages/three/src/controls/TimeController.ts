@@ -46,6 +46,10 @@ export class TimeController {
   private _rate = 1;
   private _playing = false;
   private _listeners = new Set<TimeListener>();
+  private _requestListeners = new Set<TimeListener>();
+  /** Where navigation or playback asked the clock to be; differs from et only while a gate holds it. */
+  private _requestedEt: number;
+  private _gate: ((et: number) => boolean) | null = null;
   private _lastWallMs = 0;
   private _animFrameId = 0;
 
@@ -55,6 +59,7 @@ export class TimeController {
 
   constructor(initialEt = 0) {
     this._et = initialEt;
+    this._requestedEt = initialEt;
   }
 
   get et(): number { return this._et; }
@@ -62,6 +67,45 @@ export class TimeController {
   get playing(): boolean { return this._playing; }
   get minEt(): number { return this._minEt; }
   get maxEt(): number { return this._maxEt; }
+  /** The epoch last asked for. Equal to {@link et} unless a gate is holding the displayed epoch back. */
+  get requestedEt(): number { return this._requestedEt; }
+  /** True while the displayed epoch is held short of the requested one. */
+  get holding(): boolean { return this._requestedEt !== this._et; }
+
+  /**
+   * Refuse epochs the scene cannot show yet (a streamed kernel pool still
+   * loading them, #440). A refused epoch is remembered as requested and told to
+   * onRequest listeners, but et does not move and onTimeChange does not fire,
+   * so nothing is drawn from an incomplete pool. Playback stalls in place and
+   * moves on by itself once the gate opens; call {@link releaseHold} to retry a
+   * held seek. Each new request replaces the previous one: the latest wins.
+   */
+  setGate(gate: ((et: number) => boolean) | null): void {
+    this._gate = gate;
+    if (!gate) this.releaseHold();
+  }
+
+  /** Move to the held requested epoch if the gate now lets it through. */
+  releaseHold(): boolean {
+    if (!this.holding) return false;
+    return this.move(this._requestedEt);
+  }
+
+  /** Every request, held or not (e.g. to start loading what it needs). */
+  onRequest(listener: TimeListener): () => void {
+    this._requestListeners.add(listener);
+    return () => this._requestListeners.delete(listener);
+  }
+
+  private move(et: number): boolean {
+    this._requestedEt = et;
+    for (const fn of this._requestListeners) fn(et);
+    if (this._gate && et !== this._et && !this._gate(et)) return false;
+    this._et = et;
+    this._requestedEt = et;
+    this.notify();
+    return true;
+  }
 
   /** Set time bounds. Pass -Infinity/Infinity to remove a bound. */
   setBounds(minEt: number, maxEt: number): void {
@@ -69,11 +113,11 @@ export class TimeController {
     this._maxEt = maxEt;
     // Clamp current time if outside new bounds
     this._et = Math.max(minEt, Math.min(maxEt, this._et));
+    this._requestedEt = Math.max(minEt, Math.min(maxEt, this._requestedEt));
   }
 
   setTime(et: number): void {
-    this._et = this.clamp(et);
-    this.notify();
+    this.move(this.clamp(et));
   }
 
   setRate(rate: number): void {
@@ -107,8 +151,8 @@ export class TimeController {
 
   /** Step forward by dt seconds (useful for frame-by-frame) */
   step(dt: number): void {
-    this._et = this.clamp(this._et + dt);
-    this.notify();
+    // From the requested epoch, so repeated steps while held accumulate.
+    this.move(this.clamp(this._requestedEt + dt));
   }
 
   /** Step forward by one interval (default: 60s, scales with |rate|) */
@@ -151,6 +195,8 @@ export class TimeController {
   dispose(): void {
     this.pause();
     this._listeners.clear();
+    this._requestListeners.clear();
+    this._gate = null;
   }
 
   private tick = (): void => {
@@ -158,17 +204,25 @@ export class TimeController {
     const now = performance.now();
     const wallDt = (now - this._lastWallMs) / 1000;
     this._lastWallMs = now;
+    // Held by the gate (a seek, or playback that reached unready time): retry
+    // the held request rather than replace it, and resume playing from there
+    // once it lands. Wall time spent waiting is not owed to the clock.
+    if (this.holding) {
+      this.move(this._requestedEt);
+      this._animFrameId = requestAnimationFrame(this.tick);
+      return;
+    }
     const unclamped = this._et + wallDt * this._rate;
     const newEt = this.clamp(unclamped);
+    if (!this.move(newEt)) {
+      this._animFrameId = requestAnimationFrame(this.tick);
+      return;
+    }
     // If clamping actually constrained the value, we've hit a bound — pause
     if (unclamped !== newEt) {
-      this._et = newEt;
-      this.notify();
       this.pause();
       return;
     }
-    this._et = newEt;
-    this.notify();
     this._animFrameId = requestAnimationFrame(this.tick);
   };
 

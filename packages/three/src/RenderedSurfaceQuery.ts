@@ -53,7 +53,9 @@ export function castRenderedSurfaces(raycaster: THREE.Raycaster, bodies: readonl
     const visualOwners = new Map<THREE.Object3D, BodyMesh>();
     for (const bm of bodies) {
       if (!bm.visible) continue;
-      if (bm.mesh.visible) mainTargets.push(bm.mesh);
+      // A DSK's distant dot is an entity target only. A missing measured
+      // shape cannot certify a surface point on the display placeholder.
+      if (bm.mesh.visible && bm.body.geometryType !== 'Dsk') mainTargets.push(bm.mesh);
       mainTargets.push(...bm.getDskMeshes());
       const tg = bm.terrainTileGroup;
       if (tg && tg.visible && reachable.has(bm)) mainTargets.push(tg);

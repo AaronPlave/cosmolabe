@@ -131,11 +131,46 @@ describe('validateCatalog', () => {
     expect(ds[0].suggestion).toBe('levels');
   });
 
+  it('accepts a Sensor mounting, and checks its fields', () => {
+    const sensor = (mounting: object) => withItem({
+      class: 'instrument',
+      geometry: { type: 'Sensor', target: 'Earth', horizontalFov: 10, verticalFov: 10, mounting },
+    });
+    expect(validateCatalog(sensor({ boresight: [0, 0, 1], up: [0, 1, 0] }))).toEqual([]);
+    const ds = validateCatalog(sensor({ boresight: [0, 0, 1], upp: [0, 1, 0] }));
+    expect(ds.map((d) => d.path)).toEqual(['$.items[0].geometry.mounting.upp']);
+    expect(ds[0].suggestion).toBe('up');
+  });
+
+  it('accepts per-layer interpolation in either imagery declaration', () => {
+    const layer = { url: 'x', interpolation: 'nearest' };
+    for (const geometry of [
+      { type: 'Globe', imagery: [layer] },
+      { type: 'Globe', terrain: { type: 'imagery', imagery: [layer] } },
+    ]) expect(validateCatalog(withItem({ geometry }))).toEqual([]);
+  });
+
+  it('reports emitted-light imagery with nothing beneath it', () => {
+    const ds = validateCatalog(withItem({
+      geometry: {
+        type: 'Globe', radius: 6371,
+        imagery: [{ url: 'lights', illumination: 'night' }, { url: 'day', temporal: { illumination: 'night' } }],
+        terrain: { type: 'quantized-mesh', url: 'y', illumination: 'night', imagery: [{ url: 'day' }, { url: 'lights', illumination: 'night' }] },
+      },
+    }));
+    expect(ds.map((d) => d.path)).toEqual([
+      '$.items[0].geometry.imagery[0].illumination',
+      '$.items[0].geometry.imagery[1].temporal.illumination',
+      '$.items[0].geometry.terrain.illumination',
+    ]);
+    expect(ds[0].message).toMatch(/day base map first/);
+  });
+
   it('accepts the imagery illumination contract on terrain and on each imagery layer (#204)', () => {
     expect(validateCatalog(withItem({
       geometry: {
         type: 'Globe', radius: 1737.4,
-        imagery: [{ url: 'x', illumination: 'baked' }],
+        imagery: [{ url: 'x', illumination: 'baked' }, { url: 'z', illumination: 'night' }],
         terrain: { type: '3dtiles', url: 'y', illumination: 'reflectance', imagery: [{ url: 'x', illumination: 'unknown' }] },
       },
     }))).toEqual([]);

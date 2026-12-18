@@ -1,0 +1,29 @@
+{
+  "version": "bennu-ola-v21-ptm-1",
+  "frame": "IAU_BENNU",
+  "registration": "Raw SVS Cartesian coordinates in body-fixed kilometres, verified against the NAIF OLA v20 DSK. Rasters are planetocentric, north-up and east-positive on the 250 m map reference sphere.",
+  "mesh": {
+    "source": "https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069/bennu_OLA_v21_PTM_very-high.glb",
+    "sha256": "3fb1ab134535ccba6aba92dc33331d6fd6f6a2785ca9f87e89c04f223cca92bb",
+    "sourceTriangleCount": 17866836,
+    "attribution": "NASA's Scientific Visualization Studio and the OSIRIS-REx Laser Altimeter Team"
+  },
+  "rasters": [
+    {
+      "id": "albedo",
+      "maxLevel": 6,
+      "nativeSamplingMetres": 0.0625,
+      "illumination": "reflectance",
+      "source": "https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069/Bennu_global_ShapeV20_GndControl_ROLOphase_ALBEDO_8bit_v6.tif",
+      "sha256": "71bfeecce5615a5602d16d176c4cc17cc2550b2dc8c7cdac1332dea8d9f3da36"
+    },
+    {
+      "id": "photo",
+      "maxLevel": 6,
+      "nativeSamplingMetres": 0.05,
+      "illumination": "baked",
+      "source": "https://svs.gsfc.nasa.gov/vis/a000000/a005000/a005069/Bennu_global_FB34_FB56_ShapeV28_GndControl_MinnaertPhase30_PAN_8bit.tif",
+      "sha256": "7bab2d349967ea0b31021f93c37411e4be48147cb8ad4c1612b9e7e1371445bd"
+    }
+  ]
+}

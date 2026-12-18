@@ -4,7 +4,7 @@ A **catalog** is a JSON file that describes a 3D mission scene — which bodies 
 
 You write a catalog once; the viewer renders it. There is no code path to wire up bodies, trajectories, or instruments in TypeScript unless you want to.
 
-> **Background.** The format originated with NASA JPL's [Cosmographia](https://naif.jpl.nasa.gov/naif/cosmographia.html), a desktop visualization app. Cosmolabe reimplements it for the browser, so existing Cosmographia catalogs (for example the ones shipped with Cassini, Dawn, MRO mission packages) load unmodified — but you do **not** need any prior Cosmographia knowledge to write one. This document covers everything you need.
+> **Background.** The format originated with NASA JPL's [Cosmographia](https://naif.jpl.nasa.gov/naif/cosmographia.html), a desktop visualization app. Cosmolabe implements a subset with its own extensions. Check the trajectory, frame, geometry and asset types below before adapting a third-party catalog; neither full catalog parity nor compatibility with Cosmographia Python scripts is assumed.
 
 ## A 30-second example
 
@@ -103,6 +103,12 @@ a `trajectoryFrame` and a `trajectory`, and may carry its own
 **`rotationModel`**: the attitude model while that arc is active. An arc
 without one uses the item's `rotationModel`.
 
+An arc's optional `description` identifies the active source in Body Info.
+`trajectoryPlot.cacheToleranceKm` gives the adaptive display cache's chord
+deviation threshold, currently used for composite trails. It affects trail
+sampling only. Use separate arc bounds when adjacent source solutions can
+jump. An outgoing arc's last sample should belong to its own source.
+
 A lander that rides its mothership until separation is the case this is for:
 
 ```json
@@ -179,7 +185,13 @@ Picked by `rotationModel.type`:
 | `Fixed` | A constant orientation. Fields: `quaternion: [w, x, y, z]`, or `inclination`, `ascendingNode`, `meridianAngle`; optional `inertialFrame` |
 | `FixedEuler` | A constant orientation given as Euler angles. Fields: `sequence: "XYZ"`, `angles: [a, b, c]` (degrees); optional `inertialFrame` |
 | `Interpolated` | Tabulated quaternions, SLERP-interpolated. Fields: `source` (a `.q` file) or inline `records: [{ "et": …, "q": [w, x, y, z] }, …]`; optional `inertialFrame` |
-| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default: the item's `trajectoryFrame`), `fallbackFrame` (fixed fallback during CK gaps) |
+| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default is the item's `trajectoryFrame`), optional `coverage` and `fallbackFrame` |
+
+A `Spice` rotation can declare inclusive `coverage` windows as
+`[{ "start": epoch, "end": epoch }]`. Outside those windows it reports
+pointing unavailable or uses the declared `fallbackFrame`. Within a
+declared window, SPICE failures retain their diagnostics. Catalogs without
+declared coverage can use `fallbackFrame` for a SPICE-reported missing CK link.
 | `Nadir` | Spacecraft pointed at a target body's nadir vector. Fields: `target`, `center`, optional `inertialFrame` |
 | `SurfaceUp` | A surface vehicle whose +X axis follows local up on its parent. No fields |
 
@@ -199,7 +211,7 @@ What gets drawn at the body's position. Picked by `geometry.type`:
 |---|---|---|
 | `Globe` | Textured sphere; optionally with streamed imagery and terrain | `radius`, `baseMap`, `normalMap`, `atmosphere`, `imagery`, `terrain` |
 | `Mesh` | A 3D model (GLTF/GLB, OBJ, CMOD, 3DS) | `source`, `size`, `meshRotation` |
-| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`; `"DSK"` is accepted for the type |
+| `Dsk` | A SPICE DSK plate model in body-fixed km | `source` (or Cosmographia's `kernel`), `color`, `baseMap`, `deferLoad`, `radius`, `refinement`, `surfaceMethod`; `"DSK"` is accepted for the type |
 | `Sensor` | Instrument FOV cone, terminated at the first solid body surface each boundary ray hits | `target`, `shape` (`circular` / `elliptical` / `rectangular`), `horizontalFov`, `verticalFov`, `range` (maximum visualization range; defaults to the target-center distance), `frustumColor`, `frustumOpacity` |
 | `Rings` | Planetary rings | `innerRadius`, `outerRadius`, `texture` |
 | `Axes` | Reference frame axes (no renderer yet) | `length` |
@@ -233,7 +245,7 @@ its own geometry type, [`Dsk`](#dsk).
 
 ### Asset paths
 
-Relative paths in `Mesh.source`, `Dsk.source`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap` and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
+Relative paths in `Mesh.source`, `Dsk.source`, `Dsk.baseMap`, a Globe's `baseMap`, `normalMap`, `displacementMap`, `bumpMap` and tile `template`/`topLayer`, `terrain.url`, `imagery[].url`, `terrain.imagery[].url`, `surfaceTiles[].url` and `Rings.texture` resolve against **the catalog file that contains them**. This matches how `require` and `spiceKernels` already resolve. A catalog at `…/scenes/main.json` that says `"source": "../models/spacecraft.glb"` loads `…/models/spacecraft.glb`, wherever the viewer itself is hosted. Absolute URLs and root-relative paths (`/tiles/`) are used as written.
 
 #### Fixed mission-site meshes (`Globe.surfaceTiles`)
 
@@ -289,13 +301,15 @@ The bottom layer is the **base**: it should cover the whole body, and it is alwa
 | Field | Meaning |
 |---|---|
 | `url` | Tile URL template (`{z}`, `{y}`, `{x}`), or the GetCapabilities URL for `wmts-capabilities` |
-| `type` | `xyz` (default), `tms`, `wms`, `wmts`, `wmts-capabilities` |
+| `type` | `xyz` (default), `tms`, `wms`, `wmts`, `wmts-capabilities`, or `cube` (a preprocessed cube-face product; cube terrain only) |
 | `levels` | Number of zoom levels the source has (the deepest is `levels − 1`). Default 8 |
 | `dimension` | Tile size in pixels. Default 256 |
 | `projection` | `EPSG:4326` (default) or `EPSG:3857`, for `xyz`. The default applies to the base layer too. Web Mercator sources such as GIBS `GoogleMapsCompatible` need `EPSG:3857`. |
 | `bounds` | Coverage `[west, south, east, north]` in degrees. Tiles outside it are not requested |
+| `latitudeConvention` | `geodetic` (default) or `planetocentric`: the latitude of the source's grid and `bounds`. It matters over cube terrain on an ellipsoidal body, where the source is resampled into cube tiles: declare `planetocentric` for grids on a planetocentric datum (e.g. Mars 2000 sphere mosaics). Cube products are always planetocentric |
 | `minZoom` | First zoom level with data. Regional products have none below it |
 | `opacity`, `color` | Overlay opacity (0–1) and tint. Ignored on the base of an imagery-only Globe |
+| `interpolation` | Initial pixel sampling on cube terrain. `smooth` (default) blends adjacent pixels. Use `nearest` for layers such as categorical maps to preserve source sample colors. The setting applies per layer. |
 | `time` | ISO date, or `"yesterday"`, for time-dimensioned services such as NASA GIBS. A fixed date; the same system as `temporal` below |
 | `temporal` | Time-indexed imagery: which observation day the layer depicts and how it is chosen. See [time-indexed imagery](#time-indexed-imagery) |
 | `layer`, `tileMatrixSet`, `crs`, `format`, `styles`, `version`, `transparent` | WMS/WMTS service parameters |
@@ -303,7 +317,9 @@ The bottom layer is the **base**: it should cover the whole body, and it is alwa
 | `description` | The full product name, shown in the layer's details |
 | `resolutionMeters` | Native ground resolution in m/px, as the provider advertises it. The control shows it under the name. The tile pyramid's pixel size is listed separately, in details, since providers often pad levels past the data |
 | `visible` | `false` makes an overlay start switched off. It requests nothing until it is switched on |
-| `illumination` | `reflectance`, `baked` or `unknown` (default). What the pixels mean for relighting: `baked` imagery is shown as-is where the layer draws (never lit by the Sun a second time), `reflectance` and `unknown` are lit. Applied per pixel, weighted by the layer's own alpha, so layers of different provenance can be stacked. Cube imagery is declared as `terrain.imagery[]` layers with `type: cube`. This is **not** `temporal.illumination`, which only labels a dated image's acquisition lighting. See [surface-illumination.md](surface-illumination.md) |
+| `illumination` | `reflectance`, `baked`, `night` or `unknown` (default). What the pixels mean for relighting: `baked` imagery is shown as-is where the layer draws (never lit by the Sun a second time), `reflectance` and `unknown` are lit, and `night` (emitted light such as city lights, e.g. GIBS `VIIRS_Night_Lights`; the pixels must be light alone, not lights drawn over geography) is added over the layers beneath on the night side only, fading in across the terminator, and covers nothing. `night` is for overlays: on the base layer or `terrain.illumination` it is reported and the surface is refused. Applied per pixel, weighted by the layer's own alpha, so layers of different provenance can be stacked. Cube imagery is declared as `terrain.imagery[]` layers with `type: cube`. This is **not** `temporal.illumination`, which only labels a dated image's acquisition lighting. See [surface-illumination.md](surface-illumination.md) |
+
+**Over cube terrain.** When `terrain.cubeSphere` is set, every layer of the stack is drawn by the cube imagery renderer, with one texture budget, one request limit and the same controls. `type: cube` products are used as built. `xyz`, `tms`, `wmts` and `wmts-capabilities` layers are **virtual cube sources**: the viewer resamples their tiles into registered cube tiles on demand, in a worker, at the detail the view needs, independently of terrain depth and with no preprocessing or extra service (issue #136). Their availability is computed from the source's levels and coverage, never listed, so any valid upstream location can be browsed at the source's native resolution. A declared gap (HTTP 404/204) stays transparent; a failed tile is drawn from its true parent and reported as *Lower res*, never from another day or source. Dated layers keep the `temporal` contract below: a day change replaces the layer's tiles atomically. Geographic (`EPSG:4326`, or a WMTS `CRS84` matrix set) and Web Mercator (`EPSG:3857`) sources are supported. Any other `projection` or matrix-set CRS is refused with an error, as is `wms`. `color` tints a layer as elsewhere. Web Mercator polar caps beyond 85.05° are transparent (as with `endCaps: false`). Web Mercator sources go deeper toward the poles, where their pixels are finer. Declared `bounds` are in the layer's `latitudeConvention`. A native `cube` product may sit over a virtual base (for example a mission region over global CTX). It must share the terrain body and the virtual tile geometry, 256 px with a 4 px gutter by default (`cubeSphere.imagery.virtualTileSize` / `virtualGutter`). See [the validation notes](validation/virtual-cube-imagery/README.md).
 
 **Distance transition.** From far away the Globe draws its static `baseMap`. Streaming starts once the body is `preloadAtPixels` (default 40) tall on screen, behind the static map. At `showAtPixels` (default 80) the streamed surface replaces it, but only once the coarsest tiles in view (the level-0 tiles of an imagery-only Globe) have loaded, and then once the request queue has drained, or after 1.5 s of continuous loading if the camera keeps moving. Backing out returns to the static map. If the stream fails outright (the base layer cannot be set up, the root tileset or one of those coarsest tiles fails, or tiles fail before any loads and nothing else is loading), the static map stays for the rest of the session and nothing more is requested. A failed overlay never triggers this, because the layers beneath it still render.
 
@@ -380,14 +396,98 @@ ellipsoid-plus-heightfield cannot represent.
 - **Transport gzip is undone** by magic bytes, so `.bds.gz` works.
 - `color` is optional (`[r, g, b]` in 0–1 or a CSS colour); the default follows
   the body's `class`.
+- An optional `baseMap` on a standalone `Dsk` is a URL to a full-wrap, north-up
+  equirectangular sRGB reflectance display image in the DSK's own body-fixed
+  frame. Its left edge is 0°E, longitude increases eastward and latitude is
+  planetocentric. Use transparent pixels for missing observations. The map
+  supplies the lit material's diffuse color where present. Neutral relief uses
+  `color`. The map can be hidden under **Surface layers**.
+- `deferLoad: true` with a catalog `radius` in kilometres loads the plates and
+  base map when the body is in view and large enough on screen. The radius
+  supplies the distant display marker. Physical rays report an unavailable
+  shape while the DSK is absent.
+- `refinement` supplies optional visual detail. Set its `url` to a Cartesian
+  3D Tiles tileset with body-fixed coordinates in metres, `frame` to the DSK's
+  body-fixed frame, and `sourceVersion` to the visual shape's product version.
+  Its `imagery` entries declare `id`, `name`, `url`, `attribution`, `maxLevel`,
+  native `resolutionMeters` and `illumination` (`reflectance`, `baked`, or
+  `unknown`). `refinesBaseMap: true` marks an entry as finer detail of the
+  body's own `baseMap` (the same source at a higher resolution): the two are
+  listed as one imagery layer, whose visibility, opacity and interpolation
+  apply to both, and the base map shows wherever the detail is not drawing.
+  `type: "cube"` points at a registered cube imagery manifest.
+  The default `type: "xyz"` uses `{z}/{x}/{y}` for a north-origin geographic
+  grid with two 256-pixel columns and one row at level zero. The viewer maps
+  both sources from body-fixed fragment positions and streams imagery
+  independently of geometry. Transparent pixels reveal lower layers in
+  catalog order.
+  `interiorRadiusMeters` is used for horizon culling and must fit inside the
+  closed visual mesh at every level. `outerRadiusMeters` should bound the
+  entire visual surface for conservative imagery visibility.
+  Visual depth uses the selected tiles. Physical rays and the radial orbit
+  floor use the resident DSK and its declared source.
+  Refinement asset URLs resolve relative to the declaring catalog. Use
+  versioned URLs for production tiles so revisits can reuse cached responses,
+  and a renderable root that covers the entire body during refinement.
+- `surfaceMethod` overrides the SPICE shape method that observation and
+  archive-image footprints use for this target, which is `DSK/UNPRIORITIZED`
+  by default for a `Dsk`. That default needs the DSK in the scene's SPICE
+  kernels (`spiceKernels`, or a streamed manifest); set `"ELLIPSOID"` when
+  they do not furnish it.
+- `baseMapDetails` (`name`, `description`, `resolutionMeters`,
+  `attribution`) describes `baseMap` in the imagery panel; `name` defaults to
+  "Normal albedo".
 
 The viewer also accepts a dropped `.bds` alongside a catalog that names it.
 
+An open Instrument View contributes its camera and fitted image size to the same DSK geometry and imagery selection as the main view. Full-canvas Instrument mode uses the optical camera for terrain demand. Insets share the tile and texture budgets with the main camera. Both views receive the global terrain shadow, and a single bounded local shadow window follows the view with the finest surface footprint.
+
+The scene frustum and live image-center readout test the resident physical DSK plates at the display epoch. The readout distinguishes a miss from a ray whose result depends on unavailable plates. Footprints use separate acquisition geometry and corrections.
+
 Cosmographia's own spelling, `{ "type": "DSK", "kernel": "..." }`, is accepted
-and means the same thing, so ESA's and NAIF's published Cosmographia
-configurations load unchanged.
+and means the same thing for this geometry spelling; other parts of a third-party
+catalog may still need adaptation.
+
+### Attached spacecraft components
+
+Set `"attached": true` on a child item that represents part of its parent's model, such as an articulated solar array. The viewer draws it when the parent is visible, has attitude, and is large enough to show its model. The component also needs a resolved model and a valid rotation. Attached items remain inspectable and have no independent glyph or trajectory. Scene labels default to off. A separately flying lander or capsule should use an ordinary item.
+
+### `Observations` surface placement
+
+Computed footprints retain their body-fixed SPICE intercepts. Ellipsoid coverage is tessellated on its reference surface. The viewer corrects the depth of the rendered chords in perspective views while keeping the vertex coordinates fixed. DSK coverage uses straight segments and triangles between its intercepts. Relief between samples can occlude this geometry.
+
+A catalog can furnish the DSK in `spiceKernels` so the footprint calculation can use it even when the renderer loads the visible surface on demand. When the sensor has a `Spice` trajectory, the trajectory target supplies its aperture position. Sensors with only pointing data use their parent spacecraft as the observer.
+
+Supplied longitude and latitude polygons, including holes, use the target's catalog reference ellipsoid. This represents reference-surface coverage. It supplies no terrain elevations.
+
+`footprintOpacity` and `fillInObservations` retain their authored meanings. The viewer's **Display** controls can hide coverage, multiply its opacity, or retain earlier coverage. The main view draws footprints on the analytical overlay layer. Instrument cameras show their independent scene imagery. Observation scenes default to **Auto** frustums when there is no saved visibility preference. An optional `recordId` on a group identifies a single exposure. `exposureTime` specifies its geometry epoch inside the group and defaults to the midpoint. The group's `intendedTarget` and `archiveTarget` preserve the archive description and target name. `geometryReferences` lists reference bodies from archive geometry tables. Those records can nominate surface bodies for intersection at the exposure epoch. Multiple surface components share one timeline mark, and the component marked `primary` opens from that mark regardless of camera tracking. Selecting a Cassini campaign span frames its full time window and opens the primary component of its earliest exposure.
+
+For ellipsoids, the sampled contour follows the FOV edge and the acquisition-time limb, including an off-axis disk wholly inside the FOV. Each contour vertex is a SPICE surface intercept. Contours are sampled, so extremely small near-tangent overlaps can be unresolved. When a swath crosses a clipped contour, the viewer draws the individual footprints because their boundaries have no ray-for-ray correspondence. DSK limb closure and terrain or foreground-body occultation within the acquisition FOV are outside this coverage model. Reference-surface coverage can be occluded by displaced terrain above it or appear above depressions. At very shallow angles the faceted display globe and the reference ellipsoid can have different silhouettes. [Continuous clipped swath follow-up](https://github.com/AaronPlave/cosmolabe/issues/409)
+
+A recorded group can include `previewImage`, an HTTP(S) browse-image URL or a
+path relative to a URL-loaded catalog. Selecting that exposure on the
+timeline opens its preview in Body Info. The preview is a separate archive
+image and has no effect on geometry.
+
+**Cassini at Saturn** in the public Examples browser opens the observation replay on Titan at 09:45:24.608 UTC on July 2, 2004 (NAC exposure `co-iss-n1467454230`). Expand the timeline using the exposure count. Select **ISS_000TI_SPOLEB001_PRIME** to frame the south-pole campaign, then select individual exposures to inspect their coverage and open Instrument View for the reconstructed pointing. Use **Iapetus · ISS NAC exposure** for an off-axis full-disk acquisition or **Saturn · SOI ring scan** for the archived scan and the view of Saturn and its rings. The footprint solver tests solid reference bodies. Ring intersections and ring-surface coverage are unsupported. The original `?catalog=test-catalogs/cassini-soi` link still opens the base tour.
+
+The developer catalogs include these replay scenes.
+
+| Catalog query | Replay |
+|---|---|
+| `?catalog=test-catalogs/observation-validation` | Start paused at 12:02:00 UTC on January 1, 2000. Use **Wide orbital**, **Local overhead**, **Low altitude · 100 m**, **Grazing · 100 m**, **Overlap**, **Hole and concave edges**, **Antimeridian**, and **South pole**. Flood lighting helps compare the far side and the polar texture. Scrub to 12:04:00 UTC for the gap and 12:06:00 UTC for the second window. |
+| `?catalog=test-catalogs/observation-validation-swath` | **Lunar swath** uses a 4 KiB synthetic SPK and a fixed camera frame. On January 1, 2000 inspect the leading edge at 12:02:07 UTC, the ephemeris gap at 12:03:05 UTC and the resumed acquisition at 12:04:07 UTC. |
+
+For the Cassini optics comparison on July 2, 2004, use NAC at 01:58:32.775 UTC for a partial Titan limb and 04:54:24.706 UTC for a frame with four valid corners. At 03:34:09.715 UTC WAC (`co-iss-w1467431905`) encloses the complete Titan disk while its center and perimeter miss the surface. At 09:45:24.608 UTC NAC sees Titan and its rays miss Saturn. On July 3 at 11:22:33.392 UTC, NAC (`co-iss-n1467546410`) encloses Iapetus off-axis and the archive identifies Iapetus as the intended target. Use the [COISS_2004 image index](https://pds-rings.seti.org/holdings/volumes/COISS_2xxx/COISS_2004/index/index.tab) to refresh the committed index extract with `node scripts/generate-observation-catalog.mjs --index /path/to/index.tab`. Without `--index`, the generator uses the committed extract.
+
+An exposure group can also declare the image product it produced, so the viewer can project its pixels onto the target at the acquisition-time pose. The optional `image` object holds a catalog-relative `url`, an optional `productId` and `credit`, a calibrated pinhole `camera` (`widthPx`, `heightPx`, `focalLengthPx`, `principalPointPx`, `calibrationSource`) and an `acquisition`: `spice` (`observer`, `instrumentFrame`, optional `cameraToInstrument` and `abcorr`), `mission-state` (`observer`, `cameraToObserver`) or `explicit` (`positionKm`, `cameraToTarget` in the target's body-fixed frame, with optional `frame`, which must be that frame, `correction` `NONE`/`LT`/`LT+S`, the `targetEpoch` an `LT`/`LT+S` pose requires, and a `derivation` note). `provenance` (`observed`, `planned` or `simulated`) defaults to `observed` only for a group with an `exposureTime`. `show` projects the image when the catalog loads. Use `observation` for its own exposure window, `campaign` for the span of all exposure windows of the same observation item, or `always` to keep it visible at any time; without it the image is listed and projected only on request. The record keeps its identity, target and epoch. See [Observation image projection](observation-image-projection.md#declaring-an-image-on-a-record).
 
 ### `TimeSwitched`
+
+For a `Mesh` or `TimeSwitched` spacecraft model, set
+`"requireAttitude": true` on the geometry to hide the oriented model through
+SPICE pointing gaps. The position marker remains available wherever trajectory
+coverage exists.
 
 One shape per time window, as in Cosmographia: a spacecraft whose configuration
 changes during the mission. Rosetta carries Philae on its bus until separation

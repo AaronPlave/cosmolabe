@@ -59,7 +59,12 @@ export class SkyViewLUT {
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
   private readonly material: THREE.ShaderMaterial;
 
-  constructor(uniforms: Record<string, THREE.IUniform>) {
+  /**
+   * @param steps View-ray samples per texel. The default suits interactive use;
+   *   regression scripts build a high-sample reference with the same equations.
+   * @param stepPower Segment-boundary exponent; >1 concentrates samples near the eye.
+   */
+  constructor(uniforms: Record<string, THREE.IUniform>, steps = 16, stepPower = 2) {
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         ...uniforms,
@@ -74,7 +79,6 @@ export class SkyViewLUT {
         varying vec2 vUv;
         uniform vec3 uSkyEye;
         uniform vec3 lightDir;
-        uniform vec3 lightColor;
         uniform float planetR;
         uniform float planetCapBias;
         uniform float mieK;
@@ -128,15 +132,18 @@ export class SkyViewLUT {
             float hit = -b - sqrt(planetDisc);
             if (hit > enter) end = min(end, hit);
           }
-          float stepLen = max(0.0, end - enter) / 16.0;
+          float pathLen = max(0.0, end - enter);
           float cosTheta = dot(-viewDir, lightDir);
           float phRayleigh = 0.75 * (1.0 + cosTheta * cosTheta);
           float phMie = (1.0 - mieK * mieK) /
             ((1.0 - mieK * cosTheta) * (1.0 - mieK * cosTheta));
           vec3 radiance = vec3(0.0);
           vec3 depth = vec3(0.0);
-          for (int i = 0; i < 16; i++) {
-            vec3 point = uSkyEye + viewDir * (enter + (float(i) + 0.5) * stepLen);
+          for (int i = 0; i < ${steps}; i++) {
+            float t0 = pathLen * pow(float(i) / ${steps}.0, ${stepPower.toFixed(3)});
+            float t1 = pathLen * pow(float(i + 1) / ${steps}.0, ${stepPower.toFixed(3)});
+            float stepLen = t1 - t0;
+            vec3 point = uSkyEye + viewDir * (enter + 0.5 * (t0 + t1));
             float altitude = max(0.0, length(point) - planetR);
             vec3 density = atmDensities(altitude);
             vec3 extinction = atmExtinction(density);
@@ -153,7 +160,10 @@ export class SkyViewLUT {
           }
           vec3 transmission = exp(-depth);
           float alpha = dot(transmission, vec3(0.3333333));
-          gl_FragColor = vec4(lightColor * radiance, alpha);
+          // Store radiance per unit solar irradiance; the shell applies
+          // lightColor on read. Absolute outer-system radiance (~1e-6) falls
+          // in the half-float subnormal range and posterizes into bands.
+          gl_FragColor = vec4(radiance, alpha);
         }
       `,
       depthTest: false,

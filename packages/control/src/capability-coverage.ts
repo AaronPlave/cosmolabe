@@ -13,11 +13,21 @@ const UI: Readonly<Record<string, string>> = {
   measurements: 'MeasurementPanel', geographic: 'SurfaceLayersPanel / DrawToolbar', readiness: 'Scene loading / SurfaceLayersPanel',
   events: 'EventFinder / EventDetails / TimelineDock', instruments: 'InstrumentViewPanel', bookmarks: 'DisplaySettings / view-link',
   display: 'BodyDrawer / ScriptConsole', capture: 'Command palette / ScriptConsole',
+  observations: 'Observations browser and Script Console',
 };
 /** Existing port methods which have no catalog operation. A new method must be classified here or registered. */
 export const CONTROL_CONTRACT_GAPS = {
+  listObservations: 'Trusted host read used by Observations and timeline navigation. The agent surface currently exposes observation image and projection inventories.',
+  selectObservation: 'Trusted scene-scoped selection and explicit navigation shared with the browser and timeline.',
+  replayObservation: 'Trusted scene-scoped acquisition replay with live geometry preparation.',
+  setObservationFootprintPinned: 'Trusted scene-scoped retain and release for one footprint component.',
+  clearObservationFootprintPins: 'Trusted host and viewer operation to release the current scene’s footprint pins.',
+  setObservationDisplayMode: 'Trusted host and viewer operation for the footprint and projected image channels.',
+  projectObservationImage: 'Trusted host operation (#150): for an image its data does not declare, the host vouches for the image URL, the calibrated camera and the acquisition geometry. Agents use showObservationImage for declared images and list, show, hide and remove projections. Archive search and runtime ingestion use the viewer’s observation browser and trusted host providers.',
   resolvePlace: 'Trusted exact body/layer/feature resolver. Agents resolve through bounded searchPlaces and exact refs, which withhold private source identities.',
   getViewState: 'Trusted portable export through existing ViewState v1. Raw catalog/resource state is withheld from agent transport; snapshot/restore uses typed host operations.',
+  getSurfaceBasemaps: 'Viewer control for reading exclusive basemap choices and the current selection.',
+  setSurfaceBasemap: 'Viewer control for selecting an exclusive basemap or neutral relief.',
   getSelectedMeasurement: 'Observed by listMeasurements; trusted hosts receive full definitions.',
   getSelectedGeographicFeature: 'Scene-scoped geographic selection read; included in notifications.',
   getActivity: 'Activity detail is currently derived from listActivities; direct lookup is not a separate tool.',

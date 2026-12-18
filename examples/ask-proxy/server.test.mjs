@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { anthropicProvider, createProxy, fromAnthropicMessage, rateLimiter, toAnthropicRequest } from './server.mjs';
+import { DEFAULT_PROXY_GUARDS, anthropicProvider, createProxy, fromAnthropicMessage, rateLimiter, toAnthropicRequest } from './server.mjs';
 import { FALLBACK_BETA } from './anthropic.mjs';
 
 const LIMITS = { model: 'claude-sonnet-5-5', maxTokens: 4096 };
@@ -195,6 +195,19 @@ describe('ask proxy server', () => {
     const refused = await post(url, WIRE);
     expect(refused.status).toBe(429);
     expect(calls).toBe(1);
+  });
+
+  it('allows heavily cached requests past the old raw cap on the example defaults', async () => {
+    const usage = [];
+    const url = await start(async () => new Response(JSON.stringify({ model: 'claude-haiku-5-5', content: [], stop_reason: 'end_turn',
+      usage: { input_tokens: 10, cache_read_input_tokens: 1_100_000, cache_creation_input_tokens: 0, output_tokens: 100 } })), {
+      ...DEFAULT_PROXY_GUARDS, onUsage: item => usage.push(item),
+    });
+    expect((await post(url, WIRE)).status).toBe(200);
+    expect((await post(url, WIRE)).status).toBe(200);
+    expect((await post(url, WIRE)).status).toBe(200);
+    expect(usage.at(-1).spent).toBeGreaterThan(2_000_000);
+    expect(usage.at(-1).estimatedSpentUsd).toBeLessThan(DEFAULT_PROXY_GUARDS.costBudgetUsd);
   });
 
   it('guards estimated cost separately from the raw-token count and refuses unknown pricing', async () => {

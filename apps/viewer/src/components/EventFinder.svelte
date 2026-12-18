@@ -9,7 +9,7 @@
   import * as Select from '$lib/components/ui/select/index.js';
   import * as Popover from '$lib/components/ui/popover';
   import { eventStart, eventDuration, isIntervalEvent, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
-  import { vs, etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
+  import { bodyChoices, vs, etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import EventDetails from './EventDetails.svelte';
@@ -292,7 +292,7 @@
           onchange={(e) => setRole(role.role, (e.target as HTMLSelectElement).value)}
         >
           <option value="">{role.emptyLabel ?? 'Select body...'}</option>
-          {#each vs.bodies as body}
+          {#each bodyChoices(role.role === 'observer' && kind.engine !== 'trajectory-analysis') as body}
             <option value={body.name}>{body.name}{body.name === vs.trackedBodyName ? ' (tracked)' : ''}</option>
           {/each}
         </select>

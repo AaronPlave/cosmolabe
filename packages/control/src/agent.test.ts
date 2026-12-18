@@ -404,6 +404,22 @@ describe('runAgent: the transport gives out partway', () => {
 });
 
 describe('runAgent', () => {
+  it.each(['The viewer is still on the Titan closest approach.', 'The viewer is unchanged, so the Titan result is still the one framed.'])('checks final selection on a no-change comparison: %s', async text => {
+    const tools = createAgentTools(new FakeViewer());
+    tools.inspect = () => ({ ok: true, summary: 'Current selection', facts: [{ kind: 'current-event', query: 'saturn-max', id: 'max', observer: 'Saturn', target: 'Cassini', utc: '2004-08-27T08:56:46Z' }] });
+    const transport = new MockTransport([
+      { stop: 'end', content: [{ type: 'text', text }] },
+      { stop: 'end', content: [{ type: 'text', text }] },
+    ]);
+    const run = await runAgent({ transport, tools, prompt: 'compare that with the Titan encounter' });
+    expect(JSON.stringify(transport.requests[0].messages.at(-1))).toContain('Current native selected event: Saturn–Cassini');
+    expect(run.result.status).toBe('no-change');
+    expect(run.result.answerSource).toBe('host-facts');
+    expect(run.result.answerIssues[0]).toContain('native selected event is Saturn–Cassini');
+    expect(run.answer).toContain('native selected event is Saturn–Cassini');
+    expect(run.goals).toEqual([]);
+    tools.dispose();
+  });
   it('runs a multi-step request, reporting partial failure, with a valid history', async () => {
     const host = new FakeViewer();
     const transport = new MockTransport([
@@ -837,6 +853,23 @@ describe('compact activity collections', () => {
     expect((await tools.call('getActivity', { activity: 'absent' })).ok).toBe(false);
     tools.dispose();
   });
+  it('reads back a stated outcome, withholding an unapproved reason, and leaves an unknown one absent', async () => {
+    const host = new MissionViewer();
+    host.activities.splice(0, host.activities.length,
+      { ...FLIGHT_5, id: 'failed', outcome: { status: 'failed', reason: 'Imager fault' } },
+      { ...FLIGHT_5, id: 'private', start: 300, end: 310, outcome: { status: 'failed', reason: 'Private note' } },
+      { ...FLIGHT_5, id: 'done', start: 400, end: 410, outcome: { status: 'completed' } },
+      { ...FLIGHT_5, id: 'unknown', start: 500, end: 510 });
+    const tools = createAgentTools(host, { metadata: { publicValue: value => value === 'Imager fault' } });
+    expect(data(await tools.call('getActivity', { activity: 'failed' })).outcome).toEqual({ status: 'failed', reason: 'Imager fault' });
+    expect(data(await tools.call('getActivity', { activity: 'private' })).outcome).toEqual({ status: 'failed', reason: null });
+    expect(data(await tools.call('getActivity', { activity: 'done' })).outcome).toEqual({ status: 'completed' });
+    expect('outcome' in data(await tools.call('getActivity', { activity: 'unknown' }))).toBe(false);
+    const page = data(await tools.call('listActivities', {}));
+    expect(page.activities.map((a: { id: string; outcome?: string }) => [a.id, a.outcome])).toEqual([['failed', 'failed'], ['private', 'failed'], ['done', 'completed'], ['unknown', undefined]]);
+    expect('outcome' in page.activities[3]).toBe(false);
+    tools.dispose();
+  });
   it('reports missing duration metrics and keeps them last in either sort direction', async () => {
     const host = new MissionViewer();
     host.activities.splice(0, host.activities.length, { ...FLIGHT_5, id: 'point', temporality: 'instant' }, { ...FLIGHT_5, id: 'interval' });
@@ -889,4 +922,23 @@ describe('scene evidence and numerical-navigation readback', () => {
     expect(result.ok && (result.data as Record<string, unknown>).numericalSubjects).toBeUndefined();
     tools.dispose();
   });
+});
+
+it('adds and removes runtime imagery as observed, reversible display changes', async () => {
+  const host = new FakeViewer();
+  const tools = createAgentTools(host);
+  const added = await tools.call('addImagery', {
+    object: 'Titan',
+    json: JSON.stringify({ kind: 'provider', provider: 'host-provider', product: 'mosaic' }),
+  });
+  expect(added).toMatchObject({ ok: true, data: { id: 'runtime-test' }, outcome: { report: { status: 'met' } } });
+  expect(await tools.call('getImagery', { object: 'Titan' })).toMatchObject({
+    ok: true, data: { layers: expect.arrayContaining([expect.objectContaining({ id: 'runtime-test' })]) },
+  });
+  expect(await tools.call('removeImagery', { object: 'Titan', layer: 'iss' })).toMatchObject({ ok: false });
+  expect(await tools.call('removeImagery', { object: 'Titan', layer: 'runtime-test' })).toMatchObject({
+    ok: true, outcome: { report: { status: 'met' } },
+  });
+  expect(host.getImagery('Titan')?.layers.map(l => l.id)).toEqual(['iss', 'radar']);
+  tools.dispose();
 });

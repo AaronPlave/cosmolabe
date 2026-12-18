@@ -67,13 +67,13 @@ export function catalogInventory({ root = defaultRoot, dist } = {}) {
   }
   for (const e of [...publicEntries, ...devEntries]) visit(e.catalog.slice(2));
   const publicPaths = new Set(publicEntries.map(e => e.catalog.slice(2)));
-  const localOnly = Object.values(datasets).filter(d => d.localOnly).flatMap(d => d.catalogs ?? []);
+  const localOnly = Object.values(datasets).filter(d => d.localOnly || (d.kind === 'streamed-kernels' && !d.build)).flatMap(d => d.catalogs ?? []);
   const report = { publicEntries: publicEntries.length, developerEntries: devEntries.length,
     catalogGraph: [...scenes].sort(), localOnlyCatalogs: localOnly,
     dependencies: [...dependencies.values()].sort((a, b) => a.path.localeCompare(b.path)) };
   if (dist) {
     const shipped = files(resolve(dist, 'test-catalogs'));
-    for (const path of publicPaths) assert.ok(shipped.includes(path), `public catalog missing from bundle: ${path}`);
+    for (const path of publicPaths) if (!localOnly.includes(path)) assert.ok(shipped.includes(path), `public catalog missing from bundle: ${path}`);
     for (const e of [...publicEntries, ...devEntries].filter(e => e.script)) {
       assert.ok(shipped.includes(e.script.slice(2)), `script missing from bundle: ${e.script}`);
     }

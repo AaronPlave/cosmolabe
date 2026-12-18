@@ -186,6 +186,7 @@ function fakeShader() {
       '#define STANDARD',
       'void main() {',
       '  #include <lights_fragment_begin>',
+      '  #include <lights_fragment_maps>',
       '  vec3 outgoingLight = totalDiffuse + totalSpecular;',
       '  #include <opaque_fragment>',
       '}',
@@ -340,5 +341,11 @@ describe('computeEclipseShadow (CPU mirror of the GLSL)', () => {
     const earth = v(km(AU));
     const onTheSun: ShadowOccluder = { pos: sun.clone(), radius: km(100) };
     expect(computeEclipseShadow(earth.clone().add(v(-km(6378))), sun, SUN_RADIUS, [onTheSun])).toBe(1);
+  });
+});
+
+describe('computeEclipseShadow definition', () => {
+  it('is defined exactly once, so ring injections splice ahead of the live definition', () => {
+    expect(SHADOW_FRAG_PARS.split('float computeEclipseShadow()')).toHaveLength(2);
   });
 });

@@ -57,16 +57,19 @@ const keys = (...k: string[]): KeySet => new Set(k);
 
 const CATALOG_KEYS = keys(
   'name', 'version', 'require', 'items', 'spiceKernels', 'spkImport', 'displayNote',
-  'activities', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'frames', 'geographicLayers', 'geographicCoordinates', 'surfaceRasters',
+  'activities', 'defaultTime', 'defaultViewpoint', 'defaultGeographicNames', 'observationArchives', 'frames', 'geographicLayers', 'geographicCoordinates', 'surfaceRasters',
+  // Experimental (#440): read by the viewer's loader, which streams the
+  // listed kernels by epoch instead of furnishing them all up front.
+  'kernelStreaming',
   // Free text for whoever reads the file; no code interprets it.
   'description',
 );
 
 const ITEM_KEYS = keys(
   'description',
-  'name', 'type', 'class', 'center', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
+  'name', 'type', 'class', 'center', 'attached', 'trajectoryFrame', 'trajectory', 'trajectoryPlot',
   'rotationModel', 'bodyFrame', 'geometry', 'label', 'naifId', 'mass', 'radii', 'surfaceTrajectory',
-  'startTime', 'endTime', 'items', 'arcs', 'spiceKernels',
+  'startTime', 'endTime', 'items', 'arcs', 'spiceKernels', 'trajectoryOverview',
 );
 
 /** From the viewpoint parser itself (viewpoint.ts), so the two cannot drift. */
@@ -77,13 +80,13 @@ const VIEWPOINT_KEYS = keys(...VIEWPOINT_FIELDS);
 const SKIPPED_ITEM_TYPES = new Set(['Visualizer', 'FeatureLabels']);
 
 const ARC_KEYS = keys(
-  'center', 'trajectoryFrame', 'trajectory', 'rotationModel', 'trajectoryPlot',
+  'description', 'center', 'trajectoryFrame', 'trajectory', 'rotationModel', 'trajectoryPlot',
   'startTime', 'endTime', 'showLine', 'numKeySamples',
 );
 
 const TRAJECTORY_PLOT_KEYS = keys(
   'duration', 'lead', 'fade', 'color', 'opacity', 'visible', 'sampleCount',
-  'frame', 'sampleInterval', 'timelineLabel',
+  'frame', 'sampleInterval', 'cacheToleranceKm', 'timelineLabel',
 );
 
 const LABEL_KEYS = keys('color', 'visible');
@@ -142,7 +145,7 @@ const ROTATION_KEYS: Record<string, KeySet> = {
   Fixed: keys('type', 'quaternion', 'inclination', 'ascendingNode', 'meridianAngle', 'inertialFrame', 'bodyFixedFrame'),
   FixedEuler: keys('type', 'sequence', 'angles', 'inertialFrame'),
   Interpolated: keys('type', 'source', 'records', 'inertialFrame'),
-  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame'),
+  Spice: keys('type', 'bodyFrame', 'inertialFrame', 'fallbackFrame', 'coverage'),
   Nadir: keys('type', 'target', 'center', 'inertialFrame'),
   SurfaceUp: keys('type'),
 };
@@ -154,7 +157,7 @@ const ROTATION_KEYS: Record<string, KeySet> = {
  *  Cesium renderer draws any geometry with `lat`/`lon` as a surface point. */
 const GEOMETRY_COMMON = [
   'type', 'radius', 'radii', 'emissive', 'castShadow', 'surfaceLock',
-  'lat', 'lon', 'alt', 'group',
+  'lat', 'lon', 'alt', 'group', 'surfaceBasemaps',
 ];
 
 /**
@@ -166,18 +169,20 @@ const GEOMETRY_COMMON = [
 const GEOMETRY_KEYS: Record<string, KeySet> = {
   Globe: keys(
     ...GEOMETRY_COMMON, 'baseMap', 'normalMap', 'displacementMap', 'displacementScale',
-    'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles',
+    'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles', 'surfaceMaterial',
   ),
-  Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType'),
+  Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType', 'requireAttitude'),
   Sensor: keys(
     ...GEOMETRY_COMMON, 'target', 'spiceId', 'shape', 'horizontalFov', 'verticalFov', 'range',
-    'orientation', 'frustumColor', 'frustumOpacity',
+    'orientation', 'frustumColor', 'frustumOpacity', 'mounting',
   ),
   Rings: keys(...GEOMETRY_COMMON, 'innerRadius', 'outerRadius', 'texture'),
+  // A position with no physical extent (a ground station, a waypoint), drawn as its glyph.
+  Point: keys('type', 'surfaceLock', 'group'),
   // `kernel` is Cosmographia's name for `source`; the loader renames it.
-  Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color'),
+  Dsk: keys(...GEOMETRY_COMMON, 'source', 'kernel', 'color', 'baseMap', 'baseMapDetails', 'solarShadows', 'deferLoad', 'visualProxy', 'refinement', 'surfaceMethod'),
   // `color` is the fallback colour of Dsk entries.
-  TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color'),
+  TimeSwitched: keys(...GEOMETRY_COMMON, 'sequence', 'color', 'requireAttitude'),
 };
 
 /** A `TimeSwitched.sequence[]` entry, and the geometry each entry may hold:
@@ -196,7 +201,7 @@ const canonicalGeometryType = (type: string): string => (type.toUpperCase() === 
 /** Every geometry type a renderer here draws or loads, field-checked or not:
  *  an unknown type near one of these is reported as its misspelling. */
 const BUILTIN_GEOMETRY_TYPES: readonly string[] = [
-  'Globe', 'Mesh', 'Sensor', 'Rings', 'Dsk', 'TimeSwitched',
+  'Globe', 'Mesh', 'Sensor', 'Rings', 'Dsk', 'TimeSwitched', 'Point',
   'Axes', 'KeplerianSwarm', 'ParticleSystem', 'Ellipsoid',
 ];
 
@@ -211,8 +216,8 @@ const IMAGERY: NestedSpec = {
   keys: keys(
     'id', 'name', 'type', 'url', 'levels', 'dimension', 'projection', 'layer', 'tileMatrixSet',
     'crs', 'format', 'styles', 'version', 'transparent',
-    'bounds', 'minZoom', 'endCaps', 'opacity', 'color', 'time',
-    'attribution', 'description', 'resolutionMeters', 'visible', 'temporal', 'illumination',
+    'bounds', 'minZoom', 'endCaps', 'opacity', 'color', 'time', 'interpolation',
+    'attribution', 'description', 'resolutionMeters', 'visible', 'temporal', 'illumination', 'latitudeConvention',
   ),
   children: {
     temporal: {
@@ -242,7 +247,7 @@ const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
         'maxCacheBytes', 'normalMapUrl', 'normalMapStrength', 'preloadAtPixels', 'showAtPixels',
         'referenceRadiusOffsetKm', 'samplerMaxTiles', 'skirtLength', 'skirtScale',
         'fadeDurationMs', 'overlayResolution', 'datum', 'sourceMetadata', 'drawCulling', 'cubeSphere', 'frame', 'bodyId',
-        'illumination', 'solarShadows', 'orbitalSolarShadows',
+        'illumination', 'solarShadows', 'orbitalSolarShadows', 'surfaceMaterial',
       ),
       children: {
         solarShadows: { keys: keys('levels', 'budgetMs', 'biasKm', 'maxAltitudeKm', 'quality', 'unknownReliefKm'), children: { levels: { keys: keys('halfKm', 'size') } } },
@@ -281,8 +286,10 @@ const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
     surfaceLock: SURFACE_LOCK,
   },
   Mesh: { surfaceLock: SURFACE_LOCK },
-  Sensor: { surfaceLock: SURFACE_LOCK },
+  // Read by SensorFrustum's parseSensorMounting.
+  Sensor: { surfaceLock: SURFACE_LOCK, mounting: { keys: keys('boresight', 'up') } },
   Rings: { surfaceLock: SURFACE_LOCK },
+  Point: { surfaceLock: SURFACE_LOCK },
 };
 
 // ── Geographic layers (core/geographic) ─────────────────────────────────────
@@ -585,6 +592,7 @@ export function validateCatalog(json: unknown, options: CatalogValidationOptions
     const node = `${type} geometry of ${owner}`;
     checkKeys(spec, allowed, path, node, `geometry:${type}`);
     checkNested(spec, own(GEOMETRY_NESTED, type) ?? {}, path, node, `geometry:${type}`);
+    if (type === 'Globe') checkNightImagery(spec, path, node);
     if (type === 'TimeSwitched' && Array.isArray(spec.sequence)) {
       spec.sequence.forEach((entry, i) => {
         if (!isObject(entry)) return;
@@ -616,6 +624,35 @@ export function validateCatalog(json: unknown, options: CatalogValidationOptions
         }
         checkKeys(g, allowedHere, geometryPath, `${entryType} ${entryNode}`, `geometry:${entryType}`);
       });
+    }
+  };
+
+  /**
+   * `illumination: "night"` is emitted light added over the layers beneath it.
+   * At the bottom of a stack, or on terrain's own texture, there is nothing
+   * beneath, and the renderer refuses the surface; as acquisition lighting
+   * (`temporal.illumination`) it means nothing. Reported here so the author
+   * sees it before the surface fails to load.
+   */
+  const checkNightImagery = (globe: Json, path: string, node: string) => {
+    const night = (p: string, key: string, message: string) => out.push({ path: `${p}.${key}`, node, key, message });
+    const stack = (list: unknown, p: string) => {
+      if (!Array.isArray(list)) return;
+      if (isObject(list[0]) && list[0].illumination === 'night') {
+        night(`${p}[0]`, 'illumination', `"illumination": "night" on the base imagery layer of ${node} (${p}[0]) is refused: emitted light is drawn over the layers beneath it, and a base has none. Put a day base map first and the night layer above it.`);
+      }
+      list.forEach((layer, i) => {
+        if (isObject(layer) && isObject(layer.temporal) && layer.temporal.illumination === 'night') {
+          night(`${p}[${i}].temporal`, 'illumination', `"temporal.illumination": "night" on ${node} (${p}[${i}]) is not an acquisition lighting; declare "illumination": "night" on the layer itself.`);
+        }
+      });
+    };
+    stack(globe.imagery, `${path}.imagery`);
+    if (isObject(globe.terrain)) {
+      stack(globe.terrain.imagery, `${path}.terrain.imagery`);
+      if (globe.terrain.illumination === 'night') {
+        night(`${path}.terrain`, 'illumination', `"illumination": "night" on the terrain of ${node} (${path}.terrain) is refused: emitted light is drawn over a surface, so declare it on an imagery overlay.`);
+      }
     }
   };
 

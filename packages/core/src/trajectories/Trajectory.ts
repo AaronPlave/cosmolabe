@@ -37,4 +37,9 @@ export interface Trajectory {
    * Where this reports unavailable, `stateAt` returns NaN vectors.
    */
   availabilityAt?(et: number): StateAvailability;
+  /**
+   * Return the scientific state alongside its availability when determining
+   * availability already requires evaluating the state. Unavailable states are null.
+   */
+  stateWithAvailabilityAt?(et: number): { state: CartesianState | null; availability: StateAvailability };
 }

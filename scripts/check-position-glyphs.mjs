@@ -82,18 +82,21 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultNavigationTimeout(90000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/models/clipper_spacecraft.glb', (route) => route.fulfill({
     contentType: 'model/gltf-binary', body: spacecraftGlb() }));
   await page.route('**/glyph-reference.json', (route) => route.fulfill({ json: catalog }));
   await page.goto(new URL('?catalog=glyph-reference&test=1', base).href, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__cosmolabe?.assetsReady, null, { timeout: 90000 });
   await page.evaluate(async () => {
-    const source = await (await fetch('/src/lib/commands.ts')).text();
-    const stateURL = source.match(/from ["']([^"']*viewer-state\.svelte[^"']*)["']/)?.[1];
-    window.glyphState = await import(stateURL ?? '/src/lib/viewer-state.svelte.ts');
+    const path = '/src/lib/viewer-state.svelte.ts';
+    const loaded = performance.getEntriesByType('resource').findLast(entry => new URL(entry.name).pathname === path);
+    window.glyphState = await import(loaded?.name ?? path);
   });
   await page.waitForFunction(() => {
+    if (!window.glyphState) return false;
     const { getRenderer, vs } = window.glyphState;
     const r = getRenderer();
     return vs.sceneLoaded && vs.assetsReady && r?.getBodyMesh('Europa Clipper')?.hasModel;
@@ -135,9 +138,9 @@ try {
       const on = await measure(true);
       // The same view with Clipper selected/tracked: focus keeps the locator (and its label)
       // regardless of label decluttering.
-      r.setLabelPinned('Europa Clipper', true);
+      r.setSelectedBody('Europa Clipper');
       const focus = await measure(true);
-      r.setLabelPinned('Europa Clipper', false);
+      r.setSelectedBody(null);
       await frame(30);
       return { distanceKm, modelVisible: sc.isModelVisible, off, on, focus, lab: r.labelManager?.getLabelState('Europa Clipper') };
     }, { distanceKm });
@@ -179,30 +182,39 @@ try {
     const entry = async (name = 'Europa Clipper') => { await frame(); return r.getPositionGlyphReadout().find((e) => e.name === name); };
     const rest = await entry(); // an ordinary entity whose label is culled has no marker at all
     const out = { rest: rest ? rest.ring : 'none' };
-    // Hover alone must never read as selection (it temporarily pins the label).
+    // A host pin supports the label without producing a selection ring.
+    r.setLabelPinned('Europa Clipper', true);
+    out.hostPinRing = (await entry())?.ring ?? 'none';
+    r.setLabelPinned('Europa Clipper', false);
+    // Tool/host hover drives the public hover readout and event independently of selection.
+    const hoverEvents = [];
+    const unsubscribe = r.events.on('body:hovered', ({bodyName}) => hoverEvents.push(bodyName));
     r.setHoveredBody('Europa Clipper'); const hov = await entry();
     out.hoverRing = hov.ring; out.hovered = hov.hovered; r.setHoveredBody(null);
-    r.setLabelPinned('Europa Clipper', true); out.selected = (await entry()).ring;
-    window.cosmo.track?.('Europa Clipper'); out.tracked = (await entry()).ring;
-    window.cosmo.untrack(); r.setLabelPinned('Europa Clipper', false);
+    unsubscribe(); out.hoverEvents = hoverEvents;
+    r.setSelectedBody('Europa Clipper'); out.selected = (await entry()).ring;
+    window.cosmo.track?.('Europa Clipper'); out.selectedAndTracked = (await entry()).ring;
+    r.setSelectedBody(null); out.tracked = (await entry()).ring;
+    window.cosmo.untrack(); r.setSelectedBody(null);
     r.camera.position.copy(sc.position).add({ x: 60000 * r.scaleFactor, y: 18000 * r.scaleFactor, z: 0 });
     r.camera.lookAt(sc.position); r.camera.updateMatrixWorld(true); await frame();
 
     // Picking: a glyph hidden behind Europa must not be pickable; visible ones are,
     // including a surface-locked asset on the near side but not one on the far side.
-    for (const n of ['Europa Clipper', 'Hidden Probe', 'Rover Near', 'Rover Far']) r.setLabelPinned(n, true); // focus: markers drawn regardless of label decluttering
+    for (const n of ['Europa Clipper', 'Hidden Probe', 'Rover Near', 'Rover Far']) r.setLabelPinned(n, true); // preserve labels for the picking case
     const pick = async (name) => {
       const e = await entry(name);
       if (!e?.anchor) return { anchor: null };
       const hit = r.pickScene(e.anchor.x, e.anchor.y, 'select', { labelSlopPx: 0 });
       return { anchor: e.anchor, hit: hit?.kind === 'entity' ? hit.bodyName : (hit?.kind ?? null) };
     };
+    r.setSelectedBody('Europa Clipper');
     out.pickVisible = (await pick('Europa Clipper')).hit;
     out.pickHidden = (await pick('Hidden Probe')).hit;
     out.pickRoverNear = (await pick('Rover Near')).hit;
     out.pickRoverFar = (await pick('Rover Far')).hit;
-    for (const n of ['Hidden Probe', 'Rover Near', 'Rover Far']) r.setLabelPinned(n, false);
-    r.setLabelPinned('Europa Clipper', false);
+    for (const n of ['Europa Clipper', 'Hidden Probe', 'Rover Near', 'Rover Far']) r.setLabelPinned(n, false);
+    r.setSelectedBody(null);
 
     // The glyph replaces the legacy lit minimum-size placeholder sphere (the library
     // default, minBodyPixels = 4); with glyphs off it is restored. The viewer app
@@ -235,41 +247,44 @@ try {
     out.lod.ordinaryBack = (await ring2('Lone Probe')) !== null;
     // Natural bodies: no filled point, ever, in ordinary view; a hollow ring only when focused.
     out.lod.naturalOrdinary = ['Tiny', 'Europa', 'Jupiter'].map((n) => r.getPositionGlyphReadout().some((e) => e.name === n));
-    r.setLabelPinned('Tiny', true);
+    r.setSelectedBody('Tiny');
     const tinyFocus = await ring2('Tiny');
     out.lod.naturalFocus = tinyFocus ? { ring: tinyFocus.ring, footprint: tinyFocus.footprintPx } : null;
-    r.setLabelPinned('Tiny', false);
-    r.setLabelPinned('Europa Clipper', true);
+    r.setSelectedBody(null);
+    r.setSelectedBody('Europa Clipper');
     out.lod.focusWithLabel = (await ring2())?.ring ?? null;
     r.setLabelVisible('Europa Clipper', false);              // ... but the user turning this body's label off turns its glyph off too
     out.lod.focusLabelOff = (await ring2())?.ring ?? null;
     r.setLabelVisible('Europa Clipper', true);
     out.lod.focusLabelBack = (await ring2())?.ring ?? null;
-    r.setLabelPinned('Europa Clipper', false);
+    r.setSelectedBody(null);
     window.glyphState.setDisplayOption('labels', false, { persist: false }); // all labels off:
     await frame();
     out.lod.allLabelsOffOrdinary = r.getPositionGlyphReadout().filter((e) => e.ring === 'none').length;
-    r.setLabelPinned('Europa Clipper', true);
+    r.setSelectedBody('Europa Clipper');
     out.lod.allLabelsOffFocus = (await ring2())?.ring ?? null;  // selected: off with the labels
-    r.setLabelPinned('Tiny', true);
+    r.setSelectedBody('Tiny');
     out.lod.allLabelsOffNaturalFocus = (await ring2('Tiny'))?.ring ?? null;
-    r.setLabelPinned('Tiny', false);
+    r.setSelectedBody(null);
     window.cosmo.track?.('Europa Clipper');
     out.lod.allLabelsOffTracked = (await ring2())?.ring ?? null; // tracked: off with the labels
     out.lod.allLabelsOffCount = r.getPositionGlyphReadout().length;
     window.cosmo.untrack();
-    r.setLabelPinned('Europa Clipper', false);
+    r.setSelectedBody(null);
     window.glyphState.setDisplayOption('labels', true, { persist: false });
     await frame();
-    r.setLabelPinned('Europa Clipper', true);
+    r.setSelectedBody('Europa Clipper');
     out.lod.labelsBackFocus = (await ring2())?.ring ?? null; // the locator returns with the labels
-    r.setLabelPinned('Europa Clipper', false);
+    r.setSelectedBody(null);
 
     // --- Whole-glyph terrain/plate occlusion ---
     // A reconstructed-surface plate between the camera and the selected spacecraft's
     // anchor must hide the whole symbol (dot and ring), and releasing it brings it back.
-    r.setLabelVisible('Lone Probe', false); // keep the only drawn glyph in this section the one under test
-    r.setLabelPinned('Europa Clipper', true);
+    // Isolate the Clipper glyph from the other visible spacecraft. Rover Near
+    // still supplies the physical occluder even with its label and glyph hidden.
+    r.setLabelVisible('Lone Probe', false);
+    r.setLabelVisible('Rover Near', false);
+    r.setSelectedBody('Europa Clipper');
     out.occ = { before: (await ring2())?.occluded ?? null };
     const rover = r.getBodyMesh('Rover Near');
     const V3 = r.camera.position.constructor, M4 = r.camera.matrixWorld.constructor, Q = r.camera.quaternion.constructor;
@@ -288,13 +303,17 @@ try {
     out.occ.pickDuring = (() => { const a = during?.anchor; return a ? r.pickScene(a.x, a.y, 'select', { labelSlopPx: 0 })?.bodyName ?? null : null; })();
     rover.modelContainer.remove(plate);
     out.occ.after = (await ring2())?.occluded ?? null;
-    r.setLabelPinned('Europa Clipper', false);
+    r.setSelectedBody(null);
     r.setLabelVisible('Lone Probe', true);
+    r.setLabelVisible('Rover Near', true);
     return out;
   });
   console.log('states', JSON.stringify(states));
   assert.equal(states.rest, 'none'); assert.equal(states.hoverRing, 'none', 'hover must not draw a selected ring');
+  assert.equal(states.hostPinRing, 'none');
   assert.equal(states.hovered, true);
+  assert.deepEqual(states.hoverEvents, ['Europa Clipper', null]);
+  assert.equal(states.selectedAndTracked, 'selected');
   assert.equal(states.selected, 'selected'); assert.equal(states.tracked, 'tracked');
   assert.equal(states.pickVisible, 'Europa Clipper');
   assert.notEqual(states.pickHidden, 'Hidden Probe', 'glyph behind Europa must not be pickable');

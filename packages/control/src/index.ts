@@ -3,7 +3,7 @@ export type { MeasurementDefinition, SpatialEndpoint, ReferenceVector, Geographi
 export type {
   ScriptExtremaRequest, ScriptExtremaResult, ScriptExtremaOptions,
   ScriptClosestApproachRequest, ScriptClosestApproachResult, ViewerControl, ScriptProfileDefinition, ScriptProfileInfo, ScriptProfileOptions, ScriptProfileSample, ScriptProfileSampleRequest, ScriptProfileData,
-  ScriptEventQuery, ScriptEventSearch, ScriptInstrument, ScriptBookmark,
+  ScriptEventQuery, ScriptEventSearch, ScriptInstrument, ScriptBookmark, ScriptObservationRecord, ScriptObservationRef, ScriptObservationProjection, ScriptObservationImageRequest, ScriptObservationImage, ScriptAcquisitionGeometry,
   ScriptSpatialContext, ScriptGroundProjection, ScriptProbePoint, ScriptSurfacePolicy,
   ScriptEventReference, ScriptEventProvenance, ScriptEventQueryInfo, ScriptEventResultPage, ScriptEventVisualization, ScriptEventFocusReceipt,
   ScriptSceneOptions, ScriptGeographicLayer, ScriptGeographicFeature, ScriptSurfaceAppearance, ScriptReadiness, ScriptReadinessRequest,
@@ -26,7 +26,7 @@ export type {
   ScriptFlight,
   FlightOutcome,
   ScriptScene,
-  ScriptPlace,
+  ScriptPlace, ScriptPlaceDistance,
   ScriptSurfaceData,
   ScriptSurfaceProduct,
   ScriptImagery,
@@ -97,3 +97,7 @@ export { findClosestApproach } from './closest-approach.js';
 
 export { guidanceExamples, guidanceOverview, ASK_AUTHORITY } from './ask-guidance.js';
 export type { AskExample, AskHelp, GuidanceScene, GuidancePair } from './ask-guidance.js';
+
+export type { ImageryFrameRegistration, ImageryAdvertisedBounds, ImageryCatalogSnapshot, ImageryWmtsGrid, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImageryBounds, ImageryDateSelection, ImageryMatrixChoice, ImageryTimeChoice, ImageryDiscovery, ImageryProduct, ImageryProvider, ImageryProviderContext, ImageryProviderDetails, ImageryProviderIllumination, ImageryProviderProduct, ImagerySelection, PlanetaryWmtsRegistration, RuntimeImageryProvenance } from './imagery.js';
+
+export { ImageryCompatibilityError, imageryBoundsInBody } from './imagery.js';

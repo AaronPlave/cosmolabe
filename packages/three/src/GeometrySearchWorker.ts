@@ -63,6 +63,8 @@ export interface GeometrySearchScope {
    * a mission phase costs nothing.
    */
   readonly key: string;
+  /** Optional limit on the total decoded bytes for this scope. */
+  readonly maxKernelBytes?: number;
 }
 
 /**
@@ -90,6 +92,8 @@ export interface GeometrySearchWorkerOptions {
    * so it must be able to produce more than one.
    */
   createWorker: () => Worker;
+  /** Absolute WASM URL from the host when it serves the worker's assets. */
+  wasmUrl?: string;
   /**
    * The kernels to furnish, in furnish order — precedence has to match the main
    * thread's. Re-read on every start, so whatever backs them (a URL, a dropped
@@ -100,6 +104,8 @@ export interface GeometrySearchWorkerOptions {
    * worker will be reused for a search it is not furnished for.
    */
   kernels: (scope?: GeometrySearchScope) => KernelSource[] | Promise<KernelSource[]>;
+  /** Supplies a transferable copy of a kernel the host already has. */
+  readResident?: (name: string) => ArrayBuffer | undefined;
   /**
    * How long the worker may sit idle before it is released, in milliseconds.
    * Zero or absent keeps it alive for the session.
@@ -123,6 +129,7 @@ export class GeometrySearchWorker {
   private worker: SpiceCacheWorker | null = null;
   /** In-flight start, so concurrent first calls share one worker, not two. */
   private starting: Promise<SpiceCacheWorker> | null = null;
+  private startingWorker: SpiceCacheWorker | null = null;
   private active: WorkerGeometrySearch | null = null;
   private disposed = false;
   /**
@@ -149,6 +156,29 @@ export class GeometrySearchWorker {
    * seconds into a call it knew nothing about.
    */
   private searchSeq = 0;
+  private scopedQueue: Promise<unknown> = Promise.resolve();
+
+  /** Queue short jobs from multiple features on a dedicated shared analysis
+   * worker. Other callers sharing this instance must also use this method. */
+  runScoped<T>(scope: GeometrySearchScope, signal: AbortSignal, run: (search: GeometrySearch) => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let handle: GeometrySearch | undefined;
+      const cancel = () => { handle?.cancel(); reject(signal.reason); };
+      signal.throwIfAborted();
+      signal.addEventListener('abort', cancel, { once: true });
+      const next = this.scopedQueue.then(async () => {
+        signal.throwIfAborted();
+        handle = this.search({ scope });
+        try {
+          return await run(handle);
+        } finally {
+          handle.finish();
+        }
+      });
+      this.scopedQueue = next.catch(() => undefined);
+      void next.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+    });
+  }
 
   constructor(private readonly options: GeometrySearchWorkerOptions) {}
 
@@ -163,11 +193,15 @@ export class GeometrySearchWorker {
     if (this.starting) return this.starting;
 
     const generation = this.generation;
+    this.furnishedFor = scope?.key ?? null;
     const attempt = (async (): Promise<SpiceCacheWorker> => {
-      const worker = new SpiceCacheWorker(this.options.createWorker());
+      const worker = new SpiceCacheWorker(this.options.createWorker(), this.options.wasmUrl);
+      this.startingWorker = worker;
       try {
         await worker.waitUntilReady();
-        await worker.loadKernels(await this.options.kernels(scope));
+        await worker.loadKernels(await this.options.kernels(scope), {
+          maxBytes: scope?.maxKernelBytes, readResident: this.options.readResident,
+        });
       } catch (err) {
         // A worker that failed to furnish would answer every search with
         // "insufficient ephemeris data". Drop it so the next search builds a new
@@ -176,6 +210,7 @@ export class GeometrySearchWorker {
         worker.dispose();
         if (this.generation === generation) {
           this.starting = null;
+          this.startingWorker = null;
           this.worker = null;
         }
         throw err;
@@ -184,8 +219,8 @@ export class GeometrySearchWorker {
         worker.dispose();
         throw new Error('GeometrySearchWorker disposed');
       }
+      this.startingWorker = null;
       this.worker = worker;
-      this.furnishedFor = scope?.key ?? null;
       return worker;
     })();
 
@@ -200,6 +235,8 @@ export class GeometrySearchWorker {
   private restart(): void {
     this.generation += 1;
     this.worker?.dispose();
+    this.startingWorker?.dispose();
+    this.startingWorker = null;
     this.worker = null;
     this.starting = null;
     this.furnishedFor = null;
@@ -357,7 +394,7 @@ export class GeometrySearchWorker {
         // already finished, or never started, costs nothing to cancel.
         const holdingTheWorker = innerIsCurrent() && inner!.busy;
         if (innerIsCurrent()) inner!.cancel();
-        if (holdingTheWorker) this.restart();
+        if (holdingTheWorker || (outstanding > 0 && this.startingWorker && this.active === handle)) this.restart();
         if (this.active === handle) this.active = null;
         // A cancelled search leaves the worker idle as surely as a finished
         // one, and a user who gives up on a search is if anything less likely
@@ -372,6 +409,12 @@ export class GeometrySearchWorker {
         // `search` would otherwise reintroduce the bug in silence.
         if (isCurrent() && outstanding === 0) this.scheduleIdleRelease();
       },
+
+      states: (target: string, observer: string, ets: readonly number[]) =>
+        held(async () => (await delegate()).states(target, observer, ets)),
+      acquisition: query => held(async () => (await delegate()).acquisition(query)),
+      stateTransform: (from, to, et) =>
+        held(async () => (await delegate()).stateTransform(from, to, et)),
 
       finish: () => {
         // Said by the caller when its whole search is done, which is the only

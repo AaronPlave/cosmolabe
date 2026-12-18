@@ -10,7 +10,7 @@ import { imageryAsIsWeight } from '../SurfaceIllumination.js';
  */
 const NO_RENDERER = undefined as unknown as THREE.WebGLRenderer;
 const MOON: [number, number, number] = [1737.4, 1737.4, 1737.4];
-const imagery = (illumination?: 'reflectance' | 'baked' | 'unknown') =>
+const imagery = (illumination?: 'reflectance' | 'baked' | 'night' | 'unknown') =>
   ({ url: 'https://example.invalid/{z}/{x}/{y}.png', illumination });
 
 const make = (over: Partial<TerrainConfig> = {}) => new TerrainManager(
@@ -36,13 +36,13 @@ function litTile(): { scene: THREE.Group; mesh: THREE.Mesh } {
 const customize = (tm: TerrainManager, scene: THREE.Object3D) =>
   (tm as unknown as { customizeTileMaterial(s: THREE.Object3D, t: unknown): void }).customizeTileMaterial(scene, {});
 
-const FRAG = 'void main(){\nvec3 totalDiffuse = vec3(0.0);\n#include <opaque_fragment>\n}';
+const FRAG = THREE.ShaderLib.standard.fragmentShader;
 const compile = (mat: THREE.Material) => {
   const shader = { vertexShader: '#include <project_vertex>', fragmentShader: FRAG, uniforms: {} as Record<string, unknown> };
   (mat.onBeforeCompile as unknown as (s: typeof shader, r: unknown) => void)(shader, undefined);
   return shader;
 };
-const mixLine = 'diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate;';
+const mixLine = 'diffuseColor.rgb * surfaceBakedShare * surfaceBakedGate + surfaceEmission;';
 
 describe('surface illumination provenance resolution', () => {
   it('defaults to the legacy `unknown` path when a catalog declares nothing', () => {
@@ -59,7 +59,18 @@ describe('surface illumination provenance resolution', () => {
     expect(make({ imagery: [imagery('baked'), imagery('baked')] }).surfaceIllumination).toBe('baked');
     expect(make({ imagery: [imagery('reflectance'), imagery('baked')] }).surfaceIllumination).toBe('mixed');
     expect(make({ imagery: [imagery('reflectance'), imagery()] }).surfaceIllumination).toBe('mixed');
+    expect(make({ imagery: [imagery('reflectance'), imagery('night')] }).surfaceIllumination).toBe('reflectance');
+    expect(make({ imagery: [imagery('baked'), imagery('night')] }).hasAcquiredImagery).toBe(true);
+    expect(make({ imagery: [imagery('reflectance'), imagery('night')] }).hasAcquiredImagery).toBe(false);
     expect(make({ type: '3dtiles', url: 'https://example.invalid/t.json', illumination: 'baked' }).surfaceIllumination).toBe('baked');
+  });
+
+  it('refuses emitted light with no surface beneath it, naming the fix', () => {
+    expect(() => make({ imagery: [imagery('night'), imagery('reflectance')] })).toThrow(/day base map first/);
+    expect(() => make({ type: '3dtiles', url: 'https://example.invalid/t.json', illumination: 'night' })).toThrow(/imagery overlay/);
+    // Over a day base, or over terrain's own texture, it is an ordinary overlay.
+    expect(() => make({ imagery: [imagery('reflectance'), imagery('night')] })).not.toThrow();
+    expect(() => make({ type: '3dtiles', url: 'https://example.invalid/t.json', imagery: [imagery('baked'), imagery('night')] })).not.toThrow();
   });
 
   it('keeps a declaration on imagery from turning pixels it does not draw into a flat as-is surface', () => {
@@ -73,6 +84,33 @@ describe('surface illumination provenance resolution', () => {
 const uniformOf = (mat: THREE.Material) => compile(mat).uniforms.uSurfaceAsIs as { value: number };
 
 describe('tile material variants', () => {
+  it('separates matte, standard and lunar-horizon shader programs', () => {
+    const variants = [
+      { config: { bodyId: 'Mars' }, matte: true, horizon: false },
+      { config: { bodyId: 'Mars', surfaceMaterial: 'standard' }, matte: false, horizon: false },
+      { config: { bodyId: 'Earth' }, matte: false, horizon: false },
+      { config: { bodyId: 'Mars', type: '3dtiles' }, matte: false, horizon: false },
+      { config: { bodyId: 'Mercury', surfaceMaterial: 'matte' }, matte: true, horizon: false },
+      { config: { bodyId: 'Moon', frame: 'MOON_ME_DE421' }, matte: true, horizon: true },
+      { config: { bodyId: 'Moon', frame: 'MOON_ME_DE421', surfaceMaterial: 'standard' }, matte: false, horizon: true },
+    ] as const;
+    for (const tile of [litTile, unlitTile]) {
+      const keys = variants.map(({ config, matte, horizon }) => {
+        const { scene, mesh } = tile();
+        customize(make(config), scene);
+        const mat = mesh.material as THREE.Material;
+        const shader = compile(mat);
+        expect(shader.fragmentShader.includes('vec3 totalSpecular = vec3(0.0);')).toBe(matte);
+        expect(Object.hasOwn(shader.uniforms, 'uSurfaceNatural')).toBe(horizon);
+        return mat.customProgramCacheKey();
+      });
+      expect(keys[0]).toBe(keys[4]);
+      expect(keys[1]).toBe(keys[2]);
+      expect(keys[1]).toBe(keys[3]);
+      expect(new Set(keys).size).toBe(4);
+    }
+  });
+
   // On the geographic overlay path `uSurfaceAsIs` is the weight of a pixel no overlay covers: the base
   // map of an imagery-only body, else the tileset's own texture. Overlays carry their own per-layer weight.
   it('gives relit provenance a zero uncovered-pixel weight: reflectance and legacy unknown stay Sun-lit', () => {

@@ -41,6 +41,13 @@ describe('parseTimeExtent', () => {
 
   it('ignores coarser cadences and unreadable entries', () => {
     expect(parseTimeExtent(['2020-01-01/2020-12-01/P1M'])).toBeNull();
+    expect(parseTimeExtent(['2012-01-01/2013-01-01/P1Y'])).toBeNull();
+  });
+
+  it('reads one-day intervals of any period as single days (GIBS yearly composites)', () => {
+    expect(parseTimeExtent(['2012-01-01/2012-01-01/P1Y', '2016-01-01/2016-01-01/P1Y'])).toEqual({
+      start: '2012-01-01', end: '2016-01-01', intervals: [['2012-01-01', '2012-01-01'], ['2016-01-01', '2016-01-01']],
+    });
     expect(parseTimeExtent(['soon'])).toBeNull();
     expect(parseTimeExtent([])).toBeNull();
   });

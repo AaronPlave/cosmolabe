@@ -1,0 +1,827 @@
+{
+ "node": "v22.23.5",
+ "compression": {
+  "rows": [
+   {
+    "name": "97288_98002rc.bc",
+    "group": "cruise CK (rc)",
+    "bytes": 46256128,
+    "gzip-6": {
+     "bytes": 22675608,
+     "ratio": 2.04,
+     "ms": 1159
+    },
+    "gzip-9": {
+     "bytes": 22660310,
+     "ratio": 2.041,
+     "ms": 6515
+    },
+    "brotli-9": {
+     "bytes": 19617387,
+     "ratio": 2.358,
+     "ms": 21963
+    },
+    "zstd-3": {
+     "bytes": 20631173,
+     "ratio": 2.242,
+     "ms": 340
+    },
+    "zstd-19": {
+     "bytes": 19809731,
+     "ratio": 2.335,
+     "ms": 13356
+    },
+    "gunzipMs": 148
+   },
+   {
+    "name": "99182_99274rc.bc",
+    "group": "cruise CK (rc)",
+    "bytes": 94295040,
+    "gzip-6": {
+     "bytes": 47349287,
+     "ratio": 1.991,
+     "ms": 2050
+    },
+    "gzip-9": {
+     "bytes": 47332264,
+     "ratio": 1.992,
+     "ms": 10066
+    },
+    "brotli-9": {
+     "bytes": 40938137,
+     "ratio": 2.303,
+     "ms": 47334
+    },
+    "zstd-3": {
+     "bytes": 42599745,
+     "ratio": 2.214,
+     "ms": 973
+    },
+    "zstd-19": {
+     "bytes": 41351999,
+     "ratio": 2.28,
+     "ms": 33607
+    },
+    "gunzipMs": 519
+   },
+   {
+    "name": "01001_01091rc.bc",
+    "group": "cruise CK (rc)",
+    "bytes": 131430400,
+    "gzip-6": {
+     "bytes": 49975568,
+     "ratio": 2.63,
+     "ms": 3138
+    },
+    "gzip-9": {
+     "bytes": 49492289,
+     "ratio": 2.656,
+     "ms": 20129
+    },
+    "brotli-9": {
+     "bytes": 41800158,
+     "ratio": 3.144,
+     "ms": 39861
+    },
+    "zstd-3": {
+     "bytes": 42694472,
+     "ratio": 3.078,
+     "ms": 824
+    },
+    "zstd-19": {
+     "bytes": 41035053,
+     "ratio": 3.203,
+     "ms": 38832
+    },
+    "gunzipMs": 356
+   },
+   {
+    "name": "04179_04183ra.bc",
+    "group": "tour CK (ra)",
+    "bytes": 10724352,
+    "gzip-6": {
+     "bytes": 4847709,
+     "ratio": 2.212,
+     "ms": 221
+    },
+    "gzip-9": {
+     "bytes": 4840693,
+     "ratio": 2.215,
+     "ms": 939
+    },
+    "brotli-9": {
+     "bytes": 4383109,
+     "ratio": 2.447,
+     "ms": 3620
+    },
+    "zstd-3": {
+     "bytes": 4448772,
+     "ratio": 2.411,
+     "ms": 73
+    },
+    "zstd-19": {
+     "bytes": 4368084,
+     "ratio": 2.455,
+     "ms": 2705
+    },
+    "gunzipMs": 31
+   },
+   {
+    "name": "05192_05197ra.bc",
+    "group": "tour CK (ra)",
+    "bytes": 6907904,
+    "gzip-6": {
+     "bytes": 3992660,
+     "ratio": 1.73,
+     "ms": 183
+    },
+    "gzip-9": {
+     "bytes": 3986735,
+     "ratio": 1.733,
+     "ms": 909
+    },
+    "brotli-9": {
+     "bytes": 3102733,
+     "ratio": 2.226,
+     "ms": 2374
+    },
+    "zstd-3": {
+     "bytes": 3548787,
+     "ratio": 1.947,
+     "ms": 47
+    },
+    "zstd-19": {
+     "bytes": 3141262,
+     "ratio": 2.199,
+     "ms": 1902
+    },
+    "gunzipMs": 24
+   },
+   {
+    "name": "06057_06062ra.bc",
+    "group": "tour CK (ra)",
+    "bytes": 6907904,
+    "gzip-6": {
+     "bytes": 3504530,
+     "ratio": 1.971,
+     "ms": 154
+    },
+    "gzip-9": {
+     "bytes": 3493623,
+     "ratio": 1.977,
+     "ms": 873
+    },
+    "brotli-9": {
+     "bytes": 2816310,
+     "ratio": 2.453,
+     "ms": 2004
+    },
+    "zstd-3": {
+     "bytes": 3117862,
+     "ratio": 2.216,
+     "ms": 45
+    },
+    "zstd-19": {
+     "bytes": 2899950,
+     "ratio": 2.382,
+     "ms": 1726
+    },
+    "gunzipMs": 18
+   },
+   {
+    "name": "07102_07107ra.bc",
+    "group": "tour CK (ra)",
+    "bytes": 6907904,
+    "gzip-6": {
+     "bytes": 3343303,
+     "ratio": 2.066,
+     "ms": 154
+    },
+    "gzip-9": {
+     "bytes": 3332879,
+     "ratio": 2.073,
+     "ms": 910
+    },
+    "brotli-9": {
+     "bytes": 2890331,
+     "ratio": 2.39,
+     "ms": 2271
+    },
+    "zstd-3": {
+     "bytes": 3074718,
+     "ratio": 2.247,
+     "ms": 49
+    },
+    "zstd-19": {
+     "bytes": 2954634,
+     "ratio": 2.338,
+     "ms": 1539
+    },
+    "gunzipMs": 17
+   },
+   {
+    "name": "08072_08077ra.bc",
+    "group": "tour CK (ra)",
+    "bytes": 6647808,
+    "gzip-6": {
+     "bytes": 3682896,
+     "ratio": 1.805,
+     "ms": 163
+    },
+    "gzip-9": {
+     "bytes": 3675509,
+     "ratio": 1.809,
+     "ms": 901
+    },
+    "brotli-9": {
+     "bytes": 2936424,
+     "ratio": 2.264,
+     "ms": 2072
+    },
+    "zstd-3": {
+     "bytes": 3344098,
+     "ratio": 1.988,
+     "ms": 60
+    },
+    "zstd-19": {
+     "bytes": 3022876,
+     "ratio": 2.199,
+     "ms": 1734
+    },
+    "gunzipMs": 18
+   },
+   {
+    "name": "13193_13198ra.bc",
+    "group": "tour CK (ra)",
+    "bytes": 6895616,
+    "gzip-6": {
+     "bytes": 3505824,
+     "ratio": 1.967,
+     "ms": 160
+    },
+    "gzip-9": {
+     "bytes": 3494714,
+     "ratio": 1.973,
+     "ms": 933
+    },
+    "brotli-9": {
+     "bytes": 2799144,
+     "ratio": 2.463,
+     "ms": 2538
+    },
+    "zstd-3": {
+     "bytes": 3111971,
+     "ratio": 2.216,
+     "ms": 50
+    },
+    "zstd-19": {
+     "bytes": 2842317,
+     "ratio": 2.426,
+     "ms": 2020
+    },
+    "gunzipMs": 19
+   },
+   {
+    "name": "co_1997319_99311_i_cru_v1.bsp",
+    "group": "SPK",
+    "bytes": 3391488,
+    "gzip-6": {
+     "bytes": 2391314,
+     "ratio": 1.418,
+     "ms": 84
+    },
+    "gzip-9": {
+     "bytes": 2382593,
+     "ratio": 1.423,
+     "ms": 203
+    },
+    "brotli-9": {
+     "bytes": 2259546,
+     "ratio": 1.501,
+     "ms": 1496
+    },
+    "zstd-3": {
+     "bytes": 2376213,
+     "ratio": 1.427,
+     "ms": 26
+    },
+    "zstd-19": {
+     "bytes": 2279362,
+     "ratio": 1.488,
+     "ms": 1064
+    },
+    "gunzipMs": 11
+   },
+   {
+    "name": "co_1999312_01066_o_cru_v1.bsp",
+    "group": "SPK",
+    "bytes": 7414784,
+    "gzip-6": {
+     "bytes": 4858393,
+     "ratio": 1.526,
+     "ms": 188
+    },
+    "gzip-9": {
+     "bytes": 4836530,
+     "ratio": 1.533,
+     "ms": 480
+    },
+    "brotli-9": {
+     "bytes": 4531469,
+     "ratio": 1.636,
+     "ms": 3691
+    },
+    "zstd-3": {
+     "bytes": 4822674,
+     "ratio": 1.537,
+     "ms": 47
+    },
+    "zstd-19": {
+     "bytes": 4639877,
+     "ratio": 1.598,
+     "ms": 2506
+    },
+    "gunzipMs": 26
+   },
+   {
+    "name": "200128RU_SCPSE_05004_05057.bsp",
+    "group": "SPK",
+    "bytes": 17895424,
+    "gzip-6": {
+     "bytes": 8315444,
+     "ratio": 2.152,
+     "ms": 296
+    },
+    "gzip-9": {
+     "bytes": 8154188,
+     "ratio": 2.195,
+     "ms": 1428
+    },
+    "brotli-9": {
+     "bytes": 7538331,
+     "ratio": 2.374,
+     "ms": 6217
+    },
+    "zstd-3": {
+     "bytes": 8187641,
+     "ratio": 2.186,
+     "ms": 130
+    },
+    "zstd-19": {
+     "bytes": 7687590,
+     "ratio": 2.328,
+     "ms": 7347
+    },
+    "gunzipMs": 44
+   },
+   {
+    "name": "200128RU_SCPSE_07007_07022.bsp",
+    "group": "SPK",
+    "bytes": 7431168,
+    "gzip-6": {
+     "bytes": 3653138,
+     "ratio": 2.034,
+     "ms": 131
+    },
+    "gzip-9": {
+     "bytes": 3594680,
+     "ratio": 2.067,
+     "ms": 588
+    },
+    "brotli-9": {
+     "bytes": 3337352,
+     "ratio": 2.227,
+     "ms": 2446
+    },
+    "zstd-3": {
+     "bytes": 3599320,
+     "ratio": 2.065,
+     "ms": 46
+    },
+    "zstd-19": {
+     "bytes": 3398251,
+     "ratio": 2.187,
+     "ms": 2584
+    },
+    "gunzipMs": 26
+   },
+   {
+    "name": "200128RU_SCPSE_12126_12151.bsp",
+    "group": "SPK",
+    "bytes": 11526144,
+    "gzip-6": {
+     "bytes": 5255643,
+     "ratio": 2.193,
+     "ms": 189
+    },
+    "gzip-9": {
+     "bytes": 5157253,
+     "ratio": 2.235,
+     "ms": 890
+    },
+    "brotli-9": {
+     "bytes": 4747517,
+     "ratio": 2.428,
+     "ms": 3393
+    },
+    "zstd-3": {
+     "bytes": 5166366,
+     "ratio": 2.231,
+     "ms": 66
+    },
+    "zstd-19": {
+     "bytes": 4843417,
+     "ratio": 2.38,
+     "ms": 4634
+    },
+    "gunzipMs": 25
+   },
+   {
+    "name": "sat359_97288_04003.bsp",
+    "group": "SPK",
+    "bytes": 7986176,
+    "gzip-6": {
+     "bytes": 7319999,
+     "ratio": 1.091,
+     "ms": 219
+    },
+    "gzip-9": {
+     "bytes": 7313546,
+     "ratio": 1.092,
+     "ms": 343
+    },
+    "brotli-9": {
+     "bytes": 7108320,
+     "ratio": 1.123,
+     "ms": 6692
+    },
+    "zstd-3": {
+     "bytes": 7283663,
+     "ratio": 1.096,
+     "ms": 72
+    },
+    "zstd-19": {
+     "bytes": 7188344,
+     "ratio": 1.111,
+     "ms": 2655
+    },
+    "gunzipMs": 35
+   }
+  ],
+  "summary": {
+   "cruise CK (rc)": {
+    "files": 3,
+    "MB": 272,
+    "gzip-6": {
+     "ratio": 2.27,
+     "MBps": 43
+    },
+    "gzip-9": {
+     "ratio": 2.28,
+     "MBps": 7
+    },
+    "brotli-9": {
+     "ratio": 2.66,
+     "MBps": 2
+    },
+    "zstd-3": {
+     "ratio": 2.57,
+     "MBps": 127
+    },
+    "zstd-19": {
+     "ratio": 2.66,
+     "MBps": 3
+    }
+   },
+   "tour CK (ra)": {
+    "files": 6,
+    "MB": 45,
+    "gzip-6": {
+     "ratio": 1.97,
+     "MBps": 43
+    },
+    "gzip-9": {
+     "ratio": 1.97,
+     "MBps": 8
+    },
+    "brotli-9": {
+     "ratio": 2.38,
+     "MBps": 3
+    },
+    "zstd-3": {
+     "ratio": 2.18,
+     "MBps": 139
+    },
+    "zstd-19": {
+     "ratio": 2.34,
+     "MBps": 4
+    }
+   },
+   "SPK": {
+    "files": 6,
+    "MB": 55.6,
+    "gzip-6": {
+     "ratio": 1.75,
+     "MBps": 50
+    },
+    "gzip-9": {
+     "ratio": 1.77,
+     "MBps": 14
+    },
+    "brotli-9": {
+     "ratio": 1.88,
+     "MBps": 2
+    },
+    "zstd-3": {
+     "ratio": 1.77,
+     "MBps": 144
+    },
+    "zstd-19": {
+     "ratio": 1.85,
+     "MBps": 3
+    }
+   }
+  }
+ },
+ "workingSets": [
+  {
+   "utc": "1997-11-20T12:00:00",
+   "original": {
+    "files": 3,
+    "names": [
+     "sat359_97288_04003.bsp",
+     "co_1997319_99311_i_cru_v1.bsp",
+     "97288_98002rc.bc"
+    ],
+    "transferMB": 57.6,
+    "decodedMB": 57.6,
+    "gunzipMs": 0,
+    "furnishMs": 39,
+    "worstFurnishMs": 30,
+    "rssPeakDeltaMB": 107,
+    "rssAfterGcDeltaMB": 107,
+    "attitude": "ok"
+   },
+   "prepared": {
+    "files": 3,
+    "names": [
+     "sat359_97288_04003.bsp",
+     "co_1997319_99311_i_cru_v1.bsp",
+     "97288_98002rc.p04.bc"
+    ],
+    "transferMB": 14,
+    "decodedMB": 19.2,
+    "gunzipMs": 121,
+    "furnishMs": 22,
+    "worstFurnishMs": 9,
+    "rssPeakDeltaMB": 49,
+    "rssAfterGcDeltaMB": 44,
+    "attitude": "ok"
+   }
+  },
+  {
+   "utc": "1999-08-18T03:10:00",
+   "original": {
+    "files": 3,
+    "names": [
+     "sat359_97288_04003.bsp",
+     "co_1997319_99311_i_cru_v1.bsp",
+     "99182_99274rc.bc"
+    ],
+    "transferMB": 105.7,
+    "decodedMB": 105.7,
+    "gunzipMs": 0,
+    "furnishMs": 65,
+    "worstFurnishMs": 56,
+    "rssPeakDeltaMB": 201,
+    "rssAfterGcDeltaMB": 201,
+    "attitude": "ok"
+   },
+   "prepared": {
+    "files": 3,
+    "names": [
+     "sat359_97288_04003.bsp",
+     "co_1997319_99311_i_cru_v1.bsp",
+     "99182_99274rc.p02.bc"
+    ],
+    "transferMB": 16,
+    "decodedMB": 24.2,
+    "gunzipMs": 113,
+    "furnishMs": 23,
+    "worstFurnishMs": 11,
+    "rssPeakDeltaMB": 63,
+    "rssAfterGcDeltaMB": 61,
+    "attitude": "ok"
+   }
+  },
+  {
+   "utc": "2000-03-01T00:00:00",
+   "original": {
+    "files": 3,
+    "names": [
+     "sat359_97288_04003.bsp",
+     "co_1999312_01066_o_cru_v1.bsp",
+     "00001_00092rc.bc"
+    ],
+    "transferMB": 95.5,
+    "decodedMB": 95.5,
+    "gunzipMs": 0,
+    "furnishMs": 71,
+    "worstFurnishMs": 58,
+    "rssPeakDeltaMB": 178,
+    "rssAfterGcDeltaMB": 178,
+    "attitude": "ok"
+   },
+   "prepared": {
+    "files": 3,
+    "names": [
+     "sat359_97288_04003.bsp",
+     "co_1999312_01066_o_cru_v1.bsp",
+     "00001_00092rc.p04.bc"
+    ],
+    "transferMB": 18.3,
+    "decodedMB": 28.2,
+    "gunzipMs": 126,
+    "furnishMs": 26,
+    "worstFurnishMs": 11,
+    "rssPeakDeltaMB": 81,
+    "rssAfterGcDeltaMB": 69,
+    "attitude": "ok"
+   }
+  },
+  {
+   "utc": "2000-12-30T10:05:00",
+   "original": {
+    "files": 4,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "sat359_97288_04003.bsp",
+     "co_1999312_01066_o_cru_v1.bsp",
+     "00275_01001rc.bc"
+    ],
+    "transferMB": 145.8,
+    "decodedMB": 145.8,
+    "gunzipMs": 0,
+    "furnishMs": 108,
+    "worstFurnishMs": 92,
+    "rssPeakDeltaMB": 273,
+    "rssAfterGcDeltaMB": 273,
+    "attitude": "ok"
+   },
+   "prepared": {
+    "files": 4,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "sat359_97288_04003.bsp",
+     "co_1999312_01066_o_cru_v1.bsp",
+     "00275_01001rc.p10.bc"
+    ],
+    "transferMB": 20.5,
+    "decodedMB": 30.4,
+    "gunzipMs": 127,
+    "furnishMs": 25,
+    "worstFurnishMs": 8,
+    "rssPeakDeltaMB": 66,
+    "rssAfterGcDeltaMB": 60,
+    "attitude": "ok"
+   }
+  },
+  {
+   "utc": "2003-11-15T00:00:00",
+   "original": {
+    "files": 6,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "sat359_97288_04003.bsp",
+     "041014R_SCPSE_01066_04199.bsp",
+     "03292_04009pd.bc",
+     "03236_04002ra.bc",
+     "03274_04001rc.bc"
+    ],
+    "transferMB": 399.2,
+    "decodedMB": 399.2,
+    "gunzipMs": 0,
+    "furnishMs": 316,
+    "worstFurnishMs": 189,
+    "rssPeakDeltaMB": 522,
+    "rssAfterGcDeltaMB": 522,
+    "attitude": "ok"
+   },
+   "prepared": {
+    "files": 7,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "sat359_97288_04003.bsp",
+     "041014R_SCPSE_01066_04199.bsp",
+     "03292_04009pd.bc",
+     "03236_04002ra.p11.bc",
+     "03236_04002ra.p12.bc",
+     "03274_04001rc.p05.bc"
+    ],
+    "transferMB": 41.3,
+    "decodedMB": 93.7,
+    "gunzipMs": 313,
+    "furnishMs": 65,
+    "worstFurnishMs": 26,
+    "rssPeakDeltaMB": 200,
+    "rssAfterGcDeltaMB": 145,
+    "attitude": "ok"
+   }
+  },
+  {
+   "utc": "2005-07-14T19:55:00",
+   "original": {
+    "files": 4,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "200128RU_SCPSE_05168_05223.bsp",
+     "05001_06001pa_gapfill_v14.bc",
+     "05192_05197ra.bc"
+    ],
+    "transferMB": 27.9,
+    "decodedMB": 27.9,
+    "gunzipMs": 0,
+    "furnishMs": 37,
+    "worstFurnishMs": 16,
+    "rssPeakDeltaMB": 43,
+    "rssAfterGcDeltaMB": 37,
+    "attitude": "ok"
+   },
+   "prepared": {
+    "files": 4,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "200128RU_SCPSE_05168_05223.bsp",
+     "05001_06001pa_gapfill_v14.bc",
+     "05192_05197ra.bc"
+    ],
+    "transferMB": 15.9,
+    "decodedMB": 27.9,
+    "gunzipMs": 115,
+    "furnishMs": 23,
+    "worstFurnishMs": 10,
+    "rssPeakDeltaMB": 70,
+    "rssAfterGcDeltaMB": 60,
+    "attitude": "ok"
+   }
+  },
+  {
+   "utc": "2007-09-10T14:16:00",
+   "original": {
+    "files": 4,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "200128RU_SCPSE_07236_07262.bsp",
+     "07001_08001pa_gapfill_v14.bc",
+     "07252_07257ra.bc"
+    ],
+    "transferMB": 22.1,
+    "decodedMB": 22.1,
+    "gunzipMs": 0,
+    "furnishMs": 19,
+    "worstFurnishMs": 8,
+    "rssPeakDeltaMB": 33,
+    "rssAfterGcDeltaMB": 33,
+    "attitude": "ok"
+   },
+   "prepared": {
+    "files": 4,
+    "names": [
+     "140809BP_IRRE_00256_25017.bsp",
+     "200128RU_SCPSE_07236_07262.bsp",
+     "07001_08001pa_gapfill_v14.bc",
+     "07252_07257ra.bc"
+    ],
+    "transferMB": 13.2,
+    "decodedMB": 22.1,
+    "gunzipMs": 85,
+    "furnishMs": 37,
+    "worstFurnishMs": 23,
+    "rssPeakDeltaMB": 57,
+    "rssAfterGcDeltaMB": 57,
+    "attitude": "ok"
+   }
+  }
+ ],
+ "manifests": {
+  "original": {
+   "files": 1225,
+   "decodedMB": 10946,
+   "transferMB": 10946
+  },
+  "prepared": {
+   "files": 1299,
+   "decodedMB": 10946,
+   "transferMB": 9250
+  },
+  "preparedEntriesOnly": {
+   "files": 401,
+   "decodedMB": 3288,
+   "transferMB": 1592
+  },
+  "largestTemporal": {
+   "original": 227499008,
+   "preparedPreparedOnly": 38464512
+  }
+ }
+}

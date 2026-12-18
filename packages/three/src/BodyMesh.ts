@@ -15,11 +15,12 @@ import type { SolarShadowDebugMode, SolarShadowFrame, SolarShadowQuality, SolarS
 import { TerrainManager, type TerrainConfig, type TerrainDebugMode, type TerrainPerformanceMetrics } from './TerrainManager.js';
 import { geodeticToBodyFixed, type BodyFixedCartesian, type BodyFixedPosition, type TerrainDatum, type TerrainSample, type TerrainSampler, type TerrainSamplerDiagnostics } from './TerrainSampler.js';
 import type { CubeCoverage } from './surface/CubeSphereGrids.js';
-import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './surface/PhysicalSurface.js';
-import type { ImageryLayerInfo, ImageryLatitudeConvention } from './ImageryLayers.js';
+import { normalizedRay, type PhysicalSurfaceMetadata, type SurfaceIntersection, type SurfaceQueryOptions, type SurfaceRay } from './surface/PhysicalSurface.js';
+import { classifyImageryCoverage, type ImageryInterpolation, type ImageryLayerInfo, type ImageryLatitudeConvention } from './ImageryLayers.js';
 import type { ImageryTimePolicy } from './ImageryTime.js';
 import { isDrawnCubeImagerySource } from './CubeImageryLayer.js';
-import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
+import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, validAirlessPhotometry, type ImageryLightingMode, type LightingMode } from './SurfaceIllumination.js';
+import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface } from './SurfaceMaterial.js';
 
 /**
  * Which surface a Globe with a streamed surface is drawing:
@@ -31,18 +32,27 @@ import { createSurfaceAsIsUniforms, injectAsIsDisplayIntoShader, LIGHTING_MODES,
  */
 export type SurfaceTransitionState = 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback';
 import { injectShadowIntoShader, makeShadowUniforms, MAX_SHADOW_OCCLUDERS, type ShadowUniforms } from './EclipseShadow.js';
-import { injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, injectAtmosphericLightingIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { injectRingShadowIntoShader, makeRingShadowUniforms, type RingShadowUniforms } from './RingShadow.js';
 import { BLOOM_LAYER } from './BloomEffect.js';
 import { isMesh } from './internal/three-typeguards.js';
 import { SurfaceTileOverlay, type SurfaceTileConfig } from './SurfaceTileOverlay.js';
-import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQuat, SpiceRotation, StateUnavailableError, type Body, type FrameRegistry, type SurfaceCoordinates } from '@cosmolabe/core';
+import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQuat, SpiceRotation, StateUnavailableError, type Body, type FrameRegistry, type SurfaceCoordinates, type Universe } from '@cosmolabe/core';
 
 import { AdaptiveGraticule } from './AdaptiveGraticule.js';
 import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
 import { dskToBufferGeometry, gunzipIfNeeded, type DskShapeProvider } from './DskShapeProvider.js';
+import { buildIndirectBvh } from './IndirectBvh.js';
+import { DskBaseMap, injectDskBaseMap, type DskBaseMapDetails } from './DskBaseMap.js';
+import { DskVisualTiles, type DskView, type DskVisualTilesConfig } from './DskVisualTiles.js';
+import { IrregularSurfaceQuery, type IrregularQueryResult } from './surface/IrregularSurfaceQuery.js';
+import { IrregularTileAssets } from './surface/IrregularTileAssets.js';
+import { IrregularSolarShadow, type IrregularShadowCaster } from './IrregularSolarShadow.js';
+
+const DSK_KM_TO_METERS = new THREE.Matrix4().makeScale(1000, 1000, 1000);
+const GLTF_TO_BODY_FIXED = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
 const DEFAULT_BODY_COLORS: Record<string, number> = {
   star: 0xffdd44,
@@ -80,6 +90,16 @@ function flipGlobeDDS(texture: THREE.CompressedTexture): void {
 }
 
 const _tmpQ = new THREE.Quaternion();
+
+export interface SurfaceBasemapOptions {
+  choices: string[];
+  default: string | null;
+}
+
+export interface SurfaceBasemapSelection {
+  selected: string | null;
+  choices: readonly { id: string; name: string }[];
+}
 
 export class BodyMesh extends THREE.Object3D {
   readonly body: Body;
@@ -129,6 +149,26 @@ export class BodyMesh extends THREE.Object3D {
   scaleFactor = 1;
   /** Streaming terrain manager (3D Tiles). Null if no terrain configured. */
   private terrainManager: TerrainManager | null = null;
+  private runtimeGlobe = false;
+  private disposed = false;
+  private dskBaseMap: DskBaseMap | null = null;
+  private readonly dskImagery = new Map<string, DskBaseMap>();
+  private basemapProvider: { selection: SurfaceBasemapSelection; select: (id: string | null) => void } | null = null;
+  private dskSolarShadow: IrregularSolarShadow | null = null;
+  private staticDskCasters: readonly IrregularShadowCaster[] | null = null;
+  private readonly dskSun = new THREE.Vector3();
+  private readonly dskSunRotation = new THREE.Quaternion();
+  private dskTileConfig: DskVisualTilesConfig | null = null;
+  private dskTiles: DskVisualTiles | null = null;
+  private dskTileAssets?: IrregularTileAssets;
+  private dskQuery?: IrregularSurfaceQuery;
+  private deferredDsk: { url: string; source: string; provider: DskShapeProvider } | null = null;
+  private dskProxy: THREE.Object3D | null = null;
+  private dskRequest: AbortController | null = null;
+  private dskRetry: { attempts: number; failedAt: number | null } | null = null;
+  private dskOutsideSince: number | null = null;
+  private dskPhysical: { tree: MeshBVH; metadata: PhysicalSurfaceMetadata; deviationKm: number; radiusKm: number } | null = null;
+  private nextGlobeImageryId = 0;
   /** The scene's lighting mode, forwarded to streamed terrain for baked imagery's night floor (#204). */
   private lightingMode: LightingMode = 'natural';
   private imageryLightingMode: ImageryLightingMode = 'original';
@@ -160,6 +200,7 @@ export class BodyMesh extends THREE.Object3D {
    * model frozen in its last orientation.
    */
   attitudeAvailable = true;
+  attitudeUnavailableReason: 'coverage' | 'pending' | 'unavailable' | 'error' | null = null;
   /** Shared uniform values — patched into every compiled shader by reference */
   private readonly shadowUniforms: ShadowUniforms = makeShadowUniforms();
   /** Ring-on-body shadow uniforms — only used when this body has rings. */
@@ -208,7 +249,26 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   get hasModel(): boolean { return this.modelContainer !== null; }
+  private _modelOpacity = 1;
+  get modelOpacity(): number { return this._modelOpacity; }
   get isModelVisible(): boolean { return this.modelContainer?.visible ?? false; }
+
+  /** Visible art meshes that opted into physical shadow casting. */
+  visitModelShadowCasters(visit: (mesh: THREE.Mesh) => void): void {
+    if (!this.visible || !this.attitudeAvailable || !this.isModelVisible || this.modelOpacity <= 0) return;
+    this.modelContainer!.updateWorldMatrix(true, true);
+    this.modelContainer!.traverseVisible(object => {
+      if (isMesh(object) && object.castShadow && !object.userData.dskSurface) visit(object);
+    });
+  }
+  get visibleDskProxy(): THREE.Object3D | null {
+    return this.visible && this.dskProxy?.visible ? this.dskProxy : null;
+  }
+  /** Keep entity selection available if a visual cut arrives before the native DSK. */
+  get dskProxyPickTarget(): THREE.Object3D | null {
+    if (!this.visible || !this.attitudeAvailable || this.modelContainer) return null;
+    return this.visibleDskProxy ?? (this.dskTiles?.tiles.group.visible ? this.dskProxy : null);
+  }
 
   /** Visible authoritative meshes, including the active TimeSwitched entry. */
   getDskMeshes(): THREE.Mesh[] {
@@ -237,6 +297,66 @@ export class BodyMesh extends THREE.Object3D {
     caster.firstHitOnly = true;
     return caster.intersectObjects(meshes, false).length > 0;
   }
+
+  get dskPhysicalMetadata(): PhysicalSurfaceMetadata | null {
+    const source = this.body.geometryData?.source;
+    return this.body.geometryType === 'Dsk' && typeof source === 'string'
+      ? this.dskPhysical?.metadata ?? this.dskMetadata(source) : null;
+  }
+
+  /** The pinned source plates in Cartesian body-fixed kilometres. */
+  intersectDskRay(query: SurfaceRay, options: SurfaceQueryOptions): SurfaceIntersection | null {
+    const source = this.body.geometryData?.source;
+    if (this.body.geometryType !== 'Dsk' || typeof source !== 'string') return null;
+    const direction = normalizedRay(query, options);
+    const shape = this.dskPhysical;
+    if (!shape) return { kind: 'unavailable', reason: 'not-resident', metadata: this.dskMetadata(source) };
+    const { origin } = query;
+    const ray = new THREE.Ray(new THREE.Vector3(origin.xKm, origin.yKm, origin.zKm), new THREE.Vector3(...direction));
+    const result = shape.tree.raycastFirst(ray, THREE.DoubleSide, query.nearKm, query.farKm);
+    const accuracy = { meshDeviationBoundKm: shape.deviationKm };
+    const detail = shape.deviationKm <= options.maxMeshErrorKm ? 'sufficient' : 'coarse';
+    const metadata = shape.metadata;
+    if (!result?.face || result.faceIndex == null) return { kind: 'miss', metadata, accuracy, detail };
+    const { x, y, z } = result.point;
+    return { kind: 'hit', position: { xKm: x, yKm: y, zKm: z }, normal: result.face.normal.toArray(),
+      distanceKm: result.distance, triangleIndex: result.faceIndex, metadata, accuracy, detail };
+  }
+
+  private dskMetadata(source: string): PhysicalSurfaceMetadata {
+    const version = source.split(/[?#]/)[0]!.split('/').pop()!.replace(/\.gz$/i, '');
+    return { bodyId: this.body.name, frame: this.bodyFixedFrame, source: { id: version, version, kind: 'triangle-mesh' },
+      shape: { kind: 'mesh' }, coverage: this.dskPhysical ? 'complete-product' : 'partial-product' };
+  }
+
+  /** Async access to the canonical packed source, independent of camera residency.
+   * Exact mission DSK workflows use intersectDskRay explicitly. */
+  get hasCanonicalDskQuery(): boolean { return this.dskQuery !== undefined; }
+
+  requestDskIntersections(query: SurfaceRay, options: SurfaceQueryOptions & { allHits?: boolean },
+    signal: AbortSignal): Promise<IrregularQueryResult | null> {
+    return this.dskQuery?.intersect(query, options, signal) ?? Promise.resolve(null);
+  }
+
+  /** Inward ray from outside the shape along body-fixed `direction`: its first hit is the outermost plate there. */
+  dskRadialRay(direction: SurfaceRay['direction']): SurfaceRay | null {
+    const length = Math.hypot(...direction);
+    if (!length) return null;
+    const radius = this.dskNavigationLimitKm / length;
+    return { origin: { xKm: direction[0] * radius, yKm: direction[1] * radius, zKm: direction[2] * radius },
+      direction: [-direction[0], -direction[1], -direction[2]], nearKm: 0, farKm: this.dskNavigationLimitKm };
+  }
+
+  async requestDskRadialSurface(direction: SurfaceRay['direction'], source: 'canonical' | 'native',
+    signal: AbortSignal): Promise<SurfaceIntersection | IrregularQueryResult | null> {
+    signal.throwIfAborted();
+    const ray = this.dskRadialRay(direction);
+    if (!ray) return null;
+    // The canonical product answers to its own quantization bound (8 m for Enceladus,
+    // 25 m for Rhea), which the result reports; a tighter request would always fail.
+    if (source === 'native') return this.intersectDskRay(ray, { maxMeshErrorKm: 0.001 });
+    return this.requestDskIntersections(ray, { maxMeshErrorKm: Math.max(0.001, this.dskQuery?.deviationKm ?? 0) }, signal);
+  }
   get hasShadowReceiving(): boolean { return this.shadowEnabled; }
   /** True when `displayRadius` reflects real geometry rather than a classification fallback. */
   get hasMeasuredRadius(): boolean { return this._hasMeasuredRadius; }
@@ -258,6 +378,7 @@ export class BodyMesh extends THREE.Object3D {
 
   /** Set model opacity (0-1) for fade-in effect */
   setModelOpacity(opacity: number): void {
+    this._modelOpacity = opacity;
     if (!this.modelContainer) return;
     this.modelContainer.traverse((child) => {
       if (isMesh(child) && child.material) {
@@ -275,7 +396,7 @@ export class BodyMesh extends THREE.Object3D {
    *  universe positions it. Falls back to the built-in frames when unset. */
   readonly frames?: FrameRegistry;
 
-  constructor(body: Body, frames?: FrameRegistry) {
+  constructor(body: Body, frames?: FrameRegistry, private readonly imageryRenderer?: THREE.WebGLRenderer) {
     super();
     this.body = body;
     this.frames = frames;
@@ -308,11 +429,18 @@ export class BodyMesh extends THREE.Object3D {
     this.sunVisual = body.name === 'Sun' ? new SunVisual() : null;
     this.mesh = new THREE.Mesh(geometry, this.sunVisual?.material ?? material);
     this.lunarGlobeLighting = isGlobe && body.name === 'Moon' ? createSurfaceAsIsUniforms() : null;
-    if (this.lunarGlobeLighting) {
-      const lighting = this.lunarGlobeLighting;
+    const matte = isGlobe && !isEmissive
+      && usesMatteSurface(body.geometryData?.surfaceMaterial, body.name === 'Moon' || body.name === 'Mars');
+    const lighting = this.lunarGlobeLighting;
+    if (matte || lighting) {
+      material.onBeforeCompile = shader => {
+        if (matte) injectMatteSurfaceIntoShader(shader);
+        if (lighting) injectAsIsDisplayIntoShader(shader, lighting, true);
+      };
+      material.customProgramCacheKey = () => (lighting ? '_lunar_globe' : '') + (matte ? MATTE_SURFACE_CACHE_KEY : '');
+    }
+    if (lighting) {
       lighting.nightFloor.value = LUNAR_NATURAL_NIGHT_FLOOR;
-      material.onBeforeCompile = shader => injectAsIsDisplayIntoShader(shader, lighting, true);
-      material.customProgramCacheKey = () => '_lunar_globe';
       this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
         lighting.centerView.value.setFromMatrixPosition(this.mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
       };
@@ -487,19 +615,386 @@ export class BodyMesh extends THREE.Object3D {
    * does; a mismatch is reported rather than silently drawn in the wrong
    * orientation.
    */
-  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string): Promise<void> {
+  configureDskBaseMap(url: string, details?: DskBaseMapDetails, choices?: SurfaceBasemapOptions): void {
+    const id = 'dsk-basemap';
+    const baseMap = this.dskBaseMap = new DskBaseMap(url, details?.attribution ?? this.body.description ?? '', details);
+    this.dskImagery.set(id, baseMap);
+    if (choices?.choices?.length === 1 && choices.choices[0] === id && (choices.default === id || choices.default === null)) {
+      baseMap.interpolationSupported = true;
+      this.configureDskBasemapChoices(choices, [{ id, name: baseMap.info.name }]);
+    }
+  }
+
+  private configureDskBasemapChoices(options: SurfaceBasemapOptions, choices: SurfaceBasemapSelection['choices']): void {
+    const select = (id: string | null) => {
+      for (const choice of choices) this.dskImagery.get(choice.id)!.setVisible(choice.id === id);
+      this.updateDskImagery();
+    };
+    this.basemapProvider = { selection: { selected: options.default, choices }, select };
+    select(options.default);
+  }
+
+  configureDskRefinement(config: DskVisualTilesConfig, basemaps?: SurfaceBasemapOptions): void {
+    const choices = basemaps ?? (config.defaultBasemap === undefined ? undefined : {
+      default: config.defaultBasemap,
+      choices: Array.isArray(config.imagery) ? config.imagery.filter(layer => layer?.basemap).map(layer => layer.id) : [],
+    });
+    if (config.frame !== this.bodyFixedFrame || typeof config.url !== 'string'
+      || (config.interiorRadiusMeters !== undefined
+        && (!Number.isFinite(config.interiorRadiusMeters) || config.interiorRadiusMeters <= 0))
+      || (config.outerRadiusMeters !== undefined && (!Number.isFinite(config.outerRadiusMeters)
+        || config.outerRadiusMeters <= (config.interiorRadiusMeters ?? 0)))
+      || (config.photometry !== undefined && (!config.photometry || !validAirlessPhotometry(config.photometry)))
+      || !config.sourceVersion || !Array.isArray(config.imagery) || config.imagery.length > 5
+      || (choices !== undefined && (!Array.isArray(choices.choices) || !choices.choices.length
+        || new Set(choices.choices).size !== choices.choices.length
+        || (choices.default !== null && !choices.choices.includes(choices.default))
+        || choices.choices.some(id => !config.imagery.some(layer => layer?.id === id))
+        || config.imagery.some(layer => layer?.type !== 'cube')))
+      || !config.imagery.every(layer => typeof layer?.id === 'string' && layer.id.length > 0
+        && typeof layer.url === 'string' && layer.url.length > 0
+        && (layer.type === 'cube' || ((layer.type === undefined || layer.type === 'xyz')
+          && ['{x}', '{y}', '{z}'].every(token => layer.url.includes(token))))
+        && typeof layer.name === 'string' && typeof layer.attribution === 'string'
+        && Number.isInteger(layer.maxLevel) && layer.maxLevel >= 0 && layer.maxLevel <= 8
+        && Number.isFinite(layer.resolutionMeters) && layer.resolutionMeters > 0
+        && ['reflectance', 'baked', 'unknown'].includes(layer.illumination))
+      || new Set(config.imagery.map(layer => layer.id)).size !== config.imagery.length) {
+      console.warn(`[Cosmolabe] Ignoring unregistered DSK refinement for ${this.body.name}`);
+      return;
+    }
+    this.dskTileConfig = config;
+    const product = config.physicalProduct;
+    if (product && typeof product.version === 'string' && product.version.length > 0
+      && Number.isFinite(product.quantizationMeters) && product.quantizationMeters > 0) {
+      this.dskQuery?.dispose();
+      this.dskTileAssets?.dispose();
+      this.dskTileAssets = new IrregularTileAssets();
+      this.dskQuery = new IrregularSurfaceQuery(config.url, product, { bodyId: this.body.name, frame: config.frame,
+        shape: { kind: 'mesh' }, source: { id: config.sourceVersion, version: product.version, kind: 'triangle-mesh' },
+        coverage: 'partial-product' }, this.dskTileAssets);
+    }
+    if (config.solarShadows) this.dskSolarShadow = new IrregularSolarShadow(
+      config.outerRadiusMeters ?? this.displayRadius * 1000, config.interiorRadiusMeters);
+    for (const layer of config.imagery) {
+      // Finer streamed detail of the static base map is one product: it shares
+      // the base map's row, visibility, opacity and interpolation.
+      if (layer.refinesBaseMap && this.dskBaseMap && !choices) this.dskImagery.set(layer.id, this.dskBaseMap);
+      else if (!this.dskImagery.has(layer.id)) this.dskImagery.set(layer.id, new DskBaseMap(layer.url, layer.attribution));
+      this.dskImagery.get(layer.id)!.interpolationSupported = true;
+    }
+    if (choices) {
+      this.configureDskBasemapChoices(choices, choices.choices.map(id => {
+        const { name } = config.imagery.find(layer => layer.id === id)!;
+        return { id, name };
+      }));
+    }
+  }
+
+  deferDsk(url: string, source: string, provider: DskShapeProvider): void {
+    this.deferredDsk = { url, source, provider };
+  }
+
+  /** Prefetch a small, self-contained GLB in metres with the glTF Y-up convention. */
+  async loadDskProxy(url: string): Promise<void> {
+    // Match the relief's color even while the small proxy is in flight.
+    (this.mesh.material as THREE.MeshPhongMaterial).color.set(this.dskColor({}));
+    try {
+      const proxy = await this.fetchModel('glb', url);
+      if (this.disposed) {
+        this.disposeModel(proxy);
+        return;
+      }
+      proxy.name = `${this.body.name} visual proxy`;
+      proxy.visible = false;
+      proxy.traverse(child => { if (isMesh(child)) child.userData.dskProxy = true; });
+      this.applyModelShaders(proxy);
+      this.dskProxy = proxy;
+      this.add(proxy);
+    } catch (error) {
+      if (!this.disposed) console.warn(`[Cosmolabe] Failed to load DSK visual proxy for ${this.body.name}:`, error);
+    }
+  }
+
+  private showDskFallback(show: boolean): void {
+    const proxy = this.dskProxy;
+    if (proxy) {
+      proxy.visible = show && this.attitudeAvailable;
+      if (this.attitudeAvailable) {
+        this.bodyToWorldQuaternion(proxy.quaternion).multiply(GLTF_TO_BODY_FIXED);
+        proxy.scale.setScalar(this.scaleFactor * 0.001);
+        proxy.updateWorldMatrix(true, true);
+      }
+    }
+    this.mesh.visible = show && !proxy?.visible;
+  }
+
+  get hasViewDependentDsk(): boolean { return this.deferredDsk !== null || this.dskTileConfig !== null || this.staticDskCasters !== null; }
+
+  get hasDskNavigationSurface(): boolean {
+    return this.dskTileConfig !== null && (this.dskPhysical !== null || this.dskTiles?.tiles.group.visible === true);
+  }
+
+  get dskNavigationLimitKm(): number {
+    return Math.max(this.displayRadius, this.dskPhysical?.radiusKm ?? 0, (this.dskTileConfig?.outerRadiusMeters ?? 0) / 1000) + 0.002;
+  }
+
+  /** Interactive eye-height floor, independent of source-qualified DSK queries. */
+  dskNavigationRadiusKm(worldOffset: THREE.Vector3): number | null {
+    const shape = this.dskPhysical;
+    if (!this.dskTileConfig) return null;
+    const direction = worldOffset.clone().applyQuaternion(this.bodyToWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+    const outside = Math.max(this.displayRadius * 2, (this.dskTileConfig.outerRadiusMeters ?? 0) / 1000);
+    const ray = new THREE.Ray(direction.clone().multiplyScalar(outside), direction.negate());
+    const hit = shape?.tree.raycastFirst(ray, THREE.DoubleSide, 0, outside);
+    const visual = this.dskTiles?.navigationRadiusKm(ray);
+    return hit || visual != null ? Math.max(hit?.point.length() ?? 0, visual ?? 0) : null;
+  }
+
+  get suspendedDskRefinementAt(): number | null {
+    return this.dskTiles?.suspendedAt ?? null;
+  }
+
+  releaseDskRefinement(): void {
+    this.dskTiles?.dispose();
+    this.dskTiles = null;
+    this.dskSolarShadow?.release();
+    if (this.modelContainer && this.basemapProvider) this.applyModelShaders(this.modelContainer, true);
+  }
+
+  get dskRefinementStats() {
+    const tiles = this.dskTiles?.tiles;
+    const cache = tiles?.lruCache as ({ cachedBytes?: number } & { maxBytesSize: number }) | undefined;
+    return tiles ? { visibleTiles: this.dskTiles!.committedTiles, activeTiles: tiles.activeTiles.size,
+      imagery: this.dskTiles!.imagery?.stats ?? null,
+      shadows: this.dskSolarShadow?.stats ?? null,
+      cachedBytes: cache?.cachedBytes ?? null, cacheLimitBytes: cache?.maxBytesSize,
+      sourceVersion: this.dskTileConfig!.sourceVersion } : null;
+  }
+
+  private get dskDisplayMaterial(): THREE.Material | undefined {
+    const mesh = this.modelContainer?.children[0];
+    return mesh && isMesh(mesh) && !Array.isArray(mesh.material) ? mesh.material : undefined;
+  }
+
+  /** Selected visual meshes for depth passes. Physical raycasts use getDskMeshes. */
+  getDskDepthMeshes(): THREE.Mesh[] {
+    const proxy = this.visibleDskProxy;
+    const group = this.visible && this.dskTiles?.tiles.group.visible ? this.dskTiles.tiles.group : proxy;
+    if (!group) return this.getDskMeshes();
+    const meshes: THREE.Mesh[] = [];
+    group.traverseVisible(object => { if (isMesh(object)) meshes.push(object); });
+    return meshes;
+  }
+
+  dskVisualOffset(origin: THREE.Vector3, direction: THREE.Vector3, physicalDistanceKm: number): number | null {
+    if (!this.dskTiles?.tiles.group.visible) return 0;
+    const ray = new THREE.Raycaster(origin, direction);
+    const hit = ray.intersectObjects(this.getDskDepthMeshes(), false)[0];
+    return hit ? Math.abs(hit.distance / this.scaleFactor - physicalDistanceKm) : null;
+  }
+
+  updateDskDisplay(camera: THREE.Camera): void {
+    this.dskTiles?.updateDisplayCenter(this.position, camera);
+  }
+
+  updateDskRefinement(views: readonly DskView[], camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, projectedRadius: number,
+    sunPosition?: THREE.Vector3, universe?: Universe, models?: Iterable<BodyMesh>): void {
+    const config = this.dskTileConfig;
+    const object = this.modelContainer;
+    const shadow = this.dskSolarShadow;
+    const shadowMode = this.lightingMode === 'flood' ? 'off' : this.solarShadowMode ?? 'medium';
+    const sun = sunPosition && shadow ? this.dskSun.subVectors(sunPosition, this.position)
+      .applyQuaternion(this.bodyToWorldQuaternion(this.dskSunRotation).invert()).normalize() : null;
+    shadow?.setSun(sun ?? this.dskSun.set(0, 0, 0), this.lightingMode === 'natural');
+    if (!config) {
+      if (shadow && sun && views.length && projectedRadius >= 12 && shadowMode !== 'off') {
+        shadow.update(renderer, sun, this.staticDskCasters, shadowMode);
+        this.updateDskModelShadows(renderer, shadow, sun, models);
+      } else shadow?.suspend();
+      if (this.dskProxy && !object) this.showDskFallback(true);
+      return;
+    }
+    const material = this.dskDisplayMaterial;
+    const threshold = this.basemapProvider ? 12 : this.dskTiles ? 18 : 24;
+    if (views.length && projectedRadius >= threshold) {
+      if (!this.dskTiles) {
+        this.dskTiles = new DskVisualTiles(config, this.displayRadius, this.body.name,
+          id => this.dskImagery.get(id), this.dskBaseMap, this.dskSolarShadow, !!this.basemapProvider, this.dskTileAssets);
+        this.add(this.dskTiles.tiles.group);
+        this.updateDskImagery();
+        if (object && this.basemapProvider) this.applyModelShaders(object, true);
+      }
+      const tiles = this.dskTiles.tiles.group;
+      this.bodyToWorldQuaternion(tiles.quaternion);
+      tiles.scale.setScalar(this.scaleFactor * 0.001);
+      tiles.updateWorldMatrix(true, true);
+      tiles.visible = this.dskTiles.update(views, renderer, this.displayRadius * this.scaleFactor,
+        shadowMode === 'off' ? null : sun, shadowMode);
+      this.updateDskDisplay(camera);
+      if (sun && shadow && shadowMode !== 'off') {
+        const et = this.lastEt;
+        shadow.update(renderer, sun, this.dskTiles.shadowCasters,
+          shadowMode, this.dskTiles.localShadowCasters, universe && et !== undefined ? {
+            et,
+            sunAt: (epoch, out) => {
+              try {
+                const rotation = universe.bodyToWorldQuat(this.body, epoch);
+                if (!rotation) return false;
+                const body = universe.absolutePositionOf(this.body.name, epoch, 'display');
+                const light = universe.absolutePositionOf('Sun', epoch, 'display');
+                out.set(light[0] - body[0], light[1] - body[1], light[2] - body[2])
+                  .applyQuaternion(this.dskSunRotation.set(rotation[1], rotation[2], rotation[3], rotation[0]).invert()).normalize();
+                return Number.isFinite(out.lengthSq()) && out.lengthSq() > 0;
+              } catch {
+                return false;
+              }
+            },
+          } : undefined);
+        this.updateDskModelShadows(renderer, shadow, sun, models);
+      } else shadow?.release();
+      if (!object) this.showDskFallback(!tiles.visible);
+      if (material) material.visible = !tiles.visible;
+    } else {
+      this.dskTiles?.suspend();
+      this.dskSolarShadow?.suspend();
+      if (!object) this.showDskFallback(true);
+      if (material) {
+        material.visible = true;
+        // Native relief can still draw cached photography after streaming stops.
+        this.dskTiles?.updateDisplayCenter(this.position, camera);
+      }
+    }
+  }
+
+  private updateDskModelShadows(renderer: THREE.WebGLRenderer, shadow: IrregularSolarShadow,
+    sun: THREE.Vector3, models?: Iterable<BodyMesh>): void {
+    const casters: IrregularShadowCaster[] = [];
+    const meters = 1000 / this.scaleFactor;
+    const radius = (this.dskTileConfig?.outerRadiusMeters ?? this.displayRadius * 1000);
+    const limit = (radius + 100) / meters;
+    const toBody = new THREE.Matrix4().makeRotationFromQuaternion(this.bodyToWorldQuaternion(new THREE.Quaternion()).invert());
+    toBody.scale(new THREE.Vector3().setScalar(meters));
+    const offset = new THREE.Vector3();
+    for (const body of models ?? []) {
+      if (body === this || body.displayRadius * 1000 > 25 || body.position.distanceToSquared(this.position) > limit * limit) continue;
+      body.visitModelShadowCasters(mesh => {
+        if (casters.length >= 96) return;
+        const meshToBody = mesh.matrixWorld.clone();
+        meshToBody.setPosition(offset.setFromMatrixPosition(meshToBody).sub(this.position)).premultiply(toBody);
+        casters.push({ geometry: mesh.geometry, meshToBody });
+      });
+    }
+    shadow.updateModels(renderer, sun, casters);
+  }
+
+  private updateDskImagery(): void {
+    const baked = this.dskTileConfig?.imagery.some(layer => layer.illumination === 'baked' && (this.dskImagery.get(layer.id)?.opacity.value ?? 0) > 0);
+    this.dskTiles?.setLighting(this.lightingMode, this.imageryLightingMode, baked === true);
+    for (const [id, layer] of this.dskImagery) this.dskTiles?.setLayer(id, layer.opacity.value);
+  }
+
+  updateDeferredDsk(inView: boolean, projectedRadius: number, now = performance.now()): void {
+    const source = this.deferredDsk;
+    if (!source) return;
+    if (inView && projectedRadius >= 12) {
+      this.dskOutsideSince = null;
+      const retry = this.dskRetry;
+      if (this.dskRequest || (retry?.failedAt != null && now - retry.failedAt < Math.min(8000, 500 * 2 ** (retry.attempts - 1)))) return;
+      const request = this.dskRequest = new AbortController();
+      this.dskRetry = { attempts: (retry?.attempts ?? 0) + 1, failedAt: null };
+      void this.loadDsk(source.url, this.scaleFactor, source.provider, source.source, request.signal);
+      return;
+    }
+    if (!this.dskRequest || (inView && projectedRadius >= 6)) {
+      if (!inView || projectedRadius < 6) this.dskRetry = null;
+      this.dskOutsideSince = null;
+      return;
+    }
+    this.dskOutsideSince ??= now;
+    // Cancel pending work as soon as its view is lost. Keep a resident shape
+    // briefly across camera moves so a turn back does not refetch it.
+    if (this.modelContainer && now - this.dskOutsideSince < 2000) return;
+    this.dskRequest.abort();
+    this.dskRequest = null;
+    this.dskRetry = null;
+    this.loadedModel = false;
+    this.dskPhysical = null;
+    if (this.staticDskCasters) {
+      this.staticDskCasters = null;
+      this.dskSolarShadow?.dispose();
+      this.dskSolarShadow = null;
+    } else this.dskSolarShadow?.release();
+    this.dskTiles?.suspend();
+    if (this.modelContainer) {
+      const material = this.dskDisplayMaterial;
+      if (material) this.dskTiles?.unbindCoarseMaterial(material);
+      this.mesh.quaternion.copy(this.modelContainer.quaternion);
+      this.disposeModel(this.modelContainer);
+      this.remove(this.modelContainer);
+      this.modelContainer = null;
+      this.modelLocalBox = null;
+      this.showDskFallback(true);
+    }
+    this.dskBaseMap?.release();
+  }
+
+  async loadDsk(url: string, scaleFactor: number, provider: DskShapeProvider, sourcePath?: string, deferredSignal?: AbortSignal): Promise<void> {
     if (this.loadedModel) return;
     this.loadedModel = true;
-    const load = this.buildDskObject(url, provider, sourcePath, this.body.geometryData ?? {});
-    this.assets?.track({ kind: 'model', owner: this.body.name, role: 'model:dsk', url }, load);
+    const signal = deferredSignal ?? (this.dskRequest = new AbortController()).signal;
+    const load = this.buildDskObject(url, provider, sourcePath, this.body.geometryData ?? {}, signal);
+    if (!deferredSignal) this.assets?.track({ kind: 'model', owner: this.body.name, role: 'model:dsk', url }, load);
     let object: THREE.Object3D;
     try {
       object = await load;
     } catch (e) {
-      console.warn(`[Cosmolabe] Failed to load DSK for ${this.body.name}: ${e instanceof Error ? e.message : e}`);
+      if (!signal.aborted && !this.disposed && this.dskRequest?.signal === signal) {
+        if (deferredSignal && this.dskRetry) this.dskRetry.failedAt = performance.now();
+        this.dskRequest = null;
+        this.loadedModel = false;
+        console.warn(`[Cosmolabe] Failed to load DSK for ${this.body.name}: ${e instanceof Error ? e.message : e}`);
+      }
       return;
     }
-    this.installModel(object, scaleFactor, true);
+    if (this.disposed || signal.aborted) {
+      this.disposeModel(object);
+      return;
+    }
+    this.dskRetry = null;
+    if (deferredSignal) this.bodyToWorldQuaternion(object.quaternion);
+    const mesh = object.children[0] as THREE.Mesh;
+    const tree = mesh.geometry.boundsTree as MeshBVH;
+    if (!this.dskTileConfig && this.body.geometryData?.solarShadows === true) {
+      // A static shadow source is an opt-in closed DSK enclosing the origin.
+      // Reuse its registered plates for drawing, casting, and physical rays.
+      const bounds = mesh.geometry.boundingSphere!;
+      const outer = (bounds.radius + bounds.center.length() + mesh.userData.dskRoundingKm) * 1000;
+      const nearest = tree.closestPointToPoint(new THREE.Vector3());
+      const interior = Math.max(0, (nearest?.distance ?? 0) - mesh.userData.dskRoundingKm) * 1000;
+      this.staticDskCasters = [{ geometry: mesh.geometry, meshToBody: DSK_KM_TO_METERS }];
+      this.dskSolarShadow = new IrregularSolarShadow(outer, interior, true);
+    }
+    this.installModel(object, deferredSignal ? this.scaleFactor : scaleFactor, true);
+    const bounds = mesh.geometry.boundingSphere!;
+    this.dskPhysical = {
+      tree, radiusKm: bounds.radius + bounds.center.length() + mesh.userData.dskRoundingKm, deviationKm: mesh.userData.dskRoundingKm,
+      metadata: { ...this.dskMetadata(sourcePath ?? url), coverage: 'complete-product' },
+    };
+    const baseMap = this.dskBaseMap;
+    if (baseMap) {
+      try {
+        const loadMap = baseMap.load(signal);
+        if (!deferredSignal) this.assets?.track({ kind: 'texture', owner: this.body.name, role: 'baseMap', url: baseMap.url }, loadMap);
+        const texture = await loadMap;
+        if (signal.aborted) return;
+        const material = (object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material;
+        material.map = texture;
+        this.applyModelShaders(object, true);
+      } catch (e) {
+        if (!signal.aborted) console.warn(`[Cosmolabe] Failed to load DSK base map for ${this.body.name}:`, e);
+      }
+    }
   }
 
   /** Fetch, read and mesh one DSK; `geo` is the geometry spec it came from (for `color`). */
@@ -508,18 +1003,32 @@ export class BodyMesh extends THREE.Object3D {
     provider: DskShapeProvider,
     sourcePath: string | undefined,
     geo: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<THREE.Object3D> {
     const name = (sourcePath ?? url).split(/[?#]/)[0]!.split('/').pop()!.replace(/\.gz$/i, '') || 'shape.bds';
-    const resp = await fetch(url);
+    const resp = await fetch(url, { signal });
     if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
     const bytes = await gunzipIfNeeded(new Uint8Array(await resp.arrayBuffer()));
+    signal?.throwIfAborted();
     const shape = provider.readDsk(name, bytes);
     this.checkDskFrame(name, shape.centerId, shape.frame);
     const material = new THREE.MeshStandardMaterial({ color: this.dskColor(geo), roughness: 1, metalness: 0 });
     const mesh = new THREE.Mesh(dskToBufferGeometry(shape), material);
+    const stored = mesh.geometry.getAttribute('position').array;
+    let roundingKm = 0;
+    for (let i = 0; i < stored.length; i++) roundingKm = Math.max(roundingKm, Math.abs(stored[i]! - shape.vertices[i]!));
+    // Coordinate-wise maximum bounds the displacement of every point on
+    // its corresponding source triangle (convex weights). Source accuracy
+    // and discrepancy from other mission meshes are separate quantities.
+    mesh.userData.dskRoundingKm = roundingKm * Math.sqrt(3);
     // Accelerate this authoritative surface only; preserve native plate/index
     // order for probe normals and provenance. Other scene meshes are untouched.
-    mesh.geometry.boundsTree = new MeshBVH(mesh.geometry, { indirect: true });
+    mesh.geometry.boundsTree = await buildIndirectBvh(mesh.geometry);
+    if (signal?.aborted) {
+      mesh.geometry.dispose();
+      material.dispose();
+      signal.throwIfAborted();
+    }
     mesh.geometry.addEventListener('dispose', () => { mesh.geometry.boundsTree = undefined; });
     mesh.raycast = acceleratedRaycast;
     mesh.userData.dskSurface = true;
@@ -699,34 +1208,74 @@ export class BodyMesh extends THREE.Object3D {
             color: DEFAULT_BODY_COLORS[this.body.classification ?? ''] ?? 0xcccccc,
           });
         }
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        const receiveShadow = this.shadowEnabled;
-        const su = this.shadowUniforms;
-        for (const mat of mats) {
-          // Only art models strip logarithmic depth for the tight model pass.
-          // Also inject eclipse shadow uniforms when shadow receiving is enabled.
-          mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
-            if (!dskSurface) {
-              shader.vertexShader = shader.vertexShader
-                .replace('#include <logdepthbuf_pars_vertex>', '')
-                .replace('#include <logdepthbuf_vertex>', '');
-              shader.fragmentShader = shader.fragmentShader
-                .replace('#include <logdepthbuf_pars_fragment>', '')
-                .replace('#include <logdepthbuf_fragment>', '');
-            }
-            if (receiveShadow) injectShadowIntoShader(shader, su);
-          };
-          mat.customProgramCacheKey = () => `${dskSurface ? 'dsk_logdepth' : 'model_nologdepth'}${receiveShadow ? '_shadow_v1' : ''}`;
-        }
       }
     });
+    this.applyModelShaders(object);
     object.layers.set(hasArtModel ? 1 : 0);
 
     // Replace placeholder sphere with loaded model
     this.mesh.visible = false;
+    if (this.dskProxy) this.dskProxy.visible = false;
     this.modelContainer = object;
     this.add(object);
 
+  }
+
+  /**
+   * Model material shaders: art models leave logarithmic depth for the tight
+   * model pass; every model receives eclipse shadows, and, in or near a body's
+   * atmosphere, that body's incident Sun extinction and sky light (#209).
+   * Re-run when the atmosphere changes; `needsUpdate` recompiles.
+   */
+  private applyModelShaders(object: THREE.Object3D, recompile = false): void {
+    const receiveShadow = this.shadowEnabled;
+    const su = this.shadowUniforms;
+    const atm = receiveShadow ? this.modelAtmosphere : null;
+    object.traverse((child) => {
+      if (!isMesh(child)) return;
+      const dskSurface = child.userData.dskSurface === true;
+      const logDepth = dskSurface || child.userData.dskProxy === true;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) {
+        const dskBaseMap = dskSurface && mat instanceof THREE.MeshStandardMaterial && mat.map && this.dskBaseMap;
+        const cube = dskSurface && this.basemapProvider ? this.dskTiles : null;
+        const solar = dskSurface ? this.dskSolarShadow : null;
+        cube?.unbindCoarseMaterial(mat);
+        mat.onBeforeCompile = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }) => {
+          if (dskBaseMap) injectDskBaseMap(shader, dskBaseMap.opacity, dskBaseMap.nearest);
+          cube?.applyDisplay(shader);
+          solar?.inject(shader, DSK_KM_TO_METERS, this.staticDskCasters ? 0 : null);
+          if (!logDepth) {
+            shader.vertexShader = shader.vertexShader
+              .replace('#include <logdepthbuf_pars_vertex>', '')
+              .replace('#include <logdepthbuf_vertex>', '');
+            shader.fragmentShader = shader.fragmentShader
+              .replace('#include <logdepthbuf_pars_fragment>', '')
+              .replace('#include <logdepthbuf_fragment>', '');
+          }
+          if (receiveShadow) injectShadowIntoShader(shader, su);
+          // After the shadow injection: it owns uTerrainSunVisibility.
+          if (atm) injectAtmosphericLightingIntoShader(shader, atm as unknown as Record<string, { value: unknown }>, true);
+        };
+        mat.customProgramCacheKey = () => `${logDepth ? 'dsk_logdepth' : 'model_nologdepth'}${dskBaseMap ? '_basemap' : ''}${receiveShadow ? '_shadow_v1' : ''}${atm ? '_atm_v1' : ''}${solar ? (solar.globalOnly ? '_irregular_global_sun' : '_irregular_sun') : ''}${cube ? '_baked_display' : ''}${cube?.config.photometry ? '_photometry' : ''}`;
+        cube?.bindCoarseMaterial(mat);
+        if (recompile) mat.needsUpdate = true;
+      }
+    });
+  }
+
+  private modelAtmosphere: AerialPerspectiveUniforms | null = null;
+  get modelAtmosphereUniforms(): AerialPerspectiveUniforms | null { return this.modelAtmosphere; }
+
+  /**
+   * Light this body's model with the atmosphere on its solar path, or none.
+   * Cheap when unchanged; call every frame.
+   */
+  setModelAtmosphere(uniforms: AerialPerspectiveUniforms | null): void {
+    if (uniforms === this.modelAtmosphere) return;
+    this.modelAtmosphere = uniforms;
+    if (this.modelContainer) this.applyModelShaders(this.modelContainer, true);
+    if (this.dskProxy) this.applyModelShaders(this.dskProxy, true);
   }
 
   /**
@@ -749,11 +1298,12 @@ export class BodyMesh extends THREE.Object3D {
     // Bind to mat so prototype methods (e.g. default customProgramCacheKey which reads
     // this.onBeforeCompile) don't fail when called without a receiver.
     const prevOBC = mat.onBeforeCompile?.bind(mat);
+    const prevKey = mat.customProgramCacheKey();
     mat.onBeforeCompile = (shader, renderer) => {
       prevOBC?.(shader, renderer);
       injectShadowIntoShader(shader, su);
     };
-    mat.customProgramCacheKey = () => this.lunarGlobeLighting ? '_lunar_globe_shadow_v1' : '_shadow_v1';
+    mat.customProgramCacheKey = () => prevKey + '_shadow_v1';
     mat.needsUpdate = true;
 
     // Also enable on terrain tiles if already initialized
@@ -791,7 +1341,7 @@ export class BodyMesh extends THREE.Object3D {
     };
     // Bump cache key so the program is recompiled with both injections combined.
     const prevKey = (mat.customProgramCacheKey ?? (() => ''))();
-    mat.customProgramCacheKey = () => prevKey + '_ap_v4';
+    mat.customProgramCacheKey = () => prevKey + '_ap_v4' + aerialPerspectiveCacheKey(uniforms as unknown as Record<string, { value: unknown }>);
     mat.needsUpdate = true;
 
     // Forward to terrain tiles if already initialized (or queued for future tiles).
@@ -810,14 +1360,14 @@ export class BodyMesh extends THREE.Object3D {
    * No-op for stars and emissive bodies.
    */
   enableRingShadowReceiving(texture: THREE.Texture, innerRadius: number, outerRadius: number): void {
-    if (this.ringShadowEnabled) return;
     if (this.body.classification === 'star' || this.body.geometryData?.emissive === true) return;
-    this.ringShadowEnabled = true;
-
     const u = this.ringShadowUniforms;
     u.uRingMap.value = texture;
     u.uRingInnerRadius.value = innerRadius;
     u.uRingOuterRadius.value = outerRadius;
+    // A later call (the loaded texture replacing RING_TEXTURE_PENDING) keeps the ring program variant.
+    if (this.ringShadowEnabled) return;
+    this.ringShadowEnabled = true;
 
     const mat = this.mesh.material as THREE.Material & {
       onBeforeCompile?: (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> }, renderer: unknown) => void;
@@ -882,7 +1432,7 @@ export class BodyMesh extends THREE.Object3D {
       if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
     };
     const suffix = (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_child';
-    mat.customProgramCacheKey = () => suffix;
+    mat.customProgramCacheKey = () => suffix + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
   }
 
   /** Update ring-on-body frame in world space (per-frame). */
@@ -993,6 +1543,9 @@ export class BodyMesh extends THREE.Object3D {
     try {
       const q = this.body.rotationAt(et);
       const rotation = this.body.rotation;
+      if (!q && this.body.geometryData?.requireAttitude === true) {
+        throw new Error('No rotation model is available for this geometry');
+      }
       if (q && rotation) {
         const target = this.modelContainer ?? this.mesh;
         // Compose the body→world orientation in core so position (Universe)
@@ -1015,12 +1568,18 @@ export class BodyMesh extends THREE.Object3D {
       this._rotationFailed = false;
       if (!this.attitudeAvailable && this.axesHelper) this.axesHelper.visible = this.axesVisible;
       this.attitudeAvailable = true;
+      this.attitudeUnavailableReason = null;
     } catch (err) {
-      if (err instanceof StateUnavailableError) {
-        // Known absence, with its reason on the model: no warning, no held attitude.
+      const reason = err instanceof StateUnavailableError ? err.availability.reason : 'error';
+      const expected = err instanceof StateUnavailableError && reason !== 'error';
+      if (err instanceof StateUnavailableError || this.body.geometryData?.requireAttitude === true) {
+        // Keep the position marker while the model's attitude is unavailable.
         this.attitudeAvailable = false;
+        this.attitudeUnavailableReason =
+          reason === 'gap' || reason === 'before-coverage' || reason === 'after-coverage' ? 'coverage'
+            : reason === 'pending' ? 'pending' : expected ? 'unavailable' : 'error';
         if (this.axesHelper) this.axesHelper.visible = false;
-        return;
+        if (expected) return;
       }
       // Explicit lunar orientation cannot use a stale or identity attitude.
       if (this.body.rotation?.bodyFixedFrame?.startsWith('MOON_')) this.visible = false;
@@ -1031,7 +1590,11 @@ export class BodyMesh extends THREE.Object3D {
     }
   }
 
+  /** A `Point` body has a position and no physical extent: only its glyph marks it. */
+  get isPoint(): boolean { return this.body.geometryType === 'Point'; }
+
   private getDisplayRadius(): number {
+    if (this.isPoint) return 0;
     if (this.body.radii) {
       return Math.max(this.body.radii[0], this.body.radii[1], this.body.radii[2]);
     }
@@ -1203,7 +1766,11 @@ export class BodyMesh extends THREE.Object3D {
   // Kept here as well, so a choice made before the terrain exists (it is created lazily) applies when it does.
   private solarShadowMode: 'off' | SolarShadowQuality | null = null;
   /** The viewer's terrain-shadow choice: `null` follows the catalog; `off`, or a quality that also turns it on. */
-  setSolarShadowMode(mode: 'off' | SolarShadowQuality | null): void { this.solarShadowMode = mode; this.terrainManager?.applySolarShadowMode(mode); }
+  setSolarShadowMode(mode: 'off' | SolarShadowQuality | null): void {
+    this.solarShadowMode = mode;
+    this.terrainManager?.applySolarShadowMode(mode);
+    if (mode === 'off') this.dskSolarShadow?.release();
+  }
   /** Whether this body's terrain has heights a shadow can be built from, and the effective mode. */
   get solarShadowSupport(): { supported: boolean; mode: 'off' | SolarShadowQuality; bakedOnly: boolean } | null {
     const t = this.terrainManager;
@@ -1211,14 +1778,26 @@ export class BodyMesh extends THREE.Object3D {
       supported: t.supportsSolarShadow,
       mode: t.solarShadowMode,
       bakedOnly: this.visible && this.terrainVisible && t.surfaceStatus.tiles.drawn > 0 && t.surfaceIllumination === 'baked',
+    } : this.dskSolarShadow ? {
+      supported: true,
+      mode: this.solarShadowMode ?? 'medium',
+      bakedOnly: this.imageryLightingMode === 'original'
+        && this.dskTileConfig?.imagery.some(layer => layer.id === this.surfaceBasemaps?.selected && layer.illumination === 'baked') === true,
     } : null;
   }
-  setSolarShadowDebug(mode: SolarShadowDebugMode): void { this.terrainManager?.setSolarShadowDebug(mode); }
-  get hasAcquiredImagery(): boolean { return this.terrainManager?.hasAcquiredImagery ?? false; }
+  get irregularShadowReady(): boolean | null { return this.dskSolarShadow?.ready ?? null; }
+  setSolarShadowDebug(mode: SolarShadowDebugMode): void {
+    this.terrainManager?.setSolarShadowDebug(mode);
+    this.dskSolarShadow?.setDebug(mode);
+  }
+  get hasAcquiredImagery(): boolean {
+    return this.terrainManager?.hasAcquiredImagery ?? this.dskTileConfig?.imagery.some(layer => layer.illumination === 'baked') ?? false;
+  }
 
   setImageryLightingMode(mode: ImageryLightingMode): void {
     this.imageryLightingMode = mode;
     this.terrainManager?.setImageryLightingMode(mode);
+    this.updateDskImagery();
   }
 
   setSurfaceLightingMode(mode: LightingMode): void {
@@ -1230,6 +1809,7 @@ export class BodyMesh extends THREE.Object3D {
       globe.surfaceAsIs.value = mode === 'flood' ? 1 : 0;
     }
     this.terrainManager?.setLightingMode(mode);
+    this.updateDskImagery();
   }
 
   get surfaceAppearance(): SurfaceAppearanceSettings | null { return this.terrainManager?.surfaceAppearance ?? null; }
@@ -1436,21 +2016,7 @@ export class BodyMesh extends THREE.Object3D {
       throw new Error(`Terrain frame ${config.frame} does not match ${this.body.name} attitude ${frame}`);
     }
     this.terrainManager = new TerrainManager({ ...config, frame: config.frame ?? ((frame?.startsWith('MOON_') || frame === 'IAU_MOON') ? frame : undefined), bodyId: this.body.name }, bodyRadii, renderer);
-    this.terrainManager.setLightingMode(this.lightingMode);
-    this.terrainManager.setImageryLightingMode(this.imageryLightingMode);
-    this.terrainManager.applySolarShadowMode(this.solarShadowMode);
-    this.terrainManager.tiles.addEventListener('load-model', () => this.graticule?.invalidateSurface());
-    this.terrainManager.tiles.addEventListener('dispose-model', () => this.graticule?.invalidateSurface());
-    if (this.graticule) {
-      const coordinates = this.surfaceCoordinates;
-      if (coordinates) this.graticule.setCoordinates(coordinates);
-      this.terrainManager.enableGraticule(this.graticule.uniforms, this.graticule.bodyFromWorld);
-    }
-
-    if (this.shadowEnabled) this.terrainManager.enableShadowReceiving(this.shadowUniforms);
-    this.add(this.terrainManager.group);
-    // Terrain starts hidden; updateTerrain will show it based on camera distance
-    this.terrainManager.group.visible = false;
+    this.attachTerrainManager(this.terrainManager);
 
     // Downgrade the static sphere — it's now just a distant fallback.
     // Remove displacement map (invisible at distance, causes z-fighting with terrain).
@@ -1466,6 +2032,25 @@ export class BodyMesh extends THREE.Object3D {
     const oldGeo = this.mesh.geometry;
     this.mesh.geometry = new THREE.SphereGeometry(this.displayRadius, 64, 48);
     oldGeo.dispose();
+  }
+
+  private attachTerrainManager(manager: TerrainManager): void {
+    manager.setLightingMode(this.lightingMode);
+    manager.setImageryLightingMode(this.imageryLightingMode);
+    manager.applySolarShadowMode(this.solarShadowMode);
+    manager.tiles.addEventListener('load-model', () => this.graticule?.invalidateSurface());
+    manager.tiles.addEventListener('dispose-model', () => this.graticule?.invalidateSurface());
+    if (this.graticule) {
+      const coordinates = this.surfaceCoordinates;
+      if (coordinates) this.graticule.setCoordinates(coordinates);
+      manager.enableGraticule(this.graticule.uniforms, this.graticule.bodyFromWorld);
+    }
+
+    if (this.aerialPerspectiveUniforms) manager.enableAerialPerspective(this.aerialPerspectiveUniforms);
+    if (this.shadowEnabled) manager.enableShadowReceiving(this.shadowUniforms);
+    this.add(manager.group);
+    // Terrain starts hidden; updateTerrain will show it based on camera distance
+    manager.group.visible = false;
   }
 
   /**
@@ -1484,6 +2069,12 @@ export class BodyMesh extends THREE.Object3D {
   updateTerrain(camera: THREE.Camera, renderer: THREE.WebGLRenderer, screenPixels: number, labelObstacles: readonly ScreenRect[] | null = []): void {
     const tm = this.terrainManager;
     if (!tm) return;
+
+    if (this.runtimeGlobe && (!this.visible || !this.attitudeAvailable || !tm.hasVisibleImageryLayers)) {
+      this.showStaticSurface();
+      this._surfaceState = 'static';
+      return;
+    }
 
     if (tm.hasStreamFailed()) {
       if (this._surfaceState !== 'fallback') {
@@ -1570,21 +2161,153 @@ export class BodyMesh extends THREE.Object3D {
   // Imagery layers (#123) — see TerrainManager for the semantics
   // ---------------------------------------------------------------------------
 
+  private get runtimeGlobeRadii(): [number, number, number] | undefined {
+    const { radii, geometryType, geometryData, classification, rotation } = this.body;
+    if (this.disposed || geometryType !== 'Globe' || !rotation?.bodyFixedFrame || !radii || classification === 'star'
+      || classification === 'asteroid' || classification === 'comet' || geometryData?.emissive
+      || geometryData?.surfaceTiles || !radii.every(r => Number.isFinite(r) && r > 0)) return;
+    // A spherical Globe displaces along its radial normals. Triaxial Globe
+    // scaling instead transforms displaced positions along each mesh axis.
+    if (geometryData?.displacementMap && !radii.every(radius => radius === radii[0])) return;
+    return [radii[0], radii[1], radii[2]];
+  }
+
+  get canAddRuntimeImagery(): boolean {
+    return this.terrainManager?.runtimeImagerySupported ?? (!!this.imageryRenderer && !!this.runtimeGlobeRadii);
+  }
+
+  /** Discovery exposes the reference frame without creating a streaming surface. */
+  get runtimeImageryTarget() {
+    if (!this.canAddRuntimeImagery) return undefined;
+    const frame = this.bodyFixedFrame;
+    return {
+      frame,
+      naifId: this.body.naifId,
+      layers: () => this.imageryLayers,
+      add: async (...args: Parameters<TerrainManager['addRuntimeImagery']>) => {
+        if (this.disposed || this.bodyFixedFrame !== frame) throw new Error('The imagery surface changed during setup');
+        if (!this.terrainManager) {
+          const radii = this.runtimeGlobeRadii;
+          const renderer = this.imageryRenderer;
+          if (!radii || !renderer) throw new Error('This globe has no supported reference surface');
+          const geometry = this.body.geometryData;
+          const height = typeof geometry?.displacementScale === 'number' ? geometry.displacementScale : 10;
+          const bias = typeof geometry?.displacementBias === 'number' ? geometry.displacementBias : 0;
+          const relief = geometry?.displacementMap && this.mesh.geometry instanceof THREE.SphereGeometry ? {
+            minHeight: Math.min(bias, bias + height) * 1000,
+            maxHeight: Math.max(bias, bias + height) * 1000,
+            segments: [this.mesh.geometry.parameters.widthSegments, this.mesh.geometry.parameters.heightSegments] as const,
+          } : undefined;
+          this.terrainManager = new TerrainManager({
+            type: 'imagery', frame, bodyId: this.body.name, maxCacheBytes: 64 * 1024 * 1024,
+          }, radii, renderer, {
+            material: this.mesh.material as THREE.MeshStandardMaterial, radii, relief,
+          });
+          this.runtimeGlobe = true;
+          this.attachTerrainManager(this.terrainManager);
+        }
+        const manager = this.terrainManager;
+        try {
+          const layer = await manager.addRuntimeImagery(args[0], args[1], args[2],
+            this.runtimeGlobe ? `runtime-${++this.nextGlobeImageryId}` : undefined);
+          this.imagerySettingsRevision++;
+          return layer;
+        } finally {
+          this.releaseRuntimeGlobeIfEmpty();
+        }
+      },
+      remove: (id: string) => {
+        const changed = this.terrainManager?.removeRuntimeImagery(id) ?? false;
+        if (changed) this.imagerySettingsRevision++;
+        this.releaseRuntimeGlobeIfEmpty();
+        return changed;
+      },
+    };
+  }
+
+  private releaseRuntimeGlobeIfEmpty(): void {
+    const manager = this.terrainManager;
+    if (!this.runtimeGlobe || !manager || manager.hasImageryLayers) return;
+    this.showStaticSurface();
+    this.remove(manager.group);
+    manager.dispose();
+    this.terrainManager = null;
+    this.runtimeGlobe = false;
+    this._surfaceState = 'static';
+    this.graticule?.invalidateSurface();
+  }
+
+  get activeImageryLayerLimit(): number | null {
+    return this.terrainManager?.activeImageryLayerLimit ?? null;
+  }
+
   /** This body's streamed imagery stack, bottom → top; empty without one. */
   get imageryLayers(): ImageryLayerInfo[] {
-    return this.terrainManager?.imageryLayers ?? [];
+    if (this.terrainManager) return this.terrainManager.imageryLayers;
+    const layers: ImageryLayerInfo[] = this.dskBaseMap ? [this.dskBaseMap.info] : [];
+    for (const details of this.dskTileConfig?.imagery ?? []) {
+      const layer = this.dskImagery.get(details.id);
+      if (!layer || layer === this.dskBaseMap) continue;
+      const status = this.dskTiles?.info(details.id);
+      const info: ImageryLayerInfo = { ...layer.info, ...status, id: details.id,
+        opacity: layer.info.opacity, visible: layer.info.visible, interpolation: layer.info.interpolation,
+        name: details.name, attribution: details.attribution, maxLevel: details.maxLevel,
+        resolutionMeters: details.resolutionMeters, illumination: details.illumination };
+      const index = layers.findIndex(row => row.id === details.id);
+      if (index >= 0) layers[index] = info;
+      else layers.unshift(info);
+    }
+    return layers;
+  }
+
+  /** The configured WMTS URL for the local inspector. */
+  getImageryLayerServiceUrl(id: string): string | null {
+    return this.terrainManager?.getImageryLayerServiceUrl(id) ?? null;
   }
 
   setImageryLayerVisible(id: string, visible: boolean): boolean {
-    const changed = this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
+    if (this.surfaceBasemaps?.choices.some(choice => choice.id === id)) {
+      if (visible) return this.setSurfaceBasemap(id);
+      return this.surfaceBasemaps.selected === id && this.setSurfaceBasemap(null);
+    }
+    const layer = this.dskImagery.get(id);
+    const changed = layer?.setVisible(visible) ?? this.terrainManager?.setImageryLayerVisible(id, visible) ?? false;
+    if (layer && changed) this.updateDskImagery();
+    if (changed) this.imagerySettingsRevision++;
+    return changed;
+  }
+
+  setImageryLayerInterpolation(id: string, interpolation: ImageryInterpolation): boolean {
+    const layer = this.dskImagery.get(id);
+    const changed = layer?.setInterpolation(interpolation) ?? this.terrainManager?.setImageryLayerInterpolation(id, interpolation) ?? false;
+    if (layer && changed) {
+      for (const [shared, state] of this.dskImagery) if (state === layer) this.dskTiles?.setLayerInterpolation(shared, interpolation);
+    }
     if (changed) this.imagerySettingsRevision++;
     return changed;
   }
 
   setImageryLayerOpacity(id: string, opacity: number): boolean {
-    const changed = this.terrainManager?.setImageryLayerOpacity(id, opacity) ?? false;
+    if (this.surfaceBasemaps?.choices.some(choice => choice.id === id)) return false;
+    const layer = this.dskImagery.get(id);
+    const changed = layer?.setOpacity(opacity) ?? this.terrainManager?.setImageryLayerOpacity(id, opacity) ?? false;
+    if (layer && changed) this.updateDskImagery();
     if (changed) this.imagerySettingsRevision++;
     return changed;
+  }
+
+  get surfaceBasemaps(): Readonly<SurfaceBasemapSelection> | null {
+    return this.basemapProvider?.selection ?? null;
+  }
+
+  setSurfaceBasemap(id: string | null): boolean {
+    const provider = this.basemapProvider;
+    if (!provider || (id !== null && !provider.selection.choices.some(choice => choice.id === id))) return false;
+    if (id === provider.selection.selected) return true;
+    provider.select(id);
+    provider.selection = { ...provider.selection, selected: id };
+    this.imagerySettingsRevision++;
+    return true;
   }
 
   moveImageryLayer(id: string, toIndex: number): boolean {
@@ -1638,33 +2361,34 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /** One coordinate/visible-surface resolver shared by imagery highlighting and navigation. */
-  private imageryProjection(latitudeConvention: ImageryLatitudeConvention) {
-    const datum = this.terrainDatum;
-    if (!datum) return null;
-    // Cube imagery is registered to body-centred directions; other imagery
-    // uses geodetic latitude. Never reinterpret a cube footprint as geodetic.
+  private imageryProjection(latitudeConvention: ImageryLatitudeConvention, drape = true) {
+    const shape = this.terrainDatum?.referenceShape;
+    const radii = shape?.kind === 'sphere' ? [shape.radiusKm, shape.radiusKm, shape.radiusKm]
+      : shape?.radiiKm ?? this.runtimeGlobeRadii;
+    if (!radii) return null;
     const planetocentric = latitudeConvention === 'planetocentric';
-    const shape = datum.referenceShape;
-    const radii = shape.kind === 'sphere' ? [shape.radiusKm, shape.radiusKm, shape.radiusKm] : shape.radiiKm;
-    const reachKm = Math.max(...radii) * 2;
+    // Radii are Z-up in the body's fixed frame and the globe mesh is Y-up.
+    const [a, b, c] = radii;
     const at = (latDeg: number, lonDeg: number) => {
-      if (!planetocentric) {
-        const p = geodeticToBodyFixed({ latDeg, lonDeg }, datum);
-        return new THREE.Vector3(p.xKm, p.zKm, -p.yKm);
-      }
       const lat = latDeg * Math.PI / 180, lon = lonDeg * Math.PI / 180;
       const d = new THREE.Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon));
-      const radius = 1 / Math.hypot(d.x / radii[0], d.y / radii[2], d.z / radii[1]);
-      return d.multiplyScalar(radius);
+      if (planetocentric) return d.divideScalar(Math.hypot(d.x / a, d.y / c, d.z / b));
+      // The geodetic direction is the surface normal, including on triaxial globes.
+      const normalLength = Math.hypot(a * d.x, c * d.y, b * d.z);
+      return d.set(a * a * d.x, c * c * d.y, b * b * d.z).divideScalar(normalLength);
     };
-    const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
+    const normal = (point: THREE.Vector3) => planetocentric ? point.clone().normalize()
+      : new THREE.Vector3(point.x / a ** 2, point.y / c ** 2, point.z / b ** 2).normalize();
+    const terrain = this.terrainTileGroup;
+    // Static globe displacement is a shader effect. Preview against the reference
+    // figure, without claiming to know the height shown by the displacement map.
+    if (!drape || !terrain?.visible) return { at, project: (point: THREE.Vector3) => point, normal, revision: '' };
+    const reachKm = Math.max(...radii) * 2;
+    const frame = terrain.matrixWorld, inverse = new THREE.Matrix4();
     const caster = new THREE.Raycaster(), meshes: THREE.Object3D[] = [];
     caster.firstHitOnly = true;
     const origin = new THREE.Vector3(), direction = new THREE.Vector3();
-    if (this.terrainTileGroup) frame.copy(this.terrainTileGroup.matrixWorld);
-    else frame.copy(this.mesh.matrixWorld).scale(new THREE.Vector3(...this.ellipsoidRatios.map(r => 1 / r)));
-    inverse.copy(frame).invert();
-    this.terrainTileGroup?.traverse(o => {
+    terrain.traverse(o => {
       if (!isMesh(o) || o.name.startsWith('cube-imagery-block')) return;
       // #272 hides the original when clipped imagery blocks draw its same
       // surface. Reuse the shared picking contract for that original only.
@@ -1673,22 +2397,20 @@ export class BodyMesh extends THREE.Object3D {
       }
       meshes.push(o);
     });
-    const normal = (point: THREE.Vector3) => planetocentric ? point.clone().normalize()
-      : new THREE.Vector3(point.x / radii[0] ** 2, point.y / radii[2] ** 2, point.z / radii[1] ** 2).normalize();
     const project = (point: THREE.Vector3) => {
       direction.copy(normal(point));
       origin.copy(point).addScaledVector(direction, reachKm).applyMatrix4(frame);
       direction.negate().transformDirection(frame);
       caster.set(origin, direction);
       const hit = caster.intersectObjects(meshes, false)[0];
-      return hit ? hit.point.clone().applyMatrix4(inverse) : point.clone();
+      return hit ? hit.point.clone().applyMatrix4(inverse.copy(frame).invert()) : point;
     };
     // Body/camera motion changes world matrices but not a footprint's local
     // drape. Only selected geometry, draw ranges and tile-local transforms do.
     const revision = meshes.map(mesh => {
       const m = mesh as THREE.Mesh;
       const transforms: string[] = [];
-      for (let parent: THREE.Object3D | null = m; parent && parent !== this.terrainTileGroup; parent = parent.parent) {
+      for (let parent: THREE.Object3D | null = m; parent && parent !== terrain; parent = parent.parent) {
         transforms.push(parent.uuid, parent.matrix.elements.join(','));
       }
       const position = m.geometry.getAttribute('position');
@@ -1701,9 +2423,11 @@ export class BodyMesh extends THREE.Object3D {
 
   /** Overhead imagery view in unscaled mesh-frame km, centred on the same surface as its outline. */
   imageryRegionView(bounds: readonly [number, number, number, number], aspect: number, fovDeg: number, latitudeConvention: ImageryLatitudeConvention = 'geodetic') {
+    const coverage = classifyImageryCoverage(bounds);
+    if (!coverage?.localized) return null;
     const projection = this.imageryProjection(latitudeConvention);
     if (!projection) return null;
-    const [w, s, e0, n] = bounds, e = e0 < w ? e0 + 360 : e0;
+    const [w, s, , n] = bounds, e = coverage.eastUnwrapped;
     const lat = (s + n) / 2, lon = (w + e) / 2, rad = Math.PI / 180;
     const reference = projection.at(lat, lon), normal = projection.normal(reference);
     const target = projection.project(reference);
@@ -1714,14 +2438,13 @@ export class BodyMesh extends THREE.Object3D {
     return { position: target.clone().addScaledVector(normal, rangeKm), target, up };
   }
 
-  /**
-   * Outline an imagery lat/lon box `[west, south, east, north]` (degrees) on
-   * the surface, with a dot at its centre that stays visible from afar; null
-   * clears it. Drawn over the surface so terrain never hides it, and faint
-   * where it lies past the horizon, so a region on the far side still reads
-   * as there but behind.
-   */
+  private imageryFootprintKey: string | null = null;
+
+  /** Outline advertised coverage on the reference figure or the terrain in view. */
   showImageryFootprint(bounds: readonly [number, number, number, number] | null, latitudeConvention: ImageryLatitudeConvention = 'geodetic'): void {
+    const key = bounds ? JSON.stringify([bounds, latitudeConvention]) : null;
+    if (key === this.imageryFootprintKey) return;
+    this.imageryFootprintKey = null;
     if (this.imageryFootprint) {
       this.remove(this.imageryFootprint);
       this.imageryFootprint.traverse((o) => {
@@ -1732,18 +2455,22 @@ export class BodyMesh extends THREE.Object3D {
       });
       this.imageryFootprint = null;
     }
-    const datum = this.terrainDatum;
-    if (!bounds || !datum) return;
-    const [w, s, e0, n] = bounds;
-    const e = e0 < w ? e0 + 360 : e0;
-    const projection = this.imageryProjection(latitudeConvention)!;
-    const at = projection.at;
-    const steps = 32;
-    const pts: THREE.Vector3[] = [];
-    for (let i = 0; i < steps; i++) pts.push(at(s, w + (e - w) * i / steps));
-    for (let i = 0; i < steps; i++) pts.push(at(s + (n - s) * i / steps, e));
-    for (let i = 0; i < steps; i++) pts.push(at(n, e - (e - w) * i / steps));
-    for (let i = 0; i < steps; i++) pts.push(at(n - (n - s) * i / steps, w));
+    const coverage = classifyImageryCoverage(bounds);
+    if (!bounds || !coverage || coverage.nearGlobal) return;
+    const projection = this.imageryProjection(latitudeConvention, false);
+    if (!projection) return;
+    const [w, s, , n] = bounds;
+    const { eastUnwrapped: e, fullLongitude, localized, southPole, northPole } = coverage;
+    const { at } = projection;
+    const parallels = (latitude: number, from: number, to: number) => {
+      const steps = Math.max(32, Math.ceil(Math.abs(to - from) / 2));
+      return Array.from({ length: steps }, (_, i) => at(latitude, from + (to - from) * i / steps));
+    };
+    const meridians = (longitude: number, from: number, to: number) =>
+      Array.from({ length: 32 }, (_, i) => at(from + (to - from) * i / 32, longitude));
+    const paths = fullLongitude
+      ? [...(southPole ? [] : [parallels(s, w, w + 360)]), ...(northPole ? [] : [parallels(n, w, w + 360)])]
+      : [[...parallels(s, w, e), ...meridians(e, s, n), ...parallels(n, e, w), ...meridians(w, n, s)]];
     const color = new THREE.Color(0xffcc33);
     const style = { vertexColors: true, depthTest: false, depthWrite: false, transparent: true };
     const withAlpha = (points: THREE.Vector3[]) => {
@@ -1752,72 +2479,94 @@ export class BodyMesh extends THREE.Object3D {
       for (let i = 0; i < points.length; i++) color.toArray(rgba, i * 4);
       return g.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
     };
-    const outline = new THREE.LineLoop(withAlpha(pts), new THREE.LineBasicMaterial(style));
-    const dot = new THREE.Points(
-      withAlpha([at((s + n) / 2, (w + e) / 2)]),
-      new THREE.PointsMaterial({ ...style, size: 7, sizeAttenuation: false }),
-    );
+    const outlines = paths.map(points => {
+      const line = new THREE.LineLoop(withAlpha(points), new THREE.LineBasicMaterial(style));
+      line.geometry.setDrawRange(0, points.length);
+      return line;
+    });
+    const marker = localized ? at((s + n) / 2, (w + e) / 2) : null;
+    const dot = marker ? new THREE.Points(
+      withAlpha([marker]), new THREE.PointsMaterial({ ...style, size: 7, sizeAttenuation: false }),
+    ) : null;
     const group = new THREE.Group();
     const centre = new THREE.Vector3(), v = new THREE.Vector3(), toCamera = new THREE.Vector3();
-    const reference = [pts, [at((s + n) / 2, (w + e) / 2)]];
-    const frame = new THREE.Matrix4();
-    let updatedAt = -Infinity;
-    let drapedRevision: string | null = null;
-    let pending: { projection: NonNullable<ReturnType<BodyMesh['imageryProjection']>>; next: number; positions: Float32Array } | null = null;
-    // Keep the center responsive; finish the detailed outline in small batches
-    // instead of doing 128 triangle casts in one animation frame.
-    outline.visible = false;
-    const refresh = () => {
-      if (performance.now() - updatedAt >= 250) {
-        updatedAt = performance.now();
-        const current = this.imageryProjection(latitudeConvention)!;
-        if (current.revision !== drapedRevision) {
-          drapedRevision = current.revision;
-          const center = current.project(reference[1][0]);
-          const position = dot.geometry.getAttribute('position') as THREE.BufferAttribute;
-          position.setXYZ(0, center.x, center.y, center.z);
-          position.needsUpdate = true;
-          pending = { projection: current, next: 0, positions: new Float32Array(pts.length * 3) };
-        }
-      }
-      const deadline = performance.now() + 2;
-      while (pending && performance.now() < deadline) {
-        const point = pending.projection.project(pts[pending.next]);
-        point.toArray(pending.positions, pending.next * 3);
-        pending.next++;
-        if (pending.next === pts.length) {
-          // Publish the whole outline together; never show partly updated edges.
-          const position = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
-          position.array.set(pending.positions);
-          position.needsUpdate = true;
-          outline.visible = true;
-          pending = null;
-        }
+    const points = paths.flat();
+    if (marker) points.push(marker);
+    const referencePositions = new Float32Array(points.length * 3);
+    points.forEach((point, i) => point.toArray(referencePositions, i * 3));
+    const drawables = dot ? [...outlines, dot] : outlines;
+    const setPositions = (positions: Float32Array) => {
+      let offset = 0;
+      for (const outline of drawables) {
+        const position = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
+        position.array.set(positions.subarray(offset, offset + position.array.length));
+        offset += position.array.length;
+        position.needsUpdate = true;
       }
     };
-    for (const o of [outline, dot]) {
+    const frame = new THREE.Matrix4();
+    // Draw on the ellipsoid first, then refine on subsequent frames.
+    let firstFrame = true;
+    let updatedAt = -Infinity;
+    let drapedRevision: string | null = null;
+    let drapedTerrain: THREE.Object3D | null = null;
+    let pending: { projection: NonNullable<ReturnType<BodyMesh['imageryProjection']>>; next: number; positions: Float32Array } | null = null;
+    const refresh = (terrain: THREE.Object3D | null) => {
+      if (terrain !== drapedTerrain) {
+        if (drapedTerrain) setPositions(referencePositions);
+        drapedTerrain = terrain;
+        drapedRevision = null;
+        updatedAt = -Infinity;
+        pending = null;
+      }
+      if (!terrain) return;
+      if (performance.now() - updatedAt >= 250) {
+        updatedAt = performance.now();
+        const current = this.imageryProjection(latitudeConvention);
+        if (current && current.revision !== drapedRevision) {
+          drapedRevision = current.revision;
+          pending = { projection: current, next: 0, positions: new Float32Array(points.length * 3) };
+        }
+      }
+      // Retain the last complete drape while projecting new samples in small batches.
+      const deadline = performance.now() + 2;
+      while (pending && pending.next < points.length && performance.now() < deadline) {
+        pending.projection.project(points[pending.next]).toArray(pending.positions, pending.next * 3);
+        pending.next++;
+      }
+      if (pending?.next === points.length) {
+        setPositions(pending.positions);
+        pending = null;
+      }
+    };
+    for (const o of drawables) {
       o.renderOrder = 999;
       o.frustumCulled = false;
       o.onBeforeRender = (_r, _s, camera) => {
-        // Use the unflattened terrain frame: the positions already include
-        // the physical ellipsoid shape and the displayed terrain relief.
-        if (this.terrainTileGroup) frame.copy(this.terrainTileGroup.matrixWorld);
+        const group = this.terrainTileGroup;
+        const terrain = group?.visible ? group : null;
+        if (o === (dot ?? outlines[0])) {
+          if (!firstFrame) refresh(terrain);
+          firstFrame = false;
+        }
+        // Vertices use the ellipsoid plus any completed terrain drape.
+        if (terrain) frame.copy(terrain.matrixWorld);
         else frame.copy(this.mesh.matrixWorld).scale(new THREE.Vector3(...this.ellipsoidRatios.map(r => 1 / r)));
         o.matrixWorld.copy(frame);
-        if (o === dot) refresh();
         centre.setFromMatrixPosition(o.matrixWorld);
         const position = o.geometry.getAttribute('position');
         const rgba = o.geometry.getAttribute('color') as THREE.BufferAttribute;
         for (let i = 0; i < position.count; i++) {
           v.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld);
           toCamera.subVectors(camera.position, v);
-          // ponytail: sphere horizon (normal ≈ radial); flattening and relief shift it slightly.
-          rgba.setW(i, toCamera.dot(v.sub(centre)) > 0 ? 1 : 0.25);
+          // Retain a faint far-side cue only for products with a localized footprint.
+          rgba.setW(i, toCamera.dot(v.sub(centre)) > 0 ? 1 : 0);
         }
         rgba.needsUpdate = true;
       };
       group.add(o);
     }
+    this.imageryFootprintKey = key;
     this.imageryFootprint = group;
     this.add(group);
   }
@@ -2265,6 +3014,14 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.dskRequest?.abort();
+    this.dskBaseMap?.release();
+    this.dskTiles?.dispose();
+    this.dskSolarShadow?.dispose();
+    this.dskQuery?.dispose();
+    this.dskTileAssets?.dispose();
+    this.dskPhysical = null;
     this.showImageryFootprint(null);
     for (const overlay of this.surfaceOverlays) overlay.dispose();
     this.surfaceOverlays.length = 0;
@@ -2276,18 +3033,19 @@ export class BodyMesh extends THREE.Object3D {
       (this.axesHelper.material as THREE.Material).dispose();
     }
     this.graticule?.dispose();
-    if (this.modelContainer) {
-      this.modelContainer.traverse((child) => {
-        if (isMesh(child)) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) {
-            child.material.forEach(m => m.dispose());
-          } else {
-            child.material.dispose();
-          }
-        }
-      });
-    }
+    if (this.modelContainer) this.disposeModel(this.modelContainer);
+    if (this.dskProxy) this.disposeModel(this.dskProxy);
+  }
+
+  private disposeModel(object: THREE.Object3D): void {
+    object.traverse((child) => {
+      if (!isMesh(child)) return;
+      child.geometry.dispose();
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        material.dispose();
+      }
+    });
   }
 }
 

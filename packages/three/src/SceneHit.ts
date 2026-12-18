@@ -1,3 +1,4 @@
+import type { ObservationSelection } from './plugins/ObservationsVisualizer.js';
 /**
  * One scene hit-test abstraction, several interaction intents (#127).
  *
@@ -41,7 +42,7 @@ export function resolveSurfaceAltitude(
 export type SceneHit =
   | ({ kind: 'geographic-feature' } & GeographicFeatureRef)
   | { kind: 'event'; eventId: string; queryId: string; et: number; boundary?: 'start' | 'end' }
-  | { kind: 'entity'; bodyName: string; via: 'label' | 'mesh' }
+  | { kind: 'entity'; bodyName: string; via: 'label' | 'mesh'; observation?: ObservationSelection }
   | {
       kind: 'surface';
       point: SurfacePoint;

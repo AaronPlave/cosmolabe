@@ -7,15 +7,31 @@ import * as THREE from 'three';
 export class TrajectoryPlotFrame {
   readonly frame: string;
   readonly sourceFrame: string;
-  readonly anchor: Vec3;
+  private anchorPosition: Vec3;
+  get anchor(): Vec3 { return this.anchorPosition; }
   constructor(private readonly universe: Universe, sourceFrame: string, frame: string,
-    readonly center: string | undefined, private readonly state: (et: number) => Vec3, anchorEt: number) {
+    readonly center: string | undefined, private readonly state: (et: number) => Vec3,
+    private readonly anchorEpoch: number | (() => number)) {
+    const anchorEt = this.resolveAnchorEpoch();
     this.frame = universe.resolveFrame(frame, center);
     this.sourceFrame = universe.resolveFrame(sourceFrame, center);
     if (!universe.frames.isResolvable(this.frame, anchorEt) || !universe.frames.isResolvable(this.sourceFrame, anchorEt)) {
       throw new Error(`Unresolved trajectory plot frame: ${this.sourceFrame} → ${this.frame}`);
     }
-    this.anchor = universe.frames.transform(state(anchorEt), this.sourceFrame, this.frame, anchorEt);
+    this.anchorPosition = universe.frames.transform(state(anchorEt), this.sourceFrame, this.frame, anchorEt);
+  }
+
+  private resolveAnchorEpoch(): number {
+    return typeof this.anchorEpoch === 'function' ? this.anchorEpoch() : this.anchorEpoch;
+  }
+
+  refreshAnchor(): void {
+    try {
+      const et = this.resolveAnchorEpoch();
+      this.anchorPosition = this.universe.frames.transformRequired(this.state(et), this.sourceFrame, this.frame, et);
+    } catch {
+      this.anchorPosition = [NaN, NaN, NaN];
+    }
   }
   readonly resolve = (_name: string, et: number): Vec3 => {
     const p = this.universe.frames.transform(this.state(et), this.sourceFrame, this.frame, et);

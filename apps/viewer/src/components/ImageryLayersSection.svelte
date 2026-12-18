@@ -4,23 +4,27 @@
 </script>
 
 <script lang="ts">
-  import { setImageryVisible, setImageryOpacity, moveImageryLayer, setImageryTime } from '../lib/appearance-control';
+  import { setSurfaceBasemap, setImageryVisible, setImageryOpacity, setImageryInterpolation, moveImageryLayer, setImageryTime, removeImagery } from '../lib/appearance-control';
   /**
    * The selected body's streamed imagery stack (#123): which sources it has,
    * which are on, their opacity and order. The settings are transient, scoped
    * to the body in this catalog session; the catalog sets the defaults.
    *
-   * Rows stay one line plus provenance; opacity, order and the numbers behind
-   * the status sit behind each row's expander. A badge appears only when it
-   * explains why an enabled layer is not showing, or showing worse than it can.
+   * The stack and the dialogs share the same live layer state.
    *
    * A selected rover or spacecraft shows its parent's imagery, since that is
    * the surface it sits on. The Surface layers panel passes `bodyName` to show
    * one body's stack under the same controls.
    */
-  import { vs, getRenderer, flyToRegion } from '../lib/viewer-state.svelte';
+  import { Button } from '$lib/components/ui/button/index.js';
+  import { classifyImageryCoverage } from '@cosmolabe/three';
+  import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
+  import { openImagery } from '../lib/geographic-layers.svelte';
+  import * as Select from '$lib/components/ui/select/index.js';
+  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import { vs, getRenderer, flyToRegion, sceneId } from '../lib/viewer-state.svelte';
   import type { BodyMesh, ImageryLayerInfo, ImageryLayerTime, ImageryTimePolicy, SurfaceTransitionState } from '@cosmolabe/three';
-  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Crosshair, Lock } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, Crosshair, Lock, Plus } from 'lucide-svelte';
 
   interface Props {
     /** A specific body, instead of following the selection. */
@@ -34,12 +38,32 @@
   let open = $state(startOpen || rememberedOpen);
   $effect(() => { rememberedOpen = open; });
 
-  /** Layers whose details are expanded, by id. */
-  let expanded = $state(new Set<string>());
-  function toggleExpanded(id: string) {
-    const next = new Set(expanded);
-    if (!next.delete(id)) next.add(id);
-    expanded = next;
+  let view = $state<{ key: string; layer?: string } | null>(null);
+  let dialogOpen = $state(false);
+  let addButton = $state<HTMLButtonElement>();
+  let opener: HTMLButtonElement | undefined;
+  let dragging = $state<string | null>(null);
+  let limitNotice = $state<string | null>(null);
+  function openDialog(button: HTMLButtonElement, layer: string) {
+    opener = button;
+    limitNotice = null;
+    view = { key: context, layer };
+    dialogOpen = true;
+  }
+
+  function restoreDialogFocus(event: Event) {
+    if (!opener?.isConnected) return;
+    event.preventDefault();
+    opener.focus({ preventScroll: true });
+  }
+
+  function drop(event: DragEvent, layer: ImageryLayerInfo) {
+    event.preventDefault();
+    if (!surface || !dragging || layer.role === 'base') return;
+    const index = surface.layers.findIndex(item => item.id === layer.id);
+    moveImageryLayer(surface.body, dragging, index);
+    dragging = null;
+    rev++;
   }
 
   /** Bumped by every change made here, so the list refreshes without waiting for the poll. */
@@ -49,9 +73,12 @@
 
   interface Surface {
     body: string;
+    frame: string;
     layers: ImageryLayerInfo[];
     state: SurfaceTransitionState | null;
-    imageryOnly: boolean;
+    activeLimit: number | null;
+    canAdd: boolean;
+    basemaps: BodyMesh['surfaceBasemaps'];
   }
 
   let surface = $derived.by((): Surface | null => {
@@ -61,31 +88,67 @@
     const target = bodyName ?? vs.selectedBodyName;
     if (!r || !target) return null;
     let bm = r.getBodyMesh(target);
-    if (!bodyName && bm && bm.imageryLayers.length === 0 && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
-    if (!bm || bm.imageryLayers.length === 0) return null;
+    if (!bodyName && bm?.body.classification === 'spacecraft' && bm.imageryLayers.length === 0 && !bm.canAddRuntimeImagery && bm.body.parentName) bm = r.getBodyMesh(bm.body.parentName);
+    if (!bm || (!bm.canAddRuntimeImagery && bm.imageryLayers.length === 0)) return null;
     return {
       body: bm.body.name,
+      frame: bm.bodyFixedFrame,
       layers: bm.imageryLayers,
       state: bm.surfaceTransitionState,
-      imageryOnly: bm.isImageryOnlySurface,
+      activeLimit: bm.activeImageryLayerLimit,
+      canAdd: !!bm.canAddRuntimeImagery,
+      basemaps: bm.surfaceBasemaps,
     };
   });
 
+  let unsupportedBody = $derived.by(() => {
+    void tick;
+    const target = bodyName ?? vs.selectedBodyName;
+    const body = target ? getRenderer()?.getBodyMesh(target)?.body : undefined;
+    return body && ['planet', 'moon', 'asteroid', 'comet'].includes(body.classification ?? '') ? body.name : null;
+  });
+
+  let context = $derived(JSON.stringify([sceneId(), bodyName ?? vs.selectedBodyName, surface?.body]));
+  let active = $derived(view?.key === context ? view : null);
+  let selectedLayer = $derived(surface?.layers.find(layer => layer.id === active?.layer));
+
+  $effect(() => {
+    if (view && view.key !== context) {
+      dialogOpen = false;
+      view = null;
+    } else if (view?.layer && !selectedLayer) {
+      dialogOpen = false;
+    }
+  });
+
   /** Top of the stack first, as layer lists usually read. */
-  let topFirst = $derived(surface ? [...surface.layers].reverse() : []);
-  let enabledCount = $derived(surface ? surface.layers.filter((l) => l.visible).length : 0);
+  let topFirst = $derived(surface ? [...surface.layers].reverse().filter(layer =>
+    !surface?.basemaps?.choices.some(choice => choice.id === layer.id)) : []);
+  let enabledCount = $derived(surface ? surface.layers.filter(l => l.visible).length : 0);
+  let activeCount = $derived(surface?.layers.filter(l => !l.optional || (l.visible && l.opacity > 0)).length ?? 0);
+  let full = $derived(surface?.activeLimit != null && activeCount >= surface.activeLimit);
+  $effect(() => { void context; void full; limitNotice = null; });
 
   function bodyMesh() {
     return surface ? getRenderer()?.getBodyMesh(surface.body) ?? null : null;
   }
 
-  function setVisible(layer: ImageryLayerInfo, visible: boolean) {
-    if (surface) setImageryVisible(surface.body, layer.id, visible);
+  function setVisible(layer: ImageryLayerInfo, input: HTMLInputElement) {
+    if (!surface) return;
+    if (!setImageryVisible(surface.body, layer.id, input.checked)) {
+      if (input.checked && full) limitNotice = layer.id;
+      input.checked = layer.visible;
+    } else limitNotice = null;
     rev++;
   }
 
-  function setOpacity(layer: ImageryLayerInfo, value: number) {
-    if (surface) setImageryOpacity(surface.body, layer.id, value);
+  function setOpacity(layer: ImageryLayerInfo, input: HTMLInputElement) {
+    if (!surface) return;
+    const opacity = Number(input.value);
+    if (!setImageryOpacity(surface.body, layer.id, opacity)) {
+      if (layer.visible && opacity > 0 && full) limitNotice = layer.id;
+      input.value = String(layer.opacity);
+    } else limitNotice = null;
     rev++;
   }
 
@@ -114,47 +177,42 @@
   /** Outline a regional layer's footprint on the globe while its row is hovered. */
   function highlight(layer: ImageryLayerInfo | null) {
     footprintOwner?.showImageryFootprint(null);
-    footprintOwner = layer?.bounds ? bodyMesh() : null;
+    const coverage = classifyImageryCoverage(layer?.bounds);
+    footprintOwner = coverage && !coverage.nearGlobal ? bodyMesh() : null;
     footprintOwner?.showImageryFootprint(layer!.bounds, layer!.latitudeConvention);
   }
   let surfaceBody = $derived(surface?.body);
   $effect(() => { void surfaceBody; return () => highlight(null); });
 
-  const STATE_LABEL: Record<SurfaceTransitionState, string> = {
-    static: 'Static map',
-    preloading: 'Static map · preloading',
-    waiting: 'Loading imagery',
-    streamed: 'Streaming',
-    fallback: 'Static map · stream failed',
-  };
-
   interface Badge { text: string; tone: 'muted' | 'warn' | 'error'; title: string }
 
   /** Why an enabled layer is not showing, or showing worse than it can; null when it is fine. */
   function badge(layer: ImageryLayerInfo, s: Surface): Badge | null {
-    if (!layer.visible) return null;
+    if (!layer.visible || layer.opacity === 0) return null;
     const t = layer.temporal;
     if (t && t.date === null) return timeBadge(t);
     if (t?.state === 'nearest') {
       return { text: 'Nearest day', tone: 'warn', title: `No imagery for ${t.requestedDate}; showing ${t.date}, ${plural(Math.abs(t.offsetDays), 'day')} ${t.offsetDays < 0 ? 'earlier' : 'later'}` };
     }
     if (t && layer.status === 'failed' && layer.requests > 0) {
-      return { text: 'No imagery', tone: 'error', title: `The provider has no tiles for ${t.date}; the layers beneath are shown` };
+      return { text: 'No imagery', tone: 'error', title: `Tiles for ${t.date} could not load. The layers beneath are shown.` };
     }
     if (layer.status === 'failed' || (layer.role === 'base' && s.state === 'fallback')) {
-      return { text: 'Unavailable', tone: 'error', title: 'This source could not be loaded; the layers beneath it are shown' };
+      const why = layer.setupError ? ` (${layer.setupError})` : '';
+      return { text: 'Unavailable', tone: 'error', title: `This source could not be loaded${why}; the layers beneath it are shown` };
     }
-    // Off the streamed surface the header already says why nothing streams.
     if (s.state !== 'streamed') return null;
     const v = layer.view;
     if (!v) return layer.role === 'overlay' ? { text: 'Loading', tone: 'muted', title: 'Waiting for tiles' } : null;
     if (!v.inCoverage) {
+      if (layer.status === 'idle' && !layer.requests) return { text: 'Loading', tone: 'muted', title: 'Waiting for imagery tiles' };
       // A global layer is out of view only when the globe is, which needs no badge.
-      return layer.bounds ? { text: 'Out of view', tone: 'muted', title: `Covers ${formatBounds(layer.bounds)}; none of it is in view` } : null;
+      return layer.bounds && !classifyImageryCoverage(layer.bounds)?.global ? { text: 'Out of view', tone: 'muted', title: `Covers ${formatBounds(layer.bounds)}; none of it is in view` } : null;
     }
+    if (v.gpuUnavailable) return { text: 'GPU upload paused', tone: 'warn', title: 'New imagery uploads are paused after a GPU upload error' };
     if (v.zoomLevel !== null && v.zoomLevel < layer.minZoom) {
       if (v.cacheFull) {
-        return { text: 'Cache full', tone: 'warn', title: 'The tile cache is full, so finer tiles cannot load here; raise maxCacheBytes in the catalog’s terrain block' };
+        return { text: 'Detail limited', tone: 'warn', title: 'The shared imagery page budget limits finer tiles for this layer in this view' };
       }
       return { text: 'Zoom in', tone: 'muted', title: 'Too far out for this layer’s data; zoom closer to see it' };
     }
@@ -162,8 +220,16 @@
       return { text: 'Gaps', tone: 'warn', title: `${plural(v.missingTiles, 'tile')} in view could not load this layer; the layers beneath show through` };
     }
     if (v.degradedTiles > 0) {
-      return { text: 'Lower res', tone: 'warn', title: `${plural(v.degradedTiles, 'source tile')} in view failed to load; coarser tiles stand in` };
+      const matrices = v.sourceMatrices;
+      const causes = [
+        matrices?.readBudgetTiles ? `${plural(matrices.readBudgetTiles, 'tile')} limited by the source read budget` : '',
+        matrices?.fallbackTiles ? `${plural(matrices.fallbackTiles, 'tile')} using coarser data after a failed read` : '',
+      ].filter(Boolean);
+      return { text: 'Lower res', tone: 'warn', title: causes.join(' · ') || `${plural(v.degradedTiles, 'tile')} in view use coarser data` };
     }
+    if (v.cacheFull && v.refiningTiles) return { text: 'Detail limited', tone: 'warn', title: 'The shared imagery page budget limits finer tiles for this layer; coarser tiles remain in view' };
+    if (v.refiningTiles || v.zoomLevel === null) return { text: 'Loading', tone: 'muted', title: 'Waiting for imagery tiles at the current view detail' };
+    if (v.atSourceLimit) return { text: 'Max detail', tone: 'muted', title: 'Showing the finest tile detail this source offers here' };
     return null;
   }
 
@@ -195,18 +261,12 @@
   /** The acquisition day under the name, kept short: what is on screen and how it was chosen. */
   function timeSummary(t: ImageryLayerTime): string {
     const how = t.policy === 'fixed' ? 'fixed' : t.policy === 'latest' ? 'latest' : 'follows time';
-    if (t.date) return `Acquired ${t.date} · ${how}${t.state === 'nearest' ? ' · nearest day' : ''}`;
+    if (t.date) return `${t.semantics === 'acquisition' ? 'Acquired' : t.semantics === 'valid' ? 'Valid' : 'Service date'} ${t.date} · ${how}${t.state === 'nearest' ? ' · nearest day' : ''}`;
     return t.requestedDate ? `No imagery for ${t.requestedDate} · ${how}` : `No date yet · ${how}`;
   }
 
   function plural(n: number, noun: string): string {
     return `${n} ${noun}${n === 1 ? '' : 's'}`;
-  }
-
-  function formatBounds([w, s, e, n]: [number, number, number, number]): string {
-    const lon = (v: number) => `${Math.abs(v).toFixed(2)}°${v < 0 ? 'W' : 'E'}`;
-    const lat = (v: number) => `${Math.abs(v).toFixed(2)}°${v < 0 ? 'S' : 'N'}`;
-    return `${lon(w)}–${lon(e)}, ${lat(s)}–${lat(n)}`;
   }
 
   function formatResolution(m: number): string {
@@ -215,106 +275,179 @@
     return `${(m / 1000).toFixed(1)} km/px`;
   }
 
-  /** The one-line provenance under the name. */
-  function provenance(layer: ImageryLayerInfo): string {
-    const parts = [layer.role === 'base' ? 'Base' : '', layer.attribution];
-    if (layer.resolutionMeters != null) parts.push(formatResolution(layer.resolutionMeters));
-    return parts.filter(Boolean).join(' · ');
-  }
 </script>
 
+{#snippet capacityNotice(limit: number | null)}
+  <p role="status" class="text-xs text-text-secondary">The {limit}-layer active imagery limit is reached. Hide a layer before enabling another.</p>
+{/snippet}
+
 {#if surface}
-  <details class="mt-2 pt-2 border-t border-border" bind:open>
-    <summary class="ui-section-label imagery-summary">
-      Imagery{#if surface.body !== (bodyName ?? vs.selectedBodyName)}&nbsp;&middot; {surface.body}{/if}
-      <span class="ui-meta normal-case tracking-normal font-normal">{enabledCount} of {surface.layers.length} enabled</span>
-    </summary>
-    <div class="ui-meta mt-1 mb-1">
-      {surface.imageryOnly ? 'Surface imagery' : 'Draped on terrain'}{#if surface.state}&nbsp;&middot; {STATE_LABEL[surface.state]}{/if}
-    </div>
-    <ul class="flex flex-col" aria-label="Imagery layers, top first">
-      {#each topFirst as layer, i (layer.id)}
-        {@const b = badge(layer, surface)}
-        {@const stackIndex = surface.layers.length - 1 - i}
-        {@const isOpen = expanded.has(layer.id)}
-        <li
-          class="layer"
-          class:off={!layer.visible}
-          onmouseenter={() => layer.bounds && highlight(layer)}
-          onmouseleave={() => highlight(null)}
-        >
-          <div class="flex items-center gap-1">
-            {#if layer.optional}
-              <input
-                type="checkbox"
-                class="layer-toggle"
-                checked={layer.visible}
-                title={layer.visible ? 'Hide layer' : 'Show layer'}
-                aria-label="Show {layer.name}"
-                onchange={(e) => setVisible(layer, (e.target as HTMLInputElement).checked)}
-              />
-            {:else}
-              <span class="layer-lock" title="Base layer — always shown" aria-label="Base layer, always shown" role="img">
-                <Lock size={11} />
-              </span>
+  <div class="imagery-section mt-2 border-t border-border pt-2">
+    <details bind:open>
+      <summary class="ui-section-label cursor-pointer select-none rounded-sm focus-visible:outline-ring">
+        Imagery{#if surface.body !== (bodyName ?? vs.selectedBodyName)}&nbsp;&middot; {surface.body}{/if}
+        <span class="ui-meta ms-1 normal-case tracking-normal font-normal">{enabledCount} enabled</span>
+      </summary>
+      {#if surface.basemaps}
+        {@const basemaps = surface.basemaps}
+        {@const selected = surface.layers.find(layer => layer.id === basemaps.selected)}
+        {@const status = selected ? badge(selected, surface) : null}
+        <label class="flex items-center justify-between gap-2 py-2">
+          <span class="ui-body">Basemap</span>
+          <select class="ui-control" value={basemaps.selected ?? ''} onchange={event => {
+            if (surface) setSurfaceBasemap(surface.body, event.currentTarget.value || null);
+            rev++;
+          }}>
+            {#each basemaps.choices as choice (choice.id)}
+              <option value={choice.id}>{choice.name}</option>
+            {/each}
+            <option value="">Neutral relief</option>
+          </select>
+        </label>
+        {#if selected}
+          <div class="flex items-center gap-2 pb-1">
+            <button type="button" class="layer-name ui-meta text-text-primary" aria-haspopup="dialog"
+              aria-label="{selected.name} details" onclick={event => openDialog(event.currentTarget, selected.id)}>Source details</button>
+            {#if status}
+              <span class="badge" data-tone={status.tone} role="status" title={status.title}>{status.text}</span>
             {/if}
-            <span class="layer-name ui-body text-text-primary" title={layer.description ?? layer.name}>{layer.name}</span>
-            {#if b}
-              <span class="badge" data-tone={b.tone} title={b.title}>{b.text}</span>
-            {/if}
-            {#if layer.bounds}
-              {@const bounds = layer.bounds}
-              <button class="layer-action" onclick={() => flyToRegion(surface.body, bounds, layer.latitudeConvention)} title="Fly to this layer" aria-label="Fly to {layer.name}">
-                <Crosshair size={13} />
-              </button>
-            {/if}
-            <button
-              class="layer-action"
-              onclick={() => toggleExpanded(layer.id)}
-              title={isOpen ? 'Hide details' : 'Opacity, order and details'}
-              aria-label="{layer.name} details"
-              aria-expanded={isOpen}
-            >
-              {#if isOpen}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}
-            </button>
           </div>
-          <div class="ui-meta layer-indent layer-provenance">{provenance(layer)}</div>
-          {#if layer.temporal}
-            <!-- The acquisition day is the one fact that says which epoch the pixels depict, so it is never truncated. -->
-            <div class="ui-meta layer-indent layer-day" class:muted={layer.temporal.date === null || !layer.visible}>{layer.visible ? timeSummary(layer.temporal) : 'Off'}</div>
-          {/if}
-          {#if isOpen}
-            <div class="layer-indent layer-details ui-meta">
-              {#if layer.description}<div class="text-text-secondary">{layer.description}</div>{/if}
-              {#if layer.role === 'overlay'}
-                <label class="flex items-center gap-2">
-                  <span class="w-12">Opacity</span>
-                  <input
-                    type="range"
-                    class="opacity-slider flex-1 min-w-0"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={layer.opacity}
-                    disabled={!layer.visible}
-                    aria-label="{layer.name} opacity"
-                    oninput={(e) => setOpacity(layer, Number((e.target as HTMLInputElement).value))}
-                  />
-                  <span class="ui-readout text-text-secondary w-10 text-right">{Math.round(layer.opacity * 100)}%</span>
-                </label>
-                <div class="flex items-center gap-2" role="group" aria-label="Reorder {layer.name}">
-                  <span class="w-12">Order</span>
-                  <button class="order-button" disabled={stackIndex >= surface.layers.length - 1} onclick={() => move(layer, true)} aria-label="Move {layer.name} up">
-                    <ArrowUp size={12} /> Raise
-                  </button>
-                  <button class="order-button" disabled={stackIndex <= 1} onclick={() => move(layer, false)} aria-label="Move {layer.name} down">
-                    <ArrowDown size={12} /> Lower
-                  </button>
-                </div>
+        {/if}
+      {/if}
+      <ul class="flex flex-col" aria-label="Imagery layers, top first">
+        {#each topFirst as layer (layer.id)}
+          {@const b = badge(layer, surface)}
+          {@const bounds = classifyImageryCoverage(layer.bounds)?.localized ? layer.bounds : null}
+          <li
+            class="layer"
+            class:off={!layer.visible}
+            onmouseenter={() => layer.bounds && highlight(layer)}
+            onmouseleave={() => highlight(null)}
+            ondragover={(event) => {
+              if (!dragging || layer.role === 'base') return;
+              event.preventDefault();
+              if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+            }}
+            ondrop={(event) => drop(event, layer)}
+          >
+            <div class="flex items-center gap-1">
+              {#if layer.optional}
+                <input type="checkbox" class="layer-toggle" checked={layer.visible}
+                  aria-label="Show {layer.name}" onchange={(event) => setVisible(layer, event.currentTarget)} />
+              {:else}
+                <span class="layer-lock" title="Base layer, always shown" aria-label="Base layer, always shown" role="img">
+                  <Lock size={11} />
+                </span>
               {/if}
+              <button type="button" class="layer-name ui-body text-text-primary" title={layer.name}
+                aria-label="{layer.name} details" aria-haspopup="dialog"
+                draggable={layer.role === 'overlay'}
+                ondragstart={(event) => {
+                  dragging = layer.id;
+                  if (event.dataTransfer) {
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', layer.id);
+                  }
+                }}
+                ondragend={() => dragging = null}
+                onclick={event => { highlight(null); openDialog(event.currentTarget, layer.id); }}>{layer.name}</button>
+              {#if b}
+                <span class="badge" data-tone={b.tone} title={b.title}>{b.text}</span>
+              {/if}
+              {#if bounds}
+                <button type="button" class="row-action" title="Fly to layer" aria-label="Fly to {layer.name}"
+                  onclick={() => flyToRegion(surface.body, bounds, layer.latitudeConvention)}><Crosshair size={14} /></button>
+              {/if}
+            </div>
+            {#if limitNotice === layer.id && !dialogOpen}
+              <div class="layer-indent">{@render capacityNotice(surface.activeLimit)}</div>
+            {/if}
+            {#if layer.temporal && layer.visible}
+              <div class="ui-meta layer-indent layer-day" class:muted={layer.temporal.date === null}>{timeSummary(layer.temporal)}</div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </details>
+    {#if surface.canAdd}
+      <button type="button" class="row-action add-action focus-visible:outline-ring" bind:this={addButton} aria-label="Add imagery" title="Add imagery"
+        onclick={() => openImagery(surface.body, true, bodyName ? null : vs.selectedBodyName)}><Plus size={15} /></button>
+    {/if}
+  </div>
+
+  {#if active}
+    {#key active}
+      <Dialog.Root bind:open={dialogOpen}>
+        <Dialog.Content class="max-h-[calc(100cqh-2rem)] overflow-y-auto sm:max-w-[36rem]" onCloseAutoFocus={restoreDialogFocus}>
+          <Dialog.Header class="min-w-0 pr-8">
+            <Dialog.Title class="wrap-anywhere text-lg leading-snug font-semibold">{selectedLayer?.name}</Dialog.Title>
+            {#if selectedLayer}
+              <Dialog.Description class="wrap-anywhere">{selectedLayer.source.endpoint ? new URL(selectedLayer.source.endpoint).hostname : selectedLayer.attribution || 'Catalog imagery'}</Dialog.Description>
+            {/if}
+          </Dialog.Header>
+          {#if selectedLayer}
+            {@const layer = selectedLayer}
+            {@const basemap = surface.basemaps?.choices.some(choice => choice.id === layer.id)}
+            {@const stackIndex = surface.layers.findIndex(item => item.id === layer.id)}
+            {@const coverage = classifyImageryCoverage(layer.bounds)}
+            {@const flyBounds = coverage?.localized ? layer.bounds : null}
+            {@const serviceUrl = bodyMesh()?.getImageryLayerServiceUrl(layer.id) ?? layer.source.endpoint}
+            <div class="grid gap-4 text-sm text-text-primary">
+              <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-2">
+                {#if layer.optional && !basemap}
+                  <label for="imagery-layer-visible">Visible</label>
+                  <input id="imagery-layer-visible" type="checkbox" class="size-4 justify-self-end" checked={layer.visible}
+                    onchange={(event) => setVisible(layer, event.currentTarget)} />
+                {/if}
+                {#if layer.interpolation}
+                  <span>Pixel interpolation</span>
+                  <Select.Root type="single" value={layer.interpolation} onValueChange={value => {
+                    if (value === 'smooth' || value === 'nearest') {
+                      if (setImageryInterpolation(surface.body, layer.id, value)) rev++;
+                    }
+                  }}>
+                    <Select.Trigger size="sm" class="ui-control h-7 min-w-0 justify-self-end rounded border-border bg-surface-3 px-2 text-text-primary" aria-label="Pixel interpolation">
+                      <Select.Value>{layer.interpolation === 'nearest' ? 'Nearest' : 'Smooth'}</Select.Value>
+                    </Select.Trigger>
+                    <Select.Content align="end" class="rounded border border-border-strong bg-surface-2 p-1">
+                      <Select.Item value="smooth" label="Smooth" />
+                      <Select.Item value="nearest" label="Nearest" />
+                    </Select.Content>
+                  </Select.Root>
+                {/if}
+                {#if layer.role === 'overlay' && !basemap}
+                  <label for="imagery-layer-opacity">Opacity</label>
+                  <div class="grid grid-cols-[minmax(0,1fr)_4ch] items-center gap-3">
+                    <input
+                      id="imagery-layer-opacity"
+                      type="range"
+                      class="appearance-slider w-full min-w-0"
+                      style:--slider-fill={`${layer.opacity * 100}%`}
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={layer.opacity}
+                      disabled={!layer.visible}
+                      aria-label="{layer.name} opacity"
+                      aria-valuetext="{Math.round(layer.opacity * 100)}%"
+                      oninput={(e) => setOpacity(layer, e.currentTarget)}
+                    />
+                    <span class="ui-readout text-right text-text-secondary">{Math.round(layer.opacity * 100)}%</span>
+                  </div>
+                  <span>Order</span>
+                  <div class="inline-flex justify-self-end divide-x divide-border rounded-md border border-border" role="group" aria-label="Reorder {layer.name}">
+                    <Button variant="ghost" size="icon-sm" class="rounded-e-none" disabled={stackIndex >= surface.layers.length - 1}
+                      onclick={() => move(layer, true)} title="Move layer up" aria-label="Move {layer.name} up"><ArrowUp /></Button>
+                    <Button variant="ghost" size="icon-sm" class="rounded-s-none" disabled={stackIndex <= (surface.layers[0]?.role === 'base' ? 1 : 0)}
+                      onclick={() => move(layer, false)} title="Move layer down" aria-label="Move {layer.name} down"><ArrowDown /></Button>
+                  </div>
+                {/if}
+                {#if !layer.optional && !basemap}<span class="col-span-full text-text-secondary">Base layer · always visible</span>{/if}
+                {#if limitNotice === layer.id}<div class="col-span-full">{@render capacityNotice(surface.activeLimit)}</div>{/if}
+              </div>
               {#if layer.temporal}
                 {@const t = layer.temporal}
-                <div class="layer-time flex flex-col gap-1" role="group" aria-label="{layer.name} observation date">
+                <div class="grid gap-2 rounded-md border border-border p-3" role="group" aria-label="{layer.name} observation date">
                   <label class="flex items-center gap-2">
                     <span class="w-12">Date</span>
                     <select
@@ -342,65 +475,109 @@
                     </label>
                   {/if}
                   <div class="text-text-secondary">
-                    {#if !layer.visible}Layer is off; it does not follow time{:else if t.date}Showing the daily image acquired {t.date} (UTC){:else}Showing no imagery{/if}{#if t.pending}; {t.pendingDate ? `loading ${t.pendingDate}` : 'about to show nothing'}…{/if}
+                    {#if !layer.visible}Layer is off; it does not follow time{:else if t.date}Selected service day {t.date} (UTC){:else}Showing no imagery{/if}{#if t.pending}; {t.pendingDate ? `loading ${t.pendingDate}` : 'about to show nothing'}…{/if}
                   </div>
                   {#if t.policy === 'follow-simulation' && t.requestedDate && t.requestedDate !== t.date}
                     <div class="text-text-secondary">Simulation day {t.requestedDate}{#if t.date}; nearest available day shown{/if}</div>
                   {/if}
                   <div class="text-text-secondary">
-                    {t.semantics === 'acquisition' ? 'Acquisition' : 'Valid'} date, not the simulation epoch. {t.illumination === 'baked' ? 'Sunlight is baked into the image as acquired. The viewer also shades the globe by the simulated Sun, so the day/night boundary will not match.' : 'Reflectance; lighting follows the simulated Sun.'}
+                    {t.semantics === 'acquisition' ? 'Acquisition date (UTC)' : t.semantics === 'valid' ? 'Validity date (UTC)' : 'Service date (UTC)'}
                   </div>
                 </div>
               {/if}
-              <dl class="layer-facts">
+              <ImagerySourceDetails>
+                {#if layer.description}<dt>Description</dt><dd>{layer.description}</dd>{/if}
                 {#if layer.temporal}
                   <dt>Cadence</dt><dd>{layer.temporal.cadence === 'day' ? 'Daily (UTC)' : layer.temporal.cadence}</dd>
                   <dt>Available</dt><dd>{layer.temporal.range.start ?? 'unknown'} – {layer.temporal.range.end ?? 'present'}{#if layer.temporal.range.source === 'provider'} (from provider){/if}</dd>
-                  {#if layer.temporal.switches > 0}<dt>Date changes</dt><dd>{layer.temporal.switches}</dd>{/if}
                 {/if}
-                <dt>Coverage</dt><dd>{layer.bounds ? formatBounds(layer.bounds) : 'Global'}</dd>
+                {#if layer.attribution}<dt>Attribution</dt><dd>{layer.attribution}</dd>{/if}
+                {#if serviceUrl}<dt>Service URL</dt><dd>{serviceUrl}</dd>{/if}
+                {#if layer.source.layer}<dt>Product</dt><dd>{layer.source.layer}</dd>{/if}
+                {#if layer.source.crs}<dt>Source CRS</dt><dd>{layer.source.crs}</dd>{/if}
+                {#if layer.source.frame}<dt>Fixed frame</dt><dd>{layer.source.frame}{layer.source.frameRegistration ? ` (${layer.source.frameRegistration})` : ''}</dd>{/if}
+                <dt>Coverage</dt><dd title={layer.bounds ? `${layer.bounds.join(', ')} (W, S, E, N)` : undefined}>{coverage?.global ? 'Global' : layer.bounds ? formatBounds(layer.bounds) : 'Unspecified'}</dd>
+                {#if layer.runtime?.license}<dt>License</dt><dd>{layer.runtime.license}</dd>{/if}
                 {#if layer.resolutionMeters != null}
                   <dt>Source resolution</dt><dd>{formatResolution(layer.resolutionMeters)}</dd>
                 {/if}
                 {#if layer.illumination}
-                  <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance: lit by the simulated Sun' : layer.illumination === 'baked' ? 'Shading baked in: shown as-is where this layer draws, never lit by the Sun a second time (only the night side darkens)' : 'Not declared: lit by the simulated Sun (legacy), not asserted physical'}</dd>
+                  <dt>Illumination</dt><dd>{layer.illumination === 'reflectance' ? 'Reflectance, lit by the simulated Sun' : layer.illumination === 'baked' ? 'Includes acquisition shading. Original preserves it on the day side. Simulated (approximate) applies current sunlight over it.' : layer.illumination === 'night' ? 'Emitted light such as city lights. Added over the layers beneath where the Sun is down, fading across the terminator, never covering the surface.' : 'Undeclared. Uses simulated illumination.'}</dd>
                 {/if}
                 {#if layer.metersPerPixel != null}
-                  <dt>Available tile resolution</dt><dd>~{formatResolution(layer.metersPerPixel)} at zoom {layer.maxLevel}{#if layer.minZoom > 0}, from zoom {layer.minZoom}{/if}</dd>
+                  <dt>Finest advertised grid</dt><dd>~{formatResolution(layer.metersPerPixel)}{#if layer.view?.sourceMatrices} · matrix {layer.view.sourceMatrices.finest}{:else} · zoom {layer.maxLevel}{/if}</dd>
                 {/if}
+                {#if layer.temporal?.switches}<dt>Date changes</dt><dd>{layer.temporal.switches}</dd>{/if}
+                {#if layer.view?.sourceMatrices}
+                  {@const matrices = layer.view.sourceMatrices}
+                  {#if matrices.requested.length}<dt>Target matrices</dt><dd>{matrices.requested.join(', ')}</dd>{/if}
+                  {#if matrices.displayed.length}<dt>Displayed matrices</dt><dd>{matrices.displayed.join(', ')}</dd>{/if}
+                  {#if matrices.readBudgetTiles}<dt>Source read limit</dt><dd>{plural(matrices.readBudgetTiles, 'tile')} at lower detail</dd>{/if}
+                  {#if matrices.fallbackTiles}<dt>Source fallback</dt><dd>{plural(matrices.fallbackTiles, 'tile')} using coarser data after a failed read</dd>{/if}
+                {/if}
+                {#if !layer.interpolation}<dt>Pixel interpolation</dt><dd>Fixed by this surface renderer</dd>{/if}
                 {#if layer.view?.zoomLevel != null}
-                  <dt>In view</dt><dd>zoom {layer.view.zoomLevel}{#if layer.view.degradedTiles}, {plural(layer.view.degradedTiles, 'tile')} from coarser data{/if}{#if layer.view.missingTiles}, {plural(layer.view.missingTiles, 'tile')} missing{/if}</dd>
+                  <dt>In view</dt><dd>{layer.view.sourceMatrices ? 'Cube zoom' : 'Zoom'} {layer.view.zoomLevel}{#if layer.view.degradedTiles}, {plural(layer.view.degradedTiles, 'tile')} from coarser data{/if}{#if layer.view.missingTiles}, {plural(layer.view.missingTiles, 'tile')} missing{/if}</dd>
                 {/if}
                 {#if layer.requests > 0}
                   <dt>Session</dt><dd>{plural(layer.requests, 'request')}{#if layer.failedTiles}, {layer.failedTiles} failed{/if}</dd>
                 {/if}
-              </dl>
+              </ImagerySourceDetails>
             </div>
+            {#if flyBounds || layer.runtime}
+              <Dialog.Footer class="flex-row items-center justify-end border-border">
+                {#if layer.runtime}
+                  <Button variant="destructive" size="sm" class="me-auto" onclick={() => {
+                    if (removeImagery(surface.body, layer.id)) {
+                      opener = addButton ?? opener;
+                      rev++;
+                      dialogOpen = false;
+                    }
+                  }} aria-label="Remove {layer.name}">Remove layer</Button>
+                {/if}
+                {#if flyBounds}
+                  <Button variant="outline" size="sm" onclick={() => { flyToRegion(surface.body, flyBounds, layer.latitudeConvention); dialogOpen = false; }}>
+                    <Crosshair /> Fly to
+                  </Button>
+                {/if}
+              </Dialog.Footer>
+            {/if}
           {/if}
-        </li>
-      {/each}
-    </ul>
-  </details>
+        </Dialog.Content>
+      </Dialog.Root>
+    {/key}
+  {/if}
+{:else if unsupportedBody}
+  <p class="ui-meta">Imagery is unavailable for {unsupportedBody}’s current surface.</p>
 {/if}
 
 <style>
-  .imagery-summary {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
+  .row-action {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    color: var(--color-text-secondary);
+    border-radius: 4px;
     cursor: pointer;
-    list-style: none;
   }
-  .imagery-summary::-webkit-details-marker {
-    display: none;
+  .row-action:hover { background: var(--color-surface-3); color: var(--color-text-primary); }
+  .imagery-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(22px, auto) auto;
   }
-  .imagery-summary::before {
-    content: '▸';
-    margin-right: 4px;
+  .imagery-section details {
+    display: grid;
+    grid-area: 1 / 1 / span 2 / -1;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
   }
-  details[open] > .imagery-summary::before {
-    content: '▾';
-  }
+  .imagery-section summary { align-self: center; grid-area: 1 / 1; }
+  .imagery-section details::details-content { grid-area: 2 / 1 / auto / -1; }
+  .add-action { grid-area: 1 / 2; align-self: center; }
   .layer.off .layer-name {
     color: var(--color-text-muted);
   }
@@ -410,7 +587,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    text-align: left;
+    cursor: pointer;
   }
+  .layer-name:hover { text-decoration: underline; }
+  .layer-name[draggable='true'] { cursor: grab; }
   .layer {
     padding: 3px 0;
   }
@@ -429,56 +610,11 @@
   .layer-indent {
     padding-left: 24px;
   }
-  .layer-provenance {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .layer-day {
     color: var(--color-text-secondary);
   }
   .layer-day.muted {
     color: var(--color-text-muted);
-  }
-  .layer-details {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 4px 0 6px;
-  }
-  .layer-facts {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 2px 8px;
-    margin: 0;
-    padding-top: 6px;
-    border-top: 1px solid var(--color-border);
-  }
-  .layer-facts dt {
-    color: var(--color-text-secondary);
-  }
-  .layer-facts dd {
-    margin: 0;
-    color: var(--color-text-primary);
-  }
-  .order-button {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 3px 8px;
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
-    background: none;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-  }
-  .order-button:hover:not(:disabled) {
-    color: var(--color-text-primary);
-    background: var(--color-surface-3);
-  }
-  .order-button:disabled {
-    opacity: 0.35;
-    cursor: default;
   }
   .badge {
     flex: none;
@@ -491,26 +627,6 @@
   }
   .badge[data-tone='warn'] { color: var(--color-warning); }
   .badge[data-tone='error'] { color: var(--color-error); }
-  .layer-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 24px;
-    min-height: 24px;
-    border: none;
-    border-radius: 3px;
-    background: none;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-  }
-  .layer-action:hover:not(:disabled) {
-    color: var(--color-text-primary);
-    background: var(--color-surface-3);
-  }
-  .layer-action:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
   .time-select {
     padding: 2px 4px;
     border: 1px solid var(--color-border);
@@ -518,37 +634,5 @@
     background: var(--color-control);
     color: var(--color-text-primary);
     font: inherit;
-  }
-  .opacity-slider {
-    height: 16px;
-    appearance: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .opacity-slider::-webkit-slider-runnable-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .opacity-slider::-webkit-slider-thumb {
-    width: 10px;
-    height: 10px;
-    margin-top: -3.5px;
-    appearance: none;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
-  }
-  .opacity-slider::-moz-range-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .opacity-slider::-moz-range-thumb {
-    width: 10px;
-    height: 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
   }
 </style>

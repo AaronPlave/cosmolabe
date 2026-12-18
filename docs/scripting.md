@@ -235,6 +235,7 @@ and is wrong.
 | `setLayer <layer> on\|off` | A whole layer at once. |
 | `showImagery <object> <layer> on\|off` | One layer of a body's streamed imagery stack, by layer ID. The base layer stays on. |
 | `setImageryOpacity <object> <layer> <opacity>` | One imagery layer's opacity, 0 to 1. |
+| `setImageryInterpolation <object> <layer> smooth\|nearest` | Pixel sampling for a layer that reports `interpolation` in `getImagery`. |
 | `displayNote <text> [seconds]` | Caption over the viewport. Omit the duration to leave it up. |
 
 `<layer>` is one of `trajectories`, `labels`, `grid`, `axes`, `sensors`,
@@ -413,7 +414,7 @@ catalog included, so a host holding an ID across a load can tell it is stale
 instead of having it resolve against another catalog's records.
 
 The actions that take such an ID (`gotoPlace`, `selectActivity`, `seekActivity`,
-`setImageryVisible`, `setImageryOpacity`) also take the scene it was read from,
+`setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) also take the scene it was read from,
 as `{ scene: getScene().id }` in their options, and throw rather than act when
 another scene has been bound since. Two catalogs can reuse a layer and feature
 ID, so without it a command issued later than it was read would act on the new
@@ -648,14 +649,39 @@ A body's **imagery** is its streamed imagery stack (#123), bottom to top:
 const mars = cosmo.getImagery('Mars');
 // { body, surface: 'static' | 'preloading' | 'waiting' | 'streamed' | 'fallback' | null,
 //   imageryOnly, layers: [{ id, name, attribution, description, role, optional, visible,
-//   opacity, bounds, resolutionMeters, source, status, view }] }
+//   opacity, interpolation?, bounds, resolutionMeters, source, status, view }] }
 cosmo.setImageryVisible('Mars', 'hirise', true);
 cosmo.setImageryOpacity('Mars', 'hirise', 0.6);
 ```
 
-The read side reports what is true now, including what is missing: `status` is the request outcome so far (`failed` for a source that could not load); `view`, null while the layer is not drawn, says whether any tile in view is inside its coverage, which zoom the view asks for against the layer's `minZoom`, and how many tiles in view are missing or degraded. A layer that is on can still draw nothing here. `source` reports `{ type, endpoint, layer, tileMatrixSet }`. `endpoint` is only the HTTP(S) provider origin, or null for relative, local and non-HTTP resources. Resource paths, userinfo, queries and fragments are omitted because any of them can hold private tokens. `layer` and `tileMatrixSet` are explicit catalog service identifiers; an origin alone does not identify a dataset. Default display names use the provider host rather than URL path segments. `imageryOnly` means the surface is imagery draped on the ellipsoid with no physical terrain: imagery resolution is not elevation. A body without a streamed surface reports no layers. These settings are transient, like the panel's, and are included in script snapshots by catalog layer ID.
+The read side reports what is true now, including what is missing: `status` is the request outcome so far (`failed` for a source that could not load); `view` reports the compositor’s current observations and says whether any tile in view is inside its coverage, which zoom the view asks for against the layer's `minZoom`, and how many tiles in view are missing or degraded. A layer that is on can still draw nothing here. `source` reports `{ type, endpoint, layer, tileMatrixSet }`. `endpoint` is only the HTTP(S) provider origin, or null for relative, local and non-HTTP resources. Resource paths, userinfo, queries and fragments are omitted because any of them can hold private tokens. `layer` and `tileMatrixSet` are explicit catalog service identifiers; an origin alone does not identify a dataset. Default display names use the provider host rather than URL path segments. `imageryOnly` means the surface is imagery draped on the ellipsoid with no physical terrain: imagery resolution is not elevation. A body without a streamed surface reports no layers. These settings are transient, like the panel's, and are included in script snapshots by catalog layer ID.
 
 The `ViewerControl` boundary omits raw imagery resource locations and place source identities. It does **not** certify arbitrary catalog text (names, descriptions, attribution or service IDs) as public. External agent adapters (#311) must construct their model context from an explicit allowlist of public metadata, treating catalog text as untrusted input; they must not serialize entire scene/control responses by default. Public provider/dataset identifiers should be deliberately supplied and approved at that boundary, never inferred from a resource path. These reads do not claim dataset-level provenance where the catalog has supplied none.
+
+### Session imagery
+
+Open **Imagery → Add imagery** on a body with a streamed surface. Browse an installed imagery provider or connect to a custom WMTS service and search its products. Select an advertised grid and raster format. See the [provider guide](trek-imagery-providers.md) for body, frame and browser-access limits. Choose a date policy for layers that advertise daily dates. The viewer checks one sample tile for browser access, decoding and grid dimensions before adding the layer. The same controls manage catalog and session overlays.
+
+```js
+const source = { kind: 'wmts', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml' };
+const { products } = await cosmo.discoverImagery('Earth', source, { query: 'Coastlines' });
+const product = products.find(p => p.id === 'Coastlines_15m');
+if (product?.choices.length) {
+  const { matrixSet, format } = product.choices[0];
+  const added = await cosmo.addImagery('Earth', { ...source, layer: product.id, matrixSet, format });
+  cosmo.setImageryOpacity('Earth', added.id, 0.6);
+  console.log(cosmo.getImagery('Earth').layers.find(layer => layer.id === added.id));
+  cosmo.removeImagery('Earth', added.id);
+}
+```
+
+Use `{ refresh: true }` for a fresh service listing. Pass `nextOffset` as `offset` with the same source and query to fetch another page. `total` is null while the match count is unknown. For a daily service, pass `time: { policy: 'latest' }`, `{ policy: 'follow-simulation' }`, or `{ policy: 'fixed', date: 'YYYY-MM-DD' }` in the add request. A service date only carries acquisition or validity semantics when the source declares them.
+
+WMTS discovery lists advertised planetary products before their registration is resolved. For a recognized lunar grid, use the advertised `wmtsGrids` entry. The viewer can display it in the selected surface frame when the source leaves the exact frame unspecified. Read `source.frameRegistration` and `runtime.registration` before using those pixels for scientific comparisons. An assumed registration records the display convention. Explicit caller registration is declared, and a trusted provider can report independent verification. Other supported planetary grids accept explicit `registration` with the source CRS and matrix set, matching body and fixed frame, reference radius, units, origin axis order, and latitude convention. Geographic and equirectangular grids use east-positive longitude from −180° to 180° and north-origin rows. Equirectangular metre grids also need an origin and standard parallel with zero false easting and northing. Earth supports raster REST grids in CRS84, EPSG:4326 and EPSG:3857. Layers can declare per-matrix tile limits. If you have verified different coverage for an individual product, pass `bounds` with that layer’s add request. Polar grids remain unsupported.
+
+Custom XYZ and TMS templates take explicit body, projection, latitude convention, level count and tile size. A planetary `geographic` grid uses angular coordinates in that body's fixed frame. TMS templates use south-origin rows. Web Mercator applies to Earth. Set `minZoom` to the first available source zoom for a regional product and provide its coverage as `bounds: [west, south, east, north]`. The sample tile comes from that zoom and coverage.
+
+Runtime overlays use the body's existing streamed terrain or imagery-only surface. Bare textured globes need a configured streamed baseline first ([#407](https://github.com/AaronPlave/cosmolabe/issues/407)). Cube stacks can keep more layers than they display. Up to eight can be active at once, including the configured base. The compositor uses a smaller shader when four or fewer layers are active. An addition at capacity starts with visibility off. Disable an active overlay before enabling it. The imagery panel offers that choice when enabling a layer at capacity. The ellipsoid overlay on an oblate body requires geodetic latitude. Runtime IDs are scoped to the body and scene. Reloading the scene clears runtime layers, and snapshots omit them. Embeds call the same typed methods and can opt into [trusted provider registration](embedding.md#host-imagery-providers). Ask exposes only registered, permitted operations, and `.cosmo` scripts can use `addImagery <body> <quoted JSON>` and `removeImagery <body> <layer ID>`.
 
 ## Mission activities
 
@@ -668,6 +694,7 @@ cosmo.selectActivity(activity.id); // shared selection only; no seek/camera move
 cosmo.seekActivity(activity.id, 'start'); // seek only; both edges of an instant use its epoch
 cosmo.navigateActivity('next', { vehicle: 'Ingenuity', kind: 'flight' }); // select only
 cosmo.getSelectedActivity();
+activity.outcome; // { status: 'completed' | 'failed', reason? }, or absent when unknown
 ```
 
 Records expose stable ID/name, vehicle/body, kind, the named `site` and `references` (only `references.location` is a link to a place; a `site` alone is a name), actual supplied ET bounds, instant/interval status and provenance (including estimated/bounded timing and limitations). Reads follow the current catalog, and return detached copies. Unknown IDs and exhausted/filter-empty navigation return false; unavailable data never seeks a fallback epoch. Unloading clears records and activity selection. Trajectories can be invisible, absent, analytic or SPICE-backed.

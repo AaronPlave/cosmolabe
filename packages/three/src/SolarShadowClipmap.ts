@@ -1150,14 +1150,14 @@ if (uSsEnabled > 0.5 && uSsDebug < 5.5 && needsVisibility) {
   solarVis = solarShadowVisibility(-vViewPosition, solarUnknown, solarApprox, solarBakedVisibility);
   solarBakedVisibility *= uSsStrength;
   float shadingVisibility = mix(1.0, solarVis, uSsStrength);
-#ifdef SURFACE_LUNAR_MATTE
+#ifdef SURFACE_LUNAR_HORIZON
   // Natural terrain combines this sample with the reference horizon in the
   // imagery display hook, which also handles the same lighting on the globe.
   if (!uSurfaceNatural) {
 #endif
   reflectedLight.directDiffuse *= shadingVisibility;
   reflectedLight.directSpecular *= shadingVisibility;
-#ifdef SURFACE_LUNAR_MATTE
+#ifdef SURFACE_LUNAR_HORIZON
   }
 #endif
 }

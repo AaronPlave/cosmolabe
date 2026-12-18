@@ -16,7 +16,7 @@
   import { getActivity, seekActivity } from '../../lib/activity-control';
   import type { GeometryEvent } from '@cosmolabe/core';
   import { eventDuration, eventEnd, eventStart, focusForEvent, isIntervalEvent } from '@cosmolabe/core';
-  import { etToUtcString, flyToBody, hasBody } from '../../lib/viewer-state.svelte';
+  import { etToUtcString, flyToBody, hasBody, applyViewpoint } from '../../lib/viewer-state.svelte';
   import { clearSelection, openConfiguredQuery, selectEvent } from '../../lib/event-finder.svelte';
   import { configuredItem } from '../../lib/analysis.svelte';
   import { eventCalloutTitle, formatMetric, formatSeconds, headlineMetric } from '../../lib/event-query';
@@ -98,11 +98,12 @@
     {/if}
   </div>
   {#if isIntervalEvent(event) && (!open || activity)}
-    <div class="when">{activity?.provenance.timing === 'bounded' ? 'Actual duration unknown' : `Duration ${formatSeconds(eventDuration(event))}`}</div>
+    <div class="when">{activity?.provenance.timing === 'bounded' ? 'Actual duration unknown' : `${activity?.provenance.timing === 'estimated' ? 'Estimated duration' : 'Duration'} ${formatSeconds(eventDuration(event))}`}</div>
   {/if}
   {#if activity}<div class="when">{activity.provenance.timing === 'bounded' ? 'Reported dates · exact timing unknown' : activity.provenance.authority === 'authored' ? 'Authored activity' : activity.provenance.authority === 'estimated' ? 'Estimated activity' : activity.provenance.authority === 'inferred' ? 'Inferred activity' : 'Observed activity'}
     {#if /^https?:/.test(activity.provenance.source)} · <a class="link" href={activity.provenance.source} target="_blank" rel="noreferrer">Source</a>{/if}
   </div>{/if}
+  {#if activity?.outcome?.status === 'failed'}<div class="when failed" role="status">Failed{activity.outcome.reason ? `: ${activity.outcome.reason}` : ''}</div>{/if}
   {#if open}
     <div class="details">
       {#if activity}
@@ -121,6 +122,12 @@
     {#if search}
       <button class="link" onclick={edit} title={`Edit “${search}” in Event Finder`}>
         Edit search
+      </button>
+    {/if}
+    {#if activity?.references?.viewpoint}
+      {@const viewpoint = activity.references.viewpoint}
+      <button class="link" onclick={() => applyViewpoint(viewpoint)} title="Go to the catalog viewpoint “{viewpoint}”: its time and camera" data-activity-viewpoint>
+        View
       </button>
     {/if}
     {#if primary}
@@ -193,6 +200,7 @@
     font-size: var(--text-readout);
     font-variant-numeric: tabular-nums;
   }
+  .when.failed { color:var(--color-error); }
   .when {
     display: flex;
     flex-wrap: wrap;

@@ -1,19 +1,95 @@
 <script lang="ts">
-  import { vs, selectBody, getRenderer, flyToBody } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
-  import type { StateAvailability } from '@cosmolabe/core';
+  import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
+  import { Button } from '$lib/components/ui/button';
+  import ObservationPhoto from './ObservationPhoto.svelte';
+  import ObservationProductId from './ObservationProductId.svelte';
+  import { resolveObservationPhoto } from '../lib/observation-photos';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import SurfaceAppearanceControls from './SurfaceAppearanceControls.svelte';
   import ImageryLayersSection from './ImageryLayersSection.svelte';
+  import TrajectorySection from './TrajectorySection.svelte';
+  import { isToolAvailable, openTool, shell } from '../lib/shell.svelte';
+  import { observationProjectionControl } from '../lib/observation-projection-control';
+  import { loadedObservations, matchesObservation, observationUtc } from '../lib/observation-control.svelte';
+  import { formatObservationResolution } from '../lib/observation-format';
 
   const cameraTerrain = new ReadoutTerrain();
   const parentTerrain = new ReadoutTerrain();
 
+  const observationRecord = $derived(loadedObservations().find(row =>
+    row.selections.some(component => matchesObservation(vs.selectedObservation, component)))?.record);
+  const observationTitle = $derived(vs.observationPhoto?.label ?? (vs.selectedObservation
+    ? observationRecord?.label ?? vs.selectedObservation.exposure?.recordId ??
+      getRenderer()?.runtimeObservationLabel(vs.selectedObservation.name) ?? vs.selectedObservation.name
+    : undefined));
+
+  const observationImages = $derived.by(() => {
+    void vs.frameTick;
+    return observationProjectionControl.listObservationProjections().filter(p => p.target === vs.selectedBodyName);
+  });
+
+  const observationCoverage = $derived.by(() => {
+    void vs.frameTick;
+    return vs.selectedObservation ? getRenderer()?.getObservationCoverageStatus(vs.selectedObservation) : null;
+  });
+  let resolvedPhoto = $state<string>();
+  let photoStatus = $state('');
+  let photoRetry = $state(0);
+  $effect(() => {
+    void photoRetry;
+    const inspection = vs.observationPhoto;
+    resolvedPhoto = undefined;
+    photoStatus = '';
+    if (!inspection?.photo || !inspection.productId || inspection.url) return;
+    const request = new AbortController();
+    photoStatus = 'Loading archived photograph…';
+    void resolveObservationPhoto(inspection.photo, inspection.productId, 'browse', request.signal).then(url => {
+      if (request.signal.aborted) return;
+      resolvedPhoto = url;
+      photoStatus = url ? '' : 'The archive has no browse photograph for this product.';
+    }).catch(() => { if (!request.signal.aborted) photoStatus = 'The archive photograph could not be retrieved.'; });
+    return () => request.abort();
+  });
+  const observationPreview = $derived.by(() => {
+    const path = vs.observationPhoto?.url ?? resolvedPhoto ??
+      (vs.observationPhoto?.label ? undefined : vs.selectedObservation?.exposure?.previewImage);
+    if (!path) return;
+    try {
+      const url = new URL(path, document.baseURI);
+      if (['http:', 'https:', 'blob:'].includes(url.protocol) || /^data:image\//i.test(url.href)) return url.href;
+    } catch { /* The record did not supply a usable photo URL. */ }
+  });
+  const comparable = $derived(comparisonExposure(vs.selectedObservation));
+  const comparing = $derived.by(() => {
+    void vs.frameTick;
+    return comparable != null && getRenderer()?.getInstrumentViewInfo()?.comparisonProductId ===
+      (comparable.image?.productId ?? comparable.recordId);
+  });
+  let comparisonError = $state<string | null>(null);
+  $effect(() => { void vs.selectedObservation; comparisonError = null; });
+
+  function compareExposure(): void {
+    if (!vs.selectedObservation) return;
+    try {
+      compareObservationExposure(vs.selectedObservation);
+      comparisonError = null;
+    } catch (error) {
+      comparisonError = error instanceof Error ? error.message : 'This exposure comparison is unavailable.';
+    }
+  }
   let bodyEntry = $derived(vs.bodies.find(b => b.name === vs.selectedBodyName));
   let description = $derived(vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body.description : undefined);
-
+  const arcDescription = $derived.by(() => {
+    const et = vs.et;
+    const body = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.body : undefined;
+    return body?.existsAt(et) && body.trajectory instanceof CompositeTrajectory
+      ? body.trajectory.arcAt(et).description
+      : undefined;
+  });
   let surfaceProvenance = $derived.by(() => {
     void vs.frameTick;
     const et = vs.et, name = vs.selectedBodyName, u = getUniverse(), r = getRenderer();
@@ -31,11 +107,22 @@
     void vs.frameTick;
     return vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName)?.terrainFrameAvailability : null;
   });
+  const attitudeUnavailable = $derived.by(() => {
+    void vs.frameTick;
+    const mesh = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : undefined;
+    if (!mesh?.present) return null;
+    switch (mesh.attitudeUnavailableReason) {
+      case 'coverage': return 'Outside pointing coverage';
+      case 'pending': return 'Waiting for pointing data';
+      case 'unavailable': return 'Pointing unavailable';
+      case 'error': return 'Pointing could not be resolved';
+      default: return null;
+    }
+  });
 
-  // Compute live distance from camera (re-derives each frame via vs.et)
+  // Camera and mesh positions can change while the clock is paused.
   let distance = $derived.by(() => {
     void vs.frameTick;
-    void vs.et; // trigger reactivity each frame
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -94,6 +181,14 @@
     if (!bm || !bm.body.parentName) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
     const parentBm = r.getBodyMesh(bm.body.parentName);
     if (!parentBm) return { aboveTerrain: null, aboveRef: null, parentBmName: null };
+    // The mesh keeps its last drawn position when state is missing, so
+    // measuring it would report a height the body does not have now.
+    const parentBmName = bm.body.parentName;
+    const u = getUniverse();
+    if (u && (!u.stateAvailability(vs.selectedBodyName, vs.et).position.available
+      || !u.stateAvailability(parentBmName, vs.et).position.available)) {
+      return { aboveTerrain: null, aboveRef: null, parentBmName };
+    }
     const dist = bm.position.distanceTo(parentBm.position) / r.scaleFactor;
     // Compute the subpoint latitude on the parent body so radii (sphere or
     // oblate) work correctly for both readouts.
@@ -116,12 +211,20 @@
     if (parentBm.hasTerrain && rr > 1e-10 && terrainPosition?.heightKm != null) {
       aboveTerrain = parentTerrain.altitude(parentBm, { ...terrainPosition, heightKm: terrainPosition.heightKm });
     }
-    return { aboveTerrain, aboveRef, parentBmName: bm.body.parentName };
+    return { aboveTerrain, aboveRef, parentBmName };
+  });
+
+  let selectedStateAvailability = $derived.by(() => {
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
+    const u = getUniverse();
+    const name = vs.selectedBodyName;
+    return name && u?.getBody(name) ? u.stateAvailability(name, vs.et) : null;
   });
 
   // Compute live state vector
   let stateInfo = $derived.by(() => {
-    void vs.et;
+    if (!selectedStateAvailability?.position.available) return null;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -143,12 +246,11 @@
    * the scene draws from, so the panel says why the model or marker is absent.
    */
   let stateStatus = $derived.by(() => {
-    void vs.et;
+    const s = selectedStateAvailability;
     const u = getUniverse();
     const name = vs.selectedBodyName;
     const body = name ? u?.getBody(name) : undefined;
-    if (!u || !name || !body) return null;
-    const s = u.stateAvailability(name, vs.et);
+    if (!s || !body) return null;
     const aware = !!body.trajectory.availabilityAt || !!body.rotation?.availabilityAt;
     if (!aware && s.position.available && s.attitude?.available !== false) return null;
     return s;
@@ -162,7 +264,8 @@
 
   // SPE angle (Sun-Probe-Earth) — comm geometry, independent of target body
   let speAngle = $derived.by(() => {
-    void vs.et;
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return null;
     try {
@@ -192,7 +295,8 @@
 
   // Collect plugin info sections for the selected body
   let pluginSections = $derived.by((): ResolvedSection[] => {
-    void vs.et;
+    void vs.missionStateRevision;
+    void vs.kernelRevision;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName) return [];
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -240,9 +344,23 @@
   }
 </script>
 
-{#if vs.selectedBodyName}
-  <InstrumentPanel key="info" title={vs.selectedBodyName} width={320} onClose={() => selectBody(null)}>
+{#snippet archivedPhoto(source?: string | null)}
+  {#if observationPreview}
+    {#key observationPreview}
+      <ObservationPhoto url={observationPreview} label={observationTitle ?? 'Archived photograph'} {source} />
+    {/key}
+  {:else if photoStatus}
+    <p class="ui-body" role="status">{photoStatus}</p>
+    {#if photoStatus === 'The archive photograph could not be retrieved.'}
+      <Button size="sm" variant="outline" class="self-start" onclick={() => photoRetry++}>Retry photo</Button>
+    {/if}
+  {/if}
+{/snippet}
+
+{#if vs.bodyInfoOpen}
+  <InstrumentPanel key="info" title={observationTitle ?? vs.selectedBodyName ?? "Body Info"} width={observationTitle ? 380 : 320} onClose={closeBodyInfo}>
     {#snippet actions()}
+      {#if vs.selectedBodyName && !observationTitle}
       <button
         class="flex h-7 w-7 items-center justify-center rounded text-text-muted transition-colors hover:text-text-primary"
         onclick={flyTo}
@@ -251,13 +369,33 @@
       >
         <Navigation size={13} />
       </button>
+      {/if}
     {/snippet}
 
+    {#if vs.observationPhoto?.label}
+      {@const photo = vs.observationPhoto}
+      <section class="flex min-w-0 flex-col gap-2" aria-label="Archive observation">
+        <h3 class="ui-body font-medium [overflow-wrap:anywhere]">{photo.label}</h3>
+        {#if photo.subtitle}<p class="ui-helper text-text-secondary [overflow-wrap:anywhere]">{photo.subtitle}</p>{/if}
+        {@render archivedPhoto(photo.sourceUrl)}
+        {#if photo.productId}
+          <details class="ui-body text-text-secondary">
+            <summary>Product details</summary>
+            <ObservationProductId value={photo.productId} />
+          </details>
+        {/if}
+      </section>
+    {:else if !vs.selectedBodyName}
+      <p class="text-xs text-text-muted">Select a body</p>
+    {:else}
     {#if bodyEntry?.classification}
       <div class="body-kind">{classificationLabel(bodyEntry.classification)}</div>
     {/if}
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
+    {/if}
+    {#if attitudeUnavailable}
+      <div class="ui-data-row"><span class="ui-label">Attitude</span><span class="ui-readout">{attitudeUnavailable}</span></div>
     {/if}
     {#if surfaceProvenance}
       <p class="text-xs text-text-muted mb-2">Absolute positions · {surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · Synthetic demo' : ''}</p>
@@ -265,10 +403,60 @@
         <p class="text-xs text-text-muted mb-2">{message}</p>
       {/each}
     {/if}
-    {#if description}
+    {#if description && !vs.selectedObservation}
       <p class="text-xs text-text-muted mb-3">{description}</p>
     {/if}
+    {#if arcDescription}
+      <div class="ui-data-row"><span class="ui-label">Trajectory source</span><span class="ui-readout">{arcDescription}</span></div>
+    {/if}
 
+    {#if vs.selectedObservation}
+      {@const observation = vs.selectedObservation}
+      {@const productId = observationRecord?.productId ?? comparable?.image?.productId ?? observation.exposure?.recordId}
+      {@const instrument = observationRecord?.instrument ?? observation.sensor}
+      {@const intendedTarget = observation.exposure?.intendedTarget}
+      <section class="flex flex-col gap-2" aria-label="Surface observation">
+        <h3 class="ui-body font-medium [overflow-wrap:anywhere]">{observationTitle}</h3>
+        <p class="ui-helper text-text-secondary">{observation.target}{instrument ? ` · ${instrument}` : ''}</p>
+        {@render archivedPhoto(observationRecord?.sourceUrl)}
+        {#if observationRecord?.acquisitionEt != null}
+          <p class="ui-body">Exposure <time class="ui-readout">{observationUtc(observationRecord.acquisitionEt)}</time></p>
+        {:else if observationRecord}
+          <p class="ui-body">Window starts <time class="ui-readout">{observationUtc(observationRecord.startEt)}</time></p>
+          {#if observationRecord.endEt !== observationRecord.startEt}
+            <p class="ui-body">Window ends <time class="ui-readout">{observationUtc(observationRecord.endEt)}</time></p>
+          {/if}
+        {:else if observation.exposure}
+          <p class="ui-body">Selected sample <time class="ui-readout">{observationUtc(observation.exposure.et)}</time></p>
+        {/if}
+        {#if observationRecord?.resolutionKm != null}
+          <p class="ui-body">{formatObservationResolution(observationRecord.resolutionKm)}{observationRecord.source === 'OPUS' ? ' at body center' : ''}</p>
+        {/if}
+        {#if intendedTarget && intendedTarget !== observation.target || observationCoverage || observationRecord?.registration || observationRecord?.source || observationRecord?.provenance || description || productId}
+          <details class="ui-body text-text-secondary [overflow-wrap:anywhere]">
+            <summary>Geometry and provenance</summary>
+            {#if productId}<ObservationProductId value={productId} />{/if}
+            {#if description}<p>{description}</p>{/if}
+            {#if intendedTarget && intendedTarget !== observation.target}<p>Intended target · {intendedTarget}</p>{/if}
+            {#if observationCoverage}<p>Coverage · {observationCoverage}</p>{/if}
+            {#if observationRecord?.sourceUrl}
+              <a class="underline" href={observationRecord.sourceUrl} target="_blank" rel="noreferrer">{observationRecord.source ?? 'Source product'}</a>
+            {:else if observationRecord?.source}<p>Source · {observationRecord.source}</p>{/if}
+            {#if observationRecord?.provenance}<p>Provenance · {observationRecord.provenance}</p>{/if}
+            {#if observationRecord?.projectionNote}<p>{observationRecord.projectionNote}</p>{/if}
+            {#if observationRecord?.registration}
+              <ul class="grid gap-1" aria-label="Registration basis">{#each observationRecord.registration as line (line)}<li>{line}</li>{/each}</ul>
+            {/if}
+          </details>
+        {/if}
+        {#if observationPreview}
+          {#if comparable && !comparing}
+            <Button size="sm" class="self-start" onclick={compareExposure}>Compare with reconstruction</Button>
+          {/if}
+          {#if comparisonError}<p class="ui-helper text-warning" role="alert">{comparisonError}</p>{/if}
+        {/if}
+      </section>
+    {:else}
     <!-- CAMERA: camera-relative -->
     <div class="ui-section-label mb-1">Camera</div>
     <div class="flex flex-col gap-0.5">
@@ -278,7 +466,9 @@
       </div>
       {#if altitude != null}
         <div class="ui-data-row">
-          <span class="ui-label">{altitude.sampled ? 'Camera alt terrain' : 'Camera alt ref'}</span>
+          <span class="ui-label" title={altitude.sampled ? 'Height above the sampled terrain at the camera subpoint' : 'Height relative to the reference figure. Negative values place the camera inside that figure.'}>
+            {altitude.sampled ? 'Camera alt terrain' : 'Camera alt ref'}
+          </span>
           <span class="ui-readout">{formatDist(altitude.value)}</span>
         </div>
       {/if}
@@ -338,12 +528,26 @@
       </div>
     {/if}
 
-    <ImageryLayersSection />
+    {#key vs.selectedBodyName}
+      <TrajectorySection bodyName={vs.selectedBodyName} />
+    {/key}
 
-    <!-- Plugin-contributed info sections -->
+    <ImageryLayersSection />
+    {#if observationImages.length}
+      <div class="ui-meta flex flex-wrap items-center gap-2 mt-2 border-t border-border pt-2">
+        <span data-observation-image-summary>Observation images · {observationImages.filter(p => p.display === 'drawn').length} displayed ·
+          {observationImages.filter(p => p.visible).length} enabled</span>
+        {#if isToolAvailable('observations')}
+          <button class="underline" onclick={() => { shell.observationTarget = vs.selectedBodyName; openTool('observations'); }}>Manage</button>
+        {/if}
+      </div>
+    {/if}
+
     {#key vs.selectedBodyName}
       <SurfaceAppearanceControls bodyName={vs.selectedBodyName} />
     {/key}
+    {/if}
+    <!-- Plugin-contributed info sections -->
     {#each pluginSections as section (section.id)}
       <div class="mt-2 pt-2 border-t border-border">
         <div class="ui-section-label mb-1">{section.label}</div>
@@ -362,6 +566,7 @@
         {/if}
       </div>
     {/each}
+    {/if}
   </InstrumentPanel>
 {/if}
 

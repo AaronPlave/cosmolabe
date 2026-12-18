@@ -111,7 +111,8 @@ export function snapshotScript(state: ViewerSnapshotState): string {
   for (const layer of state.imagery ?? []) {
     lines.push(`showImagery ${quote(layer.body)} ${quote(layer.id)} ${layer.visible ? 'on' : 'off'}`);
     if (layer.index !== undefined) lines.push(`moveImageryLayer ${quote(layer.body)} ${quote(layer.id)} ${layer.index}`);
-    lines.push(`setImageryOpacity ${quote(layer.body)} ${quote(layer.id)} ${num(layer.opacity)}`);
+    if (layer.opacity !== undefined) lines.push(`setImageryOpacity ${quote(layer.body)} ${quote(layer.id)} ${num(layer.opacity)}`);
+    if (layer.interpolation) lines.push(`setImageryInterpolation ${quote(layer.body)} ${quote(layer.id)} ${layer.interpolation}`);
   }
   for (const layer of state.geographic ?? []) {
     lines.push(`showGeographicLayer ${quote(layer.id)} ${layer.visible ? 'on' : 'off'}`);

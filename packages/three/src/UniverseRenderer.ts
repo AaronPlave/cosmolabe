@@ -21,6 +21,21 @@ import {
   eventMidpoint,
   eventStart,
   focusForEvent,
+  catalogTimeParser,
+  catalogObjectRole,
+  observationFromSensorActive,
+  observationExposure,
+  observationShutterEt,
+  observationRecordWindow,
+  resolveObservationImageProjection,
+  observationProjectionId,
+  pixelRayInTarget,
+  type Vec3,
+  type AcquisitionProvenance,
+  type ObservationAcquisitionGeometry,
+  type PinholeCamera,
+  type ImageProjection,
+  type Observation,
   type Universe,
   type Body,
   type GeometryEvent,
@@ -33,7 +48,8 @@ import {
   isSupportedGeodeticDatum,
   etToDate,
 } from '@cosmolabe/core';
-import { BodyMesh } from './BodyMesh.js';
+import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
+import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
 import { SunGlareEffect } from './SunGlareEffect.js';
 import { SOLAR_LAYER, type SunVisual } from './SunVisual.js';
@@ -42,6 +58,7 @@ import {
   resolveSolarDisplayExposure, solarExposureMetadata, type SolarExposurePolicy,
 } from './SolarRadiometry.js';
 import { RingMesh } from './RingMesh.js';
+import { RING_TEXTURE_PENDING } from './RingShadow.js';
 import { selectShadowOccluders } from './EclipseShadow.js';
 import {
   AssetLoadTracker,
@@ -49,6 +66,7 @@ import {
   type InitialAssetsSummary,
 } from './AssetLoadTracker.js';
 import { TrajectoryLine, type PositionResolver, type TrajectoryLineOptions } from './TrajectoryLine.js';
+import { TrajectoryOverviewPath } from './TrajectoryOverviewPath.js';
 import type { LeadPolicy, LeadRequest } from './TrajectoryLead.js';
 import { TrajectoryCache } from './TrajectoryCache.js';
 import type { SpiceCacheWorker, CacheBuildRequest } from './SpiceCacheWorker.js';
@@ -57,6 +75,7 @@ import type { FovBoundaryShape } from './surface/FovClipper.js';
 import { SensorFovClipping } from './SensorFovClipping.js';
 import { InstrumentView, type InstrumentViewOptions } from './InstrumentView.js';
 import { dskShapeProviderOf } from './DskShapeProvider.js';
+import type { DskVisualTilesConfig } from './DskVisualTiles.js';
 import { instrumentFovProviderOf, FOV_MAX_BOUNDS } from './InstrumentFovProvider.js';
 import { EventMarkers, eventAnchorOpacityAtSphere, eventMarkerColor, pickEventMarkerGroups } from './EventMarkers.js';
 import { EventCallout, type CalloutObstacles, type ScreenRect } from './EventCallout.js';
@@ -65,10 +84,10 @@ import { PointProbeOverlay } from './PointProbe.js';
 import { pointerResolution, resolveSceneHit, resolveSurfaceAltitude, type HitLayer, type PickIntent, type PointerResolution, type SceneHit, type SurfaceDatum, type SurfacePoint } from './SceneHit.js';
 import { OccultationGeometry } from './OccultationGeometry.js';
 import { AtmosphereMesh, resolveAtmosphereParams } from './AtmosphereMesh.js';
-import { makeAerialPerspectiveUniforms, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { makeAerialPerspectiveUniforms, setAtmosphereLightingTerms, type AerialPerspectiveUniforms, type AtmosphereLightingTerms } from './AerialPerspective.js';
 import { StarField, type StarFieldOptions } from './StarField.js';
 import { LabelManager, type LabelManagerOptions } from './LabelManager.js';
-import { PositionGlyphs, wantsGlyph, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
+import { PositionGlyphs, glyphDrawn, needsAttitudeGlyph, wantsPointMarker, glyphReplacesPlaceholder, isNaturalBody, placeholderMeshScale, type PositionGlyphReadout } from './PositionGlyphs.js';
 import { CameraController } from './controls/CameraController.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
@@ -76,16 +95,22 @@ import { TimeController } from './controls/TimeController.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
+import { RuntimeImagery } from './RuntimeImagery.js';
 import { resolveGlobeSurfaceConfig } from './ImageryLayers.js';
 import type { SurfaceTileConfig } from './SurfaceTileOverlay.js';
+import { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
 import { BloomEffect, type BloomConfig } from './BloomEffect.js';
 import type { RendererPlugin } from './plugins/RendererPlugin.js';
 import type { RendererContext } from './plugins/RendererContext.js';
 import type { BodyVisualizer } from './plugins/BodyVisualizer.js';
+import { ObservationsVisualizer, type ObservationSelection } from './plugins/ObservationsVisualizer.js';
 import type { AttachedVisual, AttachOptions } from './plugins/AttachedVisual.js';
 import type { RendererEventMap } from './events/RendererEventMap.js';
 import { SpatialRelationshipLayer, type SpatialInteraction } from './SpatialRelationshipLayer.js';
 import { GeographicVectorLayer, sameGeographicFeature } from './geographic/GeographicVectorLayer.js';
+import { ObservationProjectionLayer, type ObservationProjectionStatus } from './surface/ObservationProjectionLayer.js';
+import { ReferenceEllipsoidSurface } from './surface/ReferenceEllipsoidSurface.js';
+import type { ProjectionImageSource } from './surface/ProjectionResidency.js';
 import type { GeographicFeatureRef } from './geographic/GeographicIndex.js';
 import { PlaceNames } from './geographic/PlaceNames.js';
 import type { PlaceAnchor } from './geographic/PlaceSurface.js';
@@ -132,7 +157,9 @@ export interface SurfacePickResult {
 
 export type PhysicalPickSummary =
   | { kind: 'hit'; detail: 'sufficient' | 'coarse'; tileId?: string; bodyFixedKm: readonly [number, number, number];
-      normal: readonly [number, number, number]; renderedOffsetKm: number; sourceVersion?: string }
+      normal: readonly [number, number, number]; renderedOffsetKm: number | null; sourceVersion?: string;
+      /** For DSKs, this bound measures Float32 rounding of the named source plates. */
+      dskAccuracy?: { representationErrorKm: number | null; sourceUncertaintyKm: number | null } }
   | { kind: 'miss' | 'unavailable'; reason?: string };
 
 export interface UniverseRendererOptions {
@@ -180,6 +207,15 @@ export interface UniverseRendererOptions {
    *  When provided, spacecraft caches are built off the main thread and
    *  hot-swapped onto trajectory lines when ready. */
   cacheWorker?: SpiceCacheWorker;
+  /**
+   * Bake trajectory caches only around the current time: from a trail's length
+   * plus this many seconds behind it, to this many seconds ahead. Off by
+   * default (caches span the trajectory's whole coverage). A host whose kernel
+   * pool changes with the clock (#440) rebuilds caches as kernels come and go,
+   * and baking only what can be drawn keeps each rebuild short; the line's live
+   * bridge covers the time between the cache's end and the clock.
+   */
+  trajectoryCacheMargin?: number;
   /** Optical glare + selective bloom. Pass `{ enabled: true }` to opt in;
    *  solar photospheres use a dedicated HDR source; other emissive bodies bloom.
    *  Default: disabled. */
@@ -233,6 +269,26 @@ export function selectEventTrajectoryBody(candidates: readonly Body[], primary?:
     if (b.name === primary) return 1;
     return 0;
   })[0];
+}
+
+/** `UniverseRenderer.projectObservationImage`: a record's exposure, plus anything its data does not declare. */
+export interface ObservationImageProjectionRequest {
+  readonly observation: string;
+  readonly recordId: string;
+  /** Default: the exposure's declared image URL. */
+  readonly image?: ProjectionImageSource;
+  /** Default: the declared calibrated camera. */
+  readonly camera?: PinholeCamera;
+  /** Default: the declared acquisition geometry. */
+  readonly acquisition?: ObservationAcquisitionGeometry;
+  readonly productId?: string;
+  /** Default: the declared provenance, else `observed` for a recorded exposure; required otherwise. */
+  readonly provenance?: AcquisitionProvenance;
+  readonly visible?: boolean;
+  readonly opacity?: number;
+  readonly pinned?: boolean;
+  /** Default: the exposure record's own window (its group). `null`: always (no window). */
+  readonly display?: { startEt?: number; endEt?: number } | null;
 }
 
 /**
@@ -324,6 +380,8 @@ const OVERLAY_MIN_GRAZING_SINE = 0.03;
  * height tolerance) along the line of sight, so a real ridge still hides it.
  */
 const OVERLAY_FADING_PROBE_KM = 1;
+const _modelAtmP = new THREE.Vector3();
+const _modelAtmSun = new THREE.Vector3();
 
 /** Whether the ray's first `length` units pass through the sphere. */
 function segmentHitsSphere(ray: THREE.Ray, length: number, center: THREE.Vector3, radius: number): boolean {
@@ -335,6 +393,9 @@ function segmentHitsSphere(ray: THREE.Ray, length: number, center: THREE.Vector3
   const t = -b - Math.sqrt(disc);
   return t > 0 && t < length;
 }
+
+export type SensorFrustumMode = 'off' | 'auto' | 'all';
+export type SensorFrustumOverride = 'auto' | 'show' | 'hide';
 
 export class UniverseRenderer {
   readonly scene: THREE.Scene;
@@ -349,6 +410,8 @@ export class UniverseRenderer {
   /** Batched geographic rendering, placement, selection and accuracy status. */
   readonly geographicVectors: GeographicVectorLayer;
   readonly surfaceRasters: SouthPolarRasterLayer;
+  /** Acquisition-time observation images projected onto physical surfaces (#150). Instance-bound public API. */
+  readonly observationProjections: ObservationProjectionLayer;
   readonly placeNames: PlaceNames;
   private hoveredGeographicFeature: GeographicFeatureRef | null = null;
   private lastGeographicHoverMs = -Infinity;
@@ -362,8 +425,11 @@ export class UniverseRenderer {
   private readonly minBodyPixels: number;
   private readonly modelSurfaceDepth = new ModelSurfaceDepth();
   private readonly overlaySurfaceDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false });
+  /** Depth-only stand-in for objects on SURFACE_TILE_HOLDOUT_LAYER in the tile pass. */
+  private readonly surfaceTileHoldoutMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, side: THREE.DoubleSide });
   private readonly siteForegroundDepth = new ModelSurfaceDepth({ logarithmicDepth: true, side: THREE.DoubleSide, layer: 0, measureDistance: false, clipAtDistance: true });
   private readonly bodyMeshes = new Map<string, BodyMesh>();
+  readonly runtimeImagery = new RuntimeImagery(body => this.getBodyMesh(body)?.runtimeImageryTarget);
   private readonly trajectoryLines = new Map<string, TrajectoryLine>();
   private readonly trajectoryPlotFrames = new WeakMap<TrajectoryLine, TrajectoryPlotFrame>();
   private readonly sensorFrustums = new Map<string, SensorFrustum>();
@@ -391,6 +457,9 @@ export class UniverseRenderer {
   private readonly plugins: RendererPlugin[] = [];
   private readonly options: UniverseRendererOptions;
   private readonly cacheWorker?: SpiceCacheWorker;
+  private cacheGeneration = 0;
+  private readonly trajectoryCacheBuilders = new Map<TrajectoryLine, (useWorker: boolean, initial: boolean) => void>();
+  private readonly offKernelPoolChanged: () => void;
   private _ctx!: RendererContext;
 
   private labelManager: LabelManager | null = null;
@@ -415,6 +484,12 @@ export class UniverseRenderer {
   // Hover highlight (NASA-Eyes style). Pointer picks are coalesced to ≤1/frame
   // via rAF; only a *change* in hovered body does any work.
   private _hoveredBody: string | null = null;
+  private _selectedBodyName: string | null = null;
+  private _programmaticHoveredBody: string | null = null;
+  private _highlightedBodyNames = new Set<string>();
+  private _hoveredObservation: ObservationSelection | null = null;
+  private _observationHoverView = '';
+  private _observationHoverCost = 0;
   private _hoverPickTimer = 0;
   private _lastHoverPickMs = 0;
   private _pointerInside = false;
@@ -431,8 +506,11 @@ export class UniverseRenderer {
    *  frame. The pick is cheap (label-only, against cached screen boxes). */
   private static readonly _hoverPickIntervalMs = 33;
   private instrumentView: InstrumentView | null = null;
+  private instrumentImageCenterBody: string | null = null;
+  private instrumentImageCenterUnavailable = false;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
+  private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
   private instrumentObservedUnavailable: string | null = null;
   private instrumentRenderError: string | null = null;
   /** Separate scene for camera-relative rendering of surface tile overlays. */
@@ -443,6 +521,10 @@ export class UniverseRenderer {
   private readonly _probe: PointProbeOverlay;
   private _probeActive = false;
   /** Track the whole press: orbiting out and back is still a drag, not a point pick. */
+  private _activePickPointers = new Set<number>();
+  private _hoverBlockedUntil = 0;
+  private _lastClickValid = false;
+  private _doubleClickValid = false;
   private _pickPress: { id: number; x: number; y: number; dragged: boolean } | null = null;
   /** A hovering (mouse or pen) pointer is over the canvas: the probe re-picks under it. */
   private _hoverPointerInside = false;
@@ -454,6 +536,9 @@ export class UniverseRenderer {
   /** BVH line of sight for overlays (`projectGeographicPositions` with `occlusion`). */
   private readonly overlayOcclusion = new ContourOcclusion();
   private readonly entityOcclusion = new EntityOcclusion(body => this.drawnSurfaceMeshes(body));
+  private readonly dskFrusta = [new THREE.Frustum(), new THREE.Frustum()];
+  private readonly dskViewProjection = new THREE.Matrix4();
+  private readonly dskBounds = new THREE.Sphere();
   private readonly _pinOcclusion = {
     point: null as SurfacePoint | null,
     view: new THREE.Matrix4(),
@@ -496,11 +581,15 @@ export class UniverseRenderer {
   private readonly solarSources = new Map<THREE.Mesh, SunVisual>();
   private solarExposurePolicy: SolarExposurePolicy = DEFAULT_SOLAR_EXPOSURE_POLICY;
   /** Current global show-sensors state — applied to every sensor frustum. */
-  private _sensorsVisible = true;
+  private _sensorFrustumMode: SensorFrustumMode = 'all';
+  private _sensorEnabledMode: Exclude<SensorFrustumMode, 'off'> = 'all';
+  private readonly _sensorOverrides = new Map<string, SensorFrustumOverride>();
+  private readonly _sensorAcquisitions = new Map<string, import('./plugins/PluginUI.js').TimeInterval[]>();
   /** Current global sensor-label state — applied to each frustum's label sprite. */
   private _sensorLabelsVisible = true;
   /** Physical-surface FOV clipping (issue #27); null when disabled. */
-  private _sensorClipping: SensorFovClipping | null = new SensorFovClipping();
+  private readonly _sensorClipping = new SensorFovClipping();
+  private _sensorClippingEnabled = true;
 
   /** Renderer-level event bus. Forwards universe events and adds renderer-specific events. */
   readonly events = new EventBus<RendererEventMap>();
@@ -518,6 +607,76 @@ export class UniverseRenderer {
 
   // Body visualizer registry (Pattern D)
   private readonly _visualizers = new Map<string, BodyVisualizer>();
+  getObservationCoverageStatus(selection: ObservationSelection): string | null {
+    const object = this._customVisuals.get(selection.name) ?? this._standaloneObservations.get(selection.name);
+    return object && selection.exposure ? this._observations.coverageStatus(object, selection.exposure) : null;
+  }
+
+  private readonly observationImageFocus = new WeakMap<ObservationSelection, { positionKm: Vec3; extentKm: number; source: 'dsk' | 'ellipsoid' }>();
+
+  /** Physical coverage in the displayed body-fixed frame, independent of the current clock. */
+  getObservationSurfaceFocus(selection: ObservationSelection): { positionKm: Vec3; extentKm: number; source: 'dsk' | 'ellipsoid' } | null {
+    const { exposure, target, name } = selection;
+    const body = this.bodyMeshes.get(target);
+    if (!body || !exposure || exposure.shutterEnabled === false) return null;
+    const cached = this.observationImageFocus.get(selection);
+    if (cached) return cached;
+    const source: 'dsk' | 'ellipsoid' = body.dskPhysicalMetadata ? 'dsk' : 'ellipsoid';
+    const extent = (positionKm: Vec3, points: Vec3[], shape: 'dsk' | 'ellipsoid') => {
+      const extentKm = Math.max(0, ...points.map(p => Math.hypot(p[0] - positionKm[0], p[1] - positionKm[1], p[2] - positionKm[2])));
+      return extentKm > 0 ? { positionKm, extentKm, source: shape } : null;
+    };
+
+    const registered = exposure.recordId && this.observationProjections.residency.get(observationProjectionId(name, exposure.recordId));
+    let projection = registered ? registered.projection : null;
+    const observation = exposure.recordId && this.getObservation(name);
+    if (!projection && observation && exposure.recordId && observation.groups[exposure.groupIndex]?.image) {
+      try { projection = this.resolveImageProjection(observation, { recordId: exposure.recordId }); }
+      catch { /* A declared image without a resolved pose supplies no coverage. */ }
+    }
+    const radii = body.body.radii;
+    if (projection?.pose.frame === body.bodyFixedFrame && (source === 'dsk' || body.body.geometryType === 'Globe' && radii)) {
+      const reference = source === 'ellipsoid' && radii ? new ReferenceEllipsoidSurface(target, body.bodyFixedFrame, radii) : null;
+      const { widthPx, heightPx } = projection.camera;
+      const points: Vec3[] = [];
+      // Use the registered detector centre and edges, including edge midpoints
+      // when corners miss the limb. All rays share the frozen acquisition pose.
+      for (const [x, y] of [[.5, .5], [0, 0], [.5, 0], [1, 0], [1, .5], [1, 1], [.5, 1], [0, 1], [0, .5]]) {
+        const { originKm: [xKm, yKm, zKm], direction } = pixelRayInTarget(projection, x * widthPx, y * heightPx);
+        const ray = { origin: { xKm, yKm, zKm }, direction, nearKm: 0, farKm: Math.hypot(xKm, yKm, zKm) * 2 };
+        const options = { maxMeshErrorKm: 0.001 };
+        const hit = reference ? reference.intersectRay(ray, options) : body.intersectDskRay(ray, options);
+        if (hit?.kind === 'hit') points.push([hit.position.xKm, hit.position.yKm, hit.position.zKm]);
+      }
+      const focus = points.length > 1 ? extent(points[0], points, source) : null;
+      if (focus) {
+        this.observationImageFocus.set(selection, focus);
+        return focus;
+      }
+    }
+
+    const visual = this._customVisuals.get(name) ?? this._standaloneObservations.get(name);
+    const computed = visual && this._observations.exposureFootprint(visual, exposure, body.bodyFixedFrame);
+    if (!computed) return null;
+    const { footprint } = computed;
+    const points = footprint.contour ?? footprint.boundary.filter((point): point is Vec3 => point !== null);
+    const center = footprint.interior ?? footprint.boresight ?? points[0];
+    return center ? extent(center, points, computed.source) : null;
+  }
+
+  previewObservation(selection: ObservationSelection | null): void {
+    const object = selection ? this._customVisuals.get(selection.name) ?? this._standaloneObservations.get(selection.name) : undefined;
+    this._observations?.setHover(object, selection ?? undefined);
+  }
+
+  /** The built-in observation footprint renderer: Cosmographia `Observations`
+   *  items, and sensors' `active` windows (`_standaloneObservations`). */
+  private readonly _observations = new ObservationsVisualizer();
+  private readonly _standaloneObservations = new Map<string, THREE.Object3D>();
+  private readonly _observationImageLoaders = new Map<string, ReadonlyMap<string, ProjectionImageSource>>();
+  private readonly _observationSources = new Map<string, string[]>();
+  private readonly _observationOwners = new Map<string, { source: string; label: string }>();
+  private observationSourceRevision = 0;
   private readonly _customVisuals = new Map<string, THREE.Object3D>();
 
   // Attached visuals (Pattern F)
@@ -624,7 +783,13 @@ export class UniverseRenderer {
 
     // Time controller
     this.timeController = new TimeController(universe.time);
-    this.timeController.onTimeChange((et) => universe.setTime(et));
+    this.timeController.onTimeChange((et) => {
+      if (this.instrumentComparison &&
+          (this.timeController.playing || et !== this.instrumentComparison.projection.pose.acquisitionEt)) {
+        this.endInstrumentImageComparison();
+      }
+      universe.setTime(et);
+    });
 
     // Label overlay container
     this.labelContainer = document.createElement('div');
@@ -645,6 +810,7 @@ export class UniverseRenderer {
     );
     this.spatialRelationships.attach(this.spatialScene);
     this.surfaceRasters = new SouthPolarRasterLayer(universe, this.scaleFactor);
+    this.observationProjections = new ObservationProjectionLayer(this.scaleFactor, { sameFrame: (a, b) => universe.frames.sameFrame(a, b) });
     this.geographicVectors = new GeographicVectorLayer(universe, this.scaleFactor, (feature) => this.events.emit('geographic:select', feature));
     this.placeNames = new PlaceNames(universe, this.labelContainer);
     this.geographicStatus = document.createElement('div');
@@ -670,6 +836,7 @@ export class UniverseRenderer {
       getBodyMesh: (name: string) => this.bodyMeshes.get(name),
       getTrajectoryLine: (name: string) => this.trajectoryLines.get(name),
       renderFrame: () => this.renderFrame(),
+      registerImageryProvider: provider => this.runtimeImagery.register(provider),
       attachToBody: (bodyName: string, object: THREE.Object3D, options?: AttachOptions): AttachedVisual => {
         this.scene.add(object);
         const entry = {
@@ -699,6 +866,14 @@ export class UniverseRenderer {
       }
     });
 
+    this.offKernelPoolChanged = universe.events.on('kernels:changed', () => {
+      this.cacheGeneration++;
+      for (const line of this.trajectoryLines.values()) {
+        this.trajectoryPlotFrames.get(line)?.refreshAnchor();
+        line.invalidateEphemeris();
+      }
+    });
+
     // Selective bloom / Sun glare. Constructed before buildScene so emissive
     // bodies can be routed onto BLOOM_LAYER as they're added.
     if (options.bloom?.enabled) {
@@ -711,6 +886,9 @@ export class UniverseRenderer {
 
     // Register custom-geometry visualizers BEFORE buildScene so matching
     // bodies are routed to the visualizer instead of getting a default mesh.
+    // `Observations` is a Cosmographia geometry type, so it is built in; a
+    // host's own visualizer for it replaces this one.
+    this._visualizers.set('Observations', this._observations);
     if (options.visualizers) {
       for (const vis of options.visualizers) {
         this._visualizers.set(vis.geometryType, vis);
@@ -741,7 +919,11 @@ export class UniverseRenderer {
     canvas.addEventListener('pointerdown', this._onTouchPointerDown);
     canvas.addEventListener('pointerup', this._onTouchPointerUp);
     canvas.addEventListener('pointercancel', this._onTouchPointerCancel);
-    canvas.addEventListener('pointerdown', this._onPickPointerDown);
+    canvas.addEventListener('lostpointercapture', this._onPickLostCapture);
+    canvas.addEventListener('pointerdown', this._onPickPointerDown, true);
+    canvas.addEventListener('wheel', this._onSceneWheel, { passive: true, capture: true });
+    window.addEventListener('pointerup', this._onPickPointerUp, true);
+    window.addEventListener('pointercancel', this._onPickPointerUp, true);
 
     // Hover highlight: emphasize the hovered body's trajectory line + label.
     canvas.addEventListener('pointermove', this._onPointerMove);
@@ -781,10 +963,24 @@ export class UniverseRenderer {
     return this._initialAssetsSummary;
   }
 
+  /**
+   * Install a plugin for this scene. If its setup throws, it is removed and
+   * disposed (so whatever it added before failing is released) and the error
+   * is rethrown; the renderer is left as it was.
+   */
   use(plugin: RendererPlugin): void {
     this.plugins.push(plugin);
-    this.universe.use(plugin);
-    plugin.onSceneSetup?.(this._ctx);
+    try {
+      this.universe.use(plugin);
+      plugin.onSceneSetup?.(this._ctx);
+    } catch (error) {
+      this.plugins.splice(this.plugins.indexOf(plugin), 1);
+      this.universe.unuse(plugin);
+      try { plugin.dispose?.(); } catch (disposeError) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose after a failed setup:`, disposeError);
+      }
+      throw error;
+    }
   }
 
   /** Get all registered plugins (read-only). */
@@ -795,6 +991,222 @@ export class UniverseRenderer {
   /** Get the renderer context (for plugin UI slot execution). */
   getContext(): RendererContext {
     return this._ctx;
+  }
+
+  private _archiveFootprintPreview: THREE.Object3D | null = null;
+
+  /** Transient archive outline. It has no timeline record or selection identity. */
+  setArchiveFootprintPreview(observation: Observation | null): void {
+    const name = '__archive-footprint-preview';
+    if (this._archiveFootprintPreview) {
+      this._observations.clearPins(name);
+      this._observations.dispose(this._archiveFootprintPreview);
+      this._archiveFootprintPreview.removeFromParent();
+      this._archiveFootprintPreview = null;
+    }
+    if (observation?.coverage.kind !== 'footprint') return;
+    const visual = this._observations.createVisualForObservation(observation, this._ctx, name);
+    this._observations.setPinned(name, 0, true);
+    this._archiveFootprintPreview = visual;
+    this.scene.add(visual);
+  }
+
+  /** Replace one runtime source atomically. An enrichment can retain its record name and display state. */
+  replaceObservationSource(source: string, observations: readonly Observation[],
+    imageLoaders?: ReadonlyMap<string, ReadonlyMap<string, ProjectionImageSource>>,
+    retainName?: string): readonly string[] {
+    if (!source.trim()) throw new Error('An observation source identifier is required');
+    const previous = this._observationSources.get(source) ?? [];
+    if (retainName !== undefined) {
+      const existing = this.getObservation(retainName);
+      const next = observations[0];
+      if (previous.length !== 1 || previous[0] !== retainName || observations.length !== 1 || !existing || !next ||
+          existing.target !== next.target || existing.groups.length !== next.groups.length ||
+          existing.groups.some((group, i) => {
+            const update = next.groups[i];
+            return group.recordId !== update?.recordId || (group.image !== undefined &&
+              (group.exposureEt !== update?.exposureEt || JSON.stringify(group.image) !== JSON.stringify(update?.image)));
+          })) {
+        throw new Error('An observation upgrade must keep its target, exposure identities and registered images');
+      }
+    }
+    const retainedOwner = retainName === undefined ? undefined : this._observationOwners.get(retainName);
+    const prepared = new Map<string, THREE.Object3D>();
+    const revision = this.observationSourceRevision + 1;
+    try {
+      for (const observation of observations) {
+        const name = retainName ?? `observation:${JSON.stringify([source, observation.name, revision])}`;
+        if (!observation.name.trim() || prepared.has(name) || this.universe.getBody(name)) {
+          throw new Error(`Invalid or duplicate observation name: ${observation.name}`);
+        }
+        if (!this.universe.getBody(observation.target)) throw new Error(`Target ${observation.target} is outside the scene`);
+        if (!observation.groups.length || observation.groups.some(group =>
+          !Number.isFinite(group.startEt) || !Number.isFinite(group.endEt) || group.endEt < group.startEt ||
+          !Number.isFinite(group.obsRate) || group.obsRate < 0 ||
+          (group.exposureEt !== undefined && (!Number.isFinite(group.exposureEt) || group.exposureEt < group.startEt || group.exposureEt > group.endEt)))) {
+          throw new Error(`Invalid observation interval: ${observation.name}`);
+        }
+        const recordIds = observation.groups.flatMap(group => group.recordId == null ? [] : [group.recordId]);
+        if (new Set(recordIds).size !== recordIds.length) throw new Error(`Duplicate record ID: ${observation.name}`);
+        const record = { ...structuredClone(observation), name };
+        prepared.set(name, this._observations.createVisualForObservation(record, this._ctx, name));
+      }
+    } catch (error) {
+      for (const visual of prepared.values()) this._observations.dispose(visual);
+      throw error;
+    }
+    this.observationSourceRevision = revision;
+    const removed = retainName ? [] : previous;
+    const removedNames = new Set(removed);
+    for (const status of this.observationProjections.statuses()) {
+      const owner = this.observationProjections.residency.get(status.id)?.projection.observation;
+      if (owner && removedNames.has(owner)) this.observationProjections.remove(status.id);
+    }
+    for (const name of previous) {
+      const visual = this._standaloneObservations.get(name)!;
+      if (name !== retainName) {
+        this._observations.clearPins(name);
+        this._observationImageLoaders.delete(name);
+      }
+      this._observations.dispose(visual);
+      visual.removeFromParent();
+      this._standaloneObservations.delete(name);
+      this._observationOwners.delete(name);
+    }
+    for (const [name, visual] of prepared) {
+      this._standaloneObservations.set(name, visual);
+      this.scene.add(visual);
+    }
+    const names = [...prepared.keys()];
+    observations.forEach((observation, i) => {
+      this._observationOwners.set(names[i]!, retainedOwner ?? { source, label: observation.name });
+      const loaders = imageLoaders?.get(observation.name);
+      if (loaders) this._observationImageLoaders.set(names[i]!, new Map(loaders));
+    });
+    if (names.length) this._observationSources.set(source, names);
+    else this._observationSources.delete(source);
+    if (removed.length || names.length) this.events.emit('observations:changed', { removed, updated: retainName ? [retainName] : [] });
+    return names;
+  }
+
+  runtimeObservationSource(name: string): string | null {
+    return this._observationOwners.get(name)?.source ?? null;
+  }
+
+  runtimeObservationLabel(name: string): string | null {
+    return this._observationOwners.get(name)?.label ?? null;
+  }
+
+  getObservationIntervals(startEt: number, endEt: number, represented: ReadonlySet<string>): import('./plugins/PluginUI.js').TimeInterval[] {
+    const intervals: import('./plugins/PluginUI.js').TimeInterval[] = [];
+    for (const [name, visual] of this._customVisuals) {
+      if (!represented.has(name)) intervals.push(...this._observations.intervals(visual, startEt, endEt));
+    }
+    for (const visual of this._standaloneObservations.values()) intervals.push(...this._observations.intervals(visual, startEt, endEt));
+    return intervals;
+  }
+
+  get hasObservations(): boolean {
+    return this._standaloneObservations.size > 0 ||
+      [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
+  }
+
+  /** The observation (#28) record an `Observations` item or a sensor's active windows draw. */
+  getObservation(name: string): Observation | null {
+    const visual = this._customVisuals.get(name) ?? this._standaloneObservations.get(name);
+    return visual ? this._observations.observation(visual) : null;
+  }
+
+  /**
+   * Project one exposure of an observation record (#28) at its acquisition-time pose (#150).
+   * Identity, target, shutter epoch and default display window come from the record; the image,
+   * calibrated camera and acquisition geometry come from the exposure's declared `image` product
+   * unless the request supplies them. The geometry is one of SPICE (observer + instrument frame),
+   * MissionState (observer entity + camera mounting) or an explicit resolved pose — no kernels or
+   * synthetic spacecraft are needed for the latter two. Throws when the geometry cannot be resolved.
+   */
+  projectObservationImage(request: ObservationImageProjectionRequest): ObservationProjectionStatus {
+    const observation = this.getObservation(request.observation);
+    if (!observation) throw new Error(`No observation "${request.observation}" in the scene`);
+    const group = observationExposure(observation, request.recordId);
+    const declared = group.image;
+    const image: ProjectionImageSource | undefined = request.image
+      ?? this._observationImageLoaders.get(observation.name)?.get(request.recordId)
+      ?? (declared ? { kind: 'url', url: this.resolveObservationImageUrl(declared.url) } : undefined);
+    if (!image) throw new Error(`Exposure ${request.recordId} of "${observation.name}" declares no image product; supply its image`);
+    const projection = this.resolveImageProjection(observation, request);
+    return this.observationProjections.replace({
+      projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
+      display: request.display === null ? undefined : request.display ?? observationRecordWindow(observation, request.recordId),
+    });
+  }
+
+  private resolveImageProjection(observation: Observation, request: Pick<ObservationImageProjectionRequest,
+    'recordId' | 'camera' | 'acquisition' | 'productId' | 'provenance'>): ImageProjection {
+    const frame = this.bodyMeshes.get(observation.target)?.bodyFixedFrame ?? this.universe.frames.bodyFixedFrameFor(observation.target);
+    if (!frame) throw new Error(`No body-fixed frame for ${observation.target}`);
+    const { recordId, camera, acquisition, productId, provenance } = request;
+    return resolveObservationImageProjection({
+      observation, frame, recordId, camera, acquisition, productId, provenance,
+    }, { spice: this.universe.spiceInstance, universe: this.universe });
+  }
+
+  /** Open the simulated feed in the archived detector frame at the shutter epoch. */
+  setInstrumentImageComparison(observationName: string, recordId: string): boolean {
+    const observation = this.getObservation(observationName);
+    if (!observation?.sensor || !this.sensorFrustums.has(observation.sensor)) return false;
+    const group = observationExposure(observation, recordId);
+    if (!group.image || group.exposureEt === undefined || (group.image.provenance ?? 'observed') !== 'observed') return false;
+    const projection = this.resolveImageProjection(observation, { recordId });
+    const et = projection.pose.acquisitionEt;
+    if (et < this.timeController.minEt || et > this.timeController.maxEt) return false;
+    this.timeController.pause();
+    this.timeController.setTime(et);
+    this.instrumentComparison = { sensor: observation.sensor, projection };
+    this.setInstrumentView(observation.sensor);
+    return true;
+  }
+
+  endInstrumentImageComparison(): void {
+    const comparison = this.instrumentComparison;
+    if (!comparison) return;
+    this.instrumentComparison = null;
+    this.instrumentObservedEt = null;
+    if (this.instrumentView?.sensorName === comparison.sensor) this.activateInstrument(comparison.sensor);
+  }
+
+  /** Every exposure in the scene whose record declares an image product, and its projection id. */
+  listObservationImages(): { observation: string; recordId: string; target: string; productId: string | null;
+    provenance: 'observed' | 'planned' | 'simulated' | null; acquisition: 'spice' | 'mission-state' | 'explicit'; exposureEt: number; projectionId: string }[] {
+    const out: ReturnType<UniverseRenderer['listObservationImages']> = [];
+    for (const name of new Set([...this._customVisuals.keys(), ...this._standaloneObservations.keys()])) {
+      const observation = this.getObservation(name);
+      if (!observation) continue;
+      for (const g of observation.groups) {
+        if (!g.image || !g.recordId) continue;
+        out.push({
+          observation: observation.name, recordId: g.recordId, target: observation.target, productId: g.image.productId ?? null,
+          provenance: g.image.provenance ?? (g.exposureEt !== undefined ? 'observed' as const : null),
+          acquisition: g.image.acquisition.source, exposureEt: observationShutterEt(g), projectionId: observationProjectionId(observation.name, g.recordId),
+        });
+      }
+    }
+    return out;
+  }
+
+  private resolveObservationImageUrl(url: string): string {
+    return this.options.textureResolver?.(url) ?? this.options.modelResolver?.(url) ?? url;
+  }
+
+  describeObservation(name: string): ObservationSelection | null {
+    const visual = this._customVisuals.get(name) ?? this._standaloneObservations.get(name);
+    return visual ? this._observations.describe(visual) : null;
+  }
+
+  /** The built-in observation footprint renderer — for focusing the selected
+   *  observation or showing them all (`setFocus`, `setShowAll`). */
+  getObservationsVisualizer(): ObservationsVisualizer {
+    return this._observations;
   }
 
   /** Register a custom geometry type visualizer. */
@@ -840,6 +1252,7 @@ export class UniverseRenderer {
     this.renderer.domElement.style.cursor = point ? 'none' : 'crosshair';
   }
   clearSpatialPickPreview(): void {
+    this.setObservationHover(null);
     this.spatialRelationships.setPickPreview(null); this.setHoveredBody(null);
     this._probe.setHover(null);
     this._probeHoverDirty = true;
@@ -971,11 +1384,23 @@ export class UniverseRenderer {
       const glyphActive = glyphReplacesPlaceholder(
         this._positionGlyphsEnabled, wantsPointMarker(bm, this._customVisuals.has(bm.body.name)), screenPixels);
 
-      if (bm.hasModel && !bm.attitudeAvailable) {
+      if (bm.body.attached) {
+        // Components use their parent model’s resolution, without a placeholder.
+        bm.mesh.visible = false;
+        bm.setModelVisible(bm.attitudeAvailable);
+      } else if (bm.isPoint) {
+        // Nothing physical to draw at any distance; the glyph is the whole representation.
+        bm.mesh.visible = false;
+      } else if (needsAttitudeGlyph(bm)) {
         // Position known, attitude not: the marker, never a model at a held attitude.
+        bm.setModelVisible(false);
+        bm.mesh.visible = false;
+        this._placeholderHiddenByGlyph.add(bm.body.name);
+      } else if (bm.hasModel && !bm.attitudeAvailable) {
         bm.setModelVisible(false);
         bm.mesh.visible = !glyphActive;
       } else if (bm.hasModel) {
+        this._placeholderHiddenByGlyph.delete(bm.body.name);
         const MODEL_SHOW_PX = 2;   // Show model when > 2px
         const MODEL_FADE_PX = 5;   // Fully opaque at 5px
         // Surface-locked bodies (rovers, landers): always show the model at full
@@ -1018,6 +1443,21 @@ export class UniverseRenderer {
           screenPixels, dist, halfFovTan, canvasHeight, displayRadius: bm.displayRadius, scaleFactor: this.scaleFactor,
         }));
       }
+    }
+
+    for (const bm of this.bodyMeshes.values()) {
+      if (!bm.body.attached || !bm.present) continue;
+      let parentName = bm.body.parentName;
+      let opacity = 1;
+      for (let depth = 0; parentName && depth < 64; depth++) {
+        const parent = this.bodyMeshes.get(parentName);
+        if (!parent?.visible || !parent.attitudeAvailable || !parent.isModelVisible) break;
+        if (!parent.body.attached) opacity = parent.modelOpacity;
+        parentName = parent.body.attached ? parent.body.parentName : undefined;
+      }
+      bm.present = !!bm.body.parentName && !parentName && bm.attitudeAvailable && bm.hasModel && opacity > 0;
+      bm.setModelVisible(bm.present);
+      if (bm.present) bm.setModelOpacity(opacity);
     }
 
     this._occultationGeometry?.update(et);
@@ -1132,6 +1572,8 @@ export class UniverseRenderer {
       }
     }
 
+    this.syncInstrumentMode();
+
     // Update sensor frustums (origin-relative, same as body meshes)
     const originRelResolver = (name: string, t: number): [number, number, number] => {
       const abs = this.absolutePositionOf(name, t);
@@ -1139,16 +1581,27 @@ export class UniverseRenderer {
     };
     const spiceInst = this.universe.spiceInstance;
     // Clip only sensors that are drawn; resolve body surfaces once per frame.
-    const clipping = this._sensorClipping;
+    const clipping = this._sensorClippingEnabled ? this._sensorClipping : null;
     let clippingReady = false;
+    const tracked = this.cameraController.trackedBody?.body.name;
     for (const sf of this.sensorFrustums.values()) {
       // A sensor is drawn only while its own body is: an instrument does not
       // outlive its spacecraft (Universe.isPresentAt follows the parent chain).
       const sensorBody = this.bodyMeshes.get(sf.body.name);
       // Nor is a sensor drawn while its spacecraft's supplied attitude is missing.
-      const carrier = sf.body.parentName ? this.bodyMeshes.get(sf.body.parentName) : undefined;
+      const instrument = catalogObjectRole(sf.body) === 'instrument';
+      const carrierName = instrument ? sf.body.parentName : undefined;
+      const carrier = carrierName ? this.bodyMeshes.get(carrierName) : undefined;
       sf.present = (sensorBody?.present ?? true) && sensorBody?.attitudeAvailable !== false && carrier?.attitudeAvailable !== false;
-      if (!sf.present) continue;
+      const active = this._sensorAcquisitions?.get(sf.body.name)?.some(interval =>
+        interval.observation?.exposure?.shutterEnabled !== false && interval.startEt <= et && et <= interval.endEt);
+      const override = this._sensorOverrides?.get(sf.body.name);
+      const relevant = active || this.activeInstrumentView === sf.body.name || tracked === sf.body.name ||
+        (!!carrierName && tracked === carrierName && !this._sensorAcquisitions?.has(sf.body.name));
+      sf.userVisible = this._sensorFrustumMode !== 'off' && override !== 'hide' &&
+        carrier?.userVisible !== false && (instrument || sensorBody?.userVisible !== false) && (override === 'show' || this._sensorFrustumMode === 'all' || !!relevant);
+      sf.labelSprite.visible = this._sensorLabelsVisible;
+      if (!sf.present || !sf.userVisible) continue;
       const targetBody = sf.targetName ? this.universe.getBody(sf.targetName) : undefined;
       const pointing = sensorPointing(this.universe, sf, et, spiceInst);
       sf.pointingUnavailable = pointing.unavailable ?? null;
@@ -1165,6 +1618,12 @@ export class UniverseRenderer {
       }
       sf.update(et, this.scaleFactor, targetBody, originRelResolver, spiceRot, clip);
     }
+
+    if (!clippingReady && this.instrumentView?.active) {
+      this._sensorClipping.begin(et, originAbsPos, this.bodyMeshes.values(), this.absolutePositionOf);
+    }
+
+    this.updateTrajectoryOverviews(et, originAbsPos);
 
     // Event annotations use the owning TrajectoryLine's exact resolver and
     // current center offset. This is essential for parent-relative and
@@ -1257,15 +1716,56 @@ export class UniverseRenderer {
     // all three are current-frame values (camera is not in the scene graph, so
     // we must explicitly update its world matrix).
     this.camera.updateMatrixWorld();
+    const instrument = this.prepareInstrumentFeed(et, spiceInst, originRelResolver);
+    const instrumentOnly = instrument?.fullScreen && instrument.pointing !== 'unavailable' && instrument.pointing !== 'none';
+    const dskViews: import('./DskVisualTiles.js').DskView[] = [];
+    if (!instrumentOnly) {
+      dskViews.push({ camera: this.camera, height: canvasHeight * this.renderer.getPixelRatio(), target: this.cameraController.controls.target });
+    }
+    if (instrument && instrument.pointing !== 'unavailable' && instrument.pointing !== 'none') {
+      dskViews.push({ camera: instrument.camera, height: instrument.imageHeight * this.renderer.getPixelRatio() });
+    }
+    let dskFrustaReady = false;
+    let dskCameraMoved = false;
+    let dormantDsk: { body: BodyMesh; since: number } | null = null;
     // Streaming can expose a coarse triangle above the previous selection.
     // Account for that newly selected surface before this frame is drawn, and
     // before view-dependent transport/labels consume the final camera.
     for (const bm of this.bodyMeshes.values()) {
-      if (bm.hasTerrain || bm.hasSurfaceTiles) {
+      if (bm.hasTerrain || bm.hasSurfaceTiles || bm.hasViewDependentDsk) {
         bm.updateMatrixWorld(true);
         const dist = bm.position.distanceTo(this.camera.position);
         const realSceneRadius = bm.displayRadius * this.scaleFactor;
         const screenPx = dist > 0 ? (realSceneRadius / dist) * canvasHeight / (2 * halfFovTan) : 1000;
+        if (bm.hasViewDependentDsk) {
+          if (!dskFrustaReady) {
+            dskViews.forEach(({ camera }, i) => this.dskFrusta[i].setFromProjectionMatrix(
+              this.dskViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+            ));
+            dskFrustaReady = true;
+          }
+          this.dskBounds.center.copy(bm.position);
+          this.dskBounds.radius = bm.dskNavigationLimitKm * this.scaleFactor;
+          const visibleViews = bm.visible && bm.attitudeAvailable
+            ? dskViews.filter((_view, i) => this.dskFrusta[i].intersectsSphere(this.dskBounds))
+            : [];
+          const dskScreenPx = Math.max(0, ...visibleViews.map(({ camera, height }) =>
+            realSceneRadius * height * camera.projectionMatrix.elements[5] /
+            (2 * Math.max(1e-15, bm.position.distanceTo(camera.position)))));
+          bm.updateDeferredDsk(visibleViews.length > 0, dskScreenPx);
+          bm.updateDskRefinement(visibleViews, this.camera, this.renderer, dskScreenPx,
+            this.bodyMeshes.get('Sun')?.position, this.universe, this.bodyMeshes.values());
+          if (this.cameraController.guardRefinedDsk(bm)) dskCameraMoved = true;
+          // Keep one bounded dormant visual working set across orbit changes.
+          // Physical DSKs have their own lifetime and do not pin the page pool.
+          const since = bm.suspendedDskRefinementAt;
+          if (since !== null) {
+            if (!dormantDsk || since > dormantDsk.since) {
+              dormantDsk?.body.releaseDskRefinement();
+              dormantDsk = { body: bm, since };
+            } else bm.releaseDskRefinement();
+          }
+        }
         if (bm.hasTerrain) {
           // Time-indexed imagery follows the simulation's UTC day (#214).
           if (bm.followsImageryTime) bm.updateImageryTime(etToDate(et).getTime());
@@ -1282,7 +1782,7 @@ export class UniverseRenderer {
       const parent = bm.body.parentName ? this.bodyMeshes.get(bm.body.parentName) : undefined;
       bm.setTerrainSunVisibility(parent?.hasSolarShadow ? parent.solarSunFractionAt(bm.position) : 1);
     }
-    if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false })) {
+    if (this.clampCameraAboveSurfaces({ cubeOnly: true, resetCorrection: false }) || dskCameraMoved) {
       const distance = this.camera.position.distanceTo(this.cameraController.controls.target);
       this.camera.near = Math.max(1e-12, distance * 1e-8);
       this.camera.far = Math.max(1e6, distance * 1e6);
@@ -1293,6 +1793,8 @@ export class UniverseRenderer {
     // surface clamping, and refreshed eclipse occluders.
     const maxSkyBrightness = this.updateAtmospheres(this.camera);
     this.starField?.setSkyBrightness(maxSkyBrightness);
+    // After the atmosphere uniforms are current: selection reads their geometry.
+    for (const bm of this.bodyMeshes.values()) if (bm.hasModel) bm.setModelAtmosphere(this.modelAtmosphere(bm));
     this.spatialRelationships.setVisible(!(this.cameraController.mode === CameraModeName.INSTRUMENT && this.instrumentView?.active));
     this.spatialCalloutRects = this.spatialRelationships.update(et, this._lastOriginAbsPos);
     this.applyReservedRects();
@@ -1320,33 +1822,38 @@ export class UniverseRenderer {
       }
     }
 
-    // Position glyphs read the same final camera and the label manager's stable
-    // label decisions, so a marker is shown only while its label explains it
-    // (selected/tracked entities always keep both) and shares its anchor.
-    if (this._positionGlyphsEnabled) {
+    // Position glyphs use the final camera. Only optional markers follow label layout.
+    {
       const buffer = this.renderer.getDrawingBufferSize(this._labelBufferSize);
       this.positionGlyphs.update(bodyMeshArr, this.camera, {
         viewport: { width: this.renderer.domElement.clientWidth, height: this.renderer.domElement.clientHeight },
         device: { width: buffer.x, height: buffer.y, pixelRatio: this.renderer.getPixelRatio() },
-        isEligible: (bm) => wantsGlyph(bm, this._customVisuals.has(bm.body.name)),
-        isPinned: (name) => this.labelManager?.isLabelPinnedByHost(name) ?? false,
+        isEligible: (bm) => glyphDrawn(bm, this._positionGlyphsEnabled, this._customVisuals.has(bm.body.name)),
+        isPinned: (name) => name === this._selectedBodyName,
+        selectionActive: !!this._selectedBodyName,
         trackedName: this.cameraController.trackedBody?.body.name ?? null,
-        hoveredName: this._hoveredBody,
+        hoveredName: this.effectiveHoveredBody(),
         labelState: (name) => this.labelManager?.getLabelState(name) ?? null,
         anchorVisibility,
       });
-    } else this.positionGlyphs.group.visible = false;
+    }
 
     // Solar optics use the final camera, physical body radius, and the same
     // transmittance LUT/profile as the visible atmosphere shell.
     const bufferHeight = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
     const atmospheres = [...this.atmosphereMeshes.values()].map(entry => entry.atm);
+    const showOptics = !(this.instrumentView?.active && this.instrumentView.fullScreen);
+    const solarHaloStrength = this.bloomEffect?.enabled ? this.bloomEffect.strength / 0.8 : 0;
+    let drawSolarOptics = false;
     for (const [mesh, solar] of this.solarSources) {
       const center = mesh.getWorldPosition(new THREE.Vector3());
       const owner = mesh.parent as BodyMesh;
       solar.update(this.camera, center, owner.displayRadius * this.scaleFactor, bufferHeight, owner.displayRadius, this.fixedSolarExposure());
       solar.selectAtmosphere(this.camera, center, atmospheres);
-      if (!this.bloomEffect?.enabled) solar.uniforms.resolvedWeight.value = 1;
+      if (!showOptics) solar.uniforms.resolvedWeight.value = 1;
+      if (showOptics && mesh.visible && (solarHaloStrength > 0 || solar.uniforms.resolvedWeight.value < 1)) {
+        drawSolarOptics = true;
+      }
     }
 
     // Event span strokes are fat lines whose shader trims segments behind the
@@ -1391,14 +1898,13 @@ export class UniverseRenderer {
     // Count every pass in this frame, including the early instrument feed.
     this.renderer.info.autoReset = false;
     this.renderer.info.reset();
+    this.observationProjections.setTime(et);
+    this.observationProjections.begin();
 
     // A windowed instrument feed renders before the main passes: Pass 1 clears
     // the whole buffer, so the pixels it borrowed under its window never reach
     // a screenshot, a video frame or the screen (#192).
-    this.syncInstrumentMode();
-    if (this.instrumentView?.active && !this.instrumentView.fullScreen) {
-      this.renderInstrumentFeed(et, spiceInst, originRelResolver);
-    }
+    if (instrument && !instrument.fullScreen) this.renderInstrumentFeed(et, instrument);
 
     // --- Multi-pass rendering ---
     this.surfaceRasters.begin();
@@ -1406,9 +1912,9 @@ export class UniverseRenderer {
     this.renderer.autoClear = false;
     this._renderDebugFrame++;
 
-    if (this.bloomEffect?.enabled && this.solarSources.size > 0) {
+    if (drawSolarOptics) {
       this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-      this.sunGlareEffect.beginFrame();
+      drawSolarOptics = this.sunGlareEffect.beginFrame(this.camera, this.solarSources, solarHaloStrength);
     }
 
     // Pass 1: Bodies and atmosphere (layer 0) — log depth for cosmic scale.
@@ -1419,9 +1925,10 @@ export class UniverseRenderer {
     this.renderer.render(this.scene, this.camera);
 
     this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values());
+    if (!instrumentOnly) this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values());
     this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values());
 
-    if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.scene);
+    if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.scene, this.camera);
 
     // Solar disks apply transmission before exposure, after atmosphere shells.
     // Keep Pass 1's opaque depth so foreground planets still mask the disk.
@@ -1522,18 +2029,20 @@ export class UniverseRenderer {
             if ((object as THREE.Mesh).isMesh) foreground.push(object as THREE.Mesh);
           });
           if (bm.mesh.visible) collect(bm.mesh);
-          for (const mesh of bm.getDskMeshes()) if (mesh.visible) collect(mesh);
+          for (const mesh of bm.getDskDepthMeshes()) if (mesh.visible) collect(mesh);
           if (bm.terrainTileGroup?.visible) collect(bm.terrainTileGroup);
         }
         this.siteForegroundDepth.clipDistance.value = foregroundLimit;
         this.siteForegroundDepth.update(foreground, savedPos, Infinity, savedPos);
         this.renderer.render(this.siteForegroundDepth.scene, this.camera);
+        this.renderSurfaceTileHoldouts(savedPos);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(savedPos);
         this.renderer.render(this.tileScene, this.camera);
         for (const bm of this.bodyMeshes.values()) bm.setGridCameraRelativeOrigin(null);
         this.surfaceRasters.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
+        if (!instrumentOnly) this.observationProjections.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
         this.geographicVectors.render(this.renderer, this.camera, this.bodyMeshes.values(), true, savedPos);
-        if (this.bloomEffect?.enabled) this.sunGlareEffect?.captureOccluders(this.tileScene, savedPos);
+        if (drawSolarOptics) this.sunGlareEffect?.captureOccluders(this.tileScene, this.camera, savedPos);
 
         // Restore camera
         this.camera.position.copy(savedPos);
@@ -1588,7 +2097,7 @@ export class UniverseRenderer {
 
       // Visual reconstructions occlude models with their actual selected
       // triangles, while remaining excluded from every physical query API.
-      const modelOccluders = [...this.bodyMeshes.values()].flatMap(bm => bm.getDskMeshes());
+      const modelOccluders = [...this.bodyMeshes.values()].flatMap(bm => bm.getDskDepthMeshes());
       for (const bm of this.bodyMeshes.values()) {
         for (const overlay of bm.getSurfaceOverlays()) {
           if (!overlay.group.visible) continue;
@@ -1608,6 +2117,8 @@ export class UniverseRenderer {
       this.renderer.clearDepth();
       this.renderer.render(this.modelSurfaceDepth.scene, this.camera);
       this.renderer.render(this.scene, this.camera);
+      // Observation drapes on art models share this pass's depth convention and near/far.
+      if (!instrumentOnly) this.observationProjections.renderModels(this.renderer, this.camera);
 
       // Restore camera
       this.camera.near = savedNear;
@@ -1623,7 +2134,8 @@ export class UniverseRenderer {
     }
 
     // Full-canvas Instrument camera mode draws over the finished main frame.
-    if (this.instrumentView?.fullScreen) this.renderInstrumentFeed(et, spiceInst, originRelResolver);
+    if (instrument?.fullScreen) this.renderInstrumentFeed(et, instrument);
+    this.observationProjections.end();
 
     // Event glyphs are atomic annotations: fade the entire sprite from its
     // anchor's visibility after the camera has moved this frame. Trajectory
@@ -1639,6 +2151,7 @@ export class UniverseRenderer {
       }
     }
     this.revalidateMeasurementPreview();
+    this.revalidateObservationHover();
     this.revalidateSceneEventHover();
     this.revalidateGeographicHover();
     this.updateEventAnnotation();
@@ -1656,14 +2169,10 @@ export class UniverseRenderer {
     this._eventObservedEt = et;
     this._eventObservedView = this.viewObservationSignature();
 
-    // Bloom / Sun glare overlay — additive composite of BLOOM_LAYER objects.
-    // Skip when an instrument PiP fully covers the canvas.
-    if (this.bloomEffect && !(this.instrumentView?.active && this.instrumentView.fullScreen)) {
-      this.bloomEffect.render();
-      if (this.bloomEffect.enabled) {
-        this.sunGlareEffect ??= new SunGlareEffect(this.renderer);
-        this.sunGlareEffect.render(this.scene, this.camera, this.solarSources, this.bloomEffect.strength / 0.8, this.bodyMeshes.values());
-      }
+    // The unresolved photosphere is visible with or without the optional halo.
+    if (showOptics) this.bloomEffect?.render();
+    if (drawSolarOptics) {
+      this.sunGlareEffect?.render(this.scene, this.camera, this.solarSources, solarHaloStrength, this.bodyMeshes.values());
     }
 
     // Plugins — after render
@@ -1714,28 +2223,54 @@ export class UniverseRenderer {
     if (this.instrumentView) this.instrumentView.fullScreen = isInstrumentMode;
   }
 
-  private renderInstrumentFeed(
+  private prepareInstrumentFeed(
     et: number,
     spiceInst: Universe['spiceInstance'],
     originRelResolver: (name: string, t: number) => [number, number, number],
-  ): void {
+  ): InstrumentView | null {
     const iv = this.instrumentView;
-    if (!iv?.measure(this.renderer.domElement)) return;
+    if (!iv?.measure(this.renderer.domElement)) return null;
     try {
+      if (this.instrumentComparison) {
+        const { pose } = this.instrumentComparison.projection;
+        const target = this.bodyMeshes.get(pose.target);
+        if (!target?.present || !target.attitudeAvailable) {
+          iv.markUnavailable('The target frame is unavailable at this exposure.');
+          return iv;
+        }
+        const rotation = target.bodyToWorldQuaternion(new THREE.Quaternion());
+        const position = new THREE.Vector3().fromArray(pose.positionKm)
+          .applyQuaternion(rotation).multiplyScalar(this.scaleFactor).add(target.position);
+        const [w, x, y, z] = pose.cameraToTarget;
+        iv.updateAcquisition(position, rotation.multiply(new THREE.Quaternion(x, y, z, w)), this.scaleFactor);
+        return iv;
+      }
       const sf = this.sensorFrustums.get(iv.sensorName!);
-      if (!sf) return;
+      if (!sf) return null;
       const targetBody = sf.targetName ? this.universe.getBody(sf.targetName) : undefined;
       const pointing = sensorPointing(this.universe, sf, et, spiceInst);
       const unavailable = pointing.unavailable ?? (sf.present ? null : `${sf.body.name} or its spacecraft has no state or attitude at this time.`);
-      if (unavailable) {
-        iv.markUnavailable(unavailable);
+      if (unavailable) iv.markUnavailable(unavailable);
+      else iv.update(et, this.scaleFactor, originRelResolver, targetBody, pointing.rotation, pointing.from === 'attitude' ? 'attitude' : 'spice');
+      return iv;
+    } catch (err) {
+      this.instrumentRenderError = 'Instrument camera could not be positioned.';
+      console.warn('[Cosmolabe] Instrument view pose error:', err);
+      return null;
+    }
+  }
+
+  private renderInstrumentFeed(et: number, iv: InstrumentView): void {
+    try {
+      if (iv.pointing === 'unavailable') {
+        this.instrumentImageCenterBody = null;
+        this.instrumentImageCenterUnavailable = false;
         this.instrumentObservedEt = et;
         this.instrumentObservedPointing = iv.pointing;
         this.instrumentObservedUnavailable = iv.unavailableReason;
         this.instrumentRenderError = null;
         return;
       }
-      iv.update(et, this.scaleFactor, originRelResolver, targetBody, pointing.rotation, pointing.from === 'attitude' ? 'attitude' : 'spice');
       // The terrain draw cull is the main camera's.
       for (const bm of this.bodyMeshes.values()) bm.showCulledTerrainTiles();
       // The instrument has its own observer position and may be inside a
@@ -1746,6 +2281,18 @@ export class UniverseRenderer {
         // A failed feed must also restore the main camera's terrain cull.
         if (!iv.fullScreen) for (const bm of this.bodyMeshes.values()) bm.recullTerrainTiles();
       }
+      const center = iv.pointing !== 'none'
+        ? this._sensorClipping.imageCenter(
+          iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
+          (iv.pointing === 'acquisition'
+            ? new THREE.Vector3(0, 0, 0.5).unproject(iv.camera).sub(iv.camera.position).normalize()
+            : iv.camera.getWorldDirection(new THREE.Vector3())).toArray(),
+          iv.sensorName!,
+          iv.camera.far / this.scaleFactor,
+        ) ?? null
+        : null;
+      this.instrumentImageCenterBody = center?.hit?.candidateId ?? null;
+      this.instrumentImageCenterUnavailable = center?.unavailable ?? false;
       // Publish only after a successful draw. The clock has an independent RAF:
       // a later clock tick makes this receipt stale, not physically unpointable.
       this.instrumentObservedEt = et;
@@ -1759,12 +2306,17 @@ export class UniverseRenderer {
   }
 
   private renderInstrumentScene(): void {
-    if (!this.instrumentView) return;
+    const view = this.instrumentView;
+    if (!view) return;
     try {
-      const brightness = this.updateAtmospheres(this.instrumentView.camera);
+      const brightness = this.updateAtmospheres(view.camera);
       this.starField?.setSkyBrightness(brightness);
-      this.instrumentView.render(this.renderer, this.scene);
+      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(view.camera);
+      // Archive comparison must show the independent surface and basemap.
+      view.render(this.renderer, this.scene, view.pointing === 'acquisition' ? undefined : () =>
+        this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values()));
     } finally {
+      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(this.camera);
       const brightness = this.updateAtmospheres(this.camera, false);
       this.starField?.setSkyBrightness(brightness);
     }
@@ -1904,6 +2456,7 @@ export class UniverseRenderer {
    * Pass `{ enabled: true }` to lazily construct it on first call.
    */
   setBloom(config: BloomConfig): void {
+    if (config.enabled === false) this.sunGlareEffect?.releaseHaloTargets();
     if (config.enabled && !this.bloomEffect) {
       const canvas = this.renderer.domElement;
       this.bloomEffect = new BloomEffect(
@@ -2136,6 +2689,7 @@ export class UniverseRenderer {
     selected: Pick<GeometryEvent, 'id' | 'queryId'> | null = null,
     selectedAnnotation = '',
   ): void {
+    this.lastEventResults = [events, selected, selectedAnnotation];
     this._eventObservedEt = null;
     this._selectedEvent = selected;
     this._selectedEventAnnotation = selected ? selectedAnnotation : '';
@@ -2454,7 +3008,7 @@ export class UniverseRenderer {
     const discs: Array<{ x: number; y: number; r: number }> = [];
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const distance = bm.position.distanceTo(this.camera.position);
       if (!(distance > 0)) continue;
       const r = bm.displayRadius * this.scaleFactor * focalLengthPx / distance;
@@ -2477,7 +3031,7 @@ export class UniverseRenderer {
     const point = new THREE.Vector3();
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const distance = bm.position.distanceTo(this.camera.position);
       if (!(distance > 0)) continue;
       const r = bm.displayRadius * this.scaleFactor * focalLengthPx / distance;
@@ -2495,7 +3049,7 @@ export class UniverseRenderer {
     const focalLengthPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     let opacity = 1;
     for (const bm of this.bodyMeshes.values()) {
-      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.hasSurfaceTiles)) continue;
+      if (!bm.visible || !(bm.mesh.visible || bm.isModelVisible || bm.visibleDskProxy || bm.hasSurfaceTiles)) continue;
       const dskHidden = bm.dskOccludes(this.camera.position, anchor);
       if (dskHidden !== null) {
         if (dskHidden) return 0;
@@ -2522,9 +3076,12 @@ export class UniverseRenderer {
    * feed out of a host's window.
    */
   setInstrumentView(sensorName: string | null, options?: InstrumentViewOptions): void {
+    if (sensorName !== this.instrumentComparison?.sensor) this.instrumentComparison = null;
     // An explicit choice replaces whatever the Instrument camera mode activated.
     this.instrumentModeSensor = null;
     this.instrumentObservedEt = null;
+    this.instrumentImageCenterBody = null;
+    this.instrumentImageCenterUnavailable = false;
     this.instrumentObservedPointing = 'none';
     this.instrumentObservedUnavailable = null;
     this.instrumentRenderError = null;
@@ -2586,7 +3143,24 @@ export class UniverseRenderer {
     }
 
     this.instrumentView.setSensor(sf, fovBoundary);
+    if (this.instrumentComparison?.sensor === sensorName) {
+      this.instrumentView.setAcquisitionCamera(this.instrumentComparison.projection.camera);
+    } else this.instrumentComparison = null;
     return true;
+  }
+
+  /** Check the same live position and pointing sources used by the instrument feed, at an arbitrary epoch. */
+  instrumentReplayUnavailable(sensor: string, target: string, et: number): string | null {
+    const sf = this.sensorFrustums.get(sensor);
+    if (!sf) return 'This scene has no instrument for this observation.';
+    const universe = this.universe;
+    for (const name of [sensor, target]) {
+      if (!universe.isPresentAt(name, et) || !universe.absolutePositionOf(name, et).every(Number.isFinite)) {
+        return `${name} has no live position at the acquisition time.`;
+      }
+    }
+    const pointing = sensorPointing(universe, sf, et, universe.spiceInstance);
+    return pointing.unavailable ?? (pointing.rotation ? null : 'The instrument has no measured or supplied attitude at the acquisition time.');
   }
 
   /**
@@ -2597,6 +3171,8 @@ export class UniverseRenderer {
    */
   getInstrumentViewInfo(): {
     sensor: string; spacecraft: string | null; target: string | null;
+    imageCenterBody: string | null;
+    imageCenterSurfaceUnavailable: boolean;
     /** Sensor coverage, degrees; null when neither the catalog nor an IK gives one. */
     fov: [number, number] | null;
     /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries). */
@@ -2605,6 +3181,7 @@ export class UniverseRenderer {
     /** Why the instrument has no pointing (`pointing === 'unavailable'`). */
     pointingUnavailable: string | null;
     imageRect: import('./InstrumentView.js').Rect | null;
+    comparisonProductId: string | null;
     observedEt: number | null;
     fresh: boolean;
     renderError: string | null;
@@ -2614,8 +3191,12 @@ export class UniverseRenderer {
     const sf = this.sensorFrustums.get(iv.sensorName!);
     return {
       sensor: iv.sensorName!,
-      spacecraft: sf?.body.parentName ?? null,
+      spacecraft: sf
+        ? (catalogObjectRole(sf.body) === 'instrument' ? sf.body.parentName ?? null : sf.body.name)
+        : null,
       target: sf?.targetName ?? null,
+      imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
+      imageCenterSurfaceUnavailable: this.instrumentImageCenterUnavailable,
       fov: iv.fov,
       viewFov: iv.viewFov,
       observedEt: this.instrumentObservedEt,
@@ -2624,6 +3205,8 @@ export class UniverseRenderer {
       pointing: this.instrumentObservedPointing,
       pointingUnavailable: this.instrumentObservedUnavailable,
       imageRect: iv.imageRect,
+      comparisonProductId: this.instrumentComparison?.projection.productId
+        ?? this.instrumentComparison?.projection.recordId ?? null,
     };
   }
 
@@ -2734,6 +3317,47 @@ export class UniverseRenderer {
    * - `'shadow'`: Enhanced — brighter ambient so dark-side detail is visible, softer sun
    * - `'flood'`: Uniform — full ambient, no directional shadows
    */
+  private _atmosphereLightingTerms: AtmosphereLightingTerms = 'total';
+
+  /**
+   * Debug decomposition of atmosphere-lit surfaces and models (#209): only the
+   * transmitted direct Sun, only diffuse sky irradiance, or both (default).
+   * Only these incident terms change: the generic ambient light and aerial
+   * perspective (haze in front of the surface) remain in every mode.
+   */
+  setAtmosphereLightingTerms(terms: AtmosphereLightingTerms): void {
+    this._atmosphereLightingTerms = terms;
+    for (const apu of this.aerialPerspectiveUniforms.values()) setAtmosphereLightingTerms(apu, terms);
+  }
+
+  get atmosphereLightingTerms(): AtmosphereLightingTerms { return this._atmosphereLightingTerms; }
+
+  /**
+   * The atmosphere on a model's solar path (#209), by physical position, not
+   * catalog ancestry (a lunar rover is not in Earth's air): one the model is
+   * inside, else one its Sun ray crosses from outside (limb, eclipse). Mirrors
+   * the shader's planet-space test in atmRayTransmittance. The current choice
+   * is kept within two shell radii, so an orbit crossing the terminator does
+   * not recompile the model twice a revolution; out there the shader's own
+   * shell tests leave the Sun unattenuated and add no sky.
+   */
+  private modelAtmosphere(bm: BodyMesh): AerialPerspectiveUniforms | null {
+    let best: AerialPerspectiveUniforms | null = null, bestRatio = Infinity;
+    for (const apu of this.aerialPerspectiveUniforms.values()) {
+      if (apu.uAPStrength.value <= 0) continue;
+      const toPlanet = apu.uAPWorldToPlanet.value, k = apu.uAPModelUnitScale.value, shell = apu.uAPShellRadius.value;
+      const p = _modelAtmP.copy(bm.position).applyMatrix4(toPlanet).multiplyScalar(k);
+      const sun = _modelAtmSun.copy(apu.uAPSunWorldPos.value).applyMatrix4(toPlanet).multiplyScalar(k).sub(p).normalize();
+      const r = p.length(), b = p.dot(sun);
+      const onPath = r < shell || (b < 0 && r * r - b * b < shell * shell);
+      if ((onPath || (apu === bm.modelAtmosphereUniforms && r < 2 * shell)) && r / shell < bestRatio) {
+        best = apu;
+        bestRatio = r / shell;
+      }
+    }
+    return best;
+  }
+
   setLightingMode(mode: 'natural' | 'shadow' | 'flood'): void {
     this._lightingMode = mode;
     // One definition of each mode (SurfaceIllumination.ts) for every surface:
@@ -2769,8 +3393,7 @@ export class UniverseRenderer {
     }
 
     // Sensor frustums
-    const sf = this.sensorFrustums.get(name);
-    if (sf) sf.userVisible = visible;
+    if (this.sensorFrustums.has(name)) this.setSensorFrustumOverride(name, visible ? 'show' : 'hide');
 
     // Ring mesh (direct match or parent body match)
     const rm = this.ringMeshes.get(name);
@@ -2855,14 +3478,123 @@ export class UniverseRenderer {
     return lines.length ? lines.every(l => l.isUserVisible) : null;
   }
 
+  private readonly trajectoryOverrides = new Map<string, { past: number; future: number }>();
+  private readonly trajectoryColorOverrides = new Map<string, Partial<Record<'past' | 'future', string>>>();
+  private readonly trajectoryDefaults = new Map<string, {
+    durations: { past: number; future: number };
+    colors: { past: string; future: string };
+  }>();
+
+  private activeTrajectoryDefaults(name: string) {
+    const trajectory = this.universe.getBody(name)?.trajectory;
+    if (!(trajectory instanceof CompositeTrajectory)) return this.trajectoryDefaults.get(name);
+    const et = this.timeController.et;
+    let first;
+    for (let i = trajectory.arcs.length - 1; i >= 0; i--) {
+      const defaults = this.trajectoryDefaults.get(`${name}__arc${i}`);
+      if (!defaults) continue;
+      const arc = trajectory.arcs[i];
+      if (et >= arc.startTime && et <= arc.endTime || i === trajectory.arcs.length - 1 && et >= arc.startTime) return defaults;
+      first = defaults;
+    }
+    return first;
+  }
+
+  trajectoryColors(name: string): { past: string; future: string; overridden: boolean } | null {
+    const override = this.trajectoryColorOverrides.get(name);
+    const defaults = this.activeTrajectoryDefaults(name)?.colors;
+    return defaults ? { ...defaults, ...override, overridden: !!override } : null;
+  }
+
+  setTrajectoryColor(name: string, side: 'past' | 'future', color: string): void {
+    const colors = { ...this.trajectoryColorOverrides.get(name), [side]: color };
+    this.trajectoryColorOverrides.set(name, colors);
+    for (const line of this.trajectoryLinesOf(name)) line.setTrajectoryColors(colors);
+  }
+
+  resetTrajectoryColors(name: string): void {
+    this.trajectoryColorOverrides.delete(name);
+    for (const line of this.trajectoryLinesOf(name)) line.setTrajectoryColors({});
+  }
+  private lastEventResults: Parameters<UniverseRenderer['setEventResults']> | null = null;
+
+  /**
+   * The requested past and future durations, in seconds. Without a runtime
+   * override, use the catalog defaults for the active arc.
+   */
+  trajectoryDurations(name: string): { past: number; future: number; catalog: { past: number; future: number } | null; overridden: boolean } | null {
+    const catalog = this.activeTrajectoryDefaults(name)?.durations ?? null;
+    const override = this.trajectoryOverrides.get(name);
+    const requested = override ?? catalog;
+    return requested ? { ...requested, catalog, overridden: !!override } : null;
+  }
+
+  /** The longest per-body overrides, each way, for shared kernel planning. */
+  trajectoryOverrideSpan(): readonly [number, number] | null {
+    if (this.trajectoryOverrides.size === 0) return null;
+    let past = 0;
+    let future = 0;
+    for (const requested of this.trajectoryOverrides.values()) {
+      past = Math.max(past, requested.past);
+      future = Math.max(future, requested.future);
+    }
+    return [past, future];
+  }
+
+  trajectoryDrawnExtents(name: string): { past: number; future: number } {
+    const et = this.bodyPoseEpoch ?? this.timeController.et;
+    let start = et;
+    let end = et;
+    for (const line of this.trajectoryLinesOf(name)) {
+      for (const run of line.drawnPath()) {
+        if (run.count < 2) continue;
+        start = Math.min(start, run.times[0]);
+        end = Math.max(end, run.times[run.count - 1]);
+      }
+    }
+    return { past: et - start, future: end - et };
+  }
+
+  /**
+   * Draw `past` seconds of one object's trajectory behind the current time
+   * and `future` ahead, in place of the catalog's plot durations (every arc
+   * of a composite trajectory alike); null returns to the catalog's. The
+   * object's lines are rebuilt; its visibility and event emphasis are kept.
+   */
+  setTrajectoryDurations(name: string, durations: { past: number; future: number } | null): void {
+    const body = this.universe.getBody(name);
+    if (!body) return;
+    if (durations) {
+      if (!Number.isFinite(durations.past + durations.future)) return;
+      const past = Math.max(0, durations.past);
+      const future = Math.max(0, durations.future);
+      if (!(past + future > 0)) return;
+      this.trajectoryOverrides.set(name, { past, future });
+    } else {
+      this.trajectoryOverrides.delete(name);
+    }
+    const visible = this.isTrajectoryVisible(name);
+    for (const [key, tl] of [...this.trajectoryLines]) {
+      if (key !== name && !key.startsWith(`${name}__arc`)) continue;
+      tl.removeFromParent();
+      tl.dispose();
+      this.trajectoryLines.delete(key);
+      this.trajectoryCacheBuilders.delete(tl);
+      this.bakedWindows?.delete(tl);
+    }
+    this.buildTrajectoryLinesFor(body);
+    if (visible === false) this.setTrajectoryVisible(name, false);
+    if (this.lastEventResults) this.setEventResults(...this.lastEventResults);
+  }
+
   /** Whether one object's label is shown; null when it has none. */
   isLabelVisible(name: string): boolean | null {
     return this.labelManager?.isLabelVisible(name) ?? null;
   }
 
-  /** Show or hide **one object's** label. Silent when the object has none. */
+  /** Show or hide **one object's** label, creating it when the catalog hid it. */
   setLabelVisible(name: string, visible: boolean): void {
-    this.labelManager?.setLabelVisible(name, visible);
+    this.labelManager?.setLabelVisible(name, visible, this.bodyMeshes.get(name));
   }
 
   /** Show or hide all body labels. */
@@ -2881,6 +3613,9 @@ export class UniverseRenderer {
    */
   setLabelPinned(name: string, pinned: boolean): void {
     this.labelManager?.setLabelPinned(name, pinned);
+    if (pinned) this._highlightedBodyNames.add(name);
+    else this._highlightedBodyNames.delete(name);
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -2891,18 +3626,19 @@ export class UniverseRenderer {
    * callers must not read a listed entity as proof its pixels are visible.
    */
   getPositionGlyphReadout(): PositionGlyphReadout[] {
-    return this._positionGlyphsEnabled ? this.positionGlyphs.readout() : [];
+    return this.positionGlyphs.readout();
   }
 
   /** Turn position glyphs on or off at runtime. */
   setPositionGlyphsEnabled(enabled: boolean): void {
     this._positionGlyphsEnabled = enabled;
-    this.positionGlyphs.group.visible = enabled;
   }
 
   /** Unpin all labels (e.g. on selection clear). */
   clearPinnedLabels(): void {
     this.labelManager?.clearPinnedLabels();
+    this._highlightedBodyNames.clear();
+    this.refreshBodyEmphasis();
   }
 
   /**
@@ -2918,17 +3654,33 @@ export class UniverseRenderer {
 
   /** Show or hide all sensor frustums (and their labels). */
   setSensorsVisible(visible: boolean): void {
-    this._sensorsVisible = visible;
-    for (const sf of this.sensorFrustums.values()) {
-      sf.userVisible = visible;
-    }
+    this.setSensorFrustumMode(visible ? this._sensorEnabledMode : 'off');
+  }
+
+  get sensorFrustumMode(): SensorFrustumMode { return this._sensorFrustumMode; }
+
+  setSensorFrustumMode(mode: SensorFrustumMode): void {
+    if (mode !== 'off') this._sensorEnabledMode = mode;
+    this._sensorFrustumMode = mode;
+    if (mode === 'off') for (const sf of this.sensorFrustums.values()) sf.userVisible = false;
+  }
+
+  getSensorFrustumOverride(name: string): SensorFrustumOverride {
+    return this._sensorOverrides.get(name) ?? 'auto';
+  }
+
+  setSensorFrustumOverride(name: string, override: SensorFrustumOverride): void {
+    if (override === 'auto') this._sensorOverrides.delete(name);
+    else this._sensorOverrides.set(name, override);
+    const sf = this.sensorFrustums.get(name);
+    if (sf && override === 'hide') sf.userVisible = false;
   }
 
   /** Show or hide all sensor frustum labels. No visible effect while sensors are hidden. */
   setSensorLabelsVisible(visible: boolean): void {
     this._sensorLabelsVisible = visible;
     for (const sf of this.sensorFrustums.values()) {
-      sf.labelSprite.visible = visible;
+      sf.labelSprite.visible = visible && sf.labelAllowed;
     }
   }
 
@@ -2937,12 +3689,11 @@ export class UniverseRenderer {
    * Clipping is the default; disabling it is a diagnostic view of the raw FOV.
    */
   setSensorClipping(enabled: boolean): void {
-    if (enabled && !this._sensorClipping) this._sensorClipping = new SensorFovClipping();
-    if (!enabled && this._sensorClipping) { this._sensorClipping.dispose(); this._sensorClipping = null; }
+    this._sensorClippingEnabled = enabled;
   }
 
   /** Whether sensor FOVs are clipped at physical surfaces. */
-  get sensorClipping(): boolean { return this._sensorClipping !== null; }
+  get sensorClipping(): boolean { return this._sensorClippingEnabled; }
 
   /**
    * What a sensor's last drawn FOV hit: which bodies, and whether each answer
@@ -2953,7 +3704,7 @@ export class UniverseRenderer {
   }
 
   /** Current global sensors-visible state. */
-  get sensorsVisible(): boolean { return this._sensorsVisible; }
+  get sensorsVisible(): boolean { return this._sensorFrustumMode !== 'off'; }
   /** Current global sensor-labels-visible state. */
   get sensorLabelsVisible(): boolean { return this._sensorLabelsVisible; }
 
@@ -2971,6 +3722,7 @@ export class UniverseRenderer {
     this._pickPress = null;
     if (active) {
       this._probeHoverDirty = true;
+      this.setObservationHover(null);
       // Selection hover would compete with the probe for the same pointer.
       if (this._hoveredBody) this._applyHover(null);
       if (this._hoveredSceneEvent) {
@@ -3359,6 +4111,8 @@ export class UniverseRenderer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndcX = (screenX / rect.width) * 2 - 1;
     const ndcY = -(screenY / rect.height) * 2 + 1;
+    let entity: ReturnType<UniverseRenderer['_discoverEntity']> | undefined;
+    const discoverBody = () => entity === undefined ? (entity = this._discoverEntity(ndcX, ndcY)) : entity;
     const discover: Record<HitLayer, () => SceneHit | null> = {
       event: () => {
         const hit = this.pickSceneEvent(screenX, screenY, options.markerRadiusPx ?? 11);
@@ -3369,12 +4123,17 @@ export class UniverseRenderer {
       },
       label: () => {
         const bodyName = this._discoverLabel(screenX, screenY, options.labelSlopPx ?? 20);
-        return bodyName ? { kind: 'entity', bodyName, via: 'label' } : null;
+        if (!bodyName) return null;
+        // The target's own label can overlap the footprint near disk center.
+        if (intent === 'select' && options.bodyMeshes !== false) {
+          const hit = discoverBody();
+          if (hit?.observation?.target === bodyName) return discover['geographic-feature']() ?? hit;
+        }
+        return { kind: 'entity', bodyName, via: 'label' };
       },
       body: () => {
         if (options.bodyMeshes === false) return null;
-        const bodyName = this._discoverBodyMesh(ndcX, ndcY);
-        return bodyName ? { kind: 'entity', bodyName, via: 'mesh' } : null;
+        return discoverBody();
       },
       surface: () => {
         const hit = this._discoverSurface(ndcX, ndcY, !options.renderedOnly);
@@ -3429,21 +4188,29 @@ export class UniverseRenderer {
 
   /** Answer a pick ray with the body's CPU surface (#148), from the camera through the rendered hit. */
   private physicalPick(bm: BodyMesh, bodyCenter: THREE.Vector3, hitKm: readonly [number, number, number], distanceKm: number): PhysicalPickSummary | null {
+    const dsk = bm.body.geometryType === 'Dsk';
+    const rotation = dsk ? bm.bodyToWorldQuaternion(new THREE.Quaternion()) : bm.mesh.quaternion.clone();
     const cam = this.camera.position.clone().sub(bodyCenter).divideScalar(this.scaleFactor)
-      .applyQuaternion(bm.mesh.quaternion.clone().invert());
-    const origin = { xKm: cam.x, yKm: -cam.z, zKm: cam.y };
+      .applyQuaternion(rotation.invert());
+    const origin = dsk ? { xKm: cam.x, yKm: cam.y, zKm: cam.z } : { xKm: cam.x, yKm: -cam.z, zKm: cam.y };
     const direction = [hitKm[0] - origin.xKm, hitKm[1] - origin.yKm, hitKm[2] - origin.zKm] as const;
     if (Math.hypot(...direction) === 0) return null;
     // Twice the rendered distance: a coarser CPU surface may lie behind the rendered one.
-    const result = bm.intersectTerrainRay({ origin, direction, nearKm: 0, farKm: distanceKm * 2 }, { maxMeshErrorKm: 0.001 });
+    const ray = { origin, direction, nearKm: 0, farKm: distanceKm * 2 };
+    const options = { maxMeshErrorKm: 0.001 };
+    const result = dsk ? bm.intersectDskRay(ray, options) : bm.intersectTerrainRay(ray, options);
     if (!result) return null;
     if (result.kind !== 'hit') return { kind: result.kind, ...(result.kind === 'unavailable' ? { reason: result.reason } : {}) };
     const p = result.position;
     return {
       kind: 'hit', detail: result.detail, tileId: result.tileId, normal: result.normal,
       bodyFixedKm: [p.xKm, p.yKm, p.zKm],
-      renderedOffsetKm: Math.hypot(p.xKm - hitKm[0], p.yKm - hitKm[1], p.zKm - hitKm[2]),
+      renderedOffsetKm: dsk
+        ? bm.dskVisualOffset(this.camera.position, this._surfaceRaycaster.ray.direction, result.distanceKm)
+        : Math.hypot(p.xKm - hitKm[0], p.yKm - hitKm[1], p.zKm - hitKm[2]),
       sourceVersion: result.metadata.source.version,
+      ...(dsk ? { dskAccuracy: { representationErrorKm: result.accuracy.meshDeviationBoundKm,
+        sourceUncertaintyKm: result.accuracy.sourceUncertaintyKm ?? null } } : {}),
     };
   }
 
@@ -4215,14 +4982,19 @@ export class UniverseRenderer {
 
   /** Update custom body visuals from the BodyVisualizer registry. */
   private updateCustomVisuals(et: number): void {
+    for (const visual of this._standaloneObservations.values()) this._observations.updateObservation(visual, et, this._ctx);
+    if (this._archiveFootprintPreview) this._observations.updateObservation(this._archiveFootprintPreview, et, this._ctx);
     for (const [bodyName, obj] of this._customVisuals) {
       const body = this.universe.getBody(bodyName);
       if (!body) continue;
       const vis = this._visualizers.get(body.geometryType ?? '');
       if (!vis) continue;
       const bm = this.bodyMeshes.get(bodyName);
-      // Custom visuals live outside BodyMesh, so inherit its effective visibility explicitly.
-      obj.visible = bm ? bm.present && bm.userVisible : this.universe.isPresentAt(bodyName, et);
+      // Custom visuals live outside BodyMesh, so inherit its effective visibility explicitly —
+      // unless the visualizer keeps this one while it is absent (a selected observation).
+      const present = bm ? bm.present : this.universe.isPresentAt(bodyName, et);
+      const userVisible = bm ? bm.userVisible : true;
+      obj.visible = userVisible && (present || vis.showsWhenAbsent?.(obj) === true);
       if (!obj.visible) continue;
       const pos: [number, number, number] = bm
         ? [bm.position.x, bm.position.y, bm.position.z]
@@ -4236,19 +5008,34 @@ export class UniverseRenderer {
   }
 
   dispose(): void {
+    this.offKernelPoolChanged();
     this.stop();
+    // Plugins first, while the scene, context, events and imagery registry
+    // they release into are still usable.
+    this.disposePlugins();
+    this.cacheGeneration++;
+    this.trajectoryCacheBuilders.clear();
+    this.bakedWindows?.clear();
+    for (const paths of this.overviewPaths.values()) for (const p of paths) p.dispose();
+    this.overviewPaths.clear();
+    this.runtimeImagery.dispose();
     this.renderer.domElement.removeEventListener('click', this._onClick);
     this.renderer.domElement.removeEventListener('dblclick', this._onDblClick);
     this.renderer.domElement.removeEventListener('pointerdown', this._onTouchPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this._onTouchPointerUp);
     this.renderer.domElement.removeEventListener('pointercancel', this._onTouchPointerCancel);
-    this.renderer.domElement.removeEventListener('pointerdown', this._onPickPointerDown);
+    this.renderer.domElement.removeEventListener('lostpointercapture', this._onPickLostCapture);
+    this.renderer.domElement.removeEventListener('pointerdown', this._onPickPointerDown, true);
+    this.renderer.domElement.removeEventListener('wheel', this._onSceneWheel, true);
+    window.removeEventListener('pointerup', this._onPickPointerUp, true);
+    window.removeEventListener('pointercancel', this._onPickPointerUp, true);
     this.renderer.domElement.removeEventListener('pointermove', this._onPointerMove);
     this.renderer.domElement.removeEventListener('pointerleave', this._onPointerLeave);
     if (this._hoverPickTimer) clearTimeout(this._hoverPickTimer);
     this.timeController.dispose();
     this.cameraController.dispose();
     this.surfaceRasters.dispose();
+    this.observationProjections.dispose();
     this.geographicVectors.dispose();
     for (const bm of this.bodyMeshes.values()) bm.dispose();
     for (const [, { ring }] of this.ringMeshes) ring.dispose();
@@ -4276,6 +5063,12 @@ export class UniverseRenderer {
       vis?.dispose?.(obj);
     }
     this._customVisuals.clear();
+    this.setArchiveFootprintPreview(null);
+    for (const visual of this._standaloneObservations.values()) this._observations.dispose(visual);
+    this._standaloneObservations.clear();
+    this._observationSources.clear();
+    this._observationOwners.clear();
+    this._observationImageLoaders.clear();
     // Clean up attached visuals
     for (const av of this._attachedVisuals) {
       this.scene.remove(av.object);
@@ -4289,9 +5082,61 @@ export class UniverseRenderer {
     this.modelSurfaceDepth.dispose();
     this.overlaySurfaceDepth.dispose();
     this.siteForegroundDepth.dispose();
+    this.surfaceTileHoldoutMaterial.dispose();
     this.renderer.dispose();
     this.events.dispose();
-    for (const plugin of this.plugins) plugin.dispose?.();
+  }
+
+  /**
+   * `use` installed each plugin on the universe too. The renderer disposes
+   * them once, here, so the universe (disposed after it) must not again. A
+   * disposer that throws is reported; the others, and the rest of teardown,
+   * still run.
+   */
+  private disposePlugins(): void {
+    for (const plugin of this.plugins.splice(0)) {
+      this.universe.unuse(plugin);
+      try {
+        plugin.dispose?.();
+      } catch (error) {
+        console.warn(`[Cosmolabe] plugin ${plugin.name} failed to dispose:`, error);
+      }
+    }
+  }
+
+  /**
+   * Write the depth of main-scene objects on SURFACE_TILE_HOLDOUT_LAYER into the
+   * surface tile pass, so tiles behind them do not paint over what Pass 1 drew.
+   * The camera returns to its real position for this render: view-space depth,
+   * and so the depth written, is the same as in the camera-relative tile render,
+   * which uses the same near/far. Only depth is written: a translucent holdout
+   * keeps the pixel Pass 1 already blended, and is not recomposited against the
+   * tiles drawn behind it.
+   *
+   * Only drawable geometry counts. Lights have every layer enabled, so counting
+   * any object on the layer would run this pass in every scene with tiles.
+   */
+  private renderSurfaceTileHoldouts(cameraPosition: THREE.Vector3): void {
+    let any = false;
+    this.scene.traverseVisible(object => {
+      if (!any && isHoldoutGeometry(object)) any = true;
+    });
+    if (!any) return;
+    const savedMask = this.camera.layers.mask;
+    const savedOverride = this.scene.overrideMaterial;
+    const tilePassPosition = this.camera.position.clone();
+    try {
+      this.camera.position.copy(cameraPosition);
+      this.camera.updateMatrixWorld(true);
+      this.camera.layers.set(SURFACE_TILE_HOLDOUT_LAYER);
+      this.scene.overrideMaterial = this.surfaceTileHoldoutMaterial;
+      this.renderer.render(this.scene, this.camera);
+    } finally {
+      this.scene.overrideMaterial = savedOverride;
+      this.camera.layers.mask = savedMask;
+      this.camera.position.copy(tilePassPosition);
+      this.camera.updateMatrixWorld(true);
+    }
   }
 
   private buildScene(): void {
@@ -4312,6 +5157,7 @@ export class UniverseRenderer {
         // If spiceId is present and SPICE is available, derive FOV params from the IK kernel
         const spiceFov = this.enrichSensorFromSpice(body);
         const sf = new SensorFrustum(body);
+        sf.labelSprite.visible = this._sensorLabelsVisible && sf.labelAllowed;
         if (spiceFov) {
           sf.spiceFovFrame = spiceFov.frame;
           sf.spiceFovBoundary = spiceFov.boundary;
@@ -4329,6 +5175,28 @@ export class UniverseRenderer {
         sf.traverse(c => c.layers.set(OVERLAY_LAYER));
         this.sensorFrustums.set(body.name, sf);
         this.scene.add(sf);
+
+        // A sensor's ROADMAP `active: [{ start, end }]` windows are an
+        // observation of its target: footprints painted inside the windows,
+        // through the same model and renderer as an `Observations` item.
+        if (body.geometryData?.active !== undefined) {
+          let obs: Observation | undefined;
+          try {
+            const spice = this.universe.spiceInstance;
+            obs = observationFromSensorActive(
+              body.name, body.geometryData, catalogTimeParser(spice ? (t) => spice.str2et(t) : undefined),
+            );
+          } catch (err) {
+            console.warn(`[Cosmolabe] sensor "${body.name}": ${(err as Error).message}`);
+          }
+          if (obs) {
+            let name = `${body.name} (active)`;
+            while (this.universe.getBody(name) || this._standaloneObservations.has(name)) name += ' ·';
+            const visual = this._observations.createVisualForObservation({ ...obs, name }, this._ctx);
+            this._standaloneObservations.set(name, visual);
+            this.scene.add(visual);
+          }
+        }
       }
 
       // Rings get an annulus mesh attached to the parent body
@@ -4354,14 +5222,9 @@ export class UniverseRenderer {
                 // so the initial-asset summary carries it as a failure rather
                 // than as a texture that quietly never arrived.
                 if (!tex) throw new Error(`ring texture failed to load: ${url}`);
-                const parentBm = this.bodyMeshes.get(parentName);
-                if (parentBm) {
-                  parentBm.enableRingShadowReceiving(
-                    tex,
-                    inner * this.scaleFactor,
-                    outer * this.scaleFactor,
-                  );
-                }
+                // The receiver's programs already have the ring variant (below): a uniform swap.
+                this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
+                  tex, inner * this.scaleFactor, outer * this.scaleFactor);
               });
               this.assets.track(
                 { kind: 'texture', owner: body.name, role: 'ringTexture', url },
@@ -4388,7 +5251,7 @@ export class UniverseRenderer {
       }
 
       // Create body mesh (needed for click/track even for sensor bodies)
-      const bm = new BodyMesh(body, this.universe.frames);
+      const bm = new BodyMesh(body, this.universe.frames, this.renderer);
       bm.mesh.scale.setScalar(this.scaleFactor);
       // Hide placeholder sphere for instrument-class sensors (e.g. ISS NAC on Cassini)
       // but keep it for spacecraft-class sensors (e.g. WeatherSat in sensor demo)
@@ -4445,7 +5308,26 @@ export class UniverseRenderer {
             'reading a DSK needs a SPICE engine, and this scene has none',
           );
         } else {
-          this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
+          const baseMap = body.geometryData.baseMap;
+          const resolveTexture = this.options.textureResolver ?? this.options.modelResolver;
+          const textureUrl = typeof baseMap === 'string' ? resolveTexture?.(baseMap) : undefined;
+          if (typeof baseMap === 'string' && !textureUrl) {
+            this.assets.fail({ kind: 'texture', owner: body.name, role: 'baseMap', url: baseMap }, 'DSK base map did not resolve to a URL');
+          }
+          const refinement = body.geometryData.refinement as DskVisualTilesConfig | undefined;
+          const basemaps = body.geometryData.surfaceBasemaps as SurfaceBasemapOptions | undefined;
+          if (textureUrl) bm.configureDskBaseMap(textureUrl, body.geometryData.baseMapDetails as DskBaseMapDetails | undefined,
+            refinement ? undefined : basemaps);
+          if (refinement) bm.configureDskRefinement(refinement, basemaps);
+          if (body.geometryData.deferLoad === true && body.radii) {
+            bm.deferDsk(url, source, provider);
+            const proxy = body.geometryData.visualProxy;
+            if (typeof proxy === 'string') {
+              const proxyUrl = this.options.modelResolver?.(proxy);
+              if (proxyUrl) void bm.loadDskProxy(proxyUrl);
+              else console.warn(`[Cosmolabe] DSK visual proxy did not resolve for ${body.name}: ${proxy}`);
+            }
+          } else this.assets.hold(bm.loadDsk(url, this.scaleFactor, provider, source));
         }
       }
 
@@ -4549,109 +5431,25 @@ export class UniverseRenderer {
           // Share the parent atmosphere's LUT so MS lookups stay consistent.
           const apu = makeAerialPerspectiveUniforms(atm.model, radius, this.scaleFactor, atm.transmittanceLUT);
           apu.uAPMultiScatterLUT.value = atm.multiScatterLUT;
+          apu.uAPSkyIrradianceLUT.value = atm.skyIrradianceLUT;
+          apu.uAPHasSkyIrradiance.value = atm.skyIrradianceLUT !== null;
+          setAtmosphereLightingTerms(apu, this._atmosphereLightingTerms);
           this.aerialPerspectiveUniforms.set(body.name, apu);
           bm.enableAerialPerspective(apu);
         }
       }
 
-      // Create trajectory line if applicable
-      if (this.shouldShowTrajectory(body)) {
-        if (body.trajectory instanceof CompositeTrajectory) {
-          // Multi-arc: create one TrajectoryLine per arc so they render independently
-          this.buildCompositeTrajectoryLines(body, body.trajectory);
-        } else {
-          // Standard single trajectory
-          const trajOpts = { ...this.options.trajectoryOptions };
-          const plotCfg = body.trajectoryPlot;
+      if (body.trajectoryOverview && this.options.showTrajectories !== false) this.buildTrajectoryOverview(body);
 
-          // If catalog specifies explicit duration, use it. Otherwise derive from orbit period.
-          if (plotCfg?.duration && plotCfg.duration > 0) {
-            trajOpts.trailDuration = plotCfg.duration;
-          } else {
-            const exactPeriod = body.trajectory.period;
-            let orbitPeriod = exactPeriod ?? 0;
-            if (!orbitPeriod) {
-              const state = body.stateAt(this.timeController.et);
-              const r = Math.sqrt(state.position[0] ** 2 + state.position[1] ** 2 + state.position[2] ** 2);
-              const v = Math.sqrt(state.velocity[0] ** 2 + state.velocity[1] ** 2 + state.velocity[2] ** 2);
-              orbitPeriod = (r > 0 && v > 0) ? 2 * Math.PI * r / v : 0;
-            }
+      this.buildTrajectoryLinesFor(body);
 
-            // Default = 0.99 × period (matching Cosmographia).
-            // Cap at 10 years to keep sampling density reasonable.
-            const MAX_TRAIL = 86400 * 365.25 * 10;
-            if (orbitPeriod > 0) {
-              trajOpts.trailDuration = Math.min(orbitPeriod * 0.99, MAX_TRAIL);
-            }
-          }
+    }
 
-          // Apply catalog lead duration
-          if (plotCfg?.lead != null) trajOpts.leadDuration = plotCfg.lead;
-          else if (trajOpts.leadDuration == null) trajOpts.leadDuration = 0;
-
-          // Apply catalog sample count
-          if (plotCfg?.sampleCount) trajOpts.maxPoints = plotCfg.sampleCount;
-
-          // Apply catalog color (accepts "#rrggbb", "rrggbb", or [r, g, b] floats 0-1)
-          const color = plotColor(plotCfg?.color);
-          if (color !== undefined) trajOpts.color = color;
-
-          // Apply catalog opacity
-          if (plotCfg?.opacity != null) trajOpts.opacity = plotCfg.opacity;
-
-          // Apply catalog fade fraction
-          if (plotCfg?.fade != null) trajOpts.fadeFraction = plotCfg.fade;
-
-          // Clamp trail to trajectory time bounds (prevents extrapolation artifacts)
-          if (body.trajectory.startTime != null && trajOpts.minTime == null) {
-            trajOpts.minTime = body.trajectory.startTime;
-          }
-          if (body.trajectory.endTime != null && trajOpts.maxTime == null) {
-            trajOpts.maxTime = body.trajectory.endTime;
-          }
-          // ...and to the body's existence window: no trail before it exists
-          // or after it is gone.
-          if (body.existsFrom != null) trajOpts.minTime = Math.max(trajOpts.minTime ?? -Infinity, body.existsFrom);
-          if (body.existsUntil != null) trajOpts.maxTime = Math.min(trajOpts.maxTime ?? Infinity, body.existsUntil);
-
-          // Periodic orbits whose trail covers roughly one period are spatially
-          // static — sample once at scene load, never resample. Critical for the
-          // 300-asteroid demo: without this, fast time playback would resample
-          // 300 × 500 SPICE calls per frame.
-          if (UniverseRenderer.STATIC_ORBIT_CLASSES.has(body.classification ?? '')) {
-            trajOpts.staticOrbit = true;
-          }
-
-          const plotFrame = plotCfg?.frame ? new TrajectoryPlotFrame(this.universe, body.frame, plotCfg.frame,
-            body.parentName, t => body.stateAt(t).position, body.trajectory.startTime ?? this.timeController.et) : null;
-          if (plotFrame) trajOpts.fixedResolver = plotFrame.resolve;
-          if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
-          if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
-          const tl = new TrajectoryLine(body, trajOpts);
-          if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
-          tl.layers.set(OVERLAY_LAYER);
-          tl.traverse(c => c.layers.set(OVERLAY_LAYER));
-          this.trajectoryLines.set(body.name, tl);
-          this.scene.add(tl);
-
-          // Build trajectory cache for long-duration spacecraft trails.
-          // Skip for natural bodies — their smooth orbits work fine with legacy sampling.
-          if (this.shouldBuildCache(body, trajOpts)) {
-            if (this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
-              // Async: hide trail until cache is ready, build in worker
-              tl.setUserVisible(false);
-              this.dispatchAsyncCacheBuild(body, tl, trajOpts);
-            } else {
-              // Sync fallback: build on main thread (blocks but still works)
-              this.buildCacheSync(body, tl, trajOpts);
-            }
-          }
-
-          // Event markers (periapsis/apoapsis) disabled for now — revisit when
-          // we have subsystem zoom and per-body marker configuration.
-        }
-      }
-
+    // Ring receivers are structural: compile the ring variant now, with a transparent
+    // stand-in, so programs keyed and built before the ring texture lands stay valid.
+    for (const [, { ring, parentName }] of this.ringMeshes) {
+      this.bodyMeshes.get(parentName)?.enableRingShadowReceiving(
+        RING_TEXTURE_PENDING, ring.innerRadius * this.scaleFactor, ring.outerRadius * this.scaleFactor);
     }
 
     // Sun light. Directional rather than point because (a) the sun is far
@@ -4691,6 +5489,16 @@ export class UniverseRenderer {
       for (const bm of this.bodyMeshes.values()) {
         if (bm.body.labelVisible) this.labelManager.addLabel(bm);
       }
+    }
+
+    this._sensorAcquisitions.clear();
+    for (const visual of [...this._customVisuals.values(), ...this._standaloneObservations.values()]) {
+      const sensor = this._observations.describe(visual)?.sensor;
+      if (!sensor) continue;
+      const intervals = this._observations.intervals(visual, -Infinity, Infinity);
+      const existing = this._sensorAcquisitions.get(sensor);
+      if (existing) existing.push(...intervals);
+      else this._sensorAcquisitions.set(sensor, intervals);
     }
 
     // Sensor visibility (apply after frustums are built)
@@ -4793,6 +5601,212 @@ export class UniverseRenderer {
     }
   }
 
+  /** Display-only whole-mission paths, by body name (see {@link TrajectoryOverviewPath}). */
+  private readonly overviewPaths = new Map<string, TrajectoryOverviewPath[]>();
+  private readonly hiddenOverviews = new Set<string>();
+
+  private buildTrajectoryOverview(body: Body): void {
+    const cfg = body.trajectoryOverview!;
+    const paths: TrajectoryOverviewPath[] = [];
+    for (const seg of cfg.segments) {
+      const n = seg.epochs.length;
+      const offsets = new Float64Array(n * 3);
+      try {
+        for (let i = 0; i < n; i++) {
+          const t = seg.epochs[i];
+          const p = seg.trajectory.stateAt(t).position;
+          const w = this.universe.toWorldFrame([p[0], p[1], p[2]], seg.frame, seg.center, t);
+          offsets[i * 3] = w[0];
+          offsets[i * 3 + 1] = w[1];
+          offsets[i * 3 + 2] = w[2];
+        }
+      } catch (err) {
+        console.warn(`[Cosmolabe] Overview path for ${body.name} could not be placed:`, err);
+        continue;
+      }
+      const path = new TrajectoryOverviewPath(body.name, seg.center, seg.epochs, offsets, cfg.color ?? [0.35, 0.55, 1], cfg.opacity, seg.fadeNear, seg.showBeyond);
+      path.layers.set(OVERLAY_LAYER);
+      this.scene.add(path);
+      paths.push(path);
+    }
+    if (paths.length) this.overviewPaths.set(body.name, paths);
+  }
+
+  /** Whether a body has a whole-mission overview path. */
+  hasTrajectoryOverview(bodyName: string): boolean {
+    return this.overviewPaths.has(bodyName);
+  }
+
+  trajectoryOverviewVisible(bodyName: string): boolean {
+    return this.overviewPaths.has(bodyName) && !this.hiddenOverviews.has(bodyName);
+  }
+
+  setTrajectoryOverviewVisible(bodyName: string, visible: boolean): void {
+    if (visible) this.hiddenOverviews.delete(bodyName);
+    else this.hiddenOverviews.add(bodyName);
+    for (const p of this.overviewPaths.get(bodyName) ?? []) p.visible = visible;
+  }
+
+  private updateTrajectoryOverviews(et: number, originAbsPos: readonly number[]): void {
+    if (this.overviewPaths.size === 0) return;
+    const s = this.scaleFactor;
+    const cam: [number, number, number] = [this.camera.position.x / s, this.camera.position.y / s, this.camera.position.z / s];
+    for (const [name, paths] of this.overviewPaths) {
+      if (this.hiddenOverviews.has(name)) continue;
+      // The live trail and lead are exact: the overview steps aside where they draw.
+      const live: [number, number][] = [];
+      for (const [key, tl] of this.trajectoryLines) {
+        if ((key === name || key.startsWith(`${name}__arc`)) && tl.visible) {
+          const r = tl.drawnTimeRange(et);
+          if (r) live.push(r);
+        }
+      }
+      for (const p of paths) {
+        const c = this.absolutePositionOf(p.centerName, et);
+        if (!c.every(Number.isFinite)) {
+          p.visible = false;
+          continue;
+        }
+        p.visible = true;
+        p.place([c[0] - originAbsPos[0], c[1] - originAbsPos[1], c[2] - originAbsPos[2]], s, cam, live);
+      }
+    }
+  }
+
+  /**
+   * Build one body's trajectory line(s): a single line, or one per arc of a
+   * composite trajectory. Catalog plot settings apply, then any runtime
+   * override from {@link setTrajectoryDurations}.
+   */
+  private buildTrajectoryLinesFor(body: Body): void {
+    if (!this.shouldShowTrajectory(body)) return;
+    if (body.trajectory instanceof CompositeTrajectory) {
+      // Multi-arc: create one TrajectoryLine per arc so they render independently
+      this.buildCompositeTrajectoryLines(body, body.trajectory);
+    } else {
+      // Standard single trajectory
+      const trajOpts = { ...this.options.trajectoryOptions };
+      const plotCfg = body.trajectoryPlot;
+
+      // If catalog specifies explicit duration, use it. Otherwise derive from orbit period.
+      if (plotCfg?.duration && plotCfg.duration > 0) {
+        trajOpts.trailDuration = plotCfg.duration;
+      } else {
+        const exactPeriod = body.trajectory.period;
+        let orbitPeriod = exactPeriod ?? 0;
+        if (!orbitPeriod) {
+          const state = body.stateAt(this.timeController.et);
+          const r = Math.sqrt(state.position[0] ** 2 + state.position[1] ** 2 + state.position[2] ** 2);
+          const v = Math.sqrt(state.velocity[0] ** 2 + state.velocity[1] ** 2 + state.velocity[2] ** 2);
+          orbitPeriod = (r > 0 && v > 0) ? 2 * Math.PI * r / v : 0;
+        }
+
+        // Default = 0.99 × period (matching Cosmographia).
+        // Cap at 10 years to keep sampling density reasonable.
+        const MAX_TRAIL = 86400 * 365.25 * 10;
+        if (orbitPeriod > 0) {
+          trajOpts.trailDuration = Math.min(orbitPeriod * 0.99, MAX_TRAIL);
+        }
+      }
+
+      // Apply catalog lead duration
+      if (plotCfg?.lead != null) trajOpts.leadDuration = plotCfg.lead;
+      else if (trajOpts.leadDuration == null) trajOpts.leadDuration = 0;
+
+      const catalogFuture = trajOpts.leadDuration;
+      const catalogTotal = trajOpts.trailDuration ?? 86400;
+      const override = this.trajectoryOverrides?.get(body.name);
+      if (override) {
+        trajOpts.trailDuration = override.past + override.future;
+        trajOpts.leadDuration = override.future;
+      }
+
+      // Apply catalog sample count
+      if (plotCfg?.sampleCount) trajOpts.maxPoints = plotCfg.sampleCount;
+
+      // Apply catalog color (accepts "#rrggbb", "rrggbb", or [r, g, b] floats 0-1)
+      const color = plotColor(plotCfg?.color);
+      if (color !== undefined) trajOpts.color = color;
+
+      // Apply catalog opacity
+      if (plotCfg?.opacity != null) trajOpts.opacity = plotCfg.opacity;
+
+      // Apply catalog fade fraction
+      if (plotCfg?.fade != null) trajOpts.fadeFraction = plotCfg.fade;
+
+      // Keep explicit limits and the body's existence window while re-reading
+      // ephemeris-derived bounds after changes to the live kernel pool.
+      const { minTime, maxTime } = trajOpts;
+      trajOpts.timeBounds = () => ({
+        minTime: body.existsFrom == null ? minTime ?? body.trajectory.startTime
+          : Math.max(body.existsFrom, minTime ?? body.trajectory.startTime ?? -Infinity),
+        maxTime: body.existsUntil == null ? maxTime ?? body.trajectory.endTime
+          : Math.min(body.existsUntil, maxTime ?? body.trajectory.endTime ?? Infinity),
+      });
+
+      // Periodic orbits whose trail covers roughly one period are spatially
+      // static — sample once at scene load, never resample. Critical for the
+      // 300-asteroid demo: without this, fast time playback would resample
+      // 300 × 500 SPICE calls per frame.
+      if (UniverseRenderer.STATIC_ORBIT_CLASSES.has(body.classification ?? '')) {
+        trajOpts.staticOrbit = true;
+      }
+
+      const plotFrame = plotCfg?.frame ? new TrajectoryPlotFrame(this.universe, body.frame, plotCfg.frame,
+        body.parentName, t => body.stateAt(t).position, () => body.trajectory.startTime ?? this.timeController.et) : null;
+      if (plotFrame) trajOpts.fixedResolver = plotFrame.resolve;
+      if (plotCfg?.sampleInterval) trajOpts.cacheResampleInterval = plotCfg.sampleInterval;
+      if (body.surfaceTrajectory) trajOpts.sampleAvailable = t => this.universe.trajectoryPlacementAvailable(body, t);
+      const tl = new TrajectoryLine(body, trajOpts);
+      this.trajectoryDefaults.set(body.name, {
+        durations: { past: Math.max(0, catalogTotal - catalogFuture), future: catalogFuture },
+        colors: tl.catalogColors,
+      });
+      tl.setTrajectoryColors(this.trajectoryColorOverrides.get(body.name) ?? {});
+      if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
+      tl.layers.set(OVERLAY_LAYER);
+      tl.traverse(c => c.layers.set(OVERLAY_LAYER));
+      this.trajectoryLines.set(body.name, tl);
+      this.scene.add(tl);
+
+      // Build trajectory cache for long-duration spacecraft trails.
+      // Skip for natural bodies — their smooth orbits work fine with legacy sampling.
+      if (this.shouldBuildCache(body, trajOpts)) {
+        const build = (useWorker: boolean, initial: boolean) => {
+          if (useWorker && this.cacheWorker && body.trajectory instanceof SpiceTrajectory && !plotFrame) {
+            if (initial) tl.setCachePending(true);
+            this.dispatchAsyncCacheBuild(body, tl, trajOpts, initial);
+          } else {
+            this.buildCacheSync(body, tl, trajOpts);
+          }
+        };
+        this.trajectoryCacheBuilders.set(tl, build);
+        build(true, true);
+      }
+
+      // Event markers (periapsis/apoapsis) disabled for now — revisit when
+      // we have subsystem zoom and per-body marker configuration.
+    }
+  }
+
+  /** Complete position windows of the streamed pool, refreshed before rebuilding arcs. */
+  streamedPositionWindows: readonly { start: number; end: number }[] | null = null;
+
+  private readonly streamedArcSamples = new WeakMap<TrajectoryLine, Map<number, [number, number, number]>>();
+  readonly streamedTrajectoryTiming = { sampleMs: 0, hits: 0, misses: 0 };
+
+  /** Forget samples whose source pool could have changed their exact state. */
+  invalidateStreamedArcSamples(changed?: readonly { start: number; end: number }[]): void {
+    for (const line of this.trajectoryCacheBuilders.keys()) {
+      const samples = this.streamedArcSamples.get(line);
+      if (!samples) continue;
+      if (!changed) samples.clear();
+      else for (const et of samples.keys()) {
+        if (changed.some(({ start, end }) => et >= start && et <= end)) samples.delete(et);
+      }
+    }
+  }
+
   private buildCompositeTrajectoryLines(body: Body, composite: CompositeTrajectory): void {
     for (let i = 0; i < composite.arcs.length; i++) {
       const arc = composite.arcs[i];
@@ -4803,13 +5817,18 @@ export class UniverseRenderer {
       // samples — only the trajectory line is suppressed.
       if (arc.showLine === false) continue;
 
-      // Skip degenerate arcs (failed xyzv load → FixedPoint(0,0,0))
+      // Skip degenerate arcs (failed xyzv load → FixedPoint(0,0,0)). A probe
+      // that throws is not evidence of one: a clock-driven kernel pool (#440)
+      // may simply not hold the midpoint yet, and the line must still exist
+      // for when it does. Its samples are gated by coverage like any other.
       try {
         const mid = (arc.startTime + arc.endTime) / 2;
         const s = arc.trajectory.stateAt(mid);
         const mag = Math.abs(s.position[0]) + Math.abs(s.position[1]) + Math.abs(s.position[2]);
         if (mag === 0) continue;
-      } catch { continue; }
+      } catch {
+        if (!readsSpice(arc.trajectory)) continue;
+      }
 
       const arcPeriod = arc.trajectory.period ?? 0;
       const arcDuration = arc.endTime - arc.startTime;
@@ -4827,7 +5846,7 @@ export class UniverseRenderer {
       const plotFrameName = plotCfg.frame ??
         (this.universe.frames.get(sourceFrame)?.kind === 'body-fixed' ? arcFrame : undefined);
       const plotFrame = plotFrameName ? new TrajectoryPlotFrame(this.universe, arcFrame, plotFrameName,
-        arcCenterBodyName, t => arc.trajectory.stateAt(t).position, Math.max(arc.startTime, arc.trajectory.startTime ?? -Infinity)) : null;
+        arcCenterBodyName, t => arc.trajectory.stateAt(t).position, () => Math.max(arc.startTime, arc.trajectory.startTime ?? -Infinity)) : null;
       const resolveArc = plotFrame?.resolve ?? ((_name: string, t: number): [number, number, number] => {
         const state = arc.trajectory.stateAt(t);
         return this.universe.toWorldFrame(
@@ -4838,9 +5857,22 @@ export class UniverseRenderer {
         );
       });
 
-      const sampleAvailable = body.surfaceTrajectory
-        ? (t: number) => this.universe.trajectoryPlacementAvailable(body, t, { frame: arcFrame, centerName: arcCenterBodyName }) : undefined;
-      const arcResolver: PositionResolver = (name, t) => sampleAvailable && !sampleAvailable(t)
+      const spiceArc = arc.trajectory instanceof SpiceTrajectory ? arc.trajectory : null;
+      const usesSpice = spiceArc !== null;
+      // Only direct inertial arcs can reuse samples across CK changes or
+      // draw at a current epoch where the arc has no sample.
+      const fixedInertial = (frame: string) =>
+        this.universe.frames.sameFrame(frame, 'J2000') || this.universe.frames.sameFrame(frame, WORLD_FRAME);
+      const drawAroundGaps = !!spiceArc && this.options.trajectoryCacheMargin != null && !plotFrame &&
+        !body.surfaceTrajectory && fixedInertial(sourceFrame) && fixedInertial(spiceArc.spiceFrame);
+      const sampleConnected = (lo: number, hi: number) => {
+        if (!spiceArc || !this.streamedPositionWindows) return true;
+        return this.streamedPositionWindows.some((w) => w.start <= lo && hi <= w.end) &&
+          (!drawAroundGaps || spiceArc.coverage.some((w) => w.start <= lo && hi <= w.end));
+      };
+      const sampleAvailable = (t: number) => sampleConnected(t, t) &&
+        (!body.surfaceTrajectory || this.universe.trajectoryPlacementAvailable(body, t, { frame: arcFrame, centerName: arcCenterBodyName }));
+      const arcResolver: PositionResolver = (name, t) => !sampleAvailable(t)
         ? [NaN, NaN, NaN] : resolveArc(name, t);
 
       // An arc's own trajectoryPlot overrides the body's field by field: a
@@ -4856,11 +5888,19 @@ export class UniverseRenderer {
         trailDur = arcPeriod * 0.99;
       } else {
         // Estimate period from state at midpoint
+        // A state the pool cannot give at the midpoint (a streamed pool that
+        // does not hold it yet, #440) says nothing about the arc: fall back to
+        // the cap rather than failing the arc.
         const mid = (arc.startTime + arc.endTime) / 2;
-        const s = arc.trajectory.stateAt(mid);
-        const r = Math.sqrt(s.position[0] ** 2 + s.position[1] ** 2 + s.position[2] ** 2);
-        const v = Math.sqrt(s.velocity[0] ** 2 + s.velocity[1] ** 2 + s.velocity[2] ** 2);
-        const estPeriod = (r > 0 && v > 0) ? 2 * Math.PI * r / v : 0;
+        let estPeriod = 0;
+        try {
+          const s = arc.trajectory.stateAt(mid);
+          const r = Math.sqrt(s.position[0] ** 2 + s.position[1] ** 2 + s.position[2] ** 2);
+          const v = Math.sqrt(s.velocity[0] ** 2 + s.velocity[1] ** 2 + s.velocity[2] ** 2);
+          estPeriod = (r > 0 && v > 0) ? 2 * Math.PI * r / v : 0;
+        } catch {
+          estPeriod = 0;
+        }
         trailDur = estPeriod > 0
           ? Math.min(estPeriod * 0.99, 365.25 * 86400)  // cap at 1 year
           : Math.min(arcDuration, 365.25 * 86400);
@@ -4870,14 +5910,22 @@ export class UniverseRenderer {
       // intermediate arcs cap at endTime to avoid overlap with the next arc.
       const isLastArc = i === composite.arcs.length - 1;
 
+      const override = this.trajectoryOverrides?.get(body.name);
+      const total = override ? override.past + override.future : trailDur;
+      const lead = override ? override.future : plotCfg.lead ?? 0;
+      const past = Math.max(0, total - lead);
       const tl = new TrajectoryLine(body, {
-        trailDuration: trailDur,
-        leadDuration: 0,
-        minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
-        maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)
-          : isLastArc ? body.existsUntil : Math.min(arc.endTime, body.existsUntil ?? Infinity),
+        trailDuration: total,
+        leadDuration: lead,
+        timeBounds: () => ({
+          minTime: Math.max(arc.startTime, body.existsFrom ?? -Infinity),
+          maxTime: plotFrame ? Math.min(arc.endTime, arc.trajectory.endTime ?? Infinity, body.existsUntil ?? Infinity)
+            : isLastArc ? body.existsUntil : Math.min(arc.endTime, body.existsUntil ?? Infinity),
+        }),
         fixedResolver: arcResolver,
         sampleAvailable,
+        sampleConnected,
+        drawAroundGaps,
         activeOnly: !!plotFrame && this.universe.frames.get(plotFrame.frame)?.kind === 'body-fixed',
         cacheResampleInterval: plotCfg.sampleInterval,
         fadeFraction: plotCfg?.fade ?? 1.0,
@@ -4889,12 +5937,22 @@ export class UniverseRenderer {
         numKeySamples: arc.numKeySamples,
       });
       if (plotFrame) this.trajectoryPlotFrames.set(tl, plotFrame);
+      const catalogFuture = plotCfg.lead ?? 0;
+      const key = `${body.name}__arc${i}`;
+      this.trajectoryDefaults.set(key, {
+        durations: { past: Math.max(0, trailDur - catalogFuture), future: catalogFuture },
+        colors: tl.catalogColors,
+      });
+      tl.setTrajectoryColors(this.trajectoryColorOverrides.get(body.name) ?? {});
       // Tag with arc center name so the update loop can position it correctly
       (tl as any)._arcCenterName = arcCenterName;
       tl.layers.set(OVERLAY_LAYER);
       tl.traverse(c => c.layers.set(OVERLAY_LAYER));
-      this.trajectoryLines.set(`${body.name}__arc${i}`, tl);
+      this.trajectoryLines.set(key, tl);
       this.scene.add(tl);
+
+      const samples = drawAroundGaps ? new Map<number, [number, number, number]>() : null;
+      if (samples) this.streamedArcSamples.set(tl, samples);
 
       // Build a per-arc TrajectoryCache. The single-trajectory path runs
       // `buildCacheSync` for long-duration spacecraft trails (above) —
@@ -4906,50 +5964,98 @@ export class UniverseRenderer {
       // exactly what we want. `TrajectoryCache.build` uses the arc's
       // own bounds (not the routing-extended endTime) so we don't waste
       // vertices on a clamped-to-last-sample post-arc gap.
-      try {
-        // The arc's trajectory may cover far more than the arc: a Spice arc's
-        // bounds are the target's whole SPK coverage (Rosetta's comet-relative
-        // arc would otherwise spread its budget over 2004-2016). Inner edges
-        // are the arc's own; the outer ones stay open, since the body keeps
-        // using its first and last arcs beyond them.
-        const coverStart = arc.trajectory.startTime;
-        const coverEnd = arc.trajectory.endTime;
-        const trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
-        const trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
-        if (trajStart != null && trajEnd != null && trajEnd > trajStart) {
-          // Cached vertices and the live head must share coordinates: local
-          // anchored plot coordinates for framed paths, historical world
-          // coordinates otherwise. Reuse the exact runtime resolver.
-          const cacheResolver = (t: number): [number, number, number] => {
-            try {
-              return arcResolver(body.name, t);
-            } catch {
-              return [NaN, NaN, NaN];
-            }
-          };
-          const t0 = performance.now();
-          const cache = TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
-            maxPoints: 100_000,
-            ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
-            coverageWindows: [{ start: trajStart, end: trajEnd }],
-          });
-          if (cache.count > 0) {
-            tl.setCache(cache);
-            console.log(
-              `[Cosmolabe] Arc cache built for ${body.name} arc${i}: ` +
-                `${cache.count} pts in ${(performance.now() - t0).toFixed(0)}ms`,
-            );
+      const build = () => {
+        tl.invalidateEphemeris();
+        try {
+          // The arc's trajectory may cover far more than the arc: a Spice arc's
+          // bounds are the target's whole SPK coverage (Rosetta's comet-relative
+          // arc would otherwise spread its budget over 2004-2016). Inner edges
+          // are the arc's own; the outer ones stay open, since the body keeps
+          // using its first and last arcs beyond them.
+          const coverStart = arc.trajectory.startTime;
+          const coverEnd = arc.trajectory.endTime;
+          let trajStart = coverStart != null && i > 0 ? Math.max(coverStart, arc.startTime) : coverStart;
+          let trajEnd = coverEnd != null && !isLastArc ? Math.min(coverEnd, arc.endTime) : coverEnd;
+          // The window applies to SPICE-backed arcs (a clock-driven pool, #440);
+          // a precomputed trajectory is baked whole.
+          const margin = arc.trajectory instanceof SpiceTrajectory ? this.cacheMarginFor(past, lead) : undefined;
+          this.bakedWindows?.delete(tl);
+          if (margin != null && trajStart != null && trajEnd != null) {
+            const now = this.timeController.et;
+            const lo = now - past - margin;
+            const hi = now + lead + margin;
+            this.bakedWindows?.set(tl, { start: lo, end: hi, clippedStart: lo > trajStart, clippedEnd: hi < trajEnd, trail: past, lead, margin });
+            trajStart = Math.max(trajStart, lo);
+            trajEnd = Math.min(trajEnd, hi);
           }
+          if (trajStart != null && trajEnd != null && trajEnd > trajStart) {
+            // Cached vertices and the live head must share coordinates: local
+            // anchored plot coordinates for framed paths, historical world
+            // coordinates otherwise. Reuse the exact runtime resolver.
+            const cacheResolver = (t: number): [number, number, number] => {
+              const cached = samples?.get(t);
+              if (cached) {
+                this.streamedTrajectoryTiming.hits++;
+                return cached;
+              }
+              const start = samples ? performance.now() : 0;
+              try {
+                const pos = arcResolver(body.name, t);
+                if (samples && Number.isFinite(pos[0])) samples.set(t, pos);
+                return pos;
+              } catch {
+                return [NaN, NaN, NaN];
+              } finally {
+                if (samples) {
+                  this.streamedTrajectoryTiming.misses++;
+                  this.streamedTrajectoryTiming.sampleMs += performance.now() - start;
+                }
+              }
+            };
+            const t0 = performance.now();
+            // With a clock-driven pool the target's coverage can have holes
+            // (kernels not resident there); sampling into one throws in CSPICE
+            // for every probe, so bake only what the pool covers.
+            const pool = margin != null ? (arc.trajectory as { coverage?: readonly { start: number; end: number }[] }).coverage : undefined;
+            let coverageWindows = pool
+              ? pool.map((w) => ({ start: Math.max(w.start, trajStart!), end: Math.min(w.end, trajEnd!) })).filter((w) => w.end > w.start)
+              : [{ start: trajStart, end: trajEnd }];
+            if (usesSpice && this.streamedPositionWindows) {
+              coverageWindows = coverageWindows.flatMap((w) => this.streamedPositionWindows!.map((ready) => ({
+                start: Math.max(w.start, ready.start), end: Math.min(w.end, ready.end),
+              })).filter(({ start, end }) => end > start));
+            }
+            const cache = coverageWindows.length === 0 ? null : TrajectoryCache.build(cacheResolver, trajStart, trajEnd, {
+              maxPoints: 100_000,
+              alignCoarseGrid: samples !== null,
+              deviationThreshold: plotCfg.cacheToleranceKm,
+              ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
+              coverageWindows,
+            });
+            if (samples) {
+              for (const t of samples.keys()) if (t < trajStart || t > trajEnd) samples.delete(t);
+              while (samples.size > 100_000) samples.delete(samples.keys().next().value!);
+            }
+            if (cache && cache.count > 0) {
+              tl.setCache(cache);
+              console.log(
+                `[Cosmolabe] Arc cache built for ${body.name} arc${i}: ` +
+                  `${cache.count} pts in ${(performance.now() - t0).toFixed(0)}ms`,
+              );
+            }
+          }
+        } catch (err) {
+          // Fall back to live sampling — the line works either way, just
+          // with the lower coarse cap.
+          console.warn(
+            `[Cosmolabe] Arc cache failed for ${body.name} arc${i}, ` +
+              `using live sampling:`,
+            err,
+          );
         }
-      } catch (err) {
-        // Fall back to live sampling — the line works either way, just
-        // with the lower coarse cap.
-        console.warn(
-          `[Cosmolabe] Arc cache failed for ${body.name} arc${i}, ` +
-            `using live sampling:`,
-          err,
-        );
-      }
+      };
+      this.trajectoryCacheBuilders.set(tl, build);
+      build();
     }
   }
 
@@ -4957,7 +6063,7 @@ export class UniverseRenderer {
   private readonly _trajectoryProbeWarned = new Set<string>();
 
   private shouldShowTrajectory(body: Body): boolean {
-    if (this.options.showTrajectories === false) return false;
+    if (this.options.showTrajectories === false || body.attached) return false;
 
     // Respect catalog's trajectoryPlot.visible setting
     if (body.trajectoryPlot?.visible === false) return false;
@@ -4996,6 +6102,71 @@ export class UniverseRenderer {
   }
 
   // ─── Trajectory cache helpers ────────────────────────────────────────
+
+  /**
+   * Rebuild discarded caches after the host has synchronized its SPICE worker.
+   * `spiceOnly` skips lines whose trajectory reads nothing from SPICE (a
+   * precomputed overview), for a host whose kernel pool changed (#440).
+   */
+  /**
+   * How far past what a line draws its cache is baked when the host bakes
+   * around the clock ({@link UniverseRendererOptions.trajectoryCacheMargin}):
+   * the host's margin, or a tenth of the drawn span when that is longer, so a
+   * year-long cruise trail is not rebaked every couple of days of scene time.
+   */
+  private cacheMarginFor(trail: number, lead: number): number | undefined {
+    const base = this.options.trajectoryCacheMargin;
+    return base == null ? undefined : Math.max(base, 0.1 * (trail + lead));
+  }
+
+  /** The window each clock-baked cache covers (only with a cache margin). */
+  private readonly bakedWindows = new Map<TrajectoryLine, {
+    start: number; end: number; clippedStart: boolean; clippedEnd: boolean; trail: number; lead: number; margin: number;
+  }>();
+
+  /**
+   * For a host baking caches around the clock (#440): rebuild every SPICE-read
+   * line (`all`, after the kernel pool's SPKs changed), or only the lines whose
+   * drawn span is within half a margin of leaving the window they were baked
+   * for. Lines that read nothing from SPICE are never touched. Returns how many
+   * were rebuilt.
+   */
+  refreshTrajectoryCaches(all: boolean): number {
+    const now = this.timeController.et;
+    let n = 0;
+    for (const [line, build] of this.trajectoryCacheBuilders) {
+      if (!readsSpice(line.body.trajectory)) continue;
+      if (!all) {
+        const w = this.bakedWindows?.get(line);
+        if (!w) continue;
+        const slack = w.margin / 2;
+        // An arc that draws nothing near now (Cassini's tour arc during
+        // cruise) has nothing to refresh until the clock nears it.
+        if (!line.boundsOverlap(now - w.trail - slack, now + w.lead + slack)) continue;
+        const startStale = w.clippedStart && now - w.trail - slack < w.start;
+        const endStale = w.clippedEnd && now + w.lead + slack > w.end;
+        if (!startStale && !endStale) continue;
+      }
+      n++;
+      try {
+        build(false, false);
+      } catch (err) {
+        console.warn(`[Cosmolabe] Could not rebuild trajectory cache for ${line.body.name}:`, err);
+      }
+    }
+    return n;
+  }
+
+  rebuildTrajectoryCaches(useWorker: boolean, spiceOnly = false): void {
+    for (const [line, build] of this.trajectoryCacheBuilders) {
+      if (spiceOnly && !readsSpice(line.body.trajectory)) continue;
+      try {
+        build(useWorker, false);
+      } catch (err) {
+        console.warn(`[Cosmolabe] Could not rebuild trajectory cache for ${line.body.name}:`, err);
+      }
+    }
+  }
 
   private static readonly CACHE_EXCLUDED = new Set(['planet', 'moon', 'star', 'barycenter', 'asteroid', 'dwarfPlanet', 'comet']);
   /** Classifications whose orbit ellipse is fixed in space — sample once, skip resamples.
@@ -5055,7 +6226,9 @@ export class UniverseRenderer {
    * a scene handed over mid-build is one where Cassini has no trail yet, the
    * same overclaim as a body still wearing its placeholder sphere.
    */
-  private dispatchAsyncCacheBuild(body: Body, tl: TrajectoryLine, trajOpts: TrajectoryLineOptions): void {
+  private dispatchAsyncCacheBuild(body: Body, tl: TrajectoryLine, trajOpts: TrajectoryLineOptions, initial: boolean): void {
+    const generation = this.cacheGeneration;
+    const current = () => this.cacheGeneration === generation && this.trajectoryLines.get(body.name) === tl;
     const spiceTraj = body.trajectory as SpiceTrajectory;
     const trailDur = trajOpts.trailDuration ?? 86400;
     const currentEt = this.timeController.et;
@@ -5077,15 +6250,14 @@ export class UniverseRenderer {
     // record — a `.catch()` chained after the success handler would swallow it.
     const build = this.cacheWorker!.buildCache(request).then(
       (cache) => {
-        // Guard: scene may have been disposed while we waited
-        if (!this.trajectoryLines.has(body.name)) return;
+        if (!current()) return;
         if (cache.count > 0) {
           // The worker sampled in the trajectory's SPICE frame (`request.frame`,
           // e.g. J2000-equatorial). Rotate the baked points into the world frame
           // so the cached trail lines up with the `absolutePositionOf` marker.
           this.alignCacheToWorldFrame(cache, body);
           tl.setCache(cache);
-          tl.setUserVisible(true);
+          tl.setCachePending(false);
           console.log(`[Cosmolabe] Async cache ready for ${body.name}: ${cache.count} points in ${(performance.now() - t0).toFixed(0)}ms`);
           this.events.emit('trajectory:cacheReady' as any, { bodyName: body.name });
           return;
@@ -5095,6 +6267,7 @@ export class UniverseRenderer {
         this.fallBackToSyncCache(body, tl, trajOpts, 'worker returned an empty cache');
       },
       (err) => {
+        if (!current()) return;
         console.warn(`[Cosmolabe] Worker cache failed for ${body.name}, falling back to sync:`, err);
         this.fallBackToSyncCache(
           body, tl, trajOpts,
@@ -5102,6 +6275,10 @@ export class UniverseRenderer {
         );
       },
     );
+    if (!initial) {
+      void build.catch(err => console.warn(`[Cosmolabe] Could not rebuild trajectory cache for ${body.name}:`, err));
+      return;
+    }
     this.assets.track(
       {
         kind: 'trajectory',
@@ -5126,9 +6303,11 @@ export class UniverseRenderer {
     trajOpts: TrajectoryLineOptions,
     reason: string,
   ): void {
-    const built = this.buildCacheSync(body, tl, trajOpts);
-    tl.setUserVisible(true);
-    if (!built) throw new Error(`${reason}; the sync fallback found no states either`);
+    try {
+      if (!this.buildCacheSync(body, tl, trajOpts)) throw new Error(`${reason}; the sync fallback found no states either`);
+    } finally {
+      tl.setCachePending(false);
+    }
   }
 
   /** Synchronous cache build on the main thread (fallback when no worker).
@@ -5201,6 +6380,17 @@ export class UniverseRenderer {
       searchEnd = Math.min(searchEnd, currentEt + periodSec);
     }
 
+    const lead = trajOpts.leadDuration ?? 0;
+    const margin = body.trajectory instanceof SpiceTrajectory ? this.cacheMarginFor(trailDur, lead) : undefined;
+    this.bakedWindows?.delete(tl);
+    if (margin != null) {
+      const lo = currentEt - trailDur - margin;
+      const hi = currentEt + lead + margin;
+      this.bakedWindows?.set(tl, { start: lo, end: hi, clippedStart: lo > searchStart, clippedEnd: hi < searchEnd, trail: trailDur, lead, margin });
+      searchStart = Math.max(searchStart, lo);
+      searchEnd = Math.min(searchEnd, hi);
+    }
+
     const t0 = performance.now();
     const cache = TrajectoryCache.build(resolver, searchStart, searchEnd, {
       maxPoints: 100_000,
@@ -5266,13 +6456,15 @@ export class UniverseRenderer {
 
   /** Label discovery: screen-space label boxes, which are always in front. */
   private _discoverLabel(screenX: number, screenY: number, labelSlopPx: number): string | null {
-    if (!this.labelManager) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    return this.labelManager.pickNearest(
-      screenX, screenY, this.camera, rect.width, rect.height, labelSlopPx,
-    ) ?? (this._positionGlyphsEnabled
-      ? this.positionGlyphs.pickNearest(screenX, screenY, 6)
-      : null);
+    const label = this.labelManager?.pickNearest(screenX, screenY, this.camera, rect.width, rect.height, labelSlopPx);
+    if (label) return label;
+    const onlyPoints = this._positionGlyphsEnabled && this.labelManager ? undefined
+      : (name: string) => {
+        const bm = this.bodyMeshes.get(name);
+        return !!bm && (bm.isPoint || needsAttitudeGlyph(bm));
+      };
+    return this.positionGlyphs.pickNearest(screenX, screenY, 6, onlyPoints);
   }
 
   /**
@@ -5295,6 +6487,8 @@ export class UniverseRenderer {
       if (bm.mesh.visible) {
         meshTargets.push(bm.mesh);
       } else {
+        const proxy = bm.dskProxyPickTarget;
+        if (proxy) meshTargets.push(proxy);
         meshTargets.push(...bm.getDskMeshes());
         const terrain = bm.terrainTileGroup;
         if (terrain && terrain.visible) {
@@ -5307,6 +6501,10 @@ export class UniverseRenderer {
   }
 
   private _discoverBodyMesh(ndcX: number, ndcY: number): string | null {
+    return this._discoverEntity(ndcX, ndcY)?.bodyName ?? null;
+  }
+
+  private _discoverEntity(ndcX: number, ndcY: number): Extract<SceneHit, { kind: 'entity' }> | null {
     if (!this._dblClickRaycaster) return null;
     this._dblClickRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
     const { meshTargets, terrainOwner } = this._pickTargets();
@@ -5315,13 +6513,42 @@ export class UniverseRenderer {
     // Walk up from hit to find owning BodyMesh: either via terrainOwner map
     // (terrain hits) or via the placeholder sphere ancestry chain.
     let obj: THREE.Object3D | null = hits[0].object;
-    while (obj) {
-      if (this.bodyMeshes.has(obj.name)) return obj.name;
-      const owner = terrainOwner.get(obj);
-      if (owner) return owner.body.name;
+    let bodyName: string | null = null;
+    while (obj && !bodyName) {
+      if (this.bodyMeshes.has(obj.name)) bodyName = obj.name;
+      else bodyName = terrainOwner.get(obj)?.body.name ?? null;
       obj = obj.parent;
     }
-    return null;
+    if (!bodyName) return null;
+    if (hits[0].object.userData.dskProxy) return { kind: 'entity', bodyName, via: 'mesh' };
+    // A footprint drawn on that body at the hit point selects its observation
+    // rather than the ground under it.
+    return this._surfaceVisualAt(bodyName, hits[0].point) ?? { kind: 'entity', bodyName, via: 'mesh' };
+  }
+
+  /**
+   * The custom visual (an observation's footprints) drawn on `bodyName` at a
+   * surface point, if any. Asked of the visualizer as a containment test on
+   * the surface the raycast already found — not by raycasting the visual's own
+   * triangles, whose count is the drawing budget's, not a click's.
+   */
+  private _surfaceVisualAt(bodyName: string, worldPoint: THREE.Vector3): Extract<SceneHit, { kind: 'entity' }> | null {
+    let best: ObservationSelection | null = null;
+    let custom: string | null = null;
+    for (const [name, visual] of this._customVisuals) {
+      if (!visual.visible) continue;
+      const vis = this._visualizers.get(this.universe.getBody(name)?.geometryType ?? '');
+      if (vis instanceof ObservationsVisualizer) {
+        const hit = vis.selectionAt(visual, bodyName, worldPoint);
+        if (hit && (!best || (hit.exposure?.et ?? -Infinity) > (best.exposure?.et ?? -Infinity))) best = hit;
+      } else if (custom === null && vis?.pickOnSurface?.(visual, bodyName, worldPoint)) custom = name;
+    }
+    for (const visual of this._standaloneObservations?.values() ?? []) {
+      const hit = this._observations.selectionAt(visual, bodyName, worldPoint);
+      if (hit && (!best || (hit.exposure?.et ?? -Infinity) > (best.exposure?.et ?? -Infinity))) best = hit;
+    }
+    if (best) return { kind: 'entity', bodyName: best.name, via: 'mesh', observation: best };
+    return custom ? { kind: 'entity', bodyName: custom, via: 'mesh' } : null;
   }
 
   /**
@@ -5334,26 +6561,75 @@ export class UniverseRenderer {
     // A tap we already handled also arrives here as a synthetic click; picking
     // twice would emit `body:click` twice for the one gesture.
     if (performance.now() - this._lastTapMs < 700) {
+      this.clearBodyHover();
       if (this.lastTapConsumed) { event.preventDefault(); event.stopImmediatePropagation(); }
       return;
     }
-    // Point-picking tools and geographic selection leave camera drags alone. Remember the
+    // Every scene pick leaves camera drags alone. Remember the
     // maximum excursion, including a drag that returns to its starting pixel.
     const press = this._pickPress;
     this._pickPress = null;
-    if ((this.pointerTool || this._probeActive || this.spatialInteraction?.picking() || this.geographicVectors.featureCount > 0) && press &&
-      (press.dragged || (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25)) {
+    this._lastClickValid = !!press && !press.dragged && event.button === 0 &&
+      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 <= 25;
+    this._doubleClickValid = event.detail < 2 ? this._lastClickValid : this._doubleClickValid && this._lastClickValid;
+    if (!this._lastClickValid) {
+      this.clearBodyHover();
       event.preventDefault(); event.stopImmediatePropagation();
       return;
     }
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (this._selectAt(event.clientX - rect.left, event.clientY - rect.top)) {
+    // Selection listeners run synchronously. Let selection take ownership of
+    // the label and trajectory before releasing the temporary hover emphasis.
+    const consumed = this._selectAt(event.clientX - rect.left, event.clientY - rect.top);
+    this.clearBodyHover();
+    if (consumed) {
       event.preventDefault(); event.stopImmediatePropagation();
     }
   };
 
+  private _onPickLostCapture = (event: PointerEvent): void => {
+    // Losing capture cancels the press. The window still tracks the contact
+    // until its release or cancellation so it can never arm another tap.
+    if (!this._activePickPointers.has(event.pointerId)) return;
+    if (this._pickPress) this._pickPress.dragged = true;
+    this._tapCandidate = null;
+    this._doubleClickValid = false;
+    this._onPointerLeave();
+  };
+
+  private _onSceneWheel = (): void => {
+    this._hoverBlockedUntil = performance.now() + 150;
+    this._onPointerLeave();
+  };
+
   private _onPickPointerDown = (event: PointerEvent): void => {
-    if (event.button === 0) this._pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false };
+    this._activePickPointers.add(event.pointerId);
+    if (this._activePickPointers.size > 1) {
+      if (this._pickPress) this._pickPress.dragged = true;
+      this._tapCandidate = null;
+    } else {
+      this._pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: event.button !== 0 };
+    }
+    this._lastClickValid = false;
+    this.clearPointerHover(this.canHoldBodyHover(event) && !this._hoveredObservation &&
+      !this._customVisuals?.has(this._hoveredBody ?? '') && !this._surfaceCursorOwnsPointer() &&
+      !this.spatialInteraction?.picking() && !this.instrumentView?.fullScreen);
+  };
+
+  /** A single primary mouse or pen press can hold the existing hover until click. */
+  private canHoldBodyHover(event: PointerEvent): boolean {
+    const press = this._pickPress;
+    return this._activePickPointers.size === 1 && press?.id === event.pointerId && !press.dragged &&
+      event.isPrimary && event.pointerType !== 'touch' && event.buttons === 1;
+  }
+
+  private _onPickPointerUp = (event: PointerEvent): void => {
+    this._activePickPointers.delete(event.pointerId);
+    const press = this._pickPress;
+    if (press?.id !== event.pointerId) return;
+    if (event.type === 'pointercancel' ||
+      (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25) press.dragged = true;
+    if (press.dragged) this.clearBodyHover();
   };
 
   /**
@@ -5399,10 +6675,11 @@ export class UniverseRenderer {
       this.events.emit('event:click', { id: hit.eventId, queryId: hit.queryId, et: hit.et });
       return false;
     }
+    if (!hit) this.events.emit('scene:click', {});
     if (hit?.kind !== 'entity') return false;
 
     const et = this.universe.time;
-    this.events.emit('body:click', { bodyName: hit.bodyName, et, screenX, screenY });
+    this.events.emit('body:click', { bodyName: hit.bodyName, et, screenX, screenY, ...(hit.observation ? { observation: hit.observation } : {}) });
     return false;
   }
 
@@ -5426,9 +6703,11 @@ export class UniverseRenderer {
    */
   private _onTouchPointerDown = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
-    this._tapCandidate = this._tapCandidate
-      ? null
-      : { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
+    this._doubleClickValid = false;
+    // Capture already registered this pointer and invalidated the candidate
+    // if another contact is down. Only a new, single-contact press can arm it.
+    if (this._activePickPointers.size !== 1) return;
+    this._tapCandidate = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now() };
   };
 
   /**
@@ -5448,14 +6727,16 @@ export class UniverseRenderer {
 
   private _onTouchPointerUp = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') return;
+    this._lastTapMs = performance.now();
     this._trackTapCandidate(event);
     const candidate = this._tapCandidate;
+    if (!candidate || candidate.id !== event.pointerId) return;
     this._tapCandidate = null;
-    if (!candidate) return;
 
     if (performance.now() - candidate.t > UniverseRenderer._tapMaxMs) return; // a press, not a tap
 
     const rect = this.renderer.domElement.getBoundingClientRect();
+    this._doubleClickValid = true;
     this.lastTapConsumed = this._selectAt(event.clientX - rect.left, event.clientY - rect.top, 14);
     this._lastTapMs = performance.now();
   };
@@ -5464,6 +6745,7 @@ export class UniverseRenderer {
     if (this._pickPress?.id === event.pointerId) this._pickPress.dragged = true;
     if (event.pointerType !== 'touch') return;
     this._tapCandidate = null;
+    this._lastTapMs = performance.now();
   };
 
   /**
@@ -5471,7 +6753,7 @@ export class UniverseRenderer {
    * The consumer (viewer app) decides what to do — flyTo, show info, etc.
    */
   private _onDblClick(event: MouseEvent): void {
-    if (this.pointerTool || this.spatialInteraction?.picking() || performance.now() - this.lastSpatialPickMs < 800) {
+    if (this._doubleClickValid === false || this.pointerTool || this.spatialInteraction?.picking() || performance.now() - this.lastSpatialPickMs < 800) {
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
     // Probing nearby points in quick succession is not a request to fly away.
@@ -5497,7 +6779,7 @@ export class UniverseRenderer {
     this.universe.state.set('selectedBody', bodyName);
 
     // Emit the new event — consumer handles flyTo, info panels, etc.
-    this.events.emit('body:dblclick', { bodyName, et, screenX, screenY });
+    this.events.emit('body:dblclick', { bodyName, et, screenX, screenY, ...(hit.observation ? { observation: hit.observation } : {}) });
 
     // Backward compat: still emit body:picked and call plugin onPick hooks
     this.events.emit('body:picked', { bodyName, et });
@@ -5516,6 +6798,10 @@ export class UniverseRenderer {
     const press = this._pickPress;
     if (press?.id === event.pointerId && (event.clientX - press.x) ** 2 + (event.clientY - press.y) ** 2 > 25) press.dragged = true;
     if (event.pointerType === 'touch') this._trackTapCandidate(event);
+    if (event.buttons || this._activePickPointers.size) {
+      if (!this.canHoldBodyHover(event)) this.clearPointerHover();
+      return;
+    }
     this._pointerInside = true;
     // A touch has no hover to keep up; only a resting mouse or pen does.
     this._hoverPointerInside = event.pointerType !== 'touch';
@@ -5531,7 +6817,7 @@ export class UniverseRenderer {
     if (this._hoverPickTimer) return; // a pick is already scheduled
     const wait = Math.max(
       0,
-      (this.spatialInteraction?.picking() ? this.spatialInteraction.previewIntervalMs?.() ?? 75 : UniverseRenderer._hoverPickIntervalMs) - (performance.now() - this._lastHoverPickMs),
+      (this.spatialInteraction?.picking() ? this.spatialInteraction.previewIntervalMs?.() ?? 75 : Math.max(UniverseRenderer._hoverPickIntervalMs, 10 * this._observationHoverCost)) - (performance.now() - this._lastHoverPickMs),
     );
     this._hoverPickTimer = window.setTimeout(() => {
       this._hoverPickTimer = 0;
@@ -5540,15 +6826,20 @@ export class UniverseRenderer {
     }, wait);
   };
 
-  /** Higher-priority glyphs/features win; a body mesh remains the fallback. */
+  /** Hover uses discrete labels and annotations, never globe meshes. */
   private updateObjectHover(): void {
     // Probe mode may have started while this pick was queued.
-    if (this._surfaceCursorOwnsPointer()) return;
+    if (this._activePickPointers?.size || performance.now() < this._hoverBlockedUntil || this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
+      this.setObservationHover(null);
+      return;
+    }
     if (this.spatialInteraction?.picking()) {
+      this.setObservationHover(null);
       this.spatialInteraction.preview?.(this._lastPointer.x, this._lastPointer.y);
       this.renderer.domElement.style.cursor = 'crosshair';
       return;
     }
+    const started = performance.now();
     const measurement = this.spatialInteraction?.picking() ? null : this.spatialRelationships.pick(this._lastPointer.x, this._lastPointer.y, 7);
     this.spatialInteraction?.onHover(measurement);
     const eventHit = measurement || this.spatialInteraction?.picking() ? null : this.pickSceneEvent(this._lastPointer.x, this._lastPointer.y, 11);
@@ -5564,10 +6855,37 @@ export class UniverseRenderer {
     const sceneHit = eventHit || measurement ? null : this.pickScene(this._lastPointer.x, this._lastPointer.y, 'select', { labelSlopPx: 3 });
     const geographic = sceneHit?.kind === 'geographic-feature' ? { layerId: sceneHit.layerId, featureId: sceneHit.featureId, bodyName: sceneHit.bodyName } : null;
     this.setGeographicHover(geographic);
-    const next = sceneHit?.kind === 'entity' ? sceneHit.bodyName : null;
+    const observation = sceneHit?.kind === 'entity' ? sceneHit.observation ?? null : null;
+    this.setObservationHover(observation);
+    this._observationHoverCost = performance.now() - started;
+    const next = sceneHit?.kind === 'entity' && (sceneHit.via === 'label' || observation || this._customVisuals?.has(sceneHit.bodyName))
+      ? observation?.target ?? sceneHit.bodyName : null;
     if (next !== this._hoveredBody) this._applyHover(next);
     this.renderer.domElement.style.cursor =
       this.spatialInteraction?.picking() ? 'crosshair' : measurement || eventHit || geographic || next ? 'pointer' : '';
+  }
+
+  private setObservationHover(observation: ObservationSelection | null): void {
+    if (!observation && !this._hoveredObservation) return;
+    this._hoveredObservation = observation;
+    this.previewObservation(observation);
+    const { x, y } = this._lastPointer;
+    this.events.emit('observation:hover', observation ? { observation, x, y } : null);
+  }
+
+  private revalidateObservationHover(): void {
+    if (!this._hoveredObservation || !this._hoverPointerInside || this._hoverPickTimer) return;
+    if (performance.now() - this._lastHoverPickMs < Math.max(UniverseRenderer._hoverPickIntervalMs, 10 * this._observationHoverCost)) return;
+    const object = this._customVisuals.get(this._hoveredObservation.name) ?? this._standaloneObservations.get(this._hoveredObservation.name);
+    if (!object?.visible || this._surfaceCursorOwnsPointer() || this.instrumentView?.fullScreen) {
+      this.setObservationHover(null);
+      return;
+    }
+    const view = [...this.camera.matrixWorld.elements, ...this.camera.projectionMatrix.elements, this.timeController.et].join(',');
+    if (view === this._observationHoverView) return;
+    this._observationHoverView = view;
+    this._lastHoverPickMs = performance.now();
+    this.updateObjectHover();
   }
 
   /**
@@ -5608,7 +6926,18 @@ export class UniverseRenderer {
     this._sceneEventHit = hit?.span ? { id: hit.marker.id, queryId: hit.marker.queryId, et: hit.et } : null;
   }
 
-  private _onPointerLeave = (): void => {
+  private _onPointerLeave = (event?: PointerEvent): void => {
+    if (event && this._pickPress) this._pickPress.dragged = true;
+    if (event) this._tapCandidate = null;
+    this.clearPointerHover();
+  };
+
+  private clearBodyHover(): void {
+    if (this._hoveredBody) this._applyHover(null);
+  }
+
+  private clearPointerHover(keepBodyHover = false): void {
+    this.setObservationHover(null);
     this.setGeographicHover(null);
     this._pointerInside = false; this._pickViewKey = '';
     this._hoverPointerInside = false;
@@ -5620,13 +6949,13 @@ export class UniverseRenderer {
       this._hoverPickTimer = 0;
     }
     this._setProbeHover(null);
-    if (this._hoveredBody) this._applyHover(null);
+    if (!keepBodyHover) this.clearBodyHover();
     if (this._hoveredSceneEvent) {
       this._hoveredSceneEvent = null;
       this.events.emit('event:hover', null);
     }
-    this.renderer.domElement.style.cursor = '';
-  };
+    this.renderer.domElement.style.cursor = keepBodyHover && this._hoveredBody ? 'pointer' : '';
+  }
 
   private setGeographicHover(feature: GeographicFeatureRef | null): void {
     if (sameGeographicFeature(feature, this.hoveredGeographicFeature)) return;
@@ -5647,34 +6976,56 @@ export class UniverseRenderer {
     this.setGeographicHover(hit?.kind === 'geographic-feature' ? { layerId: hit.layerId, featureId: hit.featureId, bodyName: hit.bodyName } : null);
   }
 
-  /**
-   * Apply the hover highlight: emphasize the hovered body's trajectory line(s)
-   * via opacity (and its label), with every other line at the reduced rest
-   * opacity so the hovered one stands out. Single-slot — one body at a time.
-   * Public hosts can also drive this via `setHoveredBody`.
-   */
+  private effectiveHoveredBody(): string | null {
+    return this._programmaticHoveredBody ?? this._hoveredBody ?? null;
+  }
+
+  private emitHoverChange(previous: string | null): void {
+    const bodyName = this.effectiveHoveredBody();
+    if (bodyName !== previous) this.events.emit('body:hovered', { bodyName });
+  }
+
+  /** Apply pointer hover while preserving selection and programmatic emphasis. */
   private _applyHover(next: string | null): void {
+    const previous = this.effectiveHoveredBody();
     this._hoveredBody = next;
 
     // A body's trajectory may be split into `${name}__arc{i}` lines, so match on
     // the line's own body name rather than the map key — this emphasizes every
     // arc of the hovered body.
     for (const tl of this.trajectoryLines.values()) {
-      tl.setEmphasis(next != null && tl.body.name === next ? 'highlight' : 'rest');
+      tl.setEmphasis((tl.body.name === next || tl.body.name === this._selectedBodyName || tl.body.name === this._programmaticHoveredBody || this._highlightedBodyNames?.has(tl.body.name)) ? 'highlight' : 'rest');
     }
 
     this.labelManager?.setLabelHighlighted(next);
     this.renderer.domElement.style.cursor = next ? 'pointer' : '';
-    this.events.emit('body:hovered', { bodyName: next });
+    this.emitHoverChange(previous);
+  }
+
+  /** Persistent user selection, independent of host pins and pointer hover. */
+  setSelectedBody(name: string | null): void {
+    this._selectedBodyName = name;
+    this.refreshBodyEmphasis();
+  }
+
+  private refreshBodyEmphasis(): void {
+    const names = new Set(this._highlightedBodyNames);
+    if (this._selectedBodyName) names.add(this._selectedBodyName);
+    if (this._programmaticHoveredBody) names.add(this._programmaticHoveredBody);
+    this.labelManager?.setPersistentHighlights(names);
+    for (const tl of this.trajectoryLines.values()) tl.setEmphasis(
+      names.has(tl.body.name) || tl.body.name === this._hoveredBody ? 'highlight' : 'rest');
   }
 
   /**
-   * Programmatically set the hovered/highlighted body (e.g. from a body-list or
-   * context-menu hover in the host app). Pass null to clear.
+   * Programmatic hover takes precedence in glyph readouts and body:hovered.
+   * It survives pointer hover cleanup. Pass null to hand hover back to the pointer.
    */
   setHoveredBody(name: string | null): void {
-    if (name === this._hoveredBody) return;
-    this._applyHover(name);
+    const previous = this.effectiveHoveredBody();
+    this._programmaticHoveredBody = name;
+    this.refreshBodyEmphasis();
+    this.emitHoverChange(previous);
   }
 
   private renderLoop = (): void => {
@@ -5694,4 +7045,18 @@ function plotColor(c: string | number[] | undefined): number | undefined {
     return (ch(c[0]!) << 16) | (ch(c[1]!) << 8) | ch(c[2]!);
   }
   return undefined;
+}
+
+/** Drawable geometry on the holdout layer; lights and groups enable every layer. */
+function isHoldoutGeometry(object: THREE.Object3D): boolean {
+  if (!object.layers.isEnabled(SURFACE_TILE_HOLDOUT_LAYER)) return false;
+  const o = object as Partial<THREE.Mesh & THREE.Line & THREE.Points & THREE.Sprite>;
+  return o.isMesh === true || o.isLine === true || o.isPoints === true || o.isSprite === true;
+}
+
+/** Whether a trajectory (or any arc of a composite one) is sampled from SPICE. */
+function readsSpice(trajectory: unknown): boolean {
+  if (trajectory instanceof SpiceTrajectory) return true;
+  const arcs = (trajectory as { arcs?: readonly { trajectory: unknown }[] } | null)?.arcs;
+  return Array.isArray(arcs) && arcs.some((a) => readsSpice(a.trajectory));
 }

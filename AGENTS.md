@@ -17,3 +17,12 @@ When creating or materially changing a GitHub issue in Cosmolabe:
 6. For work delegated to coding/research agents, include the relationship section in the issue body itself, not just a comment or handoff. Prefer one full-scope implementation PR where feasible; a parent does not imply splitting scope or making sibling issues block each other.
 
 See [docs/issue-dependencies.md](docs/issue-dependencies.md). GitHub Projects auto-add and saved-view configuration are separate from native relationship links.
+
+## Documentation maintenance
+
+A PR that materially changes a supported workflow, public API, or limitation
+should update the relevant guide and the [capability inventory](CAPABILITIES.md)
+in the same PR. Keep README summaries concise, link to the API contract, and
+distinguish shipped behavior from experiments and plans. Use public example data
+and real captures; keep validation dumps and internal integration details out of
+public-facing usage guides.

@@ -3,8 +3,9 @@ import { setTimelineDepth } from './shell.svelte';
 /** The host adapter for Event Finder's existing configuration, solver and selection. */
 import type { ViewerControl, ScriptEventSearch, ScriptEventQuery, ScriptEventQueryInfo, ScriptEventReference, ScriptEventVisualization, ScriptEventFocusReceipt, ScriptEventResultPage, ScriptReadinessRequest, ScriptReadiness } from '@cosmolabe/control';
 import { builtinEventKinds, resolveEventQuery, windowOutsideCoverage } from '@cosmolabe/core';
-import { analysis, analysisContext, createConfiguredEventQuery, updateConfiguredEventQuery, visibleTimelineEvents, currentEventResultRun } from './analysis.svelte';
+import { analysis, analysisContext, createConfiguredEventQuery, updateConfiguredEventQuery, visibleTimelineEvents, currentEventResultRun, eventKernelRevision } from './analysis.svelte';
 import { configuredEventQueries, ef, openConfiguredQuery, removeConfiguredQuery, runSearch, cancelSearch, selectEvent, selectEventForInspection, clearSelection, eventSearchGeneration, setConfiguredQueryEnabled, setConfiguredQueryVisible, inspectEventQuery, recordEventSearchOutcome } from './event-finder.svelte';
+import { getStreamedAnalysis } from './loader';
 import { validateEventLinkState } from './event-link-state';
 import { getSceneUniverse, getRenderer, sceneId, onViewerEvent, emit, vs, frameBody, frameBodyPair, setPlaying, extendTimelineBase, setScrubberWindow } from './viewer-state.svelte';
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -31,14 +32,17 @@ function queryInfo(id: string, expected?: number): ScriptEventQueryInfo {
   if (!definition) return { ...empty, status: 'missing-query' };
   const inspected = inspectEventQuery(definition.query);
   const numerical = definition.query.kind === 'trajectory-extremum';
+  const streamed = numerical ? null : getStreamedAnalysis();
   const missingCoverage = inspected.unavailable?.code === 'unavailable' && vs.kernelCount > 0 && inspected.coverage
     && (inspected.coverage.status === 'none' || inspected.coverage.status === 'available' && windowOutsideCoverage(definition.query.window, inspected.coverage.windows).length > 0);
   return { status: inspected.unavailable || !definition.enabled ? 'unavailable' : 'available', definition,
     coverage: copy(inspected.coverage), error: inspected.unavailable ? { code: missingCoverage ? 'missing-coverage' : inspected.unavailable.code, message: inspected.unavailable.message } : !definition.enabled ? { code: 'disabled', message: 'Query is disabled' } : null,
-    provenance: { source: numerical ? 'authoritative-trajectories' : 'loaded-spice-kernels', kernelRevision: vs.kernelRevision, kernelCount: vs.kernelCount,
+    provenance: { source: numerical ? 'authoritative-trajectories' : streamed ? 'streamed-spice-manifest' : 'loaded-spice-kernels',
+      kernelRevision: streamed ? sceneId() : vs.kernelRevision, kernelCount: streamed ? streamed.plan.manifest.kernels.length : vs.kernelCount,
       contextFrame: analysis.reference.frame ?? 'J2000', calculationFrames: numerical ? [definition.query.trajectoryAnalysis?.frame ?? String(definition.query.params?.frame ?? getSceneUniverse()!.frames.bodyFixedFrameFor(definition.query.bodies.center!))] : inspected.frames,
       timeUnit: 'ET seconds past J2000', stepUnit: 's', abcorr: definition.query.abcorr ?? 'NONE',
-      limitations: numerical ? ['Authoritative trajectory and physical terrain sources; no dependency on activity records for Time window searches.', 'One sampled and locally refined candidate per object/interval; no certified global height error. Missing coverage or budget limits prevent an overall winner.', 'Per-result frame, datum, source, classification and uncertainty accompany each candidate.'] : ['Results apply only to the loaded kernel set and declared window. Search step limits completeness.',
+      limitations: numerical ? ['Authoritative trajectory and physical terrain sources; no dependency on activity records for Time window searches.', 'One sampled and locally refined candidate per object/interval; no certified global height error. Missing coverage or budget limits prevent an overall winner.', 'Per-result frame, datum, source, classification and uncertainty accompany each candidate.'] : [streamed ? 'The scene’s pinned manifest supplies the search working sets. Search step limits completeness.'
+        : 'Results apply only to the loaded kernel set and declared window. Search step limits completeness.',
         'Context frame is analysis metadata; scalar range is frame independent. Calculation frames are declared by the event kind.',
         '3D event geometry uses rendered trajectories/positions; it is explanatory, not a second GF calculation.'] } };
 }
@@ -63,9 +67,10 @@ export function getEventVisualization(): ScriptEventVisualization {
   if (drawn && !drawn.visibleGlyphs && !drawn.visibleSpans && !drawn.occultationVisible) limitations.push('No selected event marker/span/geometry is draw-enabled; trajectory availability, visibility and view can limit it.');
   const observed = inResults && inLane && drawn?.observedEt === et && drawn.selected?.query === selected?.query && drawn.selected?.id === selected?.id
     && !!(drawn.visibleGlyphs || drawn.visibleSpans || drawn.occultationVisible);
-  const participants = selected ? analysisContext().eventResults.find(e => e.queryId === selected.query && e.id === selected.id)?.bodies : null;
+  const event = selected ? analysisContext().eventResults.find(e => e.queryId === selected.query && e.id === selected.id) : null;
+  const participants = event?.bodies;
   const presentation = renderer?.camera?.isCamera ? { tracked: renderer.cameraController.focusBody?.body.name ?? null, reference: renderer.cameraController.originBody?.body.name ?? null,
-    participants: [...new Set([participants?.observer, participants?.target].filter((n): n is string => !!n))].flatMap(object => {
+    participants: [...new Set([participants?.observer, event?.kind === 'occultation' ? participants?.front : participants?.target].filter((n): n is string => !!n))].flatMap(object => {
       const mesh = renderer.getBodyMesh(object); if (!mesh) return [];
       const p = mesh.getWorldPosition(new THREE.Vector3()).project(renderer.camera);
       const ndc = [p.x,p.y,p.z]; return [{ object, ndc, drawEnabled: mesh.visible, inView: ndc.every(Number.isFinite) && Math.abs(p.x) < .95 && Math.abs(p.y) < .95 && Math.abs(p.z) <= 1 }];
@@ -136,11 +141,12 @@ export const eventControl: Pick<Required<ViewerControl>, 'getEventSearchOptions'
     if (!run) return { ...empty, status: analysis.eventResultRuns[id]?.complete ? 'stale-result' : 'not-searched' };
     let events = analysis.eventResults[id] ?? [];
     let ranking: ScriptEventResultPage['ranking'];
-    if (opts?.order === 'range-ascending') {
+    if (opts?.order === 'range-ascending' || opts?.order === 'range-descending') {
       const range = (e: typeof events[number]) => e.metrics?.find(m => m.key === 'range' && m.unit === 'km')?.value;
       if (query.definition?.query.kind !== 'closest-approach' || events.some(e => !Number.isFinite(range(e)))) throw new Error('Cannot rank the complete candidate set: measured closest-approach ranges are required for every candidate');
-      ranking = { order: 'range-ascending', compared: events.length };
-      events = [...events].sort((a,b) => range(a)! - range(b)!);
+      ranking = { order: opts.order, compared: events.length };
+      const sign = opts.order === 'range-ascending' ? 1 : -1;
+      events = [...events].sort((a,b) => sign * (range(a)! - range(b)!));
     } else if (opts?.order && opts.order !== 'chronological') throw new Error('Unknown event ordering');
     return { ...empty, ...(ranking ? { ranking } : {}), status: events.length ? 'ready' : 'no-results', total: events.length,
       nextOffset: offset + limit < events.length ? offset + limit : null,
@@ -171,7 +177,8 @@ export const eventControl: Pick<Required<ViewerControl>, 'getEventSearchOptions'
     const inspected = eventControl.focusEventResult(ref, 'inspect', opts);
     if (!['observed','partial'].includes(inspected.status)) return inspected;
     const event = analysisContext().eventResults.find(e => e.queryId === ref.query && e.id === ref.id)!;
-    const target = event.bodies.target, observer = event.bodies.observer;
+    const target = event.kind === 'occultation' ? event.bodies.front : event.bodies.target;
+    const observer = event.bodies.observer;
     if (!target || !getRenderer()?.getBodyMesh(target)) return refused('unavailable');
     setPlaying(false);
     const focused = eventControl.focusEventResult(ref, 'middle', opts);
@@ -236,13 +243,14 @@ export const eventControl: Pick<Required<ViewerControl>, 'getEventSearchOptions'
   cancelEventQuery: opts => { guard(opts?.scene); cancelSearch(); return true; },
   runEventQuery: async (id, opts = {}) => {
     guard(opts.scene);
-    if (!configuredEventQueries().some(q => q.id === id && q.enabled)) throw new Error('Event query is missing or disabled');
+    const item = configuredEventQueries().find(q => q.id === id && q.enabled);
+    if (!item) throw new Error('Event query is missing or disabled');
     const timeout = opts.timeoutMs ?? 30000;
     if (!Number.isFinite(timeout) || timeout < 0 || timeout > 120000) throw new Error('Search timeout must be 0–120000 ms');
-    const scene = sceneId(), renderer = getRenderer(), kernels = vs.kernelRevision;
+    const scene = sceneId(), renderer = getRenderer(), kernels = eventKernelRevision(item.query.kind);
     let generation = -1;
     const receipt = (status: ScriptEventSearch['status']): ScriptEventSearch => {
-      if (scene === sceneId() && renderer === getRenderer() && kernels === vs.kernelRevision) recordEventSearchOutcome(id, generation, status);
+      if (scene === sceneId() && renderer === getRenderer() && kernels === eventKernelRevision(item.query.kind)) recordEventSearchOutcome(id, generation, status);
       return { ...getEventSearch(), scene, query: id, status, progress: null, error: ef.configuredId === id && ef.fault ? { code: ef.fault.code, message: ef.fault.message } : null };
     };
     if (opts.signal?.aborted) return receipt('cancelled');
@@ -267,7 +275,7 @@ export const eventControl: Pick<Required<ViewerControl>, 'getEventSearchOptions'
       const run = runSearch();
       if (!outcome) generation = eventSearchGeneration();
       await Promise.race([run, stopping]);
-      if (scene !== sceneId() || renderer !== getRenderer() || kernels !== vs.kernelRevision) return receipt('stale');
+      if (scene !== sceneId() || renderer !== getRenderer() || kernels !== eventKernelRevision(item.query.kind)) return receipt('stale');
       if (generation !== eventSearchGeneration()) return receipt(outcome ?? 'cancelled');
       return receipt(outcome ?? (ef.fault ? 'failed' : ef.searched ? 'complete' : 'cancelled'));
     } catch (error) {

@@ -1,4 +1,5 @@
 import type { SpiceInstance } from '../spice-injection.js';
+import { StateUnavailableError, type CoverageInterval } from '../availability.js';
 import type {
   InertialFrameName,
   Quaternion,
@@ -15,7 +16,9 @@ export class SpiceRotation implements RotationModel {
   constructor(
     private readonly spice: SpiceInstance,
     /** The SPICE body-fixed frame the rotation goes TO. Public so a consumer
-     *  holding geometry stated in a named frame (a DSK) can check it matches. */
+     *  holding geometry stated in a named frame (a DSK) can check it matches,
+     *  and so geometry meant to sit on the body as it is drawn (observation
+     *  footprints) is computed in this same frame. */
     readonly bodyFixedFrame: string,
     private readonly inertialFrame: string = 'ECLIPJ2000',
     /** Frame to use where `bodyFixedFrame` cannot be resolved — a CK frame
@@ -23,20 +26,50 @@ export class SpiceRotation implements RotationModel {
      *  usual choice (a solar array's ROS_SA+Y_ZERO), so the part sits in its
      *  rest pose through a gap rather than in whatever pose it last had. */
     readonly fallbackFrame?: string,
+    readonly coverage?: readonly CoverageInterval[],
   ) {
     this.sourceFrame = inertialFrame;
   }
 
   rotationAt(et: number): Quaternion {
+    if (this.coverage && !this.coverage.some(({ start, end }) => et >= start && et <= end)) {
+      if (this.fallbackFrame) {
+        return rotationMatrixToQuaternion(this.spice.pxform(this.inertialFrame, this.fallbackFrame, et));
+      }
+      throw new StateUnavailableError({ available: false, reason: 'gap', coverage: this.coverage,
+        message: `No declared pointing coverage for ${this.bodyFixedFrame} at ET ${et}` });
+    }
     let m;
     try {
       m = this.spice.pxform(this.inertialFrame, this.bodyFixedFrame, et);
     } catch (err) {
-      if (!this.fallbackFrame) throw err;
-      m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
+      if (this.coverage) throw err;
+      if (this.fallbackFrame) {
+        if (!isMissingCkLink(err)) throw err;
+        m = this.spice.pxform(this.inertialFrame, this.fallbackFrame, et);
+      } else if (isCoverageGap(err)) {
+        throw new StateUnavailableError({
+          available: false,
+          reason: 'gap',
+          message: err instanceof Error ? err.message : `No ${this.bodyFixedFrame} attitude at this epoch.`,
+        });
+      } else {
+        throw err;
+      }
     }
     return rotationMatrixToQuaternion(m);
   }
+}
+
+/** SPICE's "insufficient information to transform" -- a frame with no data at the epoch, not a misconfiguration. */
+function isCoverageGap(err: unknown): boolean {
+  const e = err as { message?: string; shortMessage?: string } | null;
+  return /NOFRAMECONNECT/.test(e?.shortMessage ?? '') || /insufficient information available to transform/i.test(e?.message ?? '');
+}
+
+function isMissingCkLink(error: unknown): boolean {
+  return error instanceof Error && 'shortMessage' in error &&
+    error.shortMessage === 'SPICE(NOFRAMECONNECT)' && error.message.includes('is a CK frame;');
 }
 
 function rotationMatrixToQuaternion(m: [number, number, number, number, number, number, number, number, number]): Quaternion {

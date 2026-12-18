@@ -35,9 +35,9 @@
 //                on every form heritage accepted — measured, see the
 //                reference regression suite — and additionally accepts the ISO forms
 //                heritage threw on (an offset epoch, a designator on a
-//                date-only string). utc2et still passes the string verbatim,
-//                exactly as heritage does, so a Z-suffixed input fails loudly
-//                on that path as it always did.
+//                date-only string). utc2et passes the string verbatim and
+//                uses CSPICE's UTC grammar, which accepts ISO timestamps
+//                ending in Z as of N0067.
 //   shapes       sub-point results carry planetocentric longitude
 //                atan2(y, x), latitude atan2(z, hypot(x, y)), and altitude
 //                |srfvec|, the heritage reclat semantics; matrices stay
@@ -385,6 +385,7 @@ export interface HeritageSpice {
    */
   spkSegments(): HSpkSegment[];
   ckcov(idcode: number, options?: CkCoverageOptions): HTimeWindow[];
+  ckFileCoverage(filename: string, idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckobj(filename: string): number[];
   getfov(instId: number, maxBounds?: number): HInstrumentFov;
   /**
@@ -509,7 +510,7 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
       frames.unload(filename);
     },
     clear() {
-      for (const k of [...frames.kernels().kernels]) frames.unload(k.name);
+      for (const n of frames.furnishedNames()) frames.unload(n);
     },
     totalLoaded() {
       return bindings.ktotal('ALL');
@@ -522,8 +523,7 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
       return bindings.et2utc(et, format, precision);
     },
     utc2et(utcString) {
-      // Verbatim, per the charter: heritage utc2et does not strip a trailing
-      // Z (only str2et does), so a Z-suffixed input fails loudly here too.
+      // CSPICE owns parsing on this path, including ISO UTC with a trailing Z.
       return bindings.utc2et(utcString);
     },
     et2lst(et, bodyId, longitude, type) {
@@ -680,9 +680,9 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
 
     spkcov(idcode) {
       const raw: [number, number][] = [];
-      for (const k of frames.kernels().kernels) {
-        if (!/\.bsp$/i.test(k.name)) continue;
-        raw.push(...bindings.spkCoverage(k.name, idcode));
+      for (const name of frames.furnishedNames()) {
+        if (!/\.bsp$/i.test(name)) continue;
+        raw.push(...bindings.spkCoverage(name, idcode));
       }
       return mergeWindows(raw);
     },
@@ -732,6 +732,10 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
       return bindings
         .ckCoverageAll(idcode, options)
         .map(([start, end]) => ({ start, end }));
+    },
+
+    ckFileCoverage(filename, idcode, options) {
+      return bindings.ckCoverage(filename, idcode, options).map(([start, end]) => ({ start, end }));
     },
 
     /** The CK structure ids a furnished C-kernel carries (ckobj). */

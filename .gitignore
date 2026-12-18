@@ -36,8 +36,20 @@ apps/viewer/test-catalogs/kernels/msl/mar099s.bsp
 apps/viewer/test-catalogs/kernels/psyche/
 apps/viewer/test-catalogs/kernels/voyager/
 apps/viewer/test-catalogs/kernels/rosetta/
+apps/viewer/test-catalogs/kernels/osiris-rex/
+apps/viewer/test-catalogs/kernels/near-earth-surfaces/
+# USGS refined Enceladus pointing: scripts/fetch-usgs-enceladus-kernels.sh (the source manifest is tracked)
+apps/viewer/test-catalogs/kernels/usgs-enceladus/*.tpc
+# Saturnian moon shape kernels: scripts/fetch-saturn-moon-surfaces.sh
+apps/viewer/test-catalogs/kernels/saturn-moon-shapes/
 # Archive downloads the Rosetta set is rebuilt from — scripts/fetch-rosetta-kernels.sh
 .cache/
+apps/viewer/test-catalogs/data/bennu-surface/
+apps/viewer/test-catalogs/data/bennu-surface-v21/
+# Saturnian moon refinement tiles: scripts/fetch-saturn-moon-surfaces.sh --surfaces
+apps/viewer/test-catalogs/data/enceladus-surface-v*/
+apps/viewer/test-catalogs/data/rhea-surface-v*/
+apps/viewer/test-catalogs/data/bennu-cube-*/
 
 # Self-hosted Mars terrain — see scripts/build-mars-terrain/
 # Source GeoTIFFs (~11 GB) and generated quantized-mesh tiles (~1-3 GB).
@@ -122,3 +134,16 @@ __pycache__/
 
 # Generated and content-addressed lunar science products.
 apps/viewer/test-catalogs/data/moon-science/
+
+# Local #136 virtual cube imagery fixtures and evidence work (scripts/terrain/coarse_cube_fixture.py)
+apps/viewer/test-catalogs/data/mars-coarse-cube/
+apps/viewer/test-catalogs/data/earth-coarse-cube/
+apps/viewer/test-catalogs/data/earth-bluemarble-cube/
+/work/virtual-cube-imagery*/
+/work/vci-*
+/work/gate/
+
+# NAIF archive kernels the dev server proxies for streamed catalogs (#440)
+apps/viewer/.naif-cache/
+apps/viewer/.naif-prepared/
+apps/viewer/.naif-publication/

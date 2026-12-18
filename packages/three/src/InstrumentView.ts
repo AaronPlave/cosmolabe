@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { SensorFrustum } from './SensorFrustum.js';
-import type { Body } from '@cosmolabe/core';
+import type { Body, PinholeCamera } from '@cosmolabe/core';
 
 /** How the instrument camera was pointed: SPICE attitude, host attitude + mounting, aimed at the target, not at all, or refused. */
-export type InstrumentPointing = 'spice' | 'attitude' | 'target' | 'none' | 'unavailable';
+export type InstrumentPointing = 'spice' | 'attitude' | 'acquisition' | 'target' | 'none' | 'unavailable';
 
 export interface InstrumentViewOptions {
   /** Width of the PiP viewport in pixels. Default 320. */
@@ -214,6 +214,8 @@ export class InstrumentView {
    * surface's CSS pixels — offsets are the letterbox/pillarbox bars. Null when
    * nothing was rendered. The transform image picking and overlays build on.
    */
+  get imageHeight(): number { return this.layout?.image.h ?? 0; }
+
   get imageRect(): Rect | null { return this.layout && !this.fullScreen ? this.layout.fit : null; }
 
   private get presentSurface(): HTMLCanvasElement { return this.surface ?? this.defaultSurface; }
@@ -234,6 +236,7 @@ export class InstrumentView {
     this.fovCenterOffset = [0, 0];
     this._pointing = 'none';
     this._fovKnown = false;
+    this.camera.clearViewOffset();
 
     if (sensor) {
       const geo = sensor.body.geometryData as Record<string, unknown> | undefined;
@@ -277,6 +280,34 @@ export class InstrumentView {
 
       if (fovBoundary) this.outline = this.computeOutline(fovBoundary, hFov, vFov);
     }
+  }
+
+  /** Match the archived detector, without the padding used for a live FOV outline. */
+  setAcquisitionCamera(camera: PinholeCamera): void {
+    const { widthPx: width, heightPx: height, focalLengthPx: [fx, fy], principalPointPx: [cx, cy] } = camera;
+    const angularExtent = (center: number, size: number, focal: number) =>
+      THREE.MathUtils.radToDeg(Math.atan(center / focal) + Math.atan((size - center) / focal));
+    this._fov = this._viewFov = [angularExtent(cx, width, fx), angularExtent(cy, height, fy)];
+    this._fovKnown = true;
+    this.instrAspect = width / height;
+    this.outline = null;
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / (2 * fy)));
+    this.camera.setViewOffset(width, height, width / 2 - cx, height / 2 - cy, width, height);
+    this.camera.aspect = (width / fx) / (height / fy);
+    this.camera.updateProjectionMatrix();
+    this.fovDiv.textContent = `${this._fov[0].toPrecision(4)}°×${this._fov[1].toPrecision(4)}°`;
+  }
+
+  updateAcquisition(position: THREE.Vector3, detectorToWorld: THREE.Quaternion, scaleFactor: number): void {
+    this.camera.position.copy(position);
+    // Detector axes are right, down, forward. A Three.js camera uses right, up, back.
+    this.camera.quaternion.copy(detectorToWorld).multiply(new THREE.Quaternion(1, 0, 0, 0));
+    this._pointing = 'acquisition';
+    this._unavailableReason = null;
+    this.camera.near = Math.max(1e-12, scaleFactor * 1e-6);
+    this.camera.far = Math.max(1e3, scaleFactor * 1e10);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
   }
 
   /**
@@ -409,8 +440,13 @@ export class InstrumentView {
     if (!this.sensor || !this._active) return;
     this._unavailableReason = null;
 
-    // Position: same as the sensor frustum (already in scene coordinates)
-    this.camera.position.copy(this.sensor.position);
+    // A hidden scene frustum can still have an active optical feed.
+    const pos = resolvePos(this.sensor.body.name, et);
+    this.camera.position.fromArray(pos).multiplyScalar(scaleFactor);
+    if (!pos.every(Number.isFinite)) {
+      this.markUnavailable(`${this.sensor.body.name} has no aperture position at this time.`);
+      return;
+    }
 
     if (spiceRotation && spiceRotation.length === 9) {
       // SPICE pxform returns instrument→inertial rotation matrix (row-major).
@@ -449,7 +485,10 @@ export class InstrumentView {
     } else {
       this._pointing = 'none';
     }
-
+    this.camera.near = Math.max(1e-12, scaleFactor * 1e-6);
+    this.camera.far = Math.max(1e3, scaleFactor * 1e10);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
   }
 
   /**
@@ -498,7 +537,7 @@ export class InstrumentView {
    *
    * Saves and restores ALL renderer state to prevent side effects on the main render.
    */
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, drawSurfaceLayers?: () => void): void {
     const layout = this.layout;
     if (!layout) return;
     const canvas = renderer.domElement;
@@ -536,19 +575,12 @@ export class InstrumentView {
       renderer.setScissor(x0 / pr, (canvas.height - y1) / pr, (x1 - x0) / pr, (y1 - y0) / pr);
       renderer.clear(true, true, true);
 
-      // Dynamic near/far for the instrument camera
-      const camDist = _lookTarget.distanceTo(this.camera.position);
-      if (camDist > 0) {
-        this.camera.near = Math.max(1e-12, camDist * 1e-4);
-        this.camera.far = Math.max(1e3, camDist * 1e4);
-        this.camera.updateProjectionMatrix();
-      }
-
       // Render only bodies + models (layers 0, 1). Layer 2 = overlays
       // (trajectory lines, sensor frustums, event markers) are excluded.
       this.camera.layers.set(0);
       this.camera.layers.enable(1);
       renderer.render(scene, this.camera);
+      drawSurfaceLayers?.();
     } finally {
       // Restore ALL renderer state
       renderer.setViewport(_savedViewport);

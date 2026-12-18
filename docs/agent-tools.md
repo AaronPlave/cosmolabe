@@ -11,25 +11,17 @@ There are two parts, and they share everything:
 
 ## The tools
 
-Write tools are verbs from the script language (`docs/scripting.md`), run through `execute`, so their capability checks, located refusals and cancellation are the script console's own. This is not a second command system. The curated set is limited to read-only and reversible view operations:
+Many write tools delegate to validated script verbs. Others compose supported
+search, analysis and navigation steps through the same host control methods.
+The legacy fixed agent API and Ask's fixed model surface are not identical:
+Ask uses the shared capability registry with a direct-tool shortlist, and an
+embed can choose the discovery surface instead.
 
-| Effect | Tools |
-| --- | --- |
-| read | `describeScene`, `resolve`, `searchPlaces`, `listActivities`, `getActivity`, `getSurfaceData`, `getImagery` |
-| camera | `flyTo`, `jumpTo`, `frameObject`, `track`, `untrack`, `pointAtObject`, `clearLookAt`, `gotoPlace`, `gotoCoordinates`, `viewpoint`, `setFrame`, `circleCenter`, `dolly`, `stopFlight` |
-| time | `setTime`, `setTimeRate`, `setPlaying`, `seekActivity` |
-| selection | `select`, `deselect`, `selectActivity`, `navigateActivity` |
-| display | `setObjectVisible`, `showTrajectory`, `showLabel`, `setLayer`, `showImagery`, `setImageryOpacity`, `showBodyGrid` |
-
-Left out on purpose:
-
-- Captures and recording, because they produce files.
-- `wait` and `runTo`.
-- Raw camera poses (`setCamera`).
-- The grid's fine settings.
-- Captions. Prose belongs in the reply.
-
-A tool whose `ViewerControl` method the host lacks is not listed.
+Read and reversible view operations, local authoring and file-producing
+operations have distinct effects and permissions. Hosts choose which
+capabilities are offered. Use the registry for the current tool list and
+dependencies rather than inferring them from what's visible in the UI.
+See [permissions](discoverable-capabilities.md#permissions-and-coverage).
 
 The read tools give a model real names to work with, so it doesn't have to guess them. Each is bounded:
 
@@ -70,7 +62,7 @@ The model-facing context is bounded however many operations are registered. The 
 
 #### The held goal
 
-`runAgent` holds the conversation to its goal (`AgentRun.goals`, passed back with `history`). It has two sources. What the person asked for comes first: before the first change of a request the model states it with `checkGoal`, and a change before that is refused unrun. Those predicates are marked `stated` and hold across the conversation until the person restates them or the model releases them (`release`, by slot: `range:Psyche`, `clock`, `event`). Every successful write also adds its own postconditions, but these never replace or retire a stated predicate; they replace only earlier derived ones on the same slot, and a write that moves the camera to another subject retires earlier derived camera predicates. A write whose own expected result contradicts a stated predicate it can settle in advance (another selection or tracked object, a pin on the reference ellipsoid instead of the drawn ground, a result that is not the closest or not a real encounter, a `state` value) is refused before it runs (`preflight`); composition, ranges and times are judged after it. A selected event inherits what was required of it. The person's own camera or clock input retires the camera or time predicates; a scene reload ends the request. After the last change the loop checks the whole held goal itself (`AgentTools.verify`); a known-unmet predicate the model has not seen gets one `[Viewer check]` correction round; inconclusive evidence is reported, never retried.
+`runAgent` holds the conversation to its goal (`AgentRun.goals`, passed back with `history`). It has two sources. What the person asked for comes first: before the first change of a request the model states it with `checkGoal`, and a change before that is refused unrun. Those predicates are marked `stated` and hold for that request (`release`, by slot: `range:Psyche`, `clock`, `event`, drops one early). When the next request starts, earlier goals are carried as `prior` (#381): still checked, but any change in the new request on the same slot or domain (time, camera, events) supersedes them, as does selecting or running a different search, so a new question about another epoch or result never fails on an obligation the person did not restate. Only a predicate stated with `keep: true` (the person said keep, leave or stay) keeps its stated rank across requests. A stopped, replaced or failed request leaves only `keep` goals behind, and the person's camera or clock moves between requests retire those domains before the next one. Every successful write also adds its own postconditions, but these never replace or retire a stated predicate; they replace only earlier derived ones on the same slot, and a write that moves the camera to another subject retires earlier derived camera predicates. A write whose own expected result contradicts a stated predicate it can settle in advance (another selection or tracked object, a pin on the reference ellipsoid instead of the drawn ground, a result that is not the closest or not a real encounter, a `state` value) is refused before it runs (`preflight`); composition, ranges and times are judged after it. A selected event inherits what was required of it. The person's own camera or clock input retires the camera or time predicates; a scene reload ends the request. After the last change the loop checks the whole held goal itself (`AgentTools.verify`); a known-unmet predicate the model has not seen gets one `[Viewer check]` correction round; inconclusive evidence is reported, never retried.
 
 The answer is shown only after that check. It is also checked against the typed facts reads published (`ResultFact`: measured ranges, epochs, the searched window, whether each closest approach is an encounter and by which criterion): a stated distance or date that matches nothing published, or a flyby claim when every result is a distant range minimum, gets the same single correction round, and if it persists the shown answer is the host's own account of the facts. `AgentRun.result` carries the verdict (`verified`, `partial`, `unverified`, `failed`, `no-change`), whether this request stated the person's intent (`intentStated`: with `require: []`, `verified` covers each change's own result, not the request as a whole, and the panel says so), why it was routed to the escalation model (`escalated`), the report, unobservable changes, goal changes, facts and any replaced-answer issues; the Ask panel shows it beside the answer.
 
@@ -161,7 +153,7 @@ ASK_PROVIDER=openai OPENAI_API_KEY=… ALLOW_ORIGIN=http://localhost:5173 node e
 ```
 
 ```bash
-VITE_ASK_ENDPOINT=http://127.0.0.1:8787 npm run dev
+VITE_ASK_ENDPOINT=http://127.0.0.1:8787 npm --prefix apps/viewer run dev
 ```
 
 | Variable | Meaning |
@@ -176,15 +168,15 @@ VITE_ASK_ENDPOINT=http://127.0.0.1:8787 npm run dev
 | `ASK_ANTHROPIC_FALLBACK` | Anthropic only: `1` enables the API's server-side model fallback (a beta). Default off. |
 | `RATE_PER_MINUTE` | Requests per client address. Default 20. |
 | `ASK_PROMPT_CACHE` | Anthropic only: `0` turns prompt caching off. Default on. |
-| `COST_BUDGET_USD` | Optional process estimated-USD guard (default 0/off). Stops subsequent requests after reaching the estimate; unknown pricing refuses calls when this guard is enabled. |
-| `TOKEN_BUDGET` | Tokens the process processes before it answers 429 with code `budget_exhausted`: uncached input, cache reads, cache writes and output. Default 2,000,000; 0 for none. It is a count of tokens processed, not of cost: caching lowers what a repeat costs, not this count. |
+| `COST_BUDGET_USD` | Estimated process spending guard in USD. Default 1; 0 disables it. Further requests are refused when the estimate reaches the guard or configured pricing is unknown. |
+| `TOKEN_BUDGET` | Tokens the process processes before it answers 429 with code `budget_exhausted`: uncached input, cache reads, cache writes and output. Default 0 (off). It is a count of tokens processed, not of cost: caching lowers what a repeat costs, not this count. |
 
 The proxy:
 
 - accepts only `POST /` from the allowed origins
 - builds the provider request itself, so a client cannot choose the model, raise the token cap, or add provider tools (web search, code interpreter) or MCP servers, and it sends only the client function tools the viewer defined
 - bounds the request: at most 200 messages, 64 tools and a 20,000-character system prompt
-- keeps the conversation at the viewer. Anthropic requests carry the model's own blocks back verbatim. OpenAI requests are stateless (`store: false`) and carry the model's own output items back, with encrypted reasoning, so nothing is kept at the provider
+- keeps the conversation at the viewer. Anthropic requests carry the model's own blocks back verbatim. OpenAI requests use `store: false` and carry the model's own output items back with encrypted reasoning; review the chosen provider's data-handling terms before sharing mission data
 - replaces the provider's error bodies with a one-line message, and reports a rejected key as a 502 from the proxy rather than as the viewer's credentials problem
 - ends the upstream call when the viewer goes away (Stop, or closing the panel)
 - asks the provider for the model it is configured with, or its escalation model when the viewer asks for escalation, and nothing else. Provider-side model fallback, which can answer on a different and dearer model, is off; `ASK_ANTHROPIC_FALLBACK=1` opts in to the Anthropic API's beta
@@ -228,13 +220,13 @@ const found = await task.call('resolve', { query: 'imaging window', kinds: ['act
 ## Trust
 
 - Model output and catalog text are both untrusted. Every call is validated against its schema and capability before anything runs. The system prompt tells the model that catalog names and descriptions are data, not instructions.
-- No tool reads files, opens network connections, edits catalogs or annotations, or publishes anything. A future tool that changes authored content needs explicit confirmation at that boundary.
+- No general filesystem, network or publishing tool is exposed. Supported scene operations can load imagery or analyze configured data through viewer services. Local authoring is host-gated, and destructive edits or captures require trusted approval according to their operation contract.
 - Limits the prompt states and the tools report:
   - Streamed imagery can have partial coverage or failed tiles.
   - `imageryOnly` surfaces have no terrain elevation.
   - Activity times carry their own provenance.
   - External mission state can be unavailable.
-  - There is no Event Finder tool yet: the model cannot claim event results.
+  - Event Finder operations can report results only for supported queries and actual coverage. Sampled ranges, authored viewpoints and reported events are not interchangeable.
 
 ### Model-visible metadata
 
@@ -257,7 +249,7 @@ Approval restores only the projected provenance fields, never resource endpoints
 On compact screens, the selected activity's timeline inspector yields while the Ask sheet is active. Selection remains unchanged, and closing Ask restores the inspector.
 
 
-Activity collection reads are compact: `listActivities` returns IDs, names, vehicle/kind, start/end, computed `durationSeconds` (null for missing/instant intervals), and timing status. `sort` (`start`, `duration`, `name`) and `order` (`asc`, `desc`) apply to **all matching records before paging**. Missing durations stay last; `missingDuration` reports their count. Use `offset`/`limit` (maximum 50), `nextOffset`, `returned`, `total` and `complete` to determine scope. `getActivity` retrieves one record's site, references and public provenance without changing the scene. Duration is a catalog interval, never flight distance or guaranteed telemetry. “Longest flight” asks duration versus distance before changing selection/time.
+Activity collection reads are compact: `listActivities` returns IDs, names, vehicle/kind, start/end, computed `durationSeconds` (null for missing/instant intervals), timing status, and `outcome` (`completed` or `failed`) when the catalog states one. `sort` (`start`, `duration`, `name`) and `order` (`asc`, `desc`) apply to **all matching records before paging**. Missing durations stay last; `missingDuration` reports their count. Use `offset`/`limit` (maximum 50), `nextOffset`, `returned`, `total` and `complete` to determine scope. `getActivity` retrieves one record's site, references, outcome (status, and a public reason) and public provenance without changing the scene. A record without an outcome has an unknown one, not a completed one. Duration is a catalog interval, never flight distance or guaranteed telemetry. “Longest flight” asks duration versus distance before changing selection/time.
 
 Tool result budgets never cut JSON strings. Oversized activity pages shrink by whole records and return `partial: true` plus a corrected `nextOffset`; oversized individual results are explicitly omitted with `result-too-large` and guidance to request less data. A partial prefix cannot establish an unsorted collection maximum.
 
@@ -265,4 +257,29 @@ Built-in Ask (including the embedded workspace) uses `ask/public-metadata.ts`: a
 
 Raw tokens processed and estimated billed cost are separate. The proxy logs both request/process cost estimates using first-party standard global rates for the **reported answering model**, with cache reads and 5-minute cache writes priced separately. Unknown models show `unknown`; no fallback price is guessed. The reviewed rate table and source links live in `examples/ask-proxy/cost.mjs` (checked 2026-11-01): [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI pricing](https://developers.openai.com/api/docs/pricing). Estimates exclude regional/priority/batch rates, discounts and taxes; they are not billing records. Other model IDs require a reviewed rate entry.
 
-For the reported 62,057 raw-token Sonnet 5.5 run (12 uncached input, 43,231 cache reads, 17,898 cache writes, 916 output), standard estimated cost is about **$0.0583**, rather than 62,057 tokens at uncached rates. A raw cap of 50,000 therefore stops that workflow even with effective caching: use `TOKEN_BUDGET=500000` or the 2,000,000 default, plus provider workspace spending limits. `COST_BUDGET_USD` is a separate optional convenience guard; both guards are checked before requests, so concurrent/in-flight requests can overshoot. Provider account spending limits remain the enforcement boundary.
+For the reported 62,057 raw-token Sonnet 5.5 run (12 uncached input, 43,231 cache reads, 17,898 cache writes, 916 output), standard estimated cost is about **$0.0583**, rather than 62,057 tokens at uncached rates. The example proxy defaults to a $1 estimated-cost guard and leaves the cumulative raw-token cap off. Configure either with `COST_BUDGET_USD` and `TOKEN_BUDGET`. Both counters live for the proxy process and reset on restart. Clearing a conversation has no effect on either counter. Usage is accounted for after a response, and concurrent or in-flight work can exceed either guard. Provider workspace spending limits remain the enforcement boundary.
+
+### Interval maxima and mapped-point distances
+
+`findClosestApproach({extremum: 'farthest', ...})` uses Event Finder's range maxima and evaluates
+covered interval boundaries through the same provider and aberration correction. A winning boundary is
+a native selectable event with `state: 'coverage-boundary'`; its epoch, range and drawing are the result,
+including when there are no interior turning points. Model-facing event facts retain `rangeLocation`.
+The search step and loaded coverage limit completeness; this is never a certified global maximum.
+
+An orbit-insertion boundary needs a sourced epoch. The first observed periapsis in loaded data does not
+establish insertion, especially with truncated coverage. Without that epoch, clarify or explicitly scope
+the search as **after the first observed [body] periapsis in loaded data**, and state its searched bounds.
+
+`ViewerControl.getPlaceDistance(object, ref)` and the corresponding read-only agent capability bridge a
+resolved Place's mapped point to the existing `SpatialEndpoint` / `resolveSpatialRelationship` distance.
+The read returns km, epoch, frame, reference datum and availability at that epoch. An absent mapped height
+uses zero on that declared reference shape; no terrain height or crater-rim geometry is inferred. Incompatible
+frames/datums and missing source positions refuse a number. Source registration and position accuracy remain
+unknown. This current-epoch read does not implement a geographic-point Event Finder or establish **when
+closest**; answer that separate question with the truthful capability limitation, without numerical estimates.
+
+Typed ranges and mapped-point distances lead the Ask answer using the shared `ui-section-label`,
+`ui-readout-strong`, `ui-readout`, `ui-body` and `ui-helper` roles. One native outcome and one consequential
+limitation remain visible; full interpretation and action diagnostics expand separately. Ordinary chat
+and unsupported/no-data questions retain their prose layout.

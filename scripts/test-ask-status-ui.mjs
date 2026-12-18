@@ -34,9 +34,11 @@ try {
       m.askApproval.pending = state === 'approval' ? { kind: 'authoring', operation: 'bookmarks.removeBookmark', input: '{"name":"Here"}' } : null;
     }, state);
     const turn = page.locator('.ask-turn').last();
-    await turn.locator('.ask-status').waitFor();
-    assert.equal(await turn.locator('.ask-status').count(), 1);
-    const status = await turn.locator('.ask-status').innerText();
+    const statusLine = turn.locator('.ask-status');
+    const hasStatus = state !== 'completed';
+    if (hasStatus) await statusLine.waitFor();
+    assert.equal(await statusLine.count(), Number(hasStatus));
+    const status = hasStatus ? await statusLine.innerText() : null;
     assert.ok(!/Working/.test(await turn.innerText()), 'no duplicate generic status');
     if (state === 'approval') assert.equal(status, 'Approval needed');
     if (state === 'action') assert.equal(status, 'Running Event Finder…');
@@ -59,21 +61,11 @@ try {
     turn.prompt = 'Show me when Psyche spacecraft is in eclipse by 16 Psyche.';
     turn.reply = "I can't compute this eclipse: the loaded kernels report no occultation coverage. No search ran.\n<details>\n<summary>Details</summary>\nOccultation options queried for **Psyche**, the Sun and 16 Psyche.\n\nCoverage is unavailable; the earlier closest-approach result still stands.\n<img src=x onerror=alert(1)>\n</details>";
   });
-  const disclosure = page.locator('.ask-turn').last().locator('.ask-answer-details');
-  await disclosure.waitFor();
-  assert.equal(await disclosure.getAttribute('open'), null);
-  assert.equal(await disclosure.locator('summary').innerText(), 'Details');
-  assert.equal(await disclosure.locator('div').isVisible(), false);
-  assert.equal(await page.locator('.ask-answer img, .ask-answer script').count(), 0);
-  await disclosure.locator('summary').focus();
-  await page.keyboard.press('Enter');
-  assert.equal(await disclosure.locator('div').isVisible(), true);
-  assert.ok((await disclosure.innerText()).includes('Coverage is unavailable'));
-  assert.ok(!(await page.locator('.ask-answer').last().innerText()).includes('<details>'));
-  await page.screenshot({ path: `${output}/answer-details-open.png` });
-  await disclosure.locator('summary').click();
-  assert.equal(await disclosure.locator('div').isVisible(), false);
-  await page.screenshot({ path: `${output}/answer-details-closed.png` });
+  const answer = page.locator('.ask-answer').last();
+  assert.match(await answer.innerText(), /Coverage is unavailable/);
+  assert.equal(await answer.locator('details, img, script').count(), 0);
+  assert.doesNotMatch(await answer.innerText(), /<details>/);
+  await page.screenshot({ path: `${output}/answer-qualifications.png` });
   await page.goto(`${process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5797/'}?catalog=test-catalogs/cassini-soi`);
   await page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 120000 });
   await page.evaluate(() => window.cosmo.select('Mimas'));
@@ -97,5 +89,5 @@ try {
   await page.getByText('Mars', { exact: true }).first().waitFor();
   await page.screenshot({ path: `${output}/fresh-selection.png` });
   assert.deepEqual(errors, []);
-  writeFileSync(`${output}/report.json`, JSON.stringify({ fixtureOnly: true, states, catalogSwitch: { from: 'cassini-soi', to: 'ingenuity-jezero', selectedAfter: null, freshSelection: 'Mars', events }, answerDetails: { collapsedByDefault: true, keyboardOpened: true, clickClosed: true, htmlInert: true }, errors }, null, 2) + '\n');
+  writeFileSync(`${output}/report.json`, JSON.stringify({ fixtureOnly: true, states, catalogSwitch: { from: 'cassini-soi', to: 'ingenuity-jezero', selectedAfter: null, freshSelection: 'Mars', events }, answerDetails: { qualificationsVisible: true, htmlInert: true }, errors }, null, 2) + '\n');
 } finally { await browser.close(); }

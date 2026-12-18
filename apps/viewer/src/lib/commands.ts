@@ -2,10 +2,10 @@
  * Command registry — all actions accessible via the command palette.
  * Combines built-in commands with plugin-contributed commands.
  */
-import { surfaceNavigable, type UniverseRenderer } from '@cosmolabe/three';
+import type { UniverseRenderer } from '@cosmolabe/three';
 import {
-  vs, togglePlay, reverse, faster, slower, stepForward, stepBackward,
-  setDisplayOption, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
+  vs, bodyChoices, togglePlay, reverse, faster, slower, stepForward, stepBackward,
+  setDisplayOption, setObservationDisplay, cycleCamera, flyToTracked, frameBody, stopFlight, resetCamera, getRenderer,
   toggleProbe, clearProbePin, navigateToSurfacePoint, showNextInstrument, applyViewPreset,
 } from './viewer-state.svelte';
 import { exportCameraView, importCameraViewFromFile } from './camera-view-io';
@@ -17,6 +17,7 @@ import { recordViewerLog } from './viewer-log.svelte';
 import { geo, clearGeographicSelection, findFeature, goToFeature } from './geographic-layers.svelte';
 import { drawBody, startDrawing } from './geographic-editing.svelte';
 import { geographicFeatureName } from '@cosmolabe/core';
+import { observationProjectionControl } from './observation-projection-control';
 
 export interface Command {
   id: string;
@@ -25,6 +26,8 @@ export interface Command {
   category: string;
   execute: (renderer: UniverseRenderer) => void;
 }
+
+const r0 = getRenderer;
 
 /** Built-in commands */
 function getBuiltinCommands(): Command[] {
@@ -65,11 +68,34 @@ function getBuiltinCommands(): Command[] {
     { id: 'disp:grid', label: vs.showGrid ? 'Hide grid' : 'Show grid', shortcut: shortcutFor('disp:grid'), category: 'Display', execute: () => setDisplayOption('grid', !vs.showGrid) },
     { id: 'disp:axes', label: vs.showAxes ? 'Hide axes' : 'Show axes', shortcut: shortcutFor('disp:axes'), category: 'Display', execute: () => setDisplayOption('axes', !vs.showAxes) },
 
+    // Observations are contextual (shown while active, or when selected); this
+    // keeps every one up to the clock instead — the pin-everything path.
+    { id: 'disp:observations-all', label: r0()?.getObservationsVisualizer().showingAll ? 'Show only active observations' : 'Show all observations', category: 'Display', execute: (r) => {
+      const v = r.getObservationsVisualizer();
+      setObservationDisplay({ accumulate: !v.showingAll });
+    }},
+
+    // Developer stopgap until #408's observation browser: one contextual action for the selected
+    // exposure's declared image product (#150), never one entry per image in the archive.
+    ...observationProjectionControl.listObservationImages().filter(i => i.observation === vs.selectedObservation?.name
+      && i.recordId === vs.selectedObservation.exposure?.recordId).map((i): Command => {
+      const name = i.productId ?? i.recordId;
+      return i.projected
+        ? { id: `obs:image:${i.projectionId}`, label: `Remove image ${name} from ${i.target}`, category: 'Display', execute: () => { observationProjectionControl.removeObservationProjection(i.projectionId); } }
+        : { id: `obs:image:${i.projectionId}`, label: `Project ${i.provenance ?? ''} image ${name} onto ${i.target}`.replace('  ', ' '), category: 'Display', execute: () => {
+          try {
+            const p = observationProjectionControl.showObservationImage(i.observation, i.recordId);
+            recordViewerLog('info', 'observations', `Projected ${name} (${p.state}); shown while the clock is inside its observation`);
+          } catch (e) { recordViewerLog('error', 'observations', `Could not project ${name}: ${e instanceof Error ? e.message : String(e)}`); }
+        } };
+    }),
+
     // Inspect
+    ...(isToolAvailable('observations') ? [{ id: 'obs:open', label: 'Open Observations', category: 'Inspect', execute: () => { shell.observationTarget = null; openTool('observations'); } }] : []),
     { id: 'probe:toggle', label: vs.probeActive ? 'Stop probing' : 'Probe point', shortcut: shortcutFor('probe:toggle'), category: 'Inspect', execute: () => toggleProbe() },
     ...(vs.probePin ? [
       { id: 'probe:clear', label: 'Clear probed point', category: 'Inspect', execute: () => clearProbePin() },
-      ...(surfaceNavigable(vs.probePin) ? [{ id: 'probe:fly', label: 'Fly to probed point', category: 'Camera', execute: () => { if (vs.probePin) navigateToSurfacePoint(vs.probePin, { animate: true, from: 'pin', verb: 'frame' }); } }] : []),
+      ...(vs.probePin ? [{ id: 'probe:fly', label: 'Fly to probed point', category: 'Camera', execute: () => { if (vs.probePin) navigateToSurfacePoint(vs.probePin, { animate: true, from: 'pin', verb: 'frame' }); } }] : []),
     ] : []),
 
     // Surface layers
@@ -166,5 +192,5 @@ export function getCommandCategories(): string[] {
 
 /** Get body names for palette search */
 export function getBodyCommands(): { name: string; category?: string }[] {
-  return vs.bodies.map(b => ({ name: b.name, category: b.classification }));
+  return bodyChoices().map(b => ({ name: b.name, category: b.classification }));
 }

@@ -76,6 +76,51 @@ describe('BodyMesh.loadDsk', () => {
     expect(dskShapeProviderOf(undefined)).toBeNull();
   });
 
+  it('backs off and recovers a deferred physical DSK while it remains in view', async () => {
+    const fetchDsk = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(fixture('dsk-two-segments.bds') as BodyInit));
+    vi.stubGlobal('fetch', fetchDsk);
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const body = new BodyMesh(new Body({ name: 'Shape', trajectory: fixedPoint,
+      geometryType: 'Dsk', geometryData: { source: 'shape.bds' } }));
+    body.deferDsk('shape.bds', 'shape.bds', spice);
+    const ray = { origin: { xKm: 0.1, yKm: 0.1, zKm: 2 }, direction: [0, 0, -1] as const, nearKm: 0, farKm: 4 };
+    const options = { maxMeshErrorKm: 1e-6 };
+    body.updateDeferredDsk(true, 40, 1000);
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringContaining('HTTP 503')));
+    expect(body.intersectDskRay(ray, options)).toMatchObject({ kind: 'unavailable', reason: 'not-resident' });
+    body.updateDeferredDsk(true, 40, 1499);
+    expect(fetchDsk).toHaveBeenCalledTimes(1);
+    body.updateDeferredDsk(true, 40, 1500);
+    body.updateDeferredDsk(true, 40, 1510);
+    await vi.waitFor(() => expect(body.intersectDskRay(ray, options)).toMatchObject({ kind: 'hit' }));
+    expect(fetchDsk).toHaveBeenCalledTimes(2);
+    body.dispose();
+  });
+
+  it('answers bounded body-fixed rays from the source plates even when their display material is hidden', async () => {
+    serve(fixture('dsk-two-segments.bds'));
+    const bm = new BodyMesh(new Body({ name: 'Shape', trajectory: fixedPoint,
+      geometryType: 'Dsk', geometryData: { source: 'fixture/dsk-two-segments.bds' } }));
+    const ray = { origin: { xKm: 0.1, yKm: 0.1, zKm: 2 }, direction: [0, 0, -2] as const, nearKm: 0, farKm: 4 };
+    const options = { maxMeshErrorKm: 1e-6 };
+    expect(bm.intersectDskRay(ray, options)).toMatchObject({ kind: 'unavailable', reason: 'not-resident' });
+    await bm.loadDsk('dsk-two-segments.bds', 1, spice);
+    const mesh = bm.getDskMeshes()[0] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+    mesh.material.visible = false;
+    const entry = bm.intersectDskRay(ray, options);
+    expect(entry).toMatchObject({ kind: 'hit', detail: 'sufficient',
+      metadata: { source: { version: 'dsk-two-segments.bds' }, coverage: 'complete-product' } });
+    if (entry?.kind !== 'hit') throw new Error('Expected the entry facet');
+    expect(entry.distanceKm).toBeCloseTo(1.2);
+    const exit = bm.intersectDskRay({ ...ray, nearKm: entry.distanceKm + 1e-5 }, options);
+    expect(exit).toMatchObject({ kind: 'hit', normal: [0, 0, -1], distanceKm: 2 });
+    expect(bm.intersectDskRay({ ...ray, nearKm: 0.1, farKm: 1 }, options)).toMatchObject({ kind: 'miss' });
+    bm.dispose();
+  });
+
   it('replaces the placeholder with the shape at true size, ignoring size and meshRotation', async () => {
     serve(fixture('mu69_lopoly.bds'));
     const body = new Body({
@@ -149,7 +194,7 @@ describe('BodyMesh.loadDsk', () => {
 
     const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
     const renderer = Object.assign(Object.create(UniverseRenderer.prototype), {
-      camera, bodyMeshes: new Map([['Shape', bm]]), _dblClickRaycaster: new THREE.Raycaster(),
+      camera, bodyMeshes: new Map([['Shape', bm]]), _customVisuals: new Map(), _dblClickRaycaster: new THREE.Raycaster(),
     }) as { _discoverBodyMesh(x: number, y: number): string | null };
     const aim = (x: number) => {
       camera.position.set(x, 0.2, 3); camera.lookAt(x, 0.2, 0); camera.updateMatrixWorld(true);
@@ -325,12 +370,18 @@ describe('BodyMesh.loadTimeSwitched', () => {
     };
     vi.stubGlobal('fetch', vi.fn(async (u: string) => new Response(files[u] as BodyInit)));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const pointing = new SpiceRotation({
+      pxform: (_from: string, _to: string, et: number) => {
+        if (et === 110) throw new Error('invalid reference frame');
+        return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      },
+    } as SpiceInstance, 'ORBITER', 'ECLIPJ2000', undefined, [{ start: 40, end: 70 }, { start: 100, end: 120 }]);
     const body = new Body({
       name: 'Orbiter',
       trajectory: fixedPoint,
-      rotation: new FixedRotation([1, 0, 0, 0], 'ECLIPJ2000'),
+      rotation: { sourceFrame: pointing.sourceFrame, rotationAt: et => pointing.rotationAt(et) },
       geometryType: 'TimeSwitched',
-      geometryData: { type: 'TimeSwitched' },
+      geometryData: { type: 'TimeSwitched', requireAttitude: true },
     });
     const bm = new BodyMesh(body);
     const assets = new AssetLoadTracker();
@@ -348,9 +399,20 @@ describe('BodyMesh.loadTimeSwitched', () => {
     const [first, second] = bm.modelContainer!.children;
     bm.updatePosition([0, 0, 0], 50, 1);
     expect([first!.visible, second!.visible]).toEqual([true, false]);
+    expect(bm.attitudeAvailable).toBe(true);
+    bm.updatePosition([0, 0, 0], 75, 1);
+    expect(bm.attitudeAvailable).toBe(false);
+    expect(console.warn).not.toHaveBeenCalled();
     // End exclusive, start inclusive: the switch happens exactly at 100.
     bm.updatePosition([0, 0, 0], 100, 1);
     expect([first!.visible, second!.visible]).toEqual([false, true]);
+    expect(bm.attitudeAvailable).toBe(true);
+    bm.updatePosition([0, 0, 0], 110, 1);
+    expect(bm.attitudeAvailable).toBe(false);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Orbiter'), 'invalid reference frame');
+    bm.updatePosition([0, 0, 0], 50, 1);
+    expect(bm.attitudeAvailable).toBe(true);
+    expect([first!.visible, second!.visible]).toEqual([true, false]);
     // Sized by the union of the entries: Arrokoth (~18 km radius) dominates.
     expect(bm.displayRadius).toBeGreaterThan(15);
     const summary = await assets.settle();
@@ -391,5 +453,37 @@ describe('the DSK centre check', () => {
     })) as unknown as { checkDskFrame(n: string, c: number, f: string): void };
     expect(() => make(-226).checkDskFrame('bus.bds', -226000, '')).toThrow(/use the DSK origin/);
     expect(() => make(-226000).checkDskFrame('bus.bds', -226000, '')).not.toThrow();
+  });
+});
+
+describe('streamed detail of a DSK base map', () => {
+  const imagery = (refinesBaseMap?: boolean) => ({ id: 'detail', name: 'Detail', url: 'detail/{z}/{x}/{y}.webp', attribution: 'a',
+    maxLevel: 2, resolutionMeters: 100, illumination: 'baked' as const, ...(refinesBaseMap ? { refinesBaseMap } : {}) });
+  const make = (refinesBaseMap?: boolean) => {
+    const bm = new BodyMesh(new Body({ name: 'Shape', trajectory: fixedPoint, geometryType: 'Dsk', geometryData: { source: 'x.bds' } }));
+    bm.configureDskBaseMap('base.jpg', { name: 'Mosaic', description: 'd', resolutionMeters: 400, attribution: 'a' });
+    bm.configureDskRefinement({ url: 'tiles.json', frame: bm.bodyFixedFrame, sourceVersion: 'v', imagery: [imagery(refinesBaseMap)] });
+    const state = (id: string) => (bm as unknown as { dskImagery: Map<string, { opacity: { value: number } }> }).dskImagery.get(id)!.opacity.value;
+    return { bm, state };
+  };
+
+  it('is one imagery row whose visibility and opacity drive both resolutions', () => {
+    const { bm, state } = make(true);
+    expect(bm.imageryLayers.map(layer => [layer.id, layer.optional])).toEqual([['dsk-basemap', true]]);
+    expect(bm.setImageryLayerOpacity('dsk-basemap', 0.5)).toBe(true);
+    expect([state('dsk-basemap'), state('detail')]).toEqual([0.5, 0.5]);
+    expect(bm.setImageryLayerVisible('dsk-basemap', false)).toBe(true);
+    expect([state('dsk-basemap'), state('detail')]).toEqual([0, 0]);
+    expect(bm.setImageryLayerVisible('dsk-basemap', true)).toBe(true);
+    expect(state('detail')).toBe(0.5);
+    bm.dispose();
+  });
+
+  it('keeps a distinct streamed product as its own row', () => {
+    const { bm, state } = make();
+    expect(bm.imageryLayers.map(layer => layer.id)).toEqual(['detail', 'dsk-basemap']);
+    bm.setImageryLayerVisible('dsk-basemap', false);
+    expect(state('detail')).toBe(1);
+    bm.dispose();
   });
 });

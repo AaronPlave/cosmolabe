@@ -27,10 +27,23 @@ under "Navigation verbs". The camera-side primitives they call are
 
 ### Select
 
-Changes what the info panel, the timeline and the other analytical views are
+Changes what the already-open info panel, the timeline and the other analytical views are
 about. The camera does not move, and nothing about tracking changes. Selecting
 an event result selects its primary body this way: the event's time and bodies
 come into view through the time seek and the highlight, not through the camera.
+
+Single-clicking a body mesh, label or position glyph selects it immediately;
+empty space clears body selection. Selection never opens or raises Body Info,
+including scripts, embedded control and event selections. Double-click selects
+and flies without opening it. Camera drags (including a drag returning to its
+start), touch pans and pinches do not select.
+
+Open Body Info explicitly from the rail or the body's context menu. The rail
+uses the selected body, falling back to the tracked body. Selecting another body
+updates an open inspector in place. Closing it with X, the rail or Escape keeps
+selection and navigation intact. These rules also apply to compact layouts.
+Ordinary globe meshes have no hover hotspot; discrete labels and annotation or
+tool previews retain their feedback. Scene hover pauses during camera gestures.
 
 ### Track (focus)
 
@@ -211,9 +224,8 @@ never the camera's own position. Three surfaces name one:
   globe, and neither changes the camera frame. The menu offers
   them only when the shared scene hit (#127) found a surface; a click into
   space or on a spacecraft gets the ordinary menu. A right-drag is still
-  free look and opens no menu. A DSK shape model's surface is not offered
-  yet: its picks are in the model's own frame, which surface navigation does
-  not handle (#107).
+  free look and opens no menu. A DSK shape model's surface is offered too:
+  poses on it follow the shape model's own attitude.
 - **The pinned Point Probe**: *Fly to here* flies and *Frame here* cuts to
   the same fixed local view of the pinned point, without re-entering it —
   along the line of sight while the point faces the camera, otherwise
@@ -224,9 +236,20 @@ Where it lands:
 - Coordinates resolve through `@cosmolabe/core`'s geographic navigation
   against the body's declared physical shape: its terrain datum when it
   streams terrain, otherwise its catalog radii — never the renderer's display
-  radius. A body with neither, an irregular (DSK) body, or one without a
-  rotation model is refused with the reason; so is planetographic latitude on
-  a triaxial body. Out-of-range input is refused, never clamped.
+  radius. A body with neither, or one without a rotation model, is refused
+  with the reason; so is planetographic latitude on a triaxial body.
+  Out-of-range input is refused, never clamped.
+- On an irregular (DSK) body, coordinates are planetocentric only. They name
+  a direction from the body's centre, and the place goes on the outermost
+  plate of the resident shape model along it, the way SPICE's `LATSRF` does.
+  If the shape model has not loaded, the place starts on the reference
+  surface, with a note, and then moves once onto the shape, carrying the
+  camera with it. Where the body has a streamed refinement product, that
+  move comes from the product itself (to its quantization bound, 8 m on
+  Enceladus and 25 m on Rhea), queried whether or not its tiles are
+  resident; otherwise it comes from the native DSK when that loads. A
+  placement's eye clears the shape model, and the camera floor keeps it
+  clear.
 - On a terrain body the place is raised onto the decoded terrain sample;
   where the terrain has not loaded yet the place goes on the reference
   surface for now and says so. The place stays anchored by its coordinates

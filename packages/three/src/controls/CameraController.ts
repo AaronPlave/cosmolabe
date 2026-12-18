@@ -218,8 +218,21 @@ function sameSurfacePose(position: THREE.Vector3, target: THREE.Vector3, up: THR
     && up.clone().normalize().dot(pose.up.clone().normalize()) > Math.cos(1 * Math.PI / 180);
 }
 
+const SURFACE_LOCAL_TO_FIXED = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+
+/**
+ * Orientation of the frame `SurfacePose` is in (mesh-local, Y-up). On a DSK it
+ * comes from the current model attitude, whose hidden globe mesh can have a
+ * stale rotation. Read-only: on a globe it is the mesh's own quaternion.
+ */
+export function surfaceAttitude(body: BodyMesh): THREE.Quaternion {
+  return body.body.geometryType === 'Dsk'
+    ? body.bodyToWorldQuaternion(new THREE.Quaternion()).multiply(SURFACE_LOCAL_TO_FIXED)
+    : body.mesh.quaternion;
+}
+
 function surfaceFlightPose(f: SurfaceFlight, s: number, pos: THREE.Vector3, target: THREE.Vector3, up: THREE.Vector3): void {
-  const q = f.body.mesh.quaternion;
+  const q = surfaceAttitude(f.body);
   const center = f.body.position;
   if (f.path === 'line') {
     pos.lerpVectors(f.startPos, f.endPos, s);
@@ -597,7 +610,8 @@ export class CameraController {
    * portrait viewport stands further back, so the body still fits across.
    */
   framingDistance(bodyMesh: BodyMesh, scaleFactor = 1e-6): number {
-    const radius = bodyMesh.displayRadius * scaleFactor;
+    // A point has no extent to fit; frame the ground around it instead.
+    const radius = (bodyMesh.isPoint ? CameraController.POINT_FRAMING_KM : bodyMesh.displayRadius) * scaleFactor;
     const halfV = THREE.MathUtils.degToRad(this.camera.fov) / 2;
     const halfH = Math.atan(Math.tan(halfV) * (this.camera.aspect || 1));
     return (radius * CameraController.FRAME_PADDING) / Math.sin(Math.min(halfV, halfH));
@@ -605,6 +619,8 @@ export class CameraController {
 
   /** Bounding-sphere padding `framingDistance` fits. */
   static readonly FRAME_PADDING = 1.5;
+  /** The radius, km, `framingDistance` fits around a `Point` body. */
+  static readonly POINT_FRAMING_KM = 10;
 
   /**
    * Focus: make `bodyMesh` the camera's anchor — the body it orbits, and the
@@ -768,7 +784,7 @@ export class CameraController {
       flight.endTarget.add(delta);
       return true;
     }
-    const world = delta.clone().applyQuaternion(bodyMesh.mesh.quaternion);
+    const world = delta.clone().applyQuaternion(surfaceAttitude(bodyMesh));
     if (this._pendingSurfacePivot && this._pendingOriginSwitch === bodyMesh) {
       this._pendingSurfacePivot.add(delta);
       this.camera.position.add(world);
@@ -831,7 +847,7 @@ export class CameraController {
     this._beginNavigation();
     if (this._frameOwnsCamera) this.setMode(CameraModeName.FREE_ORBIT);
     const center = this._rebaseOnto(bodyMesh);
-    const q = bodyMesh.mesh.quaternion;
+    const q = surfaceAttitude(bodyMesh);
     this.camera.position.copy(pose.position).applyQuaternion(q).add(center);
     this.camera.up.copy(pose.up).applyQuaternion(q).normalize();
     this.controls.target.copy(pose.target).applyQuaternion(q).add(center);
@@ -848,7 +864,7 @@ export class CameraController {
    * input, leaves the camera where it is facing that target.
    */
   flyToSurface(bodyMesh: BodyMesh, pose: SurfacePose, opts: SurfaceFlightOptions = {}): SurfaceFlightPlan {
-    const inv = bodyMesh.mesh.quaternion.clone().invert();
+    const inv = surfaceAttitude(bodyMesh).clone().invert();
     const center = bodyMesh.position;
     const toLocal = (v: THREE.Vector3) => v.clone().sub(center).applyQuaternion(inv);
     // Asked again for where it is, or where it is already going: a repeated
@@ -891,7 +907,7 @@ export class CameraController {
       // Never more than half the distance travelled, though: a hop between
       // nearby places stays low over the ground instead of climbing tens of
       // km and dropping the terrain's detail on the way.
-      const radius = renderedRadiusToward(bodyMesh, flight.endPos.clone().applyQuaternion(bodyMesh.mesh.quaternion));
+      const radius = renderedRadiusToward(bodyMesh, flight.endPos.clone().applyQuaternion(surfaceAttitude(bodyMesh)));
       const cruise = radius * (1.02 + 0.5 * turn);
       flight.rise = Math.max(0, Math.min(cruise - Math.sqrt(r0 * r1), 0.5 * chord));
     }
@@ -1081,7 +1097,10 @@ export class CameraController {
   private _updateMinDistance(body: BodyMesh | null): void {
     if (body) {
       const sf = body.scaleFactor;
-      if (body.hasTerrain) {
+      if (body.hasDskNavigationSurface) {
+        // The DSK radial guard owns the floor. Its radius varies by direction.
+        this.controls.minDistance = 1e-10;
+      } else if (body.hasTerrain) {
         // With terrain configured, the renderer's per-frame
         // `clampCameraAboveSurfaces` owns the actual ground floor: it samples
         // real terrain at the camera's lat/lon and only pushes the camera up
@@ -1635,9 +1654,10 @@ export class CameraController {
     // drawn, when it already was the origin).
     const center = wasAlreadyOrigin ? bodyPos : new THREE.Vector3();
     if (pivot) {
-      this.controls.target.copy(pivot).applyQuaternion(body.mesh.quaternion).add(center);
+      const q = surfaceAttitude(body);
+      this.controls.target.copy(pivot).applyQuaternion(q).add(center);
       this._prevTargetPos.copy(this.controls.target);
-      this._surfacePivot = { body, local: pivot, lastQuat: body.mesh.quaternion.clone() };
+      this._surfacePivot = { body, local: pivot, lastQuat: q.clone() };
     } else if (offset) {
       this.controls.target.copy(offset).add(center);
       this._prevTargetPos.copy(this.controls.target);
@@ -2190,7 +2210,7 @@ export class CameraController {
     if (pivot) {
       // Turn with the body so the ground under the pivot stays put on
       // screen, then hold the pivot on it.
-      const q = pivot.body.mesh.quaternion;
+      const q = surfaceAttitude(pivot.body);
       const center = pivot.body.position;
       const dq = this._tmpQ.copy(pivot.lastQuat).invert().premultiply(q);
       this.camera.position.sub(center).applyQuaternion(dq).add(center);
@@ -2261,8 +2281,10 @@ export class CameraController {
     // About a pivot the camera may stand on the ground: an absolute eye-height
     // floor (the renderer's terrain clamp margin), not a fraction of the
     // radius, which is hundreds of metres on a planet.
-    const minR = aboutPivot
-      ? renderedRadiusToward(body, offset) + SURFACE_PIVOT_CLEARANCE_KM * body.scaleFactor
+    const dskRadius = body.hasDskNavigationSurface && dist < body.dskNavigationLimitKm * body.scaleFactor
+      ? body.dskNavigationRadiusKm(offset) : null;
+    const minR = dskRadius !== null ? (dskRadius + SURFACE_PIVOT_CLEARANCE_KM) * body.scaleFactor
+      : aboutPivot ? renderedRadiusToward(body, offset) + SURFACE_PIVOT_CLEARANCE_KM * body.scaleFactor
       : body.displayRadius * body.scaleFactor * 1.0001;
     if (dist >= minR) return;
     offset.multiplyScalar(minR / dist);
@@ -2276,6 +2298,15 @@ export class CameraController {
       targetOffset.multiplyScalar(minR / targetDist);
       this.controls.target.copy(body.position).add(targetOffset);
     }
+  }
+
+  /** Recheck the just-committed cut before drawing an interactive camera. */
+  guardRefinedDsk(body: BodyMesh): boolean {
+    if (!this.acceptsOrbitMoves || this.focusBody !== body || !body.hasDskNavigationSurface
+      || this.camera.position.distanceTo(body.position) >= body.dskNavigationLimitKm * body.scaleFactor) return false;
+    const distance = this.camera.position.distanceToSquared(body.position);
+    this._guardSurface(body, this._surfacePivot !== null);
+    return distance !== this.camera.position.distanceToSquared(body.position);
   }
 
   /**

@@ -109,7 +109,7 @@ try {
     shell.enableTool('ask'); shell.openTool('ask');
     await ask.submitAsk('Inspect the Moon and grid opacity');
   });
-  try { await page.getByText('1 unverified', { exact: false }).first().waitFor({ timeout: 10000 }); }
+  try { await page.getByText('Grid opacity was requested but its state is unverified.', { exact: false }).first().waitFor({ timeout: 10000 }); }
   catch (error) {
     console.error(await page.evaluate(async () => ({ modules: performance.getEntriesByType('resource').map(e => e.name).filter(n => n.includes('ask.svelte')), screen: document.body.innerText.slice(-4000), turns: (await import('/src/lib/ask/ask.svelte')).ask.turns })));
     throw error;
@@ -120,7 +120,7 @@ try {
   const compact = await page.evaluate(() => ({ horizontalOverflow: document.documentElement.scrollWidth > innerWidth }));
   assert.equal(compact.horizontalOverflow, false);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText('1 unverified', { exact: false }).first().waitFor();
+  await page.getByText('Grid opacity was requested but its state is unverified.', { exact: false }).first().waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'compact Ask overflow');
   report.askPanel = { fixedDefaultSelection: true, fixedDefaultRounds: 2, discoveryOptIn: true, semanticLabels: true, partialResultVisible: true, desktopAnd390px: true };
   await page.setViewportSize({ width: 1280, height: 900 });

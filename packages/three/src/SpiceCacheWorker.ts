@@ -1,3 +1,4 @@
+import type { AcquisitionGeometryQuery, AcquisitionGeometryResult } from './acquisition-geometry.js';
 /**
  * Main-thread client for the SPICE trajectory cache Web Worker.
  *
@@ -35,7 +36,8 @@ export interface CacheBuildRequest {
  * A kernel to furnish in the worker: a URL to fetch, or the bytes of one the
  * host already has (a file the user dropped, which has no URL).
  */
-export type KernelSource = string | { name: string; data: ArrayBuffer };
+export type KernelSource = string | { name: string; data: ArrayBuffer } |
+  { name: string; url: string; bytes?: number; sha256?: string };
 
 /**
  * Thrown into a caller whose search was cancelled or superseded.
@@ -84,6 +86,14 @@ export interface GeometrySearchOptions {
 export interface WorkerGeometrySearch {
   /** The provider to hand to `EventSearch`. */
   provider: GeometryFinderProvider;
+  /**
+   * Geometric J2000 states of `target` relative to `observer` (km, km/s), six
+   * numbers per epoch, NaN where the furnished kernels have no state.
+   */
+  states(target: string, observer: string, ets: readonly number[]): Promise<Float64Array>;
+  /** Row-major 6×6 SPICE frame transform at a specified acquisition epoch. */
+  acquisition(query: AcquisitionGeometryQuery): Promise<AcquisitionGeometryResult>;
+  stateTransform(from: string, to: string, et: number): Promise<number[]>;
   /**
    * Stops the search: every call still pending or yet to be made rejects with
    * {@link GeometrySearchCancelled}.
@@ -140,8 +150,9 @@ export class SpiceCacheWorker {
    * Accepts either a URL pointing at the worker script or an already-
    * instantiated Worker. The instance form is required for Vite's `?worker`
    * import to bundle the worker as a separate chunk in production.
+   * An absolute WASM URL lets a host resolve the asset when it rebundles the viewer.
    */
-  constructor(workerOrUrl: URL | Worker) {
+  constructor(workerOrUrl: URL | Worker, wasmUrl?: string) {
     this.worker = workerOrUrl instanceof Worker
       ? workerOrUrl
       : new Worker(workerOrUrl, { type: 'module' });
@@ -162,7 +173,7 @@ export class SpiceCacheWorker {
     };
 
     // Kick off initialization
-    this.worker.postMessage({ type: 'init' });
+    this.worker.postMessage({ type: 'init', wasmUrl });
   }
 
   private handleMessage(msg: Record<string, unknown>): void {
@@ -174,7 +185,7 @@ export class SpiceCacheWorker {
       case 'kernelLoaded': {
         const pending = this.pendingRequests.get(msg.id as string);
         if (pending) {
-          pending.resolve(undefined);
+          pending.resolve(msg.decodedBytes);
           this.pendingRequests.delete(msg.id as string);
         }
         break;
@@ -187,6 +198,7 @@ export class SpiceCacheWorker {
             msg.times as Float64Array,
             msg.positions as Float64Array,
             msg.count as number,
+            msg.breaks as Uint8Array | undefined,
           );
           pending.resolve(cache);
           this.pendingRequests.delete(msg.id as string);
@@ -258,34 +270,40 @@ export class SpiceCacheWorker {
    * reassigned, because `buildCache` waits on the latest promise, and a bare
    * reassignment would let it run while the earlier load was still going.
    */
-  async loadKernels(sources: KernelSource[]): Promise<void> {
+  async loadKernels(sources: KernelSource[], options?: { maxBytes?: number; readResident?: (name: string) => ArrayBuffer | undefined }): Promise<void> {
     const loaded = this.kernelsLoadedPromise;
     // Store the loading promise so buildCache() can await it
     this.kernelsLoadedPromise = (async () => {
       // Its rejection belongs to whoever asked for that load, not to this one;
       // what matters here is only that its furnishes finished first.
       await loaded.catch(() => {});
-      await this._loadKernelsSequential(sources);
+      await this._loadKernelsSequential(sources, options);
     })();
     return this.kernelsLoadedPromise;
   }
 
-  private async _loadKernelsSequential(sources: KernelSource[]): Promise<void> {
+  private async _loadKernelsSequential(sources: KernelSource[], options?: {
+    maxBytes?: number;
+    readResident?: (name: string) => ArrayBuffer | undefined;
+  }): Promise<void> {
     await this.readyPromise;
+    let remainingBytes = options?.maxBytes;
     for (const source of sources) {
       if (this.disposed) return;
       const id = `kernel_${this.nextId++}`;
-      await new Promise<void>((resolve, reject) => {
-        this.pendingRequests.set(id, {
-          resolve: resolve as (v: unknown) => void,
-          reject,
-        });
+      const kernel = typeof source === 'string' ? { url: source } : source;
+      // The resident reader supplies a fresh copy, so transfer it without
+      // cloning it again or detaching an existing caller's kernel buffer.
+      const resident = 'name' in kernel && 'url' in kernel ? options?.readResident?.(kernel.name) : undefined;
+      const decodedBytes = await new Promise<number>((resolve, reject) => {
+        this.pendingRequests.set(id, { resolve: resolve as (v: unknown) => void, reject });
         this.worker.postMessage(
-          typeof source === 'string'
-            ? { type: 'loadKernel', id, url: source }
-            : { type: 'loadKernel', id, name: source.name, data: source.data },
+          { type: 'loadKernel', id, ...kernel, ...(resident && { data: resident }),
+            ...(remainingBytes !== undefined && { remainingBytes }) },
+          resident ? [resident] : [],
         );
       });
+      if (remainingBytes !== undefined) remainingBytes -= decodedBytes;
     }
   }
 
@@ -350,7 +368,7 @@ export class SpiceCacheWorker {
       // progress callback there is nothing to ask for either, and the search
       // stays on CSPICE's simplified wrappers, exactly where it was before any
       // of this.
-      const reported = fn !== 'range' && fn !== 'altitude' && !!options?.onProgress;
+      const reported = fn.startsWith('gf') && !!options?.onProgress;
       if (reported) {
         this.geometryProgress.set(id, (p) => {
           progress = p;
@@ -378,6 +396,12 @@ export class SpiceCacheWorker {
       get cancelled() { return cancelled; },
       get progress() { return progress; },
       get busy() { return ids.size > 0; },
+
+      states: async (target: string, observer: string, ets: readonly number[]) =>
+        (await call('states', [target, observer, [...ets]])) as Float64Array,
+      acquisition: async query => (await call('acquisition', [query])) as AcquisitionGeometryResult,
+      stateTransform: async (from, to, et) =>
+        (await call('stateTransform', [from, to, et])) as number[],
 
       cancel: () => {
         if (cancelled) return;

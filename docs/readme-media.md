@@ -332,3 +332,26 @@ captions and recording report remain local, outside the repository.
 - Three capture-selection regression tests pass: standard scenes by default,
   explicit Mars/all opt-in, and rejection of ambiguous all-plus-scene requests.
   All capture/publication scripts pass syntax checks.
+
+## Showcase gallery
+
+Open each catalog in the ordinary viewer and pause. Set the epoch, tracking
+target and camera frame first, then apply the camera pose with `setCamera` and
+`setFov` via the [scripting console](scripting.md). Positions, targets and
+up vectors use the camera-frame axes; positions and targets are in km. Use
+natural lighting, turn off grid, axes and sensor labels, and leave the
+timeline collapsed. Let imagery and terrain settle before taking the capture.
+The gallery stills were taken at a 16:9 viewport. The
+Event Finder setup and Clipper video still use the recipes above. The Clipper
+still is the archived `mission-clipper.jpg` capture. Current live rendering
+withholds the cone if the instrument frame has no attitude coverage; the
+archive illustrates target-facing pointing without claiming a CK solution.
+
+| Shot | Public catalog | UTC (ET seconds past J2000) | Tracking / frame | Camera (eye → target; up; vertical FOV) | Display |
+| --- | --- | --- | --- | --- | --- |
+| [Europa Clipper flyby](img/mission-clipper.jpg) | `europa-clipper` | 2031-03-07 03:39:51.823 (`983893261.0077376`) | Europa Clipper / free orbit | `[-0.016816918427601475, 0.0198401259414045, 0.002326834980759596]` → `[0, 0, 0]`, up `[0, 0, 1]`, FOV 42° | Archived EIS NAC cone, target-facing illustration; trajectories off. |
+| [Cassini’s Saturn tour](img/gallery/cassini-saturn-tour.webp) | `cassini-soi` | 2004-12-20 00:00:00 (`156772864.18358973`) | Saturn / free orbit | `[410000, -470000, 600000]` → `[0, 0, 0]`, up `[0, 0, 1]`, FOV 44° | Trajectories: Cassini, Titan, Enceladus, Dione and Rhea. Labels: Saturn, Titan, Enceladus and Cassini. |
+| [Shadows at Shackleton](img/gallery/shackleton-moonfall.webp) | `moonfall-shackleton` | 2028-12-19 07:03:59 (`914094308.1835635`) | Moon / body fixed | `[-18.10550647726503, 21.746334717688185, -1743.170343816561]` → `[-6.393456931874774, 7.679114341167814, -1734.8712243020798]`, up `[-0.010385170630529447, 0.012473519971141562, -0.9998682710889993]`, FOV 56° | Natural; Imagery lighting: Simulated (approximate); Terrain shadows: Medium; WAC and NAC on; PSR imagery off. Hide Polaris-A through Polaris-D and turn off trajectories. |
+| [Lunar south-pole temperatures](img/gallery/moonfall-diviner.webp) | `moonfall-shackleton` | 2028-12-15 10:04:00 (`913759509.1834563`) | Moon / body fixed | `[76.15740515239192, 35.51278124777328, -1850.49308348032]` → `[3.422563036671091, 19.410319526368298, -1737.288198762124]`, up `[0.04111282938479373, 0.019171227190549166, -0.9989705697907149]`, FOV 44° | Diviner summer maximum temperature at 59% opacity. Point Probe at 89.55° S, 15° E. |
+| [Low Sun at Jezero](img/gallery/mars-jezero-horizon.webp) | `ingenuity-jezero` | 2021-07-05 14:09:12 (`678766221.1184`) | Mars / spacecraft fixed (`sc-fixed`) | `[697.551562251, 3142.173805647, 1072.431072038]` → `[3447.914187567, 1611.433451615, 2338.243936947]`, up `[-0.748098303, 0.587347878, -0.308822602]`, FOV 35° | Paused, natural lighting, default streamed terrain and imagery. Turn off object labels, trajectories and sensors. Hide labels for the Mars nomenclature and Ingenuity site sources in Places; use Zen mode. |
+| [Titan footprint](img/gallery/cassini-titan-footprint.webp) | `cassini-observations` | 2004-07-02 06:42:24.664 (`142022608.8480672`) | Titan / free orbit | `[5605.807, -10903.755, -4705.912]` → `[244.809, -199.282, -373.792]`, up `[0.592516, -0.482326, 0.645203]`, FOV 38° | ISS NAC only, exposure `co-iss-n1467443211`. Observation footprints on; trajectories off; Zen mode. The live FOV perimeter hit Titan’s reference ellipsoid (99/99 samples). |

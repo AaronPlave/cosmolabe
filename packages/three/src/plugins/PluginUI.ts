@@ -59,6 +59,10 @@ export interface TimeInterval {
   startEt: number;
   endEt: number;
   label?: string;
+  /** Selection context for an observation record on this track. */
+  observation?: import('./ObservationsVisualizer.js').ObservationSelection;
+  /** Multiple surface targets can describe the same recorded exposure. */
+  observationAlternatives?: import('./ObservationsVisualizer.js').ObservationSelection[];
   /** Override the track's default color for this interval */
   color?: string;
 }

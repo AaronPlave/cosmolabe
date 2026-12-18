@@ -7,6 +7,8 @@ export const SURFACE_DRAPE_VERTEX = `
         uniform sampler2D vectorDisplacementMap;
         uniform mat3 vectorDisplacementTransform;
         varying vec3 vectorOffset;
+        // The mesh's interpolated normal in the anchor frame (zero when the mesh has none).
+        varying vec3 vectorNormal;
         void main() {
           #include <begin_vertex>
           if (vectorDisplacement.x > 0.5) {
@@ -14,6 +16,7 @@ export const SURFACE_DRAPE_VERTEX = `
             transformed += normalize(normal) * (texture2D(vectorDisplacementMap, mapUv).x * vectorDisplacement.y + vectorDisplacement.z);
           }
           vectorOffset = (vectorLocalToAnchor * vec4(transformed, 1.0)).xyz;
+          vectorNormal = mat3(vectorLocalToAnchor) * normal;
           #include <project_vertex>
           #include <logdepthbuf_vertex>
         }

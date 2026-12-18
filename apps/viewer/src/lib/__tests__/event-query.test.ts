@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { closestApproachKind, distanceRangeKind, builtinEventKinds, type EventKind, type GeometryEvent } from '@cosmolabe/core';
+import { closestApproachKind, distanceRangeKind, builtinEventKinds, type ConfiguredEventQuery, type EventKind, type GeometryEvent } from '@cosmolabe/core';
 import {
   buildQuery,
   activeEventAtTime,
   activeEventsAtTime,
   eventContainsTime,
   eventFraction,
+  eventLaneTitle,
   eventTimelineFractions,
   headlineMetric,
   sortEvents,
@@ -26,13 +27,32 @@ const WINDOW = { start: 0, end: 86_400 };
 const closest = closestApproachKind as unknown as EventKind<never>;
 const range = distanceRangeKind as unknown as EventKind<never>;
 
+describe('event lane titles', () => {
+  const item: ConfiguredEventQuery = {
+    id: 'search', type: 'event-query', enabled: true, visible: true, label: 'Closest approach: Cassini / Saturn',
+    query: { kind: 'closest-approach', bodies: { observer: 'Cassini', target: 'Saturn' }, params: { extremum: 'maximum' } },
+  };
+
+  it('names a default maximum lane after the extremum and retains the minimum label', () => {
+    expect(eventLaneTitle(item, closest.label)).toBe('Farthest point');
+    expect(eventLaneTitle({ ...item, label: closest.label }, closest.label)).toBe('Farthest point');
+    expect(eventLaneTitle({ ...item, label: 'Farthest point: Cassini / Saturn' }, closest.label)).toBe('Farthest point');
+    expect(eventLaneTitle({ ...item, query: { ...item.query, params: { extremum: 'minimum' } } }, closest.label)).toBe('Closest approach');
+  });
+
+  it('preserves authored labels, even a query label that matches the generated text', () => {
+    expect(eventLaneTitle({ ...item, label: 'Saturn orbit maximum: Cassini / Saturn' }, closest.label)).toBe('Saturn orbit maximum: Cassini / Saturn');
+    expect(eventLaneTitle({ ...item, query: { ...item.query, label: item.label } }, closest.label)).toBe(item.label);
+  });
+});
+
 describe('form construction', () => {
   it('seeds a form from the kind defaults and the catalog window', () => {
     const form = formForKind(closest, WINDOW);
     expect(form).toEqual({
       kind: 'closest-approach',
       bodies: {},
-      params: { scope: 'local' },
+      params: { scope: 'local', extremum: 'minimum' },
       startEt: 0,
       endEt: 86_400,
       step: 3600,
@@ -83,7 +103,7 @@ describe('query construction', () => {
     form.params.maxRangeKm = '';
 
     const query = buildQuery(closest, form, 'q1');
-    expect(query.params).toEqual({ scope: 'local' });
+    expect(query.params).toEqual({ scope: 'local', extremum: 'minimum' });
     expect('maxRangeKm' in (query.params ?? {})).toBe(false);
   });
 
@@ -109,6 +129,8 @@ describe('formatting', () => {
   it('scales durations from seconds to days', () => {
     expect(formatSeconds(4.2)).toBe('4.2 s');
     expect(formatSeconds(90)).toBe('1.5 min');
+    expect(formatSeconds(0.03)).toBe('under 0.1 s');
+    expect(formatSeconds(0)).toBe('0.0 s');
     expect(formatSeconds(7200)).toBe('2.0 hr');
     expect(formatSeconds(172_800)).toBe('2.0 d');
   });
@@ -340,6 +362,10 @@ describe('scene callout copy', () => {
     ]);
   });
 
+  it.each([['range-maximum', 'Farthest point'], ['interval-boundary', 'Maximum at interval boundary'], ['coverage-boundary', 'Maximum at source coverage boundary']])('labels native %s callouts distinctly from closest approaches', (state, title) => {
+    const event: GeometryEvent = { id: 'max', queryId: 'q', kind: 'closest-approach', temporality: 'instant', et: 1688, state, bodies: { observer: 'Europa Clipper', target: 'Jupiter' }, label: 'Maximum' };
+    expect(eventCalloutLines(event, { utc })[0]).toBe(`${title} · Jupiter`);
+  });
   it('names eclipse boundaries and spans without restating the relationship as prose', () => {
     const event: GeometryEvent = {
       id: 'e', queryId: 'q', kind: 'occultation', temporality: 'interval', start: 3456, end: 3894,

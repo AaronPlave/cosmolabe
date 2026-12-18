@@ -1,4 +1,5 @@
-import type { MeasurementDefinition, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates, ConfiguredEventQuery, ContinuousProfileConfiguration, EventQuery, GeometryEvent } from '@cosmolabe/core';
+import type { ImageryFrameRegistration, ImageryDiscovery, ImageryDiscoveryOptions, ImageryDiscoveryPage, ImagerySelection, RuntimeImageryProvenance } from './imagery.js';
+import type { MeasurementDefinition, TerrainDatum, GeographicLayerStyle, GeographicEditOperation, GeographicCoordinates, ConfiguredEventQuery, ContinuousProfileConfiguration, EventQuery, GeometryEvent } from '@cosmolabe/core';
 import type { ViewStateV1 } from './view-state.js';
 import type { GridSettings } from './grid.js';
 /**
@@ -225,9 +226,12 @@ export type SurfaceView = 'overhead' | 'oblique' | 'surface';
 /** Renderer-independent activity projection; all bounds are shared-clock ET. */
 export interface ScriptActivity {
   readonly enabled?: boolean;
+  readonly showInSummary?: boolean;
   readonly id: string; readonly name: string; readonly kind: string;
   readonly vehicle: string; readonly body: string;
   readonly mission?: string;
+  readonly group?: string;
+  readonly target?: string;
   /** The named place the catalog says the activity happened at (a flight's airfield, say); a name, not a link. */
   readonly site?: string;
   /**
@@ -242,6 +246,11 @@ export interface ScriptActivity {
   readonly start: number; readonly end: number;
   readonly temporality: 'instant' | 'interval';
   readonly provenance: { readonly source: string; readonly version: string; readonly authority: string; readonly timing: string; readonly limitations: string; readonly uncertaintySeconds?: number };
+  /**
+   * How the activity ended, when the catalog says. Absent means unknown, not
+   * completed. A failed activity keeps its true start and end.
+   */
+  readonly outcome?: { readonly status: 'completed' | 'failed'; readonly reason?: string };
 }
 export interface ScriptActivityFilter { vehicle?: string; kind?: string }
 
@@ -278,13 +287,26 @@ export interface ScriptObjectState {
  * rather than letting it resolve against a different catalog's records.
  *
  * The actions that take one of those IDs (`gotoPlace`, `selectActivity`,
- * `seekActivity`, `setImageryVisible`, `setImageryOpacity`) accept the scene
+ * `seekActivity`, `setImageryVisible`, `setImageryOpacity`, `setImageryInterpolation`) accept the scene
  * the caller read it from, as `scene`, and throw instead of acting when the
  * viewer has since bound another. A caller that issues commands later than it
  * read them, such as an agent's queued tool call, passes it: two catalogs can
  * reuse a ref, and the older command would otherwise act on the newer scene's
  * record of that name.
  */
+/** Current distance to a mapped Place anchor; separate from a time-dependent event search. */
+export interface ScriptPlaceDistance {
+  status: 'available' | 'unavailable';
+  object: string; place: string; placeName: string; body: string; et: number;
+  frame: string; datum: TerrainDatum;
+  distanceKm: number | null;
+  coverage: 'available-at-epoch' | 'unavailable';
+  sourceClassification: string;
+  accuracyKm: null;
+  reason: string | null;
+  limitations: readonly string[];
+}
+
 export interface ScriptScene {
   readonly id: number;
   /** The catalog's display name; null when it has none. */
@@ -330,6 +352,7 @@ export interface ScriptPlace {
 
 /** One layer of a body's streamed imagery stack (#123), bottom to top. */
 export interface ScriptImageryLayer {
+  readonly runtime?: RuntimeImageryProvenance;
   readonly id: string;
   readonly name: string;
   /** Who serves the data. */
@@ -341,10 +364,14 @@ export interface ScriptImageryLayer {
   readonly optional: boolean;
   readonly visible: boolean;
   readonly opacity: number;
+  /** Editable pixel interpolation where supported by the surface renderer. */
+  readonly interpolation?: 'smooth' | 'nearest';
   /** Coverage `[west, south, east, north]` in degrees; null for a global layer. */
   readonly bounds: readonly [number, number, number, number] | null;
   /** Native ground resolution in m/px as the provider advertises it; null when unstated. */
   readonly resolutionMeters: number | null;
+  /** The provider's illumination declaration for the raster, independent of any date. */
+  readonly illumination?: 'baked' | 'reflectance' | 'night' | 'unknown';
   /**
    * Present only for time-indexed imagery: which observation (acquisition) day
    * the layer depicts, which is not the simulation epoch. `date` is the day on
@@ -353,6 +380,7 @@ export interface ScriptImageryLayer {
    */
   readonly time?: {
     readonly policy: 'fixed' | 'follow-simulation' | 'latest';
+    readonly semantics?: 'acquisition' | 'valid' | 'unspecified';
     readonly cadence: 'day';
     readonly date: string | null;
     readonly requestedDate: string | null;
@@ -363,7 +391,7 @@ export interface ScriptImageryLayer {
     readonly rangeStart: string | null;
     readonly rangeEnd: string | null;
     /** `baked`: the image carries the Sun of its acquisition, and the viewer still shades the globe by the simulated Sun, so lighting is applied twice. Nothing un-lights the image. */
-    readonly illumination: 'baked' | 'reflectance';
+    readonly illumination: 'baked' | 'reflectance' | 'unknown';
   };
   /**
    * Which product the layer is, as the catalog names it, apart from its
@@ -378,6 +406,9 @@ export interface ScriptImageryLayer {
     /** The service's layer identifier; null when the catalog gives none. */
     readonly layer: string | null;
     readonly tileMatrixSet: string | null;
+    readonly crs?: string;
+    readonly frame?: string;
+    readonly frameRegistration?: ImageryFrameRegistration;
   };
   /** Request outcome so far this session: none yet, all good, some tiles failed, or the source failed. */
   readonly status: 'idle' | 'ok' | 'partial' | 'failed';
@@ -387,11 +418,22 @@ export interface ScriptImageryLayer {
    * far out for its data.
    */
   readonly view: {
+    readonly drawn?: boolean;
     readonly inCoverage: boolean;
     readonly zoomLevel: number | null;
     readonly minZoom: number;
     readonly missingTiles: number;
     readonly degradedTiles: number;
+    /** Matrix readback for the virtual tiles currently used by the view. */
+    readonly sourceMatrices?: {
+      readonly finest: string;
+      readonly requested: readonly string[];
+      readonly displayed: readonly string[];
+      readonly readBudgetTiles: number;
+      readonly fallbackTiles: number;
+    };
+    readonly refiningTiles?: number;
+    readonly atSourceLimit?: boolean;
     readonly cacheFull: boolean;
   } | null;
 }
@@ -505,12 +547,16 @@ export interface ScriptClosestApproachRequest {
   start?: number | string;
   end?: number | string;
   present?: boolean;
+  /** The range extremum to find: the closest approach (default) or the farthest point (apoapsis-like). Center-to-center distance either way. */
+  extremum?: 'closest' | 'farthest';
 }
 export interface ScriptClosestApproachResult {
   /** Identity allocated for this attempt, even if preflight cannot save/run it. */
   query: string;
   status: 'computed' | 'sampled' | 'unavailable' | 'no-results' | 'interrupted';
   reason: 'invalid-window' | 'missing-dependency' | 'missing-coverage' | 'coverage-unassessed' | 'work-budget' | 'search-failed' | 'presentation-incomplete' | 'cancelled' | null;
+/** Farthest searches: a coverage edge where the range exceeds every computed turning point. */
+  edgeMaximum?: { et: number; km: number; location?: 'interval-boundary' | 'coverage-boundary' };
   computedEventVerified: boolean;
   /** True once native solver execution has begun; preflight rejections remain correctable. */
   searchStarted: boolean;
@@ -593,6 +639,8 @@ export interface ViewerControl {
   editAnnotation?(layer: string, operation: GeographicEditOperation, opts?: ScriptSceneOptions): { featureId: string | number; ref: string } | false;
   getSurfaceAppearance?(body: string): { settings: ScriptSurfaceAppearance | null; unavailable: string | null } | undefined;
   setSurfaceAppearance?(body: string, patch: Partial<ScriptSurfaceAppearance>, opts?: ScriptSceneOptions): boolean;
+  getSurfaceBasemaps?(body: string): { readonly selected: string | null; readonly choices: readonly { id: string; name: string }[] } | null;
+  setSurfaceBasemap?(body: string, id: string | null, opts?: ScriptSceneOptions): boolean;
   getReadiness?(request: ScriptReadinessRequest, opts?: ScriptSceneOptions): ScriptReadiness;
   waitUntilReady?(request: ScriptReadinessRequest, opts?: ScriptSceneOptions & { timeoutMs?: number; signal?: ScriptCancelSignal }): Promise<ScriptReadiness>;
 
@@ -865,7 +913,7 @@ export interface ViewerControl {
     suggestedWindow: { start: number; end: number } | null;
     error: { code: string } | null;
   };
-  findClosestApproach?(request: ScriptClosestApproachRequest, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptClosestApproachResult>;
+  findClosestApproach?(request: ScriptClosestApproachRequest, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal; computedEventsOnly?: boolean }): Promise<ScriptClosestApproachResult>;
   getProfileOptions?(): ScriptProfileOptions;
   listProfiles?(): { scene: number | null; total: number; items: ScriptProfileDefinition[] };
   getProfile?(id: string, opts?: ScriptSceneOptions): ScriptProfileInfo;
@@ -882,12 +930,46 @@ export interface ViewerControl {
   cancelEventQuery?(opts?: ScriptSceneOptions): boolean;
   listEventResults?(query: string, opts?: ScriptSceneOptions & { offset?: number; limit?: number }): { total: number; items: GeometryEvent[] };
   getEventQueryInfo?(query: string, opts?: ScriptSceneOptions): ScriptEventQueryInfo;
-  getEventResultPage?(query: string, opts?: ScriptSceneOptions & { offset?: number; limit?: number; order?: 'chronological' | 'range-ascending' }): ScriptEventResultPage;
+  getEventResultPage?(query: string, opts?: ScriptSceneOptions & { offset?: number; limit?: number; order?: 'chronological' | 'range-ascending' | 'range-descending' }): ScriptEventResultPage;
   getEventVisualization?(): ScriptEventVisualization;
   presentEventResult?(reference: ScriptEventReference, framing?: 'pair' | 'target', opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptEventFocusReceipt>;
   focusEventResult?(reference: ScriptEventReference, anchor?: 'inspect' | 'start' | 'middle' | 'end', opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): ScriptEventFocusReceipt;
   selectEventResult?(query: string, id: string, anchor?: 'inspect' | 'start' | 'middle' | 'end', opts?: ScriptSceneOptions): boolean;
   resolvePlace?(query: { body: string; layer?: string; feature: string | number }, opts?: ScriptSceneOptions): { status: 'available' | 'missing' | 'ambiguous' | 'unlinked'; matches: ScriptPlace[] };
+  // ── Observation image projections (#150) ──
+
+  /** Acquisitions and observation windows known to the loaded scene. */
+  listObservations?(): readonly ScriptObservationRecord[];
+  /** Seek moves the clock only. Instrument replay here requires already-resident live geometry. */
+  selectObservation?(record: ScriptObservationRef, opts?: ScriptSceneOptions & {
+    action?: 'select' | 'seek' | 'fly' | 'instrument'; component?: number; openInspector?: boolean;
+  }): boolean;
+  /** Prepare live position and pointing, then seek and open the instrument. Rejects with the reason if unavailable. */
+  replayObservation?(record: ScriptObservationRef, opts?: ScriptSceneOptions & {
+    component?: number; openInspector?: boolean; signal?: ScriptCancelSignal;
+  }): Promise<boolean>;
+  setObservationFootprintPinned?(record: ScriptObservationRef, pinned: boolean, opts?: ScriptSceneOptions & { component?: number }): boolean;
+  clearObservationFootprintPins?(opts?: ScriptSceneOptions): void;
+  setObservationDisplayMode?(channel: 'footprint' | 'image', mode: 'off' | 'auto' | 'all', opts?: ScriptSceneOptions): void;
+  /** Acquisition-time images draped on their targets, linked to their observations. */
+  listObservationProjections?(): readonly ScriptObservationProjection[];
+  /** Exposures whose observation records declare an image product (from the loaded data). */
+  listObservationImages?(): readonly ScriptObservationImage[];
+  /** Project an exposure's declared image product: everything comes from the record's data. */
+  showObservationImage?(observation: string, recordId: string, opts?: ScriptSceneOptions): ScriptObservationProjection;
+  /**
+   * Trusted host operation: project one exposure of an observation record. The record supplies
+   * identity, target, epoch and provenance; anything its data does not declare (image URL, calibrated
+   * camera, acquisition geometry) is vouched for by the host.
+   */
+  projectObservationImage?(request: ScriptObservationImageRequest, opts?: ScriptSceneOptions): ScriptObservationProjection;
+  /**
+   * Show/hide, fade or pin one projection, or set when it is shown: `observation` follows its record's
+   * window, `declared-window` also honors a declared campaign, and `always` shows it at any simulation time. Pinning governs memory only. False when there is no such projection.
+   */
+  setObservationProjection?(id: string, patch: { visible?: boolean; opacity?: number; pinned?: boolean; timeDisplay?: 'observation' | 'declared-window' | 'always' }, opts?: ScriptSceneOptions): boolean;
+  removeObservationProjection?(id: string, opts?: ScriptSceneOptions): boolean;
+
   listInstruments?(): readonly string[];
   getInstrument?(): ScriptInstrument | null;
   selectInstrument?(name: string | null, opts?: ScriptSceneOptions): boolean;
@@ -909,6 +991,9 @@ export interface ViewerControl {
    * from search are not searched. Bounded: `limit` defaults to 10, at most 100.
    */
   searchPlaces?(query: string, opts?: { body?: string; limit?: number }): readonly ScriptPlace[];
+  /** Current straight-line distance to a Place's mapped reference anchor using shared spatial geometry. */
+  getPlaceDistance?(object: string, ref: string): ScriptPlaceDistance | null;
+  /** One place by `ref`; undefined when the scene has none by that ref. */
   /** One place by `ref`; undefined when the scene has none by that ref. */
   getPlace?(ref: string): ScriptPlace | undefined;
   /** The place the Navigate panel has selected, if any. */
@@ -927,10 +1012,16 @@ export interface ViewerControl {
   getSurfaceData?(body: string): ScriptSurfaceData | undefined;
   /** Independently managed imagery layers only; not a full surface inventory. */
   getImagery?(body: string): ScriptImagery | undefined;
+  discoverImagery?(body: string, source: ImageryDiscovery, opts?: ScriptSceneOptions & ImageryDiscoveryOptions & { signal?: ScriptCancelSignal }): Promise<ImageryDiscoveryPage>;
+  addImagery?(body: string, selection: ImagerySelection, opts?: ScriptSceneOptions & { signal?: ScriptCancelSignal }): Promise<ScriptImageryLayer>;
+  removeImagery?(body: string, layer: string, opts?: ScriptSceneOptions): boolean;
+  listImageryProviders?(): { id: string; label: string }[];
   /** False for no such object or layer, or for turning off a non-optional base. */
   setImageryVisible?(body: string, layer: string, visible: boolean, opts?: { scene?: number }): boolean;
   /** Opacity 0–1. False for no such object or layer, or an opacity out of range. */
   setImageryOpacity?(body: string, layer: string, opacity: number, opts?: { scene?: number }): boolean;
+  /** False for a missing layer or a surface with fixed interpolation. */
+  setImageryInterpolation?(body: string, layer: string, interpolation: NonNullable<ScriptImageryLayer['interpolation']>, opts?: ScriptSceneOptions): boolean;
 
   /** Subscribe to an event. Returns a disposer. */
   /** Move an overlay to its bottom-to-top stack index; the base remains at zero. */
@@ -1005,7 +1096,7 @@ export interface ScriptProbePoint {
 /** IDs alone are positional within a search. A reference is valid for one live result batch. */
 export interface ScriptEventReference { scene: number; query: string; id: string; revision: number }
 export interface ScriptEventProvenance {
-  source: 'loaded-spice-kernels' | 'authoritative-trajectories'; kernelRevision: number; kernelCount: number;
+  source: 'loaded-spice-kernels' | 'streamed-spice-manifest' | 'authoritative-trajectories'; kernelRevision: number; kernelCount: number;
   contextFrame: string; calculationFrames: readonly string[];
   timeUnit: 'ET seconds past J2000'; stepUnit: 's'; abcorr: string;
   limitations: string[];
@@ -1018,7 +1109,7 @@ export interface ScriptEventQueryInfo {
   provenance: ScriptEventProvenance | null;
 }
 export interface ScriptEventResultPage {
-  ranking?: { order: 'range-ascending'; compared: number };
+  ranking?: { order: 'range-ascending' | 'range-descending'; compared: number };
   status: 'ready' | 'no-results' | 'not-searched' | 'searching' | 'failed' | 'stale-result' | 'missing-query' | 'scene-reloaded';
   total: number; offset: number; nextOffset: number | null;
   items: { reference: ScriptEventReference; event: GeometryEvent }[];
@@ -1046,11 +1137,126 @@ export interface ScriptEventSearch {
   error: { code: string; message: string } | null;
   selected: { query: string; id: string } | null;
 }
+/** One projected observation image: what it is (from its record) and why it is or is not on screen. */
+/** An acquisition or authored observation window in one loaded scene. */
+export interface ScriptObservationRef {
+  scene: number;
+  observation: string;
+  groupIndex: number;
+}
+
+export interface ScriptObservationRecord {
+  ref: ScriptObservationRef;
+  productId: string | null;
+  label: string;
+  /** Body the observation is drawn on. */
+  target: string;
+  /** Archive's planned target, when it differs from `target`. */
+  intendedTarget: string | null;
+  instrument: string | null;
+  spacecraft: string | null;
+  campaign: string | null;
+  source: string | null;
+  sourceUrl: string | null;
+  projectionNote: string | null;
+  /** Basis and known limits of the image's registration, when an image is supplied. */
+  registration: readonly string[] | null;
+  runtimeSource: string | null;
+  provenance: 'observed' | 'planned' | 'simulated' | null;
+  startEt: number;
+  endEt: number;
+  acquisitionEt: number | null;
+  resolutionKm: number | null;
+  illumination: { incidenceDeg?: number; emissionDeg?: number; phaseDeg?: number } | null;
+  previewUrl: string | null;
+  components: readonly {
+    target: string;
+    coverage: 'sensor' | 'footprint' | 'disk' | 'unavailable';
+    projectionId: string | null;
+    canFlyToFootprint: boolean;
+  }[];
+}
+
+export interface ScriptObservationProjection {
+  id: string;
+  /** The observation (#28) record and exposure it belongs to; null for a projection added without one. */
+  observation: string | null;
+  recordId: string | null;
+  productId: string | null;
+  target: string;
+  /** Body-fixed frame the pose is in. */
+  frame: string;
+  acquisitionEt: number;
+  /** Epoch the target frame is evaluated at (acquisition − light time for LT/LT+S). */
+  targetEpochEt: number;
+  provenance: 'observed' | 'planned' | 'simulated';
+  correction: 'NONE' | 'LT' | 'LT+S';
+  poseSource: 'spice' | 'mission-state' | 'explicit';
+  /** How an explicit pose was derived, as its record declares; null otherwise. */
+  derivation: string | null;
+  state: 'idle' | 'loading' | 'ready' | 'evicted' | 'unavailable';
+  reason: string | null;
+  message?: string;
+  visible: boolean;
+  opacity: number;
+  pinned: boolean;
+  /** Why it did or did not draw last frame (`drawn`, `outside-display-window`, `occlusion-pending`, …). */
+  display: string;
+  /** When it is shown: its own exposure group's window (inclusive; a zero-duration exposure is that instant), at any time, or a host-set window. */
+  timeDisplay: 'observation' | 'always' | 'custom';
+  displayWindow: { startEt: number | null; endEt: number | null };
+  surface: string | null;
+  occlusion: string;
+}
+/**
+ * How an acquisition's pose is obtained at the exposure's shutter epoch: SPICE (observer and instrument
+ * frame), MissionState (an observer entity plus the camera's mounting, geometric) or an explicit pose in
+ * the target's body-fixed frame. Quaternions are scalar-first `[w, x, y, z]`.
+ */
+export type ScriptAcquisitionGeometry =
+  | { source: 'spice'; observer: string; instrumentFrame: string; cameraToInstrument?: [number, number, number, number]; abcorr?: 'NONE' | 'LT' | 'LT+S' }
+  | { source: 'mission-state'; observer: string; cameraToObserver: [number, number, number, number] }
+  | { source: 'explicit'; positionKm: [number, number, number]; cameraToTarget: [number, number, number, number];
+      /** Frame the pose is in; refused unless it is the target's body-fixed frame. */
+      frame?: string;
+      /** Convention it was derived with (default NONE); LT/LT+S need targetEpochEt = shutter − light time. */
+      correction?: 'NONE' | 'LT' | 'LT+S'; targetEpochEt?: number; derivation?: string };
+/**
+ * Project one exposure of an observation record. Every field after `recordId` defaults to the image
+ * product the exposure's data declares; a host supplies them only for an image the data does not declare.
+ */
+export interface ScriptObservationImageRequest {
+  observation: string;
+  recordId: string;
+  /** Image in detector order (row 0 = line 1), exactly the calibrated size. */
+  imageUrl?: string;
+  camera?: { widthPx: number; heightPx: number; focalLengthPx: [number, number]; principalPointPx: [number, number]; radialK1?: number; calibrationSource: string };
+  acquisition?: ScriptAcquisitionGeometry;
+  productId?: string;
+  /** Required for an exposure without a recorded shutter time unless its data declares one. */
+  provenance?: 'observed' | 'planned' | 'simulated';
+}
+/** An exposure whose observation record declares an image product. */
+export interface ScriptObservationImage {
+  observation: string;
+  recordId: string;
+  target: string;
+  productId: string | null;
+  provenance: 'observed' | 'planned' | 'simulated' | null;
+  acquisition: 'spice' | 'mission-state' | 'explicit';
+  /** Shutter epoch, ET. */
+  exposureEt: number;
+  /** Its projection's id: listed by listObservationProjections once projected. */
+  projectionId: string;
+  projected: boolean;
+}
 export interface ScriptInstrument {
   sensor: string; spacecraft: string | null; target: string | null;
   fov: [number, number] | null; viewFov: [number, number];
-  pointing: 'spice' | 'attitude' | 'unavailable' | 'target' | 'none';
+  pointing: 'spice' | 'attitude' | 'acquisition' | 'unavailable' | 'target' | 'none';
   pointingUnavailable: string | null;
+  /** Image product or record whose detector is being simulated, when comparing an exposure. */
+  comparisonProductId?: string | null;
   /** Presentation only: never a calibrated observation or pixel export. */
   observation: 'synthetic-scene-view';
   observedEt: number | null;
@@ -1113,7 +1319,8 @@ export interface ViewerSnapshotState {
   /** Present => merge by stable ID; absent => preserve. No cached results or drafts. */
   readonly measurements?: { version: 1; items: MeasurementDefinition[]; selected?: string };
   /** Visibility, opacity and order only. A time-indexed layer's date policy and fixed day are not captured, so a replay does not restore a chosen date. */
-  readonly imagery?: readonly { body: string; id: string; visible: boolean; opacity: number; index?: number }[];
+  readonly imagery?: readonly { body: string; id: string; visible: boolean; opacity?: number; index?: number;
+    interpolation?: ScriptImageryLayer['interpolation'] }[];
   readonly geographic?: readonly { id: string; visible: boolean; style: GeographicLayerStyle }[];
   readonly appearance?: readonly { body: string; settings: ScriptSurfaceAppearance }[];
   /**

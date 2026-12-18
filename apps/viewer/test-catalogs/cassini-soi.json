@@ -1,9 +1,13 @@
 {
+  "observationArchives": ["opus:cassini-iss"],
   "name": "Cassini Saturn Tour",
   "defaultTime": "2004-07-01T02:48:00Z",
   "defaultViewpoint": "SOI (2004-07-01)",
   "require": ["base/naif.json"],
   "spiceKernels": [
+    "kernels/saturn-moon-shapes/enceladus_ssd_250728_v2.tpc",
+    "kernels/saturn-moon-shapes/cas_enceladus_ssd_spc_0128icq_v2.bds.gz",
+    "kernels/saturn-moon-shapes/rhea_weirich2025_spc_128_v1.bds.gz",
     "kernels/cassini/cas_v43.tf",
     "kernels/cassini/cas00172.tsc",
     "kernels/cassini/cas_iss_v10.ti",
@@ -199,7 +203,7 @@
           "trajectoryFrame": "J2000",
           "trajectory": { "type": "Builtin", "name": "Enceladus" },
           "rotationModel": { "type": "Builtin" },
-          "geometry": { "type": "Globe", "radii": [256.3, 247.3, 244.6], "baseMap": "textures/enceladus.dds" },
+          "geometry": {"type": "Dsk", "radius": 252.1, "deferLoad": true, "source": "kernels/saturn-moon-shapes/cas_enceladus_ssd_spc_0128icq_v2.bds.gz", "baseMap": "textures/enceladus-schenk-ssd.jpg", "baseMapDetails": {"name": "Schenk controlled mosaic", "description": "Schenk and McKinnon (2024) 100 m controlled Cassini mosaic, area-averaged to about 390 m per equatorial texel and contrast-stretched, in the SSD frame (Schenk longitude = SSD longitude + 0.72°). Close up, the streamed 100 m mosaic takes over.", "resolutionMeters": 390, "attribution": "NASA/JPL/SSI; Schenk and McKinnon (2024), USGS Astrogeology"}, "refinement": {"url": "data/enceladus-surface-v1/tileset.json", "frame": "IAU_ENCELADUS", "sourceVersion": "SSD SPC 1024 ICQ v2", "physicalProduct": {"version": "enceladus-ssd-spc-1024icq-v2-2", "quantizationMeters": 8}, "interiorRadiusMeters": 247000, "outerRadiusMeters": 258000, "imagery": [{"id": "schenk-mosaic", "name": "Schenk 100 m controlled mosaic", "url": "data/enceladus-surface-v1/mosaic/{z}/{x}/{y}.webp", "attribution": "NASA/JPL/SSI; Schenk and McKinnon (2024), USGS Astrogeology", "maxLevel": 5, "resolutionMeters": 100, "illumination": "baked", "refinesBaseMap": true}]}},
           "label": { "color": [0.8, 0.8, 0.9] },
           "trajectoryPlot": { "fade": 0.3 }
         },
@@ -232,7 +236,7 @@
           "trajectoryFrame": "J2000",
           "trajectory": { "type": "Builtin", "name": "Rhea" },
           "rotationModel": { "type": "Builtin" },
-          "geometry": { "type": "Globe", "radius": 764, "baseMap": "textures/rhea.dds" },
+          "geometry": {"type": "Dsk", "radius": 763.5, "deferLoad": true, "source": "kernels/saturn-moon-shapes/rhea_weirich2025_spc_128_v1.bds.gz", "baseMap": "textures/rhea-spc-albedo.jpg", "baseMapDetails": {"name": "SPC albedo", "description": "Weirich and Gaskell (2025) SPC albedo grid in IAU_RHEA (about 2.15 km), resampled to 2048 × 1024 without smoothing.", "resolutionMeters": 2150, "attribution": "Weirich and Gaskell (2025), PSI; NASA/JPL/SSI"}, "refinement": {"url": "data/rhea-surface-v1/tileset.json", "frame": "IAU_RHEA", "sourceVersion": "Weirich and Gaskell (2025) SPC 512", "physicalProduct": {"version": "rhea-weirich2025-spc-512-2", "quantizationMeters": 25}, "interiorRadiusMeters": 755000, "outerRadiusMeters": 772000, "imagery": []}},
           "label": { "color": [0.4, 0.6, 0.2] },
           "trajectoryPlot": { "fade": 0.3 }
         },
@@ -253,15 +257,7 @@
           "center": "Saturn",
           "trajectoryFrame": "J2000",
           "trajectory": { "type": "Builtin", "name": "Hyperion" },
-          "rotationModel": {
-            "type": "Uniform",
-            "period": "4.9d",
-            "inclination": 30
-          },
-          "geometry": {
-            "type": "Mesh",
-            "source": "models/hyperion.cmod"
-          },
+          "geometry": {"type": "Dsk", "radius": 135, "deferLoad": true, "source": "kernels/saturn-moon-shapes/hyperion_thomas2018_30k_v1.bds.gz", "baseMap": "textures/hyperion-itzimcool.jpg", "baseMapDetails": {"name": "Approximate artist map", "description": "Artist composite from Cassini images, painted on these Thomas (2018) plates. Not a controlled mosaic: its features are not registered to the shape or to the images, and no orientation is implied.", "resolutionMeters": 414, "attribution": "ItzImcool (CC BY 4.0), from NASA/JPL-Caltech/SSI Cassini images"}},
           "label": { "color": [0.6, 0.4, 0.2] },
           "trajectoryPlot": { "fade": 0.3 }
         },

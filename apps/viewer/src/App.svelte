@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { defaultObservationProviders } from './lib/observation-archives/builtins';
   import { onMount, untrack } from 'svelte';
   import HomeScreen from './components/HomeScreen.svelte';
   import LoadingScreen from './components/LoadingScreen.svelte';
@@ -6,6 +7,7 @@
   import ViewportHud from './components/ViewportHud.svelte';
   import GeographicCallout from './components/GeographicCallout.svelte';
   import GeographicLabels from './components/GeographicLabels.svelte';
+  import ObservationCallout from './components/ObservationCallout.svelte';
   import GeographicEditOverlay from './components/GeographicEditOverlay.svelte';
   import DrawToolbar from './components/DrawToolbar.svelte';
   import {
@@ -22,11 +24,11 @@
   import TimelineDock from './components/shell/TimelineDock.svelte';
   import KeyboardHelp from './components/shell/KeyboardHelp.svelte';
   import ProbePanel from './components/ProbePanel.svelte';
-  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
+  import { vs, getRenderer, setDisplayOption, cycleCamera, flyToTracked, resetCamera, stopFlight, dismissGeographicContext, togglePlay, reverse, faster, slower, stepForward, stepBackward, selectBody, closeBodyInfo, effectiveCompactSheet, toggleProbe, setProbeActive, clearProbePin } from './lib/viewer-state.svelte';
   import {
-    shell, toggleTool, closeTool, watchLayout, isMinimized,
-    reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
-    isToolOpen, openTool, setLayout, COMPACT_MAX_WIDTH, enableTool,
+    shell, toggleTool, closeTool, watchLayout,
+    enableTool, disableTool, reclampFloats, topVisiblePanel, minimizePanel, isToolId, toggleExpanded, expandedPanel,
+    isToolOpen, openTool, setLayout, COMPACT_MAX_WIDTH,
   } from './lib/shell.svelte';
   import { askAvailable } from './lib/ask/ask.svelte';
   import { ef, clearSelection } from './lib/event-finder.svelte';
@@ -56,6 +58,13 @@
   let rootEl = $state<HTMLDivElement>() as HTMLDivElement;
   const embedded = workspace.embedded;
   const ui = workspace.ui;
+  $effect(() => {
+    void vs.observationRevision;
+    const available = vs.sceneLoaded && (vs.observationsAvailable || (workspace.embedded
+      ? workspace.observationArchives.length : defaultObservationProviders(getRenderer()).length));
+    if (workspace.ui.analysisPanels && workspace.ui.observationBrowser && available) untrack(() => enableTool('observations'));
+    else untrack(() => disableTool('observations'));
+  });
   let commandPaletteOpen = $state(false);
   let uiHidden = $state(false);
   let contextMenu = $state<{ x: number; y: number; bodyName: string | null; surfacePoint: SurfacePoint | null } | null>(null);
@@ -107,19 +116,7 @@
     return `${railOverride} --size-bottom-chrome: ${shell.chromeBottom}px; --size-dock-base: ${dockBase}px`;
   });
 
-  /**
-   * Which panel the compact layout shows, when no tool has claimed the sheet.
-   *
-   * The selection-driven panels do not open through the rail, so they fall back
-   * into the sheet rather than competing for it: whatever the user last did —
-   * opened a tool, probed a point, selected a body — is what is on screen.
-   */
-  const fallbackSheet = $derived.by(() => {
-    if (shell.activeSheet != null) return null;
-    if (vs.probePin && !isMinimized('probe')) return 'probe';
-    if (vs.selectedBodyName && !isMinimized('info')) return 'info';
-    return null;
-  });
+  const compactSheet = $derived(effectiveCompactSheet());
 
   /**
    * One condition for the whole load, so there is one loading screen rather than
@@ -166,6 +163,10 @@
   // macOS fires contextmenu synchronously with the button press, so we can't use
   // it for drag detection. Instead: suppress native contextmenu, detect on pointerup.
   let rightClickStart = { x: 0, y: 0 };
+  let rightDragged = false;
+  function onWindowPointerMove(e: PointerEvent) {
+    if ((e.buttons & 2) && (e.clientX - rightClickStart.x) ** 2 + (e.clientY - rightClickStart.y) ** 2 > 25) rightDragged = true;
+  }
 
   /** Size everything to the workspace root — the window standalone, the host element embedded. */
   function onResize() {
@@ -198,6 +199,7 @@
   /** Capture-phase pointerdown on window — records right-click start before CameraController blocks it */
   function onWindowPointerDown(e: PointerEvent) {
     if (e.button === 2) {
+      rightDragged = false;
       rightClickStart = { x: e.clientX, y: e.clientY };
     }
   }
@@ -207,7 +209,7 @@
     if (e.button !== 2) return;
     const dx = e.clientX - rightClickStart.x;
     const dy = e.clientY - rightClickStart.y;
-    if (dx * dx + dy * dy > 25) return; // dragged — don't show menu
+    if (rightDragged || dx * dx + dy * dy > 25) return; // dragged — don't show menu
 
     const renderer = getCurrentRenderer();
     if (!renderer) return;
@@ -234,6 +236,7 @@
 
   function onKeydown(e: KeyboardEvent) {
     if (!ui.shortcuts) return;
+    if (workspaceNode().querySelector('[data-slot="dialog-content"][data-state="open"]') && !commandPaletteOpen) return;
     const binding = matchKeyBinding(e);
     if (binding?.id === 'search:open') {
       e.preventDefault();
@@ -322,6 +325,7 @@
         else if (ef.selectedId) clearSelection();
         else if (dismissTopSurface()) return;
         else if (dismissGeographicContext()) return;
+        else if (vs.bodyInfoOpen) closeBodyInfo();
         else if (vs.selectedBodyName) selectBody(null);
         else resetCamera();
         return;
@@ -357,15 +361,15 @@
     }
     const top = topVisiblePanel();
     if (top == null) return false;
+    if (top === 'info') { closeBodyInfo(); return true; }
     if (compact) {
       minimizePanel(top);
       return true;
     }
-    // The selection-driven panels have no open flag to clear: closing them is
-    // undoing what put them there.
+    // Tools close through the shell; the probe dismisses its pinned point.
     if (isToolId(top)) closeTool(top);
     else if (top === 'probe') clearProbePin();
-    else if (top === 'info') selectBody(null);
+
     return true;
   }
 
@@ -617,6 +621,7 @@
     // Capture phase so we see right-clicks before CameraController stops propagation
     input.addEventListener('pointerdown', onWindowPointerDown, true);
     input.addEventListener('pointerup', onWindowPointerUp);
+    input.addEventListener('pointermove', onWindowPointerMove, true);
     const stopInput = () => {
       resizeObserver.disconnect();
       input.removeEventListener('keydown', onKeydown);
@@ -624,6 +629,7 @@
       window.removeEventListener('blur', stopAllHeldCameraMoves);
       input.removeEventListener('pointerdown', onWindowPointerDown, true);
       input.removeEventListener('pointerup', onWindowPointerUp);
+      input.removeEventListener('pointermove', onWindowPointerMove, true);
     };
     if (embedded) {
       return () => {
@@ -744,6 +750,7 @@
     <KeyboardHelp />
     <GeographicLabels />
     <GeographicCallout />
+    <ObservationCallout />
     <GeographicEditOverlay />
     <DrawToolbar />
 
@@ -755,10 +762,10 @@
       {#if compact}
         <PanelDock side="sheet">
           <ToolPanels dock="all" />
-          {#if shell.activeSheet === 'info' || fallbackSheet === 'info'}
+          {#if compactSheet === 'info'}
             <BodyInfoPanel />
           {/if}
-          {#if shell.activeSheet === 'probe' || fallbackSheet === 'probe'}
+          {#if compactSheet === 'probe'}
             <ProbePanel />
           {/if}
         </PanelDock>

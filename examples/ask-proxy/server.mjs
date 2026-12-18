@@ -18,7 +18,7 @@
  * own caller authentication and per-user quotas in front of it. What it does
  * enforce itself: a fixed model and token cap (the client chooses neither; it
  * can only ask for the configured escalation model, `escalated` on the wire),
- * limits on the request's size, a total token budget for the process (every
+ * limits on the request's size, an opt-in token budget for the process (every
  * token processed, cached or not), and a
  * usage line per request that names the model asked for and the model the
  * provider says answered (`unknown` when it does not say), whether the
@@ -51,8 +51,8 @@
  *   ASK_PROMPT_CACHE   anthropic only; 0 turns prompt caching off; default on
  *   TOKEN_BUDGET       tokens this process will process (uncached input + cache
  *                      reads + cache writes + output) before it answers 429
- *                      with code budget_exhausted; default 2000000, 0 for none
- *   COST_BUDGET_USD    optional process estimated-USD guard, default 0 (off).
+ *                      with code budget_exhausted; default 0 (off)
+ *   COST_BUDGET_USD    process estimated-USD guard, default 1, 0 for none.
  *                      Stops subsequent requests after reaching the estimate;
  *                      concurrent/in-flight work can exceed either guard. Use
  *                      provider workspace spending limits for account enforcement.
@@ -68,6 +68,8 @@ export { anthropicProvider, fromAnthropicMessage, toAnthropicRequest, fromOpenAI
 const MAX_BODY_BYTES = 2_000_000;
 
 /** A fixed-window counter per client address. */
+export const DEFAULT_PROXY_GUARDS = { tokenBudget: 0, costBudgetUsd: 1 };
+
 export function rateLimiter(perMinute, now = () => Date.now()) {
   const windows = new Map();
   return (key) => {
@@ -212,8 +214,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     fallback: process.env.ASK_ANTHROPIC_FALLBACK === '1',
     cache: process.env.ASK_PROMPT_CACHE !== '0',
     perMinute: Number(process.env.RATE_PER_MINUTE ?? 20),
-    tokenBudget: Number(process.env.TOKEN_BUDGET ?? 2_000_000),
-    costBudgetUsd: Number(process.env.COST_BUDGET_USD ?? 0),
+    tokenBudget: Number(process.env.TOKEN_BUDGET ?? DEFAULT_PROXY_GUARDS.tokenBudget),
+    costBudgetUsd: Number(process.env.COST_BUDGET_USD ?? DEFAULT_PROXY_GUARDS.costBudgetUsd),
     onUsage: (u) => console.log(
       `usage requested=${u.requestedModel} answered=${u.model} fallback=${u.fallback === undefined || u.fallback === null ? 'unknown' : u.fallback ? 'served' : 'no'}: `
       + `uncached ${u.inputTokens} in, cache ${u.cacheReadTokens} read / ${u.cacheWriteTokens} written, ${u.outputTokens} out (${u.spent} raw tokens processed this run); estimated USD request=${u.estimatedUsd === null ? 'unknown' : u.estimatedUsd.toFixed(6)} process=${u.estimatedSpentUsd === null ? 'unknown' : u.estimatedSpentUsd.toFixed(6)} (estimate, not billing) stop=${u.stop}`,

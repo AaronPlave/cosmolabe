@@ -8,6 +8,8 @@ export type SurfaceTileConfig = SiteMeshConfig;
 /** Layer for the camera-relative surface tile render pass. */
 export const SURFACE_TILE_LAYER = 3;
 
+export { SURFACE_TILE_HOLDOUT_LAYER } from './SurfaceTileHoldout.js';
+
 const _tmpVec = /* @__PURE__ */ new THREE.Vector3();
 
 /**

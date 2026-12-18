@@ -117,6 +117,13 @@
           `Elevation is from the terrain's datum, the reference ${shape} of ${t.bodyName}. It updates as finer terrain loads.`],
       };
     }
+    if (t.height.from === 'shape-model') {
+      return {
+        text: 'On the shape model',
+        help: [`Source: ${t.height.sourceId}`,
+          `${t.bodyName} is an irregular shape model: the coordinates are planetocentric directions from its centre, and the target is the outermost surface along that direction.`],
+      };
+    }
     return {
       text: `No terrain · on the reference ${shape}`,
       help: [`${t.bodyName} streams no terrain here, so the target is on its declared reference ${shape}, from the catalog radii.`],

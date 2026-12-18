@@ -2,6 +2,27 @@
   "$comment": "Deployment data manifest (issue #137). Each entry is a large static product that is served from the data host instead of the Pages artifact. `build` is null until `node scripts/publish-data.mjs <kind>/<name> --build <id>` has published and verified it; the publisher then records the build id here, and that is what hosted catalogs pin. Remote layout: terrain/<name>/<build>/..., kernels/<name>-<build>/.... Local-only experiments declare localOnly plus their catalog paths and are omitted from deployment bundles. See docs/data-hosting.md.",
   "version": 1,
   "datasets": {
+    "irregular-surface/bennu": {
+      "kind": "irregular-surface",
+      "name": "bennu",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-surface-v21",
+      "catalogPrefix": "data/bennu-surface-v21/",
+      "build": "ola-v21-ptm-cm-dense-v1"
+    },
+    "irregular-surface/enceladus": {
+      "kind": "irregular-surface",
+      "name": "enceladus",
+      "localDir": "apps/viewer/test-catalogs/data/enceladus-surface-v1",
+      "catalogPrefix": "data/enceladus-surface-v1/",
+      "build": "ssd-spc-1024icq-v2-2"
+    },
+    "irregular-surface/rhea": {
+      "kind": "irregular-surface",
+      "name": "rhea",
+      "localDir": "apps/viewer/test-catalogs/data/rhea-surface-v1",
+      "catalogPrefix": "data/rhea-surface-v1/",
+      "build": "weirich2025-spc-512-2"
+    },
     "science-raster/moon-minirf-south-pole": {
       "kind": "science-raster",
       "name": "moon-minirf-south-pole",
@@ -58,6 +79,130 @@
       ],
       "build": "2026-10-02"
     },
+    "kernels/near-earth-surfaces": {
+      "kind": "kernels",
+      "name": "near-earth-surfaces",
+      "localDir": "apps/viewer/test-catalogs/kernels/near-earth-surfaces",
+      "catalogPrefix": "kernels/near-earth-surfaces/",
+      "fetchScripts": [
+        "scripts/fetch-near-earth-surfaces.sh"
+      ],
+      "build": "426-bennu-ephemeris-v1"
+    },
+    "kernels/osiris-rex": {
+      "kind": "kernels",
+      "name": "osiris-rex",
+      "localDir": "apps/viewer/test-catalogs/kernels/osiris-rex",
+      "catalogPrefix": "kernels/osiris-rex/",
+      "fetchScripts": [
+        "scripts/build-osiris-rex-kernels.py"
+      ],
+      "attribution": "NASA/JPL NAIF OSIRIS-REx PDS4 archive. Compact SPK and CK are derived; other files are preserved (gzip for binaries).",
+      "derivedKernels": {
+        "osiris-rex-viewer.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "osiris-rex-viewer.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris_rex_ck.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "osiris-rex-display.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris_rex_ck.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_v14.tf": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/fk/orx_v14.tf"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_sclkscet_00093.tsc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/sclk/orx_sclkscet_00093.tsc"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_ocams_v07.ti": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ik/orx_ocams_v07.ti"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_struct_v04.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/orx_struct_v04.bsp"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_struct_polycam_v01.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/orx_struct_polycam_v01.bc"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "orx_struct_mapcam_v01.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/ck/orx_struct_mapcam_v01.bc"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "src_230924_230924_230930_od383a_v1.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/src_230924_230924_230930_od383a_v1.bsp"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        },
+        "src_230924_230924_231027_edlp_v1.bsp": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/pds/pds4/orex/orex_spice/spice_kernels/spk/src_230924_230924_231027_edlp_v1.bsp"
+          ],
+          "scripts": [
+            "scripts/build-osiris-rex-kernels.py",
+            "scripts/osiris-rex-kernels.json"
+          ]
+        }
+      },
+      "build": "426-mission-v6"
+    },
     "kernels/cassini": {
       "kind": "kernels",
       "name": "cassini",
@@ -67,6 +212,48 @@
         "scripts/fetch-cassini-kernels.sh"
       ],
       "build": "2026-10-02"
+    },
+    "kernels/usgs-enceladus": {
+      "kind": "kernels",
+      "name": "usgs-enceladus",
+      "localDir": "apps/viewer/test-catalogs/kernels/usgs-enceladus",
+      "catalogPrefix": "kernels/usgs-enceladus/",
+      "fetchScripts": [
+        "scripts/fetch-usgs-enceladus-kernels.sh"
+      ],
+      "attribution": "USGS Astrogeology Science Center, Enceladus 2019 control network (ISIS jigsaw) and the Cassini kernels it was solved with. Mirrored unmodified (gzip for binaries); see upstreamUrl per file.",
+      "build": "2026-12-15"
+    },
+    "kernels/saturn-moon-shapes": {
+      "kind": "kernels",
+      "name": "saturn-moon-shapes",
+      "localDir": "apps/viewer/test-catalogs/kernels/saturn-moon-shapes",
+      "catalogPrefix": "kernels/saturn-moon-shapes/",
+      "fetchScripts": [
+        "scripts/fetch-saturn-moon-surfaces.sh"
+      ],
+      "attribution": "Enceladus: R.S. Park, SSD/JPL, Cassini PDS SPICE archive (DSK gzip and SSD PCK, mirrored unmodified). Rhea: Weirich and Gaskell (2025), PSI/PDS SBN. Hyperion: Thomas (2018), PDS SBN. Rhea and Hyperion DSKs are written from the published plates without changing a vertex.",
+      "derivedKernels": {
+        "rhea_weirich2025_spc_128_v1.bds": {
+          "sourceUrls": [
+            "https://sbnarchive.psi.edu/pds4/cassini/satellite-rhea.cassini.shape-models-maps/data/rhea_128_p.tab"
+          ],
+          "scripts": [
+            "scripts/fetch-saturn-moon-surfaces.sh",
+            "scripts/build-saturn-moon-surfaces.py"
+          ]
+        },
+        "hyperion_thomas2018_30k_v1.bds": {
+          "sourceUrls": [
+            "https://sbnarchive.psi.edu/pds4/cassini/saturn_satellite_shape_models_V1_0/data/hyperion_30k_plt.tab"
+          ],
+          "scripts": [
+            "scripts/fetch-saturn-moon-surfaces.sh",
+            "scripts/build-saturn-moon-surfaces.py"
+          ]
+        }
+      },
+      "build": "2026-12-15-ssd"
     },
     "kernels/europa-clipper": {
       "kind": "kernels",
@@ -300,6 +487,18 @@
       "catalogPrefix": "data/moon-imagery-cube-wac-nac/",
       "build": "cube-imagery-composite-3f34a19541af7710"
     },
+    "fixtures/observation-validation": {
+      "kind": "fixtures",
+      "name": "observation-validation",
+      "localDir": "apps/viewer/test-catalogs/fixtures/observation-validation",
+      "catalogPrefix": "fixtures/observation-validation/",
+      "build": null,
+      "localOnly": true,
+      "catalogs": [
+        "observation-validation.json",
+        "observation-validation-swath.json"
+      ]
+    },
     "cube-terrain/mars-terrain-cube-jezero": {
       "kind": "cube-terrain",
       "name": "mars-terrain-cube-jezero",
@@ -388,6 +587,41 @@
       "localDir": "apps/viewer/test-catalogs/data/moon-imagery-cube-psr-nac-stretch",
       "catalogPrefix": "data/moon-imagery-cube-psr-nac-stretch/",
       "build": "cube-imagery-raster-997ebce1d5066c40"
+    },
+    "cube-imagery/bennu-cube-photo": {
+      "kind": "cube-imagery",
+      "name": "bennu-cube-photo",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-cube-photo",
+      "catalogPrefix": "data/bennu-cube-photo/",
+      "build": "ocams-registered-v1"
+    },
+    "cube-imagery/bennu-cube-albedo": {
+      "kind": "cube-imagery",
+      "name": "bennu-cube-albedo",
+      "localDir": "apps/viewer/test-catalogs/data/bennu-cube-albedo",
+      "catalogPrefix": "data/bennu-cube-albedo/",
+      "build": "ocams-registered-v1"
+    },
+    "streamed-kernels/cassini-mission": {
+      "kind": "streamed-kernels",
+      "name": "cassini-mission",
+      "catalogPrefix": "streamed-kernels/cassini-mission/",
+      "localDir": "apps/viewer/.naif-publication/cassini-mission",
+      "build": "cassini-v3",
+      "catalogs": [
+        "cassini-mission.json"
+      ],
+      "devManifests": [
+        "cassini-mission.kernels.json",
+        "cassini-mission.prepared.kernels.json"
+      ],
+      "discovery": {
+        "id": "cassini-mission",
+        "name": "Cassini Full Mission",
+        "catalog": "./cassini-mission.json",
+        "description": "Experimental Cassini mission replay from 1997 through 2017 with streamed ephemeris and pointing.",
+        "group": "Experimental"
+      }
     }
   }
 }

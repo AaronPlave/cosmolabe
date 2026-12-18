@@ -1,9 +1,11 @@
 <script lang="ts">
   import { ANGULAR_GRID_STEPS } from '@cosmolabe/control';
-  import { vs, setGridSettings, setDisplayOption, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
+  import { vs, setGridSettings, setDisplayOption, setSensorFrustumMode, setObservationDisplay, setImageryLighting, setLighting, setTerrainShadowMode } from '../lib/viewer-state.svelte';
 
+  import { observationControl } from '../lib/observation-control.svelte';
   import { getRenderer } from '../lib/viewer-state.svelte';
   import { takeScreenshot, isRecordingVideo, toggleVideoRecording } from '../lib/capture';
+  import type { SensorFrustumMode, SensorFrustumOverride } from '@cosmolabe/three';
   import { Camera, Video, Square } from 'lucide-svelte';
   import { toolDef, openTool, closeTool, isToolOpen } from '../lib/shell.svelte';
   import GeographicNames from './GeographicNames.svelte';
@@ -34,6 +36,22 @@
     return getRenderer()?.getSensorNames().join('\n') ?? '';
   });
   const sensors = $derived(sensorList ? sensorList.split('\n') : []);
+  const sensorGroups = $derived.by(() => {
+    const groups = new Map<string, string[]>();
+    for (const name of sensors) {
+      const body = vs.bodies.find(body => body.name === name);
+      const group = body?.role === 'instrument' ? body.parentName ?? 'Other instruments' : name;
+      const members = groups.get(group);
+      if (members) members.push(name);
+      else groups.set(group, [name]);
+    }
+    return [...groups];
+  });
+  let sensorPreferenceRevision = $state(0);
+
+  function sensorOverride(name: string, _revision: number): SensorFrustumOverride {
+    return getRenderer()?.getSensorFrustumOverride(name) ?? 'auto';
+  }
   const hasAcquiredImagery = $derived.by(() => {
     void vs.frameTick;
     return getRenderer()?.hasAcquiredImagery ?? false;
@@ -51,6 +69,14 @@
   const shadowStatusText = $derived.by(() => {
     if (!shadow) return '';
     if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
+    void vs.frameTick;
+    const selected = vs.selectedBodyName ? getRenderer()?.getBodyMesh(vs.selectedBodyName) : null;
+    const irregular = selected?.irregularShadowReady;
+    if (irregular != null) {
+      if (selected?.solarShadowSupport?.bakedOnly) return 'Original photography keeps its acquisition shadows.';
+      if (shadow.mode === 'off') return '';
+      return irregular ? 'On, from the body’s loaded terrain triangles.' : 'Starts when the body’s terrain loads.';
+    }
     const original = shadow.baked && vs.imageryLightingMode === 'original';
     if (shadow.mode === 'off') {
       if (!original) return '';
@@ -85,7 +111,6 @@
       { key: 'trajectories' as const, label: 'Trajectories', shortcut: shortcutFor('disp:traj'), value: vs.showTrajectories },
       { key: 'grid' as const, label: 'Grid', shortcut: shortcutFor('disp:grid'), value: vs.showGrid },
       { key: 'axes' as const, label: 'Axes', shortcut: shortcutFor('disp:axes'), value: vs.showAxes },
-      { key: 'sensors' as const, label: 'Sensors', shortcut: '', value: vs.showSensors },
       { key: 'debug' as const, label: 'Debug stats', shortcut: '', value: debugActive },
     ] as opt}
       <label class="option-row ui-body flex items-center gap-2 px-3 py-1 cursor-pointer hover:bg-surface-3 transition-colors">
@@ -96,6 +121,63 @@
         {/if}
       </label>
     {/each}
+
+    {#if sensors.length}
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">
+        Live sensor frustums
+        <select class="ui-control bg-surface-3 rounded" value={vs.sensorFrustumMode} aria-label="Live sensor frustums"
+          onchange={e => setSensorFrustumMode(e.currentTarget.value as SensorFrustumMode)}>
+          <option value="off">Off</option><option value="auto">Auto</option><option value="all">All</option>
+        </select>
+      </label>
+      <details class="px-3 py-1">
+        <summary class="ui-body cursor-pointer">Instrument visibility</summary>
+        {#each sensorGroups as [craft, instruments] (craft)}
+          {#if instruments.length !== 1 || instruments[0] !== craft}
+            <div class="ui-section-label mt-2">{craft}</div>
+          {/if}
+          {#each instruments as name (name)}
+            <label class="ui-body flex items-center justify-between gap-2 py-0.5">
+              {name}
+              <select class="ui-control bg-surface-3 rounded" aria-label={`${name} frustum visibility`}
+                value={sensorOverride(name, sensorPreferenceRevision)} onchange={e => {
+                  getRenderer()?.setSensorFrustumOverride(name, e.currentTarget.value as SensorFrustumOverride);
+                  sensorPreferenceRevision++;
+                }}>
+                <option value="auto">Auto</option><option value="show">Show</option><option value="hide">Hide</option>
+              </select>
+            </label>
+          {/each}
+        {/each}
+      </details>
+    {/if}
+
+    {#if vs.sceneLoaded && getRenderer()?.hasObservations}
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1">
+        <Checkbox checked={vs.showObservations} onCheckedChange={() => setObservationDisplay({ visible: !vs.showObservations })} class="h-3.5 w-3.5" />
+        <span>Observation footprints</span>
+      </label>
+      <label class="option-row ui-body flex items-center gap-2 px-3 py-1">
+        <Checkbox checked={vs.accumulateObservations} disabled={!vs.showObservations}
+          onCheckedChange={() => setObservationDisplay({ accumulate: !vs.accumulateObservations })} class="h-3.5 w-3.5" />
+        <span>Accumulate past coverage</span>
+      </label>
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">All observation times
+        <Checkbox checked={vs.showAllObservationTimes} disabled={!vs.showObservations}
+          onCheckedChange={() => setObservationDisplay({ allTimes: !vs.showAllObservationTimes })} class="h-3.5 w-3.5" />
+      </label>
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">Projected images
+        <select value={vs.observationImageMode} aria-label="Projected image display"
+          onchange={e => observationControl.setObservationDisplayMode('image', e.currentTarget.value as 'off' | 'auto' | 'all')}>
+          <option value="off">Off</option><option value="auto">Auto</option><option value="all">All enabled</option>
+        </select>
+      </label>
+      <label class="ui-body flex items-center justify-between gap-2 px-3 py-1">
+        Footprint opacity
+        <input type="range" min="0" max="1" step="0.05" value={vs.observationOpacity} disabled={!vs.showObservations}
+          oninput={e => setObservationDisplay({ opacity: e.currentTarget.valueAsNumber })} />
+      </label>
+    {/if}
 
     <Separator class="my-1" />
     <div class="ui-section-label px-3 py-1">Labels</div>
@@ -121,7 +203,7 @@
       </label>
       <label class="ui-body flex items-center gap-2">
         <span>Opacity</span>
-        <input aria-label="Grid opacity" aria-describedby="grid-opacity-help" type="range" class="fov-slider flex-1 min-w-0"
+        <input aria-label="Grid opacity" aria-describedby="grid-opacity-help" type="range" class="appearance-slider flex-1 min-w-0" style:--slider-fill={`${vs.grid.opacity * 100}%`}
           min="0" max="100" step="1" value={Math.round(vs.grid.opacity * 100)}
           oninput={e => setGridSettings({ opacity: Number(e.currentTarget.value) / 100 })} />
         <span class="ui-readout min-w-8 text-right">{Math.round(vs.grid.opacity * 100)}%</span>
@@ -206,7 +288,7 @@
 
     {#if shadow}
       <div class="ui-body flex items-center gap-2 px-3 py-1">
-        <span class="flex-1 text-text-primary" title="Uses loaded heights to estimate current Sun visibility. On photographs, simulated shadows are layered over the original acquisition shadows. Higher quality costs more GPU time.">Terrain shadows</span>
+        <span class="flex-1 text-text-primary" title="Uses loaded terrain to estimate current Sun visibility. Higher quality costs more GPU time.">Terrain shadows</span>
         <select
           class="ui-control bg-surface-3 text-text-primary border border-border rounded px-1.5 py-0.5 cursor-pointer outline-none"
           aria-label="Terrain shadows"
@@ -270,40 +352,5 @@
 <style>
   .option-row:focus-within {
     background: var(--color-selected);
-  }
-  .fov-slider {
-    height: 16px;
-    appearance: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .fov-slider::-webkit-slider-runnable-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .fov-slider::-webkit-slider-thumb {
-    width: 10px;
-    height: 10px;
-    margin-top: -3.5px;
-    appearance: none;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
-  }
-  .fov-slider:hover::-webkit-slider-thumb {
-    background: var(--color-text-primary);
-  }
-  .fov-slider::-moz-range-track {
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-border-strong);
-  }
-  .fov-slider::-moz-range-thumb {
-    width: 10px;
-    height: 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 50%;
-    background: var(--color-text-secondary);
   }
 </style>
