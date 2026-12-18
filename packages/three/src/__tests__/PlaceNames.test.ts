@@ -234,6 +234,29 @@ describe('optional geographic name annotations', () => {
     for (let i = 0; i < 6; i++) frame();
     expect(f.names.metrics.drawn).toBe(0);
   });
+  it('keeps a shown name through ordinary motion while slow line-of-sight queries run', () => {
+    const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    let chunks = 24;
+    const work = function* () {
+      for (let i = 0; i < chunks; i++) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false, eye: f.camera.position.clone() };
+    };
+    const frame = () => { f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 16; };
+    for (let i = 0; i < 30 && !f.names.metrics.drawn; i++) frame();
+    expect(f.names.metrics.drawn).toBe(1);
+    const element = f.elements[0];
+    // Each query now spans many frames, and over them the camera drifts far
+    // more than the scheduler's refresh tolerance, but never in one jump.
+    chunks = 400;
+    const axis = new Vector3(0, 1, 0);
+    for (let i = 0; i < 60; i++) {
+      f.camera.position.applyAxisAngle(axis, .004); f.camera.lookAt(0, 0, 0); f.camera.updateMatrixWorld(true);
+      frame();
+      expect(f.names.metrics.drawn).toBe(1);
+    }
+    expect(f.elements).toEqual([element]);
+  });
   it('cancels unfinished work when the body mesh is replaced', () => {
     const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
     let cancelled = 0;

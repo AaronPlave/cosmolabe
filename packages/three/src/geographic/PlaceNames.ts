@@ -14,12 +14,13 @@ export function placeLabelBox(x: number, y: number, textWidth: number, fontSize 
 /** Longest a higher-priority label still waiting on its first surface query
  * may keep a conflicting lower-priority label from entering. */
 export const PLACE_ADMISSION_HOLD_MS = 250;
-/** Largest camera or label displacement, as a fraction of the camera's
- * distance to the label, across which a completed line-of-sight result still
- * describes the view. Ordinary motion stays inside it and keeps the last good
- * result while a refresh runs; a jump or time seek leaves it, and the result
- * is obsolete until a query from the new view completes. */
-export const PLACE_LOS_CONTINUITY = 0.02;
+/** A change of view, within one frame, larger than this fraction of the
+ * camera's distance to a body's center (measured in that body's own frame, so
+ * a time seek that turns or moves the body counts) is a jump rather than
+ * motion. Ordinary motion, however long a query takes, keeps the last good
+ * line-of-sight result while a refresh runs; a jump makes every result taken
+ * before it obsolete. */
+export const PLACE_VIEW_JUMP = 0.1;
 const rectsOverlap = (a: ScreenRect, b: ScreenRect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 interface Projection extends LabelCandidate {
@@ -29,7 +30,10 @@ interface Projection extends LabelCandidate {
   font: number;
 }
 export interface PlaceWorkResult { anchor: PlaceAnchor; hidden: boolean; eye?: Vector3; point?: Vector3 }
-interface Visibility { anchor: NonNullable<ReturnType<typeof placeAnchor>>; eye: Vector3; point: Vector3; hidden: boolean; at: number; anchoredAt: number; revision: number | null; body: BodyMesh }
+/** `at` is when the result completed (refresh scheduling); `takenAt` is the
+ * frame its query started from, which is what decides whether it still
+ * describes the view. */
+interface Visibility { anchor: NonNullable<ReturnType<typeof placeAnchor>>; eye: Vector3; point: Vector3; hidden: boolean; at: number; takenAt: number; anchoredAt: number; revision: number | null; body: BodyMesh }
 
 /** Text-only cartographic annotations over the existing scientific features.
  * Cheap projection covers every relevant indexed point before admission; only
@@ -51,7 +55,9 @@ export class PlaceNames {
   private readonly advancedAt = new Map<string, number>();
   /** When each still-unanswered candidate first waited for its surface query. */
   private readonly waitingSince = new Map<string, number>();
-  private readonly pending = new Map<string, { body: BodyMesh; steps: Generator<void, Visibility | null> }>();
+  private readonly pending = new Map<string, { body: BodyMesh; takenAt: number; steps: Generator<void, Visibility | null> }>();
+  /** Last view of each body (camera in its body-fixed frame) and when it last jumped. */
+  private readonly views = new Map<BodyMesh, { eye: Vector3; jumpedAt: number }>();
   private readonly unsubscribe: () => void;
 
   constructor(universe: Universe, private readonly container: HTMLElement) {
@@ -96,6 +102,17 @@ export class PlaceNames {
       const body = meshes.get(name);
       if (!body?.visible) continue;
       const eye = camera.position.clone().sub(body.position).applyQuaternion(body.mesh.quaternion.clone().invert());
+      const view = this.views.get(body);
+      if (!view) this.views.set(body, { eye: eye.clone(), jumpedAt: -Infinity });
+      else {
+        if (eye.distanceTo(view.eye) > PLACE_VIEW_JUMP * view.eye.length()) {
+          // Work started from the view just left can only produce obsolete
+          // results; start again from this one.
+          view.jumpedAt = start;
+          for (const [id, pending] of this.pending) if (pending.body === body && pending.takenAt < start) { pending.steps.return(null); this.pending.delete(id); }
+        }
+        view.eye.copy(eye);
+      }
       const lat = Math.atan2(eye.y, Math.hypot(eye.x, eye.z)) * 180 / Math.PI;
       const lon = Math.atan2(-eye.z, eye.x) * 180 / Math.PI;
       // A camera can be below the reference ellipsoid in a terrain basin.
@@ -191,9 +208,9 @@ export class PlaceNames {
               const value = yield* query;
               if (!value) return null;
               const point = value.point ?? value.anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
-              return { ...value, point, eye: value.eye ?? eye, at: performance.now(), anchoredAt: refresh || value.anchor !== los?.anchor ? performance.now() : los!.anchoredAt, revision, body };
+              return { ...value, point, eye: value.eye ?? eye, at: performance.now(), takenAt: start, anchoredAt: refresh || value.anchor !== los?.anchor ? performance.now() : los!.anchoredAt, revision, body };
             })();
-            pending = { body, steps };
+            pending = { body, takenAt: start, steps };
             this.pending.set(p.id, pending);
           }
           // Advance small chunks under one shared deadline, including cold queries.
@@ -212,7 +229,7 @@ export class PlaceNames {
           if (refreshAnchor && anchor && renderedAnchor && anchor.source !== 'source-height') anchor = renderedAnchor(p.place, body, anchor) ?? anchor;
           if (!anchor) return null;
           const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
-          return { anchor, eye: camera.position.clone(), point: world, hidden: occluded(world), at: start, anchoredAt: refreshAnchor ? start : los!.anchoredAt, revision: body.terrainRevision, body };
+          return { anchor, eye: camera.position.clone(), point: world, hidden: occluded(world), at: start, takenAt: start, anchoredAt: refreshAnchor ? start : los!.anchoredAt, revision: body.terrainRevision, body };
         });
         if (result) {
           if (result.value) this.visibility.set(p.id, result.value);
@@ -225,11 +242,10 @@ export class PlaceNames {
       p.source = checked.anchor.source;
       p.world.copy(checked.anchor.offsetKm).multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
       // The surface anchor is body-fixed and survives any view change, but
-      // `hidden` holds only for the eye and point the query actually used. A
-      // cold query can span a camera jump or seek; when it finishes, judge it
-      // by how far that view is from the current one, never by when it ended.
-      const reach = camera.position.distanceTo(p.world) * PLACE_LOS_CONTINUITY;
-      if (checked.eye.distanceTo(camera.position) > reach || checked.point.distanceTo(p.world) > reach) obsolete.add(p.id);
+      // `hidden` holds only for the view the query started from. Judge it by
+      // that frame, never by when it finished: a result taken before the
+      // body's last jump or seek is obsolete.
+      if (checked.takenAt < (this.views.get(body)?.jumpedAt ?? -Infinity)) obsolete.add(p.id);
       // Refinement can move a point. Cheap projection still runs every frame,
       // using the last completed surface anchor if expensive work is deferred.
       const screen = p.world.clone().project(camera);
@@ -315,6 +331,8 @@ export class PlaceNames {
     // frame and repeatedly raycast them. Bound the warm cache independently.
     for (const id of this.advancedAt.keys()) if (!considered.has(id)) this.advancedAt.delete(id);
     for (const id of this.waitingSince.keys()) if (!considered.has(id)) this.waitingSince.delete(id);
+    const live = new Set(meshes.values());
+    for (const body of this.views.keys()) if (!live.has(body)) this.views.delete(body);
     for (const id of this.visibility.keys()) if (!considered.has(id)) this.visibility.delete(id);
     for (const [id, pending] of this.pending) if (!considered.has(id)) { pending.steps.return(null); this.pending.delete(id); }
     if (this.visibility.size > 1024) {
