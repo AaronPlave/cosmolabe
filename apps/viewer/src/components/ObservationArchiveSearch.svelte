@@ -17,6 +17,8 @@
   import { observationRegion, type RegionOverlay } from '../lib/observation-region-overlay.svelte';
   import { edits, setDrawTool } from '../lib/geographic-editing.svelte';
   import { cancelMeasurementPick } from '../lib/spatial-measurements.svelte';
+  import { cancelAppearancePick } from '../lib/surface-appearance-pick.svelte';
+  import { claimRegionPick, releaseRegionPick, type RegionPickMode } from '../lib/observation-region-pick';
   import { flyToBody, getRenderer, inspectObservationPhoto, setProbeActive, setTime, vs } from '../lib/viewer-state.svelte';
 
   let { active, providers }: { active: boolean; providers: readonly ObservationArchiveProvider[] } = $props();
@@ -42,6 +44,8 @@
   let product = $state('');
   let regionMode = $state<'anywhere' | 'view' | 'point' | 'draw' | 'bounds'>('anywhere');
   let pickedRegion = $state<ObservationArchiveQuery['region']>();
+  /** The body the picks were made on; a pick never carries over to another target. */
+  let pickedBody = '';
   let west = $state<number>(), east = $state<number>(), south = $state<number>(), north = $state<number>();
   let spatialMatch = $state<'overlap' | 'inside'>('overlap');
   let sort = $state<'time' | 'resolution'>('time');
@@ -134,9 +138,17 @@
   function clearRegionPicks() {
     stopPicking?.();
     pickedRegion = undefined;
+    pickedBody = '';
     regionPicks = [];
     pickMessage = '';
   }
+
+  // The effective target can change without a provider reset (it follows the
+  // tracked body until one is chosen): drop picks made on the previous body.
+  $effect(() => {
+    const body = selectedTarget;
+    untrack(() => { if (body !== pickedBody && (pickedBody || picking)) clearRegionPicks(); });
+  });
 
   $effect(() => {
     const defaults = provider?.defaults;
@@ -197,7 +209,7 @@
     let region: ObservationArchiveQuery['region'];
     if (!regionAvailable) region = undefined;
     else if (regionMode === 'view') region = surfaceSearchRegion(renderer, selectedTarget);
-    else if (regionMode === 'point' || regionMode === 'draw') region = pickedRegion;
+    else if (regionMode === 'point' || regionMode === 'draw') region = pickedBody === selectedTarget ? pickedRegion : undefined;
     else if (regionMode === 'bounds') region = { west: west ?? NaN, east: east ?? NaN, south: south ?? NaN, north: north ?? NaN };
     if (regionAvailable && regionMode !== 'anywhere' && !region) {
       error = regionMode === 'view' ? `Put ${selectedTarget} in view to search the visible surface.`
@@ -216,7 +228,10 @@
       from = fromEt === null ? '' : format(fromEt);
       to = toEt === null ? '' : format(toEt);
     }
-    if (timeMode === 'near' && Number.isFinite(vs.et)) {
+    // An exact product ID is found wherever it is in the mission; only a UTC
+    // range the user chose narrows it, not the implicit near-clock window.
+    const productId = product.trim();
+    if (timeMode === 'near' && !productId && Number.isFinite(vs.et)) {
       try { from = format(vs.et - 12 * 3600); to = format(vs.et + 12 * 3600); }
       catch { error = 'The current clock could not be converted to UTC.'; return; }
     }
@@ -225,7 +240,7 @@
     previous = [];
     search(p, { target: allTargets ? '' : selectedTarget, ...(allTargets ? { allTargets: true } : {}), start: timeMode === 'custom' || timeMode === 'near' ? from || undefined : undefined,
       end: timeMode === 'custom' || timeMode === 'near' ? to || undefined : undefined,
-      detector: detector || undefined, product: product.trim() || undefined, offset: 0,
+      detector: detector || undefined, product: productId || undefined, offset: 0,
       region, spatialMatch: p.supportsContainment && region ? spatialMatch : undefined,
       sort: p.supportsResolutionSort && !allTargets ? sort : undefined,
       maxResolutionM: p.supportsResolutionFilter && !allTargets ? maxResolutionM : undefined,
@@ -243,11 +258,13 @@
     if (!renderer) return;
     stopPicking?.();
     if (edits.tool) setDrawTool(null);
+    cancelAppearancePick();
     setProbeActive(false);
     cancelMeasurementPick();
     const body = selectedTarget;
     const mode = regionMode;
     pickDraft = []; pickHover = null; pickMessage = '';
+    pickedBody = body;
     renderer.setSurfacePointerTool({
       pick(x, y) {
         const at = surfaceLonLat(renderer, body, x, y);
@@ -265,21 +282,25 @@
         renderer.setHoveredBody(null);
       },
     });
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault(); event.stopImmediatePropagation();
-      pickMessage = '';
-      if (pickDraft.length) pickDraft = [];
-      else stopPicking?.();
+    const pickMode: RegionPickMode = {
+      escape() {
+        pickMessage = '';
+        if (pickDraft.length) pickDraft = [];
+        else stopPicking?.();
+        return true;
+      },
+      stop: () => stopPicking?.(),
     };
-    window.addEventListener('keydown', escape, true);
+    claimRegionPick(pickMode);
     picking = true;
     stopPicking = () => {
-      window.removeEventListener('keydown', escape, true);
-      if (getRenderer() === renderer && !edits.tool) renderer.setSurfacePointerTool(null);
+      stopPicking = undefined;
+      releaseRegionPick(pickMode);
+      if (getRenderer() === renderer) renderer.setSurfacePointerTool(null);
       picking = false;
       pickDraft = []; pickHover = null;
-      stopPicking = undefined;
+      // A pick stopped before it committed leaves no body behind.
+      if (!pickedRegion) pickedBody = '';
     };
   }
 

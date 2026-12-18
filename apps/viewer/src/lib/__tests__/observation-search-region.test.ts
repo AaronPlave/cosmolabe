@@ -85,3 +85,25 @@ describe('all-target archive search', () => {
     expect(result.total).toBe(2);
   });
 });
+
+describe('region pick pointer mode', () => {
+  it('is cancelled by the Point Probe and by another claim, and Escape reaches it', async () => {
+    const { claimRegionPick, cancelRegionPick, escapeRegionPick, releaseRegionPick } = await import('../observation-region-pick');
+    const { setProbeActive } = await import('../viewer-state.svelte');
+    let stopped = 0, escaped = 0;
+    const mode = { escape: () => { escaped++; return true; }, stop: () => { stopped++; releaseRegionPick(mode); } };
+    claimRegionPick(mode);
+    expect(escapeRegionPick()).toBe(true);
+    expect(escaped).toBe(1);
+    setProbeActive(true);
+    setProbeActive(false);
+    expect(stopped).toBe(1);
+    expect(cancelRegionPick()).toBe(false);
+    expect(escapeRegionPick()).toBe(false);
+    claimRegionPick(mode);
+    const other = { escape: () => true, stop: () => releaseRegionPick(other) };
+    claimRegionPick(other);
+    expect(stopped).toBe(2);
+    expect(cancelRegionPick()).toBe(true);
+  }, 60_000);
+});

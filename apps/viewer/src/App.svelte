@@ -47,6 +47,7 @@
   } from './lib/catalog-nav';
   import { cancelMeasurementPick, measurements, selectMeasurement } from './lib/spatial-measurements.svelte';
   import { cancelAppearancePick } from './lib/surface-appearance-pick.svelte';
+  import { escapeRegionPick } from './lib/observation-region-pick';
   import { heldCameraBindingForCode, matchKeyBinding } from './lib/keymap';
   import { startHeldCameraMove, stopHeldCameraMove, stopAllHeldCameraMoves } from './lib/held-camera-moves';
   import FaultToast from './components/shell/FaultToast.svelte';
@@ -316,6 +317,7 @@
       case 'help:toggle': shell.shortcutsOpen = !shell.shortcutsOpen; return;
       case 'shell:zen': uiHidden = !uiHidden; return;
       case 'cam:escape':
+        if (escapeRegionPick()) return;
         if (cancelAppearancePick()) return;
         if (cancelMeasurementPick()) return;
         if (shell.shortcutsOpen) shell.shortcutsOpen = false;
