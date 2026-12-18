@@ -83,6 +83,9 @@ describe('built-in event kinds', () => {
       'distance-range',
       'occultation',
       'trajectory-extremum',
+      'site-horizon',
+      'site-closest-approach',
+      'site-range',
     ]);
     expect(registry.get('closest-approach')?.label).toBe('Closest approach');
   });

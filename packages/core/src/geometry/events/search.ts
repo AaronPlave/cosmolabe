@@ -19,6 +19,7 @@ import {
 
 export interface EventSearchOptions {
   trajectoryAnalysis?: import('./registry.js').EventKindContext['trajectoryAnalysis'];
+  siteAnalysis?: import('./registry.js').EventKindContext['siteAnalysis'];
   registry: EventKindRegistry;
   provider: GeometryFinderProvider;
   /** Whole-search progress, available only when the provider reports it. */
@@ -52,12 +53,14 @@ export function eventGeometry<P>(
 
 export class EventSearch {
   private readonly trajectoryAnalysis?: EventSearchOptions['trajectoryAnalysis'];
+  private readonly siteAnalysis?: EventSearchOptions['siteAnalysis'];
   private readonly registry: EventKindRegistry;
   private readonly provider: GeometryFinderProvider;
   private readonly onProgress?: (fraction: number) => void;
 
   constructor(options: EventSearchOptions) {
     this.trajectoryAnalysis = options.trajectoryAnalysis;
+    this.siteAnalysis = options.siteAnalysis;
     this.registry = options.registry;
     this.provider = options.provider;
     this.onProgress = options.onProgress;
@@ -89,6 +92,7 @@ export class EventSearch {
     const faults: EventSearchFault[] = [];
     const ctx = {
       trajectoryAnalysis: this.trajectoryAnalysis,
+      siteAnalysis: this.siteAnalysis,
       sourceCoverage,
       reportFault: (fault: EventSearchFault) => faults.push(fault),
       provider: this.provider,

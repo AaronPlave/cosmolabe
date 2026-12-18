@@ -156,6 +156,8 @@ function parseParam(spec: EventParamSpec, raw: string | undefined): unknown {
       return raw === 'true';
     case 'activities':
       try { return JSON.parse(raw); } catch { return []; }
+    case 'surface-site':
+      try { return JSON.parse(raw); } catch { return undefined; }
     case 'choice':
     case 'text':
       return raw;
@@ -471,7 +473,9 @@ export function activeEventAtTime(
 
 /** Display precision is a readability choice, not an accuracy claim. Raw result coordinates stay untouched. */
 export function formatCoordinates(latitudeDeg: number, longitudeDeg: number): string {
-  const axis = (value: number, positive: string, negative: string) =>
-    `${Math.abs(value).toFixed(3)}° ${value < 0 ? negative : positive}`;
+  const axis = (value: number, positive: string, negative: string) => {
+    const text = Math.abs(value).toFixed(3);
+    return `${text}° ${value < 0 && Number(text) !== 0 ? negative : positive}`;
+  };
   return `${axis(latitudeDeg, 'N', 'S')}, ${axis(longitudeDeg, 'E', 'W')}`;
 }

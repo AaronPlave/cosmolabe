@@ -128,11 +128,14 @@ export function coordinateDecimals(point: Pick<SurfacePoint, 'resolution'>): { l
 }
 
 export function formatLatitude(latDeg: number, decimals = 4): string {
-  return `${Math.abs(latDeg).toFixed(decimals)}° ${latDeg >= 0 ? 'N' : 'S'}`;
+  const text = Math.abs(latDeg).toFixed(decimals);
+  // A value that rounds to zero is the equator, not "0° S".
+  return `${text}° ${latDeg >= 0 || Number(text) === 0 ? 'N' : 'S'}`;
 }
 
 export function formatLongitude(lonDeg: number, decimals = 4): string {
-  return `${Math.abs(lonDeg).toFixed(decimals)}° ${lonDeg >= 0 ? 'E' : 'W'}`;
+  const text = Math.abs(lonDeg).toFixed(decimals);
+  return `${text}° ${lonDeg >= 0 || Number(text) === 0 ? 'E' : 'W'}`;
 }
 
 /** Signed height in metres below 10 km, kilometres above. */
