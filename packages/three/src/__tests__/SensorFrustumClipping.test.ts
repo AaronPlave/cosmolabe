@@ -210,4 +210,44 @@ describe('footprintSegments', () => {
       }
     }
   });
+
+  it('draws no edge from one body to another', () => {
+    const moonAt = (t: number) => ({ ...sample(t, 300), hit: { ...sample(t, 300).hit!, candidateId: 'Moon' } });
+    // Two samples on a moon in front, two on the planet behind it: only the edge within each body.
+    const mixed = [moonAt(0), moonAt(0.25), sample(0.5, 5000), sample(0.75, 5000)];
+    const seg = footprintSegments(mixed, 1);
+    expect(seg.length / 6).toBe(2);
+    for (let i = 0; i < seg.length; i += 6) expect(seg[i + 2] > 1000).toBe(seg[i + 5] > 1000);
+  });
+
+  it('keeps a real clip of a moon in front of a planet to edges within each body', () => {
+    const RE = 6378, RM = 600;
+    const sphere = (id: string, centerKm: Vec3, r: number): FovSurfaceCandidate => ({
+      id, centerKm, bodyToWorld: [1, 0, 0, 0, 1, 0, 0, 0, 1], boundingRadiusKm: r,
+      surfaces: [new ReferenceEllipsoidSurface(id, `IAU_${id.toUpperCase()}`, [r, r, r])],
+    });
+    const origin: Vec3 = [0, 0, 20_000];
+    // 5000 km ahead, the 10° cone is 881 km across its radius: the moon's limb crosses the perimeter.
+    const moonCenter: Vec3 = [881, 0, 15_000];
+    const bodies = [sphere('Earth', [0, 0, 0], RE), sphere('Moon', moonCenter, RM)];
+    const k = Math.tan((10 * Math.PI) / 180);
+    const directionAt = (t: number): Vec3 => [k * Math.cos(t * 2 * Math.PI), k * Math.sin(t * 2 * Math.PI), -1];
+    const ts = Array.from({ length: 16 }, (_, i) => i / 16);
+    const perimeter = clipFovPerimeter(origin, directionAt, ts, bodies, { maxRangeKm: 1e5 });
+    const ids = new Set(perimeter.map((s) => s.hit?.candidateId));
+    expect(ids).toEqual(new Set(['Earth', 'Moon']));
+    const seg = footprintSegments(perimeter, 1);
+    expect(seg.length).toBeGreaterThan(0);
+    const bodyOf = (x: number, y: number, z: number) => {
+      const w: Vec3 = [x + origin[0], y + origin[1], z + origin[2]];
+      if (Math.abs(Math.hypot(w[0] - moonCenter[0], w[1] - moonCenter[1], w[2] - moonCenter[2]) - RM) < 1) return 'Moon';
+      if (Math.abs(Math.hypot(...w) - RE) < 1) return 'Earth';
+      return 'neither';
+    };
+    for (let i = 0; i < seg.length; i += 6) {
+      const a = bodyOf(seg[i], seg[i + 1], seg[i + 2]), b = bodyOf(seg[i + 3], seg[i + 4], seg[i + 5]);
+      expect(a).not.toBe('neither');
+      expect(b, `edge ${i / 6}`).toBe(a);
+    }
+  });
 });

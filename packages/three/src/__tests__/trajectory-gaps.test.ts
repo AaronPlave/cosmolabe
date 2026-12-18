@@ -409,9 +409,9 @@ describe('trail handoffs between observed and predicted state', () => {
   }
 
   /** Every run is one source: its vertices all predicted or all observed, and each lies on that source's orbit. */
-  function expectRunsOfOneSource(line: TrajectoryLine): boolean[] {
+  function expectRunsOfOneSource(line: TrajectoryLine, runs: readonly DrawnTrail[] = trailRunsOnly(line)): boolean[] {
     const kinds: boolean[] = [];
-    for (const run of trailRunsOnly(line)) {
+    for (const run of runs) {
       const planned = line.plannedAt(run.times[0]);
       for (let i = 0; i < run.count; i++) {
         const t = run.times[i];
@@ -464,6 +464,61 @@ describe('trail handoffs between observed and predicted state', () => {
     expect(changed).toHaveBeenCalled();
     line.update(5400, 1);
     expect(expectRunsOfOneSource(line)).toEqual([true, false, true]);
+    line.dispose();
+  });
+
+  it('puts the vertices at the exact handoff epochs in the observed runs', async () => {
+    const { m, body, push } = observedOverPredicted();
+    push(0, 3000);
+    push(3180, 5400);
+    m.focus(3100);
+    await flush();
+    // A 60 s grid from 0 lands vertices on 3000 and 3180.
+    const line = new TrajectoryLine(body, { trailDuration: 5400, fadeFraction: 0, numKeySamples: 91, subdivisionPixels: 0 });
+    line.update(5400, 1);
+    const { times, count } = line.drawnTrail();
+    const drawn = Array.from(times.subarray(0, count));
+    expect(drawn).toContain(3000);
+    expect(drawn).toContain(3180);
+    // Asked about the outage first, so a cached predicted run cannot claim the epochs that bound it.
+    expect(line.plannedAt(3100)).toBe(true);
+    expect(line.plannedAt(3000)).toBe(false);
+    expect(line.plannedAt(3180)).toBe(false);
+    expect(expectRunsOfOneSource(line)).toEqual([false, true, false]);
+    line.dispose();
+  });
+
+  it('draws an isolated observed sample apart from the prediction on either side', async () => {
+    const { m, body, push } = observedOverPredicted();
+    push(2520, 2520);
+    m.focus(2520);
+    await flush();
+    const line = new TrajectoryLine(body, { trailDuration: 5400, fadeFraction: 0, numKeySamples: 91, subdivisionPixels: 0 });
+    line.update(5400, 1);
+    expect(line.plannedAt(2520)).toBe(false);
+    // The sample is its own run of one vertex, or no line at all; never a vertex of a predicted strip.
+    const kinds = expectRunsOfOneSource(line);
+    expect(kinds.filter((planned) => planned)).toHaveLength(2);
+    for (const run of trailRunsOnly(line)) {
+      if (line.plannedAt(run.times[0])) expect(Array.from(run.times.subarray(0, run.count))).not.toContain(2520);
+    }
+    line.dispose();
+  });
+
+  it('breaks the lead at each handoff too', async () => {
+    const { m, body, push } = observedOverPredicted();
+    push(0, 3000);
+    push(3180, 5400);
+    m.focus(3100);
+    await flush();
+    const line = new TrajectoryLine(body, { trailDuration: 600, leadDuration: 4800, fadeFraction: 0 });
+    line.update(600, 1);
+    const lead = line.drawnPath().filter((run) => !trailRunsOnly(line).includes(run));
+    expect(expectRunsOfOneSource(line, lead)).toEqual([false, true, false]);
+    const segments = line.drawnLead();
+    for (let k = 0; k + 1 < segments.count; k += 2) {
+      expect(line.plannedAt(segments.times[k]), `lead segment from ${segments.times[k]}`).toBe(line.plannedAt(segments.times[k + 1]));
+    }
     line.dispose();
   });
 });

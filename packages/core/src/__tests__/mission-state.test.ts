@@ -664,6 +664,55 @@ describe('fallback sources', () => {
     });
   });
 
+  describe('position reads on dense telemetry', () => {
+    /** Half a day of 1 s telemetry with a gap every hour: 36 012 samples in 12 runs, within the default buffer. */
+    function denseObserved(withFallback: boolean) {
+      const { m, u, sink } = withFallback ? observedOverPredicted() : (() => {
+        const m = new MissionStateManager();
+        const u = scene(m, { trajectory: { type: 'MissionState', source: 'sc1' } });
+        let sink!: MissionStateSink;
+        m.addSource({ id: 'sc1', position: J2000_POS, subscribe: (s) => { sink = s; return () => {}; } });
+        return { m, u, sink: () => sink };
+      })();
+      sink().setConnection('live');
+      for (let h = 0; h < 12; h++) sink().push('position', adapter.supply(positionBatch(h * 3600, h * 3600 + 3000, 1), prov()));
+      return { m, u, sink };
+    }
+
+    it.each([false, true])('reads state without asking for coverage (fallback: %s)', async (withFallback) => {
+      const { m, u } = denseObserved(withFallback);
+      m.focus(24_900);
+      await flush();
+      const availability = vi.spyOn(m, 'availability');
+      const body = u.getBody('SC-1')!;
+      for (let et = 0; et < 43_200; et += 3) body.stateAt(et);
+      expect(availability).not.toHaveBeenCalled();
+      expect(body.stateAt(1800).position[0]).toBeCloseTo(orbit(1800).position[0], 6);
+      if (withFallback) expect(body.stateAt(24_900).position[0]).toBeCloseTo(orbit(24_900).position[0] + 0.5, 2);
+    });
+
+    it('finds runs once per change to the samples, not once per query', () => {
+      const { m, sink } = denseObserved(false);
+      const runs = m.evaluable('sc1', 'position');
+      expect(runs).toHaveLength(12);
+      expect(m.evaluable('sc1', 'position')).toBe(runs);
+      expect(m.availability('sc1', 'position', 23_000).coverage).toEqual([{ start: 21_600, end: 24_600 }]);
+      sink().push('position', adapter.supply(positionBatch(3000, 3600, 1), prov()));
+      const after = m.evaluable('sc1', 'position');
+      expect(after).not.toBe(runs);
+      expect(after).toHaveLength(11);
+      expect(after[0]).toEqual({ start: 0, end: 6600 });
+    });
+
+    it('answers availability across half a day of samples quickly', () => {
+      const { m } = denseObserved(false);
+      const t0 = performance.now();
+      for (let et = 0; et < 43_200; et += 2) m.availability('sc1', 'position', et);
+      // A walk along each run would take seconds here; a search over cached runs takes milliseconds.
+      expect(performance.now() - t0).toBeLessThan(1000);
+    });
+  });
+
   describe('runs that one source answers alone', () => {
     it('reports a prediction\'s run only between the observed runs either side of an outage', async () => {
       const { m, u, sink } = observedOverPredicted();
@@ -674,9 +723,47 @@ describe('fallback sources', () => {
       await flush();
       const coverage = (et: number) => u.stateAvailability('SC-1', et).position.coverage;
       expect(coverage(300)).toEqual([{ start: 0, end: 600 }]);
-      // The prediction holds everything, but answers only the outage.
-      expect(coverage(700)).toEqual([{ start: 600, end: 780 }]);
+      // The prediction holds everything, but answers only the outage, and not
+      // the observed epochs that bound it.
+      const [outage] = coverage(700)!;
+      expect(outage.start).toBeGreaterThan(600);
+      expect(outage.start).toBeCloseTo(600, 9);
+      expect(outage.end).toBeLessThan(780);
+      expect(outage.end).toBeCloseTo(780, 9);
       expect(coverage(900)).toEqual([{ start: 780, end: 1200 }]);
+    });
+
+    it('gives the observed source the exact epochs where it hands off', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      sink().push('position', adapter.supply(positionBatch(780, 1200), prov()));
+      m.focus(700);
+      await flush();
+      const at = (et: number) => u.stateAvailability('SC-1', et).position;
+      for (const et of [600, 780]) {
+        expect(at(et)).toMatchObject({ available: true, sourceId: 'sc1' });
+        // The position read there agrees: observed, not the prediction 0.5 km off.
+        expect(u.getBody('SC-1')!.stateAt(et).position[0]).toBeCloseTo(orbit(et).position[0], 6);
+      }
+      expect(at(700).sourceId).toBe('sc1-predicted');
+    });
+
+    it('splits a prediction around an isolated observed sample, sharing no epoch with it', async () => {
+      const { m, u, sink } = observedOverPredicted();
+      sink().setConnection('live');
+      sink().push('position', adapter.supply(positionBatch(0, 600), prov()));
+      sink().push('position', adapter.supply(positionBatch(900, 900), prov()));
+      m.focus(900);
+      await flush();
+      const at = (et: number) => u.stateAvailability('SC-1', et).position;
+      expect(at(900)).toMatchObject({ available: true, sourceId: 'sc1', coverage: [{ start: 900, end: 900 }] });
+      const [before] = at(800).coverage!, [after] = at(1000).coverage!;
+      expect(at(800).sourceId).toBe('sc1-predicted');
+      expect(before.end).toBeLessThan(900);
+      expect(after.start).toBeGreaterThan(900);
+      expect(before.start).toBeGreaterThan(600);
+      expect(u.getBody('SC-1')!.stateAt(900).position[0]).toBeCloseTo(orbit(900).position[0], 6);
     });
 
     it('splits a prediction\'s run when observed state is backfilled inside it', async () => {
@@ -686,12 +773,14 @@ describe('fallback sources', () => {
       m.focus(1500);
       await flush();
       const coverage = (et: number) => u.stateAvailability('SC-1', et).position.coverage![0];
-      expect(coverage(1000).start).toBe(600);
+      const near = (x: number, edge: number, side: 1 | -1) => { expect(Math.sign(x - edge)).toBe(side); expect(x).toBeCloseTo(edge, 9); };
+      near(coverage(1000).start, 600, 1);
       expect(coverage(1000).end).toBeGreaterThan(1500);
       sink().push('position', adapter.supply(positionBatch(900, 1080), prov()));
-      expect(coverage(700)).toEqual({ start: 600, end: 900 });
+      near(coverage(700).start, 600, 1);
+      near(coverage(700).end, 900, -1);
       expect(u.stateAvailability('SC-1', 1000).position.sourceId).toBe('sc1');
-      expect(coverage(1200).start).toBe(1080);
+      near(coverage(1200).start, 1080, 1);
     });
   });
 });

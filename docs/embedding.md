@@ -258,8 +258,14 @@ order.
 The coverage a fallback reports is only the run it answers alone (its own run
 less the earlier sources' runs), so a trail breaks at every handoff instead of
 joining an observed position to a predicted one, and a backfill of observed data
-splits the predicted run. Trail segments from `planned` state are drawn dimmer
-than observed ones.
+splits the predicted run. The earlier source keeps the epochs at the ends of its
+runs: the fallback's run stops just short of them, so an isolated observed
+sample splits a prediction into two runs that share no epoch with it. Trail
+segments from `planned` state are drawn dimmer than observed ones.
+
+Reading a position asks only which source has state at that epoch, never for
+coverage, and each channel finds its runs once per change to its samples, so
+dense telemetry costs a binary search per read.
 
 `tlePredictionSource({ id, line1, line2, validFrom, validTo, step?, adapter })`
 builds such a prediction from one element set: SGP4 rotated from TEME to J2000,

@@ -441,7 +441,7 @@ const FOOTPRINT_LIFT_FRACTION = 1e-3;
 const FOOTPRINT_LIFT_MAX_KM = 0.5;
 
 /**
- * The ground outline: each perimeter edge whose two ends both hit a surface.
+ * The ground outline: each perimeter edge whose two ends both hit one body's surface.
  * A partial intersection (the FOV over the limb) draws only the part on the
  * ground, and a FOV that misses entirely draws nothing — never a closed shape
  * the geometry does not support.
@@ -456,7 +456,8 @@ export function footprintSegments(perimeter: readonly FovPerimeterSample[], scal
   };
   for (let i = 0; i < n; i++) {
     const a = perimeter[i], b = perimeter[(i + 1) % n];
-    if (n < 2 || !a.hit || !b.hit) continue;
+    // Both ends on the same body: an edge from a moon to the planet behind it crosses empty space.
+    if (n < 2 || !a.hit || !b.hit || a.hit.candidateId !== b.hit.candidateId) continue;
     end(a); end(b);
   }
   return new Float32Array(out);

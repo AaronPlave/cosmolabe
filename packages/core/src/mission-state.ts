@@ -257,6 +257,8 @@ class Channel {
   declared?: CoverageInterval;
   /** Rejected against the bound catalog (frame, centre). */
   error?: string;
+  /** Evaluable runs, computed once per change to the samples or segments (see `evaluableRuns`). */
+  runs?: CoverageInterval[];
   constructor(readonly kind: MissionStateChannel, readonly convention: PositionConvention | AttitudeConvention) {}
 
   abortAll(): void {
@@ -360,7 +362,7 @@ export class MissionStateManager {
     const entry = this.entries.get(id);
     if (!entry) return undefined;
     const channel = (ch?: Channel): ChannelCoverage | undefined => ch && {
-      declared: ch.declared, loaded: [...ch.loaded], evaluable: evaluableRuns(ch), samples: ch.times.length,
+      declared: ch.declared, loaded: [...ch.loaded], evaluable: [...evaluableRuns(ch)], samples: ch.times.length,
       error: ch.error,
     };
     return { id, connection: entry.connection, position: channel(entry.channels.position), attitude: channel(entry.channels.attitude) };
@@ -422,10 +424,16 @@ export class MissionStateManager {
     return ch.times.length ? { start: ch.times[0], end: ch.times[ch.times.length - 1] } : undefined;
   }
 
-  /** The runs of a channel that can be evaluated now (none for an unknown, unbound or failed channel). */
-  evaluable(id: string, kind: MissionStateChannel): CoverageInterval[] {
+  /** The runs of a channel that can be evaluated now (none for an unknown, unbound or failed channel). Cached; do not mutate. */
+  evaluable(id: string, kind: MissionStateChannel): readonly CoverageInterval[] {
     const ch = this.entries.get(id)?.channels[kind];
     return ch && !ch.error ? evaluableRuns(ch) : [];
+  }
+
+  /** Whether `id` can evaluate `kind` at `et`: the cheap check behind `availability`, without its coverage or reasons. */
+  hasState(id: string, kind: MissionStateChannel, et: number): boolean {
+    const ch = this.entries.get(id)?.channels[kind];
+    return !!ch && this.bracket(ch, et) >= 0;
   }
 
   /**
@@ -455,7 +463,7 @@ export class MissionStateManager {
       // Between two samples, the later one's provenance (both share authority and classification).
       const meta = ch.meta[ch.times[i] === et ? i : i + 1];
       return {
-        available: true, sourceId: id, coverage: [runAround(ch, i)],
+        available: true, sourceId: id, coverage: [{ ...runAround(ch, i) }],
         classification: meta.classification, authority: meta.authority, provenance: meta.provenance,
       };
     }
@@ -639,12 +647,13 @@ export class MissionStateManager {
         b++;
       }
     }
-    ch.times = times; ch.values = values; ch.meta = metas;
+    ch.times = times; ch.values = values; ch.meta = metas; ch.runs = undefined;
     ch.loaded = union(ch.loaded, window);
     // An empty answer is the source saying "nothing here": a hard break.
     // Only the intervals this batch may speak for: predicted data can neither
     // reopen nor close what observed data said (an observed empty answer stays a break).
     ch.segments = replace.reduce((segs, r) => (parsed.length ? union(segs, r) : segs.flatMap((x) => subtract([x], r))), ch.segments);
+    ch.runs = undefined;
     if (!planned) ch.observed = union(ch.observed, window);
     if (ch.failure && ch.failure.window.start >= window.start && ch.failure.window.end <= window.end) ch.failure = undefined;
     this.evict(entry, ch);
@@ -671,9 +680,10 @@ export class MissionStateManager {
     }
     const keepFrom = lo > 0 ? ch.times[lo] : -Infinity;
     const keepTo = hi < ch.times.length ? ch.times[hi - 1] : Infinity;
-    ch.times = ch.times.slice(lo, hi); ch.values = ch.values.slice(lo, hi); ch.meta = ch.meta.slice(lo, hi);
+    ch.times = ch.times.slice(lo, hi); ch.values = ch.values.slice(lo, hi); ch.meta = ch.meta.slice(lo, hi); ch.runs = undefined;
     ch.loaded = clip(ch.loaded, { start: keepFrom, end: keepTo });
     ch.segments = clip(ch.segments, { start: keepFrom, end: keepTo });
+    ch.runs = undefined;
     ch.observed = clip(ch.observed, { start: keepFrom, end: keepTo });
   }
 
@@ -872,19 +882,27 @@ function linked(ch: Channel, i: number): boolean {
 
 /** The contiguous evaluable run containing sample `i`. */
 function runAround(ch: Channel, i: number): CoverageInterval {
-  let a = i, b = i;
-  while (linked(ch, a - 1)) a--;
-  while (linked(ch, b)) b++;
-  return { start: ch.times[a], end: ch.times[b] };
+  const runs = evaluableRuns(ch), t = ch.times[i];
+  let lo = 0, hi = runs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (runs[mid].start <= t) lo = mid; else hi = mid - 1;
+  }
+  return runs[lo];
 }
 
+/**
+ * Every evaluable run, in one pass over the samples, cached on the channel
+ * until its samples or segments change. Lookups (availability on every trail
+ * sample) then cost a binary search instead of a walk along the run.
+ */
 function evaluableRuns(ch: Channel): CoverageInterval[] {
+  if (ch.runs) return ch.runs;
   const runs: CoverageInterval[] = [];
-  for (let i = 0; i < ch.times.length;) {
-    const run = runAround(ch, i);
-    runs.push(run);
-    i = floorIndex(ch.times, run.end) + 1;
+  for (let i = 0, first = 0; i < ch.times.length; i++) {
+    if (!linked(ch, i)) { runs.push({ start: ch.times[first], end: ch.times[i] }); first = i + 1; }
   }
+  ch.runs = runs;
   return runs;
 }
 
@@ -893,8 +911,8 @@ function nearestRuns(ch: Channel, et: number): CoverageInterval[] {
   if (ch.error || ch.times.length === 0) return [];
   const i = floorIndex(ch.times, et);
   const out: CoverageInterval[] = [];
-  if (i >= 0) out.push(runAround(ch, i));
-  if (i + 1 < ch.times.length) out.push(runAround(ch, i + 1));
+  if (i >= 0) out.push({ ...runAround(ch, i) });
+  if (i + 1 < ch.times.length) out.push({ ...runAround(ch, i + 1) });
   return out;
 }
 
@@ -916,9 +934,16 @@ export class MissionStateTrajectory implements Trajectory {
   get frame(): string | undefined { return this.manager.trajectoryConvention(this.sourceIds)?.convention.frame; }
   get startTime(): number | undefined { return this.extremum('start'); }
   get endTime(): number | undefined { return this.extremum('end'); }
-  stateAt(et: number): CartesianState { return this.manager.evaluatePosition(this.answering(et).sourceId ?? this.sourceId, et); }
+  /** Cheap: a single-source trajectory evaluates directly; with fallbacks, only which source has state is asked, not its coverage. */
+  stateAt(et: number): CartesianState { return this.manager.evaluatePosition(this.select(et), et); }
   /** The first source with state at `et`, else the primary source's reason it has none. */
   availabilityAt(et: number): StateAvailability { return this.answering(et); }
+
+  private select(et: number): string {
+    if (this.fallback.length === 0) return this.sourceId;
+    for (const id of this.sourceIds) if (this.manager.hasState(id, 'position', et)) return id;
+    return this.sourceId;
+  }
 
   private answering(et: number): StateAvailability {
     const primary = this.manager.availability(this.sourceId, 'position', et);
@@ -930,11 +955,16 @@ export class MissionStateTrajectory implements Trajectory {
     return primary;
   }
 
-  /** The part of a fallback's run around `et` where none of the sources before it has state. */
+  /**
+   * The part of a fallback's run around `et` where none of the sources before
+   * it has state. Their runs are closed, so the epochs at their ends are theirs:
+   * the piece stops one representable epoch short of each, and an isolated
+   * sample of theirs splits the fallback into two pieces that share nothing.
+   */
   private alone(coverage: readonly CoverageInterval[], before: readonly string[], et: number): CoverageInterval[] {
     let pieces = [...coverage];
     for (const id of before) {
-      for (const run of this.manager.evaluable(id, 'position')) pieces = subtract(pieces, run);
+      for (const run of this.manager.evaluable(id, 'position')) pieces = pieces.flatMap((p) => without(p, run));
     }
     const piece = pieces.find((p) => et >= p.start && et <= p.end);
     return [piece ?? { start: et, end: et }];
@@ -946,6 +976,19 @@ export class MissionStateTrajectory implements Trajectory {
     return edge === 'start' ? Math.min(...values) : Math.max(...values);
   }
 }
+
+/** `p` less the closed interval `cut`: what remains excludes `cut`'s ends. */
+function without(p: CoverageInterval, cut: CoverageInterval): CoverageInterval[] {
+  if (cut.end < p.start || cut.start > p.end) return [p];
+  const out: CoverageInterval[] = [];
+  if (p.start < cut.start) out.push({ start: p.start, end: below(cut.start) });
+  if (p.end > cut.end) out.push({ start: above(cut.end), end: p.end });
+  return out.filter((x) => x.end >= x.start);
+}
+
+/** Just below / above `x`: within two representable doubles, never `x` itself. */
+const below = (x: number) => (x === 0 ? -Number.MIN_VALUE : x - Math.abs(x) * Number.EPSILON);
+const above = (x: number) => (x === 0 ? Number.MIN_VALUE : x + Math.abs(x) * Number.EPSILON);
 
 /** A body attitude read from a host mission-state source; throws `StateUnavailableError` outside its data. */
 export class MissionStateRotation implements RotationModel {
