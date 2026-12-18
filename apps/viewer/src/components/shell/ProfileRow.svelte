@@ -14,6 +14,7 @@
    * without turning into a dashboard. On a phone the row stacks its label,
    * value and controls in a header line over a full-width plot.
    */
+  import { STREAMED_SITE_ANALYSIS_UNSUPPORTED } from '../../lib/site-analysis-support';
   import { observeProfileRow, profileSignature, profileControl } from '../../lib/profile-control';
   import type { ConfiguredContinuousProfile, ContinuousProfileConfiguration } from '@cosmolabe/core';
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
@@ -125,14 +126,17 @@
 
   // A site-relative quantity (#217) is measured from the profile's surface
   // site on the scene itself, never through the streamed body-pair sampler.
+  // A streamed scene's Universe holds only the playback slice: no site profile there.
+  const siteStreamed = $derived(!!spec?.site && !!vs.kernelBuffer);
   const siteContext = $derived.by(() => {
     void vs.sceneLoaded;
     const universe = getRenderer()?.getContext().universe;
-    return spec?.site && item.profile.site && universe ? { universe, site: item.profile.site } : undefined;
+    return spec?.site && item.profile.site && universe && !siteStreamed ? { universe, site: item.profile.site } : undefined;
   });
 
   const series = $derived.by(() => {
     if (vs.kernelBuffer && !spec?.site) return streamedSeries;
+    if (siteStreamed) return null;
     // `getRenderer()` is not reactive; the scene flag is what changes with it.
     void vs.sceneLoaded;
     void vs.kernelRevision;
@@ -174,6 +178,7 @@
     // ready; elsewhere the readout comes from the exact samples around it.
     const buffer = vs.kernelBuffer;
     if (buffer && !spec.site) return streamedSeries ? { value: seriesValueAt(streamedSeries, at), approx: true } : null;
+    if (siteStreamed) return null;
     return { value: quantityAt(spec.id, bodies, at, pos, siteContext), approx: false };
   });
   const readout = $derived(readoutAt?.value ?? null);
@@ -330,6 +335,8 @@
       {/if}
       {#if !bodies}
         <span class="plot-note tl-secondary">Choose a From and To body</span>
+      {:else if siteStreamed}
+        <span class="plot-note tl-secondary" title={STREAMED_SITE_ANALYSIS_UNSUPPORTED}>Site elevation is not available for streamed catalogs yet</span>
       {:else if streamedSeries?.failed}
         <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
       {:else if vs.kernelBuffer && !streamedBodies}

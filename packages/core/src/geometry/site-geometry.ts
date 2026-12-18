@@ -13,8 +13,8 @@ import type { Body } from '../Body.js';
 import { bodyFixedToGeodetic, type TerrainDatum } from '../geographic/coordinates.js';
 import { geodesicDistanceKm } from '../geographic/geodesy.js';
 import { bodySurfaceCoordinates, surfacePositionToBodyFixed } from '../surface-coordinates.js';
-import { surfacePointEndpoint, type SurfaceDatum, type SurfacePointEndpoint } from './surface-point.js';
-import { bodyFixedFrameName } from '../frames/FrameRegistry.js';
+import { parseSurfacePointEndpoint, surfacePointEndpoint, type SurfaceDatum, type SurfacePointEndpoint } from './surface-point.js';
+import { BUILTIN_FRAMES, bodyFixedFrameName, normalizeFrameKey } from '../frames/FrameRegistry.js';
 import { surfacePointTargetGeometry, type SurfaceTargetGeometry, type SurfaceTargetResult } from './surface-target.js';
 import type { ScalarValue } from './scalar-search.js';
 
@@ -31,16 +31,30 @@ export type ElevationReference = 'center' | 'upper-limb' | 'lower-limb';
  */
 export type SiteRangeMetric = 'slant-range' | 'ground-track';
 
-/** A site check for an event query parameter: a portable surface-point endpoint. */
+const INERTIAL_FRAMES = new Set(BUILTIN_FRAMES.filter(f => f.kind === 'inertial').flatMap(f => [f.name, ...(f.aliases ?? [])]).map(normalizeFrameKey));
+
+/**
+ * A surface site from an untrusted value (a shared link, a control-API
+ * argument, an event query parameter): the shared surface-point endpoint
+ * contract ({@link parseSurfacePointEndpoint}), plus what a site needs — a
+ * declared frame that is not one of the built-in inertial frames, a nonzero
+ * body-fixed position, and a reference datum whenever a height is given.
+ */
+export function parseSurfaceSite(value: unknown): { ok: true; site: SurfacePointEndpoint } | { ok: false; error: string } {
+  if (value === undefined || value === null) return { ok: false, error: 'Choose a surface site (a pinned Point Probe point or coordinates).' };
+  const parsed = parseSurfacePointEndpoint(value);
+  if (!parsed.ok) return { ok: false, error: `Invalid surface site: ${parsed.error}` };
+  const p = parsed.endpoint.point;
+  if (!p.frame) return { ok: false, error: 'Invalid surface site: it has no declared body-fixed frame.' };
+  if (INERTIAL_FRAMES.has(normalizeFrameKey(p.frame))) return { ok: false, error: `Invalid surface site: ${p.frame} is an inertial frame, not ${p.bodyName}'s body-fixed frame.` };
+  if (Math.hypot(...p.bodyFixedPositionKm) === 0) return { ok: false, error: 'Invalid surface site: it has no body-fixed position.' };
+  return { ok: true, site: parsed.endpoint };
+}
+
+/** Why a value is not a usable surface site, or undefined when it is. See {@link parseSurfaceSite}. */
 export function validateSurfaceSite(value: unknown): string | undefined {
-  const v = value as Partial<SurfacePointEndpoint> | undefined;
-  if (!v || typeof v !== 'object' || v.kind !== 'surface-point' || v.version !== 1 || !v.point) return 'Choose a surface site (a pinned Point Probe point or coordinates).';
-  const p = v.point;
-  if (typeof p.bodyName !== 'string' || !p.bodyName) return 'The surface site has no body.';
-  if (!Array.isArray(p.bodyFixedPositionKm) || p.bodyFixedPositionKm.length !== 3 || !p.bodyFixedPositionKm.every(Number.isFinite) || Math.hypot(...p.bodyFixedPositionKm) === 0)
-    return 'The surface site has no body-fixed position.';
-  if (!Number.isFinite(p.latDeg) || !Number.isFinite(p.lonDeg)) return 'The surface site has no latitude/longitude.';
-  return undefined;
+  const parsed = parseSurfaceSite(value);
+  return parsed.ok ? undefined : parsed.error;
 }
 
 /**

@@ -5,7 +5,7 @@
    * The value is a portable `SurfacePointEndpoint`, stored as JSON.
    */
   import { formatLatitude, formatLongitude } from '@cosmolabe/three';
-  import { bodySurfaceCoordinates, surfacePointEndpoint, surfaceSiteFromCoordinates, validateSurfaceSite, type SurfacePointEndpoint } from '@cosmolabe/core';
+  import { bodySurfaceCoordinates, surfacePointEndpoint, surfaceSiteFromCoordinates, parseSurfaceSite, type SurfacePointEndpoint } from '@cosmolabe/core';
   import { vs } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
 
@@ -14,7 +14,7 @@
 
   const site = $derived.by((): SurfacePointEndpoint | null => {
     if (!value) return null;
-    try { const parsed = JSON.parse(value); return validateSurfaceSite(parsed) ? null : parsed; } catch { return null; }
+    try { const parsed = parseSurfaceSite(JSON.parse(value)); return parsed.ok ? parsed.site : null; } catch { return null; }
   });
   let entering = $state(false);
   let bodyName = $state('');

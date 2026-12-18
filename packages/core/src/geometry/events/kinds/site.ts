@@ -13,11 +13,11 @@
  */
 import type { SurfacePointEndpoint } from '../../surface-point.js';
 import {
-  findCrossings, findExtrema, levelIntervals, sampledRange, surveyScalar,
-  type ScalarFunction, type ScalarSurvey,
+  edgeExtrema, findCrossings, findExtrema, intervalExtreme, isCovered, levelIntervals, sampledRange, settleSurvey, surveyScalar,
+  type LevelInterval, type ScalarFunction, type ScalarSample, type ScalarSurvey,
 } from '../../scalar-search.js';
 import {
-  groundTrackUnsupported, siteElevation, siteRange, siteScalar, targetHeightKm, validateSurfaceSite,
+  groundTrackUnsupported, parseSurfaceSite, siteElevation, siteRange, siteScalar, targetHeightKm, validateSurfaceSite,
   type ElevationReference, type SiteAnalysisHost, type SiteRangeMetric,
 } from '../../site-geometry.js';
 import type { EventKind, EventKindContext, ResolvedEventQuery } from '../registry.js';
@@ -66,8 +66,11 @@ const METRIC_PARAM: EventParamSpec = {
 };
 const NOT_VISIBILITY = 'Geometric only: no terrain/ridge masking, refraction or link budget. Results are sampled at the step and refined to the tolerance; events shorter than about one step can be missed.';
 
+/** The query's site as the shared contract parses it (validation has already accepted it). */
 function siteOf(query: ResolvedEventQuery<{ site?: SurfacePointEndpoint }>): SurfacePointEndpoint {
-  return query.params!.site!;
+  const parsed = parseSurfaceSite(query.params?.site);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.site;
 }
 
 function siteName(site: SurfacePointEndpoint): string {
@@ -85,12 +88,36 @@ async function survey(query: ResolvedEventQuery<{ toleranceS?: number }>, ctx: E
     window: query.window, step: query.step, toleranceS: query.params?.toleranceS ?? 0.01,
     signal: host.signal, onProgress: host.onProgress,
   });
-  for (const gap of result.gaps) {
-    ctx.reportFault?.({ code: 'unavailable', message: `Not searched ${fmtSpan(gap.start, gap.end)}: ${gap.reason}`, window: { start: gap.start, end: gap.end } });
-  }
-  if (result.budgetExhausted) ctx.reportFault?.({ code: 'unavailable', message: 'The search stopped at its evaluation budget; results after that point are missing. Use a larger step or a shorter window.' });
   if (result.aborted) throw new Error('Search cancelled.');
   return result;
+}
+
+/**
+ * Reports what was not searched, after refinement: gaps the survey sampled,
+ * gaps a refinement ran into between samples, and a spent budget. Call after
+ * {@link settleSurvey}, so faults cover everything refinement found.
+ */
+function reportCoverage(ctx: EventKindContext, s: ScalarSurvey): void {
+  for (const gap of s.gaps) {
+    ctx.reportFault?.({ code: 'unavailable', message: `Not searched ${fmtSpan(gap.start, gap.end)}: ${gap.reason}`, window: { start: gap.start, end: gap.end } });
+  }
+  if (s.budgetExhausted) ctx.reportFault?.({ code: 'unavailable', message: 'The search reached its evaluation budget; the stretches it could not resolve are reported as not searched. Use a larger step or a shorter window.' });
+}
+
+/** Level crossings, touches and per-interval extremes, settled against refinement failures. */
+function levelSearch(s: ScalarSurvey, level: number, relation: '>' | '<', valueTolerance: number): {
+  intervals: { window: LevelInterval; extreme: ScalarSample | null }[]; tangencies: { et: number; value: number }[];
+} {
+  const kind = relation === '>' ? 'max' : 'min';
+  // Every interior turning point is refined first: it is the evidence for each window's extreme.
+  const turning = findExtrema(s, kind);
+  const found = findCrossings(s, level, valueTolerance);
+  settleSurvey(s);
+  const covered = <T extends { et: number }>(x: T) => isCovered(s, x.et);
+  const crossings = found.crossings.filter(covered);
+  const refined = [...turning, ...found.turningPoints].filter(covered);
+  const intervals = levelIntervals(s, level, relation, crossings).map(w => ({ window: w, extreme: intervalExtreme(s, w, kind, level, refined) }));
+  return { intervals, tangencies: found.tangencies.filter(covered) };
 }
 
 function validateCommon(query: { params?: { site?: unknown; toleranceS?: number }; step?: number }): EventSearchFault | undefined {
@@ -141,16 +168,14 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
     const host = hostOf(ctx);
     const elevation = siteScalar(host, site, target, g => siteElevation(g, reference));
     const s = await survey(query, ctx, elevation);
-    // A touch within a thousandth of a degree, at a refined turning point, is reported, not dropped.
-    const { crossings, tangencies } = findCrossings(s, 0, 1e-3);
     const above = query.params?.condition !== 'below';
-    const intervals = levelIntervals(s, 0, above ? '>' : '<', crossings);
+    // A turning point that stops within a thousandth of a degree of the horizon without crossing is a touch.
+    const { intervals, tangencies } = levelSearch(s, 0, above ? '>' : '<', 1e-3);
+    reportCoverage(ctx, s);
     const where = siteName(site);
     const what = reference === 'center' ? `${target} center` : `${target} ${reference === 'upper-limb' ? 'upper' : 'lower'} limb`;
     const events: GeometryEvent[] = [];
-    for (const w of intervals) {
-      const extreme = findExtrema({ ...s, segments: s.segments.map(seg => ({ ...seg, samples: seg.samples.filter(x => x.et >= w.start && x.et <= w.end) })) }, above ? 'max' : 'min', true)
-        .reduce<{ et: number; value: number } | null>((best, e) => !best || (above ? e.value > best.value : e.value < best.value) ? e : best, null);
+    for (const { window: w, extreme } of intervals) {
       const metrics: EventMetric[] = [
         { key: 'duration', label: 'Duration', value: w.end - w.start, unit: 's', precision: 0 },
         ...(extreme ? [{ key: above ? 'maxElevation' : 'minElevation', label: above ? 'Max elevation' : 'Min elevation', value: extreme.value, unit: 'deg', precision: 3 }] : []),
@@ -229,7 +254,7 @@ export const siteClosestApproachKind: EventKind<SiteClosestApproachParams> = {
     METRIC_PARAM,
     { kind: 'choice', key: 'scope', label: 'Find', default: 'local', options: [
       { value: 'local', label: 'Every local minimum (each pass)' },
-      { value: 'global', label: 'Absolute minimum only' },
+      { value: 'global', label: 'Absolute extreme only (over searched coverage)' },
     ] },
     { kind: 'choice', key: 'extremum', label: 'Extremum', default: 'minimum', advanced: true, options: [
       { value: 'minimum', label: 'Closest' }, { value: 'maximum', label: 'Farthest' },
@@ -249,16 +274,24 @@ export const siteClosestApproachKind: EventKind<SiteClosestApproachParams> = {
     const farthest = query.params?.extremum === 'maximum';
     const global = query.params?.scope === 'global';
     const s = await survey(query, ctx, siteScalar(host, site, target, g => siteRange(site, g, metric)));
-    let found = findExtrema(s, farthest ? 'max' : 'min', global);
+    const kind = farthest ? 'max' : 'min';
+    let found = findExtrema(s, kind);
+    settleSurvey(s);
+    found = found.filter(e => isCovered(s, e.et));
+    // Stretch ends are taken after settling, so a stretch a refinement split has its new ends examined.
+    if (global) found.push(...edgeExtrema(s, kind));
+    reportCoverage(ctx, s);
     const max = query.params?.maxRangeKm;
     if (max !== undefined) found = found.filter(e => e.value <= max);
     if (global && found.length > 1) found = [found.reduce((a, b) => (farthest ? b.value > a.value : b.value < a.value) ? b : a)];
+    // With gaps, the "absolute" extreme is only the best over what was searched.
+    const partial = global && s.gaps.length > 0;
     const where = siteName(site);
     return found.map(e => ({
       id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant' as const, et: e.et,
       bodies: { observer: site.point.bodyName, target },
-      label: query.label ?? `${target} ${farthest ? 'farthest from' : 'closest to'} ${where}`,
-      ...(e.boundary ? { state: e.boundary === 'window' ? 'interval-boundary' : 'coverage-boundary' } : {}),
+      label: query.label ?? `${target} ${farthest ? 'farthest from' : 'closest to'} ${where}${partial ? ' (best over searched coverage)' : ''}`,
+      ...(e.boundary ? { state: e.boundary === 'window' ? 'interval-boundary' : 'coverage-boundary' } : partial ? { state: 'best-over-coverage' } : {}),
       metrics: rangeMetrics(host, site, target, e.et, metric),
     }));
   },
@@ -292,17 +325,14 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
     const relation = query.params!.relation!, threshold = query.params!.distanceKm!;
     const host = hostOf(ctx);
     const s = await survey(query, ctx, siteScalar(host, site, target, g => siteRange(site, g, metric)));
-    // A touch within a metre of the threshold, at a refined turning point, is an isolated touch.
-    const { crossings, tangencies } = findCrossings(s, threshold, 1e-3);
-    const intervals = levelIntervals(s, threshold, relation, crossings);
+    // A turning point that stops within a metre of the threshold without crossing is an isolated touch.
+    const { intervals, tangencies } = levelSearch(s, threshold, relation, 1e-3);
+    reportCoverage(ctx, s);
     const where = siteName(site);
     const word = relation === '<' ? 'within' : 'beyond';
     const label = query.label ?? `${target} ${word} ${fmtKm(threshold)} of ${where}`;
     const events: GeometryEvent[] = [];
-    for (const w of intervals) {
-      const inside = { ...s, segments: s.segments.map(seg => ({ ...seg, samples: seg.samples.filter(x => x.et >= w.start && x.et <= w.end) })) };
-      const extremes = findExtrema(inside, relation === '<' ? 'min' : 'max', true);
-      const best = extremes.reduce<{ et: number; value: number } | null>((a, e) => !a || (relation === '<' ? e.value < a.value : e.value > a.value) ? e : a, null);
+    for (const { window: w, extreme: best } of intervals) {
       events.push({
         id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'interval', start: w.start, end: w.end,
         bodies: { observer: site.point.bodyName, target }, label,

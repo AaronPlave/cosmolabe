@@ -16,7 +16,7 @@
   import { formatMetric, formatSeconds, formatCoordinates, headlineMetric } from '../lib/event-query';
   import { configuredEventQueries } from '../lib/event-finder.svelte';
   import { showReference } from '../lib/spatial-measurements.svelte';
-  import { validateSurfaceSite, type SurfacePointEndpoint } from '@cosmolabe/core';
+  import { parseSurfaceSite, type SurfacePointEndpoint } from '@cosmolabe/core';
 
   interface Props {
     event: GeometryEvent;
@@ -42,7 +42,8 @@
   const site = $derived.by((): SurfacePointEndpoint | null => {
     if (!event.kind.startsWith('site-')) return null;
     const value = configuredEventQueries().find(q => q.id === event.queryId)?.query.params?.site;
-    return value && !validateSurfaceSite(value) ? value as SurfacePointEndpoint : null;
+    const parsed = parseSurfaceSite(value);
+    return parsed.ok ? parsed.site : null;
   });
   function showSiteSegment(e: Event) {
     e.stopPropagation();

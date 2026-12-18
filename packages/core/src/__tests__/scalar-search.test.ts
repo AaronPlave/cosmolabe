@@ -1,0 +1,142 @@
+/**
+ * Bounded scalar search (#217 phase 2 review): exact sample roots, gaps found
+ * only during refinement, budget exhaustion during refinement, and extremes of
+ * excursions that fall entirely between samples.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  findCrossings, findExtrema, intervalExtreme, isCovered, levelIntervals, settleSurvey, surveyScalar,
+  type ScalarFunction,
+} from '../geometry/scalar-search.js';
+
+const W = (start: number, end: number) => ({ start, end });
+
+async function level(f: ScalarFunction, window: { start: number; end: number }, step: number, lvl = 0, tol = 0.01, maxEvaluations?: number) {
+  const s = await surveyScalar(f, { window, step, toleranceS: tol, maxEvaluations });
+  const found = findCrossings(s, lvl);
+  settleSurvey(s);
+  const crossings = found.crossings.filter(c => isCovered(s, c.et));
+  return { s, crossings, tangencies: found.tangencies, turningPoints: found.turningPoints };
+}
+
+describe('exact sample roots', () => {
+  it('keeps a falling root exactly at a sample (f = 10 − t)', async () => {
+    const { crossings } = await level(t => 10 - t, W(0, 10), 10);
+    expect(crossings).toEqual([{ et: 10, direction: 'falling' }]);
+  });
+
+  it('keeps a rising root exactly at a sample (f = t)', async () => {
+    const { crossings } = await level(t => t, W(0, 10), 10);
+    expect(crossings).toEqual([{ et: 0, direction: 'rising' }]);
+  });
+
+  it('finds an exact interior sample root once, in the right direction', async () => {
+    const rising = await level(t => t - 10, W(0, 20), 10);
+    expect(rising.crossings).toEqual([{ et: 10, direction: 'rising' }]);
+    const falling = await level(t => 10 - t, W(0, 20), 10);
+    expect(falling.crossings).toEqual([{ et: 10, direction: 'falling' }]);
+  });
+
+  it('a window edge exactly at the level is the crossing that opens (or closes) the interval', async () => {
+    const rising = await level(t => t, W(0, 20), 10);
+    expect(levelIntervals(rising.s, 0, '>', rising.crossings)).toEqual([{ start: 0, end: 20, startsAt: 'crossing', endsAt: 'window' }]);
+    expect(levelIntervals(rising.s, 0, '<', rising.crossings)).toEqual([]);
+    const falling = await level(t => 20 - t, W(0, 20), 10);
+    expect(levelIntervals(falling.s, 0, '>', falling.crossings)).toEqual([{ start: 0, end: 20, startsAt: 'window', endsAt: 'crossing' }]);
+  });
+
+  it('treats an exact sampled touch as one tangency, not two crossings', async () => {
+    const above = await level(t => (t - 10) ** 2, W(0, 20), 10);
+    expect(above.crossings).toEqual([]);
+    expect(above.tangencies).toEqual([{ et: 10, value: 0 }]);
+    expect(levelIntervals(above.s, 0, '>', above.crossings)).toHaveLength(1);
+    const below = await level(t => -((t - 10) ** 2), W(0, 20), 10);
+    expect(below.crossings).toEqual([]);
+    expect(below.tangencies).toHaveLength(1);
+    expect(below.tangencies[0].value).toBeCloseTo(0, 12);
+    expect(levelIntervals(below.s, 0, '>', below.crossings)).toEqual([]);
+  });
+
+  it('a turning point that genuinely crosses is two crossings even within the touch tolerance', async () => {
+    // Peaks 1e-4 above the level, below a 1e-3 touch tolerance.
+    const s = await surveyScalar(t => 1e-4 - (t - 5) ** 2 / 25, { window: W(0, 10), step: 5, toleranceS: 1e-6 });
+    const { crossings, tangencies } = findCrossings(s, 0, 1e-3);
+    expect(tangencies).toEqual([]);
+    expect(crossings.map(c => c.direction)).toEqual(['rising', 'falling']);
+    expect(crossings[0].et).toBeCloseTo(5 - 0.05, 4);
+    expect(crossings[1].et).toBeCloseTo(5 + 0.05, 4);
+  });
+});
+
+describe('missing data and budget', () => {
+  // f = t − 5, unavailable strictly between 4 and 6, sampled only at 0 and 10.
+  const holey: ScalarFunction = t => t > 4 && t < 6 ? { unavailable: 'no data' } : t - 5;
+
+  it('never invents a crossing inside data discovered missing during refinement', async () => {
+    const { s, crossings } = await level(holey, W(0, 10), 10);
+    expect(crossings).toEqual([]);
+    expect(s.gaps).toHaveLength(1);
+    expect(s.gaps[0]).toMatchObject({ start: 0, end: 10 });
+    expect(s.gaps[0].reason).toMatch(/no data/);
+    expect(levelIntervals(s, 0, '>', crossings)).toEqual([]);
+  });
+
+  it('splits only the step that holds the hidden gap', async () => {
+    const { s, crossings } = await level(holey, W(-20, 30), 10, 0);
+    // Samples at −20, −10, 0, 10, 20, 30; the crossing lies in the 0–10 step.
+    expect(crossings).toEqual([]);
+    expect(s.gaps).toEqual([expect.objectContaining({ start: 0, end: 10 })]);
+    expect(s.segments.map(g => [g.start, g.end, g.startsAt, g.endsAt])).toEqual([[-20, 0, 'window', 'gap'], [10, 30, 'gap', 'window']]);
+  });
+
+  it('reports a gap found while refining an extremum', async () => {
+    const f: ScalarFunction = t => t > 9 && t < 9.5 ? { unavailable: 'hole' } : (t - 9.2) ** 2;
+    const s = await surveyScalar(f, { window: W(0, 20), step: 5, toleranceS: 1e-3 });
+    const minima = findExtrema(s, 'min');
+    settleSurvey(s);
+    expect(minima.filter(m => isCovered(s, m.et))).toEqual([]);
+    expect(s.gaps.length).toBeGreaterThan(0);
+  });
+
+  it('refined gap edges sampled by the survey stay refined (window and gap edges)', async () => {
+    const f: ScalarFunction = t => t >= 12 && t <= 23 ? { unavailable: 'gap' } : t - 5;
+    const { s, crossings } = await level(f, W(0, 30), 10, 0, 1e-3);
+    expect(crossings).toEqual([{ et: expect.closeTo(5, 2), direction: 'rising' }]);
+    expect(s.gaps).toHaveLength(1);
+    expect(s.gaps[0].start).toBeCloseTo(12, 2);
+    expect(s.gaps[0].end).toBeCloseTo(23, 2);
+    const intervals = levelIntervals(s, 0, '>', crossings);
+    expect(intervals.map(i => [i.startsAt, i.endsAt])).toEqual([['crossing', 'gap'], ['gap', 'window']]);
+  });
+
+  it('turns a refinement the budget stops into a reported gap, not a midpoint guess', async () => {
+    // The survey costs 3 evaluations; the budget leaves one, too few to refine.
+    const { s, crossings } = await level(t => t ** 3 - 27, W(0, 10), 5, 0, 1e-6, 4);
+    expect(s.budgetExhausted).toBe(true);
+    expect(crossings).toEqual([]);
+    expect(s.gaps).toEqual([expect.objectContaining({ start: 0, end: 5 })]);
+  });
+
+  it('a budget spent during the survey leaves the rest of the window as a gap', async () => {
+    const s = await surveyScalar(t => t, { window: W(0, 100), step: 10, maxEvaluations: 4 });
+    expect(s.budgetExhausted).toBe(true);
+    expect(s.segments.at(-1)!.endsAt).toBe('gap');
+    expect(s.gaps.at(-1)).toMatchObject({ start: 30, end: 100 });
+  });
+});
+
+describe('extremes of short windows', () => {
+  it('keeps the refined peak of an excursion that falls entirely between samples', async () => {
+    // A 4 s pass peaking at t = 50 with value 2, samples every 20 s.
+    const f: ScalarFunction = t => 2 - ((t - 50) ** 2) / 2;
+    const s = await surveyScalar(f, { window: W(0, 100), step: 20, toleranceS: 1e-6 });
+    const turning = findExtrema(s, 'max');
+    const found = findCrossings(s, 0);
+    settleSurvey(s);
+    const [w] = levelIntervals(s, 0, '>', found.crossings);
+    expect(w.end - w.start).toBeCloseTo(4, 4);
+    const best = intervalExtreme(s, w, 'max', 0, [...turning, ...found.turningPoints]);
+    expect(best!.value).toBeCloseTo(2, 6);
+    expect(best!.et).toBeCloseTo(50, 3);
+  });
+});

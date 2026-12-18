@@ -16,6 +16,7 @@
   import SurfaceScienceReadings from './SurfaceScienceReadings.svelte';
   import { measureFromHere, showReference } from '../lib/spatial-measurements.svelte';
   import { profileControl } from '../lib/profile-control';
+  import { siteAnalysisUnsupported, siteProfileId, siteProfileLabel } from '../lib/site-analysis-support';
   import { TrendingUp } from 'lucide-svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
 
@@ -80,12 +81,12 @@
 
   /** Adds the point → target elevation profile to the analysis timeline (#217). */
   let profileError = $state<string | null>(null);
+  const siteStreamed = $derived(siteAnalysisUnsupported());
   function plotElevation() {
     if (!point || !targetName) return;
     const site = surfacePointEndpoint(point, `${point.bodyName} probe point`);
-    const id = `site-elevation-${targetName}-${point.latDeg.toFixed(4)}-${point.lonDeg.toFixed(4)}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
     try {
-      profileControl.upsertProfile({ id, label: `${targetName} elevation`, enabled: true, visible: true,
+      profileControl.upsertProfile({ id: siteProfileId(site, targetName), label: siteProfileLabel(site, targetName), enabled: true, visible: true,
         profile: { quantity: 'site-elevation', bodies: { observer: point.bodyName, target: targetName }, site } });
       profileError = null;
     } catch (e) { profileError = e instanceof Error ? e.message : String(e); }
@@ -195,7 +196,7 @@
           <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={showTargetDirection} title="Adds a saved direction measurement from this point to the target and opens Measure, where it can be removed. Not a visibility test.">
             <MoveUpRight size={13} /> Save direction to {target.targetName}
           </Button>
-          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={plotElevation} data-testid="probe-plot-elevation" title="Add this point's geometric center elevation of the target versus time to the analysis timeline">
+          <Button variant="secondary" size="sm" class="ui-control w-full mt-1.5" onclick={plotElevation} data-testid="probe-plot-elevation" disabled={!!siteStreamed} title={siteStreamed ?? "Add this point's geometric center elevation of the target versus time to the analysis timeline"}>
             <TrendingUp size={13} /> Plot elevation on timeline
           </Button>
           {#if profileError}<p class="ui-meta mt-0.5" role="alert">{profileError}</p>{/if}

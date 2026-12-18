@@ -171,6 +171,28 @@ describe('surface-site closest approach and range windows', () => {
     expect(result.faults![0].window!.end / T).toBeCloseTo(2, 3);
   });
 
+  it('never bridges a gap shorter than the step that refinement runs into', async () => {
+    // 20 s without coverage just after the first pass's peak (T/4 = 1800 s), between the 1800 and 1920 s samples.
+    const u = orbiting(et => !(et > 1810 && et < 1830));
+    const s = surfaceSiteFromCoordinates(u.getBody('Rock')!, 0, 90, 0)!;
+    const range = await search(u, { kind: 'site-range', bodies: { target: 'Craft' }, window: { start: 0, end: 2 * T }, step: 120, params: { site: s, relation: '<', distanceKm: 1500 } });
+    expect(range.ok).toBe(true);
+    if (!range.ok) return;
+    const windows = range.events as IntervalEvent[];
+    // The first pass is split at the unresolved step, not reported as one window through it.
+    expect(windows[0].state).toBe('ends-at-gap');
+    expect(windows[0].end).toBe(1800);
+    expect(windows[1].state).toBe('starts-at-gap');
+    expect(windows[1].start).toBe(1920);
+    expect(windows).toHaveLength(3);
+    expect(range.faults).toEqual([expect.objectContaining({ code: 'unavailable', window: { start: 1800, end: 1920 } })]);
+    expect(range.faults![0].message).toMatch(/No SPK coverage.*refining/);
+
+    const best = await search(u, { kind: 'site-closest-approach', bodies: { target: 'Craft' }, window: { start: 0, end: 2 * T }, step: 120, params: { site: s, scope: 'global' } });
+    expect(best.ok && best.events).toEqual([expect.objectContaining({ state: 'best-over-coverage', label: expect.stringContaining('best over searched coverage') })]);
+    expect(best.ok && (best.events[0] as InstantEvent).et / T).toBeCloseTo(1.25, 5);
+  });
+
   it('rejects a missing site and an unsupported ground-track shape, and stops when cancelled', async () => {
     const u = orbiting();
     expect(await search(u, { kind: 'site-range', bodies: { target: 'Craft' }, window: { start: 0, end: T }, params: { relation: '<', distanceKm: 10 } }))

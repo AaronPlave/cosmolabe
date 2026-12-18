@@ -4,7 +4,8 @@ import { configuredItem, configuredProfiles, createConfiguredProfile, updateConf
 import { getSceneUniverse, sceneId, etToUtcString, vs } from './viewer-state.svelte';
 import { setTimelineDepth } from './shell.svelte';
 import { PROFILE_QUANTITIES, profileQuantity, quantityAt, sampleProfile } from './profile-sampling';
-import { validateSurfaceSite } from '@cosmolabe/core';
+import { parseSurfaceSite } from '@cosmolabe/core';
+import { siteAnalysisUnsupported } from './site-analysis-support';
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -51,7 +52,8 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   // Probe only the intersection: clipping is intentional, not missing ephemeris.
   const window = { start: Math.max(timeline.window.start, item.profile.window?.start ?? -Infinity), end: Math.min(timeline.window.end, item.profile.window?.end ?? Infinity) };
   const intersects = window.end > window.start;
-  const site = spec?.site && item.profile.site ? { universe, site: item.profile.site } : undefined;
+  const siteStreamed = !!spec?.site && siteAnalysisUnsupported();
+  const site = spec?.site && item.profile.site && !siteStreamed ? { universe, site: item.profile.site } : undefined;
   const values = supported && intersects && (!vs.kernelBuffer || site) ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
     (body, et) => universe.absolutePositionOf(body, et), item.profile.window, site).values : [];
   const valid = values.filter(v => v !== null).length;
@@ -64,15 +66,16 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   }
   const notes = [...limitations];
   if (!supported) notes.push('Unsupported quantity or missing/distinct scene participants.');
+  if (siteStreamed) notes.push(siteStreamed);
   if (!intersects) notes.push('Profile window does not overlap the visible timeline window; no position coverage was assessed.');
-  if (vs.kernelBuffer && !site) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
+  if (vs.kernelBuffer && !spec?.site) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
   if (site) notes.push('Site elevation: geometric target-center elevation above the site\'s reference tangent plane (Point Probe convention), not visibility.');
   if ((!vs.kernelBuffer || site) && intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
   if (timeline.missing) notes.push(`${timeline.missing} native timeline samples are missing; the trace contains gaps.`);
   if (values.length > valid) notes.push(`${values.length - valid} of ${values.length} bounded display probes are missing; probes do not certify continuous coverage.`);
   if (!timeline.present) notes.push('No current native timeline row observation; configured state alone does not prove timeline presence.');
   return { scene, definition: def, resolved, timeline,
-    status: !supported || intersects && !valid && !timeline.traceVisible ? 'unavailable' : !intersects || values.length > valid || timeline.missing > 0 || item.enabled && (!timeline.present || item.visible && !timeline.traceVisible) ? 'partial' : 'available', limitations: notes };
+    status: !supported || siteStreamed || intersects && !valid && !timeline.traceVisible ? 'unavailable' : !intersects || values.length > valid || timeline.missing > 0 || item.enabled && (!timeline.present || item.visible && !timeline.traceVisible) ? 'partial' : 'available', limitations: notes };
 }
 const MAX_DATA_SAMPLES = 32;
 /** Read the existing sampler, independent of row pixel density or visibility. */
@@ -111,6 +114,7 @@ function readProfileData(id: string, request: ScriptProfileSampleRequest, point:
     return result;
   }
   const site = spec.site && item.profile.site ? { universe: u, site: item.profile.site } : undefined;
+  if (spec.site && siteAnalysisUnsupported()) { result.limitations.push(siteAnalysisUnsupported()!); return result; }
   if (spec.site && !site) { result.limitations.push('A site-relative profile needs a surface site.'); return result; }
   if (vs.kernelBuffer && !site) {
     result.limitations.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
@@ -151,7 +155,11 @@ export const profileControl: Pick<Required<ViewerControl>, 'getProfileOptions' |
     if (label !== undefined && (typeof label !== 'string' || label.length > 160)) throw new Error('Invalid profile label');
     if (enabled !== undefined && typeof enabled !== 'boolean' || visible !== undefined && typeof visible !== 'boolean') throw new Error('Invalid profile flags');
     if (!record(profile) || !profileQuantity(profile.quantity) || Object.keys(profile).some(k => !['quantity','bodies','window','site'].includes(k))) throw new Error('Unsupported profile quantity or parameters; see getProfileOptions');
-    if (profile.site !== undefined && validateSurfaceSite(profile.site)) throw new Error(`Invalid surface site: ${validateSurfaceSite(profile.site)}`);
+    if (profile.site !== undefined) {
+      const parsed = parseSurfaceSite(profile.site);
+      if (!parsed.ok) throw new Error(parsed.error);
+      profile.site = parsed.site;
+    }
     if (profileQuantity(profile.quantity)!.site && profile.site === undefined) throw new Error('A site-relative profile needs a surface site');
     if (profile.window !== undefined && (!record(profile.window) || Object.keys(profile.window).some(k => !['start','end'].includes(k)) || !Number.isFinite(profile.window.start) || !Number.isFinite(profile.window.end) || profile.window.end <= profile.window.start)) throw new Error('Invalid profile time window');
     if (profile.bodies !== undefined && (!record(profile.bodies) || Object.entries(profile.bodies).some(([k,v]) => !['observer','target','illuminator'].includes(k) || typeof v !== 'string' || !getSceneUniverse()!.getBody(v)))) throw new Error('Missing scene participant');

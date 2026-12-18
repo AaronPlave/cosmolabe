@@ -52,6 +52,7 @@ import {
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
 import { withCallProgress } from './event-search-progress';
+import { siteAnalysisUnsupported } from './site-analysis-support';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
 import { chunkedProvider } from './streamed-analysis';
 import {
@@ -342,7 +343,8 @@ export function currentSearchUnavailable(): EventSearchFault | null {
 function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, coverage: CoverageAssessment | null, abcorr = searchAbcorr(kind)): EventSearchFault | null {
   if (kind.engine === 'site-analysis') {
     if (!getUniverse()) return { code: 'unavailable', message: 'Load a catalog first.' };
-    return null;
+    const streamed = siteAnalysisUnsupported();
+    return streamed ? { code: 'unavailable', message: streamed } : null;
   }
   if (kind.engine === 'trajectory-analysis') {
     if (!getUniverse()) return { code:'unavailable',message:'Load a catalog with trajectory states first.' };
