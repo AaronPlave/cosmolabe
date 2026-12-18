@@ -154,7 +154,7 @@
     // intersects the ellipsoid along the camera's radial direction.
     const radialLatDeg = Math.asin(Math.max(-1, Math.min(1, bf.y / len))) * (180 / Math.PI);
     const terrainAltitude = terrainPosition?.heightKm != null
-      ? cameraTerrain.altitude(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }) : null;
+      ? cameraTerrain.altitude(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera') : null;
     const referenceAltitude = distance - bm.surfaceRadiusAtLat(radialLatDeg);
     const sampled = terrainAltitude != null;
     return {
@@ -209,7 +209,9 @@
 
     let aboveTerrain: number | null = null;
     if (parentBm.hasTerrain && rr > 1e-10 && terrainPosition?.heightKm != null) {
-      aboveTerrain = parentTerrain.altitude(parentBm, { ...terrainPosition, heightKm: terrainPosition.heightKm });
+      // Keyed by the selected body: two bodies over the same parent never
+      // share a held or in-flight reading.
+      aboveTerrain = parentTerrain.altitude(parentBm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, bm);
     }
     return { aboveTerrain, aboveRef, parentBmName };
   });

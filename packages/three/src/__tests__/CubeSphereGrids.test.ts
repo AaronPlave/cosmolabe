@@ -70,6 +70,34 @@ describe('cube-sphere CPU grid source', () => {
     source.dispose();
   });
 
+  it('resumes an abandoned query\'s tile mesh preparation instead of restarting it', async () => {
+    const data = manifest(), width = 65;
+    data.grid.width = width; data.grid.height = width;
+    data.geometry = { kind: 'radial-lattice', referenceRadiusKm: R };
+    const fresh = async () => {
+      const source = new CubeSphereGridSource(data, async () => new Float32Array(width * width).fill(100).buffer, { residentLevel: 0 });
+      await source.ready;
+      return source;
+    };
+    const run = (steps: Generator<void, unknown>, limit = Infinity) => {
+      let chunks = 0, step = steps.next();
+      while (!step.done && chunks < limit) { chunks++; step = steps.next(); }
+      return { chunks, done: step.done, value: step.value };
+    };
+    const whole = run((await fresh()).sampleResidentSteps(-90, 0));
+    expect(whole.chunks).toBeGreaterThan(40);
+    const source = await fresh();
+    const first = source.sampleResidentSteps(-90, 0);
+    const partial = Math.floor(whole.chunks / 2);
+    expect(run(first, partial).done).toBe(false);
+    // A terrain revision elsewhere abandons the query part way through.
+    first.return(null);
+    const resumed = run(source.sampleResidentSteps(-90, 0));
+    expect(resumed.value).toMatchObject({ tileId: 'nz/0/0/0' });
+    expect(resumed.chunks).toBeLessThanOrEqual(whole.chunks - partial + 2);
+    source.dispose();
+  });
+
   it('loads the tile chain a query asks for, independently of any renderer', async () => {
     const { source, fetched } = fixtureSource();
     await source.ready;

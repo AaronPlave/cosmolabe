@@ -412,6 +412,11 @@ function* cubeTileMeshSteps(tile: CubeHeightTile, radiusKm: number): Generator<v
 export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
   readonly metadata: PhysicalSurfaceMetadata;
   private readonly meshes = new Map<string, { tile: CubeHeightTile; surface: CpuMeshSurface }>();
+  /** Cooperative mesh preparation in progress. A query that is abandoned
+   * (a terrain revision elsewhere, a moved readout) leaves its partly built
+   * mesh here, so the next query for the same tile resumes instead of
+   * restarting; continuous grid arrivals then cannot starve cold readouts. */
+  private readonly preparing = new Map<string, { tile: CubeHeightTile; steps: Generator<void, CpuMeshSurface> }>();
   private readonly radiusKm: number;
 
   constructor(
@@ -425,7 +430,7 @@ export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
   }
 
   /** Forget a derived mesh when its grid changes or leaves. */
-  invalidate(id: string): void { this.meshes.delete(id); }
+  invalidate(id: string): void { this.meshes.delete(id); this.preparing.delete(id); }
 
   sampleElevation(latDeg: number, lonDeg: number, requestCoverage = true): TerrainSample | null {
     if (!this.source.manifest.geometry) return this.source.sampler.sample(latDeg, lonDeg);
@@ -748,16 +753,32 @@ export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
   }
 
   private *meshSteps(id: string, tile: CubeHeightTile): Generator<void, CpuMeshSurface> {
-    let entry = this.meshes.get(id);
-    if (!entry || entry.tile !== tile) {
+    const entry = this.meshes.get(id);
+    if (entry && entry.tile === tile) return entry.surface;
+    let prepared = this.preparing.get(id);
+    if (!prepared || prepared.tile !== tile) {
       // The grid's uncertainty is a sampled representation error, neither a
       // validated mesh bound nor source uncertainty, so both stay unknown here.
-      const mesh = yield* cubeTileMeshSteps(tile, this.radiusKm);
-      const surface = yield* CpuMeshSurface.createSteps({ ...this.metadata, source: tile.source ?? this.metadata.source },
-        mesh, { meshDeviationBoundKm: null }, 8 * 1024 * 1024, true);
-      entry = { tile, surface };
-      this.meshes.set(id, entry);
+      const build = function* (this: CubeGridSurface): Generator<void, CpuMeshSurface> {
+        const mesh = yield* cubeTileMeshSteps(tile, this.radiusKm);
+        return yield* CpuMeshSurface.createSteps({ ...this.metadata, source: tile.source ?? this.metadata.source },
+          mesh, { meshDeviationBoundKm: null }, 8 * 1024 * 1024, true);
+      }.call(this);
+      prepared = { tile, steps: build };
+      this.preparing.set(id, prepared);
     }
-    return entry.surface;
+    // Drive the shared preparation without delegating to it: closing this
+    // query's generator must not close the preparation another query resumes.
+    for (;;) {
+      let step: IteratorResult<void, CpuMeshSurface>;
+      try { step = prepared.steps.next(); }
+      catch (error) { if (this.preparing.get(id) === prepared) this.preparing.delete(id); throw error; }
+      if (step.done) {
+        if (this.preparing.get(id) === prepared) this.preparing.delete(id);
+        this.meshes.set(id, { tile, surface: step.value });
+        return step.value;
+      }
+      yield;
+    }
   }
 }
