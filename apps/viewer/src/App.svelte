@@ -9,6 +9,7 @@
   import GeographicLabels from './components/GeographicLabels.svelte';
   import ObservationCallout from './components/ObservationCallout.svelte';
   import GeographicEditOverlay from './components/GeographicEditOverlay.svelte';
+  import ObservationRegionOverlay from './components/ObservationRegionOverlay.svelte';
   import DrawToolbar from './components/DrawToolbar.svelte';
   import {
     edits, finishDraft, removeLastVertex, cancelDrawing, deleteSelectedVertex, undo, redo, editingFeature, undoDelete,
@@ -752,6 +753,7 @@
     <GeographicCallout />
     <ObservationCallout />
     <GeographicEditOverlay />
+    <ObservationRegionOverlay />
     <DrawToolbar />
 
     <!-- Instruments overlay the scene; none of them places itself, and any of

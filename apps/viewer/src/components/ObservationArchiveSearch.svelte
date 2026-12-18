@@ -13,20 +13,30 @@
   import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveObservationSource, https, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
   import { loadedObservations, observationControl, observationLocationLabel, observationUtc, parseObservationUtc } from '../lib/observation-control.svelte';
   import { observationProjectionControl } from '../lib/observation-projection-control';
-  import { surfaceSearchRegion, type ViewPoint } from '../lib/observation-search-region';
-  import { flyToBody, getRenderer, inspectObservationPhoto, setTime, vs } from '../lib/viewer-state.svelte';
+  import { cornerRegion, pointRegion, surfaceLonLat, surfaceSearchRegion, validRegion, type SurfaceLonLat } from '../lib/observation-search-region';
+  import { observationRegion, type RegionOverlay } from '../lib/observation-region-overlay.svelte';
+  import { edits, setDrawTool } from '../lib/geographic-editing.svelte';
+  import { cancelMeasurementPick } from '../lib/spatial-measurements.svelte';
+  import { flyToBody, getRenderer, inspectObservationPhoto, setProbeActive, setTime, vs } from '../lib/viewer-state.svelte';
 
   let { active, providers }: { active: boolean; providers: readonly ObservationArchiveProvider[] } = $props();
   let target = $state('');
   let archive = $state('');
   let detector = $state('');
+  /** The target option that searches every archive target (providers with `supportsAllTargets`). */
+  const ALL_TARGETS = '*';
   const targets = $derived([...new Set(providers.flatMap(p => p.targets))]);
-  const selectedTarget = $derived(target || targets.find(name => name === vs.trackedBodyName) ||
-    providers[0]?.defaults.target || targets[0] || '');
-  const compatible = $derived(providers.filter(p => p.targets.includes(selectedTarget)));
+  const allTargetsAvailable = $derived(providers.some(p => p.supportsAllTargets));
+  const selectedTarget = $derived(target === ALL_TARGETS && !allTargetsAvailable ? targets[0] ?? ''
+    : target || targets.find(name => name === vs.trackedBodyName) || providers[0]?.defaults.target || targets[0] || '');
+  const allTargets = $derived(selectedTarget === ALL_TARGETS);
+  const compatible = $derived(providers.filter(p => allTargets ? p.supportsAllTargets : p.targets.includes(selectedTarget)));
   const provider = $derived(compatible.find(p => p.id === archive) ?? compatible[0]);
   let time = $state('');
-  const timeMode = $derived(time || (provider?.supportsReplay && (provider.defaultReplayOnly?.(selectedTarget) ?? true) ? 'replay' : 'all'));
+  // Searching every target is bounded by time: near the clock unless a UTC range is chosen.
+  const timeMode = $derived(allTargets ? time === 'custom' ? 'custom' : 'near'
+    : time || (provider?.supportsReplay && (provider.defaultReplayOnly?.(selectedTarget) ?? true) ? 'replay' : 'all'));
+  const regionAvailable = $derived(!allTargets && !!(provider?.supportsRegionBounds || provider?.needsRegion));
   let start = $state('');
   let end = $state('');
   let product = $state('');
@@ -52,7 +62,11 @@
   let pending: AbortController | null = null;
   let stopPicking: (() => void) | undefined;
   let picking = $state(false);
-  let firstCorner = $state<ViewPoint>();
+  /** Body-fixed picks: the committed region's, and the corner placed while picking. */
+  let regionPicks = $state<SurfaceLonLat[]>([]);
+  let pickDraft = $state<SurfaceLonLat[]>([]);
+  let pickHover = $state<SurfaceLonLat | null>(null);
+  let pickMessage = $state('');
   const sceneRows = $derived(new Map(loadedObservations().filter(row => row.record.runtimeSource)
     .map(row => [row.record.runtimeSource, row.record])));
   const selectedRow = $derived(provider && selected ? sceneRows.get(archiveObservationSource(provider, selected)) : undefined);
@@ -91,8 +105,38 @@
   }
 
   const boundRenderer = untrack(getRenderer);
-  onDestroy(() => { cancel(); if (getRenderer() === boundRenderer) preview(null); });
+  onDestroy(() => { cancel(); observationRegion.overlay = null; if (getRenderer() === boundRenderer) preview(null); });
   $effect(() => { if (!active) { cancel(); preview(null); } });
+
+  /** The search region on its target while Discover is open: the one being edited, else the one searched. */
+  const regionOverlay = $derived.by((): RegionOverlay | null => {
+    if (!active || !provider) return null;
+    if (!editingSearch) {
+      return query?.region && !query.allTargets ? { body: query.target, region: query.region,
+        points: query.region === pickedRegion ? regionPicks : [], preview: null, hover: null } : null;
+    }
+    if (!regionAvailable) return null;
+    const draft = picking && regionMode === 'draw' && pickDraft[0] && pickHover ? cornerRegion(pickDraft[0], pickHover) : null;
+    const region = regionMode === 'point' || regionMode === 'draw' ? pickedRegion ?? null
+      : regionMode === 'bounds' ? enteredRegion() : null;
+    if (!region && !picking) return null;
+    return { body: selectedTarget, region, preview: draft, hover: picking ? pickHover : null,
+      points: picking ? pickDraft : regionMode === 'point' || regionMode === 'draw' ? regionPicks : [] };
+  });
+  $effect(() => { observationRegion.overlay = regionOverlay; });
+
+  function enteredRegion() {
+    const bounds = { west, east, south, north };
+    return validRegion(bounds) ? bounds : null;
+  }
+
+  /** Forget the spatial filter's picks: on a target, region mode or scene change. */
+  function clearRegionPicks() {
+    stopPicking?.();
+    pickedRegion = undefined;
+    regionPicks = [];
+    pickMessage = '';
+  }
 
   $effect(() => {
     const defaults = provider?.defaults;
@@ -104,7 +148,7 @@
       time = start || end ? 'custom' : '';
       ({ west, east, south, north } = defaults.region ?? {});
       regionMode = defaults.region ? 'bounds' : provider?.needsRegion ? 'view' : 'anywhere';
-      pickedRegion = undefined;
+      clearRegionPicks();
       reset();
     });
   });
@@ -151,11 +195,14 @@
     const renderer = getRenderer();
     if (!renderer || !p) return;
     let region: ObservationArchiveQuery['region'];
-    if (regionMode === 'view') region = surfaceSearchRegion(renderer, selectedTarget);
+    if (!regionAvailable) region = undefined;
+    else if (regionMode === 'view') region = surfaceSearchRegion(renderer, selectedTarget);
     else if (regionMode === 'point' || regionMode === 'draw') region = pickedRegion;
     else if (regionMode === 'bounds') region = { west: west ?? NaN, east: east ?? NaN, south: south ?? NaN, north: north ?? NaN };
-    if (regionMode !== 'anywhere' && !region) {
-      error = 'Put the selected target in view or pick a point on its surface.';
+    if (regionAvailable && regionMode !== 'anywhere' && !region) {
+      error = regionMode === 'view' ? `Put ${selectedTarget} in view to search the visible surface.`
+        : regionMode === 'bounds' ? 'Enter valid longitude and latitude bounds.'
+          : `Pick ${regionMode === 'draw' ? 'two corners' : 'a point'} on ${selectedTarget} first.`;
       return;
     }
     const format = (et: number) => observationUtc(et).replace(' ', 'T').replace(/ UTC$/, '');
@@ -176,38 +223,62 @@
     const replayOnly = timeMode === 'replay' && p.supportsReplay;
     target = selectedTarget;
     previous = [];
-    search(p, { target: selectedTarget, start: timeMode === 'custom' || timeMode === 'near' ? from || undefined : undefined,
+    search(p, { target: allTargets ? '' : selectedTarget, ...(allTargets ? { allTargets: true } : {}), start: timeMode === 'custom' || timeMode === 'near' ? from || undefined : undefined,
       end: timeMode === 'custom' || timeMode === 'near' ? to || undefined : undefined,
       detector: detector || undefined, product: product.trim() || undefined, offset: 0,
-      region, spatialMatch: p.supportsContainment ? spatialMatch : undefined,
-      sort: p.supportsResolutionSort ? sort : undefined, maxResolutionM: p.supportsResolutionFilter ? maxResolutionM : undefined,
+      region, spatialMatch: p.supportsContainment && region ? spatialMatch : undefined,
+      sort: p.supportsResolutionSort && !allTargets ? sort : undefined,
+      maxResolutionM: p.supportsResolutionFilter && !allTargets ? maxResolutionM : undefined,
       illumination: p.illuminationFilters?.length ? $state.snapshot(illumination) : undefined, replayOnly });
   }
 
+  /**
+   * Pick the spatial filter on the target's surface with the scene's surface
+   * pointer tool: clicks pick (drags still move the camera), and the picks are
+   * body-fixed, so they stay put as the camera or clock moves. A click off the
+   * target keeps picking. Esc drops a placed first corner, then stops picking.
+   */
   function pickRegion() {
     const renderer = getRenderer();
     if (!renderer) return;
     stopPicking?.();
-    const canvas = renderer.renderer.domElement;
-    firstCorner = undefined;
-    const pick = (event: MouseEvent) => {
+    if (edits.tool) setDrawTool(null);
+    setProbeActive(false);
+    cancelMeasurementPick();
+    const body = selectedTarget;
+    const mode = regionMode;
+    pickDraft = []; pickHover = null; pickMessage = '';
+    renderer.setSurfacePointerTool({
+      pick(x, y) {
+        const at = surfaceLonLat(renderer, body, x, y);
+        if (!at) { pickMessage = `Missed ${body}. Click on its surface.`; return; }
+        pickMessage = '';
+        if (mode === 'draw' && !pickDraft.length) { pickDraft = [at]; return; }
+        const points = [...pickDraft, at];
+        pickedRegion = mode === 'draw' ? cornerRegion(points[0]!, at) : pointRegion(at);
+        regionPicks = points;
+        error = '';
+        stopPicking?.();
+      },
+      preview(x, y) {
+        pickHover = surfaceLonLat(renderer, body, x, y);
+        renderer.setHoveredBody(null);
+      },
+    });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
       event.preventDefault(); event.stopImmediatePropagation();
-      const rect = canvas.getBoundingClientRect();
-      const point = { x: 2 * (event.clientX - rect.left) / rect.width - 1,
-        y: 1 - 2 * (event.clientY - rect.top) / rect.height };
-      if (regionMode === 'draw' && !firstCorner) { firstCorner = point; return; }
-      pickedRegion = surfaceSearchRegion(renderer, selectedTarget, firstCorner ? [firstCorner, point] : [point]);
-      error = pickedRegion ? '' : 'Pick a point on the selected target.';
-      stopPicking?.();
+      pickMessage = '';
+      if (pickDraft.length) pickDraft = [];
+      else stopPicking?.();
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') stopPicking?.(); };
-    canvas.addEventListener('click', pick, true);
     window.addEventListener('keydown', escape, true);
     picking = true;
     stopPicking = () => {
-      canvas.removeEventListener('click', pick, true);
       window.removeEventListener('keydown', escape, true);
+      if (getRenderer() === renderer && !edits.tool) renderer.setSurfacePointerTool(null);
       picking = false;
+      pickDraft = []; pickHover = null;
       stopPicking = undefined;
     };
   }
@@ -271,6 +342,12 @@
     displayRevision++;
   }
 
+  function regionLabel(r: NonNullable<ObservationArchiveQuery['region']>) {
+    const deg = (v: number) => `${Number(v.toFixed(2))}°`;
+    const lon = r.west === 0 && r.east === 360 ? 'all longitudes' : `${deg(r.west)}–${deg(r.east)}E`;
+    return `${lon}, ${deg(r.south)} to ${deg(r.north)}`;
+  }
+
   function photoFor(record: ArchiveObservation) {
     const photo = provider?.photo;
     return photo?.matches(record.id) ? photo : undefined;
@@ -312,7 +389,8 @@
 {#if provider && editingSearch}
   <form bind:this={searchForm} aria-label="Archive observation search" class="grid grid-cols-2 gap-1" onsubmit={event => { event.preventDefault(); submit(); }}>
     <label class="ui-helper text-text-secondary">Target
-      <select class="field" aria-label="Target" value={selectedTarget} onchange={e => { target = e.currentTarget.value; detector = ''; pickedRegion = undefined; reset(); }}>
+      <select class="field" aria-label="Target" value={selectedTarget} onchange={e => { target = e.currentTarget.value; detector = ''; clearRegionPicks(); reset(); }}>
+        {#if allTargetsAvailable}<option value={ALL_TARGETS}>All targets</option>{/if}
         {#each targets as name (name)}<option value={name}>{name}</option>{/each}
       </select>
     </label>
@@ -326,15 +404,15 @@
     {/if}
     <label class="ui-helper text-text-secondary">Time
       <select class="field" aria-label="Archive time" value={timeMode} onchange={e => time = e.currentTarget.value}>
-        {#if provider.supportsReplay}<option value="replay">Replay coverage</option>{/if}
-        <option value="all">Entire archive</option>
+        {#if provider.supportsReplay && !allTargets}<option value="replay">Replay coverage</option>{/if}
+        {#if !allTargets}<option value="all">Entire archive</option>{/if}
         <option value="near">Within 12 hours of the clock</option>
         <option value="custom">Custom UTC range</option>
       </select>
     </label>
-    {#if provider.supportsRegionBounds || provider.needsRegion}
+    {#if regionAvailable}
       <label class="ui-helper text-text-secondary">Region
-        <select class="field" aria-label="Region" bind:value={regionMode} onchange={() => { stopPicking?.(); pickedRegion = undefined; }}>
+        <select class="field" aria-label="Region" bind:value={regionMode} onchange={clearRegionPicks}>
           <option value="anywhere" disabled={provider.needsRegion}>Anywhere</option>
           <option value="view">Current view</option><option value="point">Picked surface location</option>
           <option value="draw">Draw a region</option><option value="bounds">Enter coordinates</option>
@@ -346,13 +424,24 @@
       <label class="ui-helper text-text-secondary">To (UTC)<input class="field font-mono" placeholder="2009-11-21 03:00:00" bind:value={end} /></label>
       <p class="col-span-2 ui-helper text-text-secondary">Finds exposures overlapping this range, both ends inclusive. A date alone means 00:00 UTC.</p>
     {/if}
-    {#if regionMode === 'point' || regionMode === 'draw'}
-      <div class="col-span-2 flex items-center gap-1">
-        <Button size="sm" variant="outline" onclick={pickRegion}>{regionMode === 'draw' ? 'Choose region corners' : pickedRegion ? 'Pick a different location' : 'Pick on surface'}</Button>
-        {#if picking}<span class="ui-helper text-text-secondary">{regionMode === 'draw' ? firstCorner ? 'Click the opposite corner.' : 'Click the first corner.' : 'Click the target surface.'} Esc to cancel.</span>{/if}
+    {#if allTargets}
+      <p class="col-span-2 ui-helper text-text-secondary" data-all-targets-note>Rows show each exposure’s archive target. Region and resolution filters need a single target.</p>
+    {/if}
+    {#if regionAvailable && (regionMode === 'point' || regionMode === 'draw')}
+      <div class="col-span-2 flex flex-wrap items-center gap-1" data-region-pick>
+        {#if picking}
+          <Button size="sm" variant="outline" onclick={() => stopPicking?.()}>Cancel picking</Button>
+        {:else}
+          <Button size="sm" variant="outline" onclick={pickRegion}>{pickedRegion ? regionMode === 'draw' ? 'Redraw region' : 'Pick a different location'
+            : regionMode === 'draw' ? 'Choose region corners' : 'Pick on surface'}</Button>
+          {#if pickedRegion}<Button size="sm" variant="ghost" onclick={clearRegionPicks}>Clear</Button>{/if}
+        {/if}
+        <span class="ui-helper min-w-0 text-text-secondary" role="status">{pickMessage || (picking
+          ? `${regionMode === 'draw' ? pickDraft.length ? 'Click the opposite corner.' : 'Click the first corner.' : `Click on ${selectedTarget}.`} Drag to move the camera. Esc to ${pickDraft.length ? 'drop the corner' : 'stop'}.`
+          : pickedRegion ? regionLabel(pickedRegion) : '')}</span>
       </div>
     {/if}
-    {#if regionMode === 'bounds'}
+    {#if regionAvailable && regionMode === 'bounds'}
       <label class="ui-helper text-text-secondary">West (°E)<input class="field" type="number" step="any" bind:value={west} /></label>
       <label class="ui-helper text-text-secondary">East (°E)<input class="field" type="number" step="any" bind:value={east} /></label>
       <label class="ui-helper text-text-secondary">South (°)<input class="field" type="number" step="any" bind:value={south} /></label>
@@ -361,8 +450,8 @@
     <div class="col-span-2 flex items-end gap-1">
       <label class="ui-helper min-w-0 flex-1 text-text-secondary">Product ID<input class="field" placeholder="Exact archive ID" bind:value={product} /></label>
       <Button size="sm" variant="secondary" type="submit">Find observations</Button>
-      {#if compatible.length > 1 || provider.supportsResolutionSort || provider.supportsResolutionFilter ||
-        provider.illuminationFilters?.length || provider.supportsContainment && regionMode !== 'anywhere'}
+      {#if compatible.length > 1 || !allTargets && (provider.supportsResolutionSort || provider.supportsResolutionFilter) ||
+        provider.illuminationFilters?.length || provider.supportsContainment && regionAvailable && regionMode !== 'anywhere'}
         <Popover.Root>
           <Popover.Trigger class="grid size-8 shrink-0 place-items-center rounded text-text-secondary hover:bg-surface-3"
             aria-label="Search options" title="Search options"><SlidersHorizontal size={16} /></Popover.Trigger>
@@ -372,12 +461,12 @@
                 {#each compatible as p (p.id)}<option value={p.id}>{p.name}{p.archiveName ? ` · ${p.archiveName}` : ''}</option>{/each}
               </select></label>
             {/if}
-            {#if provider.supportsResolutionSort}
+            {#if provider.supportsResolutionSort && !allTargets}
               <label>Sort archive results<select class="field" bind:value={sort}>
                 <option value="time">Acquisition time</option><option value="resolution">Finest published resolution</option>
               </select></label>
             {/if}
-            {#if provider.supportsResolutionFilter}
+            {#if provider.supportsResolutionFilter && !allTargets}
               <label>Maximum metres per pixel<input class="field" type="number" step="any" min="0" bind:value={maxResolutionM} /></label>
             {/if}
             {#if provider.illuminationFilters?.length}
@@ -394,7 +483,7 @@
                 {/each}
               </div>
             {/if}
-            {#if provider.supportsContainment && regionMode !== 'anywhere'}
+            {#if provider.supportsContainment && regionAvailable && regionMode !== 'anywhere'}
               <label>Footprint match<select class="field" bind:value={spatialMatch}>
                 <option value="overlap">Overlaps region</option><option value="inside">Fully inside region</option>
               </select></label>
@@ -405,10 +494,10 @@
     </div>
   </form>
 {:else if query}
+  {@const summary = [query.allTargets ? 'All targets' : query.target, query.detector, query.product,
+      query.region ? regionLabel(query.region) : ''].filter(Boolean).join(' · ')}
   <div class="flex items-center justify-between gap-1">
-    <span class="ui-helper min-w-0 truncate text-text-secondary" title={[query.target, query.detector, query.product].filter(Boolean).join(' · ')}>
-      {[query.target, query.detector, query.product].filter(Boolean).join(' · ')}
-    </span>
+    <span class="ui-helper min-w-0 truncate text-text-secondary" title={summary}>{summary}</span>
     <Button bind:ref={editButton} size="sm" variant="outline" onclick={async () => {
       editingSearch = true;
       await tick();
@@ -459,7 +548,8 @@
       {@const display = id ? imageDisplayLabel(image, true) : capability}
       {@const resolution = record.resolutionKm === undefined ? '' : `${formatObservationResolution(record.resolutionKm)} ${p.resolutionLabel ?? ''}`.trim()}
       <li class="border-b border-border last:border-b-0">
-        <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[resolution, display, availability?.projectionReason].filter(Boolean).join(' · ')}`}
+        <button class="result ui-body" aria-pressed={selectedNow} title={`${record.id} · ${[q.allTargets ? record.target : '', resolution, display,
+          availability ? replayLabel[availability.replay] : '', availability?.projectionReason].filter(Boolean).join(' · ')}`}
           onclick={() => inspect(record)}
           onpointerenter={() => preview(record, selectedNow ? details ?? undefined : undefined)}
           onpointerleave={() => preview(selected, details ?? undefined)}>
@@ -467,7 +557,8 @@
           <span class="min-w-0 flex-1">
             <span class="block truncate font-medium">{record.id}</span>
             <span class="block truncate ui-helper text-text-secondary">
-              {formatArchiveTime(record.startTime, record.timeSystem).slice(0, 10)} · {record.detector ?? record.instrument ?? p.name}
+              {[q.allTargets ? record.target ?? 'Target unavailable' : '', formatArchiveTime(record.startTime, record.timeSystem).slice(0, 10),
+                record.detector ?? record.instrument ?? p.name].filter(Boolean).join(' · ')}
             </span>
           </span>
           <span class="result-meta ui-helper text-right text-text-secondary">
@@ -487,7 +578,7 @@
     row.record.ref.observation === selectedRow.ref.observation)?.selections[0]}
   {@const info = details}
   {@const surface = selectedRow?.components[0]?.projectionId ? 'image' : selectedAvailability?.surface}
-  {@const target = loadedSelection?.target ?? record.target ?? selectedTarget}
+  {@const target = loadedSelection?.target ?? record.target ?? (allTargets ? '' : selectedTarget)}
   {@const hasLocation = loadedSelection ? observationLocationLabel(loadedSelection) === 'Go to location'
     : provider?.previewFootprint ? !!provider.previewFootprint(record, info ?? undefined) : !!record.footprint?.length}
   {@const canLocate = surface === 'image' || surface === 'footprint'}
@@ -497,7 +588,8 @@
     <div class="selection-header">
       <div class="min-w-0 flex-1">
         <h3 class="ui-body truncate font-medium" title={record.id}>{record.id}</h3>
-        <p class="ui-helper truncate text-text-secondary">{record.detector ?? record.instrument ?? provider?.name} · {formatArchiveTime(record.startTime, record.timeSystem).slice(0, 10)}</p>
+        <p class="ui-helper truncate text-text-secondary">{[record.target, record.detector ?? record.instrument ?? provider?.name,
+          formatArchiveTime(record.startTime, record.timeSystem).slice(0, 10)].filter(Boolean).join(' · ')}</p>
       </div>
       <Popover.Root>
         <Popover.Trigger class="grid size-8 shrink-0 place-items-center rounded text-text-secondary hover:bg-surface-3"
