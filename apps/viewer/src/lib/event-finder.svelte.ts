@@ -53,6 +53,7 @@ import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
 import { withCallProgress } from './event-search-progress';
 import { siteAnalysisUnsupported } from './site-analysis-support';
+import { distanceKind, type DistanceFind, type DistanceFrom } from './event-families';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
 import { chunkedProvider } from './streamed-analysis';
 import {
@@ -1148,6 +1149,31 @@ export function setKind(kind: string) {
   }
   clearResults();
 }
+
+/**
+ * Chooses a Distance-family mode (#471 review): the From and Find controls
+ * pick one of the four distance kinds. Compatible inputs (target, window, a
+ * surface site, the observer body) carry across; the kind's own parameters
+ * reset; results are cleared. An unsupported combination changes nothing.
+ */
+export function setDistanceMode(from: DistanceFrom, find: DistanceFind) {
+  if (ef.restoring || !ef.form) return;
+  const next = distanceKind(from, find);
+  if ('unavailable' in next) return;
+  if (ef.form.params.site) carried.site = ef.form.params.site;
+  if (ef.form.bodies.observer) carried.observer = ef.form.bodies.observer;
+  if (ef.kind !== next.kind) setKind(next.kind);
+  const form = ef.form as EventQueryForm | null;
+  if (!form) return;
+  // A site or observer set before switching to the other From comes back with it.
+  if (currentKind().params?.some(p => p.key === 'site') && !form.params.site && carried.site) form.params.site = carried.site;
+  if (currentKind().roles.some(r => r.role === 'observer') && !form.bodies.observer && carried.observer) form.bodies.observer = carried.observer;
+  for (const [key, value] of Object.entries(next.params)) form.params[key] = value;
+  syncConfiguredQuery();
+  syncCoverage();
+  clearResults();
+}
+const carried: { site?: string; observer?: string } = {};
 
 export function setRole(role: string, body: string) {
   if (ef.restoring) return;

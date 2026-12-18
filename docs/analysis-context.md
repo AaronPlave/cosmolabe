@@ -363,15 +363,45 @@ relay case on the Mars ellipsoid, and unavailable coverage).
 
 The Event Finder has three **site-analysis** kinds that take a portable
 surface-site endpoint (`params.site`, `{kind:'surface-point',version:1,point}`)
-instead of an observer body. A site comes from the pinned Point Probe point
-(*Use pinned point*) or typed coordinates (body, latitude, east longitude,
-height above the reference shape). SPICE GF cannot use a surface site as an
-observer, so these run a bounded scalar search in
-`packages/core/src/geometry/scalar-search.ts`: the window is sampled at the
-query step, sign changes and extrema are bracketed, and each is refined to the
-time tolerance (default 0.01 s; *More options*). As with any step-sampled
-search, a crossing pair or extremum entirely between two samples can be missed:
-use a step shorter than the shortest event of interest.
+instead of an observer body. A site is picked on the surface (*Pick on
+surface*, which borrows the Point Probe for one click and then restores the
+pointer mode), taken from the pinned Point Probe point, or typed as
+coordinates (body, latitude, east longitude, height above the reference
+shape). Links, the control API and searches all parse it with the one
+surface-point contract (`parseSurfacePointEndpoint`, plus `parseSurfaceSite`:
+a declared body-fixed frame, never an inertial one). While its search is open
+the site is marked in the scene at its stored body-fixed anchor (a hollow
+diamond in the probe colour), never re-seated to rendered terrain and
+independent of the probe pin; *Frame*, *Inspect* (pins exactly the stored
+site in Point Probe) and a marker toggle sit beside it.
+
+In the Event Finder these kinds appear under the user-facing families: the
+**Distance / close approach** form (From: body center or surface site;
+Distance: center to center, or slant range / ground track; Find: closest,
+farthest, within, beyond, or exactly for body pairs) selects one of
+`closest-approach`, `distance-range`, `site-closest-approach` and `site-range`,
+and **Horizon crossing** is `site-horizon`. Kinds, queries and links are
+unchanged.
+
+SPICE GF cannot use a surface site as an observer, so these run a bounded
+scalar search in `packages/core/src/geometry/scalar-search.ts`: the window is
+sampled at the query step, sign changes and extrema are bracketed, and each is
+refined to the time tolerance (default 0.01 s; *More options*). A sample
+exactly at the level is the crossing (or, between samples on the same side, a
+touch); a turning point that crosses is always two crossings. Refinement never
+guesses: if it runs into missing data between two samples, or the evaluation
+budget runs out, the step(s) around it become a reported gap that splits the
+interval, and faults are reported after refinement. As with any step-sampled
+search, a crossing pair or extremum entirely between two samples can be missed,
+and so can a gap shorter than a step that no refinement touches: use a step
+shorter than the shortest event of interest. Window extremes come from refined
+turning points as well as samples, so a short pass between samples keeps its
+refined peak.
+
+Streamed mission catalogs do not offer site searches or the site elevation
+profile yet: their scene holds only the kernel slice around the playhead, so a
+result would depend on playback time. The Event Finder, the control API and
+profile rows say so; the live Point Probe readout still works.
 
 - **Horizon crossing** (`site-horizon`): intervals when the target's center,
   upper limb (first/last contact) or lower limb is above or below the
@@ -383,7 +413,8 @@ use a step shorter than the shortest event of interest.
   (approximate for nonspherical targets). Geometric: no refraction, terrain
   masking or light time.
 - **Closest approach** (`site-closest-approach`): every local minimum (each
-  pass) or the global minimum of the **slant range** (site → target center) or
+  pass) or the overall minimum (labelled best over searched coverage when the
+  window has gaps) of the **slant range** (site → target center) or
   the **ground-track distance** (geodesic on the site body's reference
   ellipsoid between the site and the target's sub-point: the nearest point
   on the ellipsoid, i.e. geodetic nadir). An optional maximum distance filters
@@ -401,10 +432,16 @@ adds the site → target direction to Reference Geometry.
 **Plot elevation on timeline** in the inspector adds a **Site elevation**
 profile (`site-elevation`, °, `profile.site` in links and the control API) for
 the pinned point and target, sampled with the same geometry as the readout.
+Each site has its own profile (keyed by body, frame, position, height and
+datum, and labelled with the site).
 
-Validation: `site-events.test.ts` (closed-form sunrise/sunset with surface
+Validation: `scalar-search.test.ts` (exact sample and window-edge roots,
+exact touches, crossings within the touch tolerance, gaps found only while
+refining, budget exhaustion during survey and refinement, short-pass extremes),
+`site-events.test.ts` (closed-form sunrise/sunset with surface
 parallax, polar day, limb vs center, window and gap boundaries, grazing,
-orbiting passes, thresholds, triaxial refusal, cancellation, rotating site) and
+orbiting passes, thresholds, a sub-step gap that splits a pass, triaxial
+refusal, cancellation, rotating site) and
 `site-events-spice.test.ts` (LRO passes over Shackleton and threshold windows
 vs dense independent sampling, lunar sunrise, Earth never setting at the
 south pole with the LRO SPK edge found as a gap, and Jezero → Mars relay).

@@ -119,6 +119,7 @@ export function surfacePointEndpoint(point: SurfacePointAnchor, label?: string):
   const datum = (d: SurfaceDatum): SurfaceDatum => ({ ...d, referenceShape: d.referenceShape.kind === 'sphere'
     ? { ...d.referenceShape } : { ...d.referenceShape, radiiKm: [...d.referenceShape.radiiKm] } });
   return { kind: 'surface-point', version: 1, ...(label === undefined ? {} : { label }), point: {
+    ...(point.placement === 'semantic' ? { placement: 'semantic' as const } : {}),
     bodyName: point.bodyName, ...(point.frame ? { frame: point.frame } : {}), bodyFixedPositionKm: [...point.bodyFixedPositionKm], source: point.source,
     latDeg: point.latDeg, lonDeg: point.lonDeg, latitudeKind: point.latitudeKind,
     hit: { heightKm: point.hit.heightKm, datum: point.hit.datum && datum(point.hit.datum) },
