@@ -383,27 +383,31 @@
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
-    {#each notices as n (n.channel)}
-      <details class="state-notice" data-state-notice={n.channel} data-availability={n.reason}>
-        <summary class="ui-data-row">
-          <span class="ui-label">{n.label}</span>
-          <span class="ui-readout text-warning">{n.headline}{#if n.details.length}<span class="state-notice-chevron" aria-hidden="true">›</span>{/if}</span>
-        </summary>
-        {#if n.details.length}
-          <dl class="state-notice-details">
-            {#each n.details as d (d.label)}
-              <div class="ui-data-row" data-fault-detail={d.label}>
-                <dt class="ui-label">{d.label}</dt>
-                <dd class="ui-readout">{d.value}</dd>
-              </div>
-            {/each}
-          </dl>
-        {/if}
-      </details>
-    {/each}
-    {#each provenance as [label, note] (label)}
-      <div class="ui-data-row" data-state-provenance={label}><span class="ui-label">{label}</span><span class="ui-readout">{note}</span></div>
-    {/each}
+    {#if notices.length || provenance.length}
+      <div data-state-status>
+        {#each notices as n (n.channel)}
+          <details class="state-notice" data-state-notice={n.channel} data-availability={n.reason}>
+            <summary class="ui-data-row">
+              <span class="ui-label">{n.label}</span>
+              <span class="ui-readout text-warning">{n.headline}{#if n.details.length}<span class="state-notice-chevron" aria-hidden="true">›</span>{/if}</span>
+            </summary>
+            {#if n.details.length}
+              <dl class="state-notice-details">
+                {#each n.details as d (d.label)}
+                  <div class="ui-data-row" data-fault-detail={d.label}>
+                    <dt class="ui-label">{d.label}</dt>
+                    <dd class="ui-readout">{d.value}</dd>
+                  </div>
+                {/each}
+              </dl>
+            {/if}
+          </details>
+        {/each}
+        {#each provenance as [label, note] (label)}
+          <div class="ui-data-row" data-state-provenance={label} data-availability="available"><span class="ui-label">{label}</span><span class="ui-readout">{note}</span></div>
+        {/each}
+      </div>
+    {/if}
     {#if surfaceProvenance}
       <p class="text-xs text-text-muted mb-2">Absolute positions · {surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · Synthetic demo' : ''}</p>
       {#each surfaceProvenance.messages as message}

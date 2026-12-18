@@ -110,15 +110,15 @@ export function faultDetails(a: StateAvailability, formatEt: (et: number) => str
 
 /**
  * A quiet line for a healthy answer, only where it carries a distinction a
- * reader acts on: predicted or exploratory data, or a part shown in its rest
- * pose. Plain "available" says nothing and gets no line.
+ * reader acts on: the classification a source declares (reconstructed,
+ * predicted, ...), exploratory data, or a part shown in its rest pose.
+ * Plain "available" says nothing and gets no line.
  */
 export function provenanceNote(a: StateAvailability | undefined): string | null {
   if (!a?.available) return null;
   if (a.fallbackFrame) return `Rest pose (${a.fallbackFrame})`;
-  // Reconstructed and authoritative data are the normal case and need no word.
   const kind = a.classification === 'planned' ? 'Predicted'
-    : a.classification === 'synthetic' || a.classification === 'exploratory' ? capitalize(a.classification) : null;
+    : a.classification ? capitalize(a.classification) : null;
   if (a.authority === 'exploratory' && kind !== 'Exploratory') return kind ? `${kind} · exploratory` : 'Exploratory';
   return kind;
 }

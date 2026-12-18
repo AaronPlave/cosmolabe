@@ -79,7 +79,7 @@ describe('faultDetails', () => {
 describe('provenanceNote', () => {
   it('only notes distinctions a reader acts on', () => {
     expect(provenanceNote({ available: true })).toBeNull();
-    expect(provenanceNote({ available: true, classification: 'reconstructed' })).toBeNull();
+    expect(provenanceNote({ available: true, classification: 'reconstructed' })).toBe('Reconstructed');
     expect(provenanceNote({ available: true, classification: 'planned' })).toBe('Predicted');
     expect(provenanceNote({ available: true, classification: 'planned', authority: 'exploratory' })).toBe('Predicted · exploratory');
     expect(provenanceNote({ available: true, fallbackFrame: 'ROS_SA+Y_ZERO' })).toBe('Rest pose (ROS_SA+Y_ZERO)');
