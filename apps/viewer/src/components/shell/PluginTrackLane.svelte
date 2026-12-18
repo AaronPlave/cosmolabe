@@ -23,23 +23,25 @@
     trackId: string;
     /** A height set in the track manager, px; null keeps the lane's own. */
     height?: number | null;
+    /** The track that holds the exposure a bar stands for, if another does. */
+    exposureTrack?: (interval: TimeInterval) => string | null;
   }
 
-  let { resolved, wide, trackId, height = null }: Props = $props();
+  let { resolved, wide, trackId, height = null, exposureTrack }: Props = $props();
 
   const H = $derived(height ?? (wide ? 24 : TL_HEAD_PX + 24));
   const focused = $derived(timeline.focusedTrack === trackId);
   const rowId = $derived(`plugin:${resolved.track.id}`);
 
-  /** A bar click: an observation selects its record; a plain interval selects
-   *  the navigator's record for this track. Neither moves the clock. */
+  /** A bar click never moves the clock. An exposure selects its record and
+   *  focuses the track that holds it; anything else (a campaign span, a
+   *  swath, a plain interval) also becomes this track's navigator record. */
   function choose(interval: TimeInterval) {
-    if (interval.observation) {
-      selectObservationInterval(interval);
-      focusTrack(trackId);
-    } else {
-      selectTimelineInterval(trackId, intervalRecordId(interval));
-    }
+    if (interval.observation) selectObservationInterval(interval);
+    const owner = interval.observation?.exposure || interval.observationAlternatives?.some(o => o.exposure)
+      ? exposureTrack?.(interval) : null;
+    if (owner) focusTrack(owner);
+    else selectTimelineInterval(trackId, intervalRecordId(interval));
   }
   const selectedInterval = $derived(timeline.selectedInterval?.trackId === trackId ? timeline.selectedInterval.recordId : null);
 

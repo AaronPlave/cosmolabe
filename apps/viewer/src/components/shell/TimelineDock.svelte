@@ -22,7 +22,7 @@
     stepForward, stepBackward, scrubTo, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
-    detachTimelineFollow, recenterOnPlayhead, openBodyInfo,
+    detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval,
   } from '../../lib/viewer-state.svelte';
   import {
     timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
@@ -36,6 +36,7 @@
   import TimelineTrackManager from './TimelineTrackManager.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
+  import type { TimeInterval } from '@cosmolabe/three';
   import {
     loadedObservations, matchesObservation, observationControl, observationKey, observationReplayLabel, observationUtc,
     type LoadedObservation,
@@ -45,7 +46,7 @@
   import { activityEvent, activitySeries } from '../../lib/mission-activities';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import {
-    buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, type RecordAction, type TrackOperations,
+    buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, type RecordAction, type TrackOperations,
   } from '../../lib/timeline-track-adapters';
   import { arrangeTracks, visibleTrackIds, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from '../../lib/timeline-tracks';
   import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight } from '../../lib/timeline-layout.svelte';
@@ -225,6 +226,7 @@
       return observationControl.selectObservation(row.record.ref, { action, openInspector: true });
     },
     replayAvailable: row => observationReplayLabel(row, 0) !== 'Replay unavailable',
+    observationInterval: interval => selectObservationInterval(interval),
     seekTo: et => setTime(et),
     selectedInterval: () => timeline.selectedInterval,
     selectInterval: (trackId, recordId) => selectTimelineInterval(trackId, recordId),
@@ -301,7 +303,14 @@
   }
   function trackOfExposure(row: LoadedObservation): string | null {
     const key = observationKey(row.record.ref);
-    return trackAdapters.find(a => a.noun === 'exposure' && a.records.some(r => r.id === key))?.descriptor.id ?? null;
+    return trackAdapters.find(a => a.descriptor.kind === 'plugin' && a.records.some(r => r.id === key))?.descriptor.id ?? null;
+  }
+  // The track that holds the exposure a mark stands for: a mark for an
+  // exposure that another track holds focuses that track's navigator.
+  const matchExposure = $derived(exposureMatcher(exposures));
+  function exposureTrackOf(interval: TimeInterval): string | null {
+    const row = matchExposure(interval);
+    return row ? trackOfExposure(row) : null;
   }
 
   // Direct resize: a row's lower edge, live while dragged, stored on release.
@@ -1112,7 +1121,7 @@
               data-track-id={track.id}>
               {#if track.kind === 'plugin'}
                 {@const resolved = resolvedById.get(track.id)}
-                {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} />{/if}
+                {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} exposureTrack={exposureTrackOf} />{/if}
               {:else if track.kind === 'activity'}
                 {@const series = seriesById.get(track.id)}
                 {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} />{/if}

@@ -11,14 +11,17 @@ function activity(id: string, start: number, extra: Partial<MissionActivity> = {
 function exposure(n: number, et: number): LoadedObservation {
   return {
     record: { ref: { scene: 1, observation: `obs${n}`, groupIndex: 0 }, label: `Image ${n}`, spacecraft: 'CASSINI', startEt: et, endEt: et + 1, acquisitionEt: et, productId: `P${n}` },
-    selections: [{ name: `obs${n}` }],
+    selections: [{ name: `obs${n}`, exposure: { groupIndex: 0, sampleIndex: 0, et } }],
   } as unknown as LoadedObservation;
 }
 
 function issTrack(...names: string[]): ResolvedTrack {
   return {
     track: { id: 'iss', label: 'ISS', color: '#fff', getIntervals: () => [] },
-    intervals: names.map((name, i) => ({ startEt: 10 * (i + 1), endEt: 10 * (i + 1) + 1, observation: { name } as never })),
+    intervals: names.map(name => {
+      const et = 10 * Number(name.slice(3));
+      return { startEt: et, endEt: et + 1, observation: { name, exposure: { groupIndex: 0, sampleIndex: 0, et } } as never };
+    }),
   };
 }
 const ids = (adapters: { descriptor: { id: string } }[]) => adapters.map(a => a.descriptor.id);
@@ -36,6 +39,7 @@ function setup(overrides: Partial<TrackInputs> = {}, state = { interval: null as
     isSelectedObservation: row => row.record.label === 'Image 2',
     observation: (row, action, opts) => { calls.push(`${action} ${row.record.label}${opts?.signal ? ' with signal' : ''}`); },
     replayAvailable: () => true,
+    observationInterval: iv => { calls.push(`observationInterval ${iv.label}`); },
     seekTo: et => { calls.push(`seekTo ${et}`); },
     selectedInterval: () => state.interval,
     selectInterval: (trackId, recordId) => { state.interval = { trackId, recordId }; calls.push(`selectInterval ${recordId}`); },
@@ -114,7 +118,7 @@ describe('timeline track adapters', () => {
   it('merges the viewer\'s own observation track with unassigned exposures, without a duplicate id', () => {
     const own: ResolvedTrack = {
       track: { id: OBSERVATION_WINDOWS, label: 'Observations', color: '#fff', getIntervals: () => [] },
-      intervals: [{ startEt: 10, endEt: 11, observation: { name: 'obs1' } as never }],
+      intervals: [{ startEt: 10, endEt: 11, observation: { name: 'obs1', exposure: { groupIndex: 0, sampleIndex: 0, et: 10 } } as never }],
     };
     const { adapters } = setup({ pluginTracks: [own], membershipTracks: [issTrack('obs3'), own] });
     expect(ids(adapters).filter(id => id.startsWith('plugin:'))).toEqual(['plugin:iss', `plugin:${OBSERVATION_WINDOWS}`]);
@@ -141,6 +145,28 @@ describe('timeline track adapters', () => {
     expect(again.calls).toEqual([`selectInterval ${clicked}`, 'seekTo 90']);
     // The mixed scene keeps its exposure track too.
     expect(again.adapters.some(a => a.descriptor.id === 'plugin:iss' && a.noun === 'exposure')).toBe(true);
+  });
+
+  it('keeps observation windows without an exposure, beside exposures on the same track', () => {
+    // The viewer's own track: a swath with no product or epoch, and obs1's frame.
+    const own: ResolvedTrack = {
+      track: { id: OBSERVATION_WINDOWS, label: 'Observations', color: '#fff', getIntervals: () => [] },
+      intervals: [
+        { startEt: 5, endEt: 40, label: 'Radar swath', observation: { name: 'swath', target: 'Titan' } as never },
+        { startEt: 10, endEt: 11, observation: { name: 'obs1', exposure: { groupIndex: 0, sampleIndex: 0, et: 10 } } as never },
+      ],
+    };
+    const { adapters, calls, state } = setup({ observations: [exposure(1, 10)], pluginTracks: [own], membershipTracks: [own] });
+    const track = adapters.find(a => a.descriptor.id === `plugin:${OBSERVATION_WINDOWS}`)!;
+    expect(track.noun).toBe('record');
+    expect(track.records.map(r => r.label)).toEqual(['Radar swath', 'Image 1']);
+    const swath = intervalRecordId(own.intervals[0]!);
+    track.run(swath, 'seek');
+    expect(calls).toEqual(['observationInterval Radar swath', `selectInterval ${swath}`, 'seekTo 5']);
+    expect(state.interval).toEqual({ trackId: `plugin:${OBSERVATION_WINDOWS}`, recordId: swath });
+    // With no exposures at all, the windows are still a track.
+    const only = setup({ observations: [], pluginTracks: [{ ...own, intervals: [own.intervals[0]!] }] }).adapters;
+    expect(only.find(a => a.descriptor.id === `plugin:${OBSERVATION_WINDOWS}`)?.records.map(r => r.label)).toEqual(['Radar swath']);
   });
 
   it('passes a signal to Replay, so a superseded request can be cancelled', () => {
