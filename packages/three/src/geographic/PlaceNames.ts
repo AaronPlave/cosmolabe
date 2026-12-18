@@ -18,8 +18,10 @@ export const PLACE_ADMISSION_HOLD_MS = 250;
  * camera's distance to a body's center (measured in that body's own frame, so
  * a time seek that turns or moves the body counts) is a jump rather than
  * motion. Ordinary motion, however long a query takes, keeps the last good
- * line-of-sight result while a refresh runs; a jump makes every result taken
- * before it obsolete. */
+ * line-of-sight result while a refresh runs. A jump makes every result taken
+ * before it obsolete: such a result never admits a name, and a name already
+ * on screen keeps its place only until its own query from the new view, which
+ * the scheduler runs first, says whether it is still visible. */
 export const PLACE_VIEW_JUMP = 0.1;
 const rectsOverlap = (a: ScreenRect, b: ScreenRect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
@@ -258,10 +260,13 @@ export class PlaceNames {
       p.eligibility = p.selected ? 10 : extent * scale * focalPixels / Math.max(1e-12, depth) / p.place.label.minPixels;
       if (p.box.x0 < 8 || p.box.x1 > width - 8 || p.box.y0 < 8 || p.box.y1 > height - 8) p.eligibility = 0;
     }
-    // An obsolete result says nothing about the current view: a name on screen
-    // leaves at once, as if hidden, and a cold one waits for a fresh query.
+    // An obsolete result says nothing about the current view, so it admits no
+    // name: a cold one waits for a query from the new view. A name already on
+    // screen holds its place until that query answers (incumbents are queried
+    // first), so a jump that still sees it does not make it flash out and back.
+    const unproven = (id: string) => obsolete.has(id) && !this.layout.states.has(id);
     for (const p of projected) {
-      if (obsolete.has(p.id) ? this.layout.states.has(p.id) : this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
+      if (this.visibility.get(p.id)?.hidden) invalidated.add(p.id);
     }
     // Area-aware spacing: sparse at a whole globe, progressively more at a
     // regional/surface view. This is a layout clearance, not a source footprint.
@@ -281,14 +286,14 @@ export class PlaceNames {
     const holding: ScreenRect[] = [];
     const admitted = new Set<string>();
     for (const p of projected) {
-      const waiting = (!this.visibility.has(p.id) || obsolete.has(p.id)) && !invalidated.has(p.id);
+      const waiting = (!this.visibility.has(p.id) || unproven(p.id)) && !invalidated.has(p.id);
       if (!waiting) this.waitingSince.delete(p.id);
       else if (!this.waitingSince.has(p.id)) this.waitingSince.set(p.id, start);
       const { entryBox } = clearance(p);
       if (!work || this.layout.states.get(p.id)?.accepted || !holding.some(box => rectsOverlap(box, entryBox))) admitted.add(p.id);
       if (work && waiting && start - this.waitingSince.get(p.id)! < PLACE_ADMISSION_HOLD_MS) holding.push(entryBox);
     }
-    const visible = projected.filter(p => admitted.has(p.id) && !invalidated.has(p.id) && !obsolete.has(p.id)
+    const visible = projected.filter(p => admitted.has(p.id) && !invalidated.has(p.id) && !unproven(p.id)
       && this.visibility.get(p.id)?.hidden === false);
     const layoutCandidates = visible.map(p => {
       const { spacing, entryBox } = clearance(p);

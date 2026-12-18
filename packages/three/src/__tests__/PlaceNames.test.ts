@@ -226,13 +226,21 @@ describe('optional geographic name annotations', () => {
     view(.5, 3.9);
     for (let i = 0; i < 30 && !f.names.metrics.drawn; i++) frame();
     expect(f.names.metrics.drawn).toBe(1);
-    // A shown name leaves at once on a jump behind the ridge, while the query
-    // from the new view is still running, and stays out once it says hidden.
+    // A jump to another view that still sees the name keeps the same element
+    // on screen while the query from that view runs: no flash out and back.
+    const element = f.elements[0];
     chunks = 200;
-    view(2, 3.5); frame();
+    view(-.6, 3.8);
+    for (let i = 0; i < 8; i++) { frame(); expect(f.names.metrics.drawn).toBe(1); }
+    expect(f.elements).toEqual([element]);
+    // A jump behind the ridge holds the shown name only until the query from
+    // the new view answers hidden; then it leaves and stays out.
+    view(2, 3.5);
+    let frames = 0;
+    while (f.names.metrics.drawn && frames < 10) { frame(); frames++; }
     expect(f.names.metrics.drawn).toBe(0);
-    for (let i = 0; i < 6; i++) frame();
-    expect(f.names.metrics.drawn).toBe(0);
+    expect(frames).toBeGreaterThan(1);
+    for (let i = 0; i < 6; i++) { frame(); expect(f.names.metrics.drawn).toBe(0); }
   });
   it('keeps a shown name through ordinary motion while slow line-of-sight queries run', () => {
     const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
