@@ -47,6 +47,7 @@
   import { cancelMeasurementPick, measurements, selectMeasurement } from './lib/spatial-measurements.svelte';
   import { cancelAppearancePick } from './lib/surface-appearance-pick.svelte';
   import { heldCameraBindingForCode, matchKeyBinding } from './lib/keymap';
+  import { navigateTimeline } from './lib/timeline.svelte';
   import { startHeldCameraMove, stopHeldCameraMove, stopAllHeldCameraMoves } from './lib/held-camera-moves';
   import FaultToast from './components/shell/FaultToast.svelte';
   import { isIncidentalRuntimeError, recordViewerFault, recordViewerLog } from './lib/viewer-log.svelte';
@@ -301,6 +302,8 @@
       case 'time:slower': slower(); return;
       case 'time:faster': faster(); return;
       case 'time:reverse': reverse(); return;
+      case 'timeline:prev-seek': navigateTimeline(-1, true); return;
+      case 'timeline:next-seek': navigateTimeline(1, true); return;
       case 'cam:fly-to': flyToTracked(); return;
       case 'cam:cycle': cycleCamera(); return;
       case 'disp:traj': setDisplayOption('trajectories', !vs.showTrajectories); return;

@@ -8,7 +8,7 @@
  * ghost playhead the timeline's one interaction surface sets and every row
  * reads, the event it is snapped to, if any, and the row being inspected.
  */
-import { vs, scrubTo, zoomScrubber, panScrubberBy } from './viewer-state.svelte';
+import { vs, scrubTo, zoomScrubber, panScrubberBy, detachTimelineFollow } from './viewer-state.svelte';
 import { clampFraction, snapFraction, windowFraction } from './scrubber-math';
 import { resettable } from './session.svelte';
 
@@ -49,6 +49,13 @@ export const timeline = $state({
    * by the hard scene-preserving maximum. Ignored while `laneHeight` is set.
    */
   laneFit: false,
+  /**
+   * The track the contextual navigator acts on (#344), by track id. Set by
+   * deliberate timeline actions only — clicking a mark (which also selects it)
+   * or a row label (which does not) — never by hover, playback or selection
+   * made elsewhere.
+   */
+  focusedTrack: null as string | null,
 });
 resettable(timeline);
 
@@ -164,6 +171,12 @@ export function resetTimeline() {
   timeline.hoverRow = null;
   timeline.linkedEt = null;
   timeline.expandedRows = {};
+  timeline.focusedTrack = null;
+}
+
+/** Focus a track for the navigator: from a mark click or a row label. */
+export function focusTrack(id: string | null) {
+  if (timeline.focusedTrack !== id) timeline.focusedTrack = id;
 }
 
 export interface TimelineGestureOptions {
@@ -215,6 +228,8 @@ export function wheelIntent(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'shiftKey'
 /** Pans the shared window by `px` of a row `widthPx` wide (positive = later). */
 export function panTimelineByPixels(px: number, widthPx: number) {
   if (!(widthPx > 0)) return;
+  // A deliberate manual pan: the window stops following the playhead.
+  detachTimelineFollow();
   panScrubberBy((px / widthPx) * (vs.scrubMax - vs.scrubMin));
 }
 
@@ -460,7 +475,10 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     if (!intent) return;
     e.preventDefault();
     if ('pan' in intent) panTimelineByPixels(intent.pan, b.width);
-    else zoomScrubber(intent.zoomIn, timelineEt(f));
+    else {
+      detachTimelineFollow();
+      zoomScrubber(intent.zoomIn, timelineEt(f));
+    }
   };
 
   const listeners: [string, EventListener, AddEventListenerOptions?][] = [
@@ -510,4 +528,22 @@ export function clockLines(timeText: string, roomPx: number): string[] {
     if (text.length * CLOCK_CHAR_PX + CLOCK_PAD_PX <= roomPx) return [text];
   }
   return [date, hm];
+}
+
+// ── Navigator keys (#344) ──
+//
+// Shift+[ / Shift+] (Previous & seek / Next & seek) are global shortcuts,
+// dispatched from the app's keymap; the dock registers the navigator that
+// answers them, on whichever track has focus.
+type TimelineNavigate = (direction: -1 | 1, seek: boolean) => boolean;
+let navigator: TimelineNavigate | null = null;
+
+export function registerTimelineNavigator(fn: TimelineNavigate): () => void {
+  navigator = fn;
+  return () => { if (navigator === fn) navigator = null; };
+}
+
+/** Step the timeline navigator; false when there is nothing to step to. */
+export function navigateTimeline(direction: -1 | 1, seek: boolean): boolean {
+  return navigator?.(direction, seek) ?? false;
 }

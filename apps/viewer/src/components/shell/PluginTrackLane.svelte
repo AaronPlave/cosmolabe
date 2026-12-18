@@ -3,24 +3,30 @@
    * One plugin timeline track (`ui.timelineTracks`) as a lane: the track's
    * intervals as bars on the shared axis. Same row grammar as `EventLane` —
    * label gutter, plot, readout rail — so a mission plugin's spans read like
-   * any other lane. Observation marks select their record; hover, ghost and
+   * any other lane. A bar click selects its record and gives this track the
+   * navigator's focus (#344) without moving the clock; hover, ghost and
    * playhead belong to the dock's one interaction surface.
    */
   import type { ResolvedTrack } from '../../lib/plugin-tracks';
   import { intervalsAt, observationTrackMarks, sameExposure } from '../../lib/plugin-tracks';
-  import { vs, previewObservationSelection, inspectObservationInterval } from '../../lib/viewer-state.svelte';
-  import { timeline, ghostEt, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { vs, previewObservationSelection, selectObservationInterval } from '../../lib/viewer-state.svelte';
+  import { timeline, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import { observationUtc } from '../../lib/observation-control.svelte';
   import PlotCursor from './PlotCursor.svelte';
 
   interface Props {
     resolved: ResolvedTrack;
     wide: boolean;
+    /** The track's id in the timeline's track model. */
+    trackId: string;
+    /** A height set in the track manager, px; null keeps the lane's own. */
+    height?: number | null;
   }
 
-  let { resolved, wide }: Props = $props();
+  let { resolved, wide, trackId, height = null }: Props = $props();
 
-  const H = $derived(wide ? 24 : TL_HEAD_PX + 24);
+  const H = $derived(height ?? (wide ? 24 : TL_HEAD_PX + 24));
+  const focused = $derived(timeline.focusedTrack === trackId);
   const rowId = $derived(`plugin:${resolved.track.id}`);
 
   const bars = $derived(observationTrackMarks(resolved, vs.scrubMin, vs.scrubMax, vs.selectedObservation));
@@ -43,14 +49,16 @@
   class="tl-row plugin-lane"
   class:stacked={!wide}
   class:inspected={timeline.hoverRow === rowId}
+  class:focused
   data-tl-row={rowId}
   data-tl-no-axis={!wide || undefined}
   style="height: {H}px"
 >
   <div data-tl-no-axis class="tl-label">
-    <span class="tl-label-main" title={resolved.track.label}>
+    <button class="tl-label-main" onclick={() => focusTrack(trackId)} aria-pressed={focused}
+      title="{resolved.track.label} — navigate this track">
       <span class="tl-primary">{resolved.track.label}</span>
-    </span>
+    </button>
   </div>
 
   <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals">
@@ -71,7 +79,7 @@
         title={bar.interval.observation ? undefined : bar.interval.label ?? resolved.track.label}
         aria-label={bar.interval.label ?? resolved.track.label}
         data-tl-event-mark
-        onclick={() => inspectObservationInterval(bar.interval)}
+        onclick={() => { selectObservationInterval(bar.interval); focusTrack(trackId); }}
         onfocus={() => previewObservationSelection(bar.interval.observation ?? null)}
         onblur={() => previewObservationSelection(null)}
       ></button>

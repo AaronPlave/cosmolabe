@@ -1,6 +1,6 @@
 <script lang="ts">
   import { clampFraction, inWindow, KEYBOARD_STEP } from '../lib/scrubber-math';
-  import RangeControl from './RangeControl.svelte';
+  import RangeControl, { type RangeControlProps } from './RangeControl.svelte';
 
   interface Props {
     /**
@@ -40,10 +40,6 @@
     onViewportCenter?: (fraction: number) => void;
     /** The track element, for rows that must share its horizontal extent. */
     trackEl?: HTMLDivElement;
-    /** Called to reset zoom */
-    onResetZoom?: () => void;
-    /** Called to set a specific zoom duration in seconds */
-    onSetZoom?: (seconds: number) => void;
     /** Start date label. Empty hides it — the compact layout drops both
      *  bounds so the track itself gets the width. */
     startLabel: string;
@@ -66,12 +62,12 @@
     viewportEnd?: number;
     /** Current time position as fraction of full range (for minimap playhead) */
     globalPlayhead?: number;
-    /** Visible span (e.g. "43 d") — the range control's label. */
-    rangeLabel?: string;
+    /** The range control beside the track, in the inline layout. */
+    range?: RangeControlProps;
+    /** Draw the mission overview strip (minimap) along the track's bottom. */
+    overview?: boolean;
     /** Track height, px: taller when collapsed, where it is the overview. */
     trackHeight?: number;
-    /** Framing presets offered above "Fit mission" in the range popover. */
-    fitOptions?: readonly { label: string; onSelect: () => void }[];
     /**
      * The overview's sub-bands: one per event family, so overlapping results
      * from different queries do not pile into the same pixels. 1 draws every
@@ -107,11 +103,10 @@
 
   let {
     fraction, onScrub, onScrubStart, onScrubEnd, onScrubCancel,
-    onResetZoom, onSetZoom,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
     buffer = null, requestedFraction = null,
-    rangeLabel, trackHeight = 12, fitOptions = [], markers = [], bands = 1, dense = false,
+    range, overview = true, trackHeight = 12, markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     onViewportPan, onViewportCenter,
     trackEl = $bindable(),
@@ -335,6 +330,7 @@
              viewport — full width until zoomed, then a draggable segment —
              and the playhead. Navigation context, not an event. -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
+        {#if overview}
         <div
           bind:this={minimapEl}
           class="minimap"
@@ -352,6 +348,7 @@
             <div class="minimap-playhead" style="left: {globalPlayhead * 100}%"></div>
           </div>
         </div>
+        {/if}
       </div>
       {#if hoverLabel && hoverFraction != null && !dragging && hoverFraction >= 0 && hoverFraction <= 1}
         <div class="ghost-label" style="left: {hoverFraction * 100}%">{hoverLabel}</div>
@@ -360,7 +357,7 @@
 
     {#if layout === 'inline'}
       {#if endLabel}<span class="date-label">{endLabel}</span>{/if}
-      <RangeControl label={rangeLabel ?? ''} {fitOptions} {onSetZoom} {onResetZoom} />
+      {#if range}<RangeControl {...range} />{/if}
     {/if}
   </div>
 </div>

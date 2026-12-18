@@ -41,7 +41,38 @@ The shell lives in `apps/viewer/src/lib/shell.svelte.ts` (state) and
 | `InstrumentPanel` | The one panel primitive: quiet chrome, a caption, an optional `actions` snippet, and the minimize / float / dock / close controls. Owns the drag and resize gestures. |
 | `PanelDock` | Lays open panels out down one side, or into one bottom sheet when compact. |
 | `ToolPanels` | Maps the open `panel` tools to their components, in open order. |
-| `TimelineDock` | Transport, time axis and playhead, plus the expandable region that event lanes and geometry profiles share. |
+| `TimelineDock` | Transport, time axis and playhead, the expandable region of tracks (plugin and observation tracks, mission activities, event lanes, geometry profiles) and the timeline navigator. |
+
+## Timeline
+
+The expanded timeline is one ordered list of tracks: plugin and observation
+tracks, mission activities, event lanes and geometry profiles. One presentation
+model (`lib/timeline-tracks.ts`) decides their order, grouping, visibility,
+height and which track has focus; the components only draw what it returns.
+
+- **Navigator.** One bar under the tracks (`TimelineNavigator`) steps through
+  the focused track's records: track, record, *n of N*, Previous and Next,
+  a searchable chooser, **Seek**, and **Fly to** / **Replay** for
+  observations. Previous, Next, the chooser and a mark click select only;
+  **Seek**, or Shift+[ / Shift+] (Previous / Next & seek), moves the clock.
+  Inside the timeline, [ and ] step the navigator. A track label click
+  focuses that track. Hover, playback and the 3D view never move the focus.
+  The collapsed timeline shows the navigator in compact form.
+- **Follow playhead.** Playback keeps the playhead in view until you pan or
+  zoom the timeline by hand. A **Recenter** button then appears. Play and
+  pause do not turn Follow back on; Recenter, Seek, a named range and
+  **Mission** do.
+- **Range.** One control names the visible span (Hour, Day, Week, Month,
+  Year, Mission) with its extent. Its menu holds the named spans, the fit
+  options and the mission overview toggle.
+- **Tracks.** The **Tracks** menu (`TimelineTrackManager`) groups tracks by
+  body (default), by type or not at all, hides and restores them, reorders
+  them (Alt+↑ / Alt+↓), sets S, M or L heights and resets the layout. A
+  track's lower edge can be dragged to resize it; double-click resets it.
+  Group headings are left out when there is nothing to group. Hiding a track
+  only hides its row: analysis and the 3D view keep its data.
+- **Layouts are personal.** The layout is kept per catalog in this browser
+  (`localStorage`), not in the catalog or in share links.
 
 ## Adding an analysis surface
 
