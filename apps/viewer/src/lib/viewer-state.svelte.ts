@@ -174,6 +174,13 @@ export const vs = $state({
   scrubMax: 0,
   scrubBaseMin: 0,
   scrubBaseMax: 0,
+  /**
+   * Whether the timeline window follows the playhead (#344). On by default and
+   * for every new scene; a deliberate manual pan or zoom of the window turns it
+   * off, and only Recenter (or a navigator Seek, which is navigation too) turns
+   * it back on. Play and pause leave it alone.
+   */
+  followPlayhead: true,
 
   // UI
   /** Scene graph is built — bodies exist, but their models and textures may not
@@ -572,6 +579,7 @@ function initScrubberRange() {
   vs.scrubMax = max;
   vs.scrubBaseMin = min;
   vs.scrubBaseMax = max;
+  vs.followPlayhead = true;
 }
 
 function syncTimeState() {
@@ -827,7 +835,7 @@ export function bindRenderer(renderer: UniverseRenderer, universe: Universe) {
     vs.rate = renderer.timeController.rate;
     vs.rateText = rateLabel(renderer.timeController.rate);
     _timeCause = _hostTimeChange ? 'host' : renderer.timeController.playing ? 'playback' : 'viewer';
-    if (_timeCause === 'playback') keepPlayheadInWindow(newEt);
+    if (_timeCause === 'playback') followClock(newEt);
     notifyPlayback(vs.playing, vs.rate);
     emit('time', newEt);
     _timeCause = 'viewer';
@@ -978,6 +986,18 @@ export function compareObservationExposure(selection: ObservationSelection): voi
   openTool('instrument');
 }
 
+/**
+ * Select an observation interval's record without moving the clock or the
+ * window (#344): what a timeline bar click does. A plain interval has no
+ * record to select; seeking to it is the navigator's.
+ */
+export function selectObservationInterval(interval: import('@cosmolabe/three').TimeInterval): void {
+  const selection = interval.observation;
+  if (!selection) return;
+  selectBody(selection.name, selection, false, false);
+  if (selection.exposure?.previewImage) openBodyInfo(selection.name);
+}
+
 export function inspectObservationInterval(interval: import('@cosmolabe/three').TimeInterval, opts?: {
   et?: number; openInspector?: boolean;
 }): void {
@@ -1007,11 +1027,15 @@ export function reverse() {
 }
 
 export function stepForward() {
-  _renderer?.timeController.stepForward();
+  if (!_renderer) return;
+  _renderer.timeController.stepForward();
+  seekedTo(_renderer.timeController.requestedEt);
 }
 
 export function stepBackward() {
-  _renderer?.timeController.stepBackward();
+  if (!_renderer) return;
+  _renderer.timeController.stepBackward();
+  seekedTo(_renderer.timeController.requestedEt);
 }
 
 export function faster() {
@@ -1030,11 +1054,16 @@ export function slower() {
  * Jump the playhead to `newEt`. The timeline keeps its zoom — it slides to
  * bring the new time into view if needed — and is rebuilt only when the new
  * time falls outside its range altogether.
+ *
+ * From the viewer (a click, a key, the navigator, a script) this is a
+ * deliberate seek; inside `asHostTimeChange` it is an incoming clock update
+ * from the host, which respects a detached window (see Follow below).
  */
 export function setTime(newEt: number) {
   if (!_renderer) return;
   _renderer.timeController.setTime(newEt);
-  keepPlayheadInWindow(newEt);
+  if (_hostTimeChange) followClock(newEt);
+  else seekedTo(newEt);
 }
 
 /**
@@ -1042,6 +1071,38 @@ export function setTime(newEt: number) {
  * and as playback runs off either end, so the timeline and the profiles
  * sampled across it describe the time being shown.
  */
+// ── Follow playhead (#344) ──
+//
+// One policy for the timeline window, by why it or the clock moved:
+//
+// - Deliberate viewport navigation (pan, wheel zoom, minimap drag, any fit,
+//   cluster zoom) detaches the window from the playhead:
+//   `detachTimelineFollow`.
+// - A deliberate seek (scrubber, step keys, Seek, an activity or event jump,
+//   `setTime` from the viewer or a script) means you are watching the
+//   playhead: Follow comes back on and the window brings it into view
+//   (`seekedTo`). So do a named range, Mission and Recenter.
+// - Clock updates nobody asked the timeline for — playback ticks and a
+//   host's `setTime` — move the window only while Follow is on
+//   (`followClock`). Play and pause change nothing.
+
+/** A deliberate seek: follow again and bring the playhead into view. */
+function seekedTo(et: number) {
+  vs.followPlayhead = true;
+  keepPlayheadInWindow(et);
+}
+
+/**
+ * An incoming clock update (playback, a host): the window follows the
+ * playhead only while Follow is on. Detached, it stays where the user put it;
+ * a time beyond the whole navigable range still extends that range, so the
+ * playhead stays reachable.
+ */
+function followClock(et: number) {
+  if (vs.followPlayhead) keepPlayheadInWindow(et);
+  else if (et < vs.scrubBaseMin || et > vs.scrubBaseMax) extendTimelineBase(et, et);
+}
+
 function keepPlayheadInWindow(et: number) {
   if (et >= vs.scrubMin && et <= vs.scrubMax) return;
   const next = windowFollowing(
@@ -1099,6 +1160,8 @@ export function scrubTo(fraction: number) {
   const clock = _renderer.timeController;
   const newEt = vs.scrubMin + fraction * (vs.scrubMax - vs.scrubMin);
   clock.setTime(newEt);
+  // Scrubbing is a deliberate seek inside the window: Follow comes back on.
+  vs.followPlayhead = true;
   return clock.requestedEt;
 }
 
@@ -1184,6 +1247,8 @@ export function panScrubberBy(seconds: number) {
 
 /** Set the scrubber to a specific duration (in seconds) centered on current time */
 export function setZoomDuration(seconds: number) {
+  // A named range is centred on the playhead, which it then follows.
+  vs.followPlayhead = true;
   const half = seconds / 2;
   let newMin = vs.et - half;
   let newMax = vs.et + half;
@@ -1202,7 +1267,26 @@ export function setZoomDuration(seconds: number) {
   vs.scrubMax = newMax;
 }
 
+/**
+ * Detach the window from the playhead: a deliberate manual pan, zoom or fit.
+ * The window then stays put through playback and host clock updates until a
+ * deliberate seek, a named range or `recenterOnPlayhead`.
+ */
+export function detachTimelineFollow() {
+  if (vs.followPlayhead) vs.followPlayhead = false;
+}
+
+/** Centre the window on the playhead, keeping its span, and follow again. */
+export function recenterOnPlayhead() {
+  const span = vs.scrubMax - vs.scrubMin;
+  vs.followPlayhead = true;
+  if (!(span > 0)) return;
+  if (vs.et < vs.scrubBaseMin || vs.et > vs.scrubBaseMax) extendTimelineBase(vs.et, vs.et);
+  setScrubberWindow(vs.et - span / 2, vs.et + span / 2);
+}
+
 export function resetScrubberZoom() {
+  vs.followPlayhead = true;
   vs.scrubMin = vs.scrubBaseMin;
   vs.scrubMax = vs.scrubBaseMax;
 }

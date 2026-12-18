@@ -2116,6 +2116,7 @@ describe('the timeline window follows playback', () => {
   function window(min: number, max: number) {
     vs.scrubBaseMin = 0; vs.scrubBaseMax = 100_000;
     vs.scrubMin = min; vs.scrubMax = max;
+    vs.followPlayhead = true;
   }
 
   it('pages to keep the playhead in view when playback runs off the end', () => {
@@ -2146,6 +2147,84 @@ describe('the timeline window follows playback', () => {
     expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 4600]);
     renderer.timeController.pause();
     renderer.timeController.step(5000);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 4600]);
+  });
+});
+
+/**
+ * Follow playhead (#344), on the real clock path: viewport navigation
+ * detaches, a deliberate seek follows again, and clock updates nobody asked
+ * the timeline for (playback, a host) respect a detached window.
+ */
+describe('the timeline follow policy', () => {
+  function window(min: number, max: number) {
+    vs.scrubBaseMin = 0; vs.scrubBaseMax = 100_000;
+    vs.scrubMin = min; vs.scrubMax = max;
+    vs.followPlayhead = true;
+  }
+  afterEach(() => renderer.timeController.pause());
+
+  it('keeps a detached window through playback until Recenter, which follows again', () => {
+    window(1000, 4600);
+    renderer.timeController.setTime(4500);
+    viewerState.detachTimelineFollow();
+    renderer.timeController.play();
+    renderer.timeController.step(200);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 4600]);
+    viewerState.recenterOnPlayhead();
+    expect(vs.followPlayhead).toBe(true);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([2900, 6500]);
+    renderer.timeController.step(5000);
+    expect(vs.scrubMin).toBeLessThanOrEqual(9700);
+    expect(vs.scrubMax).toBeGreaterThanOrEqual(9700);
+  });
+
+  it('extends a detached timeline rather than lose a playhead that runs past everything', () => {
+    window(1000, 4600);
+    viewerState.detachTimelineFollow();
+    renderer.timeController.setTime(99_990);
+    renderer.timeController.play();
+    renderer.timeController.step(600);
+    expect(vs.scrubBaseMax).toBeGreaterThanOrEqual(100_590);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 4600]);
+  });
+
+  it('lets a host move the clock without moving a detached window', () => {
+    window(1000, 4600);
+    viewerState.detachTimelineFollow();
+    viewerState.asHostTimeChange(() => viewerState.setTime(50_000));
+    expect(renderer.timeController.et).toBe(50_000);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 4600]);
+    expect(vs.followPlayhead).toBe(false);
+  });
+
+  it('still brings a followed window to a host clock update', () => {
+    window(1000, 4600);
+    viewerState.asHostTimeChange(() => viewerState.setTime(50_000));
+    expect(vs.scrubMin).toBeLessThanOrEqual(50_000);
+    expect(vs.scrubMax).toBeGreaterThanOrEqual(50_000);
+  });
+
+  it('follows again after a deliberate seek from the viewer, even while playing', () => {
+    window(1000, 4600);
+    renderer.timeController.play();
+    viewerState.detachTimelineFollow();
+    viewerState.setTime(50_000);
+    expect(vs.followPlayhead).toBe(true);
+    expect(vs.scrubMin).toBeLessThanOrEqual(50_000);
+    expect(vs.scrubMax).toBeGreaterThanOrEqual(50_000);
+    expect(vs.scrubMax - vs.scrubMin).toBe(3600);
+  });
+
+  it('follows again after scrubbing, but not after play or pause', () => {
+    window(1000, 4600);
+    viewerState.detachTimelineFollow();
+    viewerState.setPlaying(true);
+    viewerState.setPlaying(false);
+    expect(vs.followPlayhead).toBe(false);
+    viewerState.scrubTo(0.5);
+    expect(vs.followPlayhead).toBe(true);
+    expect(renderer.timeController.et).toBe(2800);
     expect([vs.scrubMin, vs.scrubMax]).toEqual([1000, 4600]);
   });
 });

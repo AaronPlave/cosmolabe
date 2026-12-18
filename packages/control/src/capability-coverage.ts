@@ -8,7 +8,7 @@ const UI: Readonly<Record<string, string>> = {
   analysis: 'EventFinder / EventDetails / TimelineDock',
   spatial: 'Point Probe / DrawToolbar',
   scene: 'BodyDrawer / NavigationView / ScriptConsole', camera: 'NavigationActions / NavigationView / ScriptConsole',
-  time: 'TimeScrubber / TimelineDock / ScriptConsole', activities: 'MissionActivityTimeline / SelectedEventInspector',
+  time: 'TimeScrubber / TimelineDock / ScriptConsole', activities: 'MissionActivityTimeline / TimelineNavigator / SelectedEventInspector',
   places: 'NavigatePanel', surface: 'SurfaceLayersPanel / ImageryLayersSection', grids: 'SurfaceLayersPanel / ScriptConsole',
   measurements: 'MeasurementPanel', geographic: 'SurfaceLayersPanel / DrawToolbar', readiness: 'Scene loading / SurfaceLayersPanel',
   events: 'EventFinder / EventDetails / TimelineDock', instruments: 'InstrumentViewPanel', bookmarks: 'DisplaySettings / view-link',

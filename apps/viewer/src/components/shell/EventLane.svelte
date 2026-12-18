@@ -11,23 +11,24 @@
    *
    * The lane draws marks only. Hover, the ghost and playhead lines, seeking
    * and panning belong to the dock's one interaction surface — including a
-   * drag that starts on a mark (`data-tl-event-mark`); clicking a mark goes
-   * through `selectEvent`, the same call the track's marks make.
+   * drag that starts on a mark (`data-tl-event-mark`). Clicking a mark
+   * selects the event and gives this track the navigator's focus (#344); it
+   * never moves the clock, which is the navigator's Seek.
    */
   import type { ConfiguredEventQuery, GeometryEvent } from '@cosmolabe/core';
   import { eventDuration } from '@cosmolabe/core';
   import { vs } from '../../lib/viewer-state.svelte';
   import { analysis } from '../../lib/analysis.svelte';
   import {
-    ef, selectEvent, setConfiguredQueryVisible, removeConfiguredQuery, openConfiguredQuery,
+    ef, selectEventForInspection, setConfiguredQueryVisible, removeConfiguredQuery, openConfiguredQuery,
     EVENT_KINDS, isSelectedEvent,
   } from '../../lib/event-finder.svelte';
   import {
     activeEventsAtTime, eventContainsTime, eventLaneTitle, eventTimelineFractions, formatSeconds,
   } from '../../lib/event-query';
-  import { timeline, eventKey, ghostEt, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, eventKey, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import { openTool } from '../../lib/shell.svelte';
-  import { Eye, EyeOff, Trash2 } from 'lucide-svelte';
+  import { Eye, EyeOff, Pencil, Trash2 } from 'lucide-svelte';
   import PlotCursor from './PlotCursor.svelte';
 
   interface Props {
@@ -38,12 +39,17 @@
      * over a full-width track.
      */
     wide: boolean;
+    /** The track's id in the timeline's track model. */
+    trackId: string;
+    /** A height set in the track manager, px; null keeps the lane's own. */
+    height?: number | null;
   }
 
-  let { item, wide }: Props = $props();
+  let { item, wide, trackId, height = null }: Props = $props();
+  const focused = $derived(timeline.focusedTrack === trackId);
 
   /** Lanes are categorical and stay compact; profiles get the height. */
-  const H = $derived(wide ? 20 : TL_HEAD_PX + 22);
+  const H = $derived(height ?? (wide ? 20 : TL_HEAD_PX + 22));
   const rowId = $derived(`lane:${item.id}`);
 
   const events = $derived<readonly GeometryEvent[]>(analysis.eventResults[item.id] ?? []);
@@ -87,7 +93,7 @@
     return { text: `${events.length} ${events.length === 1 ? 'event' : 'events'}`, value: false };
   });
 
-  // The label opens this search in the Event Finder, to browse or edit.
+  // The pencil opens this search in the Event Finder, to browse or edit.
   // That changes what the form edits, not what is selected.
   function edit() {
     if (ef.configuredId !== item.id) openConfiguredQuery(item.id);
@@ -104,22 +110,33 @@
   class:hidden-row={!item.visible}
   class:inspected={timeline.hoverRow === rowId}
   class:emphasised
+  class:focused
   data-tl-row={rowId}
   data-tl-no-axis={!wide || undefined}
   style="height: {item.visible ? H : TL_HEAD_PX}px"
 >
-  <!-- One grammar for every row: the label opens it for editing, the eye
-       shows or hides it, the trash removes it. -->
+  <!-- One grammar for every row: the label gives it the navigator's focus,
+       the pencil opens it for editing, the eye shows or hides it, the trash
+       removes it. -->
   <div data-tl-no-axis class="tl-label">
     <button
       class="tl-label-main"
-      onclick={edit}
-      title="{relation ? `${title} · ${relation}` : title} — edit in Event Finder"
+      onclick={() => focusTrack(trackId)}
+      aria-pressed={focused}
+      title="{relation ? `${title} · ${relation}` : title} — navigate this track"
     >
       <span class="tl-primary">{title}</span>
       {#if relation}<span class="tl-secondary">{relation}</span>{/if}
     </button>
     <span class="tl-label-controls">
+      <button
+        class="tl-icon-btn"
+        onclick={edit}
+        aria-label="Edit {item.label} in Event Finder"
+        title="Edit in Event Finder"
+      >
+        <Pencil size={wide ? 11 : 13} />
+      </button>
       <button
         class="tl-icon-btn"
         onclick={() => setConfiguredQueryVisible(item.id, !item.visible)}
@@ -154,7 +171,7 @@
           style="left: {mark.start * 100}%; width: {Math.max(0, mark.end - mark.start) * 100}%"
           aria-label={mark.event.label}
           data-tl-event-mark
-          onclick={() => selectEvent(mark.event)}
+          onclick={() => { selectEventForInspection(mark.event); focusTrack(trackId); }}
         ></button>
       {/each}
       {#if !wide}<PlotCursor />{/if}

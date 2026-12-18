@@ -22,37 +22,54 @@
     stepForward, stepBackward, scrubTo, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
+    detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval,
   } from '../../lib/viewer-state.svelte';
   import {
     timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
-    eventKey, eventHoverTargets, type ProfileEventTick, type TimelineGestureOptions,
+    eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, profileRowHeight, selectTimelineInterval,
+    type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
   import { eventEnd, eventStart } from '@cosmolabe/core';
   import { untrack } from 'svelte';
-  import ProfileLanes from './ProfileLanes.svelte';
+  import ProfileRow from './ProfileRow.svelte';
+  import TimelineNavigator from './TimelineNavigator.svelte';
+  import TimelineTrackManager from './TimelineTrackManager.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
-  import ObservationRecordList from '../ObservationRecordList.svelte';
-  import { loadedObservations, matchesObservation, observationControl, observationKey, observationUtc } from '../../lib/observation-control.svelte';
+  import type { TimeInterval } from '@cosmolabe/three';
+  import {
+    loadedObservations, matchesObservation, observationControl, observationKey, observationReplayLabel, observationUtc,
+    type LoadedObservation,
+  } from '../../lib/observation-control.svelte';
   import { observationTrackMarks, resolvePluginTracks } from '../../lib/plugin-tracks';
   import MissionActivityTimeline from './MissionActivityTimeline.svelte';
-  import { activitySeries } from '../../lib/mission-activities';
+  import { activityEvent, activitySeries } from '../../lib/mission-activities';
+  import { selectActivity, seekActivity } from '../../lib/activity-control';
+  import {
+    buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, type RecordAction, type TrackOperations,
+  } from '../../lib/timeline-track-adapters';
+  import { arrangeTracks, visibleTrackIds, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from '../../lib/timeline-tracks';
+  import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight } from '../../lib/timeline-layout.svelte';
+  import { extentText } from '../../lib/timeline-range';
+  import { catalogs } from '../../lib/catalogs.svelte';
+  import { profileQuantity } from '../../lib/profile-sampling';
   import AddProfile from './AddProfile.svelte';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
-  import RangeControl from '../RangeControl.svelte';
-  import { shell, setTimelineDepth, isToolOpen, isToolAvailable } from '../../lib/shell.svelte';
-  import { formatDuration, inWindow } from '../../lib/scrubber-math';
+  import RangeControl, { type RangeControlProps } from '../RangeControl.svelte';
+  import { shell, setTimelineDepth, isToolOpen } from '../../lib/shell.svelte';
+  import { inWindow } from '../../lib/scrubber-math';
   import { getSpice } from '../../lib/loader';
   import {
-    ef, previewEvent, selectEvent, syncOccultationGeometryAtTime, configuredEventQueries, isSelectedEvent, selectedEventOf,
+    ef, previewEvent, selectEvent, selectEventForInspection, syncOccultationGeometryAtTime, configuredEventQueries,
+    isSelectedEvent, selectedEventOf, EVENT_KINDS,
   } from '../../lib/event-finder.svelte';
-  import { allTimelineEvents, visibleTimelineEvents } from '../../lib/analysis.svelte';
+  import { allTimelineEvents, visibleTimelineEvents, analysis, configuredProfiles, resolveProfile } from '../../lib/analysis.svelte';
   import {
-    activeEventsAtTime, eventCalloutLines, eventContainsTime, eventTimelineFractions,
+    activeEventsAtTime, eventCalloutLines, eventContainsTime, eventLaneTitle, eventTimelineFractions,
   } from '../../lib/event-query';
   import {
     ChevronsLeft, ChevronLeft, Rewind, Play, Pause,
-    ChevronRight, ChevronsRight, ChevronUp, ChevronDown,
+    ChevronRight, ChevronsRight, ChevronUp, ChevronDown, LocateFixed,
   } from 'lucide-svelte';
   import TimeScrubber from '../TimeScrubber.svelte';
   import * as Popover from '$lib/components/ui/popover';
@@ -75,7 +92,6 @@
     if (!inline) shell.chromeBottom = height;
   });
 
-  let observationChooserOpen = $state(false);
   let gotoTimeOpen = $state(false);
   let gotoTimeValue = $state('');
   let gotoTimeError = $state(false);
@@ -161,21 +177,170 @@
   const observationRows = $derived(loadedObservations());
   const exposures = $derived(observationRows.filter(row => row.record.acquisitionEt !== null || row.record.productId !== null)
     .sort((a, b) => (a.record.acquisitionEt ?? a.record.startEt) - (b.record.acquisitionEt ?? b.record.startEt)));
-  const exposureIndex = $derived(exposures.findIndex(row => row.selections.some(part => matchesObservation(vs.selectedObservation, part))));
-  const previousExposure = $derived.by(() => {
-    if (exposureIndex >= 0) return exposures[exposureIndex - 1];
-    for (let i = exposures.length - 1; i >= 0; i--) {
-      const row = exposures[i]!;
-      if ((row.record.acquisitionEt ?? row.record.startEt) < vs.et) return row;
+  // The same tracks over every loaded exposure's span, so which track an
+  // exposure belongs to — and so the navigator's records and counts — does
+  // not change as the window pans or zooms. Re-asked only when the
+  // observations change.
+  const membershipTracks = $derived.by(() => {
+    void vs.observationRevision;
+    if (!vs.sceneLoaded || !exposures.length) return [];
+    let min = Infinity, max = -Infinity;
+    for (const row of exposures) {
+      min = Math.min(min, row.record.startEt);
+      max = Math.max(max, row.record.endEt);
     }
-    return undefined;
+    return untrack(() => resolvePluginTracks(getRenderer(), min, max));
   });
-  const nextExposure = $derived(exposureIndex >= 0 ? exposures[exposureIndex + 1]
-    : exposures.find(row => (row.record.acquisitionEt ?? row.record.startEt) > vs.et));
   const externalObservationPreview = $derived(vs.observationPreview ?? vs.observationHover?.observation);
 
-  function goToExposure(row: (typeof exposures)[number] | undefined) {
-    if (row) observationControl.selectObservation(row.record.ref, { action: 'seek', openInspector: true });
+  // ── Tracks (#344) ──
+  //
+  // One ordered presentation model over the rows the dock draws: plugin and
+  // observation tracks, mission activities, event lanes, profiles. It decides
+  // order, grouping, visibility, height and which track the navigator is on;
+  // what a record *is* and how it is selected stays with its domain.
+  const profileItems = $derived(configuredProfiles());
+  $effect(() => {
+    const catalog = catalogs.currentUrl ?? vs.catalogName ?? null;
+    untrack(() => loadTrackLayout(catalog));
+  });
+
+  function selectExposure(row: LoadedObservation) {
+    if (!observationControl.selectObservation(row.record.ref, { action: 'select' })) return false;
+    const selection = row.selections[0];
+    if (selection?.exposure?.previewImage) openBodyInfo(selection.name);
+    return true;
+  }
+  const trackOps: TrackOperations = {
+    isSelectedEvent,
+    activityEvent,
+    selectActivity: id => { selectActivity(id); },
+    seekActivity: id => { seekActivity(id); },
+    selectEventForInspection,
+    selectEvent: event => { selectEvent(event); },
+    observationKey,
+    isSelectedObservation: row => row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
+    observation: (row, action: RecordAction, opts) => {
+      if (action === 'replay') return observationControl.replayObservation(row.record.ref, { signal: opts?.signal });
+      if (action === 'select') return void selectExposure(row);
+      return observationControl.selectObservation(row.record.ref, { action, openInspector: true });
+    },
+    replayAvailable: row => observationReplayLabel(row, 0) !== 'Replay unavailable',
+    observationInterval: interval => selectObservationInterval(interval),
+    seekTo: et => setTime(et),
+    selectedInterval: () => timeline.selectedInterval,
+    selectInterval: (trackId, recordId) => selectTimelineInterval(trackId, recordId),
+    profileObserver: item => resolveProfile(item).bodies.observer ?? null,
+  };
+  const trackAdapters = $derived(buildTrackAdapters({
+    activitySeries: missionActivitySeries,
+    eventQueries: eventLanes,
+    eventResults: analysis.eventResults,
+    eventLaneTitle: item => eventLaneTitle(item, EVENT_KINDS.find(k => k.kind === item.query.kind)?.label),
+    pluginTracks,
+    membershipTracks,
+    observations: observationRows,
+    profiles: profileItems,
+    profileTitle: item => profileQuantity(item.profile.quantity)?.label ?? item.profile.quantity,
+  }, trackOps));
+  const trackDescriptors = $derived(trackAdapters.map(a => a.descriptor));
+  const arranged = $derived(arrangeTracks(trackDescriptors, trackLayout.layout));
+  // What each plugin lane draws: the window's intervals, else (a track whose
+  // exposures are all outside the window) the track with nothing in view.
+  const resolvedById = $derived.by(() => {
+    const byId = new Map(pluginTracks.map(t => [pluginTrackId(t.track.id), t]));
+    for (const a of trackAdapters) {
+      if (a.descriptor.kind !== 'plugin' || byId.has(a.descriptor.id)) continue;
+      const known = membershipTracks.find(t => pluginTrackId(t.track.id) === a.descriptor.id);
+      byId.set(a.descriptor.id, known ?? {
+        track: { id: a.descriptor.id.slice('plugin:'.length), label: a.descriptor.label, color: '#6cadd4', getIntervals: () => [] },
+        intervals: [],
+      });
+    }
+    return byId;
+  });
+  const seriesById = $derived(new Map(missionActivitySeries.map(s => [activityTrackId(s.id), s])));
+  const eventById = $derived(new Map(eventLanes.map(item => [eventTrackId(item.id), item])));
+  const profileById = $derived(new Map(profileItems.map((item, i) => [profileTrackId(item.id), { item, i }])));
+
+  // The navigator is on the focused track while it is shown and has records
+  // to step through; otherwise on the first such track. Nothing but a mark
+  // click, a row label or the navigator's own track menu moves the focus —
+  // hover, playback and selection in the scene leave it where it is.
+  const navTracks = $derived.by(() => {
+    const byId = new Map(trackAdapters.map(a => [a.descriptor.id, a]));
+    return visibleTrackIds(arranged).map(id => byId.get(id)!).filter(a => a && a.records.length > 0);
+  });
+  const navTrack = $derived(navTracks.find(a => a.descriptor.id === timeline.focusedTrack) ?? navTracks[0]);
+  let navigator: ReturnType<typeof TimelineNavigator> | undefined = $state();
+  $effect(() => registerTimelineNavigator((direction, seek) => navigator?.step(direction, seek) ?? false));
+
+  $effect(() => {
+    const root = rootEl;
+    if (!root) return;
+    root.addEventListener('keydown', onDockKeydown);
+    return () => root.removeEventListener('keydown', onDockKeydown);
+  });
+  /** `[` / `]` inside the dock: previous / next on the navigator's track. */
+  function onDockKeydown(e: KeyboardEvent) {
+    if (e.key !== '[' && e.key !== ']') return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+    const t = e.target;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+    if (!navigator) return;
+    // Handled here, so the global camera dolly on [ / ] does not also run.
+    e.preventDefault();
+    navigator.step(e.key === '[' ? -1 : 1);
+  }
+
+  /** The track a timeline event belongs to, for focus. */
+  function trackOfEvent(event: { id: string; queryId: string; kind: string }): string | null {
+    if (event.kind === 'mission-activity') {
+      const series = missionActivitySeries.find(s => s.items.some(a => a.id === event.id));
+      return series ? activityTrackId(series.id) : null;
+    }
+    return eventById.has(eventTrackId(event.queryId)) ? eventTrackId(event.queryId) : null;
+  }
+  function trackOfExposure(row: LoadedObservation): string | null {
+    const key = observationKey(row.record.ref);
+    return trackAdapters.find(a => a.descriptor.kind === 'plugin' && a.records.some(r => r.id === key))?.descriptor.id ?? null;
+  }
+  // The track that holds the exposure a mark stands for: a mark for an
+  // exposure that another track holds focuses that track's navigator.
+  const matchExposure = $derived(exposureMatcher(exposures));
+  function exposureTrackOf(interval: TimeInterval): string | null {
+    const row = matchExposure(interval);
+    return row ? trackOfExposure(row) : null;
+  }
+
+  // Direct resize: a row's lower edge, live while dragged, stored on release.
+  let dragHeight = $state<{ id: string; px: number } | null>(null);
+  function heightOf(id: string): number | null {
+    return dragHeight?.id === id ? dragHeight.px : trackLayout.layout.heights[id] ?? null;
+  }
+  function onTrackResizeStart(e: PointerEvent, id: string) {
+    if (e.button !== 0) return;
+    const handle = e.currentTarget as HTMLElement;
+    const slot = handle.parentElement;
+    if (!slot) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const startHeight = slot.getBoundingClientRect().height;
+    const move = (ev: PointerEvent) => {
+      const px = Math.round(Math.max(MIN_TRACK_HEIGHT, Math.min(MAX_TRACK_HEIGHT, startHeight + ev.clientY - startY)));
+      dragHeight = { id, px };
+    };
+    const end = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      if (dragHeight?.id === id) setTimelineTrackHeight(id, dragHeight.px);
+      dragHeight = null;
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
   }
 
   // ── Transport overview ──
@@ -186,7 +351,6 @@
   // Exact distinctions are the lanes'. Past three families, bands get too
   // thin to read and the overview becomes a density instead.
   const MAX_BANDS = 3;
-  const summaryActivities = $derived(vs.activities.filter(activity => activity.showInSummary !== false));
   const overviewEvents = $derived.by(() => {
     const events = visibleTimelineEvents();
     if (expanded) return events;
@@ -230,7 +394,12 @@
       previewed: timeline.previewEventId === eventKey(event),
       band: families.length <= MAX_BANDS ? families.indexOf(event.queryId) : undefined,
       bands: families.length,
-      onSelect: () => selectEvent(event),
+      // Select only: a mark never moves the clock (#344).
+      onSelect: () => {
+        selectEventForInspection(event);
+        const track = trackOfEvent(event);
+        if (track) focusTrack(track);
+      },
       // Keyboard focus previews; pointer hover is the surface's.
       onPreview: () => previewEvent(event),
       onPreviewEnd: () => previewEvent(null),
@@ -259,7 +428,11 @@
     selected: mark.row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
     previewed: timeline.previewEventId === mark.id || mark.row.selections.some(part => matchesObservation(externalObservationPreview, part)),
     active: vs.et >= mark.row.record.startEt && vs.et <= mark.row.record.endEt,
-    onSelect: () => observationControl.selectObservation(mark.row.record.ref, { action: 'seek', openInspector: true }),
+    onSelect: () => {
+      if (!selectExposure(mark.row)) return;
+      const track = trackOfExposure(mark.row);
+      if (track) focusTrack(track);
+    },
     onPreview: () => previewObservationSelection(mark.row.selections[0] ?? null),
     onPreviewEnd: () => previewObservationSelection(null),
   }))]);
@@ -485,6 +658,7 @@
   // Behind the range control rather than as a row of buttons. "Fit mission"
   // is the existing reset to the full range.
   function fitSpan(start: number, end: number) {
+    detachTimelineFollow();
     const span = end - start;
     const pad = span > 0 ? span * 0.08 : Math.min(currentRange, 6 * 3600) / 2;
     setScrubberWindow(start - pad, end + pad);
@@ -568,9 +742,11 @@
 
   // Minimap navigation: drag the viewport to pan, press elsewhere to go there.
   function onViewportPan(deltaFraction: number) {
+    detachTimelineFollow();
     panScrubberBy(deltaFraction * baseRange);
   }
   function onViewportCenter(fraction: number) {
+    detachTimelineFollow();
     const center = vs.scrubBaseMin + fraction * baseRange;
     setScrubberWindow(center - currentRange / 2, center + currentRange / 2);
   }
@@ -645,11 +821,19 @@
     handle.addEventListener('pointercancel', end);
   }
 
-  // The range control names what it is framing: the full mission and its
-  // span, or the zoomed span. Never a bare icon.
-  const spanText = (seconds: number) => formatDuration(seconds).replace('~', '').replace(/([\d.])([a-z])/, '$1 $2');
-  let rangeLabel = $derived(isZoomed ? spanText(currentRange) : spanText(baseRange));
-  let rangeContext = $derived(isZoomed ? '' : 'Full mission');
+  // The range control names what it frames — Hour … Year, Mission, or the
+  // span after a manual zoom — and the window's actual extent (#344).
+  const overviewOn = $derived(trackLayout.layout.overview ?? true);
+  const rangeProps = $derived<RangeControlProps>({
+    span: currentRange,
+    baseSpan: baseRange,
+    extent: currentRange > 0 ? extentText(etToUtcString(vs.scrubMin), etToUtcString(vs.scrubMax), currentRange) : '',
+    fitOptions,
+    overview: overviewOn,
+    onOverviewChange: on => setTimelineOverview(on ? null : false),
+    onSetZoom: setZoomDuration,
+    onResetZoom: resetScrubberZoom,
+  });
 
   // ── Current time ──
   //
@@ -816,8 +1000,6 @@
         ghostLine={!gridded}
         layout={expanded ? 'stacked' : 'inline'}
         bind:trackEl
-        onResetZoom={resetScrubberZoom}
-        onSetZoom={setZoomDuration}
         {onViewportPan}
         {onViewportCenter}
         startLabel=""
@@ -826,9 +1008,9 @@
         {viewportStart}
         {viewportEnd}
         {globalPlayhead}
-        {rangeLabel}
+        range={rangeProps}
+        overview={overviewOn}
         trackHeight={20}
-        {fitOptions}
         markers={overviewMarkers}
         buffer={kernelBuffer}
         {requestedFraction}
@@ -843,27 +1025,13 @@
           {compact ? 'Obs.' : exposures.length ? `${exposures.length} exposures` : 'Observations'}
         </button>
       {/if}
-      {#if observationRows.length && expanded}
-        {#if exposures.length}
-          <button class="tl-btn" onclick={() => goToExposure(previousExposure)} disabled={!previousExposure}
-            aria-label="Previous exposure" title="Previous exposure"><ChevronsLeft size={14} /></button>
-          <button class="tl-btn" onclick={() => goToExposure(nextExposure)} disabled={!nextExposure}
-            aria-label="Next exposure" title="Next exposure"><ChevronsRight size={14} /></button>
-        {/if}
-        {#if isToolAvailable('observations')}
-          <Popover.Root bind:open={observationChooserOpen} onOpenChange={open => { if (!open) previewObservationSelection(null); }}>
-            <Popover.Trigger class="tl-btn" aria-label="Choose observation" title="Choose observation"><ChevronDown size={14} /></Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content side="top" class="w-80 max-w-[calc(100cqw-16px)] p-2 flex flex-col gap-1">
-                <ObservationRecordList compact onChoose={row => {
-                  previewObservationSelection(null);
-                  observationControl.selectObservation(row.record.ref, { action: 'seek', openInspector: true });
-                  observationChooserOpen = false;
-                }} onPreview={row => previewObservationSelection(row?.selections[0] ?? null)} />
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
-        {/if}
+      {#if !vs.followPlayhead}
+        <!-- Detached by a manual pan or zoom: playback no longer moves the
+             window until it is recentred here, or a seek brings it back. -->
+        <button class="tl-btn recenter" onclick={recenterOnPlayhead}
+          title="Recenter on the playhead and follow it" aria-label="Recenter on the playhead">
+          <LocateFixed size={13} />{#if !compact}<span>Recenter</span>{/if}
+        </button>
       {/if}
       {#if activeCount > 0 && !compact}
         <button class="active-chip" onclick={toggleDepth} title="Events active at the playhead — expand the timeline to see them">
@@ -897,7 +1065,7 @@
       </Popover.Root>
 
       {#if compact}
-        {#if expanded}<AddProfile compact />{/if}
+        {#if expanded}<AddProfile compact /><TimelineTrackManager tracks={trackDescriptors} {arranged} compact />{/if}
         <!-- A phone keeps a full-size button: the edge tab is too small a
              touch target, and the shared dock owns the edge above it. -->
         <button
@@ -915,24 +1083,17 @@
     {#if gridded}
       <!-- Row two: the header's action over the label gutter, and the axis
            caption — the window's bounds and span — under the track. -->
-      <div class="transport-add"><AddProfile /></div>
+      <div class="transport-add"><AddProfile /><TimelineTrackManager tracks={trackDescriptors} {arranged} /></div>
       <div class="axis-caption">
         <span class="date-label">{startLabel}</span>
-        <RangeControl
-          label={rangeLabel}
-          context={rangeContext}
-          variant="caption"
-          {fitOptions}
-          onSetZoom={setZoomDuration}
-          onResetZoom={resetScrubberZoom}
-        />
+        <RangeControl {...rangeProps} variant="caption" />
         <span class="date-label">{endLabel}</span>
       </div>
     {/if}
   </div>
 
-  {#if !expanded && !vs.kernelBuffer && summaryActivities.length}
-    <MissionActivityTimeline items={summaryActivities} label="activity" {expanded} wide={wideLanes} {axis} />
+  {#if !expanded && navTrack}
+    <TimelineNavigator bind:this={navigator} tracks={navTracks} track={navTrack} compact onTrackChange={focusTrack} />
   {/if}
 
   {#if expanded}
@@ -944,18 +1105,52 @@
       class="lane-region"
       style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px; --tl-rail-end: {axis.railEnd}px;{regionSize}"
     >
-      {#each pluginTracks as resolved (resolved.track.id)}
-        <PluginTrackLane {resolved} wide={wideLanes} />
-      {/each}
       {#if !vs.activities.length && !observationRows.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
-      {#each missionActivitySeries as series (series.id)}
-        <MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} {expanded} wide={wideLanes} {axis} />
+      {#each arranged.groups as group (group.key)}
+        {#if arranged.showGroupHeaders}
+          <button class="track-group" data-tl-no-axis aria-expanded={!group.collapsed}
+            onclick={() => setTimelineGroupCollapsed(group.key, !group.collapsed)}>
+            {#if group.collapsed}<ChevronRight size={12} />{:else}<ChevronDown size={12} />{/if}
+            <span>{group.label}</span>{#if group.collapsed}<span class="track-group-count">{group.tracks.length}</span>{/if}
+          </button>
+        {/if}
+        {#if !group.collapsed || !arranged.showGroupHeaders}
+          {#each group.tracks as track (track.id)}
+            {@const h = heightOf(track.id)}
+            <div class="track-slot" class:focused={navTrack?.descriptor.id === track.id && timeline.focusedTrack === track.id}
+              data-track-id={track.id}>
+              {#if track.kind === 'plugin'}
+                {@const resolved = resolvedById.get(track.id)}
+                {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} exposureTrack={exposureTrackOf} />{/if}
+              {:else if track.kind === 'activity'}
+                {@const series = seriesById.get(track.id)}
+                {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} />{/if}
+              {:else if track.kind === 'event'}
+                {@const item = eventById.get(track.id)}
+                {#if item}<EventLane {item} wide={wideLanes} trackId={track.id} height={h} />{/if}
+              {:else}
+                {@const entry = profileById.get(track.id)}
+                {#if entry}
+                  <ProfileRow item={entry.item} axisWidth={axis.width} wide={wideLanes} ticks={profileTicks}
+                    height={h ?? profileRowHeight(!!timeline.expandedRows[entry.item.id], wideLanes)}
+                    first={entry.i === 0} last={entry.i === profileItems.length - 1} boundary={false} />
+                {/if}
+              {/if}
+              {#if wideLanes && (track.kind !== 'plugin' || resolvedById.has(track.id))}
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="track-resize" data-tl-no-axis title="Drag to resize this row · double-click to reset"
+                  onpointerdown={e => onTrackResizeStart(e, track.id)}
+                  ondblclick={() => setTimelineTrackHeight(track.id, null)}></div>
+              {/if}
+            </div>
+          {/each}
+        {/if}
       {/each}
-      {#each eventLanes as item (item.id)}
-        <EventLane {item} wide={wideLanes} />
-      {/each}
-      <ProfileLanes axisWidth={axis.width} wide={wideLanes} ticks={profileTicks} afterLanes={eventLanes.length + pluginTracks.length > 0} />
     </div>
+
+    {#if navTrack}
+      <TimelineNavigator bind:this={navigator} tracks={navTracks} track={navTrack} {compact} onTrackChange={focusTrack} />
+    {/if}
 
     <!-- One ghost line and one playhead through every row, so they cannot
          drift or blink between rows. Out of the window, they are not drawn. -->
@@ -1235,6 +1430,58 @@
     opacity: 0.85;
   }
 
+  .track-slot {
+    position: relative;
+  }
+  /* The navigator's track, when it has been chosen: a quiet accent on the
+     label edge, never a change to the plot. */
+  .track-slot.focused::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 2px;
+    bottom: 2px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--color-accent);
+    z-index: var(--tl-z-label);
+    pointer-events: none;
+  }
+  .track-resize {
+    position: absolute;
+    left: 0;
+    width: var(--tl-gutter, 100%);
+    bottom: -3px;
+    height: 6px;
+    cursor: ns-resize;
+    z-index: var(--tl-z-chrome);
+  }
+  .track-resize:hover {
+    background: linear-gradient(transparent 2px, rgba(255, 255, 255, 0.18) 2px, rgba(255, 255, 255, 0.18) 4px, transparent 4px);
+  }
+  .track-group {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 0 2px calc(var(--tl-label-inset) - 4px);
+    border-top: 1px solid rgba(255, 255, 255, 0.13);
+    color: var(--color-text-muted);
+    font-size: var(--text-section);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-align: left;
+  }
+  .track-group:hover {
+    color: var(--color-text-secondary);
+  }
+  .track-group-count {
+    font-variant-numeric: tabular-nums;
+  }
+  .recenter {
+    gap: 4px;
+    font-size: var(--text-label);
+  }
   .lane-region {
     position: relative;
     /* Vertical swipes scroll; horizontal ones are the surface's, gaps between

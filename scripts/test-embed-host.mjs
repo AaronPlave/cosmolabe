@@ -164,7 +164,7 @@ try {
     assert(['Sun', 'Earth', 'SC-1', 'SC-2'].every((n) => ready.includes(n)), `ready objects: ${ready}`);
     const ui = await inPage(() => {
       const root = document.getElementById('viewer').shadowRoot;
-      return { canvas: !!root.querySelector('canvas'), rail: !!root.querySelector('[aria-label="Search commands"]'), timeline: !!root.querySelector('[aria-label="Choose activity"]') };
+      return { canvas: !!root.querySelector('canvas'), rail: !!root.querySelector('[aria-label="Search commands"]'), timeline: !!root.querySelector('[aria-label="Timeline navigator"]') };
     });
     assert(ui.canvas && ui.rail && ui.timeline, `workspace pieces present: ${JSON.stringify(ui)}`);
   });
@@ -403,7 +403,15 @@ try {
   });
   await check('viewer-driven activity navigation notifies the host', async () => {
     const n = await inPage(() => window.host.seen.activitySelect.length);
-    await page.locator('#viewer button[aria-label="Previous activity"]').first().click();
+    // The timeline navigator's Previous only selects (#344); Previous & seek also moves the clock.
+    const nav = page.locator('#viewer [aria-label="Timeline navigator"]');
+    const previousAndSeek = nav.locator('button[aria-label^="Previous "][aria-label$=" and seek"]');
+    if (await previousAndSeek.count()) await previousAndSeek.first().click();
+    else {
+      // The compact navigator keeps Previous & seek in its More menu.
+      await nav.locator('button[aria-label^="More "][aria-label$=" actions"]').click();
+      await page.locator('#viewer .nav-more').getByRole('button', { name: 'Previous & seek', exact: true }).click();
+    }
     const r = await inPage(() => ({ events: window.host.seen.activitySelect.slice(-1), time: window.host.seen.time.at(-1) }));
     assert(r.events.length && r.events[0].id && (await inPage(() => window.host.seen.activitySelect.length)) > n, JSON.stringify(r));
     assert(r.time.cause === 'viewer', `seek cause: ${JSON.stringify(r.time)}`);
