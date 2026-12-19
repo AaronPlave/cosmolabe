@@ -1887,6 +1887,36 @@ export class SpiceBindings {
   }
 
   /**
+   * Phase angle (rad) at `target`'s centre between `illuminator` and `observer`
+   * (phaseq). The vertex is the target: the angle is illuminator→target→observer.
+   *
+   * `abcorr` follows phaseq: the target's position as seen by the observer is
+   * corrected as requested, and the illuminator's position is taken as seen
+   * from the target at the target epoch `et - lt`. Transmission (`X…`)
+   * corrections are rejected by CSPICE.
+   */
+  phaseq(
+    et: number,
+    target: string,
+    illuminator: string,
+    observer: string,
+    abcorr: AberrationCorrection,
+  ): number {
+    return this.scope(() => {
+      const phase = this.call(
+        'phaseq_c',
+        et,
+        this.str(target),
+        this.str(illuminator),
+        this.str(observer),
+        this.str(abcorr),
+      );
+      this.checkFailed();
+      return phase;
+    });
+  }
+
+  /**
    * Read every type-2 segment of a DSK into one triangle mesh, by staging the
    * bytes and using the DAS/DLA-level readers.
    *

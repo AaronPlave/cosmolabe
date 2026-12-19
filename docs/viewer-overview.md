@@ -31,7 +31,7 @@ workflow limits, local assets and embedding options.
   related but distinct. Instrument View reconstructs the pointing from the
   available data; it does not show the archived image. [Cassini replay and geometry limits](catalog-format.md#observations-surface-placement).
 - **Analyze an encounter.** Run Event Finder for closest approaches, range
-  windows, eclipses or occultations. Inspect candidates on the timeline, add
+  windows, eclipses, occultations, angular separation or phase angle. Inspect candidates on the timeline, add
   continuous profiles or make measurements between objects and surface points.
   Search results and sampled plots answer different questions; check coverage
   and the selected metric. [Analysis context](analysis-context.md).

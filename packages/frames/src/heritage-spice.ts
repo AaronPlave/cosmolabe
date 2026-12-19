@@ -314,6 +314,8 @@ export interface HeritageSpice {
     observer: string,
     spoint: HVec3,
   ): HIlluminationAngles;
+  /** Phase angle (rad) at the target centre, illuminator→target→observer (CSPICE phaseq). */
+  phaseq(et: number, target: string, illuminator: string, observer: string, abcorr: AberrationCorrection): number;
   oscelt(state: HState, et: number, mu: number): HOrbitalElements;
   conics(elements: HOrbitalElements, et: number): HState;
   bodvcd(bodyId: number, item: string): number[];
@@ -598,6 +600,9 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
         z: spoint[2],
       });
       return { phaseAngle: r.phase, solarIncidence: r.incidence, emission: r.emission };
+    },
+    phaseq(et, target, illuminator, observer, abcorr) {
+      return bindings.phaseq(et, target, illuminator, observer, abcorr);
     },
     oscelt(state, et, mu) {
       return bindings.oscelt(

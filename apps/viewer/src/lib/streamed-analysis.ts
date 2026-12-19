@@ -328,6 +328,7 @@ export function chunkedProvider(
     // them, as it was searched, so a lookup after a search reuses its worker.
     range: (target, abcorr, observer, et) => lookup(et, (p) => p.range!(target, abcorr, observer, et)),
     altitude: (target, abcorr, observer, et) => lookup(et, (p) => p.altitude!(target, abcorr, observer, et)),
+    angle: (measurement, et) => lookup(et, (p) => p.angle!(measurement, et)),
   };
 
   return {

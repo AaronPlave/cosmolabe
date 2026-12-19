@@ -6,6 +6,9 @@ import {
   defaultParams,
   distanceRangeKind,
   occultationKind,
+  angularSeparationKind,
+  phaseAngleKind,
+  angleBetween,
   eventBodies,
   focusForEvent,
   isIntervalEvent,
@@ -82,6 +85,8 @@ describe('built-in event kinds', () => {
       'closest-approach',
       'distance-range',
       'occultation',
+      'angular-separation',
+      'phase-angle',
       'trajectory-extremum',
     ]);
     expect(registry.get('closest-approach')?.label).toBe('Closest approach');
@@ -98,6 +103,16 @@ describe('built-in event kinds', () => {
     expect(defaultParams(closestApproachKind)).toEqual({ scope: 'local', extremum: 'minimum' });
     expect(defaultParams(distanceRangeKind)).toEqual({ relation: '<', distanceKm: 1_000_000 });
     expect(defaultParams(occultationKind)).toEqual({ state: 'all' });
+    expect(defaultParams(angularSeparationKind)).toEqual({ relation: '<', angleDeg: 10 });
+    expect(defaultParams(phaseAngleKind)).toEqual({ relation: '<', angleDeg: 30 });
+  });
+
+  it('says where each angle\'s vertex is, so separation and phase cannot be confused', () => {
+    expect(angularSeparationKind.description).toMatch(/observer at the vertex/);
+    expect(phaseAngleKind.description).toMatch(/vertex at the target/);
+    expect(phaseAngleKind.description).toMatch(/not illuminated fraction/);
+    expect(angularSeparationKind.roles.map((r) => r.role)).toEqual(['observer', 'target', 'secondary']);
+    expect(phaseAngleKind.roles.find((r) => r.role === 'illuminator')?.default).toBe('SUN');
   });
 });
 
@@ -756,5 +771,162 @@ describe('distance range', () => {
       primary: 'MARS',
       interval: { start: 100, end: 700 },
     });
+  });
+});
+
+/** A GFSEP stand-in that records its calls and replays canned windows per relation. */
+function angleProvider(options: {
+  windows?: Record<string, EtInterval[]>;
+  /** Omit for a provider that cannot measure angles. */
+  angle?: (et: number) => number;
+  lightTime?: number;
+} = {}) {
+  const calls: { fn: string; args: unknown[] }[] = [];
+  return {
+    calls,
+    gfdist: async () => [],
+    gfoclt: async () => [],
+    gfposc: async () => [],
+    gfsep: async (...args: unknown[]) => {
+      calls.push({ fn: 'gfsep', args });
+      return options.windows?.[String(args[8])] ?? [];
+    },
+    range: async () => (options.lightTime ?? 0) * 299_792.458,
+    ...(options.angle
+      ? { angle: async (m: unknown, et: number) => { calls.push({ fn: 'angle', args: [m, et] }); return options.angle!(et); } }
+      : {}),
+  } as unknown as GeometryFinderProvider & { calls: typeof calls };
+}
+
+const DEG = Math.PI / 180;
+
+describe('angular separation', () => {
+  it('asks GFSEP for point targets seen from the observer, with the search correction and the threshold in radians', async () => {
+    const p = angleProvider({ windows: { '<': [{ start: 100, end: 500 }], ABSMIN: [{ start: 300, end: 300 }] }, angle: () => 4 * DEG });
+    const result = await searchOver(p).run({
+      id: 's', kind: 'angular-separation', bodies: { observer: 'CASSINI', target: 'TITAN', secondary: 'SATURN' },
+      window: WINDOW, abcorr: 'LT+S', params: { relation: '<', angleDeg: 5 },
+    });
+    if (!result.ok) throw new Error(result.fault.message);
+    const sep = p.calls.find((c) => c.fn === 'gfsep')!;
+    expect(sep.args.slice(0, 11)).toEqual(['TITAN', 'POINT', 'J2000', 'SATURN', 'POINT', 'J2000', 'LT+S', 'CASSINI', '<', 5 * DEG, 0]);
+    expect(result.events).toHaveLength(1);
+    const [e] = result.events;
+    expect(e).toMatchObject({ temporality: 'interval', start: 100, end: 500, bodies: { observer: 'CASSINI', target: 'TITAN', secondary: 'SATURN' } });
+    expect(e.label).toBe('TITAN within 5° of SATURN from CASSINI');
+    expect(e.metrics?.map((m) => m.key)).toEqual(['threshold', 'duration', 'minSeparation']);
+    expect(e.metrics?.find((m) => m.key === 'threshold')).toMatchObject({ value: 5, unit: 'deg' });
+  });
+
+  it('searches without angle metrics against a provider that cannot measure angles', async () => {
+    const p = angleProvider({ windows: { '<': [{ start: 100, end: 500 }] } });
+    const result = await searchOver(p).run({
+      id: 's', kind: 'angular-separation', bodies: { observer: 'EARTH', target: 'MOON', secondary: 'SUN' },
+      window: WINDOW, params: { relation: '<', angleDeg: 5 },
+    });
+    if (!result.ok) throw new Error(result.fault.message);
+    expect(result.events[0].metrics?.map((m) => m.key)).toEqual(['threshold', 'duration']);
+  });
+
+  it('rejects thresholds at or beyond the ends of the 0°–180° range, and repeated bodies', async () => {
+    const run = (params: Record<string, unknown>, bodies = { observer: 'EARTH', target: 'MOON', secondary: 'SUN' }) =>
+      searchOver(angleProvider()).run({ id: 's', kind: 'angular-separation', bodies, window: WINDOW, params });
+    for (const angleDeg of [0, 180, -1, 200, Number.NaN]) {
+      const r = await run({ relation: '<', angleDeg });
+      expect(r.ok, String(angleDeg)).toBe(false);
+    }
+    expect((await run({ relation: 'ABSMIN' })).ok).toBe(true);
+    expect((await run({ relation: 'between' })).ok).toBe(false);
+    const same = await run({ relation: '<', angleDeg: 5 }, { observer: 'EARTH', target: 'MOON', secondary: 'MOON' });
+    expect(same.ok).toBe(false);
+  });
+
+  it('explains an empty result with the smallest separation reached', async () => {
+    const p = angleProvider({ windows: { ABSMIN: [{ start: 300, end: 300 }] }, angle: () => 12.5 * DEG });
+    const result = await searchOver(p).run({
+      id: 's', kind: 'angular-separation', bodies: { observer: 'EARTH', target: 'MOON', secondary: 'SUN' },
+      window: WINDOW, params: { relation: '<', angleDeg: 5 },
+    });
+    expect(result.ok && result.hint).toBe('Over this window the smallest separation is 12.5°.');
+  });
+});
+
+describe('phase angle', () => {
+  it('scans GFSEP from the target, between the illuminator and the observer', async () => {
+    const p = angleProvider({ windows: { '>': [{ start: 100, end: 500 }], ABSMAX: [{ start: 300, end: 300 }] }, angle: () => 100 * DEG });
+    const result = await searchOver(p).run({
+      id: 'p', kind: 'phase-angle', bodies: { observer: 'CASSINI', target: 'TITAN' },
+      window: WINDOW, abcorr: 'NONE', params: { relation: '>', angleDeg: 90 },
+    });
+    if (!result.ok) throw new Error(result.fault.message);
+    const sep = p.calls.find((c) => c.fn === 'gfsep')!;
+    expect(sep.args.slice(0, 10)).toEqual(['SUN', 'POINT', 'J2000', 'CASSINI', 'POINT', 'J2000', 'NONE', 'TITAN', '>', 90 * DEG]);
+    // A geometric search is exactly GFSEP's answer: nothing is moved.
+    expect(result.events[0]).toMatchObject({ start: 100, end: 500, bodies: { observer: 'CASSINI', target: 'TITAN', illuminator: 'SUN' } });
+    expect(result.events[0].label).toBe('TITAN phase above 90° from CASSINI');
+    expect(result.events[0].metrics?.map((m) => m.key)).toEqual(['threshold', 'duration', 'maxPhase']);
+  });
+
+  it('solves corrected boundaries against the measured phase, light time after the geometric scan', async () => {
+    // Measured phase rises 0.001°/s and crosses 30° at t = 1000 s; the
+    // geometric scan (lagging by 20 s light time) saw it at 975 s.
+    const p = angleProvider({
+      windows: { '>': [{ start: 975, end: 86_400 - 20 }] },
+      angle: (et) => (29 + 0.001 * (et - 0)) * DEG,
+      lightTime: 20,
+    });
+    const result = await searchOver(p).run({
+      id: 'p', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
+      window: WINDOW, abcorr: 'LT+S', params: { relation: '>', angleDeg: 30 },
+    });
+    if (!result.ok) throw new Error(result.fault.message);
+    const sep = p.calls.find((c) => c.fn === 'gfsep')!;
+    // The scan is geometric and runs over the window moved back by the light time.
+    expect(sep.args[6]).toBe('NONE');
+    expect(sep.args[12]).toEqual([{ start: -20, end: 86_380 }]);
+    const [e] = result.events;
+    if (!isIntervalEvent(e)) throw new Error('expected a window');
+    expect(Math.abs(e.start - 1000)).toBeLessThan(1e-3);
+    expect(e.end).toBe(86_400);
+  });
+
+  it('drops a grazing window the corrected phase never enters', async () => {
+    const p = angleProvider({
+      windows: { '<': [{ start: 1000, end: 1010 }] },
+      angle: () => 30.5 * DEG,
+      lightTime: 5,
+    });
+    const result = await searchOver(p).run({
+      id: 'p', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
+      window: WINDOW, abcorr: 'LT', params: { relation: '<', angleDeg: 30 },
+    });
+    expect(result.ok && result.events).toEqual([]);
+  });
+
+  it('refuses a corrected search it cannot measure, rather than returning geometric windows', async () => {
+    const p = angleProvider({ windows: { '<': [{ start: 100, end: 500 }] } });
+    const result = await searchOver(p).run({
+      id: 'p', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
+      window: WINDOW, abcorr: 'LT+S', params: { relation: '<', angleDeg: 30 },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.fault.message).toMatch(/phase measurement/);
+  });
+
+  it('rejects an illuminator that is also the observer or target', async () => {
+    const result = await searchOver(angleProvider()).run({
+      id: 'p', kind: 'phase-angle', bodies: { observer: 'SUN', target: 'MARS' },
+      window: WINDOW, params: { relation: '<', angleDeg: 30 },
+    });
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe('angleBetween', () => {
+  it('keeps its digits next to 0° and 180°, where acos of a dot product loses them', () => {
+    const tiny = 1e-9;
+    expect(angleBetween([1, 0, 0], [Math.cos(tiny), Math.sin(tiny), 0])).toBeCloseTo(tiny, 18);
+    expect(Math.PI - angleBetween([1, 0, 0], [-Math.cos(tiny), Math.sin(tiny), 0])).toBeCloseTo(tiny, 15);
+    expect(angleBetween([2, 0, 0], [0, 3, 0])).toBe(Math.PI / 2);
   });
 });

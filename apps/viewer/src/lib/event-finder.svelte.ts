@@ -42,6 +42,7 @@ import {
   type EventParticipants,
   type EventSearchFault,
   type GeometryEvent,
+  type AngleMeasurement,
   type GeometryFinderProvider,
   type AberrationCorrection,
   type CoverageAssessment,
@@ -49,7 +50,7 @@ import {
   type SpkSegmentInfo,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
-import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
+import { GeometrySearchCancelled, spiceAltitude, spiceAngle } from '@cosmolabe/three';
 import { withCallProgress } from './event-search-progress';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
 import { chunkedProvider } from './streamed-analysis';
@@ -151,6 +152,7 @@ export function withSpiceNames(
 ): GeometryFinderProvider {
   const range = provider.range;
   const altitude = provider.altitude;
+  const angle = provider.angle;
   return {
     gfdist: (target, abcorr, observer, ...rest) =>
       provider.gfdist(toSpice(target), abcorr, toSpice(observer), ...rest),
@@ -168,6 +170,13 @@ export function withSpiceNames(
       ? { altitude: (target: string, abcorr: string, observer: string, et: number) =>
           altitude(toSpice(target), abcorr, toSpice(observer), et) }
       : {}),
+    ...(angle
+      ? { angle: (m: AngleMeasurement, et: number) => angle(
+          m.quantity === 'phase'
+            ? { ...m, target: toSpice(m.target), illuminator: toSpice(m.illuminator), observer: toSpice(m.observer) }
+            : { ...m, target: toSpice(m.target), secondary: toSpice(m.secondary), observer: toSpice(m.observer) },
+          et) }
+      : {}),
   };
 }
 
@@ -176,7 +185,7 @@ export function withSpiceNames(
  *
  * `HeritageSpice` already satisfies the GF half of the interface structurally,
  * which is the point of the boundary's signatures mirroring `gf*_c`. Only
- * `range` and `altitude` are added: GF says *when* a distance condition held and
+ * `range`, `altitude` and `angle` are added: GF says *when* a distance condition held and
  * never *how far*, so the numbers a closest-approach result is about come from
  * one `spkpos` measured with SPICE's own `vnorm`, and one `subpnt` against the
  * target's ellipsoid — never a hand-rolled norm or projection.
@@ -197,6 +206,7 @@ export function spiceGeometryFinder(spice: HeritageSpice): GeometryFinderProvide
     range: (target, abcorr, observer, et) =>
       spice.vnorm(spice.spkpos(target, et, 'J2000', abcorr as AberrationCorrection, observer).position),
     altitude: (target, abcorr, observer, et) => spiceAltitude(spice, target, abcorr, observer, et),
+    angle: (measurement, et) => spiceAngle(spice, measurement, et),
   };
 }
 
@@ -320,6 +330,7 @@ function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
       gfposc: guard(base.gfposc),
       range: guard(base.range!),
       altitude: guard(base.altitude!),
+      angle: guard(base.angle!),
     },
   };
 }
@@ -915,7 +926,7 @@ export function resetForm() {
   const window = ef.windowPinned && previous
     ? { start: previous.startEt, end: previous.endEt }
     : defaultWindow(previous?.bodies);
-  ef.form = formForKind(currentKind(), window, previous);
+  ef.form = formForKind(currentKind(), window, previous, vs.bodies.map((b) => b.name));
   if (!ef.windowPinned) ef.windowSource = 'suggested';
   syncWindowToBodies();
   syncConfiguredQuery();
@@ -1071,7 +1082,7 @@ export function createNewSearch() {
   ef.configuredId = null;
   ef.windowPinned = false;
   ef.windowSource = 'suggested';
-  ef.form = formForKind(currentKind(), defaultWindow(previous?.bodies), previous);
+  ef.form = formForKind(currentKind(), defaultWindow(previous?.bodies), previous, vs.bodies.map((b) => b.name));
   ef.events = [];
   ef.fault = null;
   ef.hint = null;
@@ -1086,7 +1097,7 @@ export function createNewSearch() {
 /** Reopen a configured search and its cached results for browsing or editing. */
 function configuredQueryForm(kind: EventKind<never>, item: ConfiguredEventQuery): EventQueryForm {
   const window = item.query.window ?? catalogWindow();
-  const form = formForKind(kind, window);
+  const form = formForKind(kind, window, undefined, vs.bodies.map((b) => b.name));
   form.bodies = { ...(item.query.bodies ?? {}) };
   form.params = Object.fromEntries(
     Object.entries(item.query.params ?? {}).map(([key, value]) => [key, Array.isArray(value) ? JSON.stringify(value) : String(value)]),

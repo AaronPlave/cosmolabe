@@ -71,16 +71,22 @@ export interface EventQueryForm {
  * over whatever the previous form had assigned to roles this kind also uses —
  * switching from closest approach to a range search should not make the user
  * re-pick the same two bodies.
+ *
+ * A role's declared default is a SPICE name ("SUN"); `catalogNames`, when
+ * given, lets it land on the catalog's own entry for that body ("Sun") so the
+ * picker shows it selected.
  */
 export function formForKind(
   kind: EventKind<never>,
   window: EtInterval,
   previous?: EventQueryForm,
+  catalogNames?: readonly string[],
 ): EventQueryForm {
   const bodies: EventParticipants = {};
   for (const spec of kind.roles) {
     const carried = previous?.bodies[spec.role];
-    const body = carried ?? spec.default;
+    const fallback = spec.default && (catalogNames?.find((name) => name.toUpperCase() === spec.default!.toUpperCase()) ?? spec.default);
+    const body = carried ?? fallback;
     if (body) bodies[spec.role] = body;
   }
 

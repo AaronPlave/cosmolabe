@@ -116,6 +116,7 @@ export class EventSearch {
       const provider = this.onProgress ? {
         ...(this.provider.range ? { range: this.provider.range.bind(this.provider) } : {}),
         ...(this.provider.altitude ? { altitude: this.provider.altitude.bind(this.provider) } : {}),
+        ...(this.provider.angle ? { angle: this.provider.angle.bind(this.provider) } : {}),
         gfdist: track(this.provider.gfdist),
         gfsep: track(this.provider.gfsep),
         gfoclt: track(this.provider.gfoclt),

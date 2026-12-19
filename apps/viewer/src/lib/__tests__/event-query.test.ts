@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { closestApproachKind, distanceRangeKind, builtinEventKinds, type ConfiguredEventQuery, type EventKind, type GeometryEvent } from '@cosmolabe/core';
+import { closestApproachKind, distanceRangeKind, phaseAngleKind, builtinEventKinds, type ConfiguredEventQuery, type EventKind, type GeometryEvent } from '@cosmolabe/core';
 import {
   buildQuery,
   activeEventAtTime,
@@ -71,6 +71,19 @@ describe('form construction', () => {
     // `relation` and `distanceKm` are this kind's own, so they come from its
     // defaults rather than from a form that never had them.
     expect(after.params).toEqual({ relation: '<', distanceKm: '1000000' });
+  });
+
+  it('lands a role\'s SPICE default on the catalog\'s own entry for that body', () => {
+    const phase = phaseAngleKind as unknown as EventKind<never>;
+    expect(formForKind(phase, WINDOW, undefined, ['Earth', 'Sun', 'Mars']).bodies).toEqual({ illuminator: 'Sun' });
+    // A catalog without the body keeps the SPICE name, which SPICE resolves.
+    expect(formForKind(phase, WINDOW, undefined, ['Earth']).bodies).toEqual({ illuminator: 'SUN' });
+    // The threshold only applies to threshold relations, and is dropped from extrema queries.
+    const form = formForKind(phase, WINDOW);
+    form.bodies = { observer: 'Earth', target: 'Mars', illuminator: 'Sun' };
+    expect(buildQuery(phase, form, 'q').params).toEqual({ relation: '<', angleDeg: 30 });
+    form.params.relation = 'LOCMIN';
+    expect(buildQuery(phase, form, 'q').params).toEqual({ relation: 'LOCMIN' });
   });
 
   it('lists the roles a search is still missing', () => {

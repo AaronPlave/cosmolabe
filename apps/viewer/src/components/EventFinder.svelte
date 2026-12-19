@@ -292,6 +292,10 @@
           onchange={(e) => setRole(role.role, (e.target as HTMLSelectElement).value)}
         >
           <option value="">{role.emptyLabel ?? 'Select body...'}</option>
+          {#if form.bodies[role.role] && !bodyChoices(true).some((body) => body.name === form.bodies[role.role])}
+            <!-- A SPICE-only body, e.g. a declared default the catalog does not list. -->
+            <option value={form.bodies[role.role]}>{form.bodies[role.role]}</option>
+          {/if}
           {#each bodyChoices(role.role === 'observer' && kind.engine !== 'trajectory-analysis') as body}
             <option value={body.name}>{body.name}{body.name === vs.trackedBodyName ? ' (tracked)' : ''}</option>
           {/each}

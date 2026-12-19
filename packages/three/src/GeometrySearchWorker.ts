@@ -45,7 +45,7 @@ import {
   type KernelSource,
   type WorkerGeometrySearch,
 } from './SpiceCacheWorker.js';
-import type { EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
+import type { AngleMeasurement, EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
 
 /**
  * What a search needs furnished, as its caller understands it.
@@ -452,6 +452,9 @@ export class GeometrySearchWorker {
 
         altitude: (target: string, abcorr: string, observer: string, et: EtSeconds) =>
           held(async () => (await delegate()).provider.altitude!(target, abcorr, observer, et)),
+
+        angle: (measurement: AngleMeasurement, et: EtSeconds) =>
+          held(async () => (await delegate()).provider.angle!(measurement, et)),
       },
     };
 

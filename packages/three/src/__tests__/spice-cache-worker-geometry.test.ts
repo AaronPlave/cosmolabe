@@ -118,6 +118,23 @@ describe('SpiceCacheWorker geometry searches', () => {
     await expect(pending).resolves.toBe(640);
   });
 
+  it('measures an angle through the worker, passing the measurement through whole', async () => {
+    const { fake, worker } = client();
+    const search = worker.geometrySearch();
+
+    const measurement = { quantity: 'phase', target: '606', illuminator: 'SUN', observer: '-82', abcorr: 'LT+S' } as const;
+    const pending = search.provider.angle!(measurement, 42);
+    await settle();
+
+    const sent = fake.last('geometry')!;
+    expect(sent.fn).toBe('angle');
+    expect(sent.args).toEqual([measurement, 42]);
+    expect(sent.report).toBeUndefined();
+
+    fake.reply({ type: 'geometryResult', id: sent.id, value: 1.25 });
+    await expect(pending).resolves.toBe(1.25);
+  });
+
   it('rejects the call in flight when the search is cancelled', async () => {
     const { fake, worker } = client();
     const search = worker.geometrySearch();

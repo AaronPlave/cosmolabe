@@ -9,7 +9,7 @@ import type { AcquisitionGeometryQuery, AcquisitionGeometryResult } from './acqu
  * without loading anything of its own and without blocking the main thread.
  */
 
-import type { EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
+import type { AngleMeasurement, EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
 import { TrajectoryCache, type TrajectoryCacheConfig } from './TrajectoryCache.js';
 
 /** Parameters for an async cache build request. */
@@ -364,7 +364,7 @@ export class SpiceCacheWorker {
 
       const id = `geom_${this.nextId++}`;
       ids.add(id);
-      // `range` and `altitude` are single lookups: nothing to report. Without a
+      // `range`, `altitude` and `angle` are single lookups: nothing to report. Without a
       // progress callback there is nothing to ask for either, and the search
       // stays on CSPICE's simplified wrappers, exactly where it was before any
       // of this.
@@ -437,6 +437,9 @@ export class SpiceCacheWorker {
 
         altitude: async (target: string, abcorr: string, observer: string, et: EtSeconds) =>
           (await call('altitude', [target, abcorr, observer, et])) as number,
+
+        angle: async (measurement: AngleMeasurement, et: EtSeconds) =>
+          (await call('angle', [measurement, et])) as number,
       },
     };
   }

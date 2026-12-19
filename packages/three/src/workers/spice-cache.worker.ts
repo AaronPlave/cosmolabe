@@ -25,6 +25,8 @@ import { createHeritageSpice, kernelNameFromUrl, SpiceSearchCancelled, type Heri
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { queryAcquisitionGeometry, type AcquisitionGeometryQuery } from '../acquisition-geometry.js';
 import { spiceAltitude } from '../spice-altitude.js';
+import { spiceAngle } from '../spice-angle.js';
+import type { AngleMeasurement } from '@cosmolabe/core';
 import { TrajectoryCache, type TrajectoryCacheConfig, type CoverageWindow } from '../TrajectoryCache.js';
 
 let spice: HeritageSpice | null = null;
@@ -51,9 +53,9 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'stateTransform' | 'acquisition';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'states' | 'stateTransform' | 'acquisition';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'stateTransform', 'acquisition'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'states', 'stateTransform', 'acquisition'];
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -88,7 +90,8 @@ interface GeometryReportRequest {
  * single position lookup has no progress to report and nothing to interrupt.
  * `altitude` is its surface counterpart, `subpnt` against the target's
  * ellipsoid through the same `spiceAltitude` the main thread uses, and likewise
- * takes no report.
+ * takes no report. `angle` is the angular kinds' measurement, through the same
+ * `spiceAngle` (`phaseq`, or two `spkpos` directions).
  */
 function runGeometryCall(
   s: HeritageSpice,
@@ -115,6 +118,10 @@ function runGeometryCall(
     case 'altitude': {
       const [target, abcorr, observer, et] = args as [string, string, string, number];
       return spiceAltitude(s, target, abcorr, observer, et);
+    }
+    case 'angle': {
+      const [measurement, et] = args as [AngleMeasurement, number];
+      return spiceAngle(s, measurement, et);
     }
     case 'acquisition':
       return queryAcquisitionGeometry(s, args[0] as AcquisitionGeometryQuery);
