@@ -165,6 +165,48 @@ export function intervalRecordId(iv: { startEt: number; endEt: number; label?: s
   return `${iv.startEt}:${iv.endEt}:${iv.label ?? ''}`;
 }
 
+/**
+ * The navigator record a timeline mark for `interval` stands for: the
+ * loaded exposure it names, on the track that holds that exposure, else
+ * the plain interval record (a campaign span, a swath or group with no
+ * product or epoch) on the track that lists it — `laneTrack` first, since
+ * a lane's own bar belongs to it. Lane bars and overview marks both resolve
+ * here, so a click selects and focuses the same record either way, and a
+ * later Seek acts on it.
+ */
+export function markRecord(
+  adapters: readonly TimelineTrackAdapter[],
+  interval: TimeInterval,
+  match: (iv: TimeInterval) => LoadedObservation | null,
+  observationKey: (ref: LoadedObservation['record']['ref']) => string,
+  laneTrack?: string,
+): { trackId: string; recordId: string } | null {
+  const row = match(interval);
+  const recordId = row ? observationKey(row.record.ref) : intervalRecordId(interval);
+  const holds = (a: TimelineTrackAdapter) => a.descriptor.kind === 'plugin' && a.records.some(r => r.id === recordId);
+  const lane = !row && laneTrack ? adapters.find(a => a.descriptor.id === laneTrack && holds(a)) : undefined;
+  const owner = lane ?? adapters.find(holds);
+  return owner ? { trackId: owner.descriptor.id, recordId } : null;
+}
+
+/**
+ * The plugin interval a loaded observation row came from, among the
+ * window's tracks: the same observation and group over the same span. The
+ * overview draws rows; this hands its marks the interval a lane would.
+ */
+export function rowInterval(tracks: readonly ResolvedTrack[], row: LoadedObservation): TimeInterval | null {
+  const part = row.selections[0];
+  if (!part?.exposure) return null;
+  for (const { intervals } of tracks) {
+    for (const iv of intervals) {
+      const o = iv.observation;
+      if (o?.name === part.name && o.exposure?.groupIndex === part.exposure.groupIndex
+        && iv.startEt === row.record.startEt && iv.endEt === row.record.endEt) return iv;
+    }
+  }
+  return null;
+}
+
 const exposureEt = (row: LoadedObservation) => row.record.acquisitionEt ?? row.record.startEt;
 
 export function buildTrackAdapters(input: TrackInputs, ops: TrackOperations): TimelineTrackAdapter[] {

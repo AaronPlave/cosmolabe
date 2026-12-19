@@ -46,7 +46,7 @@
   import { activityEvent, activitySeries } from '../../lib/mission-activities';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import {
-    buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, type RecordAction, type TrackOperations,
+    buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, markRecord, rowInterval, type RecordAction, type TrackOperations,
   } from '../../lib/timeline-track-adapters';
   import { arrangeTracks, visibleTrackIds, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from '../../lib/timeline-tracks';
   import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight } from '../../lib/timeline-layout.svelte';
@@ -305,12 +305,17 @@
     const key = observationKey(row.record.ref);
     return trackAdapters.find(a => a.descriptor.kind === 'plugin' && a.records.some(r => r.id === key))?.descriptor.id ?? null;
   }
-  // The track that holds the exposure a mark stands for: a mark for an
-  // exposure that another track holds focuses that track's navigator.
+  // One mapping from a mark to its navigator record, for lane bars and
+  // overview marks alike: selecting through the record's own track keeps
+  // the scene, the navigator and a later Seek on the same thing.
   const matchExposure = $derived(exposureMatcher(exposures));
-  function exposureTrackOf(interval: TimeInterval): string | null {
-    const row = matchExposure(interval);
-    return row ? trackOfExposure(row) : null;
+  function chooseMark(interval: TimeInterval, laneTrack?: string): boolean {
+    const target = markRecord(trackAdapters, interval, matchExposure, observationKey, laneTrack);
+    const adapter = target && trackAdapters.find(a => a.descriptor.id === target.trackId);
+    if (!target || !adapter) return false;
+    adapter.run(target.recordId, 'select');
+    focusTrack(target.trackId);
+    return true;
   }
 
   // Direct resize: a row's lower edge, live while dragged, stored on release.
@@ -429,6 +434,9 @@
     previewed: timeline.previewEventId === mark.id || mark.row.selections.some(part => matchesObservation(externalObservationPreview, part)),
     active: vs.et >= mark.row.record.startEt && vs.et <= mark.row.record.endEt,
     onSelect: () => {
+      const interval = rowInterval(pluginTracks, mark.row);
+      if (interval && chooseMark(interval)) return;
+      // No track lists it (not in the window's tracks): select it in the scene.
       if (!selectExposure(mark.row)) return;
       const track = trackOfExposure(mark.row);
       if (track) focusTrack(track);
@@ -1121,7 +1129,7 @@
               data-track-id={track.id}>
               {#if track.kind === 'plugin'}
                 {@const resolved = resolvedById.get(track.id)}
-                {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} exposureTrack={exposureTrackOf} />{/if}
+                {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} onChoose={iv => chooseMark(iv, track.id)} />{/if}
               {:else if track.kind === 'activity'}
                 {@const series = seriesById.get(track.id)}
                 {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} />{/if}

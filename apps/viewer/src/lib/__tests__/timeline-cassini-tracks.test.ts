@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { Universe, type CatalogJson } from '@cosmolabe/core';
 import type { RendererContext, RendererPlugin, TimeInterval } from '@cosmolabe/three';
-import { buildTrackAdapters, exposureMatcher, intervalRecordId, OBSERVATION_WINDOWS, type TrackOperations } from '../timeline-track-adapters';
+import { buildTrackAdapters, exposureMatcher, intervalRecordId, markRecord, rowInterval, OBSERVATION_WINDOWS, type TrackOperations } from '../timeline-track-adapters';
 import type { LoadedObservation } from '../observation-control.svelte';
 import type { ResolvedTrack } from '../plugin-tracks';
 
@@ -139,5 +139,24 @@ describe('timeline tracks for the Cassini mission plugin', () => {
     expect(calls).toEqual([`observationInterval ${span.label}`, `seekTo ${span.startEt}`]);
     expect(state.interval).toEqual({ trackId: 'plugin:cassini-campaigns', recordId: id });
     expect(campaigns.actions).toEqual([]);
+  });
+  it('resolves overview marks to the same record as the lane bars', () => {
+    const first = spans[3]!;
+    const windowTracks = resolve(plugin, ctx, first.startEt, first.endEt);
+    const { adapters, observations } = setup(windowTracks, all);
+    const match = exposureMatcher(observations);
+    const key = (ref: LoadedObservation['record']['ref']) => `${ref.observation}:${ref.groupIndex}`;
+    let checked = 0;
+    for (const track of windowTracks) {
+      for (const iv of track.intervals as TimeInterval[]) {
+        const lane = markRecord(adapters, iv, match, key, `plugin:${track.track.id}`);
+        expect(lane).not.toBeNull();
+        const row = observations.find(r => rowInterval([track], r) === iv);
+        if (!row) continue;
+        expect(markRecord(adapters, rowInterval(windowTracks, row)!, match, key)).toEqual(lane);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 });

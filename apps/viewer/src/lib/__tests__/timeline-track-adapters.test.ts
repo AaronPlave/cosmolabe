@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfiguredEventQuery, GeometryEvent, MissionActivity } from '@cosmolabe/core';
-import { buildTrackAdapters, intervalRecordId, OBSERVATION_WINDOWS, type TrackInputs, type TrackOperations } from '../timeline-track-adapters';
+import { buildTrackAdapters, exposureMatcher, intervalRecordId, markRecord, rowInterval, OBSERVATION_WINDOWS, type TrackInputs, type TrackOperations } from '../timeline-track-adapters';
 import { navigatorPosition } from '../timeline-navigator';
 import type { LoadedObservation } from '../observation-control.svelte';
 import type { ResolvedTrack } from '../plugin-tracks';
@@ -167,6 +167,49 @@ describe('timeline track adapters', () => {
     // With no exposures at all, the windows are still a track.
     const only = setup({ observations: [], pluginTracks: [{ ...own, intervals: [own.intervals[0]!] }] }).adapters;
     expect(only.find(a => a.descriptor.id === `plugin:${OBSERVATION_WINDOWS}`)?.records.map(r => r.label)).toEqual(['Radar swath']);
+  });
+
+  it('maps a group-shaped swath\'s overview mark and lane bar to the same navigator record', () => {
+    // A swath loaded as an observation group: it names a group and an
+    // exposure descriptor, but has no product id and no acquisition epoch,
+    // so it is an interval record, not an exposure — beside a real frame.
+    const swathPart = { name: 'swath', target: 'Titan', exposure: { groupIndex: 0, sampleIndex: 0, et: 5 } };
+    const radar: ResolvedTrack = {
+      track: { id: 'radar', label: 'RADAR', color: '#fff', getIntervals: () => [] },
+      intervals: [
+        { startEt: 5, endEt: 40, label: 'Radar swath', observation: swathPart as never },
+        { startEt: 10, endEt: 11, observation: { name: 'obs1', exposure: { groupIndex: 0, sampleIndex: 0, et: 10 } } as never },
+      ],
+    };
+    const swathRow = {
+      record: { ref: { scene: 1, observation: 'swath', groupIndex: 0 }, label: 'swath', spacecraft: 'CASSINI', startEt: 5, endEt: 40, acquisitionEt: null, productId: null },
+      selections: [swathPart],
+    } as unknown as LoadedObservation;
+    const frameRow = exposure(1, 10);
+    const state = { interval: null as { trackId: string; recordId: string } | null };
+    const { adapters, calls } = setup({ observations: [swathRow, frameRow], pluginTracks: [radar], membershipTracks: [radar] }, state);
+    const match = exposureMatcher([frameRow]);
+    const key = (ref: LoadedObservation['record']['ref']) => `${ref.observation}:${ref.groupIndex}`;
+    const swath = { trackId: 'plugin:radar', recordId: intervalRecordId(radar.intervals[0]!) };
+
+    // The overview draws rows; it finds the row's interval and resolves it
+    // exactly as the lane resolves its own bar.
+    expect(rowInterval([radar], swathRow)).toBe(radar.intervals[0]);
+    expect(markRecord(adapters, rowInterval([radar], swathRow)!, match, key)).toEqual(swath);
+    expect(markRecord(adapters, radar.intervals[0]!, match, key, 'plugin:radar')).toEqual(swath);
+    expect(markRecord(adapters, rowInterval([radar], frameRow)!, match, key)).toEqual({ trackId: 'plugin:radar', recordId: 'obs1:0' });
+
+    // Selecting it makes it the navigator's record, so Seek acts on it.
+    const track = adapters.find(a => a.descriptor.id === 'plugin:radar')!;
+    track.run(swath.recordId, 'select');
+    expect(state.interval).toEqual(swath);
+    const after = setup({ observations: [swathRow, frameRow], pluginTracks: [radar], membershipTracks: [radar] }, state).adapters;
+    expect(after.find(a => a.descriptor.id === 'plugin:radar')!.selectedId).toBe(swath.recordId);
+    track.run(swath.recordId, 'seek');
+    expect(calls).toEqual([
+      'observationInterval Radar swath', `selectInterval ${swath.recordId}`,
+      'observationInterval Radar swath', `selectInterval ${swath.recordId}`, 'seekTo 5',
+    ]);
   });
 
   it('passes a signal to Replay, so a superseded request can be cancelled', () => {
