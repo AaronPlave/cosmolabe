@@ -31,8 +31,6 @@ import {
   eventStart,
   focusForEvent,
   SpiceTrajectory,
-  CompositeTrajectory,
-  type Body,
   MissionStateTrajectory,
   type ConfiguredEventQuery,
   type EtInterval,
@@ -47,6 +45,8 @@ import {
   type CoverageSource,
   type SpkSegmentInfo,
   universeSiteAnalysis,
+  sampledSiteAnalysis,
+  parseSurfaceSite,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
@@ -55,6 +55,7 @@ import { siteAnalysisUnsupported } from './site-analysis-support';
 import { distanceKind, type DistanceFind, type DistanceFrom } from './event-families';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
 import { chunkedProvider } from './streamed-analysis';
+import { streamedSiteSource } from './streamed-site-analysis';
 import {
   activeEventAtTime,
   buildQuery,
@@ -100,6 +101,7 @@ import { frameBody, setPlaying } from './viewer-state.svelte';
 import { runTrajectoryEventQuery, trajectoryMetricAvailability } from './trajectory-analysis.svelte';
 import { eventQuerySignature, resolveViewerEventQuery } from './event-query-signature';
 import { cancelSitePick } from './site-picking.svelte';
+import { streamedSpiceName } from './streamed-names';
 
 /** The kinds the panel offers. Registered once; the picker reads this. */
 const registry = builtinEventKinds();
@@ -127,16 +129,15 @@ export function spiceNameForBody(
 }
 
 /** A streamed worker can only recover a catalog participant from its actual SPICE source. */
-export function streamedSpiceName(body: Body | undefined): string | null {
-  if (!body) return null;
-  const trajectory = body.trajectory;
-  if (trajectory instanceof SpiceTrajectory) return trajectory.spiceTarget;
-  if (trajectory instanceof CompositeTrajectory) {
-    const first = trajectory.arcs[0]?.trajectory;
-    if (first instanceof SpiceTrajectory && trajectory.arcs.every(({ trajectory }) =>
-      trajectory instanceof SpiceTrajectory && trajectory.spiceTarget === first.spiceTarget)) return first.spiceTarget;
-  }
-  return null;
+export { streamedSpiceName };
+
+/** The body of the site a site search's form holds, if it holds a valid one. */
+function formSiteBody(form: EventQueryForm | null): string | undefined {
+  if (!form?.params.site) return undefined;
+  try {
+    const parsed = parseSurfaceSite(JSON.parse(form.params.site));
+    return parsed.ok ? parsed.site.point.bodyName : undefined;
+  } catch { return undefined; }
 }
 
 /** Display name → SPICE name for the scene that is up. */
@@ -344,8 +345,15 @@ export function currentSearchUnavailable(): EventSearchFault | null {
 function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, coverage: CoverageAssessment | null, abcorr = searchAbcorr(kind)): EventSearchFault | null {
   if (kind.engine === 'site-analysis') {
     if (!getUniverse()) return { code: 'unavailable', message: 'Load a catalog first.' };
-    const streamed = siteAnalysisUnsupported();
-    return streamed ? { code: 'unavailable', message: streamed } : null;
+    const unsupported = siteAnalysisUnsupported([formSiteBody(form), form?.bodies.target]);
+    if (unsupported) return { code: 'unavailable', message: unsupported };
+    // A streamed catalog reads the site geometry from the mission's kernel
+    // manifest (#471): the window has to lie inside it.
+    const span = getStreamedAnalysis()?.plan.span;
+    if (span && form && (form.startEt < span.start || form.endEt > span.end)) {
+      return { code: 'unavailable', message: 'The search window extends beyond the mission\'s position kernels. Choose a window inside the mission.' };
+    }
+    return null;
   }
   if (kind.engine === 'trajectory-analysis') {
     if (!getUniverse()) return { code:'unavailable',message:'Load a catalog with trajectory states first.' };
@@ -810,7 +818,10 @@ export function inspectEventQuery(query: EventQuery) {
   const abcorr = query.abcorr ?? kind.defaultAbcorr ?? 'NONE';
   const coverage = assessFor(kind, query.bodies, abcorr, query);
   const missing = kind.roles.find(role => role.required !== false && !query.bodies[role.role]);
-  const form = { ...formForKind(kind, query.window), bodies: query.bodies, startEt: query.window.start, endEt: query.window.end };
+  const base = formForKind(kind, query.window);
+  const site = (query.params as { site?: unknown } | undefined)?.site;
+  const form = { ...base, bodies: query.bodies, startEt: query.window.start, endEt: query.window.end,
+    params: site ? { ...base.params, site: JSON.stringify(site) } : base.params };
   const unavailable = missing ? { code: 'missing-body' as const, message: `Missing ${missing.role}`, role: missing.role }
     : searchUnavailable(form, kind, coverage, abcorr);
   return { coverage, unavailable, frames: geometryForBodies(kind, query.bodies, abcorr, query)?.frames ?? [] };
@@ -1292,9 +1303,22 @@ export async function runSearch() {
   // frees the worker for the one they do want.
   active?.cancel();
 
-  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt });
-  active = running;
   const siteUniverse = currentKind().engine === 'site-analysis' ? getUniverse() : null;
+  const streamed = siteUniverse ? getStreamedAnalysis() : null;
+  // A streamed catalog (#471): site geometry from the manifest's own working
+  // sets in the analysis worker, never the playback slice.
+  const streamedSite = streamed && siteUniverse
+    ? streamedSiteSource(streamed.plan, (scope) => streamed.search.search({ scope }), { start: ef.form.startEt, end: ef.form.endEt },
+      (name) => streamedSpiceName(siteUniverse.getBody(name)))
+    : null;
+  const base = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt });
+  const running: RunningSearch = streamedSite ? {
+    provider: base.provider, signal: base.signal,
+    get cancelled() { return base.cancelled; },
+    cancel() { streamedSite.cancel(); base.cancel(); },
+    finish() { base.finish(); },
+  } : base;
+  active = running;
   const search = new EventSearch({
     registry,
     provider: withSpiceNames(running.provider, getStreamedAnalysis()
@@ -1307,7 +1331,7 @@ export async function runSearch() {
     // Surface-site kinds (#217) evaluate the Point Probe geometry on the
     // scene itself: the same site, frames and availability as the inspector.
     ...(siteUniverse ? { siteAnalysis: {
-      ...universeSiteAnalysis(siteUniverse),
+      ...(streamedSite ? sampledSiteAnalysis(siteUniverse, streamedSite.source) : universeSiteAnalysis(siteUniverse)),
       signal: running.signal ?? { get aborted() { return running.cancelled; } },
       onProgress: (fraction: number) => { if (active === running) { ef.progress = { fraction }; emit('events', {}); } },
     } } : {}),

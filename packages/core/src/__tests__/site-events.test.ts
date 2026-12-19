@@ -95,11 +95,11 @@ describe('surface-site horizon crossings', () => {
     // Elevation peaks at +0.5° for ~2 minutes; a 1-hour step never samples it above 0.
     const peak = (et: number) => 0.5 - 1e-6 * (et - 1000) ** 2;
     const survey = await surveyScalar(peak, { window: { start: -3600, end: 7200 }, step: 3600, toleranceS: 1e-3 });
-    const { crossings } = findCrossings(survey, 0);
+    const { crossings } = await findCrossings(survey, 0);
     expect(crossings.map(c => c.direction)).toEqual(['rising', 'falling']);
     expect(crossings[0].et).toBeCloseTo(1000 - Math.sqrt(0.5e6), 2);
     const graze = await surveyScalar(et => -1e-6 * (et - 1000) ** 2, { window: { start: -3600, end: 7200 }, step: 3600, toleranceS: 1e-3 });
-    expect(findCrossings(graze, 0, 1e-6).tangencies).toHaveLength(1);
+    expect((await findCrossings(graze, 0, 1e-6)).tangencies).toHaveLength(1);
   });
 });
 
@@ -223,8 +223,8 @@ describe('surface-site closest approach and range windows', () => {
 describe('scalar extrema', () => {
   it('finds every local minimum and the window edges on request', async () => {
     const s = await surveyScalar(et => Math.cos(et), { window: { start: 0.5, end: 20 }, step: 0.4, toleranceS: 1e-9 });
-    const minima = findExtrema(s, 'min');
+    const minima = await findExtrema(s, 'min');
     expect(minima.map(m => m.et)).toEqual([Math.PI, 3 * Math.PI, 5 * Math.PI].map(x => expect.closeTo(x, 6)));
-    expect(findExtrema(s, 'min', true).some(m => m.boundary === 'window')).toBe(true);
+    expect((await findExtrema(s, 'min', true)).some(m => m.boundary === 'window')).toBe(true);
   });
 });

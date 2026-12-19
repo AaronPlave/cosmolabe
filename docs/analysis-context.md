@@ -364,8 +364,9 @@ relay case on the Mars ellipsoid, and unavailable coverage).
 The Event Finder has three **site-analysis** kinds that take a portable
 surface-site endpoint (`params.site`, `{kind:'surface-point',version:1,point}`)
 instead of an observer body. A site is picked on the surface (*Pick on
-surface*, which borrows the Point Probe for one click and then restores the
-pointer mode), taken from the pinned Point Probe point, or typed as
+surface*, a one-shot surface pick that never touches the Point Probe pin and
+ends on its click, Esc, or any change of search or scene), taken from the
+pinned Point Probe point, or typed as
 coordinates (body, latitude, east longitude, height above the reference
 shape). Links, the control API and searches all parse it with the one
 surface-point contract (`parseSurfacePointEndpoint`, plus `parseSurfaceSite`:
@@ -373,7 +374,17 @@ a declared body-fixed frame, never an inertial one). While its search is open
 the site is marked in the scene at its stored body-fixed anchor (a hollow
 diamond in the probe colour), never re-seated to rendered terrain and
 independent of the probe pin; *Frame*, *Inspect* (pins exactly the stored
-site in Point Probe) and a marker toggle sit beside it.
+site in Point Probe) and a marker toggle sit beside it. The marker is hidden
+behind surface that stands in front of it (its own surface is anything within
+2% of the body's smallest radius, 10 m to 15 km, so a far-side site on a small
+body is hidden). A site stated in another body-fixed frame of its body is
+mapped into the drawn frame; one whose frame does not turn with the body is
+not marked, and the field says why.
+
+Site searches are always geometric (`NONE`): the kinds declare it as their
+only correction, so an omitted correction never inherits the analysis
+context's `LT+S`, links and the control API record `NONE`, and an explicit
+other correction is rejected.
 
 In the Event Finder these kinds appear under the user-facing families: the
 **Distance / close approach** form (From: body center or surface site;
@@ -396,12 +407,29 @@ search, a crossing pair or extremum entirely between two samples can be missed,
 and so can a gap shorter than a step that no refinement touches: use a step
 shorter than the shortest event of interest. Window extremes come from refined
 turning points as well as samples, so a short pass between samples keeps its
-refined peak.
+refined peak. Overlapping failures (a hidden gap and a budget stop over the
+same samples) are merged before the stretch is split, so neither hides the
+other. A search that found events but could not search all of its window
+keeps that with its results: the Event Finder shows one *Incomplete* status
+with the unsearched stretches on demand, also after switching searches, and
+`getEventResultPage` returns `searched: { complete, gaps }`.
 
-Streamed mission catalogs do not offer site searches or the site elevation
-profile yet: their scene holds only the kernel slice around the playhead, so a
-result would depend on playback time. The Event Finder, the control API and
-profile rows say so; the live Point Probe readout still works.
+**Streamed mission catalogs** (e.g. Cassini Full Mission) run site searches
+and site elevation profiles on the mission's kernel manifest, not on the
+playback slice (#471). The same analysis worker and working-set plan the
+streamed GF searches use (`streamed-analysis.ts`) supplies the target's
+geometric J2000 state relative to the site's body and, for a SPICE-driven
+site frame, the frame's orientation (`pxform`), in batches and chunk by chunk
+(`streamed-site-analysis.ts`); a catalog rotation model is evaluated locally.
+`sampledSiteAnalysis` composes them into exactly the readout's geometry, so a
+result does not depend on the playhead or on what playback has resident, and
+an epoch no furnished kernel covers stays a reported gap. Searches are
+cancellable and budgeted as on any scene; the window must lie inside the
+manifest's position coverage. The site's body and the target must be SPICE
+bodies of the catalog; otherwise the Event Finder, control API and profile
+rows say why. As for other streamed profiles, direct `sampleProfileData` reads
+are unavailable; the timeline row samples in the worker. The live Point Probe
+readout is unchanged.
 
 - **Horizon crossing** (`site-horizon`): intervals when the target's center,
   upper limb (first/last contact) or lower limb is above or below the
@@ -437,7 +465,12 @@ datum, and labelled with the site).
 
 Validation: `scalar-search.test.ts` (exact sample and window-edge roots,
 exact touches, crossings within the touch tolerance, gaps found only while
-refining, budget exhaustion during survey and refinement, short-pass extremes),
+refining, budget exhaustion during survey and refinement, overlapping
+unresolved brackets, short-pass extremes, batched asynchronous surveys),
+`sampled-site-analysis.test.ts` and `streamed-site-analysis.test.ts` (sampled
+geometry equals the readout; a Titan-site → Cassini search across several
+manifest working sets matches a scene holding every kernel, events, gaps and
+elevation profile alike, whatever playback has resident),
 `site-events.test.ts` (closed-form sunrise/sunset with surface
 parallax, polar day, limb vs center, window and gap boundaries, grazing,
 orbiting passes, thresholds, a sub-step gap that splits a pass, triaxial

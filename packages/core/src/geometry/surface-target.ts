@@ -183,8 +183,43 @@ export function surfacePointTargetGeometry(universe: Universe, input: SurfaceTar
 
   const oriented = resolveSiteOrientation(universe, body.name, frame, et);
   if (!oriented.ok) return fail('no-orientation', oriented.message);
-  const toFixed = oriented.toFixed;
-  const targetFixed = toFixed(sub(targetWorld, center));
+  const targetFixed = oriented.toFixed(sub(targetWorld, center));
+  return siteTargetGeometryFromSample(site, target, body.name, et, { targetFixedKm: targetFixed, orientation: oriented.source },
+    () => target.name === body.name
+      ? { unavailable: 'The site is on the Sun.' }
+      : solarTime(universe, body.name, frame, position, targetFixed, et, oriented.toFixed));
+}
+
+/**
+ * What a site → target geometry needs at one epoch, however it was obtained:
+ * from the scene's Universe ({@link surfacePointTargetGeometry}) or from a
+ * mission's kernel manifest in a worker ({@link sampledSiteAnalysis}).
+ */
+export interface SiteTargetSample {
+  /** The target's center relative to the site body's center, in the site's body-fixed frame, km (geometric). */
+  targetFixedKm: Vec3;
+  /** Where that frame's orientation came from. */
+  orientation: OrientationSource;
+}
+
+/**
+ * The site → target geometry from one {@link SiteTargetSample}: local up,
+ * ENU, elevation, azimuth, range, disc and (for the Sun, when `solar` is
+ * given) local solar time — the single definition every source shares.
+ */
+export function siteTargetGeometryFromSample(
+  input: SurfaceTargetSite | SurfacePointEndpoint,
+  target: { name: string; radii?: readonly number[]; naifId?: number },
+  bodyName: string, et: number, sample: SiteTargetSample,
+  solar?: () => SolarTimeReadout | { unavailable: string },
+): SurfaceTargetResult {
+  const site = siteOf(input);
+  const fail = (reason: SurfaceTargetUnavailable['reason'], message: string): SurfaceTargetUnavailable =>
+    ({ available: false, et, bodyName, targetName: target.name, reason, message });
+  const position = site.bodyFixedPositionKm;
+  if (!position.every(Number.isFinite) || Math.hypot(...position) === 0) return fail('error', 'The surface point has no body-fixed position.');
+  const targetFixed = sample.targetFixedKm;
+  if (!targetFixed.every(Number.isFinite)) return fail('dependency', `${target.name}'s position is unavailable at this epoch.`);
   const rel = sub(targetFixed, [position[0], position[1], position[2]]);
   const rangeKm = Math.hypot(...rel);
   if (!(rangeKm > 1e-9)) return fail('coincident', `The site and ${target.name}'s center coincide; direction is undefined.`);
@@ -214,25 +249,21 @@ export function surfacePointTargetGeometry(universe: Universe, input: SurfaceTar
   const colatitude = Math.acos(clamp(Math.abs(up[2]))) * DEG;
 
   const result: SurfaceTargetGeometry = {
-    available: true, et, bodyName: body.name, targetName: target.name, aberration: 'NONE',
-    orientation: oriented.source, up: convention,
+    available: true, et, bodyName, targetName: target.name, aberration: 'NONE',
+    orientation: sample.orientation, up: convention,
     elevationDeg, azimuthDeg: azimuthDeg === null ? null : azimuthDeg >= 360 ? 0 : azimuthDeg, azimuth,
     polarConvention, nearPole: colatitude < NEAR_POLE_DEG,
     rangeKm, lightTimeS: rangeKm / C_KM_S, siteToTargetBodyFixedKm: rel, enu: { east, north, up },
   };
   const radii = target.radii;
-  if (radii && radii.every(r => Number.isFinite(r) && r > 0)) {
+  if (radii && radii.length === 3 && radii.every(r => Number.isFinite(r) && r > 0)) {
     const mean = (radii[0] + radii[1] + radii[2]) / 3;
     const angularRadiusDeg = mean >= rangeKm ? 90 : Math.asin(mean / rangeKm) * DEG;
     result.angularRadiusDeg = angularRadiusDeg;
     result.angularRadiusApproximate = !(radii[0] === radii[1] && radii[1] === radii[2]);
     result.discStraddlesHorizon = Math.abs(elevationDeg) < angularRadiusDeg;
   }
-  if (isSun(target.name, target.naifId)) {
-    result.solar = target.name === body.name
-      ? { unavailable: 'The site is on the Sun.' }
-      : solarTime(universe, body.name, frame, position, targetFixed, et, oriented.toFixed);
-  }
+  if (solar && isSun(target.name, target.naifId)) result.solar = solar();
   return result;
 }
 

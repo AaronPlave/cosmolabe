@@ -13,7 +13,7 @@ const W = (start: number, end: number) => ({ start, end });
 
 async function level(f: ScalarFunction, window: { start: number; end: number }, step: number, lvl = 0, tol = 0.01, maxEvaluations?: number) {
   const s = await surveyScalar(f, { window, step, toleranceS: tol, maxEvaluations });
-  const found = findCrossings(s, lvl);
+  const found = await findCrossings(s, lvl);
   settleSurvey(s);
   const crossings = found.crossings.filter(c => isCovered(s, c.et));
   return { s, crossings, tangencies: found.tangencies, turningPoints: found.turningPoints };
@@ -60,7 +60,7 @@ describe('exact sample roots', () => {
   it('a turning point that genuinely crosses is two crossings even within the touch tolerance', async () => {
     // Peaks 1e-4 above the level, below a 1e-3 touch tolerance.
     const s = await surveyScalar(t => 1e-4 - (t - 5) ** 2 / 25, { window: W(0, 10), step: 5, toleranceS: 1e-6 });
-    const { crossings, tangencies } = findCrossings(s, 0, 1e-3);
+    const { crossings, tangencies } = await findCrossings(s, 0, 1e-3);
     expect(tangencies).toEqual([]);
     expect(crossings.map(c => c.direction)).toEqual(['rising', 'falling']);
     expect(crossings[0].et).toBeCloseTo(5 - 0.05, 4);
@@ -92,7 +92,7 @@ describe('missing data and budget', () => {
   it('reports a gap found while refining an extremum', async () => {
     const f: ScalarFunction = t => t > 9 && t < 9.5 ? { unavailable: 'hole' } : (t - 9.2) ** 2;
     const s = await surveyScalar(f, { window: W(0, 20), step: 5, toleranceS: 1e-3 });
-    const minima = findExtrema(s, 'min');
+    const minima = await findExtrema(s, 'min');
     settleSurvey(s);
     expect(minima.filter(m => isCovered(s, m.et))).toEqual([]);
     expect(s.gaps.length).toBeGreaterThan(0);
@@ -153,8 +153,8 @@ describe('overlapping unresolved refinements', () => {
     // falls in the hole; the crossing pass's turning-point refinement then
     // runs out of budget over the same 10–30 bracket.
     const s = await surveyScalar(peak, { window: W(0, 40), step: 10, toleranceS: 1e-3, maxEvaluations: 6 });
-    findExtrema(s, 'max');
-    findCrossings(s, -0.5);
+    await findExtrema(s, 'max');
+    await findCrossings(s, -0.5);
     expect(s.budgetExhausted).toBe(true);
     expect(s.unresolved.map(u => u.reason)).toEqual(['hole', expect.stringMatching(/budget/)]);
     settleSurvey(s);
@@ -175,13 +175,42 @@ describe('extremes of short windows', () => {
     // A 4 s pass peaking at t = 50 with value 2, samples every 20 s.
     const f: ScalarFunction = t => 2 - ((t - 50) ** 2) / 2;
     const s = await surveyScalar(f, { window: W(0, 100), step: 20, toleranceS: 1e-6 });
-    const turning = findExtrema(s, 'max');
-    const found = findCrossings(s, 0);
+    const turning = await findExtrema(s, 'max');
+    const found = await findCrossings(s, 0);
     settleSurvey(s);
     const [w] = levelIntervals(s, 0, '>', found.crossings);
     expect(w.end - w.start).toBeCloseTo(4, 4);
     const best = intervalExtreme(s, w, 'max', 0, [...turning, ...found.turningPoints]);
     expect(best!.value).toBeCloseTo(2, 6);
     expect(best!.et).toBeCloseTo(50, 3);
+  });
+});
+
+describe('batched and asynchronous evaluation', () => {
+  // Elevation-like scalar with a coverage gap and two short passes.
+  const f: ScalarFunction = t => t > 4000 && t < 5200 ? { unavailable: 'no data' } : Math.sin(t / 700) - 0.9;
+  const shape = (s: Awaited<ReturnType<typeof surveyScalar>>) => ({
+    segments: s.segments.map(g => [g.start, g.end, g.samples.length]), gaps: s.gaps.map(g => [g.start, g.end]),
+  });
+
+  it('a batched, asynchronous survey finds exactly what the synchronous one does', async () => {
+    const window = W(0, 20_000), step = 300;
+    const plain = await surveyScalar(f, { window, step, toleranceS: 1e-3 });
+    const calls: number[] = [];
+    const batched = await surveyScalar(async t => f(t), { window, step, toleranceS: 1e-3, batchSize: 7,
+      batch: async ets => { calls.push(ets.length); return ets.map(t => f(t) as number); } });
+    expect(shape(batched)).toEqual(shape(plain));
+    expect(batched.evaluations).toBe(plain.evaluations);
+    expect(Math.max(...calls)).toBe(7);
+    const a = await findCrossings(plain, 0), b = await findCrossings(batched, 0);
+    expect(b.crossings).toEqual(a.crossings);
+  });
+
+  it('never fetches a batch past the evaluation budget', async () => {
+    let fetched = 0;
+    const s = await surveyScalar(t => t, { window: W(0, 1000), step: 10, maxEvaluations: 25, batchSize: 100,
+      batch: async ets => { fetched += ets.length; return [...ets]; } });
+    expect(s.budgetExhausted).toBe(true);
+    expect(fetched).toBeLessThanOrEqual(25);
   });
 });

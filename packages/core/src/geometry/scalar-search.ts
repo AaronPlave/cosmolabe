@@ -29,12 +29,18 @@
  *   that no refinement touches cannot be detected.
  * - A refinement the evaluation budget stops is treated the same way: its
  *   bracket becomes a reported gap, never a midpoint guess.
+ *
+ * The scalar may be evaluated asynchronously (e.g. in a SPICE worker over a
+ * mission's kernel manifest, #471), and the survey may take its samples in
+ * batches; the result is the same as evaluating each epoch in turn.
  */
 import type { EtInterval } from './events/types.js';
 
 /** A scalar at one epoch, or why it has none. */
 export type ScalarValue = number | { unavailable: string };
-export type ScalarFunction = (et: number) => ScalarValue;
+export type ScalarFunction = (et: number) => ScalarValue | Promise<ScalarValue>;
+/** The scalar at many epochs at once (one worker round trip): exactly the values `f` gives at each. */
+export type ScalarBatch = (ets: readonly number[]) => Promise<readonly ScalarValue[]>;
 
 export interface ScalarSearchOptions {
   window: EtInterval;
@@ -47,6 +53,10 @@ export interface ScalarSearchOptions {
   onProgress?: (fraction: number) => void;
   /** Evaluation budget; exceeding it stops with `budgetExhausted`. */
   maxEvaluations?: number;
+  /** Takes the survey's samples many at a time, when evaluating one at a time would be slow. */
+  batch?: ScalarBatch;
+  /** Samples per batch (default 512). */
+  batchSize?: number;
 }
 
 export interface ScalarSample { et: number; value: number }
@@ -73,7 +83,7 @@ export interface ScalarSurvey {
   aborted: boolean;
   budgetExhausted: boolean;
   /** The evaluator, counted against the same budget, for refinement. */
-  evaluate: (et: number) => ScalarValue;
+  evaluate: (et: number) => Promise<ScalarValue>;
   toleranceS: number;
   /** Refinements that failed since the last {@link settleSurvey}. */
   unresolved: Unresolved[];
@@ -108,24 +118,43 @@ export async function surveyScalar(f: ScalarFunction, options: ScalarSearchOptio
   const toleranceS = options.toleranceS ?? Math.min(1, step / 1000);
   const max = options.maxEvaluations ?? 500_000;
   let evaluations = 0;
-  const evaluate = (et: number): ScalarValue => {
+  // Values a batch fetched ahead of the survey reaching them, by epoch.
+  const ahead = new Map<number, ScalarValue>();
+  const finite = (v: ScalarValue): ScalarValue => typeof v === 'number' && !Number.isFinite(v) ? { unavailable: 'Not a finite value at this epoch.' } : v;
+  const evaluate = async (et: number): Promise<ScalarValue> => {
     if (options.signal?.aborted) throw new Aborted();
     if (++evaluations > max) throw new Budget();
-    const v = f(et);
-    return typeof v === 'number' && !Number.isFinite(v) ? { unavailable: 'Not a finite value at this epoch.' } : v;
+    const known = ahead.get(et);
+    if (known !== undefined) { ahead.delete(et); return known; }
+    return finite(await f(et));
   };
   const survey: ScalarSurvey = { segments: [], gaps: [], evaluations: 0, aborted: false, budgetExhausted: false, evaluate, toleranceS, unresolved: [] };
   const count = Math.max(1, Math.ceil((window.end - window.start) / step));
+  const sampleAt = (i: number) => i === count ? window.end : window.start + i * step;
+  const batchSize = Math.max(1, options.batchSize ?? 512);
+  let fetchedTo = -1;
   let current: AvailableSegment | null = null;
   let gapStart: { et: number; reason: string } | null = null;
   let previous: { et: number; value: ScalarValue } | null = null;
   try {
     for (let i = 0; i <= count; i++) {
-      const et = i === count ? window.end : window.start + i * step;
-      const value = evaluate(et);
+      if (options.batch && i > fetchedTo) {
+        // Never fetch past what the budget allows; evaluate() still counts each sample.
+        const last = Math.min(count, i + batchSize - 1, i + Math.max(0, max - evaluations) - 1);
+        if (last >= i) {
+          if (options.signal?.aborted) throw new Aborted();
+          const ets = Array.from({ length: last - i + 1 }, (_, k) => sampleAt(i + k));
+          const values = await options.batch(ets);
+          if (values.length !== ets.length) throw new Error('A scalar batch returned the wrong number of values.');
+          ets.forEach((et, k) => ahead.set(et, finite(values[k])));
+          fetchedTo = last;
+        }
+      }
+      const et = sampleAt(i);
+      const value = await evaluate(et);
       if (previous && typeof previous.value === 'number' !== (typeof value === 'number')) {
         // Availability changes inside this step: refine the edge.
-        const edge = refineAvailabilityEdge(evaluate, previous.et, et, typeof previous.value === 'number', toleranceS);
+        const edge = await refineAvailabilityEdge(evaluate, previous.et, et, typeof previous.value === 'number', toleranceS);
         if (current) {
           current.end = edge.available.et; current.endsAt = 'gap';
           if (edge.available.et > current.samples[current.samples.length - 1].et) current.samples.push(edge.available);
@@ -162,28 +191,29 @@ export async function surveyScalar(f: ScalarFunction, options: ScalarSearchOptio
     if (gapStart) survey.gaps.push({ start: gapStart.et, end: reached, reason: gapStart.reason });
     if (reached < window.end) survey.gaps.push({ start: reached, end: window.end, reason: survey.aborted ? 'Search cancelled.' : BUDGET_REASON });
   }
+  ahead.clear();
   survey.evaluations = evaluations;
   return survey;
 }
 
-function refineAvailabilityEdge(evaluate: (et: number) => ScalarValue, a: number, b: number, availableAtA: boolean, tol: number): { available: ScalarSample; reason: string } {
+async function refineAvailabilityEdge(evaluate: (et: number) => Promise<ScalarValue>, a: number, b: number, availableAtA: boolean, tol: number): Promise<{ available: ScalarSample; reason: string }> {
   let good = a, bad = b, reason = '';
   let goodValue = Number.NaN;
   if (!availableAtA) { good = b; bad = a; }
-  const first = evaluate(good);
+  const first = await evaluate(good);
   if (typeof first === 'number') goodValue = first;
-  const badFirst = evaluate(bad);
+  const badFirst = await evaluate(bad);
   if (typeof badFirst !== 'number') reason = badFirst.unavailable;
   while (Math.abs(good - bad) > tol) {
     const mid = (good + bad) / 2;
-    const v = evaluate(mid);
+    const v = await evaluate(mid);
     if (typeof v === 'number') { good = mid; goodValue = v; } else { bad = mid; reason = v.unavailable; }
   }
   return { available: { et: good, value: goodValue }, reason };
 }
 
-function required(evaluate: (et: number) => ScalarValue, et: number): number {
-  const v = evaluate(et);
+async function required(evaluate: (et: number) => ScalarValue | Promise<ScalarValue>, et: number): Promise<number> {
+  const v = await evaluate(et);
   if (typeof v !== 'number') throw new Missing(et, v.unavailable);
   return v;
 }
@@ -194,7 +224,7 @@ function required(evaluate: (et: number) => ScalarValue, et: number): number {
  * periodic bisection). An end exactly at the level is the root. Throws
  * `Missing` (via the evaluator) when the scalar is unavailable inside.
  */
-export function refineCrossing(evaluate: (et: number) => ScalarValue, a: ScalarSample, b: ScalarSample, level: number, tol: number): number {
+export async function refineCrossing(evaluate: (et: number) => ScalarValue | Promise<ScalarValue>, a: ScalarSample, b: ScalarSample, level: number, tol: number): Promise<number> {
   let t0 = a.et, f0 = a.value - level, t1 = b.et, f1 = b.value - level;
   if (f0 === 0) return t0;
   if (f1 === 0) return t1;
@@ -203,7 +233,7 @@ export function refineCrossing(evaluate: (et: number) => ScalarValue, a: ScalarS
   for (let i = 0; i < 400 && Math.abs(t1 - t0) > tol; i++) {
     let t = i % 4 === 3 ? (t0 + t1) / 2 : (t0 * f1 - t1 * f0) / (f1 - f0);
     if (!(t > Math.min(t0, t1) && t < Math.max(t0, t1))) t = (t0 + t1) / 2;
-    const ft = required(evaluate, t) - level;
+    const ft = await required(evaluate, t) - level;
     if (ft === 0) return t;
     if (ft * f1 > 0) { t1 = t; f1 = ft; if (side === -1) f0 /= 2; side = -1; }
     else { t0 = t; f0 = ft; if (side === 1) f1 /= 2; side = 1; }
@@ -212,17 +242,17 @@ export function refineCrossing(evaluate: (et: number) => ScalarValue, a: ScalarS
 }
 
 /** Golden-section refinement of a bracketed turning point. Throws `Missing` when the scalar is unavailable inside. */
-export function refineExtremum(evaluate: (et: number) => ScalarValue, a: number, b: number, kind: 'min' | 'max', tol: number): ScalarSample {
+export async function refineExtremum(evaluate: (et: number) => ScalarValue | Promise<ScalarValue>, a: number, b: number, kind: 'min' | 'max', tol: number): Promise<ScalarSample> {
   const sign = kind === 'min' ? 1 : -1;
-  const g = (t: number) => sign * required(evaluate, t);
+  const g = async (t: number) => sign * await required(evaluate, t);
   let x1 = b - GOLDEN * (b - a), x2 = a + GOLDEN * (b - a);
-  let f1 = g(x1), f2 = g(x2);
+  let f1 = await g(x1), f2 = await g(x2);
   while (b - a > tol) {
-    if (f1 < f2) { b = x2; x2 = x1; f2 = f1; x1 = b - GOLDEN * (b - a); f1 = g(x1); }
-    else { a = x1; x1 = x2; f1 = f2; x2 = a + GOLDEN * (b - a); f2 = g(x2); }
+    if (f1 < f2) { b = x2; x2 = x1; f2 = f1; x1 = b - GOLDEN * (b - a); f1 = await g(x1); }
+    else { a = x1; x1 = x2; f1 = f2; x2 = a + GOLDEN * (b - a); f2 = await g(x2); }
   }
   const et = (a + b) / 2;
-  return { et, value: sign * g(et) };
+  return { et, value: sign * await g(et) };
 }
 
 /**
@@ -231,10 +261,10 @@ export function refineExtremum(evaluate: (et: number) => ScalarValue, a: number,
  * null — never a guessed value. Once the budget is spent, later refinements
  * are recorded unresolved without evaluating.
  */
-function guard<T>(survey: ScalarSurvey, bracket: EtInterval, run: () => T): T | null {
+async function guard<T>(survey: ScalarSurvey, bracket: EtInterval, run: () => Promise<T>): Promise<T | null> {
   if (survey.aborted) throw new Aborted();
   if (survey.budgetExhausted) { survey.unresolved.push({ ...bracket, reason: BUDGET_REASON }); return null; }
-  try { return run(); } catch (e) {
+  try { return await run(); } catch (e) {
     if (e instanceof Aborted) { survey.aborted = true; throw e; }
     if (e instanceof Budget) { survey.budgetExhausted = true; survey.unresolved.push({ ...bracket, reason: BUDGET_REASON }); return null; }
     if (e instanceof Missing) { survey.unresolved.push({ start: e.et, end: e.et, reason: e.reason }); return null; }
@@ -306,7 +336,7 @@ export function isCovered(survey: ScalarSurvey, et: number): boolean {
 }
 
 /** Interior turning points of each segment, refined. */
-export function findExtrema(survey: ScalarSurvey, kind: 'min' | 'max', includeEdges = false): Extremum[] {
+export async function findExtrema(survey: ScalarSurvey, kind: 'min' | 'max', includeEdges = false): Promise<Extremum[]> {
   const out: Extremum[] = [];
   const better = (x: number, y: number) => kind === 'min' ? x <= y : x >= y;
   for (const segment of survey.segments) {
@@ -315,7 +345,7 @@ export function findExtrema(survey: ScalarSurvey, kind: 'min' | 'max', includeEd
       if (!(better(s[i].value, s[i - 1].value) && better(s[i].value, s[i + 1].value))) continue;
       // A flat run is one plateau: examine it once, at its first sample.
       if (s[i].value === s[i - 1].value) continue;
-      const refined = guard(survey, { start: s[i - 1].et, end: s[i + 1].et }, () => refineExtremum(survey.evaluate, s[i - 1].et, s[i + 1].et, kind, survey.toleranceS));
+      const refined = await guard(survey, { start: s[i - 1].et, end: s[i + 1].et }, () => refineExtremum(survey.evaluate, s[i - 1].et, s[i + 1].et, kind, survey.toleranceS));
       if (!refined) continue;
       // Golden section can only stay near the middle sample; keep whichever is better.
       const best = better(refined.value, s[i].value) ? refined : s[i];
@@ -355,7 +385,7 @@ export interface LevelAnalysis {
  * the level within `valueTolerance` without crossing it. A turning point that
  * does cross is always two crossings, however close to the level it peaks.
  */
-export function findCrossings(survey: ScalarSurvey, level: number, valueTolerance = 0): LevelAnalysis {
+export async function findCrossings(survey: ScalarSurvey, level: number, valueTolerance = 0): Promise<LevelAnalysis> {
   const crossings: Crossing[] = [], tangencies: Tangency[] = [], turningPoints: ScalarSample[] = [];
   const tol = survey.toleranceS;
   const sign = (v: number) => v > level ? 1 : v < level ? -1 : 0;
@@ -373,7 +403,7 @@ export function findCrossings(survey: ScalarSurvey, level: number, valueToleranc
         if (i === p + 1) {
           if (sp !== si) {
             const a = s[p], b = s[i];
-            const et = guard(survey, { start: a.et, end: b.et }, () => refineCrossing(survey.evaluate, a, b, level, tol));
+            const et = await guard(survey, { start: a.et, end: b.et }, () => refineCrossing(survey.evaluate, a, b, level, tol));
             if (et !== null) crossings.push({ et, direction: si > 0 ? 'rising' : 'falling' });
           }
         } else {
@@ -397,13 +427,13 @@ export function findCrossings(survey: ScalarSurvey, level: number, valueToleranc
       if (!isMax && !isMin) continue;
       // Only a turning point that heads toward the level can reach it.
       if (isMax !== (side < 0)) continue;
-      const ext = guard(survey, { start: a.et, end: b.et }, () => refineExtremum(survey.evaluate, a.et, b.et, isMax ? 'max' : 'min', tol));
+      const ext = await guard(survey, { start: a.et, end: b.et }, () => refineExtremum(survey.evaluate, a.et, b.et, isMax ? 'max' : 'min', tol));
       if (!ext) continue;
       turningPoints.push(ext);
       const d = ext.value - level;
       if (d !== 0 && sign(ext.value) !== side) {
-        const first = guard(survey, { start: a.et, end: ext.et }, () => refineCrossing(survey.evaluate, a, ext, level, tol));
-        const second = guard(survey, { start: ext.et, end: b.et }, () => refineCrossing(survey.evaluate, ext, b, level, tol));
+        const first = await guard(survey, { start: a.et, end: ext.et }, () => refineCrossing(survey.evaluate, a, ext, level, tol));
+        const second = await guard(survey, { start: ext.et, end: b.et }, () => refineCrossing(survey.evaluate, ext, b, level, tol));
         if (first !== null && second !== null) {
           crossings.push({ et: first, direction: side < 0 ? 'rising' : 'falling' });
           crossings.push({ et: second, direction: side < 0 ? 'falling' : 'rising' });

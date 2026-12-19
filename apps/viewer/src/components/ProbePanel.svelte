@@ -81,7 +81,8 @@
 
   /** Adds the point → target elevation profile to the analysis timeline (#217). */
   let profileError = $state<string | null>(null);
-  const siteStreamed = $derived(siteAnalysisUnsupported());
+  // Streamed catalogs plot from the mission kernel manifest (#471); a body it cannot read is refused with the reason.
+  const siteStreamed = $derived(point && targetName ? siteAnalysisUnsupported([point.bodyName, targetName]) : null);
   function plotElevation() {
     if (!point || !targetName) return;
     const site = surfacePointEndpoint(point, `${point.bodyName} probe point`);

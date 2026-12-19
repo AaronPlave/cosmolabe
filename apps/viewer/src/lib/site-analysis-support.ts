@@ -2,24 +2,36 @@
  * Where surface-site analysis (#217 site event searches and the site
  * elevation profile) can run.
  *
- * Both evaluate the Point Probe geometry on the scene's Universe at arbitrary
- * epochs. A streamed catalog's Universe holds only the kernel slice resident
- * for playback, so a search or profile over the mission would depend on the
- * playhead and could not claim the manifest's coverage. Until site geometry
- * runs on the manifest-backed analysis source, both are unavailable there,
- * with this reason, everywhere they can be asked for (Event Finder, the
- * control API and profile rows). The live Point Probe readout at the current
- * time is unaffected.
+ * In an ordinary scene both evaluate the Point Probe geometry on the scene's
+ * Universe. In a streamed mission catalog the Universe holds only the kernel
+ * slice playback has resident, so both read the site's geometry from the
+ * mission manifest's own working sets in the analysis worker instead
+ * (`streamed-site-analysis.ts`, #471): results do not depend on the playhead.
+ * That needs the site's body and the target to be SPICE bodies of the
+ * catalog; anything else is refused with the reason, everywhere site analysis
+ * can be asked for (Event Finder, the control API and profile rows). The
+ * live Point Probe readout at the current time is unaffected either way.
  */
 import type { SurfacePointEndpoint } from '@cosmolabe/core';
 import { vs } from './viewer-state.svelte';
+import { getStreamedAnalysis, getUniverse } from './loader';
+import { streamedSpiceName } from './streamed-names';
 
-export const STREAMED_SITE_ANALYSIS_UNSUPPORTED =
-  'Surface-site searches and site elevation profiles are not available for streamed mission catalogs yet: the scene holds only the kernel slice around the playhead, so results would depend on playback time. Point Probe’s live readout still works at the current time.';
+export const STREAMED_SITE_NO_MANIFEST =
+  'This streamed catalog has no kernel manifest for analysis, so surface-site searches and site elevation profiles cannot run without depending on playback time. Point Probe’s live readout still works at the current time.';
 
-/** Why site analysis cannot run in the current scene, or null when it can. */
-export function siteAnalysisUnsupported(): string | null {
-  return vs.kernelBuffer ? STREAMED_SITE_ANALYSIS_UNSUPPORTED : null;
+/**
+ * Why site analysis cannot run in the current scene for these bodies (the
+ * site's body and the target), or null when it can.
+ */
+export function siteAnalysisUnsupported(bodies: readonly (string | undefined)[] = []): string | null {
+  if (!vs.kernelBuffer) return null;
+  if (!getStreamedAnalysis()) return STREAMED_SITE_NO_MANIFEST;
+  const universe = getUniverse();
+  const missing = bodies.find(name => name && !streamedSpiceName(universe?.getBody(name)));
+  return missing
+    ? `${missing} has no SPICE trajectory in this streamed catalog, so site analysis cannot read it from the mission kernels.`
+    : null;
 }
 
 /**

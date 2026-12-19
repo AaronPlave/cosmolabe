@@ -99,12 +99,12 @@ describe('site-elevation timeline profile', () => {
 });
 
 describe('streamed catalogs', () => {
-  it('refuses site searches and profiles with the reason, rather than using the playback slice', () => {
-    expect(siteAnalysisUnsupported()).toBeNull();
+  it('refuses site analysis with the reason when a streamed catalog has no manifest to read it from, rather than using the playback slice', () => {
+    expect(siteAnalysisUnsupported(['Rock', 'Craft'])).toBeNull();
     const prior = vs.kernelBuffer;
     vs.kernelBuffer = {} as typeof vs.kernelBuffer;
     try {
-      expect(siteAnalysisUnsupported()).toMatch(/streamed mission catalogs.*playback time.*Point Probe/);
+      expect(siteAnalysisUnsupported(['Rock', 'Craft'])).toMatch(/no kernel manifest.*playback time.*Point Probe/);
     } finally { vs.kernelBuffer = prior; }
   });
 });

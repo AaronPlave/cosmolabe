@@ -132,9 +132,17 @@ export function siteRange(site: SurfacePointEndpoint, g: SurfaceTargetGeometry, 
   return metric === 'slant-range' ? g.rangeKm : groundTrackDistanceKm(site, g);
 }
 
-/** What the site kinds need from the host: the Point Probe geometry at one epoch. */
+/**
+ * What the site kinds need from the host: the Point Probe geometry at one
+ * epoch, and optionally at many epochs at once. A scene host answers from its
+ * Universe; a streamed catalog's host answers from the kernel manifest's own
+ * working sets in a worker ({@link sampledSiteAnalysis}), so results never
+ * depend on what playback happens to have resident.
+ */
 export interface SiteAnalysisHost {
-  geometry(site: SurfacePointEndpoint, target: string, et: number): SurfaceTargetResult;
+  geometry(site: SurfacePointEndpoint, target: string, et: number): SurfaceTargetResult | Promise<SurfaceTargetResult>;
+  /** The same geometry at many epochs, in order (one worker round trip). */
+  geometries?(site: SurfacePointEndpoint, target: string, ets: readonly number[]): Promise<readonly SurfaceTargetResult[]>;
   /** Set by the host per search. */
   signal?: { readonly aborted: boolean };
   onProgress?: (fraction: number) => void;
@@ -146,9 +154,16 @@ export function universeSiteAnalysis(universe: Universe): SiteAnalysisHost {
 }
 
 /** A scalar function of ET from the site geometry, carrying unavailability through. */
-export function siteScalar(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, pick: (g: SurfaceTargetGeometry) => ScalarValue): (et: number) => ScalarValue {
+export function siteScalar(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, pick: (g: SurfaceTargetGeometry) => ScalarValue): (et: number) => ScalarValue | Promise<ScalarValue> {
+  const of = (g: SurfaceTargetResult): ScalarValue => g.available ? pick(g) : { unavailable: g.message };
   return et => {
     const g = host.geometry(site, target, et);
-    return g.available ? pick(g) : { unavailable: g.message };
+    return g instanceof Promise ? g.then(of) : of(g);
   };
+}
+
+/** The same scalar at many epochs, when the host can batch them. */
+export function siteScalarBatch(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, pick: (g: SurfaceTargetGeometry) => ScalarValue): ((ets: readonly number[]) => Promise<ScalarValue[]>) | undefined {
+  if (!host.geometries) return undefined;
+  return async ets => (await host.geometries!(site, target, ets)).map(g => g.available ? pick(g) : { unavailable: g.message });
 }

@@ -14,12 +14,13 @@
 import type { SurfacePointEndpoint } from '../../surface-point.js';
 import {
   edgeExtrema, findCrossings, findExtrema, intervalExtreme, isCovered, levelIntervals, sampledRange, settleSurvey, surveyScalar,
-  type LevelInterval, type ScalarFunction, type ScalarSample, type ScalarSurvey,
+  type LevelInterval, type ScalarBatch, type ScalarFunction, type ScalarSample, type ScalarSurvey,
 } from '../../scalar-search.js';
 import {
-  groundTrackUnsupported, parseSurfaceSite, siteElevation, siteRange, siteScalar, targetHeightKm, validateSurfaceSite,
+  groundTrackUnsupported, parseSurfaceSite, siteElevation, siteRange, siteScalar, siteScalarBatch, targetHeightKm, validateSurfaceSite,
   type ElevationReference, type SiteAnalysisHost, type SiteRangeMetric,
 } from '../../site-geometry.js';
+import type { SurfaceTargetGeometry } from '../../surface-target.js';
 import type { EventKind, EventKindContext, ResolvedEventQuery } from '../registry.js';
 import type { EventMetric, EventParamSpec, EventSearchFault, GeometryEvent } from '../types.js';
 
@@ -82,11 +83,11 @@ function hostOf(ctx: EventKindContext): SiteAnalysisHost {
   return ctx.siteAnalysis;
 }
 
-async function survey(query: ResolvedEventQuery<{ toleranceS?: number }>, ctx: EventKindContext, f: ScalarFunction): Promise<ScalarSurvey> {
+async function survey(query: ResolvedEventQuery<{ toleranceS?: number }>, ctx: EventKindContext, f: ScalarFunction, batch?: ScalarBatch): Promise<ScalarSurvey> {
   const host = hostOf(ctx);
   const result = await surveyScalar(f, {
     window: query.window, step: query.step, toleranceS: query.params?.toleranceS ?? 0.01,
-    signal: host.signal, onProgress: host.onProgress,
+    signal: host.signal, onProgress: host.onProgress, batch,
   });
   if (result.aborted) throw new Error('Search cancelled.');
   return result;
@@ -105,13 +106,13 @@ function reportCoverage(ctx: EventKindContext, s: ScalarSurvey): void {
 }
 
 /** Level crossings, touches and per-interval extremes, settled against refinement failures. */
-function levelSearch(s: ScalarSurvey, level: number, relation: '>' | '<', valueTolerance: number): {
+async function levelSearch(s: ScalarSurvey, level: number, relation: '>' | '<', valueTolerance: number): Promise<{
   intervals: { window: LevelInterval; extreme: ScalarSample | null }[]; tangencies: { et: number; value: number }[];
-} {
+}> {
   const kind = relation === '>' ? 'max' : 'min';
   // Every interior turning point is refined first: it is the evidence for each window's extreme.
-  const turning = findExtrema(s, kind);
-  const found = findCrossings(s, level, valueTolerance);
+  const turning = await findExtrema(s, kind);
+  const found = await findCrossings(s, level, valueTolerance);
   settleSurvey(s);
   const covered = <T extends { et: number }>(x: T) => isCovered(s, x.et);
   const crossings = found.crossings.filter(covered);
@@ -167,11 +168,11 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
   run: async (query, ctx) => {
     const site = siteOf(query), target = query.bodies.target!, reference = query.params?.reference ?? 'center';
     const host = hostOf(ctx);
-    const elevation = siteScalar(host, site, target, g => siteElevation(g, reference));
-    const s = await survey(query, ctx, elevation);
+    const pick = (g: SurfaceTargetGeometry) => siteElevation(g, reference);
+    const s = await survey(query, ctx, siteScalar(host, site, target, pick), siteScalarBatch(host, site, target, pick));
     const above = query.params?.condition !== 'below';
     // A turning point that stops within a thousandth of a degree of the horizon without crossing is a touch.
-    const { intervals, tangencies } = levelSearch(s, 0, above ? '>' : '<', 1e-3);
+    const { intervals, tangencies } = await levelSearch(s, 0, above ? '>' : '<', 1e-3);
     reportCoverage(ctx, s);
     const where = siteName(site);
     const what = reference === 'center' ? `${target} center` : `${target} ${reference === 'upper-limb' ? 'upper' : 'lower'} limb`;
@@ -180,8 +181,8 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
       const metrics: EventMetric[] = [
         { key: 'duration', label: 'Duration', value: w.end - w.start, unit: 's', precision: 0 },
         ...(extreme ? [{ key: above ? 'maxElevation' : 'minElevation', label: above ? 'Max elevation' : 'Min elevation', value: extreme.value, unit: 'deg', precision: 3 }] : []),
-        ...azimuthAt(host, site, target, w.start, w.startsAt === 'crossing', above ? 'riseAzimuth' : 'setAzimuth', above ? 'Rise azimuth' : 'Set azimuth'),
-        ...azimuthAt(host, site, target, w.end, w.endsAt === 'crossing', above ? 'setAzimuth' : 'riseAzimuth', above ? 'Set azimuth' : 'Rise azimuth'),
+        ...await azimuthAt(host, site, target, w.start, w.startsAt === 'crossing', above ? 'riseAzimuth' : 'setAzimuth', above ? 'Rise azimuth' : 'Set azimuth'),
+        ...await azimuthAt(host, site, target, w.end, w.endsAt === 'crossing', above ? 'setAzimuth' : 'riseAzimuth', above ? 'Set azimuth' : 'Rise azimuth'),
       ];
       const continuous = w.startsAt !== 'crossing' && w.endsAt !== 'crossing';
       events.push({
@@ -203,7 +204,8 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
   },
   explainEmpty: async (query, ctx) => {
     const site = siteOf(query), target = query.bodies.target!, reference = query.params?.reference ?? 'center';
-    const s = await surveyScalar(siteScalar(hostOf(ctx), site, target, g => siteElevation(g, reference)), { window: query.window, step: query.step });
+    const host = hostOf(ctx), pick = (g: SurfaceTargetGeometry) => siteElevation(g, reference);
+    const s = await surveyScalar(siteScalar(host, site, target, pick), { window: query.window, step: query.step, signal: host.signal, batch: siteScalarBatch(host, site, target, pick) });
     const range = sampledRange(s);
     if (!range) return undefined;
     const above = query.params?.condition !== 'below';
@@ -211,15 +213,15 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
   },
 };
 
-function azimuthAt(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, et: number, isCrossing: boolean, key: string, label: string): EventMetric[] {
+async function azimuthAt(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, et: number, isCrossing: boolean, key: string, label: string): Promise<EventMetric[]> {
   if (!isCrossing) return [];
-  const g = host.geometry(site, target, et);
+  const g = await host.geometry(site, target, et);
   return g.available && g.azimuthDeg !== null ? [{ key, label, value: g.azimuthDeg, unit: 'deg', precision: 3 }] : [];
 }
 
 /** Metrics every site range event carries: the chosen metric first, then the others for comparison. */
-function rangeMetrics(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, et: number, metric: SiteRangeMetric): EventMetric[] {
-  const g = host.geometry(site, target, et);
+async function rangeMetrics(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, et: number, metric: SiteRangeMetric): Promise<EventMetric[]> {
+  const g = await host.geometry(site, target, et);
   if (!g.available) return [];
   const slant: EventMetric = { key: 'slantRange', label: 'Slant range', value: g.rangeKm, unit: 'km', precision: 3 };
   const ground = siteRange(site, g, 'ground-track');
@@ -275,9 +277,10 @@ export const siteClosestApproachKind: EventKind<SiteClosestApproachParams> = {
     const host = hostOf(ctx);
     const farthest = query.params?.extremum === 'maximum';
     const global = query.params?.scope === 'global';
-    const s = await survey(query, ctx, siteScalar(host, site, target, g => siteRange(site, g, metric)));
+    const pick = (g: SurfaceTargetGeometry) => siteRange(site, g, metric);
+    const s = await survey(query, ctx, siteScalar(host, site, target, pick), siteScalarBatch(host, site, target, pick));
     const kind = farthest ? 'max' : 'min';
-    let found = findExtrema(s, kind);
+    let found = await findExtrema(s, kind);
     settleSurvey(s);
     found = found.filter(e => isCovered(s, e.et));
     // Stretch ends are taken after settling, so a stretch a refinement split has its new ends examined.
@@ -289,13 +292,15 @@ export const siteClosestApproachKind: EventKind<SiteClosestApproachParams> = {
     // With gaps, the "absolute" extreme is only the best over what was searched.
     const partial = global && s.gaps.length > 0;
     const where = siteName(site);
-    return found.map(e => ({
+    const events: GeometryEvent[] = [];
+    for (const e of found) events.push({
       id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant' as const, et: e.et,
       bodies: { observer: site.point.bodyName, target },
       label: query.label ?? `${target} ${farthest ? 'farthest from' : 'closest to'} ${where}${partial ? ' (best over searched coverage)' : ''}`,
       ...(e.boundary ? { state: e.boundary === 'window' ? 'interval-boundary' : 'coverage-boundary' } : partial ? { state: 'best-over-coverage' } : {}),
-      metrics: rangeMetrics(host, site, target, e.et, metric),
-    }));
+      metrics: await rangeMetrics(host, site, target, e.et, metric),
+    });
+    return events;
   },
 };
 
@@ -327,9 +332,10 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
     const site = siteOf(query), target = query.bodies.target!, metric = query.params?.metric ?? 'slant-range';
     const relation = query.params!.relation!, threshold = query.params!.distanceKm!;
     const host = hostOf(ctx);
-    const s = await survey(query, ctx, siteScalar(host, site, target, g => siteRange(site, g, metric)));
+    const pick = (g: SurfaceTargetGeometry) => siteRange(site, g, metric);
+    const s = await survey(query, ctx, siteScalar(host, site, target, pick), siteScalarBatch(host, site, target, pick));
     // A turning point that stops within a metre of the threshold without crossing is an isolated touch.
-    const { intervals, tangencies } = levelSearch(s, threshold, relation, 1e-3);
+    const { intervals, tangencies } = await levelSearch(s, threshold, relation, 1e-3);
     reportCoverage(ctx, s);
     const where = siteName(site);
     const word = relation === '<' ? 'within' : 'beyond';
@@ -351,14 +357,15 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
       events.push({
         id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant', et: t.et,
         bodies: { observer: site.point.bodyName, target }, label: `${target} touches ${fmtKm(threshold)} of ${where}`, state: 'touch',
-        metrics: rangeMetrics(host, site, target, t.et, metric),
+        metrics: await rangeMetrics(host, site, target, t.et, metric),
       });
     }
     return events;
   },
   explainEmpty: async (query, ctx) => {
     const site = siteOf(query), target = query.bodies.target!, metric = query.params?.metric ?? 'slant-range';
-    const s = await surveyScalar(siteScalar(hostOf(ctx), site, target, g => siteRange(site, g, metric)), { window: query.window, step: query.step });
+    const host = hostOf(ctx), pick = (g: SurfaceTargetGeometry) => siteRange(site, g, metric);
+    const s = await surveyScalar(siteScalar(host, site, target, pick), { window: query.window, step: query.step, signal: host.signal, batch: siteScalarBatch(host, site, target, pick) });
     const range = sampledRange(s);
     if (!range) return undefined;
     return `Over the searched window the sampled ${metric === 'slant-range' ? 'slant range' : 'ground-track distance'} runs ${fmtKm(range.min.value)} to ${fmtKm(range.max.value)}.`;

@@ -250,6 +250,7 @@ export * from './surface-plan/index.js';
 
 export * from './geometry/surface-point.js';
 export * from './geometry/surface-target.js';
+export * from './geometry/sampled-site-analysis.js';
 export * from './geometry/scalar-search.js';
 export * from './geometry/site-geometry.js';
 

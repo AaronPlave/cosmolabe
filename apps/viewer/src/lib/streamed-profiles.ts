@@ -17,6 +17,10 @@
  *   extremum.
  * - Work is ordered: what the current view needs, then refinement; a new view
  *   drops queued work for the old one (computed samples stay).
+ * - A site elevation profile (#471) samples the target's state relative to the
+ *   site's body and, for a SPICE-driven site frame, that frame's orientation,
+ *   in the same working sets; the value is the Point Probe geometry composed
+ *   from them (`StreamedSiteProfile`).
  */
 import type { GeometrySearchWorker } from '@cosmolabe/three';
 import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
@@ -75,6 +79,20 @@ interface Job {
   readonly ets: number[];
   readonly view: number;
   readonly scope: StreamedScope;
+  /** Read J2000 → this frame rotations instead of states. */
+  readonly rotationFrame?: string;
+}
+
+/**
+ * A site-relative quantity sampled in the worker (#471): which frame's
+ * orientation it needs besides the target's state relative to the site body,
+ * and how a value is composed from the two.
+ */
+export interface StreamedSiteProfile {
+  /** The SPICE frame whose J2000 rotation each value needs, or null when the site's orientation needs no kernels. */
+  readonly rotationFrame: string | null;
+  /** The value at `et` from the target's J2000 state relative to the site body and that rotation (null when not needed). */
+  value(et: number, state: Float64Array, rotation: Float64Array | null): number | null;
 }
 
 const REFINE_POINTS = 24;
@@ -144,7 +162,7 @@ export class StreamedProfileSampler {
    * The series for a quantity over `window`, from what is computed so far, and
    * the work to compute the rest queued (replacing the previous view's).
    */
-  series(owner: string, quantity: ProfileQuantityId, bodies: { observer: string; target: string; illuminator?: string }, window: { start: number; end: number }, px: number): StreamedSeries {
+  series(owner: string, quantity: ProfileQuantityId, bodies: { observer: string; target: string; illuminator?: string }, window: { start: number; end: number }, px: number, site?: StreamedSiteProfile): StreamedSeries {
     const step = StreamedProfileSampler.gridStep(window.end - window.start, px);
     const grid: number[] = [];
     grid.push(window.start);
@@ -152,10 +170,13 @@ export class StreamedProfileSampler {
     if (window.end > window.start) grid.push(window.end);
     const relKey = `${bodies.target}|${bodies.observer}`;
     const rel = this.store(relKey);
-    const sunKey = `${bodies.illuminator || 'SUN'}|${bodies.target}`;
-    const sun = quantity === 'phase-angle' ? this.store(sunKey) : null;
+    const sunKey = quantity === 'phase-angle' ? `${bodies.illuminator || 'SUN'}|${bodies.target}` : site?.rotationFrame ? `rotation|J2000|${site.rotationFrame}` : null;
+    // The second series a value needs: the illuminator's state, or the site frame's orientation.
+    const sun = sunKey ? this.store(sunKey) : null;
+    if (quantity === 'site-elevation' && !site) return { ets: [], values: [], pending: [], failed: false, progress: 1, step: 1, ...plotBounds([], false) };
+    const valueAt = (t: number, r: Vec6, s: Vec6 | null) => site ? site.value(t, r, s) : valueOf(quantity, r, s);
 
-    this.visible.set(owner, sun ? [relKey, sunKey] : [relKey]);
+    this.visible.set(owner, sun ? [relKey, sunKey!] : [relKey]);
     this.trim();
 
     // Preserve extrema from finer views without drawing every historical sample.
@@ -181,7 +202,7 @@ export class StreamedProfileSampler {
       if (!state || t <= window.start || t >= window.end || gridSet.has(t)) continue;
       const illumination = sun?.states.get(t);
       if (sun && !illumination) continue;
-      const value = valueOf(quantity, state, illumination ?? null);
+      const value = valueAt(t, state, illumination ?? null);
       if (value === null) continue;
       const bin = Math.floor(t / step);
       const gap = gaps.get(bin);
@@ -211,7 +232,7 @@ export class StreamedProfileSampler {
       const knownGap = r === null || (sun !== null && s === null);
       const waiting = !error && !knownGap && (r === undefined || (sun !== null && s === undefined));
       pending.push(waiting);
-      values.push(waiting || !r || (sun && !s) ? null : valueOf(quantity, r, s ?? null));
+      values.push(waiting || !r || (sun && !s) ? null : valueAt(t, r, s ?? null));
     }
     for (const t of grid) if (rel.states.has(t) && (!sun || sun.states.has(t))) done++;
 
@@ -224,11 +245,11 @@ export class StreamedProfileSampler {
     if (active?.job.owner === owner &&
         (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.cancel.abort();
     const chunks = this.plan.chunks(window);
-    const enq = (key: string, target: string, observer: string, ets: number[]) =>
-      this.enqueue(owner, view, key, target, observer, ets, chunks);
+    const enq = (key: string, target: string, observer: string, ets: number[], rotationFrame?: string) =>
+      this.enqueue(owner, view, key, target, observer, ets, chunks, rotationFrame);
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
     enq(relKey, bodies.target, bodies.observer, missingRel);
-    if (sun) enq(sunKey, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)));
+    if (sun) enq(sunKey!, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)), site?.rotationFrame ?? undefined);
     if (quantity === 'range' && missingRel.length === 0 && !failed) this.queueRefinement(enq, bodies, rel, grid, step);
     this.pump();
 
@@ -261,14 +282,14 @@ export class StreamedProfileSampler {
     this.onChange?.();
   }
 
-  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[]): void {
+  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], rotationFrame?: string): void {
     if (ets.length === 0) return;
     for (const [index, chunk] of chunks.entries()) {
       const inChunk = ets.filter((t) => t >= chunk.start &&
         (index === chunks.length - 1 ? t <= chunk.end : t < chunk.end));
       const scope = this.plan.scope(chunk);
       for (let i = 0; i < inChunk.length; i += BATCH) {
-        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope });
+        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope, ...(rotationFrame ? { rotationFrame } : {}) });
       }
     }
   }
@@ -314,8 +335,11 @@ export class StreamedProfileSampler {
         const cancel = new AbortController();
         this.active = { job, cancel };
         let states: Float64Array;
+        const width = job.rotationFrame ? 9 : 6;
         try {
-          states = await this.worker.runScoped(job.scope, cancel.signal, s => s.states(job.target, job.observer, job.ets));
+          states = await this.worker.runScoped(job.scope, cancel.signal, s => job.rotationFrame
+            ? s.rotations('J2000', job.rotationFrame, job.ets)
+            : s.states(job.target, job.observer, job.ets));
         } catch (err) {
           if (this.disposed) return;
           if (cancel.signal.aborted || !this.views.has(job.owner)) continue;
@@ -336,7 +360,7 @@ export class StreamedProfileSampler {
         if (this.disposed || cancel.signal.aborted || !this.views.has(job.owner)) continue;
         const store = this.store(job.key);
         job.ets.forEach((t, i) => {
-          const v = states.subarray(i * 6, i * 6 + 6);
+          const v = states.subarray(i * width, i * width + width);
           store.set(t, Number.isFinite(v[0]) ? Float64Array.from(v) : null);
         });
         while (store.states.size > MAX_PAIR_SAMPLES) {
@@ -378,7 +402,7 @@ function valueOf(quantity: ProfileQuantityId, r: Vec6, sunWrtTarget: Vec6 | null
       return Math.acos(Math.max(-1, Math.min(1, cos))) * (180 / Math.PI);
     }
     case 'site-elevation':
-      // Site-relative: sampled on the scene from the profile's surface site, never here.
+      // Composed by the profile's StreamedSiteProfile, never from the pair alone.
       return null;
   }
 }

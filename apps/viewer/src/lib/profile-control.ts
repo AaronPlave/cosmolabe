@@ -52,9 +52,11 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   // Probe only the intersection: clipping is intentional, not missing ephemeris.
   const window = { start: Math.max(timeline.window.start, item.profile.window?.start ?? -Infinity), end: Math.min(timeline.window.end, item.profile.window?.end ?? Infinity) };
   const intersects = window.end > window.start;
-  const siteStreamed = !!spec?.site && siteAnalysisUnsupported();
-  const site = spec?.site && item.profile.site && !siteStreamed ? { universe, site: item.profile.site } : undefined;
-  const values = supported && intersects && (!vs.kernelBuffer || site) ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
+  // A streamed catalog samples every profile, site elevation included (#471),
+  // in the analysis worker from the mission manifest: no direct reads here.
+  const siteStreamed = spec?.site ? siteAnalysisUnsupported([item.profile.site?.point.bodyName, bodies.target]) : null;
+  const site = spec?.site && item.profile.site && !siteStreamed && !vs.kernelBuffer ? { universe, site: item.profile.site } : undefined;
+  const values = supported && intersects && !vs.kernelBuffer ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
     (body, et) => universe.absolutePositionOf(body, et), item.profile.window, site).values : [];
   const valid = values.filter(v => v !== null).length;
   const observed = rows.get(id);
@@ -68,9 +70,9 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   if (!supported) notes.push('Unsupported quantity or missing/distinct scene participants.');
   if (siteStreamed) notes.push(siteStreamed);
   if (!intersects) notes.push('Profile window does not overlap the visible timeline window; no position coverage was assessed.');
-  if (vs.kernelBuffer && !spec?.site) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
-  if (site) notes.push('Site elevation: geometric target-center elevation above the site\'s reference tangent plane (Point Probe convention), not visibility.');
-  if ((!vs.kernelBuffer || site) && intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
+  if (vs.kernelBuffer) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker over the mission kernel manifest.');
+  if (spec?.site && item.profile.site && !siteStreamed) notes.push('Site elevation: geometric target-center elevation above the site\'s reference tangent plane (Point Probe convention), not visibility.');
+  if (!vs.kernelBuffer && intersects && !valid) notes.push('No available position samples in the bounded display probes of the visible timeline/profile window.');
   if (timeline.missing) notes.push(`${timeline.missing} native timeline samples are missing; the trace contains gaps.`);
   if (values.length > valid) notes.push(`${values.length - valid} of ${values.length} bounded display probes are missing; probes do not certify continuous coverage.`);
   if (!timeline.present) notes.push('No current native timeline row observation; configured state alone does not prove timeline presence.');
@@ -114,10 +116,11 @@ function readProfileData(id: string, request: ScriptProfileSampleRequest, point:
     return result;
   }
   const site = spec.site && item.profile.site ? { universe: u, site: item.profile.site } : undefined;
-  if (spec.site && siteAnalysisUnsupported()) { result.limitations.push(siteAnalysisUnsupported()!); return result; }
+  const siteUnsupported = spec.site ? siteAnalysisUnsupported([item.profile.site?.point.bodyName, b.target]) : null;
+  if (siteUnsupported) { result.limitations.push(siteUnsupported); return result; }
   if (spec.site && !site) { result.limitations.push('A site-relative profile needs a surface site.'); return result; }
-  if (vs.kernelBuffer && !site) {
-    result.limitations.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker.');
+  if (vs.kernelBuffer) {
+    result.limitations.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker over the mission kernel manifest.');
     return result;
   }
   const bodies = { observer: b.observer, target: b.target, illuminator: b.illuminator };
