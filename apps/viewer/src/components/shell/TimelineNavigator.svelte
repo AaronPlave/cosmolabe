@@ -288,9 +288,11 @@
   .nav-more { position:fixed; top:auto; right:auto; margin:0; display:flex; flex-direction:column; align-items:stretch; gap:2px; padding:4px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:var(--text-label); }
   .nav-more:not(:popover-open) { display:none; }
   .nav-more .nav-btn { text-align:left; padding:5px 8px; }
-  .compact .nav-track { max-width:110px; }
+  /* Collapsed on a wide dock there is room to name the track ("Cassini · Encounters"); phones keep it short. */
+  .compact .nav-track { max-width:180px; }
   .compact .nav-record { flex-basis:120px; }
   @media (max-width: 719px) {
+    .compact .nav-track { max-width:110px; }
     .navigator { flex-wrap:wrap; }
     .nav-actions { margin-left:0; }
   }

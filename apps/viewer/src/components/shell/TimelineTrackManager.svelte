@@ -47,7 +47,7 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger class="tl-btn track-manager-btn" aria-label="Manage timeline tracks" title="Tracks: show, hide, order, size and group">
+  <Popover.Trigger class="track-manager-btn {compact ? 'compact' : ''}" aria-label="Manage timeline tracks" title="Tracks: show, hide, order, size and group">
     <SlidersHorizontal size={13} />{#if !compact}<span>Tracks</span>{/if}
   </Popover.Trigger>
   <Popover.Portal>
@@ -105,7 +105,16 @@
 </Popover.Root>
 
 <style>
-  :global(.track-manager-btn) { gap: 4px; font-size: var(--text-label); }
+  /* Styled here, beside "+ Profile": the dock's scoped .tl-btn doesn't reach a
+     trigger rendered by this component, which left the label wrapping under
+     its icon and a 13 px target at phone widths. */
+  :global(.track-manager-btn) {
+    display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px;
+    padding: 1px 6px 1px 4px; border: none; border-radius: 3px; background: none;
+    color: var(--color-text-secondary); font-size: var(--text-label); white-space: nowrap; cursor: pointer;
+  }
+  :global(.track-manager-btn:hover) { color: var(--color-text-primary); background: var(--color-control-hover); }
+  :global(.track-manager-btn.compact) { min-width: 34px; min-height: 34px; justify-content: center; padding: 0 6px; border-radius: 4px; }
   .manager { display:flex; flex-direction:column; gap:6px; font-size:var(--text-label); }
   .manager-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
   .segmented { display:flex; gap:1px; padding:1px; border-radius:4px; background:var(--color-surface-2, #171b20); }

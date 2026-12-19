@@ -93,14 +93,16 @@
 </Popover.Root>
 
 <style>
+  /* The range is a control, not microcopy: 12 px beside the track, 11 px in
+     the quieter axis caption (10 px stays for the caption's date labels). */
   :global(.range-btn) {
     gap: 4px;
-    font-size: 10px;
+    font-size: var(--text-label);
     white-space: nowrap;
   }
   :global(.range-btn.caption) {
     padding: 0 6px;
-    font-size: var(--text-metadata);
+    font-size: var(--text-xs);
     color: var(--color-text-muted);
   }
   .range-name {
