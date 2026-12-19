@@ -43,7 +43,12 @@ export function assertAskCapabilityCoverage({ definitions, defaults, verbs, cove
   for (const row of unregistered) {
     assert.ok(['missing', 'host-only', 'unsupported'].includes(row.status) && row.capability?.trim() && row.reason?.trim(), `${row.feature}: unclassified coverage row`);
     for (const op of row.supportedBy ?? []) assert.ok(definitions.some(d => d.name === op), `${row.feature}: supported by unknown operation ${op}`);
-    for (const method of row.methods ?? []) assert.ok(gaps[method], `${row.feature}: ${method} is not a classified contract exclusion`);
+    for (const method of row.methods ?? []) {
+      assert.ok(gaps[method], `${row.feature}: ${method} is not a classified contract exclusion`);
+      // A missing or host-only row is exactly what its port methods say they are.
+      if (row.status === 'missing' || row.status === 'host-only')
+        assert.equal(gaps[method].kind, row.status, `${row.feature}: ${row.status} row cites ${method}, classified ${gaps[method].kind}`);
+    }
   }
   for (const [name, gap] of Object.entries(gaps)) if (gap.kind === 'missing')
     assert.ok(unregistered.some(r => r.status === 'missing' && r.methods?.includes(name)), `${name}: missing control absent from the coverage inventory`);

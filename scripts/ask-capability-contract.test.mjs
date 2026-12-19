@@ -11,7 +11,7 @@ const fixture = () => ({ definitions: agentDefinitions().map(d => ({ ...d })), d
   coverage: capabilityCoverage().map(r => ({ ...r })), gaps: Object.fromEntries(Object.entries(CONTROL_CONTRACT_GAPS).map(([k, v]) => [k, { ...v }])), members });
 describe('Ask capability contract gate', () => {
   it('checks the live source registry without a generated snapshot', () => assertAskCapabilityCoverage(fixture()));
-  it.each(['removed', 'renamed', 'unexposed', 'effect', 'permission', 'host-policy', 'unclassified', 'uninventoried-missing', 'unknown-support', 'unclassified-row', 'unobserved'])('rejects a %s contract regression', change => {
+  it.each(['removed', 'renamed', 'unexposed', 'effect', 'permission', 'host-policy', 'unclassified', 'uninventoried-missing', 'unknown-support', 'unclassified-row', 'unobserved', 'contradictory-host-only', 'contradictory-missing'])('rejects a %s contract regression', change => {
     const f = fixture();
     if (change === 'removed') f.definitions.pop();
     if (change === 'renamed') f.definitions[0].name = 'renamed';
@@ -24,6 +24,8 @@ describe('Ask capability contract gate', () => {
     if (change === 'unknown-support') f.coverage.find(r => r.status !== 'registered').supportedBy = ['noSuchOperation'];
     if (change === 'unclassified-row') f.coverage.find(r => r.status !== 'registered').status = 'gap';
     if (change === 'unobserved') f.gaps.getTime = { kind: 'observed', reason: 'somewhere' };
+    if (change === 'contradictory-host-only') { const row = f.coverage.find(r => r.status === 'host-only' && r.methods?.length); row.methods = [...row.methods, 'getTime']; }
+    if (change === 'contradictory-missing') { const row = f.coverage.find(r => r.status === 'missing' && r.methods?.length); row.methods = [...row.methods, 'resolvePlace']; }
     expect(() => assertAskCapabilityCoverage(f)).toThrow();
   });
 });
