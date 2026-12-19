@@ -201,6 +201,12 @@ export class CubeSphereGridSource {
     return this.querySurface.sampleElevation(latDeg, lonDeg, false);
   }
 
+  *sampleResidentSteps(latDeg: number, lonDeg: number): Generator<void, TerrainSample | null> {
+    if (!this.manifest.geometry) return this.sampler.sample(latDeg, lonDeg);
+    this.querySurface ??= new CubeGridSurface(this, '', 'body-fixed');
+    return yield* this.querySurface.sampleResidentSteps(latDeg, lonDeg);
+  }
+
   /** Analytical normal-height query, including finest coverage along the normal. */
   async sampleAnalysis(latDeg: number, lonDeg: number, signal?: SurfaceQueryWork['signal']): Promise<TerrainSample | null> {
     if (this.disposed) return null;
@@ -361,10 +367,16 @@ function onTileBoundary(position: SurfaceHit['position'], tile: CubeHeightTile):
  * the public geodetic datum: the varying offsets encode the physical shape.
  */
 export function cubeTileMesh(tile: CubeHeightTile, radiusKm: number): { positionsKm: Float64Array; indices: Uint32Array } {
+  const steps = cubeTileMeshSteps(tile, radiusKm);
+  let step = steps.next(); while (!step.done) step = steps.next();
+  return step.value;
+}
+function* cubeTileMeshSteps(tile: CubeHeightTile, radiusKm: number): Generator<void, { positionsKm: Float64Array; indices: Uint32Array }> {
   const { width: w, height: h } = tile;
   const positionsKm = new Float64Array(w * h * 3);
   const nu = (w - 1) * 2 ** tile.level, nv = (h - 1) * 2 ** tile.level;
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    if ((j * w + i) % 128 === 0) yield;
     const u = (2 * ((w - 1) * tile.x + i) - nu) / nu, v = (2 * ((h - 1) * tile.y + j) - nv) / nv;
     const d = cubeFaceToDirection(tile.face, u, v), r = radiusKm + tile.elevationsKm[j * w + i];
     positionsKm.set([d[0] * r, d[1] * r, d[2] * r], (j * w + i) * 3);
@@ -372,6 +384,7 @@ export function cubeTileMesh(tile: CubeHeightTile, radiusKm: number): { position
   const indices = new Uint32Array((w - 1) * (h - 1) * 6);
   let k = 0;
   for (let j = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++) {
+    if ((j * (w - 1) + i) % 128 === 0) yield;
     const a = j * w + i;
     indices.set([a, a + 1, a + w + 1, a, a + w + 1, a + w], k); k += 6;
   }
@@ -396,9 +409,23 @@ export function cubeTileMesh(tile: CubeHeightTile, radiusKm: number): { position
  * finest along it, so `requestSurfaceIntersection(surface, ray, options, signal,
  * surface)` is one bounded load attempt, then a requery.
  */
+/** A CPU mesh build shared by every query that needs the same tile. */
+interface PreparedMesh {
+  readonly tile: CubeHeightTile;
+  readonly steps: Generator<void, CpuMeshSurface>;
+  surface?: CpuMeshSurface;
+  failed?: boolean;
+  error?: unknown;
+}
+
 export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
   readonly metadata: PhysicalSurfaceMetadata;
   private readonly meshes = new Map<string, { tile: CubeHeightTile; surface: CpuMeshSurface }>();
+  /** Cooperative mesh preparation in progress. A query that is abandoned
+   * (a terrain revision elsewhere, a moved readout) leaves its partly built
+   * mesh here, so the next query for the same tile resumes instead of
+   * restarting; continuous grid arrivals then cannot starve cold readouts. */
+  private readonly preparing = new Map<string, PreparedMesh>();
   private readonly radiusKm: number;
 
   constructor(
@@ -412,13 +439,22 @@ export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
   }
 
   /** Forget a derived mesh when its grid changes or leaves. */
-  invalidate(id: string): void { this.meshes.delete(id); }
+  invalidate(id: string): void { this.meshes.delete(id); this.preparing.delete(id); }
 
   sampleElevation(latDeg: number, lonDeg: number, requestCoverage = true): TerrainSample | null {
     if (!this.source.manifest.geometry) return this.source.sampler.sample(latDeg, lonDeg);
     const { ray, extent, longitude } = this.normalRay(latDeg, lonDeg);
     if (requestCoverage) void this.ensureRayCoverage(ray, { maxMeshErrorKm: 0 }, new AbortController().signal);
     const hit = this.consume(this.intersections(ray, { maxMeshErrorKm: 0 }, true));
+    if (hit.kind !== 'hit') return null;
+    return { position: { latDeg, lonDeg: longitude }, elevationKm: extent - hit.distanceKm,
+      datum: this.source.manifest.datum, source: hit.metadata.source, tileId: hit.tileId };
+  }
+
+  *sampleResidentSteps(latDeg: number, lonDeg: number): Generator<void, TerrainSample | null> {
+    if (!this.source.manifest.geometry) return this.source.sampler.sample(latDeg, lonDeg);
+    const { ray, extent, longitude } = this.normalRay(latDeg, lonDeg);
+    const hit = yield* this.intersections(ray, { maxMeshErrorKm: 0 }, true);
     if (hit.kind !== 'hit') return null;
     return { position: { latDeg, lonDeg: longitude }, elevationKm: extent - hit.distanceKm,
       datum: this.source.manifest.datum, source: hit.metadata.source, tileId: hit.tileId };
@@ -688,7 +724,7 @@ export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
     const intersect = function* (this: CubeGridSurface, id: string, tile: CubeHeightTile): Generator<void> {
       if (tried.has(id) || tried.size >= this.maxTilesPerRay) return;
       tried.add(id);
-      const mesh = this.mesh(id, tile);
+      const mesh = yield* this.meshSteps(id, tile);
       for (let near = t0, attempt = 0; attempt < 64; attempt++) {
         const far = result.best ? Math.min(result.best.distanceKm, t1) : t1;
         if (near > far) break; // A rejected ancestor hit can exhaust the inclusive interval.
@@ -725,15 +761,48 @@ export class CubeGridSurface implements PhysicalSurface, SurfaceQueryLoader {
     return result.best ?? result.boundary ?? { kind: 'unavailable', reason: 'partial-coverage', metadata: this.metadata };
   }
 
-  private mesh(id: string, tile: CubeHeightTile): CpuMeshSurface {
-    let entry = this.meshes.get(id);
-    if (!entry || entry.tile !== tile) {
+  private *meshSteps(id: string, tile: CubeHeightTile): Generator<void, CpuMeshSurface> {
+    const entry = this.meshes.get(id);
+    if (entry && entry.tile === tile) return entry.surface;
+    let prepared = this.preparing.get(id);
+    if (!prepared || prepared.tile !== tile) {
       // The grid's uncertainty is a sampled representation error, neither a
       // validated mesh bound nor source uncertainty, so both stay unknown here.
-      entry = { tile, surface: new CpuMeshSurface({ ...this.metadata, source: tile.source ?? this.metadata.source },
-        cubeTileMesh(tile, this.radiusKm), { meshDeviationBoundKm: null }, 8 * 1024 * 1024, true) };
-      this.meshes.set(id, entry);
+      const build = function* (this: CubeGridSurface): Generator<void, CpuMeshSurface> {
+        const mesh = yield* cubeTileMeshSteps(tile, this.radiusKm);
+        return yield* CpuMeshSurface.createSteps({ ...this.metadata, source: tile.source ?? this.metadata.source },
+          mesh, { meshDeviationBoundKm: null }, 8 * 1024 * 1024, true);
+      }.call(this);
+      prepared = { tile, steps: build };
+      this.preparing.set(id, prepared);
     }
-    return entry.surface;
+    // Drive the shared preparation without delegating to it: closing this
+    // query's generator must not close the preparation another query resumes.
+    // Another consumer may finish (or fail) it while this one is suspended, so
+    // the outcome lives on the shared record and is read before each advance:
+    // a finished generator would otherwise answer done with no value.
+    for (;;) {
+      if (prepared.surface) return prepared.surface;
+      if (prepared.failed) throw prepared.error;
+      let step: IteratorResult<void, CpuMeshSurface>;
+      try { step = prepared.steps.next(); }
+      catch (error) {
+        prepared.failed = true; prepared.error = error;
+        if (this.preparing.get(id) === prepared) this.preparing.delete(id);
+        throw error;
+      }
+      if (step.done) {
+        prepared.surface = step.value;
+        // Publish only while this preparation is still the current one for the
+        // id: an invalidation or a replacement tile that arrived while it was
+        // suspended must not be overwritten by the superseded mesh.
+        if (this.preparing.get(id) === prepared) {
+          this.preparing.delete(id);
+          this.meshes.set(id, { tile, surface: step.value });
+        }
+        return step.value;
+      }
+      yield;
+    }
   }
 }
