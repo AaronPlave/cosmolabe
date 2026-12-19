@@ -18,6 +18,7 @@
 
 import { kernelNameFromUrl } from '@cosmolabe/frames';
 import type { KernelWindow } from './geometry-kernels';
+import type { CkStructure, TextKernelFrames } from './frame-dependencies';
 
 /** A kernel a worker can be given: fetched by URL, or read from a dropped file. */
 export type KernelSourceRef = { url: string } | { file: File };
@@ -39,19 +40,35 @@ export interface FurnishedKernel {
    * and the entry is discarded with the instance it describes.
    */
   readonly coverage: readonly KernelWindow[] | null;
+  /**
+   * The frame and clock definitions a text kernel makes, or null/absent for
+   * any other kernel. Measured from its bytes when it was furnished, for the
+   * same reason as {@link coverage}: what a search's frames depend on is a
+   * property of the kernels, and is decided per search (`frame-dependencies.ts`).
+   */
+  readonly frames?: TextKernelFrames | null;
+  /**
+   * The structures a C-kernel orients, their base frames and coverage;
+   * 'unreadable' for a CK whose structures could not be listed; null/absent
+   * for any other kernel.
+   */
+  readonly attitude?: readonly CkStructure[] | 'unreadable' | null;
 }
 
 /**
- * The kernel types furnished into the SPICE workers.
+ * The kernel types every SPICE worker is furnished with.
  *
  * Ephemeris, leapseconds and text PCK: what a trajectory cache needs, and what
- * the geometry-event searches that run there need too — `gfdist` over an
- * observer→target distance reads SPK and LSK, and body shapes come from the
- * text PCK. Attitude (`.bc`), frame (`.tf`) and instrument (`.ti`) kernels are
- * deliberately not loaded: nothing in the worker reads them today, and they are
- * the expensive ones. An event kind that needs them — an FOV or a body-fixed
- * `gfposc` search — must add them here, or its search will find nothing in the
- * worker that the main thread would have found.
+ * a geometry-event search needs as long as the SPK chains it reads stay in
+ * inertial frames — `gfdist` over an observer→target distance reads SPK and
+ * LSK, and body shapes come from the text PCK. Attitude (`.bc`), frame (`.tf`),
+ * clock (`.tsc`) and instrument (`.ti`) kernels are not in this base set: they
+ * are the expensive ones, and most searches never read them.
+ *
+ * Some searches do. A segment expressed in a CK frame (Rosetta's bus origin,
+ * #361) needs that frame's definition, clock and attitude even for a plain
+ * distance. The geometry worker gets exactly those on top of this set, per
+ * search, from `frame-dependencies.ts`; nothing else is added to it.
  */
 const WORKER_KERNEL_EXTS = ['.bsp', '.tls', '.tpc'];
 

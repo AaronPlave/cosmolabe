@@ -37,6 +37,7 @@ export {
   type HeritageSpiceOptions,
   type HCkCoverageOptions,
   type HSpkSegment,
+  type HCkSegment,
   type HGfReport,
   type HDskShape,
 } from './heritage-spice.js';

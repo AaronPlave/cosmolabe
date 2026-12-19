@@ -12,6 +12,7 @@ import {
   loadCatalogFromUrl,
   etFromCalendarString,
   type CatalogFetcher,
+  type EventGeometryDependencies,
   type ResolvedCatalogGraph,
   type UniverseOptions,
 } from '@cosmolabe/core';
@@ -37,6 +38,7 @@ import VirtualImageryRelayWorker from '../workers/virtual-imagery-relay.ts?worke
 setVirtualImageryWorkerFactory(() => new VirtualImageryRelayWorker());
 import { parseMetaKernel } from './metakernel';
 import { kernelSetKey, kernelsForWindow, type KernelWindow } from './geometry-kernels';
+import { measureAttitude, searchFrameKernels, textKernelFrames } from './frame-dependencies';
 import {
   furnishOrder,
   kernelName,
@@ -253,31 +255,112 @@ function measureCoverage(s: HeritageSpice, name: string): readonly KernelWindow[
   }
 }
 
-/** The scope a viewer search carries: its key, plus the window that produced it. */
+/**
+ * Everything measured about a kernel when it is furnished: its coverage, and
+ * for a text kernel or a CK what a search's frames could need from it (#361).
+ * Kept on its entry, like coverage, so deciding a search's kernels never asks
+ * the instance about a name.
+ */
+function measureKernel(s: HeritageSpice, source: KernelSourceRef, name: string, bytes: ArrayBuffer): FurnishedKernel {
+  return {
+    source,
+    name,
+    coverage: measureCoverage(s, name),
+    frames: textKernelFrames(bytes),
+    attitude: measureAttitude(s, name, bytes),
+  };
+}
+
+/**
+ * The scope a viewer search carries: its key, the window that produced it,
+ * and the kernels it was decided to need, by name.
+ */
 interface ViewerGeometryScope extends GeometrySearchScope {
   readonly window: KernelWindow;
+  readonly names: readonly string[];
 }
 
-function scopeWindow(scope?: GeometrySearchScope): KernelWindow | null {
-  return scope && 'window' in scope ? (scope as ViewerGeometryScope).window : null;
+function scopeNames(scope?: GeometrySearchScope): ReadonlySet<string> | null {
+  return scope && 'names' in scope ? new Set((scope as ViewerGeometryScope).names) : null;
 }
 
-/** The kernels a search over `window` could reach, or all of them for no window. */
-function scopedKernelEntries(window: KernelWindow | null): readonly FurnishedKernel[] {
-  const entries = workerKernels(furnished);
-  if (!window) return entries;
-  return kernelsForWindow(entries, (e) => e.coverage, window);
+/** NAIF id for a SPICE body name or an id written as a number. */
+function bodyId(s: HeritageSpice, name: string): number | null {
+  const trimmed = name.trim();
+  if (/^[+-]?\d+$/.test(trimmed)) return Number(trimmed);
+  try {
+    return s.bodn2c(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The frame, clock and attitude kernels a search needs beyond its ephemeris
+ * (#361): empty unless the SPK chains it reads over `window`, or the frames
+ * it reads directly, pass through a kernel-defined frame.
+ */
+function frameKernelsFor(
+  s: HeritageSpice,
+  window: KernelWindow,
+  reachable: readonly FurnishedKernel[],
+  geometry: EventGeometryDependencies,
+): FurnishedKernel[] {
+  const files = new Set(reachable.map((k) => k.name));
+  let segments;
+  try {
+    segments = s.spkSegments().filter((seg) => files.has(seg.file));
+  } catch {
+    return [];
+  }
+  const bodies = new Set<number>();
+  for (const v of geometry.vectors) {
+    for (const name of [v.target, v.observer]) {
+      const id = bodyId(s, name);
+      if (id !== null) bodies.add(id);
+    }
+  }
+  const closure = searchFrameKernels(furnished, {
+    bodies: [...bodies],
+    frames: geometry.frames,
+    window,
+    segments,
+  });
+  return closure.kernels.map((i) => furnished[i]);
+}
+
+/**
+ * The kernels a search over `window` needs: every worker-type kernel that can
+ * reach the window, plus whatever its frames depend on, in furnish order.
+ */
+function scopedKernelEntries(window: KernelWindow, geometry?: EventGeometryDependencies | null): readonly FurnishedKernel[] {
+  const reachable = kernelsForWindow(workerKernels(furnished), (e) => e.coverage, window);
+  const s = spice;
+  if (!geometry || !s) return reachable;
+  const extra = frameKernelsFor(s, window, reachable, geometry);
+  if (extra.length === 0) return reachable;
+  // One filter over the furnished list, so the additions take their own place
+  // in furnish order (#68) rather than going on the end.
+  const keep = new Set([...reachable, ...extra]);
+  return furnished.filter((k) => keep.has(k));
 }
 
 /**
  * The scope for a search over `window`, or undefined when nothing can be
  * narrowed and the full set is what the worker should hold.
+ *
+ * `geometry` is what the search reads -- its observer/target vectors and any
+ * frames -- and decides which frame, clock and attitude kernels come with it.
+ * Without it the scope is ephemeris-only, as before.
  */
-export function geometryScopeForWindow(window: KernelWindow): GeometrySearchScope | undefined {
+export function geometryScopeForWindow(
+  window: KernelWindow,
+  geometry?: EventGeometryDependencies | null,
+): GeometrySearchScope | undefined {
   if (!getSpice()) return undefined;
   if (streamPlan) return streamPlan.scope(window);
-  const names = scopedKernelEntries(window).map((e) => e.name);
-  const scope: ViewerGeometryScope = { key: kernelSetKey(names), window };
+  const names = scopedKernelEntries(window, geometry).map((e) => e.name);
+  const scope: ViewerGeometryScope = { key: kernelSetKey(names), window, names };
   return scope;
 }
 
@@ -295,8 +378,10 @@ export function geometryScopeForWindow(window: KernelWindow): GeometrySearchScop
  * worker, which serves the whole timeline) it is everything.
  */
 async function currentWorkerKernels(scope?: GeometrySearchScope): Promise<KernelSource[]> {
+  const names = scopeNames(scope);
+  const entries = names ? furnished.filter((k) => names.has(k.name)) : workerKernels(furnished);
   return Promise.all(
-    scopedKernelEntries(scopeWindow(scope)).map(async ({ source }) =>
+    entries.map(async ({ source }) =>
       'url' in source
         ? source.url
         : { name: source.file.name, data: await source.file.arrayBuffer() },
@@ -492,12 +577,12 @@ async function buildSceneSpice(catalogKernels: readonly PlannedKernel[], signal?
       figures: figuresFor(0),
     });
     try {
-      await furnishPlanned(s, k, signal, (loaded) => {
+      const bytes = await furnishPlanned(s, k, signal, (loaded) => {
         if (signal?.aborted) return;
         setPhaseProgress('kernels', (doneBytes + loaded) / totalBytes, { figures: figuresFor(loaded) });
       });
       signal?.throwIfAborted();
-      furnished.push({ source: k.source, name, coverage: measureCoverage(s, name) });
+      furnished.push(measureKernel(s, k.source, name, bytes));
     } catch (err) {
       signal?.throwIfAborted();
       console.warn(`[Cosmolabe] Failed to load ${name}:`, err);
@@ -690,14 +775,14 @@ async function furnishPlanned(
   k: PlannedKernel,
   signal: AbortSignal | undefined,
   onProgress: (loaded: number) => void,
-): Promise<void> {
+): Promise<ArrayBuffer> {
   const { source } = k;
   if ('file' in source) {
     const buffer = await source.file.arrayBuffer();
     await s.furnish({ type: 'buffer', data: buffer, filename: source.file.name });
     signal?.throwIfAborted();
     rememberKernelFrames(buffer);
-    return;
+    return buffer;
   }
   // Fetched here rather than inside `furnish` to undo `.gz` transport
   // compression, and to report byte progress for the files big enough to be
@@ -708,6 +793,7 @@ async function furnishPlanned(
   recordLoadDuration('kernel furnish', furnishStart);
   signal?.throwIfAborted();
   rememberKernelFrames(buffer);
+  return buffer;
 }
 
 /**
@@ -1334,17 +1420,18 @@ async function applyUserKernels(files: File[], signal: AbortSignal): Promise<voi
       userKernelSources.push(source);
       continue;
     }
+    let entry: FurnishedKernel;
     try {
       const buffer = await file.arrayBuffer();
       if (!current()) return;
       await s.furnish({ type: 'buffer', data: buffer, filename: file.name });
       if (!current()) return;
       rememberKernelFrames(buffer);
+      entry = measureKernel(s, source, file.name, buffer);
     } catch (err) {
       console.warn(`[Cosmolabe] Failed to furnish ${file.name}:`, err);
       continue;
     }
-    const entry: FurnishedKernel = { source, name: file.name, coverage: measureCoverage(s, file.name) };
     furnished.push(entry);
     added.push(entry);
     userKernelSources.push(source);

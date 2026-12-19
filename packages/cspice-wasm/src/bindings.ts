@@ -61,6 +61,20 @@ export interface SpkSegmentSummary {
   end: number;
 }
 
+/** One CK segment descriptor, as {@link SpiceBindings.ckSegments} reads it. */
+export interface CkSegmentSummary {
+  /** Kernel the segment was read from. */
+  file: string;
+  /** CK structure id the segment gives the orientation of (e.g. -82000). */
+  inst: number;
+  /** NAIF id of the frame that orientation is relative to. */
+  reference: number;
+  /** CK data type. */
+  type: number;
+  /** Whether the segment carries angular velocity. */
+  angularVelocity: boolean;
+}
+
 export interface CkCoverageOptions {
   /** `needav`: count only segments that carry angular velocity. Default false. */
   needAv?: boolean;
@@ -947,6 +961,27 @@ export class SpiceBindings {
       this.checkFailed();
       return this.readIntCell(cell).sort((a, b) => a - b);
     });
+  }
+
+  /**
+   * Every segment of a staged CK, in file order: which structure each one
+   * orients and the frame that orientation is relative to.
+   *
+   * `ckobj_c` says which structures a CK carries but not what they are
+   * relative to, and that base frame is the next link in the frame chain
+   * SPICE walks to reach an inertial frame -- so whoever has to decide which
+   * kernels a frame transformation needs, without asking SPICE to perform it,
+   * needs this too. A CK descriptor has the same shape as an SPK's (ND=2,
+   * NI=6), read here in CK order: structure, reference, type, angular-velocity
+   * flag, then the two data addresses. The two doubles are encoded SCLK and are
+   * deliberately not returned; {@link ckCoverage} converts them properly.
+   */
+  ckSegments(name: string): CkSegmentSummary[] {
+    const out: CkSegmentSummary[] = [];
+    this.walkDafSummaries(name, (_start, _end, ic) => {
+      out.push({ file: name, inst: ic[0]!, reference: ic[1]!, type: ic[2]!, angularVelocity: ic[3] === 1 });
+    });
+    return out;
   }
 
   /**

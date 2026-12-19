@@ -57,6 +57,12 @@ describe('ckcov/ckobj over the CSPICE export allowlist', () => {
     expect(spice.ckObjects('odd-clock.bc')).toEqual([CKID]);
   });
 
+  it('ckSegments reports each segment\'s structure and the frame it is relative to', () => {
+    expect(spice.ckSegments('odd-clock.bc')).toEqual([
+      { file: 'odd-clock.bc', inst: CKID, reference: 1, type: 3, angularVelocity: false },
+    ]);
+  });
+
   it('converts TDB through the pool-assigned clock, not id / 1000', () => {
     // The fallback clock is genuinely unusable here, which is what makes this
     // a real discriminator rather than a coincidence of rounding.

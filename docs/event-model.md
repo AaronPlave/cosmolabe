@@ -384,11 +384,20 @@ tiers over the same kernels and requires them to agree interval for interval, an
 `packages/frames/src/reference-regression.test.ts` checks reporting results
 against committed independent CSPICE outputs (see `docs/spice-retirement.md`).
 
-Worker kernels are the one way the two paths can diverge: the viewer furnishes
-SPK, LSK and text PCK into the worker, which is what the shipped kinds' `gfdist`
-searches read. A kind that needs attitude, frame or instrument kernels has to
-widen that set (`WORKER_KERNEL_EXTS` in the viewer's loader) or it will find
-nothing off-thread that the main thread would have found.
+Worker kernels are the one way the two paths can diverge. The viewer furnishes
+SPK, LSK and text PCK into every worker, which is what a `gfdist` search reads
+while its SPK chains stay in inertial frames. A chain can leave them: Rosetta's
+bus origin (-226000) is placed relative to its centre of mass in the CK frame
+ROS_SPACECRAFT, so even a center-to-center distance from it needs that frame's
+definition, its spacecraft clock and its attitude (#361). For each search the
+viewer works out exactly that closure (`apps/viewer/src/lib/frame-dependencies.ts`):
+it walks the SPK chains of the search's bodies over its window, collects the
+segment frames that are not inertial, and adds the text kernels defining them,
+the clock kernels for CK frames, and the C-kernels that carry those structures
+over the window, following each frame's base frame in turn. Unrelated CKs (solar
+arrays, antennas) and every attitude kernel for a search whose chains stay
+inertial are left out. Frames a kind declares in its `geometry` are included the
+same way; a kind that reads instrument kernels still has to add them.
 
 ## The kinds that ship
 

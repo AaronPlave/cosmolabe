@@ -211,6 +211,17 @@ export interface HSpkSegment {
   end: number;
 }
 
+/** One CK segment descriptor; see {@link HeritageSpice.ckSegments}. */
+export interface HCkSegment {
+  file: string;
+  /** CK structure id the segment orients. */
+  inst: number;
+  /** NAIF id of the frame that orientation is relative to. */
+  reference: number;
+  type: number;
+  angularVelocity: boolean;
+}
+
 /**
  * `ckcov` options. These are `ckcov_c`'s own arguments, forwarded unchanged --
  * the adapter adds no default CSPICE does not already have, and reinterprets
@@ -387,6 +398,8 @@ export interface HeritageSpice {
   ckcov(idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckFileCoverage(filename: string, idcode: number, options?: CkCoverageOptions): HTimeWindow[];
   ckobj(filename: string): number[];
+  /** Every segment of a furnished C-kernel: structure, and the frame it is relative to. */
+  ckSegments(filename: string): HCkSegment[];
   getfov(instId: number, maxBounds?: number): HInstrumentFov;
   /**
    * Read a DSK's type-2 segments as one mesh. The bytes are read, not furnished:
@@ -741,6 +754,10 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
     /** The CK structure ids a furnished C-kernel carries (ckobj). */
     ckobj(filename) {
       return bindings.ckObjects(filename);
+    },
+
+    ckSegments(filename) {
+      return bindings.ckSegments(filename);
     },
 
     getfov(instId, maxBounds = 20) {

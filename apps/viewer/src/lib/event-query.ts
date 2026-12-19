@@ -31,6 +31,7 @@ import {
   eventStart,
   isIntervalEvent,
 } from '@cosmolabe/core';
+import { describeFrameFailure } from './frame-dependencies';
 
 export function eventQueryKindLabel(query: ConfiguredEventQuery['query'], kindLabel: string): string {
   return query.kind === 'closest-approach' && query.params?.extremum === 'maximum' ? 'Farthest point' : kindLabel;
@@ -176,7 +177,7 @@ export function faultMessage(fault: EventSearchFault): string {
     case 'unknown-kind':
       return 'That event type is not available.';
     case 'provider-error':
-      return `SPICE could not complete the search: ${fault.message}`;
+      return describeFrameFailure(fault.message) ?? `SPICE could not complete the search: ${fault.message}`;
   }
 }
 

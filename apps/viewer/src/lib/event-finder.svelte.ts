@@ -46,6 +46,7 @@ import {
   type AberrationCorrection,
   type CoverageAssessment,
   type CoverageSource,
+  type EventGeometryDependencies,
   type SpkSegmentInfo,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
@@ -251,7 +252,7 @@ function beginNumericalSearch(): RunningSearch {
  * the same kernels, with the arguments passed through untouched — so the choice
  * is about where the time is spent, not about what comes back.
  */
-function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
+function beginSearch(spice: HeritageSpice, window: EtInterval, geometry?: EventGeometryDependencies | null): RunningSearch {
   const streamed = getStreamedAnalysis();
   if (streamed) {
     // A streamed catalog (#440): never the playback pool. The search runs in
@@ -281,8 +282,10 @@ function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
       // coverage misses it cannot contribute to the answer, and the geometry
       // worker holds its own copy of everything it is given. For a mission-length
       // catalog that is the difference between a second copy of the catalog and a
-      // second copy of the two files this search can actually reach.
-      scope: geometryScopeForWindow(window),
+      // second copy of the two files this search can actually reach. The
+      // geometry adds the frame, clock and attitude kernels the search's SPK
+      // chains pass through (#361), and only those.
+      scope: geometryScopeForWindow(window, geometry),
       onProgress: (progress) => {
         report?.(progress.fraction);
       },
@@ -775,6 +778,22 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
   };
 }
 
+/**
+ * What the configured search will read, for deciding the worker's kernels:
+ * the resolved query's vectors and frames, in SPICE names. Null when the kind
+ * declares no geometry or the query cannot be resolved yet, which leaves the
+ * worker's set ephemeris-only.
+ */
+function searchGeometry(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>): EventGeometryDependencies | null {
+  try {
+    const query = resolveEventQuery(item, analysisContext());
+    const kind = registry.get(query.kind);
+    return kind ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query) : null;
+  } catch {
+    return null;
+  }
+}
+
 function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
   // The playback pool is a partial inventory in a streamed scene.
   if (getStreamedAnalysis() && kind.engine !== 'trajectory-analysis') return null;
@@ -1249,7 +1268,7 @@ export async function runSearch() {
   // frees the worker for the one they do want.
   active?.cancel();
 
-  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt });
+  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt }, searchGeometry(item));
   active = running;
   const search = new EventSearch({
     registry,
