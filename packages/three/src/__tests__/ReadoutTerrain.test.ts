@@ -1,0 +1,116 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ReadoutTerrain } from '../ReadoutTerrain.js';
+import type { BodyMesh } from '../BodyMesh.js';
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('informational terrain reads', () => {
+  it('advances cold work across frames and discards work from old revisions', () => {
+    const readout = new ReadoutTerrain();
+    let chunks = 0, cancelled = 0;
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: function* () {
+      try { for (let i = 0; i < 200; i++) { chunks++; yield; } return null; }
+      finally { cancelled++; }
+    } } as unknown as BodyMesh;
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const point = { latDeg: 1, lonDeg: 2, heightKm: 3 };
+    readout.altitude(body, point, 0);
+    expect(chunks).toBe(64);
+    readout.altitude(body, point, 16);
+    expect(chunks).toBe(128);
+    Object.assign(body, { terrainRevision: 2 });
+    readout.altitude(body, point, 32);
+    expect(cancelled).toBe(1);
+    expect(chunks).toBe(192);
+  });
+
+  it('holds a coherent altitude during horizontal motion and updates vertical motion without resampling', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    let unavailable = false;
+    const query = vi.fn((lat: number, lon: number) => (function* () {
+      yield; return unavailable ? null : { elevationKm: 100 * (lat + lon) + 1 };
+    })());
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: query } as unknown as BodyMesh;
+    expect(readout.altitude(body, { latDeg: 0, lonDeg: 0, heightKm: 100 }, 0)).toBe(99);
+    expect(readout.altitude(body, { latDeg: 0, lonDeg: 0, heightKm: 110 }, 100)).toBe(109);
+    expect(query).toHaveBeenCalledTimes(1);
+    // Continuous motion: a different reference height must not be mixed with
+    // the old ground, so the last complete reading is held until refresh.
+    expect(readout.altitude(body, { latDeg: 0.01, lonDeg: 0, heightKm: 500 }, 100)).toBe(109);
+    expect(readout.altitude(body, { latDeg: 0.01, lonDeg: 0, heightKm: 500 }, 200)).toBeCloseTo(498, 9);
+    expect(query).toHaveBeenLastCalledWith(0.01, 0);
+    expect(readout.altitude(body, { latDeg: 0.01, lonDeg: 0, heightKm: 501 }, 201)).toBeCloseTo(499, 9);
+    expect(query).toHaveBeenCalledTimes(2);
+    Object.assign(body, { terrainRevision: 2 }); unavailable = true;
+    const point = { latDeg: 0.01, lonDeg: 0, heightKm: 501 };
+    expect(readout.altitude(body, point, 300)).toBeNull();
+    expect(readout.altitude(body, point, 400)).toBeNull();
+    expect(readout.altitude(body, point, 1000)).toBeNull();
+    expect(query).toHaveBeenCalledTimes(3);
+    const other = { terrainRevision: 2, sampleResidentTerrainSteps: query } as unknown as BodyMesh;
+    readout.altitude(other, point, 1001);
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
+  // Two spacecraft over the same parent body share one parent-terrain readout.
+  function parentTerrain(cold = 1) {
+    const cancelled: number[] = [];
+    const query = vi.fn((lat: number, lon: number) => (function* () {
+      try { for (let i = 0; i < cold; i++) yield; return { elevationKm: lat + lon }; }
+      finally { cancelled.push(lat); }
+    })());
+    const body = { terrainRevision: 1, sampleResidentTerrainSteps: query } as unknown as BodyMesh;
+    return { body, query, cancelled };
+  }
+
+  it('never shows a warm reading from the previously selected body over the same parent', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    const { body: mars, query } = parentTerrain();
+    const a = { name: 'A' }, b = { name: 'B' };
+    // A at a subpoint with 2 km terrain, flying 10 km above it.
+    expect(readout.altitude(mars, { latDeg: 1, lonDeg: 1, heightKm: 12 }, 0, a)).toBe(10);
+    // B is selected 50 ms later over a different subpoint (terrain 0.02 km).
+    // Within the refresh interval A's reading would still have been held.
+    expect(readout.altitude(mars, { latDeg: 0.01, lonDeg: 0.01, heightKm: 5 }, 50, b)).toBeCloseTo(4.98, 9);
+    expect(query).toHaveBeenLastCalledWith(0.01, 0.01);
+    // Switching back to A is a new subject again, not B's reading.
+    expect(readout.altitude(mars, { latDeg: 1, lonDeg: 1, heightKm: 12 }, 60, a)).toBe(10);
+  });
+
+  it('discards in-flight work for the previously selected body', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    const { body: mars, query, cancelled } = parentTerrain(100);
+    const a = { name: 'A' }, b = { name: 'B' };
+    // A's cold sample needs two calls of work; select B before it completes.
+    expect(readout.altitude(mars, { latDeg: 1, lonDeg: 1, heightKm: 12 }, 0, a)).toBeNull();
+    expect(readout.altitude(mars, { latDeg: 0.01, lonDeg: 0.01, heightKm: 5 }, 16, b)).toBeNull();
+    expect(cancelled).toEqual([1]);
+    expect(query).toHaveBeenLastCalledWith(0.01, 0.01);
+    // A's query can never complete and publish into B's readout.
+    let value: number | null = null;
+    for (let t = 32; value == null && t < 1000; t += 16) value = readout.altitude(mars, { latDeg: 0.01, lonDeg: 0.01, heightKm: 5 }, t, b);
+    expect(value).toBeCloseTo(4.98, 9);
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to unknown after a seek or jump instead of holding an unrelated reading', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const readout = new ReadoutTerrain();
+    const { body: mars, cancelled } = parentTerrain(100);
+    const subject = { name: 'A' };
+    let value: number | null = null;
+    for (let t = 0; value == null; t += 16) value = readout.altitude(mars, { latDeg: 1, lonDeg: 1, heightKm: 12 }, t, subject);
+    expect(value).toBe(10);
+    // Same subject, same refresh window, but a time seek moved its subpoint
+    // 2 degrees: neither the warm reading nor stale in-flight work survives.
+    expect(readout.altitude(mars, { latDeg: 3, lonDeg: 1, heightKm: 12 }, 20, subject)).toBeNull();
+    expect(readout.altitude(mars, { latDeg: 1, lonDeg: 1.5, heightKm: 12 }, 30, subject)).toBeNull();
+    expect(cancelled).toContain(3);
+    value = null;
+    for (let t = 40; value == null && t < 1000; t += 16) value = readout.altitude(mars, { latDeg: 1, lonDeg: 1.5, heightKm: 12 }, t, subject);
+    expect(value).toBeCloseTo(9.5, 9);
+  });
+});

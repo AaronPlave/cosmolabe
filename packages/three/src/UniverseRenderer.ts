@@ -4,6 +4,8 @@ import { DEFAULT_GRID_SETTINGS, gridBodyState, normalizeGridSettings, type GridS
 import * as THREE from 'three';
 import type { SolarShadowDebugMode, SolarShadowQuality, SolarShadowStatus } from './SolarShadowClipmap.js';
 import { LIGHTING_MODES, aimSunLight, applyLightingMode, pickIlluminationReceiver, solarGeometryAt, type SolarGeometry, type ImageryLightingMode } from './SurfaceIllumination.js';
+import { PlaceRayQuery, type PlaceRayHit } from './geographic/PlaceRaycast.js';
+import { placeAnchor } from './geographic/PlaceSurface.js';
 import { ContourOcclusion } from './ContourOcclusion.js';
 import { castRenderedSurfaces, type SurfaceRayHit } from './RenderedSurfaceQuery.js';
 export { surfaceNormalWorld } from './RenderedSurfaceQuery.js';
@@ -368,6 +370,9 @@ export function eventLeadRequest(
  * real terrain near a distant point (400 m at 100 km for 0.4%).
  */
 export const OVERLAY_HEIGHT_TOLERANCE_KM = 0.003;
+/** How far a re-attached place label may move (body-fixed km) and still
+ * reuse a line-of-sight result computed against the previous drawn surface. */
+const PLACE_ATTACHMENT_TOLERANCE_KM = 0.001;
 /** The grazing cap: the sine below which the stop-short distance stops growing (~1.7°). */
 const OVERLAY_MIN_GRAZING_SINE = 0.03;
 /**
@@ -1887,7 +1892,8 @@ export class UniverseRenderer {
         const hit = this._castSurfaces();
         this._surfaceRaycaster.far = Infinity;
         return !!hit && hit.distance < distance - 0.01 * this.scaleFactor;
-      }, (_place, body, anchor) => this._renderedPlaceAnchor(body, anchor));
+      }, (_place, body, anchor) => this._renderedPlaceAnchor(body, anchor),
+      (place, body, previous, refresh) => this._placeWork(place, body, previous, refresh));
     contourLabelObstacles.push(...this.placeNames.getScreenRects());
     for (const bm of this.bodyMeshes.values()) {
       if (bm.hasTerrain) bm.updateTerrainLabels(this.camera, this.renderer, contourLabelObstacles);
@@ -4019,6 +4025,95 @@ export class UniverseRenderer {
   /** Presentation anchor on the currently drawn surface, like probe pin
    * re-seating. This is a ray hit, not a conversion of an unknown areoid datum.
    * Keep explicit source heights intact; PlaceNames only calls for heightless points. */
+  private *_placeWork(place: import('@cosmolabe/core').Place, body: BodyMesh, previous: PlaceAnchor | undefined, refresh: boolean):
+    Generator<void, import('./geographic/PlaceNames.js').PlaceWorkResult | null> {
+    for (;;) {
+      // Reference/source height conversion is cheap; rendered triangles supply
+      // heightless label attachment without an analytical CPU terrain sample.
+      let anchor = refresh ? placeAnchor(place, body, 'reference') : previous;
+      if (!anchor) return null;
+      const bodies = [...this.bodyMeshes.values()];
+      // Attachment and line of sight are one transaction over the rendered
+      // surface: both rays are settled against the same drawn frame below.
+      let attach: ReturnType<UniverseRenderer['_placeAttachQuery']> | undefined;
+      let attachedKm: THREE.Vector3 | undefined;
+      if (refresh && body.hasTerrain && anchor.source !== 'source-height') {
+        attach = this._placeAttachQuery(body, this._placeSurfaceRay(body, anchor));
+        this.placeNames.metrics.raycasts++;
+        const hit = yield* attach.query.run();
+        if (hit) {
+          attachedKm = attach.offsetKm(hit);
+          anchor = { offsetKm: attachedKm.clone(), source: 'rendered-surface' };
+        } else {
+          attach = undefined;
+          if (previous) anchor = previous;
+        }
+      }
+      const scale = this.scaleFactor;
+      const world = anchor.offsetKm.clone().multiplyScalar(scale).applyQuaternion(body.mesh.quaternion).add(body.position);
+      const eye = this.camera.position.clone(), direction = world.clone().sub(eye), distance = direction.length();
+      this.placeNames.metrics.raycasts++;
+      const sight = new PlaceRayQuery(new THREE.Ray(eye, direction.divideScalar(distance)), distance, bodies, scale);
+      yield* sight.run();
+      // Tiles load, unload, show and hide (REPLACE and ADD handoffs) while
+      // these rays span frames. Each query rescans only what changed under
+      // it, until both describe the same drawn frame: the attached surface
+      // still puts the label at the same point, and the line of sight covers
+      // every occluder drawn now, including any that arrived meanwhile.
+      let moved = false;
+      for (;;) {
+        if (attach && attachedKm && !attach.query.isCurrent()) {
+          this.placeNames.metrics.revalidations++;
+          yield* attach.query.revalidate();
+          const hit = attach.query.best;
+          if (!hit || attach.offsetKm(hit).distanceTo(attachedKm) > PLACE_ATTACHMENT_TOLERANCE_KM) { moved = true; break; }
+          continue;
+        }
+        if (!sight.isCurrent()) {
+          this.placeNames.metrics.revalidations++;
+          yield* sight.revalidate();
+          continue;
+        }
+        break;
+      }
+      // The label's surface point moved: its line of sight is for another point.
+      if (moved) { refresh = true; previous = undefined; yield; continue; }
+      const hit = sight.best;
+      return { anchor, eye, point: world, hidden: !!hit && hit.distance < distance - .01 * scale };
+    }
+  }
+
+  /** Body-fixed (globe mesh axes, km) start point and datum normal of a
+   * place's attachment ray. */
+  private _placeSurfaceRay(body: BodyMesh, anchor: PlaceAnchor): { local: THREE.Vector3; normal: THREE.Vector3 } {
+    const local = anchor.offsetKm.clone();
+    let normal = local.clone().normalize();
+    const datum = body.terrainDatum;
+    const geo = body.terrainBodyFixedToGeodetic({ xKm: local.x, yKm: -local.z, zKm: local.y });
+    // Keep the old sampler's location when the place and terrain declare
+    // different reference shapes. Only the coordinate conversion is needed;
+    // rendered triangles supply the height along that same datum normal.
+    if (datum && geo && isSupportedGeodeticDatum(datum)) {
+      const zero = geodeticToBodyFixed({ ...geo, heightKm: 0 }, datum);
+      const above = geodeticToBodyFixed({ ...geo, heightKm: 1 }, datum);
+      local.set(zero.xKm, zero.zKm, -zero.yKm);
+      normal = new THREE.Vector3(above.xKm-zero.xKm, above.zKm-zero.zKm, -(above.yKm-zero.yKm)).normalize();
+    }
+    return { local, normal };
+  }
+
+  /** Cooperative hit of a place's datum normal on the surface drawn for
+   * `body`, read back in body-fixed km at the pose the query started in. */
+  private _placeAttachQuery(body: BodyMesh, ray: { local: THREE.Vector3; normal: THREE.Vector3 }) {
+    const scale = this.scaleFactor, rotation = body.mesh.quaternion.clone(), origin = body.position.clone();
+    const inverse = rotation.clone().invert();
+    const world = ray.local.clone().multiplyScalar(scale).applyQuaternion(rotation).add(origin);
+    const up = ray.normal.clone().applyQuaternion(rotation);
+    const span = (body.displayRadius * .01 + 30) * scale;
+    const query = new PlaceRayQuery(new THREE.Ray(world.clone().addScaledVector(up, span), up.negate()), span * 2, [body], scale);
+    return { query, offsetKm: (hit: PlaceRayHit) => hit.point.clone().sub(origin).applyQuaternion(inverse).divideScalar(scale) };
+  }
+
   private _renderedPlaceAnchor(body: BodyMesh, anchor: PlaceAnchor): PlaceAnchor | null {
     if (!body.hasTerrain) return null;
     const local = anchor.offsetKm.clone();

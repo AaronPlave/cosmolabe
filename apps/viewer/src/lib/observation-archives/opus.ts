@@ -28,15 +28,15 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
     photo: { matches: id => config.productId.test(id), resolve: preview },
     async search(q, signal, surfaceTarget = false) {
       const params: Record<string, string> = {
-        instrument: config.instrument, observationtype: 'Image', target: q.target,
-        'qtype-time': 'any', 'unit-time': 'ymdhms',
+        instrument: config.instrument, observationtype: 'Image',
+        ...(q.allTargets ? {} : { target: q.target }), 'qtype-time': 'any', 'unit-time': 'ymdhms',
         order: 'time1,opusid',
       };
       if (q.product) params.opusid = q.product;
       if (q.detector && config.detectorColumn) params[config.detectorColumn] = q.detector;
       if (q.start) params.time1 = q.start;
       if (q.end) params.time2 = q.end;
-      if (q.region && config.surfaceColumns) {
+      if (q.region && config.surfaceColumns && !q.allTargets) {
         const prefix = `SURFACEGEO${q.target.toLowerCase()}`;
         const lat = `${prefix}_planetocentriclatitude`, lon = `${prefix}_IAUeastlongitude`;
         params.surfacegeometrytargetname = q.target;
@@ -47,8 +47,8 @@ export function opusArchive(config: OpusInstrument): Pick<ObservationArchiveProv
         params[`${lon}2`] = String(q.region.east);
         params[`qtype-${lon}`] = 'any';
       }
-      const resolutionColumn = config.surfaceColumns ? `SURFACEGEO${q.target.toLowerCase()}_centerresolution1` : undefined;
-      if (surfaceTarget && resolutionColumn) {
+      const resolutionColumn = config.surfaceColumns && !q.allTargets ? `SURFACEGEO${q.target.toLowerCase()}_centerresolution1` : undefined;
+      if (surfaceTarget && resolutionColumn && !q.allTargets) {
         delete params.target;
         params.surfacegeometrytargetname = q.target;
         params[resolutionColumn] = '0';

@@ -5,7 +5,7 @@ import { PlaceNames } from '../geographic/PlaceNames.js';
 import { placeAnchor, type PlaceAnchor } from '../geographic/PlaceSurface.js';
 import type { BodyMesh } from '../BodyMesh.js';
 
-function fixture(collisionLon = -90) {
+function fixture(collisionLon = -90, collisionLat = 0) {
   let now = 0;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   const elements: Array<{ style: Record<string, string>; dataset: Record<string, string> }> = [];
@@ -15,7 +15,7 @@ function fixture(collisionLon = -90) {
     coordinates: { latitude: 'planetographic' as const, longitudeDirection: 'east' as const, longitudeDomain: '-180..180' as const, referenceShape: { kind: 'sphere' as const, radiusKm: 1 } } };
   const layer = parseGeographicGeoJson(JSON.stringify({ type: 'FeatureCollection', features: [
     { type: 'Feature', id: 'front', properties: { name: 'Front <script>', diameterKm: 1, labelImportance: 90 }, geometry: { type: 'Point', coordinates: [-90, 0] } },
-    { type: 'Feature', id: 'collision', properties: { name: 'Colliding', diameterKm: 1 }, geometry: { type: 'Point', coordinates: [collisionLon, 0] } },
+    { type: 'Feature', id: 'collision', properties: { name: 'Colliding', diameterKm: 1 }, geometry: { type: 'Point', coordinates: [collisionLon, collisionLat] } },
     { type: 'Feature', id: 'back', properties: { name: 'Backside', diameterKm: 1 }, geometry: { type: 'Point', coordinates: [90, 0] } },
   ] }), definition, { kind: 'local-file', identity: 'sites.geojson' });
   universe.geographicLayers.replaceCatalog('scene', [{ id: layer.id, source: layer.source, status: 'ready', layer, diagnostics: [] }]);
@@ -129,6 +129,174 @@ describe('optional geographic name annotations', () => {
     x = .1;f.update(false, [], rendered);
     expect(f.elements[0]).toBe(element);expect(element.style.left).not.toBe(originalLeft);
     expect(f.names.metrics.drawn).toBe(1);
+  });
+  it('resumes cooperative work across frames instead of restarting or blocking on a full raycast', () => {
+    const f = fixture();
+    f.names.selectedRef = f.names.index.places[0].ref;
+    let chunks = 0, calls = 0, now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* () {
+      calls++;
+      for (let i = 0; i < (calls === 1 ? 40 : 100); i++) { chunks++; yield; }
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false };
+    };
+    for (let i = 0; i < 3; i++) {
+      f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+      now += 50;
+      expect(chunks).toBeLessThanOrEqual((i + 1) * 16);
+    }
+    expect(chunks).toBe(40);
+    expect(calls).toBe(1);
+    expect(f.names.metrics.losChecks).toBe(1);
+    f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+    expect(calls).toBe(1);
+    now = 200;
+    f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+    const element = f.elements[0];
+    now = 350;
+    f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+    expect(chunks).toBe(104); // accepted labels receive a longer bounded turn
+    expect(f.names.metrics.drawn).toBe(1);
+    now = 400;
+    f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+    expect(f.names.metrics.losChecks).toBe(1);
+    expect(f.elements[0]).toBe(element);
+  });
+  it('preserves admission priority when a lower-priority cold query finishes first', () => {
+    const f = fixture(); f.names.setBodyVisible('Moon', true);
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* (place: Place) {
+      if (place.name.startsWith('Front')) for (let i = 0; i < 40; i++) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false };
+    };
+    for (let i = 0; i < 6; i++) {
+      f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+      now += 40;
+    }
+    expect(f.elements[0]).toMatchObject({ textContent: 'Front <script>' });
+    expect(f.names.pick(400, 400)?.featureId).toBe('string:front');
+  });
+  it('admits a completed non-overlapping label while a higher-priority query is still running', () => {
+    // 'Colliding' sits 60 degrees north of 'Front', clear of its entry footprint.
+    const f = fixture(-90, 60); f.names.setBodyVisible('Moon', true);
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* (place: Place) {
+      if (place.name.startsWith('Front')) for (;;) yield;
+      return { anchor: { offsetKm: place.name === 'Colliding' ? new Vector3(0, .866, .5) : new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false };
+    };
+    for (let i = 0; i < 3; i++) {
+      f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+      now += 16;
+    }
+    expect(now).toBeLessThan(100);
+    expect(f.elements.map(e => (e as unknown as { textContent: string }).textContent)).toEqual(['Colliding']);
+  });
+  it('bounds how long an unanswered higher-priority query holds back an overlapping label', () => {
+    const f = fixture(); f.names.setBodyVisible('Moon', true);
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const work = function* (place: Place) {
+      if (place.name.startsWith('Front')) for (;;) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false };
+    };
+    const frame = () => { f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 16; };
+    while (now < 200) frame();
+    // Within the hold the overlapping lower-priority label waits for 'Front'.
+    expect(f.elements).toHaveLength(0);
+    while (now < 300) frame();
+    expect(f.elements.map(e => (e as unknown as { textContent: string }).textContent)).toEqual(['Colliding']);
+  });
+  it('does not admit a label from a line-of-sight query that a camera jump made obsolete', () => {
+    const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const camera = f.camera;
+    // A ridge hides the label from any eye east of x = 1; the label stays on
+    // the front hemisphere throughout.
+    let chunks = 24;
+    const work = function* () {
+      const eye = camera.position.clone();
+      for (let i = 0; i < chunks; i++) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: eye.x > 1, eye };
+    };
+    const frame = () => { f.names.update(camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 16; };
+    const view = (x: number, z: number) => { camera.position.set(x, 0, z); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); };
+    frame(); // A cold query starts from a view that sees the label...
+    view(2, 3.5); // ...and the camera jumps behind the ridge before it finishes.
+    for (let i = 0; i < 6; i++) { frame(); expect(f.elements).toHaveLength(0); }
+    // A query from a view that does see the label admits it.
+    view(.5, 3.9);
+    for (let i = 0; i < 30 && !f.names.metrics.drawn; i++) frame();
+    expect(f.names.metrics.drawn).toBe(1);
+    // A jump to another view that still sees the name keeps the same element
+    // on screen while the query from that view runs: no flash out and back.
+    const element = f.elements[0];
+    chunks = 200;
+    view(-.6, 3.8);
+    for (let i = 0; i < 8; i++) { frame(); expect(f.names.metrics.drawn).toBe(1); }
+    expect(f.elements).toEqual([element]);
+    // A jump behind the ridge holds the shown name only until the query from
+    // the new view answers hidden; then it leaves and stays out.
+    view(2, 3.5);
+    let frames = 0;
+    while (f.names.metrics.drawn && frames < 10) { frame(); frames++; }
+    expect(f.names.metrics.drawn).toBe(0);
+    expect(frames).toBeGreaterThan(1);
+    for (let i = 0; i < 6; i++) { frame(); expect(f.names.metrics.drawn).toBe(0); }
+  });
+  it('keeps a shown name through ordinary motion while slow line-of-sight queries run', () => {
+    const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
+    let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    let chunks = 24;
+    const work = function* () {
+      for (let i = 0; i < chunks; i++) yield;
+      return { anchor: { offsetKm: new Vector3(0, 0, 1), source: 'rendered-surface' as const }, hidden: false, eye: f.camera.position.clone() };
+    };
+    const frame = () => { f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work); now += 16; };
+    for (let i = 0; i < 30 && !f.names.metrics.drawn; i++) frame();
+    expect(f.names.metrics.drawn).toBe(1);
+    const element = f.elements[0];
+    // Each query now spans many frames, and over them the camera drifts far
+    // more than the scheduler's refresh tolerance, but never in one jump.
+    chunks = 400;
+    const axis = new Vector3(0, 1, 0);
+    for (let i = 0; i < 60; i++) {
+      f.camera.position.applyAxisAngle(axis, .004); f.camera.lookAt(0, 0, 0); f.camera.updateMatrixWorld(true);
+      frame();
+      expect(f.names.metrics.drawn).toBe(1);
+    }
+    expect(f.elements).toEqual([element]);
+  });
+  it('cancels unfinished work when the body mesh is replaced', () => {
+    const f = fixture(); f.names.selectedRef = f.names.index.places[0].ref;
+    let cancelled = 0;
+    const work = function* () {
+      try { for (let i = 0; i < 100; i++) yield; return null; }
+      finally { cancelled++; }
+    };
+    f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], () => false, undefined, work);
+    const replacement = { ...f.body } as BodyMesh;
+    f.names.update(f.camera, new Map([['Moon', replacement]]), 1, 800, 800, [], () => false, undefined, work);
+    expect(cancelled).toBe(1);
+    f.names.dispose();
+    expect(cancelled).toBe(2);
+  });
+  it('reuses anchors while camera motion refreshes LOS and invalidates on terrain revision', () => {
+    const f = fixture(); Object.assign(f.body, { hasTerrain: true, terrainRevision: 1 });
+    f.names.selectedRef = f.names.index.places[0].ref;
+    const rendered = vi.fn(() => ({ offsetKm: new Vector3(0, 0, .9), source: 'rendered-surface' as const }));
+    f.update(false, [], rendered);
+    rendered.mockClear();
+    let now = 401; vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const los = vi.fn(() => false);
+    for (let i = 0; i < 5; i++) {
+      f.camera.position.x += .1; f.camera.updateMatrixWorld(true);
+      f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], los, rendered);
+      now++;
+    }
+    expect(los).toHaveBeenCalled();
+    expect(rendered).not.toHaveBeenCalled();
+    Object.assign(f.body, { terrainRevision: 2 });
+    f.names.update(f.camera, new Map([['Moon', f.body]]), 1, 800, 800, [], los, rendered);
+    expect(rendered).toHaveBeenCalledTimes(1);
   });
   it('preserves explicit source heights when rendered terrain is available', () => {
     const f=fixture();Object.assign(f.body,{hasTerrain:true});

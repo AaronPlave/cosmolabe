@@ -272,8 +272,10 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
   return {
     ...opusProvider, id: 'opus:cassini-iss', name: 'Cassini ISS', archiveName: 'OPUS', resolutionLabel: 'at body center',
     supportsRegionBounds: true, detectors: detectorNames, targets: compatible, defaults: { target: compatible[0]! },
-    supportsReplay: true, defaultReplayOnly: target => target !== 'Saturn', supportsResolutionSort: true, supportsResolutionFilter: true, availability,
+    supportsReplay: true, supportsAllTargets: true, defaultReplayOnly: target => target !== 'Saturn', supportsResolutionSort: true, supportsResolutionFilter: true, availability,
     async search(query, signal) {
+      // OPUS searches the time range across targets natively; each record keeps its archive target.
+      if (query.allTargets) return opusProvider.search({ ...query, replayOnly: false }, signal);
       const moon = query.target.toLowerCase() !== 'saturn';
       if (query.product) {
         const results = await opusProvider.search(query, signal);
