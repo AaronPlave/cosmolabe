@@ -50,6 +50,12 @@ case "$suite" in
     node scripts/test-loading-layout.mjs
     if [[ "$level" == pr ]]; then
       export CL_SMOKE=1 CL_FRAMES=1
+    else
+      # Full resolution and interaction coverage, but CI renders with SwiftShader,
+      # where frame timing is not gated (CL_MAX_FRAME_MS applies to CL_GPU=hardware
+      # only). Sampling the default 60 frames per view took ~28 of the job's 35
+      # minutes and timed the job out on most nights.
+      export CL_FRAMES="${CL_FRAMES:-3}"
     fi
     CL_OUTPUT=/tmp/geographic-global-smoke node scripts/test-geographic-global.mjs
     CL_OUTPUT=/tmp/planetary-places node scripts/test-planetary-places.mjs

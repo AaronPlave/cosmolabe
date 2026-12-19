@@ -118,6 +118,17 @@ jobs:
       - uses: ./.github/actions/ci-setup
         with:
           test-kernels: 'true'
+          # cassini-soi's model and moon textures are LFS objects. Without them the
+          # scene loads pointer files: the model fails and the DDS maps throw on
+          # every frame.
+          lfs-assets: >-
+            apps/viewer/test-catalogs/models/Cassini.glb
+            apps/viewer/test-catalogs/models/phoebe-normals.dds
+            apps/viewer/test-catalogs/textures/mimas.dds
+            apps/viewer/test-catalogs/textures/tethys.dds
+            apps/viewer/test-catalogs/textures/dione.dds
+            apps/viewer/test-catalogs/textures/titan.dds
+            apps/viewer/test-catalogs/textures/iapetus.dds
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Compare pinned visual scenes with committed goldens

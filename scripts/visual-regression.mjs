@@ -351,8 +351,16 @@ async function main() {
     for (const { scene, mode } of selectedScenes.flatMap(scene =>
       (EXPOSURE === 'paired' ? ['legacy', 'fixed'] : [EXPOSURE ?? 'legacy']).map(mode => ({ scene, mode })))) {
       console.log(`\n[scene] ${scene.catalog}`);
+      // Every scene shares one page. Unload the previous scene before clearing
+      // its errors: a scene that failed early (and was skipped with `continue`)
+      // keeps rendering until the next navigation commits, so its render-loop
+      // errors used to be charged to whichever scene came next.
+      await page.goto('about:blank').catch(() => {});
       httpFailures = [];
       pageErrors.length = 0;
+      // Early exits below keep this scene's own page errors with its failure.
+      const withPageErrors = (message) =>
+        pageErrors.length ? `${message}\n    page errors: ${pageErrors.slice(0, 3).join(' | ')}` : message;
 
       const sceneUrl = `${baseUrl}${basePath}?catalog=${encodeURIComponent(`test-catalogs/${scene.catalog}`)}&test=1${mode === 'fixed' ? '&solarExposure=fixed' : ''}`;
 
@@ -427,10 +435,10 @@ async function main() {
         const progress = await page
           .evaluate(() => window.renderer?.assets?.progress ?? null)
           .catch(() => null);
-        failures.push(
+        failures.push(withPageErrors(
           `${scene.catalog}: initial assets never settled — ${err.message}` +
             (progress ? `\n    ${progress.settled}/${progress.total} assets settled` : ''),
-        );
+        ));
         continue;
       }
       // A nightly golden is not valid if the scene rendered without all its
@@ -447,7 +455,7 @@ async function main() {
           (assetSummary.timedOut ? ` and ${assetSummary.stillPending.length} timed out` : '') +
           `: ${assetSummary.failures.slice(0, 5).map((f) => `${f.owner}/${f.role}`).join(', ')}`;
         if (strictAssets) {
-          failures.push(message);
+          failures.push(withPageErrors(message));
           continue;
         }
         warnings.push(message);
@@ -458,7 +466,7 @@ async function main() {
         try {
           await runSceneScript(page, scene.script);
         } catch (err) {
-          failures.push(`${scene.catalog}: scene script failed — ${String(err).split('\n')[0]}`);
+          failures.push(withPageErrors(`${scene.catalog}: scene script failed — ${String(err).split('\n')[0]}`));
           continue;
         }
         // Settle again. The script may have moved the clock and the camera, and
