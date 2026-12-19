@@ -30,7 +30,6 @@ import {
   eventEnd,
   eventStart,
   focusForEvent,
-  resolveEventQuery,
   SpiceTrajectory,
   CompositeTrajectory,
   type Body,
@@ -99,7 +98,8 @@ import { activityEvent } from './mission-activities';
 import { analysisResultGuards } from './trajectory-analysis-identity';
 import { frameBody, setPlaying } from './viewer-state.svelte';
 import { runTrajectoryEventQuery, trajectoryMetricAvailability } from './trajectory-analysis.svelte';
-import { eventQuerySignature } from './event-query-signature';
+import { eventQuerySignature, resolveViewerEventQuery } from './event-query-signature';
+import { cancelSitePick } from './site-picking.svelte';
 
 /** The kinds the panel offers. Registered once; the picker reads this. */
 const registry = builtinEventKinds();
@@ -434,6 +434,7 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
  */
 export function searchAbcorr(kind: EventKind<never>): string {
   const configured = currentConfiguredQuery();
+  if (kind.fixedAbcorr) return kind.fixedAbcorr;
   const explicit = configured?.query.kind === kind.kind ? configured.query.abcorr : undefined;
   return explicit ?? analysis.reference.abcorr ?? kind.defaultAbcorr ?? 'NONE';
 }
@@ -958,7 +959,11 @@ function syncConfiguredQuery(persist = false): ConfiguredEventQuery | undefined 
       concrete.trajectoryAnalysis=previous.query.trajectoryAnalysis;
   }
   if (kind.engine === 'trajectory-analysis') concrete.abcorr = 'NONE';
-  else if (previous?.query.abcorr !== undefined) concrete.abcorr = previous.query.abcorr;
+  // A fixed-correction kind (surface-site searches) never carries over a
+  // correction from the search it was switched from.
+  else if (kind.fixedAbcorr) concrete.abcorr = kind.fixedAbcorr;
+  // Nor does a fixed correction carry into the search switched to.
+  else if (previous?.query.abcorr !== undefined && !registry.get(previous.query.kind)?.fixedAbcorr) concrete.abcorr = previous.query.abcorr;
   if (previous?.query.label !== undefined) concrete.label = previous.query.label;
   const { id: _id, ...query } = concrete;
   const previousKind = previous && registry.get(previous.query.kind);
@@ -1035,6 +1040,7 @@ function removeQuery(id: string) {
   if (ef.previewQueryId === id) previewEvent(null);
   if (dropSelectionIn(id)) highlightBodies([]);
   const wasCurrent = ef.configuredId === id;
+  if (wasCurrent) cancelSitePick();
   if (wasCurrent) {
     active?.cancel();
     inFlight++;
@@ -1072,6 +1078,7 @@ export function moveEventQuery(id: string, delta: -1 | 1) { if (!ef.restoring) m
  */
 export function createNewSearch() {
   if (ef.restoring) return;
+  cancelSitePick();
   previewEvent(null);
   active?.cancel();
   inFlight++;
@@ -1112,6 +1119,8 @@ function openQuery(id: string) {
   if (!kind) return;
 
   cancelSearch();
+  // A site pick waiting for the search being left must not set this one's site.
+  cancelSitePick();
   inFlight++;
   ef.kind = kind.kind;
   const form=configuredQueryForm(kind,item);
@@ -1138,6 +1147,7 @@ function openQuery(id: string) {
 export function setKind(kind: string) {
   if (ef.restoring) return;
   if (!registry.has(kind)) return;
+  cancelSitePick();
   ef.kind = kind;
   resetForm();
   // Search-step completeness belongs to the kind. In particular, carrying the
@@ -1320,7 +1330,7 @@ export async function runSearch() {
   try {
     // Resolution applies the shared context defaults but preserves this item's
     // explicit bodies/window, then enters the unchanged EventQuery boundary.
-    const query = resolveEventQuery(item, analysisContext());
+    const query = resolveViewerEventQuery(item, analysisContext());
     const kernels = eventKernelRevision(query.kind);
     const contextFrame = analysis.reference.frame;
     // The regular coverage check insets edges for GF. Use the unpadded
@@ -1328,7 +1338,7 @@ export async function runSearch() {
     const source = query.kind === 'closest-approach' && query.params?.extremum === 'maximum'
       ? assessFor(currentKind(), query.bodies, query.abcorr, query, 0) : null;
     const result = await search.run(query, source?.exact ? source.windows : undefined);
-    if (kernels !== eventKernelRevision(query.kind) || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveEventQuery(item, analysisContext()))) return;
+    if (kernels !== eventKernelRevision(query.kind) || contextFrame !== analysis.reference.frame || eventQuerySignature(query) !== eventQuerySignature(resolveViewerEventQuery(item, analysisContext()))) return;
     // A later search already answered, or this one was abandoned. Either way
     // there is nothing to show — and a cancelled search's provider error is
     // the cancellation, not a fault worth putting on screen.
@@ -1337,9 +1347,11 @@ export async function runSearch() {
     if (result.ok) {
       if (currentKind().engine === 'trajectory-analysis') ef.sort = 'metric';
       ef.events = result.events;
-      setEventResults(item.id, result.events);
+      // Unsearched stretches stay with the results (not in the transient
+      // hint), so the list still says it is incomplete after switching away.
+      setEventResults(item.id, result.events, true, result.faults);
       ef.fault = null;
-      ef.hint = result.hint ?? null;
+      ef.hint = result.faults?.length ? currentKind().resultNotice ?? null : result.hint ?? null;
     } else {
       ef.events = [];
       setEventResults(item.id, [], false);
@@ -1450,9 +1462,9 @@ export function captureSharedEvents(): EventLinkState | undefined {
   if (configured.length === 0 && !ef.form) return undefined;
   const context = analysisContext();
   const queries: SharedEventQuery[] = configured.map((item, i) => {
-    const query = resolveEventQuery(item, context);
+    const query = resolveViewerEventQuery(item, context);
     const kind = registry.get(query.kind)!;
-    return { query: { ...query, id: `shared-query-${i}`, step: query.step ?? kind.defaultStep, abcorr: query.abcorr ?? kind.defaultAbcorr ?? 'NONE' },
+    return { query: { ...query, id: `shared-query-${i}`, step: query.step ?? kind.defaultStep, abcorr: kind.fixedAbcorr ?? query.abcorr ?? kind.defaultAbcorr ?? 'NONE' },
       label: item.label, enabled: item.enabled, visible: item.visible, windowMode: item.windowMode ?? 'automatic',
       searched: item.enabled && (item.id === ef.configuredId ? ef.searched : Object.prototype.hasOwnProperty.call(analysis.eventResults, item.id)) };
   });
@@ -1460,7 +1472,7 @@ export function captureSharedEvents(): EventLinkState | undefined {
   if (ef.form) {
     const kind = currentKind();
     const query = buildQuery(kind, ef.form, queries[current]?.query.id ?? 'shared-draft');
-    query.abcorr = queries[current]?.query.abcorr ?? context.reference.abcorr ?? kind.defaultAbcorr ?? 'NONE';
+    query.abcorr = kind.fixedAbcorr ?? queries[current]?.query.abcorr ?? context.reference.abcorr ?? kind.defaultAbcorr ?? 'NONE';
     if (current >= 0) {
       if (queries[current].query.label !== undefined) query.label = queries[current].query.label;
       queries[current].query = query;
@@ -1483,6 +1495,7 @@ export function captureSharedEvents(): EventLinkState | undefined {
 export async function restoreSharedEvents(input: EventLinkState | undefined, signal?: AbortSignal): Promise<void> {
   const state = input ? validateEventLinkState(input) : undefined;
   if (signal?.aborted) return;
+  cancelSitePick();
   // Validate scene references before replacing any current searches.
   for (const entry of state?.queries ?? []) {
     for (const body of Object.values(entry.query.bodies)) {
@@ -1568,6 +1581,7 @@ export async function restoreSharedEvents(input: EventLinkState | undefined, sig
  * the kind and the sort order are preferences rather than data, so they stay.
  */
 export function resetForScene() {
+  cancelSitePick();
   unsubscribeSceneMarkerClick?.();
   unsubscribeSceneMarkerClick = null;
   unsubscribeSceneMarkerHover?.();

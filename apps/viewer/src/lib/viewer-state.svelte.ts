@@ -414,6 +414,15 @@ export function excludeFromProbe(end: () => void) {
   probeExclusive.push(end);
 }
 
+/** Pointer modes an Event Finder site pick ends when it starts, registered by modes it cannot import (drawing). */
+const sitePickExclusive: (() => void)[] = [];
+export function excludeFromSitePick(end: () => void) {
+  sitePickExclusive.push(end);
+}
+export function endSitePickExclusive() {
+  for (const end of sitePickExclusive) end();
+}
+
 export function setProbeActive(active: boolean) {
   if (active) for (const end of probeExclusive) end();
   vs.probeActive = active;

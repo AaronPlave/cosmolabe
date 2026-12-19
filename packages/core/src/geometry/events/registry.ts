@@ -82,6 +82,13 @@ export interface EventKind<P = Record<string, unknown>> {
   /** Default aberration correction, used when the query omits one. */
   defaultAbcorr?: string;
   /**
+   * The only aberration correction this kind computes with. A query that
+   * omits one resolves to it (never to an analysis context's reference), and
+   * a query that names another is rejected rather than run under a
+   * correction its provenance would misreport.
+   */
+  fixedAbcorr?: string;
+  /**
    * Kind-specific validation of `query.params`, beyond the shared checks the
    * search service already applies (known kind, required roles, sane window
    * and step). Return a fault to reject the query.

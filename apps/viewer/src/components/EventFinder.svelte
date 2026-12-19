@@ -3,7 +3,7 @@
    * numerical height searches. Typed definitions, scopes and navigation remain
    * owned by the common event state. */
   import { trajectorySourceWindow, trajectoryMetricAvailability } from '../lib/trajectory-analysis.svelte';
-  import { analysis } from '../lib/analysis.svelte';
+  import { analysis, eventResultCompleteness } from '../lib/analysis.svelte';
   import { Loader2, Search, Ban, Plus, Trash2, ArrowUp, ArrowDown, X, CircleHelp } from 'lucide-svelte';
   import { tick, untrack } from 'svelte';
   import * as Select from '$lib/components/ui/select/index.js';
@@ -69,6 +69,9 @@
   let availableActivities = $derived(vs.activities.filter(a => a.enabled !== false && a.body === form?.bodies.center && (!form?.bodies.observer || a.vehicle === form.bodies.observer) && (!form?.params.activityKind || form.params.activityKind === 'all' || a.kind === form.params.activityKind) && a.start <= (form?.endEt ?? Infinity) && a.end >= (form?.startEt ?? -Infinity)));
   const visibleParam = (param: EventParamSpec) => !param.when || param.when.values.includes(form?.params[param.when.key] ?? '');
   let incomplete = $derived(ef.events.some(event => event.trajectoryAnalysis?.coverage === 'partial'));
+  // Stretches the search could not examine, kept with its results (#471 review).
+  let searchedGaps = $derived.by(() => { void analysis.eventResultRuns; return ef.configuredId && !ef.running ? eventResultCompleteness(ef.configuredId) : null; });
+  const gapReason = (message: string) => message.replace(/^Not searched ET [^:]*:\s*/, '');
   let kind = $derived(currentKind());
   let form = $derived(ef.form);
   /** Display order is a view concern: the search's own order is chronological. */
@@ -782,6 +785,14 @@
     </div>
   {:else if ef.events.length > 0}
     <div class="mt-2 pt-2 border-t border-border">
+      {#if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
+        <details class="ui-helper mb-2 searched-incomplete" role="status">
+          <summary class="cursor-pointer">Incomplete: {searchedGaps.gaps.length === 1 ? 'one stretch' : `${searchedGaps.gaps.length} stretches`} of the window not searched</summary>
+          {#each searchedGaps.gaps as gap}
+            <p class="mt-1">{gap.window ? `${compactRange(gap.window.start, gap.window.end)} UTC: ${gapReason(gap.message)}` : gap.message}</p>
+          {/each}
+        </details>
+      {/if}
       {#if kind.engine !== 'trajectory-analysis' && ef.hint}<p class="ui-helper mb-2" role="status">{ef.hint}</p>{/if}
       <div class="flex items-center justify-between gap-2 mb-1">
         <span class="ui-section-label">

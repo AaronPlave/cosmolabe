@@ -26,8 +26,6 @@
   // set, restored from a saved or shared search, or edited. No probe needed.
   $effect(() => { void vs.sceneLoaded; void sitePicking.markerHidden; showSiteMarker(site); });
   onDestroy(() => { cancelSitePick(); showSiteMarker(null); });
-  // Turning the probe off elsewhere ends a pending pick.
-  $effect(() => { if (sitePicking.active && !vs.probeActive) cancelSitePick(); });
 
   let entering = $state(false);
   let bodyName = $state('');
@@ -108,7 +106,7 @@
   {/if}
   <div class="mt-1 flex flex-wrap gap-1">
     <button type="button" class="site-btn" class:on={sitePicking.active} onclick={pick} data-testid="event-site-pick"
-      title={sitePicking.active ? 'Cancel: restores the pointer mode you had' : 'Click a point on a surface to use as the site'}>
+      title={sitePicking.active ? 'Cancel the pick (Esc)' : 'Click a point on a surface to use as the site'}>
       <Crosshair size={11} /> {sitePicking.active ? 'Click the surface… (cancel)' : 'Pick on surface'}
     </button>
     {#if vs.probePin && !sitePicking.active}
@@ -127,6 +125,7 @@
         {#if sitePicking.markerHidden}<EyeOff size={11} /> Marker hidden{:else}<Eye size={11} /> Marker{/if}
       </button>
     </div>
+    {#if sitePicking.markerProblem}<p class="ui-meta mt-0.5" role="status" data-testid="event-site-marker-problem">Not marked in the scene: {sitePicking.markerProblem}</p>{/if}
   {/if}
   {#if entering}
     <div class="mt-1.5 grid grid-cols-[auto_1fr] items-center gap-x-1.5 gap-y-1">

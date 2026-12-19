@@ -159,6 +159,7 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
   primaryRole: 'target',
   defaultStep: 600,
   defaultAbcorr: 'NONE',
+  fixedAbcorr: 'NONE',
   resultNotice: NOT_VISIBILITY,
   validate: (query) => validateCommon(query) ?? validateTarget(query as ResolvedEventQuery<SiteHorizonParams>)
     ?? (query.params?.condition !== undefined && !['above', 'below'].includes(query.params.condition) ? { code: 'invalid-params', message: 'Choose above or below.' } : undefined)
@@ -265,6 +266,7 @@ export const siteClosestApproachKind: EventKind<SiteClosestApproachParams> = {
   primaryRole: 'target',
   defaultStep: 60,
   defaultAbcorr: 'NONE',
+  fixedAbcorr: 'NONE',
   resultNotice: 'Range does not imply visibility, pointing or access. Sampled at the step and refined to the tolerance; a pass shorter than about two steps can be missed.',
   validate: (query) => validateCommon(query) ?? validateTarget(query as ResolvedEventQuery<SiteClosestApproachParams>) ?? validateMetric(query)
     ?? (query.params?.maxRangeKm !== undefined && !(query.params.maxRangeKm > 0) ? { code: 'invalid-params', message: 'Max distance must be positive.' } : undefined),
@@ -316,6 +318,7 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
   primaryRole: 'target',
   defaultStep: 60,
   defaultAbcorr: 'NONE',
+  fixedAbcorr: 'NONE',
   resultNotice: 'Range does not imply visibility, pointing or access. Sampled at the step and refined to the tolerance; a window shorter than about two steps can be missed.',
   validate: (query) => validateCommon(query) ?? validateTarget(query as ResolvedEventQuery<SiteRangeParams>) ?? validateMetric(query)
     ?? (query.params?.relation !== '<' && query.params?.relation !== '>' ? { code: 'invalid-params', message: 'Choose within or beyond.' } : undefined)

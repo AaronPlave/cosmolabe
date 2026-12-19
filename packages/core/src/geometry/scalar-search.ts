@@ -249,22 +249,53 @@ function guard<T>(survey: ScalarSurvey, bracket: EtInterval, run: () => T): T | 
  * {@link isCovered}.
  */
 export function settleSurvey(survey: ScalarSurvey): void {
-  for (const u of survey.unresolved) {
-    const index = survey.segments.findIndex(s => s.start <= u.end && s.end >= u.start);
-    if (index < 0) continue;
-    const seg = survey.segments[index], s = seg.samples;
-    // The samples that bound the failure: the last at or before it and the
-    // first at or after it (a missing epoch is never a sample itself).
-    let i = -1; while (i + 1 < s.length && s[i + 1].et <= u.start) i++;
-    let j = s.length; while (j - 1 >= 0 && s[j - 1].et >= u.end) j--;
-    const cutStart = i >= 0 ? s[i].et : seg.start, cutEnd = j < s.length ? s[j].et : seg.end;
-    if (!(cutEnd > cutStart)) continue;
-    const parts: AvailableSegment[] = [];
-    if (i >= 0) parts.push({ start: seg.start, end: cutStart, startsAt: seg.startsAt, endsAt: 'gap', samples: s.slice(0, i + 1) });
-    if (j < s.length) parts.push({ start: cutEnd, end: seg.end, startsAt: 'gap', endsAt: seg.endsAt, samples: s.slice(j) });
-    survey.segments.splice(index, 1, ...parts);
-    survey.gaps.push({ start: cutStart, end: cutEnd, reason: `${u.reason} (found while refining between samples)` });
+  if (!survey.unresolved.length) return;
+  const segments: AvailableSegment[] = [];
+  for (const seg of survey.segments) {
+    const s = seg.samples;
+    // Every failure that touches this stretch becomes a cut between the
+    // samples that bound it: the last at or before it (i) and the first at or
+    // after it (j); a missing epoch is never a sample itself. Cuts are taken
+    // against the stretch's original samples and merged before splitting, so
+    // overlapping or adjoining failures can't hide one another.
+    const cuts: { i: number; j: number; reasons: string[] }[] = [];
+    for (const u of survey.unresolved) {
+      if (!(seg.start <= u.end && seg.end >= u.start)) continue;
+      let i = -1; while (i + 1 < s.length && s[i + 1].et <= u.start) i++;
+      let j = s.length; while (j - 1 >= 0 && s[j - 1].et >= u.end) j--;
+      const cutStart = i >= 0 ? s[i].et : seg.start, cutEnd = j < s.length ? s[j].et : seg.end;
+      if (cutEnd > cutStart) cuts.push({ i, j, reasons: [u.reason] });
+    }
+    if (!cuts.length) { segments.push(seg); continue; }
+    cuts.sort((a, b) => a.i - b.i);
+    const merged = [cuts[0]];
+    for (const c of cuts.slice(1)) {
+      const last = merged[merged.length - 1];
+      if (c.i <= last.j) {
+        last.j = Math.max(last.j, c.j);
+        for (const r of c.reasons) if (!last.reasons.includes(r)) last.reasons.push(r);
+      } else merged.push(c);
+    }
+    // Pieces of the stretch that survive between the cuts.
+    let from = 0;
+    merged.forEach((c, k) => {
+      if (c.i >= from) {
+        const samples = s.slice(from, c.i + 1);
+        segments.push({ start: k === 0 ? seg.start : samples[0].et, end: samples[samples.length - 1].et, startsAt: k === 0 ? seg.startsAt : 'gap', endsAt: 'gap', samples });
+      }
+      survey.gaps.push({
+        start: c.i >= 0 ? s[c.i].et : seg.start,
+        end: c.j < s.length ? s[c.j].et : seg.end,
+        reason: `${c.reasons.join('; ')} (found while refining between samples)`,
+      });
+      from = c.j;
+    });
+    if (from < s.length) {
+      const samples = s.slice(from);
+      segments.push({ start: samples[0].et, end: seg.end, startsAt: 'gap', endsAt: seg.endsAt, samples });
+    }
   }
+  survey.segments = segments;
   survey.unresolved = [];
   survey.gaps.sort((a, b) => a.start - b.start);
 }

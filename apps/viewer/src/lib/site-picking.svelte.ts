@@ -1,8 +1,11 @@
 /**
  * Choosing and showing an Event Finder surface site (#471 review).
  *
- * - Pick on surface borrows the Point Probe's pick for one click, then puts
- *   the pointer mode and any pinned probe point back as they were.
+ * - Pick on surface is a one-shot surface pointer tool: the next click on a
+ *   surface is the site. It never touches the Point Probe's pin or mode, so a
+ *   pinned (and refining) probe point is neither read as the pick nor frozen.
+ *   It ends on that click, on Escape, when the probe is turned on, and when
+ *   the search being edited or the scene changes.
  * - The site marker is the saved site's stored body-fixed anchor, drawn by
  *   the Point Probe overlay in its own style: never re-seated to rendered
  *   terrain, independent of the probe pin, shown only for the search being
@@ -10,16 +13,24 @@
  * - Frame and Inspect use the stored site itself, not a fresh pick.
  */
 import type { SurfacePoint, SurfacePointAnchor, SurfacePointEndpoint } from '@cosmolabe/core';
-import { vs, getRenderer, setProbeActive, navigateToSurfacePoint } from './viewer-state.svelte';
+import type { UniverseRenderer } from '@cosmolabe/three';
+import { getRenderer, navigateToSurfacePoint, excludeFromProbe, endSitePickExclusive } from './viewer-state.svelte';
+import { cancelMeasurementPick } from './spatial-measurements.svelte';
+import { cancelRegionPick } from './observation-region-pick';
+import { cancelAppearancePick } from './surface-appearance-pick.svelte';
 
 export const sitePicking = $state({
   /** A pick for the site field is waiting for its click. */
   active: false,
   /** The user hid the site marker. */
   markerHidden: false,
+  /** Why the site cannot be drawn in this scene (its frame doesn't place it on the drawn body), or null. */
+  markerProblem: null as string | null,
 });
 
-let finish: (() => void) | null = null;
+let owner: UniverseRenderer | null = null;
+
+excludeFromProbe(() => { cancelSitePick(); });
 
 /** A stored anchor as the surface point the renderer and navigation take: no pointer footprint. */
 export function anchorAsSurfacePoint(anchor: SurfacePointAnchor): SurfacePoint {
@@ -31,46 +42,54 @@ export function anchorAsSurfacePoint(anchor: SurfacePointAnchor): SurfacePoint {
 }
 
 /**
- * Waits for one surface click through the Point Probe and hands the point to
- * `onPicked`. The probe mode and pinned point in effect before are restored
- * afterwards, whether the pick lands or is cancelled.
+ * Waits for one click on a surface and hands that point to `onPicked`. Other
+ * surface pointer modes (a measurement endpoint, a region or appearance pick)
+ * end first; the Point Probe's pin and mode are left exactly as they were.
  */
-export function startSitePick(onPicked: (point: SurfacePoint) => void): void {
+export function startSitePick(onPicked: (point: SurfacePoint) => void, renderer: UniverseRenderer | null = getRenderer()): void {
   cancelSitePick();
-  const renderer = getRenderer();
   if (!renderer) return;
-  const prior = { active: vs.probeActive, pin: vs.probePin };
-  // Starting the probe ends other pointer modes (a pending measurement pick).
-  setProbeActive(true);
+  cancelMeasurementPick();
+  cancelRegionPick();
+  cancelAppearancePick();
+  endSitePickExclusive();
+  owner = renderer;
   sitePicking.active = true;
-  const off = renderer.events.on('probe:pin', (point) => {
-    if (!point) return;
-    const picked = point;
-    finish?.();
-    onPicked(picked);
+  renderer.setSurfacePointerTool({
+    pick: (x, y) => {
+      if (owner !== renderer) return;
+      const hit = renderer.pickScene(x, y, 'probe');
+      // A click off every surface leaves the pick waiting.
+      if (hit?.kind !== 'surface') return;
+      cancelSitePick();
+      onPicked(hit.point);
+    },
+    preview: (x, y) => {
+      if (owner !== renderer) return;
+      const hit = renderer.pickScene(x, y, 'probe');
+      renderer.setHoveredBody(null);
+      renderer.setSpatialSurfacePreview(hit?.kind === 'surface' ? hit.point : null);
+    },
   });
-  finish = () => {
-    finish = null;
-    off();
-    sitePicking.active = false;
-    setProbeActive(prior.active);
-    // The pick borrowed the probe's pin; give back what was pinned before.
-    const r = getRenderer();
-    if (r && r.probePin !== prior.pin) {
-      if (prior.pin) r.setProbePin(prior.pin, { refine: false });
-      else { r.setProbePin(null); vs.probePin = null; }
-    }
-  };
 }
 
-/** Ends a waiting pick, restoring the prior pointer mode. Also when the probe is turned off elsewhere. */
-export function cancelSitePick(): void {
-  finish?.();
+/**
+ * Ends a waiting pick without choosing anything. Returns whether one was
+ * waiting (Escape uses that to stop there).
+ */
+export function cancelSitePick(): boolean {
+  const waiting = sitePicking.active;
+  if (owner) owner.setSurfacePointerTool(null);
+  owner = null;
+  sitePicking.active = false;
+  return waiting;
 }
 
 /** Show the saved site's marker, or clear it. Respects the user's hide choice. */
 export function showSiteMarker(site: SurfacePointEndpoint | null): void {
-  getRenderer()?.setSurfaceSiteMarker(site && !sitePicking.markerHidden ? site.point : null);
+  const renderer = getRenderer();
+  renderer?.setSurfaceSiteMarker(site && !sitePicking.markerHidden ? site.point : null);
+  sitePicking.markerProblem = site && !sitePicking.markerHidden ? renderer?.getSurfaceSiteMarker().problem ?? null : null;
 }
 
 /** Move the camera to a local view of the stored site. No probe pin, no measurement. */

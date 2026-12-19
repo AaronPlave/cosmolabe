@@ -125,6 +125,51 @@ describe('missing data and budget', () => {
   });
 });
 
+describe('overlapping unresolved refinements', () => {
+  // Samples at 0, 10, 20, 30, 40. A hidden gap inside 10–20 and a budget-stopped
+  // turning-point bracket over 10–30 must together cut all of 10–30.
+  const peak: ScalarFunction = t => t > 16 && t < 19.5 ? { unavailable: 'hole' } : -1 - ((t - 20) ** 2) / 100;
+  const shape = (s: Awaited<ReturnType<typeof surveyScalar>>) => ({
+    segments: s.segments.map(g => [g.start, g.end, g.startsAt, g.endsAt]),
+    gaps: s.gaps.map(g => [g.start, g.end]),
+  });
+  const expected = { segments: [[0, 10, 'window', 'gap'], [30, 40, 'gap', 'window']], gaps: [[10, 30]] };
+
+  it('cuts every overlapping stretch, in either order', async () => {
+    for (const order of [0, 1]) {
+      const s = await surveyScalar(t => t, { window: W(0, 40), step: 10 });
+      const missing = { start: 15, end: 15, reason: 'missing' };
+      const budget = { start: 10, end: 30, reason: 'budget' };
+      s.unresolved.push(...(order ? [budget, missing] : [missing, budget]));
+      settleSurvey(s);
+      expect(shape(s)).toEqual(expected);
+      expect(s.gaps[0].reason).toMatch(/missing/);
+      expect(s.gaps[0].reason).toMatch(/budget/);
+    }
+  });
+
+  it('a hidden gap from an extremum refinement plus a later budget stop', async () => {
+    // Survey: 5 evaluations. The extremum refinement's first probe (17.6 s)
+    // falls in the hole; the crossing pass's turning-point refinement then
+    // runs out of budget over the same 10–30 bracket.
+    const s = await surveyScalar(peak, { window: W(0, 40), step: 10, toleranceS: 1e-3, maxEvaluations: 6 });
+    findExtrema(s, 'max');
+    findCrossings(s, -0.5);
+    expect(s.budgetExhausted).toBe(true);
+    expect(s.unresolved.map(u => u.reason)).toEqual(['hole', expect.stringMatching(/budget/)]);
+    settleSurvey(s);
+    expect(shape(s)).toEqual(expected);
+    expect(isCovered(s, 25)).toBe(false);
+  });
+
+  it('adjoining cuts merge rather than leaving a one-sample stretch between them', async () => {
+    const s = await surveyScalar(t => t, { window: W(0, 40), step: 10 });
+    s.unresolved.push({ start: 15, end: 15, reason: 'a' }, { start: 25, end: 25, reason: 'b' });
+    settleSurvey(s);
+    expect(shape(s)).toEqual({ segments: [[0, 10, 'window', 'gap'], [30, 40, 'gap', 'window']], gaps: [[10, 30]] });
+  });
+});
+
 describe('extremes of short windows', () => {
   it('keeps the refined peak of an excursion that falls entirely between samples', async () => {
     // A 4 s pass peaking at t = 50 with value 2, samples every 20 s.

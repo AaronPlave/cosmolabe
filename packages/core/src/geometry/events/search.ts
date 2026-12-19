@@ -83,6 +83,9 @@ export class EventSearch {
     const shared = validateShared(query, kind);
     if (shared) return this.fault(query, shared);
 
+    const fixed = fixedAbcorrFault(query, kind);
+    if (fixed) return this.fault(query, fixed);
+
     const resolved = resolveQuery(query, kind);
 
     const specific = (kind as unknown as EventKind<P>).validate?.(resolved as EventQuery<P>);
@@ -207,6 +210,20 @@ function validateShared(query: EventQuery<any>, kind: EventKind<never>): EventSe
   return undefined;
 }
 
+/** Whether an aberration correction names `fixed` (case and spacing ignored). */
+function sameAbcorr(a: string, b: string): boolean {
+  return a.replace(/\s+/g, '').toUpperCase() === b.replace(/\s+/g, '').toUpperCase();
+}
+
+/** Rejects a correction a fixed-correction kind does not compute with. */
+function fixedAbcorrFault(query: EventQuery<any>, kind: EventKind<never>): EventSearchFault | undefined {
+  if (!kind.fixedAbcorr || query.abcorr === undefined || sameAbcorr(query.abcorr, kind.fixedAbcorr)) return undefined;
+  return {
+    code: 'invalid-params',
+    message: `${kind.label} is computed with ${kind.fixedAbcorr === 'NONE' ? 'geometric (NONE) positions' : kind.fixedAbcorr} only; ${query.abcorr} is not supported.`,
+  };
+}
+
 /** A query with the kind's role, param, step and correction defaults applied. */
 export function resolveQuery<P>(query: EventQuery<P>, kind: EventKind<never>): ResolvedEventQuery<P> {
   const bodies: EventParticipants = { ...query.bodies };
@@ -226,6 +243,6 @@ export function resolveQuery<P>(query: EventQuery<P>, kind: EventKind<never>): R
     bodies,
     params,
     step: query.step ?? kind.defaultStep,
-    abcorr: query.abcorr ?? kind.defaultAbcorr ?? 'NONE',
+    abcorr: kind.fixedAbcorr ?? query.abcorr ?? kind.defaultAbcorr ?? 'NONE',
   };
 }

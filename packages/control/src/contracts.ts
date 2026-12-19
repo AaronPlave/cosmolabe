@@ -1114,6 +1114,13 @@ export interface ScriptEventResultPage {
   total: number; offset: number; nextOffset: number | null;
   items: { reference: ScriptEventReference; event: GeometryEvent }[];
   query: ScriptEventQueryInfo;
+  /**
+   * Whether the search that produced these results examined its whole
+   * window. `complete: false` lists the stretches it could not search (a
+   * coverage gap, a spent evaluation budget): the results are then only
+   * those in the searched stretches, however the search otherwise ended.
+   */
+  searched?: { complete: boolean; gaps: { code: string; message: string; window?: { start: number; end: number } }[] } | null;
 }
 export interface ScriptEventVisualization {
   presentation?: { tracked: string | null; reference: string | null; participants: { object: string; ndc: readonly number[]; inView: boolean; drawEnabled: boolean }[] };

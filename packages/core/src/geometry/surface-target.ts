@@ -297,6 +297,43 @@ export function resolveSiteOrientation(universe: Universe, bodyName: string, fra
   return unavailable(spiceError || (spice ? 'SPICE has no orientation for it.' : 'no SPICE kernels or catalog rotation model define it.'));
 }
 
+/**
+ * Maps vectors stated in a site's declared body-fixed frame into another
+ * body-fixed frame of the same body (e.g. the rendered mesh's), for drawing
+ * the site where its analysis puts it (#471 review).
+ *
+ * Equal frames map unchanged. Otherwise both frames are oriented through the
+ * same strict path the analysis uses ({@link resolveSiteOrientation}), and the
+ * site's frame must turn with the body: its rotation relative to `bodyFrame`
+ * has to stay the same an hour apart (a fixed offset such as MOON_PA ↔
+ * MOON_ME passes; another body's frame or an inertial one does not). A frame
+ * that cannot be oriented or does not turn with the body is unavailable, with
+ * the reason, rather than drawn somewhere misleading.
+ */
+export function siteFrameToBodyFrame(universe: Universe, bodyName: string, siteFrame: string | undefined, bodyFrame: string, et: number):
+  { ok: true; map: (v: readonly [number, number, number]) => Vec3 } | { ok: false; reason: string } {
+  if (!siteFrame || normalizeFrameKey(siteFrame) === normalizeFrameKey(bodyFrame)) return { ok: true, map: v => [v[0], v[1], v[2]] };
+  const relative = (t: number): Mat3 | string => {
+    const from = resolveSiteOrientation(universe, bodyName, siteFrame, t);
+    if (!from.ok) return from.message;
+    const to = resolveSiteOrientation(universe, bodyName, bodyFrame, t);
+    if (!to.ok) return to.message;
+    // world → site frame has rows r_i; its transpose takes site-frame vectors to world.
+    const r = [from.toFixed([1, 0, 0]), from.toFixed([0, 1, 0]), from.toFixed([0, 0, 1])];
+    const columns = [0, 1, 2].map(i => to.toFixed([r[0][i], r[1][i], r[2][i]]));
+    return [columns[0], columns[1], columns[2]];
+  };
+  const now = relative(et);
+  if (typeof now === 'string') return { ok: false, reason: now };
+  const later = [et + 3600, et - 3600].map(relative).find((m): m is Mat3 => typeof m !== 'string');
+  if (!later) return { ok: false, reason: `Whether ${siteFrame} turns with ${bodyName} cannot be checked: its orientation is unavailable an hour either side of this epoch.` };
+  let drift = 0;
+  for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) drift = Math.max(drift, Math.abs(now[i][k] - later[i][k]));
+  if (drift > 1e-6) return { ok: false, reason: `${siteFrame} does not turn with ${bodyName}'s ${bodyFrame}, so the site cannot be placed on ${bodyName}.` };
+  return { ok: true, map: v => [0, 1, 2].map(k => now[0][k] * v[0] + now[1][k] * v[1] + now[2][k] * v[2]) as unknown as Vec3 };
+}
+type Mat3 = [Vec3, Vec3, Vec3];
+
 /** Which source orients the site's frame at `et`, or null when none can. */
 export function orientationSource(universe: Universe, bodyName: string, frame: string, et = 0): OrientationSource | null {
   const o = resolveSiteOrientation(universe, bodyName, frame, et);

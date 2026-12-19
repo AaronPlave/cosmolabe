@@ -112,7 +112,7 @@ export function validateEventLinkState(value: unknown): EventLinkState {
       else check(spec.options.some(o => o.value === param), `invalid ${spec.key}.`);
       params[spec.key] = param;
     }
-    const query: EventQuery = { id: q.id, kind: kind.kind, bodies, window: { start: w.start, end: w.end }, step: q.step, abcorr: q.abcorr, params, ...(trajectoryAnalysis ? {trajectoryAnalysis} : {}) };
+    const query: EventQuery = { id: q.id, kind: kind.kind, bodies, window: { start: w.start, end: w.end }, step: q.step, abcorr: kind.fixedAbcorr ?? q.abcorr, params, ...(trajectoryAnalysis ? {trajectoryAnalysis} : {}) };
     if (q.label !== undefined) { check(text(q.label), 'invalid result label.'); query.label = q.label; }
     if (entry.searched) {
       const fault = kind.validate?.({ ...query, params: { ...defaultParams(kind), ...params } } as unknown as EventQuery<never>);

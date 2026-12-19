@@ -48,7 +48,8 @@ import {
   isSupportedGeodeticDatum,
   etToDate,
 } from '@cosmolabe/core';
-import type { SurfacePointAnchor } from '@cosmolabe/core';
+import { siteFrameToBodyFrame, type SurfacePointAnchor } from '@cosmolabe/core';
+import { siteSelfToleranceKm, surfaceHitHides } from './site-occlusion.js';
 import { BodyMesh, type SurfaceBasemapOptions } from './BodyMesh.js';
 import type { DskBaseMapDetails } from './DskBaseMap.js';
 import { patchLogDepthCoverage, patchLogDepthPrecision } from './LogDepth.js';
@@ -3913,25 +3914,37 @@ export class UniverseRenderer {
    * the last cast like the hover pick; in between, the last answer stands.
    */
   private _pinOccluded(point: SurfacePoint, world: THREE.Vector3): boolean {
-    const cache = this._pinOcclusion;
+    return this._surfaceOccludes(this._pinOcclusion, point, world, UniverseRenderer._pinSurfaceToleranceKm);
+  }
+
+  /**
+   * The occlusion test the pin and the saved site share: a ray from the camera
+   * to the point, against the same authoritative globes and terrain the probe
+   * picks from. Surface the ray meets before the point hides it unless the hit
+   * lies within `toleranceKm` of the point itself (its own surface). Recast
+   * only when the camera or the point moved, spaced by the cost of the last
+   * cast like the hover pick; in between, the last answer stands.
+   */
+  private _surfaceOccludes(cache: { point: SurfacePoint | null; view: THREE.Matrix4; world: THREE.Vector3; hidden: boolean; atMs: number; costMs: number },
+    point: SurfacePoint, world: THREE.Vector3, toleranceKm: number): boolean {
     const now = performance.now();
     if (cache.point === point && this.camera.matrixWorld.equals(cache.view) && world.equals(cache.world)) {
       return cache.hidden;
     }
     if (cache.point === point && now - cache.atMs < cache.costMs * 4) return cache.hidden;
 
-    const toPin = world.clone().sub(this.camera.position);
-    const dist = toPin.length();
+    const toPoint = world.clone().sub(this.camera.position);
+    const dist = toPoint.length();
     let hidden = false;
     if (dist > 0) {
-      const tolerance = UniverseRenderer._pinSurfaceToleranceKm * this.scaleFactor;
+      const tolerance = toleranceKm * this.scaleFactor;
       const raycaster = this._surfaceRaycaster;
-      raycaster.set(this.camera.position, toPin.divideScalar(dist));
-      // Past the pin by the tolerance: the pin's own overlay may sit a hair beyond it.
+      raycaster.set(this.camera.position, toPoint.divideScalar(dist));
+      // Past the point by the tolerance: its own overlay may sit a hair beyond it.
       raycaster.far = dist + tolerance;
       const nearest = this._castSurfaces();
       raycaster.far = Infinity;
-      hidden = !!nearest && nearest.distance < dist && nearest.worldPoint.distanceTo(world) > tolerance;
+      hidden = surfaceHitHides(nearest, dist, world, tolerance);
     }
     cache.point = point;
     cache.view.copy(this.camera.matrixWorld);
@@ -3945,34 +3958,18 @@ export class UniverseRenderer {
   /**
    * Whether surface stands between the camera and the saved search site. The
    * site keeps its stored body-fixed position (often on the reference shape,
-   * which terrain can stand kilometres above or below), so its own local
-   * surface does not hide it: only surface farther than
-   * `_siteSurfaceToleranceKm` from it along the line of sight does — a far
-   * limb, a ridge, the body itself.
+   * which terrain can stand above or below), so surface within a body-scaled
+   * distance of it is its own ({@link siteSelfToleranceKm}: 2% of the body's
+   * smallest radius, 10 m to 15 km); any other surface in front hides it —
+   * a ridge, a far limb, or the near side of a small body seen from beyond.
    */
   private _siteOccluded(point: SurfacePoint, world: THREE.Vector3): boolean {
-    const cache = this._siteOcclusion;
-    if (cache.point === point && this.camera.matrixWorld.equals(cache.view) && world.equals(cache.world)) return cache.hidden;
-    const toSite = world.clone().sub(this.camera.position);
-    const dist = toSite.length();
-    let hidden = false;
-    if (dist > 0) {
-      const tolerance = UniverseRenderer._siteSurfaceToleranceKm * this.scaleFactor;
-      const raycaster = this._surfaceRaycaster;
-      raycaster.set(this.camera.position, toSite.divideScalar(dist));
-      raycaster.far = dist + tolerance;
-      const nearest = this._castSurfaces();
-      raycaster.far = Infinity;
-      hidden = !!nearest && nearest.distance < dist - tolerance;
-    }
-    cache.point = point;
-    cache.view.copy(this.camera.matrixWorld);
-    cache.world.copy(world);
-    cache.hidden = hidden;
-    return hidden;
+    const radii = this.bodyMeshes.get(point.bodyName)?.body.radii;
+    return this._surfaceOccludes(this._siteOcclusion, point, world, siteSelfToleranceKm(radii));
   }
-  private readonly _siteOcclusion = { point: null as SurfacePoint | null, view: new THREE.Matrix4(), world: new THREE.Vector3(), hidden: false };
-  private static readonly _siteSurfaceToleranceKm = 15;
+  private readonly _siteOcclusion = { point: null as SurfacePoint | null, view: new THREE.Matrix4(), world: new THREE.Vector3(), hidden: false, atMs: 0, costMs: 0 };
+  /** Why the saved site has no marker (its frame cannot be placed on the drawn body), or null. */
+  private _siteMarkerProblem: string | null = null;
 
   /**
    * Show a saved search site's marker (#471 review), or clear it with null:
@@ -3981,12 +3978,35 @@ export class UniverseRenderer {
    * independent of the probe (clearing the pin leaves it).
    */
   setSurfaceSiteMarker(site: SurfacePointAnchor | null): void {
-    this._probe.setSite(site ? { ...site, resolution: { surfaceKm: 0, latDeg: 0, lonDeg: 0 }, altitude: { km: site.hit.heightKm, from: 'rendered-hit', datum: site.hit.datum } } : null);
+    this._siteMarkerProblem = null;
+    this._siteMarkerSource = site;
+    if (!site) { this._probe.setSite(null); return; }
+    // The marker is drawn in the rendered mesh's body-fixed frame. A site
+    // stated in another frame of the same body is mapped into it (a fixed
+    // offset, so once); one that cannot be is not drawn at all.
+    let anchor = site;
+    const bm = this.bodyMeshes.get(site.bodyName);
+    const frame = bm?.bodyFixedFrame;
+    if (bm && frame) {
+      const mapped = siteFrameToBodyFrame(this.universe, site.bodyName, site.frame, frame, this.timeController.et);
+      if (!mapped.ok) { this._siteMarkerProblem = mapped.reason; this._probe.setSite(null); return; }
+      if (site.frame !== frame) {
+        anchor = { ...site, frame, bodyFixedPositionKm: mapped.map(site.bodyFixedPositionKm) };
+      }
+    } else if (!bm) {
+      this._siteMarkerProblem = `${site.bodyName} is not drawn in this scene.`;
+    }
+    this._probe.setSite({ ...anchor, resolution: { surfaceKm: 0, latDeg: 0, lonDeg: 0 }, altitude: { km: anchor.hit.heightKm, from: 'rendered-hit', datum: anchor.hit.datum } });
   }
+  private _siteMarkerSource: SurfacePointAnchor | null = null;
 
-  /** Observed state of the saved site marker. Draw-enabled is not an unoccluded-pixels guarantee. */
-  getSurfaceSiteMarker(): { site: SurfacePointAnchor | null; drawn: boolean } {
-    return { site: this._probe.savedSite, drawn: this._probe.siteVisible };
+  /**
+   * Observed state of the saved site marker: the site as set, whether it is
+   * drawn this frame (draw-enabled, not an unoccluded-pixels guarantee), and
+   * why it cannot be drawn at all, if so.
+   */
+  getSurfaceSiteMarker(): { site: SurfacePointAnchor | null; drawn: boolean; problem: string | null } {
+    return { site: this._siteMarkerSource, drawn: this._probe.siteVisible, problem: this._siteMarkerProblem };
   }
 
   /**
