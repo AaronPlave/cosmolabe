@@ -46,13 +46,14 @@ import {
   type AberrationCorrection,
   type CoverageAssessment,
   type CoverageSource,
-  type EventGeometryDependencies,
   type SpkSegmentInfo,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
 import { withCallProgress } from './event-search-progress';
-import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
+import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse, searchScopeForWindow } from './loader';
+import { describeUnavailable, type SearchDependencies } from './frame-dependencies';
+import { searchDependenciesOf } from './search-kernels';
 import { chunkedProvider } from './streamed-analysis';
 import {
   activeEventAtTime,
@@ -252,18 +253,20 @@ function beginNumericalSearch(): RunningSearch {
  * the same kernels, with the arguments passed through untouched — so the choice
  * is about where the time is spent, not about what comes back.
  */
-function beginSearch(spice: HeritageSpice, window: EtInterval, geometry?: EventGeometryDependencies | null): RunningSearch {
+function beginSearch(spice: HeritageSpice, window: EtInterval, deps: SearchDependencies | null = null): RunningSearch {
   const streamed = getStreamedAnalysis();
   if (streamed) {
     // A streamed catalog (#440): never the playback pool. The search runs in
     // its own worker over working sets planned from the full manifest, chunk
-    // by chunk when one window's kernels would not fit in one.
+    // by chunk when one window's kernels would not fit in one -- each holding
+    // the attitude kernels its frame closure needs there (#361).
     let report: ((fraction: number) => void) | undefined;
     const run = chunkedProvider(
       streamed.plan,
       (scope) => streamed.search.search({ scope }),
       window,
       (fraction) => report?.(fraction),
+      deps,
     );
     return {
       get cancelled() { return run.cancelled; },
@@ -282,10 +285,10 @@ function beginSearch(spice: HeritageSpice, window: EtInterval, geometry?: EventG
       // coverage misses it cannot contribute to the answer, and the geometry
       // worker holds its own copy of everything it is given. For a mission-length
       // catalog that is the difference between a second copy of the catalog and a
-      // second copy of the two files this search can actually reach. The
-      // geometry adds the frame, clock and attitude kernels the search's SPK
-      // chains pass through (#361), and only those.
-      scope: geometryScopeForWindow(window, geometry),
+      // second copy of the two files this search can actually reach. Its
+      // dependencies add the frame, clock and attitude kernels the search's
+      // SPK chains pass through (#361), and only those.
+      scope: geometryScopeForWindow(window, deps),
       onProgress: (progress) => {
         report?.(progress.fraction);
       },
@@ -779,19 +782,43 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
 }
 
 /**
- * What the configured search will read, for deciding the worker's kernels:
- * the resolved query's vectors and frames, in SPICE names. Null when the kind
- * declares no geometry or the query cannot be resolved yet, which leaves the
- * worker's set ephemeris-only.
+ * What the configured search will read, for deciding its kernels (#361): the
+ * bodies of the resolved query's vectors, as NAIF ids, and the frames it reads.
+ * Null when the kind declares no geometry or the query cannot be resolved yet,
+ * which leaves the working set position-only.
  */
-function searchGeometry(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>): EventGeometryDependencies | null {
+function searchDependencies(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>): SearchDependencies | null {
+  const spice = getSpice();
+  if (!spice) return null;
   try {
     const query = resolveEventQuery(item, analysisContext());
     const kind = registry.get(query.kind);
-    return kind ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query) : null;
+    const geometry = kind ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query) : null;
+    return geometry ? searchDependenciesOf(geometry, spice) : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * What the search's frame closure proves unavailable over its window (#361),
+ * as a fault, or null. Computed against the kernels the search can use: the
+ * scene's for an eager scene, the full manifest for a streamed one.
+ */
+function dependencyFault(window: EtInterval, deps: SearchDependencies | null): EventSearchFault | null {
+  if (!deps) return null;
+  const streamed = getStreamedAnalysis();
+  const closure = streamed ? streamed.plan.closure(window, deps) : searchScopeForWindow(window, deps).closure;
+  if (!closure) return null;
+  if (closure.incomplete.length) console.info('[Cosmolabe] Event search kernels chosen conservatively:', closure.incomplete.join('; '));
+  const first = closure.unavailable[0];
+  if (!first) return null;
+  return {
+    code: 'unavailable',
+    message: describeUnavailable(first, etToUtcString),
+    window: first.gaps[0] ? { start: first.gaps[0].start, end: first.gaps[0].end } : undefined,
+    cause: { unavailable: closure.unavailable, frames: closure.frames, incomplete: closure.incomplete },
+  };
 }
 
 function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
@@ -1263,12 +1290,27 @@ export async function runSearch() {
 
   const item = syncConfiguredQuery(true);
   if (!item || !item.enabled) return;
+  const deps = numerical ? null : searchDependencies(item);
+  const missing = numerical ? null : dependencyFault({ start: ef.form.startEt, end: ef.form.endEt }, deps);
+  if (missing) {
+    ef.events = [];
+    ef.searched = false;
+    ef.fault = missing;
+    recordViewerLog('error', 'Event search', faultMessage(missing), { showStatus: false });
+    console.warn('[Cosmolabe] Event search dependency unavailable:', missing.cause);
+    recordEventSearchOutcome(item.id, ++inFlight, 'failed');
+    setEventResults(item.id, [], false);
+    dropSelectionIn(item.id);
+    syncEventResultsInScene();
+    emit('events', {});
+    return;
+  }
   previewEvent(null);
   // A search the user has replaced is work nobody wants done; stopping it also
   // frees the worker for the one they do want.
   active?.cancel();
 
-  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt }, searchGeometry(item));
+  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt }, deps);
   active = running;
   const search = new EventSearch({
     registry,

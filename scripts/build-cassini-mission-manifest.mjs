@@ -249,9 +249,18 @@ async function main() {
     if (dir === 'spk') {
       if (idword !== 'DAF/SPK' && idword !== 'NAIF/DAF') throw new Error(`${name}: id word ${idword}`);
       const bodies = [...new Set(summaries.map((s) => s.ic[0]))].sort((a, b) => a - b);
+      // Every (body, center, frame) chain with its windows, in file order: what
+      // a search's frame closure walks (#361). Same descriptors, no extra reads.
+      const chains = new Map();
+      for (const s of summaries) {
+        const key = `${s.ic[0]}|${s.ic[1]}|${s.ic[2]}`;
+        if (!chains.has(key)) chains.set(key, { body: s.ic[0], center: s.ic[1], frame: s.ic[2], windows: [] });
+        chains.get(key).windows.push([s.dc[0], s.dc[1]]);
+      }
+      const spk = [...chains.values()].map((c) => ({ ...c, windows: merge(c.windows) }));
       return {
         name, url: SERVED_PREFIX + k.path, kind: 'SPK', bytes: total, firstYear: k.firstYear,
-        coverage: merge(summaries.map((s) => [s.dc[0], s.dc[1]])), bodies,
+        coverage: merge(summaries.map((s) => [s.dc[0], s.dc[1]])), bodies, spk,
       };
     }
     if (idword !== 'DAF/CK' && idword !== 'NAIF/DAF') throw new Error(`${name}: id word ${idword}`);
@@ -260,7 +269,13 @@ async function main() {
       return [spice.sct2e(sc, s.dc[0]), spice.sct2e(sc, s.dc[1])];
     });
     const structures = [...new Set(summaries.map((s) => s.ic[0]))].sort((a, b) => a - b);
-    return { name, url: SERVED_PREFIX + k.path, kind: 'CK', bytes: total, firstYear: k.firstYear, coverage: merge(windows), structures };
+    // Per structure: its descriptor windows and the frames it is relative to (#361).
+    const ck = structures.map((id) => ({
+      id,
+      windows: merge(summaries.flatMap((s, i) => (s.ic[0] === id ? [windows[i]] : []))),
+      references: [...new Set(summaries.filter((s) => s.ic[0] === id).map((s) => s.ic[1]))].sort((a, b) => a - b),
+    }));
+    return { name, url: SERVED_PREFIX + k.path, kind: 'CK', bytes: total, firstYear: k.firstYear, coverage: merge(windows), structures, ck };
   });
 
   entries.splice(0, entries.length, ...precedenceOrder(entries, years));

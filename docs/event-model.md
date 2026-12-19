@@ -389,15 +389,34 @@ SPK, LSK and text PCK into every worker, which is what a `gfdist` search reads
 while its SPK chains stay in inertial frames. A chain can leave them: Rosetta's
 bus origin (-226000) is placed relative to its centre of mass in the CK frame
 ROS_SPACECRAFT, so even a center-to-center distance from it needs that frame's
-definition, its spacecraft clock and its attitude (#361). For each search the
-viewer works out exactly that closure (`apps/viewer/src/lib/frame-dependencies.ts`):
-it walks the SPK chains of the search's bodies over its window, collects the
-segment frames that are not inertial, and adds the text kernels defining them,
-the clock kernels for CK frames, and the C-kernels that carry those structures
-over the window, following each frame's base frame in turn. Unrelated CKs (solar
-arrays, antennas) and every attitude kernel for a search whose chains stay
-inertial are left out. Frames a kind declares in its `geometry` are included the
-same way; a kind that reads instrument kernels still has to add them.
+definition, its spacecraft clock and its attitude (#361).
+
+Each search's worker therefore gets the frame closure of what it reads
+(`apps/viewer/src/lib/frame-dependencies.ts`), decided the same way for an eager
+scene (facts measured from the furnished kernels, `search-kernels.ts`) and a
+streamed one (facts from the manifest, `streamed-analysis.ts`, per padded chunk
+and for the range/altitude lookups after it):
+
+- the SPK segments SPICE would select for each body over the window, highest
+  priority first, and recursively for each segment's center; every non-inertial
+  segment frame is required over the span its segment is selected;
+- for each such frame, by class: the text kernels that define it; for a CK
+  frame, its clock (`CK_<id>_SCLK`, else id/1000) and that clock's text kernels,
+  and every C-kernel carrying the structure over the span, whose base frames are
+  then followed; for TK, switch and dynamic frames the frames they name, and for
+  a dynamic frame the bodies it names, whose chains are walked in turn; for
+  PCK-class and built-in body-fixed frames, binary PCKs covering the span;
+- facts that are unknown -- an SPK with no recorded segment frames (an older
+  manifest), a CK with unrecorded structures or base frames, a text kernel that
+  could not be read -- are never taken as "nothing needed": the closure then
+  includes every attitude kernel or text kernel that could matter and says so.
+
+Instrument kernels are not followed; no worker search reads an FOV. Frames a
+kind declares in its `geometry` are followed the same way. When the facts prove
+a dependency unavailable -- a frame no loaded kernel defines, or attitude
+missing for part of the span a selected segment needs it -- the Event Finder
+reports that before searching, by frame and span; any other SPICE failure keeps
+SPICE's own message.
 
 ## The kinds that ship
 

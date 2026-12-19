@@ -20,6 +20,7 @@
  */
 import type { GeometrySearchWorker } from '@cosmolabe/three';
 import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import type { SearchDependencies } from './frame-dependencies';
 import type { ProfileBodies, ProfileQuantityId, ProfileSeries } from './profile-sampling';
 import { plotBounds } from './profile-sampling';
 
@@ -110,9 +111,15 @@ export class StreamedProfileSampler {
   revision = 0;
   onChange: (() => void) | null = null;
 
+  /**
+   * `depsFor` names what a target-from-observer state reads (#361), so each
+   * chunk's working set carries the attitude kernels that state's chains
+   * need. Without it the working sets are position-only.
+   */
   constructor(
     private readonly plan: StreamedAnalysisPlan,
     private readonly worker: GeometrySearchWorker,
+    private readonly depsFor: (target: string, observer: string) => SearchDependencies | null = () => null,
   ) {}
 
   private store(key: string): Store {
@@ -223,7 +230,7 @@ export class StreamedProfileSampler {
     const active = this.active;
     if (active?.job.owner === owner &&
         (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.cancel.abort();
-    const chunks = this.plan.chunks(window);
+    const chunks = this.plan.chunks(window, this.depsFor(bodies.target, bodies.observer) ?? false);
     const enq = (key: string, target: string, observer: string, ets: number[]) =>
       this.enqueue(owner, view, key, target, observer, ets, chunks);
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
@@ -266,7 +273,7 @@ export class StreamedProfileSampler {
     for (const [index, chunk] of chunks.entries()) {
       const inChunk = ets.filter((t) => t >= chunk.start &&
         (index === chunks.length - 1 ? t <= chunk.end : t < chunk.end));
-      const scope = this.plan.scope(chunk);
+      const scope = this.plan.scope(chunk, this.depsFor(target, observer) ?? false);
       for (let i = 0; i < inChunk.length; i += BATCH) {
         this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope });
       }

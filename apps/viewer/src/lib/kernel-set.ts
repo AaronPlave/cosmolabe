@@ -18,7 +18,7 @@
 
 import { kernelNameFromUrl } from '@cosmolabe/frames';
 import type { KernelWindow } from './geometry-kernels';
-import type { CkStructure, TextKernelFrames } from './frame-dependencies';
+import type { KernelFacts } from './search-kernels';
 
 /** A kernel a worker can be given: fetched by URL, or read from a dropped file. */
 export type KernelSourceRef = { url: string } | { file: File };
@@ -41,18 +41,15 @@ export interface FurnishedKernel {
    */
   readonly coverage: readonly KernelWindow[] | null;
   /**
-   * The frame and clock definitions a text kernel makes, or null/absent for
-   * any other kernel. Measured from its bytes when it was furnished, for the
-   * same reason as {@link coverage}: what a search's frames depend on is a
-   * property of the kernels, and is decided per search (`frame-dependencies.ts`).
+   * What the kernel is and what a search's frames could need from it (#361):
+   * a text kernel's frame and clock assignments, a C-kernel's structures and
+   * base frames. Measured from its bytes when it was furnished, like
+   * {@link coverage}; absent for entries made without them, which are then
+   * treated as unknown rather than as needing nothing.
    */
-  readonly frames?: TextKernelFrames | null;
-  /**
-   * The structures a C-kernel orients, their base frames and coverage;
-   * 'unreadable' for a CK whose structures could not be listed; null/absent
-   * for any other kernel.
-   */
-  readonly attitude?: readonly CkStructure[] | 'unreadable' | null;
+  readonly kind?: KernelFacts['kind'];
+  readonly frames?: KernelFacts['frames'];
+  readonly ck?: KernelFacts['ck'];
 }
 
 /**
@@ -68,7 +65,8 @@ export interface FurnishedKernel {
  * Some searches do. A segment expressed in a CK frame (Rosetta's bus origin,
  * #361) needs that frame's definition, clock and attitude even for a plain
  * distance. The geometry worker gets exactly those on top of this set, per
- * search, from `frame-dependencies.ts`; nothing else is added to it.
+ * search (`search-kernels.ts`, deciding with `frame-dependencies.ts`, which
+ * streamed analysis shares); nothing else is added to it.
  */
 const WORKER_KERNEL_EXTS = ['.bsp', '.tls', '.tpc'];
 

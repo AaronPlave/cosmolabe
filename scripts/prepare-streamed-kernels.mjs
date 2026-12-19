@@ -277,6 +277,9 @@ export async function prepare(defaults = {}) {
           try {
             const ck = [...new Set(segs.map((g) => g.ic[0]))].map((id) => ({
               id, windows: spice.ckCoverage(name, id, { level: 'INTERVAL', timeSystem: 'TDB' }),
+              // Base frames of the structure's segments: what a search's frame
+              // closure follows next (#361).
+              references: [...new Set(segs.filter((g) => g.ic[0] === id).map((g) => g.ic[1]))].sort((a, b) => a - b),
             }));
             parts.push({ name, bytes: chunk, coverage: merge(ck.flatMap((c) => c.windows)), ck, segments: segs.length });
           } finally {

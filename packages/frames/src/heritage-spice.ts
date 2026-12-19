@@ -289,6 +289,8 @@ export interface HeritageSpice {
   pxform(from: string, to: string, et: number): HMat3;
   sxform(from: string, to: string, et: number): number[];
   frmnam(frcode: number): string | null;
+  /** Frame name to NAIF frame id (namfrm); null when the name is not recognized. */
+  namfrm(frname: string): number | null;
   cidfrm(cent: number): { frcode: number; frname: string } | null;
   sincpt(
     method: string,
@@ -569,6 +571,10 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
     frmnam(frcode) {
       const name = bindings.frmnam(frcode);
       return name === '' ? null : name;
+    },
+    namfrm(frname) {
+      const code = bindings.namfrm(frname);
+      return code === 0 ? null : code;
     },
     cidfrm() {
       throw new SpiceError(

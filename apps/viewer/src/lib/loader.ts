@@ -12,7 +12,6 @@ import {
   loadCatalogFromUrl,
   etFromCalendarString,
   type CatalogFetcher,
-  type EventGeometryDependencies,
   type ResolvedCatalogGraph,
   type UniverseOptions,
 } from '@cosmolabe/core';
@@ -37,8 +36,10 @@ import VirtualImageryRelayWorker from '../workers/virtual-imagery-relay.ts?worke
 // Virtual cube imagery (#136) resamples XYZ/WMTS sources off the render thread.
 setVirtualImageryWorkerFactory(() => new VirtualImageryRelayWorker());
 import { parseMetaKernel } from './metakernel';
-import { kernelSetKey, kernelsForWindow, type KernelWindow } from './geometry-kernels';
-import { measureAttitude, searchFrameKernels, textKernelFrames } from './frame-dependencies';
+import { kernelSetKey, type KernelWindow } from './geometry-kernels';
+import type { FrameClosure, SearchDependencies } from './frame-dependencies';
+import { eagerSearchKernels, measureKernelFacts, searchDependenciesOf, spiceEnvironment } from './search-kernels';
+import { textKernelFrames } from './frame-dependencies';
 import {
   furnishOrder,
   kernelName,
@@ -257,18 +258,13 @@ function measureCoverage(s: HeritageSpice, name: string): readonly KernelWindow[
 
 /**
  * Everything measured about a kernel when it is furnished: its coverage, and
- * for a text kernel or a CK what a search's frames could need from it (#361).
- * Kept on its entry, like coverage, so deciding a search's kernels never asks
- * the instance about a name.
+ * what it is and what a search's frames could need from it (#361). Kept on
+ * its entry, like coverage, so deciding a search's kernels never asks the
+ * instance about a name. Never throws past a furnished kernel: a fact that
+ * cannot be read is kept as unknown.
  */
 function measureKernel(s: HeritageSpice, source: KernelSourceRef, name: string, bytes: ArrayBuffer): FurnishedKernel {
-  return {
-    source,
-    name,
-    coverage: measureCoverage(s, name),
-    frames: textKernelFrames(bytes),
-    attitude: measureAttitude(s, name, bytes),
-  };
+  return { source, name, coverage: measureCoverage(s, name), ...measureKernelFacts(s, name, bytes) };
 }
 
 /**
@@ -284,84 +280,31 @@ function scopeNames(scope?: GeometrySearchScope): ReadonlySet<string> | null {
   return scope && 'names' in scope ? new Set((scope as ViewerGeometryScope).names) : null;
 }
 
-/** NAIF id for a SPICE body name or an id written as a number. */
-function bodyId(s: HeritageSpice, name: string): number | null {
-  const trimmed = name.trim();
-  if (/^[+-]?\d+$/.test(trimmed)) return Number(trimmed);
-  try {
-    return s.bodn2c(trimmed);
-  } catch {
-    return null;
-  }
+/** A search's worker scope, and what its frame dependencies came to. */
+export interface SearchScopePlan {
+  readonly scope: GeometrySearchScope | undefined;
+  /** Null when the search gave no dependencies, or for a streamed scene (its plan decides per chunk). */
+  readonly closure: FrameClosure | null;
 }
 
 /**
- * The frame, clock and attitude kernels a search needs beyond its ephemeris
- * (#361): empty unless the SPK chains it reads over `window`, or the frames
- * it reads directly, pass through a kernel-defined frame.
+ * The worker scope for a search over `window` reading `deps` (#361): the
+ * position kernels that reach the window plus the frame, clock and attitude
+ * kernels its chains depend on. Without `deps` the scope is position-only.
+ * A streamed scene answers from its manifest plan instead.
  */
-function frameKernelsFor(
-  s: HeritageSpice,
-  window: KernelWindow,
-  reachable: readonly FurnishedKernel[],
-  geometry: EventGeometryDependencies,
-): FurnishedKernel[] {
-  const files = new Set(reachable.map((k) => k.name));
-  let segments;
-  try {
-    segments = s.spkSegments().filter((seg) => files.has(seg.file));
-  } catch {
-    return [];
-  }
-  const bodies = new Set<number>();
-  for (const v of geometry.vectors) {
-    for (const name of [v.target, v.observer]) {
-      const id = bodyId(s, name);
-      if (id !== null) bodies.add(id);
-    }
-  }
-  const closure = searchFrameKernels(furnished, {
-    bodies: [...bodies],
-    frames: geometry.frames,
-    window,
-    segments,
-  });
-  return closure.kernels.map((i) => furnished[i]);
+export function searchScopeForWindow(window: KernelWindow, deps: SearchDependencies | null = null): SearchScopePlan {
+  const s = getSpice();
+  if (!s) return { scope: undefined, closure: null };
+  if (streamPlan) return { scope: streamPlan.scope(window, deps ?? false), closure: null };
+  const plan = eagerSearchKernels(furnished, s, window, deps);
+  const scope: ViewerGeometryScope = { key: kernelSetKey(plan.names), window, names: plan.names };
+  return { scope, closure: plan.closure };
 }
 
-/**
- * The kernels a search over `window` needs: every worker-type kernel that can
- * reach the window, plus whatever its frames depend on, in furnish order.
- */
-function scopedKernelEntries(window: KernelWindow, geometry?: EventGeometryDependencies | null): readonly FurnishedKernel[] {
-  const reachable = kernelsForWindow(workerKernels(furnished), (e) => e.coverage, window);
-  const s = spice;
-  if (!geometry || !s) return reachable;
-  const extra = frameKernelsFor(s, window, reachable, geometry);
-  if (extra.length === 0) return reachable;
-  // One filter over the furnished list, so the additions take their own place
-  // in furnish order (#68) rather than going on the end.
-  const keep = new Set([...reachable, ...extra]);
-  return furnished.filter((k) => keep.has(k));
-}
-
-/**
- * The scope for a search over `window`, or undefined when nothing can be
- * narrowed and the full set is what the worker should hold.
- *
- * `geometry` is what the search reads -- its observer/target vectors and any
- * frames -- and decides which frame, clock and attitude kernels come with it.
- * Without it the scope is ephemeris-only, as before.
- */
-export function geometryScopeForWindow(
-  window: KernelWindow,
-  geometry?: EventGeometryDependencies | null,
-): GeometrySearchScope | undefined {
-  if (!getSpice()) return undefined;
-  if (streamPlan) return streamPlan.scope(window);
-  const names = scopedKernelEntries(window, geometry).map((e) => e.name);
-  const scope: ViewerGeometryScope = { key: kernelSetKey(names), window, names };
-  return scope;
+/** {@link searchScopeForWindow}'s scope alone. */
+export function geometryScopeForWindow(window: KernelWindow, deps: SearchDependencies | null = null): GeometrySearchScope | undefined {
+  return searchScopeForWindow(window, deps).scope;
 }
 
 /**
@@ -610,10 +553,19 @@ async function buildStreamedSceneSpice(
   signal.throwIfAborted();
   const s = spice!;
   const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
-  const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
+  const plan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
+  // Text kernels are baseline, so every one passes through here before a
+  // search: their frame and clock definitions are what the analysis plan's
+  // frame closure reads (#361). Binary kernels are recognised and skipped.
+  plan.setEnvironment(spiceEnvironment(s));
+  const stream = new KernelStreaming(s, manifest, config, (name, bytes) => {
+    rememberKernelFrames(bytes.buffer as ArrayBuffer);
+    const frames = textKernelFrames(bytes);
+    if (frames !== null) plan.noteTextKernel(name, frames);
+  });
   streaming = stream;
   guardStreamedAttitude(s, config.attitude, (at) => stream.residency.readiness(at).status);
-  streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
+  streamPlan = plan;
   await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
     if (signal.aborted) return;
     setPhaseProgress('kernels', totalBytes > 0 ? loadedBytes / totalBytes : 0, {
@@ -897,7 +849,10 @@ function startSceneWorkers(): void {
       idleTimeoutMs: GEOMETRY_WORKER_IDLE_MS,
     });
     if (!TEST_MODE) {
-      profileSampler = new StreamedProfileSampler(plan, analysisWorker);
+      profileSampler = new StreamedProfileSampler(plan, analysisWorker, (target, observer) => {
+        const live = getSpice();
+        return live ? searchDependenciesOf({ vectors: [{ target, observer }] }, live) : null;
+      });
       profileSampler.onChange = streamedProfilesChanged;
     }
     return;

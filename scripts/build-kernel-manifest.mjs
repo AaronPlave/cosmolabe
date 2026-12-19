@@ -18,8 +18,9 @@
  *   - SPK: every (body, center, frame) with merged ET coverage windows, so a
  *     consumer can tell which chains a file carries, not just which bodies;
  *   - CK: every structure id with INTERVAL-level ET coverage (gaps included),
- *     converted through the clock CSPICE itself resolves (ckmeta_c), and the
- *     SCLK/LSK the conversion depended on, pinned by hash;
+ *     converted through the clock CSPICE itself resolves (ckmeta_c), the
+ *     frames each structure is relative to, and the SCLK/LSK the conversion
+ *     depended on, pinned by hash;
  *   - residency class: `baseline` (always resident: text kernels and long-span
  *     binaries) or `temporal` (bounded-coverage mission SPK/CK a loader may
  *     fetch for a window).
@@ -185,11 +186,18 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
       spice.furnsh(e.name, e._bytes);
       try {
         const ids = spice.ckObjects(e.name);
+        const segments = spice.ckSegments(e.name);
         const clocks = new Set();
         e.ck = ids.map((id) => {
           const clock = ckClock.get(id) ?? Math.trunc(id / 1000);
           clocks.add(clock);
-          return { id, clock, windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }) };
+          return {
+            id, clock,
+            windows: spice.ckCoverage(e.name, id, { level: 'INTERVAL', timeSystem: 'TDB' }),
+            // The frames this structure's orientation is relative to: the next
+            // link a search's frame closure follows (#361).
+            references: [...new Set(segments.filter((g) => g.inst === id).map((g) => g.reference))].sort((a, b) => a - b),
+          };
         });
         e.coverage = mergeWindows(e.ck.flatMap((c) => c.windows));
         // The ET coverage is only as valid as the clock it was converted through.
