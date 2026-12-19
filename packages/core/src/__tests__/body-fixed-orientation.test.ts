@@ -14,6 +14,9 @@
  *     equator — the Europa Clipper Jupiter bug, ~25° off).
  *   - With SPICE present but no orientation data, `Builtin` falls back to the
  *     analytical model instead of producing a rotation that throws per frame.
+ *   - The SPICE-free Earth is the analytical Earth-fixed frame (precession,
+ *     nutation and GMST), so Earth-fixed and J2000 inputs land on the same
+ *     point of the drawn globe.
  *   - Every hand-authored `Uniform` rotation left in the bundled catalogs for a
  *     body the PCK knows still agrees with the PCK pole.
  */
@@ -27,10 +30,15 @@ import { CatalogLoader, type CatalogItem, type CatalogJson } from '../catalog/Ca
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
 import { UniformRotation } from '../rotations/UniformRotation.js';
 import { IauMoonRotation } from '../rotations/IauMoonRotation.js';
+import { EarthOrientationRotation } from '../rotations/EarthOrientationRotation.js';
 import type { RotationModel } from '../rotations/RotationModel.js';
-import { composeBodyToWorldQuat, rotateVecByQuat } from '../kinematics.js';
-import { quatToMat3, mat3Transpose, mat3Vec } from '../frames/mat3.js';
-import { DEFAULT_FRAMES } from '../frames/FrameRegistry.js';
+import { composeBodyToWorldQuat, rotateVecByQuat, subPointOf } from '../kinematics.js';
+import { quatToMat3, mat3Mul, mat3Transpose, mat3Vec } from '../frames/mat3.js';
+import { BODY_FIXED, DEFAULT_FRAMES } from '../frames/FrameRegistry.js';
+import { j2000ToEarthFixed } from '../frames/earthOrientation.js';
+import { Universe } from '../Universe.js';
+import { Body } from '../Body.js';
+import { FixedPointTrajectory } from '../trajectories/FixedPoint.js';
 import { etFromCalendarString } from '../time.js';
 
 const DEG = 180 / Math.PI;
@@ -138,7 +146,8 @@ describe('SPICE-backed body-fixed orientation', () => {
 
   it('analytical IAU fallback puts pole and prime meridian where the PCK does', () => {
     const loader = new CatalogLoader();
-    for (const name of ANALYTICAL_BODIES.filter((n) => n !== 'Moon')) {
+    // The Moon and Earth have models of their own, checked below.
+    for (const name of ANALYTICAL_BODIES.filter((n) => n !== 'Moon' && n !== 'Earth')) {
       const rot = loadRotation(loader, { name, rotationModel: { type: 'Builtin' } });
       expect(rot, name).toBeInstanceOf(UniformRotation);
       const iauToJ2000 = spice.pxform(`IAU_${name.toUpperCase()}`, 'J2000', 0);
@@ -162,6 +171,20 @@ describe('SPICE-backed body-fixed orientation', () => {
       for (const axis of [[1, 0, 0], [0, 0, 1]] as Vec3[]) {
         expect(angleDeg(axisInJ2000(rot!, axis, et), mat3Vec(iauToJ2000, axis)), `axis ${axis} @ ${et}`).toBeLessThan(1e-6);
       }
+    }
+  });
+
+  // Earth's imagery and geographic coordinates are Earth-fixed, so its
+  // fallback is the registry's SPICE-free ITRF (polar motion neglected: PEF),
+  // not the constant-rate IAU model, which drifts ~0.4° in longitude by 2026.
+  it('analytical Earth is the SPICE-free Earth-fixed frame, and stays near IAU_EARTH', () => {
+    const rot = loadRotation(new CatalogLoader(), { name: 'Earth', rotationModel: { type: 'Builtin' } });
+    expect(rot).toBeInstanceOf(EarthOrientationRotation);
+    expect(rot!.bodyFixedFrame).toBeUndefined();
+    for (const et of [...epochs, etFromCalendarString('2026-06-01T00:00:00Z')]) {
+      const iauToJ2000 = spice.pxform('IAU_EARTH', 'J2000', et);
+      expect(angleDeg(axisInJ2000(rot!, [0, 0, 1], et), mat3Vec(iauToJ2000, [0, 0, 1])), `pole @ ${et}`).toBeLessThan(1);
+      expect(angleDeg(axisInJ2000(rot!, [1, 0, 0], et), mat3Vec(iauToJ2000, [1, 0, 0])), `meridian @ ${et}`).toBeLessThan(1);
     }
   });
 
@@ -195,6 +218,93 @@ describe('Builtin rotation with SPICE but no orientation data', () => {
     const rot = loadRotation(loader, { name: 'Jupiter', trajectoryFrame: 'J2000', rotationModel: { type: 'Builtin' } });
     expect(rot).toBeInstanceOf(UniformRotation);
     expect(() => rot!.rotationAt(0)).not.toThrow();
+  });
+});
+
+describe('SPICE-free Earth: rendered orientation and placement', () => {
+  const epochs = [
+    0,
+    etFromCalendarString('2004-04-06T07:51:28Z'),
+    etFromCalendarString('2026-12-18T00:00:00Z'),
+    etFromCalendarString('2031-03-06T12:00:00Z'),
+  ];
+  const DEG_RAD = Math.PI / 180;
+  // A point on the equator-ish surface, Earth-fixed km (Vallado example 3-15).
+  const surface: Vec3 = [-1033.479383, 7901.2952754, 6380.3565958];
+
+  /** Earth-fixed → ECLIPJ2000 from the analytical theory alone. */
+  function earthFixedToEcliptic(et: number) {
+    return mat3Mul(DEFAULT_FRAMES.rotation('J2000', 'ECLIPJ2000', et)!, mat3Transpose(j2000ToEarthFixed(et)));
+  }
+
+  for (const trajectoryFrame of ['J2000', 'ECLIPJ2000'] as const) {
+    it(`the drawn globe is the analytical Earth-fixed frame (trajectoryFrame ${trajectoryFrame})`, () => {
+      const rot = loadRotation(new CatalogLoader(), { name: 'Earth', trajectoryFrame, rotationModel: { type: 'Builtin' } })!;
+      for (const et of epochs) {
+        // What BodyMesh applies to the globe: body-fixed → EclipticJ2000.
+        const q = composeBodyToWorldQuat(rot.rotationAt(et), rot.sourceFrame, 'EclipticJ2000', et);
+        const truth = earthFixedToEcliptic(et);
+        for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]) {
+          expect(angleDeg(rotateVecByQuat(axis, q), mat3Vec(truth, axis)) * DEG_RAD, `axis ${axis} @ ${et}`).toBeLessThan(1e-6);
+        }
+      }
+    });
+  }
+
+  it('puts a body-fixed child and the same point given in J2000 in one place, at one longitude', () => {
+    const u = new Universe();
+    u.loadCatalog({ name: 'earth', items: [{ name: 'Earth', trajectory: { type: 'FixedPoint', position: [0, 0, 0] }, rotationModel: { type: 'Builtin' } }] } as unknown as CatalogJson);
+    expect(u.getBody('Earth')!.rotation).toBeInstanceOf(EarthOrientationRotation);
+    u.addBody(new Body({ name: 'Station', parentName: 'Earth', trajectory: new FixedPointTrajectory(surface, { frame: BODY_FIXED }) }));
+    const lookup = (n: string) => u.getBody(n);
+    const lonDeg = Math.atan2(surface[1], surface[0]) * DEG;
+    const latDeg = Math.asin(surface[2] / Math.hypot(...surface)) * DEG;
+    for (const et of epochs) {
+      // An embedding host's J2000 state for the same Earth-fixed point (#305).
+      const j2000 = mat3Vec(mat3Transpose(j2000ToEarthFixed(et)), surface);
+      const name = `Host sample ${et}`;
+      u.addBody(new Body({ name, parentName: 'Earth', trajectory: new FixedPointTrajectory(j2000, { frame: 'J2000' }) }));
+      const station = u.absolutePositionOf('Station', et);
+      const sample = u.absolutePositionOf(name, et);
+      expect(Math.hypot(station[0] - sample[0], station[1] - sample[1], station[2] - sample[2]), `@ ${et}`).toBeLessThan(1e-6);
+      expect(Math.hypot(...station.map((c, i) => c - mat3Vec(earthFixedToEcliptic(et), surface)[i]))).toBeLessThan(1e-6);
+      const sub = subPointOf(lookup, name, et, u.frames)!;
+      expect(sub.lon, `lon @ ${et}`).toBeCloseTo(lonDeg, 9);
+      expect(sub.lat, `lat @ ${et}`).toBeCloseTo(latDeg, 9);
+    }
+  });
+
+  it('leaves the same J2000 sample ~0.4° off in longitude by 2026 under the constant-rate IAU model it replaced', () => {
+    const iau = new UniformRotation(86164.0905, 0, 190.147 * DEG_RAD, 0, Math.PI / 2);
+    const et = epochs[2]!;
+    const j2000 = mat3Vec(mat3Transpose(j2000ToEarthFixed(et)), surface);
+    const bf = rotateVecByQuat(j2000, iau.rotationAt(et));
+    const dLon = (Math.atan2(bf[1], bf[0]) - Math.atan2(surface[1], surface[0])) * DEG;
+    expect(Math.abs(dLon)).toBeGreaterThan(0.3);
+  });
+});
+
+describe('SPICE-free Earth with SPICE loaded but no Earth orientation data', () => {
+  let spice: SpiceInstance;
+  beforeAll(async () => {
+    spice = await createHeritageSpice();
+    await furnishKernels(spice, ['naif0012.tls']); // no text or binary PCK
+  });
+
+  it('falls back to the analytical Earth, and IAU_EARTH, ITRF93 and the globe agree', () => {
+    const u = new Universe(spice);
+    u.loadCatalog({ name: 'earth', items: [{ name: 'Earth', trajectory: { type: 'FixedPoint', position: [0, 0, 0] }, trajectoryFrame: 'J2000', rotationModel: { type: 'Builtin' } }] } as unknown as CatalogJson);
+    const rot = u.getBody('Earth')!.rotation!;
+    expect(rot).toBeInstanceOf(EarthOrientationRotation);
+    for (const et of [0, etFromCalendarString('2026-12-18T00:00:00Z')]) {
+      const globe = mat3Transpose(j2000ToEarthFixed(et));
+      const diff = (m: readonly number[]) => Math.max(...m.map((v, i) => Math.abs(v - globe[i]!)));
+      // IAU_EARTH resolves through the drawn globe, as the IAU fallback did.
+      expect(diff(u.frames.toICRF('IAU_EARTH', et)!), `IAU_EARTH @ ${et}`).toBeLessThan(1e-12);
+      // ITRF93 has no binary PCK behind it, so it is the same analytical frame.
+      expect(diff(u.frames.toICRF('ITRF93', et)!), `ITRF93 @ ${et}`).toBeLessThan(1e-12);
+      expect(diff(mat3Transpose(quatToMat3(rot.rotationAt(et))))).toBeLessThan(1e-9);
+    }
   });
 });
 

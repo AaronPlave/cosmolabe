@@ -12,6 +12,8 @@ import {
 
 /** Scratch color for emphasis lerp (avoids per-call allocation). */
 const _emphTmp = /* @__PURE__ */ new THREE.Color();
+/** Brightness of trail vertices where the trajectory reports predicted (planned) state. */
+const PLANNED_TRAIL_BRIGHTNESS = 0.4;
 
 /** Read-only view of a polyline a TrajectoryLine drew this frame. */
 export interface DrawnTrail {
@@ -133,6 +135,9 @@ export class TrajectoryLine extends THREE.Object3D {
   private cacheRunStarts: number[] = [];
   // The trajectory's evaluable run last reported to `connected`.
   private _run: { start: number; end: number } | null = null;
+  // Runs whose classification is known, and the classification of a trajectory without runs.
+  private _classRuns: { start: number; end: number; planned: boolean }[] = [];
+  private _classification: boolean | undefined;
   private trailPositions: Float32Array;
   private trailColors: Float32Array;
   // Epoch of each drawn vertex, parallel to trailPositions (kept in Float64).
@@ -591,6 +596,42 @@ export class TrajectoryLine extends THREE.Object3D {
     if (!found) return true;
     this._run = found;
     return hi <= found.end;
+  }
+
+  /**
+   * Vertex `i`'s colour at epoch `t`: the colour segment or active colour,
+   * faded, and dimmed where the trajectory reports predicted (`planned`)
+   * state, so a prediction never reads as a measured path.
+   */
+  private writeTrailColor(i: number, t: number, fade: number): void {
+    let c = this._activeColor;
+    for (const seg of this._colorSegments) {
+      if (t >= seg.startEt && t <= seg.endEt) { c = seg.color; break; }
+    }
+    const k = this.plannedAt(t) ? fade * PLANNED_TRAIL_BRIGHTNESS : fade;
+    this.trailColors[i * 3] = c.r * k;
+    this.trailColors[i * 3 + 1] = c.g * k;
+    this.trailColors[i * 3 + 2] = c.b * k;
+  }
+
+  /**
+   * Whether the trajectory reports predicted state at `t`, by its own
+   * availability. A run has one classification (sources and classifications
+   * are never blended within one), so each run is asked about once.
+   */
+  plannedAt(t: number): boolean {
+    if (this._classification !== undefined) return this._classification;
+    for (const run of this._classRuns) if (t >= run.start && t <= run.end) return run.planned;
+    let availability;
+    try { availability = this.body.trajectory.availabilityAt?.(t); } catch { return false; }
+    if (!availability) { this._classification = false; return false; }
+    if (!availability.available) return false;
+    const planned = availability.classification === 'planned';
+    const run = availability.coverage?.find((c) => t >= c.start && t <= c.end);
+    // Without runs the classification cannot vary by run: one answer for the whole trajectory.
+    if (!run) this._classification = planned;
+    else this._classRuns.push({ start: run.start, end: run.end, planned });
+    return planned;
   }
 
   /** Rebuild the trail's geometry groups: one line strip per run. */
@@ -1161,20 +1202,7 @@ export class TrajectoryLine extends THREE.Object3D {
           const fadeT = (t - startEt) / totalDuration;
           const fade =
             this.fadeFraction > 0 ? Math.min(fadeT / this.fadeFraction, 1) : 1;
-          let cr = this._activeColor.r,
-            cg = this._activeColor.g,
-            cb = this._activeColor.b;
-          for (const seg of this._colorSegments) {
-            if (t >= seg.startEt && t <= seg.endEt) {
-              cr = seg.color.r;
-              cg = seg.color.g;
-              cb = seg.color.b;
-              break;
-            }
-          }
-          this.trailColors[i * 3] = cr * fade;
-          this.trailColors[i * 3 + 1] = cg * fade;
-          this.trailColors[i * 3 + 2] = cb * fade;
+          this.writeTrailColor(i, t, fade);
         }
         if (needsFullWrite) this.recordNearestVertex(count, camera);
       }
@@ -1203,20 +1231,7 @@ export class TrajectoryLine extends THREE.Object3D {
         const fadeT = (s.t - startEt) / totalDuration;
         const fade =
           this.fadeFraction > 0 ? Math.min(fadeT / this.fadeFraction, 1) : 1;
-        let cr = this._activeColor.r,
-          cg = this._activeColor.g,
-          cb = this._activeColor.b;
-        for (const seg of this._colorSegments) {
-          if (s.t >= seg.startEt && s.t <= seg.endEt) {
-            cr = seg.color.r;
-            cg = seg.color.g;
-            cb = seg.color.b;
-            break;
-          }
-        }
-        this.trailColors[i * 3] = cr * fade;
-        this.trailColors[i * 3 + 1] = cg * fade;
-        this.trailColors[i * 3 + 2] = cb * fade;
+        this.writeTrailColor(i, s.t, fade);
         drawCount++;
       }
 
@@ -1262,20 +1277,7 @@ export class TrajectoryLine extends THREE.Object3D {
         const fadeT = (s.t - startEt) / totalDuration;
         const fade =
           this.fadeFraction > 0 ? Math.min(fadeT / this.fadeFraction, 1) : 1;
-        let cr = this._activeColor.r,
-          cg = this._activeColor.g,
-          cb = this._activeColor.b;
-        for (const seg of this._colorSegments) {
-          if (s.t >= seg.startEt && s.t <= seg.endEt) {
-            cr = seg.color.r;
-            cg = seg.color.g;
-            cb = seg.color.b;
-            break;
-          }
-        }
-        this.trailColors[i * 3] = cr * fade;
-        this.trailColors[i * 3 + 1] = cg * fade;
-        this.trailColors[i * 3 + 2] = cb * fade;
+        this.writeTrailColor(i, s.t, fade);
       }
       this.recordNearestVertex(visibleSampleCount, camera);
     }
@@ -1298,20 +1300,7 @@ export class TrajectoryLine extends THREE.Object3D {
       const fadeT = (s.t - startEt) / totalDuration;
       const fade =
         this.fadeFraction > 0 ? Math.min(fadeT / this.fadeFraction, 1) : 1;
-      let cr = this._activeColor.r,
-        cg = this._activeColor.g,
-        cb = this._activeColor.b;
-      for (const seg of this._colorSegments) {
-        if (s.t >= seg.startEt && s.t <= seg.endEt) {
-          cr = seg.color.r;
-          cg = seg.color.g;
-          cb = seg.color.b;
-          break;
-        }
-      }
-      this.trailColors[i * 3] = cr * fade;
-      this.trailColors[i * 3 + 1] = cg * fade;
-      this.trailColors[i * 3 + 2] = cb * fade;
+      this.writeTrailColor(i, s.t, fade);
       legacyDrawCount++;
     }
 
@@ -1437,6 +1426,8 @@ export class TrajectoryLine extends THREE.Object3D {
     this.writtenCacheCount = 0;
     this.cacheRunStarts = [];
     this._run = null;
+    this._classRuns = [];
+    this._classification = undefined;
     this._tailSample = null;
     this._bridgeSamples = [];
     this._orbitSamples = undefined;

@@ -2,7 +2,7 @@
   import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
   import { stateNotices, provenanceNote } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
-  import type { InfoRow } from '@cosmolabe/three';
+  import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory } from '@cosmolabe/core';
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
@@ -17,6 +17,9 @@
   import { observationProjectionControl } from '../lib/observation-projection-control';
   import { loadedObservations, matchesObservation, observationUtc } from '../lib/observation-control.svelte';
   import { formatObservationResolution } from '../lib/observation-format';
+
+  const cameraTerrain = new ReadoutTerrain();
+  const parentTerrain = new ReadoutTerrain();
 
   const observationRecord = $derived(loadedObservations().find(row =>
     row.selections.some(component => matchesObservation(vs.selectedObservation, component)))?.record);
@@ -129,6 +132,7 @@
   // (Mars: ~20 km gap, Earth: ~21 km gap).
   let altitude = $derived.by((): { value: number; sampled: boolean } | null => {
     void vs.et;
+    void vs.frameTick;
     const r = getRenderer();
     if (!r || !vs.selectedBodyName || distance == null) return null;
     const bm = r.getBodyMesh(vs.selectedBodyName);
@@ -144,21 +148,20 @@
     // This latitude is intentionally planetocentric: surfaceRadiusAtLat()
     // intersects the ellipsoid along the camera's radial direction.
     const radialLatDeg = Math.asin(Math.max(-1, Math.min(1, bf.y / len))) * (180 / Math.PI);
-    const terrainSample = bm.sampleTerrainBodyFixed(bodyFixedPoint);
+    const terrainAltitude = terrainPosition?.heightKm != null
+      ? cameraTerrain.altitude(bm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, 'camera') : null;
     const referenceAltitude = distance - bm.surfaceRadiusAtLat(radialLatDeg);
-    const sampled = terrainSample != null && terrainPosition?.heightKm != null;
+    const sampled = terrainAltitude != null;
     return {
       // Both public heights use the terrain datum's normal coordinate. Adding
       // that height to a directional radius mixes geodetic and radial values.
-      value: sampled
-        ? terrainPosition!.heightKm! - terrainSample!.elevationKm
-        : referenceAltitude,
+      value: terrainAltitude ?? referenceAltitude,
       sampled,
     };
   });
 
   // Body's altitude above the parent body's surface in two flavors:
-  // - aboveTerrain: sampled at the body's CURRENT lat/lon on the parent's
+  // - aboveTerrain: bounded-refresh readout at the body's sampled lat/lon on the parent's
   //   rendered terrain. Null if the parent has no terrain, or no tile yet
   //   has decoded CPU coverage for that lat/lon.
   // - aboveRef: distance from parent's center minus parent's reference
@@ -200,11 +203,10 @@
     const aboveRef = dist - refRadius;
 
     let aboveTerrain: number | null = null;
-    if (parentBm.hasTerrain && rr > 1e-10) {
-      const sample = parentBm.sampleTerrainBodyFixed(bodyFixedPoint);
-      if (sample && terrainPosition?.heightKm != null) {
-        aboveTerrain = terrainPosition.heightKm - sample.elevationKm;
-      }
+    if (parentBm.hasTerrain && rr > 1e-10 && terrainPosition?.heightKm != null) {
+      // Keyed by the selected body: two bodies over the same parent never
+      // share a held or in-flight reading.
+      aboveTerrain = parentTerrain.altitude(parentBm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, bm);
     }
     return { aboveTerrain, aboveRef, parentBmName };
   });

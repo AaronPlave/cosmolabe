@@ -68,6 +68,7 @@ export {
 export { CompositeTrajectory } from './trajectories/CompositeTrajectory.js';
 export type { TrajectoryArc } from './trajectories/CompositeTrajectory.js';
 export { TLETrajectory } from './trajectories/TLETrajectory.js';
+export { tlePredictionSource, type TlePredictionOptions, type TlePredictionSource } from './tle-prediction-source.js';
 export type { TLEData, TLETrajectoryOptions } from './trajectories/TLETrajectory.js';
 export { WaypointTrajectory } from './trajectories/WaypointTrajectory.js';
 export type { Waypoint } from './trajectories/WaypointTrajectory.js';
@@ -79,6 +80,7 @@ export type { Quaternion, RotationModel, InertialFrameName } from './rotations/R
 export { DEFAULT_INERTIAL_FRAME } from './rotations/RotationModel.js';
 export { UniformRotation } from './rotations/UniformRotation.js';
 export { IauMoonRotation } from './rotations/IauMoonRotation.js';
+export { EarthOrientationRotation } from './rotations/EarthOrientationRotation.js';
 export { SpiceRotation } from './rotations/SpiceRotation.js';
 export { TrajectoryNadirRotation } from './rotations/TrajectoryNadirRotation.js';
 export { FixedRotation } from './rotations/FixedRotation.js';
