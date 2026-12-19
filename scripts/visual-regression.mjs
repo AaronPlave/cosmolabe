@@ -320,7 +320,18 @@ async function main() {
   try {
     const ctx = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
     const page = await ctx.newPage();
-    page.on('console', (m) => { if (m.type() === 'error') console.error('[page]', m.text()); });
+    // Required kernels: the viewer only warns when one fails to furnish and then
+    // builds the scene without it, and `vite preview` answers a missing file with
+    // a 200 index.html. Either way the capture would be of an incomplete scene.
+    let kernelFailures = [];
+    const KERNEL_FILE = /\.(bsp|bc|bpc|tpc|pck|tf|tls|tsc|ti|tm|bds)(\.gz)?$/i;
+    page.on('console', (m) => {
+      if (m.type() === 'error') console.error('[page]', m.text());
+      // loader.ts: `[Cosmolabe] Failed to load <kernel name>: <error>`. Other
+      // "Failed to load" warnings (models, maps) are covered by assetSummary.
+      const furnish = m.type() === 'warning' && /^\[Cosmolabe\] Failed to load (\S+):/.exec(m.text());
+      if (furnish && KERNEL_FILE.test(furnish[1])) kernelFailures.push(m.text().split('\n')[0].replace('[Cosmolabe] ', ''));
+    });
 
     // A build problem and a scene regression used to be indistinguishable: both
     // showed up as a 120 s `waitForFunction` timeout. Fail on the HTTP response
@@ -331,6 +342,10 @@ async function main() {
       const type = res.request().resourceType();
       const status = res.status();
       const ctype = (res.headers()['content-type'] ?? '').split(';')[0];
+      const path = new URL(res.url()).pathname;
+      if (KERNEL_FILE.test(path) && (status >= 400 || ctype === 'text/html')) {
+        kernelFailures.push(`${status} ${ctype || 'no content-type'} for kernel ${path}`);
+      }
       // A base-path mismatch does NOT show up as a 404. `vite preview` answers
       // an unknown path with the SPA fallback, so a request for
       // `/cosmolabe/assets/index-*.js` comes back 200 `text/html` — 680 bytes of
@@ -357,6 +372,7 @@ async function main() {
       // errors used to be charged to whichever scene came next.
       await page.goto('about:blank').catch(() => {});
       httpFailures = [];
+      kernelFailures = [];
       pageErrors.length = 0;
       // Early exits below keep this scene's own page errors with its failure.
       const withPageErrors = (message) =>
@@ -460,6 +476,14 @@ async function main() {
         }
         warnings.push(message);
       }
+      if (kernelFailures.length) {
+        failures.push(withPageErrors(
+          `${scene.catalog}: ${kernelFailures.length} required kernel(s) missing — the scene would draw without them:` +
+            kernelFailures.slice(0, 5).map((k) => `\n    ${k}`).join('') +
+            '\n    in CI, node scripts/ci/fetch-scene-kernels.mjs provides them from the pinned hosted builds',
+        ));
+        continue;
+      }
       await page.waitForTimeout(STREAM_SETTLE_MS);
 
       if (scene.script) {
@@ -472,7 +496,7 @@ async function main() {
         // Settle again. The script may have moved the clock and the camera, and
         // terrain and textures for wherever it went need the same budget the
         // initial load got — the first settle says nothing about the second view.
-        await page.waitForTimeout(SETTLE_MS);
+        await page.waitForTimeout(STREAM_SETTLE_MS);
       }
 
       const nonFatal = httpFailures.filter((f) => !f.fatal);

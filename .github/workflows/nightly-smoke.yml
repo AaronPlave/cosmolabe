@@ -129,6 +129,10 @@ jobs:
             apps/viewer/test-catalogs/textures/dione.dds
             apps/viewer/test-catalogs/textures/titan.dds
             apps/viewer/test-catalogs/textures/iapetus.dds
+      - name: Fetch the scenes' mission kernels from their pinned builds
+        # Mission kernels are not in Git; the harness fails a scene that furnishes
+        # without one. Keep this list equal to VR_SCENES below.
+        run: node scripts/ci/fetch-scene-kernels.mjs earth-moon atmosphere-earth cassini-soi
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Compare pinned visual scenes with committed goldens

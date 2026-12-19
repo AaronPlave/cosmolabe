@@ -9,9 +9,15 @@ primary regression net and run in plain `vitest`. This visual layer is the
 belt-and-suspenders for the GPU pipeline and runs separately because it needs a
 browser + a built viewer + the scene's SPICE kernels.
 
-**Not run in CI**, deliberately: it needs a browser, a full package + viewer
-build (~4 min), and the scenes' fetched or R2-hosted kernels. So this gate carries exactly
-the authority of whoever last ran it by hand — say so when citing it in a PR.
+**Not run on PRs**, deliberately: it needs a browser, a full package + viewer
+build (~4 min), and the scenes' fetched or R2-hosted kernels. The scheduled
+Nightly full smoke runs a curated `VR_SCENES` subset; it smudges the LFS models
+and textures those scenes load (`ci-setup`'s `lfs-assets`) and fetches their
+mission kernels from the pinned hosted builds with
+`node scripts/ci/fetch-scene-kernels.mjs <catalog>…`. A scene whose kernel fails
+to load, or comes back as the preview server's `index.html`, fails rather than
+capturing an incomplete frame. Other scenes carry exactly the authority of
+whoever last ran them by hand — say so when citing them in a PR.
 
 ## How it works
 
