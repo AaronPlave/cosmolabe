@@ -42,13 +42,13 @@ The bounded real-catalog smoke uses the regular panel and URL flag rather than e
 ASK_MISSION_LIVE=1 node scripts/test-ask-mission-smoke.mjs
 ```
 
-It runs the review's Ingenuity and MoonFall prompts in fresh browser/scene/conversation sessions, fixed then discovery. It records observed state and factual answer for review, partial/refused outcomes, model rounds, elapsed time and uncached/cache/output token counts with the existing proxy's estimated costs. A $0.50 estimated process guard and 600,000 raw-token guard bound the smoke; in-flight work may overshoot. Provider cache may be warm, so this is not a statistical benchmark. Reports default to `/tmp/ask-mission-smoke.json`; do not commit raw provider traces. Broader model comparisons, reviewed cheaper-model pricing and correctness-first optimization are tracked in [#332](https://github.com/AaronPlave/cosmolabe/issues/332), under #315 with no hard blockers. Feature contracts remain in #297.
+It runs the review's Ingenuity and MoonFall prompts in fresh browser/scene/conversation sessions, fixed then discovery. It records observed state and factual answer for review, partial/refused outcomes, model rounds, elapsed time and uncached/cache/output token counts with the existing proxy's estimated costs. A $0.50 estimated process guard and 600,000 raw-token guard bound the smoke; in-flight work may overshoot. Provider cache may be warm, so this is not a statistical benchmark. Reports default to `/tmp/ask-mission-smoke.json`; do not commit raw provider traces. Broader model comparisons, reviewed cheaper-model pricing and correctness-first optimization are tracked in [#332](https://github.com/AaronPlave/cosmolabe/issues/332), under #315 with no hard blockers. Controls a feature still lacks are listed under [Coverage](#coverage).
 
 ## Truthful outcomes and ownership
 
 Every operation result carries a receipt with operation/version, viewer/scene/reload identity, task and operation IDs, status, requested references, verified exact references, current observation, warnings, provenance and verification level. Reads retain their domain data envelope; nested scientific metadata follows the existing public projection. Raw dataset endpoints and unapproved provenance remain withheld. Receipt state uses compact activity/place identity, clock/playback, tracked object, flight and camera pose/reference; it is a point-in-time observation, not another state store.
 
-Statuses are `accepted`, `running`, `completed`, `refused`, `partial`, `cancelled` and `stale`. A flight completes only after its own observed `flightEnd`. Selection, activity, clock/playback and imagery writes read their existing semantic state back. Where the port has no semantic readback, a successful host return produces **partial / host-return**, with an explicit #297 warning, rather than claiming verified UI parity. Discovery-mode Ask presents these as **unverified**. If the resulting viewer observation fails, even a successful operation becomes partial / host-return and retains its underlying tool result with an explicit warning. Capability lookups are counted separately from viewer steps. Camera poses use the port's existing km/reference-frame convention; no coordinates are transformed.
+Statuses are `accepted`, `running`, `completed`, `refused`, `partial`, `cancelled` and `stale`. A flight completes only after its own observed `flightEnd`. Selection, activity, clock/playback and imagery writes read their existing semantic state back. Where the port has no semantic readback, a successful host return produces **partial / host-return**, with a `Not observable: …` warning that gives the operation's declared reason, rather than claiming verified UI parity. Discovery-mode Ask presents these as **unverified**. If the resulting viewer observation fails, even a successful operation becomes partial / host-return and retains its underlying tool result with an explicit warning. Capability lookups are counted separately from viewer steps. Camera poses use the port's existing km/reference-frame convention; no coordinates are transformed.
 
 `onReceipt` reports accepted/running/final progress to the trusted host. Use the returned ID with `getOperationResult`; unknown/evicted IDs return null, never inferred success. Receipts survive scene reload as historical observations and retain their original scope; observations taken in a replacement scene are separately scoped. Reload invalidates tasks and described references, including hosts which mistakenly reuse scene IDs. A late model response cannot issue writes in the replacement scene. Manual camera takeover prevents further camera writes in the task; cancellation stops only that task's flight. Previous successful steps remain in place after a later failure. Nothing automatically replays writes or rolls back the view. A host's already-running asynchronous implementation must still honor its own scene/cancellation contract; the facade cannot undo arbitrary late side effects inside host code.
 
@@ -58,16 +58,62 @@ Read operations need no confirmation. Reversible viewer changes use the existing
 
 Capture and recording are classified as external. Execution requires both
 `allowExternal: true` and a trusted `confirmExternal(operation, exactInput)`
-callback. Authoring operations require the host to enable `allowAuthoring`;
-destructive variants, such as deletion or state replacement, also require
-`confirmAuthoring(operation, exactInput)`. Scene ownership is checked again
-after approval. A model cannot grant either permission.
+callback. A model cannot grant either permission.
+
+Changes to saved scene content have two levels. Host-authoring operations
+(`upsertMeasurement`, `restoreMeasurements`, `createAnnotationLayer`,
+`editAnnotation`, `saveBookmark`, `upsertBookmark`, `upsertEventQuery`,
+`findEvent` and `findClosestApproach`) need the host to enable
+`allowAuthoring`; their destructive input variants, such as a replacing
+measurement restore or an annotation delete, also need
+`confirmAuthoring(operation, exactInput)`. The four `authoring` operations
+(`removeMeasurement`, `removeBookmark`, `removeEventQuery` and
+`restoreViewState`) always need both. Scene ownership is checked again after
+approval. Raw view-state capture stays trusted-host-only, so agents can
+restore a state the host supplies but cannot export one.
 
 Use the operation's description to inspect its effect, permission, method
-dependencies and whether a particular input needs confirmation. The
-machine-readable capability coverage rules classify supported operations and
-explicit gaps. UI presence alone does not imply an agent operation, and an
-installed renderer plugin does not automatically expose tools.
+dependencies and whether a particular input needs confirmation. UI presence
+alone does not imply an agent operation, and an installed renderer plugin does
+not automatically expose tools.
+
+## Coverage
+
+`capabilityCoverage()` in `@cosmolabe/control` is the machine-readable
+inventory. Every registered operation is a `registered` row generated from the
+live registry, with its UI, script verb, default-Ask exposure, effect,
+permission and evidence. Event Finder, continuous timeline profiles (#359),
+instruments, bookmarks, measurements, places, grids, imagery layers and surface
+appearance are covered this way, so none of them has a feature-wide gap row.
+
+Everything else is a named sub-capability with one status:
+
+- **missing:** a viewer action that could be a shared operation and is not one yet.
+- **host-only:** a trusted host can do it through `ViewerControl`; agents deliberately cannot.
+- **unsupported:** no operation offers it, because it needs local files, the clipboard or the network, or claims something nothing can verify.
+
+| Feature | Sub-capability | Status |
+| --- | --- | --- |
+| Observations | Browse, select, replay and pin observations; footprint and image display modes | missing |
+| Observations | Archive search, runtime ingestion, projecting an undeclared image (#28, #150) | host-only |
+| Imagery layers | Read and select a body's exclusive basemap | missing |
+| Surface planner | Regions, candidates and estimates in the planner workspace (#250) | missing |
+| Geographic layers | Import and export local geographic files | unsupported |
+| Bookmarks / view sharing | Capture the portable view state | host-only |
+| Bookmarks / view sharing | Copy a permalink; save or load a camera view file | unsupported |
+| Instruments | Calibrated sensor measurements (#318) | unsupported |
+| Terrain appearance / readiness | Arbitrary-region or planet-wide coverage as a readiness predicate | unsupported |
+
+Each row also lists the registered operations that do cover its feature, and
+the `ViewerControl` methods behind it. `CONTROL_CONTRACT_GAPS` classifies every
+port method that has no operation of its own: **observed** (read through a
+named operation or every receipt's viewer observation), **host-only**,
+**infrastructure** (no user-facing meaning, such as the event channel and the
+floating-origin restore) or **missing**. A missing method must appear in a
+missing coverage row. `scripts/check-ask-capability-coverage.mjs` and
+`scripts/ask-capability-contract.test.mjs` enforce this against the reviewed
+operation manifest, together with names, effects and host permissions. New
+controls for a missing row belong to that feature's issue.
 
 ## Providers and reproducible validation
 

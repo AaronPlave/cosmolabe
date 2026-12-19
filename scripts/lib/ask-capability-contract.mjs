@@ -31,5 +31,20 @@ export function assertAskCapabilityCoverage({ definitions, defaults, verbs, cove
   }
   const classified = new Set([...definitions.map(d => d.method), ...Object.keys(gaps)]);
   for (const name of members) assert.ok(classified.has(name), `${name}: unclassified ViewerControl member`);
-  for (const [name, reason] of Object.entries(gaps)) assert.ok(members.includes(name) && reason.trim(), `${name}: invalid contract exclusion`);
+  const kinds = ['observed', 'host-only', 'infrastructure', 'missing'];
+  for (const [name, gap] of Object.entries(gaps)) {
+    assert.ok(members.includes(name) && kinds.includes(gap?.kind) && gap.reason?.trim(), `${name}: invalid contract exclusion`);
+    assert.ok(!definitions.some(d => d.method === name), `${name}: registered method still listed as a contract exclusion`);
+    for (const op of gap.via ?? []) assert.ok(definitions.some(d => d.name === op), `${name}: observed through unknown operation ${op}`);
+    if (gap.kind === 'observed') assert.ok(gap.via?.length, `${name}: observed state must name the operation that observes it`);
+  }
+  // #328: a missing control is an inventory row, and an inventory row never hides a registered feature.
+  const unregistered = coverage.filter(r => r.status !== 'registered');
+  for (const row of unregistered) {
+    assert.ok(['missing', 'host-only', 'unsupported'].includes(row.status) && row.capability?.trim() && row.reason?.trim(), `${row.feature}: unclassified coverage row`);
+    for (const op of row.supportedBy ?? []) assert.ok(definitions.some(d => d.name === op), `${row.feature}: supported by unknown operation ${op}`);
+    for (const method of row.methods ?? []) assert.ok(gaps[method], `${row.feature}: ${method} is not a classified contract exclusion`);
+  }
+  for (const [name, gap] of Object.entries(gaps)) if (gap.kind === 'missing')
+    assert.ok(unregistered.some(r => r.status === 'missing' && r.methods?.includes(name)), `${name}: missing control absent from the coverage inventory`);
 }

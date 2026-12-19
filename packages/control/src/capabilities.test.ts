@@ -24,8 +24,41 @@ describe('capability catalog contract', () => {
     const port = source.statements.find(node => ts.isInterfaceDeclaration(node) && node.name.text === 'ViewerControl') as ts.InterfaceDeclaration;
     const classified = new Set([...defs.map(d => d.method), ...Object.keys(CONTROL_CONTRACT_GAPS)]);
     for (const member of port.members) expect(classified.has(member.name!.getText(source)), member.name!.getText(source)).toBe(true);
-    expect(UI_CAPABILITY_GAPS.map(row => row.feature)).toEqual(expect.arrayContaining(['Event Finder', 'Geographic file import/export', 'Instruments', 'Bookmarks / view sharing', 'Surface planner']));
     expect(new Set(coverage.map(row => row.operation).filter(Boolean)).size).toBe(defs.length);
+  });
+
+  it('reports coverage per operation: shipped features are registered and only real omissions are rows (#328)', () => {
+    const coverage = capabilityCoverage();
+    const registered = (name: string) => coverage.find(row => row.status === 'registered' && row.operation?.endsWith(`.${name}`));
+    // Shipped features read as registered operations, not as feature-wide gaps.
+    for (const name of ['getEventSearchOptions', 'upsertEventQuery', 'runEventQuery', 'cancelEventQuery', 'getEventResultPage', 'selectEventResult', 'presentEventResult'])
+      expect(registered(name), name).toMatchObject({ feature: 'events', discovery: true });
+    for (const name of ['getProfileOptions', 'listProfiles', 'getProfile', 'upsertProfile', 'removeProfile', 'getProfileValue', 'sampleProfileData'])
+      expect(registered(name), name).toMatchObject({ feature: 'profiles', ui: expect.stringContaining('TimelineDock') });
+    for (const name of ['listInstruments', 'getInstrument', 'selectInstrument', 'listBookmarks', 'saveBookmark', 'removeBookmark', 'restoreViewState', 'getSurfaceAppearance', 'setSurfaceAppearance', 'getReadiness'])
+      expect(registered(name), name).toBeTruthy();
+    expect(registered('removeBookmark')).toMatchObject({ effect: 'authoring', permission: 'approve-authoring' });
+    expect(registered('saveBookmark')).toMatchObject({ permission: 'host-authoring' });
+
+    const rows = coverage.filter(row => row.status !== 'registered');
+    expect(rows.map(row => row.feature)).not.toEqual(expect.arrayContaining(['Event Finder']));
+    expect(rows.some(row => /profile/i.test(`${row.feature} ${'capability' in row ? row.capability : ''}`))).toBe(false);
+    for (const row of UI_CAPABILITY_GAPS) {
+      expect(['missing', 'host-only', 'unsupported']).toContain(row.status);
+      // A limit names its sub-capability; the feature's own operations stay registered.
+      for (const op of row.supportedBy) expect(registered(op), `${row.feature}: ${op}`).toBeTruthy();
+      for (const method of row.methods ?? []) expect(CONTROL_CONTRACT_GAPS[method], method).toBeTruthy();
+    }
+    // Actual omissions are named with their port methods; host-only and unsupported stay distinct.
+    const byStatus = (status: string) => UI_CAPABILITY_GAPS.filter(row => row.status === status).map(row => row.feature);
+    expect(byStatus('missing')).toEqual(expect.arrayContaining(['Observations', 'Imagery layers', 'Surface planner']));
+    expect(byStatus('host-only')).toEqual(expect.arrayContaining(['Observations', 'Bookmarks / view sharing']));
+    expect(byStatus('unsupported')).toEqual(expect.arrayContaining(['Geographic layers', 'Instruments', 'Terrain appearance / readiness']));
+    const missingMethods = Object.entries(CONTROL_CONTRACT_GAPS).filter(([, gap]) => gap.kind === 'missing').map(([name]) => name);
+    expect(missingMethods.sort()).toEqual(UI_CAPABILITY_GAPS.filter(row => row.status === 'missing').flatMap(row => row.methods ?? []).sort());
+    expect(CONTROL_CONTRACT_GAPS.getViewState.kind).toBe('host-only');
+    // Closed #297 no longer stands in for a classification.
+    expect(JSON.stringify([CONTROL_CONTRACT_GAPS, UI_CAPABILITY_GAPS])).not.toContain('#297');
   });
 
   it('keeps fixed Ask compact while every registered verb has a discoverable permission classification', async () => {
