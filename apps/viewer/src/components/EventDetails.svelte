@@ -34,6 +34,12 @@
   const metrics = $derived((event.metrics ?? []).filter((m) => m.key !== 'duration' && m.key !== headline?.key));
   const utc = (et: number) => etToUtcString(et).replace(' UTC', '');
 
+  const boundaryLabel = (b: NonNullable<GeometryEvent['trajectoryInterval']>['startBoundary']) =>
+    b.kind === 'crossing' ? `crosses threshold within ${Number(b.bracketSeconds).toPrecision(2)} s outside this epoch`
+      : b.kind === 'window-edge' ? 'already past threshold at the search edge'
+        : b.kind === 'data-gap' ? 'data gap — last verified epoch, not a crossing'
+          : b.kind === 'budget' ? 'numerical limit — last verified epoch, not a crossing' : 'reaches the threshold exactly';
+
   function seekEnd(e: Event) {
     e.stopPropagation();
     selectEvent(event, 'end');
@@ -75,6 +81,31 @@
         <dt>Sampling</dt><dd>Step {result.method.stepSeconds} s; refinement {result.method.timeToleranceSeconds} s</dd>
         <dt>Numerical error</dt><dd>Global height error unknown; separate from source uncertainty</dd>
         <dt>Limits</dt><dd>{result.method.limits}</dd>
+      </dl>
+    </details>
+  {/if}
+  {#if event.trajectoryInterval}
+    {@const span = event.trajectoryInterval}
+    <!-- Threshold facts lead; methodology stays behind the disclosure. -->
+    <dl class="measurement-rows">
+      <dt>Condition</dt><dd>{span.kind === 'touch' ? 'reaches' : span.condition} {span.thresholdKm} km · {event.metrics?.find(m => m.key === span.metric)?.label ?? span.metric} · {span.body}</dd>
+      {#if span.kind === 'interval'}
+        <dt>Start</dt><dd>{utc(span.start)} · {boundaryLabel(span.startBoundary)}</dd>
+        <dt>End</dt><dd>{utc(span.end)} · {boundaryLabel(span.endBoundary)}</dd>
+        {#if span.extreme}<dt>{span.condition === 'above' ? 'Peak' : 'Lowest'}</dt><dd>{span.extreme.value.toFixed(5)} km at {utc(span.extreme.et)}</dd>{/if}
+      {/if}
+      <dt>Coverage</dt><dd class:incomplete={span.coverage === 'partial'}>{span.coverage === 'partial' ? 'Partial — split at missing data or a numerical limit, never bridged' : 'Both ends verified by sampled and refined crossings'}</dd>
+    </dl>
+    <details class="calculation-details ui-helper">
+      <summary onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>Calculation &amp; sources</summary>
+      <dl class="measurement-rows">
+        <dt>Frame</dt><dd>{span.frame}</dd>
+        <dt>Datum</dt><dd>{span.datum.kind}: {span.datum.kind === 'sphere' ? span.datum.radiusKm : span.datum.radiiKm.join(' × ')} km · {span.heightConvention} height</dd>
+        <dt>Trajectory</dt><dd>{span.source.id ?? 'identity unknown'}; revision {span.source.revision ?? 'unknown'}; {span.source.classification}</dd>
+        {#if span.terrain}<dt>Terrain</dt><dd>{span.terrain.id} · {span.terrain.revision}</dd>{/if}
+        {#if span.completeness}<dt>Temporal coverage</dt><dd>{span.completeness.temporal}; {span.completeness.unavailableSamples} unavailable samples</dd>{/if}
+        <dt>Sampling</dt><dd>Step {span.method.stepSeconds} s; refinement {span.method.timeToleranceSeconds} s</dd>
+        <dt>Limits</dt><dd>{span.method.limits}</dd>
       </dl>
     </details>
   {/if}

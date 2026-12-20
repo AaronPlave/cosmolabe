@@ -3,7 +3,7 @@ import { closestApproachKind } from './closest-approach.js';
 import { distanceRangeKind } from './distance-range.js';
 import { occultationKind } from './occultation.js';
 import { trajectoryExtremumKind } from './trajectory-extremum.js';
-export { trajectoryExtremumKind } from './trajectory-extremum.js';
+export { trajectoryExtremumKind, HEIGHT_FIND_MODES, heightFindMode, type HeightFindMode } from './trajectory-extremum.js';
 
 export type { ClosestApproachParams } from './closest-approach.js';
 export { closestApproachKind } from './closest-approach.js';

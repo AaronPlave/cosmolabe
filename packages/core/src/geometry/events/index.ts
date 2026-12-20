@@ -41,6 +41,7 @@ export type {
   DistanceRangeParams,
   OccultationParams,
   OccultationState,
+  HeightFindMode,
 } from './kinds/index.js';
 export {
   BUILTIN_EVENT_KINDS,
@@ -53,6 +54,8 @@ export {
   rangeExtremum,
   rangeMetric,
   registerBuiltinEventKinds,
+  HEIGHT_FIND_MODES,
+  heightFindMode,
 } from './kinds/index.js';
 
 export type { EventSearchOptions } from './search.js';

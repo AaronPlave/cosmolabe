@@ -159,3 +159,47 @@ describe('native routine extrema resolution',()=>{
     expect(r.candidateId).toBeTruthy();expect(r.response?.results[0].et).toBeGreaterThanOrEqual(20);
   });
 });
+describe('local height extrema and threshold spans (#338)',()=>{
+  // Heights: 1 km at 0 s, a 3 km crest at 10 s, then 2 km through 30 s.
+  it('returns spans per activity, clipped at activity edges rather than bridged across them',async()=>{
+    scene();
+    const r=await analyzeTrajectoryExtrema({...request,find:'above',thresholdKm:2.5});
+    expect(r).toMatchObject({status:'complete',started:true,winnerId:null,candidateId:null,query:{find:'above',thresholdKm:2.5,extremum:'maximum'},scope:{requested:3,completed:2}});
+    const spans=r.response!.intervals!;
+    expect(spans.map(s=>[s.activityId,s.startBoundary.kind,s.endBoundary.kind])).toEqual([['flight:0','crossing','window-edge'],['flight:1','window-edge','crossing']]);
+    expect(spans[0].end).toBe(10);expect(spans[1].start).toBe(10);
+    expect(spans[0].extreme?.value).toBeCloseTo(3,6);
+    expect(r.message).toMatch(/2 spans above 2.5 km and 0 exact touches across 3 requested intervals/);
+    // The direct result is a configured query whose events are ordinary interval events.
+    const item=analysis.items.find(item=>item.type==='event-query')!;
+    expect(item.query.params).toMatchObject({extremum:'above',thresholdKm:2.5});
+    expect(analysis.eventResults[item.id].map(e=>[e.temporality,e.trajectoryInterval?.activityId])).toEqual([['interval','flight:0'],['interval','flight:1']]);
+  });
+  it('reruns the same typed span query from the native form and from its parameters',async()=>{
+    scene();
+    const r=await analyzeTrajectoryExtrema({...request,find:'below',extremum:'minimum',thresholdKm:1.5});
+    const item=analysis.items.find(item=>item.type==='event-query')!;
+    openConfiguredQuery(item.id);
+    await runSearch();
+    expect(ef.fault).toBeNull();
+    expect(item.query.trajectoryAnalysis).toEqual(r.query);
+    expect(analysis.eventResults[item.id].map(e=>e.trajectoryInterval?.condition)).toEqual(['below']);
+    const native=await runTrajectoryEventQuery({id:'native',kind:'trajectory-extremum',bodies:{center:'Moon',observer:'hopper'},window:{start:0,end:30},step:.1,params:{metric:'radialHeightAboveReferenceSphere',extremum:'below',thresholdKm:1.5,scope:'window',timeToleranceSeconds:.005,sampling:'adaptive'}},{});
+    expect(native.intervals!.map(s=>[s.start,s.startBoundary.kind,s.condition])).toEqual([[0,'window-edge','below']]);
+    expect(native.intervals![0].end).toBeCloseTo(r.response!.intervals![0].end,3);
+  });
+  it('lists every local peak in time order through the native form and the routine operation',async()=>{
+    scene();
+    const native=await runTrajectoryEventQuery({id:'native',kind:'trajectory-extremum',bodies:{center:'Moon',observer:'hopper'},window:{start:0,end:30},step:.1,params:{metric:'radialHeightAboveReferenceSphere',extremum:'local-maximum',candidateThresholdKm:2.5,scope:'window',timeToleranceSeconds:.005,sampling:'adaptive'}},{});
+    expect(native.results.map(r=>[r.candidate,Math.round(r.et)])).toEqual([['local',10]]);
+    const routine=await analyzeTrajectoryExtrema({...request,find:'local',scope:{kind:'windows',windows:[{start:0,end:30}]}});
+    expect(routine).toMatchObject({status:'complete',winnerId:null,query:{find:'local'}});
+    // The flat 2 km stretch is not a run of peaks, even with arithmetic noise in its heights.
+    expect(routine.response!.results.map(r=>Math.round(r.et))).toEqual([10]);
+  });
+  it('refuses inconsistent threshold requests before running',async()=>{
+    scene();
+    for (const bad of [{find:'above' as const},{find:'below' as const,thresholdKm:1},{thresholdKm:1},{find:'local' as const,thresholdKm:Number.NaN}])
+      expect(await analyzeTrajectoryExtrema({...request,...bad})).toMatchObject({status:'unavailable',reason:'invalid-threshold',started:false,query:null});
+  });
+});

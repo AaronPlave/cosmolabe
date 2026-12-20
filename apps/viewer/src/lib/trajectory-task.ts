@@ -18,6 +18,11 @@ export function resolveExtremaTask(universe: Universe | null, request: ScriptExt
   const fail = (reason: ScriptExtremaResult['reason'], message: string) => Object.assign(result, { reason, message });
   if (!universe || !request.objects.length || request.objects.length > 32 || new Set(request.objects).size !== request.objects.length || request.objects.some(n => !universe.getBody(n)))
     return fail('missing-subject', 'Choose existing distinct scene objects; no analysis ran.');
+  const find = request.find ?? 'best';
+  if (!['best', 'local', 'above', 'below'].includes(find)
+    || (find === 'above' || find === 'below' ? typeof request.thresholdKm !== 'number' || !Number.isFinite(request.thresholdKm) || request.extremum !== (find === 'above' ? 'maximum' : 'minimum')
+      : find === 'local' ? request.thresholdKm !== undefined && (typeof request.thresholdKm !== 'number' || !Number.isFinite(request.thresholdKm)) : request.thresholdKm !== undefined))
+    return fail('invalid-threshold', 'Above/below spans need a finite thresholdKm (above with maximum, below with minimum); a local peak/valley filter is optional; highest/lowest takes none. No analysis ran.');
   const scope = request.scope;
   if (!scope || !['activities','windows'].includes(scope.kind)) return fail('invalid-scope', 'Choose activities or explicit windows.');
   if (scope.kind==='activities' && 'windows' in scope || scope.kind==='windows' && ['ids','activityKind','window'].some(k=>k in scope)) return fail('invalid-scope','Activity restrictions and explicit windows cannot be mixed.');
@@ -68,7 +73,8 @@ export function resolveExtremaTask(universe: Universe | null, request: ScriptExt
     }));
   });
   if (!anyState) return fail('data-unavailable', 'The analysis is supported, but no relative states can be read in the requested intervals/frame. Do not guess a different frame or datum.');
-  result.query = { objects: request.objects, body, frame: bodyOptions.frame, metric: heightMetrics[request.metric], extremum: request.extremum, ...resolved,
+  result.query = { objects: request.objects, body, frame: bodyOptions.frame, metric: heightMetrics[request.metric], extremum: request.extremum,
+    ...(find !== 'best' ? { find } : {}), ...(request.thresholdKm !== undefined ? { thresholdKm: request.thresholdKm } : {}), ...resolved,
     scope: scope.kind === 'activities' ? { ...scope, ids: activities.map(a => a.id) } : scope,
     stepSeconds: .1, timeToleranceSeconds: .005, sampling: 'adaptive', maxEvaluations: 200000 };
   result.message = 'Ready: native activity windows, declared datum/frame/source and bounded adaptive sampling. Global height error remains unknown.';

@@ -385,7 +385,9 @@ export function sortEvents(
     // it sorts last rather than as if it were zero.
     if (va === undefined) return 1;
     if (vb === undefined) return -1;
-    const direction = a.trajectoryAnalysis?.extremum === 'maximum' && b.trajectoryAnalysis?.extremum === 'maximum' ? -1 : 1;
+    // Height spans rank by their own peak (above) or lowest value (below).
+    const highFirst = (e: GeometryEvent) => (e.trajectoryAnalysis?.extremum ?? e.trajectoryInterval?.extreme?.kind) === 'maximum';
+    const direction = highFirst(a) && highFirst(b) ? -1 : 1;
     return direction * (va - vb) || compareEvents(a, b);
   });
 }

@@ -1,4 +1,4 @@
-import type { TrajectoryAnalysisOptions, TrajectoryAnalysisSource, TrajectoryExtremaQuery, TrajectoryExtremaResponse, TrajectoryExtremum } from '@cosmolabe/interop';
+import type { TrajectoryAnalysisOptions, TrajectoryAnalysisSource, TrajectoryExtremaQuery, TrajectoryExtremaResponse, TrajectoryExtremum, TrajectoryHeightInterval, TrajectoryIntervalBoundary } from '@cosmolabe/interop';
 import type { MissionActivity } from '../MissionActivity.js';
 import type { Universe } from '../Universe.js';
 import type { Trajectory } from '../trajectories/Trajectory.js';
@@ -8,8 +8,8 @@ import { WaypointTrajectory } from '../trajectories/WaypointTrajectory.js';
 import { SpiceTrajectory } from '../trajectories/SpiceTrajectory.js';
 import { bodyFixedToGeodetic } from '../geographic/coordinates.js';
 import { etToDate } from '../time.js';
-import type { InstantEvent } from './events/types.js';
-export type { TrajectoryHeightMetric, TrajectoryExtremaQuery, TrajectoryExtremum, TrajectoryExtremaResponse, TrajectoryAnalysisOptions, TrajectoryAnalysisProgress } from '@cosmolabe/interop';
+import type { InstantEvent, IntervalEvent } from './events/types.js';
+export type { TrajectoryHeightMetric, TrajectoryExtremaQuery, TrajectoryExtremum, TrajectoryExtremaResponse, TrajectoryHeightInterval, TrajectoryIntervalBoundary, TrajectoryAnalysisOptions, TrajectoryAnalysisProgress } from '@cosmolabe/interop';
 export type TrajectoryCoverageWindow = {
   start: number;
   end: number;
@@ -82,7 +82,11 @@ function validFields(q: TrajectoryExtremaQuery): boolean {
     && (q.maxEvaluations === undefined || (Number.isInteger(q.maxEvaluations) && q.maxEvaluations >= 1 && q.maxEvaluations <= 200000))
     && (q.scope?.kind === 'activities' || (q.scope?.kind === 'windows' && Array.isArray(intervals) && intervals.length > 0 && intervals.length <= 128 && intervals.every(w => Number.isFinite(w.start) && Number.isFinite(w.end) && w.start <= w.end)))
     && (q.scope.kind !== 'activities' || ((!q.scope.ids || (Array.isArray(q.scope.ids) && q.scope.ids.length <= 128 && q.scope.ids.every(id => typeof id === 'string'))) && (!q.scope.window || Number.isFinite(q.scope.window.start) && Number.isFinite(q.scope.window.end) && q.scope.window.start <= q.scope.window.end)))
-    && (q.metric !== 'heightAbovePhysicalTerrain' || (!!q.terrain?.id && !!q.terrain?.revision));
+    && (q.metric !== 'heightAbovePhysicalTerrain' || (!!q.terrain?.id && !!q.terrain?.revision))
+    && (q.find === undefined || ['best', 'local', 'above', 'below'].includes(q.find))
+    && (q.find === 'above' || q.find === 'below'
+      ? typeof q.thresholdKm === 'number' && Number.isFinite(q.thresholdKm) && q.extremum === (q.find === 'above' ? 'maximum' : 'minimum')
+      : q.find === 'local' ? q.thresholdKm === undefined || (typeof q.thresholdKm === 'number' && Number.isFinite(q.thresholdKm)) : q.thresholdKm === undefined);
 }
 function valid(q: TrajectoryExtremaQuery): boolean {
   try {
@@ -93,7 +97,7 @@ function valid(q: TrajectoryExtremaQuery): boolean {
   }
 }
 export function validateTrajectoryExtremaQuery(query: unknown): import('@cosmolabe/interop').TrajectoryAnalysisFault | undefined {
-  return valid(query as TrajectoryExtremaQuery) ? undefined : { code: 'invalid-query', message: 'Explicit compatible metric/datum, frame, objects, scope and positive bounded sampling parameters required.' };
+  return valid(query as TrajectoryExtremaQuery) ? undefined : { code: 'invalid-query', message: 'Explicit compatible metric/datum, frame, objects, scope and positive bounded sampling parameters required. Above/below spans need a finite thresholdKm with maximum/minimum respectively; a threshold filters only local extrema.' };
 }
 /** Abandon this consumer's wait without cancelling a source request shared by
  * other terrain consumers. Late source completion cannot publish a result. */
@@ -113,7 +117,9 @@ function cancellableTerrain<T>(work: Promise<T>, signal: TrajectoryAnalysisOptio
 export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider: TrajectoryAnalysisProvider, options: TrajectoryAnalysisOptions = {}): Promise<TrajectoryExtremaResponse> {
   const faults: TrajectoryExtremaResponse['faults'] = [];
   const results: TrajectoryExtremum[] = [];
-  const response = (status: TrajectoryExtremaResponse['status']): TrajectoryExtremaResponse => ({ status, results, faults });
+  const intervals: TrajectoryHeightInterval[] = [];
+  const spanMode = q?.find === 'above' || q?.find === 'below';
+  const response = (status: TrajectoryExtremaResponse['status']): TrajectoryExtremaResponse => ({ status, results, ...(spanMode ? { intervals } : {}), faults });
   const invalid = validateTrajectoryExtremaQuery(q);
   if (invalid) {
     faults.push(invalid);
@@ -149,6 +155,11 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
   };
   const maximum = q.maxEvaluations ?? 200000;
   const direction = q.extremum === 'maximum' ? 1 : -1;
+  const find = q.find ?? 'best';
+  // Spans: `above` keeps heights strictly greater than the threshold.
+  const toward = find === 'below' ? -1 : 1;
+  const inside = (sample: { value: number } | null | undefined): boolean => !!sample && (find === 'above' ? sample.value > q.thresholdKm! : sample.value < q.thresholdKm!);
+  let anyAvailable = false;
   for (const [index, job] of jobs.entries()) {
     const stopped = interrupted();
     if (stopped) {
@@ -205,13 +216,91 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       if (!sample) {
         missing = true; unavailableSamples++;
       }
-      else if (!best || direction * (sample.value - best.value) > 0 || (sample.value === best.value && et < best.et))
-        best = sample;
+      else {
+        anyAvailable = true;
+        if (!best || direction * (sample.value - best.value) > 0 || (sample.value === best.value && et < best.et))
+          best = sample;
+      }
       cache.set(et, sample);
       return sample;
     };
     const before = evaluations;
     let actualStep = 0;
+    /** Golden-section refinement of one bracket a < m > b (dir 1) or a > m < b
+     * (dir -1). Returns the best epoch evaluated inside the bracket. */
+    const refine = async (a: Sample, m: Sample, b: Sample, dir: number): Promise<Sample> => {
+      let peak = m;
+      const keep = (s: Sample | null) => { if (s && dir * (s.value - peak.value) > 0) peak = s; return s; };
+      let lo = a.et, hi = b.et;
+      const ratio = (Math.sqrt(5) - 1) / 2;
+      let x = hi - ratio * (hi - lo), y = lo + ratio * (hi - lo), sx = keep(await evaluate(x)), sy = keep(await evaluate(y));
+      for (let iteration = 0; iteration < 80 && hi - lo > q.timeToleranceSeconds && sx && sy && !budget && !interrupted(); iteration++) {
+        if (dir * (sx.value - sy.value) > 0) {
+          hi = y;
+          y = x;
+          sy = sx;
+          x = hi - ratio * (hi - lo);
+          sx = keep(await evaluate(x));
+        }
+        else {
+          lo = x;
+          x = y;
+          sx = sy;
+          y = lo + ratio * (hi - lo);
+          sy = keep(await evaluate(y));
+        }
+      }
+      return peak;
+    };
+    const localCandidates: Sample[] = [];
+    type Span = { kind: 'interval' | 'touch'; start: TrajectoryIntervalBoundary; end: TrajectoryIntervalBoundary; extreme: Sample | undefined };
+    const jobSpans: Span[] = [];
+    const boundary = (kind: TrajectoryIntervalBoundary['kind'], et: number, bracketSeconds: number | null): TrajectoryIntervalBoundary => ({ kind, et, utc: etToDate(et).toISOString(), bracketSeconds });
+    /** Bisect between a verified-inside epoch and an outside or unavailable one.
+     * The result is the last verified-inside epoch; a gap is never crossed. */
+    const bisect = async (inEt: number, otherEt: number, otherGap: boolean): Promise<TrajectoryIntervalBoundary> => {
+      let lo = inEt, hi = otherEt, gap = otherGap;
+      while (Math.abs(hi - lo) > q.timeToleranceSeconds) {
+        const mid = (lo + hi) / 2;
+        if (mid === lo || mid === hi) break;
+        const sample = await evaluate(mid);
+        if (budget || interrupted()) return boundary('budget', lo, Math.abs(hi - lo));
+        if (inside(sample)) lo = mid;
+        else { hi = mid; gap = !sample; }
+      }
+      return boundary(gap ? 'data-gap' : 'crossing', lo, Math.abs(hi - lo));
+    };
+    const reconciled = (et: number) => temporal.endpointReconciliations.some(r => r.sourceEt === et);
+    /** Threshold spans of one available coverage piece. Never bridged across
+     * unavailable samples or across pieces. */
+    const spans = async (piece: Window) => {
+      const entries = [...cache.entries()].filter(([et]) => et >= piece.start && et <= piece.end).sort((a, b) => a[0] - b[0]).map(([et, sample]) => ({ et, sample }));
+      const atStart = piece.start <= window.start || reconciled(piece.start), atEnd = piece.end >= window.end || reconciled(piece.end);
+      // Exact threshold values whose neighbours are on the same side: an
+      // equality instant, explicitly not an interval and not a crossing.
+      for (let k = 1; k < entries.length - 1; k++) {
+        const previous = entries[k - 1].sample, current = entries[k].sample, next = entries[k + 1].sample;
+        if (current && previous && next && current.value === q.thresholdKm && inside(previous) === inside(next)) {
+          const at = boundary('touch', current.et, null);
+          jobSpans.push({ kind: 'touch', start: at, end: at, extreme: current });
+        }
+      }
+      for (let i = 0; i < entries.length;) {
+        if (!inside(entries[i].sample)) { i++; continue; }
+        let j = i;
+        while (j + 1 < entries.length && inside(entries[j + 1].sample)) j++;
+        const start = i > 0 ? await bisect(entries[i].et, entries[i - 1].et, !entries[i - 1].sample)
+          : entries[0].et === piece.start ? boundary(atStart ? 'window-edge' : 'data-gap', piece.start, null) : boundary('budget', entries[0].et, null);
+        const end = j < entries.length - 1 ? await bisect(entries[j].et, entries[j + 1].et, !entries[j + 1].sample)
+          : entries[j].et === piece.end ? boundary(atEnd ? 'window-edge' : 'data-gap', piece.end, null) : boundary('budget', entries[j].et, null);
+        let extreme: Sample | undefined;
+        for (const [et, sample] of cache)
+          if (sample && et >= start.et && et <= end.et && (!extreme || toward * (sample.value - extreme.value) > 0 || (sample.value === extreme.value && et < extreme.et)))
+            extreme = sample;
+        jobSpans.push({ kind: 'interval', start, end, extreme });
+        i = j + 1;
+      }
+    };
     for (const [pieceIndex, piece] of pieces.entries()) {
       const knots = [...new Set([piece.start, ...(provider.knots?.(object, piece) ?? []).filter(t => Number.isFinite(t) && t > piece.start && t < piece.end), piece.end])].sort((a, b) => a - b);
       const times = new Set<number>(knots);
@@ -250,54 +339,96 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
           break;
       }
       if (undersampled) budget = true;
+      if (find === 'above' || find === 'below') {
+        // Hidden excursions toward the threshold and each span's own extreme
+        // need the toward-extrema refined; a span can only be split by a dip,
+        // so away-extrema are refined only where the condition holds.
+        for (let k = 1; k < sampled.length - 1 && !budget && !interrupted(); k++) {
+          const a = sampled[k - 1], m = sampled[k], b = sampled[k + 1];
+          if (!a || !m || !b || (a.value === m.value && b.value === m.value))
+            continue;
+          const dir = m.value >= a.value && m.value >= b.value ? 1 : m.value <= a.value && m.value <= b.value ? -1 : 0;
+          if (dir && (dir === toward || inside(m)))
+            await refine(a, m, b, dir);
+        }
+        await spans(piece);
+        continue;
+      }
       // Refine every bracketed local candidate, rather than only the largest knot.
       for (let k = 1; k < sampled.length - 1 && !budget && !interrupted(); k++) {
         const a = sampled[k - 1], m = sampled[k], b = sampled[k + 1];
         if (!a || !m || !b || direction * (m.value - a.value) < 0 || direction * (m.value - b.value) < 0 || (a.value === m.value && b.value === m.value))
           continue;
-        let lo = a.et, hi = b.et;
-        const ratio = (Math.sqrt(5) - 1) / 2;
-        let x = hi - ratio * (hi - lo), y = lo + ratio * (hi - lo), sx = await evaluate(x), sy = await evaluate(y);
-        for (let iteration = 0; iteration < 80 && hi - lo > q.timeToleranceSeconds && sx && sy && !budget && !interrupted(); iteration++) {
-          if (direction * (sx.value - sy.value) > 0) {
-            hi = y;
-            y = x;
-            sy = sx;
-            x = hi - ratio * (hi - lo);
-            sx = await evaluate(x);
+        const peak = await refine(a, m, b, direction);
+        // A local extremum must stand out from both bracket ends by more than
+        // arithmetic noise: flat stretches are not turning points.
+        const floor = Math.max(1e-12, 64 * Number.EPSILON * Math.hypot(...peak.position));
+        if (find === 'local' && (direction * (peak.value - a.value) <= floor || direction * (peak.value - b.value) <= floor))
+          continue;
+        if (find === 'local') {
+          const previous = localCandidates.at(-1);
+          // Adjacent brackets of one plateau can converge on the same point.
+          if (previous && peak.et - previous.et <= 2 * q.timeToleranceSeconds) {
+            if (direction * (peak.value - previous.value) > 0) localCandidates[localCandidates.length - 1] = peak;
           }
-          else {
-            lo = x;
-            x = y;
-            sx = sy;
-            y = lo + ratio * (hi - lo);
-            sy = await evaluate(y);
-          }
+          else localCandidates.push(peak);
         }
       }
     }
     if (missing || budget)
       faults.push({ code: budget ? 'budget' : 'unavailable', object, activityId: activity?.id, window, message: budget ? 'Evaluation budget exhausted; no global ranking is established.' : 'Some requested state, frame or finest physical terrain samples are unavailable.' });
-    if (best) {
-      const p = best.position;
-      results.push({ id: `extremum:${index}`, object, activityId: activity?.id ?? null, activityName: activity?.name ?? null, body: q.body, frame: q.frame,
-        metric: q.metric, extremum: q.extremum, value: best.value, units: 'km', et: best.et, utc: etToDate(best.et).toISOString(),
+    const completeness = (): NonNullable<TrajectoryExtremum['completeness']> => ({ temporal: temporal.temporal, maximumGapSeconds: temporal.maximumGapSeconds, endpointReconciliations: temporal.endpointReconciliations, unavailableSamples, numerical: budget ? 'budget-limited' : 'complete' });
+    const heightConvention = q.reference.kind === 'sphere' ? 'radial' as const : 'geodetic-normal' as const;
+    const terrainOf = (sample: Sample | undefined) => q.metric === 'heightAbovePhysicalTerrain' ? { ...q.terrain!, sourceUncertaintyKm: sample?.uncertainty ?? null } : null;
+    const record = (sample: Sample, id: string, candidate?: 'local'): TrajectoryExtremum => {
+      const p = sample.position;
+      return { id, ...(candidate ? { candidate } : {}), object, activityId: activity?.id ?? null, activityName: activity?.name ?? null, body: q.body, frame: q.frame,
+        metric: q.metric, extremum: q.extremum, value: sample.value, units: 'km', et: sample.et, utc: etToDate(sample.et).toISOString(),
         location: { positionKm: [...p], latitudeDeg: Math.atan2(p[2], Math.hypot(p[0], p[1])) * 180 / Math.PI, longitudeDeg: Math.atan2(p[1], p[0]) * 180 / Math.PI, convention: 'planetocentric' },
-        datum: q.reference, heightConvention: q.reference.kind === 'sphere' ? 'radial' : 'geodetic-normal', window, source: provider.source(object, best.et), terrain: q.metric === 'heightAbovePhysicalTerrain' ? { ...q.terrain!, sourceUncertaintyKm: best.uncertainty } : null,
-        completeness: { temporal: temporal.temporal, maximumGapSeconds: temporal.maximumGapSeconds, endpointReconciliations: temporal.endpointReconciliations, unavailableSamples, numerical: budget ? 'budget-limited' : 'complete' },
+        datum: q.reference, heightConvention, window, source: provider.source(object, sample.et), terrain: terrainOf(sample),
+        completeness: completeness(),
         coverage: missing || budget ? 'partial' : 'sampled-complete', method: { guarantee: 'sampled-and-locally-refined', stepSeconds: actualStep, timeToleranceSeconds: q.timeToleranceSeconds, evaluations: evaluations - before, heightErrorBoundKm: null,
-          limits: 'Endpoints and interpolation-segment subdivisions sampled; local brackets numerically refined. Narrow unsampled extrema or gaps may be missed. Time tolerance controls bracket width, not source accuracy or global height error.' } });
+          limits: candidate
+            ? 'Every bracketed local extremum between sampled epochs, numerically refined. Window and coverage endpoints, and flat stretches without a turning point above arithmetic noise, are not local extrema. Two extrema inside one sampling step, or narrow unsampled extrema, may be missed. Time tolerance controls bracket width, not source accuracy or global height error.'
+            : 'Endpoints and interpolation-segment subdivisions sampled; local brackets numerically refined. Narrow unsampled extrema or gaps may be missed. Time tolerance controls bracket width, not source accuracy or global height error.' } };
+    };
+    if (find === 'local') {
+      const threshold = q.thresholdKm;
+      localCandidates.filter(c => threshold === undefined || direction * (c.value - threshold) > 0)
+        .forEach((c, n) => results.push(record(c, `extremum:${index}.${n}`, 'local')));
+    }
+    else if (find === 'best' && best)
+      results.push(record(best, `extremum:${index}`));
+    for (const [n, span] of jobSpans.entries()) {
+      const extreme = span.extreme;
+      intervals.push({ id: `interval:${index}.${n}`, kind: span.kind, object, activityId: activity?.id ?? null, activityName: activity?.name ?? null, body: q.body, frame: q.frame,
+        metric: q.metric, condition: find as 'above' | 'below', thresholdKm: q.thresholdKm!, units: 'km',
+        start: span.start.et, end: span.end.et, startUtc: span.start.utc, endUtc: span.end.utc, durationSeconds: span.end.et - span.start.et,
+        startBoundary: span.start, endBoundary: span.end,
+        extreme: extreme ? { kind: q.extremum, value: extreme.value, et: extreme.et, utc: etToDate(extreme.et).toISOString() } : null,
+        datum: q.reference, heightConvention, window, source: provider.source(object, extreme?.et ?? span.start.et), terrain: terrainOf(extreme),
+        coverage: [span.start.kind, span.end.kind].some(k => k === 'data-gap' || k === 'budget') ? 'partial' : 'sampled-complete', completeness: completeness(),
+        method: { guarantee: 'sampled-and-locally-refined', stepSeconds: actualStep, timeToleranceSeconds: q.timeToleranceSeconds, evaluations: evaluations - before, heightErrorBoundKm: null,
+          limits: 'Sign changes between sampled epochs are bisected to the time tolerance; reported endpoints are the last verified epochs inside the span. Bracketed local extrema are refined to find excursions or dips between samples, but two turning points within one sampling step can hide a span. Never bridged across unavailable state or terrain samples. Time tolerance controls bracket width, not source accuracy or global height error.' } });
     }
     report((index + 1) / jobs.length, index + 1);
   }
   const stopped = interrupted();
   if (stopped) {
     results.length = 0;
+    intervals.length = 0;
     faults.push({ code: stopped, message: 'Analysis cancelled or its authoritative inputs changed.' });
     return response(stopped);
   }
-  results.sort((a, b) => direction * (b.value - a.value) || a.et - b.et || a.object.localeCompare(b.object));
-  return response(results.length ? faults.length ? 'partial' : 'complete' : 'unavailable');
+  if (find === 'best') {
+    results.sort((a, b) => direction * (b.value - a.value) || a.et - b.et || a.object.localeCompare(b.object));
+    return response(results.length ? faults.length ? 'partial' : 'complete' : 'unavailable');
+  }
+  // Every local extremum and every span is an answer in its own right; an
+  // empty list is a valid result ("never above X") whenever samples existed.
+  results.sort((a, b) => a.et - b.et || a.object.localeCompare(b.object));
+  intervals.sort((a, b) => a.start - b.start || a.end - b.end || a.object.localeCompare(b.object));
+  return response(anyAvailable ? faults.length ? 'partial' : 'complete' : 'unavailable');
 }
 function arcs(trajectory: Trajectory): {
   trajectory: Trajectory;
@@ -364,4 +495,20 @@ export function trajectoryExtremumEvent(result: TrajectoryExtremum, queryId: str
   const labels = { radialHeightAboveReferenceSphere: 'Radial sphere height', heightAboveReferenceEllipsoid: 'Ellipsoid height', heightAbovePhysicalTerrain: 'Physical terrain clearance' };
   return { id: result.id, queryId, kind: 'trajectory-extremum', temporality: 'instant', et: result.et, bodies: { observer: result.object, center: result.body }, primaryRole: 'observer',
     label: `${result.object}: ${result.activityName ?? result.extremum}`, metrics: [{ key: result.metric, label: labels[result.metric], value: result.value, unit: 'km', precision: 5 }], trajectoryAnalysis: result };
+}
+/** Threshold spans become ordinary interval events, and equality touches
+ * explicit instants, for the shared timeline/list/selection model. */
+export function trajectoryIntervalEvent(span: TrajectoryHeightInterval, queryId: string): InstantEvent | IntervalEvent {
+  const verb = span.condition === 'above' ? 'above' : 'below';
+  const threshold = `${span.thresholdKm} km`;
+  const base = { id: span.id, queryId, kind: 'trajectory-extremum', bodies: { observer: span.object, center: span.body }, primaryRole: 'observer' as const, trajectoryInterval: span };
+  if (span.kind === 'touch')
+    return { ...base, temporality: 'instant', et: span.start, state: 'touch', label: `${span.object}: reaches ${threshold}`,
+      metrics: [{ key: span.metric, label: 'Height', value: span.thresholdKm, unit: 'km', precision: 5 }] };
+  return { ...base, temporality: 'interval', start: span.start, end: span.end, state: span.coverage === 'partial' ? 'partial' : verb,
+    label: `${span.object}: ${verb} ${threshold}${span.activityName ? ` · ${span.activityName}` : ''}`,
+    metrics: [
+      { key: 'duration', label: 'Duration', value: span.durationSeconds, unit: 's', precision: 3 },
+      ...(span.extreme ? [{ key: span.metric, label: span.condition === 'above' ? 'Peak' : 'Lowest', value: span.extreme.value, unit: 'km', precision: 5 }] : []),
+    ] };
 }

@@ -579,6 +579,10 @@ export interface ScriptExtremaRequest {
   body?: string;
   metric: 'elevation' | 'reference-sphere-height' | 'reference-ellipsoid-height' | 'terrain-clearance';
   extremum: 'maximum' | 'minimum';
+  /** Default `best`. `local`: every local peak/valley (optional thresholdKm filter).
+   * `above`/`below`: continuous spans past thresholdKm (with maximum/minimum). */
+  find?: 'best' | 'local' | 'above' | 'below';
+  thresholdKm?: number;
   scope: { kind: 'activities'; activityKind?: string; ids?: string[]; window?: { start: number; end: number } }
     | { kind: 'windows'; windows: { start: number; end: number }[] };
 }
@@ -590,7 +594,7 @@ export interface ScriptExtremaOptions {
 }
 export interface ScriptExtremaResult {
   status: 'complete' | 'partial' | 'unavailable' | 'clarification' | 'cancelled' | 'stale';
-  reason: 'ambiguous-metric' | 'invalid-scope' | 'missing-subject' | 'ambiguous-body' | 'unsupported-metric' | 'data-unavailable' | 'work-budget' | null;
+  reason: 'ambiguous-metric' | 'invalid-scope' | 'invalid-threshold' | 'missing-subject' | 'ambiguous-body' | 'unsupported-metric' | 'data-unavailable' | 'work-budget' | null;
   message: string;
   started: boolean;
   body: string | null;

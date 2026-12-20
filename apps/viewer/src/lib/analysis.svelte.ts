@@ -55,7 +55,7 @@ export function currentEventResultRun(id: string) {
   const run = analysis.eventResultRuns[id], item = configuredItem(id);
   return run && item?.type === 'event-query' && run.complete && run.scene === sceneId()
     && run.kernels === eventKernelRevision(run.query.kind)
-    && (analysis.eventResults[id] ?? []).every(event => !event.trajectoryAnalysis || analysisResultGuards.get(`${id}/${event.id}`)?.())
+    && (analysis.eventResults[id] ?? []).every(event => !(event.trajectoryAnalysis || event.trajectoryInterval) || analysisResultGuards.get(`${id}/${event.id}`)?.())
     && run.contextFrame === analysis.reference.frame
     && eventQuerySignature(run.query) === eventQuerySignature(resolveEventQuery(item, queryContext())) ? run : null;
 }

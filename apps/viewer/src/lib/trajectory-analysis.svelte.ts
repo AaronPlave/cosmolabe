@@ -1,5 +1,5 @@
 /** Shared semantic operation for UI, typed scripts, embedding and Ask. */
-import { InterpolatedStatesTrajectory, CompositeTrajectory, TLETrajectory, WaypointTrajectory, findTrajectoryExtrema as compute, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, bodyFixedToGeodetic, type TrajectoryExtremaQuery, type TrajectoryAnalysisOptions, type TrajectoryExtremaResponse } from '@cosmolabe/core';
+import { InterpolatedStatesTrajectory, CompositeTrajectory, TLETrajectory, WaypointTrajectory, findTrajectoryExtrema as compute, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, trajectoryIntervalEvent, bodyFixedToGeodetic, HEIGHT_FIND_MODES, heightFindMode, type HeightFindMode, type TrajectoryExtremaQuery, type TrajectoryAnalysisOptions, type TrajectoryExtremaResponse } from '@cosmolabe/core';
 import { analysis, createConfiguredEventQuery, setEventResults } from './analysis.svelte';
 import { selectEvent, syncEventResultsInScene, removeConfiguredQuery } from './event-finder.svelte';
 import { analysisResultGuards } from './trajectory-analysis-identity';
@@ -46,6 +46,17 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   result.coverage.completeIntervals=response.results.filter(r=>r.completeness?.temporal==='complete').length;
   result.coverage.unavailableSampleIntervals=response.results.filter(r=>(r.completeness?.unavailableSamples??0)>0).length;
   result.numerical={completeIntervals:response.results.filter(r=>r.completeness?.numerical==='complete').length,budgetLimitedIntervals:response.faults.filter(f=>f.code==='budget').length};
+  if ((request.find ?? 'best') !== 'best') {
+    // Every local extremum or span is an answer; there is no single winner.
+    const spans = response.intervals ?? [];
+    result.scope.completed = (request.find === 'local' ? response.results : spans).filter(r => r.coverage === 'sampled-complete').length;
+    result.status = response.status;
+    result.reason = response.faults.some(f => f.code === 'budget') ? 'work-budget' : response.faults.length ? 'data-unavailable' : null;
+    result.message = `${request.find === 'local' ? `${response.results.length} local ${request.extremum === 'maximum' ? 'peaks' : 'valleys'}` : `${spans.filter(s => s.kind === 'interval').length} spans ${request.find} ${request.thresholdKm} km and ${spans.filter(s => s.kind === 'touch').length} exact touches`} across ${result.scope.requested} requested intervals.`
+      + (response.faults.length ? ` ${response.faults.length} intervals reached data gaps or numerical limits; affected results are partial and never bridged across gaps.` : '')
+      + ' Sampled and locally refined, not certified; global height error unknown.';
+    return result;
+  }
   if (response.results.length) result.candidateId = response.results.reduce((a,b)=>(request.extremum==='maximum'?b.value>a.value:b.value<a.value)?b:a).id;
   const complete = response.status === 'complete' && !response.faults.length && response.results.length === result.scope.requested && result.scope.completed === result.scope.requested;
   if (complete) result.winnerId = response.results.reduce((a, b) => (request.extremum === 'maximum' ? b.value > a.value : b.value < a.value) ? b : a).id;
@@ -58,7 +69,7 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
 let active: AbortController | null = null;
 let sequence = 0;
 const stored = new Map<string, {
-  event: ReturnType<typeof trajectoryExtremumEvent>;
+  event: import('@cosmolabe/core').GeometryEvent;
   current: () => boolean;
 }>();
 const directItems = new Set<string>();
@@ -145,7 +156,7 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
         && (!scope.activityKind || a.kind===scope.activityKind) && (!scope.window || a.start<=scope.window.end && a.end>=scope.window.start)));
       if (!jobs.length || jobs.length>128)
         return {status:'unavailable',results:[],faults:[{code:'unavailable',message:'No matching catalog intervals, or more than 128 intervals requested. Narrow the scope.'}]};
-      response={status:'complete',results:[],faults:[]};let evaluations=0;
+      response={status:'complete',results:[],...(query.find==='above'||query.find==='below'?{intervals:[]}:{}),faults:[]};let evaluations=0;
       for (const object of query.objects)
         if (!jobs.some(a=>a.vehicle===object)) {
           response.status='partial';
@@ -162,31 +173,42 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
         options.onProgress?.(i/jobs.length,{completedIntervals:i,totalIntervals:jobs.length,evaluations});
         const before=evaluations;
         const part=await compute({...query,objects:[a.vehicle],scope:{...scope,ids:[a.id]},maxEvaluations:budget},provider,{...computeOptions,onProgress:(f,work)=>options.onProgress?.((i+f)/jobs.length,{completedIntervals:i+(work?.completedIntervals??0),totalIntervals:jobs.length,evaluations:before+(work?.evaluations??0)})});
-        response.results.push(...part.results);response.faults.push(...part.faults);
+        response.results.push(...part.results);response.intervals?.push(...part.intervals??[]);response.faults.push(...part.faults);
         if (part.status==='cancelled'||part.status==='stale') { response=part;break; }
         if (part.status!=='complete') response.status='partial';
       }
-      if (!response.results.length && response.status==='partial') response.status='unavailable';
+      if (!response.results.length && !response.intervals?.length && response.status==='partial' && (query.find??'best')==='best') response.status='unavailable';
       const direction=query.extremum==='maximum'?1:-1;
-      response.results.sort((a,b)=>direction*(b.value-a.value)||a.et-b.et||a.object.localeCompare(b.object));
+      // Highest/lowest ranks candidates; local extrema and spans read in time order.
+      if ((query.find??'best')==='best') response.results.sort((a,b)=>direction*(b.value-a.value)||a.et-b.et||a.object.localeCompare(b.object));
+      else response.results.sort((a,b)=>a.et-b.et||a.object.localeCompare(b.object));
+      response.intervals?.sort((a,b)=>a.start-b.start||a.end-b.end||a.object.localeCompare(b.object));
     } else response = await compute(query, provider, computeOptions);
     if (active !== token)
       return { status: 'cancelled', results: [], faults: [{ code: 'cancelled', message: 'Superseded by a newer analysis.' }] };
-    if (response.results.length && current()) {
+    if ((response.results.length || response.intervals?.length) && current()) {
       let queryId = eventQuery?.id;
       if (!queryId) {
-        const item = createConfiguredEventQuery(eventConfiguration(query, activities), `${query.extremum}: ${query.metric}`, 'explicit');
+        const mode = heightFindMode(query.extremum, query.find);
+        const item = createConfiguredEventQuery(eventConfiguration(query, activities), `${mode === 'above' || mode === 'below' ? `${mode} ${query.thresholdKm} km` : mode}: ${query.metric}`, 'explicit');
         item.query.trajectoryAnalysis = query;
         directItems.add(item.id);
         queryId = item.id;
       }
-      const events = response.results.map(r => {
+      const events: import('@cosmolabe/core').GeometryEvent[] = response.results.map(r => {
         r.id = `trajectory-analysis-${++sequence}`;
         const event = trajectoryExtremumEvent(r, queryId!);
         stored.set(r.id, { event, current });
         analysisResultGuards.set(`${queryId}/${r.id}`, () => current() && !!analysis.eventResults[queryId!]?.some(event => event.id === r.id) && analysis.items.some(item => item.id === queryId && item.enabled));
         return event;
       });
+      for (const span of response.intervals ?? []) {
+        span.id = `trajectory-analysis-${++sequence}`;
+        const event = trajectoryIntervalEvent(span, queryId!);
+        stored.set(span.id, { event, current });
+        analysisResultGuards.set(`${queryId}/${span.id}`, () => current() && !!analysis.eventResults[queryId!]?.some(event => event.id === span.id) && analysis.items.some(item => item.id === queryId && item.enabled));
+        events.push(event);
+      }
       if (!eventQuery) {
         setEventResults(queryId, events);
         syncEventResultsInScene();
@@ -234,6 +256,8 @@ export async function runTrajectoryEventQuery(eventQuery: import('@cosmolabe/cor
   if (!objects.length)
     return unavailable('No objects have probeable relative states in this time window. Choose a trajectory object or another window.');
   const metric = p.metric as TrajectoryExtremaQuery['metric'];
+  const mode = HEIGHT_FIND_MODES[(Object.hasOwn(HEIGHT_FIND_MODES, String(p.extremum)) ? p.extremum : 'maximum') as HeightFindMode];
+  const threshold = mode.find === 'above' || mode.find === 'below' ? p.thresholdKm : mode.find === 'local' ? p.candidateThresholdKm : undefined;
   const datum = terrain?.terrainDatum;
   let reference: TrajectoryExtremaQuery['reference'];
   if (metric === 'heightAbovePhysicalTerrain') {
@@ -257,7 +281,7 @@ export async function runTrajectoryEventQuery(eventQuery: import('@cosmolabe/cor
   const query: TrajectoryExtremaQuery = {
     objects,
     body: bodyName, frame: typeof p.frame === 'string' ? p.frame : universe.frames.bodyFixedFrameFor(bodyName),
-    metric, extremum: p.extremum as TrajectoryExtremaQuery['extremum'], reference,
+    metric, extremum: mode.extremum, ...(mode.find !== 'best' ? { find: mode.find } : {}), ...(typeof threshold === 'number' ? { thresholdKm: threshold } : {}), reference,
     scope: scope === 'window' ? { kind: 'windows', windows: [eventQuery.window] } : { kind: 'activities', ids: activities.map(a => a.id), window: eventQuery.window },
     stepSeconds: eventQuery.step ?? .1, timeToleranceSeconds: Number(p.timeToleranceSeconds ?? .005),
     sampling: p.sampling === 'fixed' ? 'fixed' : 'adaptive',
@@ -293,7 +317,8 @@ function eventConfiguration(query: TrajectoryExtremaQuery, activities: readonly 
   const windows = scope.kind === 'windows' ? scope.windows : selected.map(a => ({ start: Math.max(a.start,scope.window?.start??a.start), end: Math.min(a.end,scope.window?.end??a.end) }));
   return { kind: 'trajectory-extremum', bodies: { center: query.body, ...(query.objects.length === 1 ? { observer: query.objects[0] } : {}) },
     window: { start: Math.min(...windows.map(w => w.start)), end: Math.max(...windows.map(w => w.end)) }, step: query.stepSeconds, abcorr: 'NONE',
-    params: { metric: query.metric, extremum: query.extremum, scope: scope.kind === 'windows' ? 'window' : 'selected-activities',
+    params: { metric: query.metric, extremum: heightFindMode(query.extremum, query.find),
+      ...(query.thresholdKm !== undefined ? { [query.find === 'local' ? 'candidateThresholdKm' : 'thresholdKm']: query.thresholdKm } : {}), scope: scope.kind === 'windows' ? 'window' : 'selected-activities',
       ...(scope.kind==='activities'?{activityIds:selected.map(a=>a.id),...(scope.activityKind?{activityKind:scope.activityKind}:{})}:{}),
       timeToleranceSeconds: query.timeToleranceSeconds, sampling: query.sampling ?? 'fixed', frame: query.frame,
       ...(query.reference.kind === 'sphere' ? { radiusKm: query.reference.radiusKm } : {}), ...(query.terrain ? { terrainId: query.terrain.id, terrainRevision: query.terrain.revision } : {}) } };

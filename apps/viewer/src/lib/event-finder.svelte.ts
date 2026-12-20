@@ -638,7 +638,8 @@ function selectedActivityId(): string | null {
 // Read the selected identity before applying validity guards: a stale source
 // must clear that identity, rather than hiding it from the cleanup handler.
 function selectedNumericalResult() {
-  return ef.selectedQueryId ? analysis.eventResults[ef.selectedQueryId]?.find(event => event.id === ef.selectedId)?.trajectoryAnalysis : undefined;
+  const event = ef.selectedQueryId ? analysis.eventResults[ef.selectedQueryId]?.find(event => event.id === ef.selectedId) : undefined;
+  return event?.trajectoryAnalysis ?? event?.trajectoryInterval;
 }
 
 // An activity whose record went (its source was replaced or removed) is no
@@ -1356,8 +1357,10 @@ export function cancelSearch() {
  * exist yet.
  */
 export function selectEvent(event: GeometryEvent, anchor: 'start' | 'end' | 'middle' | number = 'start', options: { frame?: boolean } = {}) {
-  if (event.trajectoryAnalysis && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return false;
-  if (event.trajectoryAnalysis) setPlaying(false);
+  // Height extrema and height spans share the same stale-source guards.
+  const measured = event.trajectoryAnalysis ?? event.trajectoryInterval;
+  if (measured && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return false;
+  if (measured) setPlaying(false);
   // Overview marks and shared inspectors use the same operations as scripts.
   // Stale activity projections never seek a fallback epoch.
   if (event.kind === 'mission-activity') {
@@ -1379,7 +1382,7 @@ export function selectEvent(event: GeometryEvent, anchor: 'start' | 'end' | 'mid
     selectBody,
     highlightBodies,
   });
-  const framed = event.trajectoryAnalysis && options.frame !== false ? frameBody(event.trajectoryAnalysis.object) : true;
+  const framed = measured && options.frame !== false ? frameBody(measured.object) : true;
   syncEventResultsInScene();
   syncOccultationGeometryAtTime();
   return framed;
@@ -1387,7 +1390,7 @@ export function selectEvent(event: GeometryEvent, anchor: 'start' | 'end' | 'mid
 
 /** Shared inspection path; never seeks or moves the camera. */
 export function selectEventForInspection(event: GeometryEvent) {
-  if (event.trajectoryAnalysis && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return;
+  if ((event.trajectoryAnalysis ?? event.trajectoryInterval) && !analysisResultGuards.get(`${event.queryId}/${event.id}`)?.()) return;
   setSelection(event);
   highlightBodies(event.kind === 'mission-activity' && !event.bodies.target ? [] : focusForEvent(event).bodies);
   syncEventResultsInScene();

@@ -63,6 +63,7 @@ export function validateEventLinkState(value: unknown): EventLinkState {
       // metadata, runtime callbacks or serialized numerical results.
       trajectoryAnalysis = {
         objects:[...raw.objects],body:raw.body,frame:raw.frame,metric:raw.metric,extremum:raw.extremum,
+        ...(raw.find ? {find:raw.find} : {}),...(raw.thresholdKm !== undefined ? {thresholdKm:raw.thresholdKm} : {}),
         reference:raw.reference.kind === 'sphere' ? {kind:'sphere',radiusKm:raw.reference.radiusKm} : {kind:'ellipsoid',radiiKm:[...raw.reference.radiiKm]},
         scope:raw.scope.kind === 'windows' ? {kind:'windows',windows:raw.scope.windows.map(w => ({start:w.start,end:w.end}))} : {
           kind:'activities',...(raw.scope.ids ? {ids:[...raw.scope.ids]} : {}),...(raw.scope.activityKind ? {activityKind:raw.scope.activityKind} : {}),...(raw.scope.window ? {window:{start:raw.scope.window.start,end:raw.scope.window.end}} : {}),

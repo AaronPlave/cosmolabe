@@ -63,7 +63,8 @@
 
   let availableActivities = $derived(vs.activities.filter(a => a.enabled !== false && a.body === form?.bodies.center && (!form?.bodies.observer || a.vehicle === form.bodies.observer) && (!form?.params.activityKind || form.params.activityKind === 'all' || a.kind === form.params.activityKind) && a.start <= (form?.endEt ?? Infinity) && a.end >= (form?.startEt ?? -Infinity)));
   const visibleParam = (param: EventParamSpec) => !param.when || param.when.values.includes(form?.params[param.when.key] ?? '');
-  let incomplete = $derived(ef.events.some(event => event.trajectoryAnalysis?.coverage === 'partial'));
+  let incomplete = $derived(ef.events.some(event => (event.trajectoryAnalysis ?? event.trajectoryInterval)?.coverage === 'partial'));
+  let spanResults = $derived(ef.events.some(event => !!event.trajectoryInterval));
   let kind = $derived(currentKind());
   let form = $derived(ef.form);
   /** Display order is a view concern: the search's own order is chronological. */
@@ -694,7 +695,7 @@
               class:on={ef.sort === 'metric'}
               aria-pressed={ef.sort === 'metric'}
               onclick={() => setSort('metric')}
-              title={ef.events[0]?.trajectoryAnalysis?.extremum === 'maximum' ? 'Highest first' : 'Lowest first'}
+              title={(ef.events[0]?.trajectoryAnalysis?.extremum ?? ef.events[0]?.trajectoryInterval?.extreme?.kind) === 'maximum' ? 'Highest first' : 'Lowest first'}
             >{metricSortLabel}</button>
           </div>
         {/if}
@@ -773,10 +774,15 @@
         {/each}
       </div>
       {#if kind.engine === 'trajectory-analysis'}
-        {#if incomplete}<p class="height-caution ui-helper mt-2" role="status">Numerically or temporally limited search — {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'lowest' : 'highest'} measured candidate, not a confirmed {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'minimum' : 'maximum'}.</p>{/if}
+        {#if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Some spans end at missing data or a numerical limit. They are partial: the condition was last verified there, and no span is bridged across a gap.</p>
+        {:else if incomplete}<p class="height-caution ui-helper mt-2" role="status">Numerically or temporally limited search — {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'lowest' : 'highest'} measured candidate, not a confirmed {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'minimum' : 'maximum'}.</p>{/if}
         <details class="ui-helper mt-1 event-coverage-details">
           <summary class="cursor-pointer">Coverage details</summary>
+          {#if spanResults}
+          <p class="mt-1">{ef.events.filter(e => e.trajectoryInterval?.kind === 'interval').length} spans and {ef.events.filter(e => e.trajectoryInterval?.kind === 'touch').length} exact touches; {ef.events.filter(e => e.trajectoryInterval?.coverage === 'partial').length} partial. Endpoints are the last verified epochs; crossings are bisected to the refinement tolerance. Source accuracy and global height error remain uncertified.</p>
+          {:else}
           <p class="mt-1">{ef.events.length} intervals produced candidates; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.temporal==='complete').length} have complete temporal coverage at source epoch encoding precision; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.numerical==='budget-limited').length} reached local numerical limits. Source accuracy and global height error remain uncertified.</p>
+          {/if}
           <p class="mt-1">{ef.hint ?? 'One sampled and locally refined candidate per object and matching interval; not certified global extrema.'}</p>
           {#each shownEvents.filter(event => event.trajectoryAnalysis?.coverage === 'partial') as event}
             {@const result = event.trajectoryAnalysis!}

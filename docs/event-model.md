@@ -392,15 +392,17 @@ nothing off-thread that the main thread would have found.
 
 ## The kinds that ship
 
-Three kinds ship. Closest approach and distance/range use `gfdist` with
+Four kinds ship. Closest approach and distance/range use `gfdist` with
 `observer`/`target`; eclipse/occultation uses `gfoclt` with
-`observer`/`front`/`back`:
+`observer`/`front`/`back`; altitude / terrain clearance uses the shared
+trajectory-analysis service (catalog states, SPICE and physical terrain), not GF:
 
 | Kind | Yields | Params |
 | --- | --- | --- |
 | `closest-approach` | Instants — GF's own `LOCMIN`/`ABSMIN` distance extrema, refined by CSPICE rather than sampled in the UI — with altitude and range. | `scope` (every local minimum, or the deepest), `maxRangeKm` (optional filter). |
 | `distance-range` | Intervals for `<`/`>`, instants for `=`. | `relation`, `distanceKm`. |
 | `occultation` | Classified partial, full, and annular intervals from `GFOCLT`; using the Sun as `back` gives eclipse/shadow windows. | `state` (all classified states, or one state). |
+| `trajectory-extremum` | Instants for highest/lowest and every local peak/valley; intervals for above/below a height, with exact touches as instants. Sampled and locally refined, not certified. | `metric` (radial sphere, ellipsoid or physical terrain clearance), `extremum` (Highest, Lowest, All local peaks, All local valleys, Above…, Below…), `thresholdKm` (above/below), `candidateThresholdKm` (optional peak/valley filter), scope. |
 
 A closest approach carries its altitude above the target's surface, when SPICE
 knows the target's shape, ahead of the centre-to-centre range; the max-range
@@ -409,6 +411,18 @@ threshold, its duration, and the extreme range *inside* it — the endpoints sit
 on the threshold by construction, so the interesting number is how close it got
 (or how far it went), found with one nested extremum search. All three distance
 metrics need the provider's `range`; without it the events still list.
+
+Altitude events mirror those two semantics with height instead of range. *All
+local peaks above 200 m* is every local maximum higher than 200 m, one instant
+each; *Above 200 m* is every continuous span with height strictly greater than
+200 m, carrying its duration and its own peak. A span's endpoints are the last
+epochs at which the condition was verified (each boundary says whether it is a
+bisected crossing, the search-window edge, a data gap or a numerical limit), so
+a span never includes unverified time and is never bridged across missing state
+or terrain: a gap splits it and marks both pieces partial. Reaching the
+threshold exactly without crossing it is an instant, not a zero-length span.
+Typed callers set `find` (`best`, `local`, `above`, `below`) and `thresholdKm`
+on `TrajectoryExtremaQuery`; spans come back in the response's `intervals`.
 
 FOV access, phase angle, and latitude/longitude crossings are further rows in
 that table, not further subsystems.
