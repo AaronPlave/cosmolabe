@@ -100,7 +100,7 @@ Things to try:
 | Clock gate | `TimeController` (`packages/three`): `requestedEt` vs `et`. A refused request is remembered (the latest replaces any earlier one) and told to `onRequest` listeners, but `et` does not move and `onTimeChange` does not fire, so nothing is drawn from an incomplete pool. |
 | Viewer hook | `loader.ts`: a catalog with `kernelStreaming` builds an empty SPICE instance, streams the first view's kernels before the scene is built (the catalog loader probes SPICE at `defaultTime`), then attaches the driver to the clock. A named viewpoint whose epoch is not ready requests that epoch and applies when the clock arrives there; any other navigation in the meantime supersedes it. |
 | Overview line | `scripts/build-cassini-overview.ts` samples CASSINI from CSPICE with the manifest's SPKs (same planner, a window at a time), adaptively, so Hermite interpolation is within 200 km (cruise, Sun-relative) or 20 km (tour, Saturn-relative) of CSPICE, and writes `test-catalogs/data/cassini-overview/*.xyzv` (2,455 + 14,494 samples, 1.4 MB). Cassini's `trajectoryOverview` draws them (`TrajectoryOverviewPath`): never pickable and never a body; hidden over the span the live trail and lead draw; faded within `fadeNear` km of the camera; and, per segment, faded out as the camera closes within `showBeyond` km of the segment's center (4 million km for the tour). Display only. |
-| Analysis | `streamed-analysis.ts` and `streamed-profiles.ts`: Event Finder and profiles plan their own working sets from the manifest and run in a separate worker, chunked by a byte budget, so results never depend on what playback holds. Each working set holds the position kernels that reach its padded window plus the attitude kernels the search's frame closure needs there (#361, `frame-dependencies.ts`); the budget counts both. A chunked search pads each chunk, clips at the seams and merges; lookups after it reuse the chunk's scope. |
+| Analysis | `streamed-analysis.ts` and `streamed-profiles.ts`: Event Finder and profiles plan their own working sets from the manifest and run in a separate worker, chunked by a byte budget, so results never depend on what playback holds. Each working set holds the position kernels that reach its padded window plus the attitude kernels the search's frame closure needs there (#361, `frame-dependencies.ts`); the budget counts both, and is a limit: a working set that does not fit even split into hour-long chunks is refused (`AnalysisBudgetError`) before anything is fetched, for searches, lookups and profiles. Profile chunks are sized for every vector a view queues, the illuminator's included. A chunked search pads each chunk, clips at the seams and merges; lookups after it reuse the chunk's scope. |
 | Mission activities | The catalog's `activities` (phases, flybys): the existing activity lane and inspector. Flyby times come from the reconstructed SPKs (`scripts/cassini-flyby-times.mts`); phase bounds are rounded from public mission summaries, and say so in their provenance. |
 | Dev proxy | `naifProxyPlugin` in `apps/viewer/vite.config.ts`. |
 
@@ -568,20 +568,31 @@ Searches requiring other unsupported frame dependencies (occultations, non-inert
 A search whose SPK chain passes through a CK frame needs that frame's attitude.
 To choose it without fetching anything, the manifest can record, per kernel:
 
-- `spk`: each `(body, center, frame)` chain with its merged ET `windows`;
+- `spk`: each `(body, center, frame)` chain with its merged ET `windows`. This is
+  a set, not an order: descriptors of one chain are merged, so it does not say
+  which of two overlapping segments in the file SPICE prefers, and the closure
+  assumes either may be used.
 - `ck`: each structure `id` with its INTERVAL-level ET `windows` and the
   `references` (base frames) of its segments.
 
 Text kernels are baseline and always resident, so their frame and clock
-definitions are read when they are furnished. Both fields are optional and
-validated when present. A manifest without them still loads: the closure treats
-an SPK with no recorded frames as possibly needing any attitude, and a CK with
-no recorded base frames as possibly relative to anything, so it includes every
-C-kernel covering the window and records why. The answer stays right; only the
-working set is larger. `scripts/build-kernel-manifest.mjs`,
-`scripts/build-cassini-mission-manifest.mjs` and the preparer write both fields.
-The published Cassini manifests predate them, so a Cassini distance search over
-90 days now plans about 190 MB instead of 60 MB until they are rebuilt.
+definitions, and the kind each file's id word shows, are read when they are
+furnished. Both fields are optional and validated when present. A manifest
+without them still loads, and any fact it lacks selects every attitude, binary
+PCK and text kernel that can reach the window (`everything` in the closure,
+with the reason in `incomplete`). The answer stays right; only the working set
+is larger, and the budget may then refuse a long window.
+
+`scripts/build-kernel-manifest.mjs`, `scripts/build-cassini-mission-manifest.mjs`
+and the preparer write both fields. The builders identify a legacy `NAIF/DAF`
+file through CSPICE; the Cassini builder records chains for the `de440s.bsp`
+stand-in too, since an SPK without them makes every search select everything.
+The preparer's cache carries a facts version (`PIECE_FACTS_VERSION`): an entry
+written under another version is prepared again, and a whole file's facts are
+always the input manifest's as it is now. The committed Cassini manifests
+(`apps/viewer/test-catalogs/cassini-mission*.kernels.json`) predate these
+fields and have to be rebuilt from the NAIF archive; until then a Cassini
+distance search over 90 days plans about 190 MB instead of 60 MB.
 
 To exercise the review cases, start the viewer using the commands above, with
 `-- --force` on the Vite command when switching revisions. If Node is behind an

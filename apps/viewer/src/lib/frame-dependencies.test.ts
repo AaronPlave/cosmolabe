@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  describeUnavailable,
   frameClosure,
+  mergeDependencies,
   textKernelFrames,
   type DependencyEnvironment,
   type DependencyKernel,
@@ -159,8 +159,8 @@ describe('frameClosure', () => {
     const c = frameClosure(k, { bodies: [-226000, 399] }, MISSION, env);
     expect(names(k, c.kernels)).toEqual(['ROS_V38.TF', 'ROS_160929_STEP.TSC', 'ROS_ATT.BC']);
     expect(c.frames.map((f) => f.name)).toEqual(['ROS_SPACECRAFT']);
-    expect(c.unavailable).toEqual([]);
     expect(c.incomplete).toEqual([]);
+    expect(c.everything).toBe(false);
   });
 
   it('leaves out other structures, other clocks, and attitude outside the window', () => {
@@ -193,8 +193,8 @@ describe('frameClosure', () => {
     expect(names(k, c.kernels)).toContain('ROS_ATT.BC');
   });
 
-  it('only follows segments SPICE would select', () => {
-    // A later, higher-priority inertial segment masks the CK-frame one.
+  it('passes over a segment only where a later kernel certainly overrides it', () => {
+    // A later file's inertial segment masks the CK-frame one.
     const k = scene([{ name: 'OVERRIDE.BSP', kind: 'SPK', coverage: [MISSION], spk: [all(1, -226000, -226)] }]);
     expect(frameClosure(k, { bodies: [-226000] }, MISSION, env).kernels).toEqual([]);
     // Masked only for part of the window: needed for the rest.
@@ -204,9 +204,55 @@ describe('frameClosure', () => {
     expect(c.frames[0]!.spans).toEqual([{ start: 2000 * DAY, end: 4000 * DAY }]);
   });
 
+  describe('within one file', () => {
+    // One SPK for -226001 with an inertial segment and one in ROS_SPACECRAFT,
+    // in either order, with or without the descriptor order recorded.
+    const file = (order: 'inertial-first' | 'ck-first', spkOrdered: boolean): DependencyKernel => {
+      const inertial = all(1, -226001, -226);
+      const inCk = all(-226000, -226001, -226);
+      return { name: 'MIXED.BSP', kind: 'SPK', coverage: [MISSION], spkOrdered, spk: order === 'inertial-first' ? [inertial, inCk] : [inCk, inertial] };
+    };
+    const ckNeeded = (kernel: DependencyKernel) => {
+      const k = scene([kernel]);
+      return names(k, frameClosure(k, { bodies: [-226001] }, MISSION, env).kernels).includes('ROS_ATT.BC');
+    };
+
+    it('a later descriptor wins when the order is recorded', () => {
+      expect(ckNeeded(file('inertial-first', true))).toBe(true);
+      expect(ckNeeded(file('ck-first', true))).toBe(false);
+    });
+
+    it('a set of chains masks nothing: either segment may be the one SPICE uses', () => {
+      expect(ckNeeded(file('inertial-first', false))).toBe(true);
+      expect(ckNeeded(file('ck-first', false))).toBe(true);
+    });
+  });
+
   it('adds binary PCKs for built-in body-fixed frames', () => {
     const k = scene([{ name: 'earth.bpc', kind: 'BPCK', coverage: [MISSION] }]);
     expect(names(k, frameClosure(k, { bodies: [399], frames: ['IAU_EARTH'] }, MISSION, env).kernels)).toEqual(['earth.bpc']);
+  });
+
+  it('follows every frame a switch frame lists, since any of them may be the one that answers', () => {
+    const k = scene([
+      { name: 'SWITCH.TF', kind: 'TEXT', coverage: null, frames: frames(`KPL/FK\n\\begindata\nFRAME_ROS_SW = -226990\nFRAME_-226990_NAME = 'ROS_SW'\nFRAME_-226990_CLASS = 6\nFRAME_-226990_CLASS_ID = -226990\nFRAME_-226990_CENTER = -226\nFRAME_-226990_ALIGNED_WITH = ( 'ROS_SA+Y', 'ROS_SPACECRAFT', 'J2000' )\n\\begintext\n`) },
+      { name: 'SW.BSP', kind: 'SPK', coverage: [MISSION], spk: [all(-226990, -226002, -226)] },
+    ]);
+    const c = frameClosure(k, { bodies: [-226002] }, MISSION, env);
+    expect(c.frames.map((f) => f.name)).toEqual(expect.arrayContaining(['ROS_SW', 'ROS_SA+Y', 'ROS_SPACECRAFT']));
+    expect(names(k, c.kernels)).toEqual(expect.arrayContaining(['SWITCH.TF', 'ROS_ATT.BC', 'ROS_SAPY.BC']));
+  });
+
+  it('reaches as far as the light time a corrected search reads across', () => {
+    // Attitude a little past the padded window: only the light time reaches it.
+    const after = { start: MISSION.end + 1.5 * DAY, end: MISSION.end + 2 * DAY };
+    const long = { start: 0, end: MISSION.end + 3 * DAY };
+    const k = scene([
+      { name: 'STRUCT_LONG.BSP', kind: 'SPK', coverage: [long], spk: [all(-226000, -226000, -226, long)] },
+      { name: 'AFTER.BC', kind: 'CK', coverage: [after], ck: [{ id: -226000, references: [1], coverage: [after] }] },
+    ]);
+    expect(names(k, frameClosure(k, { bodies: [-226000] }, MISSION, env).kernels)).not.toContain('AFTER.BC');
+    expect(names(k, frameClosure(k, { bodies: [-226000], lightTime: DAY }, MISSION, env).kernels)).toContain('AFTER.BC');
   });
 
   it('uses the latest definition when a later kernel replaces one', () => {
@@ -232,51 +278,68 @@ describe('frameClosure', () => {
     const recorded = (i: number) => { const f = k[i]!.ck; return Array.isArray(f) ? f[0]!.coverage : null; };
     const c = frameClosure(k, { bodies: [-226000] }, MISSION, { ...env, ckCoverage: (i) => (i === ck ? [] : recorded(i)) });
     expect(names(k, c.kernels)).not.toContain('ROS_ATT.BC');
-    expect(c.unavailable[0]).toMatchObject({ reason: 'no-orientation', name: 'ROS_SPACECRAFT' });
   });
 
-  it('reports an attitude gap where a selected segment needs the frame', () => {
+  it('selects, and claims nothing, where attitude or a definition is missing: the search itself decides', () => {
     const k = scene();
     k[6] = { ...k[6]!, ck: [{ id: -226000, references: [1], coverage: [{ start: 0, end: 1000 * DAY }, { start: 3000 * DAY, end: 4000 * DAY }] }] };
     const c = frameClosure(k, { bodies: [-226000, 399] }, MISSION, env);
-    expect(c.unavailable).toEqual([{ frame: -226000, name: 'ROS_SPACECRAFT', reason: 'no-orientation', gaps: [{ start: 1000 * DAY, end: 3000 * DAY }] }]);
-    expect(describeUnavailable(c.unavailable[0]!, (et) => `${et / DAY}d`)).toBe(
-      'This search needs the orientation of ROS_SPACECRAFT, which the loaded attitude data does not cover from 1000d to 3000d. Choose a window inside the attitude coverage.');
+    expect(names(k, c.kernels)).toEqual(['ROS_V38.TF', 'ROS_160929_STEP.TSC', 'ROS_ATT.BC']);
+    expect(Object.keys(c)).not.toContain('unavailable');
+    const odd = scene([{ name: 'ODD.BSP', kind: 'SPK', coverage: [MISSION], spk: [all(-999000, -999, 399)] }]);
+    expect(frameClosure(odd, { bodies: [-999] }, MISSION, env)).toMatchObject({ kernels: [], everything: false });
   });
 
-  it('reports a frame no kernel defines, and not one CSPICE builds in', () => {
-    const k = scene([{ name: 'ODD.BSP', kind: 'SPK', coverage: [MISSION], spk: [all(-999000, -999, 399), all(10013, -998, 399)] }]);
-    const c = frameClosure(k, { bodies: [-999, -998] }, MISSION, env);
-    expect(c.unavailable.map((u) => [u.frame, u.reason])).toEqual([[-999000, 'undefined-frame']]);
-  });
+  describe('unknown facts select everything that can reach the window', () => {
+    const every = ['naif0012.tls', 'ROS_V38.TF', 'ROS_160929_STEP.TSC', 'LANDER.TSC', 'ROS_ATT.BC', 'ROS_SAPY.BC'];
 
-  describe('unknown facts are never read as "nothing needed"', () => {
-    it('an SPK with no recorded segment frames includes every CK covering the window', () => {
+    it('an SPK with no recorded segment frames', () => {
       const k = scene([{ name: 'OLD.BSP', kind: 'SPK', coverage: [MISSION], spk: 'unknown' }]);
       const c = frameClosure(k, { bodies: [399] }, MISSION, env);
-      expect(names(k, c.kernels)).toEqual(expect.arrayContaining(['ROS_ATT.BC', 'ROS_SAPY.BC']));
-      expect(names(k, c.kernels)).not.toContain('LATE_ATT.BC');
-      expect(c.incomplete.length).toBeGreaterThan(0);
+      expect(names(k, c.kernels)).toEqual(every);
+      expect(c.everything).toBe(true);
+      expect(c.incomplete.join()).toMatch(/OLD\.BSP/);
     });
 
-    it('a CK with unrecorded base frames includes every CK covering the window and reports no gap', () => {
+    it('a binary kernel of unknown type, even for an inertial search', () => {
+      const k = scene([{ name: 'LEGACY.DAF', kind: 'UNKNOWN', coverage: null }]);
+      const c = frameClosure(k, { bodies: [-226, 399] }, MISSION, env);
+      expect(names(k, c.kernels)).toEqual([...every, 'LEGACY.DAF']);
+      expect(c.everything).toBe(true);
+    });
+
+    it('a CK with unrecorded base frames: its base could be another CK frame, with its own clock', () => {
       const k = scene();
-      k[6] = { ...k[6]!, ck: [{ id: -226000, references: 'unknown', coverage: [{ start: 0, end: DAY }] }] };
+      k[6] = { ...k[6]!, ck: [{ id: -226000, references: 'unknown', coverage: [MISSION] }] };
       const c = frameClosure(k, { bodies: [-226000] }, MISSION, env);
-      expect(names(k, c.kernels)).toEqual(expect.arrayContaining(['ROS_ATT.BC', 'ROS_SAPY.BC']));
-      expect(c.unavailable).toEqual([]);
-      expect(c.incomplete.length).toBeGreaterThan(0);
+      expect(names(k, c.kernels)).toEqual(every);
+      expect(c.everything).toBe(true);
     });
 
-    it('a CK with unknown structures is offered to every CK frame', () => {
+    it('a CK with unknown structures, once any CK frame is followed', () => {
       const k = scene([{ name: 'MYSTERY.BC', kind: 'CK', coverage: null, ck: 'unknown' }]);
-      expect(names(k, frameClosure(k, { bodies: [-226000] }, MISSION, env).kernels)).toContain('MYSTERY.BC');
+      expect(names(k, frameClosure(k, { bodies: [-226000] }, MISSION, env).kernels)).toEqual([...every, 'MYSTERY.BC']);
+      expect(frameClosure(k, { bodies: [-226, 399] }, MISSION, env).kernels).toEqual([]);
     });
 
-    it('an unreadable text kernel is included wherever a definition is looked up', () => {
+    it('an unreadable text kernel, once any frame is looked up: it may redefine the frame, its structure or its clock', () => {
       const k = scene([{ name: 'BROKEN.TF', kind: 'TEXT', coverage: null, frames: 'unknown' }]);
-      expect(names(k, frameClosure(k, { bodies: [-226000] }, MISSION, env).kernels)).toContain('BROKEN.TF');
+      expect(names(k, frameClosure(k, { bodies: [-226000] }, MISSION, env).kernels)).toEqual([...every, 'BROKEN.TF']);
+      expect(names(k, frameClosure(k, { bodies: [399], frames: ['IAU_EARTH'] }, MISSION, env).kernels)).toContain('ROS_ATT.BC');
       expect(frameClosure(k, { bodies: [399] }, MISSION, env).kernels).toEqual([]);
     });
+
+    it('never attitude that cannot reach the window', () => {
+      const k = scene([{ name: 'OLD.BSP', kind: 'SPK', coverage: [MISSION], spk: 'unknown' }]);
+      expect(names(k, frameClosure(k, { bodies: [399] }, MISSION, env).kernels)).not.toContain('LATE_ATT.BC');
+    });
+  });
+});
+
+describe('mergeDependencies', () => {
+  it('unites bodies and frames and keeps the longest light time', () => {
+    expect(mergeDependencies([{ bodies: [1, 2], frames: ['A'] }, null, { bodies: [2, 3], frames: ['B'], lightTime: 9 }]))
+      .toEqual({ bodies: [1, 2, 3], frames: ['A', 'B'], lightTime: 9 });
+    expect(mergeDependencies([null, null])).toBe(false);
   });
 });

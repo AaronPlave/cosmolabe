@@ -142,7 +142,17 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
       entries.push({ order, name, url: served, kind: kernelKind(new Uint8Array(0), name), residency: 'unindexed' });
       continue;
     }
-    const kind = kernelKind(read.bytes, name);
+    let kind = kernelKind(read.bytes, name);
+    if (/^NAIF\/DAF/.test(Buffer.from(read.bytes.subarray(0, 8)).toString('latin1'))) {
+      // A legacy DAF's id word does not say SPK, CK or binary PCK, and its
+      // extension is only a convention: take CSPICE's own identification.
+      spice.furnsh(name, read.bytes);
+      try {
+        kind = { SPK: 'SPK', CK: 'CK', PCK: 'BPCK' }[spice.kernelType(name)] ?? 'unknown';
+      } finally {
+        spice.unload(name);
+      }
+    }
     entries.push({
       order, name, url: served, kind,
       bytes: read.bytes.byteLength, transferBytes: read.transferBytes, sha256: sha256(read.bytes),
@@ -178,6 +188,9 @@ export async function buildManifest(catalogPath, { baseline = [], measure = fals
         c.windows.push([s.start, s.end]);
       }
       e.segments = segs.length;
+      // A set of chains, not an order: descriptors of one chain are merged, so
+      // which of two overlapping segments in this file wins is not recorded,
+      // and the viewer's closure assumes either may (#361).
       e.spk = [...chains.values()]
         .map((c) => ({ body: c.body, center: c.center, frame: c.frame, types: [...c.types].sort((a, b) => a - b), windows: mergeWindows(c.windows) }))
         .sort((a, b) => a.body - b.body || a.center - b.center || a.frame - b.frame);

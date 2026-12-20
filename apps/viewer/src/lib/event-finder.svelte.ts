@@ -52,9 +52,9 @@ import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
 import { withCallProgress } from './event-search-progress';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse, searchScopeForWindow } from './loader';
-import { describeUnavailable, type SearchDependencies } from './frame-dependencies';
+import type { SearchDependencies } from './frame-dependencies';
 import { searchDependenciesOf } from './search-kernels';
-import { chunkedProvider } from './streamed-analysis';
+import { AnalysisBudgetError, chunkedProvider } from './streamed-analysis';
 import {
   activeEventAtTime,
   buildQuery,
@@ -782,43 +782,48 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
 }
 
 /**
- * What the configured search will read, for deciding its kernels (#361): the
- * bodies of the resolved query's vectors, as NAIF ids, and the frames it reads.
- * Null when the kind declares no geometry or the query cannot be resolved yet,
- * which leaves the working set position-only.
+ * What the configured search will read over `window`, for deciding its kernels
+ * (#361): the bodies of the resolved query's vectors, as NAIF ids, the frames
+ * it reads, and the light time its corrections reach across. Null when the
+ * kind declares no geometry or the query cannot be resolved yet, which leaves
+ * the working set position-only.
+ *
+ * This only selects kernels. Whether they answer is the search's own CSPICE
+ * evaluation in the worker, which holds everything the selection could need.
  */
-function searchDependencies(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>): SearchDependencies | null {
+function searchDependencies(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>, window: EtInterval): SearchDependencies | null {
   const spice = getSpice();
   if (!spice) return null;
   try {
     const query = resolveEventQuery(item, analysisContext());
     const kind = registry.get(query.kind);
     const geometry = kind ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query) : null;
-    return geometry ? searchDependenciesOf(geometry, spice) : null;
+    if (!geometry) return null;
+    const deps = searchDependenciesOf(geometry, spice, window);
+    const closure = getStreamedAnalysis()?.plan.closure(window, deps) ?? searchScopeForWindow(window, deps).closure;
+    if (closure?.incomplete.length) console.info('[Cosmolabe] Event search kernels chosen conservatively:', closure.incomplete.join('; '));
+    return deps;
   } catch {
     return null;
   }
 }
 
 /**
- * What the search's frame closure proves unavailable over its window (#361),
- * as a fault, or null. Computed against the kernels the search can use: the
- * scene's for an eager scene, the full manifest for a streamed one.
+ * A streamed search whose working sets cannot be split to fit the analysis
+ * memory limit, as a fault before anything is loaded; null when it fits or
+ * the scene is not streamed. The search plans its chunks again with its own
+ * step and refuses the same way if that pad changes the answer.
  */
-function dependencyFault(window: EtInterval, deps: SearchDependencies | null): EventSearchFault | null {
-  if (!deps) return null;
+function budgetFault(window: EtInterval, deps: SearchDependencies | null): EventSearchFault | null {
   const streamed = getStreamedAnalysis();
-  const closure = streamed ? streamed.plan.closure(window, deps) : searchScopeForWindow(window, deps).closure;
-  if (!closure) return null;
-  if (closure.incomplete.length) console.info('[Cosmolabe] Event search kernels chosen conservatively:', closure.incomplete.join('; '));
-  const first = closure.unavailable[0];
-  if (!first) return null;
-  return {
-    code: 'unavailable',
-    message: describeUnavailable(first, etToUtcString),
-    window: first.gaps[0] ? { start: first.gaps[0].start, end: first.gaps[0].end } : undefined,
-    cause: { unavailable: closure.unavailable, frames: closure.frames, incomplete: closure.incomplete },
-  };
+  if (!streamed) return null;
+  try {
+    streamed.plan.chunks(window, deps ?? false, undefined, streamed.plan.pad);
+    return null;
+  } catch (err) {
+    if (!(err instanceof AnalysisBudgetError)) throw err;
+    return { code: 'unavailable', message: err.message, window: { start: err.window.start, end: err.window.end }, cause: err };
+  }
 }
 
 function assessFor(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery, edgeMargin?: number): CoverageAssessment | null {
@@ -1290,14 +1295,14 @@ export async function runSearch() {
 
   const item = syncConfiguredQuery(true);
   if (!item || !item.enabled) return;
-  const deps = numerical ? null : searchDependencies(item);
-  const missing = numerical ? null : dependencyFault({ start: ef.form.startEt, end: ef.form.endEt }, deps);
-  if (missing) {
+  const searchWindow = { start: ef.form.startEt, end: ef.form.endEt };
+  const deps = numerical ? null : searchDependencies(item, searchWindow);
+  const tooLarge = numerical ? null : budgetFault(searchWindow, deps);
+  if (tooLarge) {
     ef.events = [];
     ef.searched = false;
-    ef.fault = missing;
-    recordViewerLog('error', 'Event search', faultMessage(missing), { showStatus: false });
-    console.warn('[Cosmolabe] Event search dependency unavailable:', missing.cause);
+    ef.fault = tooLarge;
+    recordViewerLog('error', 'Event search', faultMessage(tooLarge), { showStatus: false });
     recordEventSearchOutcome(item.id, ++inFlight, 'failed');
     setEventResults(item.id, [], false);
     dropSelectionIn(item.id);
@@ -1310,7 +1315,7 @@ export async function runSearch() {
   // frees the worker for the one they do want.
   active?.cancel();
 
-  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt }, deps);
+  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, searchWindow, deps);
   active = running;
   const search = new EventSearch({
     registry,
@@ -1363,8 +1368,10 @@ export async function runSearch() {
     } else {
       ef.events = [];
       setEventResults(item.id, [], false);
-      ef.fault = result.fault;
-      recordViewerLog('error', 'Event search', faultMessage(result.fault), { showStatus: false });
+      // The memory limit's refusal is not SPICE's: say it as it is.
+      const refused = result.fault.code === 'provider-error' && result.fault.cause instanceof AnalysisBudgetError;
+      ef.fault = refused ? { ...result.fault, code: 'unavailable' } : result.fault;
+      recordViewerLog('error', 'Event search', faultMessage(ef.fault), { showStatus: false });
       ef.hint = null;
     }
     ef.searched = result.ok;

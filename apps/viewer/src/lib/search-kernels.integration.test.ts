@@ -7,26 +7,41 @@
  * same shape from the committed Cassini fixtures: the CK frame BESSEL_CASSINI_CK
  * (-82000) with its FK and SCLK, and kernels written here by CSPICE --
  *
- *   - an SPK for a structure point -82999 relative to Cassini (-82) in that
- *     frame, as ROS_STRUCT_V8 places -226000. The offset is 20 000 km, far
+ *   - cassini-struct.bsp: a structure point -82999 relative to Cassini (-82) in
+ *     that frame, as ROS_STRUCT_V8 places -226000. The offset is 20 000 km, far
  *     from physical, so that the frame's orientation dominates the range and a
  *     wrong attitude kernel changes every answer.
- *   - bus attitude in three CKs that spin the frame, with angular velocity (as
+ *   - mixed.bsp: one file with two segments for -82998, an inertial one and
+ *     then, later in the file and so preferred by SPICE, one in the CK frame.
+ *     The indexer's grouped facts list them the other way round.
+ *   - pair.bsp: two bodies (-82901, -82902) relative to the structure point, in
+ *     J2000. Their distance never needs the structure point's own chain: SPICE
+ *     stops at the node they share.
+ *   - switch.tf and switched.bsp: a switch frame aligned with the CK frame
+ *     where there is attitude and with J2000 where there is not, and a body
+ *     placed in it.
+ *   - early.bsp and late.bsp: one body's ephemeris split between two files, for
+ *     a light-time corrected search whose first reads are in the earlier one.
+ *   - bus attitude in CKs that spin the frame, with angular velocity (as
  *     the thinned Rosetta CKs carry it): A, then B over a later span with a
  *     quarter-turn phase offset, overlapping A and furnished after it so that it
  *     must win there (CK precedence), a genuine gap with no attitude while the
- *     trajectory continues, then C.
+ *     trajectory continues, then C. A is in two overlapping files.
  *   - an attitude CK outside the window, and an articulation CK for another
  *     structure, neither of which a search may load.
  *
  * Each search runs on an instance furnished with exactly the kernels its scope
  * names -- the analysis worker's job, done here in-process -- through the same
  * `EventSearch`, kind geometry and dependency resolution the Event Finder uses,
- * and is compared with the fully furnished instance.
+ * and is compared with the fully furnished instance. Streamed scenes plan from
+ * the manifest the offline indexer (`scripts/build-kernel-manifest.mjs`)
+ * writes for these files.
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createHeritageSpice, type HeritageSpice } from '@cosmolabe/frames';
 import { createSpiceBindings } from 'cspice-wasm';
 import {
@@ -37,48 +52,101 @@ import {
   type GeometryEvent,
   type GeometryFinderProvider,
 } from '@cosmolabe/core';
-import type { GeometrySearch } from '@cosmolabe/three';
+import { GeometrySearchWorker, type GeometrySearch } from '@cosmolabe/three';
 import type { KernelWindow } from './geometry-kernels';
 import { workerKernels, type FurnishedKernel } from './kernel-set';
-import { KERNEL_MANIFEST_SCHEMA, parseKernelManifest, type ManifestKernel } from './kernel-residency';
-import { describeUnavailable, textKernelFrames, type SearchDependencies } from './frame-dependencies';
-import { eagerSearchKernels, measureKernelFacts, searchDependenciesOf, spiceEnvironment } from './search-kernels';
-import { StreamedAnalysisPlan, chunkedProvider, type StreamedScope } from './streamed-analysis';
+import { parseKernelManifest, type KernelManifest, type ManifestKernel } from './kernel-residency';
+import { textKernelFrames, type SearchDependencies } from './frame-dependencies';
+import { eagerSearchKernels, kernelKindOf, measureKernelFacts, searchDependenciesOf, spiceEnvironment } from './search-kernels';
+import { AnalysisBudgetError, StreamedAnalysisPlan, chunkedProvider, type StreamedScope } from './streamed-analysis';
+import { StreamedProfileSampler } from './streamed-profiles';
 import { kernelsForWindow } from './geometry-kernels';
 
 const fixture = (name: string): Uint8Array =>
   new Uint8Array(readFileSync(fileURLToPath(new URL(`../../../../kernels/fixtures/${name}`, import.meta.url))));
+const INDEXER = new URL('../../../../scripts/build-kernel-manifest.mjs', import.meta.url).href;
+const WORKER = new URL('../../../../packages/three/src/workers/spice-cache.worker.ts', import.meta.url).href;
+const WASM = fileURLToPath(new URL('../../../../packages/cspice-wasm/wasm/cspice.wasm', import.meta.url));
 
 const DAY = 86_400;
 const STRUCTURE = '-82999';
+const MIXED = '-82998';
+const SWITCHED = '-82903';
 const SPIN = 2e-3; // rad/s: a 52-minute rotation
+// Later frames in the list take precedence: the CK frame wherever it has attitude.
+const SWITCH_TF = `KPL/FK
+\\begindata
+FRAME_SW_TEST              = -82990
+FRAME_-82990_NAME          = 'SW_TEST'
+FRAME_-82990_CLASS         = 6
+FRAME_-82990_CLASS_ID      = -82990
+FRAME_-82990_CENTER        = -82
+FRAME_-82990_ALIGNED_WITH  = ( 'J2000', 'BESSEL_CASSINI_CK' )
+\\begintext
+`;
 const ORDER = [
-  'naif0012.tls', 'pck00011.tpc', 'cassini-demo.tf', 'cassini-demo.tsc',
-  'de440s-inner-cassini.bsp', 'cassini-soi.bsp', 'cassini-struct.bsp',
-  'bus-a.bc', 'articulation.bc', 'bus-b.bc', 'bus-c.bc', 'later.bc',
+  'naif0012.tls', 'pck00011.tpc', 'cassini-demo.tf', 'switch.tf', 'cassini-demo.tsc',
+  'de440s-inner-cassini.bsp', 'cassini-soi.bsp', 'cassini-struct.bsp', 'mixed.bsp', 'pair.bsp', 'switched.bsp',
+  'early.bsp', 'late.bsp',
+  'bus-a1.bc', 'bus-a2.bc', 'articulation.bc', 'bus-b.bc', 'bus-c.bc', 'later.bc',
 ];
-const GENERATED = new Set(['cassini-struct.bsp', 'bus-a.bc', 'articulation.bc', 'bus-b.bc', 'bus-c.bc', 'later.bc']);
+const GENERATED = new Set(['cassini-struct.bsp', 'mixed.bsp', 'pair.bsp', 'switched.bsp', 'early.bsp', 'late.bsp',
+  'bus-a1.bc', 'bus-a2.bc', 'articulation.bc', 'bus-b.bc', 'bus-c.bc', 'later.bc']);
+/** A body whose ephemeris is split across two files at three days, in J2000. */
+const SPLIT = '-82904';
 
 let S = 0;
 const at = (days: number) => S + days * DAY;
 const bytes = new Map<string, Uint8Array>();
 let full: HeritageSpice;
 let furnished: FurnishedKernel[];
+let indexed: KernelManifest;
+let dir: string | undefined;
 
 beforeAll(async () => {
   const w = await createSpiceBindings();
   for (const name of ['naif0012.tls', 'cassini-demo.tf', 'cassini-demo.tsc']) w.furnsh(name, fixture(name));
+  w.furnsh('switch.tf', new TextEncoder().encode(SWITCH_TF));
   S = w.str2et('2004-06-29T00:00:00');
 
-  // The structure point: 20 000 km along the frame's +X, for six days.
-  const n = 145;
-  const epochs = new Float64Array(n);
-  const states = new Float64Array(n * 6);
-  for (let i = 0; i < n; i++) {
-    epochs[i] = at((6 * i) / (n - 1));
-    states.set([20_000, 0, 0, 0, 0, 0], i * 6);
-  }
-  w.writeSpkType13('cassini-struct.bsp', -82999, -82, 'BESSEL_CASSINI_CK', 'STRUCT', 3, epochs, states);
+  // States for six days.
+  const samples = (state: (t: number) => number[], step = 3_600) => {
+    const n = (6 * DAY) / step + 1;
+    const et = new Float64Array(n);
+    const states = new Float64Array(n * 6);
+    for (let i = 0; i < n; i++) {
+      et[i] = at(0) + i * step;
+      states.set(state(et[i]!), i * 6);
+    }
+    return { et, states };
+  };
+  const fixed = (x: number, y: number) => samples(() => [x, y, 0, 0, 0, 0]);
+  const struct = fixed(20_000, 0);
+  w.writeSpkType13('cassini-struct.bsp', -82999, -82, 'BESSEL_CASSINI_CK', 'STRUCT', 3, struct.et, struct.states);
+  w.writeSpkSegments('mixed.bsp', [
+    { body: -82998, center: -82, frame: 'J2000', segid: 'MIXED INERTIAL', degree: 3, ...fixed(0, 30_000) },
+    { body: -82998, center: -82, frame: 'BESSEL_CASSINI_CK', segid: 'MIXED CK', degree: 3, ...fixed(20_000, 0) },
+  ]);
+  // A swings 500 km about 1000 km from B every six hours; both ride the structure point.
+  const w6 = (2 * Math.PI) / (6 * 3_600);
+  w.writeSpkSegments('pair.bsp', [
+    { body: -82901, center: -82999, frame: 'J2000', segid: 'PAIR A', degree: 7,
+      ...samples((t) => [1_000 + 500 * Math.cos(w6 * (t - S)), 0, 0, -500 * w6 * Math.sin(w6 * (t - S)), 0, 0], 600) },
+    { body: -82902, center: -82999, frame: 'J2000', segid: 'PAIR B', degree: 3, ...fixed(0, 0) },
+  ]);
+  const switched = fixed(20_000, 0);
+  w.writeSpkType13('switched.bsp', -82903, -82, 'SW_TEST', 'SWITCHED', 3, switched.et, switched.states);
+  // -82904 circles Cassini every six hours; its ephemeris changes file at three days.
+  const circling = samples((t) => {
+    const a = w6 * (t - S);
+    return [50_000 * Math.cos(a), 50_000 * Math.sin(a), 0, -50_000 * w6 * Math.sin(a), 50_000 * w6 * Math.cos(a), 0];
+  }, 600);
+  const half = (circling.et.length - 1) / 2;
+  const part = (from: number, to: number) => ({ et: circling.et.slice(from, to), states: circling.states.slice(from * 6, to * 6) });
+  const early = part(0, half + 1);
+  const late = part(half, circling.et.length);
+  w.writeSpkType13('early.bsp', -82904, -82, 'J2000', 'EARLY', 7, early.et, early.states);
+  w.writeSpkType13('late.bsp', -82904, -82, 'J2000', 'LATE', 7, late.et, late.states);
 
   // Spinning attitude about +Z relative to J2000, sampled each minute.
   const ck = (name: string, inst: number, ref: string, from: number, to: number, phase: (t: number) => number = () => 0) => {
@@ -95,7 +163,9 @@ beforeAll(async () => {
     }
     w.writeCk03(name, inst, ref, name.toUpperCase(), ticks, quats, avvs, new Float64Array([ticks[0]!]));
   };
-  ck('bus-a.bc', -82000, 'J2000', at(0), at(2.6));
+  // A in two files that overlap, so a working set can hold half of it.
+  ck('bus-a1.bc', -82000, 'J2000', at(0), at(1.4));
+  ck('bus-a2.bc', -82000, 'J2000', at(1.3), at(2.6));
   ck('articulation.bc', -82100, 'BESSEL_CASSINI_CK', at(0), at(6));
   // B joins A smoothly, then runs a quarter turn ahead: wherever both cover,
   // which one SPICE uses is visible in the range, with no jump to bracket.
@@ -103,7 +173,10 @@ beforeAll(async () => {
   ck('bus-c.bc', -82000, 'J2000', at(4.5), at(6));
   ck('later.bc', -82000, 'J2000', at(20), at(21));
 
-  for (const name of ORDER) bytes.set(name, GENERATED.has(name) ? w.readKernelBytes(name).slice() : fixture(name));
+  for (const name of ORDER) {
+    bytes.set(name, name === 'switch.tf' ? new TextEncoder().encode(SWITCH_TF)
+      : GENERATED.has(name) ? w.readKernelBytes(name).slice() : fixture(name));
+  }
 
   // The main thread: everything furnished, each kernel measured as the loader measures it.
   full = await createHeritageSpice();
@@ -118,7 +191,16 @@ beforeAll(async () => {
       ...measureKernelFacts(full, name, data),
     });
   }
-}, 180_000);
+
+  // What the offline indexer writes for the same files, in the same order.
+  dir = mkdtempSync(join(tmpdir(), 'search-kernels-'));
+  for (const name of ORDER) writeFileSync(join(dir, name), bytes.get(name)!);
+  writeFileSync(join(dir, 'catalog.json'), JSON.stringify({ name: 'search kernels', version: '1.0', spiceKernels: ORDER, items: [] }));
+  const { buildManifest } = (await import(/* @vite-ignore */ INDEXER)) as { buildManifest: (path: string) => Promise<unknown> };
+  indexed = parseKernelManifest(await buildManifest(join(dir, 'catalog.json')));
+}, 240_000);
+
+afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 /** An instance holding exactly `names`, in the order given. */
 async function instance(names: readonly string[]): Promise<HeritageSpice> {
@@ -145,16 +227,18 @@ function finder(s: HeritageSpice): GeometryFinderProvider {
 }
 
 const registry = builtinEventKinds();
-const approach = (window: KernelWindow, target = STRUCTURE, observer = 'SATURN'): EventQuery =>
-  ({ id: 'q', kind: 'closest-approach', bodies: { observer, target }, window, step: 300, params: {} }) as EventQuery;
+const approach = (window: KernelWindow, target = STRUCTURE, observer = 'SATURN', abcorr = 'NONE'): EventQuery =>
+  ({ id: 'q', kind: 'closest-approach', bodies: { observer, target }, window, step: 300, abcorr, params: {} }) as EventQuery;
 
-/** What the Event Finder resolves a query's dependencies to. */
+/** What the Event Finder resolves a query's dependencies to, measured on the main-thread instance. */
 function depsOf(query: EventQuery): SearchDependencies {
-  return searchDependenciesOf(eventGeometry(query, registry.get(query.kind)!)!, full);
+  return searchDependenciesOf(eventGeometry(query, registry.get(query.kind)!)!, full, query.window);
 }
 
+const run = (provider: GeometryFinderProvider, query: EventQuery) => new EventSearch({ registry, provider }).run(query);
+
 async function events(provider: GeometryFinderProvider, query: EventQuery): Promise<GeometryEvent[]> {
-  const result = await new EventSearch({ registry, provider }).run(query);
+  const result = await run(provider, query);
   if (!result.ok) throw new Error(`search failed: ${result.fault.message}`);
   return result.events;
 }
@@ -173,10 +257,26 @@ function expectSameEvents(ours: GeometryEvent[], reference: GeometryEvent[]): vo
 
 /** The search window, once the epochs are known (after `beforeAll`). */
 const span = () => ({ start: at(0.2), end: at(3.8) });
+/** Across the bus attitude gap (4.0 to 4.5 days). */
+const acrossGap = () => ({ start: at(3.5), end: at(5) });
+/** Starts an hour and a minute after -82904's ephemeris changes file: corrected for light time from Earth (about 83 minutes), its reads start in the earlier file. */
+const lightTimeWindow = () => ({ start: at(3) + 3_660, end: at(3.5) });
+
+/**
+ * Searches whose chains pass through the CK frame but that read no attitude
+ * where there is none: a shared center, and a switch frame's fallback.
+ */
+const NEVER_IN_THE_GAP = [
+  { what: 'a shared center', query: () => approach(acrossGap(), '-82901', '-82902') },
+  { what: "a switch frame's fallback", query: () => approach(acrossGap(), SWITCHED) },
+];
+/** A corrected search whose earliest reads are a light time before its window. */
+const corrected = () => approach(lightTimeWindow(), SPLIT, 'EARTH', 'LT');
 
 describe('eager scenes', () => {
   let window: KernelWindow;
   beforeAll(() => { window = span(); });
+  const plan = (query: EventQuery) => eagerSearchKernels(furnished, full, query.window, depsOf(query));
 
   it('reproduces #361: the position-only worker set cannot place the structure', async () => {
     const positionOnly = kernelsForWindow(workerKernels(furnished), (k) => k.coverage, window).map((k) => k.name);
@@ -185,19 +285,18 @@ describe('eager scenes', () => {
   });
 
   it('adds the frame, clock and bus attitude kernels -- not the articulation or out-of-window CKs', () => {
-    const plan = eagerSearchKernels(furnished, full, window, depsOf(approach(window)));
-    expect(plan.names).toEqual([
+    const p = plan(approach(window));
+    expect(p.names).toEqual([
       'naif0012.tls', 'pck00011.tpc', 'cassini-demo.tf', 'cassini-demo.tsc',
-      'de440s-inner-cassini.bsp', 'cassini-soi.bsp', 'cassini-struct.bsp',
-      'bus-a.bc', 'bus-b.bc', 'bus-c.bc',
+      'de440s-inner-cassini.bsp', 'cassini-soi.bsp', 'cassini-struct.bsp', 'mixed.bsp', 'pair.bsp', 'switched.bsp',
+      'early.bsp', 'late.bsp', 'bus-a1.bc', 'bus-a2.bc', 'bus-b.bc', 'bus-c.bc',
     ]);
-    expect(plan.closure?.unavailable).toEqual([]);
-    expect(plan.closure?.incomplete).toEqual([]);
+    expect(p.closure).toMatchObject({ incomplete: [], everything: false });
   });
 
   it('finds the same closest approaches as the fully furnished instance, through the bus CK overlap', async () => {
     const query = approach(window);
-    const worker = await instance(eagerSearchKernels(furnished, full, window, depsOf(query)).names);
+    const worker = await instance(plan(query).names);
     const ours = await events(finder(worker), query);
     const reference = await events(finder(full), query);
     expect(ours.length).toBeGreaterThan(50);
@@ -205,35 +304,69 @@ describe('eager scenes', () => {
     // Inside the overlap the later CK (B, a quarter turn ahead) is the one used.
     const overlap = at(2.4);
     expect(rangeAt(worker, overlap)).toBeCloseTo(rangeAt(full, overlap), 6);
-    const withoutB = await instance(eagerSearchKernels(furnished, full, window, depsOf(query)).names.filter((n) => n !== 'bus-b.bc'));
+    const withoutB = await instance(plan(query).names.filter((n) => n !== 'bus-b.bc'));
     expect(Math.abs(rangeAt(withoutB, overlap) - rangeAt(full, overlap))).toBeGreaterThan(1000);
   });
 
-  it('adds nothing to an inertial search', () => {
-    const query = approach(window, 'CASSINI', 'SATURN');
-    const plan = eagerSearchKernels(furnished, full, window, depsOf(query));
-    expect(plan.names).toEqual(kernelsForWindow(workerKernels(furnished), (k) => k.coverage, window).map((k) => k.name));
-    expect(plan.names.some((n) => n.endsWith('.bc') || n.endsWith('.tf') || n.endsWith('.tsc'))).toBe(false);
+  it('follows the segment SPICE prefers within a file: the later one, in the CK frame', async () => {
+    const query = approach(window, MIXED);
+    const p = plan(query);
+    expect(p.names).toEqual(expect.arrayContaining(['cassini-demo.tf', 'cassini-demo.tsc', 'bus-a1.bc', 'bus-a2.bc', 'bus-b.bc']));
+    expectSameEvents(await events(finder(await instance(p.names)), query), await events(finder(full), query));
+    // The structure point and -82998 coincide: the CK-frame segment is the one used.
+    expect(rangeAt(full, at(1), MIXED)).toBeCloseTo(rangeAt(full, at(1), STRUCTURE), 6);
   });
 
-  it('reports a genuine attitude gap by frame and span, where SPICE itself has no answer', () => {
-    const gappy = { start: at(3.5), end: at(5) };
-    const plan = eagerSearchKernels(furnished, full, gappy, depsOf(approach(gappy)));
-    expect(plan.closure?.unavailable).toHaveLength(1);
-    const [u] = plan.closure!.unavailable;
-    expect(u).toMatchObject({ frame: -82000, name: 'BESSEL_CASSINI_CK', reason: 'no-orientation' });
-    expect(u!.gaps).toHaveLength(1);
-    expect(u!.gaps[0]!.start).toBeCloseTo(at(4), 0);
-    expect(u!.gaps[0]!.end).toBeCloseTo(at(4.5), 0);
+  it('adds nothing to an inertial search', () => {
+    const p = plan(approach(window, 'CASSINI', 'SATURN'));
+    expect(p.names).toEqual(kernelsForWindow(workerKernels(furnished), (k) => k.coverage, window).map((k) => k.name));
+    expect(p.names.some((n) => n.endsWith('.bc') || n.endsWith('.tf') || n.endsWith('.tsc'))).toBe(false);
+  });
+
+  it('claims nothing before a search across the attitude gap: SPICE fails there, in the worker as in the full instance', async () => {
+    const query = approach(acrossGap());
+    const p = plan(query);
+    expect(p.closure).not.toHaveProperty('unavailable');
     expect(() => full.spkpos(STRUCTURE, at(4.25), 'J2000', 'NONE', 'SATURN')).toThrow(/insufficient information available to transform/);
-    expect(describeUnavailable(u!, (et) => String(Math.round((et - S) / 3600)))).toMatch(/BESSEL_CASSINI_CK.*from 96 to 108/);
+    const ours = await run(finder(await instance(p.names)), query);
+    const reference = await run(finder(full), query);
+    expect(ours.ok).toBe(false);
+    expect(reference.ok).toBe(false);
+    if (!ours.ok && !reference.ok) expect(ours.fault.message).toBe(reference.fault.message);
+  });
+
+  for (const { what, query } of NEVER_IN_THE_GAP) {
+    it(`runs, with the full instance's answer, where ${what} keeps every read out of the gap`, async () => {
+      const q = query();
+      const ours = await events(finder(await instance(plan(q).names)), q);
+      expect(ours.length).toBeGreaterThan(0);
+      expectSameEvents(ours, await events(finder(full), q));
+    });
+  }
+
+  it('selects the switch frame and every frame it may fall back to', () => {
+    const p = plan(approach(acrossGap(), SWITCHED));
+    expect(p.names).toEqual(expect.arrayContaining(['cassini-demo.tf', 'switch.tf', 'cassini-demo.tsc', 'bus-b.bc', 'bus-c.bc']));
+    expect(p.closure?.frames.map((f) => f.name)).toEqual(expect.arrayContaining(['SW_TEST', 'BESSEL_CASSINI_CK']));
+  });
+
+  it('records the light time a corrected search reaches across', () => {
+    expect(depsOf(corrected()).lightTime).toBeGreaterThan(4_900);
+    expect(depsOf(approach(lightTimeWindow(), SPLIT, 'EARTH', 'NONE')).lightTime).toBeUndefined();
+  });
+
+  it("runs a light-time corrected search with the full instance's answer", async () => {
+    const q = corrected();
+    const ours = await events(finder(await instance(plan(q).names)), q);
+    expect(ours.length).toBeGreaterThan(0);
+    expectSameEvents(ours, await events(finder(full), q));
   });
 
   it('measures CK coverage against the pool as it is when the search runs', async () => {
     // The CKs furnished before their clock: coverage cannot be converted when
     // they are furnished, and must not be decided then.
     const late = ['naif0012.tls', 'pck00011.tpc', 'de440s-inner-cassini.bsp', 'cassini-soi.bsp', 'cassini-struct.bsp',
-      'bus-a.bc', 'bus-b.bc', 'later.bc', 'cassini-demo.tf', 'cassini-demo.tsc'];
+      'bus-a1.bc', 'bus-a2.bc', 'bus-b.bc', 'later.bc', 'cassini-demo.tf', 'cassini-demo.tsc'];
     const s = await createHeritageSpice();
     const entries: FurnishedKernel[] = [];
     for (const name of late) {
@@ -241,52 +374,43 @@ describe('eager scenes', () => {
       await s.furnish({ type: 'buffer', data: data.slice().buffer as ArrayBuffer, filename: name });
       entries.push({ source: { url: name }, name, coverage: /\.bsp$/.test(name) ? s.spkFileCoverage(name) : null, ...measureKernelFacts(s, name, data) });
     }
-    const plan = eagerSearchKernels(entries, s, window, depsOf(approach(window)));
-    expect(plan.names.filter((n) => n.endsWith('.bc'))).toEqual(['bus-a.bc', 'bus-b.bc']);
+    const p = eagerSearchKernels(entries, s, window, depsOf(approach(window)));
+    expect(p.names.filter((n) => n.endsWith('.bc'))).toEqual(['bus-a1.bc', 'bus-a2.bc', 'bus-b.bc']);
+  });
+
+  it("identifies a legacy NAIF/DAF kernel by CSPICE's own reading, not its id word", async () => {
+    const legacy = bytes.get('cassini-struct.bsp')!.slice();
+    legacy.set(new TextEncoder().encode('NAIF/DAF'), 0);
+    expect(kernelKindOf(legacy)).toBe('UNKNOWN');
+    const s = await createHeritageSpice();
+    for (const name of ['naif0012.tls', 'cassini-demo.tf']) {
+      await s.furnish({ type: 'buffer', data: bytes.get(name)!.slice().buffer as ArrayBuffer, filename: name });
+    }
+    await s.furnish({ type: 'buffer', data: legacy.slice().buffer as ArrayBuffer, filename: 'legacy.bsp' });
+    expect(s.kernelType('legacy.bsp')).toBe('SPK');
+    expect(measureKernelFacts(s, 'legacy.bsp', legacy).kind).toBe('SPK');
   });
 });
 
-/** The manifest the offline indexer writes for this kernel set, with or without #361's facts. */
-function manifest(facts: boolean, budgetKinds = new Set(['cassini-soi.bsp', 'cassini-struct.bsp'])): ManifestKernel[] {
-  return ORDER.map((name, order): ManifestKernel => {
-    const data = bytes.get(name)!;
-    const head = new TextDecoder().decode(data.subarray(0, 8)).trimEnd();
-    const kind = head === 'DAF/SPK' ? 'SPK' : head === 'DAF/CK' ? 'CK'
-      : name.endsWith('.tls') ? 'LSK' : name.endsWith('.tpc') ? 'PCK' : name.endsWith('.tf') ? 'FK' : 'SCLK';
-    const base = { order, name, url: name, kind, bytes: data.byteLength };
-    if (kind === 'SPK') {
-      const segs = full.spkSegments().filter((g) => g.file === name);
-      const coverage = full.spkFileCoverage(name).map(({ start, end }) => [start, end] as [number, number]);
-      const residency = budgetKinds.has(name) ? 'temporal' as const : 'baseline' as const;
-      return facts
-        ? { ...base, residency, coverage, spk: segs.map((g) => ({ body: g.body, center: g.center, frame: g.frame, windows: [[g.start, g.end] as [number, number]] })) }
-        : { ...base, residency, coverage, bodies: [...new Set(segs.map((g) => g.body))] };
-    }
-    if (kind === 'CK') {
-      const ids = full.ckobj(name);
-      const segs = full.ckSegments(name);
-      const per = ids.map((id) => ({
-        id,
-        windows: full.ckFileCoverage(name, id, { level: 'INTERVAL' }).map(({ start, end }) => [start, end] as [number, number]),
-        references: [...new Set(segs.filter((g) => g.inst === id).map((g) => g.reference))],
-      }));
-      const coverage = per.flatMap((p) => p.windows).sort((a, b) => a[0] - b[0]);
-      return facts
-        ? { ...base, residency: 'temporal', coverage, ck: per }
-        : { ...base, residency: 'temporal', coverage, structures: ids };
-    }
-    return { ...base, residency: 'baseline' };
+/** The indexer's manifest, or the same files as a manifest built before #361 recorded segment frames. */
+function manifestKernels(facts: boolean): ManifestKernel[] {
+  if (facts) return [...indexed.kernels];
+  return indexed.kernels.map((k) => {
+    const { spk, ck, ...rest } = k;
+    if (spk) return { ...rest, bodies: [...new Set(spk.map((c) => c.body))] };
+    if (ck) return { ...rest, structures: ck.map((c) => c.id) };
+    return rest;
   });
 }
 
-/** A streamed scene's analysis plan, with its text kernels noted as the loader notes them. */
-function streamedPlan(facts: boolean, budgetBytes?: number): StreamedAnalysisPlan {
-  const m = parseKernelManifest({ schema: KERNEL_MANIFEST_SCHEMA, catalog: 'c.json', kernels: manifest(facts) });
-  const plan = new StreamedAnalysisPlan(m, 'https://example.test/m.json', { budgetBytes, pad: 3_600 });
+/** A streamed scene's analysis plan, with its resident kernels noted as the loader notes them. */
+function streamedPlan(facts: boolean, budgetBytes?: number, pad = 3_600): StreamedAnalysisPlan {
+  const m = parseKernelManifest({ ...indexed, kernels: manifestKernels(facts) });
+  const plan = new StreamedAnalysisPlan(m, 'https://example.test/m.json', { budgetBytes, pad });
   plan.setEnvironment(spiceEnvironment(full));
   for (const k of m.kernels) {
-    const frames = textKernelFrames(bytes.get(k.name)!);
-    if (frames !== null) plan.noteTextKernel(k.name, frames);
+    const data = bytes.get(k.name)!;
+    if (k.residency !== 'temporal') plan.noteKernel(k.name, { kind: kernelKindOf(data), frames: textKernelFrames(data) });
   }
   return plan;
 }
@@ -314,80 +438,286 @@ function searcher(plan: StreamedAnalysisPlan, scopes: StreamedScope[], onOpen?: 
 const scopeNames = (plan: StreamedAnalysisPlan, scopes: StreamedScope[]) =>
   new Set(scopes.flatMap((s) => plan.sourcesFor(s).map((k) => (typeof k === 'string' ? k : k.name))));
 
-describe('streamed scenes', () => {
+const kernelBytes = (name: string) => bytes.get(name)!.byteLength;
+/**
+ * Position kernels for `window` and the two bus CKs that overlap late in it
+ * (the second half of A, and B), but not all three: a search over the window
+ * must split, and every chunk can fit.
+ */
+const chunkBudget = (window: KernelWindow) =>
+  streamedPlan(true).temporalBytes({ start: window.start - 2 * 3_600, end: window.end + 2 * 3_600 })
+    + kernelBytes('bus-a2.bc') + kernelBytes('bus-b.bc') + 1;
+
+describe("streamed scenes, planned from the indexer's manifest", () => {
   let window: KernelWindow;
   beforeAll(() => { window = span(); });
-  const ck = (name: string) => bytes.get(name)!.byteLength;
-  const spk = () => bytes.get('cassini-soi.bsp')!.byteLength + bytes.get('cassini-struct.bsp')!.byteLength;
 
-  it('searches chunk by chunk with each chunk\'s attitude closure, matching the full instance across seams', async () => {
-    // Room for the SPKs and one bus CK at a time: the overlap forces a seam.
-    const plan = streamedPlan(true, spk() + Math.max(ck('bus-a.bc'), ck('bus-b.bc')) + 1);
+  it('the indexer records the mixed file as a set of chains, the CK frame listed first', () => {
+    expect(indexed.kernels.find((k) => k.name === 'mixed.bsp')!.spk?.map((c) => c.frame)).toEqual([-82000, 1]);
+  });
+
+  it('searches chunk by chunk within the budget, each with its attitude closure, matching the full instance across seams', async () => {
     const query = approach(window);
     const deps = depsOf(query);
-    expect(plan.closure(window, deps).unavailable).toEqual([]);
+    const budget = chunkBudget(window);
+    const plan = streamedPlan(true, budget);
     const scopes: StreamedScope[] = [];
-    const run = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
-    const ours = await events(run.provider, query);
-    expect(run.chunks).toBeGreaterThan(1);
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
+    const ours = await events(chunked.provider, query);
+    expect(chunked.chunks).toBeGreaterThan(1);
     expectSameEvents(ours, await events(finder(full), query));
     const loaded = scopeNames(plan, scopes);
-    expect(loaded.has('bus-a.bc') && loaded.has('bus-b.bc')).toBe(true);
+    expect(loaded.has('bus-a1.bc') && loaded.has('bus-a2.bc') && loaded.has('bus-b.bc')).toBe(true);
     expect(loaded.has('articulation.bc')).toBe(false);
     expect(loaded.has('later.bc')).toBe(false);
     expect(loaded.has('bus-c.bc')).toBe(false);
-    // Each working set was planned with its attitude kernels counted: within
-    // budget, unless one day (the smallest chunk) already needs more.
-    for (const s of scopes) {
-      const core = s.window.end - s.window.start - 2 * 3_600;
-      expect(plan.temporalBytes(s.window, deps) <= plan.budgetBytes || core <= DAY + 1).toBe(true);
-    }
-    expect(scopes.some((s) => plan.temporalBytes(s.window, deps) > spk() + Math.max(ck('bus-a.bc'), ck('bus-b.bc')))).toBe(true);
+    // Every working set opened fits the budget, attitude kernels counted.
+    for (const s of scopes) expect(plan.temporalBytes(s.window, deps)).toBeLessThanOrEqual(budget);
     // The range lookup after the search uses a chunk's scope, CK closure included.
-    expect(await run.provider.range!(STRUCTURE, 'NONE', 'SATURN', at(2.4))).toBeCloseTo(rangeAt(full, at(2.4)), 6);
+    expect(await chunked.provider.range!(STRUCTURE, 'NONE', 'SATURN', at(2.4))).toBeCloseTo(rangeAt(full, at(2.4)), 6);
+  });
+
+  it("loads the CK frame a file's later segment needs, though the indexer lists that chain first", async () => {
+    const plan = streamedPlan(true);
+    const query = approach(window, MIXED);
+    const scopes: StreamedScope[] = [];
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
+    expectSameEvents(await events(chunked.provider, query), await events(finder(full), query));
+    const loaded = scopeNames(plan, scopes);
+    expect(loaded.has('bus-a2.bc') && loaded.has('bus-b.bc') && loaded.has('cassini-demo.tsc')).toBe(true);
   });
 
   it('loads no attitude kernel for an inertial search', async () => {
     const plan = streamedPlan(true);
     const query = approach(window, 'CASSINI', 'SATURN');
     const scopes: StreamedScope[] = [];
-    const run = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
-    expectSameEvents(await events(run.provider, query), await events(finder(full), query));
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
+    expectSameEvents(await events(chunked.provider, query), await events(finder(full), query));
     expect([...scopeNames(plan, scopes)].some((n) => /\.(bc)$/.test(n))).toBe(false);
   });
 
-  it('treats an older manifest conservatively: every CK covering the window, and still the right answer', async () => {
+  for (const { what, query } of NEVER_IN_THE_GAP) {
+    it(`runs, with the full instance's answer, where ${what} keeps every read out of the gap`, async () => {
+      const q = query();
+      const plan = streamedPlan(true);
+      const scopes: StreamedScope[] = [];
+      const chunked = chunkedProvider(plan, searcher(plan, scopes), q.window, undefined, depsOf(q));
+      const ours = await events(chunked.provider, q);
+      expect(ours.length).toBeGreaterThan(0);
+      expectSameEvents(ours, await events(finder(full), q));
+    });
+  }
+
+  it('reaches a light time past its pad for a corrected search, and needs to', async () => {
+    const q = corrected();
+    // Half an hour of pad: with the search's own pad, an hour either side, less than the light time.
+    const plan = streamedPlan(true, undefined, 1_800);
+    const scopes: StreamedScope[] = [];
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), q.window, undefined, depsOf(q));
+    expectSameEvents(await events(chunked.provider, q), await events(finder(full), q));
+    expect(scopeNames(plan, scopes).has('early.bsp')).toBe(true);
+    // Without the light time the earlier file is left out, and SPICE cannot answer.
+    const { lightTime: _lt, ...uncorrected } = depsOf(q);
+    const short: StreamedScope[] = [];
+    const without = chunkedProvider(plan, searcher(plan, short), q.window, undefined, uncorrected);
+    expect((await run(without.provider, q)).ok).toBe(false);
+    expect(scopeNames(plan, short).has('early.bsp')).toBe(false);
+  });
+
+  it('treats an older manifest as unknown: every attitude kernel that can reach the window, and still the right answer', async () => {
     const plan = streamedPlan(false);
     const query = approach(window);
     const deps = depsOf(query);
+    expect(plan.closure(window, deps).everything).toBe(true);
     expect(plan.closure(window, deps).incomplete.length).toBeGreaterThan(0);
     const scopes: StreamedScope[] = [];
-    const run = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
-    expectSameEvents(await events(run.provider, query), await events(finder(full), query));
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, deps);
+    expectSameEvents(await events(chunked.provider, query), await events(finder(full), query));
     const loaded = scopeNames(plan, scopes);
     expect(loaded.has('articulation.bc')).toBe(true);
     expect(loaded.has('later.bc')).toBe(false);
   });
 
-  it('reports the attitude gap from the manifest before searching', () => {
-    const plan = streamedPlan(true);
-    const gappy = { start: at(3.5), end: at(5) };
-    const [u] = plan.closure(gappy, depsOf(approach(gappy))).unavailable;
-    expect(u).toMatchObject({ frame: -82000, reason: 'no-orientation' });
-    expect(u!.gaps[0]!.start).toBeCloseTo(at(4), 0);
-    expect(u!.gaps[0]!.end).toBeCloseTo(at(4.5), 0);
+  it('refuses a search whose working set cannot fit the budget however it is split, and opens nothing', async () => {
+    const query = approach(window);
+    const plan = streamedPlan(true, kernelBytes('bus-a1.bc') / 2);
+    const scopes: StreamedScope[] = [];
+    const chunked = chunkedProvider(plan, searcher(plan, scopes), window, undefined, depsOf(query));
+    const result = await run(chunked.provider, query);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.fault.cause).toBeInstanceOf(AnalysisBudgetError);
+      expect(result.fault.message).toMatch(/analysis memory limit/);
+    }
+    await expect(chunked.provider.range!(STRUCTURE, 'NONE', 'SATURN', at(1))).rejects.toBeInstanceOf(AnalysisBudgetError);
+    expect(scopes).toEqual([]);
   });
 
   it('stops at cancellation and opens no further working sets', async () => {
-    const plan = streamedPlan(true, spk() + Math.max(ck('bus-a.bc'), ck('bus-b.bc')) + 1);
+    const plan = streamedPlan(true, chunkBudget(window));
     const query = approach(window);
     const scopes: StreamedScope[] = [];
-    let run: ReturnType<typeof chunkedProvider> | null = null;
-    run = chunkedProvider(plan, searcher(plan, scopes, (n) => { if (n === 1) run?.cancel(); }), window, undefined, depsOf(query));
-    const result = await new EventSearch({ registry, provider: run.provider }).run(query);
+    let chunked: ReturnType<typeof chunkedProvider> | null = null;
+    chunked = chunkedProvider(plan, searcher(plan, scopes, (n) => { if (n === 1) chunked?.cancel(); }), window, undefined, depsOf(query));
+    const result = await run(chunked.provider, query);
     expect(result.ok).toBe(false);
     expect(scopes.length).toBe(1);
-    await expect(run.provider.range!(STRUCTURE, 'NONE', 'SATURN', at(1))).rejects.toThrow(/cancelled/);
+    await expect(chunked.provider.range!(STRUCTURE, 'NONE', 'SATURN', at(1))).rejects.toThrow(/cancelled/);
     expect(scopes.length).toBe(1);
   });
+});
+
+describe('streamed profiles', () => {
+  // A phase angle whose illuminator, not its target or observer, is placed in
+  // the CK frame: only the illuminator's vector needs attitude kernels.
+  const bodies = { target: 'CASSINI', observer: 'SATURN', illuminator: STRUCTURE };
+  const depsFor = (target: string, observer: string) => searchDependenciesOf({ vectors: [{ target, observer }] }, full);
+
+  function sampler(plan: StreamedAnalysisPlan) {
+    const opened: StreamedScope[] = [];
+    const worker = {
+      runScoped: async (scope: StreamedScope, _signal: AbortSignal, fn: (s: { states: (t: string, o: string, ets: number[]) => Promise<Float64Array> }) => Promise<Float64Array>) => {
+        opened.push(scope);
+        return fn({ states: async (_t, _o, ets) => new Float64Array(ets.length * 6).fill(1) });
+      },
+    } as unknown as GeometrySearchWorker;
+    return { opened, sampler: new StreamedProfileSampler(plan, worker, depsFor) };
+  }
+  const idle = async (s: StreamedProfileSampler) => {
+    const inner = s as unknown as { queue: unknown[]; running: boolean };
+    for (let i = 0; i < 500 && (inner.queue.length || inner.running); i++) await new Promise((r) => setTimeout(r, 10));
+  };
+
+  it("sizes its chunks for every vector it queues, the illuminator's included", async () => {
+    const window = span();
+    const budget = chunkBudget(window);
+    const plan = streamedPlan(true, budget);
+    const { opened, sampler: s } = sampler(plan);
+    s.series('row', 'phase-angle', bodies, window, 200);
+    await idle(s);
+    expect(opened.some((scope) => scope.deps?.bodies.includes(-82999))).toBe(true);
+    for (const scope of opened) expect(plan.temporalBytes(scope.window, scope.deps ?? false)).toBeLessThanOrEqual(budget);
+    s.dispose();
+  });
+
+  it("opens nothing, and says why, when the illuminator's attitude alone exceeds the budget", async () => {
+    const plan = streamedPlan(true, kernelBytes('bus-a1.bc') / 2);
+    const { opened, sampler: s } = sampler(plan);
+    const series = s.series('row', 'phase-angle', bodies, span(), 200);
+    await idle(s);
+    expect(opened).toEqual([]);
+    expect(series.failed).toBe(true);
+    expect(series.message).toMatch(/analysis memory limit/);
+    s.dispose();
+  });
+});
+
+/**
+ * The analysis worker's own code (`spice-cache.worker.ts`), run in-process: a
+ * fresh module instance per worker, with `self` as its end of the channel.
+ * One worker is alive at a time, as `GeometrySearchWorker` keeps it.
+ */
+let workerInstances = 0;
+class InProcessWorker {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  private readonly handler: Promise<(event: { data: unknown }) => unknown>;
+  constructor() {
+    const end = {
+      postMessage: (data: unknown) => queueMicrotask(() => this.onmessage?.({ data } as MessageEvent)),
+      onmessage: null as ((event: { data: unknown }) => unknown) | null,
+    };
+    this.handler = (async () => {
+      (globalThis as unknown as { self: unknown }).self = end;
+      await import(/* @vite-ignore */ `${WORKER}?instance=${++workerInstances}`);
+      return end.onmessage!;
+    })();
+  }
+  postMessage(data: unknown): void { void this.handler.then((h) => h({ data })); }
+  terminate(): void { this.onmessage = null; }
+  addEventListener(): void {}
+  removeEventListener(): void {}
+}
+
+describe('streamed scenes, through the analysis worker', () => {
+  let previousSelf: unknown;
+  beforeAll(() => {
+    previousSelf = (globalThis as { self?: unknown }).self;
+    // The host side recognises a worker instance by its class.
+    vi.stubGlobal('Worker', InProcessWorker);
+    // The worker fetches each source by its manifest URL, and checks its size and hash.
+    vi.stubGlobal('fetch', async (url: string | URL) => {
+      const name = String(url).split('/').pop()!;
+      const data = bytes.get(name);
+      return data ? new Response(data.slice()) : new Response(null, { status: 404 });
+    });
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+    (globalThis as { self?: unknown }).self = previousSelf;
+  });
+
+  function analysisWorker(plan: StreamedAnalysisPlan) {
+    const furnished: string[][] = [];
+    const worker = new GeometrySearchWorker({
+      createWorker: () => new InProcessWorker() as unknown as Worker,
+      wasmUrl: WASM,
+      kernels: (scope) => {
+        const sources = plan.sourcesFor(scope as StreamedScope);
+        furnished.push(sources.map((k) => (typeof k === 'string' ? k : k.name)));
+        return sources;
+      },
+    });
+    return { worker, furnished };
+  }
+
+  it('finds the full instance\'s closest approaches chunk by chunk, each worker furnished with its closure', async () => {
+    const window = span();
+    const query = approach(window);
+    const deps = depsOf(query);
+    const plan = streamedPlan(true, chunkBudget(window));
+    const { worker, furnished: sets } = analysisWorker(plan);
+    try {
+      const chunked = chunkedProvider(plan, (scope) => worker.search({ scope }), window, undefined, deps);
+      const ours = await events(chunked.provider, query);
+      expect(chunked.chunks).toBeGreaterThan(1);
+      expectSameEvents(ours, await events(finder(full), query));
+      expect(sets.length).toBeGreaterThan(1);
+      for (const set of sets) {
+        expect(set).toEqual(expect.arrayContaining(['cassini-demo.tf', 'cassini-demo.tsc', 'cassini-struct.bsp']));
+        expect(set).not.toContain('articulation.bc');
+        expect(set).not.toContain('later.bc');
+      }
+      expect(await chunked.provider.range!(STRUCTURE, 'NONE', 'SATURN', at(2.4))).toBeCloseTo(rangeAt(full, at(2.4)), 6);
+    } finally {
+      worker.dispose();
+    }
+  }, 240_000);
+
+  it('samples a profile whose illuminator needs attitude, within the budget', async () => {
+    const window = span();
+    const budget = chunkBudget(window);
+    const plan = streamedPlan(true, budget);
+    const { worker } = analysisWorker(plan);
+    const depsFor = (target: string, observer: string) => searchDependenciesOf({ vectors: [{ target, observer }] }, full);
+    const s = new StreamedProfileSampler(plan, worker, depsFor);
+    try {
+      const bodies = { target: 'CASSINI', observer: 'SATURN', illuminator: STRUCTURE };
+      s.series('row', 'phase-angle', bodies, window, 40);
+      const inner = s as unknown as { queue: unknown[]; running: boolean };
+      for (let i = 0; i < 2_000 && (inner.queue.length || inner.running); i++) await new Promise((r) => setTimeout(r, 20));
+      const series = s.series('row', 'phase-angle', bodies, window, 40);
+      expect(series.failed).toBe(false);
+      expect(series.pending.every((p) => !p)).toBe(true);
+      // Phase angle at Cassini between the structure point and Saturn, as the full instance has it.
+      const t = series.ets[Math.floor(series.ets.length / 2)]!;
+      const toIllum = full.spkpos(STRUCTURE, t, 'J2000', 'NONE', 'CASSINI').position;
+      const toObserver = full.spkpos('SATURN', t, 'J2000', 'NONE', 'CASSINI').position;
+      const angle = (Math.acos(full.vdot(toIllum, toObserver) / (full.vnorm(toIllum) * full.vnorm(toObserver))) * 180) / Math.PI;
+      expect(series.values[Math.floor(series.ets.length / 2)]).toBeCloseTo(angle, 3);
+    } finally {
+      s.dispose();
+      worker.dispose();
+    }
+  }, 240_000);
 });

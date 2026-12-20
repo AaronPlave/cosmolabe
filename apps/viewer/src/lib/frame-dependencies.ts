@@ -10,47 +10,59 @@
  * orients it. Loading every attitude kernel instead would undo the reason the
  * workers are narrowed; Rosetta's articulation CKs alone are over 100 MB.
  *
- * This module decides the closure a search actually needs, from facts about
- * the kernels rather than mission rules. It is shared by the eager loader
- * (facts measured from furnished kernels) and streamed analysis (facts from
- * the offline manifest), which differ only in where the facts come from.
+ * This module selects the kernels a search *might* read, from facts about the
+ * kernels rather than mission rules. It is shared by the eager loader (facts
+ * measured from furnished kernels) and streamed analysis (facts from the
+ * offline manifest), which differ only in where the facts come from.
  *
- * ## What is followed, and how far
+ * ## A selection, never a verdict
  *
- * 1. **SPK chains.** For each body the search reads, the segments SPICE would
- *    select over the window -- highest priority first, as `spkgeo` does -- and
- *    then each selected segment's center the same way, down to the solar-system
- *    barycenter. Every non-inertial frame met is required over the span where
- *    the segment that uses it is the one selected.
+ * The result is a superset: every kernel SPICE could read for the search,
+ * possibly more. It is never used to say a search cannot run. Whether the
+ * selected kernels answer is CSPICE's call, made by the search itself in the
+ * worker, which then holds everything the fully furnished instance would have
+ * used. Over-approximations are deliberate and cost only bytes:
+ *
+ * - every body's chain is walked to the solar-system barycenter, although
+ *   SPICE stops at the node a target and observer share;
+ * - every frame a switch frame (class 6) lists is followed, although SPICE uses
+ *   the first that answers;
+ * - chains are walked over the window padded by the larger of `pad` and the
+ *   search's light time added to `pad`, so the epochs aberration corrections
+ *   move a state to are covered.
+ *
+ * ## What is followed
+ *
+ * 1. **SPK chains.** For each body the search reads, the segments SPICE could
+ *    select over the window, highest priority first, then each one's center the
+ *    same way. A segment is passed over only where one SPICE certainly prefers
+ *    covers it: a later kernel, or a later descriptor in the same file *when the
+ *    facts record descriptor order* (`spkOrdered`). Facts that are a set of
+ *    chains -- the manifest's grouped `spk` -- mask nothing within their file.
+ *    Every non-inertial frame met is required over the span it may be used.
  * 2. **Frames**, by class (`FRAME_<id>_CLASS`), from the merged text-kernel pool:
  *    - inertial (built in, 1-21): nothing.
- *    - built-in body-fixed frames (IAU_*, ITRF93): orientation comes from the
- *      text PCK every worker holds, or from a binary PCK, so binary PCKs that
- *      cover the span are added.
- *    - PCK (class 2): the defining text kernels and binary PCKs, as above.
+ *    - built-in body-fixed frames (IAU_*, ITRF93), and PCK frames (class 2):
+ *      the defining text kernels, and binary PCKs that cover the span.
  *    - CK (class 3): the defining text kernels, the clock its attitude is
  *      tagged with (`CK_<id>_SCLK`, else id/1000) and the text kernels defining
- *      that clock, and every C-kernel carrying the structure that covers the
- *      span (all of them, since furnish order decides precedence); the frame
- *      each of those segments is relative to is then followed in turn.
- *    - TK (4), switch (6), and any other class: the defining text kernels, and
- *      every frame its definition names.
- *    - dynamic (5): as TK, plus every body its definition names (observers,
- *      targets, its center), whose SPK chains are walked as in 1 -- so a
- *      dynamic frame's own position dependencies bring their frames too.
- * 3. **Unknown facts are never read as "nothing needed".** A text kernel whose
- *    data could not be read is added whenever a frame definition is looked up;
- *    a C-kernel whose structures or base frames are unknown is added whenever a
- *    CK frame is followed; an SPK whose chains are unknown (an older manifest)
- *    makes the closure include every C-kernel and binary PCK covering the
- *    window. Each such fallback is recorded in {@link FrameClosure.incomplete}.
+ *      that clock, and every C-kernel carrying the structure over the span; the
+ *      frames those segments are relative to are then followed in turn.
+ *    - TK (4), dynamic (5), switch (6) and any other class: the defining text
+ *      kernels and every frame its definition names; bodies it names (a
+ *      dynamic frame's observer and target, any frame's center) are walked as
+ *      in 1, so their frames come too.
+ * 3. **Unknown facts select everything.** Anything the facts cannot rule out
+ *    could depend on anything: an SPK whose chains are not recorded, a binary
+ *    kernel whose type is not known (a legacy `NAIF/DAF` file CSPICE has not
+ *    identified), a text kernel that could not be read (it may redefine any
+ *    frame, structure or clock), a C-kernel whose structures or base frames are
+ *    not recorded. When the closure meets one it stops reasoning and selects
+ *    every C-kernel, binary PCK, text kernel and unidentified kernel that can
+ *    reach the padded window ({@link FrameClosure.everything}), and says why in
+ *    {@link FrameClosure.incomplete}.
  *
  * Instrument kernels are not followed: no search a worker runs reads an FOV.
- *
- * Unavailable dependencies -- a frame no loaded kernel defines, or attitude
- * missing for part of the span a selected segment needs it -- are reported as
- * such, with the frame and the span, so a search can say so before SPICE fails
- * with a frame number. They are only reported where the facts prove them.
  */
 import { KERNEL_WINDOW_PAD_SECONDS, type KernelWindow } from './geometry-kernels';
 
@@ -74,7 +86,7 @@ export type TextKernelFrames = readonly PoolAssignment[];
 /** A fact that could not be established. Never read as "nothing needed". */
 export type Unknown = 'unknown';
 
-/** One SPK segment (or merged chain window): whose state, relative to what, in which frame, when. */
+/** One SPK segment, or one merged window of a chain: whose state, relative to what, in which frame, when. */
 export interface SpkChainFact {
   readonly body: number;
   readonly center: number;
@@ -96,11 +108,20 @@ export interface CkStructure {
 /** What the closure needs to know about one kernel. */
 export interface DependencyKernel {
   readonly name: string;
-  /** SPK, CK, binary PCK, text kernel, or anything else (DSK, ...). */
-  readonly kind: 'SPK' | 'CK' | 'BPCK' | 'TEXT' | 'OTHER';
+  /**
+   * SPK, CK, binary PCK, text kernel, a kind that cannot matter to a frame
+   * chain (DSK, EK, ...), or UNKNOWN: a kernel whose type is not established,
+   * which could be any of them.
+   */
+  readonly kind: 'SPK' | 'CK' | 'BPCK' | 'TEXT' | 'OTHER' | 'UNKNOWN';
   /** File-level coverage, or null when unknown/not applicable. */
   readonly coverage: readonly KernelWindow[] | null;
   readonly spk?: readonly SpkChainFact[] | Unknown;
+  /**
+   * True when `spk` lists the file's descriptors one by one in DAF order, so a
+   * later one is known to win over an earlier one. Otherwise `spk` is a set.
+   */
+  readonly spkOrdered?: boolean;
   readonly ck?: readonly CkStructure[] | Unknown;
   readonly frames?: TextKernelFrames | Unknown;
 }
@@ -127,16 +148,12 @@ export interface SearchDependencies {
   readonly bodies: readonly number[];
   /** Frames the search reads directly (body-fixed frames, say), by name or id. */
   readonly frames?: readonly (string | number)[];
-}
-
-/** A dependency that the facts prove unavailable. */
-export interface UnavailableDependency {
-  readonly frame: number;
-  readonly name: string | null;
-  /** `undefined-frame`: no loaded kernel defines it. `no-orientation`: no attitude/orientation over `gaps`. */
-  readonly reason: 'undefined-frame' | 'no-orientation';
-  /** Where the search needs it and it is missing, inside the search window. */
-  readonly gaps: readonly KernelWindow[];
+  /**
+   * The longest one-way light time, in seconds, between bodies the search
+   * reads with an aberration correction: how far a corrected state's epoch can
+   * be from the search epoch. Added to the pad.
+   */
+  readonly lightTime?: number;
 }
 
 export interface FrameClosure {
@@ -144,9 +161,26 @@ export interface FrameClosure {
   readonly kernels: readonly number[];
   /** Non-inertial frames the search depends on, with the span each is needed over. */
   readonly frames: readonly { id: number; name: string | null; spans: readonly KernelWindow[] }[];
-  readonly unavailable: readonly UnavailableDependency[];
-  /** Where unknown facts forced a conservative superset, in words. Empty when the closure is exact. */
+  /** Why unknown facts forced the closure to select everything, in words. Empty when the facts decided it. */
   readonly incomplete: readonly string[];
+  /** Whether it selected every attitude, PCK, text and unidentified kernel that can reach the window. */
+  readonly everything: boolean;
+}
+
+/**
+ * Everything several reads depend on, as one: the union of their bodies and
+ * frames and the longest light time. False when none of them is known, which
+ * selects a position-only working set as an unknown single read would.
+ */
+export function mergeDependencies(list: readonly (SearchDependencies | null)[]): SearchDependencies | false {
+  const known = list.filter((d): d is SearchDependencies => d !== null);
+  if (known.length === 0) return false;
+  const lightTime = Math.max(0, ...known.map((d) => d.lightTime ?? 0));
+  return {
+    bodies: [...new Set(known.flatMap((d) => d.bodies))],
+    frames: [...new Set(known.flatMap((d) => d.frames ?? []))],
+    ...(lightTime > 0 ? { lightTime } : {}),
+  };
 }
 
 const RELEVANT = /^(FRAME_|TKFRAME_|CK_|SCLK)/;
@@ -406,13 +440,17 @@ class FramePool {
 // ── The closure ───────────────────────────────────────────────────────────────
 
 interface Segment extends SpkChainFact {
-  readonly priority: number;
+  /** Higher wins. Equal ranks are segments whose relative precedence is unknown. */
+  readonly rank: number;
 }
+
+/** Keys whose value names a body, in any frame definition. */
+const BODY_KEY = /_(OBSERVER|TARGET|CENTER|BODY)$/;
 
 /**
  * The text kernels, C-kernels and binary PCKs that a search reading `deps`
- * over `window` needs beyond its position kernels, as indices into `kernels`
- * (furnish order). SPK chains are walked over the window padded by `pad`.
+ * over `window` may need beyond its position kernels, as indices into
+ * `kernels` (furnish order). A superset by construction; see the module notes.
  */
 export function frameClosure(
   kernels: readonly DependencyKernel[],
@@ -421,42 +459,54 @@ export function frameClosure(
   env: DependencyEnvironment,
   pad = KERNEL_WINDOW_PAD_SECONDS,
 ): FrameClosure {
-  const padded: Span[] = [{ start: window.start - pad, end: window.end + pad }];
-  const searched: Span[] = [{ start: window.start, end: window.end }];
+  const reach = pad + Math.max(0, deps.lightTime ?? 0);
+  const padded: Span[] = [{ start: window.start - reach, end: window.end + reach }];
   const pool = new FramePool(kernels);
   const needed = new Set<number>();
   const incomplete = new Set<string>();
-  const unavailable: UnavailableDependency[] = [];
+  let everything = false;
 
-  // Segments in SPICE's priority order: later kernel first, later segment first.
+  /** Unknown facts: select every kernel that could be on any chain, and stop reasoning. */
+  const selectEverything = (reason: string) => {
+    incomplete.add(reason);
+    if (everything) return;
+    everything = true;
+    kernels.forEach((k, i) => {
+      if ((k.kind === 'CK' || k.kind === 'BPCK' || k.kind === 'TEXT' || k.kind === 'UNKNOWN') && overlaps(k.coverage, padded)) needed.add(i);
+    });
+  };
+  const result = (frameSpans: Map<number, Span[]>): FrameClosure => ({
+    kernels: [...needed].sort((a, b) => a - b),
+    frames: [...frameSpans].map(([id, spans]) => ({ id, name: pool.nameOf(id), spans })).sort((a, b) => a.id - b.id),
+    incomplete: [...incomplete],
+    everything,
+  });
+
+  // Segments in SPICE's priority order: later kernel first; within a file,
+  // later descriptor first when the order is known, otherwise all equal.
   const byBody = new Map<number, Segment[]>();
-  const unknownChains: string[] = [];
   kernels.forEach((k, index) => {
+    const reaches = overlaps(k.coverage, padded);
+    if (k.kind === 'UNKNOWN' && reaches) {
+      selectEverything(`${k.name} is a kernel of unknown type, which could hold position or attitude data in any frame`);
+    }
     if (k.kind !== 'SPK') return;
     if (k.spk === 'unknown' || k.spk === undefined) {
-      if (overlaps(k.coverage, padded)) unknownChains.push(k.name);
+      if (reaches) selectEverything(`${k.name} has no recorded segment frames, so any frame could be on its chains`);
       return;
     }
     k.spk.forEach((s, i) => {
-      const seg = { ...s, priority: index * 1e6 + i };
+      const seg = { ...s, rank: index * 1e7 + (k.spkOrdered ? i + 1 : 0) };
       const list = byBody.get(s.body);
       if (list) list.push(seg);
       else byBody.set(s.body, [seg]);
     });
   });
-  for (const list of byBody.values()) list.sort((a, b) => b.priority - a.priority);
+  if (everything) return result(new Map());
+  for (const list of byBody.values()) list.sort((a, b) => b.rank - a.rank);
 
   const addAll = (test: (k: DependencyKernel) => boolean, spans: readonly Span[]) =>
     kernels.forEach((k, i) => { if (test(k) && overlaps(k.coverage, spans)) needed.add(i); });
-  const addAllTexts = () => kernels.forEach((k, i) => { if (k.kind === 'TEXT') needed.add(i); });
-
-  if (unknownChains.length) {
-    // An SPK whose segment frames are not recorded could hold a segment in any
-    // frame: without its facts, nothing proves a C-kernel is not needed.
-    incomplete.add(`position kernels without recorded segment frames (${unknownChains.join(', ')}): every attitude and binary PCK kernel covering the window is included`);
-    addAll((k) => k.kind === 'CK' || k.kind === 'BPCK', padded);
-    addAllTexts();
-  }
 
   const frameSpans = new Map<number, Span[]>();
   const frameQueue: number[] = [];
@@ -476,14 +526,21 @@ export function frameClosure(
     const fresh = subtract(normalize(spans), bodyDone.get(body) ?? []);
     if (fresh.length === 0) return;
     bodyDone.set(body, union(bodyDone.get(body) ?? [], fresh));
+    const segments = byBody.get(body) ?? [];
     let open = fresh;
-    for (const seg of byBody.get(body) ?? []) {
-      if (open.length === 0) break;
-      const pieces = intersect(open, [{ start: seg.start, end: seg.end }]);
-      if (pieces.length === 0) continue;
-      open = subtract(open, pieces);
-      needFrame(seg.frame, pieces);
-      walkBody(seg.center, pieces);
+    for (let g = 0; g < segments.length && open.length > 0;) {
+      // One rank at a time: segments of equal rank may each be the one used.
+      const rank = segments[g]!.rank;
+      let claimed: Span[] = [];
+      for (; g < segments.length && segments[g]!.rank === rank; g++) {
+        const seg = segments[g]!;
+        const pieces = intersect(open, [{ start: seg.start, end: seg.end }]);
+        if (pieces.length === 0) continue;
+        claimed = union(claimed, pieces);
+        needFrame(seg.frame, pieces);
+        walkBody(seg.center, pieces);
+      }
+      open = subtract(open, claimed);
     }
   };
 
@@ -494,42 +551,32 @@ export function frameClosure(
     const id = env.frameId?.(v);
     return id ? id : null;
   };
-  const includeUnknownTexts = () => {
-    if (pool.unknown.length === 0) return;
-    for (const i of pool.unknown) needed.add(i);
-    incomplete.add('text kernels whose data could not be read are included wherever a frame definition is looked up');
-  };
+  const unreadableTexts = () =>
+    pool.unknown.length > 0 &&
+    (selectEverything(`text kernels that could not be read (${pool.unknown.map((i) => kernels[i]!.name).join(', ')}) could define or redefine any frame, structure or clock`), true);
 
   for (const body of deps.bodies) walkBody(body, padded);
   for (const f of deps.frames ?? []) {
+    if (unreadableTexts()) return result(frameSpans);
     const id = typeof f === 'number' ? f : resolveFrame(f);
-    if (id !== null) {
-      needFrame(id, padded);
-    } else {
-      includeUnknownTexts();
-      if (pool.unknown.length === 0) unavailable.push({ frame: 0, name: String(f), reason: 'undefined-frame', gaps: searched });
-    }
+    // A frame nobody defines: nothing to select, and the search says so itself.
+    if (id !== null) needFrame(id, padded);
   }
 
   const processed = new Map<number, Span[]>();
-  while (frameQueue.length) {
+  while (frameQueue.length && !everything) {
     const frame = frameQueue.pop()!;
     const spans = frameSpans.get(frame)!;
     const fresh = subtract(spans, processed.get(frame) ?? []);
     if (fresh.length === 0) continue;
     processed.set(frame, spans);
+    if (unreadableTexts()) break;
 
-    // An unreadable text kernel could define or redefine any frame.
-    includeUnknownTexts();
     const vars = pool.frameVariables(frame);
     if (vars.length === 0) {
-      if (env.frameKnown?.(frame)) {
-        // Built in and not inertial: a body-fixed PCK frame.
-        addAll((k) => k.kind === 'BPCK', fresh);
-      } else if (pool.unknown.length === 0) {
-        const gaps = intersect(fresh, searched);
-        if (gaps.length) unavailable.push({ frame, name: null, reason: 'undefined-frame', gaps });
-      }
+      // Built in and not inertial: a body-fixed frame, oriented by a PCK.
+      // Unknown to everyone: nothing selects it, and SPICE will say so.
+      if (env.frameKnown?.(frame)) addAll((k) => k.kind === 'BPCK', fresh);
       continue;
     }
     for (const [, entry] of vars) for (const source of entry.sources) needed.add(source);
@@ -541,12 +588,10 @@ export function frameClosure(
         if (typeof v === 'string' && v.trim().toUpperCase() === ownName) continue;
         const id = resolveFrame(v);
         if (id !== null && id !== frame) { needFrame(id, fresh); continue; }
-        if (cls === 5) {
-          // A dynamic frame is built from states of the bodies it names.
-          const isBodyKey = /(OBSERVER|TARGET|CENTER|BODY)$/.test(key);
-          const body = typeof v === 'string' ? env.bodyId(v) : isBodyKey ? v : null;
-          if (body !== null) walkBody(body, fresh);
-        }
+        // A body the definition names: its chain may be read to build the frame.
+        const body = typeof v === 'string' ? (BODY_KEY.test(key) ? env.bodyId(v) : cls === 5 ? env.bodyId(v) : null)
+          : BODY_KEY.test(key) ? v : null;
+        if (body !== null && Number.isInteger(body)) walkBody(body, fresh);
       }
     }
 
@@ -559,19 +604,13 @@ export function frameClosure(
       for (const source of pool.vars.get(key)?.sources ?? []) needed.add(source);
     }
     const clock = pool.number(`CK_${structure}_SCLK`) ?? Math.trunc(structure / 1000);
-    const clockVars = pool.clockVariables(clock);
-    for (const [, entry] of clockVars) for (const source of entry.sources) needed.add(source);
+    for (const [, entry] of pool.clockVariables(clock)) for (const source of entry.sources) needed.add(source);
 
-    let covered: Span[] = [];
-    let coverageUnknown = false;
     kernels.forEach((k, index) => {
-      if (k.kind !== 'CK') return;
+      if (k.kind !== 'CK' || everything) return;
       if (k.ck === 'unknown' || k.ck === undefined) {
-        if (overlaps(k.coverage, fresh)) {
-          needed.add(index);
-          coverageUnknown = true;
-          incomplete.add('attitude kernels with unrecorded structures are included for every CK frame');
-        }
+        // It may carry this structure, relative to anything.
+        if (overlaps(k.coverage, fresh)) selectEverything(`${k.name} has no recorded structures, so it may orient ${pool.nameOf(frame) ?? frame} relative to any frame`);
         return;
       }
       for (const s of k.ck) {
@@ -579,45 +618,15 @@ export function frameClosure(
         const coverage = env.ckCoverage ? env.ckCoverage(index, structure) : s.coverage;
         if (!overlaps(coverage, fresh)) continue;
         needed.add(index);
-        if (coverage === null) coverageUnknown = true;
-        else covered = union(covered, coverage);
         if (s.references === 'unknown') {
-          // Relative to an unrecorded frame: any CK covering the span might
-          // orient it, so take them all rather than guess.
-          addAll((other) => other.kind === 'CK' || other.kind === 'BPCK', fresh);
-          addAllTexts();
-          coverageUnknown = true;
-          incomplete.add('attitude kernels with unrecorded base frames: every attitude kernel covering the window is included');
-        } else {
-          const where = coverage === null ? fresh : intersect(fresh, normalize(coverage));
-          for (const r of s.references) needFrame(r, where);
+          selectEverything(`${k.name} does not record the base frames of structure ${structure}, so any frame could follow it`);
+          return;
         }
+        const where = coverage === null ? fresh : intersect(fresh, normalize(coverage));
+        for (const r of s.references) needFrame(r, where.length ? where : fresh);
       }
     });
-    if (!coverageUnknown) {
-      const gaps = subtract(intersect(fresh, searched), covered);
-      if (gaps.length) unavailable.push({ frame, name: pool.nameOf(frame), reason: 'no-orientation', gaps });
-    }
   }
 
-  return {
-    kernels: [...needed].sort((a, b) => a - b),
-    frames: [...frameSpans].map(([id, spans]) => ({ id, name: pool.nameOf(id), spans })).sort((a, b) => a.id - b.id),
-    unavailable,
-    incomplete: [...incomplete],
-  };
-}
-
-/**
- * A short, user-facing account of an unavailable dependency. The detail (frame
- * id, every gap) belongs in the fault's cause, not in this line.
- */
-export function describeUnavailable(u: UnavailableDependency, formatEt: (et: number) => string): string {
-  const frame = u.name ?? (u.frame ? `frame ${u.frame}` : 'a frame');
-  if (u.reason === 'undefined-frame') {
-    return `This search needs ${frame}, and no loaded kernel defines it.`;
-  }
-  const first = u.gaps[0]!;
-  const more = u.gaps.length > 1 ? ` (and ${u.gaps.length - 1} more gap${u.gaps.length > 2 ? 's' : ''})` : '';
-  return `This search needs the orientation of ${frame}, which the loaded attitude data does not cover from ${formatEt(first.start)} to ${formatEt(first.end)}${more}. Choose a window inside the attitude coverage.`;
+  return result(frameSpans);
 }

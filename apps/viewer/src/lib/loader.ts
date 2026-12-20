@@ -38,7 +38,7 @@ setVirtualImageryWorkerFactory(() => new VirtualImageryRelayWorker());
 import { parseMetaKernel } from './metakernel';
 import { kernelSetKey, type KernelWindow } from './geometry-kernels';
 import type { FrameClosure, SearchDependencies } from './frame-dependencies';
-import { eagerSearchKernels, measureKernelFacts, searchDependenciesOf, spiceEnvironment } from './search-kernels';
+import { eagerSearchKernels, kernelKindOf, measureKernelFacts, searchDependenciesOf, spiceEnvironment } from './search-kernels';
 import { textKernelFrames } from './frame-dependencies';
 import {
   furnishOrder,
@@ -556,12 +556,11 @@ async function buildStreamedSceneSpice(
   const plan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
   // Text kernels are baseline, so every one passes through here before a
   // search: their frame and clock definitions are what the analysis plan's
-  // frame closure reads (#361). Binary kernels are recognised and skipped.
+  // frame closure reads (#361), with the kind its id word shows.
   plan.setEnvironment(spiceEnvironment(s));
   const stream = new KernelStreaming(s, manifest, config, (name, bytes) => {
     rememberKernelFrames(bytes.buffer as ArrayBuffer);
-    const frames = textKernelFrames(bytes);
-    if (frames !== null) plan.noteTextKernel(name, frames);
+    plan.noteKernel(name, { kind: kernelKindOf(bytes), frames: textKernelFrames(bytes) });
   });
   streaming = stream;
   guardStreamedAttitude(s, config.attitude, (at) => stream.residency.readiness(at).status);

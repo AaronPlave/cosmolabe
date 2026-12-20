@@ -17,7 +17,10 @@
  * - a window whose working set exceeds the byte budget is split into chunks
  *   that each fit, searched one after another in the same worker, with a pad
  *   of overlap so an event near a seam is found inside some chunk, then
- *   clipped to its own chunk and merged across seams;
+ *   clipped to its own chunk and merged across seams. The budget is a limit,
+ *   not a goal: a working set that cannot be made to fit, however short its
+ *   chunk, is refused with {@link AnalysisBudgetError} before anything is
+ *   fetched or furnished, for searches, lookups and profiles alike;
  * - results are plain numbers, kept by the caller independently of any pool.
  *
  * Bytes come from the same URLs playback fetches, so a kernel the browser has
@@ -51,24 +54,38 @@ export interface StreamedScope extends GeometrySearchScope {
 export type AttitudeSelection = boolean | SearchDependencies;
 
 const TEXT_KINDS = new Set(['LSK', 'FK', 'SCLK', 'IK', 'PCK', 'MK']);
+/** Manifest kinds that hold neither positions, attitude nor frame definitions. */
+const INERT_KINDS = new Set(['DSK', 'EK']);
 
 /**
  * What the manifest says about one kernel, for the frame closure. Facts the
  * manifest does not record stay 'unknown', and the closure treats those
  * conservatively: an older manifest with no segment frames cannot prove a
- * search position-only.
+ * search position-only, and a kind it does not know could be anything.
+ *
+ * The manifest's `spk` chains are a set: grouped by (body, center, frame) with
+ * merged windows, they keep no descriptor order, so no segment in a file is
+ * taken to override another in the same file (`spkOrdered` stays false).
  */
 export function manifestDependencyKernel(
   k: ManifestKernel,
-  textFrames?: TextKernelFrames | Unknown,
+  noted?: KernelNote,
 ): DependencyKernel {
   const coverage = k.coverage?.map(([start, end]) => ({ start, end })) ?? null;
-  const kind: DependencyKernel['kind'] = k.kind === 'SPK' || k.kind === 'CK' || k.kind === 'BPCK'
-    ? k.kind : TEXT_KINDS.has(k.kind) ? 'TEXT' : 'OTHER';
+  const listed: DependencyKernel['kind'] = k.kind === 'SPK' || k.kind === 'CK' || k.kind === 'BPCK'
+    ? k.kind : TEXT_KINDS.has(k.kind) ? 'TEXT' : INERT_KINDS.has(k.kind) ? 'OTHER' : 'UNKNOWN';
+  // The bytes, once seen, say what a file is better than its listed kind does
+  // (a binary PCK filed with the text PCKs, say).
+  // A binary file the id word cannot place (legacy NAIF/DAF) stays unknown.
+  const kind = !noted || noted.kind === listed || listed === 'SPK' || listed === 'CK' ? listed
+    : noted.kind === 'UNKNOWN' ? (listed === 'TEXT' ? 'UNKNOWN' : listed)
+      : noted.kind;
+  const textFrames = noted ? (noted.frames ?? []) : undefined;
   if (kind === 'SPK') {
     return {
       name: k.name, kind, coverage,
       spk: k.spk ? k.spk.flatMap((c) => c.windows.map(([start, end]) => ({ body: c.body, center: c.center, frame: c.frame, start, end }))) : 'unknown',
+      spkOrdered: false,
     };
   }
   if (kind === 'CK') {
@@ -81,6 +98,38 @@ export function manifestDependencyKernel(
   }
   if (kind === 'TEXT') return { name: k.name, kind, coverage: null, frames: textFrames ?? 'unknown' };
   return { name: k.name, kind, coverage };
+}
+
+/** What the loader saw in a resident kernel's bytes: its kind by id word, and its frame and clock assignments if it is text. */
+export interface KernelNote {
+  readonly kind: DependencyKernel['kind'];
+  /** Null: no data section (or not text). */
+  readonly frames: TextKernelFrames | Unknown | null;
+}
+
+const mb = (bytes: number) => `${Math.ceil(bytes / MB)} MB`;
+
+/**
+ * A working set that does not fit the analysis budget, however it is split:
+ * raised before any of its kernels is fetched or furnished.
+ */
+export class AnalysisBudgetError extends Error {
+  constructor(
+    /** The (padded) window whose working set is too large. */
+    readonly window: KernelWindow,
+    readonly neededBytes: number,
+    readonly budgetBytes: number,
+    /** Its largest temporal kernels, largest first. */
+    readonly largest: readonly { name: string; bytes: number }[],
+  ) {
+    const top = largest.slice(0, 3).map((k) => `${k.name} (${mb(k.bytes)})`).join(', ');
+    super(
+      `This needs ${mb(neededBytes)} of kernels loaded at once, more than the ${mb(budgetBytes)} analysis memory limit, ` +
+        `even for the shortest stretch it can be split into${top ? `; the largest are ${top}` : ''}. ` +
+        'Choose a window or bodies that need less attitude data.',
+    );
+    this.name = 'AnalysisBudgetError';
+  }
 }
 
 /**
@@ -108,7 +157,7 @@ export class StreamedAnalysisPlan {
   readonly pad: number;
 
   private env: DependencyEnvironment = { bodyId: () => null };
-  private readonly textFrames = new Map<string, TextKernelFrames | Unknown>();
+  private readonly notes = new Map<string, KernelNote>();
   private dependencyKernelsMemo: DependencyKernel[] | null = null;
   private readonly closures = new Map<string, FrameClosure>();
 
@@ -128,24 +177,25 @@ export class StreamedAnalysisPlan {
   }
 
   /**
-   * A text kernel's frame and clock assignments, read when it was furnished.
-   * Text kernels are always resident in a streamed scene, so every one is
-   * noted before a search; one that is not is treated as unknown.
+   * What a resident kernel's bytes showed when it was furnished: its kind and,
+   * for text, its frame and clock assignments. Text kernels are always
+   * resident in a streamed scene, so every one is noted before a search; one
+   * that is not is treated as unknown.
    */
-  noteTextKernel(name: string, frames: TextKernelFrames | Unknown): void {
-    this.textFrames.set(name, frames);
+  noteKernel(name: string, note: KernelNote): void {
+    this.notes.set(name, note);
     this.dependencyKernelsMemo = null;
     this.closures.clear();
   }
 
   private dependencyKernels(): DependencyKernel[] {
-    this.dependencyKernelsMemo ??= this.manifest.kernels.map((k) => manifestDependencyKernel(k, this.textFrames.get(k.name)));
+    this.dependencyKernelsMemo ??= this.manifest.kernels.map((k) => manifestDependencyKernel(k, this.notes.get(k.name)));
     return this.dependencyKernelsMemo;
   }
 
   /** The frame closure of a search over `window` reading `deps`, against the full manifest. */
   closure(window: KernelWindow, deps: SearchDependencies): FrameClosure {
-    const key = `${window.start}|${window.end}|${deps.bodies.join(',')}|${(deps.frames ?? []).join(',')}`;
+    const key = `${window.start}|${window.end}|${deps.bodies.join(',')}|${(deps.frames ?? []).join(',')}|${deps.lightTime ?? 0}`;
     let closure = this.closures.get(key);
     if (!closure) {
       closure = frameClosure(this.dependencyKernels(), deps, window, this.env, this.pad);
@@ -161,8 +211,10 @@ export class StreamedAnalysisPlan {
    * `attitude` -- all that cover the window, none, or a search's closure.
    */
   kernelsFor(window: KernelWindow, attitude: AttitudeSelection = false): ManifestKernel[] {
-    const start = window.start - this.pad;
-    const end = window.end + this.pad;
+    // Corrected states are read up to a light time away from the search epochs.
+    const reach = this.pad + (typeof attitude === 'object' ? Math.max(0, attitude.lightTime ?? 0) : 0);
+    const start = window.start - reach;
+    const end = window.end + reach;
     const closure = typeof attitude === 'object' ? new Set(this.closure(window, attitude).kernels) : null;
     return this.manifest.kernels.filter((k, i) => {
       if (k.residency !== 'temporal') return true;
@@ -174,6 +226,24 @@ export class StreamedAnalysisPlan {
 
   temporalBytes(window: KernelWindow, attitude: AttitudeSelection = false): number {
     return this.kernelsFor(window, attitude).reduce((s, k) => s + (k.residency === 'temporal' ? k.bytes ?? 0 : 0), 0);
+  }
+
+  /**
+   * {@link scope}, refused with {@link AnalysisBudgetError} when its temporal
+   * kernels exceed the budget: the check every analysis scope passes before a
+   * worker is asked to load it.
+   */
+  boundedScope(window: KernelWindow, attitude: AttitudeSelection = false): StreamedScope {
+    this.checkBudget(window, attitude);
+    return this.scope(window, attitude);
+  }
+
+  private checkBudget(window: KernelWindow, attitude: AttitudeSelection): void {
+    const temporal = this.kernelsFor(window, attitude).filter((k) => k.residency === 'temporal');
+    const needed = temporal.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
+    if (needed <= this.budgetBytes) return;
+    const largest = temporal.map((k) => ({ name: k.name, bytes: k.bytes ?? 0 })).sort((a, b) => b.bytes - a.bytes);
+    throw new AnalysisBudgetError(window, needed, this.budgetBytes, largest);
   }
 
   scope(window: KernelWindow, attitude: AttitudeSelection = false, pool?: AlternatePool): StreamedScope {
@@ -201,19 +271,22 @@ export class StreamedAnalysisPlan {
 
   /**
    * Split `window` into consecutive chunks whose working sets each fit the
-   * budget (greedy, by bisection on the chunk end). A chunk never shrinks below
-   * `minSpan`, so a single huge kernel still yields a chunk -- over budget, and
-   * said so by {@link temporalBytes}, rather than an endless split.
+   * budget (greedy, by bisection on the chunk end), down to chunks of
+   * `minSpan`. A chunk that still does not fit is not returned: the split is
+   * refused with {@link AnalysisBudgetError}, before anything is loaded.
    *
    * `searchPad` is the extra span each chunk is searched over on either side;
    * the budget is planned for the padded window, and for the attitude kernels
    * `attitude` selects there, because that is the set each chunk's worker
    * will actually hold.
    */
-  chunks(window: KernelWindow, attitude: AttitudeSelection = false, minSpan = 86_400, searchPad = 0): KernelWindow[] {
-    if (window.start === window.end) return [window];
-    const bytes = (start: number, end: number) =>
-      this.temporalBytes({ start: start - searchPad, end: end + searchPad }, attitude);
+  chunks(window: KernelWindow, attitude: AttitudeSelection = false, minSpan = 3_600, searchPad = 0): KernelWindow[] {
+    const paddedOf = (start: number, end: number) => ({ start: start - searchPad, end: end + searchPad });
+    if (window.start === window.end) {
+      this.checkBudget(paddedOf(window.start, window.end), attitude);
+      return [window];
+    }
+    const bytes = (start: number, end: number) => this.temporalBytes(paddedOf(start, end), attitude);
     const out: KernelWindow[] = [];
     let start = window.start;
     while (start < window.end) {
@@ -223,12 +296,11 @@ export class StreamedAnalysisPlan {
       }
       let lo = Math.min(window.end, start + minSpan);
       let hi = window.end;
-      if (bytes(start, lo) <= this.budgetBytes) {
-        for (let i = 0; i < 40 && hi - lo > 3600; i++) {
-          const mid = (lo + hi) / 2;
-          if (bytes(start, mid) <= this.budgetBytes) lo = mid;
-          else hi = mid;
-        }
+      if (bytes(start, lo) > this.budgetBytes) this.checkBudget(paddedOf(start, lo), attitude);
+      for (let i = 0; i < 40 && hi - lo > Math.min(minSpan, 3_600); i++) {
+        const mid = (lo + hi) / 2;
+        if (bytes(start, mid) <= this.budgetBytes) lo = mid;
+        else hi = mid;
       }
       out.push({ start, end: lo });
       start = lo;
@@ -316,23 +388,29 @@ export function chunkedProvider(
   deps?: SearchDependencies | null,
 ): { provider: GeometryFinderProvider; cancel(): void; readonly cancelled: boolean; readonly chunks: number } {
   const selection: AttitudeSelection = deps ?? false;
-  /** Chunks planned for one search pad: the budget covers each padded chunk. */
+  /**
+   * Chunks planned for one search pad: the budget covers each padded chunk.
+   * Planned when a search first asks, so a working set too large for the
+   * budget is refused (AnalysisBudgetError) from inside the search, before
+   * anything is loaded.
+   */
   const plannedFor = new Map<number, KernelWindow[]>();
   const chunksFor = (pad: number): KernelWindow[] => {
     let planned = plannedFor.get(pad);
     if (!planned) {
-      planned = plan.chunks(window, selection, 86_400, pad);
+      planned = plan.chunks(window, selection, undefined, pad);
       plannedFor.set(pad, planned);
     }
     return planned;
   };
-  let chunks = chunksFor(plan.pad);
+  let current: KernelWindow[] | null = null;
+  const chunkList = (): KernelWindow[] => (current ??= chunksFor(plan.pad));
   /** Switch to the chunks planned for a search with this step, and return its pad. */
   const usePad = (step: number): number => {
     const pad = Math.max(plan.pad, 4 * step);
     const planned = chunksFor(pad);
-    if (planned !== chunks) {
-      chunks = planned;
+    if (planned !== current) {
+      current = planned;
       searched.clear();
     }
     return pad;
@@ -349,6 +427,7 @@ export function chunkedProvider(
   ): Promise<{ chunk: KernelWindow; result: T; last: boolean }[]> {
     const out: { chunk: KernelWindow; result: T; last: boolean }[] = [];
     const pad = usePad(step);
+    const chunks = chunkList();
     for (let i = 0; i < chunks.length; i++) {
       if (cancelled) throw new Error('Geometry search cancelled');
       const c = chunks[i];
@@ -356,7 +435,7 @@ export function chunkedProvider(
       searched.set(i, padded);
       const cn = confine(cnfine, padded.start, padded.end);
       if (cn.length === 0) continue;
-      active = search(plan.scope(padded, selection));
+      active = search(plan.boundedScope(padded, selection));
       try {
         const result = await run(active.provider, cn, active);
         if (cancelled) throw new Error('Geometry search cancelled');
@@ -384,6 +463,7 @@ export function chunkedProvider(
     const rel = relate.trim().toUpperCase();
     const abs = rel === 'ABSMIN' || rel === 'ABSMAX';
     usePad(step);
+    const chunks = chunkList();
     if (abs && chunks.length > 1 && (!rangeOf || adjust !== 0)) {
       throw new ChunkedSearchUnsupported(
         `A global ${rel} over this window needs ${chunks.length} separate kernel working sets, ` +
@@ -423,11 +503,12 @@ export function chunkedProvider(
 
   async function lookupNow(et: number, ask: (p: GeometryFinderProvider) => Promise<number> | number): Promise<number> {
     if (cancelled) throw new Error('Geometry search cancelled');
+    const chunks = chunkList();
     let i = chunks.findIndex((c) => et >= c.start && et <= c.end);
     if (i < 0) i = et < window.start ? 0 : chunks.length - 1;
     const c = chunks[i];
     const w = searched.get(i) ?? { start: c.start - plan.pad, end: c.end + plan.pad };
-    const s = search(plan.scope(w, selection));
+    const s = search(plan.boundedScope(w, selection));
     active = s;
     try {
       const value = await ask(s.provider);
@@ -467,7 +548,7 @@ export function chunkedProvider(
   return {
     provider,
     get chunks() {
-      return chunks.length;
+      return chunkList().length;
     },
     get cancelled() {
       return cancelled;

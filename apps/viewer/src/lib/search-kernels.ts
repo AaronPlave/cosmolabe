@@ -10,7 +10,7 @@
  * a real one, which is the point of keeping it out of `loader.ts`.
  */
 import type { HeritageSpice } from '@cosmolabe/frames';
-import { kernelsForWindow, type KernelWindow } from './geometry-kernels';
+import { KERNEL_WINDOW_PAD_SECONDS, kernelsForWindow, type KernelWindow } from './geometry-kernels';
 import {
   frameClosure,
   textKernelFrames,
@@ -39,16 +39,34 @@ export interface KernelFacts {
 }
 
 /** What {@link measureKernelFacts} asks of the instance the kernel was furnished into. */
-export type FactsSource = Pick<HeritageSpice, 'ckobj' | 'ckSegments'>;
+export type FactsSource = Pick<HeritageSpice, 'ckobj' | 'ckSegments'> & Partial<Pick<HeritageSpice, 'kernelType'>>;
 
-/** Kernel kind from its id word: what decides how it can matter to a frame chain. */
+/**
+ * Kernel kind from its id word: what decides how it can matter to a frame
+ * chain. UNKNOWN for a binary kernel the id word does not settle -- a legacy
+ * `NAIF/DAF` file is an SPK, a CK or a binary PCK, and only CSPICE's own
+ * identification ({@link kindFromSpice}) says which.
+ */
 export function kernelKindOf(bytes: Uint8Array): DependencyKernel['kind'] {
   const head = new TextDecoder().decode(bytes.subarray(0, 8)).trimEnd();
   if (head === 'DAF/SPK') return 'SPK';
   if (head === 'DAF/CK') return 'CK';
   if (head === 'DAF/PCK') return 'BPCK';
-  if (/^(DAF\/|DAS\/|NAIF)/.test(head)) return 'OTHER';
+  if (/^DAS\/(DSK|EK)/.test(head) || head === 'DAF/EK') return 'OTHER';
+  if (/^(DAF\/|DAS\/|NAIF)/.test(head)) return 'UNKNOWN';
   return 'TEXT';
+}
+
+/** A kind from the type CSPICE recorded when it furnished the file (kdata_c). */
+export function kindFromSpice(type: string | null | undefined): DependencyKernel['kind'] {
+  switch (type?.trim().toUpperCase()) {
+    case 'SPK': return 'SPK';
+    case 'CK': return 'CK';
+    case 'PCK': return 'BPCK';
+    case 'TEXT': return 'TEXT';
+    case 'DSK': case 'EK': return 'OTHER';
+    default: return 'UNKNOWN';
+  }
 }
 
 /**
@@ -57,7 +75,10 @@ export function kernelKindOf(bytes: Uint8Array): DependencyKernel['kind'] {
  */
 export function measureKernelFacts(s: FactsSource, name: string, bytes: ArrayBuffer | Uint8Array): KernelFacts {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const kind = kernelKindOf(view);
+  let kind = kernelKindOf(view);
+  if (kind === 'UNKNOWN') {
+    try { kind = kindFromSpice(s.kernelType?.(name)); } catch { /* stays unknown */ }
+  }
   if (kind === 'TEXT') return { kind, frames: textKernelFrames(view) ?? [] };
   if (kind !== 'CK') return { kind };
   try {
@@ -80,7 +101,7 @@ function kindOf(k: FurnishedKernel): DependencyKernel['kind'] {
   if (/\.(bsp|spk)$/.test(lower)) return 'SPK';
   if (/\.(bc|ck)$/.test(lower)) return 'CK';
   if (lower.endsWith('.bpc')) return 'BPCK';
-  if (/\.(bds|dsk)$/.test(lower)) return 'OTHER';
+  if (/\.(bds|dsk|bes)$/.test(lower)) return 'OTHER';
   return 'TEXT';
 }
 
@@ -141,23 +162,45 @@ export function spiceEnvironment(s: Pick<HeritageSpice, 'bodn2c' | 'namfrm' | 'f
   };
 }
 
+/** Light time assumed when it cannot be measured: about 40 AU, past Pluto at its farthest from the Sun. */
+export const LIGHT_TIME_FALLBACK_SECONDS = 20_000;
+
 /**
  * A search's dependencies in NAIF ids, from the geometry an event kind
  * declares (`eventGeometry`): every observer and target it reads states of,
- * and the frames it reads directly.
+ * the frames it reads directly, and -- when a vector is aberration-corrected
+ * and `window` is given -- the longest light time between its bodies, so the
+ * closure covers the epochs a corrected state is read at.
+ *
+ * The light time is measured on `s` at the window's ends and middle, with a
+ * margin. Where `s` cannot place the bodies (a streamed scene's playback pool
+ * holds only what the displayed epoch needs), {@link LIGHT_TIME_FALLBACK_SECONDS}
+ * is assumed -- beyond any planet, and
+ * added to a pad that is already a day.
  */
 export function searchDependenciesOf(
-  geometry: { vectors: readonly { target: string; observer: string }[]; frames?: readonly string[] },
-  s: Pick<HeritageSpice, 'bodn2c'>,
+  geometry: { vectors: readonly { target: string; observer: string; abcorr?: string }[]; frames?: readonly string[] },
+  s: Pick<HeritageSpice, 'bodn2c'> & Partial<Pick<HeritageSpice, 'spkpos'>>,
+  window?: KernelWindow,
 ): SearchDependencies {
   const bodies = new Set<number>();
+  let lightTime = 0;
   for (const v of geometry.vectors) {
     for (const name of [v.target, v.observer]) {
       const id = spiceBodyId(s, name);
       if (id !== null) bodies.add(id);
     }
+    const corrected = v.abcorr !== undefined && v.abcorr.trim().toUpperCase() !== 'NONE';
+    if (!corrected || !window) continue;
+    for (const et of [window.start, (window.start + window.end) / 2, window.end]) {
+      try {
+        lightTime = Math.max(lightTime, 1.1 * s.spkpos!(v.target, et, 'J2000', 'NONE', v.observer).lightTime + 60);
+      } catch {
+        lightTime = Math.max(lightTime, LIGHT_TIME_FALLBACK_SECONDS);
+      }
+    }
   }
-  return { bodies: [...bodies], frames: geometry.frames ?? [] };
+  return { bodies: [...bodies], frames: geometry.frames ?? [], ...(lightTime > 0 ? { lightTime } : {}) };
 }
 
 export interface SearchKernelPlan {
@@ -179,7 +222,9 @@ export function eagerSearchKernels(
   window: KernelWindow,
   deps: SearchDependencies | null,
 ): SearchKernelPlan {
-  const reachable = kernelsForWindow(workerKernels(furnished), (e) => e.coverage, window);
+  // Corrected states are read up to a light time away from the search epochs.
+  const pad = KERNEL_WINDOW_PAD_SECONDS + Math.max(0, deps?.lightTime ?? 0);
+  const reachable = kernelsForWindow(workerKernels(furnished), (e) => e.coverage, window, pad);
   if (!deps) return { names: reachable.map((k) => k.name), closure: null };
 
   const segmentsByFile = new Map<string, SpkChainFact[]>();
@@ -200,6 +245,8 @@ export function eagerSearchKernels(
       kind,
       coverage: k.coverage,
       spk: kind === 'SPK' ? (segmentsKnown ? segmentsByFile.get(k.name) ?? 'unknown' : 'unknown') : undefined,
+      // One fact per descriptor, in each file's DAF order (kdata_c, then the summaries).
+      spkOrdered: kind === 'SPK',
       ck: kind === 'CK' ? k.ck ?? 'unknown' : undefined,
       frames: kind === 'TEXT' ? k.frames ?? 'unknown' : undefined,
     };

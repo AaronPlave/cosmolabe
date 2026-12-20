@@ -15,6 +15,12 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 
 const RECORD = 1024;
 const WORDS = 128;
+/**
+ * Version of the facts a cached piece carries (coverage, `ck` structures and
+ * their `references`). A cache entry written under another version is
+ * prepared again: its files may be reusable, but its metadata is not (#361).
+ */
+export const PIECE_FACTS_VERSION = 2;
 
 // ── DAF reading and segment-granular splitting ──
 
@@ -259,6 +265,7 @@ export async function prepare(defaults = {}) {
     const cached = index.files[k.name];
     let pieces = cached?.pieces;
     if (pieces?.some((p) => !existsSync(resolve(directory, dir, `${p.name}.gz`))) ||
+        cached?.factsVersion !== PIECE_FACTS_VERSION ||
         (publication && (!cached?.sourceHash || (k.sha256 && cached.sourceHash !== k.sha256)))) pieces = undefined;
     if (!pieces) {
       const bytes = await load(k);
@@ -313,7 +320,7 @@ export async function prepare(defaults = {}) {
           ...(p.segments ? { segments: p.segments, ck: p.ck } : {}),
         };
       });
-      index.files[k.name] = { pieces, sourceHash };
+      index.files[k.name] = { pieces, sourceHash, factsVersion: PIECE_FACTS_VERSION };
       atomicWrite(indexFile, JSON.stringify(index));
       const tb = pieces.reduce((s, p) => s + p.transferBytes, 0);
       process.stderr.write(
@@ -322,7 +329,13 @@ export async function prepare(defaults = {}) {
     }
     prepared++;
     for (const p of pieces) {
-      const { order: _o, url: _u, transferBytes: _t, sha256: _s, coverage: _c, ...rest } = k;
+      const { order: _o, url: _u, transferBytes: _t, sha256: _s, coverage: _c, ck: _ck, structures: _st, ...rest } = k;
+      // A chunk's facts are its own, measured from its segments; a whole file's
+      // are the input manifest's, as it is now -- never the cache's copy.
+      const coverage = p.segments ? p.coverage : k.coverage;
+      const facts = p.segments
+        ? { preparedFrom: k.name, segments: p.segments, ck: p.ck, structures: p.ck.map((c) => c.id) }
+        : { ...(k.ck ? { ck: k.ck } : {}), ...(k.structures ? { structures: k.structures } : {}) };
       out.push({
         ...rest,
         name: p.name,
@@ -330,9 +343,9 @@ export async function prepare(defaults = {}) {
         bytes: p.bytes,
         transferBytes: p.transferBytes,
         sha256: p.sha256,
-        ...(p.coverage ? { coverage: p.coverage } : {}),
+        ...(coverage ? { coverage } : {}),
         source: 'prepared',
-        ...(p.segments ? { preparedFrom: k.name, segments: p.segments, ...(p.ck ? { ck: p.ck } : {}) } : {}),
+        ...facts,
         ...(publication ? { originalSha256: index.files[k.name].sourceHash, originalBytes: k.bytes, sourceUrl: sourceUrlOf(k) } : {}),
       });
     }

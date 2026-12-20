@@ -402,6 +402,12 @@ export interface HeritageSpice {
   ckobj(filename: string): number[];
   /** Every segment of a furnished C-kernel: structure, and the frame it is relative to. */
   ckSegments(filename: string): HCkSegment[];
+  /**
+   * CSPICE's type for a loaded kernel (kdata_c): 'SPK', 'CK', 'PCK', 'TEXT',
+   * ..., or null when none is loaded under that name. The one identification
+   * that is right for a legacy NAIF/DAF file.
+   */
+  kernelType(filename: string): string | null;
   getfov(instId: number, maxBounds?: number): HInstrumentFov;
   /**
    * Read a DSK's type-2 segments as one mesh. The bytes are read, not furnished:
@@ -764,6 +770,9 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
 
     ckSegments(filename) {
       return bindings.ckSegments(filename);
+    },
+    kernelType(filename) {
+      return bindings.kernelType(filename);
     },
 
     getfov(instId, maxBounds = 20) {
