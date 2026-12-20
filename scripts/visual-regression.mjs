@@ -226,7 +226,10 @@ function startPreview(base) {
     ['--prefix', 'apps/viewer', 'run', 'preview', '--', '--port', String(PORT), '--strictPort'],
     // `vite preview` reads `base` from vite.config.ts, which reads VITE_BASE.
     // Hand it the base the build actually used.
-    { cwd: REPO, stdio: 'pipe', env: { ...process.env, VITE_BASE: base } },
+    // Its own process group: `npm run preview` leaves `vite preview` as a
+    // grandchild, which killing npm alone does not stop. A surviving server
+    // kept this script alive after a passing run (a failure exits explicitly).
+    { cwd: REPO, stdio: 'pipe', env: { ...process.env, VITE_BASE: base }, detached: true },
   );
   return { child, url: `http://localhost:${PORT}` };
 }
@@ -655,7 +658,9 @@ async function main() {
     }
   } finally {
     await browser.close();
-    server?.child.kill();
+    if (server) {
+      try { process.kill(-server.child.pid, 'SIGTERM'); } catch { server.child.kill(); }
+    }
   }
 
   if (warnings.length) {
@@ -668,7 +673,7 @@ async function main() {
   console.log(`\n[visual-regression] ${CAPTURE_ONLY ? 'smoke captures passed (no golden comparison)' : UPDATE || CREATE ? 'goldens written' : 'all scenes match'}.`);
 }
 
-main().catch((err) => {
+main().then(() => process.exit(0), (err) => {
   console.error(err);
   process.exit(1);
 });
