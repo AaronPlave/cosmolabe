@@ -1,4 +1,4 @@
-import type { Body } from '@cosmolabe/core';
+import { BODY_FIXED, relativeMotion, type Body } from '@cosmolabe/core';
 import type { RendererPlugin } from '../RendererPlugin.js';
 import type { RendererContext } from '../RendererContext.js';
 import type { PluginUISlots, InfoSectionResult } from '../PluginUI.js';
@@ -22,7 +22,7 @@ export class OrbitalInfoPlugin implements RendererPlugin {
         render: (body: Body, et: number, ctx: RendererContext): InfoSectionResult | null => {
           // Covers the body's own data and everything it is placed relative to.
           if (!ctx.universe.stateAvailability(body.name, et).position.available) return null;
-          const elems = this.computeElements(body, et);
+          const elems = this.computeElements(body, et, ctx);
           if (!elems) return null;
           return {
             rows: [
@@ -39,35 +39,34 @@ export class OrbitalInfoPlugin implements RendererPlugin {
     ],
   };
 
-  private computeElements(body: Body, et: number): OrbitalElements | null {
-    if (!body.parentName) return null;
-    const mu = this.getParentGM(body.parentName);
+  private computeElements(body: Body, et: number, ctx: RendererContext): OrbitalElements | null {
+    // A composite trajectory's state is relative to the active arc's centre.
+    const parentName = body.activeParentAt(et);
+    if (!parentName) return null;
+    const mu = ctx.universe.getBody(parentName)?.mu ?? this.getParentGM(parentName);
     if (!mu) return null;
 
-    let state;
-    try { state = body.stateAt(et); } catch { return null; }
-    if (!state || ![...state.position, ...state.velocity].every(Number.isFinite)) return null;
-    return conicElements(state.position, state.velocity, mu, body.parentName);
+    let position: readonly number[], velocity: readonly number[];
+    const frames = ctx.universe.frames, frame = body.frameAt(et);
+    if (frames.canonicalName(frame) === BODY_FIXED || frames.get(frame)?.kind === 'body-fixed') {
+      // A trajectory stated in a rotating frame (a surface flight in MOON_ME)
+      // carries ground-relative velocity: elements need the inertial state.
+      const inertialFrame = ctx.universe.getBody(parentName)?.rotation?.sourceFrame ?? 'ECLIPJ2000';
+      const motion = relativeMotion(ctx.universe, body.name, et, { frame: inertialFrame, center: parentName });
+      if (!motion) return null;
+      ({ position, velocity } = motion);
+    } else {
+      let state;
+      try { state = body.stateAt(et); } catch { return null; }
+      if (!state) return null;
+      ({ position, velocity } = state);
+    }
+    if (![...position, ...velocity].every(Number.isFinite)) return null;
+    return conicElements(position, velocity, mu, parentName);
   }
 
   private getParentGM(parentName: string): number | null {
-    // GM values in km³/s² for common bodies
-    const GM: Record<string, number> = {
-      'Sun': 132712440041.94,
-      'SSB': 132712440041.94,
-      'Mercury': 22031.86,
-      'Venus': 324858.59,
-      'Earth': 398600.44,
-      'Moon': 4902.80,
-      'Mars': 42828.37,
-      'Jupiter': 126686531.9,
-      'Saturn': 37931206.16,
-      'Uranus': 5793951.3,
-      'Neptune': 6835100.0,
-      'Pluto': 869.6,
-      'Ceres': 62.63,
-    };
-    return GM[parentName] ?? null;
+    return gravitationalParameter(parentName);
   }
 
   private fmtDist(km: number): string {
@@ -85,6 +84,32 @@ export class OrbitalInfoPlugin implements RendererPlugin {
     if (seconds < 86400 * 365.25) return `${(seconds / 86400).toFixed(1)} d`;
     return `${(seconds / (86400 * 365.25)).toFixed(2)} yr`;
   }
+}
+
+/** GM of common central bodies, km³/s². */
+const GM: Readonly<Record<string, number>> = {
+  'Sun': 132712440041.94,
+  'SSB': 132712440041.94,
+  'Mercury': 22031.86,
+  'Venus': 324858.59,
+  'Earth': 398600.44,
+  'Moon': 4902.80,
+  'Mars': 42828.37,
+  'Jupiter': 126686531.9,
+  'Saturn': 37931206.16,
+  'Uranus': 5793951.3,
+  'Neptune': 6835100.0,
+  'Pluto': 869.6,
+  'Ceres': 62.63,
+};
+
+/**
+ * Gravitational parameter (km³/s²) of a central body by name, or null when
+ * unknown. The one table the orbital-elements section and the Selected Body
+ * inspector share, so both describe the same osculating orbit.
+ */
+export function gravitationalParameter(name: string): number | null {
+  return GM[name] ?? null;
 }
 
 export interface OrbitalElements {

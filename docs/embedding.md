@@ -277,7 +277,8 @@ requests meet on a shared sample.
 Without position the body, label, sensors and its trail segment are absent;
 without attitude (position valid) the model is replaced by its position marker,
 body axes and sensors are hidden, and body-locked camera modes have no frame. The
-inspector's **State** section gives the reason.
+Selected Body inspector's state lines give the reason, and its lead readouts show
+a dash rather than a stale value.
 
 ### Sensors on host-supplied attitude
 

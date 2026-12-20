@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Body, FixedPointTrajectory, InterpolatedStatesTrajectory, Universe } from '@cosmolabe/core';
+import { Body, FixedPointTrajectory, InterpolatedStatesTrajectory, UniformRotation, Universe } from '@cosmolabe/core';
 import { OrbitalInfoPlugin, conicElements } from '../plugins/stock/OrbitalInfoPlugin.js';
 import type { RendererContext } from '../plugins/RendererContext.js';
 import type { InfoRow } from '../plugins/PluginUI.js';
@@ -45,6 +45,21 @@ describe('OrbitalInfoPlugin', () => {
     const { universe, render } = leoWithOutage();
     universe.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([NaN, NaN, NaN]) }));
     expect(render(50)).toBeNull();
+  });
+});
+
+describe('OrbitalInfoPlugin on a surface-fixed trajectory', () => {
+  it('describes the inertial orbit, not the ground-relative state', () => {
+    // A lander stated in the planet's body-fixed frame has no velocity there;
+    // inertially it co-rotates, so its osculating orbit has apoapsis at its radius.
+    const universe = new Universe();
+    universe.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]), radii: [6378, 6378, 6378],
+      rotation: new UniformRotation(86164, 0, 0, 0, Math.PI / 2, 'EquatorJ2000') }));
+    universe.addBody(new Body({ name: 'Lander', parentName: 'Earth', trajectoryFrame: 'BODY_FIXED', trajectory: new FixedPointTrajectory([6378, 0, 0]) }));
+    const section = new OrbitalInfoPlugin().ui.infoSections![0];
+    const result = section.render(universe.getBody('Lander')!, 100, { universe } as unknown as RendererContext) as { rows: InfoRow[] } | null;
+    expect(result?.rows.find(r => r.label === 'Apoapsis')?.value).toBe('6.4K km');
+    expect(Number(result?.rows.find(r => r.label === 'Eccentricity')?.value)).toBeGreaterThan(0.99);
   });
 });
 
