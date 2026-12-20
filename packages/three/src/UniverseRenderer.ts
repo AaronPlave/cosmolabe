@@ -704,7 +704,7 @@ export class UniverseRenderer {
 
     // Renderer
     patchLogDepthPrecision();
-    patchLogDepthCoverage();
+    // probe: patchLogDepthCoverage();
     // The viewer's backdrop or a previous scene may have used this canvas's
     // context. Three creates default 3D textures before resetting unpack state;
     // flags left by a 2D upload make that initialization invalid in WebGL2.
