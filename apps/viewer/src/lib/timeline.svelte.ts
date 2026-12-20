@@ -8,7 +8,7 @@
  * ghost playhead the timeline's one interaction surface sets and every row
  * reads, the event it is snapped to, if any, and the row being inspected.
  */
-import { vs, scrubTo, zoomScrubber, panScrubberBy, detachTimelineFollow } from './viewer-state.svelte';
+import { vs, scrubTo, zoomScrubberBy, panScrubberBy, detachTimelineFollow } from './viewer-state.svelte';
 import { clampFraction, snapFraction, windowFraction } from './scrubber-math';
 import { resettable } from './session.svelte';
 
@@ -228,7 +228,8 @@ const TOUCH_SLOP = 6;
 /**
  * Wheel input to timeline action: a mostly-horizontal wheel (a trackpad's
  * sideways swipe) or Shift+wheel pans, by that many pixels of the row; any
- * other wheel zooms.
+ * other wheel zooms. The one-event reading; `wheelGesture` is what the
+ * surface uses.
  */
 export function wheelIntent(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'shiftKey'>):
   { pan: number } | { zoomIn: boolean } | null {
@@ -236,6 +237,65 @@ export function wheelIntent(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'shiftKey'
   if (e.deltaY === 0) return null;
   if (e.shiftKey) return { pan: e.deltaY };
   return { zoomIn: e.deltaY < 0 };
+}
+
+export type WheelInput = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 'shiftKey' | 'ctrlKey' | 'metaKey'>;
+
+/** A wheel event's deltas in pixels, whatever unit the device reported. */
+export function wheelPixels(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'>, pagePx: number): { dx: number; dy: number } {
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? pagePx : 1;
+  return { dx: e.deltaX * k, dy: e.deltaY * k };
+}
+
+/**
+ * The zoom factor for a vertical wheel delta in pixels: exponential, so a
+ * trackpad's run of tiny events and its inertia add up to the same steady
+ * zoom as a mouse notch (about 16 % per 100 px), and never a fixed jump per
+ * event. A pinch (reported as Ctrl+wheel) sends small deltas, scaled up.
+ */
+export function wheelZoomFactor(dy: number, pinch: boolean): number {
+  return Math.min(2, Math.max(0.5, Math.exp(dy * (pinch ? 0.01 : 0.0015))));
+}
+
+/** A wheel gesture's quiet gap, ms: longer and the next event starts a new gesture. */
+const WHEEL_GESTURE_GAP_MS = 160;
+
+export type WheelAction = { kind: 'pan'; px: number } | { kind: 'zoom'; factor: number } | { kind: 'scroll' };
+
+/**
+ * Reads a stream of wheel events as gestures (#344 owner review). A
+ * gesture's intent is fixed by its first event and kept until the input
+ * goes quiet, so a diagonal drift or inertia's tail never flips a pan into
+ * a zoom:
+ *
+ * - pinch (Ctrl+wheel, as macOS reports it), Ctrl/⌘+wheel: zoom about the
+ *   pointer, smoothly;
+ * - mostly horizontal, or Shift+wheel: pan, by the gesture's pixels;
+ * - plain vertical over the time bar (`overRuler`): zoom — there is nothing
+ *   there to scroll;
+ * - plain vertical anywhere else: ordinary scrolling, left to the browser.
+ *
+ * Holding Ctrl/⌘ mid-gesture switches it to a zoom.
+ */
+export function wheelGesture(gapMs = WHEEL_GESTURE_GAP_MS) {
+  let lock: 'pan' | 'zoom' | 'scroll' | null = null;
+  let last = -Infinity;
+  return (e: WheelInput, opts: { now: number; overRuler: boolean; pagePx: number }): WheelAction | null => {
+    const { dx, dy } = wheelPixels(e, opts.pagePx);
+    const zoomKey = e.ctrlKey || e.metaKey;
+    if (opts.now - last > gapMs) lock = null;
+    last = opts.now;
+    if (dx === 0 && dy === 0) return null;
+    if (zoomKey) lock = 'zoom';
+    else if (!lock) lock = Math.abs(dx) > Math.abs(dy) || e.shiftKey ? 'pan' : opts.overRuler ? 'zoom' : 'scroll';
+    if (lock === 'scroll') return { kind: 'scroll' };
+    if (lock === 'pan') {
+      // Shift+wheel on a mouse reports vertical deltas; a trackpad's swipe, horizontal.
+      const px = Math.abs(dx) >= Math.abs(dy) || !e.shiftKey ? dx : dy;
+      return px ? { kind: 'pan', px } : null;
+    }
+    return dy ? { kind: 'zoom', factor: wheelZoomFactor(dy, e.ctrlKey) } : null;
+  };
 }
 
 /** Pans the shared window by `px` of a row `widthPx` wide (positive = later). */
@@ -479,18 +539,20 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     timeline.hoverRow = null;
     setCursor(null);
   };
-  // Non-passive, so the page does not scroll while the timeline zooms or pans.
+  // Non-passive, so the page does not scroll while the timeline zooms or
+  // pans; an ordinary vertical scroll over the tracks is left alone.
+  const readWheel = wheelGesture();
   const wheel = (e: WheelEvent) => {
     const b = opts.bounds(e);
     const f = fractionAt(e, false, b);
     if (f == null || !b) return;
-    const intent = wheelIntent(e);
-    if (!intent) return;
+    const action = readWheel(e, { now: e.timeStamp || performance.now(), overRuler: rowOf(e.target)?.id === 'transport', pagePx: b.width });
+    if (!action || action.kind === 'scroll') return;
     e.preventDefault();
-    if ('pan' in intent) panTimelineByPixels(intent.pan, b.width);
+    if (action.kind === 'pan') panTimelineByPixels(action.px, b.width);
     else {
-      detachTimelineFollow();
-      zoomScrubber(intent.zoomIn, timelineEt(f));
+      const anchor = timelineEt(f);
+      if (zoomScrubberBy(action.factor, anchor)) detachTimelineFollow();
     }
   };
 
@@ -545,9 +607,10 @@ export function clockLines(timeText: string, roomPx: number): string[] {
 
 // ── Navigator keys (#344) ──
 //
-// Shift+[ / Shift+] (Previous & seek / Next & seek) are global shortcuts,
-// dispatched from the app's keymap; the dock registers the navigator that
-// answers them, on whichever track has focus.
+// Shift+[ / Shift+] (previous / next record) are global shortcuts, dispatched
+// from the app's keymap; the dock registers the navigator that answers them,
+// on whichever track has focus. A step selects the record and moves the clock
+// to it; `seek: false` selects only (the selection-only host call).
 type TimelineNavigate = (direction: -1 | 1, seek: boolean) => boolean;
 let navigator: TimelineNavigate | null = null;
 
@@ -559,4 +622,25 @@ export function registerTimelineNavigator(fn: TimelineNavigate): () => void {
 /** Step the timeline navigator; false when there is nothing to step to. */
 export function navigateTimeline(direction: -1 | 1, seek: boolean): boolean {
   return navigator?.(direction, seek) ?? false;
+}
+
+// ── Choosing a record from its mark (#344 owner review) ──
+//
+// A deliberate click on an identifiable mark — an activity, an event, an
+// observation, a plugin interval — focuses that record's track, selects it
+// and moves the clock to it, through the track's adapter: the same
+// operation as the navigator's Previous / Next, so a lane, the overview and
+// the navigator never disagree on what "choose" means. It never moves the
+// camera or replays. The dock registers the chooser.
+type RecordChooser = (trackId: string, recordId: string) => boolean;
+let recordChooser: RecordChooser | null = null;
+
+export function registerRecordChooser(fn: RecordChooser): () => void {
+  recordChooser = fn;
+  return () => { if (recordChooser === fn) recordChooser = null; };
+}
+
+/** Choose a track's record from its mark; false when no track lists it. */
+export function chooseTimelineRecord(trackId: string, recordId: string): boolean {
+  return recordChooser?.(trackId, recordId) ?? false;
 }

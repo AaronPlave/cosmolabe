@@ -265,11 +265,16 @@ try {
   }
 
   await page.setViewportSize({ width: 480, height: 840 });
-  await page.getByTitle('Expand the observation timeline').click();
+  // The transport's observations chip is gone (#344): navigateTrack expands the
+  // timeline itself. Choosing an exposure selects it and seeks to its acquisition.
   await navigateTrack(page, 'exposure');
   const exposureMenu = await openRecordChooser(page);
   await exposureMenu.getByRole('searchbox').fill('co-iss-n1467546410');
   await exposureMenu.locator('.choice').filter({ hasText: /co-iss-n1467546410/ }).first().click();
+  assert.ok(await page.evaluate(() => {
+    const row = window.cosmo.listObservations().find(r => r.productId === 'co-iss-n1467546410');
+    return Math.abs(window.cosmo.getTime() - (row.acquisitionEt ?? row.startEt)) < 0.001;
+  }), 'Choosing an exposure seeks to its acquisition');
   if (process.env.CL_LIVE_ARCHIVES === '1') {
     await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(new URL('?catalog=test-catalogs/lro-moon', base).href);

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
+import { fitTimelineToObservations } from './lib/timeline-navigator.mjs';
 
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5208/';
 const campaign = 'ISS_000TI_SPOLEB001_PRIME';
@@ -38,13 +39,21 @@ try {
   assert.ok(initial.elapsed >= 0 && initial.elapsed < 120, JSON.stringify(initial));
   assert.equal(initial.mode, 'auto');
 
-  await page.getByRole('button', { name: '299 exposures', exact: true }).click();
+  await page.waitForFunction(() => window.cosmo.listObservations?.().filter(r => r.productId?.startsWith('co-iss-')).length === 299, null, { timeout: 60_000 });
+  // The transport has no exposures chip any more (#344): expand the timeline and
+  // fit the window to the observations, as that chip did.
+  await page.getByRole('button', { name: 'Expand timeline', exact: true }).click();
+  assert.ok(await fitTimelineToObservations(page), 'fit the timeline to the observations');
   const span = page.getByRole('button', { name: new RegExp('^' + campaign + ' · campaign span') });
   await page.evaluate(() => window.renderer.cameraController.focus(window.renderer.getBodyMesh('Saturn')));
+  // A campaign click chooses the span (#344 owner review): selected, clock at
+  // its start, and the window left alone (Fit is the explicit framing).
+  const windowBefore = await page.evaluate(() => window.cosmo.getTimelineWindow());
+  const timeBefore = await page.evaluate(() => window.cosmo.getTime());
   await span.click();
   assert.match(await page.evaluate(() => window.cosmo.getSelected()), /→ Titan\)$/);
-  const fraction = await span.evaluate(bar => bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width);
-  assert.ok(fraction > 0.88 && fraction < 0.90, 'campaign click frames the full interval with padding');
+  assert.notEqual(await page.evaluate(() => window.cosmo.getTime()), timeBefore, 'campaign click seeks');
+  assert.deepEqual(await page.evaluate(() => window.cosmo.getTimelineWindow()), windowBefore, 'campaign click does not reframe the window');
   const exposure = page.getByRole('button', { name: /co-iss-n1467454230$/ });
   await exposure.press('Enter');
   await page.getByText('Computed surface intersection', { exact: true }).waitFor();

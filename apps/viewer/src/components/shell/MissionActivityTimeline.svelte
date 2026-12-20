@@ -2,22 +2,25 @@
   /**
    * One mission-activity track: its marks on the shared axis, under a label.
    *
-   * Navigation is the timeline navigator's (#344), not this row's: a mark
-   * click selects the activity and gives this track the navigator's focus,
-   * and never moves the clock — seeking is the navigator's explicit Seek,
-   * or Next & seek. A cluster zooms into its members while the window can
-   * still narrow, and selects its first member once it cannot.
+   * A mark click chooses the activity (#344 owner review): it focuses this
+   * track, selects the activity and moves the clock to its start, through
+   * the track adapter, as the navigator's Previous / Next do. It never
+   * moves the camera. A cluster zooms into its members while the window
+   * can still separate them; once it cannot, it offers them as a choice
+   * rather than picking one.
    */
   import type { MissionActivity } from '@cosmolabe/core';
   import { activityDuration, clusterPx, activityEvent, activityLayout, activityMarkLabel, laneColor, visibleActivityMarks } from '../../lib/mission-activities';
-  import { selectActivity } from '../../lib/activity-control';
+  import { selectActivity, seekActivity } from '../../lib/activity-control';
   import { previewEvent, isSelectedEvent } from '../../lib/event-finder.svelte';
-  import { timeline, eventKey, setTimelineHover, focusTrack } from '../../lib/timeline.svelte';
-  import { vs, setScrubberWindow, etToUtcString, detachTimelineFollow, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
+  import { timeline, eventKey, setTimelineHover, focusTrack, chooseTimelineRecord } from '../../lib/timeline.svelte';
+  import { vs, setScrubberWindow, etToUtcString, detachTimelineFollow, setPlaying, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import { CircleAlert } from 'lucide-svelte';
 
-  let { items, label, grouped = false, wide, axis, trackId, height = null }: {
+  let { items, label, grouped = false, wide, axis, trackId, height = null, showEntity = true }: {
     items: MissionActivity[]; label: string; grouped?: boolean; wide: boolean;
+    /** Name the vehicle beside the heading; false under a header that already names it. */
+    showEntity?: boolean;
     axis: { left: number; width: number; railEnd: number };
     /** The track's id in the timeline's track model. */
     trackId: string;
@@ -42,12 +45,24 @@
   const rows = $derived(Math.max(1, ...marks.map(m => m.row + 1)));
   const fitHeight = $derived(rows * 21 + 4);
   function clearPreview() { setTimelineHover(null); previewEvent(null); }
-  /** Select only: the clock and the camera stay where they are. */
+  /** Choose: this track, the activity selected, the clock at its start. */
   function select(item: MissionActivity | undefined) {
     if (!item) return;
     clearPreview();
-    selectActivity(item.id);
+    choice = null;
+    if (chooseTimelineRecord(trackId, item.id)) return;
+    setPlaying(false);
+    if (selectActivity(item.id)) seekActivity(item.id);
     focusTrack(trackId);
+  }
+
+  // A cluster the window can no longer separate: its members, to choose from.
+  let choiceMenu = $state<HTMLDivElement>();
+  let choice = $state<{ members: MissionActivity[]; left: number; bottom: number } | null>(null);
+  function offer(members: MissionActivity[], event: MouseEvent) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    choice = { members, left: Math.max(8, Math.min(rect.left, innerWidth - 268)), bottom: innerHeight - rect.top + 6 };
+    queueMicrotask(() => { choiceMenu?.showPopover(); choiceMenu?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(); });
   }
   function zoomTo(start: number, end: number) {
     detachTimelineFollow();
@@ -71,7 +86,7 @@
     <div class="activity-label" data-tl-no-axis>
       <button class="tl-label-main" onclick={() => focusTrack(trackId)} aria-pressed={focused}
         title={`${vehicleLabel} · ${heading}${selected ? ` · ${selected.name}` : ''} — navigate this track`}>
-        <span class="tl-primary">{heading}</span><span class="tl-secondary">{vehicleLabel}</span>
+        <span class="tl-primary">{heading}</span>{#if showEntity && vehicleLabel}<span class="tl-secondary">{vehicleLabel}</span>{/if}
       </button>
     </div>
     <div class="activity-axis" bind:clientWidth={axisWidth} style={`height: ${height ?? fitHeight}px`} class:scrolls={height != null && height < fitHeight} data-tl-plot role="group" aria-label={`${vehicleLabel} ${heading} intervals`}>
@@ -82,20 +97,35 @@
             class:previewed={timeline.previewEventId === eventKey(activityEvent(item))}
             disabled={count === 1 && item.enabled === false} data-tl-event-mark data-ev-kind="mission-activity"
             style={`--ev: ${color}; top: ${row * 21 + 3}px; left: ${left}px; width: ${width}px`}
-            aria-label={activityMarkLabel(mark)} title={count > 1 ? zoom ? `Zoom into ${count} activities` : groupTitle(members) : description(item)}
-            onclick={() => count > 1 ? (zoom ? zoomTo(windowStart, windowEnd) : select(members.find(a => a.enabled !== false))) : select(item)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
+            aria-label={activityMarkLabel(mark)} title={count > 1 ? zoom ? `Zoom into ${count} activities` : `${groupTitle(members)}\nClick to choose one` : description(item)}
+            onclick={event => count > 1 ? (zoom ? zoomTo(windowStart, windowEnd) : offer(members, event)) : select(item)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
           >{#if count > 1}{#if width >= clusterPx(count)}<span class="count">{zoom && width >= clusterPx(count) + 60 ? `${count} activities` : count}</span>{/if}{:else if !point && !labelRoom}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
           {#if labelRoom}<span class="beside" class:failed={item.outcome?.status === 'failed'} style={`top: ${row * 21 + 3}px; left: ${labelLeft}px; max-width: ${labelRoom}px`} aria-hidden="true">{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span></span>{/if}
         {/each}
         {#if vs.et >= vs.scrubMin && vs.et <= vs.scrubMax}<span class="activity-playhead" style={`left: ${fraction(vs.et)}%`}></span>{/if}
     </div>
+    {#if choice}
+      <div bind:this={choiceMenu} popover="auto" class="cluster-choice" role="menu" aria-label={`${choice.members.length} activities`}
+        style={`left:${choice.left}px; bottom:${choice.bottom}px`} data-tl-no-axis
+        ontoggle={e => { if ((e as ToggleEvent).newState === 'closed') choice = null; }}>
+        {#each choice.members as member (member.id)}
+          <button role="menuitem" disabled={member.enabled === false} onclick={() => select(member)}>
+            <span>{member.name}</span><small>{etToUtcString(member.start).replace(' UTC', '')}</small>
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
 {/if}
 
 <style>
+  .cluster-choice { position:fixed; top:auto; right:auto; margin:0; width:260px; max-height:min(300px, 50vh); overflow-y:auto; padding:4px; border:1px solid var(--color-chrome-border); border-radius:6px; background:var(--color-surface-1); color:var(--color-text-primary); box-shadow:0 4px 18px #0008; font-size:var(--text-label); }
+  .cluster-choice button { display:flex; flex-direction:column; gap:1px; width:100%; padding:5px 8px; border-radius:3px; text-align:left; }
+  .cluster-choice button:hover:not(:disabled), .cluster-choice button:focus-visible { background:var(--color-control-hover); }
+  .cluster-choice button:disabled { opacity:.45; }
+  .cluster-choice small { color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
   .activity-label { display:flex; align-items:center; min-width:0; padding:2px 10px 2px calc(var(--tl-label-inset, 9px) - 4px); }
   .activity-lane:not(.focused):not(:hover) .tl-primary { color:var(--color-text-secondary); }
-  .activity-lane.focused .activity-label .tl-label-main { box-shadow:inset 2px 0 var(--color-accent); }
   .activity-axis.scrolls { overflow-y:auto; }
   .activity-lane { padding:2px 0; font-size:11px; }
   .activity-lane.wide { display:grid; align-items:center; }
@@ -103,7 +133,8 @@
   .activity-mark { position:absolute; height:17px; background:var(--ev); opacity:.72; border-radius:2px; overflow:hidden; font-size:10px; white-space:nowrap; text-align:center; }
   .activity-mark.bounded { background:color-mix(in srgb, var(--ev) 12%, transparent); box-shadow:inset 0 -2px color-mix(in srgb, var(--ev) 55%, transparent); color:var(--color-text-secondary); }
   .activity-mark.active:not(.bounded) { opacity:1; color:#111; }
-  .activity-mark.selected, .activity-mark.previewed, .activity-mark:hover { outline:1px solid white; outline-offset:-1px; }
+  .activity-mark.previewed, .activity-mark:hover { outline:1px solid rgb(255 255 255 / 60%); outline-offset:-1px; }
+  .activity-mark.selected { outline:2px solid white; outline-offset:-1px; opacity:1; }
   .activity-mark:not(.point) { display:flex; align-items:center; justify-content:center; }
   .activity-mark span { padding:0 4px; min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .activity-mark :global(svg) { flex:none; margin-left:3px; }

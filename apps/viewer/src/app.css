@@ -456,6 +456,17 @@
   button.tl-label-main:hover {
     background: var(--color-control-hover);
   }
+  /* The focused track — the one the navigator and [ / ] step — has one
+     treatment on every kind of row (#344 owner review): a filled label with
+     a single accent edge and a readable name. Selected, active, hovered and
+     previewed records are the marks' own states, on the plot. */
+  button.tl-label-main[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+    box-shadow: inset 2px 0 var(--color-accent);
+  }
+  button.tl-label-main[aria-pressed="true"] .tl-primary {
+    color: var(--color-text-primary) !important;
+  }
   /* The first character is never clipped; long labels ellipsize right. */
   .tl-label-main .tl-primary {
     flex-shrink: 0;

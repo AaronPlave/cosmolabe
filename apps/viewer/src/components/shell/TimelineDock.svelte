@@ -22,11 +22,12 @@
     stepForward, stepBackward, scrubTo, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
-    detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval,
+    detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval, setPlaying,
   } from '../../lib/viewer-state.svelte';
+  import { navigatorPosition } from '../../lib/timeline-navigator';
   import {
     timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
-    eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, profileRowHeight, selectTimelineInterval,
+    eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
     type ProfileEventTick, type TimelineGestureOptions,
   } from '../../lib/timeline.svelte';
   import { eventEnd, eventStart } from '@cosmolabe/core';
@@ -65,7 +66,7 @@
   } from '../../lib/event-finder.svelte';
   import { allTimelineEvents, visibleTimelineEvents, analysis, configuredProfiles, resolveProfile } from '../../lib/analysis.svelte';
   import {
-    activeEventsAtTime, eventCalloutLines, eventContainsTime, eventLaneTitle, eventTimelineFractions,
+    eventCalloutLines, eventContainsTime, eventLaneTitle, eventTimelineFractions,
   } from '../../lib/event-query';
   import {
     ChevronsLeft, ChevronLeft, Rewind, Play, Pause,
@@ -245,6 +246,8 @@
   }, trackOps));
   const trackDescriptors = $derived(trackAdapters.map(a => a.descriptor));
   const arranged = $derived(arrangeTracks(trackDescriptors, trackLayout.layout));
+  // A header that names the entity: its rows needn't repeat it.
+  const groupNamesEntity = $derived(arranged.showGroupHeaders && trackLayout.layout.grouping === 'entity');
   // What each plugin lane draws: the window's intervals, else (a track whose
   // exposures are all outside the window) the track with nothing in view.
   const resolvedById = $derived.by(() => {
@@ -272,8 +275,34 @@
     return visibleTrackIds(arranged).map(id => byId.get(id)!).filter(a => a && a.records.length > 0);
   });
   const navTrack = $derived(navTracks.find(a => a.descriptor.id === timeline.focusedTrack) ?? navTracks[0]);
-  let navigator: ReturnType<typeof TimelineNavigator> | undefined = $state();
-  $effect(() => registerTimelineNavigator((direction, seek) => navigator?.step(direction, seek) ?? false));
+  /**
+   * Previous / next on the focused track: select the record and move the
+   * clock to it (with `seek` false, select only — the host's promise for its
+   * selection-only call). From the dock itself, not the navigator bar, so it
+   * works collapsed (no bar), streaming, and from the global keys.
+   */
+  function stepRecord(direction: -1 | 1, seek = true): boolean {
+    const adapter = navTrack;
+    if (!adapter) return false;
+    const position = navigatorPosition(adapter.records, adapter.selectedId ?? null, vs.et);
+    const record = direction < 0 ? position.previous : position.next;
+    if (!record) return false;
+    if (seek) setPlaying(false);
+    adapter.run(record.id, seek ? 'seek' : 'select');
+    focusTrack(adapter.descriptor.id);
+    return true;
+  }
+  $effect(() => registerTimelineNavigator((direction, seek) => stepRecord(direction, seek)));
+  /** A mark's click: focus its track, select the record, move the clock to it. */
+  function chooseRecord(trackId: string, recordId: string): boolean {
+    const adapter = trackAdapters.find(a => a.descriptor.id === trackId);
+    if (!adapter?.records.some(r => r.id === recordId)) return false;
+    setPlaying(false);
+    adapter.run(recordId, 'seek');
+    focusTrack(trackId);
+    return true;
+  }
+  $effect(() => registerRecordChooser(chooseRecord));
 
   $effect(() => {
     const root = rootEl;
@@ -287,10 +316,10 @@
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
-    if (!navigator) return;
+    if (!navTrack) return;
     // Handled here, so the global camera dolly on [ / ] does not also run.
     e.preventDefault();
-    navigator.step(e.key === '[' ? -1 : 1);
+    stepRecord(e.key === '[' ? -1 : 1);
   }
 
   /** The track a timeline event belongs to, for focus. */
@@ -311,11 +340,7 @@
   const matchExposure = $derived(exposureMatcher(exposures));
   function chooseMark(interval: TimeInterval, laneTrack?: string): boolean {
     const target = markRecord(trackAdapters, interval, matchExposure, observationKey, laneTrack);
-    const adapter = target && trackAdapters.find(a => a.descriptor.id === target.trackId);
-    if (!target || !adapter) return false;
-    adapter.run(target.recordId, 'select');
-    focusTrack(target.trackId);
-    return true;
+    return !!target && chooseRecord(target.trackId, target.recordId);
   }
 
   // Direct resize: a row's lower edge, live while dragged, stored on release.
@@ -399,41 +424,65 @@
       previewed: timeline.previewEventId === eventKey(event),
       band: families.length <= MAX_BANDS ? families.indexOf(event.queryId) : undefined,
       bands: families.length,
-      // Select only: a mark never moves the clock (#344).
+      // A deliberate click chooses the event: its track, selected, the clock
+      // at its start (#344 owner review). No track lists it: select and seek.
       onSelect: () => {
-        selectEventForInspection(event);
         const track = trackOfEvent(event);
-        if (track) focusTrack(track);
+        if (track && chooseTimelineRecord(track, event.id)) return;
+        setPlaying(false);
+        selectEvent(event);
       },
       // Keyboard focus previews; pointer hover is the surface's.
       onPreview: () => previewEvent(event),
       onPreviewEnd: () => previewEvent(null),
     }));
   });
+  // One overview mark per pixel bin. A bin of several observations is a
+  // cluster: its click zooms the window to them (viewport only, no seek)
+  // rather than silently picking one (#344 owner review).
   const observationMarks = $derived.by(() => {
-    const marks = new Map<number, typeof observationRows[number]>();
+    const bins = new Map<number, { row: typeof observationRows[number]; members: typeof observationRows[number][] }>();
     for (const row of observationRows) {
       if (row.record.endEt < vs.scrubMin || row.record.startEt > vs.scrubMax || vs.scrubMax <= vs.scrubMin) continue;
       const bin = Math.min(199, Math.max(0, Math.floor(timelineFraction(row.record.startEt) * 200)));
       const selected = row.selections.some(part => matchesObservation(vs.selectedObservation, part));
-      if (selected || !marks.has(bin)) marks.set(bin, row);
+      const entry = bins.get(bin);
+      if (!entry) bins.set(bin, { row, members: [row] });
+      else {
+        entry.members.push(row);
+        if (selected) entry.row = row;
+      }
     }
-    return [...marks.values()].map(row => ({
+    return [...bins.values()].map(({ row, members }) => ({
       row,
+      members,
       id: `observation:${observationKey(row.record.ref)}`,
-      fraction: Math.max(0, timelineFraction(row.record.startEt)),
-      endFraction: Math.min(1, timelineFraction(row.record.endEt)),
+      fraction: Math.max(0, timelineFraction(Math.min(...members.map(m => m.record.startEt)))),
+      endFraction: Math.min(1, timelineFraction(Math.max(...members.map(m => m.record.endEt)))),
     }));
   });
   const familyCount = $derived((eventMarkers[0]?.bands ?? 0) + (observationMarks.length ? 1 : 0));
   const overviewMarkers = $derived([...eventMarkers, ...observationMarks.map(mark => ({
     id: mark.id, fraction: mark.fraction, endFraction: mark.endFraction,
-    kind: 'observation', title: mark.row.record.label,
+    kind: 'observation', title: mark.members.length > 1 ? `${mark.members.length} observations · click to zoom in` : mark.row.record.label,
     band: familyCount <= MAX_BANDS ? familyCount - 1 : undefined,
     selected: mark.row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
     previewed: timeline.previewEventId === mark.id || mark.row.selections.some(part => matchesObservation(externalObservationPreview, part)),
     active: vs.et >= mark.row.record.startEt && vs.et <= mark.row.record.endEt,
     onSelect: () => {
+      if (mark.members.length > 1) {
+        const start = Math.min(...mark.members.map(m => m.record.startEt));
+        const end = Math.max(...mark.members.map(m => m.record.endEt));
+        // Zoom in while that still separates them. Members that share one
+        // instant never separate: move the clock there and focus their
+        // track, so the navigator offers them, without picking one.
+        if (end - start < 0.9 * (vs.scrubMax - vs.scrubMin)) { fitSpan(start, end); return; }
+        const track = trackOfExposure(mark.row);
+        if (track) focusTrack(track);
+        setPlaying(false);
+        setTime(start);
+        return;
+      }
       const interval = rowInterval(pluginTracks, mark.row);
       if (interval && chooseMark(interval)) return;
       // No track lists it (not in the window's tracks): select it in the scene.
@@ -672,15 +721,6 @@
     setScrubberWindow(start - pad, end + pad);
   }
 
-  function expandObservations() {
-    if (!isZoomed && observationRows.length) {
-      const extent = observationRows.reduce((bounds, { record }) => ({
-        start: Math.min(bounds.start, record.startEt), end: Math.max(bounds.end, record.endEt),
-      }), { start: Infinity, end: -Infinity });
-      fitSpan(extent.start, extent.end);
-    }
-    toggleDepth();
-  }
   // From every enabled search's results, not only the timeline-visible ones:
   // selection is global, and `visible` is about timeline presentation only.
   // Hiding a lane keeps its selected event (and its inspector); disabling
@@ -727,11 +767,6 @@
     return { event, x: toWorkspace(trackBox.left + f * trackBox.width, 0).x, bottom };
   });
 
-  // ── Active events, collapsed ──
-  //
-  // Collapsed, the lanes that show activity are gone; a small count says
-  // something is active and opens them. Never a card per active event.
-  const activeCount = $derived(expanded ? 0 : activeEventsAtTime(overviewEvents, vs.et).length);
   const fitOptions = $derived.by(() => {
     const events = visibleTimelineEvents();
     const options: { label: string; onSelect: () => void }[] = [];
@@ -1028,24 +1063,16 @@
     </div>
 
     <div bind:this={clockEl} class="transport-rail flex shrink-0 items-center gap-0.5">
-      {#if observationRows.length && !expanded}
-        <button class="active-chip" onclick={expandObservations} title="Expand the observation timeline">
-          {compact ? 'Obs.' : exposures.length ? `${exposures.length} exposures` : 'Observations'}
-        </button>
-      {/if}
-      {#if !vs.followPlayhead}
-        <!-- Detached by a manual pan or zoom: playback no longer moves the
-             window until it is recentred here, or a seek brings it back. -->
-        <button class="tl-btn recenter" onclick={recenterOnPlayhead}
-          title="Recenter on the playhead and follow it" aria-label="Recenter on the playhead">
-          <LocateFixed size={13} />{#if !compact}<span>Recenter</span>{/if}
-        </button>
-      {/if}
-      {#if activeCount > 0 && !compact}
-        <button class="active-chip" onclick={toggleDepth} title="Events active at the playhead — expand the timeline to see them">
-          {activeCount} active
-        </button>
-      {/if}
+      <!-- One fixed-size Follow toggle, always in the same place, so the rail
+           and the axis never reflow as Follow changes (#344 owner review).
+           Pressed: the window follows the playhead; press to stop. Not
+           pressed (a manual pan or zoom detached it): press to recenter. -->
+      <button class="tl-btn follow-btn" class:detached={!vs.followPlayhead} aria-pressed={vs.followPlayhead}
+        onclick={() => vs.followPlayhead ? detachTimelineFollow() : recenterOnPlayhead()}
+        title={vs.followPlayhead ? 'Following the playhead · press to stop following' : 'Not following the playhead · press to recenter and follow'}
+        aria-label={vs.followPlayhead ? 'Follow playhead (on)' : 'Recenter on the playhead and follow it'}>
+        <LocateFixed size={13} />
+      </button>
       <Popover.Root bind:open={gotoTimeOpen} onOpenChange={onGotoOpen}>
         <Popover.Trigger
           class="current-time shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-text-primary transition-colors hover:bg-surface-3 cursor-pointer {compact ? 'compact-current' : ''} {clock.length > 1 ? 'two-line' : ''}"
@@ -1100,10 +1127,6 @@
     {/if}
   </div>
 
-  {#if !expanded && navTrack}
-    <TimelineNavigator bind:this={navigator} tracks={navTracks} track={navTrack} compact onTrackChange={focusTrack} />
-  {/if}
-
   {#if expanded}
     <!-- The shared-axis region: event lanes, then continuous profiles, all
          drawn on the track's extent and window. Fits its rows, up to a third
@@ -1116,23 +1139,28 @@
       {#if !vs.activities.length && !observationRows.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
       {#each arranged.groups as group (group.key)}
         {#if arranged.showGroupHeaders}
-          <button class="track-group" data-tl-no-axis aria-expanded={!group.collapsed}
-            onclick={() => setTimelineGroupCollapsed(group.key, !group.collapsed)}>
-            {#if group.collapsed}<ChevronRight size={12} />{:else}<ChevronDown size={12} />{/if}
-            <span>{group.label}</span>{#if group.collapsed}<span class="track-group-count">{group.tracks.length}</span>{/if}
-          </button>
+          <!-- Only the gutter's chevron and label collapse the group. The rest
+               of the header row is the time axis, like every track: a click
+               there seeks, a drag pans (#344 owner review). -->
+          <div class="track-group" class:wide={wideLanes} data-tl-row={`group:${group.key}`}>
+            <button class="track-group-toggle" data-tl-no-axis aria-expanded={!group.collapsed}
+              title={group.collapsed ? `Show ${group.label}` : `Collapse ${group.label}`}
+              onclick={() => setTimelineGroupCollapsed(group.key, !group.collapsed)}>
+              {#if group.collapsed}<ChevronRight size={12} />{:else}<ChevronDown size={12} />{/if}
+              <span>{group.label}</span>
+            </button>
+          </div>
         {/if}
         {#if !group.collapsed || !arranged.showGroupHeaders}
           {#each group.tracks as track (track.id)}
             {@const h = heightOf(track.id)}
-            <div class="track-slot" class:focused={navTrack?.descriptor.id === track.id && timeline.focusedTrack === track.id}
-              data-track-id={track.id}>
+            <div class="track-slot" data-track-id={track.id}>
               {#if track.kind === 'plugin'}
                 {@const resolved = resolvedById.get(track.id)}
                 {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} onChoose={iv => chooseMark(iv, track.id)} />{/if}
               {:else if track.kind === 'activity'}
                 {@const series = seriesById.get(track.id)}
-                {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} />{/if}
+                {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} showEntity={!groupNamesEntity} />{/if}
               {:else if track.kind === 'event'}
                 {@const item = eventById.get(track.id)}
                 {#if item}<EventLane {item} wide={wideLanes} trackId={track.id} height={h} />{/if}
@@ -1157,7 +1185,7 @@
     </div>
 
     {#if navTrack}
-      <TimelineNavigator bind:this={navigator} tracks={navTracks} track={navTrack} {compact} onTrackChange={focusTrack} />
+      <TimelineNavigator tracks={navTracks} track={navTrack} {compact} onTrackChange={focusTrack} />
     {/if}
 
     <!-- One ghost line and one playhead through every row, so they cannot
@@ -1281,23 +1309,6 @@
     border-color: rgba(220, 224, 232, 0.32);
     color: var(--color-text-primary);
     background: var(--color-control-hover);
-  }
-  /* Collapsed, events active at the playhead: a count, not a card. */
-  .active-chip {
-    flex-shrink: 0;
-    margin-right: 2px;
-    padding: 1px 6px;
-    border: 1px solid color-mix(in srgb, var(--color-event-accent) 40%, transparent);
-    border-radius: 9px;
-    background: none;
-    color: var(--color-text-secondary);
-    font-size: var(--text-metadata);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .active-chip:hover {
-    color: var(--color-text-primary);
-    border-color: var(--color-event-accent);
   }
   /* A dragged height shows its grip faintly, as the sign it is not automatic. */
   .resize-handle.manual::after {
@@ -1441,20 +1452,6 @@
   .track-slot {
     position: relative;
   }
-  /* The navigator's track, when it has been chosen: a quiet accent on the
-     label edge, never a change to the plot. */
-  .track-slot.focused::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 2px;
-    bottom: 2px;
-    width: 2px;
-    border-radius: 1px;
-    background: var(--color-accent);
-    z-index: var(--tl-z-label);
-    pointer-events: none;
-  }
   .track-resize {
     position: absolute;
     left: 0;
@@ -1469,26 +1466,50 @@
   }
   .track-group {
     display: flex;
-    width: 100%;
+    align-items: center;
+    min-height: 20px;
+    border-top: 1px solid rgba(255, 255, 255, 0.13);
+  }
+  /* The toggle fills the label gutter only; the axis to its right stays axis. */
+  .track-group.wide .track-group-toggle {
+    width: var(--tl-gutter);
+  }
+  .track-group-toggle {
+    display: flex;
+    flex: none;
+    max-width: 100%;
     align-items: center;
     gap: 4px;
-    padding: 3px 0 2px calc(var(--tl-label-inset) - 4px);
-    border-top: 1px solid rgba(255, 255, 255, 0.13);
+    padding: 3px 6px 2px calc(var(--tl-label-inset) - 4px);
+    overflow: hidden;
     color: var(--color-text-muted);
     font-size: var(--text-section);
     letter-spacing: 0.04em;
     text-transform: uppercase;
     text-align: left;
+    white-space: nowrap;
   }
-  .track-group:hover {
+  .track-group-toggle span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .track-group-toggle:hover, .track-group-toggle:focus-visible {
     color: var(--color-text-secondary);
   }
-  .track-group-count {
-    font-variant-numeric: tabular-nums;
+  /* Fixed size in both states: Follow never reflows the rail or the axis. */
+  .follow-btn {
+    flex: none;
+    width: 26px;
+    justify-content: center;
+    color: var(--color-text-muted);
   }
-  .recenter {
-    gap: 4px;
-    font-size: var(--text-label);
+  .follow-btn[aria-pressed="true"] {
+    color: var(--color-text-secondary);
+  }
+  .follow-btn.detached {
+    color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
   }
   .lane-region {
     position: relative;
@@ -1503,9 +1524,12 @@
   :global(.current-time) {
     font-size: var(--text-readout-strong);
     font-variant-numeric: tabular-nums slashed-zero;
+    /* A whole UTC stamp's width, reserved: the clock never resizes the rail. */
+    min-width: calc(23ch + 16px);
   }
   :global(.current-time.compact-current) {
     font-size: 12px;
+    min-width: 0;
   }
   :global(.current-time) {
     display: flex;

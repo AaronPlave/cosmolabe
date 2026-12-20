@@ -51,12 +51,11 @@
 
 <Popover.Root bind:open>
   <Popover.Trigger
-    class="icon-btn range-btn font-mono justify-center {variant === 'inline' ? 'min-w-16' : 'caption'}"
-    title={`${extent ? `${extent} · ` : ''}Set the time range (scroll over the timeline to zoom)`}
+    class="icon-btn range-btn font-mono justify-center {variant === 'inline' ? 'inline' : 'caption'}"
+    title={`${extent ? `${extent} · ` : ''}Set the time range (pinch or Ctrl/⌘+scroll over the timeline, or scroll over the time bar, to zoom)`}
     aria-label={`Time range: ${name}${extent ? `, ${extent}` : ''}`}
   >
     <span class="range-name">{name}</span>
-    {#if variant === 'caption' && extent}<span class="range-extent">· {extent}</span>{/if}
     <ChevronDown size={10} />
   </Popover.Trigger>
   <Popover.Portal>
@@ -99,6 +98,17 @@
     gap: 4px;
     font-size: var(--text-label);
     white-space: nowrap;
+  }
+  /* A fixed slot: "Mission", "Day" or "3 hr 20 min" never resizes the
+     axis beside it. The full extent is in the title and the menu. */
+  :global(.range-btn.inline) {
+    flex: none;
+    width: 11ch;
+  }
+  :global(.range-btn) .range-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   :global(.range-btn.caption) {
     padding: 0 6px;

@@ -50,27 +50,46 @@ tracks, mission activities, event lanes and geometry profiles. One presentation
 model (`lib/timeline-tracks.ts`) decides their order, grouping, visibility,
 height and which track has focus; the components only draw what it returns.
 
-- **Navigator.** One bar under the tracks (`TimelineNavigator`) steps through
-  the focused track's records: track, record, *n of N*, Previous and Next,
-  a searchable chooser, **Seek**, and **Fly to** / **Replay** for
-  observations. Previous, Next, the chooser and a mark click select only;
-  **Seek**, or Shift+[ / Shift+] (Previous / Next & seek), moves the clock.
-  Inside the timeline, [ and ] step the navigator. A track label click
-  focuses that track. Hover, playback and the 3D view never move the focus.
-  The collapsed timeline shows the navigator in compact form, with streamed
-  catalogs too: Previous, the record, Next and Next & seek stay visible, and
-  Seek, Fit, Fly to, Replay and Previous & seek sit in its **More** menu.
+- **Choosing a record.** A deliberate click on an identifiable mark (an
+  activity, an event, an observation or plugin interval, in a lane or on
+  the overview strip) focuses its track, selects the record and moves the
+  clock to it: an exposure's acquisition epoch, an interval's or event's
+  start. It never moves the camera or replays. A cluster zooms in while the
+  window can still separate its members; once it cannot, it offers them as
+  a choice. Hover only previews, a track label focuses its track without
+  seeking, Fit and the range menu change the window only, and Fly to and
+  Replay stay explicit. Lane bars and overview marks resolve to records
+  through one mapping (`markRecord`), so both choose the same record.
+- **Navigator.** Expanded, one bar under the tracks (`TimelineNavigator`)
+  steps through the focused track's records: track, record, *n of N*,
+  Previous and Next, a searchable chooser, **Fit**, and **Fly to** /
+  **Replay** for observations. Previous, Next and the chooser select the
+  record and move the clock to it, like a mark click. [ and ] inside the
+  timeline, and Shift+[ / Shift+] anywhere, step the focused track the same
+  way, collapsed too (the collapsed timeline is one transport bar, with no
+  navigator row). The host's selection-only calls stay selection-only.
   Fly to and Replay show progress while they prepare; clicking again
   cancels, and a failure shows a short note beside the navigator.
 - **Follow playhead.** Playback keeps the playhead in view until you pan,
-  zoom or Fit the timeline by hand. A **Recenter** button then appears. A
-  deliberate seek (Seek, & seek, a scrub, a step, a typed time) turns Follow
-  back on, as do Recenter, a named range and **Mission**; play and pause do
-  not. Clock changes from an embedding host follow the same rule as
+  zoom or Fit the timeline by hand. The fixed-size Follow button beside the
+  clock shows the state and never changes the bar's layout: pressed while
+  following (press to stop), highlighted while detached (press to recenter).
+  A deliberate seek (choosing a record, a step, a scrub, a typed time) turns
+  Follow back on, as do recentering, a named range and **Mission**; play and
+  pause do not. Clock changes from an embedding host follow the same rule as
   playback: they keep the playhead in view while Follow is on and leave a
   detached window where it is (`followClock` in `viewer-state`).
-- **Range.** One control names the visible span (Hour, Day, Week, Month,
-  Year, Mission) with its extent. Its menu holds the named spans, the fit
+- **Zoom and pan.** Pinch, or Ctrl/⌘ + scroll, zooms smoothly about the
+  pointer anywhere over the axis; a plain vertical scroll over the time bar
+  zooms too. A sideways swipe or Shift + scroll pans. A plain vertical
+  scroll over the tracks scrolls them. A gesture keeps its intent until the
+  input goes quiet (`wheelGesture`), so inertia and diagonal drift never
+  flip a pan into a zoom. A click on the axis — any track, a group header
+  row right of its label, the gaps between rows — seeks; a drag pans; only a
+  group's chevron and label collapse it.
+- **Range.** One fixed-width control names the visible span (Hour, Day,
+  Week, Month, Year, Mission, or the span after a manual zoom); its title
+  and menu give the actual extent. Its menu holds the named spans, the fit
   options and the mission overview toggle.
 - **Tracks.** The **Tracks** menu (`TimelineTrackManager`) groups tracks by
   body (default), by type or not at all, hides and restores them, reorders

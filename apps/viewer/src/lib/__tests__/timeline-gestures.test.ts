@@ -6,9 +6,9 @@ vi.mock('../viewer-state.svelte', async (importOriginal) => ({
   scrubTo: (f: number) => scrubTo(f),
 }));
 
-const { timeline, timelineSurface, wheelIntent, hoverTarget, eventKey, ghostEt, profileRowHeight, clockLines, TL_HEAD_PX } =
+const { timeline, timelineSurface, wheelIntent, wheelGesture, wheelPixels, wheelZoomFactor, hoverTarget, eventKey, ghostEt, profileRowHeight, clockLines, TL_HEAD_PX } =
   await import('../timeline.svelte');
-const { vs, panScrubberBy, setScrubberWindow } = await import('../viewer-state.svelte');
+const { vs, panScrubberBy, setScrubberWindow, zoomScrubberBy } = await import('../viewer-state.svelte');
 
 /** A row of the timeline (`data-tl-row`), `top` px down the dock. */
 function fakeRow(id: string, top: number) {
@@ -80,10 +80,13 @@ function pointer(
   node.dispatchEvent(e);
 }
 
-function wheel(node: EventTarget, x: number, deltaY: number, on: object = fakeTarget(profile)) {
+let wheelClock = 0;
+function wheel(node: EventTarget, x: number, deltaY: number, on: object = fakeTarget(profile), keys: Partial<WheelEvent> = {}) {
   const e = new Event('wheel', { cancelable: true });
-  Object.assign(e, { clientX: x, clientY: 50, deltaX: 0, deltaY, shiftKey: false });
+  Object.assign(e, { clientX: x, clientY: 50, deltaX: 0, deltaY, deltaMode: 0, shiftKey: false, ctrlKey: false, metaKey: false, ...keys });
   Object.defineProperty(e, 'target', { value: on });
+  // Each call its own gesture, unless a test says otherwise.
+  Object.defineProperty(e, 'timeStamp', { value: keys.timeStamp ?? (wheelClock += 1000) });
   node.dispatchEvent(e);
   return e.defaultPrevented;
 }
@@ -135,16 +138,26 @@ describe('timeline surface gestures', () => {
     expect([timeline.hoverEt, timeline.previewEventId]).toEqual([1520, null]);
   });
 
-  it('zooms about the pointer over any row, and leaves the wheel alone off the axis', () => {
-    expect(wheel(dock, 90, -100, fakeTarget(lane))).toBe(true);
+  it('zooms about the pointer with Ctrl/⌘ or a pinch over any row, and over the time bar plainly', () => {
+    expect(wheel(dock, 90, -100, fakeTarget(lane), { ctrlKey: true })).toBe(true);
     expect(vs.scrubMax - vs.scrubMin).toBeLessThan(1000);
     expect(vs.scrubMin).toBeLessThan(1900);
     expect(vs.scrubMax).toBeGreaterThan(1900);
-    const span = vs.scrubMax - vs.scrubMin;
+    let span = vs.scrubMax - vs.scrubMin;
+    expect(wheel(dock, 90, -100, fakeTarget(lane), { metaKey: true })).toBe(true);
+    expect(vs.scrubMax - vs.scrubMin).toBeLessThan(span);
+    span = vs.scrubMax - vs.scrubMin;
     expect(wheel(dock, 90, -100, fakeTarget(transport, 'chrome'))).toBe(true);
     expect(vs.scrubMax - vs.scrubMin).toBeLessThan(span);
     const before = [vs.scrubMin, vs.scrubMax];
-    expect(wheel(dock, -20, -100)).toBe(false);
+    expect(wheel(dock, -20, -100, fakeTarget(profile), { ctrlKey: true })).toBe(false);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual(before);
+  });
+
+  it('leaves an ordinary vertical scroll over the tracks to the browser', () => {
+    const before = [vs.scrubMin, vs.scrubMax];
+    expect(wheel(dock, 50, 120, fakeTarget(lane))).toBe(false);
+    expect(wheel(dock, 50, -40, fakeTarget(profile))).toBe(false);
     expect([vs.scrubMin, vs.scrubMax]).toEqual(before);
   });
 
@@ -214,8 +227,8 @@ describe('timeline surface gestures', () => {
     pointer(dock, 'pointerup', 70, 38, 'mouse', 1, fakeTarget(null, 'gap'));
   });
 
-  it('zooms on a wheel in a gap', () => {
-    expect(wheel(dock, 50, -100, fakeTarget(null, 'gap'))).toBe(true);
+  it('zooms on a Ctrl/⌘ wheel in a gap', () => {
+    expect(wheel(dock, 50, -100, fakeTarget(null, 'gap'), { ctrlKey: true })).toBe(true);
     expect(vs.scrubMax - vs.scrubMin).toBeLessThan(1000);
   });
 
@@ -394,6 +407,47 @@ describe('timeline wheel and pan', () => {
     expect(wheelIntent({ deltaX: 30, deltaY: 5, shiftKey: false })).toEqual({ pan: 30 });
     expect(wheelIntent({ deltaX: 0, deltaY: 40, shiftKey: true })).toEqual({ pan: 40 });
     expect(wheelIntent({ deltaX: 0, deltaY: 0, shiftKey: false })).toBeNull();
+  });
+
+  it('reads a wheel stream as gestures: smooth zoom, pan, scroll, locked until the input goes quiet', () => {
+    const read = wheelGesture(160);
+    const ev = (deltaX: number, deltaY: number, keys: Partial<WheelEvent> = {}) =>
+      ({ deltaX, deltaY, deltaMode: 0, shiftKey: false, ctrlKey: false, metaKey: false, ...keys });
+    const at = (now: number, overRuler = false) => ({ now, overRuler, pagePx: 800 });
+    // A horizontal swipe pans, and its diagonal drift stays a pan.
+    expect(read(ev(30, 4), at(0))).toEqual({ kind: 'pan', px: 30 });
+    expect(read(ev(2, 12), at(16))).toEqual({ kind: 'pan', px: 2 });
+    // Quiet, then a vertical scroll over the tracks: scrolling, not zoom.
+    expect(read(ev(0, 40), at(500))).toEqual({ kind: 'scroll' });
+    expect(read(ev(6, 1), at(520))).toEqual({ kind: 'scroll' });
+    // Ctrl/⌘ (and a pinch) zoom anywhere, even mid-gesture.
+    expect(read(ev(0, -10, { ctrlKey: true }), at(540))).toMatchObject({ kind: 'zoom' });
+    // Over the time bar a plain vertical wheel zooms.
+    expect(read(ev(0, -100), at(2000, true))).toMatchObject({ kind: 'zoom' });
+    // Shift+wheel on a mouse pans by its vertical delta.
+    expect(read(ev(0, 50, { shiftKey: true }), at(4000))).toEqual({ kind: 'pan', px: 50 });
+  });
+
+  it('normalizes delta units and zooms smoothly, by the delta, not a fixed step', () => {
+    expect(wheelPixels({ deltaX: 0, deltaY: 3, deltaMode: 1 }, 800)).toEqual({ dx: 0, dy: 48 });
+    expect(wheelPixels({ deltaX: 1, deltaY: 0, deltaMode: 2 }, 800)).toEqual({ dx: 800, dy: 0 });
+    // Many tiny trackpad events add up to one notch's zoom.
+    const tiny = Array.from({ length: 50 }, () => wheelZoomFactor(-2, false)).reduce((a, b) => a * b, 1);
+    expect(tiny).toBeCloseTo(wheelZoomFactor(-100, false), 10);
+    expect(wheelZoomFactor(-1, false)).toBeGreaterThan(0.99);
+    expect(wheelZoomFactor(-1e6, false)).toBe(0.5);
+    expect(wheelZoomFactor(-5, true)).toBeLessThan(wheelZoomFactor(-5, false));
+  });
+
+  it('zooms by a factor about an anchor, clamped to the narrowest window and the base range', () => {
+    expect(zoomScrubberBy(0.5, 1500)).toBe(true);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([1250, 1750]);
+    expect(zoomScrubberBy(1e-9, 1500)).toBe(true);
+    expect(vs.scrubMax - vs.scrubMin).toBeCloseTo(2, 6);
+    expect(zoomScrubberBy(0.5, 1500)).toBe(false);
+    expect(zoomScrubberBy(1e9, 1500)).toBe(true);
+    expect([vs.scrubMin, vs.scrubMax]).toEqual([0, 10_000]);
+    expect(zoomScrubberBy(2, 1500)).toBe(false);
   });
 
   it('pans without changing the span, stopping at the base range', () => {

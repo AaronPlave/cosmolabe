@@ -1,24 +1,25 @@
 <script lang="ts">
   /**
    * The timeline's one contextual navigator (#344): its own bar under the
-   * tracks, for whichever track has focus. It names the track and the record,
-   * says where it stands ("3 of 41"), and steps Previous / Next — which
-   * select only, so stepping through records never moves the clock or the
-   * camera. Moving is explicit: Seek, Fit, Fly to and Replay act on the
-   * selected record, and Previous & seek / Next & seek (Shift+[ / Shift+])
-   * do both in one step.
+   * expanded tracks, for whichever track has focus. It names the track and
+   * the record, says where it stands ("3 of 41"), and steps Previous / Next.
+   * Stepping and choosing a record select it *and* move the clock to it
+   * (an exposure's acquisition epoch, an interval's or event's start), as a
+   * click on its mark does (#344 owner review): one control per direction,
+   * not select-only and "and seek" pairs. They never move the camera; Fit
+   * changes the viewport only, and Fly to and Replay stay explicit.
    *
    * Every record kind goes through its track adapter, so an activity
    * selects through activity-control and an exposure through
    * observation-control: the navigator never has its own idea of what
    * "selected" means. A track with no domain selection keeps a cursor here.
    *
-   * Compact (the collapsed timeline, narrow docks) keeps the one-action
-   * workflow — Previous, the record, Next, Next & seek — and moves the
-   * other actions into a More menu.
+   * Collapsed, the timeline has no navigator bar: [ / ] and Shift+[ /
+   * Shift+] step the focused track from the dock. Compact (a narrow
+   * expanded dock) moves Fit, Fly to and Replay into a More menu.
    */
   import { tick, untrack } from 'svelte';
-  import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, SkipBack, SkipForward } from 'lucide-svelte';
+  import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis } from 'lucide-svelte';
   import { vs, setPlaying, setScrubberWindow, etToUtcString, detachTimelineFollow } from '../../lib/viewer-state.svelte';
   import { filterNavRecords, navigatorCountText, navigatorPosition, type NavRecord } from '../../lib/timeline-navigator';
   import type { RecordAction, TimelineTrackAdapter } from '../../lib/timeline-track-adapters';
@@ -51,6 +52,7 @@
   const selected = $derived(position.index >= 0 ? track.records[position.index] : undefined);
   const count = $derived(navigatorCountText(position));
   const canFit = $derived(!!selected && (selected.end ?? selected.et) > selected.et);
+  const hasActions = $derived(canFit || track.actions.length > 0);
 
   // A page at a time, so a track of thousands of records stays reachable.
   const PAGE = 200;
@@ -119,12 +121,11 @@
     moreMenu.togglePopover();
   }
 
-  /** Previous / next: select only. With `seek`, select and seek. */
-  export function step(direction: -1 | 1, seek = false) {
+  /** Previous / next: select the record and move the clock to it. */
+  export function step(direction: -1 | 1) {
     const record = direction < 0 ? position.previous : position.next;
     if (!record) return false;
-    run(record, 'select');
-    if (seek) run(record, 'seek');
+    run(record, 'seek');
     return true;
   }
 
@@ -155,7 +156,7 @@
     chooser.togglePopover();
   }
   function choose(record: NavRecord) {
-    run(record, 'select');
+    run(record, 'seek');
     chooser.hidePopover();
     trigger.focus();
   }
@@ -194,7 +195,7 @@
     <span class="nav-track-name" title={track.descriptor.label}>{track.descriptor.label}</span>
   {/if}
 
-  <button class="tl-icon-btn" aria-label={`Previous ${track.noun}`} title={`Previous ${track.noun} ([)`}
+  <button class="tl-icon-btn" aria-label={`Previous ${track.noun}`} title={`Previous ${track.noun}: select it and move the clock to it ([)`}
     disabled={!position.previous} onclick={() => step(-1)}><ChevronLeft size={14} /></button>
   <button bind:this={trigger} class="nav-record" aria-haspopup="dialog" aria-expanded={chooserOpen} aria-controls={chooserId}
     aria-label={selected ? `${selected.label}, ${count}. Choose ${track.noun}` : `Choose ${track.noun}`} onclick={openChooser}>
@@ -202,13 +203,9 @@
     <span class="nav-count">{count}</span>
     <ChevronDown size={12} />
   </button>
-  <button class="tl-icon-btn" aria-label={`Next ${track.noun}`} title={`Next ${track.noun} (])`}
+  <button class="tl-icon-btn" aria-label={`Next ${track.noun}`} title={`Next ${track.noun}: select it and move the clock to it (])`}
     disabled={!position.next} onclick={() => step(1)}><ChevronRight size={14} /></button>
 
-  {#snippet seekBtn()}
-    <button class="nav-btn" disabled={!selected} onclick={() => { moreMenu?.hidePopover(); run(selected, 'seek'); }}
-      title={selected ? `Move the clock to ${time(selected.et)}` : `Select ${track.noun === 'interval' ? 'an' : 'a'} ${track.noun} to seek`}>Seek</button>
-  {/snippet}
   {#snippet actionBtns()}
     {#if canFit}<button class="nav-btn" onclick={fit} title="Fit the window to the selected {track.noun}">Fit</button>{/if}
     {#if track.actions.includes('fly')}
@@ -223,35 +220,19 @@
         title={pending === 'replay' ? 'Preparing the replay · click to cancel' : `Replay the selected ${track.noun}`}>{pending === 'replay' ? 'Preparing…' : 'Replay'}</button>
     {/if}
   {/snippet}
-  {#snippet prevSeekBtn()}
-    <button class="tl-icon-btn" aria-label={`Previous ${track.noun} and seek`} title="Previous & seek (Shift+[)"
-      disabled={!position.previous} onclick={() => { moreMenu?.hidePopover(); step(-1, true); }}><SkipBack size={14} /></button>
-  {/snippet}
-  {#snippet nextSeekBtn()}
-    <button class="tl-icon-btn" aria-label={`Next ${track.noun} and seek`} title="Next & seek (Shift+])"
-      disabled={!position.next} onclick={() => step(1, true)}><SkipForward size={14} /></button>
-  {/snippet}
-
-  {#if compact}
-    <span class="nav-actions">
-      {@render nextSeekBtn()}
-      <button bind:this={moreTrigger} class="tl-icon-btn" aria-label={`More ${track.noun} actions`} title="Seek, previous & seek and more"
-        aria-haspopup="menu" onclick={openMore}><Ellipsis size={14} /></button>
-    </span>
-    <div bind:this={moreMenu} popover="auto" class="nav-more" role="menu" aria-label={`${track.noun} actions`}
-      style={`left:${moreLeft}px; bottom:${moreBottom}px`} data-tl-no-axis>
-      {@render seekBtn()}
-      {@render actionBtns()}
-      <button class="nav-btn" disabled={!position.previous} onclick={() => { moreMenu?.hidePopover(); step(-1, true); }}
-        title="Shift+[">Previous &amp; seek</button>
-    </div>
-  {:else}
-    <span class="nav-actions">
-      {@render seekBtn()}
-      {@render actionBtns()}
-      {@render prevSeekBtn()}
-      {@render nextSeekBtn()}
-    </span>
+  {#if hasActions}
+    {#if compact}
+      <span class="nav-actions">
+        <button bind:this={moreTrigger} class="tl-icon-btn" aria-label={`More ${track.noun} actions`} title="Fit, fly to and replay"
+          aria-haspopup="menu" onclick={openMore}><Ellipsis size={14} /></button>
+      </span>
+      <div bind:this={moreMenu} popover="auto" class="nav-more" role="menu" aria-label={`${track.noun} actions`}
+        style={`left:${moreLeft}px; bottom:${moreBottom}px`} data-tl-no-axis>
+        {@render actionBtns()}
+      </div>
+    {:else}
+      <span class="nav-actions">{@render actionBtns()}</span>
+    {/if}
   {/if}
   {#if actionError}<span class="nav-error" role="status">{actionError}</span>{/if}
 

@@ -164,7 +164,7 @@ try {
     assert(['Sun', 'Earth', 'SC-1', 'SC-2'].every((n) => ready.includes(n)), `ready objects: ${ready}`);
     const ui = await inPage(() => {
       const root = document.getElementById('viewer').shadowRoot;
-      return { canvas: !!root.querySelector('canvas'), rail: !!root.querySelector('[aria-label="Search commands"]'), timeline: !!root.querySelector('[aria-label="Timeline navigator"]') };
+      return { canvas: !!root.querySelector('canvas'), rail: !!root.querySelector('[aria-label="Search commands"]'), timeline: !!root.querySelector('[aria-label="Expand timeline"], [aria-label="Collapse timeline"]') };
     });
     assert(ui.canvas && ui.rail && ui.timeline, `workspace pieces present: ${JSON.stringify(ui)}`);
   });
@@ -403,14 +403,13 @@ try {
   });
   await check('viewer-driven activity navigation notifies the host', async () => {
     const n = await inPage(() => window.host.seen.activitySelect.length);
-    // The timeline navigator's Previous only selects (#344); Previous & seek also moves the clock.
+    // A navigator step selects the record and moves the clock to it (#344). The
+    // navigator bar is only there expanded; collapsed, [ in the dock steps back.
     const nav = page.locator('#viewer [aria-label="Timeline navigator"]');
-    const previousAndSeek = nav.locator('button[aria-label^="Previous "][aria-label$=" and seek"]');
-    if (await previousAndSeek.count()) await previousAndSeek.first().click();
+    if (await nav.count()) await nav.locator('button[aria-label^="Previous "]').first().click();
     else {
-      // The compact navigator keeps Previous & seek in its More menu.
-      await nav.locator('button[aria-label^="More "][aria-label$=" actions"]').click();
-      await page.locator('#viewer .nav-more').getByRole('button', { name: 'Previous & seek', exact: true }).click();
+      await page.locator('#viewer').getByRole('button', { name: /^(Play|Pause)$/ }).first().focus();
+      await page.keyboard.press('[');
     }
     const r = await inPage(() => ({ events: window.host.seen.activitySelect.slice(-1), time: window.host.seen.time.at(-1) }));
     assert(r.events.length && r.events[0].id && (await inPage(() => window.host.seen.activitySelect.length)) > n, JSON.stringify(r));

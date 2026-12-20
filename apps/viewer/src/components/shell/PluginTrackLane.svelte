@@ -3,9 +3,10 @@
    * One plugin timeline track (`ui.timelineTracks`) as a lane: the track's
    * intervals as bars on the shared axis. Same row grammar as `EventLane` —
    * label gutter, plot, readout rail — so a mission plugin's spans read like
-   * any other lane. A bar click selects its record and gives this track the
-   * navigator's focus (#344) without moving the clock; hover, ghost and
-   * playhead belong to the dock's one interaction surface.
+   * any other lane. A bar click chooses its record (#344 owner review):
+   * focused track, selected record, clock at the record (an exposure's
+   * acquisition epoch, an interval's start); hover, ghost and playhead
+   * belong to the dock's one interaction surface.
    */
   import type { ResolvedTrack } from '../../lib/plugin-tracks';
   import { intervalsAt, observationTrackMarks, sameExposure } from '../../lib/plugin-tracks';
@@ -35,10 +36,10 @@
   const focused = $derived(timeline.focusedTrack === trackId);
   const rowId = $derived(`plugin:${resolved.track.id}`);
 
-  /** A bar click never moves the clock. It selects the record the bar
-   *  stands for — an exposure on the track that holds it, anything else (a
-   *  campaign span, a swath, a plain interval) on this track — and focuses
-   *  that track's navigator. */
+  /** A bar click chooses the record the bar stands for — an exposure on
+   *  the track that holds it, anything else (a campaign span, a swath, a
+   *  plain interval) on this track — through the dock's one mark-to-record
+   *  mapping. Without the dock (no record listed): select only. */
   function choose(interval: TimeInterval) {
     if (onChoose?.(interval)) return;
     if (interval.observation) selectObservationInterval(interval);

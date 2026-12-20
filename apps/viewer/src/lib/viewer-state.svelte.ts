@@ -1178,23 +1178,33 @@ export const MIN_WINDOW_SECONDS = 2;
  * the gesture has one — or the playhead.
  */
 export function zoomScrubber(zoomIn: boolean, anchorEt: number = vs.et) {
-  const ZOOM_FACTOR = 0.8;
-  const MIN_RANGE = MIN_WINDOW_SECONDS;
-  const factor = zoomIn ? ZOOM_FACTOR : 1 / ZOOM_FACTOR;
+  return zoomScrubberBy(zoomIn ? 0.8 : 1.25, anchorEt);
+}
 
+/**
+ * Scale the timeline window by `factor` (< 1 zooms in) about `anchorEt`,
+ * keeping the anchor's place in the window — a smooth gesture's many small
+ * steps add up to one steady zoom. Clamped to the narrowest window and the
+ * base range; false when the window did not change.
+ */
+export function zoomScrubberBy(factor: number, anchorEt: number = vs.et): boolean {
+  if (!(factor > 0) || factor === 1) return false;
+  const MIN_RANGE = MIN_WINDOW_SECONDS;
+  const span = vs.scrubMax - vs.scrubMin;
   // Clamp anchor to the current view so playback drift doesn't blow up the range
   const anchor = Math.max(vs.scrubMin, Math.min(vs.scrubMax, anchorEt));
-  let newMin = anchor - (anchor - vs.scrubMin) * factor;
-  let newMax = anchor + (vs.scrubMax - anchor) * factor;
-
-  if (zoomIn && newMax - newMin < MIN_RANGE) return;
-
-  // Always clamp to base range
-  newMin = Math.max(newMin, vs.scrubBaseMin);
-  newMax = Math.min(newMax, vs.scrubBaseMax);
-
+  const at = span > 0 ? (anchor - vs.scrubMin) / span : 0.5;
+  const baseSpan = vs.scrubBaseMax - vs.scrubBaseMin;
+  const next = Math.min(baseSpan, Math.max(Math.min(MIN_RANGE, span), span * factor));
+  if (Math.abs(next - span) < 1e-9 * Math.max(1, span)) return false;
+  let newMin = anchor - at * next;
+  let newMax = newMin + next;
+  // Always clamp to base range, keeping the span
+  if (newMin < vs.scrubBaseMin) { newMin = vs.scrubBaseMin; newMax = newMin + next; }
+  if (newMax > vs.scrubBaseMax) { newMax = vs.scrubBaseMax; newMin = Math.max(vs.scrubBaseMin, newMax - next); }
   vs.scrubMin = newMin;
   vs.scrubMax = newMax;
+  return true;
 }
 
 export function panScrubber(centerFraction: number) {

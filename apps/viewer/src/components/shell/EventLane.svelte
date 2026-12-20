@@ -12,8 +12,8 @@
    * The lane draws marks only. Hover, the ghost and playhead lines, seeking
    * and panning belong to the dock's one interaction surface — including a
    * drag that starts on a mark (`data-tl-event-mark`). Clicking a mark
-   * selects the event and gives this track the navigator's focus (#344); it
-   * never moves the clock, which is the navigator's Seek.
+   * chooses the event (#344 owner review): this track focused, the event
+   * selected and the clock at its start; never the camera.
    */
   import type { ConfiguredEventQuery, GeometryEvent } from '@cosmolabe/core';
   import { eventDuration } from '@cosmolabe/core';
@@ -26,7 +26,7 @@
   import {
     activeEventsAtTime, eventContainsTime, eventLaneTitle, eventTimelineFractions, formatSeconds,
   } from '../../lib/event-query';
-  import { timeline, eventKey, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, eventKey, ghostEt, focusTrack, chooseTimelineRecord, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import { openTool } from '../../lib/shell.svelte';
   import { Eye, EyeOff, Pencil, Trash2 } from 'lucide-svelte';
   import PlotCursor from './PlotCursor.svelte';
@@ -171,7 +171,7 @@
           style="left: {mark.start * 100}%; width: {Math.max(0, mark.end - mark.start) * 100}%"
           aria-label={mark.event.label}
           data-tl-event-mark
-          onclick={() => { selectEventForInspection(mark.event); focusTrack(trackId); }}
+          onclick={() => { if (!chooseTimelineRecord(trackId, mark.event.id)) { selectEventForInspection(mark.event); focusTrack(trackId); } }}
         ></button>
       {/each}
       {#if !wide}<PlotCursor />{/if}

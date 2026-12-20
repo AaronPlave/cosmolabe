@@ -58,8 +58,10 @@ async function expanded() {
   if (await button.count()) await button.click();
   await page.getByRole('button',{name:'Collapse timeline',exact:true}).waitFor();
 }
-// The timeline navigator (#344): one bar for every track. Choosing a record,
-// Previous/Next and clicking a mark only select; Seek and "and seek" move the clock.
+// The timeline navigator (#344): one bar under the expanded tracks, for every
+// track. Choosing a record, Previous/Next and clicking a mark select it and move
+// the clock to its start; the host's selectActivity selects only. Collapsed,
+// there is no navigator bar: [ / ] inside the dock step the focused track.
 const navigator = () => page.getByRole('toolbar',{name:'Timeline navigator',exact:true});
 const navNoun = /^(activity|flight|hop|drive|descent|landing)$/;
 async function navigateActivities() {
@@ -104,15 +106,12 @@ try {
   const omittedMark = overview.getByRole('button', { name: /Manually authored descent/ });
   await overview.getByRole('button', { name: 'Rover Rover phase', exact: true }).waitFor();
   assert.equal(await omittedMark.count(), 0);
-  // The collapsed dock keeps the compact navigator; each activity series is a track.
-  const mixedTracks = await navigator().getByRole('combobox', { name: 'Track to navigate', exact: true })
-    .evaluate(node => [...node.options].map(o => o.value).filter(v => v.startsWith('activity:')));
-  assert.ok(mixedTracks.length >= 1, 'Activity series are navigator tracks');
+  // The collapsed dock has no navigator bar (#344 owner review).
+  assert.equal(await navigator().count(), 0, 'The collapsed dock has no navigator');
   const mixedTime = await page.evaluate(() => window.cosmo.getTime());
   await page.evaluate(id => window.cosmo.selectActivity(id), drive.id);
-  await navigateTo(drive.id);
-  await navigator().locator('.nav-record').getByText('Rover phase', { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => window.cosmo.getTime()), mixedTime, 'Selecting does not seek');
+  assert.equal(await page.evaluate(() => window.cosmo.getSelectedActivity()?.id), drive.id);
+  assert.equal(await page.evaluate(() => window.cosmo.getTime()), mixedTime, 'Selecting through the host does not seek');
   await page.evaluate(id => window.cosmo.selectActivity(id), flight.id);
   const mixedSelection = await page.evaluate(async ({ url, phaseId }) => {
     const { vs } = await import(url);
@@ -147,10 +146,23 @@ try {
     hiddenAfterToggle: false, masked: false, restored: true,
     phaseSelected: drive.id, highlightsAfter: [], timeUnchanged: true,
   });
+  // A deliberate click on an overview mark chooses it: selected, the clock at its start.
+  await page.evaluate(id => window.cosmo.selectActivity(id), flight.id);
+  await overview.getByRole('button', { name: 'Rover Rover phase', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.cosmo.getSelectedActivity()?.id), drive.id);
+  assert.equal(await page.evaluate(() => window.cosmo.getTime()), drive.start, 'An overview mark seeks to the activity start');
   await expanded();
+  // Expanded, the navigator bar is back; each activity series is a track.
+  const mixedTracks = await navigator().getByRole('combobox', { name: 'Track to navigate', exact: true })
+    .evaluate(node => [...node.options].map(o => o.value).filter(v => v.startsWith('activity:')));
+  assert.ok(mixedTracks.length >= 1, 'Activity series are navigator tracks');
+  await navigateTo(drive.id);
+  await navigator().locator('.nav-record').getByText('Rover phase', { exact: true }).waitFor();
   await page.getByText('Rover · activity', { exact: true }).waitFor();
   // The phase hidden from the overview stays navigable on its own track.
+  const beforeDescent = await page.evaluate(() => window.cosmo.getTime());
   await page.evaluate(id => window.cosmo.selectActivity(id), descent.id);
+  assert.equal(await page.evaluate(() => window.cosmo.getTime()), beforeDescent, 'Selecting through the host does not seek');
   await navigateTo(descent.id);
   const descentMenu = await openChooser();
   await descentMenu.locator(`.choice[data-record-id="${descent.id}"][aria-pressed="true"]`).waitFor();
@@ -175,9 +187,10 @@ try {
       assert.equal(await menu.locator('.choice').count(),1);
       assert.ok(await menu.innerText().then(t=>t.includes('Flight 44')));
       await page.screenshot({path:`${out}/flight-44-search.png`});
-      const beforeChoose = await page.evaluate(()=>window.cosmo.getTime());
       await menu.locator('.choice').click();
-      assert.equal(await page.evaluate(()=>window.cosmo.getTime()),beforeChoose,'Choosing a record does not seek');
+      const chosen = await page.evaluate(()=>({time:window.cosmo.getTime(),activity:window.cosmo.getSelectedActivity()}));
+      assert.equal(chosen.activity?.name,'Flight 44');
+      assert.equal(chosen.time,chosen.activity.start,'Choosing a record seeks to its start');
       const flightInspector = page.getByRole('region',{name:'Selected event',exact:true});
       await flightInspector.getByRole('button',{name:'Details',exact:true}).click();
       await page.screenshot({path:`${out}/flight-44-details.png`});
@@ -238,23 +251,24 @@ try {
       await search.fill('');
     }
     const id = await menu.locator('.choice:not([disabled])').first().getAttribute('data-record-id');
-    const beforeSelect = await page.evaluate(()=>window.cosmo.getTime());
     await menu.locator('.choice:not([disabled])').first().click();
     assert.equal(await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id),id);
     const selected = await page.evaluate(()=>window.cosmo.getSelectedActivity());
-    assert.equal(await page.evaluate(()=>window.cosmo.getTime()),beforeSelect,'Choosing selects without seeking');
+    assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.start,'Choosing selects and seeks to the start');
     await expanded();
-    await navigator().getByRole('button',{name:'Seek',exact:true}).click();
-    assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.start);
     const nextButton = navigator().getByRole('button',{name:/^Next (activity|flight|hop|drive|descent|landing)$/});
     if (await nextButton.isEnabled()) {
       await nextButton.click();
-      assert.notEqual(await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id),id);
-      assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.start,'Next selects without seeking');
-      await navigator().getByRole('button',{name:/^Previous (activity|flight|hop|drive|descent|landing) and seek$/}).click();
+      const next = await page.evaluate(()=>window.cosmo.getSelectedActivity());
+      assert.notEqual(next?.id,id);
+      assert.equal(await page.evaluate(()=>window.cosmo.getTime()),next.start,'Next selects and seeks to the start');
+      await navigator().getByRole('button',{name:/^Previous (activity|flight|hop|drive|descent|landing)$/}).click();
       assert.equal(await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id),id);
-      assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.start,'Previous and seek moves the clock');
+      assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.start,'Previous selects and seeks to the start');
     }
+    // One control per direction: no separate Seek or "and seek" buttons.
+    assert.equal(await navigator().getByRole('button',{name:'Seek',exact:true}).count(),0);
+    assert.equal(await navigator().getByRole('button',{name:/ and seek$/}).count(),0);
     await page.evaluate(()=>{const a=window.cosmo.getSelectedActivity(); window.cosmo.seekActivity(a.id,'end');});
     assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.end);
     await navigator().getByRole('button',{name:'Fit',exact:true}).click();
@@ -263,10 +277,11 @@ try {
       const {vs} = await import(url), a = window.cosmo.getSelectedActivity();
       return vs.scrubMin <= a.start && vs.scrubMax >= a.end && !vs.followPlayhead;
     }, stateUrl), 'Fit frames the activity and detaches Follow');
+    assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.end,'Fit does not seek');
     const lane = page.getByRole('button',{name:`Go to ${selected.name}`,exact:true});
     await lane.scrollIntoViewIfNeeded();
     await lane.click();
-    assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.end,'A mark selects without seeking');
+    assert.equal(await page.evaluate(()=>window.cosmo.getTime()),selected.start,'A mark selects and seeks to the start');
     assert.equal(await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id),selected.id);
     if(catalog==='fixtures/mission-activities') {
       const analysisUrl=await liveModule('analysis.svelte.ts');
@@ -353,6 +368,7 @@ try {
       await page.screenshot({path:`${out}/flight-44-search-390.png`});
       await phoneMenu.getByRole('searchbox').press('Enter');
       assert.ok(await page.evaluate(()=>window.cosmo.getSelectedActivity()?.name==='Flight 44'));
+      assert.ok(await page.evaluate(()=>window.cosmo.getTime()===window.cosmo.getSelectedActivity().start),'Choosing seeks to the start');
     }
     await page.screenshot({path:`${out}/${catalog.split('/').at(-1)}-390.png`});
     const geometry = await page.evaluate(()=>({
@@ -361,12 +377,26 @@ try {
       pageScroll:document.documentElement.scrollTop,
     }));
     assert.ok(geometry.pageWidth<=geometry.viewport);
-    await page.getByRole('button',{name:'Collapse timeline',exact:true}).click();
-    // Collapsed keeps one compact navigator: the rarer actions sit behind More.
-    assert.equal(await navigator().count(),1);
+    // The narrow expanded dock's navigator is compact: Fit, Fly to and Replay sit
+    // behind More, which shows only when one of them applies.
     assert.ok(await navigator().evaluate(node=>node.classList.contains('compact')));
-    assert.ok(await navigator().getByRole('button',{name:/^Next .+ and seek$/}).count());
-    assert.ok(await navigator().getByRole('button',{name:/^More .+ actions$/}).count());
+    assert.equal(await navigator().getByRole('button',{name:/ and seek$/}).count(),0);
+    if (await navigator().getByRole('button',{name:/^More .+ actions$/}).count()) {
+      const moreActions = (await navigator().locator('.nav-more .nav-btn').allTextContents()).map(t=>t.trim());
+      assert.ok(moreActions.length && moreActions.every(t=>['Fit','Fly to','Replay'].includes(t)),JSON.stringify(moreActions));
+    }
+    await page.getByRole('button',{name:'Collapse timeline',exact:true}).click();
+    // Collapsed, there is no navigator bar: [ / ] with focus in the dock step the
+    // focused track, selecting the record and seeking to its start.
+    assert.equal(await navigator().count(),0,'The collapsed dock has no navigator');
+    const beforeKey = await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id);
+    const keyed = () => page.evaluate(()=>({id:window.cosmo.getSelectedActivity()?.id,start:window.cosmo.getSelectedActivity()?.start,time:window.cosmo.getTime()}));
+    await page.getByRole('button',{name:/^(Play|Pause)$/}).first().focus();
+    await page.keyboard.press(']');
+    let stepped = await keyed();
+    if (stepped.id===beforeKey) { await page.keyboard.press('['); stepped = await keyed(); }
+    if (catalog==='ingenuity-jezero') assert.notEqual(stepped.id,beforeKey,'[ / ] step the collapsed track');
+    if (stepped.id!==beforeKey) assert.equal(stepped.time,stepped.start,'A collapsed step seeks to the start');
     await page.screenshot({path:`${out}/${catalog.split('/').at(-1)}-compact-390.png`});
     if(catalog==='fixtures/mission-activities') {
       await page.evaluate(()=>{window.cosmo.setTimeRate(10);window.cosmo.setPlaying(true);});
@@ -384,9 +414,19 @@ try {
   await load('activity-overlap',7);
   await expanded();
   assert.equal(await page.locator('.activity-mark').count(),4);
-  // A coincident cluster selects one member; the navigator reaches the rest.
+  // A coincident cluster the window cannot separate offers its members as a
+  // menu rather than picking one; choosing a member selects it and seeks.
+  const beforeCluster = await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id??null);
   await page.getByRole('button',{name:'Choose among 4 overlapping activities',exact:true}).click();
-  assert.ok((await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id))?.startsWith('overlap:'));
+  const clusterMenu = page.getByRole('menu',{name:'4 activities',exact:true});
+  await clusterMenu.waitFor();
+  assert.equal(await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id??null),beforeCluster,'Opening the cluster selects nothing');
+  assert.equal(await clusterMenu.getByRole('menuitem').count(),4);
+  await clusterMenu.getByRole('menuitem').first().click();
+  await clusterMenu.waitFor({state:'hidden'});
+  const clusterChoice = await page.evaluate(()=>({id:window.cosmo.getSelectedActivity()?.id,start:window.cosmo.getSelectedActivity()?.start,time:window.cosmo.getTime()}));
+  assert.ok(clusterChoice.id?.startsWith('overlap:'));
+  assert.equal(clusterChoice.time,clusterChoice.start,'A cluster member seeks to its start');
   for(let i=0;i<7;i++) {
     const menu=await openChooser();
     assert.equal(await menu.locator('.choice').count(),7);
@@ -409,6 +449,7 @@ try {
   await stressMenu.getByRole('searchbox').fill('Stress flight 9999');
   await stressMenu.locator('.choice[data-record-id="stress:9999"]').click();
   assert.equal(await page.evaluate(()=>window.cosmo.getSelectedActivity()?.id),'stress:9999');
+  assert.equal(await page.evaluate(()=>window.cosmo.getTime()),stress.activities[9999].start,'Choosing seeks to the start');
   await page.evaluate(()=>{window.cosmo.seekActivity('stress:0');window.cosmo.setTimeRate(10);window.cosmo.setPlaying(true);});
   results.performance = await page.evaluate(async()=>{
     const samples=[];let last=performance.now();
