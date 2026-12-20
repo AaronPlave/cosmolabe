@@ -111,7 +111,10 @@ try {
         // Small pan changes the line of sight throughout the zoom.
         r.camera.position.addScaledVector(r.camera.up,Math.sin(t*Math.PI*2)*range*.015);
         r.camera.lookAt(target);r.camera.updateMatrixWorld(true);
-        samples.push({...r.placeNames.metrics,rangeKm:range/r.scaleFactor,labels:[...document.querySelectorAll('.cl-place-name')].map(el=>{
+        const pn=r.placeNames;window.__seen??=new Set();
+        const layout=[...pn.layout.states.values()].map(st=>{window.__seen.add(st.id);return{id:st.id,a:st.accepted,o:+st.opacity.toFixed(2),e:+st.eligibility.toFixed(2),p:+st.priority.toFixed(1),h:pn.visibility.get(st.id)?.hidden,b:[st.box.x0,st.box.y0,st.box.x1,st.box.y1].map(Math.round),box:[st.box.x0,st.box.y0,st.box.x1,st.box.y1].map(Math.round)};});
+        const vis={};for(const id of window.__seen){const v=pn.visibility.get(id);vis[id]=v?{h:v.hidden,src:v.anchor?.source,pend:pn.pending.has(id),wait:pn.waitingSince.has(id)}:{none:true,pend:pn.pending.has(id)};}
+        samples.push({i,layout,vis,...r.placeNames.metrics,rangeKm:range/r.scaleFactor,labels:[...document.querySelectorAll('.cl-place-name')].map(el=>{
           const rect=el.getBoundingClientRect();return{id:el.dataset.placeRef,opacity:Number(el.style.opacity),accepted:el.dataset.accepted==='true',x:rect.x,y:rect.y,width:rect.width,height:rect.height};
         })});
       }
