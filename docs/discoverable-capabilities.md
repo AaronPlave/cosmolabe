@@ -94,9 +94,9 @@ Everything else is a named sub-capability with one status:
 
 | Feature | Sub-capability | Status |
 | --- | --- | --- |
-| Observations | Browse, select, replay and pin observations; footprint and image display modes | missing |
+| Observations | Browse, select, replay and pin observations; footprint and image display modes (#479) | missing |
 | Observations | Archive search, runtime ingestion, projecting an undeclared image (#28, #150) | host-only |
-| Imagery layers | Read and select a body's exclusive basemap | missing |
+| Imagery layers | Read and select a body's exclusive basemap (#480) | missing |
 | Surface planner | Regions, candidates and estimates in the planner workspace; agent control deferred until there is a concrete use case (#250 owns the authoring UI only) | missing |
 | Geographic layers | Import and export local geographic files | unsupported |
 | Bookmarks / view sharing | Capture the portable view state | host-only |

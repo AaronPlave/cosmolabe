@@ -57,6 +57,8 @@ describe('capability catalog contract', () => {
     const missingMethods = Object.entries(CONTROL_CONTRACT_GAPS).filter(([, gap]) => gap.kind === 'missing').map(([name]) => name);
     expect(missingMethods.sort()).toEqual(UI_CAPABILITY_GAPS.filter(row => row.status === 'missing').flatMap(row => row.methods ?? []).sort());
     expect(CONTROL_CONTRACT_GAPS.getViewState.kind).toBe('host-only');
+    // Every missing row with port methods has a follow-up that owns it.
+    for (const row of UI_CAPABILITY_GAPS.filter(r => r.status === 'missing' && r.methods?.length)) expect(row.owner, row.feature).toMatch(/^#\d+$/);
     // Closed #297 no longer stands in for a classification.
     expect(JSON.stringify([CONTROL_CONTRACT_GAPS, UI_CAPABILITY_GAPS])).not.toContain('#297');
   });
