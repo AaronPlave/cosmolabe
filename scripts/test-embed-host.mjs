@@ -216,10 +216,12 @@ try {
     try {
       await btn('Timeline tracks: add and manage').click();
       await page.waitForTimeout(200);
-      await viewer.getByRole('button', { name: /^New profile…/ }).click();
+      // Manage → Add track → Geometry profile → the focused form.
+      await viewer.getByRole('button', { name: 'Add track', exact: true }).click();
+      await viewer.getByRole('button', { name: /^Geometry profile/ }).click();
       await page.waitForTimeout(300);
       await page.locator('label.cfg-field', { has: page.locator('span', { hasText: /^To$/ }) }).locator('select').selectOption({ label: 'SC-1' });
-      await page.getByRole('button', { name: 'Add', exact: true }).click();
+      await page.getByRole('button', { name: 'Add profile', exact: true }).click();
       await page.waitForTimeout(800);
       r = await inPage(() => {
         const shadow = document.getElementById('viewer').shadowRoot;

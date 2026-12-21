@@ -44,6 +44,8 @@
   --color-accent: #6eaaff;
   --color-accent-hover: #88bbff;
   --color-accent-muted: rgba(110, 170, 255, 0.12);
+  /* A selected or focused row in a list or the timeline: one quiet tint. */
+  --row-selected-bg: rgba(110, 170, 255, 0.075);
   --color-success: #4ade80;
   --color-warning: #fbbf24;
   --color-error: #f87171;
@@ -395,6 +397,16 @@
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     transition: background var(--duration-chrome) var(--ease-chrome);
   }
+  /* A timeline drag in progress: no text selection anywhere until release. */
+  html[data-tl-dragging], html[data-tl-dragging] * {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* The timeline's labels and gaps are manipulation surface, not text. */
+  .timeline .tl-label, .timeline .tl-readout, .timeline .track-group {
+    -webkit-user-select: none;
+    user-select: none;
+  }
   .tl-row.inspected {
     background: rgba(255, 255, 255, 0.022);
   }
@@ -453,18 +465,23 @@
   button.tl-label-main {
     cursor: pointer;
   }
-  button.tl-label-main:hover {
-    background: var(--color-control-hover);
+  button.tl-label-main:hover .tl-primary {
+    color: var(--color-text-primary) !important;
   }
   /* The focused track — the one the navigator and [ / ] step — has one
-     treatment on every kind of row (#344 owner review): a filled label with
-     a single accent edge and a readable name. Selected, active, hovered and
-     previewed records are the marks' own states, on the plot. */
-  button.tl-label-main[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
-    box-shadow: inset 2px 0 var(--color-accent);
+     treatment on every kind of row (#344 re-review): a quiet full-row tint
+     across gutter, plot and readout, and a brighter name. No border, no
+     filled label: the marks keep their own selected, active and hover
+     states on top of it. `.row-selected` is the same treatment for any
+     other list in the app. */
+  .tl-row.focused,
+  .activity-lane.focused,
+  .row-selected {
+    background: var(--row-selected-bg);
   }
-  button.tl-label-main[aria-pressed="true"] .tl-primary {
+  .tl-row.focused .tl-label-main .tl-primary,
+  .activity-lane.focused .tl-label-main .tl-primary,
+  .row-selected .tl-primary {
     color: var(--color-text-primary) !important;
   }
   /* The first character is never clipped; long labels ellipsize right. */

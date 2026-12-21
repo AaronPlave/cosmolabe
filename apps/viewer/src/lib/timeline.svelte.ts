@@ -433,15 +433,25 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     setCursor(!isTimelineControl(e.target) && nearPlayhead(e) ? 'playhead' : null);
   };
 
+  // No native text selection while a press on the surface may become a
+  // drag, wherever it started (labels, header gaps, rows), for the whole
+  // gesture, even when the pointer leaves the dock (#344 re-review).
+  const holdSelection = (on: boolean) => {
+    if (typeof document === 'undefined') return;
+    if (on) document.documentElement.dataset.tlDragging = '';
+    else delete document.documentElement.dataset.tlDragging;
+  };
   const endDrag = () => {
     drag = null;
     setCursor(null);
+    if (!pending) holdSelection(false);
   };
 
   const reset = () => {
     pending = null;
     swallowClick = false;
     endDrag();
+    holdSelection(false);
     setTimelineHover(null);
   };
 
@@ -462,10 +472,18 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     const mark = onEventMark(e.target);
     if (onPlayhead && !touch && !mark) {
       // Grabbing the playhead scrubs at once, like the transport track.
+      e.preventDefault();
+      holdSelection(true);
       beginDrag(e, 'scrub', e.clientX, bounds);
       return;
     }
     pending = { id: e.pointerId, x: e.clientX, y: e.clientY, touch, onPlayhead, mark, row: rowOf(e.target)?.id ?? null, bounds };
+    // Mouse and pen: no text selection from this press. Touch keeps its
+    // default, so a vertical swipe still scrolls the rows.
+    if (!touch) {
+      if (!mark) e.preventDefault();
+      holdSelection(true);
+    }
     // Mouse and pen: capture now, so a release outside the plot still ends
     // the press here. Not on a mark, whose click must still land on it if
     // this turns out to be one; a drag captures when it starts. Touch is
@@ -510,6 +528,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     if (pending && pending.id === e.pointerId) {
       const start = pending;
       pending = null;
+      holdSelection(false);
       if (node.hasPointerCapture(e.pointerId)) node.releasePointerCapture(e.pointerId);
       // A click on a mark is the mark's: it selects.
       if (start.mark) return;
@@ -569,6 +588,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     ['pointerleave', leave as EventListener],
     ['wheel', wheel as EventListener, { passive: false }],
     ['click', click, { capture: true }],
+    ['selectstart', (e) => { if (pending || drag) e.preventDefault(); }],
   ];
   for (const [type, fn, o] of listeners) node.addEventListener(type, fn, o);
   return {
@@ -577,6 +597,7 @@ export function timelineSurface(node: HTMLElement, initial: TimelineSurfaceOptio
     },
     destroy() {
       for (const [type, fn, o] of listeners) node.removeEventListener(type, fn, o);
+      holdSelection(false);
       setTimelineHover(null);
       timeline.hoverRow = null;
     },

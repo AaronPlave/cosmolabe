@@ -13,6 +13,7 @@
    */
   import { missionOverviewModel, overviewWindow, type OverviewInput } from '../../lib/mission-overview';
   import { etToUtcString } from '../../lib/viewer-state.svelte';
+  import { setTimelineHover } from '../../lib/timeline.svelte';
 
   interface Props {
     input: OverviewInput;
@@ -94,32 +95,48 @@
     onWindow(next.start, next.end);
   }
 
-  // Hover: what is at the pointer, from the model alone.
+  // Hover: what is at the pointer, from the model alone, in one grammar.
+  // An exact encounter gives its name and exact time; anywhere else, the
+  // bin under the pointer gives its interval and what it counts. A bin is
+  // never presented as one event or one epoch.
   let tip = $state<{ x: number; lines: string[] } | null>(null);
+  const day = (t: number) => etToUtcString(t).slice(0, 10);
+  const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   function hover(e: PointerEvent) {
+    // The overview has its own readout: no detail ghost or second tip.
+    setTimelineHover(null);
     if (!plot || !(span > 0)) return;
     const r = plot.getBoundingClientRect();
     const f = (e.clientX - r.left) / Math.max(1, r.width);
     if (f < 0 || f > 1) { tip = null; return; }
-    const lines = [etToUtcString(input.start + f * span).replace(/:\d\d UTC$/, ' UTC')];
+    const near = model.encounters.find(t => Math.abs(t.x - f) * r.width <= 4);
+    if (near) {
+      tip = { x: near.x, lines: [near.label, etToUtcString(input.start + near.x * span)] };
+      return;
+    }
+    const bin = Math.min(model.binCount - 1, Math.floor(f * model.binCount));
+    const from = input.start + (bin / model.binCount) * span, to = input.start + ((bin + 1) / model.binCount) * span;
+    const lines = [day(from) === day(to) ? day(from) : `${day(from)} – ${day(to)}`];
     const phase = model.phases.find(p => f >= p.left && f <= p.right);
     if (phase) lines.push(phase.label);
-    const near = model.encounters.find(t => Math.abs(t.x - f) * r.width <= 4);
-    if (near) lines.push(near.label);
-    const bin = Math.min(model.binCount - 1, Math.floor(f * model.binCount));
     const a = model.activityCounts[bin] ?? 0, o = model.observationCounts[bin] ?? 0;
-    const unqueried = model.notQueried.some(q => f >= q.left && f <= q.right);
-    if (a) lines.push(`${a} activit${a === 1 ? 'y' : 'ies'} or events`);
-    if (o) lines.push(`${o} observation${o === 1 ? '' : 's'} loaded`);
-    if (unqueried) lines.push('Not queried yet');
+    if (a) lines.push(counted(a, 'activity or event', 'activities and events'));
+    if (o) lines.push(`${counted(o, 'observation', 'observations')} loaded`);
+    const unqueried = model.notQueried.find(q => f >= q.left && f <= q.right);
+    if (unqueried) lines.push(unqueried.all ? 'Not queried yet: records here are unknown' : `Not queried yet by ${unqueried.missing.join(', ')}`);
+    else if (!a && !o) lines.push('No records');
+    if (outsideMission(f)) lines.push('Outside the mission');
     tip = { x: f, lines };
   }
+  const missionLeft = $derived(input.missionStart != null ? Math.max(0, frac(input.missionStart)) : 0);
+  const missionRight = $derived(input.missionEnd != null ? Math.min(1, frac(input.missionEnd)) : 1);
+  const outsideMission = (f: number) => f < missionLeft || f > missionRight;
 </script>
 
 <div class="mission-overview" data-tl-no-axis role="group" aria-label="Mission overview">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div bind:this={plot} class="mo-plot" bind:clientWidth={width}
-    onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
+    onpointerdown={down} onpointermove={e => { e.stopPropagation(); move(e); }} onpointerup={up} onpointercancel={up}
     onpointerleave={() => { tip = null; }}>
     <div class="mo-phases">
       {#each model.phases as p (p.id)}
@@ -130,7 +147,7 @@
     </div>
     <div class="mo-density" aria-hidden="true">
       {#each model.notQueried as q}
-        <div class="mo-unqueried" style="left:{q.left * 100}%; width:{(q.right - q.left) * 100}%"></div>
+        <div class="mo-unqueried" class:partly={!q.all} style="left:{q.left * 100}%; width:{(q.right - q.left) * 100}%"></div>
       {/each}
       {#each model.activityDensity as d, i}
         {#if d > 0}<div class="mo-bar act" style="left:{(i / model.binCount) * 100}%; width:{100 / model.binCount}%; height:{d * 50}%"></div>{/if}
@@ -147,6 +164,13 @@
         <span class="mo-label" style="left:{t.x * 100}%">{t.label}</span>
       {/each}
     </div>
+    <!-- Outside the mission (the window can go there), and outside the
+         visible window: subdued, so the brush reads at a glance. -->
+    {#if missionLeft > 0}<div class="mo-outside" style="left:0; width:{missionLeft * 100}%"></div>{/if}
+    {#if missionRight < 1}<div class="mo-outside" style="left:{missionRight * 100}%; right:0"></div>{/if}
+    <div class="mo-shade" style="left:0; width:{brushLeft * 100}%"></div>
+    <div class="mo-shade" style="left:{brushRight * 100}%; right:0"></div>
+    <div class="mo-extent" aria-hidden="true"><span>{day(input.start)}</span><span>{day(input.end)}</span></div>
     {#if playhead >= 0 && playhead <= 1}<div class="mo-playhead" style="left:{playhead * 100}%"></div>{/if}
     <!-- The visible window: drag to pan, edges to zoom. -->
     <div class="mo-brush" role="slider" tabindex="0" aria-label="Visible window: arrows pan, plus and minus zoom"
@@ -176,12 +200,16 @@
   .mo-bar.obs { top: 50%; background: color-mix(in srgb, #6cadd4 75%, transparent); }
   /* Not queried is unknown, not zero: hatched, never blank. */
   .mo-unqueried { position: absolute; top: 50%; bottom: 0; background: repeating-linear-gradient(135deg, rgb(255 255 255 / 9%) 0 2px, transparent 2px 5px); }
+  .mo-unqueried.partly { background: repeating-linear-gradient(135deg, rgb(255 255 255 / 5%) 0 1px, transparent 1px 6px); }
   .mo-tick { position: absolute; top: -2px; bottom: -2px; width: 1px; background: rgb(255 255 255 / 35%); }
   .mo-tick.labelled { background: rgb(255 255 255 / 70%); }
   .mo-labels { position: absolute; left: 0; right: 0; top: 28px; height: 10px; }
   .mo-label { position: absolute; transform: translateX(-50%); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 10px; }
   .mo-playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--color-playhead, #ffffff); pointer-events: none; }
-  .mo-brush { position: absolute; top: -2px; bottom: -2px; border: 1px solid rgb(255 255 255 / 70%); border-radius: 2px; background: rgb(255 255 255 / 8%); cursor: grab; }
+  .mo-brush { position: absolute; top: -2px; bottom: -2px; border: 1px solid var(--color-accent); border-radius: 2px; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 40%); cursor: grab; }
+  .mo-shade { position: absolute; top: -2px; bottom: -2px; background: rgb(8 10 14 / 50%); pointer-events: none; }
+  .mo-outside { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(90deg, rgb(255 255 255 / 4%) 0 1px, transparent 1px 4px); pointer-events: none; }
+  .mo-extent { position: absolute; left: 0; right: 0; top: 28px; display: flex; justify-content: space-between; color: var(--color-text-muted); font-size: var(--text-section); line-height: 10px; pointer-events: none; }
   .mo-brush:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
   .mo-edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }
   .mo-edge[data-edge="start"] { left: -4px; }

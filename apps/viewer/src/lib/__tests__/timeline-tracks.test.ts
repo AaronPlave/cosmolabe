@@ -3,7 +3,7 @@ import {
   arrangeTracks, defaultTrackLayout, isDefaultTrackLayout, moveTrack, orderTracks, parseTrackLayout,
   setGroupCollapsed, setGrouping, setTrackHeight, setTrackHidden, trackLayoutKey, visibleTrackIds,
   setTrackRemoved, setDockHeight, overlayTrackLayout, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT,
-  MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT, type TrackDescriptor,
+  MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT, placeTrackInGroup, moveGroup, type TrackDescriptor,
 } from '../timeline-tracks';
 
 const tracks: TrackDescriptor[] = [
@@ -132,5 +132,33 @@ describe('timeline track model', () => {
     expect(merged.hidden).toEqual(['activity:a']);
     expect(merged.order).toEqual(['event:e']);
     expect(overlayTrackLayout(personal, null)).toBe(personal);
+  });
+});
+
+describe('reordering within a group', () => {
+  const arrange = (l: ReturnType<typeof defaultTrackLayout>) => arrangeTracks(tracks, l).groups.map(g => [g.key, ids(g.tracks)]);
+  it('moves a track inside its group without moving any other group', () => {
+    const before = arrange(defaultTrackLayout());
+    expect(before).toEqual([
+      ['entity:CASSINI', ['plugin:obs', 'event:e']], ['entity:Ingenuity', ['activity:a']], ['entity:Perseverance', ['activity:b']], ['entity:', ['profile:p']],
+    ]);
+    // The first track of the first group to its end: CASSINI stays first.
+    const moved = placeTrackInGroup(defaultTrackLayout(), tracks, 'plugin:obs', 1);
+    expect(arrange(moved)).toEqual([
+      ['entity:CASSINI', ['event:e', 'plugin:obs']], ['entity:Ingenuity', ['activity:a']], ['entity:Perseverance', ['activity:b']], ['entity:', ['profile:p']],
+    ]);
+    // Past the end clamps; to its own place is no change.
+    expect(arrange(placeTrackInGroup(defaultTrackLayout(), tracks, 'plugin:obs', 9))).toEqual(arrange(moved));
+    expect(placeTrackInGroup(moved, tracks, 'plugin:obs', 1)).toBe(moved);
+  });
+  it('orders every shown track freely with grouping none', () => {
+    const none = setGrouping(defaultTrackLayout(), 'none');
+    expect(ids(arrangeTracks(tracks, placeTrackInGroup(none, tracks, 'profile:p', 0)).groups[0]!.tracks)[0]).toBe('profile:p');
+  });
+  it('moves whole body groups, and leaves type groups in their fixed order', () => {
+    const l = moveGroup(defaultTrackLayout(), tracks, 'entity:Perseverance', -1);
+    expect(arrange(l).map(([k]) => k)).toEqual(['entity:CASSINI', 'entity:Perseverance', 'entity:Ingenuity', 'entity:']);
+    const type = setGrouping(defaultTrackLayout(), 'type');
+    expect(moveGroup(type, tracks, 'type:event', -1)).toBe(type);
   });
 });

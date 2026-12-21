@@ -49,14 +49,17 @@
   import { activityEvent, activitySeries } from '../../lib/mission-activities';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import {
-    buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, markRecord, rowInterval, type RecordAction, type TrackOperations,
+    buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, markRecord, rowInterval, type RecordAction, type TrackOperations, type TimelineTrackAdapter,
   } from '../../lib/timeline-track-adapters';
   import { arrangeTracks, visibleTrackIds, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT, type TrackDescriptor } from '../../lib/timeline-tracks';
-  import type { TrackCandidate } from '../../lib/timeline-track-actions';
+  import type { SourceEntity } from './TimelineTrackManager.svelte';
   import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight, setTimelineDockHeight, registerTimelineTracks, setTimelineSourceTrack } from '../../lib/timeline-layout.svelte';
-  import { sourceTrackId, FOLLOW_TRACKED, sampleChannel } from '../../lib/source-coverage';
+  import { timelineStep, runTimelineStep, supersedeTimelineStep, clearTimelineStepMessage } from '../../lib/timeline-navigation.svelte';
+  import { sourceTrackId, FOLLOW_TRACKED, resolveChannel } from '../../lib/source-coverage';
   import { getUniverse } from '../../lib/loader';
-  import { etFromDate } from '@cosmolabe/core';
+  import { etFromDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
+  import ClusterChoice from './ClusterChoice.svelte';
+  import { aggregateSpans, clusterAction, type AggregatedMark } from '../../lib/timeline-aggregate';
   import { extentText } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
   import { profileQuantity } from '../../lib/profile-sampling';
@@ -75,7 +78,7 @@
   } from '../../lib/event-query';
   import {
     ChevronsLeft, ChevronLeft, Rewind, Play, Pause,
-    ChevronRight, ChevronsRight, ChevronUp, ChevronDown, LocateFixed,
+    ChevronRight, ChevronsRight, ChevronUp, ChevronDown,
   } from 'lucide-svelte';
   import TimeScrubber from '../TimeScrubber.svelte';
   import * as Popover from '$lib/components/ui/popover';
@@ -186,19 +189,21 @@
   const observationRows = $derived(loadedObservations());
   const exposures = $derived(observationRows.filter(row => row.record.acquisitionEt !== null || row.record.productId !== null)
     .sort((a, b) => (a.record.acquisitionEt ?? a.record.startEt) - (b.record.acquisitionEt ?? b.record.startEt)));
-  // The same tracks over every loaded exposure's span, so which track an
-  // exposure belongs to — and so the navigator's records and counts — does
-  // not change as the window pans or zooms. Re-asked only when the
-  // observations change.
+  // The same eager tracks over the whole navigable range (and every loaded
+  // exposure's span), so a track's records, which track an exposure belongs
+  // to, and the navigator's counts do not change as the window pans or
+  // zooms. Window-limited tracks are listed but never asked here. Re-asked
+  // when the observations or the range change.
   const membershipTracks = $derived.by(() => {
     void vs.observationRevision;
-    if (!vs.sceneLoaded || !exposures.length) return [];
-    let min = Infinity, max = -Infinity;
+    if (!vs.sceneLoaded) return [];
+    let min = vs.scrubBaseMin, max = vs.scrubBaseMax;
     for (const row of exposures) {
       min = Math.min(min, row.record.startEt);
       max = Math.max(max, row.record.endEt);
     }
-    return untrack(() => resolvePluginTracks(getRenderer(), min, max));
+    if (!(max > min)) return [];
+    return untrack(() => resolvePluginTracks(getRenderer(), min, max, { skipBounded: true }));
   });
   const externalObservationPreview = $derived(vs.observationPreview ?? vs.observationHover?.observation);
 
@@ -265,15 +270,18 @@
     label: entity === FOLLOW_TRACKED ? 'Source · tracked entity' : `Source · ${entity}`,
     entity: entity === FOLLOW_TRACKED ? vs.trackedBodyName : entity,
   })));
-  const sourceCandidates = $derived.by((): TrackCandidate[] => {
+  // Entities a source track can be added for: the tracked entity (followed)
+  // and the selected one first, then spacecraft, then every other body; the
+  // manager lists the first few and searches the rest.
+  const sourceEntities = $derived.by((): SourceEntity[] => {
     const listed = new Set(trackLayout.layout.sources);
-    const out: TrackCandidate[] = [];
-    if (!listed.has(FOLLOW_TRACKED)) out.push({ id: sourceTrackId(FOLLOW_TRACKED), label: 'Source and coverage: tracked entity',
-      detail: 'Follows the camera', add: () => setTimelineSourceTrack(FOLLOW_TRACKED, true) });
-    for (const b of vs.bodies) {
-      if (listed.has(b.name)) continue;
-      out.push({ id: sourceTrackId(b.name), label: `Source and coverage: ${b.name}`, detail: 'Position and attitude provenance',
-        add: () => setTimelineSourceTrack(b.name, true) });
+    const out: SourceEntity[] = [];
+    if (!listed.has(FOLLOW_TRACKED)) out.push({ id: FOLLOW_TRACKED, label: 'Follow tracked entity', detail: vs.trackedBodyName ? `Now ${vs.trackedBodyName}; changes with the camera` : 'Changes with the camera' });
+    const rank = (b: typeof vs.bodies[number]) => b.name === vs.trackedBodyName ? 0 : b.name === vs.selectedBodyName ? 1 : b.classification === 'spacecraft' ? 2 : b.role === 'instrument' ? 3 : 4;
+    const bodies = vs.bodies.filter(b => !listed.has(b.name)).map((b, i) => ({ b, i })).sort((x, y) => rank(x.b) - rank(y.b) || x.i - y.i);
+    for (const { b } of bodies) {
+      const why = b.name === vs.trackedBodyName ? 'Tracked' : b.name === vs.selectedBodyName ? 'Selected' : b.classification ?? b.role;
+      out.push({ id: b.name, label: b.name, detail: why ? String(why).replace(/^./, c => c.toUpperCase()) : undefined });
     }
     return out;
   });
@@ -315,33 +323,56 @@
    * selection-only call). From the dock itself, not the navigator bar, so it
    * works collapsed (no bar), streaming, and from the global keys.
    */
-  let boundaryRequest: AbortController | null = null;
   function stepRecord(direction: -1 | 1, seek = true): boolean {
     const adapter = navTrack;
     if (!adapter) return false;
     const position = navigatorPosition(adapter.records, adapter.selectedId ?? null, vs.et);
     const record = direction < 0 ? position.previous : position.next;
     if (!record) {
-      // Past a window-limited track's loaded span: ask its provider.
+      // Past a window-limited track's loaded span: ask its provider,
+      // through the one shared, cancellable step.
       if (!seek || !adapter.stepBeyond) return false;
-      boundaryRequest?.abort();
-      const request = boundaryRequest = new AbortController();
       const from = position.index >= 0 ? adapter.records[position.index]!.et : vs.et;
       setPlaying(false);
       focusTrack(adapter.descriptor.id);
-      adapter.stepBeyond(direction, from, request.signal).catch(e => console.warn('[Cosmolabe] timeline step failed:', e));
+      void stepPastLoaded(adapter, direction, from);
       return true;
     }
+    supersedeTimelineStep();
     if (seek) setPlaying(false);
     adapter.run(record.id, seek ? 'seek' : 'select');
     focusTrack(adapter.descriptor.id);
     return true;
   }
+  function stepPastLoaded(adapter: TimelineTrackAdapter, direction: -1 | 1, from: number) {
+    return runTimelineStep(adapter.descriptor.id, vs.et, signal => adapter.stepBeyond!(direction, from, signal), {
+      none: `No ${direction < 0 ? 'earlier' : 'later'} ${adapter.noun}.`,
+      failed: e => `Couldn't load the ${direction < 0 ? 'previous' : 'next'} ${adapter.noun}: ${e instanceof Error ? e.message : String(e)}`,
+    });
+  }
+  // Anything newer cancels a provider step in flight: a seek or clock change,
+  // another focused track, another catalog, or the dock going away.
+  $effect(() => {
+    const et = vs.et, focused = timeline.focusedTrack;
+    void trackLayout.catalog;
+    untrack(() => {
+      if (!timelineStep.busy) return;
+      if (et !== timelineStep.startEt || focused !== timelineStep.trackId) supersedeTimelineStep();
+    });
+  });
+  $effect(() => () => supersedeTimelineStep());
+  // A step's outcome, said once, then cleared.
+  $effect(() => {
+    if (!timelineStep.message) return;
+    const id = setTimeout(clearTimelineStepMessage, 5000);
+    return () => clearTimeout(id);
+  });
   $effect(() => registerTimelineNavigator((direction, seek) => stepRecord(direction, seek)));
   /** A mark's click: focus its track, select the record, move the clock to it. */
   function chooseRecord(trackId: string, recordId: string): boolean {
     const adapter = trackAdapters.find(a => a.descriptor.id === trackId);
     if (!adapter?.records.some(r => r.id === recordId)) return false;
+    supersedeTimelineStep();
     setPlaying(false);
     adapter.run(recordId, 'seek');
     focusTrack(trackId);
@@ -401,7 +432,9 @@
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     const startY = e.clientY;
-    const startHeight = slot.getBoundingClientRect().height;
+    // A row with nested rows (a source track's channels) resizes its own
+    // main row, never the whole slot.
+    const startHeight = (slot.querySelector<HTMLElement>('[data-tl-resize-base]') ?? slot).getBoundingClientRect().height;
     const move = (ev: PointerEvent) => {
       const px = Math.round(Math.max(MIN_TRACK_HEIGHT, Math.min(MAX_TRACK_HEIGHT, startHeight + ev.clientY - startY)));
       dragHeight = { id, px };
@@ -440,20 +473,72 @@
       const span = eventTimelineFractions(event, range);
       return span ? [{ event, span }] : [];
     });
-    // Dense mission metadata gets bounded overview representatives. Exact records
-    // remain discoverable through the native activity chooser and control port.
-    const activityBins = new Map<string, typeof drawn[number]>();
-    const ordinary = drawn.filter(d => d.event.kind !== 'mission-activity');
-    for (const d of drawn) if (d.event.kind === 'mission-activity') {
-      const bin = Math.max(0, Math.min(199, Math.floor(d.span.start * 200)));
-      const key = `${d.event.queryId}:${bin}`;
-      if (!activityBins.has(key)) activityBins.set(key, d);
+    // Semantic zoom by the transport's actual pixel width, per family, with
+    // the lanes' grammar (timeline-aggregate): marks the screen can't tell
+    // apart become one counted cluster; the selected record stays itself.
+    const byFamily = new Map<string, typeof drawn>();
+    for (const d of drawn) byFamily.set(d.event.queryId, [...(byFamily.get(d.event.queryId) ?? []), d]);
+    const marks: AggregatedMark<typeof drawn[number]>[] = [];
+    for (const list of byFamily.values()) {
+      marks.push(...aggregateSpans(list.map(d => ({ item: d, start: d.span.start, end: d.span.end })),
+        { widthPx: trackBox.width || 1000, keep: d => isSelectedEvent(d.event) }));
     }
-    const bounded = [...ordinary, ...activityBins.values()];
-    return { drawn: bounded, families: [...new Set(bounded.map(d => d.event.queryId))] };
+    return { marks, families: [...byFamily.keys()] };
   });
+  let clusterChoice = $state<ReturnType<typeof ClusterChoice>>();
+  let clusterChoose: ((id: string) => void) | null = null;
+  /** A cluster at its narrowest (members sharing an instant): offer them. */
+  function offerMembers(members: { id: string; label: string; et: number }[], choose: (id: string) => void) {
+    const anchor = document.activeElement instanceof HTMLElement ? document.activeElement : rootEl;
+    if (!anchor) return;
+    clusterChoose = choose;
+    void clusterChoice?.open(anchor, members.map(m => ({ id: m.id, label: m.label, detail: etToUtcString(m.et) })));
+  }
+  /** Zoom onto a cluster while that separates it; else offer its members. */
+  function openCluster(start: number, end: number, members: { id: string; label: string; et: number }[], choose: (id: string) => void) {
+    if (clusterAction(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom') { fitSpan(start, end); return; }
+    offerMembers(members, choose);
+  }
+  const eventChoose = (event: GeometryEvent) => {
+    const track = trackOfEvent(event);
+    if (track && chooseTimelineRecord(track, event.id)) return;
+    setPlaying(false);
+    selectEvent(event);
+  };
+  const clusterMarkers = $derived(eventGeometry.marks.flatMap(mark => {
+    if (mark.kind !== 'cluster') return [];
+    const families = eventGeometry.families;
+    const first = mark.items[0]!.event;
+    const n = mark.items.length;
+    const noun = first.kind === 'mission-activity' ? 'activities' : 'events';
+    return [{
+      id: `cluster:${eventKey(first)}:${n}`,
+      queryId: first.queryId,
+      fraction: mark.start,
+      endFraction: mark.end,
+      selected: false,
+      preview: false,
+      active: mark.items.some(d => eventContainsTime(d.event, vs.et)),
+      title: `${n} ${noun} · ${etToUtcString(eventStart(first))} – ${etToUtcString(Math.max(...mark.items.map(d => eventEnd(d.event))))} · click to zoom in or choose`,
+      kind: first.kind,
+      state: first.state,
+      participants: first.bodies,
+      previewed: false,
+      count: n,
+      band: families.length <= MAX_BANDS ? families.indexOf(first.queryId) : undefined,
+      bands: families.length,
+      onSelect: () => openCluster(
+        Math.min(...mark.items.map(d => eventStart(d.event))), Math.max(...mark.items.map(d => eventEnd(d.event))),
+        mark.items.map(d => ({ id: eventKey(d.event), label: d.event.label, et: eventStart(d.event) })),
+        id => { const hit = mark.items.find(d => eventKey(d.event) === id); if (hit) eventChoose(hit.event); },
+      ),
+      onPreview: () => {},
+      onPreviewEnd: () => {},
+    }];
+  }));
   let eventMarkers = $derived.by(() => {
-    const { drawn, families } = eventGeometry;
+    const { marks, families } = eventGeometry;
+    const drawn = marks.flatMap(m => (m.kind === 'one' ? [m.item] : []));
     return drawn.map(({ event, span }) => ({
       id: eventKey(event),
       queryId: event.queryId,
@@ -471,45 +556,40 @@
       bands: families.length,
       // A deliberate click chooses the event: its track, selected, the clock
       // at its start (#344 owner review). No track lists it: select and seek.
-      onSelect: () => {
-        const track = trackOfEvent(event);
-        if (track && chooseTimelineRecord(track, event.id)) return;
-        setPlaying(false);
-        selectEvent(event);
-      },
+      onSelect: () => eventChoose(event),
       // Keyboard focus previews; pointer hover is the surface's.
       onPreview: () => previewEvent(event),
       onPreviewEnd: () => previewEvent(null),
     }));
   });
-  // One overview mark per pixel bin. A bin of several observations is a
-  // cluster: its click zooms the window to them (viewport only, no seek)
-  // rather than silently picking one (#344 owner review).
+  // Observations by the same pixel aggregation: a cluster zooms while that
+  // separates it and otherwise offers its members; the selected exposure
+  // always stays its own mark (#344 re-review).
   const observationMarks = $derived.by(() => {
-    const bins = new Map<number, { row: typeof observationRows[number]; members: typeof observationRows[number][] }>();
-    for (const row of observationRows) {
-      if (row.record.endEt < vs.scrubMin || row.record.startEt > vs.scrubMax || vs.scrubMax <= vs.scrubMin) continue;
-      const bin = Math.min(199, Math.max(0, Math.floor(timelineFraction(row.record.startEt) * 200)));
-      const selected = row.selections.some(part => matchesObservation(vs.selectedObservation, part));
-      const entry = bins.get(bin);
-      if (!entry) bins.set(bin, { row, members: [row] });
-      else {
-        entry.members.push(row);
-        if (selected) entry.row = row;
-      }
-    }
-    return [...bins.values()].map(({ row, members }) => ({
-      row,
-      members,
-      id: `observation:${observationKey(row.record.ref)}`,
-      fraction: Math.max(0, timelineFraction(Math.min(...members.map(m => m.record.startEt)))),
-      endFraction: Math.min(1, timelineFraction(Math.max(...members.map(m => m.record.endEt)))),
-    }));
+    if (!(vs.scrubMax > vs.scrubMin)) return [];
+    const inWindow = observationRows.filter(row => row.record.endEt >= vs.scrubMin && row.record.startEt <= vs.scrubMax);
+    const isSel = (row: typeof observationRows[number]) => row.selections.some(part => matchesObservation(vs.selectedObservation, part));
+    const marks = aggregateSpans(inWindow.map(row => ({ item: row, start: timelineFraction(row.record.startEt), end: timelineFraction(row.record.endEt) })),
+      { widthPx: trackBox.width || 1000, keep: isSel });
+    return marks.map(mark => {
+      const members = mark.kind === 'one' ? [mark.item] : mark.items;
+      const row = members.find(isSel) ?? members[0]!;
+      return {
+        row,
+        members,
+        id: mark.kind === 'one' ? `observation:${observationKey(row.record.ref)}` : `observation-cluster:${observationKey(row.record.ref)}:${members.length}`,
+        fraction: Math.max(0, mark.start),
+        endFraction: Math.min(1, mark.end),
+      };
+    });
   });
-  const familyCount = $derived((eventMarkers[0]?.bands ?? 0) + (observationMarks.length ? 1 : 0));
-  const overviewMarkers = $derived([...eventMarkers, ...observationMarks.map(mark => ({
+  const familyCount = $derived(eventGeometry.families.length + (observationMarks.length ? 1 : 0));
+  const overviewMarkers = $derived([...eventMarkers, ...clusterMarkers, ...observationMarks.map(mark => ({
     id: mark.id, fraction: mark.fraction, endFraction: mark.endFraction,
-    kind: 'observation', title: mark.members.length > 1 ? `${mark.members.length} observations · click to zoom in` : mark.row.record.label,
+    count: mark.members.length > 1 ? mark.members.length : undefined,
+    kind: 'observation', title: mark.members.length > 1
+      ? `${mark.members.length} observations · ${etToUtcString(Math.min(...mark.members.map(m => m.record.startEt)))} – ${etToUtcString(Math.max(...mark.members.map(m => m.record.endEt)))} · click to zoom in or choose`
+      : `${mark.row.record.label} · ${etToUtcString(mark.row.record.acquisitionEt ?? mark.row.record.startEt)}`,
     band: familyCount <= MAX_BANDS ? familyCount - 1 : undefined,
     selected: mark.row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
     previewed: timeline.previewEventId === mark.id || mark.row.selections.some(part => matchesObservation(externalObservationPreview, part)),
@@ -518,26 +598,25 @@
       if (mark.members.length > 1) {
         const start = Math.min(...mark.members.map(m => m.record.startEt));
         const end = Math.max(...mark.members.map(m => m.record.endEt));
-        // Zoom in while that still separates them. Members that share one
-        // instant never separate: move the clock there and focus their
-        // track, so the navigator offers them, without picking one.
-        if (end - start < 0.9 * (vs.scrubMax - vs.scrubMin)) { fitSpan(start, end); return; }
-        const track = trackOfExposure(mark.row);
-        if (track) focusTrack(track);
-        setPlaying(false);
-        setTime(start);
+        openCluster(start, end, mark.members.map(m => ({ id: observationKey(m.record.ref), label: m.record.label, et: m.record.acquisitionEt ?? m.record.startEt })),
+          id => { const row = mark.members.find(m => observationKey(m.record.ref) === id); if (row) chooseObservationRow(row); });
         return;
       }
-      const interval = rowInterval(pluginTracks, mark.row);
-      if (interval && chooseMark(interval)) return;
-      // No track lists it (not in the window's tracks): select it in the scene.
-      if (!selectExposure(mark.row)) return;
-      const track = trackOfExposure(mark.row);
-      if (track) focusTrack(track);
+      chooseObservationRow(mark.row);
     },
     onPreview: () => previewObservationSelection(mark.row.selections[0] ?? null),
     onPreviewEnd: () => previewObservationSelection(null),
   }))]);
+
+  /** Choose one observation: its record on the track that holds it, selected and sought. */
+  function chooseObservationRow(row: typeof observationRows[number]) {
+    const interval = rowInterval(pluginTracks, row);
+    if (interval && chooseMark(interval)) return;
+    // No track lists it (not in the window's tracks): select it in the scene.
+    if (!selectExposure(row)) return;
+    const track = trackOfExposure(row);
+    if (track) focusTrack(track);
+  }
 
   // The same results, as the profile rows draw them: with their kind and
   // state, so the spans behind a trace speak the lanes' vocabulary.
@@ -760,11 +839,12 @@
   // Behind the range control rather than as a row of buttons. "Fit mission"
   // is the existing reset to the full range.
   // Where the tracked entity's position can be evaluated across the
-  // navigable range, from coverage metadata (bounded sampling; no fetch).
+  // navigable range, from its coverage windows (sampled only where a model
+  // reports none; no fetch).
   function availableSpan(body: string): [number, number] | null {
     const u = getUniverse();
     if (!u?.getBody(body)) return null;
-    const segs = sampleChannel(et => u.stateAvailability(body, et).position, vs.scrubBaseMin, vs.scrubBaseMax, 200);
+    const segs = resolveChannel(et => u.stateAvailability(body, et).position, vs.scrubBaseMin, vs.scrubBaseMax, 200);
     const shown = segs?.filter(s => s.cls != null) ?? [];
     return shown.length ? [shown[0]!.start, shown[shown.length - 1]!.end] : null;
   }
@@ -970,15 +1050,32 @@
       ...events.slice(0, 300).map(e => ({ id: `event:${eventKey(e)}`, label: e.label, et: eventStart(e), weight: 1 })),
     ];
     const bounded = pluginTracks.filter(t => t.track.bounded);
+    // The overview's domain is the mission as its metadata describes it
+    // (phases and activities; else records), not the navigable range with
+    // its ephemeris padding; widened to the visible window so the brush is
+    // always on it, and never past the navigable range.
+    const extent = missionExtent(activities, observationRows, events);
+    const start = Math.max(vs.scrubBaseMin, Math.min(extent?.start ?? vs.scrubBaseMin, vs.scrubMin));
+    const end = Math.min(vs.scrubBaseMax, Math.max(extent?.end ?? vs.scrubBaseMax, vs.scrubMax));
     return {
-      start: vs.scrubBaseMin, end: vs.scrubBaseMax, phases, encounters,
+      start, end, phases, encounters, missionStart: extent?.start ?? null, missionEnd: extent?.end ?? null,
       activityEts: [...activities.filter(a => a.kind !== 'phase').map(a => a.start), ...events.map(eventStart)],
       observationEts: observationRows.map(r => r.record.acquisitionEt ?? r.record.startEt),
-      queried: bounded.length ? bounded.flatMap(t => (t.loaded ? [t.loaded] : [])) : null,
+      providers: bounded.length ? bounded.map(t => ({ id: t.track.id, label: t.track.label, queried: t.loaded ? [t.loaded] : [], known: t.known ?? null })) : null,
     };
   });
+  /** The mission's span from its own metadata, or null when it has none. */
+  function missionExtent(activities: readonly MissionActivity[], rows: readonly { record: { startEt: number; endEt: number } }[], events: readonly GeometryEvent[]) {
+    const spans = activities.length ? activities.map(a => [a.start, a.end] as const)
+      : [...rows.map(r => [r.record.startEt, r.record.endEt] as const), ...events.map(e => [eventStart(e), eventEnd(e)] as const)];
+    if (!spans.length) return null;
+    const start = Math.min(...spans.map(s => s[0])), end = Math.max(...spans.map(s => s[1]));
+    if (!(end > start)) return null;
+    const pad = (end - start) * 0.01;
+    return { start: start - pad, end: end + pad };
+  }
   const overviewHasContent = $derived(baseRange > 3 * 86400 && (overviewInput.phases.length > 0 || overviewInput.activityEts.length > 0
-    || overviewInput.observationEts.length > 0 || overviewInput.queried != null));
+    || overviewInput.observationEts.length > 0 || overviewInput.providers != null));
   const overviewOn = $derived(trackLayout.layout.overview ?? overviewHasContent);
   function onOverviewWindow(start: number, end: number) {
     // Viewport navigation: it detaches Follow, never seeks.
@@ -993,6 +1090,9 @@
     fitOptions,
     overview: overviewOn,
     onOverviewChange: on => setTimelineOverview(on === overviewHasContent ? null : on),
+    follow: vs.followPlayhead,
+    onFollowChange: on => (on ? recenterOnPlayhead() : detachTimelineFollow()),
+    onRecenter: recenterOnPlayhead,
     onSetZoom: setZoomDuration,
     onResetZoom: resetScrubberZoom,
   });
@@ -1072,6 +1172,12 @@
   class:px-2={!expanded}
   class:py-1={!expanded}
 >
+  <!-- A provider step's outcome when no navigator bar shows it (collapsed):
+       over the dock, so nothing in it moves. -->
+  <ClusterChoice bind:this={clusterChoice} label="Records here" onChoose={id => clusterChoose?.(id)} />
+  {#if !expanded && (timelineStep.busy || timelineStep.message)}
+    <div class="step-note" role="status" aria-live="polite">{timelineStep.busy ? 'Loading…' : timelineStep.message}</div>
+  {/if}
   {#if expanded}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
@@ -1179,7 +1285,7 @@
         range={rangeProps}
         overview={overviewOn && !expanded}
         trackHeight={20}
-        markers={overviewMarkers}
+        markers={expanded && arranged.groups.length ? [] : overviewMarkers}
         buffer={kernelBuffer}
         {requestedFraction}
         {nowFraction}
@@ -1189,16 +1295,6 @@
     </div>
 
     <div bind:this={clockEl} class="transport-rail flex shrink-0 items-center gap-0.5">
-      <!-- One fixed-size Follow toggle, always in the same place, so the rail
-           and the axis never reflow as Follow changes (#344 owner review).
-           Pressed: the window follows the playhead; press to stop. Not
-           pressed (a manual pan or zoom detached it): press to recenter. -->
-      <button class="tl-btn follow-btn" class:detached={!vs.followPlayhead} aria-pressed={vs.followPlayhead}
-        onclick={() => vs.followPlayhead ? detachTimelineFollow() : recenterOnPlayhead()}
-        title={vs.followPlayhead ? 'Following the playhead · press to stop following' : 'Not following the playhead · press to recenter and follow'}
-        aria-label={vs.followPlayhead ? 'Follow playhead (on)' : 'Recenter on the playhead and follow it'}>
-        <LocateFixed size={13} />
-      </button>
       <Popover.Root bind:open={gotoTimeOpen} onOpenChange={onGotoOpen}>
         <Popover.Trigger
           class="current-time shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-text-primary transition-colors hover:bg-surface-3 cursor-pointer {compact ? 'compact-current' : ''} {clock.length > 1 ? 'two-line' : ''}"
@@ -1226,7 +1322,7 @@
       </Popover.Root>
 
       {#if compact}
-        {#if expanded}<TimelineTrackManager tracks={trackDescriptors} {arranged} compact extraCandidates={sourceCandidates} />{/if}
+        {#if expanded}<TimelineTrackManager tracks={trackDescriptors} {arranged} compact {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} />{/if}
         <!-- A phone keeps a full-size button: the edge tab is too small a
              touch target, and the shared dock owns the edge above it. -->
         <button
@@ -1244,7 +1340,7 @@
     {#if gridded}
       <!-- Row two: the header's action over the label gutter, and the axis
            caption — the window's bounds and span — under the track. -->
-      <div class="transport-add"><TimelineTrackManager tracks={trackDescriptors} {arranged} extraCandidates={sourceCandidates} /></div>
+      <div class="transport-add"><TimelineTrackManager tracks={trackDescriptors} {arranged} {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} /></div>
       <div class="axis-caption">
         <span class="date-label">{startLabel}</span>
         <RangeControl {...rangeProps} variant="caption" />
@@ -1288,7 +1384,7 @@
                 {@const series = seriesById.get(track.id)}
                 {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} showEntity={!groupNamesEntity} {track} />{/if}
               {:else if track.kind === 'source'}
-                <SourceTrackLane entity={track.id.slice('source:'.length)} {track} wide={wideLanes} height={h} />
+                <SourceTrackLane entity={track.id.slice('source:'.length)} {track} wide={wideLanes} height={h} showEntity={!groupNamesEntity} />
               {:else if track.kind === 'event'}
                 {@const item = eventById.get(track.id)}
                 {#if item}<EventLane {item} wide={wideLanes} trackId={track.id} height={h} {track} />{/if}
@@ -1626,19 +1722,6 @@
     color: var(--color-text-secondary);
   }
   /* Fixed size in both states: Follow never reflows the rail or the axis. */
-  .follow-btn {
-    flex: none;
-    width: 26px;
-    justify-content: center;
-    color: var(--color-text-muted);
-  }
-  .follow-btn[aria-pressed="true"] {
-    color: var(--color-text-secondary);
-  }
-  .follow-btn.detached {
-    color: var(--color-accent);
-    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-  }
   .lane-region {
     position: relative;
     /* Vertical swipes scroll; horizontal ones are the surface's, gaps between
@@ -1685,5 +1768,17 @@
     .lane-region {
       max-height: 30cqh;
     }
+  }
+  .step-note {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 12px;
+    max-width: min(420px, 80vw);
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: var(--color-surface-raised, #1b222b);
+    color: var(--color-text-secondary);
+    font-size: var(--text-label);
+    pointer-events: none;
   }
 </style>

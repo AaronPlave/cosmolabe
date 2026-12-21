@@ -257,6 +257,39 @@ describe('timeline track adapters', () => {
     expect(build([]).track.coverage).toEqual({ loaded: 0, known: 340 });
   });
 
+  it('keeps an eager track\'s plain intervals navigable after they leave the window', () => {
+    const all = [{ startEt: 70, endEt: 80, label: 'Low' }, { startEt: 900, endEt: 910, label: 'Low' }];
+    const power = (intervals: typeof all): ResolvedTrack => ({ track: { id: 'power', label: 'Power', color: '#fff', getIntervals: () => [] }, intervals });
+    // The window shows only the first; the whole-range resolve has both.
+    const { adapters } = setup({ pluginTracks: [power(all.slice(0, 1))], membershipTracks: [power(all)] });
+    const track = adapters.find(a => a.descriptor.id === 'plugin:power')!;
+    expect(track.records.map(r => r.et)).toEqual([70, 900]);
+    // And a track the window no longer shows at all keeps its records.
+    const gone = setup({ pluginTracks: [], membershipTracks: [power(all)] }).adapters.find(a => a.descriptor.id === 'plugin:power')!;
+    expect(gone.records).toHaveLength(2);
+  });
+
+  it('gives a window-limited track its exposure-backed intervals, not the fallback track', () => {
+    const feed: ResolvedTrack = {
+      track: { id: 'feed', label: 'Frames', color: '#fff', getIntervals: () => [], bounded: { maxSpan: 1000 } },
+      intervals: [
+        { startEt: 20, endEt: 21, observation: { name: 'obs2', exposure: { groupIndex: 0, sampleIndex: 0, et: 20 } } as never },
+        { startEt: 40, endEt: 50, label: 'Campaign' },
+      ],
+      loaded: { start: 0, end: 100 }, known: null,
+    };
+    const { adapters, calls } = setup({ pluginTracks: [feed], membershipTracks: [{ ...feed, intervals: [] }] });
+    const track = adapters.find(a => a.descriptor.id === 'plugin:feed')!;
+    expect(track.records.map(r => r.et)).toEqual([20, 40]);
+    expect(track.coverage!.loaded).toBe(2);
+    // The exposure is not also on the fallback Observations track.
+    const fallback = adapters.find(a => a.descriptor.id === 'plugin:observation-windows')!;
+    expect(fallback.records.map(r => r.et)).toEqual([10, 30]);
+    // Choosing it selects that observation interval on this track and seeks.
+    track.run(track.records[0]!.id, 'seek');
+    expect(calls).toEqual(['observationInterval undefined', `selectInterval ${track.records[0]!.id}`, 'seekTo 20']);
+  });
+
   it('passes a signal to Replay, so a superseded request can be cancelled', () => {
     const { adapters, calls } = setup();
     adapters[0]!.run('obs3:0', 'replay', { signal: new AbortController().signal });

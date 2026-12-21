@@ -16,7 +16,7 @@
  * removed from the timeline) register their own undo the same way.
  */
 import {
-  defaultTrackLayout, parseTrackLayout, trackLayoutKey, moveTrack, overlayTrackLayout, setDockHeight, setTrackHidden,
+  defaultTrackLayout, parseTrackLayout, trackLayoutKey, moveTrack, moveGroup, placeTrackInGroup, overlayTrackLayout, setDockHeight, setTrackHidden,
   setTrackHeight, setTrackRemoved, setGroupCollapsed, setGrouping, type TrackDescriptor, type TrackGrouping, type TrackLayout,
 } from './timeline-tracks';
 
@@ -127,6 +127,17 @@ export function placeTimelineTrack(tracks: readonly TrackDescriptor[], id: strin
   without.splice(at, 0, id);
   const present = new Set(without);
   commit({ ...trackLayout.layout, order: [...without, ...order.filter(x => !present.has(x))] }, 'Move track');
+}
+
+/** A drag in the manager: `id` to `index` within its group (`placeTrackInGroup`). */
+export function placeTimelineTrackInGroup(tracks: readonly TrackDescriptor[], id: string, index: number) {
+  const next = placeTrackInGroup(trackLayout.layout, tracks, id, index);
+  if (next !== trackLayout.layout) commit(next, 'Move track');
+}
+
+export function moveTimelineGroup(tracks: readonly TrackDescriptor[], key: string, delta: -1 | 1) {
+  const next = moveGroup(trackLayout.layout, tracks, key, delta);
+  if (next !== trackLayout.layout) commit(next, 'Move group');
 }
 
 export function setTimelineTrackHidden(id: string, hidden: boolean) {

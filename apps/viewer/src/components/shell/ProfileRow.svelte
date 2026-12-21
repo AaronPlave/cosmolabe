@@ -203,6 +203,7 @@
 <div
   class="tl-row"
   class:stacked={!wide}
+  class:focused={!!track && timeline.focusedTrack === track.id}
   class:boundary
   class:hidden-row={!shown}
   class:inspected={inspectedRow}

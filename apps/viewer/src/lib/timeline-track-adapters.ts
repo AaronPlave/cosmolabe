@@ -247,21 +247,34 @@ export function buildTrackAdapters(input: TrackInputs, ops: TrackOperations): Ti
     ordered.push({ id: OBSERVATION_WINDOWS, label: 'Observations' });
   }
 
+  // Exposures a window-limited track holds in its loaded span are that
+  // track's records (it has no whole-mission membership), never the
+  // fallback observation track's.
+  const boundedHeld = new Set<LoadedObservation>();
+  for (const t of input.pluginTracks) {
+    if (!t.track.bounded) continue;
+    for (const iv of t.intervals) { const row = matchExposure(iv); if (row) boundedHeld.add(row); }
+  }
+  const membershipById = new Map(membership.map(t => [t.track.id, t]));
   const selectedInterval = ops.selectedInterval();
   for (const { id: trackKey, label } of ordered) {
     const id = pluginTrackId(trackKey);
-    // A track's records: the exposures it holds (whole mission), and its
-    // intervals in the window that stand for no loaded exposure — campaign
-    // spans, swaths, observation windows without a product, plain plugin
-    // intervals (records beyond the window are a follow-up). Every mark in
-    // the window then has a record to navigate to.
+    // A track's records: the exposures it holds and its intervals that stand
+    // for no loaded exposure (campaign spans, swaths, observation windows
+    // without a product, plain plugin intervals), both over the whole range
+    // for an eager track, so a record never drops out of navigation when it
+    // leaves the window. Every mark in the window has a record.
     // A window-limited track (`bounded`) has no whole-mission membership:
-    // its records are what its loaded span holds, counted as such, and its
-    // selection is remembered while the window moves away from it.
+    // its records are every interval its loaded span holds, exposures
+    // included, counted as loaded, and its selection is remembered while the
+    // window moves away from it.
     const window = windowById.get(trackKey);
-    const bounded = window?.track.bounded ?? membership.find(t => t.track.id === trackKey)?.track.bounded;
-    const rows = bounded ? [] : byExposureTrack.get(trackKey) ?? [];
-    const intervals = (window?.intervals ?? []).filter(iv => !matchExposure(iv));
+    const whole = membershipById.get(trackKey);
+    const bounded = window?.track.bounded ?? whole?.track.bounded;
+    const rows = bounded ? [] : (byExposureTrack.get(trackKey) ?? []).filter(row => trackKey !== OBSERVATION_WINDOWS || !boundedHeld.has(row));
+    const intervals = bounded
+      ? window?.intervals ?? []
+      : ((whole && whole.intervals.length ? whole.intervals : window?.intervals) ?? []).filter(iv => !matchExposure(iv));
     const remembered = bounded && selectedInterval?.trackId === id && selectedInterval.record
       && !intervals.some(iv => intervalRecordId(iv) === selectedInterval.recordId)
       ? { id: selectedInterval.recordId, ...selectedInterval.record } : null;

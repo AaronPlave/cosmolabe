@@ -97,6 +97,8 @@
       previewed?: boolean;
       /** Sub-band of the overview (one per event family), of `bands`. */
       band?: number;
+      /** Records folded into this mark (a cluster), when more than one. */
+      count?: number;
       onSelect?: () => void;
       onPreview?: () => void;
       onPreviewEnd?: () => void;
@@ -320,8 +322,9 @@
               onpointerdown={() => { pendingMarkerSelect = marker.onSelect; }}
               onfocus={marker.onPreview}
               onblur={marker.onPreviewEnd}
+              class:cluster={(marker.count ?? 0) > 1}
               onclick={(event) => onMarkerClick(event, marker.onSelect)}
-            ></button>
+            >{#if (marker.count ?? 0) > 1}<span class="marker-count">{marker.count}</span>{/if}</button>
           {/each}
           {#if ghostLine && hoverFraction != null && !dragging && hoverFraction >= 0 && hoverFraction <= 1}
             <div class="ghost-playhead" style="left: {hoverFraction * 100}%"></div>
@@ -537,6 +540,21 @@
     cursor: pointer;
   }
 
+  /* A counted cluster: inspectable, distinct from any one record. */
+  .event-marker.cluster {
+    min-width: 12px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .marker-count {
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 1;
+    color: #111;
+    pointer-events: none;
+  }
   .event-marker.interval {
     min-width: 4px;
     opacity: 0.72;

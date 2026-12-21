@@ -43,6 +43,39 @@ export function windowFollowing(
   return { min, max: min + span };
 }
 
+/** Where playback keeps the playhead: the leading edge, as a fraction of the window. */
+export const FOLLOW_LEAD = 0.8;
+
+/**
+ * The window during playback with Follow on (#344 re-review): the playhead
+ * moves freely until it reaches the leading edge (80% of the window going
+ * forward, 20% in reverse), then the window slides by just enough to keep it
+ * there, at the user's scale. No jump to centre while playback runs. A time
+ * far outside the window (more than one span away) is a jump, not playback:
+ * that recentres like a seek. Clamped to the base range; null outside it.
+ */
+export function windowDuringPlayback(
+  et: number,
+  window: { min: number; max: number },
+  base: { min: number; max: number },
+  direction: 1 | -1,
+): { min: number; max: number } | null {
+  if (!Number.isFinite(et) || !(base.max > base.min) || et < base.min || et > base.max) return null;
+  const span = window.max - window.min;
+  if (!(span > 0) || span > base.max - base.min) return null;
+  if (et < window.min - span || et > window.max + span) return windowFollowing(et, window, base);
+  const lead = direction > 0 ? window.min + FOLLOW_LEAD * span : window.min + (1 - FOLLOW_LEAD) * span;
+  let min = window.min;
+  if (direction > 0 && et > lead) min = et - FOLLOW_LEAD * span;
+  else if (direction < 0 && et < lead) min = et - (1 - FOLLOW_LEAD) * span;
+  // The playhead behind the trailing edge (a step back while playing
+  // forward): bring it just into view.
+  else if (et < window.min) min = et;
+  else if (et > window.max) min = et - span;
+  min = Math.max(base.min, Math.min(min, base.max - span));
+  return { min, max: min + span };
+}
+
 /** Human-readable label for a duration in seconds (e.g. "~2.5h", "~30s") */
 export function formatDuration(seconds: number): string {
   const abs = Math.abs(seconds);

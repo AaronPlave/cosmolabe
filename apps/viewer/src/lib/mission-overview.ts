@@ -19,10 +19,23 @@ export interface OverviewInput {
   /** Loaded observation epochs for density. */
   observationEts: readonly number[];
   /**
-   * Window-limited tracks: the spans actually queried. Elsewhere their
-   * records are unknown — "not queried", never zero.
+   * Window-limited providers, each with the spans it has actually queried.
+   * Elsewhere its records are unknown: "not queried", never zero. A span one
+   * provider queried and another did not is only partly queried.
    */
-  queried?: readonly { start: number; end: number }[] | null;
+  providers?: readonly OverviewProvider[] | null;
+  /** The mission's own span from its metadata, when it has one (else null). */
+  missionStart?: number | null;
+  missionEnd?: number | null;
+}
+
+export interface OverviewProvider {
+  id: string;
+  label: string;
+  queried: readonly { start: number; end: number }[];
+  /** The provider's whole-archive total, or null when it doesn't know. */
+  known: number | null;
+  failed?: boolean;
 }
 
 export interface OverviewModel {
@@ -35,8 +48,9 @@ export interface OverviewModel {
   /** Raw counts per bin, for the hover readout. */
   activityCounts: number[];
   observationCounts: number[];
-  /** Fractions of the mission not queried by a window-limited track. */
-  notQueried: { left: number; right: number }[];
+  /** Fractions of the mission, each with the providers that have not queried it.
+   *  Spans every provider has queried are left out. */
+  notQueried: { left: number; right: number; missing: string[]; all: boolean }[];
   binCount: number;
 }
 
@@ -59,7 +73,8 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
   const ticks = input.encounters
     .filter(e => e.et >= input.start && e.et <= input.end)
     .map(e => ({ id: e.id, label: e.label, x: frac(e.et), weight: e.weight ?? 1 }));
-  const taken: number[] = [];
+  // The extent's dates sit at both ends: no encounter label over them.
+  const taken: number[] = [0, width];
   const labelled = new Set<string>();
   for (const t of [...ticks].sort((a, b) => b.weight - a.weight)) {
     const px = t.x * width;
@@ -84,16 +99,23 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
     return counts.map(c => (max > 0 ? Math.sqrt(c / max) : 0));
   };
 
-  const notQueried: { left: number; right: number }[] = [];
-  if (input.queried) {
-    const spans = input.queried.map(q => ({ left: Math.max(0, frac(q.start)), right: Math.min(1, frac(q.end)) }))
-      .filter(q => q.right > q.left).sort((a, b) => a.left - b.left);
-    let at = 0;
-    for (const q of spans) {
-      if (q.left > at) notQueried.push({ left: at, right: q.left });
-      at = Math.max(at, q.right);
+  // Per provider, never their union: a span counts as queried only for the
+  // providers that queried it, and is drawn as partly queried otherwise.
+  const notQueried: { left: number; right: number; missing: string[]; all: boolean }[] = [];
+  const providers = input.providers ?? [];
+  if (providers.length) {
+    const spansOf = providers.map(p => p.failed ? [] : p.queried
+      .map(q => ({ left: Math.max(0, frac(q.start)), right: Math.min(1, frac(q.end)) })).filter(q => q.right > q.left));
+    const edges = [...new Set([0, 1, ...spansOf.flat().flatMap(q => [q.left, q.right])])].sort((a, b) => a - b);
+    for (let i = 0; i + 1 < edges.length; i++) {
+      const left = edges[i]!, right = edges[i + 1]!, mid = (left + right) / 2;
+      const missing = providers.filter((_, k) => !spansOf[k]!.some(q => mid >= q.left && mid <= q.right)).map(p => p.label);
+      if (!missing.length) continue;
+      const all = missing.length === providers.length;
+      const last = notQueried[notQueried.length - 1];
+      if (last && last.right === left && last.all === all && last.missing.join('|') === missing.join('|')) last.right = right;
+      else notQueried.push({ left, right, missing, all });
     }
-    if (at < 1) notQueried.push({ left: at, right: 1 });
   }
 
   return {

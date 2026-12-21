@@ -24,7 +24,7 @@ import * as THREE from 'three';
 import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTargetHeight } from './surface-nav-debug';
 import { surfaceBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
-import { windowFollowing } from './scrubber-math';
+import { windowFollowing, windowDuringPlayback } from './scrubber-math';
 import { keepsChosenRange } from './timeline-range';
 import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
@@ -1101,9 +1101,22 @@ function seekedTo(et: number) {
  * a time beyond the whole navigable range still extends that range, so the
  * playhead stays reachable.
  */
+let lastFollowEt: number | null = null;
 function followClock(et: number) {
-  if (vs.followPlayhead) keepPlayheadInWindow(et);
+  const direction: 1 | -1 = lastFollowEt == null ? (vs.rate < 0 ? -1 : 1) : et >= lastFollowEt ? 1 : -1;
+  lastFollowEt = et;
+  if (vs.followPlayhead) slideWithPlayhead(et, direction);
   else if (et < vs.scrubBaseMin || et > vs.scrubBaseMax) extendTimelineBase(et, et);
+}
+
+/** Playback with Follow on: slide at the leading edge, never jump to centre. */
+function slideWithPlayhead(et: number, direction: 1 | -1) {
+  const next = windowDuringPlayback(et, { min: vs.scrubMin, max: vs.scrubMax }, { min: vs.scrubBaseMin, max: vs.scrubBaseMax }, direction);
+  if (!next) return keepPlayheadInWindow(et);
+  if (next.min !== vs.scrubMin) {
+    vs.scrubMin = next.min;
+    vs.scrubMax = next.max;
+  }
 }
 
 function keepPlayheadInWindow(et: number) {

@@ -13,6 +13,10 @@
     /** The mission overview strip along the track; omitted where it has no toggle. */
     overview?: boolean;
     onOverviewChange?: (on: boolean) => void;
+    /** Follow playhead, a setting of the view; omitted where it has none. */
+    follow?: boolean;
+    onFollowChange?: (on: boolean) => void;
+    onRecenter?: () => void;
     onSetZoom?: (seconds: number) => void;
     onResetZoom?: () => void;
   }
@@ -37,7 +41,7 @@
 
   let {
     span, baseSpan, extent = '', chosen = null, variant = 'inline', fitOptions = [],
-    overview, onOverviewChange, onSetZoom, onResetZoom,
+    overview, onOverviewChange, follow, onFollowChange, onRecenter, onSetZoom, onResetZoom,
   }: Props = $props();
 
   let open = $state(false);
@@ -80,12 +84,26 @@
             {/each}
           </div>
         {/if}
-        {#if overview !== undefined}
+        {#if overview !== undefined || follow !== undefined}
           <div class="border-t border-border mt-0.5 pt-0.5">
-            <button class="zoom-preset" role="menuitemcheckbox" aria-checked={overview}
-              onclick={() => choose(() => onOverviewChange?.(!overview))}>
-              <span>Mission overview</span>{#if overview}<Check size={12} />{/if}
-            </button>
+            {#if follow !== undefined}
+              <button class="zoom-preset" role="menuitemcheckbox" aria-checked={follow}
+                title="While playing, the window slides to keep the playhead in view"
+                onclick={() => choose(() => onFollowChange?.(!follow))}>
+                <span>Follow playhead</span>{#if follow}<Check size={12} />{/if}
+              </button>
+              {#if !follow}
+                <button class="zoom-preset" role="menuitem" onclick={() => choose(onRecenter)}>
+                  <span>Recenter on playhead</span><span class="range-key">.</span>
+                </button>
+              {/if}
+            {/if}
+            {#if overview !== undefined}
+              <button class="zoom-preset" role="menuitemcheckbox" aria-checked={overview}
+                onclick={() => choose(() => onOverviewChange?.(!overview))}>
+                <span>Mission overview</span>{#if overview}<Check size={12} />{/if}
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -119,6 +137,9 @@
   }
   .range-name {
     color: var(--color-text-secondary);
+  }
+  .range-key {
+    color: var(--color-text-muted);
   }
   .range-heading {
     margin: 0;

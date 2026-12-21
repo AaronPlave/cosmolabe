@@ -50,14 +50,21 @@ interface TrackSource {
 /** Every contributed track, with its intervals for `[startEt, endEt]`. A
  *  track that throws is dropped with a warning rather than taking the
  *  timeline down with it. */
-export function resolvePluginTracks(source: TrackSource | null, startEt: number, endEt: number): ResolvedTrack[] {
+export function resolvePluginTracks(
+  source: TrackSource | null, startEt: number, endEt: number,
+  opts: { skipBounded?: boolean } = {},
+): ResolvedTrack[] {
   if (!source) return [];
   const ctx = source.getContext();
   const out: ResolvedTrack[] = [];
   for (const plugin of source.getPlugins()) {
     for (const track of plugin.ui?.timelineTracks ?? []) {
       try {
-        if (track.bounded) {
+        if (track.bounded && opts.skipBounded) {
+          // A whole-range resolve (record membership): a window-limited
+          // track is listed, never asked.
+          out.push({ track, intervals: [], loaded: null, known: null });
+        } else if (track.bounded) {
           // Window-limited: never more than maxSpan, never the whole mission.
           const loaded = boundedSpan(startEt, endEt, track.bounded.maxSpan);
           let known: number | null = null;

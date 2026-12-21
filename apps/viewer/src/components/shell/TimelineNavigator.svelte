@@ -23,6 +23,7 @@
   import { vs, setPlaying, setScrubberWindow, etToUtcString, detachTimelineFollow } from '../../lib/viewer-state.svelte';
   import { filterNavRecords, navigatorCountText, navigatorPosition, type NavRecord } from '../../lib/timeline-navigator';
   import type { RecordAction, TimelineTrackAdapter } from '../../lib/timeline-track-adapters';
+  import { timelineStep, runTimelineStep, supersedeTimelineStep } from '../../lib/timeline-navigation.svelte';
 
   interface Props {
     /** Tracks that have records to step through, in display order. */
@@ -50,7 +51,7 @@
   const selectedId = $derived(track.selectedId === undefined ? cursors[track.descriptor.id] ?? null : track.selectedId);
   const position = $derived(navigatorPosition(track.records, selectedId, vs.et));
   const selected = $derived(position.index >= 0 ? track.records[position.index] : undefined);
-  let reaching = $state(false);
+  const reaching = $derived(timelineStep.busy && timelineStep.trackId === track.descriptor.id);
   const count = $derived(reaching ? 'Loading…' : navigatorCountText(position, track.coverage));
   const canFit = $derived(!!selected && (selected.end ?? selected.et) > selected.et);
   const hasActions = $derived(canFit || track.actions.length > 0);
@@ -82,7 +83,6 @@
     request?.abort();
     request = null;
     pending = null;
-    reaching = false;
   }
   async function act(record: NavRecord | undefined, action: 'fly' | 'replay') {
     if (!record) return;
@@ -131,6 +131,7 @@
   export function step(direction: -1 | 1) {
     const record = direction < 0 ? position.previous : position.next;
     if (record) {
+      supersedeTimelineStep();
       run(record, 'seek');
       return true;
     }
@@ -138,20 +139,16 @@
     void reach(direction);
     return true;
   }
-  async function reach(direction: -1 | 1) {
+  // Through the timeline's one shared step: the dock, the keys and this bar
+  // share its generation, busy state and message (timeline-navigation).
+  function reach(direction: -1 | 1) {
     cancelAction();
-    const current = request = new AbortController();
-    reaching = true;
     actionError = '';
-    try {
-      setPlaying(false);
-      const found = await track.stepBeyond!(direction, selected?.et ?? vs.et, current.signal);
-      if (!current.signal.aborted && !found) actionError = `No ${direction < 0 ? 'earlier' : 'later'} ${track.noun}.`;
-    } catch (e) {
-      if (!current.signal.aborted) actionError = `Couldn't load the ${direction < 0 ? 'previous' : 'next'} ${track.noun}: ${e instanceof Error ? e.message : String(e)}`;
-    } finally {
-      if (request === current) { request = null; reaching = false; }
-    }
+    setPlaying(false);
+    return runTimelineStep(track.descriptor.id, vs.et, signal => track.stepBeyond!(direction, selected?.et ?? vs.et, signal), {
+      none: `No ${direction < 0 ? 'earlier' : 'later'} ${track.noun}.`,
+      failed: e => `Couldn't load the ${direction < 0 ? 'previous' : 'next'} ${track.noun}: ${e instanceof Error ? e.message : String(e)}`,
+    });
   }
 
   function fit() {
@@ -259,7 +256,7 @@
       <span class="nav-actions">{@render actionBtns()}</span>
     {/if}
   {/if}
-  {#if actionError}<span class="nav-error" role="status">{actionError}</span>{/if}
+  {#if actionError || timelineStep.message}<span class="nav-error" role="status">{actionError || timelineStep.message}</span>{/if}
 
   <div bind:this={chooser} id={chooserId} popover="auto" class="nav-chooser" role="dialog" aria-label={`Choose ${track.noun}`}
     style={`left:${chooserLeft}px; bottom:${chooserBottom}px`} ontoggle={toggleChooser} onkeydowncapture={chooserKey} tabindex="-1" data-tl-no-axis>

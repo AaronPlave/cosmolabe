@@ -99,7 +99,8 @@ try {
   assert.equal(await page.evaluate(() => window.cosmo.listProfiles().total), 1, 'Remove from timeline keeps the profile');
   // Back through the track manager's Add search.
   await page.getByRole('button', { name: 'Timeline tracks: add and manage', exact: true }).click();
-  await page.getByRole('list', { name: 'Add to the timeline' }).getByRole('button', { name: /Profile/ }).first().click();
+  await page.getByRole('button', { name: 'Add track', exact: true }).click();
+  await page.getByRole('button', { name: /Add back/ }).first().click();
   await page.waitForFunction(() => window.cosmo.getProfile('philae-distance').definition.visible === true);
   await page.keyboard.press('Escape');
   await row.locator('.tl-label-main').click();
@@ -113,11 +114,12 @@ try {
   // Native Add (the track manager's New profile…) uses the same semantic
   // adapter and is visible to a host read.
   await page.getByRole('button', { name: 'Timeline tracks: add and manage', exact: true }).click();
-  await page.getByRole('button', { name: /^New profile…/ }).click();
+  await page.getByRole('button', { name: 'Add track', exact: true }).click();
+  await page.getByRole('button', { name: /^Geometry profile/ }).click();
   const config = page.locator('[data-slot=popover-content]');
   await config.locator('select').nth(1).selectOption('Philae');
   await config.locator('select').nth(2).selectOption('67P/Churyumov-Gerasimenko');
-  await config.getByRole('button', { name: 'Add', exact: true }).click();
+  await config.getByRole('button', { name: 'Add profile', exact: true }).click();
   const native = await page.evaluate(() => window.cosmo.listProfiles().items);
   assert.equal(native.length, 1);
   assert.equal(native[0].profile.bodies.observer, 'Philae');

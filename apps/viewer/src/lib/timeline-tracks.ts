@@ -203,6 +203,46 @@ export function moveTrack(
   return { ...layout, order: [...ids, ...layout.order.filter(x => !present.has(x))] };
 }
 
+/**
+ * Put track `id` at `index` among the other shown tracks of its own group
+ * (#344 re-review). The legal scope of a reorder is the group: the moved
+ * group's tracks swap among the positions they already hold in the whole
+ * order, so no other track and no group's place changes. With grouping
+ * "none" the group is every shown track.
+ */
+export function placeTrackInGroup(layout: TrackLayout, tracks: readonly TrackDescriptor[], id: string, index: number): TrackLayout {
+  const group = arrangeTracks(tracks, layout).groups.find(g => g.tracks.some(t => t.id === id));
+  if (!group) return layout;
+  const members = group.tracks.map(t => t.id);
+  const rest = members.filter(x => x !== id);
+  const at = Math.max(0, Math.min(rest.length, index));
+  rest.splice(at, 0, id);
+  if (rest.every((x, i) => x === members[i])) return layout;
+  const ids = orderTracks(tracks, layout.order).map(t => t.id);
+  const slots = members.map(m => ids.indexOf(m)).sort((a, b) => a - b);
+  slots.forEach((slot, i) => { ids[slot] = rest[i]!; });
+  const present = new Set(ids);
+  return { ...layout, order: [...ids, ...layout.order.filter(x => !present.has(x))] };
+}
+
+/**
+ * Move a whole group up or down among the groups, for body grouping, where
+ * the order is the user's (type groups keep their fixed order).
+ */
+export function moveGroup(layout: TrackLayout, tracks: readonly TrackDescriptor[], key: string, delta: -1 | 1): TrackLayout {
+  if (layout.grouping !== 'entity') return layout;
+  const groups = arrangeTracks(tracks, layout).groups.filter(g => g.key !== 'entity:');
+  const i = groups.findIndex(g => g.key === key);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= groups.length) return layout;
+  [groups[i], groups[j]] = [groups[j]!, groups[i]!];
+  const grouped = groups.flatMap(g => g.tracks.map(t => t.id));
+  const ids = orderTracks(tracks, layout.order).map(t => t.id);
+  const order = [...grouped, ...ids.filter(x => !grouped.includes(x))];
+  const present = new Set(order);
+  return { ...layout, order: [...order, ...layout.order.filter(x => !present.has(x))] };
+}
+
 export function setTrackHidden(layout: TrackLayout, id: string, hidden: boolean): TrackLayout {
   const rest = layout.hidden.filter(x => x !== id);
   return { ...layout, hidden: hidden ? [...rest, id] : rest };

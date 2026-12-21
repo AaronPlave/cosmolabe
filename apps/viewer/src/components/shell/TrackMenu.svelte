@@ -18,9 +18,13 @@
     size?: number;
     /** Context-specific actions listed first (the manager's Move up / down). */
     extra?: readonly TrackAction[];
+    /** Only the `extra` actions (a group's menu), named `label`. */
+    only?: boolean;
+    label?: string;
   }
 
-  let { track, hidden = false, size = 11, extra = [] }: Props = $props();
+  let { track, hidden = false, size = 11, extra = [], only = false, label }: Props = $props();
+  const name = $derived(label ?? `${track.label} track actions`);
 
   const menuId = $props.id();
   let menu = $state<HTMLDivElement>();
@@ -28,7 +32,7 @@
   let left = $state(0);
   let top = $state(0);
   let confirming = $state<TrackAction | null>(null);
-  const actions = $derived([...extra, ...trackActions(track, { hidden })]);
+  const actions = $derived(only ? [...extra] : [...extra, ...trackActions(track, { hidden })]);
 
   async function openAt(x: number, y: number) {
     if (!menu) return;
@@ -69,10 +73,10 @@
 </script>
 
 <button bind:this={button} class="tl-icon-btn track-menu-btn" aria-haspopup="menu" aria-controls={menuId}
-  aria-label={`${track.label} track actions`} title="Track actions (right-click the label too)" onclick={openFromButton}>
+  aria-label={name} title={only ? name : 'Track actions (right-click the label too)'} onclick={openFromButton}>
   <Ellipsis {size} />
 </button>
-<div bind:this={menu} id={menuId} popover="auto" class="track-menu" role="menu" aria-label={`${track.label} track actions`}
+<div bind:this={menu} id={menuId} popover="auto" class="track-menu" role="menu" aria-label={name}
   style={`left:${left}px; top:${top}px`} data-tl-no-axis tabindex="-1" onkeydown={onKey}
   ontoggle={e => { if ((e as ToggleEvent).newState === 'closed') confirming = null; }}>
   {#if confirming}
