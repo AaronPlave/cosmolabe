@@ -7,6 +7,7 @@ import { matchDataset, resolveLocalPath, rewriteCatalog } from './hosted-catalog
 import { validateCubeTerrain, validateCubeImagery } from './cube.mjs';
 import { validateTerrain } from './terrain.mjs';
 import { validateKernelHeader } from './kernels.mjs';
+import { COVERAGE_FILE } from './streamed-kernels.mjs';
 import { validateIrregularSurface } from './irregular-surface.mjs';
 import { directorySignature, invalidateTerrainValidation, checkTerrainValidation, saveTerrainValidation, terrainValidationSnapshot } from './dev-terrain-cache.mjs';
 
@@ -138,6 +139,23 @@ export function createDevCatalogResolver({
 
   return async (json, catalogRel) => {
     const selected = { ...datasets };
+    const streamed = Object.entries(datasets).find(([, ds]) =>
+      ds.kind === 'streamed-kernels' && ds.catalogs?.includes(catalogRel));
+    if (streamed) {
+      const [id, ds] = streamed;
+      if (mode === 'local' || ds.localOnly) {
+        selected[id] = { ...ds, build: null };
+        const reason = mode === 'local' ? 'DEV_DATA_MODE=local' : 'local-only dataset';
+        report(`${id}: local ${ds.localDir} (${reason}; completeness checks skipped)`);
+      } else if (ds.build) {
+        if (!json?.kernelStreaming?.manifest) throw new Error(`${catalogRel}: missing kernelStreaming.manifest`);
+        const manifest = `${remotePrefix(ds)}${COVERAGE_FILE}`;
+        json = { ...json, kernelStreaming: { ...json.kernelStreaming, manifest: joinUrl(hostedBaseUrl, manifest) } };
+        report(`${id}: hosted ${joinUrl(baseUrl, manifest)} (published streamed-kernel build)`);
+      } else {
+        report(`${id}: local ${ds.localDir} (no pinned hosted build; local prepared manifest retained)`);
+      }
+    }
     for (const [id, paths] of references(json, catalogRel, datasets)) {
       const ds = datasets[id];
       if (mode === 'local' || ds.localOnly) {
