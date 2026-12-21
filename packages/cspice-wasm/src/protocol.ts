@@ -211,6 +211,15 @@ export type SpiceWorkerRequest =
     }
   | {
       id: number;
+      method: 'phaseq';
+      et: number;
+      target: string;
+      illuminator: string;
+      observer: string;
+      abcorr: AberrationCorrection;
+    }
+  | {
+      id: number;
       method: 'ilumin';
       surfaceMethod: string;
       target: string;
@@ -288,6 +297,7 @@ export type SpiceWorkerResultMap = {
   sincpt: InterceptResult;
   subpnt: SubPointResult;
   ilumin: IluminResult;
+  phaseq: number;
   writeSpkType13: void;
   sce2c: number;
   sct2e: number;

@@ -89,8 +89,9 @@ export interface GeometryFinderProvider {
    * an angle condition held, never what the angle was. Separation is the angle
    * between the two apparent directions seen from the observer, exactly what
    * GFSEP compares for point shapes; phase is CSPICE `phaseq`, whose vertex is
-   * the target. A provider without it still searches; its events carry no angle
-   * and a corrected phase search refuses to run (see `phaseAngleKind`).
+   * the target. A provider without it still searches; its events simply carry
+   * no angle. (Whether a corrected phase can be searched at all depends on
+   * `gfpa`, not on this.)
    */
   angle?(measurement: AngleMeasurement, et: EtSeconds): Awaitable<number>;
 
@@ -185,7 +186,7 @@ export interface CspiceWasmGeometryFinder {
   spkpos?(
     target: string, et: number, frame: string, abcorr: string, observer: string,
   ): Promise<{ position: { x: number; y: number; z: number } }>;
-  /** CSPICE `phaseq`. Optional: without it the adapter measures separation only. */
+  /** CSPICE `phaseq`. Optional: without it the adapter measures geometric phase only. */
   phaseq?(et: number, target: string, illuminator: string, observer: string, abcorr: string): Promise<number>;
 }
 

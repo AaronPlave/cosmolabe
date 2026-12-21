@@ -189,6 +189,8 @@ export async function dispatchSpice(
         req.abcorr,
         req.observer,
       );
+    case 'phaseq':
+      return engine.phaseq(req.et, req.target, req.illuminator, req.observer, req.abcorr);
     case 'ilumin':
       return engine.ilumin(
         req.surfaceMethod,

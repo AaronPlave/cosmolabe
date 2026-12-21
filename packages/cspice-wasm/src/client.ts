@@ -240,6 +240,8 @@ export function createSpiceWorkerClient(worker: Worker): SpiceComputeEngine {
         abcorr,
         observer,
       }),
+    phaseq: (et, target, illuminator, observer, abcorr: AberrationCorrection) =>
+      send<number>({ method: 'phaseq', et, target, illuminator, observer, abcorr }),
     ilumin: (method, target, et, fixref, abcorr: AberrationCorrection, observer, point) =>
       send<IluminResult>({
         method: 'ilumin',

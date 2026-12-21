@@ -139,8 +139,7 @@ export async function angleEvents(
   const threshold = relation === '<' || relation === '>' || relation === '=' ? [angleMetric('threshold', 'Threshold', refval)] : [];
   // A metric is an annotation on an event GF already found: a provider that
   // cannot measure this quantity leaves the event without it rather than
-  // failing the search. (A corrected phase search, which needs the measurement
-  // to find its events at all, refuses before it gets here.)
+  // failing the search. GF has already decided which events there are.
   const annotate: AngleSearchSpec = {
     ...spec,
     ...(spec.measure ? { measure: async (et: number) => { try { return await spec.measure!(et); } catch { return undefined; } } } : {}),

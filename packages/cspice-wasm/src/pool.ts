@@ -106,6 +106,7 @@ export function createSpiceWorkerPool(workers: Worker[]): SpiceWorkerPool {
       next().sincpt(method, target, et, fixref, abcorr, observer, dref, dvec),
     subpnt: (method, target, et, fixref, abcorr, observer) =>
       next().subpnt(method, target, et, fixref, abcorr, observer),
+    phaseq: (et, target, illuminator, observer, abcorr) => next().phaseq(et, target, illuminator, observer, abcorr),
     ilumin: (method, target, et, fixref, abcorr, observer, point) =>
       next().ilumin(method, target, et, fixref, abcorr, observer, point),
     twovec: (axdef, indexa, plndef, indexp) => next().twovec(axdef, indexa, plndef, indexp),

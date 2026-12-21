@@ -58,8 +58,8 @@ const RELATION_PHRASE: Record<string, string> = { '<': 'below', '>': 'above', '=
  * observer (that is separation), and not illuminated fraction, which depends on
  * the target's shape and is not derived here.
  *
- * Searched with CSPICE GFSEP from the target and measured with CSPICE `phaseq`;
- * see {@link phaseSpec} for how aberration correction is honoured.
+ * Searched with CSPICE GFPA and measured with CSPICE `phaseq`, so every
+ * correction is SPICE's own; see {@link phaseSpec}.
  */
 export const phaseAngleKind: EventKind<PhaseAngleParams> = {
   kind: 'phase-angle',

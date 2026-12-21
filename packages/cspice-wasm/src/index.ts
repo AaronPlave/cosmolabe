@@ -277,6 +277,13 @@ export interface SpiceEngine {
   ): Promise<IluminResult>;
 
   /**
+   * Phase angle (rad) at `target`'s centre between `illuminator` and `observer`
+   * (phaseq): the angle GFPA searches, vertex at the target. Transmission
+   * (`X…`) corrections are rejected by CSPICE.
+   */
+  phaseq(et: number, target: string, illuminator: string, observer: string, abcorr: AberrationCorrection): Promise<number>;
+
+  /**
    * Write an SPK Type 13 (Hermite) segment for `body` about `center` and load it,
    * so a propagated arc renders through the existing spkpos/spkezr pipeline.
    * `states` is n*6 interleaved (x,y,z,vx,vy,vz) km/km-per-s; `et` is n epochs.

@@ -149,6 +149,9 @@ export function spiceEngineOver(bindings: SpiceBindings): SpiceEngine {
     async subpnt(method, target, et, fixref, abcorr: AberrationCorrection, observer) {
       return bindings.subpnt(method, target, et, fixref, abcorr, observer);
     },
+    async phaseq(et, target, illuminator, observer, abcorr: AberrationCorrection) {
+      return bindings.phaseq(et, target, illuminator, observer, abcorr);
+    },
     async ilumin(method, target, et, fixref, abcorr: AberrationCorrection, observer, point) {
       return bindings.ilumin(method, target, et, fixref, abcorr, observer, point);
     },
