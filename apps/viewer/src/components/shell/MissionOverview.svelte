@@ -1,0 +1,190 @@
+<script lang="ts">
+  /**
+   * The mission overview (#344 owner review): the whole mission at a glance
+   * above the detail axis — phase bands, meaningful encounters, activity,
+   * event and observation density, what window-limited tracks have not yet
+   * queried, the visible window as a brush, and the playhead.
+   *
+   * It navigates the *viewport*, never the clock: drag the brush to pan, its
+   * edges to zoom, drag across empty overview to frame that span, click to
+   * centre the window there, double-click a phase to fit it. Hover reads the
+   * model in memory (no seeks, no geometry, no downloads). Scrubbing time and
+   * choosing records stay on the detail axis and its tracks.
+   */
+  import { missionOverviewModel, overviewWindow, type OverviewInput } from '../../lib/mission-overview';
+  import { etToUtcString } from '../../lib/viewer-state.svelte';
+
+  interface Props {
+    input: OverviewInput;
+    /** The visible window, ET. */
+    windowStart: number;
+    windowEnd: number;
+    /** The clock, ET. */
+    et: number;
+    /** The narrowest window, seconds. */
+    minSpan: number;
+    /** Show a new window (viewport navigation only). */
+    onWindow: (start: number, end: number) => void;
+  }
+
+  let { input, windowStart, windowEnd, et, minSpan, onWindow }: Props = $props();
+
+  let width = $state(0);
+  let plot = $state<HTMLDivElement>();
+  const model = $derived(missionOverviewModel(input, width || 600));
+  const span = $derived(input.end - input.start);
+  const frac = (t: number) => (span > 0 ? (t - input.start) / span : 0);
+  const brushLeft = $derived(Math.max(0, Math.min(1, frac(windowStart))));
+  const brushRight = $derived(Math.max(0, Math.min(1, frac(windowEnd))));
+  const playhead = $derived(frac(et));
+  const base = $derived({ start: input.start, end: input.end });
+
+  const SLOP = 3;
+  let drag: { id: number; mode: 'pan' | 'start' | 'end' | 'pending' | 'range'; x: number; fromEt: number; window: { start: number; end: number } } | null = null;
+  const etAt = (clientX: number) => {
+    const r = plot!.getBoundingClientRect();
+    return input.start + Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width))) * span;
+  };
+  function down(e: PointerEvent) {
+    if (e.button !== 0 || !plot || !(span > 0)) return;
+    const target = e.target as Element;
+    const mode = target.closest('[data-edge="start"]') ? 'start' : target.closest('[data-edge="end"]') ? 'end'
+      : target.closest('.mo-brush') ? 'pan' : 'pending';
+    drag = { id: e.pointerId, mode, x: e.clientX, fromEt: etAt(e.clientX), window: { start: windowStart, end: windowEnd } };
+    plot.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+  function move(e: PointerEvent) {
+    if (!drag || drag.id !== e.pointerId) { hover(e); return; }
+    const at = etAt(e.clientX);
+    if (drag.mode === 'pending') {
+      if (Math.abs(e.clientX - drag.x) < SLOP) return;
+      drag.mode = 'range';
+    }
+    const next = drag.mode === 'pan' ? overviewWindow(base, drag.window, { kind: 'pan', delta: at - drag.fromEt }, minSpan)
+      : drag.mode === 'range' ? overviewWindow(base, drag.window, { kind: 'range', from: drag.fromEt, to: at }, minSpan)
+      : overviewWindow(base, drag.window, { kind: 'edge', edge: drag.mode, to: at }, minSpan);
+    onWindow(next.start, next.end);
+  }
+  function up(e: PointerEvent) {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (drag.mode === 'pending') {
+      const next = overviewWindow(base, drag.window, { kind: 'center', at: drag.fromEt }, minSpan);
+      onWindow(next.start, next.end);
+    }
+    drag = null;
+    if (plot?.hasPointerCapture(e.pointerId)) plot.releasePointerCapture(e.pointerId);
+  }
+  function fitPhase(p: { left: number; right: number }) {
+    const s = input.start + p.left * span, end = input.start + p.right * span;
+    const pad = (end - s) * 0.04;
+    const next = overviewWindow(base, { start: s - pad, end: end + pad }, { kind: 'pan', delta: 0 }, minSpan);
+    onWindow(next.start, next.end);
+  }
+  function onKey(e: KeyboardEvent) {
+    const w = { start: windowStart, end: windowEnd }, s = windowEnd - windowStart;
+    let next: { start: number; end: number } | null = null;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') next = overviewWindow(base, w, { kind: 'pan', delta: (e.key === 'ArrowLeft' ? -0.1 : 0.1) * s }, minSpan);
+    else if (e.key === '+' || e.key === '=' || e.key === '-') {
+      const k = e.key === '-' ? 1.25 : 0.8, mid = (windowStart + windowEnd) / 2;
+      next = overviewWindow(base, w, { kind: 'range', from: mid - (s * k) / 2, to: mid + (s * k) / 2 }, minSpan);
+    }
+    if (!next) return;
+    e.preventDefault();
+    onWindow(next.start, next.end);
+  }
+
+  // Hover: what is at the pointer, from the model alone.
+  let tip = $state<{ x: number; lines: string[] } | null>(null);
+  function hover(e: PointerEvent) {
+    if (!plot || !(span > 0)) return;
+    const r = plot.getBoundingClientRect();
+    const f = (e.clientX - r.left) / Math.max(1, r.width);
+    if (f < 0 || f > 1) { tip = null; return; }
+    const lines = [etToUtcString(input.start + f * span).replace(/:\d\d UTC$/, ' UTC')];
+    const phase = model.phases.find(p => f >= p.left && f <= p.right);
+    if (phase) lines.push(phase.label);
+    const near = model.encounters.find(t => Math.abs(t.x - f) * r.width <= 4);
+    if (near) lines.push(near.label);
+    const bin = Math.min(model.binCount - 1, Math.floor(f * model.binCount));
+    const a = model.activityCounts[bin] ?? 0, o = model.observationCounts[bin] ?? 0;
+    const unqueried = model.notQueried.some(q => f >= q.left && f <= q.right);
+    if (a) lines.push(`${a} activit${a === 1 ? 'y' : 'ies'} or events`);
+    if (o) lines.push(`${o} observation${o === 1 ? '' : 's'} loaded`);
+    if (unqueried) lines.push('Not queried yet');
+    tip = { x: f, lines };
+  }
+</script>
+
+<div class="mission-overview" data-tl-no-axis role="group" aria-label="Mission overview">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div bind:this={plot} class="mo-plot" bind:clientWidth={width}
+    onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
+    onpointerleave={() => { tip = null; }}>
+    <div class="mo-phases">
+      {#each model.phases as p (p.id)}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="mo-phase" style="left:{p.left * 100}%; width:{(p.right - p.left) * 100}%;{p.color ? ` --phase:${p.color}` : ''}"
+          ondblclick={() => fitPhase(p)} title={`${p.label} · double-click to fit`}>{#if p.labelled}<span>{p.label}</span>{/if}</div>
+      {/each}
+    </div>
+    <div class="mo-density" aria-hidden="true">
+      {#each model.notQueried as q}
+        <div class="mo-unqueried" style="left:{q.left * 100}%; width:{(q.right - q.left) * 100}%"></div>
+      {/each}
+      {#each model.activityDensity as d, i}
+        {#if d > 0}<div class="mo-bar act" style="left:{(i / model.binCount) * 100}%; width:{100 / model.binCount}%; height:{d * 50}%"></div>{/if}
+      {/each}
+      {#each model.observationDensity as d, i}
+        {#if d > 0}<div class="mo-bar obs" style="left:{(i / model.binCount) * 100}%; width:{100 / model.binCount}%; height:{d * 50}%"></div>{/if}
+      {/each}
+      {#each model.encounters as t (t.id)}
+        <div class="mo-tick" class:labelled={t.labelled} style="left:{t.x * 100}%"></div>
+      {/each}
+    </div>
+    <div class="mo-labels" aria-hidden="true">
+      {#each model.encounters.filter(t => t.labelled) as t (t.id)}
+        <span class="mo-label" style="left:{t.x * 100}%">{t.label}</span>
+      {/each}
+    </div>
+    {#if playhead >= 0 && playhead <= 1}<div class="mo-playhead" style="left:{playhead * 100}%"></div>{/if}
+    <!-- The visible window: drag to pan, edges to zoom. -->
+    <div class="mo-brush" role="slider" tabindex="0" aria-label="Visible window: arrows pan, plus and minus zoom"
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(brushLeft * 100)}
+      aria-valuetext={`${etToUtcString(windowStart)} to ${etToUtcString(windowEnd)}`}
+      style="left:{brushLeft * 100}%; width:max(6px, {(brushRight - brushLeft) * 100}%)" onkeydown={onKey}>
+      <span class="mo-edge" data-edge="start"></span>
+      <span class="mo-edge" data-edge="end"></span>
+    </div>
+    {#if tip}
+      <div class="mo-tip" style="left:{tip.x * 100}%" role="status">
+        {#each tip.lines as line}<div>{line}</div>{/each}
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .mission-overview { padding: 3px 0 2px; border-bottom: 1px solid var(--color-chrome-border); }
+  .mo-plot { position: relative; height: 38px; margin-left: var(--tl-gutter, 0px); width: var(--tl-axis, 100%); cursor: crosshair; touch-action: none; user-select: none; }
+  .mo-phases { position: absolute; left: 0; right: 0; top: 0; height: 13px; }
+  .mo-phase { position: absolute; top: 0; bottom: 0; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--phase, #8a96a8) 30%, transparent); border-inline: 1px solid color-mix(in srgb, var(--phase, #8a96a8) 60%, transparent); color: var(--color-text-secondary); font-size: var(--text-section); line-height: 13px; white-space: nowrap; }
+  .mo-phase span { padding: 0 4px; }
+  .mo-density { position: absolute; left: 0; right: 0; top: 15px; height: 12px; }
+  .mo-bar { position: absolute; }
+  .mo-bar.act { bottom: 50%; background: color-mix(in srgb, var(--color-event-accent, #c9a2ff) 70%, transparent); }
+  .mo-bar.obs { top: 50%; background: color-mix(in srgb, #6cadd4 75%, transparent); }
+  /* Not queried is unknown, not zero: hatched, never blank. */
+  .mo-unqueried { position: absolute; top: 50%; bottom: 0; background: repeating-linear-gradient(135deg, rgb(255 255 255 / 9%) 0 2px, transparent 2px 5px); }
+  .mo-tick { position: absolute; top: -2px; bottom: -2px; width: 1px; background: rgb(255 255 255 / 35%); }
+  .mo-tick.labelled { background: rgb(255 255 255 / 70%); }
+  .mo-labels { position: absolute; left: 0; right: 0; top: 28px; height: 10px; }
+  .mo-label { position: absolute; transform: translateX(-50%); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 10px; }
+  .mo-playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--color-playhead, #ffffff); pointer-events: none; }
+  .mo-brush { position: absolute; top: -2px; bottom: -2px; border: 1px solid rgb(255 255 255 / 70%); border-radius: 2px; background: rgb(255 255 255 / 8%); cursor: grab; }
+  .mo-brush:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  .mo-edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }
+  .mo-edge[data-edge="start"] { left: -4px; }
+  .mo-edge[data-edge="end"] { right: -4px; }
+  .mo-tip { position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); padding: 3px 6px; border: 1px solid var(--color-chrome-border); border-radius: 4px; background: var(--color-surface-1); color: var(--color-text-primary); font-size: var(--text-label); white-space: nowrap; pointer-events: none; z-index: 5; }
+</style>

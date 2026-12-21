@@ -17,7 +17,10 @@
    */
   import type { ConfiguredEventQuery, GeometryEvent } from '@cosmolabe/core';
   import { eventDuration } from '@cosmolabe/core';
-  import { vs } from '../../lib/viewer-state.svelte';
+  import { vs, setScrubberWindow, detachTimelineFollow, etToUtcString, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
+  import ClusterChoice from './ClusterChoice.svelte';
+  import { aggregateSpans, clusterAction } from '../../lib/timeline-aggregate';
+  import { eventStart, eventEnd } from '@cosmolabe/core';
   import { analysis } from '../../lib/analysis.svelte';
   import {
     ef, selectEventForInspection,
@@ -78,6 +81,33 @@
   const title = $derived(eventLaneTitle(item, EVENT_KINDS.find(k => k.kind === item.query.kind)?.label));
 
   const isSelected = isSelectedEvent;
+
+  // Semantic zoom: events the screen can't tell apart become one counted
+  // cluster; the selected event always stays itself (#344 owner review).
+  let plotWidth = $state(0);
+  const drawn = $derived(aggregateSpans(marks.map(m => ({ item: m, start: m.start, end: m.end })),
+    { widthPx: plotWidth || 1000, keep: m => isSelected(m.event) }));
+  let clusterMenu = $state<ReturnType<typeof ClusterChoice>>();
+  let clusterEvents: typeof marks = [];
+  function chooseEvent(event: GeometryEvent) {
+    if (!chooseTimelineRecord(trackId, event.id)) { selectEventForInspection(event); focusTrack(trackId); }
+  }
+  /** Zoom onto a cluster while that separates it; else offer its events. */
+  function openCluster(members: typeof marks, e: MouseEvent) {
+    const start = Math.min(...members.map(m => eventStart(m.event)));
+    const end = Math.max(...members.map(m => eventEnd(m.event)));
+    if (clusterAction(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom') {
+      detachTimelineFollow();
+      const pad = (end - start) * 0.08;
+      setScrubberWindow(start - pad, end + pad);
+      focusTrack(trackId);
+      return;
+    }
+    clusterEvents = members;
+    void clusterMenu?.open(e.currentTarget as HTMLElement, members.map(m => ({
+      id: eventKey(m.event), label: m.event.label, detail: etToUtcString(eventStart(m.event)),
+    })));
+  }
   const isPreviewed = (event: GeometryEvent) =>
     timeline.previewEventId === eventKey(event)
     || (ef.previewId === event.id && ef.previewQueryId === event.queryId);
@@ -128,26 +158,45 @@
   </div>
 
   {#if item.visible}
-    <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{relation ? `${title} · ${relation}` : title} events">
-      {#each marks as mark (eventKey(mark.event))}
-        <button
-          type="button"
-          class="lane-mark"
-          class:interval={mark.end > mark.start}
-          class:selected={isSelected(mark.event)}
-          class:active={eventContainsTime(mark.event, vs.et)}
-          class:previewed={isPreviewed(mark.event)}
-          data-ev-kind={mark.event.kind}
-          data-ev-state={mark.event.state}
-          style="left: {mark.start * 100}%; width: {Math.max(0, mark.end - mark.start) * 100}%"
-          aria-label={mark.event.label}
-          data-tl-event-mark
-          onclick={() => { if (!chooseTimelineRecord(trackId, mark.event.id)) { selectEventForInspection(mark.event); focusTrack(trackId); } }}
-        ></button>
+    <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{relation ? `${title} · ${relation}` : title} events" bind:clientWidth={plotWidth}>
+      {#each drawn as d (d.kind === 'one' ? eventKey(d.item.event) : `cluster:${eventKey(d.items[0]!.event)}:${d.items.length}`)}
+        {#if d.kind === 'one'}
+          {@const mark = d.item}
+          <button
+            type="button"
+            class="lane-mark"
+            class:interval={mark.end > mark.start}
+            class:selected={isSelected(mark.event)}
+            class:active={eventContainsTime(mark.event, vs.et)}
+            class:previewed={isPreviewed(mark.event)}
+            data-ev-kind={mark.event.kind}
+            data-ev-state={mark.event.state}
+            style="left: {mark.start * 100}%; width: {Math.max(0, mark.end - mark.start) * 100}%"
+            aria-label={mark.event.label}
+            data-tl-event-mark
+            onclick={() => chooseEvent(mark.event)}
+          ></button>
+        {:else}
+          {@const n = d.items.length}
+          <button
+            type="button"
+            class="lane-mark cluster"
+            class:active={d.items.some(m => eventContainsTime(m.event, vs.et))}
+            data-ev-kind={d.items[0]!.event.kind}
+            style="left: {d.start * 100}%; width: max(14px, {Math.max(0, d.end - d.start) * 100}%)"
+            aria-label={`${n} events, ${title}: zoom in or choose`}
+            title={`${n} events · click to zoom in`}
+            data-tl-event-mark
+            onclick={e => openCluster(d.items, e)}
+          >{#if (d.end - d.start) * (plotWidth || 1000) >= 14}<span>{n}</span>{/if}</button>
+        {/if}
       {/each}
       {#if !wide}<PlotCursor />{/if}
     </div>
   {/if}
+
+  <ClusterChoice bind:this={clusterMenu} label={`${title} events`}
+    onChoose={id => { const m = clusterEvents.find(x => eventKey(x.event) === id); if (m) chooseEvent(m.event); }} />
 
   <div data-tl-no-axis class="tl-readout">
     {#if readout.value && item.visible}
@@ -169,6 +218,19 @@
   /* Marks speak the shared event vocabulary (`--ev`): an instant is a line,
      an interval a span. Active, selected and previewed raise them; several
      can be active at once. */
+  /* A counted cluster of events too close to tell apart at this scale. */
+  .lane-mark.cluster {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--ev, #8ab) 75%, #000);
+    color: #111;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.85;
+  }
   .lane-mark {
     position: absolute;
     top: 0;

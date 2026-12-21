@@ -50,6 +50,26 @@ tracks, mission activities, event lanes and geometry profiles. One presentation
 model (`lib/timeline-tracks.ts`) decides their order, grouping, visibility,
 height and which track has focus; the components only draw what it returns.
 
+- **Mission overview.** Expanded, an optional strip above the detail axis
+  (`MissionOverview`, model in `mission-overview.ts`) shows the whole mission:
+  phase bands from the catalog's phase activities, meaningful encounters
+  (point-like activities and event results, labelled where there is room),
+  activity / event and observation density, spans a window-limited track has
+  not queried (hatched: unknown, not zero), the visible window as a brush and
+  the playhead. It moves the viewport only: drag the brush to pan, its edges
+  to zoom, drag across the strip to frame a span, click to centre, double-
+  click a phase to fit it, arrows and +/− on the focused brush. Hover reads
+  the model in memory, never seeking or fetching. It is on by default when
+  the scene has a mission to show and toggled in the range menu; **Mission**
+  in that menu is a range (the catalog's bounds), not the overview.
+  Collapsed, the single bar keeps its local window and its small minimap.
+- **Semantic zoom.** Lanes aggregate by pixels, not by fixed tiers
+  (`timeline-aggregate.ts`): marks too narrow to tell apart where they touch
+  become one counted cluster; a mark wide enough to read stays itself; the
+  selected record never folds into a cluster. A cluster click zooms the
+  window onto its members while that separates them and otherwise offers
+  them as a choice — never a silent pick of one member. Activity lanes keep
+  their own density bins and cluster menu.
 - **Choosing a record.** A deliberate click on an identifiable mark (an
   activity, an event, an observation or plugin interval, in a lane or on
   the overview strip) focuses its track, selects the record and moves the

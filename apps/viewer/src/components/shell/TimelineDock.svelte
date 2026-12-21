@@ -22,7 +22,7 @@
     stepForward, stepBackward, scrubTo, cancelScrub, setTime,
     resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
-    detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval, setPlaying,
+    detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval, setPlaying, MIN_WINDOW_SECONDS,
   } from '../../lib/viewer-state.svelte';
   import { navigatorPosition } from '../../lib/timeline-navigator';
   import {
@@ -34,6 +34,7 @@
   import { untrack } from 'svelte';
   import ProfileRow from './ProfileRow.svelte';
   import TimelineNavigator from './TimelineNavigator.svelte';
+  import MissionOverview from './MissionOverview.svelte';
   import TimelineTrackManager from './TimelineTrackManager.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
@@ -890,14 +891,45 @@
 
   // The range control names what it frames — Hour … Year, Mission, or the
   // span after a manual zoom — and the window's actual extent (#344).
-  const overviewOn = $derived(trackLayout.layout.overview ?? true);
+  // ── Mission overview (#344 owner review) ──
+  //
+  // Full-mission context from records in memory: phases, encounters,
+  // activity / event / observation density and what window-limited tracks
+  // have queried. On by default when the scene has a mission to show; a
+  // minimal or unbounded scene starts without it. Its gestures move the
+  // viewport only.
+  const overviewInput = $derived.by(() => {
+    const activities = vs.activities;
+    const phases = activities.filter(a => a.kind === 'phase').map(a => ({ id: a.id, label: a.name, start: a.start, end: a.end }));
+    const pointLike = activities.filter(a => a.kind !== 'phase' && (a.temporality === 'instant' || a.end - a.start <= baseRange * 0.002));
+    const events = visibleTimelineEvents().filter(e => e.kind !== 'mission-activity');
+    const encounters = [
+      ...pointLike.map(a => ({ id: `activity:${a.id}`, label: a.name, et: a.start, weight: a.outcome?.status === 'failed' ? 2 : 1 })),
+      ...events.slice(0, 300).map(e => ({ id: `event:${eventKey(e)}`, label: e.label, et: eventStart(e), weight: 1 })),
+    ];
+    const bounded = pluginTracks.filter(t => t.track.bounded);
+    return {
+      start: vs.scrubBaseMin, end: vs.scrubBaseMax, phases, encounters,
+      activityEts: [...activities.filter(a => a.kind !== 'phase').map(a => a.start), ...events.map(eventStart)],
+      observationEts: observationRows.map(r => r.record.acquisitionEt ?? r.record.startEt),
+      queried: bounded.length ? bounded.flatMap(t => (t.loaded ? [t.loaded] : [])) : null,
+    };
+  });
+  const overviewHasContent = $derived(baseRange > 3 * 86400 && (overviewInput.phases.length > 0 || overviewInput.activityEts.length > 0
+    || overviewInput.observationEts.length > 0 || overviewInput.queried != null));
+  const overviewOn = $derived(trackLayout.layout.overview ?? overviewHasContent);
+  function onOverviewWindow(start: number, end: number) {
+    // Viewport navigation: it detaches Follow, never seeks.
+    detachTimelineFollow();
+    setScrubberWindow(start, end);
+  }
   const rangeProps = $derived<RangeControlProps>({
     span: currentRange,
     baseSpan: baseRange,
     extent: currentRange > 0 ? extentText(etToUtcString(vs.scrubMin), etToUtcString(vs.scrubMax), currentRange) : '',
     fitOptions,
     overview: overviewOn,
-    onOverviewChange: on => setTimelineOverview(on ? null : false),
+    onOverviewChange: on => setTimelineOverview(on === overviewHasContent ? null : on),
     onSetZoom: setZoomDuration,
     onResetZoom: resetScrubberZoom,
   });
@@ -1024,6 +1056,12 @@
   {#if inspector}
     <SelectedEventInspector event={inspector.event} x={inspector.x} bottom={inspector.bottom} />
   {/if}
+  {#if expanded && overviewOn}
+    <div style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px;">
+      <MissionOverview input={overviewInput} windowStart={vs.scrubMin} windowEnd={vs.scrubMax} et={vs.et}
+        minSpan={MIN_WINDOW_SECONDS} onWindow={onOverviewWindow} />
+    </div>
+  {/if}
   <!-- The transport. Collapsed, one row: play, axis, clock — the wrapped
        three-row transport it replaced cost the scene a third of a phone
        screen before a sheet was even open. Expanded on a desktop, two rows
@@ -1076,7 +1114,7 @@
         {viewportEnd}
         {globalPlayhead}
         range={rangeProps}
-        overview={overviewOn}
+        overview={overviewOn && !expanded}
         trackHeight={20}
         markers={overviewMarkers}
         buffer={kernelBuffer}

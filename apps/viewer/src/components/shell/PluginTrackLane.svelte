@@ -16,6 +16,9 @@
   import type { TimeInterval } from '@cosmolabe/three';
   import { observationUtc } from '../../lib/observation-control.svelte';
   import PlotCursor from './PlotCursor.svelte';
+  import ClusterChoice from './ClusterChoice.svelte';
+  import { aggregateSpans, clusterAction } from '../../lib/timeline-aggregate';
+  import { setScrubberWindow, detachTimelineFollow, etToUtcString, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import TrackMenu from './TrackMenu.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
 
@@ -53,6 +56,35 @@
   const selectedInterval = $derived(timeline.selectedInterval?.trackId === trackId ? timeline.selectedInterval.recordId : null);
 
   const bars = $derived(observationTrackMarks(resolved, vs.scrubMin, vs.scrubMax, vs.selectedObservation));
+  function isSelected(interval: TimeInterval) {
+    return sameExposure(interval.observation, vs.selectedObservation) ||
+      (!!interval.observation && !interval.observation.exposure && (interval.observation.campaign ? interval.observation.campaign === vs.selectedObservation?.campaign
+        : interval.observation.name === vs.selectedObservation?.name)) ||
+      (!interval.observation && selectedInterval === intervalRecordId(interval));
+  }
+  // Semantic zoom: marks the screen can't tell apart become one counted
+  // cluster; the selected record always stays itself (#344 owner review).
+  let plotWidth = $state(0);
+  const marks = $derived(aggregateSpans(bars.map(bar => ({ item: bar, start: bar.fraction, end: bar.endFraction })),
+    { widthPx: plotWidth || 1000, keep: bar => isSelected(bar.interval) }));
+  let clusterMenu = $state<ReturnType<typeof ClusterChoice>>();
+  let clusterBars: typeof bars = [];
+  /** Zoom onto a cluster while that separates it; else offer its members. */
+  function openCluster(members: typeof bars, event: MouseEvent) {
+    const start = Math.min(...members.map(b => b.interval.startEt));
+    const end = Math.max(...members.map(b => b.interval.endEt));
+    if (clusterAction(start, end, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS) === 'zoom') {
+      detachTimelineFollow();
+      const pad = (end - start) * 0.08;
+      setScrubberWindow(start - pad, end + pad);
+      focusTrack(trackId);
+      return;
+    }
+    clusterBars = members;
+    void clusterMenu?.open(event.currentTarget as HTMLElement, members.map(b => ({
+      id: b.id, label: b.interval.label ?? resolved.track.label, detail: etToUtcString(b.interval.observation?.exposure?.et ?? b.interval.startEt),
+    })));
+  }
   const preview = $derived(vs.observationPreview ?? vs.observationHover?.observation ?? null);
 
   const inspected = $derived(ghostEt());
@@ -86,32 +118,48 @@
     {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={wide ? 11 : 13} /></span>{/if}
   </div>
 
-  <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals">
-    {#each bars as bar (bar.id)}
-      {@const selected = sameExposure(bar.interval.observation, vs.selectedObservation) ||
-        (!!bar.interval.observation && !bar.interval.observation.exposure && (bar.interval.observation.campaign ? bar.interval.observation.campaign === vs.selectedObservation?.campaign
-          : bar.interval.observation.name === vs.selectedObservation?.name)) ||
-        (!bar.interval.observation && selectedInterval === intervalRecordId(bar.interval))}
-      <button
-        type="button"
-        class="lane-bar"
-        class:selected
-        class:previewed={timeline.previewEventId === bar.id || sameExposure(bar.interval.observation, preview)}
-        class:campaign={bar.interval.observation?.campaign && !bar.interval.observation.exposure}
-        class:instant={bar.interval.startEt === bar.interval.endEt}
-        aria-pressed={selected}
-        class:active={vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
-        style="left: {bar.fraction * 100}%; width: {Math.max(0, bar.endFraction - bar.fraction) * 100}%; --bar: {bar.interval.color ?? resolved.track.color}"
-        title={bar.interval.observation ? undefined : bar.interval.label ?? resolved.track.label}
-        aria-label={bar.interval.label ?? resolved.track.label}
-        data-tl-event-mark
-        onclick={() => choose(bar.interval)}
-        onfocus={() => previewObservationSelection(bar.interval.observation ?? null)}
-        onblur={() => previewObservationSelection(null)}
-      ></button>
+  <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals" bind:clientWidth={plotWidth}>
+    {#each marks as mark (mark.kind === 'one' ? mark.item.id : `cluster:${mark.items[0]!.id}:${mark.items.length}`)}
+      {#if mark.kind === 'one'}
+        {@const bar = mark.item}
+        {@const selected = isSelected(bar.interval)}
+        <button
+          type="button"
+          class="lane-bar"
+          class:selected
+          class:previewed={timeline.previewEventId === bar.id || sameExposure(bar.interval.observation, preview)}
+          class:campaign={bar.interval.observation?.campaign && !bar.interval.observation.exposure}
+          class:instant={bar.interval.startEt === bar.interval.endEt}
+          aria-pressed={selected}
+          class:active={vs.et >= bar.interval.startEt && vs.et <= bar.interval.endEt}
+          style="left: {bar.fraction * 100}%; width: {Math.max(0, bar.endFraction - bar.fraction) * 100}%; --bar: {bar.interval.color ?? resolved.track.color}"
+          title={bar.interval.observation ? undefined : bar.interval.label ?? resolved.track.label}
+          aria-label={bar.interval.label ?? resolved.track.label}
+          data-tl-event-mark
+          onclick={() => choose(bar.interval)}
+          onfocus={() => previewObservationSelection(bar.interval.observation ?? null)}
+          onblur={() => previewObservationSelection(null)}
+        ></button>
+      {:else}
+        {@const n = mark.items.length}
+        {@const px = (mark.end - mark.start) * (plotWidth || 1000)}
+        <button
+          type="button"
+          class="lane-bar cluster"
+          class:active={mark.items.some(b => vs.et >= b.interval.startEt && vs.et <= b.interval.endEt)}
+          style="left: {mark.start * 100}%; width: max(14px, {Math.max(0, mark.end - mark.start) * 100}%); --bar: {resolved.track.color}"
+          aria-label={`${n} records, ${resolved.track.label}: zoom in or choose`}
+          title={`${n} records · click to zoom in`}
+          data-tl-event-mark
+          onclick={e => openCluster(mark.items, e)}
+        >{#if px >= 14}<span>{n}</span>{/if}</button>
+      {/if}
     {/each}
     {#if !wide}<PlotCursor />{/if}
   </div>
+
+  <ClusterChoice bind:this={clusterMenu} label={`${resolved.track.label} records`}
+    onChoose={id => { const bar = clusterBars.find(b => b.id === id); if (bar) choose(bar.interval); }} />
 
   <div data-tl-no-axis class="tl-readout">
     {#if readout.value}
@@ -165,6 +213,19 @@
     z-index: 1;
     opacity: 1;
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
+  }
+  /* A counted cluster: inspectable, distinct from any one record. */
+  .lane-bar.cluster {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    opacity: 0.85;
+    background: color-mix(in srgb, var(--bar) 75%, #000);
+    color: #111;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   .tl-label-main {
     min-width: 0;

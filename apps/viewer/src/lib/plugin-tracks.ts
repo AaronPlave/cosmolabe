@@ -94,13 +94,17 @@ export function intervalsAt(intervals: readonly TimeInterval[], et: number): Tim
   return intervals.filter((i) => et >= i.startEt && et <= i.endEt);
 }
 
-/** Bound expanded lanes at wide zoom. The browser keeps every record navigable. */
+/**
+ * A lane's marks over the visible window, every one of them: dense windows
+ * are aggregated by pixels where they are drawn (`aggregateSpans`), never
+ * thinned to an arbitrary member per bin.
+ */
 export function observationTrackMarks(
-  resolved: ResolvedTrack, startEt: number, endEt: number, selected: TimeInterval['observation'] | null,
+  resolved: ResolvedTrack, startEt: number, endEt: number, _selected?: TimeInterval['observation'] | null,
 ) {
   const span = endEt - startEt;
   if (!(span > 0)) return [];
-  const marks = resolved.intervals.flatMap((interval, i) => {
+  return resolved.intervals.flatMap((interval, i) => {
     if (interval.endEt < startEt || interval.startEt > endEt) return [];
     return [{
       id: `observation-lane:${resolved.track.id}:${i}`,
@@ -109,12 +113,4 @@ export function observationTrackMarks(
       endFraction: (Math.min(interval.endEt, endEt) - startEt) / span,
     }];
   });
-  const bins = 400;
-  if (marks.length <= bins) return marks;
-  const byBin = new Map<number, typeof marks[number]>();
-  for (const mark of marks) {
-    const bin = Math.min(bins - 1, Math.floor(mark.fraction * bins));
-    if (!byBin.has(bin) || sameExposure(mark.interval.observation, selected)) byBin.set(bin, mark);
-  }
-  return [...byBin.values()];
 }
