@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure } from '../lib/viewer-state.svelte';
+  import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory, type StateAvailability } from '@cosmolabe/core';
-  import { buildInspector, classificationLabel, inspectorMotionFacts, surfaceMotionState, type InspectorContext, type Readout } from '../lib/body-inspector';
+  import { formatKm } from '../lib/event-query';
+  import { buildInspector, classificationLabel, inspectorMotionFacts, surfaceState, windowMotion, type InspectorContext, type Readout } from '../lib/body-inspector';
+  import { ShapeClearance, terrainClearance, type ClearanceReading } from '../lib/surface-clearance';
+  import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import ObservationPhoto from './ObservationPhoto.svelte';
@@ -166,48 +169,6 @@
     };
   });
 
-  // Body's height above the active parent's rendered terrain: a bounded-refresh
-  // readout at the body's sampled lat/lon. Null if the parent has no terrain,
-  // or no tile yet has decoded CPU coverage for that lat/lon. Height above the
-  // reference surface comes from the inspector's own geodetic facts, never as
-  // a silent stand-in for this.
-  let bodyAltitudes = $derived.by((): { aboveTerrain: number | null; parentBmName: string | null } => {
-    void vs.et;
-    void vs.frameTick;
-    const r = getRenderer();
-    if (!r || !vs.selectedBodyName) return { aboveTerrain: null, parentBmName: null };
-    const bm = r.getBodyMesh(vs.selectedBodyName);
-    // The active arc's centre: a lander's height is over the Moon, not the Earth it cruised from.
-    const activeParent = bm?.body.activeParentAt(vs.et);
-    if (!bm || !activeParent) return { aboveTerrain: null, parentBmName: null };
-    const parentBm = r.getBodyMesh(activeParent);
-    if (!parentBm) return { aboveTerrain: null, parentBmName: null };
-    // The mesh keeps its last drawn position when state is missing, so
-    // measuring it would report a height the body does not have now.
-    const parentBmName = activeParent;
-    const u = getUniverse();
-    if (u && (!u.stateAvailability(vs.selectedBodyName, vs.et).position.available
-      || !u.stateAvailability(parentBmName, vs.et).position.available)) {
-      return { aboveTerrain: null, parentBmName };
-    }
-    const toBody = bm.position.clone().sub(parentBm.position);
-    const invQ = parentBm.mesh.quaternion.clone().invert();
-    const bf = toBody.clone().divideScalar(r.scaleFactor).applyQuaternion(invQ);
-    const ecefX = bf.x, ecefY = -bf.z, ecefZ = bf.y;
-    const rr = Math.sqrt(ecefX * ecefX + ecefY * ecefY + ecefZ * ecefZ);
-    // Terrain tiles are indexed by geodetic latitude.
-    const bodyFixedPoint = { xKm: ecefX, yKm: ecefY, zKm: ecefZ };
-    const terrainPosition = parentBm.terrainBodyFixedToGeodetic(bodyFixedPoint);
-
-    let aboveTerrain: number | null = null;
-    if (parentBm.hasTerrain && rr > 1e-10 && terrainPosition?.heightKm != null) {
-      // Keyed by the selected body: two bodies over the same parent never
-      // share a held or in-flight reading.
-      aboveTerrain = parentTerrain.altitude(parentBm, { ...terrainPosition, heightKm: terrainPosition.heightKm }, undefined, bm);
-    }
-    return { aboveTerrain, parentBmName };
-  });
-
   let selectedStateAvailability = $derived.by(() => {
     void vs.missionStateRevision;
     void vs.kernelRevision;
@@ -307,11 +268,41 @@
     void vs.kernelRevision;
     const et = vs.et, name = vs.selectedBodyName, u = getUniverse(), r = getRenderer();
     if (!name || !u || !r) return null;
-    const parentName = u.getBody(name)?.activeParentAt(et);
     return inspectorMotionFacts(u, name, et, {
       positionAvailable: !!selectedStateAvailability?.position.available,
-      parentTerrainDatum: parentName ? r.getBodyMesh(parentName)?.terrainDatum ?? undefined : undefined,
+      referenceSurface: (reference) => {
+        const mesh = r.getBodyMesh(reference);
+        return mesh ? { datum: mesh.terrainDatum ?? undefined, frame: mesh.bodyFixedFrame } : undefined;
+      },
     });
+  });
+
+  // Clearance to the reference body's physical surface, from the same
+  // body-fixed position as every other readout: tiled terrain through the
+  // shared bounded readout, a shape model through its own resident or
+  // streamed queries. Re-read when an asynchronous shape query lands.
+  let shapeSettled = $state(0);
+  const shapeClearance = new ShapeClearance(() => shapeSettled++);
+  $effect(() => () => shapeClearance.dispose());
+  const clearance = $derived.by((): ClearanceReading => {
+    void vs.frameTick;
+    void shapeSettled;
+    const f = motionFacts, r = getRenderer();
+    const ref = f?.reference?.name;
+    const mesh = ref ? r?.getBodyMesh(ref) : undefined;
+    if (!f?.bodyFixed || !mesh) return { surface: 'none', valueKm: null, status: 'unavailable' };
+    if (mesh.body.geometryType === 'Dsk') return shapeClearance.read(mesh, f.bodyFixed.position, f.name);
+    // Keyed by the selected body: two bodies over the same parent never share a reading.
+    if (mesh.hasTerrain) return terrainClearance(parentTerrain, mesh, f.bodyFixed.position, f.name);
+    return { surface: 'none', valueKm: null, status: 'unavailable' };
+  });
+
+  // Operational state is a function of time, activities and motion only:
+  // a camera move or terrain refinement at a fixed time cannot change it.
+  const operational = $derived.by(() => {
+    const f = motionFacts;
+    if (!f?.surfaceAsset) return null;
+    return surfaceState(f.activities, vs.et, f.windowSamples ? windowMotion(f.windowSamples) : 'unknown', f.surfaceAsset);
   });
 
   // The context last shown for this object: the latch that stops layout flips.
@@ -319,40 +310,42 @@
   const inspector = $derived.by(() => {
     const f = motionFacts;
     if (!f) return null;
-    const terrainParent = bodyAltitudes.parentBmName ? getRenderer()?.getBodyMesh(bodyAltitudes.parentBmName) : undefined;
-    const terrain = {
-      clearanceKm: bodyAltitudes.aboveTerrain,
-      status: !terrainParent?.hasTerrain ? 'no-terrain' as const : bodyAltitudes.aboveTerrain != null ? 'sampled' as const : 'loading' as const,
-    };
     const model = buildInspector({
       ...f,
-      terrain,
-      surfaceState: f.windowSamples ? surfaceMotionState(f.windowSamples, terrain.clearanceKm) : undefined,
+      clearance,
+      surfaceState: operational?.state,
+      stateEvidence: operational?.evidence,
       speAngleDeg: speAngle,
       camera: { rangeKm: distance, height: altitude ? { valueKm: altitude.value, sampled: altitude.sampled } : null },
+      utc: (et) => `${etToUtcString(et)} UTC`,
     }, shownContext?.name === f.name ? shownContext.context : undefined);
     shownContext = { name: f.name, context: model.context };
     return model;
   });
 
-  // The stock orbital-elements section moves into the advanced trajectory details.
-  const orbitalElements = $derived(pluginSections.find(section => section.id === 'orbital-elements'));
+  // The stock orbital-elements rows are replaced by the inspector's own, which
+  // name their centre, frame and epoch.
   const otherPluginSections = $derived(pluginSections.filter(section => section.id !== 'orbital-elements'));
 
-  // Where the selected object's state comes from, per channel (#349, #43).
-  function sourceText(a: StateAvailability | undefined, missing: string): string {
-    if (!a) return missing;
-    if (!a.available) return a.message ?? 'Unavailable';
+  /**
+   * Where the selected object's state comes from, per channel (#349, #43):
+   * classification and authority apart from availability, the product and
+   * its version when the source states them, and an explicit unknown.
+   */
+  function sourceRows(a: StateAvailability | undefined, missing: string): { value: string; detail: string | null } {
+    if (!a) return { value: missing, detail: null };
     const kind = a.classification === 'planned' ? 'Predicted' : a.classification === 'synthetic' ? 'Simulated'
       : a.classification ? a.classification[0].toUpperCase() + a.classification.slice(1) : 'Not stated by the source';
-    return [kind, a.authority === 'exploratory' ? 'exploratory' : null, a.sourceId ?? a.provenance?.source ?? null].filter(Boolean).join(' · ');
+    const product = a.provenance?.source ?? a.sourceId ?? null;
+    const detail = [a.provenance?.version ? `version ${a.provenance.version}` : null, a.authority === 'exploratory' ? 'exploratory data' : a.authority === 'host' ? 'supplied by the host' : null]
+      .filter(Boolean).join(' · ') || null;
+    return { value: a.available ? [kind, product].filter(Boolean).join(' · ') : 'Unavailable now', detail };
   }
-  const terrainSource = $derived.by(() => {
-    void vs.frameTick;
-    const parent = bodyAltitudes.parentBmName ? getRenderer()?.getBodyMesh(bodyAltitudes.parentBmName) : undefined;
-    if (!parent?.hasTerrain) return null;
-    return [parent.terrainSourceId, parent.terrainSourceRevision].filter(Boolean).join(' · ') || 'Loaded terrain (unversioned)';
-  });
+  /** A product id for people: the file or product name, the full id on demand. */
+  function shortId(id: string): string {
+    const name = id.split(/[?#]/)[0]!.split('/').pop()!;
+    return name.length > 28 ? `${name.slice(0, 12)}…${name.slice(-10)}` : name;
+  }
 
   function flyTo() {
     if (vs.selectedBodyName) flyToBody(vs.selectedBodyName);
@@ -379,7 +372,7 @@
       <span class="ui-label" title={r.help}>{r.label}</span>
       <span class="readout-value">
         <span class="ui-readout" data-readout-value>{r.value ?? '—'}</span>
-        {#if r.qualifier && (r.value == null || r.id === 'spe')}<span class="readout-qualifier">{r.qualifier}</span>{/if}
+        {#if r.qualifier}<span class="readout-qualifier">{r.qualifier}</span>{/if}
       </span>
     </div>
   {/each}
@@ -424,7 +417,7 @@
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="ui-helper mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
-    {#if attitudeUnavailable}
+    {#if attitudeUnavailable && !(stateStatus?.attitude && !stateStatus.attitude.available)}
       <div class="ui-data-row"><span class="ui-label">Attitude</span><span class="ui-readout">{attitudeUnavailable}</span></div>
     {/if}
     <!-- State availability (#43): visible whenever a channel can go missing, so the panel says why a model or marker is absent. -->
@@ -514,41 +507,40 @@
         {@render readoutRows(model.view)}
       </section>
 
-      {#if model.trajectory.length || orbitalElements || arcDescription}
-        <details class="inspector-details" data-inspector-details="trajectory">
-          <summary class="ui-section-label">Trajectory &amp; orbital data</summary>
+      {#if model.elements.length}
+        <CollapsibleSection data-inspector-details="elements">
+          {#snippet summary()}Orbital elements{/snippet}
           <div class="inspector-details-body">
-            {@render readoutRows(model.trajectory)}
-            {#if orbitalElements?.rows}
-              {#if model.elementsNote}<p class="ui-helper">{model.elementsNote}</p>{/if}
-              {#each orbitalElements.rows as row (row.label)}
-                <div class="ui-data-row">
-                  <span class="ui-label">{row.label}</span>
-                  <span class="ui-readout">{row.value}{#if row.unit}<span class="text-text-muted">{row.unit}</span>{/if}</span>
-                </div>
-              {/each}
-            {/if}
-            {#if arcDescription}
-              <div class="ui-data-row"><span class="ui-label">Trajectory source</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{arcDescription}</span></div>
-            {/if}
+            {#if model.elementsNote}<p class="ui-helper">{model.elementsNote}</p>{/if}
+            {@render readoutRows(model.elements)}
           </div>
-        </details>
+        </CollapsibleSection>
       {/if}
 
-      <details class="inspector-details" data-inspector-details="source">
-        <summary class="ui-section-label">Reference, source &amp; quality</summary>
+      {@const position = sourceRows(selectedStateAvailability?.position, 'Unknown')}
+      {@const pointing = sourceRows(selectedStateAvailability?.attitude, 'No attitude model')}
+      <CollapsibleSection data-inspector-details="source">
+        {#snippet summary()}Reference, source &amp; quality{/snippet}
         <div class="inspector-details-body">
-          <div class="ui-data-row" data-source="position"><span class="ui-label">Position source</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{sourceText(selectedStateAvailability?.position, 'Unknown')}</span></div>
-          <div class="ui-data-row" data-source="attitude"><span class="ui-label">Attitude source</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{sourceText(selectedStateAvailability?.attitude, 'No attitude model')}</span></div>
+          <div class="ui-data-row" data-source="position"><span class="ui-label">Position source</span>
+            <span class="readout-value"><span class="ui-readout">{position.value}</span>{#if position.detail}<span class="readout-qualifier">{position.detail}</span>{/if}</span></div>
+          <div class="ui-data-row" data-source="attitude"><span class="ui-label">Attitude source</span>
+            <span class="readout-value"><span class="ui-readout">{pointing.value}</span>{#if pointing.detail}<span class="readout-qualifier">{pointing.detail}</span>{/if}</span></div>
+          {#if arcDescription}<p class="ui-helper" data-source="trajectory">{arcDescription}</p>{/if}
           {#if motionFacts?.frame}
             <div class="ui-data-row"><span class="ui-label">Trajectory frame</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{motionFacts.frame}</span></div>
           {/if}
-          {#if terrainSource}
-            <div class="ui-data-row"><span class="ui-label">Terrain for clearance</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{terrainSource}</span></div>
+          {#if motionFacts?.reference && motionFacts.parentName}
+            <p class="ui-helper">Measured from {motionFacts.reference.name}, whose gravity dominates here; the trajectory itself is stated about {motionFacts.parentName}.</p>
+          {/if}
+          {#if clearance.sourceId}
+            <div class="ui-data-row" data-source="surface"><span class="ui-label">{clearance.surface === 'shape' ? 'Shape model' : 'Terrain'} for clearance</span>
+              <span class="readout-value"><span class="ui-readout" title={[clearance.sourceId, clearance.sourceVersion].filter(Boolean).join(' · ')}>{shortId(clearance.sourceId)}</span>
+                {#if clearance.uncertaintyKm != null}<span class="readout-qualifier">within ±{formatKm(clearance.uncertaintyKm)}</span>{/if}</span></div>
           {/if}
           {#if surfaceProvenance}
-            <div class="ui-data-row"><span class="ui-label">Supplied positions</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · Synthetic demo' : ''}</span></div>
-            {#each surfaceProvenance.messages as message (message)}
+            <div class="ui-data-row"><span class="ui-label">Supplied positions</span><span class="ui-readout text-right [overflow-wrap:anywhere]">{surfaceProvenance.provenance.frame} · km{surfaceProvenance.provenance.purpose === 'synthetic-demo' ? ' · synthetic demo' : ''}</span></div>
+            {#each surfaceProvenance.messages.filter(m => m !== terrainFrameStatus?.reason) as message (message)}
               <p class="ui-helper">{message}</p>
             {/each}
           {/if}
@@ -556,7 +548,7 @@
             <p class="ui-helper">{description}</p>
           {/if}
         </div>
-      </details>
+      </CollapsibleSection>
     {/if}
 
     {#key vs.selectedBodyName}
@@ -659,29 +651,6 @@
   }
   .inspector-section h3 { margin: 0 0 var(--space-ui-1); }
   .inspector-view .ui-readout { color: var(--color-text-secondary); }
-  .inspector-details {
-    border-top: 1px solid var(--color-border);
-    padding-block: var(--space-ui-2);
-  }
-  .inspector-details > summary {
-    display: flex;
-    align-items: center;
-    gap: var(--space-ui-1);
-    min-height: 1.5rem;
-    list-style: none;
-    cursor: pointer;
-  }
-  .inspector-details > summary::-webkit-details-marker { display: none; }
-  .inspector-details > summary::before {
-    content: '▸';
-    transition: transform 120ms ease;
-  }
-  .inspector-details[open] > summary::before { transform: rotate(90deg); }
-  .inspector-details > summary:hover { color: var(--color-text-primary); }
-  .inspector-details > summary:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 1px var(--color-primary-accent);
-  }
   .inspector-details-body {
     display: flex;
     flex-direction: column;

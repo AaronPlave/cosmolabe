@@ -1,69 +1,100 @@
 import { describe, expect, it } from 'vitest';
-import { geodeticToBodyFixed } from '@cosmolabe/core';
+import { Body, FixedPointTrajectory, Universe, geodeticToBodyFixed, type MissionActivity } from '@cosmolabe/core';
 import {
-  buildInspector, classifyContext, referenceDatum, surfaceKinematics, surfaceMotionState, formatHeading,
-  type InspectorFacts, type Readout,
+  buildInspector, classifyContext, formatHeading, formatKmPrecise, formatSpeedReadout, inspectorSubtitle, referenceBodyFor,
+  referenceDatum, surfaceKinematics, surfaceState, windowMotion,
+  type Conic, type InspectorFacts, type Readout,
 } from './body-inspector';
 
-const MOON = { name: 'Moon', classification: 'moon', meanRadiusKm: 1737.4 };
+const MOON = { name: 'Moon', classification: 'moon', meanRadiusKm: 1737.4, equatorialRadiusKm: 1737.4, datumLabel: '1,737.4 km reference sphere' };
 const sphere = referenceDatum(undefined, [1737.4, 1737.4, 1737.4])!;
+const conic = (over: Partial<Conic> = {}): Conic => ({ a: 869.2, ecc: 0.9985, inc: 90, periapsisKm: 1.3, apoapsisKm: 1737, periodS: 2298, frame: 'J2000', et: 0, ...over });
 
 function facts(over: Partial<InspectorFacts> = {}): InspectorFacts {
   return {
-    name: 'Polaris-B', classification: 'spacecraft', parent: MOON, surfaceRelative: true, positionAvailable: true,
-    surface: { latDeg: -89.4, lonDeg: 30, heightKm: -0.3, datumLabel: 'reference sphere', groundSpeedKmS: 0.0123, verticalSpeedKmS: -0.0011, headingDeg: 135 },
+    name: 'Polaris-B', classification: 'spacecraft', reference: MOON, surfaceAsset: 'flyer', positionAvailable: true,
+    surface: { latDeg: -89.4, lonDeg: 30, heightKm: -0.3, datumLabel: '1,737.4 km reference sphere', groundSpeedKmS: 0.0123, verticalSpeedKmS: -0.0011, headingDeg: 135, velocitySource: 'state' },
     surfaceState: 'flight',
-    terrain: { clearanceKm: 0.2345, status: 'sampled' },
-    relative: { rangeKm: 1737.1, speedKmS: 0.0668 },
-    conic: { ecc: 0.9985, periapsisKm: 1.3 },
+    clearance: { surface: 'terrain', valueKm: 0.2345, status: 'current' },
+    relative: { rangeKm: 1737.1, speedKmS: 0.0668, velocitySource: 'state' },
+    conic: conic(),
     camera: { rangeKm: 17.7, height: { valueKm: 3.2, sampled: true } },
+    utc: () => '2028-12-15 10:04:00 UTC',
     ...over,
   };
 }
 const ids = (rows: readonly Readout[]) => rows.map(r => r.id);
 const value = (rows: readonly Readout[], id: string) => rows.find(r => r.id === id)?.value;
+const activity = (over: Partial<MissionActivity>): MissionActivity => ({
+  version: 1, id: over.name ?? 'a', name: 'Hop', kind: 'hop', vehicle: 'Polaris-A', body: 'Moon', temporality: 'interval', start: 100, end: 200,
+  provenance: { source: 'test', version: '1', authority: 'authored', limitations: '', timing: 'exact' }, ...over,
+});
+const bounded = (a: MissionActivity): MissionActivity => ({ ...a, provenance: { ...a.provenance, timing: 'bounded' } });
 
 describe('classifyContext', () => {
   it('reads catalog semantics before motion', () => {
     expect(classifyContext(facts())).toBe('surface');
-    expect(classifyContext(facts({ classification: 'moon', surfaceRelative: false }))).toBe('natural');
-    expect(classifyContext(facts({ surfaceRelative: false, parent: { name: 'Sun', classification: 'star' } }))).toBe('deep-space');
-    expect(classifyContext(facts({ surfaceRelative: false, conic: { ecc: 0.01, periapsisKm: 1850 } }))).toBe('orbit');
-    expect(classifyContext(facts({ surfaceRelative: false, conic: { ecc: 1.4, periapsisKm: 1850 } }))).toBe('flyby');
-    // A bound conic through the surface (a descent) is not an orbit.
-    expect(classifyContext(facts({ surfaceRelative: false }))).toBe('general');
+    expect(classifyContext(facts({ classification: 'moon', surfaceAsset: null }))).toBe('natural');
+    expect(classifyContext(facts({ surfaceAsset: null, reference: { name: 'Sun', classification: 'star' } }))).toBe('deep-space');
+    expect(classifyContext(facts({ surfaceAsset: null, conic: conic({ ecc: 0.01, periapsisKm: 1850 }) }))).toBe('orbit');
+    expect(classifyContext(facts({ surfaceAsset: null, conic: conic({ ecc: 1.4, periapsisKm: 1850 }) }))).toBe('flyby');
+    // A conic through the surface (a descent, TAG, an impact) is neither orbit nor flyby.
+    expect(classifyContext(facts({ surfaceAsset: null }))).toBe('general');
+    expect(classifyContext(facts({ surfaceAsset: null, conic: conic({ ecc: 1.2, periapsisKm: 10 }) }))).toBe('general');
   });
 
   it('keeps the last context inside the hysteresis bands and while state is missing', () => {
-    const near = (ecc: number) => facts({ surfaceRelative: false, conic: { ecc, periapsisKm: 5000 } });
+    const near = (ecc: number) => facts({ surfaceAsset: null, conic: conic({ ecc, periapsisKm: 5000 }) });
     expect(classifyContext(near(1.004), 'orbit')).toBe('orbit');
     expect(classifyContext(near(0.996), 'flyby')).toBe('flyby');
     expect(classifyContext(near(1.02), 'orbit')).toBe('flyby');
-    const grazing = facts({ surfaceRelative: false, conic: { ecc: 0.1, periapsisKm: 1737.4 * 0.995 } });
+    const grazing = facts({ surfaceAsset: null, conic: conic({ ecc: 0.1, periapsisKm: 1737.4 * 0.995 }) });
     expect(classifyContext(grazing, 'orbit')).toBe('orbit');
     expect(classifyContext(grazing)).toBe('general');
-    expect(classifyContext(facts({ surfaceRelative: false, positionAvailable: false, conic: null }), 'orbit')).toBe('orbit');
+    expect(classifyContext(facts({ surfaceAsset: null, positionAvailable: false, conic: null }), 'orbit')).toBe('orbit');
   });
 });
 
-describe('surfaceMotionState', () => {
+describe('windowMotion and surfaceState', () => {
   const at = (x: number) => ({ xKm: 1737.4 + x, yKm: 0, zKm: 0 });
-  it('reads motion across the window, then clearance once still', () => {
-    expect(surfaceMotionState([at(0), at(0.002), at(0.004)], 0.2)).toBe('flight');
-    expect(surfaceMotionState([at(0), at(0), at(0.0001)], 0.0002)).toBe('landed');
-    expect(surfaceMotionState([at(0), at(0), at(0)], 0.005)).toBe('hovering');
-    expect(surfaceMotionState([at(0), at(0), at(0)], null)).toBe('stationary');
-    expect(surfaceMotionState([at(0), null, at(0)], 0)).toBe('unknown');
+  it('sees motion across the window, including a slow rover, independent of terrain', () => {
+    expect(windowMotion([at(0), at(0.002), at(0.004)])).toBe('moving');
+    // Curiosity drives at a few centimetres per second: 20 cm over ten seconds is motion.
+    expect(windowMotion([at(0), at(0.0001), at(0.0002)])).toBe('moving');
+    expect(windowMotion([at(0), at(0), at(0)])).toBe('still');
+    expect(windowMotion([at(0), null, at(0)])).toBe('unknown');
+  });
+
+  it('asserts flight, driving and landed only from activities', () => {
+    const hop = activity({ name: 'Rim hop' });
+    const landing = activity({ name: 'Touchdown', kind: 'landing', temporality: 'instant', start: 200, end: 200 });
+    expect(surfaceState([hop, landing], 150, 'still', 'flyer')).toEqual({ state: 'flight', evidence: 'Rim hop' });
+    // Parked after the landing, whatever the terrain or camera says.
+    expect(surfaceState([hop, landing], 5000, 'still', 'flyer')).toEqual({ state: 'landed', evidence: 'Touchdown' });
+    // The end of a timed flight with the vehicle still is a landing too.
+    expect(surfaceState([hop], 5000, 'still', 'flyer')).toEqual({ state: 'landed', evidence: 'Rim hop' });
+    // A later flight that has started means it is no longer parked from the earlier one.
+    expect(surfaceState([hop, landing, activity({ name: 'Second hop', start: 6000, end: 7000 })], 6500, 'still', 'flyer').state).toBe('flight');
+    // No evidence: stationary, never a guessed landed or hovering.
+    expect(surfaceState([], 5000, 'still', 'flyer')).toEqual({ state: 'stationary' });
+    expect(surfaceState([], 5000, 'unknown', 'flyer')).toEqual({ state: 'unknown' });
+  });
+
+  it('lets bounded activity windows name the kind of motion, not assert it', () => {
+    const drive = bounded(activity({ name: 'Sol 536 drive', kind: 'drive', vehicle: 'Curiosity', start: 0, end: 1000 }));
+    expect(surfaceState([drive], 500, 'moving', 'ground')).toEqual({ state: 'driving', evidence: 'Sol 536 drive' });
+    expect(surfaceState([drive], 500, 'still', 'ground')).toEqual({ state: 'stationary' });
+    expect(surfaceState([], 500, 'moving', 'ground').state).toBe('driving');
+    expect(surfaceState([], 500, 'moving', 'unknown').state).toBe('moving');
   });
 });
 
 describe('referenceDatum', () => {
   it('prefers a supported terrain datum and never invents one for a triaxial body', () => {
-    expect(referenceDatum(sphere.datum, undefined)?.label).toBe('reference sphere');
-    expect(referenceDatum(undefined, [3396.2, 3396.2, 3376.2])?.label).toBe('reference ellipsoid');
+    expect(referenceDatum(sphere.datum, undefined)?.label).toBe('1,737.4 km reference sphere');
+    expect(referenceDatum(undefined, [3396.2, 3396.2, 3376.2])).toMatchObject({ label: 'reference ellipsoid', equatorialRadiusKm: 3396.2 });
     const triaxial = referenceDatum(undefined, [10, 8, 6])!;
-    expect(triaxial.label).toBe('mean-radius sphere');
-    expect(triaxial.datum.referenceShape).toEqual({ kind: 'sphere', radiusKm: 8 });
+    expect(triaxial).toMatchObject({ label: '8.0 km mean-radius sphere', equatorialRadiusKm: null });
     expect(referenceDatum(undefined, undefined)).toBeNull();
     // An areoid datum is not reinterpreted as a geodetic one.
     expect(referenceDatum({ ...sphere.datum, verticalDatum: 'areoid' }, [3396.2, 3396.2, 3376.2])?.label).toBe('reference ellipsoid');
@@ -84,103 +115,175 @@ describe('surfaceKinematics', () => {
     expect(k.heightKm).toBeCloseTo(0.01, 6);
     expect(Math.min(k.headingDeg!, 360 - k.headingDeg!)).toBeCloseTo(0, 2);
     expect(k.verticalSpeedKmS!).toBeCloseTo(0.001, 5);
-    expect(k.groundSpeedKmS!).toBeCloseTo(3389.5 * 0.0001 * Math.PI / 180, 4);
     const east = point(18.4, 77.4001, 0.01);
     expect(surfaceKinematics(p0, [0, 1, 2].map(i => east[i] - p0[i]), mars)!.headingDeg!).toBeCloseTo(90, 2);
   });
 
-  it('gives no heading when not moving, and no motion without a velocity', () => {
-    const p0 = point(-30, 10, 0);
-    expect(surfaceKinematics(p0, [0, 0, 0], mars)!.headingDeg).toBeNull();
+  it('gives no heading without horizontal motion, and no motion without a velocity', () => {
+    const p0 = point(-30, 10, 0), up = point(-30, 10, 0.0014);
+    const climbing = surfaceKinematics(p0, [0, 1, 2].map(i => up[i] - p0[i]), mars)!;
+    expect(climbing.headingDeg).toBeNull();
+    expect(climbing.verticalSpeedKmS!).toBeCloseTo(0.0014, 6);
     const still = surfaceKinematics(p0, null, mars)!;
-    expect([still.groundSpeedKmS, still.verticalSpeedKmS, still.headingDeg]).toEqual([null, null, null]);
+    expect([still.groundSpeedKmS, still.verticalSpeedKmS, still.headingDeg, still.velocitySource]).toEqual([null, null, null, null]);
+  });
+});
+
+describe('inspectorSubtitle', () => {
+  it('says the relationship in a natural phrase', () => {
+    const s = (context: Parameters<typeof inspectorSubtitle>[0], over: Partial<InspectorFacts> = {}) => inspectorSubtitle(context, facts(over));
+    expect(s('natural', { classification: 'planet', reference: { name: 'Sun' } })).toBe('Planet');
+    expect(s('natural', { classification: 'moon', reference: { name: 'Saturn' } })).toBe('Moon of Saturn');
+    expect(s('orbit', { reference: MOON })).toBe('Spacecraft in lunar orbit');
+    expect(s('orbit', { reference: { name: 'Mars' } })).toBe('Spacecraft in Mars orbit');
+    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'flight' })).toBe('Flying over Mars');
+    expect(s('surface', { surfaceState: 'landed' })).toBe('Landed on the Moon');
+    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'driving' })).toBe('Driving on Mars');
+    // Unknown operational state never claims the surface.
+    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'unknown' })).toBe('Spacecraft near Mars');
+    expect(s('surface', { reference: { name: 'Mars' }, surfaceState: 'stationary' })).toBe('Stationary near Mars');
+    expect(s('general', { reference: { name: 'Bennu' } })).toBe('Spacecraft near Bennu');
+    expect(s('deep-space')).toBe('Spacecraft in solar orbit');
   });
 });
 
 describe('buildInspector', () => {
-  it('leads a low surface flight with terrain clearance and ground speed, keeping orbit data advanced', () => {
+  it('leads a low surface flight with terrain clearance and ground speed, elements advanced and without a period', () => {
     const m = buildInspector(facts());
-    expect(m.subtitle).toBe('Spacecraft · Moon · Surface flight');
+    expect(m.subtitle).toBe('Flying over the Moon');
     expect(ids(m.primary)).toEqual(['clearance', 'ground-speed']);
     // The Finder's formatter: 234.5 m, not 234 m.
     expect(value(m.primary, 'clearance')).toBe('234.5 m');
-    expect(value(m.primary, 'ground-speed')).toBe('12.3 m/s');
     expect(ids(m.motion)).toEqual(['lat-lon', 'height', 'vertical-speed', 'heading']);
+    expect(m.motion.find(r => r.id === 'height')?.qualifier).toBe('above 1,737.4 km reference sphere');
     expect(value(m.motion, 'vertical-speed')).toBe('−1.1 m/s');
     expect(value(m.motion, 'heading')).toBe('135° SE');
-    // Centre distance and inertial speed are not lead facts for a surface flight.
-    expect(ids(m.trajectory)).toEqual(['center-distance', 'relative-speed']);
-    expect(m.trajectory[1].label).toBe('Inertial speed relative to Moon');
-    expect(m.elementsNote).toMatch(/do not describe a surface flight/);
-    expect(ids(m.view)).toEqual(['camera-distance', 'camera-height']);
+    expect(ids(m.elements)).toEqual(['center-distance', 'relative-speed', 'semi-major-axis', 'eccentricity', 'inclination', 'periapsis-radius']);
+    expect(m.elementsNote).toMatch(/^Osculating at 2028-12-15 10:04:00 UTC, about Moon's center, in J2000\. .*no period/);
   });
 
-  it('shows an honest unavailable clearance rather than a reference-sphere value', () => {
-    const none = buildInspector(facts({ terrain: { clearanceKm: null, status: 'no-terrain' } }));
-    expect(none.primary[0]).toMatchObject({ id: 'clearance', value: null, status: 'unavailable', qualifier: 'No terrain loaded here' });
-    expect(buildInspector(facts({ terrain: { clearanceKm: null, status: 'loading' } })).primary[0].status).toBe('pending');
-    // Ground speed is unknown, not relabelled inertial speed.
-    const noVelocity = buildInspector(facts({ surface: { ...facts().surface!, groundSpeedKmS: null, verticalSpeedKmS: null, headingDeg: null } }));
-    expect(value(noVelocity.primary, 'ground-speed')).toBeNull();
+  it('shows clearance quality honestly: held, pending, uncovered, none', () => {
+    const clearance = (c: InspectorFacts['clearance']) => buildInspector(facts({ clearance: c })).primary[0];
+    expect(clearance({ surface: 'terrain', valueKm: 0.2, status: 'held' })).toMatchObject({ status: 'approximate', qualifier: 'Last nearby reading' });
+    expect(clearance({ surface: 'terrain', valueKm: null, status: 'pending' })).toMatchObject({ status: 'pending', value: null });
+    expect(clearance({ surface: 'terrain', valueKm: null, status: 'uncovered' })).toMatchObject({ value: null, qualifier: 'No surface data here' });
+    expect(clearance({ surface: 'none', valueKm: null, status: 'unavailable' })).toMatchObject({ value: null, qualifier: 'No surface model loaded' });
+    expect(clearance({ surface: 'shape', valueKm: 0.0042, status: 'current', uncertaintyKm: 0.0016 })).toMatchObject({ label: 'Shape clearance', value: '4.2 m', qualifier: '±1.6 m' });
   });
 
-  it('leads a landed asset with its location and elevation', () => {
-    const m = buildInspector(facts({ surfaceState: 'landed', surface: { ...facts().surface!, groundSpeedKmS: 0, headingDeg: null } }));
-    expect(m.subtitle).toBe('Spacecraft · Moon · Landed');
+  it('leads a landed asset with its location and elevation, and reads stopped speeds as 0 m/s', () => {
+    const m = buildInspector(facts({ surfaceState: 'landed', surface: { ...facts().surface!, groundSpeedKmS: 0, verticalSpeedKmS: 0, headingDeg: null } }));
+    expect(m.subtitle).toBe('Landed on the Moon');
     expect(ids(m.primary)).toEqual(['lat-lon', 'height']);
-    expect(m.primary[1]).toMatchObject({ label: 'Elevation', qualifier: 'above reference sphere' });
-    expect(value(m.primary, 'lat-lon')).toBe('89.400° S, 30.000° E');
+    expect(m.primary[1]).toMatchObject({ label: 'Elevation', qualifier: 'above 1,737.4 km reference sphere' });
+    expect(value(m.motion, 'ground-speed')).toBe('0 m/s');
   });
 
-  it('leads an orbiter with altitude and orbital speed', () => {
-    const m = buildInspector(facts({ name: 'LRO', surfaceRelative: false, conic: { ecc: 0.01, periapsisKm: 1780 }, relative: { rangeKm: 1787.4, speedKmS: 1.63 },
-      surface: { ...facts().surface!, heightKm: 50 }, speAngleDeg: 42 }));
+  it('leads a driving rover with ground speed and location, with no terrain clearance', () => {
+    const m = buildInspector(facts({ name: 'Curiosity', reference: { name: 'Mars', meanRadiusKm: 3389.5 }, surfaceAsset: 'ground', surfaceState: 'driving',
+      surface: { ...facts().surface!, groundSpeedKmS: 4e-5, verticalSpeedKmS: 0 } }));
+    expect(m.subtitle).toBe('Driving on Mars');
+    expect(ids(m.primary)).toEqual(['ground-speed', 'lat-lon']);
+    expect(value(m.primary, 'ground-speed')).toBe('40.0 mm/s');
+    expect([...m.primary, ...m.motion].some(r => r.id === 'clearance')).toBe(false);
+  });
+
+  it('leads an orbiter with altitude and orbital speed, with apsis altitudes above a named figure', () => {
+    // LRO: 85.3 km up, e = 0.0045 about a 1,737.4 km sphere.
+    const m = buildInspector(facts({ name: 'LRO', surfaceAsset: null, surfaceState: undefined, relative: { rangeKm: 1822.7, speedKmS: 1.63, velocitySource: 'state' },
+      conic: conic({ a: 1823.1, ecc: 0.0045, periapsisKm: 1814.9, apoapsisKm: 1831.3, periodS: 7060 }),
+      surface: { ...facts().surface!, heightKm: 85.3 }, speAngleDeg: 42, clearance: { surface: 'none', valueKm: null, status: 'unavailable' } }));
     expect(m.context).toBe('orbit');
-    expect(m.subtitle).toBe('Spacecraft · Moon · Orbiting');
-    expect(m.primary.map(r => [r.label, r.value])).toEqual([['Altitude', '50.0 km'], ['Orbital speed', '1.63 km/s']]);
-    expect(ids(m.motion)).toEqual(['center-distance', 'lat-lon', 'spe']);
-    expect(m.trajectory).toEqual([]);
-    expect(m.elementsNote).toMatch(/^Osculating/);
+    expect(m.subtitle).toBe('Spacecraft in lunar orbit');
+    expect(m.primary.map(r => [r.label, r.value])).toEqual([['Altitude', '85.3 km'], ['Orbital speed', '1.63 km/s']]);
+    expect(m.motion.map(r => [r.id, r.value])).toEqual([
+      ['periapsis-altitude', '77.5 km'], ['apoapsis-altitude', '93.9 km'], ['lat-lon', '89.400° S, 30.000° E'], ['spe', '42.0°']]);
+    expect(m.motion[0].qualifier).toBe('above 1,737.4 km sphere');
+    // Elements keep enough digits to show the apsidal range, and are radii from the centre.
+    expect(m.elements.map(r => [r.id, r.value])).toEqual([
+      ['center-distance', '1,822.7 km'], ['semi-major-axis', '1,823.1 km'], ['eccentricity', '0.00450'], ['inclination', '90.00°'],
+      ['periapsis-radius', '1,814.9 km'], ['apoapsis-radius', '1,831.3 km'], ['period', '1.96 h']]);
+  });
+
+  it('prioritises shape clearance near a small body without a clear orbit (TAG)', () => {
+    const m = buildInspector(facts({ name: 'OSIRIS-REx', surfaceAsset: null, surfaceState: undefined, reference: { name: 'Bennu', classification: 'asteroid', meanRadiusKm: 0.245, equatorialRadiusKm: null },
+      conic: conic({ ecc: 0.5, periapsisKm: 0.01 }), clearance: { surface: 'shape', valueKm: 0.0021, status: 'current' },
+      relative: { rangeKm: 0.2236, speedKmS: 1e-4, velocitySource: 'state' } }));
+    expect(m.subtitle).toBe('Spacecraft near Bennu');
+    expect(ids(m.primary)).toEqual(['clearance', 'relative-speed']);
+    expect(value(m.primary, 'clearance')).toBe('2.1 m');
+    // A triaxial body gets no apsis altitude: there is no single reference radius.
+    expect(ids(m.motion)).not.toContain('periapsis-altitude');
   });
 
   it('leads a cruising spacecraft with heliocentric distance and speed', () => {
-    const m = buildInspector(facts({ name: 'Psyche', surfaceRelative: false, parent: { name: 'Sun', classification: 'star' },
+    const m = buildInspector(facts({ name: 'Psyche', surfaceAsset: null, reference: { name: 'Sun', classification: 'star' },
       heliocentric: { rangeKm: 3.1e8, speedKmS: 21.4 }, earthRangeKm: 2.5e8, speAngleDeg: 3, surface: null }));
     expect(m.context).toBe('deep-space');
     expect(ids(m.primary)).toEqual(['heliocentric-distance', 'heliocentric-speed']);
     expect(value(m.primary, 'heliocentric-distance')).toBe('2.072 AU');
     expect(ids(m.motion)).toEqual(['earth-distance', 'spe']);
-    expect(m.motion[1].qualifier).toBe('Near solar conjunction');
   });
 
   it('describes a natural body with physical and orbital facts, without spacecraft labels', () => {
-    const m = buildInspector(facts({ name: 'Moon', classification: 'moon', surfaceRelative: false, parent: { name: 'Earth', classification: 'planet', meanRadiusKm: 6371 },
-      radiiKm: [1737.4, 1737.4, 1737.4], relative: { rangeKm: 384400, speedKmS: 1.02 }, heliocentric: { rangeKm: 1.5e8, speedKmS: 30 }, speAngleDeg: 80 }));
-    expect(m.subtitle).toBe('Moon · Earth');
+    const m = buildInspector(facts({ name: 'Moon', classification: 'moon', surfaceAsset: null, reference: { name: 'Earth', classification: 'planet', meanRadiusKm: 6371 },
+      radiiKm: [1737.4, 1737.4, 1737.4], relative: { rangeKm: 384400, speedKmS: 1.02, velocitySource: 'state' }, heliocentric: { rangeKm: 1.5e8, speedKmS: 30 }, speAngleDeg: 80 }));
+    expect(m.subtitle).toBe('Moon of Earth');
     expect(ids(m.primary)).toEqual(['mean-radius', 'center-distance']);
     expect(ids(m.motion)).toEqual(['relative-speed', 'heliocentric-distance']);
-    expect([...m.primary, ...m.motion, ...m.trajectory].some(r => r.id === 'spe' || r.id === 'clearance')).toBe(false);
+    expect([...m.primary, ...m.motion, ...m.elements].some(r => r.id === 'spe' || r.id === 'clearance')).toBe(false);
+  });
+
+  it('keeps position readouts when only velocity is missing', () => {
+    const m = buildInspector(facts({ surfaceAsset: null, surfaceState: undefined, conic: null, relative: { rangeKm: 7000, speedKmS: null, velocitySource: null },
+      reference: { name: 'Earth', meanRadiusKm: 6371, equatorialRadiusKm: 6378 } }), 'orbit');
+    expect(value(m.primary, 'height')).toBe('-300.0 m');
+    expect(m.primary[1]).toMatchObject({ id: 'relative-speed', value: null, qualifier: 'No velocity at this time' });
+    expect(value(m.elements, 'center-distance')).toBe('7,000.0 km');
   });
 
   it('dashes the lead values and drops derived rows while position is unavailable', () => {
-    const m = buildInspector(facts({ surfaceRelative: false, positionAvailable: false, conic: null }), 'orbit');
+    const m = buildInspector(facts({ surfaceAsset: null, positionAvailable: false, conic: null }), 'orbit');
     expect(m.context).toBe('orbit');
     expect(m.primary.map(r => r.value)).toEqual([null, null]);
     expect(m.primary.every(r => r.qualifier === 'No position now')).toBe(true);
     expect(m.motion).toEqual([]);
-    expect(m.trajectory).toEqual([]);
+    expect(m.elements).toEqual([]);
   });
 
-  it('marks object heights, not camera heights, as heights', () => {
-    const m = buildInspector(facts());
-    expect([...m.primary, ...m.motion, ...m.view].filter(r => r.height).map(r => r.id)).toEqual(['clearance', 'height']);
+  it('marks a one-sided velocity as estimated', () => {
+    const m = buildInspector(facts({ surface: { ...facts().surface!, velocitySource: 'one-sided' } }));
+    expect(m.primary[1].qualifier).toBe('Estimated from one side of a data gap');
   });
 });
 
-describe('formatHeading', () => {
-  it('names the nearest compass point', () => {
+describe('referenceBodyFor', () => {
+  // A small body with an asteroid's mass on a heliocentric orbit, and a probe
+  // whose trajectory is stated about the Sun but which visits it.
+  function scene(probeOffsetKm: number) {
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Sun', classification: 'star', trajectory: new FixedPointTrajectory([0, 0, 0]), mu: 1.32712440041e11 }));
+    u.addBody(new Body({ name: 'Rock', classification: 'asteroid', parentName: 'Sun', trajectory: new FixedPointTrajectory([1.5e8, 0, 0]), mass: 7.3e10, radii: [0.25, 0.25, 0.25] }));
+    u.addBody(new Body({ name: 'Probe', classification: 'spacecraft', parentName: 'Sun', trajectory: new FixedPointTrajectory([1.5e8 + probeOffsetKm, 0, 0]) }));
+    u.activities.replace('test', [{ version: 1, id: 'tag', name: 'TAG', kind: 'descent', vehicle: 'Probe', body: 'Rock', temporality: 'instant', start: 0, end: 0,
+      provenance: { source: 't', version: '1', authority: 'observed', limitations: 'Test record.', timing: 'exact' } }]);
+    return u;
+  }
+  it('measures a heliocentric probe from the small body whose gravity sphere it is inside', () => {
+    expect(referenceBodyFor(scene(1), 'Probe', 0)).toBe('Rock');
+    // Far outside its Hill sphere (tens of km for such a body), the Sun again.
+    expect(referenceBodyFor(scene(5000), 'Probe', 0)).toBe('Sun');
+  });
+});
+
+describe('formatting', () => {
+  it('formats headings, speeds and precise distances', () => {
     expect(formatHeading(0)).toBe('0° N');
     expect(formatHeading(359.6)).toBe('0° N');
     expect(formatHeading(200)).toBe('200° S');
+    expect(formatSpeedReadout(0)).toBe('0 m/s');
+    expect(formatSpeedReadout(4e-5)).toBe('40.0 mm/s');
+    expect(formatKmPrecise(1822.66)).toBe('1,822.7 km');
+    expect(formatKmPrecise(0.2236)).toBe('223.6 m');
   });
 });

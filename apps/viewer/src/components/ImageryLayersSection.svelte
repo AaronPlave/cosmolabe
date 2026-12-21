@@ -18,6 +18,7 @@
    */
   import { Button } from '$lib/components/ui/button/index.js';
   import { classifyImageryCoverage } from '@cosmolabe/three';
+  import CollapsibleSection from './shell/CollapsibleSection.svelte';
   import ImagerySourceDetails, { formatBounds } from './ImagerySourceDetails.svelte';
   import { openImagery } from '../lib/geographic-layers.svelte';
   import * as Select from '$lib/components/ui/select/index.js';
@@ -282,12 +283,17 @@
 {/snippet}
 
 {#if surface}
-  <div class="imagery-section mt-2 border-t border-border pt-2">
-    <details bind:open>
-      <summary class="ui-section-label cursor-pointer select-none rounded-sm focus-visible:outline-ring">
-        Imagery{#if surface.body !== (bodyName ?? vs.selectedBodyName)}&nbsp;&middot; {surface.body}{/if}
-        <span class="ui-meta ms-1 normal-case tracking-normal font-normal">{enabledCount} enabled</span>
-      </summary>
+  <CollapsibleSection class="imagery-section" bind:open>
+    {#snippet summary()}
+      Imagery{#if surface.body !== (bodyName ?? vs.selectedBodyName)}&nbsp;&middot; {surface.body}{/if}
+      <span class="ui-meta ms-1 normal-case tracking-normal font-normal">{enabledCount} enabled</span>
+    {/snippet}
+    {#snippet actions()}
+      {#if surface.canAdd}
+        <button type="button" class="row-action add-action focus-visible:outline-ring" bind:this={addButton} aria-label="Add imagery" title="Add imagery"
+          onclick={() => openImagery(surface.body, true, bodyName ? null : vs.selectedBodyName)}><Plus size={15} /></button>
+      {/if}
+    {/snippet}
       {#if surface.basemaps}
         {@const basemaps = surface.basemaps}
         {@const selected = surface.layers.find(layer => layer.id === basemaps.selected)}
@@ -368,12 +374,7 @@
           </li>
         {/each}
       </ul>
-    </details>
-    {#if surface.canAdd}
-      <button type="button" class="row-action add-action focus-visible:outline-ring" bind:this={addButton} aria-label="Add imagery" title="Add imagery"
-        onclick={() => openImagery(surface.body, true, bodyName ? null : vs.selectedBodyName)}><Plus size={15} /></button>
-    {/if}
-  </div>
+  </CollapsibleSection>
 
   {#if active}
     {#key active}
@@ -564,19 +565,6 @@
     cursor: pointer;
   }
   .row-action:hover { background: var(--color-surface-3); color: var(--color-text-primary); }
-  .imagery-section {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: minmax(22px, auto) auto;
-  }
-  .imagery-section details {
-    display: grid;
-    grid-area: 1 / 1 / span 2 / -1;
-    grid-template-columns: subgrid;
-    grid-template-rows: subgrid;
-  }
-  .imagery-section summary { align-self: center; grid-area: 1 / 1; }
-  .imagery-section details::details-content { grid-area: 2 / 1 / auto / -1; }
   .add-action { grid-area: 1 / 2; align-self: center; }
   .layer.off .layer-name {
     color: var(--color-text-muted);

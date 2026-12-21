@@ -4,6 +4,8 @@ import { Universe } from '../Universe.js';
 import { FixedPointTrajectory } from '../trajectories/FixedPoint.js';
 import { InterpolatedStatesTrajectory } from '../trajectories/InterpolatedStates.js';
 import { UniformRotation } from '../rotations/UniformRotation.js';
+import { CompositeTrajectory } from '../trajectories/CompositeTrajectory.js';
+import type { CartesianState, Trajectory } from '../trajectories/Trajectory.js';
 import { differentiate, relativeMotion } from '../geometry/relative-motion.js';
 
 const R = 3000;
@@ -20,7 +22,7 @@ function scene() {
   return u;
 }
 
-const speed = (v: readonly number[]) => Math.hypot(v[0], v[1], v[2]);
+const speed = (v: readonly number[] | null) => (v ? Math.hypot(v[0], v[1], v[2]) : NaN);
 
 describe('relativeMotion', () => {
   it('measures motion over the rotating surface in the body-fixed frame', () => {
@@ -42,14 +44,44 @@ describe('relativeMotion', () => {
     expect(speed(relativeMotion(u, 'Lander', 50, { frame: 'ECLIPJ2000', center: 'Planet' })!.velocity)).toBeCloseTo(OMEGA * R, 6);
   });
 
-  it('is null without state at the epoch, and one-sided at the edge of coverage', () => {
+  it('is null only without a position, and uses the trajectory velocity at the edge of coverage', () => {
     const u = new Universe();
     u.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
     const records = Array.from({ length: 11 }, (_, i) => ({ et: i * 10, position: [7000 + i * 10, 0, 0] as [number, number, number], velocity: [1, 0, 0] as [number, number, number] }));
     u.addBody(new Body({ name: 'SC', parentName: 'Earth', trajectory: new InterpolatedStatesTrajectory(records, { coverage: [{ start: 0, end: 100 }] }) }));
     expect(relativeMotion(u, 'SC', 150, { frame: 'ECLIPJ2000', center: 'Earth' })).toBeNull();
     const edge = relativeMotion(u, 'SC', 100, { frame: 'ECLIPJ2000', center: 'Earth' })!;
-    expect(edge.velocity[0]).toBeCloseTo(1, 6);
+    expect(edge.velocitySource).toBe('state');
+    expect(edge.velocity![0]).toBeCloseTo(1, 6);
+  });
+
+  it('keeps an isolated position when no velocity can be established', () => {
+    // One live sample with no velocity: range is still known, speed is not.
+    const lone: Trajectory = { stateAt: (et: number): CartesianState => et === 0
+      ? { position: [7000, 0, 0], velocity: [NaN, NaN, NaN] } : { position: [NaN, NaN, NaN], velocity: [NaN, NaN, NaN] } };
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    u.addBody(new Body({ name: 'SC', parentName: 'Earth', trajectory: lone }));
+    const m = relativeMotion(u, 'SC', 0, { frame: 'ECLIPJ2000', center: 'Earth' })!;
+    expect(m.position).toEqual([7000, 0, 0]);
+    expect(m.velocity).toBeNull();
+    expect(m.velocitySource).toBeNull();
+  });
+
+  it('never differences across an arc boundary', () => {
+    // Two parked arcs at different places: the jump between them is not motion.
+    const u = new Universe();
+    u.addBody(new Body({ name: 'Earth', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    const trajectory = new CompositeTrajectory([
+      { trajectory: new FixedPointTrajectory([7000, 0, 0]), startTime: -100, endTime: 0 },
+      { trajectory: new FixedPointTrajectory([7100, 0, 0]), startTime: 0, endTime: 100 },
+    ]);
+    u.addBody(new Body({ name: 'SC', parentName: 'Earth', trajectory }));
+    // Heliocentric reads difference positions; at the boundary only one side counts.
+    u.addBody(new Body({ name: 'Sun', trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+    const m = relativeMotion(u, 'SC', 0.5, { frame: 'ECLIPJ2000', center: 'Sun' })!;
+    expect(m.velocitySource).toBe('one-sided');
+    expect(Math.hypot(...m.velocity!)).toBeLessThan(1e-9);
   });
 });
 

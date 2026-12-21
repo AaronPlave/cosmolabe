@@ -28,6 +28,23 @@ function separationDeg(a: { latDeg: number; lonDeg: number }, b: { latDeg: numbe
   return 2 * Math.asin(Math.min(1, Math.sqrt(h))) / rad;
 }
 
+/**
+ * How far a readout can be trusted where it is asked for:
+ * - `current`: a completed sample at exactly this subpoint;
+ * - `held`: the last complete reading from a nearby subpoint, shown during
+ *   horizontal motion until a refresh lands (approximate over slopes);
+ * - `pending`: no reading here yet, work in flight;
+ * - `uncovered`: a completed query found no decoded terrain at this subpoint.
+ */
+export type ReadoutStatus = 'current' | 'held' | 'pending' | 'uncovered';
+
+export interface TerrainReadout {
+  altitudeKm: number | null;
+  status: ReadoutStatus;
+  /** The sample the altitude was measured from, with its source and uncertainty. */
+  sample: TerrainSample | null;
+}
+
 /** A live altitude readout. Cold preparation/intersection both yield; each
  * call advances at most 64 chunks or 1ms of cooperative work. */
 export class ReadoutTerrain {
@@ -47,6 +64,11 @@ export class ReadoutTerrain {
    * body; pass the object whose altitude is shown when it is not that body.
    */
   altitude(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body): number | null {
+    return this.read(body, position, now, subject).altitudeKm;
+  }
+
+  /** `altitude`, with how current the reading is and the sample behind it. */
+  read(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body): TerrainReadout {
     const revision = body.terrainRevision;
     const current = (r: Reading): boolean => r.body === body && r.subject === subject
       && r.revision === revision && separationDeg(r.position, position) <= READOUT_JUMP_DEG;
@@ -75,13 +97,14 @@ export class ReadoutTerrain {
       }
     }
     const cached = this.cached;
-    if (!cached?.sample) return null;
+    const here = !!cached && cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg;
+    if (!cached?.sample) {
+      return { altitudeKm: null, status: this.pending || !here ? 'pending' : 'uncovered', sample: null };
+    }
     // Vertical motion over the same subpoint needs no terrain query. During
     // horizontal motion hold the last complete reading: mixing a new height
     // with terrain from an old location would invent an altitude over slopes.
-    if (cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg) {
-      cached.position.heightKm = position.heightKm;
-    }
-    return cached.position.heightKm - cached.sample.elevationKm;
+    if (here) cached.position.heightKm = position.heightKm;
+    return { altitudeKm: cached.position.heightKm - cached.sample.elevationKm, status: here ? 'current' : 'held', sample: cached.sample };
   }
 }

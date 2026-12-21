@@ -53,8 +53,8 @@ export class OrbitalInfoPlugin implements RendererPlugin {
       // carries ground-relative velocity: elements need the inertial state.
       const inertialFrame = ctx.universe.getBody(parentName)?.rotation?.sourceFrame ?? 'ECLIPJ2000';
       const motion = relativeMotion(ctx.universe, body.name, et, { frame: inertialFrame, center: parentName });
-      if (!motion) return null;
-      ({ position, velocity } = motion);
+      if (!motion?.velocity) return null;
+      ({ position, velocity } = { position: motion.position, velocity: motion.velocity });
     } else {
       let state;
       try { state = body.stateAt(et); } catch { return null; }
