@@ -103,7 +103,9 @@ function reportCoverage(ctx: EventKindContext, s: ScalarSurvey): void {
   for (const gap of s.gaps) {
     ctx.reportFault?.({ code: 'unavailable', message: `Not searched ${fmtSpan(gap.start, gap.end)}: ${gap.reason}`, window: { start: gap.start, end: gap.end } });
   }
-  if (s.budgetExhausted) ctx.reportFault?.({ code: 'unavailable', message: 'The search reached its evaluation budget; the stretches it could not resolve are reported as not searched. Use a larger step or a shorter window.' });
+  // A spent budget always leaves stretches it could not resolve, reported above
+  // with their times; only report it bare when it somehow left none.
+  if (s.budgetExhausted && !s.gaps.length) ctx.reportFault?.({ code: 'unavailable', message: 'The search reached its evaluation budget. Use a larger step or a shorter window.' });
 }
 
 /** Level crossings, touches and per-interval extremes, settled against refinement failures. */
@@ -385,14 +387,26 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
     const where = siteName(site);
     if (relation === '=') {
       // Exactly: the instants the distance crosses or touches the threshold, as for a body pair.
-      const { crossings, tangencies } = await findCrossings(s, threshold, 1e-3);
+      const found = await findCrossings(s, threshold, 1e-3);
+      // Refinement failures become gaps before anything is reported, and only
+      // results inside what was actually searched survive.
+      settleSurvey(s);
       reportCoverage(ctx, s);
+      const covered = (et: number) => isCovered(s, et);
+      const plateaus = found.plateaus.filter(p => covered(p.start) && covered(p.end));
+      const onPlateau = (et: number) => plateaus.some(p => et >= p.start && et <= p.end);
       const label = query.label ?? `${target} at ${fmtKm(threshold)} of ${where}`;
       const instants = [
-        ...crossings.map(c => ({ et: c.et, state: c.direction === 'rising' ? 'receding' : 'approaching' })),
-        ...tangencies.map(t => ({ et: t.et, state: 'touch' })),
+        ...found.crossings.filter(c => covered(c.et) && !onPlateau(c.et)).map(c => ({ et: c.et, state: c.direction === 'rising' ? 'receding' : 'approaching' })),
+        ...found.tangencies.filter(t => covered(t.et) && !onPlateau(t.et)).map(t => ({ et: t.et, state: 'touch' })),
       ].sort((a, b) => a.et - b.et);
       const out: GeometryEvent[] = [];
+      // Equal to the threshold over a stretch: one interval, not a touch or a miss.
+      for (const p of plateaus) out.push({
+        id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'interval', start: p.start, end: p.end,
+        bodies: { observer: site.point.bodyName, target }, label, state: 'at-threshold',
+        metrics: [{ key: 'threshold', label: 'Threshold', value: threshold, unit: 'km', precision: 3 }, { key: 'duration', label: 'Duration', value: p.end - p.start, unit: 's', precision: 1 }],
+      });
       const geo = await geometriesAt(host, site, target, instants.map(i => i.et));
       for (const i of instants) out.push({
         id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant', et: i.et,

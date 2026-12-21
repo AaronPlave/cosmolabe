@@ -462,6 +462,12 @@ export interface LevelAnalysis {
   tangencies: Tangency[];
   /** Refined turning points examined against the level (evidence for interval extremes). */
   turningPoints: ScalarSample[];
+  /**
+   * Stretches where two or more consecutive samples sit exactly at the level:
+   * the scalar equals it continuously there (as far as the samples show), which
+   * is neither a crossing nor an isolated touch.
+   */
+  plateaus: EtInterval[];
 }
 
 /**
@@ -536,9 +542,20 @@ export async function findCrossings(survey: ScalarSurvey, level: number, valueTo
     }
   }
   await refineAll(survey, jobs);
+  const plateaus: EtInterval[] = [];
+  for (const segment of survey.segments) {
+    const s = segment.samples;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i].value !== level) continue;
+      let j = i;
+      while (j + 1 < s.length && s[j + 1].value === level) j++;
+      if (j > i) plateaus.push({ start: s[i].et, end: s[j].et });
+      i = j;
+    }
+  }
   turningPoints.sort((x, y) => x.et - y.et);
   crossings.sort((x, y) => x.et - y.et);
-  return { crossings, tangencies: tangencies.sort((x, y) => x.et - y.et), turningPoints };
+  return { crossings, tangencies: tangencies.sort((x, y) => x.et - y.et), turningPoints, plateaus };
 }
 
 /**
