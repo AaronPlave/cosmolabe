@@ -1771,12 +1771,16 @@ export class BodyMesh extends THREE.Object3D {
     this.terrainManager?.applySolarShadowMode(mode);
     if (mode === 'off') this.dskSolarShadow?.release();
   }
-  /** Whether this body's terrain has heights a shadow can be built from, and the effective mode. */
-  get solarShadowSupport(): { supported: boolean; mode: 'off' | SolarShadowQuality; bakedOnly: boolean } | null {
+  /**
+   * Whether this body's terrain has heights a shadow can be built from, the effective mode, and whether shadows asked
+   * for were left off because the device has too few texture units (#428).
+   */
+  get solarShadowSupport(): { supported: boolean; mode: 'off' | SolarShadowQuality; bakedOnly: boolean; shortOfUnits?: boolean } | null {
     const t = this.terrainManager;
     return t ? {
       supported: t.supportsSolarShadow,
       mode: t.solarShadowMode,
+      shortOfUnits: t.solarShadowShortOfUnits,
       bakedOnly: this.visible && this.terrainVisible && t.surfaceStatus.tiles.drawn > 0 && t.surfaceIllumination === 'baked',
     } : this.dskSolarShadow ? {
       supported: true,

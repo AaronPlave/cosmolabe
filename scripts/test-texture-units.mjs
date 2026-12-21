@@ -8,7 +8,8 @@
  * names in source) against the device limits, fails on any shader error, and
  * checks what those programs draw:
  *
- *   Gale, Jezero (+ Ingenuity)  imagery + #205 shadows + AP + sky: shadows darken the ground
+ *   Gale, Jezero (+ Ingenuity)  imagery + #205 shadows + AP + sky: shadows darken the ground, and at least two units
+ *                               stay free for the next optional sampler (#428: the clipmap takes three, not nine)
  *   Saturn                      ring receiver: ring variant compiled, loaded texture bound
  *   Earth GIBS                  imagery overlays: the overlay cap fits the remaining units
  *
@@ -86,6 +87,14 @@ function check(label, result, errors) {
   return worst;
 }
 
+/** #428 acceptance: the terrain program (the one sampling the shadow clipmap) leaves at least two units free. */
+function headroom(label, result, worst) {
+  const terrain = result.programs.filter(p => p.names.includes('uSsHeights')).reduce((a, b) => (b.units > a.units ? b : a), { units: 0 });
+  assert.ok(terrain.units > 0, `${label}: no terrain program samples the shadow clipmap`);
+  console.log(label, 'terrain program', terrain.units, 'units, headroom', result.maxFragment - terrain.units, '; worst program', worst.units);
+  assert.ok(result.maxFragment - terrain.units >= 2, `${label}: terrain program headroom ${result.maxFragment - terrain.units} < 2: ${terrain.names.join(' ')}`);
+}
+
 /** Move the clock to the next sunset passage of `deg` Sun elevation at the camera's ground point (one sol at most). */
 async function lowSun(page, deg) {
   return page.evaluate(deg => {
@@ -146,7 +155,8 @@ try {
     const { page, errors } = await open(galeCatalog, galeView);
     await page.evaluate(() => window.renderer.setTerrainShadowMode('high'));
     await settle(page);
-    const worst = check('Gale', await audit(page), errors);
+    const result = await audit(page), worst = check('Gale', result, errors);
+    headroom('Gale', result, worst);
     assert.ok(worst.names.includes('uSsOldHz') && worst.names.includes('uAPSkyIrradianceLUT'), 'Gale terrain program has shadows and sky');
     console.log('Gale Sun', (await lowSun(page, 2)).toFixed(1), 'deg');
     // At a 2 deg Sun the Mars sky outshines the direct Sun on the ground, so shadowed ground stays
@@ -163,7 +173,7 @@ try {
     await settle(page);
     await page.evaluate(placeJezeroCamera);
     await settle(page);
-    check('Jezero', await audit(page), errors);
+    { const result = await audit(page); headroom('Jezero', result, check('Jezero', result, errors)); }
     console.log('Jezero Sun', (await lowSun(page, 3)).toFixed(1), 'deg');
     await page.evaluate(placeJezeroCamera); // the camera is not body-fixed here
     const s = await shadows(page);

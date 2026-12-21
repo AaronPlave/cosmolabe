@@ -4508,17 +4508,19 @@ export class UniverseRenderer {
   /**
    * What the viewer's control shows: null when no body has terrain a shadow can be built from, else the effective mode
    * (the choice made, or what the catalog configured: `off` when nothing is), and the least-finished clipmap state and
-   * largest unknown fraction across the bodies that have one, and whether their drawn terrain is acquisition-lit.
+   * largest unknown fraction across the bodies that have one, whether their drawn terrain is acquisition-lit, and whether
+   * shadows asked for were left off on any body because the device has too few texture units (#428).
    */
-  terrainShadowSummary(): { mode: 'off' | SolarShadowQuality; state: SolarShadowStatus['state'] | null; unknownFraction: number; coarseFraction: number; bakedOnly: boolean } | null {
+  terrainShadowSummary(): { mode: 'off' | SolarShadowQuality; state: SolarShadowStatus['state'] | null; unknownFraction: number; coarseFraction: number; bakedOnly: boolean; shortOfUnits: boolean } | null {
     const rank: Record<SolarShadowStatus['state'], number> = { off: 0, 'out-of-range': 1, building: 2, partial: 3, ready: 4 };
     const order = ['off', 'low', 'medium', 'high'] as const;
-    let supported = false, bakedOnly = true, mode: 'off' | SolarShadowQuality = 'off', worst: SolarShadowStatus['state'] | null = null, unknown = 0, coarse = 0;
+    let supported = false, bakedOnly = true, shortOfUnits = false, mode: 'off' | SolarShadowQuality = 'off', worst: SolarShadowStatus['state'] | null = null, unknown = 0, coarse = 0;
     for (const bm of this.bodyMeshes.values()) {
       const support = bm.solarShadowSupport;
       if (!support?.supported) continue;
       supported = true;
       bakedOnly &&= support.bakedOnly;
+      shortOfUnits ||= support.shortOfUnits === true;
       if (order.indexOf(support.mode) > order.indexOf(mode)) mode = support.mode;
       const s = bm.solarShadowStatus;
       if (!s || support.mode === 'off') continue;
@@ -4526,7 +4528,7 @@ export class UniverseRenderer {
       unknown = Math.max(unknown, ...s.levels.map(l => l.unknownFraction));
       coarse = Math.max(coarse, s.levels[0]?.coarseFraction ?? 0);
     }
-    return supported ? { mode, state: worst, unknownFraction: unknown, coarseFraction: coarse, bakedOnly } : null;
+    return supported ? { mode, state: worst, unknownFraction: unknown, coarseFraction: coarse, bakedOnly, shortOfUnits } : null;
   }
 
   /** Residency and quality of a body's terrain-shadow clipmap, or null when it has none. */

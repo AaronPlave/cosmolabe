@@ -210,6 +210,7 @@ jobs:
               - 'scripts/test-atmosphere-twilight-gpu.mjs'
               - 'scripts/test-site-mesh-depth-gpu.mjs'
               - 'scripts/test-surface-illumination-webgl.mjs'
+              - 'scripts/test-terrain-solar-shadow-webgl.mjs'
             # The embeddable workspace and its reference host (docs/embedding.md).
             embed:
               - 'apps/viewer/src/**'
@@ -339,6 +340,8 @@ jobs:
         run: node scripts/test-atmosphere-twilight-gpu.mjs
       - name: Physical Sun illumination of terrain tiles (#204)
         run: node scripts/test-surface-illumination-webgl.mjs
+      - name: Terrain solar shadows and their texture units (#205, #428)
+        run: CL_SHADOW_QUICK=1 node scripts/test-terrain-solar-shadow-webgl.mjs
       - name: Upload StarField evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  SolarShadowClipmap, gnomonicCoordinates, gnomonicDirection, injectSolarShadowIntoShader, tangentFrame,
+  SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, gnomonicCoordinates, gnomonicDirection, injectSolarShadowIntoShader, solarShadowGlsl, tangentFrame,
   type ClipmapSource, type SolarShadowFrame,
 } from '../SolarShadowClipmap.js';
 
@@ -109,10 +109,10 @@ describe('SolarShadowClipmap (#205)', () => {
     const slow = new SolarShadowClipmap(source(), { budgetMs: 0, levels: [{ halfKm: 8, size: 64 }] });
     for (let i = 0; i < 80; i++) slow.update(frameAt(-89.5, 0, 2));
     expect(slow.status.state).toBe('ready');
-    const before = slow.uniforms.tex0.value;
+    const before = slow.uniforms.heights.value.version;
     slow.update(frameAt(-89.5 + 9 / R / DEG, 0, 2)); // starts a re-centre, one row per frame
     expect(slow.status.state).toBe('ready');
-    expect(slow.uniforms.tex0.value).toBe(before);
+    expect(slow.uniforms.heights.value.version).toBe(before); // nothing uploaded until the new data swap in
     expect(slow.uniforms.enabled.value).toBe(1);
     expect(c.status.state).toBe('ready');
   });
@@ -195,6 +195,64 @@ describe('SolarShadowClipmap (#205)', () => {
   });
 });
 
+describe('SolarShadowClipmap texture atlases (#428)', () => {
+  type Image = { data: Float32Array; width: number; height: number };
+  const image = (c: SolarShadowClipmap) => c.uniforms.heights.value.image as Image;
+
+  it('declares three samplers for any number of levels', () => {
+    expect(SOLAR_SHADOW_SAMPLERS).toBe(3);
+    expect(solarShadowGlsl.match(/uniform\s+sampler2D\s+\w+/g)).toEqual(['uniform sampler2D uSsHeights', 'uniform sampler2D uSsHorizons', 'uniform sampler2D uSsOldHz']);
+    const shader = { uniforms: {} as Record<string, { value: unknown }>, fragmentShader: 'void main() {\n#include <lights_fragment_end>\n#include <opaque_fragment>\n}' };
+    injectSolarShadowIntoShader(shader, new SolarShadowClipmap(source()).uniforms);
+    const textures = Object.entries(shader.uniforms).filter(([, u]) => (u.value as THREE.Texture | null)?.isTexture).map(([k]) => k);
+    expect(textures.sort()).toEqual(['uSsHeights', 'uSsHorizons', 'uSsOldHz']);
+  });
+
+  it('lays out one tile per level, the largest level setting the tile size', () => {
+    const one = new SolarShadowClipmap(source(), { levels: [{ halfKm: 8, size: 64 }] });
+    expect(one.uniforms.atlas.value.toArray()).toEqual([64, 64, 64]);
+    const two = new SolarShadowClipmap(source(), { levels: [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 64 }] });
+    expect(two.uniforms.atlas.value.toArray()).toEqual([64, 128, 64]);
+    const four = new SolarShadowClipmap(source());
+    expect(four.uniforms.atlas.value.toArray()).toEqual([256, 512, 512]);
+    expect([image(four).width, image(four).height]).toEqual([512, 512]);
+  });
+
+  it('copies each level into its own tile, as the CPU reads it', () => {
+    const levels = [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 64 }, { halfKm: 80, size: 16 }];
+    const c = new SolarShadowClipmap(source(), { budgetMs: 1e6, levels });
+    settle(c, frameAt(-89.5, 0, 2));
+    expect(c.status.state).toBe('ready');
+    const img = image(c), S = 64;
+    levels.forEach((cfg, i) => {
+      const n = cfg.size, ox = (i % 2) * S, oy = Math.floor(i / 2) * S, texelKm = 2 * cfg.halfKm / n;
+      const off = c.status.levels[i].offsetKm!;
+      for (const [x, y] of [[0, 0], [n - 1, 0], [n / 2, n / 2], [n - 1, n - 1], [3, n - 2]]) {
+        const k = ((oy + y) * img.width + ox + x) * 4;
+        const e = off[0] + (x + 0.5 - n / 2) * texelKm, nn = off[1] + (y + 0.5 - n / 2) * texelKm;
+        // heightAt answers from the finest level holding the point: ask level i's own data through a point only it holds.
+        expect(img.data[k + 1]).toBe(1);
+        if (i === 0) expect(img.data[k]).toBeCloseTo(c.heightAt(e, nn)!.heightKm!, 9);
+      }
+    });
+    // Texels outside every tile stay empty (unknown), so a filter or a stray read there never finds terrain.
+    expect(img.data[((S + 20) * img.width + S + 20) * 4 + 1]).toBe(0);
+  });
+
+  it('uploads only the rebuilt tile\'s rows once the atlas is on the GPU', () => {
+    const c = new SolarShadowClipmap(source(), { budgetMs: 1e6, levels: [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 32 }] });
+    settle(c, frameAt(-89.5, 0, 2));
+    const t = c.uniforms.heights.value as THREE.DataTexture;
+    expect(t.updateRanges).toEqual([]); // first upload: the whole atlas
+    t.onUpdate!(t); // the renderer allocated and uploaded it
+    const version = t.version;
+    c.update(frameAt(-89.5 + 9 / R / DEG, 0, 2)); // re-centre: level 0 rebuilt and swapped in at once
+    expect(t.version).toBeGreaterThan(version);
+    expect(t.updateRanges).toHaveLength(32);
+    expect(t.updateRanges.every(r => r.count === 32 * 4 && (r.start / 4) % 64 < 32)).toBe(true);
+  });
+});
+
 describe('injectSolarShadowIntoShader (#205)', () => {
   const stub = () => ({
     uniforms: {} as Record<string, unknown>,
@@ -208,7 +266,7 @@ describe('injectSolarShadowIntoShader (#205)', () => {
     expect(shader.fragmentShader).toContain('reflectedLight.directSpecular *= shadingVisibility');
     expect(shader.uniforms.uSsStrength).toBe(c.uniforms.strength);
     expect(shader.fragmentShader).not.toContain('indirect');
-    expect(Object.keys(shader.uniforms)).toContain('uSsTex2');
+    expect(Object.keys(shader.uniforms)).toContain('uSsHeights');
     // Idempotent on a second pass.
     const once = shader.fragmentShader;
     injectSolarShadowIntoShader(shader, c.uniforms);

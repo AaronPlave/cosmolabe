@@ -63,9 +63,9 @@
   const shadowSummary = $derived.by(() => {
     void vs.frameTick;
     const s = getRenderer()?.terrainShadowSummary() ?? null;
-    return s && JSON.stringify({ mode: s.mode, state: s.state, unknown: Math.round(s.unknownFraction * 100), coarse: Math.round(s.coarseFraction * 100), baked: s.bakedOnly });
+    return s && JSON.stringify({ mode: s.mode, state: s.state, unknown: Math.round(s.unknownFraction * 100), coarse: Math.round(s.coarseFraction * 100), baked: s.bakedOnly, short: s.shortOfUnits });
   });
-  const shadow = $derived(shadowSummary ? JSON.parse(shadowSummary) as { mode: 'off' | 'low' | 'medium' | 'high'; state: string | null; unknown: number; coarse: number; baked: boolean } : null);
+  const shadow = $derived(shadowSummary ? JSON.parse(shadowSummary) as { mode: 'off' | 'low' | 'medium' | 'high'; state: string | null; unknown: number; coarse: number; baked: boolean; short: boolean } : null);
   const shadowStatusText = $derived.by(() => {
     if (!shadow) return '';
     if (vs.lightingMode === 'flood') return 'Flood shows the imagery without simulated sunlight or terrain shadows.';
@@ -78,6 +78,8 @@
       return irregular ? 'On, from the body’s loaded terrain triangles.' : 'Starts when the body’s terrain loads.';
     }
     const original = shadow.baked && vs.imageryLightingMode === 'original';
+    // Asked for, but the terrain's shader has no texture units left for them on this device (#428).
+    if (shadow.mode === 'off' && shadow.short) return 'This device has too few texture units to add terrain shadows to this terrain.';
     if (shadow.mode === 'off') {
       if (!original) return '';
       return vs.lightingMode === 'shadow'
