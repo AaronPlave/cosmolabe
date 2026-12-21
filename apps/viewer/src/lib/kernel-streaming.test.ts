@@ -606,6 +606,25 @@ describe('a cold instrument-boresight viewpoint', () => {
     }
   });
 
+  it('keeps a manifest without CK structure records (older Cassini publications) on every CK', async () => {
+    const { net, stream, tc } = await primed();
+    try {
+      tc.setTime(1050 * DAY);
+      await settle();
+      net.release('late.bsp');
+      await settle();
+      expect(stream.structuresFor(['CASSINI_ISS_NAC'])).toBeNull();
+      expect(viewpointReadiness(stream, 1050 * DAY, ['CASSINI_ISS_NAC'])).toBe('pending');
+      net.release('late.bc');
+      net.release('late-overlap.bc');
+      await settle();
+      expect(viewpointReadiness(stream, 1050 * DAY, ['CASSINI_ISS_NAC'])).toBe('ready');
+      expect(stream.residency.loaded).toEqual(expect.arrayContaining(['late.bc', 'late-overlap.bc']));
+    } finally {
+      stream.dispose();
+    }
+  });
+
   it('keeps body-fixed views on the configured frames and inertial views free of attitude', () => {
     const attitude = { frames: ['LRO_SC_BUS'], framePrefixes: ['LRO_'], bodies: ['LRO'] };
     expect(viewpointAttitudeFrames(attitude, { name: 'Track LRO', center: 'LRO', distance: 500 })).toEqual(['LRO_SC_BUS']);
