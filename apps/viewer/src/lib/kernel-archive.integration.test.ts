@@ -25,19 +25,6 @@ const CAS = 'kernels/test-data/cassini';
 const SOI_CK = '04183_04185ra.bc';
 const SOI_SPK = '040629AP_SCPSE_04179_04185.bsp';
 
-/** frinfo's answer for the Cassini bus, until the engine binds frinfo_c itself. */
-function withBusFrame(spice: HeritageSpice): HeritageSpice {
-  return new Proxy(spice, {
-    get(target, key, receiver) {
-      if (key === 'frameInfo') {
-        return (name: string) => (name === 'CASSINI_SC_COORD' ? { id: -82000, center: -82, frameClass: 3, classId: -82000 } : null);
-      }
-      const v = Reflect.get(target, key, receiver);
-      return typeof v === 'function' ? v.bind(target) : v;
-    },
-  });
-}
-
 describe('a streamed Cassini pool, real CSPICE', () => {
   let spice: HeritageSpice;
   let ckStart: number;
@@ -92,15 +79,19 @@ describe('a streamed Cassini pool, real CSPICE', () => {
         held.set(kernel.name, () => (kernel.name === LATER ? reject(new Error('503')) : resolve(bytes(paths[kernel.name]!))));
       }),
     });
-    const engine = withBusFrame(spice);
+    // The real engine: the bus structure comes from frinfo once cas_v43.tf is furnished.
+    const engine = spice;
     setKernelArchive(engine, residencyArchive(manifest, (name) => residency.state(name)));
     const universe = new Universe(engine);
-    const settle = async () => {
+    const settle = async (hold: readonly string[] = []) => {
       for (let i = 0; i < 20; i++) {
-        for (const release of held.values()) release();
-        held.clear();
+        for (const [name, release] of held) {
+          if (hold.includes(name)) continue;
+          release();
+          held.delete(name);
+        }
         await new Promise((r) => setTimeout(r, 0));
-        residency.commit();
+        residency.commit((name) => !hold.includes(name));
       }
       universe.invalidateKernelPool();
     };
@@ -109,9 +100,11 @@ describe('a streamed Cassini pool, real CSPICE', () => {
     const trajectory = new SpiceTrajectory(engine, 'CASSINI', 'SATURN', 'J2000');
     const soi = (ckStart + ckEnd) / 2;
 
-    // Asked for, not here yet: pending, naming the file on its way.
+    // Asked for; everything but the CK has arrived, so the frame kernel names
+    // the bus structure and the CK is reported pending, naming the file on its way.
     residency.update(soi, 0);
-    universe.invalidateKernelPool();
+    await settle([SOI_CK]);
+    expect(rotation.ckId).toBe(-82000);
     const pending = rotation.availabilityAt(soi);
     expect(pending).toMatchObject({ available: false, reason: 'pending' });
     expect(pending.kernels?.map((c) => [c.kernel, c.residency])).toEqual([[SOI_CK, 'pending']]);
@@ -169,7 +162,8 @@ describe('the full Cassini mission manifest as the archive', () => {
 
   it('classifies real mission epochs before a byte is fetched: pending where the archive has pointing, a gap outside it', async () => {
     const spice = await createHeritageSpice();
-    const engine = withBusFrame(spice);
+    spice.frames.furnish('cas_v43.tf', bytes(`${CAS}/cas_v43.tf`));
+    const engine = spice;
     setKernelArchive(engine, archive);
     const rotation = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000');
     const bus = archive.ckArchive(-82000);

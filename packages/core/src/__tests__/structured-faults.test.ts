@@ -250,11 +250,23 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     expect(rotation.availabilityAt((ckStart + ckEnd) / 2).fallbackFrame).toBeUndefined();
   });
 
-  it('names no kernel without a declared CK structure, and never guesses one', () => {
-    const a = busRotation().availabilityAt(ckStart - 86400);
-    expect(a).toMatchObject({ available: false, reason: 'gap', epoch: ckStart - 86400 });
-    expect(a.kernels).toBeUndefined();
-    expect(a.coverage).toBeUndefined();
+  it('reads the bus structure from frinfo with no ckId, and guesses none for a TK frame', () => {
+    // The real engine: CASSINI_SC_COORD is CK class 3, structure -82000, in cas_v43.tf.
+    expect(spice.frameInfo('CASSINI_SC_COORD')).toEqual({ id: -82000, center: -82, frameClass: 3, classId: -82000 });
+    const bus = busRotation();
+    expect(bus.ckResolution).toEqual({ kind: 'ck', structure: -82000 });
+    const a = bus.availabilityAt(ckStart - 86400);
+    expect(a).toMatchObject({ available: false, reason: 'before-coverage', epoch: ckStart - 86400 });
+    expect(a.kernels?.map(k => [k.kernel, k.relation])).toEqual([['04183_04185ra.bc', 'next-after']]);
+    // The NAC is a TK frame on the bus: not followed, so no kernel and no window are claimed.
+    const nac = new SpiceRotation(spice, 'CASSINI_ISS_NAC', 'J2000');
+    expect(nac.ckResolution).toMatchObject({ kind: 'unknown', why: 'derived-frame' });
+    const n = nac.availabilityAt(ckStart - 86400);
+    expect(n).toMatchObject({ available: false, reason: 'gap' });
+    expect(n.kernels).toBeUndefined();
+    expect(n.coverage).toBeUndefined();
+    // A PCK frame reads no C-kernels.
+    expect(new SpiceRotation(spice, 'IAU_SATURN', 'J2000').ckResolution).toEqual({ kind: 'not-ck', frameClass: 2 });
   });
 
   it('does not refuse pointing for a structure no loaded CK carries', () => {
@@ -303,7 +315,7 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
           items: [{
             name: 'Cassini', class: 'spacecraft', center: 'Saturn', trajectoryFrame: 'J2000',
             trajectory: { type: 'Spice', target: 'CASSINI', center: 'SATURN' },
-            rotationModel: { type: 'Spice', bodyFrame: 'CASSINI_SC_COORD', ckId: -82000 },
+            rotationModel: { type: 'Spice', bodyFrame: 'CASSINI_SC_COORD' },
           }],
         },
       ],
@@ -370,6 +382,40 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
       universe.invalidateKernelPool();
     }
     expect(rotation.kernels?.map(k => k.kernel)).toEqual(['04183_04185ra.bc']);
+  });
+});
+
+const MSL_DIR = join(KERNEL_DIR, 'msl');
+const MSL_FK = join(__dirname, '../../../../apps/viewer/test-catalogs/kernels/msl/msl.tf');
+const HAS_MSL = existsSync(join(MSL_DIR, 'msl_surf_rover_tlm_0449_0583_v1.bc')) && existsSync(MSL_FK);
+
+describe.skipIf(!HAS_MSL)('eager CK coverage in another mission (MSL rover, real kernels)', () => {
+  it('reads MSL_ROVER\'s structure from frinfo and reports its CK coverage with no ckId', async () => {
+    const spice = await createHeritageSpice();
+    const furnish = (path: string) => spice.furnish({ type: 'buffer', data: kernelArrayBuffer(readFileSync(path)), filename: path.split('/').pop()! });
+    await furnish(join(KERNEL_DIR, 'naif0012.tls'));
+    await furnish(MSL_FK);
+    await furnish(join(MSL_DIR, 'MSL_76_SCLKSCET.00012.tsc'));
+    await furnish(join(MSL_DIR, 'msl_surf_rover_tlm_0449_0583_v1.bc'));
+
+    // The catalog's rotation as msl-dingo-gap.json states it: a bodyFrame, nothing else.
+    const rover = new SpiceRotation(spice, 'MSL_ROVER', 'J2000');
+    expect(rover.ckResolution).toEqual({ kind: 'ck', structure: -76000 });
+    expect(rover.kernels?.map(k => k.kernel)).toEqual(['msl_surf_rover_tlm_0449_0583_v1.bc']);
+    const coverage = rover.effectiveCoverage!;
+    expect(coverage.length).toBeGreaterThan(0);
+
+    const before = rover.availabilityAt(coverage[0].start - 86400);
+    expect(before).toMatchObject({ available: false, reason: 'before-coverage' });
+    expect(before.kernels?.map(k => [k.kernel, k.relation])).toEqual([['msl_surf_rover_tlm_0449_0583_v1.bc', 'next-after']]);
+    const after = rover.availabilityAt(coverage[coverage.length - 1].end + 86400);
+    expect(after).toMatchObject({ available: false, reason: 'after-coverage' });
+    expect(after.kernels?.map(k => k.relation)).toEqual(['last-before']);
+    // Between the CK's segments, if it has any gaps, the files on each side are named.
+    if (coverage.length > 1) {
+      const mid = (coverage[0].end + coverage[1].start) / 2;
+      expect(rover.availabilityAt(mid)).toMatchObject({ available: false, reason: 'gap' });
+    }
   });
 });
 
