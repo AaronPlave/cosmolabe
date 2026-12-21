@@ -72,7 +72,9 @@ jobs:
   geographic:
     name: Nightly geographic global viewer smoke
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # A complete pass runs every place suite after the global smoke. SwiftShader
+    # timing varies by runner: the same steps took 24 to 40 minutes in Dec 2026.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
