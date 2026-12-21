@@ -205,8 +205,13 @@ export function cspiceWasmGeometryFinder(engine: CspiceWasmGeometryFinder): Geom
           },
           angle: async (m: AngleMeasurement, et: number) => {
             if (m.quantity === 'phase') {
-              if (!phaseq) throw new Error('cspiceWasmGeometryFinder: this engine cannot measure phase angle');
-              return phaseq(et, m.target, m.illuminator, m.observer, m.abcorr);
+              if (phaseq) return phaseq(et, m.target, m.illuminator, m.observer, m.abcorr);
+              // Without phaseq only geometric phase is measurable: it is the
+              // separation of illuminator and observer seen from the target.
+              if (m.abcorr.trim().toUpperCase() !== 'NONE') {
+                throw new Error('cspiceWasmGeometryFinder: this engine cannot measure a light-time corrected phase angle');
+              }
+              m = { quantity: 'separation', target: m.illuminator, secondary: m.observer, observer: m.target, abcorr: 'NONE' };
             }
             const vec = async (body: string) => {
               const { position: p } = await spkpos(body, et, 'J2000', m.abcorr, m.observer);

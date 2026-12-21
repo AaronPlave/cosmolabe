@@ -193,9 +193,9 @@ export class ChunkedSearchUnsupported extends Error {
  * to the chunk and merged across seams: exactly the eager answer as long as
  * the pad exceeds the search step (an extremum within a step of a seam is
  * inside the padded chunk either way). A global extremum (ABSMIN/ABSMAX) is
- * only combined for distance with no adjustment, by comparing each chunk's
- * extremum's range; anything else that cannot be combined is refused, never
- * answered from one chunk.
+ * combined for distance and point-shape separation with no adjustment, by
+ * comparing each chunk's extremum's measured range or angle; anything else
+ * that cannot be combined is refused, never answered from one chunk.
  */
 export function chunkedProvider(
   plan: StreamedAnalysisPlan,
@@ -317,7 +317,10 @@ export function chunkedProvider(
     // This pilot has no dependency closure for those yet.
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       s1.toUpperCase() === 'POINT' && s2.toUpperCase() === 'POINT'
-        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn)))
+        ? serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cn),
+          // A global extremum is combined across working sets by the angle
+          // GFSEP itself compares: point directions from the observer.
+          (p, et) => p.angle!({ quantity: 'separation', target: t1, secondary: t2, observer, abcorr }, et)))
         : unsupported(),
     gfoclt: unsupported,
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>

@@ -137,11 +137,19 @@ export async function angleEvents(
   refval: number,
 ): Promise<GeometryEvent[]> {
   const threshold = relation === '<' || relation === '>' || relation === '=' ? [angleMetric('threshold', 'Threshold', refval)] : [];
+  // A metric is an annotation on an event GF already found: a provider that
+  // cannot measure this quantity leaves the event without it rather than
+  // failing the search. (A corrected phase search, which needs the measurement
+  // to find its events at all, refuses before it gets here.)
+  const annotate: AngleSearchSpec = {
+    ...spec,
+    ...(spec.measure ? { measure: async (et: number) => { try { return await spec.measure!(et); } catch { return undefined; } } } : {}),
+  };
   const events: GeometryEvent[] = [];
   for (const hit of hits) {
     const base = { id: ctx.nextEventId(), queryId: query.id, kind: query.kind, bodies, label };
     if (hit.kind === 'instant') {
-      const rad = await spec.measure?.(hit.et);
+      const rad = await annotate.measure?.(hit.et);
       events.push({
         ...base,
         temporality: 'instant',
@@ -151,7 +159,7 @@ export async function angleEvents(
       });
       continue;
     }
-    const extremum = await angleExtremum(spec, relation === '>' ? 'ABSMAX' : 'ABSMIN', query.step, hit);
+    const extremum = await angleExtremum(annotate, relation === '>' ? 'ABSMAX' : 'ABSMIN', query.step, hit);
     events.push({
       ...base,
       temporality: 'interval',

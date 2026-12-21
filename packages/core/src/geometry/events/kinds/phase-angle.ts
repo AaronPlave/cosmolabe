@@ -37,8 +37,12 @@ export function phaseSpec(query: ResolvedEventQuery<PhaseAngleParams>, ctx: Even
       illuminator, 'POINT', 'J2000', observer, 'POINT', 'J2000', 'NONE', target, relate, refval, 0, step, cnfine,
     )),
     ...(angle ? {
+      // Geometric phase is exactly the scanned separation from the target, so
+      // it needs no phase-capable provider; a corrected phase is `phaseq`'s.
       measure: async (et: number) => {
-        const rad = await angle({ quantity: 'phase', target, illuminator, observer, abcorr: query.abcorr }, et);
+        const rad = await angle(geometric
+          ? { quantity: 'separation', target: illuminator, secondary: observer, observer: target, abcorr: 'NONE' }
+          : { quantity: 'phase', target, illuminator, observer, abcorr: query.abcorr }, et);
         return Number.isFinite(rad) ? rad : undefined;
       },
     } : {}),

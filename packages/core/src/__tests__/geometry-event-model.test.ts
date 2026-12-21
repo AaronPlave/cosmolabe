@@ -4,6 +4,7 @@ import {
   EventKindRegistry,
   EventSearch,
   applyEventFocus,
+  builtinEventKinds,
   compareEvents,
   cspiceWasmGeometryFinder,
   eventBodies,
@@ -394,6 +395,40 @@ describe('cspiceWasmGeometryFinder', () => {
         .gfdist('MOON', 'NONE', 'EARTH', '<', 1, 0, 10, [{ start: 0, end: 100 }, { start: 500, end: 600 }]),
     ).resolves.toEqual([{ start: 0, end: 1 }, { start: 500, end: 501 }]);
     expect(engine.gfdist).toHaveBeenCalledTimes(2);
+  });
+
+  it('measures geometric phase without phaseq, and refuses only a corrected one', async () => {
+    // Directions from the target (MARS): the Sun along +x, the observer along +y.
+    const directions: Record<string, { x: number; y: number; z: number }> = {
+      'SUN@MARS': { x: 1, y: 0, z: 0 }, 'EARTH@MARS': { x: 0, y: 2, z: 0 },
+    };
+    const engine = {
+      gfdist: vi.fn(async () => [] as [number, number][]),
+      gfsep: vi.fn(async () => [[10, 20]] as [number, number][]),
+      gfoclt: vi.fn(async () => [] as [number, number][]),
+      gfposc: vi.fn(async () => [] as [number, number][]),
+      spkpos: vi.fn(async (target: string, _et: number, _f: string, _a: string, observer: string) =>
+        ({ position: directions[`${target}@${observer}`] ?? { x: 1, y: 1, z: 1 } })),
+    };
+    const provider = cspiceWasmGeometryFinder(engine);
+    await expect(provider.angle!({ quantity: 'phase', target: 'MARS', illuminator: 'SUN', observer: 'EARTH', abcorr: 'NONE' }, 15))
+      .resolves.toBeCloseTo(Math.PI / 2, 12);
+    await expect(Promise.resolve().then(() => provider.angle!({ quantity: 'phase', target: 'MARS', illuminator: 'SUN', observer: 'EARTH', abcorr: 'LT+S' }, 15)))
+      .rejects.toThrow(/corrected phase/);
+
+    // So a geometric phase search through this adapter still runs, with its angle.
+    const search = new EventSearch({ registry: builtinEventKinds(), provider });
+    const geometric = await search.run({
+      id: 'g', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
+      window: { start: 0, end: 100 }, abcorr: 'NONE', params: { relation: '=', angleDeg: 90 },
+    });
+    if (!geometric.ok) throw new Error(geometric.fault.message);
+    expect(geometric.events[0].metrics?.find((m) => m.key === 'phase')?.value).toBeCloseTo(90, 9);
+    const corrected = await search.run({
+      id: 'c', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
+      window: { start: 0, end: 100 }, abcorr: 'LT+S', params: { relation: '=', angleDeg: 90 },
+    });
+    expect(corrected.ok).toBe(false);
   });
 
   it('refuses an adjust the wasm binding cannot honour rather than ignoring it', () => {
