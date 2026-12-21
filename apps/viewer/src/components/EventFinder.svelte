@@ -21,7 +21,7 @@
     currentConfiguredQuery, setCurrentQueryVisible,
     configuredEventQueries, createNewSearch, openConfiguredQuery, moveEventQuery,
     setConfiguredQueryEnabled, setConfiguredQueryVisible, isSelectedEvent, currentSearchUnavailable,
-    useAvailableWindow, windowOutsideUsable, ensureCoverageCurrent, setDistanceMode, formGroundTrackUnsupported,
+    useAvailableWindow, windowOutsideUsable, ensureCoverageCurrent, setDistanceMode, formGroundTrackUnsupported, formTargetNonspherical,
   } from '../lib/event-finder.svelte';
   import {
     DISTANCE_FINDS, DISTANCE_OWNED_PARAMS, EVENT_FAMILIES, distanceMode, familyDefaultKind, familyOfKind, unfamiliarKinds,
@@ -178,6 +178,8 @@
     return distance && param.key === 'scope' ? 'Report' : param.key === 'maxRangeKm' ? 'Max distance' : param.label;
   }
   function optionLabel(param: EventParamSpec, option: { value: string; label: string }): string {
+    // A limb is placed from the target's mean radius: approximate unless the target is a sphere.
+    if (param.key === 'reference' && option.value !== 'center' && formTargetNonspherical(form)) return `${option.label} · approximate`;
     if (!distance || param.key !== 'scope') return option.label;
     const word = distance.find === 'farthest' ? 'maximum' : 'minimum';
     return option.value === 'global' ? `Overall ${word} only` : `Every local ${word} (each pass)`;
@@ -456,7 +458,9 @@
       </details>
     {/if}
     {#if kind.engine === 'site-analysis'}
-      <p class="ui-helper mb-2" role="note" data-testid="site-caveat">Geometric: reference tangent plane, no terrain masking. Sampled at the step; shorter events can be missed.</p>
+      <!-- One short cue for what this search measures; the details are under the kind's help. -->
+      <p class="ui-meta mb-2 text-text-secondary" role="note" data-testid="site-caveat"
+        title={kind.resultNotice}>{ef.kind === 'site-horizon' ? 'Geometric · reference horizon' : 'Geometric positions · no light-time correction'}</p>
     {/if}
     <!-- One window choice; only Custom exposes the editable timestamps. -->
     <div class="flex items-center gap-2 mb-1.5">
@@ -777,7 +781,18 @@
     </div>
   {:else if ef.searched && ef.events.length === 0}
     <div class="ui-label mt-2 pt-2 border-t border-border">
-      <p>No matching events in this window.</p>
+      {#if kind.engine !== 'trajectory-analysis' && searchedGaps && !searchedGaps.complete}
+        <!-- Nothing matched where the window could be searched; the rest could not be. -->
+        <p>No matching events where the window could be searched.</p>
+        <details class="ui-helper mt-1 searched-incomplete" role="status">
+          <summary class="cursor-pointer">Incomplete: {searchedGaps.gaps.length === 1 ? 'one stretch' : `${searchedGaps.gaps.length} stretches`} of the window not searched</summary>
+          {#each searchedGaps.gaps as gap}
+            <p class="mt-1">{gap.window ? `${compactRange(gap.window.start, gap.window.end)} UTC: ${gapReason(gap.message)}` : gap.message}</p>
+          {/each}
+        </details>
+      {:else}
+        <p>No matching events in this window.</p>
+      {/if}
       {#if ef.hint}
         <!-- The kind turning "nothing matched" into an actual measurement. -->
         <p class="mt-1 text-text-secondary">{ef.hint}</p>

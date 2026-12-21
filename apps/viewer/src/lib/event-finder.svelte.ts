@@ -142,6 +142,12 @@ function formSiteBody(form: EventQueryForm | null): string | undefined {
   } catch { return undefined; }
 }
 
+/** Whether the form's target is not a sphere, so its limb (from the mean radius) is approximate. */
+export function formTargetNonspherical(form: EventQueryForm | null): boolean {
+  const r = form?.bodies.target ? getUniverse()?.getBody(form.bodies.target)?.radii : undefined;
+  return !!r && (r[0] !== r[1] || r[1] !== r[2]);
+}
+
 /** Why the form's site has no ground-track distance (a triaxial or plate shape), or undefined. */
 export function formGroundTrackUnsupported(form: EventQueryForm | null): string | undefined {
   if (!form?.params.site) return undefined;
@@ -1397,7 +1403,9 @@ export async function runSearch() {
       // hint), so the list still says it is incomplete after switching away.
       setEventResults(item.id, result.events, true, result.faults);
       ef.fault = null;
-      ef.hint = result.faults?.length ? currentKind().resultNotice ?? null : result.hint ?? null;
+      // Only an empty result's explanation is shown; a kind's standing caveats are under its help,
+      // and unsearched stretches show as Incomplete.
+      ef.hint = result.events.length === 0 && !result.faults?.length ? result.hint ?? null : null;
     } else {
       ef.events = [];
       setEventResults(item.id, [], false);

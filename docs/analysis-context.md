@@ -412,7 +412,15 @@ same samples) are merged before the stretch is split, so neither hides the
 other. A search that found events but could not search all of its window
 keeps that with its results: the Event Finder shows one *Incomplete* status
 with the unsearched stretches on demand, also after switching searches, and
-`getEventResultPage` returns `searched: { complete, gaps }`.
+`getEventResultPage` returns `searched: { complete, gaps }`. The same holds
+when nothing matched: if part of the window was searched, the result is "no
+matching events where the window could be searched" with the same
+*Incomplete* status (kept with the run, `no-results` with
+`searched.complete: false` in the control API); only a window that could not be
+searched at all is a failed search. The form shows one short cue for what is
+measured (*Geometric · reference horizon*, or geometric positions with no
+light-time correction for distances), limb options are marked approximate for
+a nonspherical target, and the longer caveats are under the kind's help.
 
 A search evaluates at most 500,000 epochs. Before any evaluation, a window and
 step whose survey alone would need more than 80% of that is refused with the

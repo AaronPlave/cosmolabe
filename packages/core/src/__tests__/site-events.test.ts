@@ -212,6 +212,16 @@ describe('surface-site closest approach and range windows', () => {
     expect(exactly[0].label).toMatch(/Craft at 1,?500(\.0+)? km of /);
   });
 
+  it('tells "no matches where searched" from "could not search" when nothing matches', async () => {
+    const s = surfaceSiteFromCoordinates(orbiting().getBody('Rock')!, 0, 90, 0)!;
+    const q = (u: Universe) => search(u, { kind: 'site-range', bodies: { target: 'Craft' }, window: { start: 0, end: T }, step: 120, params: { site: s, relation: '<', distanceKm: 10 } });
+    // Half the window has no coverage and the rest never comes within 10 km: an answer, with what was not searched.
+    const partial = await q(orbiting(et => et < T / 2));
+    expect(partial).toMatchObject({ ok: true, events: [], faults: [{ code: 'unavailable', window: { start: expect.any(Number), end: T } }] });
+    // No coverage at all: the search could not be made.
+    expect(await q(orbiting(() => false))).toMatchObject({ ok: false, fault: { code: 'unavailable' } });
+  });
+
   it('rejects a missing site and an unsupported ground-track shape, and stops when cancelled', async () => {
     const u = orbiting();
     expect(await search(u, { kind: 'site-range', bodies: { target: 'Craft' }, window: { start: 0, end: T }, params: { relation: '<', distanceKm: 10 } }))

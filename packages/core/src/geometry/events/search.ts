@@ -154,7 +154,11 @@ export class EventSearch {
       const hint = [kind.resultNotice,...faults.map(f => f.message)].filter(Boolean).join(' ');
       return { ok: true, queryId: query.id, events: stamped.sort(compareEvents), ...(faults.length ? { faults } : {}), ...(hint ? { hint } : {}) };
     }
-    if (faults.length) return this.fault(query, faults[0]);
+    // Nothing matched where the window could be searched, and part of it
+    // could not be: an answer that says so, not a failure. Only a window
+    // nothing could search (or a fault with no stretch) fails the search.
+    if (faults.length && !partlySearched(query.window, faults)) return this.fault(query, faults[0]);
+    if (faults.length) return { ok: true, queryId: query.id, events: [], faults };
 
     // "Nothing matched" is an answer, and some kinds can say why. The
     // explanation is strictly a bonus: one that throws leaves the empty result
@@ -179,6 +183,18 @@ export class EventSearch {
 }
 
 /** Shared checks every kind gets for free. */
+/** Whether `faults` are all unsearched stretches that leave some of `window` searched. */
+function partlySearched(window: { start: number; end: number }, faults: readonly EventSearchFault[]): boolean {
+  if (!faults.every(f => f.window)) return false;
+  const spans = faults.map(f => f.window!).sort((a, b) => a.start - b.start);
+  let covered = 0, reach = window.start;
+  for (const s of spans) {
+    const start = Math.max(s.start, reach), end = Math.min(s.end, window.end);
+    if (end > start) { covered += end - start; reach = end; }
+  }
+  return covered < (window.end - window.start) * (1 - 1e-9);
+}
+
 function validateShared(query: EventQuery<any>, kind: EventKind<never>): EventSearchFault | undefined {
   const { start, end } = query.window;
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
