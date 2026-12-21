@@ -15,8 +15,8 @@ import { createHeritageSpice, type HeritageSpice } from '@cosmolabe/frames';
 import { Universe } from '../Universe.js';
 import { Body } from '../Body.js';
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
-import { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround, shrinkCoverage, type StateAvailability } from '../availability.js';
-import { spkSourcesOf, setKernelArchive, type ArchiveKernel, type KernelResidencyState } from '../kernel-sources.js';
+import { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround, shrinkCoverage, unionCoverage, type StateAvailability } from '../availability.js';
+import { spkSourcesOf, setKernelArchive, type ArchiveIndex, type KernelResidencyState } from '../kernel-sources.js';
 import { resolveCkStructure, type FrameInfo } from '../frame-metadata.js';
 import { SpiceTrajectory } from '../trajectories/SpiceTrajectory.js';
 import { CompositeTrajectory } from '../trajectories/CompositeTrajectory.js';
@@ -26,6 +26,24 @@ import { FixedPointTrajectory } from '../trajectories/FixedPoint.js';
 import type { Quaternion, RotationModel } from '../rotations/RotationModel.js';
 import type { CatalogJson } from '../catalog/CatalogLoader.js';
 import { kernelArrayBuffer } from './_harness/kernels.js';
+
+/** A plain archive index over listed kernels, as a streamed source would build one. */
+function testIndex(
+  kernels: () => readonly { kernel: string; coverage: readonly { start: number; end: number }[]; residency: KernelResidencyState }[],
+  complete = true,
+): ArchiveIndex {
+  return {
+    get coverage() { return unionCoverage(kernels().flatMap(k => k.coverage)); },
+    complete,
+    readinessAt(et) {
+      const covering = kernels().filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
+      if (!covering.length) return 'uncovered';
+      if (covering.some(k => k.residency === 'pending' || k.residency === 'absent')) return 'pending';
+      return covering.some(k => k.residency === 'failed') ? 'failed' : 'resident';
+    },
+    candidatesAt(et) { return kernelsAround(kernels(), et); },
+  };
+}
 
 const KERNEL_DIR = join(__dirname, '../../../../kernels/test-data');
 const CASSINI_DIR = join(KERNEL_DIR, 'cassini');
@@ -137,11 +155,11 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const recon = spice.ckcov(-82000);
     const later = [{ start: ckEnd + 10 * 86400, end: ckEnd + 20 * 86400 }];
     let residency: Record<string, KernelResidencyState> = { '04183_04185ra.bc': 'absent', 'later.bc': 'failed' };
-    const archive = (): ArchiveKernel[] => [
+    const index = testIndex(() => [
       { kernel: '04183_04185ra.bc', coverage: recon, residency: residency['04183_04185ra.bc'] },
       { kernel: 'later.bc', coverage: later, residency: residency['later.bc'] },
-    ];
-    setKernelArchive(engine, { ckArchive: (id) => (id === -82000 ? archive() : []), spkArchive: () => [] });
+    ]);
+    setKernelArchive(engine, { ckIndex: (id) => (id === -82000 ? index : undefined), spkIndex: () => undefined });
     const rotation = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000');
     const inside = (ckStart + ckEnd) / 2;
 
@@ -177,7 +195,8 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const engine = withFrames();
     const soi = spice.spkSourceIndex().get(-82)![0];
     let residency: KernelResidencyState = 'pending';
-    setKernelArchive(engine, { ckArchive: () => [], spkArchive: (id) => (id === -82 ? [{ ...soi, residency }] : []) });
+    const index = testIndex(() => [{ ...soi, residency }]);
+    setKernelArchive(engine, { ckIndex: () => undefined, spkIndex: (id) => (id === -82 ? index : undefined) });
     const trajectory = new SpiceTrajectory(engine, 'CASSINI', 'SATURN', 'J2000');
     const inside = (soi.coverage[0].start + soi.coverage[0].end) / 2;
     expect(trajectory.availabilityAt(inside)).toMatchObject({ available: false, reason: 'pending' });
@@ -186,6 +205,38 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const early = trajectory.availabilityAt(soi.coverage[0].start - 86400);
     expect(early).toMatchObject({ available: false, reason: 'before-coverage' });
     expect(early.kernels?.map(k => [k.kernel, k.relation, k.residency])).toEqual([[SOI_SPK, 'next-after', 'resident']]);
+    setKernelArchive(engine, null);
+  });
+
+  it('leaves an epoch a partial index does not cover to SPICE, and still waits for missing indexed files', () => {
+    const engine = withFrames();
+    const soi = spice.spkSourceIndex().get(-82)![0];
+    // The index knows one file for the body but cannot rule out others (a
+    // baseline SPK without body metadata, say), so it proves no gap.
+    const later = [{ start: soi.coverage[0].end + 10 * 86400, end: soi.coverage[0].end + 20 * 86400 }];
+    let residency: KernelResidencyState = 'absent';
+    const partial = testIndex(() => [{ kernel: 'later.bsp', coverage: later, residency }], false);
+    setKernelArchive(engine, { ckIndex: () => undefined, spkIndex: (id) => (id === -82 ? partial : undefined) });
+    const trajectory = new SpiceTrajectory(engine, 'CASSINI', 'SATURN', 'J2000');
+    // SOI is outside the indexed file but the resident SOI SPK answers it: SPICE decides.
+    const soiEpoch = (soi.coverage[0].start + soi.coverage[0].end) / 2;
+    const atSoi = trajectory.availabilityAt(soiEpoch);
+    expect(atSoi).toMatchObject({ available: true });
+    expect(atSoi.coverage?.[0].start).toBe(soi.coverage[0].start);
+    // An epoch nothing loaded covers is SPICE's own gap, not a claimed source gap.
+    expect(trajectory.availabilityAt(soi.coverage[0].start - 30 * 86400).reason).toBe('before-coverage');
+    // The indexed file that covers its epoch is still waited for.
+    expect(trajectory.availabilityAt(later[0].start + 86400)).toMatchObject({ available: false, reason: 'pending' });
+    residency = 'failed';
+    expect(trajectory.availabilityAt(later[0].start + 86400)).toMatchObject({ available: false, reason: 'load-failed' });
+
+    // The same for pointing: a partial CK index does not reject an attitude SPICE has.
+    const ckPartial = testIndex(() => [{ kernel: 'later.bc', coverage: later, residency: 'absent' }], false);
+    setKernelArchive(engine, { ckIndex: (id) => (id === -82000 ? ckPartial : undefined), spkIndex: () => undefined });
+    const rotation = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000');
+    expect(rotation.availabilityAt((ckStart + ckEnd) / 2)).toMatchObject({ available: true });
+    // Outside everything, the loaded pool's own coverage speaks.
+    expect(rotation.availabilityAt(ckStart - 86400).reason).toBe('before-coverage');
     setKernelArchive(engine, null);
   });
 

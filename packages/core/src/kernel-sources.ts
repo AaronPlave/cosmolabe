@@ -1,4 +1,4 @@
-import type { KernelCoverage } from './availability.js';
+import type { CoverageInterval, KernelCandidate, KernelCoverage } from './availability.js';
 
 /**
  * Which loaded kernels carry data for a NAIF object, and over what windows:
@@ -61,9 +61,32 @@ export function spkSourcesOf(engine: object, generation: number, idcode: number)
  */
 export type KernelResidencyState = 'resident' | 'pending' | 'absent' | 'failed';
 
-/** A kernel the source can serve, loaded or not, with its coverage and residency. */
-export interface ArchiveKernel extends KernelCoverage {
-  readonly residency: KernelResidencyState;
+/**
+ * Where the indexed kernels that cover one epoch stand, as a whole: none cover
+ * it, all are resident, some are on their way or not asked for, or some failed
+ * and none is on its way.
+ */
+export type ArchiveReadiness = 'uncovered' | 'resident' | 'pending' | 'failed';
+
+/**
+ * What a streamed source's offline index says about one object (a CK
+ * structure or an SPK body), built once and queried per evaluation.
+ */
+export interface ArchiveIndex {
+  /** Union of what the indexed kernels cover for this object, ascending. */
+  readonly coverage: readonly CoverageInterval[];
+  /**
+   * True only when the index provably holds every kernel the source could
+   * supply this object from: no kernel of the kind lacks object metadata, and
+   * every kernel carrying the object has known coverage. Only a complete index
+   * proves a gap in the source; a partial one names candidates and leaves the
+   * answer to SPICE.
+   */
+  readonly complete: boolean;
+  /** Where the kernels covering `et` stand. Cheap and allocation-free: called on the rendering path. */
+  readinessAt(et: number): ArchiveReadiness;
+  /** For a fault only: the kernels around `et`, with relation and residency. */
+  candidatesAt(et: number): readonly KernelCandidate[];
 }
 
 /**
@@ -71,16 +94,16 @@ export interface ArchiveKernel extends KernelCoverage {
  * now (#43 over #440's residency): what tells data that is still on its way,
  * or failed to arrive, apart from a gap in the source itself.
  *
- * Coverage comes from the source's offline index (per file, by CK structure or
- * SPK body), known before a byte is fetched; residency from whatever loads the
- * pool. Asking never fetches anything. An eager scene has no archive: what is
- * loaded is all there is, and faults read the pool alone.
+ * Coverage comes from the source's offline index, known before a byte is
+ * fetched; residency from whatever loads the pool. Asking never fetches
+ * anything. An eager scene has no archive: what is loaded is all there is,
+ * and faults read the pool alone.
  */
 export interface KernelArchiveProvider {
-  /** Kernels that carry CK structure `idcode`, in priority order (lowest first). */
-  ckArchive(idcode: number): readonly ArchiveKernel[];
-  /** Kernels that carry SPK segments for body `idcode`, in priority order (lowest first). */
-  spkArchive(idcode: number): readonly ArchiveKernel[];
+  /** The index for CK structure `idcode`, or undefined when the source indexes no kernel for it. */
+  ckIndex(idcode: number): ArchiveIndex | undefined;
+  /** The index for SPK body `idcode`, or undefined when the source indexes no kernel for it. */
+  spkIndex(idcode: number): ArchiveIndex | undefined;
 }
 
 const archives = new WeakMap<object, KernelArchiveProvider>();

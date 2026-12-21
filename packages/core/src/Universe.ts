@@ -4,7 +4,7 @@ import { StateUnavailableError, type StateAvailability, type UnavailableReason }
 import { surfaceTrajectoryAvailability, type SurfaceTrajectoryAvailability } from './geometry/surface-trajectory.js';
 import type { TerrainDatum } from './geographic/coordinates.js';
 import type { SpiceInstance } from './spice-injection.js';
-import { invalidateSpiceCoverage } from './trajectories/SpiceTrajectory.js';
+import { invalidateSpiceCoverage, invalidateSpiceFrames } from './trajectories/SpiceTrajectory.js';
 import type { CartesianState } from './trajectories/Trajectory.js';
 import { Body } from './Body.js';
 import { CatalogLoader } from './catalog/CatalogLoader.js';
@@ -236,6 +236,16 @@ export class Universe {
 
   get time(): number { return this.currentEt; }
   get spiceInstance(): SpiceInstance | undefined { return this.spice; }
+
+  /**
+   * Frame or C-kernels changed and SPKs did not (a CK-only commit in a
+   * streamed scene): re-read frame definitions, CK structures and CK coverage,
+   * without touching SPK coverage or anything built from it.
+   */
+  invalidateFrameKernels(): void {
+    if (this.spice) invalidateSpiceFrames(this.spice);
+    this.frames.invalidate();
+  }
 
   /** Notify the scene after furnishing or unloading kernels in its live SPICE pool. */
   invalidateKernelPool(): void {

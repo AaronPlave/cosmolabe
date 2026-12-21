@@ -1,8 +1,8 @@
 import type { SpiceInstance } from '../spice-injection.js';
 import { StateUnavailableError, kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type KernelCoverage, type StateAvailability } from '../availability.js';
-import { kernelArchiveOf, kernelSourcesOf, type ArchiveKernel } from '../kernel-sources.js';
+import { kernelArchiveOf, kernelSourcesOf, type ArchiveIndex, type KernelArchiveProvider } from '../kernel-sources.js';
 import { resolveCkStructure, type CkResolution } from '../frame-metadata.js';
-import { spiceCoverageGeneration } from '../trajectories/SpiceTrajectory.js';
+import { spiceFrameGeneration } from '../trajectories/SpiceTrajectory.js';
 import type {
   InertialFrameName,
   Quaternion,
@@ -44,7 +44,7 @@ export class SpiceRotation implements RotationModel {
     private readonly options: SpiceRotationOptions = {},
   ) {
     this.sourceFrame = inertialFrame;
-    this.poolGeneration = spiceCoverageGeneration(spice);
+    this.poolGeneration = spiceFrameGeneration(spice);
   }
 
   private readonly poolGeneration: { readonly current: number };
@@ -83,13 +83,14 @@ export class SpiceRotation implements RotationModel {
 
   /**
    * The windows this attitude is evaluable in: the catalog's declared
-   * coverage when it states one; else, for a streamed source, what the whole
-   * source covers, loaded or not; else `ckcov` of the loaded C-kernels.
+   * coverage when it states one; else, for a streamed source whose index is
+   * complete for this structure, what the whole source covers, loaded or not;
+   * else `ckcov` of the loaded C-kernels.
    */
   get effectiveCoverage(): readonly CoverageInterval[] | undefined {
     if (this.coverage) return this.coverage;
-    const archived = this.archiveKernels();
-    if (archived) return unionCoverage(archived.flatMap(k => k.coverage));
+    const index = this.archiveIndex();
+    if (index?.complete) return index.coverage;
     this.queryCk();
     // No loaded CK carrying the structure is not a window of nothing: the
     // kernel may still be on its way, so pxform stays the judge.
@@ -125,51 +126,55 @@ export class SpiceRotation implements RotationModel {
     }
   }
 
+  private indexCache: { archive: KernelArchiveProvider; ckId: number; index: ArchiveIndex | undefined } | undefined;
+
   /**
-   * For a streamed source, every kernel it can serve for this structure,
-   * loaded or not. Undefined for an eager pool, an unknown structure, or a
-   * structure the source does not index (the loaded pool then decides).
+   * For a streamed source, its offline index for this structure, held per
+   * archive and structure (the index is static; residency is read live).
+   * Undefined for an eager pool, an unknown structure, or a structure the
+   * source does not index (the loaded pool then decides).
    */
-  private archiveKernels(): readonly ArchiveKernel[] | undefined {
+  private archiveIndex(): ArchiveIndex | undefined {
     const archive = kernelArchiveOf(this.spice);
-    const ckId = archive ? this.ckId : undefined;
-    if (!archive || ckId === undefined) return undefined;
-    try {
-      const kernels = archive.ckArchive(ckId);
-      return kernels.length ? kernels : undefined;
-    } catch {
-      return undefined;
-    }
+    if (!archive) return undefined;
+    const ckId = this.ckId;
+    if (ckId === undefined) return undefined;
+    const cached = this.indexCache;
+    if (cached && cached.archive === archive && cached.ckId === ckId) return cached.index;
+    let index: ArchiveIndex | undefined;
+    try { index = archive.ckIndex(ckId); } catch { index = undefined; }
+    this.indexCache = { archive, ckId, index };
+    return index;
   }
 
   /**
-   * What the source says about `et` before SPICE is asked: nothing (eager or
-   * not indexed), a gap in the source itself, or data that exists but is not
-   * all loaded (pending, or failed to load). Once every covering kernel is
-   * resident, SPICE's answer stands.
+   * What the source says about `et` before SPICE is asked. Nothing for an
+   * eager pool, an unindexed structure, or an epoch whose covering kernels are
+   * all resident: SPICE's answer stands. A fault when covering kernels are not
+   * all here (a lower-priority file could answer with a plausible wrong
+   * attitude meanwhile), and a source gap only when the index is complete;
+   * a partial index leaves an uncovered epoch to SPICE.
    */
   private sourceFault(et: number): { gap: boolean; fault: StateAvailability } | undefined {
-    const kernels = this.archiveKernels();
-    if (!kernels) return undefined;
-    const coverage = unionCoverage(kernels.flatMap(k => k.coverage));
-    const covering = kernels.filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
-    if (!covering.length) {
-      const fault = this.outsideCoverage(et, coverage, false);
-      return { gap: true, fault: { ...fault, kernels: kernelsAround(kernels, et) } };
+    const index = this.archiveIndex();
+    if (!index) return undefined;
+    const readiness = index.readinessAt(et);
+    if (readiness === 'resident') return undefined;
+    if (readiness === 'uncovered') {
+      if (!index.complete) return undefined;
+      const fault = this.outsideCoverage(et, index.coverage, false);
+      return { gap: true, fault: { ...fault, kernels: index.candidatesAt(et) } };
     }
-    const notResident = covering.filter(k => k.residency !== 'resident');
-    if (!notResident.length) return undefined;
-    // A lower-priority kernel may answer while a covering one is missing, with
-    // a plausible wrong attitude; until all are here the answer is not given.
-    const loading = notResident.some(k => k.residency === 'pending' || k.residency === 'absent');
+    const loading = readiness === 'pending';
     return {
       gap: false,
       fault: {
         available: false,
         reason: loading ? 'pending' : 'load-failed',
         message: loading ? `${this.bodyFixedFrame} pointing is loading.` : `${this.bodyFixedFrame} pointing kernels failed to load.`,
-        coverage, epoch: et,
-        kernels: kernelsAround(kernels, et),
+        epoch: et,
+        ...(index.complete ? { coverage: index.coverage } : {}),
+        kernels: index.candidatesAt(et),
       },
     };
   }

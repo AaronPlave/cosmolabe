@@ -4,6 +4,7 @@
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory } from '@cosmolabe/core';
+  import { ChevronRight, CircleAlert, Loader2, TriangleAlert } from 'lucide-svelte';
   import { Navigation } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import ObservationPhoto from './ObservationPhoto.svelte';
@@ -214,6 +215,9 @@
   let selectedStateAvailability = $derived.by(() => {
     void vs.missionStateRevision;
     void vs.kernelRevision;
+    // A streamed pool's residency moves without the SPK set changing (a CK-only
+    // commit, a failed fetch): a paused inspector re-reads on those too.
+    void vs.kernelBufferRevision;
     const u = getUniverse();
     const name = vs.selectedBodyName;
     return name && u?.getBody(name) ? u.stateAvailability(name, vs.et) : null;
@@ -382,14 +386,17 @@
       <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
     {#if notices.length || stateProvenance.length}
-      <div data-state-status>
+      <div class="state-status" data-state-status>
         {#each notices as n (n.channel)}
-          <details class="state-notice" data-state-notice={n.channel} data-availability={n.reason}>
-            <summary class="ui-data-row">
-              <span class="ui-label">{n.label}</span>
-              <span class="ui-body text-warning">{n.headline}{#if n.details.length}<span class="state-notice-chevron" aria-hidden="true">›</span>{/if}</span>
-            </summary>
-            {#if n.details.length}
+          {@const Icon = n.tone === 'loading' ? Loader2 : n.tone === 'failed' ? CircleAlert : TriangleAlert}
+          {#if n.details.length}
+            <details class="state-notice" data-state-notice={n.channel} data-availability={n.reason} data-tone={n.tone}>
+              <summary class="state-notice-summary">
+                <Icon size={13} class="state-notice-icon {n.tone === 'loading' ? 'animate-spin' : ''}" aria-hidden="true" />
+                <span class="state-notice-title">{n.title}</span>
+                {#if n.headline}<span class="state-notice-why">{n.headline}</span>{/if}
+                <ChevronRight size={12} class="state-notice-chevron" aria-hidden="true" />
+              </summary>
               <dl class="state-notice-details">
                 {#each n.details as d (d.label)}
                   <div class={d.stack ? 'state-notice-stacked' : 'ui-data-row'} data-fault-detail={d.label}>
@@ -398,8 +405,16 @@
                   </div>
                 {/each}
               </dl>
-            {/if}
-          </details>
+            </details>
+          {:else}
+            <div class="state-notice" data-state-notice={n.channel} data-availability={n.reason} data-tone={n.tone}>
+              <div class="state-notice-summary">
+                <Icon size={13} class="state-notice-icon {n.tone === 'loading' ? 'animate-spin' : ''}" aria-hidden="true" />
+                <span class="state-notice-title">{n.title}</span>
+                {#if n.headline}<span class="state-notice-why">{n.headline}</span>{/if}
+              </div>
+            </div>
+          {/if}
         {/each}
         {#each stateProvenance as { label, note } (label)}
           <div class="ui-data-row" data-state-provenance={label} data-availability="available"><span class="ui-label">{label}</span><span class="ui-body">{note}</span></div>
@@ -566,25 +581,65 @@
 {/if}
 
 <style>
-  .state-notice > summary {
+  /* A missing state product: one compact, exceptional notice (#43). */
+  .state-status {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-ui-1);
+    margin: 0 0 var(--space-ui-4);
+  }
+  .state-notice {
+    --notice-tone: var(--color-warning);
+    border: 1px solid color-mix(in srgb, var(--notice-tone) 35%, transparent);
+    background: color-mix(in srgb, var(--notice-tone) 8%, transparent);
+    border-radius: var(--radius-control);
+  }
+  .state-notice[data-tone='failed'] { --notice-tone: var(--color-error); }
+  /* Data on its way: quieter, no fill. */
+  .state-notice[data-tone='loading'] {
+    border-color: var(--color-border-default);
+    background: transparent;
+  }
+  .state-notice-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-ui-2);
+    width: 100%;
+    padding: var(--space-ui-1) var(--space-ui-2);
+    font-family: var(--font-sans);
+    font-size: var(--text-interface);
+    line-height: var(--leading-interface);
+    color: var(--color-text-primary);
+  }
+  details.state-notice > summary {
     list-style: none;
     cursor: pointer;
   }
-  .state-notice > summary::-webkit-details-marker { display: none; }
-  .state-notice > summary:focus-visible {
+  details.state-notice > summary::-webkit-details-marker { display: none; }
+  details.state-notice > summary:focus-visible {
     outline: none;
     box-shadow: var(--focus-chrome);
+    border-radius: var(--radius-control);
   }
-  .state-notice-chevron {
-    display: inline-block;
-    margin-left: var(--space-ui-1);
+  .state-notice :global(.state-notice-icon) { flex: none; color: var(--notice-tone); }
+  .state-notice[data-tone='loading'] :global(.state-notice-icon) { color: var(--color-text-muted); }
+  .state-notice[data-tone='loading'] .state-notice-title { color: var(--color-text-secondary); }
+  .state-notice-title { min-width: 0; }
+  .state-notice-why {
+    min-width: 0;
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+  }
+  .state-notice :global(.state-notice-chevron) {
+    flex: none;
+    margin-left: auto;
+    color: var(--color-text-muted);
     transition: transform 120ms ease;
   }
-  .state-notice[open] .state-notice-chevron { transform: rotate(90deg); }
+  .state-notice[open] :global(.state-notice-chevron) { transform: rotate(90deg); }
   .state-notice-details {
-    margin: 0 0 var(--space-ui-2);
-    padding-left: var(--space-ui-3);
-    border-left: 1px solid var(--color-border-strong);
+    margin: 0;
+    padding: 0 var(--space-ui-2) var(--space-ui-2) calc(var(--space-ui-2) + 13px + var(--space-ui-2));
   }
   .state-notice-details dt, .state-notice-details dd { margin: 0; }
   .state-notice-details dd { overflow-wrap: anywhere; min-width: 0; }

@@ -20,8 +20,16 @@ export interface StateNotice {
   readonly channel: StateChannel;
   /** What the readout is about: "Position" or "Pointing". */
   readonly label: string;
-  /** A few words, shown by default. Never an engine error string. */
+  /** The status, channel first: "Pointing unavailable", "Loading pointing", "Pointing failed to load". */
+  readonly title: string;
+  /** A few words on why, shown beside the title. Never an engine error string. */
   readonly headline: string;
+  /**
+   * How the notice reads: `loading` is quiet (data on its way), `failed` marks
+   * data that exists but could not be loaded, `fault` everything else, such as
+   * an expected gap in the source.
+   */
+  readonly tone: 'fault' | 'loading' | 'failed';
   readonly reason: string;
   /** Shown only when the notice is opened. Empty when there is nothing to add. */
   readonly details: readonly FaultDetail[];
@@ -53,14 +61,23 @@ export function stateNotices(
   if (state?.attitude && !state.attitude.available) out.push(notice('attitude', state.attitude, formatEt));
   else if (renderedAttitude) {
     const reason = renderedAttitude === 'coverage' ? 'gap' : renderedAttitude;
-    out.push({ channel: 'attitude', label: LABEL.attitude, headline: headline(reason), reason, details: [] });
+    out.push({ channel: 'attitude', label: LABEL.attitude, ...status('attitude', reason), reason, details: [] });
   }
   return out;
 }
 
 function notice(channel: StateChannel, a: StateAvailability, formatEt: (et: number) => string): StateNotice {
   const reason = a.reason ?? 'unavailable';
-  return { channel, label: LABEL[channel], headline: headline(reason), reason, details: faultDetails(a, formatEt) };
+  return { channel, label: LABEL[channel], ...status(channel, reason), reason, details: faultDetails(a, formatEt) };
+}
+
+/** The title, short reason and tone for a missing product. */
+function status(channel: StateChannel, reason: string): Pick<StateNotice, 'title' | 'headline' | 'tone'> {
+  const name = LABEL[channel];
+  if (reason === 'pending') return { title: `Loading ${name.toLowerCase()}`, headline: '', tone: 'loading' };
+  if (reason === 'load-failed') return { title: `${name} failed to load`, headline: '', tone: 'failed' };
+  const why = headline(reason);
+  return { title: `${name} unavailable`, headline: why === 'Unavailable' ? '' : why, tone: 'fault' };
 }
 
 /** The few words shown by default, beside "Position" or "Pointing". Pending data reads differently from a real gap. */

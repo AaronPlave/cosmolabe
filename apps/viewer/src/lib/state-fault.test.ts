@@ -15,18 +15,22 @@ describe('stateNotices', () => {
       position: { available: true },
       attitude: { available: false, reason: 'after-coverage', message: 'After CASSINI_SC_COORD CK coverage.', epoch: 127, coverage: [{ start: 82, end: 110 }] },
     }, 'coverage', fmt);
-    expect(n).toMatchObject({ channel: 'attitude', label: 'Pointing', headline: 'After coverage' });
+    expect(n).toMatchObject({ channel: 'attitude', label: 'Pointing', title: 'Pointing unavailable', headline: 'After coverage', tone: 'fault' });
     expect(n.details[0]).toMatchObject({ label: 'Reason', value: 'After CASSINI_SC_COORD CK coverage.', mono: false });
   });
 
   it("shows the renderer's attitude fault once when the universe has no structured answer", () => {
     const notices = stateNotices({ position: { available: true } }, 'error', fmt);
-    expect(notices).toEqual([{ channel: 'attitude', label: 'Pointing', headline: 'Error', reason: 'error', details: [] }]);
+    expect(notices).toEqual([{ channel: 'attitude', label: 'Pointing', title: 'Pointing unavailable', headline: 'Error', tone: 'fault', reason: 'error', details: [] }]);
   });
 
-  it('tells pending data from a gap', () => {
-    expect(stateNotices({ position: { available: false, reason: 'pending' } }, null, fmt)[0].headline).toBe('Loading');
-    expect(stateNotices({ position: { available: false, reason: 'gap' } }, null, fmt)[0].headline).toBe('Coverage gap');
+  it('tells loading data, a failed load and a gap apart', () => {
+    expect(stateNotices({ position: { available: false, reason: 'pending' } }, null, fmt)[0]).toMatchObject({ title: 'Loading position', tone: 'loading' });
+    expect(stateNotices({ position: { available: true }, attitude: { available: false, reason: 'load-failed' } }, null, fmt)[0])
+      .toMatchObject({ title: 'Pointing failed to load', tone: 'failed' });
+    expect(stateNotices({ position: { available: false, reason: 'gap' } }, null, fmt)[0]).toMatchObject({ title: 'Position unavailable', headline: 'Coverage gap', tone: 'fault' });
+    // No reason worth a word: the title says it all.
+    expect(stateNotices({ position: { available: false } }, null, fmt)[0]).toMatchObject({ title: 'Position unavailable', headline: '' });
   });
 });
 

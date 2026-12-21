@@ -151,13 +151,16 @@ describe('the full Cassini mission manifest as the archive', () => {
   const manifest = parseKernelManifest(JSON.parse(readFileSync(file('apps/viewer/test-catalogs/cassini-mission.prepared.kernels.json'), 'utf8')));
   const archive = residencyArchive(manifest, () => 'absent');
 
-  it('indexes the bus CKs by structure and the SPKs by body, from the manifest alone', () => {
-    const bus = archive.ckArchive(-82000);
-    expect(bus.length).toBeGreaterThan(1000);
-    expect(bus.every((k) => k.residency === 'absent')).toBe(true);
-    expect(archive.spkArchive(-82).length).toBeGreaterThan(50);
+  it('indexes the bus CKs completely, and the SPKs only as candidates because de440s.bsp names no bodies', () => {
+    const bus = archive.ckIndex(-82000)!;
+    expect(bus.complete).toBe(true);
+    expect(bus.coverage.length).toBeGreaterThan(0);
+    const spk = archive.spkIndex(-82)!;
+    // A baseline planetary SPK with no body list could hold any body: no SPK index proves a gap.
+    expect(spk.complete).toBe(false);
+    expect(archive.spkIndex(699)?.complete ?? false).toBe(false);
     // Nothing the manifest does not index is offered: the loaded pool decides there.
-    expect(archive.ckArchive(-82360)).toEqual([]);
+    expect(archive.ckIndex(-82360)).toBeUndefined();
   });
 
   it('classifies real mission epochs before a byte is fetched: pending where the archive has pointing, a gap outside it', async () => {
@@ -166,21 +169,81 @@ describe('the full Cassini mission manifest as the archive', () => {
     const engine = spice;
     setKernelArchive(engine, archive);
     const rotation = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000');
-    const bus = archive.ckArchive(-82000);
-    const covered = bus[Math.floor(bus.length / 2)]!.coverage[0]!;
+    const bus = archive.ckIndex(-82000)!;
+    const covered = bus.coverage[Math.floor(bus.coverage.length / 2)]!;
     const atCovered = rotation.availabilityAt((covered.start + covered.end) / 2);
     expect(atCovered.reason).toBe('pending');
     expect(atCovered.kernels?.every((c) => c.relation === 'covers-epoch' && c.residency === 'absent')).toBe(true);
 
-    // Outside everything the archive holds is a true gap in the source, named by the files at its ends.
-    const windows = bus.flatMap((k) => k.coverage).sort((a, b) => a.start - b.start);
-    const before = rotation.availabilityAt(windows[0]!.start - DAY);
+    // Outside everything the complete CK index holds is a true gap in the source, named by the files at its ends.
+    const before = rotation.availabilityAt(bus.coverage[0]!.start - DAY);
     expect(before.reason).toBe('before-coverage');
     expect(before.kernels?.every((c) => c.relation === 'next-after')).toBe(true);
-    const lastEnd = Math.max(...windows.map((w) => w.end));
-    const after = rotation.availabilityAt(lastEnd + DAY);
+    const after = rotation.availabilityAt(bus.coverage[bus.coverage.length - 1]!.end + DAY);
     expect(after.reason).toBe('after-coverage');
     expect(after.kernels?.every((c) => c.relation === 'last-before')).toBe(true);
+    // Every gap the index has between windows is reported as one, at its midpoint.
+    for (let i = 1; i < Math.min(bus.coverage.length, 40); i++) {
+      const mid = (bus.coverage[i - 1]!.end + bus.coverage[i]!.start) / 2;
+      expect(rotation.availabilityAt(mid).reason).toBe('gap');
+    }
     setKernelArchive(engine, null);
+  });
+});
+
+describe('mixed baseline and temporal kernels, and missing object metadata', () => {
+  const k = (order: number, name: string, kind: string, residency: ManifestKernel['residency'], extra: Partial<ManifestKernel> = {}): ManifestKernel =>
+    ({ order, name, url: name, kind, residency, bytes: 1, ...extra });
+
+  it('does not let a partial index reject geometry a baseline kernel can supply', async () => {
+    // A long-span planetary SPK with no body list (as de440s.bsp is in the Cassini manifest),
+    // and a temporal SPK that does list Cassini but covers a window far from SOI.
+    const spice = await createHeritageSpice();
+    for (const [dir, name] of [['kernels/test-data', 'naif0012.tls'], [CAS, SOI_SPK]] as const) spice.frames.furnish(name, bytes(`${dir}/${name}`));
+    const soi = spice.spkcov(-82)[0]!;
+    const manifest = parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA, catalog: 'mixed.json',
+      kernels: [
+        k(0, 'naif0012.tls', 'LSK', 'baseline'),
+        k(1, SOI_SPK, 'SPK', 'baseline', { coverage: [[soi.start, soi.end]] }),
+        k(2, 'tour.bsp', 'SPK', 'temporal', { coverage: [[soi.end + 100 * DAY, soi.end + 110 * DAY]], bodies: [-82] }),
+      ],
+    });
+    const states: Record<string, 'resident' | 'absent'> = { 'naif0012.tls': 'resident', [SOI_SPK]: 'resident', 'tour.bsp': 'absent' };
+    const archive = residencyArchive(manifest, (name) => states[name] ?? 'absent');
+    expect(archive.spkIndex(-82)?.complete).toBe(false);
+    setKernelArchive(spice, archive);
+    const trajectory = new SpiceTrajectory(spice, 'CASSINI', 'SATURN', 'J2000');
+    // SOI is outside every indexed file for -82, yet the baseline file answers: available.
+    expect(trajectory.availabilityAt((soi.start + soi.end) / 2)).toMatchObject({ available: true });
+    // The indexed tour file is still waited for where it covers.
+    expect(trajectory.availabilityAt(soi.end + 105 * DAY)).toMatchObject({ available: false, reason: 'pending' });
+    // Between them nothing loaded answers: SPICE's own after-coverage, never a claimed source gap.
+    const between = trajectory.availabilityAt(soi.end + 50 * DAY);
+    expect(between.available).toBe(false);
+    expect(between.reason).not.toBe('pending');
+    setKernelArchive(spice, null);
+  });
+
+  it('a CK index is complete only when every CK in the manifest says which structures it carries', () => {
+    const coverage: [number, number][] = [[0, 10 * DAY]];
+    const listed = residencyArchive(parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA, catalog: 'm.json',
+      kernels: [k(0, 'a.bc', 'CK', 'temporal', { coverage, structures: [-1000] }), k(1, 'b.bc', 'CK', 'temporal', { coverage: [[20 * DAY, 30 * DAY]], structures: [-1000] })],
+    }), () => 'resident');
+    expect(listed.ckIndex(-1000)?.complete).toBe(true);
+    expect(listed.ckIndex(-1000)?.readinessAt(15 * DAY)).toBe('uncovered');
+    expect(listed.ckIndex(-1000)?.readinessAt(5 * DAY)).toBe('resident');
+    const unlabeled = residencyArchive(parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA, catalog: 'm.json',
+      kernels: [k(0, 'a.bc', 'CK', 'temporal', { coverage, structures: [-1000] }), k(1, 'b.bc', 'CK', 'temporal', { coverage: [[20 * DAY, 30 * DAY]] })],
+    }), () => 'resident');
+    expect(unlabeled.ckIndex(-1000)?.complete).toBe(false);
+    // A baseline kernel listing the structure without coverage also leaves it incomplete.
+    const noCoverage = residencyArchive(parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA, catalog: 'm.json',
+      kernels: [k(0, 'a.bc', 'CK', 'temporal', { coverage, structures: [-1000] }), k(1, 'all.bc', 'CK', 'baseline', { structures: [-1000] })],
+    }), () => 'resident');
+    expect(noCoverage.ckIndex(-1000)?.complete).toBe(false);
   });
 });

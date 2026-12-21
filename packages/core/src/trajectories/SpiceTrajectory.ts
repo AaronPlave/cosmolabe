@@ -1,6 +1,6 @@
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
-import { kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type StateAvailability } from '../availability.js';
-import { kernelArchiveOf, spkSourcesOf } from '../kernel-sources.js';
+import { kernelsAround, type CoverageInterval, type KernelCandidate, type StateAvailability } from '../availability.js';
+import { kernelArchiveOf, spkSourcesOf, type ArchiveIndex, type KernelArchiveProvider } from '../kernel-sources.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
 
 // Trajectories, including composite arcs, share the generation of their pool.
@@ -9,6 +9,31 @@ const coverageGenerations = new WeakMap<SpiceInstance, { current: number }>();
 export function invalidateSpiceCoverage(spice: SpiceInstance): void {
   const generation = coverageGenerations.get(spice);
   if (generation) generation.current++;
+  invalidateSpiceFrames(spice);
+}
+
+// Frame definitions and CK coverage can change without the SPK set changing
+// (a CK- or FK-only commit in a streamed scene); they have their own counter.
+const frameGenerations = new WeakMap<SpiceInstance, { current: number }>();
+
+/**
+ * Advance the frame generation alone: C-kernels or frame kernels changed, SPKs
+ * did not. Rotations re-read CK structure and coverage; trajectories keep their
+ * SPK coverage. `invalidateSpiceCoverage` advances it too.
+ */
+export function invalidateSpiceFrames(spice: SpiceInstance): void {
+  const generation = frameGenerations.get(spice);
+  if (generation) generation.current++;
+}
+
+/** The counter `invalidateSpiceFrames` advances: what CK structure and coverage caches hold against. */
+export function spiceFrameGeneration(spice: SpiceInstance): { readonly current: number } {
+  let generation = frameGenerations.get(spice);
+  if (!generation) {
+    generation = { current: 0 };
+    frameGenerations.set(spice, generation);
+  }
+  return generation;
 }
 
 /**
@@ -33,7 +58,6 @@ export class SpiceTrajectory implements Trajectory {
   private _endTime: number | undefined;
   private _coverage: CoverageInterval[] = [];
   private _idcode: number | undefined;
-  private _archiveCoverage: { archive: object; coverage: readonly CoverageInterval[] } | undefined;
 
   /** True if SPICE calls have failed for this trajectory */
   get failed(): boolean { return this.errorLogged; }
@@ -136,37 +160,45 @@ export class SpiceTrajectory implements Trajectory {
     return { state: available ? state : null, availability };
   }
 
-  /**
-   * For a streamed source: its coverage, and a gap in the source itself or data
-   * that exists but is not all loaded (pending, or failed to load), told apart
-   * before SPICE is asked. Undefined for an eager pool or a body the source
-   * does not index. With every covering kernel resident there is no fault:
-   * SPICE's answer stands.
-   */
-  private sourceAt(et: number): { fault?: StateAvailability; coverage: readonly CoverageInterval[] } | undefined {
+  private indexCache: { archive: KernelArchiveProvider; idcode: number; index: ArchiveIndex | undefined } | undefined;
+
+  /** The source's offline index for this body, held per archive (static; residency is read live). */
+  private archiveIndex(): ArchiveIndex | undefined {
     const archive = kernelArchiveOf(this.spice);
     if (!archive || this._idcode === undefined) return undefined;
-    let kernels;
-    try { kernels = archive.spkArchive(this._idcode); } catch { return undefined; }
-    if (!kernels.length) return undefined;
-    // The source's windows do not change with residency; held per archive.
-    if (this._archiveCoverage?.archive !== archive) {
-      this._archiveCoverage = { archive, coverage: unionCoverage(kernels.flatMap(k => k.coverage)) };
-    }
-    const coverage = this._archiveCoverage.coverage;
-    const covering = kernels.filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
-    const notResident = covering.filter(k => k.residency !== 'resident');
-    if (covering.length && !notResident.length) return { coverage };
-    const around = kernelsAround(kernels, et);
-    if (!covering.length) {
+    const cached = this.indexCache;
+    if (cached && cached.archive === archive && cached.idcode === this._idcode) return cached.index;
+    let index: ArchiveIndex | undefined;
+    try { index = archive.spkIndex(this._idcode); } catch { index = undefined; }
+    this.indexCache = { archive, idcode: this._idcode, index };
+    return index;
+  }
+
+  /**
+   * For a streamed source: its coverage (when its index is complete for this
+   * body), and a fault told apart before SPICE is asked: covering kernels not
+   * all loaded (pending, or failed to load), or, from a complete index only,
+   * a gap in the source. Undefined for an eager pool or a body the source does
+   * not index. With every covering kernel resident, or an uncovered epoch in a
+   * partial index (another file may hold the body), SPICE's answer stands.
+   */
+  private sourceAt(et: number): { fault?: StateAvailability; coverage?: readonly CoverageInterval[] } | undefined {
+    const index = this.archiveIndex();
+    if (!index) return undefined;
+    const coverage = index.complete ? index.coverage : undefined;
+    const readiness = index.readinessAt(et);
+    if (readiness === 'resident') return { coverage };
+    if (readiness === 'uncovered') {
+      if (!coverage) return {};
       const reason = et < coverage[0].start ? 'before-coverage' : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap';
       const message = reason === 'before-coverage' ? `Before ${this.target}'s SPK coverage.`
         : reason === 'after-coverage' ? `After ${this.target}'s SPK coverage.` : `In a gap in ${this.target}'s SPK coverage.`;
-      return { coverage, fault: { available: false, reason, message, coverage, epoch: et, kernels: around } };
+      return { coverage, fault: { available: false, reason, message, coverage, epoch: et, kernels: index.candidatesAt(et) } };
     }
-    const loading = notResident.some(k => k.residency === 'pending' || k.residency === 'absent');
+    const loading = readiness === 'pending';
     return { coverage, fault: {
-      available: false, reason: loading ? 'pending' : 'load-failed', coverage, epoch: et, kernels: around,
+      available: false, reason: loading ? 'pending' : 'load-failed', epoch: et, kernels: index.candidatesAt(et),
+      ...(coverage ? { coverage } : {}),
       message: loading ? `${this.target}'s trajectory is loading.` : `${this.target}'s trajectory kernels failed to load.`,
     } };
   }
