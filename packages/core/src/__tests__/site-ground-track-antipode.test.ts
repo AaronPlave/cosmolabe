@@ -17,11 +17,12 @@ function halfMeridian(a: number, b: number): number {
   return s * Math.PI / n;
 }
 
-const wgs84: TerrainDatum = { referenceShape: { kind: 'ellipsoid', radiiKm: [6378.137, 6378.137, 6378.137 * (1 - 1 / 298.257223563)] } } as TerrainDatum;
+const WGS84_RADII = [6378.137, 6378.137, 6378.137 * (1 - 1 / 298.257223563)] as const;
+const wgs84 = { referenceShape: { kind: 'ellipsoid', radiiKm: WGS84_RADII } } as unknown as TerrainDatum;
 
 describe('ground-track distance at the antipode', () => {
   it('matches the meridian half-length for equatorial antipodes, and stays continuous approaching them', () => {
-    const [a, , c] = (wgs84.referenceShape as { radiiKm: number[] }).radiiKm;
+    const [a, , c] = WGS84_RADII;
     expect(geodesicDistanceKm({ latDeg: 0, lonDeg: 0 }, { latDeg: 0, lonDeg: 180 }, wgs84)).toBeCloseTo(halfMeridian(a, c), 4);
     let last = 0;
     for (const lon of [179, 179.4, 179.5, 179.7, 179.9, 179.99, 180]) {
