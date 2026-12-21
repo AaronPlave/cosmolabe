@@ -135,6 +135,29 @@ describe('SpiceCacheWorker geometry searches', () => {
     await expect(pending).resolves.toBe(1.25);
   });
 
+  it('assesses coverage in the worker, over its own kernels, passing the geometry through whole', async () => {
+    const { fake, worker } = client();
+    const search = worker.geometrySearch();
+
+    const dependencies = {
+      vectors: [
+        { target: '499', observer: '399', abcorr: 'LT+S' },
+        { target: '10', observer: '499', abcorr: 'LT+S', readAt: { target: '499', observer: '399', abcorr: 'LT+S' } },
+      ],
+    };
+    const pending = search.coverage(dependencies);
+    await settle();
+
+    const sent = fake.last('geometry')!;
+    expect(sent.fn).toBe('coverage');
+    expect(sent.args).toEqual([dependencies]);
+    expect(sent.report).toBeUndefined();
+
+    const assessment = { status: 'available', windows: [{ start: 1, end: 2 }], exact: true, problems: [], caveats: [] };
+    fake.reply({ type: 'geometryResult', id: sent.id, value: assessment });
+    await expect(pending).resolves.toEqual(assessment);
+  });
+
   it('rejects the call in flight when the search is cancelled', async () => {
     const { fake, worker } = client();
     const search = worker.geometrySearch();

@@ -26,7 +26,11 @@ import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
 import { queryAcquisitionGeometry, type AcquisitionGeometryQuery } from '../acquisition-geometry.js';
 import { spiceAltitude } from '../spice-altitude.js';
 import { spiceAngle } from '../spice-angle.js';
-import type { AngleMeasurement } from '@cosmolabe/core';
+import type { AngleMeasurement, EventGeometryDependencies } from '@cosmolabe/core';
+// The coverage module alone, by its own entry: it imports nothing at runtime,
+// so the worker does not take on core's module graph to assess its kernels.
+import { assessEventCoverage } from '@cosmolabe/core/coverage';
+import { spiceCoverageSource } from '../spice-coverage-source.js';
 import { TrajectoryCache, type TrajectoryCacheConfig, type CoverageWindow } from '../TrajectoryCache.js';
 
 let spice: HeritageSpice | null = null;
@@ -53,9 +57,9 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfpa' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'states' | 'stateTransform' | 'acquisition';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfpa' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'coverage' | 'states' | 'stateTransform' | 'acquisition';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfpa', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'states', 'stateTransform', 'acquisition'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfpa', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'coverage', 'states', 'stateTransform', 'acquisition'];
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -91,7 +95,11 @@ interface GeometryReportRequest {
  * `altitude` is its surface counterpart, `subpnt` against the target's
  * ellipsoid through the same `spiceAltitude` the main thread uses, and likewise
  * takes no report. `angle` is the angular kinds' measurement, through the same
- * `spiceAngle` (`phaseq`, or two `spkpos` directions).
+ * `spiceAngle` (`phaseq`, or two `spkpos` directions). `coverage` assesses
+ * where this worker's own furnished kernels can evaluate a search's geometry,
+ * with the same coverage source the main thread uses on the playback pool: a
+ * streamed catalog's working set is separate from that pool, so only it can
+ * say what it covers.
  */
 function runGeometryCall(
   s: HeritageSpice,
@@ -125,6 +133,8 @@ function runGeometryCall(
       const [measurement, et] = args as [AngleMeasurement, number];
       return spiceAngle(s, measurement, et);
     }
+    case 'coverage':
+      return assessEventCoverage(args[0] as EventGeometryDependencies, spiceCoverageSource(s));
     case 'acquisition':
       return queryAcquisitionGeometry(s, args[0] as AcquisitionGeometryQuery);
     case 'stateTransform':

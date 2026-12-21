@@ -47,11 +47,13 @@ import {
   type GeometryFinderProvider,
   type AberrationCorrection,
   type CoverageAssessment,
-  type CoverageSource,
-  type SpkSegmentInfo,
+  type EventGeometryDependencies,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
-import { GeometrySearchCancelled, spiceAltitude, spiceAngle } from '@cosmolabe/three';
+import { GeometrySearchCancelled, spiceAltitude, spiceAngle, spiceCoverageSource } from '@cosmolabe/three';
+
+// Kept here for the viewer's coverage tests, which assess the playback pool.
+export { spiceCoverageSource };
 import { withCallProgress } from './event-search-progress';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
 import { chunkedProvider } from './streamed-analysis';
@@ -72,7 +74,6 @@ import {
   NO_KERNELS_MESSAGE,
   coverageWindow,
   eventSearchUnavailable,
-  lightTimeDirection,
   spiceEphemeris,
   spiceLightTime,
 } from './event-availability';
@@ -272,7 +273,11 @@ function beginNumericalSearch(): RunningSearch {
  * the same kernels, with the arguments passed through untouched — so the choice
  * is about where the time is spent, not about what comes back.
  */
-function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
+function beginSearch(
+  spice: HeritageSpice,
+  window: EtInterval,
+  dependencies: () => EventGeometryDependencies | null | undefined = () => null,
+): RunningSearch {
   const streamed = getStreamedAnalysis();
   if (streamed) {
     // A streamed catalog (#440): never the playback pool. The search runs in
@@ -284,6 +289,9 @@ function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
       (scope) => streamed.search.search({ scope }),
       window,
       (fraction) => report?.(fraction),
+      // The playback pool says nothing about these working sets, so each
+      // chunk's coverage is assessed in its own worker, over its own kernels.
+      { dependencies, formatEt: (et) => etToUtcString(et) },
     );
     return {
       get cancelled() { return run.cancelled; },
@@ -379,8 +387,9 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
   const streamed = getStreamedAnalysis();
   if (streamed && form) {
     // The playback pool says nothing about the rest of the mission. Searches
-    // are planned from the manifest; a body the kernels cannot answer for
-    // fails in the search itself, with SPICE's own message.
+    // are planned from the manifest, and each chunk's own working set is
+    // assessed in its worker before that chunk is searched (see
+    // `chunkedProvider`): a gap there refuses the search, naming the span.
     if (kind.kind === 'occultation') return { code: 'unavailable', message: 'Streamed occultation searches need body-fixed frame dependencies.' };
     const unsupported = Object.values(form.bodies).find((name) => name && !streamedSpiceName(getUniverse()?.getBody(name)));
     if (unsupported) return { code: 'unavailable', message: `${unsupported} has no supported SPICE trajectory for this streamed search.` };
@@ -451,75 +460,6 @@ export function searchAbcorr(kind: EventKind<never>): string {
   const configured = currentConfiguredQuery();
   const explicit = configured?.query.kind === kind.kind ? configured.query.abcorr : undefined;
   return explicit ?? analysis.reference.abcorr ?? kind.defaultAbcorr ?? 'NONE';
-}
-
-/**
- * The loaded kernels as a {@link CoverageSource}: their segments, and the
- * calculation a search evaluates, run at one epoch.
- *
- * The probe is the search's own geometry, not a stand-in for it: the GF
- * distance and occultation finders read each observer→target state through
- * the same `spkez` path `spkpos` takes, with the same correction, and GFOCLT
- * additionally reads each body's body-fixed frame and radii.
- */
-export function spiceCoverageSource(
-  spice: Pick<HeritageSpice, 'bodn2c' | 'bodc2n' | 'spkSegments' | 'spkpos' | 'pxform' | 'bodvrd'>
-    & Partial<Pick<HeritageSpice, 'totalLoaded'>>,
-): CoverageSource {
-  return {
-    bodn2c: (name) => spice.bodn2c(name),
-    bodc2n: (code) => spice.bodc2n(code),
-    spkSegments: () => loadedSegments(spice),
-    lightTime: (target, observer, et) => spice.spkpos(target, et, 'J2000', 'NONE', observer).lightTime,
-    // The edge solver: swap the roles and ask SPICE for the converged light
-    // time from the target's side. Reception reads the target at t - lt, so
-    // the observer epoch for target epoch τ is the arrival time of a signal
-    // the target emits at τ (XCN); transmission, the departure time of one
-    // the target receives at τ (CN).
-    observerEpochFor: (vector, targetEt) => {
-      const reception = !vector.abcorr.trim().toUpperCase().startsWith('X');
-      const { lightTime } = spice.spkpos(
-        vector.observer, targetEt, 'J2000', reception ? 'XCN' : 'CN', vector.target,
-      );
-      return reception ? targetEt + lightTime : targetEt - lightTime;
-    },
-    correctedLightTime: (vector, et) =>
-      spice.spkpos(vector.target, et, 'J2000', vector.abcorr as AberrationCorrection, vector.observer).lightTime,
-    probe: (dependencies, et) => {
-      for (const v of dependencies.vectors) {
-        // A vector read at another's target epoch is probed there, as SPICE
-        // will evaluate it.
-        const at = v.readAt && lightTimeDirection(v.readAt.abcorr) !== 'none'
-          ? et + (lightTimeDirection(v.readAt.abcorr) === 'reception' ? -1 : 1)
-            * spice.spkpos(v.readAt.target, et, 'J2000', v.readAt.abcorr as AberrationCorrection, v.readAt.observer).lightTime
-          : et;
-        spice.spkpos(v.target, at, 'J2000', v.abcorr as AberrationCorrection, v.observer);
-      }
-      for (const frame of dependencies.frames ?? []) spice.pxform(frame, 'J2000', et);
-      for (const body of dependencies.radii ?? []) spice.bodvrd(body, 'RADII');
-    },
-  };
-}
-
-/**
- * Segment listings, kept per SPICE instance and kernel count.
- *
- * The listing is a walk over every loaded SPK's descriptors, and the
- * suggestion is recomputed on every body or kind change. A scene load replaces
- * the instance, and a dropped kernel changes its count, so neither can leave a
- * stale listing behind.
- */
-const segmentCache = new WeakMap<object, { count: number; segments: readonly SpkSegmentInfo[] }>();
-
-function loadedSegments(
-  spice: Pick<HeritageSpice, 'spkSegments'> & Partial<Pick<HeritageSpice, 'totalLoaded'>>,
-): readonly SpkSegmentInfo[] {
-  const count = spice.totalLoaded?.() ?? -1;
-  const cached = segmentCache.get(spice);
-  if (cached && cached.count === count) return cached.segments;
-  const segments = spice.spkSegments();
-  segmentCache.set(spice, { count, segments });
-  return segments;
 }
 
 /** Recompute the suggestion, for when kernels were furnished into the running scene. */
@@ -802,6 +742,24 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
       ...(vector.readAt ? { readAt: { ...vector.readAt, target: sceneSpiceName(vector.readAt.target), observer: sceneSpiceName(vector.readAt.observer) } } : {}),
     })),
     radii: geometry.radii?.map(sceneSpiceName),
+  };
+}
+
+/** A query's geometry in the SPICE names a streamed worker searches with. */
+function streamedGeometry(query: EventQuery): EventGeometryDependencies | null {
+  const kind = registry.get(query.kind);
+  const geometry = kind ? eventGeometry(query, kind) : null;
+  if (!geometry) return null;
+  const name = (body: string) => streamedSpiceName(getUniverse()?.getBody(body)) ?? body;
+  return {
+    ...geometry,
+    vectors: geometry.vectors.map((vector) => ({
+      ...vector,
+      target: name(vector.target),
+      observer: name(vector.observer),
+      ...(vector.readAt ? { readAt: { ...vector.readAt, target: name(vector.readAt.target), observer: name(vector.readAt.observer) } } : {}),
+    })),
+    radii: geometry.radii?.map(name),
   };
 }
 
@@ -1284,7 +1242,11 @@ export async function runSearch() {
   // frees the worker for the one they do want.
   active?.cancel();
 
-  const running = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt });
+  // Set once the query is resolved below; a streamed search reads it before
+  // its first chunk runs.
+  let geometry: EventGeometryDependencies | null = null;
+  const running = numerical ? beginNumericalSearch()
+    : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt }, () => geometry);
   active = running;
   const search = new EventSearch({
     registry,
@@ -1315,6 +1277,7 @@ export async function runSearch() {
     // Resolution applies the shared context defaults but preserves this item's
     // explicit bodies/window, then enters the unchanged EventQuery boundary.
     const query = resolveEventQuery(item, analysisContext());
+    if (getStreamedAnalysis()) geometry = streamedGeometry(query);
     const kernels = eventKernelRevision(query.kind);
     const contextFrame = analysis.reference.frame;
     // The regular coverage check insets edges for GF. Use the unpadded

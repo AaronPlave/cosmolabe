@@ -446,7 +446,11 @@ observer→target vector, and any light-time corrected state also needs the
 target at the observer epoch itself, where SPICE starts its light-time
 iteration. In streamed catalogs, GFPA and point-shape GFSEP run per working
 set like distance searches; a global extremum is combined across working sets
-by the measured angle of each set's candidate.
+by the measured angle of each set's candidate. Before a chunk is searched, its
+own worker assesses the search's geometry over that working set's kernels (the
+same assessment the eager path makes on the playback pool), and the search is
+refused when any of the chunk's confinement falls outside it, even a gap
+shorter than the step that GF would sample across.
 
 As with every GF search, the step governs completeness: a window or extremum
 shorter than the step can be missed.

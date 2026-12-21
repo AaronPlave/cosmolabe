@@ -20,7 +20,7 @@
  * Bytes come from the same URLs playback fetches, so a kernel the browser has
  * already fetched is served from its HTTP cache; nothing here claims it was.
  */
-import type { EtInterval, GeometryFinderProvider } from '@cosmolabe/core';
+import { windowOutsideCoverage, type CoverageAssessment, type EtInterval, type EventGeometryDependencies, type GeometryFinderProvider } from '@cosmolabe/core';
 import type { GeometrySearch, GeometrySearchScope, KernelSource } from '@cosmolabe/three';
 import { KERNEL_WINDOW_PAD_SECONDS, kernelSetKey, type KernelWindow } from './geometry-kernels';
 import type { KernelManifest, ManifestKernel } from './kernel-residency';
@@ -178,6 +178,25 @@ function confine(cnfine: readonly EtInterval[], start: number, end: number): EtI
   return cnfine.map((w) => ({ start: Math.max(w.start, start), end: Math.min(w.end, end) })).filter((w) => w.end > w.start);
 }
 
+/** A chunk's own working set cannot evaluate the search over part of the chunk. */
+export class StreamedCoverageGap extends Error {
+  constructor(message: string, readonly outside: readonly EtInterval[]) {
+    super(message);
+    this.name = 'StreamedCoverageGap';
+  }
+}
+
+export interface ChunkedCoverageCheck {
+  /**
+   * The search's geometry in SPICE names, read when the first chunk is
+   * searched (the query is resolved after the provider is made). Null skips
+   * the check.
+   */
+  readonly dependencies: () => EventGeometryDependencies | null | undefined;
+  /** How a refusal names an epoch. */
+  readonly formatEt?: (et: number) => string;
+}
+
 export class ChunkedSearchUnsupported extends Error {
   constructor(message: string) {
     super(message);
@@ -196,18 +215,49 @@ export class ChunkedSearchUnsupported extends Error {
  * combined for distance and point-shape separation with no adjustment, by
  * comparing each chunk's extremum's measured range or angle; anything else
  * that cannot be combined is refused, never answered from one chunk.
+ *
+ * With `coverage`, each chunk first asks its own worker where its working set
+ * can evaluate the search's geometry (the same assessment the eager path makes
+ * on the playback pool), and refuses the search when any of the chunk's
+ * confinement falls outside it. A gap GF could step over (shorter than the
+ * search step) is refused rather than sampled across.
  */
 export function chunkedProvider(
   plan: StreamedAnalysisPlan,
   search: (scope: StreamedScope) => GeometrySearch,
   window: KernelWindow,
   onProgress?: (fraction: number) => void,
+  coverage?: ChunkedCoverageCheck,
 ): { provider: GeometryFinderProvider; cancel(): void; readonly cancelled: boolean; chunks: number } {
   const chunks = plan.chunks(window);
   let cancelled = false;
   let active: GeometrySearch | null = null;
   /** The padded window each chunk was last searched over, so lookups reuse its worker. */
   const searched = new Map<number, KernelWindow>();
+  /** Coverage per working set: a scope's key names its kernels, so equal keys assess the same. */
+  const assessed = new Map<string, CoverageAssessment>();
+
+  async function requireCoverage(scope: StreamedScope, s: GeometrySearch, cn: readonly EtInterval[]): Promise<void> {
+    const dependencies = coverage?.dependencies();
+    if (!dependencies) return;
+    let assessment = assessed.get(scope.key);
+    if (!assessment) {
+      assessment = await s.coverage(dependencies);
+      assessed.set(scope.key, assessment);
+    }
+    // Nothing could be listed: SPICE's own error from the search says more.
+    if (assessment.status === 'unknown') return;
+    const outside = cn.flatMap((w) => windowOutsideCoverage(w, assessment.windows));
+    if (outside.length === 0) return;
+    const format = coverage?.formatEt ?? ((et: number) => `ET ${et.toFixed(3)}`);
+    const spans = outside.slice(0, 3).map((w) => `${format(w.start)} to ${format(w.end)}`).join(', ');
+    const more = outside.length > 3 ? ` and ${outside.length - 3} more` : '';
+    const why = assessment.problems[0] ? ` ${assessment.problems[0]}` : '';
+    throw new StreamedCoverageGap(
+      `The mission's kernels cannot evaluate this search from ${spans}${more}.${why} Choose a window inside the covered range.`,
+      outside,
+    );
+  }
 
   async function perChunk<T>(
     cnfine: readonly EtInterval[],
@@ -223,8 +273,11 @@ export function chunkedProvider(
       searched.set(i, padded);
       const cn = confine(cnfine, padded.start, padded.end);
       if (cn.length === 0) continue;
-      active = search(plan.scope(padded));
+      const scope = plan.scope(padded);
+      active = search(scope);
       try {
+        await requireCoverage(scope, active, cn);
+        if (cancelled) throw new Error('Geometry search cancelled');
         const result = await run(active.provider, cn, active);
         if (cancelled) throw new Error('Geometry search cancelled');
         out.push({ chunk: c, result, last: i === chunks.length - 1 });

@@ -45,7 +45,7 @@ import {
   type KernelSource,
   type WorkerGeometrySearch,
 } from './SpiceCacheWorker.js';
-import type { AngleMeasurement, EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
+import type { AngleMeasurement, CoverageAssessment, EtInterval, EtSeconds, EventGeometryDependencies, GeometryFinderProvider } from '@cosmolabe/core';
 
 /**
  * What a search needs furnished, as its caller understands it.
@@ -415,6 +415,8 @@ export class GeometrySearchWorker {
       acquisition: query => held(async () => (await delegate()).acquisition(query)),
       stateTransform: (from, to, et) =>
         held(async () => (await delegate()).stateTransform(from, to, et)),
+      coverage: (dependencies: EventGeometryDependencies) =>
+        held(async () => (await delegate()).coverage(dependencies)),
 
       finish: () => {
         // Said by the caller when its whole search is done, which is the only

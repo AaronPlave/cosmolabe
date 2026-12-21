@@ -9,7 +9,7 @@ import type { AcquisitionGeometryQuery, AcquisitionGeometryResult } from './acqu
  * without loading anything of its own and without blocking the main thread.
  */
 
-import type { AngleMeasurement, EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
+import type { AngleMeasurement, CoverageAssessment, EtInterval, EtSeconds, EventGeometryDependencies, GeometryFinderProvider } from '@cosmolabe/core';
 import { TrajectoryCache, type TrajectoryCacheConfig } from './TrajectoryCache.js';
 
 /** Parameters for an async cache build request. */
@@ -94,6 +94,13 @@ export interface WorkerGeometrySearch {
   /** Row-major 6×6 SPICE frame transform at a specified acquisition epoch. */
   acquisition(query: AcquisitionGeometryQuery): Promise<AcquisitionGeometryResult>;
   stateTransform(from: string, to: string, et: number): Promise<number[]>;
+  /**
+   * Where this worker's furnished kernels can evaluate `dependencies` (SPICE
+   * names), assessed in the worker by `assessEventCoverage`. A streamed
+   * catalog's analysis working set is not the playback pool, so this is the
+   * only place its coverage can be read.
+   */
+  coverage(dependencies: EventGeometryDependencies): Promise<CoverageAssessment>;
   /**
    * Stops the search: every call still pending or yet to be made rejects with
    * {@link GeometrySearchCancelled}.
@@ -402,6 +409,8 @@ export class SpiceCacheWorker {
       acquisition: async query => (await call('acquisition', [query])) as AcquisitionGeometryResult,
       stateTransform: async (from, to, et) =>
         (await call('stateTransform', [from, to, et])) as number[],
+      coverage: async (dependencies) =>
+        (await call('coverage', [dependencies])) as CoverageAssessment,
 
       cancel: () => {
         if (cancelled) return;
