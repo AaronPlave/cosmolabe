@@ -8,7 +8,7 @@
   import { tick, untrack } from 'svelte';
   import * as Select from '$lib/components/ui/select/index.js';
   import * as Popover from '$lib/components/ui/popover';
-  import { eventStart, eventDuration, estimateSurveySamples, isIntervalEvent, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
+  import { eventStart, eventDuration, estimateSurveySamples, isIntervalEvent, recommendedSurveyStep, siteSurveyBudgetFault, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
   import { bodyChoices, vs, etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
@@ -245,6 +245,11 @@
       ef.windowSource = 'custom';
     }
   }
+
+  /** For a site search over the evaluation limit, the shortest round step that fits it; null otherwise. */
+  let fittingStep = $derived(form && kind.engine === 'site-analysis' && form.endEt > form.startEt && form.step > 0
+    && siteSurveyBudgetFault({ start: form.startEt, end: form.endEt }, form.step)
+    ? recommendedSurveyStep({ start: form.startEt, end: form.endEt }) : null);
 
   const STEP_PRESETS = [
     { label: '0.01 s', seconds: .01 },
@@ -602,13 +607,21 @@
         {#each STEP_PRESETS as preset}
           <option value={String(preset.seconds)}>{preset.label}</option>
         {/each}
+        {#if fittingStep && !STEP_PRESETS.some((p) => p.seconds === fittingStep) && fittingStep !== form.step}
+          <option value={String(fittingStep)}>{formatSeconds(fittingStep)} (fits the limit)</option>
+        {/if}
         {#if !STEP_PRESETS.some((p) => p.seconds === form.step)}
           <option value={String(form.step)}>{formatSeconds(form.step)}</option>
         {/if}
       </select>
     </div>
     {#if kind.engine === 'site-analysis' && form.endEt > form.startEt && form.step > 0}
-      <p class="ui-meta -mt-1 mb-2 text-text-secondary" data-testid="event-sample-estimate">About {estimateSurveySamples({ start: form.startEt, end: form.endEt }, form.step).toLocaleString('en-US')} samples</p>
+      <p class="ui-meta -mt-1 mb-2 text-text-secondary flex items-center gap-2" data-testid="event-sample-estimate">
+        <span>About {estimateSurveySamples({ start: form.startEt, end: form.endEt }, form.step).toLocaleString('en-US')} samples{fittingStep ? ', over the limit' : ''}</span>
+        {#if fittingStep}
+          <button type="button" class="ui-meta underline cursor-pointer text-text-primary" data-testid="event-use-fitting-step" onclick={() => setStep(fittingStep!)}>Use {formatSeconds(fittingStep)}</button>
+        {/if}
+      </p>
     {/if}
 
     {/if}
