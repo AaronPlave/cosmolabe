@@ -226,7 +226,10 @@ function startPreview(base) {
     ['--prefix', 'apps/viewer', 'run', 'preview', '--', '--port', String(PORT), '--strictPort'],
     // `vite preview` reads `base` from vite.config.ts, which reads VITE_BASE.
     // Hand it the base the build actually used.
-    { cwd: REPO, stdio: 'pipe', env: { ...process.env, VITE_BASE: base } },
+    // Its own process group: `npm run preview` leaves `vite preview` as a
+    // grandchild, which killing npm alone does not stop. A surviving server
+    // kept this script alive after a passing run (a failure exits explicitly).
+    { cwd: REPO, stdio: 'pipe', env: { ...process.env, VITE_BASE: base }, detached: true },
   );
   return { child, url: `http://localhost:${PORT}` };
 }
@@ -320,7 +323,18 @@ async function main() {
   try {
     const ctx = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
     const page = await ctx.newPage();
-    page.on('console', (m) => { if (m.type() === 'error') console.error('[page]', m.text()); });
+    // Required kernels: the viewer only warns when one fails to furnish and then
+    // builds the scene without it, and `vite preview` answers a missing file with
+    // a 200 index.html. Either way the capture would be of an incomplete scene.
+    let kernelFailures = [];
+    const KERNEL_FILE = /\.(bsp|bc|bpc|tpc|pck|tf|tls|tsc|ti|tm|bds)(\.gz)?$/i;
+    page.on('console', (m) => {
+      if (m.type() === 'error') console.error('[page]', m.text());
+      // loader.ts: `[Cosmolabe] Failed to load <kernel name>: <error>`. Other
+      // "Failed to load" warnings (models, maps) are covered by assetSummary.
+      const furnish = m.type() === 'warning' && /^\[Cosmolabe\] Failed to load (\S+):/.exec(m.text());
+      if (furnish && KERNEL_FILE.test(furnish[1])) kernelFailures.push(m.text().split('\n')[0].replace('[Cosmolabe] ', ''));
+    });
 
     // A build problem and a scene regression used to be indistinguishable: both
     // showed up as a 120 s `waitForFunction` timeout. Fail on the HTTP response
@@ -331,6 +345,10 @@ async function main() {
       const type = res.request().resourceType();
       const status = res.status();
       const ctype = (res.headers()['content-type'] ?? '').split(';')[0];
+      const path = new URL(res.url()).pathname;
+      if (KERNEL_FILE.test(path) && (status >= 400 || ctype === 'text/html')) {
+        kernelFailures.push(`${status} ${ctype || 'no content-type'} for kernel ${path}`);
+      }
       // A base-path mismatch does NOT show up as a 404. `vite preview` answers
       // an unknown path with the SPA fallback, so a request for
       // `/cosmolabe/assets/index-*.js` comes back 200 `text/html` — 680 bytes of
@@ -351,8 +369,17 @@ async function main() {
     for (const { scene, mode } of selectedScenes.flatMap(scene =>
       (EXPOSURE === 'paired' ? ['legacy', 'fixed'] : [EXPOSURE ?? 'legacy']).map(mode => ({ scene, mode })))) {
       console.log(`\n[scene] ${scene.catalog}`);
+      // Every scene shares one page. Unload the previous scene before clearing
+      // its errors: a scene that failed early (and was skipped with `continue`)
+      // keeps rendering until the next navigation commits, so its render-loop
+      // errors used to be charged to whichever scene came next.
+      await page.goto('about:blank').catch(() => {});
       httpFailures = [];
+      kernelFailures = [];
       pageErrors.length = 0;
+      // Early exits below keep this scene's own page errors with its failure.
+      const withPageErrors = (message) =>
+        pageErrors.length ? `${message}\n    page errors: ${pageErrors.slice(0, 3).join(' | ')}` : message;
 
       const sceneUrl = `${baseUrl}${basePath}?catalog=${encodeURIComponent(`test-catalogs/${scene.catalog}`)}&test=1${mode === 'fixed' ? '&solarExposure=fixed' : ''}`;
 
@@ -427,10 +454,10 @@ async function main() {
         const progress = await page
           .evaluate(() => window.renderer?.assets?.progress ?? null)
           .catch(() => null);
-        failures.push(
+        failures.push(withPageErrors(
           `${scene.catalog}: initial assets never settled — ${err.message}` +
             (progress ? `\n    ${progress.settled}/${progress.total} assets settled` : ''),
-        );
+        ));
         continue;
       }
       // A nightly golden is not valid if the scene rendered without all its
@@ -447,10 +474,18 @@ async function main() {
           (assetSummary.timedOut ? ` and ${assetSummary.stillPending.length} timed out` : '') +
           `: ${assetSummary.failures.slice(0, 5).map((f) => `${f.owner}/${f.role}`).join(', ')}`;
         if (strictAssets) {
-          failures.push(message);
+          failures.push(withPageErrors(message));
           continue;
         }
         warnings.push(message);
+      }
+      if (kernelFailures.length) {
+        failures.push(withPageErrors(
+          `${scene.catalog}: ${kernelFailures.length} required kernel(s) missing — the scene would draw without them:` +
+            kernelFailures.slice(0, 5).map((k) => `\n    ${k}`).join('') +
+            '\n    in CI, node scripts/ci/fetch-scene-kernels.mjs provides them from the pinned hosted builds',
+        ));
+        continue;
       }
       await page.waitForTimeout(STREAM_SETTLE_MS);
 
@@ -458,13 +493,13 @@ async function main() {
         try {
           await runSceneScript(page, scene.script);
         } catch (err) {
-          failures.push(`${scene.catalog}: scene script failed — ${String(err).split('\n')[0]}`);
+          failures.push(withPageErrors(`${scene.catalog}: scene script failed — ${String(err).split('\n')[0]}`));
           continue;
         }
         // Settle again. The script may have moved the clock and the camera, and
         // terrain and textures for wherever it went need the same budget the
         // initial load got — the first settle says nothing about the second view.
-        await page.waitForTimeout(SETTLE_MS);
+        await page.waitForTimeout(STREAM_SETTLE_MS);
       }
 
       const nonFatal = httpFailures.filter((f) => !f.fatal);
@@ -623,7 +658,9 @@ async function main() {
     }
   } finally {
     await browser.close();
-    server?.child.kill();
+    if (server) {
+      try { process.kill(-server.child.pid, 'SIGTERM'); } catch { server.child.kill(); }
+    }
   }
 
   if (warnings.length) {
@@ -636,7 +673,7 @@ async function main() {
   console.log(`\n[visual-regression] ${CAPTURE_ONLY ? 'smoke captures passed (no golden comparison)' : UPDATE || CREATE ? 'goldens written' : 'all scenes match'}.`);
 }
 
-main().catch((err) => {
+main().then(() => process.exit(0), (err) => {
   console.error(err);
   process.exit(1);
 });

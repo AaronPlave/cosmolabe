@@ -72,7 +72,9 @@ jobs:
   geographic:
     name: Nightly geographic global viewer smoke
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # A complete pass runs every place suite after the global smoke. SwiftShader
+    # timing varies by runner: the same steps took 24 to 40 minutes in Dec 2026.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,6 +120,21 @@ jobs:
       - uses: ./.github/actions/ci-setup
         with:
           test-kernels: 'true'
+          # cassini-soi's model and moon textures are LFS objects. Without them the
+          # scene loads pointer files: the model fails and the DDS maps throw on
+          # every frame.
+          lfs-assets: >-
+            apps/viewer/test-catalogs/models/Cassini.glb
+            apps/viewer/test-catalogs/models/phoebe-normals.dds
+            apps/viewer/test-catalogs/textures/mimas.dds
+            apps/viewer/test-catalogs/textures/tethys.dds
+            apps/viewer/test-catalogs/textures/dione.dds
+            apps/viewer/test-catalogs/textures/titan.dds
+            apps/viewer/test-catalogs/textures/iapetus.dds
+      - name: Fetch the scenes' mission kernels from their pinned builds
+        # Mission kernels are not in Git; the harness fails a scene that furnishes
+        # without one. Keep this list equal to VR_SCENES below.
+        run: node scripts/ci/fetch-scene-kernels.mjs earth-moon atmosphere-earth cassini-soi
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Compare pinned visual scenes with committed goldens
