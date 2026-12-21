@@ -15,7 +15,7 @@
  * so a row that comes back keeps its place.
  */
 
-export type TrackKind = 'activity' | 'event' | 'plugin' | 'profile';
+export type TrackKind = 'activity' | 'event' | 'plugin' | 'profile' | 'source';
 
 export interface TrackDescriptor {
   /** Stable across sessions for the same catalog: `kind:…`. */
@@ -48,14 +48,17 @@ export interface TrackLayout {
   overview: boolean | null;
   /** The expanded track region's height, px; null fits its rows. */
   dockHeight: number | null;
+  /** Entities with a source and coverage track, in the order added;
+   *  `@tracked` follows the camera's tracked entity. Off by default. */
+  sources: string[];
 }
 
 export const DEFAULT_TRACK_LAYOUT: Readonly<TrackLayout> = Object.freeze({
-  order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null,
+  order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null, sources: [],
 });
 
 export function defaultTrackLayout(): TrackLayout {
-  return { order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null };
+  return { order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null, sources: [] };
 }
 
 /** The track region's height limits, px. */
@@ -88,9 +91,10 @@ const TYPE_LABELS: Record<TrackKind, string> = {
   plugin: 'Observations and tracks',
   event: 'Events',
   profile: 'Profiles',
+  source: 'Source and coverage',
 };
 
-const TYPE_ORDER: TrackKind[] = ['activity', 'plugin', 'event', 'profile'];
+const TYPE_ORDER: TrackKind[] = ['activity', 'plugin', 'event', 'profile', 'source'];
 
 export interface TrackGroup {
   key: string;
@@ -255,6 +259,7 @@ export function parseTrackLayout(raw: unknown): TrackLayout {
   layout.hidden = ids(r.hidden);
   layout.removed = ids(r.removed);
   layout.collapsed = ids(r.collapsed);
+  layout.sources = ids(r.sources);
   if (typeof r.dockHeight === 'number' && Number.isFinite(r.dockHeight)) {
     layout.dockHeight = Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(MAX_DOCK_HEIGHT, r.dockHeight)));
   }
@@ -274,7 +279,7 @@ export function parseTrackLayout(raw: unknown): TrackLayout {
 export function isDefaultTrackLayout(layout: TrackLayout): boolean {
   return layout.order.length === 0 && layout.hidden.length === 0 && layout.removed.length === 0
     && Object.keys(layout.heights).length === 0 && layout.grouping === 'entity' && layout.collapsed.length === 0
-    && layout.overview == null && layout.dockHeight == null;
+    && layout.overview == null && layout.dockHeight == null && layout.sources.length === 0;
 }
 
 /** The storage key for a catalog's personal layout. */

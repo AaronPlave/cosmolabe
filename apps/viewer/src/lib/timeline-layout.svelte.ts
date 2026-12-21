@@ -153,6 +153,12 @@ export function setTimelineGrouping(grouping: TrackGrouping) {
   commit(setGrouping(trackLayout.layout, grouping), 'Change grouping');
 }
 
+/** Add an entity's source and coverage track, or take it off (#344). */
+export function setTimelineSourceTrack(entity: string, on: boolean) {
+  const rest = trackLayout.layout.sources.filter(e => e !== entity);
+  commit({ ...trackLayout.layout, sources: on ? [...rest, entity] : rest }, on ? 'Add track' : 'Remove track');
+}
+
 export function setTimelineOverview(on: boolean | null) {
   commit({ ...trackLayout.layout, overview: on }, null);
 }

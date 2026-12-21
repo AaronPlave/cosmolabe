@@ -107,10 +107,20 @@ height and which track has focus; the components only draw what it returns.
   flip a pan into a zoom. A click on the axis — any track, a group header
   row right of its label, the gaps between rows — seeks; a drag pans; only a
   group's chevron and label collapse it.
-- **Range.** One fixed-width control names the visible span (Hour, Day,
-  Week, Month, Year, Mission, or the span after a manual zoom); its title
-  and menu give the actual extent. Its menu holds the named spans, the fit
-  options and the mission overview toggle.
+- **Range.** One fixed-width control names the visible span: a named span
+  (Hour, Day, Week, Month, Year) only while it is the one last chosen and
+  the window is still that span, Mission when the whole navigable range
+  shows, and otherwise the span itself, so a manual zoom never reads as a
+  preset. Its title and menu give the actual extent. Its menu holds the
+  named spans, the fits (selected record, results, activities, the tracked
+  entity's available data), Go to Now when wall-clock Now is inside the
+  range, and the mission overview toggle. A named span or Go to Now follows
+  the playhead; a fit detaches Follow.
+- **Clock, request, hover and Now.** Four times are drawn apart: the
+  committed clock (solid playhead), a seek still loading in a streamed
+  scene (dashed requested playhead; the clock holds at the last time that
+  can be shown), the hover preview (ghost line), and wall-clock Now (a
+  dotted green line labeled Now, only when it falls inside the range).
 - **Tracks.** The **Tracks** menu (`TimelineTrackManager`) is the one add
   and manage flow. Its search adds a track: a catalog or plugin track that
   was removed, an event search or profile that is off the timeline, a new
@@ -138,6 +148,22 @@ height and which track has focus; the components only draw what it returns.
   lays that over the personal layout for the session (catalog defaults →
   personal → shared view); the first change by hand makes it personal. Hosts
   read and set the layout with `getTimelineLayout` / `setTimelineLayout`.
+- **Source and coverage.** An optional row per entity, added from the
+  Tracks search ("Source and coverage: Cassini", or the tracked entity,
+  which follows the camera), says where its state comes from across the
+  window (`source-coverage`, `SourceTrackLane`). The tall band is
+  provenance as each product declares it (reconstructed solid, predicted
+  hatched, simulated dotted, unknown dashed outline, mixed where position
+  and attitude differ, amber edges where one channel cannot be shown), with
+  a short word where it fits. The thin band under it is readiness
+  (resident, pending, not fetched, failed, stale, gap, unavailable), each
+  with its own dash; position readiness includes the scene's kernel buffer.
+  The chevron expands Position and Attitude channels, and the ? button opens
+  the legend. Provenance is never inferred from the playhead, Now, a NAIF ID,
+  a file name or a cache hit: a product that declares nothing reads as
+  unknown. Drawing it samples coverage metadata only (about 120 reads a
+  channel, edges refined by bisection) and never fetches. Source rows are
+  part of the saved and shared layout.
 - **Window-limited tracks.** A plugin or host track whose records can only
   be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
   it is never asked for more than `maxSpan` at once or for the whole

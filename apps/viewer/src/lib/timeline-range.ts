@@ -3,9 +3,10 @@
  * the axis shows (Hour, Day, Week, Month, Year, Mission) and its actual
  * extent, in place of single-letter buttons and a separate caption.
  *
- * A preset is named only while the window still is that span: a manual
- * zoom to some other span shows the span itself, so the control never
- * claims a preset the view has left.
+ * A preset is named only when it was chosen and the window still is that
+ * span: a manual zoom shows the span itself, even one that happens to land
+ * on a day, so a manual zoom never masquerades as a preset (#344 owner
+ * review). "Mission" is the whole navigable range, however it got there.
  */
 
 export type RangePresetId = 'hour' | 'day' | 'week' | 'month' | 'year';
@@ -22,16 +23,23 @@ export const RANGE_PRESETS: readonly { id: RangePresetId; label: string; seconds
 const PRESET_TOLERANCE = 0.005;
 
 /**
- * Which named range the window is: a preset when its span matches one,
- * `mission` when it shows the whole navigable range, else null.
+ * Which named range the window is: `mission` when it shows the whole
+ * navigable range; the preset last chosen (`chosen`, its span in seconds)
+ * while the window still is that span; else null.
  */
-export function activeRange(span: number, baseSpan: number): RangePresetId | 'mission' | null {
+export function activeRange(span: number, baseSpan: number, chosen: number | null = null): RangePresetId | 'mission' | null {
   if (!(span > 0)) return null;
   if (baseSpan > 0 && span >= baseSpan * (1 - PRESET_TOLERANCE)) return 'mission';
+  if (chosen == null) return null;
   for (const p of RANGE_PRESETS) {
-    if (Math.abs(span - p.seconds) <= p.seconds * PRESET_TOLERANCE) return p.id;
+    if (p.seconds === chosen && Math.abs(span - p.seconds) <= p.seconds * PRESET_TOLERANCE) return p.id;
   }
   return null;
+}
+
+/** Whether a window of `span` is still the chosen preset's span. */
+export function keepsChosenRange(span: number, chosen: number | null): boolean {
+  return chosen != null && Math.abs(span - chosen) <= chosen * PRESET_TOLERANCE;
 }
 
 /** Presets that fit in the navigable range, so none is offered that cannot apply. */
@@ -52,8 +60,8 @@ export function spanWords(seconds: number): string {
 }
 
 /** The range control's name for a window: the preset, "Mission", or the span. */
-export function rangeName(span: number, baseSpan: number): string {
-  const active = activeRange(span, baseSpan);
+export function rangeName(span: number, baseSpan: number, chosen: number | null = null): string {
+  const active = activeRange(span, baseSpan, chosen);
   if (active === 'mission') return 'Mission';
   if (active) return RANGE_PRESETS.find(p => p.id === active)!.label;
   return spanWords(span);

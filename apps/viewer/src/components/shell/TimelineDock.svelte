@@ -38,6 +38,7 @@
   import TimelineTrackManager from './TimelineTrackManager.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
+  import SourceTrackLane from './SourceTrackLane.svelte';
   import type { TimeInterval } from '@cosmolabe/three';
   import {
     loadedObservations, matchesObservation, observationControl, observationKey, observationReplayLabel, observationUtc,
@@ -50,8 +51,12 @@
   import {
     buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, markRecord, rowInterval, type RecordAction, type TrackOperations,
   } from '../../lib/timeline-track-adapters';
-  import { arrangeTracks, visibleTrackIds, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from '../../lib/timeline-tracks';
-  import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight, setTimelineDockHeight, registerTimelineTracks } from '../../lib/timeline-layout.svelte';
+  import { arrangeTracks, visibleTrackIds, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT, type TrackDescriptor } from '../../lib/timeline-tracks';
+  import type { TrackCandidate } from '../../lib/timeline-track-actions';
+  import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight, setTimelineDockHeight, registerTimelineTracks, setTimelineSourceTrack } from '../../lib/timeline-layout.svelte';
+  import { sourceTrackId, FOLLOW_TRACKED, sampleChannel } from '../../lib/source-coverage';
+  import { getUniverse } from '../../lib/loader';
+  import { etFromDate } from '@cosmolabe/core';
   import { extentText } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
   import { profileQuantity } from '../../lib/profile-sampling';
@@ -253,7 +258,26 @@
     profiles: profileItems,
     profileTitle: item => profileQuantity(item.profile.quantity)?.label ?? item.profile.quantity,
   }, trackOps));
-  const trackDescriptors = $derived(trackAdapters.map(a => a.descriptor));
+  // Source and coverage tracks (#344 §4): listed by entity in the layout,
+  // off until added. `@tracked` follows the camera's tracked entity.
+  const sourceDescriptors = $derived(trackLayout.layout.sources.map((entity): TrackDescriptor => ({
+    id: sourceTrackId(entity), kind: 'source',
+    label: entity === FOLLOW_TRACKED ? 'Source · tracked entity' : `Source · ${entity}`,
+    entity: entity === FOLLOW_TRACKED ? vs.trackedBodyName : entity,
+  })));
+  const sourceCandidates = $derived.by((): TrackCandidate[] => {
+    const listed = new Set(trackLayout.layout.sources);
+    const out: TrackCandidate[] = [];
+    if (!listed.has(FOLLOW_TRACKED)) out.push({ id: sourceTrackId(FOLLOW_TRACKED), label: 'Source and coverage: tracked entity',
+      detail: 'Follows the camera', add: () => setTimelineSourceTrack(FOLLOW_TRACKED, true) });
+    for (const b of vs.bodies) {
+      if (listed.has(b.name)) continue;
+      out.push({ id: sourceTrackId(b.name), label: `Source and coverage: ${b.name}`, detail: 'Position and attitude provenance',
+        add: () => setTimelineSourceTrack(b.name, true) });
+    }
+    return out;
+  });
+  const trackDescriptors = $derived([...trackAdapters.map(a => a.descriptor), ...sourceDescriptors]);
   $effect(() => registerTimelineTracks(() => trackDescriptors));
   const arranged = $derived(arrangeTracks(trackDescriptors, trackLayout.layout));
   // A header that names the entity: its rows needn't repeat it.
@@ -735,6 +759,26 @@
   //
   // Behind the range control rather than as a row of buttons. "Fit mission"
   // is the existing reset to the full range.
+  // Where the tracked entity's position can be evaluated across the
+  // navigable range, from coverage metadata (bounded sampling; no fetch).
+  function availableSpan(body: string): [number, number] | null {
+    const u = getUniverse();
+    if (!u?.getBody(body)) return null;
+    const segs = sampleChannel(et => u.stateAvailability(body, et).position, vs.scrubBaseMin, vs.scrubBaseMax, 200);
+    const shown = segs?.filter(s => s.cls != null) ?? [];
+    return shown.length ? [shown[0]!.start, shown[shown.length - 1]!.end] : null;
+  }
+
+  // Wall-clock Now, kept apart from the clock and any requested seek.
+  let nowEt = $state<number | null>(null);
+  $effect(() => {
+    const tick = () => { nowEt = etFromDate(new Date()); };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  });
+  const nowFraction = $derived(nowEt != null && nowEt >= vs.scrubBaseMin && nowEt <= vs.scrubBaseMax ? timelineFraction(nowEt) : null);
+
   function fitSpan(start: number, end: number) {
     detachTimelineFollow();
     const span = end - start;
@@ -800,6 +844,24 @@
         label: 'Fit results',
         onSelect: () => fitSpan(Math.min(...events.map(eventStart)), Math.max(...events.map(eventEnd))),
       });
+    }
+    const activities = missionActivitySeries.flatMap(s => s.items);
+    if (activities.length > 0) {
+      options.push({
+        label: 'Fit activities',
+        onSelect: () => fitSpan(Math.min(...activities.map(a => a.start)), Math.max(...activities.map(a => a.end))),
+      });
+    }
+    const tracked = vs.trackedBodyName;
+    if (tracked) {
+      options.push({ label: `Fit available data (${tracked})`, onSelect: () => {
+        const span = availableSpan(tracked);
+        if (span) fitSpan(span[0], span[1]);
+      } });
+    }
+    if (nowEt != null && nowEt >= vs.scrubBaseMin && nowEt <= vs.scrubBaseMax) {
+      // Deliberate time navigation: seek to Now and follow it.
+      options.push({ label: 'Go to Now', onSelect: () => { setTime(etFromDate(new Date())); recenterOnPlayhead(); } });
     }
     return options;
   });
@@ -926,6 +988,7 @@
   const rangeProps = $derived<RangeControlProps>({
     span: currentRange,
     baseSpan: baseRange,
+    chosen: vs.rangeChoice,
     extent: currentRange > 0 ? extentText(etToUtcString(vs.scrubMin), etToUtcString(vs.scrubMax), currentRange) : '',
     fitOptions,
     overview: overviewOn,
@@ -1119,6 +1182,7 @@
         markers={overviewMarkers}
         buffer={kernelBuffer}
         {requestedFraction}
+        {nowFraction}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
         dense={familyCount > MAX_BANDS}
       />
@@ -1162,7 +1226,7 @@
       </Popover.Root>
 
       {#if compact}
-        {#if expanded}<TimelineTrackManager tracks={trackDescriptors} {arranged} compact />{/if}
+        {#if expanded}<TimelineTrackManager tracks={trackDescriptors} {arranged} compact extraCandidates={sourceCandidates} />{/if}
         <!-- A phone keeps a full-size button: the edge tab is too small a
              touch target, and the shared dock owns the edge above it. -->
         <button
@@ -1180,7 +1244,7 @@
     {#if gridded}
       <!-- Row two: the header's action over the label gutter, and the axis
            caption — the window's bounds and span — under the track. -->
-      <div class="transport-add"><TimelineTrackManager tracks={trackDescriptors} {arranged} /></div>
+      <div class="transport-add"><TimelineTrackManager tracks={trackDescriptors} {arranged} extraCandidates={sourceCandidates} /></div>
       <div class="axis-caption">
         <span class="date-label">{startLabel}</span>
         <RangeControl {...rangeProps} variant="caption" />
@@ -1223,6 +1287,8 @@
               {:else if track.kind === 'activity'}
                 {@const series = seriesById.get(track.id)}
                 {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} showEntity={!groupNamesEntity} {track} />{/if}
+              {:else if track.kind === 'source'}
+                <SourceTrackLane entity={track.id.slice('source:'.length)} {track} wide={wideLanes} height={h} />
               {:else if track.kind === 'event'}
                 {@const item = eventById.get(track.id)}
                 {#if item}<EventLane {item} wide={wideLanes} trackId={track.id} height={h} {track} />{/if}

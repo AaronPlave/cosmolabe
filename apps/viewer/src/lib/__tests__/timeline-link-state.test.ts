@@ -53,4 +53,11 @@ describe('timeline link state', () => {
     const big = validateTimelineLinkState({ version: 1, window: { start: 0, end: 1 }, tracks: { order: many, hidden: many.slice(0, 20), heights: Object.fromEntries(many.slice(0, 30).map(id => [id, 46])) } });
     expect(JSON.stringify(big).length).toBeLessThan(5000);
   });
+  it('carries source and coverage tracks', () => {
+    const map = trackRefMap([], []);
+    const tracks = shareTrackLayout({ ...defaultTrackLayout(), sources: ['@tracked', 'Cassini'] }, map)!;
+    const link = validateTimelineLinkState(JSON.parse(JSON.stringify({ version: 1, tracks })));
+    expect(sharedTrackOverlay(link.tracks!, map)).toEqual({ sources: ['@tracked', 'Cassini'] });
+    expect(() => validateTimelineLinkState({ version: 1, tracks: { sources: [3] } })).toThrow(/source tracks/);
+  });
 });

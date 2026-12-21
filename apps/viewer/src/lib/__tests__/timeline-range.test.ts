@@ -4,11 +4,14 @@ import { activeRange, availablePresets, extentText, rangeName, spanWords } from 
 const YEAR = 31556952;
 
 describe('timeline range control', () => {
-  it('names the window by preset while it still is that span', () => {
-    expect(rangeName(3600, 8 * YEAR)).toBe('Hour');
-    expect(rangeName(86400 * 1.001, 8 * YEAR)).toBe('Day');
-    expect(rangeName(7 * 86400, 8 * YEAR)).toBe('Week');
+  it('names the window by the chosen preset while it still is that span', () => {
+    expect(rangeName(3600, 8 * YEAR, 3600)).toBe('Hour');
+    expect(rangeName(86400 * 1.001, 8 * YEAR, 86400)).toBe('Day');
+    expect(rangeName(7 * 86400, 8 * YEAR, 7 * 86400)).toBe('Week');
     expect(rangeName(8 * YEAR, 8 * YEAR)).toBe('Mission');
+    // A manual zoom that lands on a day is not the Day preset.
+    expect(rangeName(86400, 8 * YEAR)).toBe('24 hr');
+    expect(activeRange(3 * 3600, 8 * YEAR, 3600)).toBeNull();
     // A manual zoom names the span, never a preset it has left.
     expect(rangeName(5 * 3600, 8 * YEAR)).toBe('5 hr');
     expect(activeRange(0, 10)).toBeNull();

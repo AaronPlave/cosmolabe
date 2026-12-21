@@ -26,6 +26,7 @@ export interface TimelineLinkTracks {
   collapsed?: string[];
   overview?: boolean;
   dockHeight?: number;
+  sources?: string[];
 }
 
 export interface TimelineLinkState {
@@ -71,6 +72,7 @@ export function validateTimelineLinkState(value: unknown): TimelineLinkState {
     if (t.hidden !== undefined) tracks.hidden = refs(t.hidden, 'hidden tracks');
     if (t.removed !== undefined) tracks.removed = refs(t.removed, 'removed tracks');
     if (t.collapsed !== undefined) tracks.collapsed = refs(t.collapsed, 'collapsed groups');
+    if (t.sources !== undefined) tracks.sources = refs(t.sources, 'source tracks');
     if (t.grouping !== undefined) {
       check(t.grouping === 'entity' || t.grouping === 'type' || t.grouping === 'none', 'invalid grouping.');
       tracks.grouping = t.grouping;
@@ -135,6 +137,7 @@ export function shareTrackLayout(layout: TrackLayout, map: TrackRefMap): Timelin
   if (layout.grouping !== 'entity') out.grouping = layout.grouping;
   if (layout.overview != null) out.overview = layout.overview;
   if (layout.dockHeight != null) out.dockHeight = layout.dockHeight;
+  if (layout.sources.length) out.sources = layout.sources.slice(0, MAX_REFS);
   const heights = Object.entries(layout.heights).map(([id, px]) => [map.toRef(id), px] as const).filter(([r]) => !!r).slice(0, MAX_REFS);
   if (heights.length) out.heights = Object.fromEntries(heights) as Record<string, number>;
   return out;
@@ -151,6 +154,7 @@ export function sharedTrackOverlay(tracks: TimelineLinkTracks, map: TrackRefMap)
   if (tracks.grouping) out.grouping = tracks.grouping;
   if (tracks.overview !== undefined) out.overview = tracks.overview;
   if (tracks.dockHeight !== undefined) out.dockHeight = tracks.dockHeight;
+  if (tracks.sources) out.sources = [...tracks.sources];
   if (tracks.heights) {
     out.heights = {};
     for (const [r, px] of Object.entries(tracks.heights)) {

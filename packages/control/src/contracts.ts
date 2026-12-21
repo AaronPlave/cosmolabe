@@ -617,6 +617,8 @@ export interface ScriptTimelineLayout {
   heights: Record<string, number>;
   overview: boolean | null;
   dockHeight: number | null;
+  /** Entities with a source and coverage track; `@tracked` follows the tracked entity. */
+  sources: string[];
   tracks: { id: string; kind: string; label: string; entity: string | null; state: 'shown' | 'hidden' | 'removed' }[];
   shared: boolean;
 }

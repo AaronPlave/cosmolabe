@@ -20,7 +20,7 @@
  * Every change but Delete can be undone from the manager.
  */
 import type { TrackDescriptor } from './timeline-tracks';
-import { pushTimelineUndo, setTimelineTrackHidden, setTimelineTrackRemoved } from './timeline-layout.svelte';
+import { pushTimelineUndo, setTimelineSourceTrack, setTimelineTrackHidden, setTimelineTrackRemoved } from './timeline-layout.svelte';
 import { analysis, removeConfiguredItem, setConfiguredItemVisible } from './analysis.svelte';
 import { ef, openConfiguredQuery, removeConfiguredQuery, setConfiguredQueryVisible } from './event-finder.svelte';
 import { openTool } from './shell.svelte';
@@ -60,6 +60,8 @@ export function setAnalysisTrackOnTimeline(track: TrackDescriptor, on: boolean):
 
 /** Remove a track from the timeline (or add it back), whatever its kind. */
 export function setTrackOnTimeline(track: TrackDescriptor, on: boolean) {
+  // A source track exists only while it is listed: removing it unlists it.
+  if (track.kind === 'source') return setTimelineSourceTrack(track.id.slice('source:'.length), on);
   if (!setAnalysisTrackOnTimeline(track, on)) setTimelineTrackRemoved(track.id, !on);
 }
 

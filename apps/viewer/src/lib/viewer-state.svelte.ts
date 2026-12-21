@@ -25,6 +25,7 @@ import { surfaceNavDebugEnabled, surfaceNavLog, surfaceNavSnapshot, describeTarg
 import { surfaceBasemapPreferenceKey, loadPrefs, savePrefs } from './persistence';
 import { LoadProgress, type LoadPhase } from './load-progress';
 import { windowFollowing } from './scrubber-math';
+import { keepsChosenRange } from './timeline-range';
 import { openTool, closeTool, isToolOpen, isPanelVisible, restorePanel, shell, isMinimized } from './shell.svelte';
 import { workspaceNode } from './workspace.svelte';
 import { faultIdentity, clearViewerFault, recordViewerFault, recordViewerLog, setViewerFault } from './viewer-log.svelte';
@@ -181,6 +182,8 @@ export const vs = $state({
    * it back on. Play and pause leave it alone.
    */
   followPlayhead: true,
+  /** The named range last chosen, seconds; cleared by a manual zoom (#344). */
+  rangeChoice: null as number | null,
 
   // UI
   /** Scene graph is built — bodies exist, but their models and textures may not
@@ -1204,6 +1207,7 @@ export function zoomScrubberBy(factor: number, anchorEt: number = vs.et): boolea
   if (newMax > vs.scrubBaseMax) { newMax = vs.scrubBaseMax; newMin = Math.max(vs.scrubBaseMin, newMax - next); }
   vs.scrubMin = newMin;
   vs.scrubMax = newMax;
+  vs.rangeChoice = null;
   return true;
 }
 
@@ -1236,6 +1240,7 @@ export function setScrubberWindow(min: number, max: number) {
   const base = vs.scrubBaseMax - vs.scrubBaseMin;
   if (!(base > 0) || !Number.isFinite(min) || !Number.isFinite(max)) return;
   const span = Math.min(base, Math.max(MIN_RANGE, max - min));
+  if (!keepsChosenRange(span, vs.rangeChoice)) vs.rangeChoice = null;
   const center = (min + max) / 2;
   let lo = center - span / 2;
   lo = Math.max(vs.scrubBaseMin, Math.min(lo, vs.scrubBaseMax - span));
@@ -1259,6 +1264,7 @@ export function panScrubberBy(seconds: number) {
 export function setZoomDuration(seconds: number) {
   // A named range is centred on the playhead, which it then follows.
   vs.followPlayhead = true;
+  vs.rangeChoice = seconds;
   const half = seconds / 2;
   let newMin = vs.et - half;
   let newMax = vs.et + half;

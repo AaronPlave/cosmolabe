@@ -515,7 +515,7 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       const hidden = new Set(l.hidden), removed = new Set(l.removed);
       return {
         grouping: l.grouping, order: [...l.order], hidden: [...l.hidden], removed: [...l.removed], collapsed: [...l.collapsed],
-        heights: { ...l.heights }, overview: l.overview, dockHeight: l.dockHeight,
+        heights: { ...l.heights }, overview: l.overview, dockHeight: l.dockHeight, sources: [...l.sources],
         tracks: timelineTracks().map(t => ({ id: t.id, kind: t.kind, label: t.label, entity: t.entity,
           state: removed.has(t.id) ? 'removed' as const : hidden.has(t.id) ? 'hidden' as const : 'shown' as const })),
         shared: trackLayout.shared != null,

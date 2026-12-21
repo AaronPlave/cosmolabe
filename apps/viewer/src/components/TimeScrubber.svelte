@@ -57,6 +57,8 @@
     } | null;
     /** The held seek, updated independently of the kernel buffer ranges. */
     requestedFraction?: number | null;
+    /** Wall-clock Now on the zoomed range, when inside the navigable range. */
+    nowFraction?: number | null;
     /** Viewport start/end as fractions of full range */
     viewportStart?: number;
     viewportEnd?: number;
@@ -105,7 +107,7 @@
     fraction, onScrub, onScrubStart, onScrubEnd, onScrubCancel,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
-    buffer = null, requestedFraction = null,
+    buffer = null, requestedFraction = null, nowFraction = null,
     range, overview = true, trackHeight = 12, markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     onViewportPan, onViewportCenter,
@@ -291,7 +293,10 @@
           </div>
         {/if}
         {#if targetFraction != null && inWindow(targetFraction)}
-          <div class="requested-playhead" style="left: {targetFraction * 100}%" title={scrubbing ? 'Scrub preview' : 'Requested time'}></div>
+          <div class="requested-playhead" style="left: {targetFraction * 100}%" title={scrubbing ? 'Scrub preview' : 'Requested time: the clock holds at the last time that can be shown until it loads'}></div>
+        {/if}
+        {#if nowFraction != null && inWindow(nowFraction)}
+          <div class="now-line" style="left: {nowFraction * 100}%" title="Now (wall clock)"><span>Now</span></div>
         {/if}
         <div class="marks">
           {#each markers as marker}
@@ -427,6 +432,24 @@
     top: 6px;
     height: 2px;
     background: rgba(255, 190, 90, 0.7);
+  }
+  /* Wall-clock Now: its own glyph, never mistaken for the clock or a request. */
+  .now-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1px dotted rgba(140, 230, 170, 0.9);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .now-line span {
+    position: absolute;
+    top: -1px;
+    left: 2px;
+    font-size: 9px;
+    line-height: 1;
+    color: rgba(140, 230, 170, 0.95);
   }
   .requested-playhead {
     position: absolute;

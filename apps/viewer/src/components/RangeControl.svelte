@@ -6,6 +6,8 @@
     baseSpan: number;
     /** The window's actual extent, e.g. "2005-01-14 09:10 – 11:10". */
     extent?: string;
+    /** The preset span last chosen, seconds; a manual zoom clears it. */
+    chosen?: number | null;
     /** Framing presets offered under the named ranges. */
     fitOptions?: readonly { label: string; onSelect: () => void }[];
     /** The mission overview strip along the track; omitted where it has no toggle. */
@@ -34,13 +36,13 @@
   }
 
   let {
-    span, baseSpan, extent = '', variant = 'inline', fitOptions = [],
+    span, baseSpan, extent = '', chosen = null, variant = 'inline', fitOptions = [],
     overview, onOverviewChange, onSetZoom, onResetZoom,
   }: Props = $props();
 
   let open = $state(false);
-  const name = $derived(rangeName(span, baseSpan));
-  const active = $derived(activeRange(span, baseSpan));
+  const name = $derived(rangeName(span, baseSpan, chosen));
+  const active = $derived(activeRange(span, baseSpan, chosen));
   const presets = $derived(availablePresets(baseSpan));
 
   function choose(fn: (() => void) | undefined) {

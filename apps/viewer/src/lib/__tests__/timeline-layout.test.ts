@@ -10,7 +10,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 } });
 import {
   trackLayout, loadTrackLayout, setTimelineTrackHidden, setTimelineTrackRemoved, setTimelineGrouping, placeTimelineTrack,
-  applySharedTimelineLayout, undoTimeline, resetTimelineLayout, setTimelineLayoutFields, pushTimelineUndo,
+  applySharedTimelineLayout, undoTimeline, resetTimelineLayout, setTimelineLayoutFields, pushTimelineUndo, setTimelineSourceTrack,
 } from '../timeline-layout.svelte';
 import { trackLayoutKey, type TrackDescriptor } from '../timeline-tracks';
 
@@ -76,5 +76,16 @@ describe('timeline layout store', () => {
     resetTimelineLayout();
     expect(trackLayout.layout.grouping).toBe('entity');
     expect(localStorage.getItem(trackLayoutKey(trackLayout.catalog!))).toBeNull();
+  });
+  it('lists source and coverage tracks by entity, off until added, with undo', () => {
+    expect(trackLayout.layout.sources).toEqual([]);
+    setTimelineSourceTrack('@tracked', true);
+    setTimelineSourceTrack('Cassini', true);
+    expect(trackLayout.layout.sources).toEqual(['@tracked', 'Cassini']);
+    expect(JSON.parse(localStorage.getItem(trackLayoutKey(trackLayout.catalog!))!).sources).toEqual(['@tracked', 'Cassini']);
+    setTimelineSourceTrack('@tracked', false);
+    expect(trackLayout.layout.sources).toEqual(['Cassini']);
+    expect(undoTimeline()).toBe(true);
+    expect(trackLayout.layout.sources).toEqual(['@tracked', 'Cassini']);
   });
 });
