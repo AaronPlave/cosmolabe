@@ -41,6 +41,7 @@ import {
   type EventQuery,
   type EventParticipants,
   type EventSearchFault,
+  type EventMetric,
   type GeometryEvent,
   type AngleMeasurement,
   type GeometryFinderProvider,
@@ -60,6 +61,7 @@ import {
   eventLaneRelation,
   eventQueryKindLabel,
   isDefaultEventLabel,
+  metricSeekEt,
   eventCalloutLines,
   eventSceneAnnotationLines,
   formForKind,
@@ -1416,6 +1418,18 @@ export function selectEvent(event: GeometryEvent, anchor: 'start' | 'end' | 'mid
   syncEventResultsInScene();
   syncOccultationGeometryAtTime();
   return framed;
+}
+
+/**
+ * Select `event` and seek to the instant one of its metrics was measured at —
+ * the extreme angle inside a window — through the same path as any other seek
+ * into an event. A metric with no instant of its own does nothing.
+ */
+export function seekToMetric(event: GeometryEvent, metric: EventMetric) {
+  const et = metricSeekEt(event, metric);
+  if (et === undefined) return false;
+  selectEvent(event, et);
+  return et;
 }
 
 /** Shared inspection path; never seeks or moves the camera. */

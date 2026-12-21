@@ -13,6 +13,7 @@
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import EventDetails from './EventDetails.svelte';
+  import EventMetricValue from './EventMetricValue.svelte';
   import { getSpice } from '../lib/loader';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
@@ -753,7 +754,7 @@
             {#if headline && !event.trajectoryAnalysis}
               <div class="event-summary">
                 <span>{headline.label}</span>
-                <span class="ui-readout event-value">{formatMetric(headline)}</span>
+                <EventMetricValue {event} metric={headline} class="ui-readout event-value" />
               </div>
             {:else if !event.trajectoryAnalysis}
               <div class="event-summary">{eventSummary(event)}</div>
@@ -929,7 +930,8 @@
   .event-time {
     font-weight: 590;
   }
-  .event-value {
+  /* Rendered by EventMetricValue, so reached through the row. */
+  .event-summary :global(.event-value) {
     font-weight: 500;
     color: var(--color-text-secondary);
   }

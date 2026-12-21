@@ -113,6 +113,13 @@ describe('angular separation (GFSEP)', () => {
       // The window's own number: how small the separation got inside it.
       const min = metric(e, 'minSeparation')!;
       expect(min).toBeLessThan(20);
+      // The minimum carries its own epoch, which is where the separation is
+      // that value — a seek target, not the window's middle.
+      const at = e.metrics!.find((m) => m.key === 'minSeparation')!.et!;
+      expect(at).toBeGreaterThan(e.start);
+      expect(at).toBeLessThan(e.end);
+      expect(Math.abs(sepDeg('MOON', 'SUN', 'EARTH', 'LT+S', at) - min)).toBeLessThan(1e-9);
+      expect(Math.abs(at - (e.start + e.end) / 2)).toBeGreaterThan(60);
       expect(Math.abs(min - sampled((t) => sepDeg('MOON', 'SUN', 'EARTH', 'LT+S', t), e.start, e.end, 400, 'min'))).toBeLessThan(0.01);
       expect(e.bodies).toEqual({ observer: 'EARTH', target: 'MOON', secondary: 'SUN' });
       expect(e.primaryRole).toBe('target');

@@ -167,8 +167,13 @@ export async function angleEvents(
       metrics: [
         ...threshold,
         { key: 'duration', label: 'Duration', value: hit.end - hit.start, unit: 's', precision: 0 },
-        ...(extremum ? [angleMetric(relation === '>' ? `max${capital(key)}` : `min${capital(key)}`,
-          `${relation === '>' ? 'Max' : 'Min'} ${name.toLowerCase()}`, extremum.rad)] : []),
+        // The extremum's epoch travels with its value, so the readout can seek
+        // to the measured extremum rather than somewhere inside the window.
+        ...(extremum ? [{
+          ...angleMetric(relation === '>' ? `max${capital(key)}` : `min${capital(key)}`,
+            `${relation === '>' ? 'Max' : 'Min'} ${name.toLowerCase()}`, extremum.rad),
+          et: extremum.et,
+        }] : []),
       ],
     });
   }

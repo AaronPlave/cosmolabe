@@ -271,6 +271,25 @@ export function formatSeconds(seconds: number): string {
  * closest approach, or the extreme range inside a
  * distance window.
  */
+/**
+ * What following a metric's own instant does, for a tooltip and an accessible
+ * name: "Go to maximum separation". Undefined for a metric with no instant.
+ */
+export function metricSeekTitle(metric: EventMetric): string | undefined {
+  if (metric.et === undefined) return undefined;
+  const label = metric.label.replace(/^Max\b/, 'maximum').replace(/^Min\b/, 'minimum');
+  return `Go to ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
+
+/**
+ * Where following a metric's instant seeks: the instant it was measured at,
+ * held inside the event it belongs to. Undefined for a metric with no instant.
+ */
+export function metricSeekEt(event: GeometryEvent, metric: EventMetric): number | undefined {
+  if (metric.et === undefined || !Number.isFinite(metric.et)) return undefined;
+  return Math.max(eventStart(event), Math.min(metric.et, eventEnd(event)));
+}
+
 export function headlineMetric(event: GeometryEvent): EventMetric | undefined {
   return event.metrics?.find((m) => m.key !== 'threshold' && m.key !== 'duration');
 }

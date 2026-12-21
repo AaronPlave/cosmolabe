@@ -95,7 +95,12 @@ describe('angular searches, streamed against eager, real kernels', () => {
       } else if (e.temporality === 'instant' && f.temporality === 'instant') {
         expect(Math.abs(e.et - f.et)).toBeLessThan(1e-2);
       }
-      e.metrics?.forEach((m, k) => expect(Math.abs(m.value - f.metrics![k].value)).toBeLessThan(m.unit === 's' ? 1e-2 : 1e-7));
+      e.metrics?.forEach((m, k) => {
+        expect(Math.abs(m.value - f.metrics![k].value)).toBeLessThan(m.unit === 's' ? 1e-2 : 1e-7);
+        // An extremum's own epoch is found the same way streamed and eager.
+        expect(m.et === undefined).toBe(f.metrics![k].et === undefined);
+        if (m.et !== undefined) expect(Math.abs(m.et - f.metrics![k].et!)).toBeLessThan(1e-2);
+      });
     });
   };
 

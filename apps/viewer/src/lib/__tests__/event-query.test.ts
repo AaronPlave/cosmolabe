@@ -9,6 +9,8 @@ import {
   eventLaneRelation,
   eventLaneTitle,
   eventQueryKindLabel,
+  metricSeekEt,
+  metricSeekTitle,
   eventTimelineFractions,
   headlineMetric,
   sortEvents,
@@ -74,6 +76,17 @@ describe('angular lane labels', () => {
     const p = phase({ relation: '=', angleDeg: 90 }, { observer: 'Cassini', target: 'Saturn', illuminator: 'SUN' });
     p.label = `${eventQueryKindLabel(p.query, 'Phase angle')}: ${eventLaneRelation(p.query)}`;
     expect(eventLaneTitle(p, 'Phase angle')).toBe('Phase = 90°');
+  });
+
+  it('names the seek a metric with its own instant offers', () => {
+    expect(metricSeekTitle({ key: 'maxSeparation', label: 'Max separation', value: 1, et: 5 })).toBe('Go to maximum separation');
+    expect(metricSeekTitle({ key: 'minPhase', label: 'Min phase', value: 1, et: 5 })).toBe('Go to minimum phase');
+    expect(metricSeekTitle({ key: 'threshold', label: 'Threshold', value: 1 })).toBeUndefined();
+    const window = { id: 'w', queryId: 'q', kind: 'phase-angle', temporality: 'interval' as const, start: 100, end: 900, bodies: {}, label: 'w' };
+    expect(metricSeekEt(window, { key: 'minPhase', label: 'Min phase', value: 1, et: 250 })).toBe(250);
+    // Held inside the event it belongs to.
+    expect(metricSeekEt(window, { key: 'minPhase', label: 'Min phase', value: 1, et: 950 })).toBe(900);
+    expect(metricSeekEt(window, { key: 'threshold', label: 'Threshold', value: 1 })).toBeUndefined();
   });
 
   it('keeps an authored label', () => {
