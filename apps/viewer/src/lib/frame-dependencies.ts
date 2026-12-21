@@ -91,3 +91,24 @@ export function manifestFramePool(manifest: KernelManifest, manifestUrl: string,
   }
   return pool;
 }
+
+/**
+ * Whether `from` is fixed relative to `to` by its frame definitions alone: a
+ * chain of TK (class 4) frames, each relative to the next, reaching `to`.
+ * Such a relation holds at every epoch, kernels or not.
+ */
+export function fixedTkRelation(pool: KernelPool, from: string, to: string): boolean {
+  const key = (f: number | string) => String(f).toUpperCase();
+  const idOf = (f: number | string): number => typeof f === 'number' ? f : Number(pool.get(`FRAME_${key(f)}`)?.[0]);
+  const target = key(to), targetId = idOf(to);
+  let current: number | string = from;
+  for (let depth = 0; depth < 32; depth++) {
+    if (key(current) === target || (Number.isFinite(targetId) && idOf(current) === targetId)) return depth > 0;
+    const id = idOf(current);
+    if (!Number.isFinite(id) || Number(pool.get(`FRAME_${id}_CLASS`)?.[0]) !== 4) return false;
+    const relative: number | string | undefined = pool.get(`TKFRAME_${id}_RELATIVE`)?.[0] ?? pool.get(`TKFRAME_${key(current)}_RELATIVE`)?.[0];
+    if (relative === undefined) return false;
+    current = relative;
+  }
+  return false;
+}

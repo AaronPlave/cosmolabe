@@ -46,8 +46,7 @@ import {
   type SpkSegmentInfo,
   universeSiteAnalysis,
   sampledSiteAnalysis,
-  groundTrackUnsupported, siteSurveyBudgetFault, parseSurfaceSite,
-  siteSampleFrame,
+  groundTrackUnsupported, type SiteAnalysisHost, siteSurveyBudgetFault, parseSurfaceSite,
   type Universe,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
@@ -57,7 +56,7 @@ import { siteAnalysisUnsupported } from './site-analysis-support';
 import { distanceKind, type DistanceFind, type DistanceFrom } from './event-families';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
 import { chunkedProvider } from './streamed-analysis';
-import { siteFrameAttitude, streamedSiteSource } from './streamed-site-analysis';
+import { siteAnalysisAttitude, siteFrameStructurallyFixed, streamedSiteSource } from './streamed-site-analysis';
 import {
   activeEventAtTime,
   buildQuery,
@@ -158,13 +157,16 @@ export function formGroundTrackUnsupported(form: EventQueryForm | null): string 
 }
 
 /** The attitude kernels a streamed site search's frame needs, from the form's site. */
-function streamedSiteAttitude(plan: Parameters<typeof siteFrameAttitude>[0], universe: Universe, form: EventQueryForm) {
+function formSite(form: EventQueryForm) {
   try {
     const parsed = parseSurfaceSite(JSON.parse(form.params.site ?? 'null'));
-    if (!parsed.ok) return false;
-    const frame = siteSampleFrame(universe, parsed.site);
-    return 'unavailable' in frame ? false : siteFrameAttitude(plan, frame.spiceFrame);
-  } catch { return false; }
+    return parsed.ok ? parsed.site : null;
+  } catch { return null; }
+}
+
+/** A streamed site host whose frame check also accepts a TK chain to the body's frame. */
+function streamedHost(host: SiteAnalysisHost, plan: Parameters<typeof siteFrameStructurallyFixed>[0], universe: Universe): SiteAnalysisHost {
+  return { ...host, checkSiteFrame: async (site, window) => host.checkSiteFrame?.(site, window, await siteFrameStructurallyFixed(plan, universe, site)) };
 }
 
 /** Display name → SPICE name for the scene that is up. */
@@ -1335,9 +1337,10 @@ export async function runSearch() {
   const streamed = siteUniverse ? getStreamedAnalysis() : null;
   // A streamed catalog (#471): site geometry from the manifest's own working
   // sets in the analysis worker, never the playback slice.
+  const searchSite = ef.form ? formSite(ef.form) : null;
   const streamedSite = streamed && siteUniverse
     ? streamedSiteSource(streamed.plan, (scope) => streamed.search.search({ scope }), { start: ef.form.startEt, end: ef.form.endEt },
-      (name) => streamedSpiceName(siteUniverse.getBody(name)), streamedSiteAttitude(streamed.plan, siteUniverse, ef.form))
+      (name) => streamedSpiceName(siteUniverse.getBody(name)), searchSite ? siteAnalysisAttitude(streamed.plan, siteUniverse, searchSite) : false)
     : null;
   const base = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt });
   const running: RunningSearch = streamedSite ? {
@@ -1359,7 +1362,7 @@ export async function runSearch() {
     // Surface-site kinds (#217) evaluate the Point Probe geometry on the
     // scene itself: the same site, frames and availability as the inspector.
     ...(siteUniverse ? { siteAnalysis: {
-      ...(streamedSite ? sampledSiteAnalysis(siteUniverse, streamedSite.source) : universeSiteAnalysis(siteUniverse)),
+      ...(streamedSite ? streamedHost(sampledSiteAnalysis(siteUniverse, streamedSite.source), streamed!.plan, siteUniverse) : universeSiteAnalysis(siteUniverse)),
       signal: running.signal ?? { get aborted() { return running.cancelled; } },
       onProgress: (fraction: number) => { if (active === running) { ef.progress = { fraction }; emit('events', {}); } },
     } } : {}),

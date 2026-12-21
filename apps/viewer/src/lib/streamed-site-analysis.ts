@@ -14,7 +14,7 @@ import { sampledSiteAnalysis, sampledSiteGeometry, siteSampleFrame, type SiteSam
 import type { GeometrySearch } from '@cosmolabe/three';
 import type { KernelWindow } from './geometry-kernels';
 import type { AttitudeScope, StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
-import { frameAttitudeStructures, manifestFramePool } from './frame-dependencies';
+import { fixedTkRelation, frameAttitudeStructures, manifestFramePool } from './frame-dependencies';
 import { gunzip } from './kernel-streaming';
 import { overBudget, type StreamedSiteProfile } from './streamed-profiles';
 
@@ -40,6 +40,39 @@ export async function siteFrameAttitude(plan: StreamedAnalysisPlan, frame: strin
   const needed = frameAttitudeStructures(pool, frame);
   if ('unsupported' in needed) return needed;
   return needed.structures.length ? { structures: needed.structures } : false;
+}
+
+/** The SPICE frames a site's geometry and its frame check read: the site's own and its body's. */
+function siteSpiceFrames(universe: Universe, site: SurfacePointEndpoint): { site: string | null; body: string | null } {
+  const own = siteSampleFrame(universe, site);
+  const body = siteSampleFrame(universe, { ...site, point: { ...site.point, frame: undefined } });
+  return { site: 'unavailable' in own ? null : own.spiceFrame, body: 'unavailable' in body ? null : body.spiceFrame };
+}
+
+/**
+ * The attitude kernels a streamed site analysis needs: those of the site's
+ * frame and of its body's frame together, since the frame check compares
+ * both (#471 review).
+ */
+export async function siteAnalysisAttitude(plan: StreamedAnalysisPlan, universe: Universe, site: SurfacePointEndpoint,
+  fetchText: (url: string) => Promise<string> = fetchKernelText): Promise<AttitudeScope | { unsupported: string }> {
+  const frames = siteSpiceFrames(universe, site);
+  const structures = new Set<number>();
+  for (const frame of new Set([frames.site, frames.body])) {
+    const a = await siteFrameAttitude(plan, frame, fetchText);
+    if (typeof a === 'object' && 'unsupported' in a) return a;
+    if (a === true) return true;
+    if (a) for (const id of a.structures) structures.add(id);
+  }
+  return structures.size ? { structures: [...structures] } : false;
+}
+
+/** Whether the manifest's frame kernels fix the site's frame to its body's by TK frames alone. */
+export async function siteFrameStructurallyFixed(plan: StreamedAnalysisPlan, universe: Universe, site: SurfacePointEndpoint,
+  fetchText: (url: string) => Promise<string> = fetchKernelText): Promise<boolean> {
+  const frames = siteSpiceFrames(universe, site);
+  if (!frames.site || !frames.body) return false;
+  return fixedTkRelation(await manifestFramePool(plan.manifest, plan.manifestUrl, fetchText), frames.site, frames.body);
 }
 
 export function streamedSiteSource(
@@ -151,7 +184,7 @@ export function streamedSiteElevation(universe: Universe, site: SurfacePointEndp
   if ('unavailable' in frame) return frame;
   return {
     rotationFrame: frame.spiceFrame,
-    ...(plan && frame.spiceFrame ? { attitude: siteFrameAttitude(plan, frame.spiceFrame) } : {}),
+    ...(plan && frame.spiceFrame ? { attitude: siteFrameAttitude(plan, frame.spiceFrame).catch((e) => ({ unsupported: e instanceof Error ? e.message : String(e) })) } : {}),
     value: (et, state, rotation) => {
       const g = sampledSiteGeometry(universe, site, target, et, state, rotation, STREAMED_SITE_SOURCE_LABEL);
       return g.available ? g.elevationDeg : null;
@@ -168,12 +201,13 @@ export function streamedSiteElevation(universe: Universe, site: SurfacePointEndp
 export async function streamedSiteFrameProblem(
   universe: Universe, site: SurfacePointEndpoint, plan: StreamedAnalysisPlan,
   search: (scope: StreamedScope) => GeometrySearch, window: KernelWindow, spiceName: (body: string) => string | null,
+  fetchText: (url: string) => Promise<string> = fetchKernelText,
 ): Promise<string | undefined> {
-  const frame = siteSampleFrame(universe, site);
-  const run = streamedSiteSource(plan, search, window, spiceName, 'unavailable' in frame || !frame.spiceFrame ? false : siteFrameAttitude(plan, frame.spiceFrame));
+  const run = streamedSiteSource(plan, search, window, spiceName, siteAnalysisAttitude(plan, universe, site, fetchText));
   try {
-    return await sampledSiteAnalysis(universe, run.source).checkSiteFrame?.(site, window);
-  } catch {
-    return undefined;
+    return await sampledSiteAnalysis(universe, run.source).checkSiteFrame?.(site, window, await siteFrameStructurallyFixed(plan, universe, site, fetchText));
+  } catch (e) {
+    // A check that could not run proves nothing: say so rather than pass the site.
+    return `Whether the site's frame belongs to ${site.point.bodyName} could not be checked: ${e instanceof Error ? e.message : String(e)}`;
   }
 }

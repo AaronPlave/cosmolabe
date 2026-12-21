@@ -142,7 +142,7 @@ export interface SiteAnalysisHost {
    * A reason the site cannot be placed on its body over `window` (its frame
    * does not turn with the body), or undefined. Coverage gaps are not reasons.
    */
-  checkSiteFrame?(site: SurfacePointEndpoint, window: { start: number; end: number }): Promise<string | undefined>;
+  checkSiteFrame?(site: SurfacePointEndpoint, window: { start: number; end: number }, structurallyFixed?: boolean): Promise<string | undefined>;
   /** Which working set an epoch's data comes from, so refinement can stay in one at a time. */
   locality?(et: number): number;
   /** Set by the host per search. */

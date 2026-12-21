@@ -156,10 +156,10 @@ export function sampledSiteAnalysis(universe: Universe, source: SiteSampleSource
     geometries,
     ...(source.locality ? { locality: (et: number) => source.locality!(et) } : {}),
     geometry: async (site, target, et) => (await geometries(site, target, [et]))[0],
-    checkSiteFrame: async (site, window) => {
+    checkSiteFrame: async (site, window, structurallyFixed) => {
       const body = site.point.bodyName;
       if (!universe.getBody(body)) return undefined;
-      const r = await checkSiteFrameTurnsWithBody(sampledFrameMatrices(universe, body, source), body, site.point.frame, universe.frames.bodyFixedFrameFor(body), window);
+      const r = await checkSiteFrameTurnsWithBody(sampledFrameMatrices(universe, body, source), body, site.point.frame, universe.frames.bodyFixedFrameFor(body), window, 5, structurallyFixed);
       return r.ok ? undefined : r.reason;
     },
   };

@@ -399,8 +399,10 @@ const TURN_TOLERANCE = 1e-6;
 export async function checkSiteFrameTurnsWithBody(
   matrices: FrameMatrices, bodyName: string, siteFrame: string | undefined, bodyFrame: string,
   window: { start: number; end: number }, epochs = 5,
+  /** The frame definitions alone establish a fixed rotation from the site frame to the body frame (a TK chain). */
+  structurallyFixed = false,
 ): Promise<{ ok: true; checked: number } | { ok: false; reason: string }> {
-  if (!siteFrame || normalizeFrameKey(siteFrame) === normalizeFrameKey(bodyFrame)) return { ok: true, checked: 0 };
+  if (!siteFrame || normalizeFrameKey(siteFrame) === normalizeFrameKey(bodyFrame) || structurallyFixed) return { ok: true, checked: 0 };
   const ets = turnCheckEpochs(window, epochs);
   const [site, body] = await Promise.all([matrices(siteFrame, ets), matrices(bodyFrame, ets)]);
   return turnVerdict(site, body, bodyName, siteFrame, bodyFrame);
@@ -440,6 +442,7 @@ function turnVerdict(site: readonly (readonly number[] | null)[], body: readonly
     return r;
   };
   let checked = 0;
+  const siteSeen = site.some(ok), bodySeen = body.some(ok);
   for (let k = 0; 3 * k < site.length; k++) {
     const now = relative(3 * k);
     const later = relative(3 * k + 1) ?? relative(3 * k + 2);
@@ -449,6 +452,15 @@ function turnVerdict(site: readonly (readonly number[] | null)[], body: readonly
     if (drift > TURN_TOLERANCE) {
       return { ok: false, reason: `The site's frame ${siteFrame} does not turn with ${bodyName}'s ${bodyFrame}, so the site cannot be placed on ${bodyName}. Use ${bodyFrame} or a frame fixed on ${bodyName}.` };
     }
+  }
+  // Nothing compared. If the site frame could not be oriented anywhere, every
+  // epoch is a genuine gap and the search reports it so. If it could, but never
+  // together with the body's frame, the site's relation to the body is unknown:
+  // refuse rather than let an unrelated frame through unchecked.
+  if (checked === 0 && siteSeen) {
+    return { ok: false, reason: bodySeen
+      ? `The site's frame ${siteFrame} could not be compared with ${bodyName}'s ${bodyFrame} at any checked epoch in this window, so whether it belongs to ${bodyName} is unknown.`
+      : `The site's frame ${siteFrame} cannot be checked against ${bodyName}'s ${bodyFrame}: ${bodyFrame} cannot be oriented anywhere in this window.` };
   }
   return { ok: true, checked };
 }

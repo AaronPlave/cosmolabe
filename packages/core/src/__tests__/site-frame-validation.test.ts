@@ -64,6 +64,13 @@ describe('site frame validation', () => {
     expect(await checkSiteFrameTurnsWithBody(none, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window)).toEqual({ ok: true, checked: 0 });
   });
 
+  it('refuses as unknown a site frame it can orient when the body frame never resolves, unless structure fixes them', async () => {
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const noBody = (frame: string, ets: readonly number[]) => ets.map(() => frame === 'IAU_ROCK' ? null : identity);
+    expect(await checkSiteFrameTurnsWithBody(noBody, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window)).toMatchObject({ ok: false, reason: expect.stringMatching(/IAU_ROCK cannot be oriented anywhere/) });
+    expect(await checkSiteFrameTurnsWithBody(noBody, 'Rock', 'ROCK_TOPO', 'IAU_ROCK', window, 5, true)).toEqual({ ok: true, checked: 0 });
+  });
+
   it('checks a streamed site from the samples, never from playback', async () => {
     const u = scene();
     // A SPICE-only site frame on Rock whose sampled orientation is inertial.
