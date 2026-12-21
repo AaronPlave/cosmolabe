@@ -69,6 +69,7 @@ import {
   NO_KERNELS_MESSAGE,
   coverageWindow,
   eventSearchUnavailable,
+  lightTimeDirection,
   spiceEphemeris,
   spiceLightTime,
 } from './event-availability';
@@ -475,7 +476,13 @@ export function spiceCoverageSource(
       spice.spkpos(vector.target, et, 'J2000', vector.abcorr as AberrationCorrection, vector.observer).lightTime,
     probe: (dependencies, et) => {
       for (const v of dependencies.vectors) {
-        spice.spkpos(v.target, et, 'J2000', v.abcorr as AberrationCorrection, v.observer);
+        // A vector read at another's target epoch is probed there, as SPICE
+        // will evaluate it.
+        const at = v.readAt && lightTimeDirection(v.readAt.abcorr) !== 'none'
+          ? et + (lightTimeDirection(v.readAt.abcorr) === 'reception' ? -1 : 1)
+            * spice.spkpos(v.readAt.target, et, 'J2000', v.readAt.abcorr as AberrationCorrection, v.readAt.observer).lightTime
+          : et;
+        spice.spkpos(v.target, at, 'J2000', v.abcorr as AberrationCorrection, v.observer);
       }
       for (const frame of dependencies.frames ?? []) spice.pxform(frame, 'J2000', et);
       for (const body of dependencies.radii ?? []) spice.bodvrd(body, 'RADII');
@@ -781,6 +788,7 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
       ...vector,
       target: sceneSpiceName(vector.target),
       observer: sceneSpiceName(vector.observer),
+      ...(vector.readAt ? { readAt: { ...vector.readAt, target: sceneSpiceName(vector.readAt.target), observer: sceneSpiceName(vector.readAt.observer) } } : {}),
     })),
     radii: geometry.radii?.map(sceneSpiceName),
   };

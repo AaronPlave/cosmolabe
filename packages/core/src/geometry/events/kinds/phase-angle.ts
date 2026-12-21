@@ -92,14 +92,18 @@ export const phaseAngleKind: EventKind<PhaseAngleParams> = {
     return undefined;
   },
 
-  // `phaseq` reads the target from the observer and the illuminator from the
-  // target, both with the search's correction.
-  geometry: (query) => ({
-    vectors: [
-      { target: query.bodies.target!, observer: query.bodies.observer!, abcorr: query.abcorr },
-      { target: query.bodies.illuminator!, observer: query.bodies.target!, abcorr: query.abcorr },
-    ],
-  }),
+  // `phaseq` reads the target from the observer with the search's correction,
+  // and the illuminator from the target at the target's own (light-time)
+  // epoch; the geometric scan reads the observer from the target too.
+  geometry: (query) => {
+    const sight = { target: query.bodies.target!, observer: query.bodies.observer!, abcorr: query.abcorr };
+    return {
+      vectors: [
+        sight,
+        { target: query.bodies.illuminator!, observer: query.bodies.target!, abcorr: query.abcorr, readAt: sight },
+      ],
+    };
+  },
 
   run: async (query, ctx) => {
     const { observer, target, illuminator } = query.bodies as Required<Pick<typeof query.bodies, 'observer' | 'target' | 'illuminator'>>;
