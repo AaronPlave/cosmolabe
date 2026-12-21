@@ -32,7 +32,21 @@ import {
   isIntervalEvent,
 } from '@cosmolabe/core';
 
+const ANGLE_EXTREMA: Record<string, string> = { LOCMIN: 'minima', LOCMAX: 'maxima', ABSMIN: 'smallest', ABSMAX: 'largest' };
+
+/** An angular search's condition, short: "< 5°", "maxima". */
+function angleCondition(params: Record<string, unknown> | undefined): string {
+  const relation = String(params?.relation ?? '');
+  if (ANGLE_EXTREMA[relation]) return ANGLE_EXTREMA[relation];
+  const angle = Number(params?.angleDeg);
+  return Number.isFinite(angle) ? `${relation} ${Number(angle.toFixed(3))}°` : relation;
+}
+
 export function eventQueryKindLabel(query: ConfiguredEventQuery['query'], kindLabel: string): string {
+  // Angular searches name their condition, so two saved searches on the same
+  // bodies read differently wherever the search is listed.
+  if (query.kind === 'angular-separation') return `Separation ${angleCondition(query.params)}`;
+  if (query.kind === 'phase-angle') return `Phase ${angleCondition(query.params)}`;
   return query.kind === 'closest-approach' && query.params?.extremum === 'maximum' ? 'Farthest point' : kindLabel;
 }
 
@@ -40,14 +54,40 @@ export function eventQueryKindLabel(query: ConfiguredEventQuery['query'], kindLa
 export function isDefaultEventLabel(item: ConfiguredEventQuery, kindLabel: string): boolean {
   if (item.query.label !== undefined) return false;
   const bodies = Object.values(item.query.bodies ?? {}).join(' / ');
+  const relation = eventLaneRelation(item.query);
   return [kindLabel, eventQueryKindLabel(item.query, kindLabel)]
-    .some(label => item.label === label || item.label === `${label}: ${bodies}`);
+    .some(label => item.label === label || item.label === `${label}: ${bodies}` || item.label === `${label}: ${relation}`);
 }
 
-/** The participant names are shown separately in the timeline lane. */
+/**
+ * The participant names are shown separately in the timeline lane. Angular
+ * searches carry their condition in the title (see `eventQueryKindLabel`).
+ */
 export function eventLaneTitle(item: ConfiguredEventQuery, kindLabel?: string): string {
   if (!kindLabel || !isDefaultEventLabel(item, kindLabel)) return item.label;
   return item.query.kind === 'distance-range' ? 'Range' : eventQueryKindLabel(item.query, kindLabel);
+}
+
+/**
+ * Between whom a lane's search is, in each kind's own grammar: the observer
+ * and target of a distance search, the two bodies an occultation lines up,
+ * the pair whose separation an observer measures ("Earth–Cassini from Sun"),
+ * the target whose phase an observer sees, with a light source other than the
+ * Sun named ("Titan from Cassini, lit by Saturn"). `full` names the Sun too,
+ * for a tooltip that has to say everything a truncated lane cannot.
+ */
+export function eventLaneRelation(query: Pick<ConfiguredEventQuery['query'], 'kind' | 'bodies'>, full = false): string {
+  const b = query.bodies ?? {};
+  if (query.kind === 'angular-separation' && b.target && b.secondary) {
+    return b.observer ? `${b.target}–${b.secondary} from ${b.observer}` : `${b.target}–${b.secondary}`;
+  }
+  if (query.kind === 'phase-angle' && b.target) {
+    const lit = b.illuminator && (full || b.illuminator.toUpperCase() !== 'SUN') ? `, lit by ${b.illuminator}` : '';
+    return `${b.target}${b.observer ? ` from ${b.observer}` : ''}${lit}`;
+  }
+  if (b.observer && b.target) return `${b.observer} → ${b.target}`;
+  if (b.front && b.back) return b.observer ? `${b.front} / ${b.back} from ${b.observer}` : `${b.front} / ${b.back}`;
+  return '';
 }
 
 /**

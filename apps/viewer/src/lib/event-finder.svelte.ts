@@ -57,6 +57,7 @@ import { chunkedProvider } from './streamed-analysis';
 import {
   activeEventAtTime,
   buildQuery,
+  eventLaneRelation,
   eventQueryKindLabel,
   isDefaultEventLabel,
   eventCalloutLines,
@@ -982,7 +983,12 @@ function syncConfiguredQuery(persist = false): ConfiguredEventQuery | undefined 
   const { id: _id, ...query } = concrete;
   const previousKind = previous && registry.get(previous.query.kind);
   const customLabel = previous && previousKind && !isDefaultEventLabel(previous, previousKind.label) ? previous.label : undefined;
-  const label = concrete.label ?? customLabel ?? `${eventQueryKindLabel(query, kind.label)}: ${Object.values(concrete.bodies).join(' / ')}`;
+  // Angular kinds have three roles, so their bodies go in role order with
+  // their roles ("Earth–Cassini from Sun"), not as an unlabelled list.
+  const participants = query.kind === 'angular-separation' || query.kind === 'phase-angle'
+    ? eventLaneRelation({ kind: query.kind, bodies: concrete.bodies })
+    : Object.values(concrete.bodies).join(' / ');
+  const label = concrete.label ?? customLabel ?? `${eventQueryKindLabel(query, kind.label)}: ${participants}`;
 
   let item = ef.configuredId
     ? updateConfiguredEventQuery(

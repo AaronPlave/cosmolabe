@@ -6,7 +6,9 @@ import {
   activeEventsAtTime,
   eventContainsTime,
   eventFraction,
+  eventLaneRelation,
   eventLaneTitle,
+  eventQueryKindLabel,
   eventTimelineFractions,
   headlineMetric,
   sortEvents,
@@ -43,6 +45,41 @@ describe('event lane titles', () => {
   it('preserves authored labels, even a query label that matches the generated text', () => {
     expect(eventLaneTitle({ ...item, label: 'Saturn orbit maximum: Cassini / Saturn' }, closest.label)).toBe('Saturn orbit maximum: Cassini / Saturn');
     expect(eventLaneTitle({ ...item, query: { ...item.query, label: item.label } }, closest.label)).toBe(item.label);
+  });
+});
+
+describe('angular lane labels', () => {
+  const sep = (params: Record<string, unknown>, bodies: Record<string, string> = { observer: 'Sun', target: 'Earth', secondary: 'Cassini' }) => ({
+    id: 's', label: '', visible: true, query: { kind: 'angular-separation', bodies, params },
+  }) as unknown as ConfiguredEventQuery;
+  const phase = (params: Record<string, unknown>, bodies: Record<string, string>) => ({
+    id: 'p', label: '', visible: true, query: { kind: 'phase-angle', bodies, params },
+  }) as unknown as ConfiguredEventQuery;
+
+  it('names all three bodies by role: the pair, then the vertex', () => {
+    expect(eventLaneRelation(sep({}).query)).toBe('Earth–Cassini from Sun');
+    expect(eventLaneRelation(phase({}, { observer: 'Cassini', target: 'Saturn', illuminator: 'Sun' }).query)).toBe('Saturn from Cassini');
+    expect(eventLaneRelation(phase({}, { observer: 'Cassini', target: 'Saturn', illuminator: 'Sun' }).query, true)).toBe('Saturn from Cassini, lit by Sun');
+    expect(eventLaneRelation(phase({}, { observer: 'Cassini', target: 'Titan', illuminator: 'Saturn' }).query)).toBe('Titan from Cassini, lit by Saturn');
+  });
+
+  it('tells otherwise-identical saved searches apart by their condition', () => {
+    const titles = [
+      sep({ relation: '<', angleDeg: 5 }), sep({ relation: '>', angleDeg: 179.5 }), sep({ relation: 'ABSMAX' }), sep({ relation: 'LOCMIN' }),
+    ].map((item) => {
+      item.label = `${eventQueryKindLabel(item.query, 'Angular separation')}: ${eventLaneRelation(item.query)}`;
+      return eventLaneTitle(item, 'Angular separation');
+    });
+    expect(titles).toEqual(['Separation < 5°', 'Separation > 179.5°', 'Separation largest', 'Separation minima']);
+    const p = phase({ relation: '=', angleDeg: 90 }, { observer: 'Cassini', target: 'Saturn', illuminator: 'SUN' });
+    p.label = `${eventQueryKindLabel(p.query, 'Phase angle')}: ${eventLaneRelation(p.query)}`;
+    expect(eventLaneTitle(p, 'Phase angle')).toBe('Phase = 90°');
+  });
+
+  it('keeps an authored label', () => {
+    const item = sep({ relation: '<', angleDeg: 5 });
+    item.label = 'Cassini conjunction';
+    expect(eventLaneTitle(item, 'Angular separation')).toBe('Cassini conjunction');
   });
 });
 
