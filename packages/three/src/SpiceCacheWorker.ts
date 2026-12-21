@@ -165,6 +165,8 @@ export class SpiceCacheWorker {
       this.readyResolve = resolve;
       this.readyReject = reject;
     });
+    // Disposal rejects a start nobody may be waiting on; that is not an error.
+    this.readyPromise.catch(() => {});
 
     this.worker.onmessage = (event) => this.handleMessage(event.data);
     this.worker.onerror = (event) => {
@@ -453,6 +455,9 @@ export class SpiceCacheWorker {
     if (this.disposed) return;
     this.disposed = true;
     this.worker.terminate();
+    // A worker disposed while starting (a search cancelled before its worker
+    // was ready) must not leave whoever awaits its start waiting forever.
+    this.readyReject(new Error('Worker disposed'));
     for (const [, { reject }] of this.pendingRequests) {
       reject(new Error('Worker disposed'));
     }

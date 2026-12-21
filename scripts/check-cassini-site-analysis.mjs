@@ -1,17 +1,20 @@
 #!/usr/bin/env node
-// Streamed surface-site analysis against the production Cassini manifest (#471).
+// Streamed surface-site analysis in the viewer, on the production Cassini
+// manifest (#471). The browser counterpart of
+// apps/viewer/src/lib/streamed-site-cassini.integration.test.ts, which runs the
+// same worker code on the repository's real Cassini kernels in CI.
 //
 // Drives the local Vite viewer (real analysis worker, real manifest working
-// sets) through the control API, and checks each event against an
-// independent SPICE instance in Node that furnishes every kernel the window
-// needs straight from the viewer's own server: horizon crossings must sit on
-// the reference horizon, closest approaches must be local range minima with
-// the same range, and threshold crossings must sit on the threshold. The
-// window is chosen to cross a working-set seam and a real gap in Cassini's
-// SPK coverage, with playback parked far from it. Also measures elapsed time
-// and JS heap, cancels a search mid-run and restarts it, and confirms the
-// site elevation profile samples in the worker (direct reads report
-// unsupported).
+// sets) through the control API over a window around a real gap in Cassini's
+// SPK coverage, widened until its working set exceeds the 400 MB analysis
+// budget (so it crosses at least one seam), with playback parked 400 days
+// away. Horizon crossings, closest approaches and Exactly-distance instants
+// are compared, missing and spurious alike, with an independent SPICE instance
+// in Node that furnishes every kernel the window needs from the viewer's own
+// server and is searched by dense sampling and bisection. Also checks the gap
+// is reported and never spanned, cancels and restarts a search, checks
+// playback stayed parked, and that the site elevation profile samples in the
+// worker (direct reads report unsupported).
 //
 // Needs the Cassini kernels prepared locally (scripts/prepare-cassini-mission-kernels.mjs)
 // and Playwright's Chromium. Usage:
@@ -37,8 +40,16 @@ const tourStart = 157_000_000; // 2004 Jul: Saturn orbit insertion onward
 const gapAt = merged.findIndex((m, i) => i > 0 && merged[i - 1][1] > tourStart && m[0] - merged[i - 1][1] > 600);
 if (gapAt < 0) throw new Error('No gap in Cassini SPK coverage after SOI; choose a window by hand.');
 const gap = { start: merged[gapAt - 1][1], end: merged[gapAt][0] };
-const window = { start: gap.start - 40 * DAY, end: gap.end + 40 * DAY };
-report.window = { ...window, gap };
+// Widen the window until its working set exceeds the viewer's 400 MB analysis
+// budget, so the plan has to split it: at least one working-set seam.
+const BUDGET = 400 * 2 ** 20;
+const temporalBytes = (w) => manifest.kernels.filter((k) => k.residency === 'temporal' && (k.kind !== 'CK')
+  && (k.coverage ?? []).some(([s, e]) => e >= w.start && s <= w.end)).reduce((n, k) => n + (k.bytes ?? 0), 0);
+let pad = 20 * DAY;
+let window = { start: gap.start - pad, end: gap.end + pad };
+while (temporalBytes(window) <= BUDGET && pad < 400 * DAY) { pad += 10 * DAY; window = { start: gap.start - pad, end: gap.end + pad }; }
+if (temporalBytes(window) <= BUDGET) throw new Error('Could not find a window around the gap that crosses a working-set seam.');
+report.window = { ...window, gap, temporalMB: Math.round(temporalBytes(window) / 2 ** 20) };
 
 // ---- The reference: every kernel the window needs, furnished in Node. ----
 const spice = await createHeritageSpice();
@@ -79,64 +90,131 @@ try {
   const url = new URL(viewer); url.searchParams.set('catalog', 'test-catalogs/cassini-mission');
   await page.goto(url.href, { waitUntil: 'commit' });
   await page.waitForFunction(() => window.kernelStreaming && window.cosmo, null, { timeout: 300_000, polling: 250 });
-  await page.evaluate((et) => window.cosmo.setTime({ et }), window.start - 400 * DAY);
+  const parked = window.start - 400 * DAY;
+  await page.evaluate((et) => { window.cosmo.setPlaying?.(false); return window.cosmo.setTime({ kind: 'et', et }); }, parked);
+  const playhead = () => page.evaluate(() => window.cosmo.getTime());
+  check('playback is parked far from the window', Math.abs((await playhead()) - parked) < 1, { playhead: await playhead(), parked });
+
+  // Helpers in the page: wait out a search within the control API's 120 s
+  // limit per call, and read every result page (100 at most per page).
+  await page.evaluate(() => {
+    window.__siteCheck = {
+      async run(id, signal) {
+        const c = window.cosmo;
+        let status = await c.runEventQuery(id, { timeoutMs: 120_000, ...(signal ? { signal } : {}) });
+        while (status.status === 'timed-out' || status.status === 'running') {
+          await new Promise((r) => setTimeout(r, 2000));
+          status = c.getEventSearch();
+          if (status.query !== id) break;
+        }
+        return status;
+      },
+      all(id) {
+        const c = window.cosmo, items = [];
+        let page = c.getEventResultPage(id, { offset: 0, limit: 100 });
+        items.push(...page.items);
+        while (page.nextOffset !== null) { page = c.getEventResultPage(id, { offset: page.nextOffset, limit: 100 }); items.push(...page.items); }
+        return { status: page.status, searched: page.searched, events: items.map((i) => i.event) };
+      },
+    };
+  });
 
   const run = (id, kind, params, step) => page.evaluate(async ({ id, kind, params, step, w, site }) => {
     const c = window.cosmo;
     c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind, bodies: { target: 'Cassini' }, window: w, step, params: { ...params, site } } });
     const heap0 = performance.memory?.usedJSHeapSize ?? null;
     const t0 = performance.now();
-    const search = await c.runEventQuery(id, { timeoutMs: 1_800_000 });
+    const search = await window.__siteCheck.run(id);
     const elapsedS = (performance.now() - t0) / 1000;
-    const page1 = c.getEventResultPage(id, { limit: 500 });
-    return { search, elapsedS, heapMB: performance.memory ? (performance.memory.usedJSHeapSize - heap0) / 2 ** 20 : null,
-      peakHeapMB: performance.memory ? performance.memory.totalJSHeapSize / 2 ** 20 : null,
-      residency: window.kernelStreaming.stats ?? null, page: page1 };
+    return { search, elapsedS, heapDeltaMB: performance.memory ? (performance.memory.usedJSHeapSize - heap0) / 2 ** 20 : null,
+      residency: window.kernelStreaming.stats ?? null, ...window.__siteCheck.all(id) };
   }, { id, kind, params, step, w: window, site });
 
-  for (const [id, kind, params, step, verify] of [
-    ['check-horizon', 'site-horizon', { condition: 'above' }, 300, (e) => crossingEnds(e).map((t) => ({ t, err: Math.abs(geometry(t).elevation) }))],
-    ['check-closest', 'site-closest-approach', {}, 300, (e) => [{ t: e.et, err: Math.abs(geometry(e.et).range - e.metrics.find((m) => m.key === 'slantRange').value), localMin: geometry(e.et - 10).range > geometry(e.et).range && geometry(e.et + 10).range > geometry(e.et).range }]],
-    ['check-range', 'site-range', { relation: '<', distanceKm: 50_000 }, 300, (e) => (e.temporality === 'instant' ? [] : crossingEnds(e)).map((t) => ({ t, err: Math.abs(geometry(t).range - 50_000) }))],
+  // The independent answer: dense sampling and bisection on the reference SPICE.
+  const roots = (f, step = 60) => {
+    const out = [];
+    let pt = window.start, pv = f(pt);
+    for (let t = pt + step; t <= window.end; t += step) {
+      const v = f(t);
+      if (pv !== null && v !== null && (pv < 0) !== (v < 0)) {
+        let a = pt, b = t, fa = pv;
+        for (let i = 0; i < 60 && b - a > 1e-3; i++) { const m = (a + b) / 2, fm = f(m); if ((fa < 0) === (fm < 0)) { a = m; fa = fm; } else b = m; }
+        out.push((a + b) / 2);
+      }
+      pt = t; pv = v;
+    }
+    return out;
+  };
+  const minima = (f, step = 60) => {
+    const out = [];
+    for (let t = window.start + step; t + step <= window.end; t += step) {
+      const [a, m, b] = [f(t - step), f(t), f(t + step)];
+      if (a === null || m === null || b === null || !(m < a && m <= b)) continue;
+      let lo = t - step, hi = t + step;
+      for (let i = 0; i < 100 && hi - lo > 1e-3; i++) { const x1 = lo + (hi - lo) / 3, x2 = hi - (hi - lo) / 3; if (f(x1) < f(x2)) hi = x2; else lo = x1; }
+      out.push((lo + hi) / 2);
+    }
+    return out;
+  };
+  const safe = (fn) => (t) => { try { return fn(t); } catch { return null; } };
+  const D = 600_000;
+  const expected = {
+    'site-horizon': roots(safe((t) => geometry(t).elevation)),
+    'site-closest-approach': minima(safe((t) => geometry(t).range)),
+    'site-range': roots(safe((t) => geometry(t).range - D)),
+  };
+  const eventTimes = (events, kind) => kind === 'site-closest-approach'
+    ? events.filter((e) => !e.state).map((e) => e.et)
+    : events.flatMap((e) => (e.temporality === 'instant' ? (e.state === 'touch' ? [] : [e.et]) : crossingEnds(e)));
+
+  for (const [id, kind, params] of [
+    ['check-horizon', 'site-horizon', { condition: 'above' }],
+    ['check-closest', 'site-closest-approach', {}],
+    ['check-range', 'site-range', { relation: '=', distanceKm: D }],
   ]) {
-    const r = await run(id, kind, params, step);
-    const events = r.page.items.map((i) => i.event);
-    const points = events.flatMap(verify).filter((x) => covered(x.t) && x.t > window.start + 1 && x.t < window.end - 1);
-    const tol = kind === 'site-horizon' ? 1e-3 : kind === 'site-range' ? 1e-2 : 1e-3;
-    const worst = Math.max(0, ...points.map((x) => x.err));
-    const inGap = events.filter((e) => ('et' in e ? [e.et] : [e.start, e.end]).some((t) => t > gap.start + 1 && t < gap.end - 1));
-    const gapReported = (r.page.searched?.gaps ?? []).some((g) => g.window && g.window.start <= gap.start + 600 && g.window.end >= gap.end - 600);
-    check(`${kind}: matches independently furnished SPICE`, r.search.status === 'complete' && events.length > 0 && worst <= tol && points.every((x) => x.localMin !== false),
-      { events: events.length, checkedEpochs: points.length, worstError: worst, tolerance: tol, elapsedS: +r.elapsedS.toFixed(1), heapDeltaMB: r.heapMB, totalHeapMB: r.peakHeapMB, residency: r.residency });
-    check(`${kind}: the real coverage gap stays a reported gap`, inGap.length === 0 && gapReported, { searched: r.page.searched });
+    const r = await run(id, kind, params, 300);
+    const got = eventTimes(r.events, kind);
+    const want = expected[kind];
+    const missing = want.filter((t) => !got.some((g) => Math.abs(g - t) <= 1));
+    const spurious = got.filter((g) => !want.some((t) => Math.abs(g - t) <= 1));
+    const spansGap = r.events.some((e) => e.temporality === 'interval' && e.start < gap.start && e.end > gap.end);
+    const gapReported = (r.searched?.gaps ?? []).some((g) => g.window && g.window.start <= gap.start + 600 && g.window.end >= gap.end - 600);
+    check(`${kind}: the same events as independently furnished SPICE`, r.search.status === 'complete' && want.length > 0 && !missing.length && !spurious.length,
+      { expected: want.length, got: got.length, missing, spurious, elapsedS: +r.elapsedS.toFixed(1), heapDeltaMB: r.heapDeltaMB, residency: r.residency });
+    check(`${kind}: the real coverage gap stays a reported gap`, !spansGap && gapReported, { searched: r.searched });
   }
+  check('playback stayed parked during the searches', Math.abs((await playhead()) - parked) < 1, { playhead: await playhead() });
 
   // Cancellation and restart: the same results after a cancelled first attempt.
   const restart = await page.evaluate(async ({ w, site }) => {
     const c = window.cosmo, id = 'check-restart';
     c.upsertEventQuery({ id, label: id, enabled: true, visible: true, query: { id, kind: 'site-closest-approach', bodies: { target: 'Cassini' }, window: w, step: 300, params: { site } } });
-    const signal = { aborted: false };
-    const first = c.runEventQuery(id, { signal, timeoutMs: 600_000 });
+    const abort = new AbortController();
+    const first = window.__siteCheck.run(id, abort.signal);
     await new Promise((r) => setTimeout(r, 1500));
-    signal.aborted = true;
+    abort.abort();
     const cancelled = await first;
-    const again = await c.runEventQuery(id, { timeoutMs: 1_800_000 });
-    const items = c.getEventResultPage(id, { limit: 500 }).items.map((i) => i.event.et);
-    const reference = c.getEventResultPage('check-closest', { limit: 500 }).items.map((i) => i.event.et);
+    const again = await window.__siteCheck.run(id);
+    const items = window.__siteCheck.all(id).events.map((e) => e.et);
+    const reference = window.__siteCheck.all('check-closest').events.map((e) => e.et);
     return { cancelled: cancelled.status, again: again.status, same: JSON.stringify(items) === JSON.stringify(reference) };
   }, { w: window, site });
   check('cancel mid-search, then restart', restart.cancelled === 'cancelled' && restart.again === 'complete' && restart.same, restart);
 
-  // The site elevation profile samples in the worker; direct reads say they are unsupported.
+  // The profile samples in the worker over a timeline window spanning the test,
+  // with playback still parked; direct reads say they are unsupported. Its
+  // values are compared with independent SPICE in
+  // apps/viewer/src/lib/streamed-site-cassini.integration.test.ts.
   const profile = await page.evaluate(async ({ w, site }) => {
     const c = window.cosmo, id = 'check-elevation';
+    c.setTimelineWindow?.({ kind: 'et', et: w.start }, { kind: 'et', et: w.end });
     c.upsertProfile({ id, profile: { quantity: 'site-elevation', bodies: { observer: 'Titan', target: 'Cassini' }, window: w, site }, enabled: true, visible: true });
-    c.setTime({ et: (w.start + w.end) / 2 });
     for (let i = 0; i < 600 && !c.getProfile(id).timeline.traceVisible; i++) await new Promise((r) => setTimeout(r, 500));
-    return { info: c.getProfile(id), direct: c.sampleProfileData(id, { start: w.start, end: w.end }) };
+    return { info: c.getProfile(id), direct: c.sampleProfileData(id, { start: w.start, end: w.end }), timeline: c.getTimelineWindow?.() };
   }, { w: window, site });
-  check('site elevation profile samples across the seam and gap', profile.info.timeline.traceVisible && profile.direct.status === 'unsupported' && profile.direct.unsupported?.reason === 'streamed-catalog',
-    { timeline: profile.info.timeline, direct: profile.direct.status });
+  check('site elevation profile samples across the seam and gap', profile.info.timeline.traceVisible && profile.info.timeline.missing > 0
+    && profile.direct.status === 'unsupported' && profile.direct.unsupported?.reason === 'streamed-catalog'
+    && Math.abs((await playhead()) - parked) < 1, { timeline: profile.info.timeline, window: profile.timeline, direct: profile.direct.status });
 } finally {
   await browser.close();
 }

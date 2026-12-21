@@ -432,6 +432,18 @@ concurrently, so a batched host (the streamed worker) evaluates one iteration
 of all of them in one round trip, and brackets are grouped by working set so
 each set is loaded once per iteration rather than once per evaluation. Event
 metrics (azimuths, ranges) are read in one batch per result.
+A working set is always furnished exactly as budgeted, a site frame's CKs
+included (they are resolved before rotations are partitioned); a stretch whose
+working set exceeds the budget on its own is refused with the reason. A
+spent budget is reported as the stretches it left, so an empty partial run is
+still an answer.
+`streamed-site-cassini.integration.test.ts` runs the production path (plan,
+GeometrySearchWorker and the real SPICE worker code) on the repository's real
+Cassini SOI kernels and compares horizon, closest-approach and range results
+and the elevation profile with an independent SPICE search, across a
+working-set seam and the kernels' real coverage edges, with cancel and restart;
+`scripts/check-cassini-site-analysis.mjs` does the same in the viewer on the
+production manifest.
 `COSMOLABE_BENCH=1 npx vitest run src/lib/streamed-site-analysis.test.ts -t benchmark`
 (in `apps/viewer`) reports samples, worker batches, working sets and time for a
 13-year coarse pass and a 1,000-day multi-chunk search.
@@ -464,7 +476,13 @@ window, from the scene or, when streamed, from the manifest samples. A frame
 that does not turn with the body (another body's frame, an inertial frame) is
 refused with the reason (`invalid-params`; profile reads give
 `unsupported.reason: 'site-frame'`). Epochs where either frame cannot be
-oriented are skipped, so a coverage gap never refuses a valid site.
+oriented are skipped, so a coverage gap never refuses a valid site. When no
+epoch could be compared, a site frame nothing can orient is a genuine gap,
+but one that can be oriented while the body's frame never can is refused as
+unknown. A TK chain from the site's frame to the body's in the manifest's
+frame kernels is fixed by definition and accepted. Streamed checks and
+searches furnish the CKs of both frames (CK segments are taken to be relative
+to an inertial frame, as almost all are).
 
 - **Horizon crossing** (`site-horizon`): intervals when the target's center,
   upper limb (first/last contact) or lower limb is above or below the
@@ -489,7 +507,9 @@ oriented are skipped, so a coverage gap never refuses a valid site.
   ground-track distance) is below or above a distance, with min/max range; a
   touch is an instant. **Exactly** (`relation: '='`) gives the instants the
   distance crosses the threshold (`state: approaching` or `receding`) or
-  touches it (`touch`), as for a body pair.
+  touches it (`touch`), as for a body pair. Refinement failures are settled
+  into reported gaps first, and a distance equal to the threshold over several
+  samples is one `at-threshold` interval.
 
 Missing body orientation or target state inside the window is reported as an
 unavailable gap with its time range and never bridged; the search budget and
