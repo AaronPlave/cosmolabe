@@ -21,7 +21,7 @@
     currentConfiguredQuery, setCurrentQueryVisible,
     configuredEventQueries, createNewSearch, openConfiguredQuery, moveEventQuery,
     setConfiguredQueryEnabled, setConfiguredQueryVisible, isSelectedEvent, currentSearchUnavailable,
-    useAvailableWindow, windowOutsideUsable, ensureCoverageCurrent, setDistanceMode,
+    useAvailableWindow, windowOutsideUsable, ensureCoverageCurrent, setDistanceMode, formGroundTrackUnsupported,
   } from '../lib/event-finder.svelte';
   import {
     DISTANCE_FINDS, DISTANCE_OWNED_PARAMS, EVENT_FAMILIES, distanceMode, familyDefaultKind, familyOfKind, unfamiliarKinds,
@@ -367,7 +367,7 @@
             value={form.params.metric ?? 'slant-range'}
             onchange={(e) => setParam('metric', (e.target as HTMLSelectElement).value)}>
             <option value="slant-range">Slant range (site → target center)</option>
-            <option value="ground-track">Ground-track distance</option>
+            <option value="ground-track" disabled={!!formGroundTrackUnsupported(form)} title={formGroundTrackUnsupported(form)}>Ground-track distance{formGroundTrackUnsupported(form) ? ' (not for this shape)' : ''}</option>
           </select>
         {:else}
           <span class="ui-body min-w-0 flex-1 px-1.5 text-text-secondary" id="event-param-metric">Center to center</span>

@@ -112,12 +112,7 @@ export function groundTrackDistanceKm(site: SurfacePointEndpoint, g: SurfaceTarg
   if (Math.hypot(...t) === 0) return { unavailable: 'The target is at the body center; its subpoint is undefined.' };
   const from = bodyFixedToGeodetic({ xKm: p[0], yKm: p[1], zKm: p[2] }, datum);
   const to = bodyFixedToGeodetic({ xKm: t[0], yKm: t[1], zKm: t[2] }, datum);
-  // Vincenty's inverse does not converge near the antipode, and its fallback
-  // there is a different (mean-sphere) quantity: refuse rather than substitute.
-  const cosAngle = (p[0] * t[0] + p[1] * t[1] + p[2] * t[2]) / (Math.hypot(...p) * Math.hypot(...t));
-  if (cosAngle < Math.cos(179.5 * Math.PI / 180) && datum.referenceShape.kind === 'ellipsoid') {
-    return { unavailable: 'The subpoint is within 0.5° of the antipode, where the ellipsoidal geodesic is not resolved.' };
-  }
+  // Karney's inverse is defined everywhere, the antipode included.
   return geodesicDistanceKm(from, to, datum);
 }
 

@@ -46,7 +46,7 @@ import {
   type SpkSegmentInfo,
   universeSiteAnalysis,
   sampledSiteAnalysis,
-  parseSurfaceSite,
+  groundTrackUnsupported, parseSurfaceSite,
   siteSampleFrame,
   type Universe,
 } from '@cosmolabe/core';
@@ -139,6 +139,15 @@ function formSiteBody(form: EventQueryForm | null): string | undefined {
   try {
     const parsed = parseSurfaceSite(JSON.parse(form.params.site));
     return parsed.ok ? parsed.site.point.bodyName : undefined;
+  } catch { return undefined; }
+}
+
+/** Why the form's site has no ground-track distance (a triaxial or plate shape), or undefined. */
+export function formGroundTrackUnsupported(form: EventQueryForm | null): string | undefined {
+  if (!form?.params.site) return undefined;
+  try {
+    const parsed = parseSurfaceSite(JSON.parse(form.params.site));
+    return parsed.ok ? groundTrackUnsupported(parsed.site) : undefined;
   } catch { return undefined; }
 }
 
