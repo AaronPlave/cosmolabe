@@ -20,6 +20,7 @@ import {
   builtinEventKinds,
   eventGeometry,
   type EtInterval,
+  type EventGeometryDependencies,
   type EventQuery,
   type GeometryEvent,
   type GeometryFinderProvider,
@@ -156,7 +157,7 @@ function workingSetSearch(scope: StreamedScope, ready: Promise<HeritageSpice>): 
   };
   return {
     provider,
-    coverage: async (dependencies) => assessEventCoverage(dependencies, spiceCoverageSource(await ready)),
+    coverage: async (dependencies: EventGeometryDependencies) => assessEventCoverage(dependencies, spiceCoverageSource(await ready)),
     cancelled: false, progress: null, busy: false, cancel() {}, finish() {},
   } as unknown as GeometrySearch;
 }
@@ -193,7 +194,7 @@ describe('streamed angular searches over separately furnished working sets', () 
       scopes.push(scope);
       let ready = instances.get(scope.key);
       if (!ready) {
-        ready = furnished(m.buffers, m.plan.sourcesFor(scope).map((source) => source.name));
+        ready = furnished(m.buffers, m.plan.sourcesFor(scope).map((source) => (source as { name: string }).name));
         instances.set(scope.key, ready);
       }
       return workingSetSearch(scope, ready);

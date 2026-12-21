@@ -45,7 +45,7 @@ import {
   type KernelSource,
   type WorkerGeometrySearch,
 } from './SpiceCacheWorker.js';
-import type { AngleMeasurement, CoverageAssessment, EtInterval, EtSeconds, EventGeometryDependencies, GeometryFinderProvider } from '@cosmolabe/core';
+import type { AngleMeasurement, EtInterval, EtSeconds, EventGeometryDependencies, GeometryFinderProvider } from '@cosmolabe/core';
 
 /**
  * What a search needs furnished, as its caller understands it.
