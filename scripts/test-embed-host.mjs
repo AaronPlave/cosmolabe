@@ -330,7 +330,7 @@ try {
     // One compact line by default; the reason sits behind its disclosure.
     const status = page.locator('#viewer [data-state-status]');
     const text = await status.innerText();
-    assert(/Outside trajectory coverage/.test(text) && /Reconstructed/.test(text), text);
+    assert(/Coverage gap/.test(text) && /Reconstructed/.test(text), text);
     assert(!/No samples within 30 s/.test(text), `reason shown before the notice is opened: ${text}`);
     await status.locator('[data-state-notice="position"] summary').click();
     const opened = await status.innerText();

@@ -1,6 +1,6 @@
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
-import { kernelsAround, type CoverageInterval, type KernelCandidate, type StateAvailability } from '../availability.js';
-import { spkSourcesOf } from '../kernel-sources.js';
+import { kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type StateAvailability } from '../availability.js';
+import { kernelArchiveOf, spkSourcesOf } from '../kernel-sources.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
 
 // Trajectories, including composite arcs, share the generation of their pool.
@@ -33,6 +33,7 @@ export class SpiceTrajectory implements Trajectory {
   private _endTime: number | undefined;
   private _coverage: CoverageInterval[] = [];
   private _idcode: number | undefined;
+  private _archiveCoverage: { archive: object; coverage: readonly CoverageInterval[] } | undefined;
 
   /** True if SPICE calls have failed for this trajectory */
   get failed(): boolean { return this.errorLogged; }
@@ -115,7 +116,10 @@ export class SpiceTrajectory implements Trajectory {
    */
   stateWithAvailabilityAt(et: number): { state: CartesianState | null; availability: StateAvailability } {
     this.queryCoverage();
-    const coverage = this._coverage;
+    const source = this.sourceAt(et);
+    if (source?.fault) return { state: null, availability: source.fault };
+    // A streamed source's coverage is what it can serve, not what is loaded now.
+    const coverage = source?.coverage ?? this._coverage;
     if (coverage.length && !coverage.some(c => et >= c.start && et <= c.end)) {
       const reason = et < coverage[0].start ? 'before-coverage' : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap';
       const message = reason === 'before-coverage' ? `Before ${this.target}'s SPK coverage.`
@@ -130,6 +134,41 @@ export class SpiceTrajectory implements Trajectory {
         ? { available, coverage, epoch: et }
         : { available, coverage, epoch: et, ...this.kernelsField(et), reason: 'error', message: `SPICE has no state for ${this.target} relative to ${this.center} at this epoch.` };
     return { state: available ? state : null, availability };
+  }
+
+  /**
+   * For a streamed source: its coverage, and a gap in the source itself or data
+   * that exists but is not all loaded (pending, or failed to load), told apart
+   * before SPICE is asked. Undefined for an eager pool or a body the source
+   * does not index. With every covering kernel resident there is no fault:
+   * SPICE's answer stands.
+   */
+  private sourceAt(et: number): { fault?: StateAvailability; coverage: readonly CoverageInterval[] } | undefined {
+    const archive = kernelArchiveOf(this.spice);
+    if (!archive || this._idcode === undefined) return undefined;
+    let kernels;
+    try { kernels = archive.spkArchive(this._idcode); } catch { return undefined; }
+    if (!kernels.length) return undefined;
+    // The source's windows do not change with residency; held per archive.
+    if (this._archiveCoverage?.archive !== archive) {
+      this._archiveCoverage = { archive, coverage: unionCoverage(kernels.flatMap(k => k.coverage)) };
+    }
+    const coverage = this._archiveCoverage.coverage;
+    const covering = kernels.filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
+    const notResident = covering.filter(k => k.residency !== 'resident');
+    if (covering.length && !notResident.length) return { coverage };
+    const around = kernelsAround(kernels, et);
+    if (!covering.length) {
+      const reason = et < coverage[0].start ? 'before-coverage' : et > coverage[coverage.length - 1].end ? 'after-coverage' : 'gap';
+      const message = reason === 'before-coverage' ? `Before ${this.target}'s SPK coverage.`
+        : reason === 'after-coverage' ? `After ${this.target}'s SPK coverage.` : `In a gap in ${this.target}'s SPK coverage.`;
+      return { coverage, fault: { available: false, reason, message, coverage, epoch: et, kernels: around } };
+    }
+    const loading = notResident.some(k => k.residency === 'pending' || k.residency === 'absent');
+    return { coverage, fault: {
+      available: false, reason: loading ? 'pending' : 'load-failed', coverage, epoch: et, kernels: around,
+      message: loading ? `${this.target}'s trajectory is loading.` : `${this.target}'s trajectory kernels failed to load.`,
+    } };
   }
 
   /**

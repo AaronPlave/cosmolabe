@@ -131,6 +131,7 @@ const PLAYBACK_TIME_EVENT_MS = 250;
 const availabilityOf = (a: StateAvailability): ScriptAvailability => ({
   available: a.available, coverage: a.coverage, reason: a.reason, message: a.message, sourceId: a.sourceId, classification: a.classification,
   ...(a.kernels ? { kernels: a.kernels } : {}),
+  ...(a.fallbackFrame ? { fallbackFrame: a.fallbackFrame } : {}),
 });
 
 /**

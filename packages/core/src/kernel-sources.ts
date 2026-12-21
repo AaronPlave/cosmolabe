@@ -53,3 +53,45 @@ export function spkSourcesOf(engine: object, generation: number, idcode: number)
   }
   return cached.index?.get(idcode);
 }
+
+/**
+ * Where a kernel the source can serve stands in the loaded pool: furnished
+ * (`resident`), asked for and on its way (`pending`), not asked for yet
+ * (`absent`), or fetched or furnished without success (`failed`).
+ */
+export type KernelResidencyState = 'resident' | 'pending' | 'absent' | 'failed';
+
+/** A kernel the source can serve, loaded or not, with its coverage and residency. */
+export interface ArchiveKernel extends KernelCoverage {
+  readonly residency: KernelResidencyState;
+}
+
+/**
+ * The full set of kernels a streamed scene can serve, not only those loaded
+ * now (#43 over #440's residency): what tells data that is still on its way,
+ * or failed to arrive, apart from a gap in the source itself.
+ *
+ * Coverage comes from the source's offline index (per file, by CK structure or
+ * SPK body), known before a byte is fetched; residency from whatever loads the
+ * pool. Asking never fetches anything. An eager scene has no archive: what is
+ * loaded is all there is, and faults read the pool alone.
+ */
+export interface KernelArchiveProvider {
+  /** Kernels that carry CK structure `idcode`, in priority order (lowest first). */
+  ckArchive(idcode: number): readonly ArchiveKernel[];
+  /** Kernels that carry SPK segments for body `idcode`, in priority order (lowest first). */
+  spkArchive(idcode: number): readonly ArchiveKernel[];
+}
+
+const archives = new WeakMap<object, KernelArchiveProvider>();
+
+/** Attach (or, with null, detach) the archive behind an engine's pool. */
+export function setKernelArchive(engine: object, archive: KernelArchiveProvider | null): void {
+  if (archive) archives.set(engine, archive);
+  else archives.delete(engine);
+}
+
+/** The archive behind an engine's pool, when it streams one. */
+export function kernelArchiveOf(engine: object): KernelArchiveProvider | undefined {
+  return archives.get(engine);
+}

@@ -130,6 +130,13 @@ worker is.
   replaced by its marker at the known position instead of being held at its
   last attitude, and sensors report their SPICE attitude as unavailable. None
   of the epochs checked below falls in such a gap.
+- **Faults read the archive (#43):** the stream attaches the manifest to its
+  SPICE instance as core's `KernelArchiveProvider` (`kernel-archive.ts`), by
+  each file's `structures` and `bodies`, with the residency controller's
+  state. An epoch the manifest covers but whose files are not resident is
+  `pending` (or `load-failed` after a failed fetch or furnish), never a gap;
+  only an epoch no indexed file covers is reported as a source gap. Asking
+  fetches nothing.
 - **Trails:** Cassini has two arcs. During cruise (to 2004-06-01) the trail is
   1 year around the Sun; in the tour it is 10 days around Saturn. The
   full-mission path is the precomputed overview line, not a live trail.

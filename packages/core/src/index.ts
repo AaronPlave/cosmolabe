@@ -3,8 +3,10 @@ export type { CatalogObjectRole, BodyProperties, TrajectoryPlotConfig, Trajector
 export { Universe } from './Universe.js';
 export { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround, unionCoverage, shrinkCoverage } from './availability.js';
 export type { StateAvailability, UnavailableReason, CoverageInterval, KernelCoverage, KernelCandidate, StateDependency } from './availability.js';
-export { kernelSourcesOf, spkSourcesOf } from './kernel-sources.js';
-export type { KernelSourceProvider } from './kernel-sources.js';
+export { kernelSourcesOf, spkSourcesOf, setKernelArchive, kernelArchiveOf } from './kernel-sources.js';
+export type { KernelSourceProvider, KernelArchiveProvider, ArchiveKernel, KernelResidencyState } from './kernel-sources.js';
+export { frameMetadataOf, resolveCkStructure } from './frame-metadata.js';
+export type { FrameInfo, FrameMetadataProvider, CkResolution } from './frame-metadata.js';
 export { MissionStateManager, MissionStateTrajectory, MissionStateRotation } from './mission-state.js';
 export type {
   MissionStateSource, MissionStateSink, MissionStateChannel, MissionStateChange, PositionConvention, AttitudeConvention,

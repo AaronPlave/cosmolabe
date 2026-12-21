@@ -16,7 +16,8 @@ import { Universe } from '../Universe.js';
 import { Body } from '../Body.js';
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
 import { StateUnavailableError, intersectCoverage, coverageAround, kernelsAround, shrinkCoverage, type StateAvailability } from '../availability.js';
-import { spkSourcesOf } from '../kernel-sources.js';
+import { spkSourcesOf, setKernelArchive, type ArchiveKernel, type KernelResidencyState } from '../kernel-sources.js';
+import { resolveCkStructure, type FrameInfo } from '../frame-metadata.js';
 import { SpiceTrajectory } from '../trajectories/SpiceTrajectory.js';
 import { CompositeTrajectory } from '../trajectories/CompositeTrajectory.js';
 import type { SpiceInstance } from '../spice-injection.js';
@@ -92,6 +93,102 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
 
   const busRotation = (ckId?: number) => new SpiceRotation(spice, 'CASSINI_SC_COORD', 'J2000', undefined, undefined, { ckId });
 
+  /** The same pool seen through another engine object, with some methods replaced. */
+  const engineWith = (overrides: Record<string, unknown>): SpiceInstance => new Proxy(spice, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && key in overrides) return overrides[key];
+      const v = Reflect.get(target, key, receiver);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  }) as unknown as SpiceInstance;
+
+  /** frinfo's answer for the frames cas_v43.tf defines, as the rebuilt engine gives it. */
+  const casFrames: Record<string, FrameInfo> = {
+    CASSINI_SC_COORD: { id: -82000, center: -82, frameClass: 3, classId: -82000 },
+    IAU_SATURN: { id: 10016, center: 699, frameClass: 2, classId: 699 },
+    CASSINI_ISS_NAC: { id: -82360, center: -82, frameClass: 4, classId: -82360 },
+  };
+  const withFrames = (extra: Record<string, unknown> = {}) => engineWith({ frameInfo: (name: string) => casFrames[name] ?? null, ...extra });
+
+  it('reads the CK structure from the frame definition, so no catalog has to state it', () => {
+    const engine = withFrames();
+    expect(resolveCkStructure(engine, 'CASSINI_SC_COORD')).toEqual({ kind: 'ck', structure: -82000 });
+    expect(resolveCkStructure(engine, 'IAU_SATURN')).toEqual({ kind: 'not-ck', frameClass: 2 });
+    // A TK frame on a CK frame is not followed here: unknown, never guessed.
+    expect(resolveCkStructure(engine, 'CASSINI_ISS_NAC')).toMatchObject({ kind: 'unknown', why: 'derived-frame' });
+    expect(resolveCkStructure(engine, 'NOT_LOADED_YET')).toMatchObject({ kind: 'unknown', why: 'undefined-frame' });
+    expect(resolveCkStructure(engineWith({ frameInfo: () => { throw new Error('no frinfo'); } }), 'CASSINI_SC_COORD'))
+      .toMatchObject({ kind: 'unknown', why: 'lookup-failed', detail: 'no frinfo' });
+    expect(resolveCkStructure({}, 'CASSINI_SC_COORD')).toEqual({ kind: 'unknown', why: 'unsupported' });
+
+    const rotation = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000');
+    expect(rotation.ckId).toBe(-82000);
+    const a = rotation.availabilityAt(ckStart - 86400);
+    expect(a).toMatchObject({ available: false, reason: 'before-coverage' });
+    expect(a.kernels?.map(k => [k.kernel, k.relation])).toEqual([['04183_04185ra.bc', 'next-after']]);
+    // A PCK rotation is not CK-backed and reads no C-kernels.
+    expect(new SpiceRotation(engine, 'IAU_SATURN', 'J2000').ckId).toBeUndefined();
+    // An explicit ckId stays an override.
+    expect(new SpiceRotation(engine, 'CASSINI_ISS_NAC', 'J2000', undefined, undefined, { ckId: -82000 }).ckId).toBe(-82000);
+  });
+
+  it('tells loading, failed-to-load and a true source gap apart for a streamed source', () => {
+    const engine = withFrames();
+    const recon = spice.ckcov(-82000);
+    const later = [{ start: ckEnd + 10 * 86400, end: ckEnd + 20 * 86400 }];
+    let residency: Record<string, KernelResidencyState> = { '04183_04185ra.bc': 'absent', 'later.bc': 'failed' };
+    const archive = (): ArchiveKernel[] => [
+      { kernel: '04183_04185ra.bc', coverage: recon, residency: residency['04183_04185ra.bc'] },
+      { kernel: 'later.bc', coverage: later, residency: residency['later.bc'] },
+    ];
+    setKernelArchive(engine, { ckArchive: (id) => (id === -82000 ? archive() : []), spkArchive: () => [] });
+    const rotation = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000');
+    const inside = (ckStart + ckEnd) / 2;
+
+    // Not asked for yet: loading, and SPICE is not asked (the pool might answer from a lower-priority file).
+    const loading = rotation.availabilityAt(inside);
+    expect(loading).toMatchObject({ available: false, reason: 'pending' });
+    expect(loading.kernels?.map(k => [k.kernel, k.relation, k.residency])).toEqual([['04183_04185ra.bc', 'covers-epoch', 'absent']]);
+    // Coverage is the source's, not the pool's.
+    expect(loading.coverage?.[loading.coverage.length - 1].end).toBe(later[0].end);
+
+    residency = { ...residency, '04183_04185ra.bc': 'resident' };
+    expect(rotation.availabilityAt(inside)).toMatchObject({ available: true });
+
+    // A file that failed to load is not a gap.
+    const failed = rotation.availabilityAt(later[0].start + 86400);
+    expect(failed).toMatchObject({ available: false, reason: 'load-failed' });
+    expect(failed.kernels?.map(k => [k.kernel, k.residency])).toEqual([['later.bc', 'failed']]);
+
+    // Between the two files the source has nothing: a real gap, with both boundaries' files.
+    const gap = rotation.availabilityAt(ckEnd + 5 * 86400);
+    expect(gap).toMatchObject({ available: false, reason: 'gap' });
+    expect(gap.kernels?.map(k => [k.kernel, k.relation])).toEqual([['04183_04185ra.bc', 'last-before'], ['later.bc', 'next-after']]);
+    expect(rotation.availabilityAt(later[0].end + 86400).reason).toBe('after-coverage');
+
+    // A fallback frame still applies in a true gap, and not while data is loading.
+    const withRest = new SpiceRotation(engine, 'CASSINI_SC_COORD', 'J2000', 'J2000');
+    expect(withRest.availabilityAt(ckEnd + 5 * 86400)).toMatchObject({ available: true, fallbackFrame: 'J2000' });
+    expect(withRest.availabilityAt(later[0].start + 86400)).toMatchObject({ available: false, reason: 'load-failed' });
+    setKernelArchive(engine, null);
+  });
+
+  it('tells a loading trajectory from a gap in the source', () => {
+    const engine = withFrames();
+    const soi = spice.spkSourceIndex().get(-82)![0];
+    let residency: KernelResidencyState = 'pending';
+    setKernelArchive(engine, { ckArchive: () => [], spkArchive: (id) => (id === -82 ? [{ ...soi, residency }] : []) });
+    const trajectory = new SpiceTrajectory(engine, 'CASSINI', 'SATURN', 'J2000');
+    const inside = (soi.coverage[0].start + soi.coverage[0].end) / 2;
+    expect(trajectory.availabilityAt(inside)).toMatchObject({ available: false, reason: 'pending' });
+    residency = 'resident';
+    expect(trajectory.availabilityAt(inside)).toMatchObject({ available: true });
+    const early = trajectory.availabilityAt(soi.coverage[0].start - 86400);
+    expect(early).toMatchObject({ available: false, reason: 'before-coverage' });
+    expect(early.kernels?.map(k => [k.kernel, k.relation, k.residency])).toEqual([[SOI_SPK, 'next-after', 'resident']]);
+    setKernelArchive(engine, null);
+  });
+
   it('names the C-kernel behind the attitude, with its own windows', () => {
     expect(spice.ckSources(-82000)).toEqual([{ kernel: '04183_04185ra.bc', coverage: spice.ckcov(-82000) }]);
     expect(spice.ckSources(-999000)).toEqual([]);
@@ -148,6 +245,8 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const a = rotation.availabilityAt(ckStart - 86400);
     expect(a).toMatchObject({ available: true, fallbackFrame: 'J2000' });
     expect(a.kernels).toBeUndefined();
+    // The rest pose is not the primary attitude, so it claims none of the CK's coverage.
+    expect(a.coverage).toBeUndefined();
     expect(rotation.availabilityAt((ckStart + ckEnd) / 2).fallbackFrame).toBeUndefined();
   });
 
@@ -164,6 +263,21 @@ describe.skipIf(!HAS_SOI_CK)('SPICE attitude and position faults (real Cassini k
     const a = rotation.availabilityAt(ckStart - 86400);
     expect(a).toMatchObject({ available: false, reason: 'gap' });
     expect(a.message).toMatch(/No loaded C-kernel carries CK structure -999000/);
+  });
+
+  it('tells a failed C-kernel lookup apart from a structure no kernel carries', () => {
+    const failing = new Proxy(spice, {
+      get(target, key, receiver) {
+        if (key === 'ckSources') return () => { throw new Error('kernel table unreadable'); };
+        const v = Reflect.get(target, key, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    }) as unknown as SpiceInstance;
+    const a = new SpiceRotation(failing, 'CASSINI_SC_COORD', 'J2000', undefined, undefined, { ckId: -82000 }).availabilityAt(ckStart - 86400);
+    expect(a).toMatchObject({ available: false, reason: 'gap' });
+    expect(a.message).not.toMatch(/No loaded C-kernel carries/);
+    expect(a.message).toMatch(/could not be read/);
+    expect(a.diagnostic).toMatch(/kernel table unreadable/);
   });
 
   it('a frame SPICE does not know is an error, not a coverage gap', () => {

@@ -1,6 +1,7 @@
 import type { SpiceInstance } from '../spice-injection.js';
 import { StateUnavailableError, kernelsAround, unionCoverage, type CoverageInterval, type KernelCandidate, type KernelCoverage, type StateAvailability } from '../availability.js';
-import { kernelSourcesOf } from '../kernel-sources.js';
+import { kernelArchiveOf, kernelSourcesOf, type ArchiveKernel } from '../kernel-sources.js';
+import { resolveCkStructure, type CkResolution } from '../frame-metadata.js';
 import { spiceCoverageGeneration } from '../trajectories/SpiceTrajectory.js';
 import type {
   InertialFrameName,
@@ -11,10 +12,10 @@ import type {
 /** Options a catalog can add to a SPICE rotation. */
 export interface SpiceRotationOptions {
   /**
-   * The CK structure whose coverage governs this attitude (`-82000` for the
-   * Cassini bus). With it, the rotation reports `ckcov`'s windows and the
-   * C-kernels behind them, so an out-of-coverage epoch is a structured fault
-   * (#43) rather than a bare SPICE error. Never inferred from the frame name.
+   * Override for the CK structure whose coverage governs this attitude. Not
+   * needed for a CK frame: its structure is read from the frame definition
+   * (`frinfo`). Use it only where the definition cannot settle it, such as a
+   * TK frame mounted on a CK frame. Never inferred from the frame name.
    */
   readonly ckId?: number;
 }
@@ -47,17 +48,33 @@ export class SpiceRotation implements RotationModel {
   }
 
   private readonly poolGeneration: { readonly current: number };
+  private structureGeneration = -1;
+  private resolution: CkResolution = { kind: 'unknown', why: 'unsupported' };
   private ckGeneration = -1;
   private ckCoverage: readonly CoverageInterval[] | undefined;
   private ckKernels: readonly KernelCoverage[] | undefined;
-
-  /** The CK structure this attitude's coverage is read from, when declared. */
-  get ckId(): number | undefined { return this.options.ckId; }
+  /** Why `ckKernels` is what it is: read from SPICE, no engine to ask, or the read failed. */
+  private ckLookup: 'read' | 'unsupported' | { failed: string } = 'unsupported';
 
   /**
-   * The C-kernels carrying this attitude's CK structure, each with its own
-   * windows, as SPICE reports them for the pool as it is now. Undefined
-   * without a declared `ckId` or an engine that can name kernels.
+   * How this attitude's CK structure was found, for the pool as it is now: a
+   * catalog override, the frame's own definition, or not at all (with why).
+   */
+  get ckResolution(): CkResolution {
+    this.resolveStructure();
+    return this.resolution;
+  }
+
+  /** The CK structure this attitude's coverage is read from: the override, else the frame definition's. */
+  get ckId(): number | undefined {
+    this.resolveStructure();
+    return this.resolution.kind === 'ck' ? this.resolution.structure : undefined;
+  }
+
+  /**
+   * The loaded C-kernels carrying this attitude's CK structure, each with its
+   * own windows, as SPICE reports them for the pool as it is now. Undefined
+   * when the structure is unknown or the engine cannot name kernels.
    */
   get kernels(): readonly KernelCoverage[] | undefined {
     this.queryCk();
@@ -66,31 +83,95 @@ export class SpiceRotation implements RotationModel {
 
   /**
    * The windows this attitude is evaluable in: the catalog's declared
-   * coverage when it states one, else `ckcov` of the declared CK structure.
+   * coverage when it states one; else, for a streamed source, what the whole
+   * source covers, loaded or not; else `ckcov` of the loaded C-kernels.
    */
   get effectiveCoverage(): readonly CoverageInterval[] | undefined {
     if (this.coverage) return this.coverage;
+    const archived = this.archiveKernels();
+    if (archived) return unionCoverage(archived.flatMap(k => k.coverage));
     this.queryCk();
     // No loaded CK carrying the structure is not a window of nothing: the
     // kernel may still be on its way, so pxform stays the judge.
     return this.ckCoverage?.length ? this.ckCoverage : undefined;
   }
 
+  /** Re-read the CK structure when the pool changes: a frame kernel may have arrived. */
+  private resolveStructure(): void {
+    if (this.structureGeneration === this.poolGeneration.current) return;
+    this.structureGeneration = this.poolGeneration.current;
+    const explicit = this.options.ckId;
+    this.resolution = explicit !== undefined ? { kind: 'ck', structure: explicit } : resolveCkStructure(this.spice, this.bodyFixedFrame);
+  }
+
   private queryCk(): void {
-    const ckId = this.options.ckId;
-    if (ckId === undefined || this.ckGeneration === this.poolGeneration.current) return;
+    if (this.ckGeneration === this.poolGeneration.current) return;
     this.ckGeneration = this.poolGeneration.current;
     this.ckCoverage = undefined;
     this.ckKernels = undefined;
+    this.ckLookup = 'unsupported';
+    const ckId = this.ckId;
     const sources = kernelSourcesOf(this.spice);
-    if (!sources) return;
+    if (ckId === undefined || !sources) return;
     try {
       const kernels = sources.ckSources(ckId);
       this.ckKernels = kernels.length ? kernels : undefined;
       this.ckCoverage = unionCoverage(kernels.flatMap(k => k.coverage));
-    } catch {
-      // A coverage query that fails leaves the attitude to pxform, as before.
+      this.ckLookup = 'read';
+    } catch (err) {
+      // A coverage query that fails leaves the attitude to pxform, as before,
+      // and is never reported as "no C-kernel carries it".
+      this.ckLookup = { failed: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  /**
+   * For a streamed source, every kernel it can serve for this structure,
+   * loaded or not. Undefined for an eager pool, an unknown structure, or a
+   * structure the source does not index (the loaded pool then decides).
+   */
+  private archiveKernels(): readonly ArchiveKernel[] | undefined {
+    const archive = kernelArchiveOf(this.spice);
+    const ckId = archive ? this.ckId : undefined;
+    if (!archive || ckId === undefined) return undefined;
+    try {
+      const kernels = archive.ckArchive(ckId);
+      return kernels.length ? kernels : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * What the source says about `et` before SPICE is asked: nothing (eager or
+   * not indexed), a gap in the source itself, or data that exists but is not
+   * all loaded (pending, or failed to load). Once every covering kernel is
+   * resident, SPICE's answer stands.
+   */
+  private sourceFault(et: number): { gap: boolean; fault: StateAvailability } | undefined {
+    const kernels = this.archiveKernels();
+    if (!kernels) return undefined;
+    const coverage = unionCoverage(kernels.flatMap(k => k.coverage));
+    const covering = kernels.filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
+    if (!covering.length) {
+      const fault = this.outsideCoverage(et, coverage, false);
+      return { gap: true, fault: { ...fault, kernels: kernelsAround(kernels, et) } };
+    }
+    const notResident = covering.filter(k => k.residency !== 'resident');
+    if (!notResident.length) return undefined;
+    // A lower-priority kernel may answer while a covering one is missing, with
+    // a plausible wrong attitude; until all are here the answer is not given.
+    const loading = notResident.some(k => k.residency === 'pending' || k.residency === 'absent');
+    return {
+      gap: false,
+      fault: {
+        available: false,
+        reason: loading ? 'pending' : 'load-failed',
+        message: loading ? `${this.bodyFixedFrame} pointing is loading.` : `${this.bodyFixedFrame} pointing kernels failed to load.`,
+        coverage, epoch: et,
+        kernels: kernelsAround(kernels, et),
+      },
+    };
   }
 
   /** The fault for an epoch outside `coverage`, with everything that explains it. */
@@ -135,12 +216,10 @@ export class SpiceRotation implements RotationModel {
         diagnostic: err instanceof Error ? err.message : String(err),
       };
     }
+    // A fallback answer is not the primary attitude: it claims none of its coverage.
+    if (fallback) return { available: true, epoch: et, fallbackFrame: this.fallbackFrame, message: `No ${this.bodyFixedFrame} attitude here; shown in ${this.fallbackFrame}.` };
     const coverage = this.effectiveCoverage;
-    return {
-      available: true, epoch: et,
-      ...(coverage ? { coverage } : {}),
-      ...(fallback ? { fallbackFrame: this.fallbackFrame, message: `No ${this.bodyFixedFrame} attitude here; shown in ${this.fallbackFrame}.` } : {}),
-    };
+    return { available: true, epoch: et, ...(coverage ? { coverage } : {}) };
   }
 
   rotationAt(et: number): Quaternion {
@@ -150,6 +229,11 @@ export class SpiceRotation implements RotationModel {
   /** The attitude at `et`, and whether it came from the fallback frame. */
   private evaluate(et: number): { q: Quaternion; fallback: boolean } {
     const declared = this.coverage !== undefined;
+    const source = declared ? undefined : this.sourceFault(et);
+    if (source?.gap && this.fallbackFrame) {
+      return { q: rotationMatrixToQuaternion(this.spice.pxform(this.inertialFrame, this.fallbackFrame, et)), fallback: true };
+    }
+    if (source) throw new StateUnavailableError(source.fault);
     const coverage = this.effectiveCoverage;
     if (coverage && !coverage.some(({ start, end }) => et >= start && et <= end)) {
       if (this.fallbackFrame) {
@@ -169,13 +253,21 @@ export class SpiceRotation implements RotationModel {
       // Inside the segment windows (or with none known): SPICE found no
       // pointing here, e.g. between a segment's interpolation intervals.
       this.queryCk();
-      const noCk = this.options.ckId !== undefined && kernelSourcesOf(this.spice) && !this.ckKernels;
+      const lookup = this.ckLookup;
+      const ckId = this.ckId;
+      const noCk = ckId !== undefined && lookup === 'read' && !this.ckKernels;
+      const lookupFailed = ckId !== undefined && typeof lookup === 'object';
       throw new StateUnavailableError({
         available: false,
         reason: 'gap',
-        message: noCk ? `No loaded C-kernel carries CK structure ${this.options.ckId} for ${this.bodyFixedFrame}.`
-          : `No ${this.bodyFixedFrame} attitude at this epoch.`,
-        diagnostic: err instanceof Error ? err.message : String(err),
+        message: noCk ? `No loaded C-kernel carries CK structure ${ckId} for ${this.bodyFixedFrame}.`
+          : lookupFailed ? `No ${this.bodyFixedFrame} attitude at this epoch; which C-kernels carry CK structure ${ckId} could not be read.`
+            : `No ${this.bodyFixedFrame} attitude at this epoch.`,
+        diagnostic: [
+          err instanceof Error ? err.message : String(err),
+          ...(lookupFailed ? [lookup.failed] : []),
+          ...(this.resolution.kind === 'unknown' && this.resolution.why === 'lookup-failed' && this.resolution.detail ? [this.resolution.detail] : []),
+        ].join(' | '),
         epoch: et,
         ...(coverage ? { coverage } : {}),
         ...this.kernelsField(et),

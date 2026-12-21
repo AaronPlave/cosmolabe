@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { faultDetails, provenanceNote, stateNotices } from './state-fault';
+import { faultDetails, provenanceNote, provenanceNotes, stateNotices } from './state-fault';
 
-// A readable stand-in for etToUtcString: ET as "day HH:MM UTC".
+// A readable stand-in for etToUtcString: ET as "day HH:00 UTC".
 const fmt = (et: number) => `D${Math.floor(et / 100)} ${String(et % 100).padStart(2, '0')}:00 UTC`;
 
 describe('stateNotices', () => {
@@ -15,34 +15,32 @@ describe('stateNotices', () => {
       position: { available: true },
       attitude: { available: false, reason: 'after-coverage', message: 'After CASSINI_SC_COORD CK coverage.', epoch: 127, coverage: [{ start: 82, end: 110 }] },
     }, 'coverage', fmt);
-    expect(n).toMatchObject({ channel: 'attitude', label: 'Pointing', headline: 'Outside pointing coverage' });
-    expect(n.details[0]).toEqual({ label: 'Reason', value: 'After CASSINI_SC_COORD CK coverage.' });
+    expect(n).toMatchObject({ channel: 'attitude', label: 'Pointing', headline: 'After coverage' });
+    expect(n.details[0]).toMatchObject({ label: 'Reason', value: 'After CASSINI_SC_COORD CK coverage.', mono: false });
   });
 
-  it('shows the renderer\'s attitude fault once when the universe has no structured answer', () => {
+  it("shows the renderer's attitude fault once when the universe has no structured answer", () => {
     const notices = stateNotices({ position: { available: true } }, 'error', fmt);
-    expect(notices).toEqual([{ channel: 'attitude', label: 'Pointing', headline: 'Pointing could not be resolved', reason: 'error', details: [] }]);
+    expect(notices).toEqual([{ channel: 'attitude', label: 'Pointing', headline: 'Error', reason: 'error', details: [] }]);
   });
 
   it('tells pending data from a gap', () => {
-    const pending = stateNotices({ position: { available: false, reason: 'pending' } }, null, fmt);
-    const gap = stateNotices({ position: { available: false, reason: 'gap' } }, null, fmt);
-    expect(pending[0].headline).toBe('Waiting for trajectory data');
-    expect(gap[0].headline).toBe('Outside trajectory coverage');
+    expect(stateNotices({ position: { available: false, reason: 'pending' } }, null, fmt)[0].headline).toBe('Loading');
+    expect(stateNotices({ position: { available: false, reason: 'gap' } }, null, fmt)[0].headline).toBe('Coverage gap');
   });
 });
 
 describe('faultDetails', () => {
-  it('explains attitude past the end of its CK: reason, boundary, epoch and the kernel coverage ends in', () => {
+  it('explains attitude past the end of its CK, saying UTC once and keeping file names monospace', () => {
     expect(faultDetails({
       available: false, reason: 'after-coverage', message: 'After CASSINI_SC_COORD CK coverage.', epoch: 127,
       coverage: [{ start: 82, end: 110 }],
       kernels: [{ kernel: '04183_04185ra.bc', coverage: [], relation: 'last-before' }],
     }, fmt)).toEqual([
-      { label: 'Reason', value: 'After CASSINI_SC_COORD CK coverage.' },
-      { label: 'Coverage ends', value: 'D1 10:00 UTC' },
-      { label: 'Requested', value: 'D1 27:00 UTC' },
-      { label: 'Coverage ends in', value: '04183_04185ra.bc' },
+      { label: 'Reason', value: 'After CASSINI_SC_COORD CK coverage.', mono: false, stack: true },
+      { label: 'Requested', value: 'D1 27:00 UTC', mono: true },
+      { label: 'Ends', value: 'D1 10:00', mono: true },
+      { label: 'Ends in', value: '04183_04185ra.bc', mono: true },
     ]);
   });
 
@@ -53,12 +51,12 @@ describe('faultDetails', () => {
         { kernel: 'recon.bc', coverage: [], relation: 'last-before' },
         { kernel: 'pred.bc', coverage: [], relation: 'next-after' },
       ],
-    }, fmt)).toEqual([
-      { label: 'Coverage ends', value: 'D1 20:00 UTC' },
-      { label: 'Coverage resumes', value: 'D1 60:00 UTC' },
-      { label: 'Requested', value: 'D1 50:00 UTC' },
-      { label: 'Coverage ends in', value: 'recon.bc' },
-      { label: 'Coverage resumes in', value: 'pred.bc' },
+    }, fmt).map(d => [d.label, d.value])).toEqual([
+      ['Requested', 'D1 50:00 UTC'],
+      ['Ends', 'D1 20:00'],
+      ['Resumes', 'D1 60:00'],
+      ['Ends in', 'recon.bc'],
+      ['Resumes in', 'pred.bc'],
     ]);
   });
 
@@ -69,14 +67,14 @@ describe('faultDetails', () => {
       dependencies: [{ body: 'Saturn', channel: 'attitude', availability: { available: false, message: 'After IAU_SATURN CK coverage.' } }],
       diagnostic: 'SPICE(NOFRAMECONNECT)',
     }, fmt)).toEqual([
-      { label: 'Loaded kernels covering this time', value: 'a.bc, b.bc +1 more' },
-      { label: 'Needs Saturn pointing', value: 'After IAU_SATURN CK coverage.' },
-      { label: 'Diagnostic', value: 'SPICE(NOFRAMECONNECT)' },
+      { label: 'Candidates', value: 'a.bc, b.bc +1 more', mono: true },
+      { label: 'Needs Saturn pointing', value: 'After IAU_SATURN CK coverage.', mono: false, stack: true },
+      { label: 'Diagnostic', value: 'SPICE(NOFRAMECONNECT)', mono: true, stack: true },
     ]);
   });
 });
 
-describe('provenanceNote', () => {
+describe('provenance', () => {
   it('only notes distinctions a reader acts on', () => {
     expect(provenanceNote({ available: true })).toBeNull();
     expect(provenanceNote({ available: true, classification: 'reconstructed' })).toBe('Reconstructed');
@@ -84,5 +82,11 @@ describe('provenanceNote', () => {
     expect(provenanceNote({ available: true, classification: 'planned', authority: 'exploratory' })).toBe('Predicted · exploratory');
     expect(provenanceNote({ available: true, fallbackFrame: 'ROS_SA+Y_ZERO' })).toBe('Rest pose (ROS_SA+Y_ZERO)');
     expect(provenanceNote({ available: false, reason: 'gap' })).toBeNull();
+  });
+
+  it('shows no healthy pointing line beside a renderer fault', () => {
+    const state = { position: { available: true, classification: 'reconstructed' as const }, attitude: { available: true, classification: 'reconstructed' as const } };
+    expect(provenanceNotes(state, null).map(r => r.label)).toEqual(['Position', 'Pointing']);
+    expect(provenanceNotes(state, 'error').map(r => r.label)).toEqual(['Position']);
   });
 });

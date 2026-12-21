@@ -274,6 +274,12 @@ export interface ScriptAvailability {
     readonly coverage: readonly { readonly start: number; readonly end: number }[];
     readonly relation: 'covers-epoch' | 'last-before' | 'next-after';
   }[];
+  /**
+   * Set on an available attitude shown in its rotation's fallback frame (a
+   * part's rest pose) because the primary frame had no data there. Such an
+   * answer carries no coverage of the primary attitude.
+   */
+  readonly fallbackFrame?: string;
 }
 
 /** An object's state as an external system states it; see `getObjectState`. */

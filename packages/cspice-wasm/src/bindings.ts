@@ -493,6 +493,25 @@ export class SpiceBindings {
     });
   }
 
+  /**
+   * A frame's own definition (frinfo): its center, its class (1 inertial,
+   * 2 PCK, 3 CK, 4 TK, 5 dynamic, 6 switch) and the class's own id (for a CK
+   * frame, the CK structure its attitude is read from). Null when SPICE does
+   * not know the frame id. Throws if the build predates the `frinfo_c` export.
+   */
+  frinfo(frcode: number): { center: number; frameClass: number; classId: number } | null {
+    return this.scope(() => {
+      const cent = this.scratch(4);
+      const frclss = this.scratch(4);
+      const clssid = this.scratch(4);
+      const found = this.scratch(4);
+      this.call('frinfo_c', frcode, cent, frclss, clssid, found);
+      this.checkFailed();
+      if (this.readInt(found) === 0) return null;
+      return { center: this.readInt(cent), frameClass: this.readInt(frclss), classId: this.readInt(clssid) };
+    });
+  }
+
   /** NAIF frame id to frame name (frmnam); empty string when the id is unknown. */
   frmnam(code: number): string {
     return this.scope(() => {

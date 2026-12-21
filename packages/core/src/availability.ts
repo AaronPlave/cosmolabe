@@ -10,6 +10,11 @@ import type { DataProvenance } from './plugins/PluginData.js';
 export type UnavailableReason =
   /** Inside what the source can serve, not loaded yet (requested or queued). */
   | 'pending'
+  /**
+   * Inside what the source can serve, but fetching or furnishing the data
+   * failed. Not a gap in the source: a retry may succeed.
+   */
+  | 'load-failed'
   | 'before-coverage'
   | 'after-coverage'
   /** Inside a loaded window, with no samples close enough to interpolate. */
@@ -58,6 +63,12 @@ export interface KernelCoverage {
  */
 export interface KernelCandidate extends KernelCoverage {
   readonly relation: 'covers-epoch' | 'last-before' | 'next-after';
+  /**
+   * For a streamed source: whether the kernel is loaded now, on its way, not
+   * asked for, or failed to load. Absent for an eager pool, where every
+   * listed kernel is loaded.
+   */
+  readonly residency?: 'resident' | 'pending' | 'absent' | 'failed';
 }
 
 /** One state product a derived quantity was computed from, and its answer. */
@@ -140,7 +151,7 @@ export function intersectCoverage(
  * ones holding the last window end before it and the first window start after
  * it. A kernel can be both, across a gap inside one file.
  */
-export function kernelsAround(kernels: readonly KernelCoverage[], et: number): KernelCandidate[] {
+export function kernelsAround<K extends KernelCoverage>(kernels: readonly K[], et: number): (K & KernelCandidate)[] {
   const covering = kernels.filter(k => k.coverage.some(c => et >= c.start && et <= c.end));
   if (covering.length) return covering.map(k => ({ ...k, relation: 'covers-epoch' as const }));
   let lastEnd = -Infinity;
@@ -151,9 +162,9 @@ export function kernelsAround(kernels: readonly KernelCoverage[], et: number): K
       if (c.start > et && c.start < nextStart) nextStart = c.start;
     }
   }
-  const out: KernelCandidate[] = [];
-  for (const k of kernels) if (k.coverage.some(c => c.end === lastEnd)) out.push({ ...k, relation: 'last-before' });
-  for (const k of kernels) if (k.coverage.some(c => c.start === nextStart)) out.push({ ...k, relation: 'next-after' });
+  const out: (K & KernelCandidate)[] = [];
+  for (const k of kernels) if (k.coverage.some(c => c.end === lastEnd)) out.push({ ...k, relation: 'last-before' as const });
+  for (const k of kernels) if (k.coverage.some(c => c.start === nextStart)) out.push({ ...k, relation: 'next-after' as const });
   return out;
 }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { vs, closeBodyInfo, getRenderer, flyToBody, comparisonExposure, compareObservationExposure, etToUtcString } from '../lib/viewer-state.svelte';
-  import { stateNotices, provenanceNote } from '../lib/state-fault';
+  import { stateNotices, provenanceNotes } from '../lib/state-fault';
   import { getUniverse } from '../lib/loader';
   import { ReadoutTerrain, type InfoRow } from '@cosmolabe/three';
   import { CompositeTrajectory } from '@cosmolabe/core';
@@ -245,13 +245,9 @@
   // One compact line per missing state product (#43), details collapsed;
   // nothing while state is healthy.
   let notices = $derived(stateNotices(selectedStateAvailability, renderedAttitudeFault, (et) => etToUtcString(et)));
-  // A quiet line only for a healthy answer that carries a real distinction.
-  let provenance = $derived.by(() => {
-    const s = selectedStateAvailability;
-    if (!s) return [];
-    const rows: [string, string | null][] = [['Position', provenanceNote(s.position)], ['Pointing', provenanceNote(s.attitude)]];
-    return rows.filter((row): row is [string, string] => row[1] !== null);
-  });
+  // A quiet line only for a healthy answer that carries a real distinction,
+  // and never beside a fault shown for the same product.
+  let stateProvenance = $derived(provenanceNotes(selectedStateAvailability, renderedAttitudeFault));
 
   // SPE angle (Sun-Probe-Earth) — comm geometry, independent of target body
   let speAngle = $derived.by(() => {
@@ -385,28 +381,28 @@
     {#if terrainFrameStatus?.kind === 'unavailable'}
       <p class="text-xs text-text-muted mb-2">Terrain unavailable: {terrainFrameStatus.reason}</p>
     {/if}
-    {#if notices.length || provenance.length}
+    {#if notices.length || stateProvenance.length}
       <div data-state-status>
         {#each notices as n (n.channel)}
           <details class="state-notice" data-state-notice={n.channel} data-availability={n.reason}>
             <summary class="ui-data-row">
               <span class="ui-label">{n.label}</span>
-              <span class="ui-readout text-warning">{n.headline}{#if n.details.length}<span class="state-notice-chevron" aria-hidden="true">›</span>{/if}</span>
+              <span class="ui-body text-warning">{n.headline}{#if n.details.length}<span class="state-notice-chevron" aria-hidden="true">›</span>{/if}</span>
             </summary>
             {#if n.details.length}
               <dl class="state-notice-details">
                 {#each n.details as d (d.label)}
-                  <div class="ui-data-row" data-fault-detail={d.label}>
+                  <div class={d.stack ? 'state-notice-stacked' : 'ui-data-row'} data-fault-detail={d.label}>
                     <dt class="ui-label">{d.label}</dt>
-                    <dd class="ui-readout">{d.value}</dd>
+                    <dd class={d.mono ? 'ui-readout' : 'ui-helper text-text-secondary'}>{d.value}</dd>
                   </div>
                 {/each}
               </dl>
             {/if}
           </details>
         {/each}
-        {#each provenance as [label, note] (label)}
-          <div class="ui-data-row" data-state-provenance={label} data-availability="available"><span class="ui-label">{label}</span><span class="ui-readout">{note}</span></div>
+        {#each stateProvenance as { label, note } (label)}
+          <div class="ui-data-row" data-state-provenance={label} data-availability="available"><span class="ui-label">{label}</span><span class="ui-body">{note}</span></div>
         {/each}
       </div>
     {/if}
@@ -591,7 +587,13 @@
     border-left: 1px solid var(--color-border-strong);
   }
   .state-notice-details dt, .state-notice-details dd { margin: 0; }
-  .state-notice-details dd { overflow-wrap: anywhere; text-align: right; min-width: 0; }
+  .state-notice-details dd { overflow-wrap: anywhere; min-width: 0; }
+  .state-notice-details .ui-data-row dd { text-align: right; }
+  .state-notice-stacked {
+    display: flex;
+    flex-direction: column;
+    padding: 2px 0;
+  }
   .body-kind {
     width: fit-content;
     margin-bottom: var(--space-ui-3);
