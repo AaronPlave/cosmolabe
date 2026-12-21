@@ -74,7 +74,7 @@ import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './l
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
-import { guardStreamedAttitude, viewpointNeedsAttitude } from './streamed-attitude';
+import { guardStreamedAttitude, viewpointAttitudeFrames, viewpointReadiness } from './streamed-attitude';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
 import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
@@ -578,24 +578,18 @@ function attachStreaming(): void {
   // navigation has been requested meanwhile, which supersedes it.
   const tc = r.timeController;
   const apply = r.applyNamedViewpoint.bind(r);
-  let pending: { name: string; epoch: number; attitude: boolean; opts: Parameters<typeof apply>[1] } | null = null;
+  let pending: { name: string; epoch: number; frames: readonly string[] | null; opts: Parameters<typeof apply>[1] } | null = null;
   tc.onRequest((et) => {
     if (pending && et !== pending.epoch) pending = null;
   });
   // The clock arrives once positions are in; attitude can still be on its
-  // way (positions first), so the viewpoint waits for every kernel its epoch
-  // requires, or for a failure that settles it.
-  // Attitude for a viewpoint is the configured attitude frames' CKs (and
-  // asking for them plans them), not every articulation the manifest holds.
-  const viewpointReadiness = (epoch: number, attitude: boolean) => {
-    const positions = stream.residency.readiness(epoch, { positions: true }).status;
-    if (!attitude || positions !== 'ready') return positions;
-    const frames = stream.config.attitude?.frames ?? [];
-    return frames.length ? stream.attitudeReadiness(epoch, frames) : stream.residency.readiness(epoch).status;
-  };
+  // way (positions first), so the viewpoint waits for the attitude of the
+  // frames it actually resolves through (an instrument boresight's own chain,
+  // not just the bus), or for a failure that settles it. Asking for those
+  // frames plans their CKs.
   const tryApply = () => {
     if (!pending || tc.et !== pending.epoch || streaming !== stream) return;
-    const readiness = viewpointReadiness(pending.epoch, pending.attitude);
+    const readiness = viewpointReadiness(stream, pending.epoch, pending.frames);
     if (readiness === 'pending') return;
     if (readiness === 'failed') {
       pending = null;
@@ -610,16 +604,16 @@ function attachStreaming(): void {
   r.applyNamedViewpoint = (name, opts = {}) => {
     const view = r.cameraController.getViewpoint(name);
     pending = null;
-    const attitude = viewpointNeedsAttitude(stream.config.attitude, view?.definition);
-    const epoch = view?.epoch ?? (attitude ? tc.et : undefined);
-    if (epoch === undefined || !attitude && stream.isReady(epoch)) return apply(name, opts);
-    const readiness = viewpointReadiness(epoch, attitude);
+    const frames = viewpointAttitudeFrames(stream.config.attitude, view?.definition);
+    const epoch = view?.epoch ?? (frames ? tc.et : undefined);
+    if (epoch === undefined || !frames && stream.isReady(epoch)) return apply(name, opts);
+    const readiness = viewpointReadiness(stream, epoch, frames);
     if (readiness === 'ready') return apply(name, opts);
     if (readiness === 'failed') {
       tc.setTime(epoch);
       return false;
     }
-    pending = { name, epoch, attitude, opts };
+    pending = { name, epoch, frames, opts };
     tc.setTime(epoch);
     tryApply(); // already at the epoch, waiting only for attitude
     return true;

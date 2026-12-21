@@ -525,3 +525,92 @@ describe('prepared (gzipped) kernels', () => {
     expect(stream.residency.state('k.bsp')).toBe('failed');
   });
 });
+
+// ── A cold instrument-boresight viewpoint (#486 review) ──
+
+import { viewpointAttitudeFrames, viewpointReadiness } from './streamed-attitude';
+
+describe('a cold instrument-boresight viewpoint', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const fk = [
+    'KPL/FK', '\\begindata',
+    "FRAME_LRO_SC_BUS = -85000", 'FRAME_-85000_NAME = \'LRO_SC_BUS\'', 'FRAME_-85000_CLASS = 3', 'FRAME_-85000_CLASS_ID = -85000',
+    "FRAME_LRO_LROCNACL = -85600", 'FRAME_-85600_NAME = \'LRO_LROCNACL\'', 'FRAME_-85600_CLASS = 3', 'FRAME_-85600_CLASS_ID = -85600',
+    '\\begintext', '',
+  ].join('\n');
+
+  async function lro() {
+    const kernel = (order: number, name: string, kind: ManifestKernel['kind'], residency: ManifestKernel['residency'], extra: Partial<ManifestKernel> = {}): ManifestKernel =>
+      ({ order, name, url: name, kind, residency, bytes: 4, ...extra });
+    const coverage = parseKernelManifest({
+      schema: KERNEL_MANIFEST_SCHEMA, catalog: 'lro.json',
+      kernels: [
+        kernel(0, 'naif.tls', 'LSK', 'baseline'),
+        kernel(1, 'lro.tf', 'FK', 'baseline', { bytes: new TextEncoder().encode(fk).byteLength }),
+        kernel(2, 'lro.bsp', 'SPK', 'temporal', { coverage: [[0, 100 * DAY]] }),
+        kernel(3, 'bus.bc', 'CK', 'temporal', { coverage: [[0, 100 * DAY]], ck: [{ id: -85000, refs: [1] }] }),
+        kernel(4, 'nac.bc', 'CK', 'temporal', { coverage: [[0, 100 * DAY]], ck: [{ id: -85600, refs: [-85000] }] }),
+      ],
+    });
+    const net = controlledFetch();
+    const attitude = { frames: ['LRO_SC_BUS'], framePrefixes: ['LRO_'], bodies: ['LRO'] };
+    const stream = new KernelStreaming(fakeSpice([]), coverage, { manifestUrl: 'http://x/m.json', trajectoryWindows: [], attitude });
+    const ready = stream.prime(50 * DAY, () => {});
+    await settle();
+    net.release('naif.tls');
+    net.release('lro.tf', new Response(fk));
+    net.release('lro.bsp');
+    await ready;
+    const tc = new TimeController(50 * DAY);
+    stream.attach(scene(tc, { bakes: [], hidden: [] }));
+    return { net, stream, attitude };
+  }
+
+  it('resolves the boresight frames and waits for, and plans, their own CKs rather than only the bus', async () => {
+    const { net, stream, attitude } = await lro();
+    try {
+      const boresight = { name: 'LROC NAC: along the boresight', center: 'LRO', distance: 0.012,
+        from: { kind: 'axis', axis: '-Z', frame: 'LRO_LROCNACL' }, up: { kind: 'axis', axis: '-Y', frame: 'LRO_LROCNACL' } } as const;
+      const frames = viewpointAttitudeFrames(attitude, boresight);
+      expect(frames).toEqual(['LRO_LROCNACL']);
+      // Cold: nothing has asked for any attitude, so no CK is planned or loaded.
+      expect(net.requested.filter(n => n.endsWith('.bc'))).toEqual([]);
+      expect(viewpointReadiness(stream, 50 * DAY, frames)).toBe('pending');
+      await settle();
+      // Asking planned the camera's CK and the bus CK its segments are relative to.
+      expect(net.requested).toEqual(expect.arrayContaining(['nac.bc', 'bus.bc']));
+      net.release('bus.bc');
+      await settle();
+      // The bus alone does not make the boresight view ready.
+      expect(viewpointReadiness(stream, 50 * DAY, frames)).toBe('pending');
+      net.release('nac.bc');
+      await settle();
+      expect(viewpointReadiness(stream, 50 * DAY, frames)).toBe('ready');
+    } finally {
+      stream.dispose();
+    }
+  });
+
+  it('would report ready on the bus alone, with the camera CK never requested (the old check)', async () => {
+    const { net, stream, attitude } = await lro();
+    try {
+      expect(viewpointReadiness(stream, 50 * DAY, attitude.frames)).toBe('pending');
+      await settle();
+      net.release('bus.bc');
+      await settle();
+      expect(viewpointReadiness(stream, 50 * DAY, attitude.frames)).toBe('ready');
+      expect(net.requested).not.toContain('nac.bc');
+    } finally {
+      stream.dispose();
+    }
+  });
+
+  it('keeps body-fixed views on the configured frames and inertial views free of attitude', () => {
+    const attitude = { frames: ['LRO_SC_BUS'], framePrefixes: ['LRO_'], bodies: ['LRO'] };
+    expect(viewpointAttitudeFrames(attitude, { name: 'Track LRO', center: 'LRO', distance: 500 })).toEqual(['LRO_SC_BUS']);
+    expect(viewpointAttitudeFrames(attitude, { name: 'Inertial', center: 'LRO', frame: 'J2000', distance: 1 })).toBeNull();
+    expect(viewpointAttitudeFrames(attitude, { name: 'Moon', center: 'Moon', distance: 6000 })).toBeNull();
+    expect(viewpointAttitudeFrames({ frames: [], framePrefixes: [], bodies: ['LRO'] }, { name: 'Body-fixed', center: 'LRO', distance: 1 })).toEqual([]);
+  });
+});

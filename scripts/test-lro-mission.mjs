@@ -182,6 +182,32 @@ try {
     kernelPayloadBytes: interrupted.kernelPayloadBytes - beforeInterrupt.kernelPayloadBytes };
   console.log('Position-first seek, cancellation and gap', interruptedSeek);
 
+  // A fresh page, so no consumer has asked for the NAC's attitude yet: the
+  // boresight viewpoint must request its own frame chain (#486 review), with no
+  // attitudeReadiness call from the harness for the camera's frames.
+  stage = 'cold NAC boresight viewpoint';
+  await goto();
+  await sceneReady();
+  await page.evaluate(() => window.cosmo.setPlaying(false));
+  await seek(nac);
+  await position(nac);
+  const nacCks = await page.evaluate(et => {
+    const stream = window.kernelStreaming;
+    const ids = stream.structuresFor(['LRO_LROCNACL']);
+    return stream.manifest.kernels.filter(k => k.kind === 'CK' && k.residency === 'temporal'
+      && k.coverage?.some(([lo, hi]) => lo <= et && et <= hi) && (!ids || k.ck?.some(c => ids.has(c.id)))).map(k => k.name);
+  }, nac);
+  assert.ok(nacCks.length, 'The NAC frame chain needs CKs at the demonstration epoch');
+  const cameraBefore = await page.evaluate(() => window.renderer.camera.position.toArray());
+  await page.evaluate(() => window.cosmo.viewpoint('LROC NAC: along the boresight'));
+  await page.waitForFunction(names => names.every(name => window.kernelStreaming.residency.state(name) === 'resident'), nacCks, timeout);
+  await page.waitForFunction(before => {
+    window.renderer.renderFrame();
+    const now = window.renderer.camera.position.toArray();
+    return Math.hypot(...now.map((v, i) => v - before[i])) > 0;
+  }, cameraBefore, timeout);
+  await page.screenshot({ path: join(output, 'nac-boresight-cold.png') });
+
   stage = 'eager geometry and Diviner';
   const seeks = [];
   const diviner = [];
