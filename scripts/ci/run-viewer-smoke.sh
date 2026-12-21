@@ -50,6 +50,12 @@ case "$suite" in
     node scripts/test-loading-layout.mjs
     if [[ "$level" == pr ]]; then
       export CL_SMOKE=1 CL_FRAMES=1
+    elif [[ "${CL_GPU:-}" != hardware ]]; then
+      # Full resolution and interaction coverage, but software WebGL (SwiftShader)
+      # is not timed: CL_MAX_FRAME_MS gates CL_GPU=hardware only. Sampling the
+      # default 60 frames per view took ~28 of the nightly job's 35 minutes.
+      # Hardware runs keep the 60-frame benchmark default unless overridden.
+      export CL_FRAMES="${CL_FRAMES:-3}"
     fi
     CL_OUTPUT=/tmp/geographic-global-smoke node scripts/test-geographic-global.mjs
     CL_OUTPUT=/tmp/planetary-places node scripts/test-planetary-places.mjs
