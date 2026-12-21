@@ -1559,8 +1559,9 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
               candidateUse: candidate && !winner ? 'Best available candidate only. For a requested view you may show it with navigateToAnalysisResult, explicitly stating incomplete intervals/gaps and that no full-scope/global winner is established.' : null,
               // Bounded comparison inventory keeps all interval identities without returning 128 full reports.
               find: findMode, ...(findMode === 'local' ? { results: response?.results.slice(0,16).map(metadata.trajectoryExtremum) ?? [], resultsTotal: response?.results.length ?? 0 } : {}), ...spanSummary,
-              comparedCount: response?.results.length ?? 0,
-              compared: response?.results.slice(0,1).map(r => ({ id:r.id, object:r.object, activityId:r.activityId, window:r.window, value:r.value, coverage:r.coverage })) ?? [],
+              // Highest/lowest compares one candidate per interval; multi-event modes report searched scope and matches instead.
+              ...(findMode === 'best' ? { comparedCount: response?.results.length ?? 0,
+                compared: response?.results.slice(0,1).map(r => ({ id:r.id, object:r.object, activityId:r.activityId, window:r.window, value:r.value, coverage:r.coverage })) ?? [] } : {}),
               budgetLimitedIntervals,budgetExhausted:budgetLimitedIntervals>0,
               faultsTotal: response?.faults.length ?? 0,
               faults: response?.faults.slice(0,3).map(f => ({ code:f.code, object:f.object, activityId:f.activityId, window:f.window })) ?? [],
@@ -1568,7 +1569,7 @@ export function createAgentTools(host: ViewerControl, opts: AgentToolsOptions = 
             const fact: HeightAnalysisFact = { kind:'height-analysis', status:taskResult.status, message, requested:taskResult.scope.requested, completed:taskResult.scope.completed, metric:taskResult.query?.metric ?? args.metric as string,
               budgetLimitedIntervals,budgetExhausted:budgetLimitedIntervals>0,terrainSourceKnown:!!((winner??candidate)?.terrain?.id && (winner??candidate)?.terrain?.revision),
               numericalComplete:taskResult.numerical?.completeIntervals,temporalComplete:taskResult.coverage.completeIntervals,endpointReconciledIntervals:taskResult.coverage.endpointReconciledIntervals,unavailableSampleIntervals:taskResult.coverage.unavailableSampleIntervals,
-              evaluated:response?.results.length??0,gapIntervals:taskResult.coverage.incompleteIntervals,maximumGapSeconds:taskResult.coverage.maximumGapSeconds,primaryId:taskResult.winnerId??taskResult.candidateId,
+              evaluated:findMode === 'best' ? response?.results.length ?? 0 : taskResult.scope.evaluated ?? 0,gapIntervals:taskResult.coverage.incompleteIntervals,maximumGapSeconds:taskResult.coverage.maximumGapSeconds,primaryId:taskResult.winnerId??taskResult.candidateId,
               sourceKind:candidate ? /estimated|reconstruct/i.test(candidate.source.description??'') ? 'estimated-reconstruction' : candidate.source.classification : undefined,
               candidate:candidate?{value:candidate.value,utc:candidate.utc,object:candidate.object,activityId:candidate.activityId}:null,
               winner: winner ? { value:winner.value, utc:winner.utc, object:winner.object, activityId:winner.activityId } : null };

@@ -171,8 +171,12 @@ export interface TrajectoryHeightInterval {
   window: { start: number; end: number };
   source: TrajectoryAnalysisSource;
   terrain: { id: string; revision: string; sourceUncertaintyKm: number | null } | null;
-  /** `partial` when either boundary is a data gap or a budget stop. */
+  /** `partial` when either boundary is a data gap or a budget stop, or the
+   * budget forced coarser-than-requested sampling or stopped a refinement
+   * inside the span. */
   coverage: 'sampled-complete' | 'partial';
+  /** Why a span is partial; absent when it is sampled-complete. */
+  partialReasons?: ('data-gap' | 'budget' | 'undersampled')[];
   completeness?: TrajectoryExtremum['completeness'];
   method: {
     guarantee: 'sampled-and-locally-refined';
@@ -182,6 +186,16 @@ export interface TrajectoryHeightInterval {
     heightErrorBoundKm: null;
     limits: string;
   };
+}
+export interface TrajectorySearchSummary {
+  object: string;
+  activityId: string | null;
+  window: { start: number; end: number };
+  /** `partial` when this interval had unavailable samples, coverage gaps or hit the budget. */
+  coverage: 'sampled-complete' | 'partial';
+  completeness: NonNullable<TrajectoryExtremum['completeness']>;
+  /** Results, spans or touches this interval produced (0 is a valid answer). */
+  matches: number;
 }
 export interface TrajectoryAnalysisFault {
   code: 'invalid-query' | 'unavailable' | 'budget' | 'cancelled' | 'stale';
@@ -198,6 +212,9 @@ export interface TrajectoryExtremaResponse {
   results: TrajectoryExtremum[];
   /** Threshold spans and touches for `find: 'above' | 'below'`; absent otherwise. */
   intervals?: TrajectoryHeightInterval[];
+  /** One entry per searched object/interval, whatever it matched: the scope
+   * that was actually searched, independent of how many events it produced. */
+  searches?: TrajectorySearchSummary[];
   faults: TrajectoryAnalysisFault[];
 }
 export interface TrajectoryAnalysisProgress {

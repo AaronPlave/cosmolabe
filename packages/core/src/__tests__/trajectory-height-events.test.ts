@@ -189,6 +189,77 @@ describe('above/below height threshold spans', () => {
   });
 });
 
+describe('review: budget, plateaus, scope and batched states', () => {
+  it('marks a budget-coarsened whole-window span partial instead of complete', async () => {
+    // Height stays above 2 except one 1 s dip at 37 s that a 5-sample grid cannot see.
+    const dip = (t: number) => 3 - 2 * Math.exp(-(((t - 37) / .4) ** 2));
+    const r = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2, maxEvaluations: 5, scope: { kind: 'windows', windows: [{ start: 0, end: 100 }] } }), heights(dip));
+    expect(r.status).toBe('partial');
+    expect(r.faults).toEqual([expect.objectContaining({ code: 'budget' })]);
+    expect(r.intervals).toHaveLength(1);
+    expect(r.intervals![0]).toMatchObject({ start: 0, end: 100, startBoundary: { kind: 'window-edge' }, endBoundary: { kind: 'window-edge' },
+      coverage: 'partial', partialReasons: ['undersampled'], completeness: { numerical: 'budget-limited' } });
+    // With the budget it asks for, the same search finds the dip and splits the span.
+    const full = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2, scope: { kind: 'windows', windows: [{ start: 0, end: 100 }] } }), heights(dip));
+    expect(full.intervals!.map(s => s.coverage)).toEqual(['sampled-complete', 'sampled-complete']);
+  });
+  it('keeps independent verified spans complete when the budget runs out elsewhere', async () => {
+    // Two windows: the first is fully sampled; the second exhausts the budget.
+    const r = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2.5, maxEvaluations: 900, scope: { kind: 'windows', windows: [{ start: 0, end: 200 }, { start: 1000, end: 3000 }] } }), heights(wave));
+    expect(r.status).toBe('partial');
+    const first = r.intervals!.filter(s => s.window.start === 0 && s.startBoundary.kind === 'crossing' && s.endBoundary.kind === 'crossing');
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.every(s => s.coverage === 'sampled-complete' && s.completeness?.numerical === 'complete')).toBe(true);
+    expect(r.searches!.map(s => [s.window.start, s.coverage])).toEqual([[0, 'sampled-complete'], [1000, 'partial']]);
+  });
+  it('treats a threshold plateau as neither spans nor touches, and keeps isolated touches and crossings distinct', async () => {
+    const parked = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2 }), heights(() => 2));
+    expect(parked).toMatchObject({ status: 'complete', intervals: [] });
+    const below = await findTrajectoryExtrema(query({ find: 'below', extremum: 'minimum', thresholdKm: 2 }), heights(() => 2));
+    expect(below).toMatchObject({ status: 'complete', intervals: [] });
+    // A ramp that pauses exactly at the threshold, then keeps climbing: one crossing, no touches.
+    const pause = (t: number) => t < 100 ? 1 + t / 100 : t < 200 ? 2 : 2 + (t - 200) / 100;
+    const ramp = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2 }), heights(pause));
+    expect(ramp.intervals!.map(s => [s.kind, s.startBoundary.kind, s.endBoundary.kind])).toEqual([['interval', 'crossing', 'window-edge']]);
+    expect(ramp.intervals![0].start).toBeCloseTo(200, 3);
+    // Equality exactly at a window edge is not a touch.
+    const edge = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 3, scope: { kind: 'windows', windows: [{ start: 100, end: 150 }] } }), heights(wave));
+    expect(edge.intervals).toEqual([]);
+  });
+  it('reports the searched scope independently of how many events it produced', async () => {
+    const peaks = await findTrajectoryExtrema(query({ find: 'local', scope: { kind: 'windows', windows: [{ start: 0, end: 400 }, { start: 1000, end: 1010 }] } }), heights(t => t < 500 ? wave(t) : 2));
+    expect(peaks.results).toHaveLength(3);
+    expect(peaks.searches!.map(s => [s.window.start, s.coverage, s.matches])).toEqual([[0, 'sampled-complete', 3], [1000, 'sampled-complete', 0]]);
+    const none = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 9 }), heights(wave));
+    expect(none.searches).toEqual([expect.objectContaining({ coverage: 'sampled-complete', matches: 0 })]);
+  });
+  it('gives the same answers from batched asynchronous states as from synchronous ones', async () => {
+    const sync = heights(wave);
+    const batches: number[] = [];
+    const batched = heights(wave, {
+      position: async (_object, et) => sync.position('drone', et, 'Moon', 'MOON_ME_DE421'),
+      positions: async (_object, ets) => { batches.push(ets.length); return ets.map(et => sync.position('drone', et, 'Moon', 'MOON_ME_DE421') as readonly [number, number, number]); },
+    });
+    for (const patch of [{ find: 'above' as const, thresholdKm: 2.5 }, { find: 'local' as const }, {}]) {
+      const a = await findTrajectoryExtrema(query(patch), sync), b = await findTrajectoryExtrema(query(patch), batched);
+      expect(b.results.map(r => [r.et, r.value])).toEqual(a.results.map(r => [r.et, r.value]));
+      expect(b.intervals?.map(s => [s.start, s.end])).toEqual(a.intervals?.map(s => [s.start, s.end]));
+    }
+    expect(Math.max(...batches)).toBeGreaterThan(100);
+  });
+  it('stays linear and cancellable across many spans', async () => {
+    const fast = (t: number) => 2 + Math.cos(2 * Math.PI * t / 20);
+    const started = performance.now();
+    const r = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2.5, stepSeconds: 1, maxEvaluations: 200000, scope: { kind: 'windows', windows: [{ start: 0, end: 20000 }] } }), heights(fast));
+    expect(r.intervals!.length).toBe(1001);
+    expect(performance.now() - started).toBeLessThan(5000);
+    const controller = new AbortController();
+    let calls = 0;
+    const cancelled = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2.5, scope: { kind: 'windows', windows: [{ start: 0, end: 20000 }] } }), heights(t => { if (++calls === 30000) controller.abort(); return fast(t); }), { signal: controller.signal });
+    expect(cancelled).toMatchObject({ status: 'cancelled', intervals: [], searches: [] });
+  });
+});
+
 describe('height find validation and events', () => {
   it('keeps the semantics explicit', () => {
     expect(validateTrajectoryExtremaQuery(query({ find: 'above' }))).toMatchObject({ code: 'invalid-query' });

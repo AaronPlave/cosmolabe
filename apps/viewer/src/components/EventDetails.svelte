@@ -35,8 +35,8 @@
   const utc = (et: number) => etToUtcString(et).replace(' UTC', '');
 
   const boundaryLabel = (b: NonNullable<GeometryEvent['trajectoryInterval']>['startBoundary']) =>
-    b.kind === 'crossing' ? `crosses threshold within ${Number(b.bracketSeconds).toPrecision(2)} s outside this epoch`
-      : b.kind === 'window-edge' ? 'already past threshold at the search edge'
+    b.kind === 'crossing' ? `refined crossing (within ${Number(b.bracketSeconds).toPrecision(2)} s)`
+      : b.kind === 'window-edge' ? 'search edge — already past the threshold, not a crossing'
         : b.kind === 'data-gap' ? 'data gap — last verified epoch, not a crossing'
           : b.kind === 'budget' ? 'numerical limit — last verified epoch, not a crossing' : 'reaches the threshold exactly';
 
@@ -86,15 +86,14 @@
   {/if}
   {#if event.trajectoryInterval}
     {@const span = event.trajectoryInterval}
-    <!-- Threshold facts lead; methodology stays behind the disclosure. -->
+    <!-- The row already shows time, duration, extreme and partial status;
+         here only how each end was established, then methodology. -->
     <dl class="measurement-rows">
-      <dt>Condition</dt><dd>{span.kind === 'touch' ? 'reaches' : span.condition} {span.thresholdKm} km · {event.metrics?.find(m => m.key === span.metric)?.label ?? span.metric} · {span.body}</dd>
+      <dt>Condition</dt><dd>{span.kind === 'touch' ? 'reaches' : span.condition} {span.thresholdKm} km · {span.metric === 'heightAbovePhysicalTerrain' ? 'physical terrain clearance' : span.metric === 'heightAboveReferenceEllipsoid' ? 'height above the reference ellipsoid' : 'radial height above the reference sphere'} · {span.body}</dd>
       {#if span.kind === 'interval'}
-        <dt>Start</dt><dd>{utc(span.start)} · {boundaryLabel(span.startBoundary)}</dd>
-        <dt>End</dt><dd>{utc(span.end)} · {boundaryLabel(span.endBoundary)}</dd>
-        {#if span.extreme}<dt>{span.condition === 'above' ? 'Peak' : 'Lowest'}</dt><dd>{span.extreme.value.toFixed(5)} km at {utc(span.extreme.et)}</dd>{/if}
+        <dt>Start</dt><dd>{boundaryLabel(span.startBoundary)}</dd>
+        <dt>End</dt><dd>{boundaryLabel(span.endBoundary)}</dd>
       {/if}
-      <dt>Coverage</dt><dd class:incomplete={span.coverage === 'partial'}>{span.coverage === 'partial' ? 'Partial — split at missing data or a numerical limit, never bridged' : 'Both ends verified by sampled and refined crossings'}</dd>
     </dl>
     <details class="calculation-details ui-helper">
       <summary onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>Calculation &amp; sources</summary>
@@ -133,7 +132,7 @@
       3D geometry follows the event under the playhead.
     </div>
   {/if}
-  {#if !event.trajectoryAnalysis}
+  {#if !event.trajectoryAnalysis && !event.trajectoryInterval}
   {#each Object.entries(event.bodies) as [role, body]}
     <div class="ui-data-row">
       <span class="ui-label">{roleLabel(role)}</span>
@@ -181,10 +180,12 @@
       </span>
     </div>
     {/if}
+    {#if !event.trajectoryInterval}
     <div class="ui-data-row">
       <span class="ui-label">Duration</span>
       <span class="ui-readout">{formatSeconds(eventDuration(event))}</span>
     </div>
+    {/if}
   {:else if showStart}
     <div class="ui-data-row">
       <span class="ui-label">Time</span>

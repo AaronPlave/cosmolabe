@@ -1,0 +1,98 @@
+/**
+ * Trajectory height analysis for a streamed catalog (#338): vehicle states and
+ * body-fixed frame orientations read in the analysis worker from the kernel
+ * manifest's own working sets, chunk by chunk, never from the playback pool.
+ * The same solver (`findTrajectoryExtrema`) consumes them, so a height search
+ * gives the same answer wherever the playhead is and whatever playback has
+ * resident.
+ *
+ * This follows the surface-site pattern (#471): each batch of epochs is split
+ * by working-set chunk (the plan Event Finder's GF searches use), each part is
+ * read with that chunk's kernels, padded as for searches. An epoch the
+ * furnished kernels cannot serve comes back NaN and becomes a gap, so a
+ * genuine coverage gap stays a gap and is never bridged.
+ */
+import type { GeometrySearch } from '@cosmolabe/three';
+import type { KernelWindow } from './geometry-kernels';
+import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+
+type Vec3 = readonly [number, number, number];
+
+export interface StreamedTrajectoryStates {
+  /** Body-fixed positions of `object` relative to `body` in `frame`, km; null where unavailable. */
+  positions(object: string, ets: readonly number[], body: string, frame: string): Promise<(Vec3 | null)[]>;
+  /** Worker working-set chunks the search window spans. */
+  readonly chunks: number;
+  cancel(): void;
+  readonly cancelled: boolean;
+}
+
+export function streamedTrajectoryStates(
+  plan: StreamedAnalysisPlan,
+  search: (scope: StreamedScope) => GeometrySearch,
+  window: KernelWindow,
+  spiceName: (name: string) => string | null,
+): StreamedTrajectoryStates {
+  const chunks = plan.chunks(window);
+  let cancelled = false;
+  let active: GeometrySearch | null = null;
+  const chunkOf = (et: number) => {
+    const i = chunks.findIndex((c, k) => et >= c.start && (et < c.end || (k === chunks.length - 1 && et <= c.end)));
+    return i >= 0 ? i : et < window.start ? 0 : chunks.length - 1;
+  };
+
+  // One worker request at a time, in call order.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = queue.then(fn);
+    queue = next.catch(() => {});
+    return next;
+  };
+
+  /** Each epoch read with its own chunk's working set, in the order given. */
+  const byChunk = (ets: readonly number[], read: (s: GeometrySearch, part: number[]) => Promise<(Vec3 | null)[]>) => serial(async () => {
+    const out: (Vec3 | null)[] = ets.map(() => null);
+    const groups = new Map<number, number[]>();
+    ets.forEach((et, i) => { const c = chunkOf(et); groups.set(c, [...groups.get(c) ?? [], i]); });
+    for (const [c, indices] of [...groups].sort((a, b) => a[0] - b[0])) {
+      if (cancelled) throw new Error('Geometry search cancelled');
+      const chunk = chunks[c];
+      const s = search(plan.scope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }));
+      active = s;
+      try {
+        const values = await read(s, indices.map(i => ets[i]));
+        if (cancelled) throw new Error('Geometry search cancelled');
+        indices.forEach((i, k) => { out[i] = values[k]; });
+      } finally {
+        active = null;
+        s.finish();
+      }
+    }
+    return out;
+  });
+
+  const name = (body: string) => {
+    const n = spiceName(body);
+    if (!n) throw new Error(`${body} is not a SPICE body in this catalog, so the mission kernels cannot place it.`);
+    return n;
+  };
+
+  return {
+    chunks: chunks.length,
+    get cancelled() { return cancelled; },
+    cancel() { cancelled = true; active?.cancel(); },
+    positions(object, ets, body, frame) {
+      const target = name(object), center = name(body);
+      return byChunk(ets, async (s, part) => {
+        // Geometric J2000 relative states, then the body-fixed rotation at the
+        // same epochs from the same working set: one frame chain, no mixing.
+        const [states, rotations] = [await s.states(target, center, part), await s.rotations('J2000', frame, part)];
+        return part.map((_, i) => {
+          const p = states.subarray(i * 6, i * 6 + 3), m = rotations.subarray(i * 9, i * 9 + 9);
+          if (![...p, ...m].every(Number.isFinite)) return null;
+          return [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]] as const;
+        });
+      });
+    },
+  };
+}

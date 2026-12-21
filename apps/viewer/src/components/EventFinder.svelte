@@ -55,7 +55,24 @@
     { value: 'radialHeightAboveReferenceSphere', label: 'height above reference sphere' },
     { value: 'heightAboveReferenceEllipsoid', label: 'height above reference ellipsoid' },
   ];
-  function heightReference(result: NonNullable<GeometryEvent['trajectoryAnalysis']>): string {
+  const heightMetricLabels: Record<string, string> = {
+    heightAbovePhysicalTerrain: 'Terrain clearance (AGL)',
+    radialHeightAboveReferenceSphere: 'Above reference sphere',
+    heightAboveReferenceEllipsoid: 'Above reference ellipsoid',
+  };
+  const findButtonLabels: Record<string, string> = {
+    maximum: 'Find highest', minimum: 'Find lowest', 'local-maximum': 'Find peaks', 'local-minimum': 'Find valleys', above: 'Find spans above', below: 'Find spans below',
+  };
+  /** "Peak clearance", "Lowest height": what a span's own extreme measures. */
+  function spanExtremeLabel(span: NonNullable<GeometryEvent['trajectoryInterval']>): string {
+    return `${span.condition === 'above' ? 'Peak' : 'Lowest'} ${span.metric === 'heightAbovePhysicalTerrain' ? 'clearance' : 'height'}`;
+  }
+  function spanPartial(span: NonNullable<GeometryEvent['trajectoryInterval']>): string {
+    const at = (b: typeof span.startBoundary, edge: string) => b.kind === 'data-gap' ? `${edge} at a data gap` : b.kind === 'budget' ? `${edge} at the work limit` : null;
+    const reasons = [at(span.startBoundary, 'starts'), at(span.endBoundary, 'ends'), span.partialReasons?.includes('undersampled') ? 'sampled more coarsely than requested' : null].filter(Boolean);
+    return `Partial — ${reasons.join(', ') || 'incomplete coverage'}`;
+  }
+  function heightReference(result: { metric: string; body: string }): string {
     return result.metric === 'heightAbovePhysicalTerrain'
       ? result.body === 'Moon' ? 'above lunar terrain' : `above terrain on ${result.body}`
       : result.metric === 'radialHeightAboveReferenceSphere' ? `above ${result.body} reference sphere` : `above ${result.body} reference ellipsoid`;
@@ -67,6 +84,10 @@
   let spanResults = $derived(ef.events.some(event => !!event.trajectoryInterval));
   let kind = $derived(currentKind());
   let form = $derived(ef.form);
+  let heightFind = $derived(String(form?.params.extremum ?? 'maximum'));
+  let findOptions = $derived.by(() => { const spec = kind.params?.find(p => p.key === 'extremum'); return spec?.kind === 'choice' ? spec.options : []; });
+  let multiEvent = $derived(!['maximum', 'minimum'].includes(heightFind));
+  let heightSearchFaults = $derived(ef.faults.filter(f => f.code !== 'invalid-params'));
   /** Display order is a view concern: the search's own order is chronological. */
   let shownEvents = $derived(sortEvents(ef.events, ef.sort));
   let mixedTemporality = $derived(
@@ -269,15 +290,28 @@
 
   {#if form}
     {#if kind.engine === 'trajectory-analysis'}
+      <!-- What to find, then its threshold, then what height means: three
+           separate questions rather than one combined list. -->
       <div class="flex items-center gap-2 mb-1.5">
-        <label for="event-height-question" class="ui-label w-20 shrink-0">Find</label>
-        <select id="event-height-question" class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1"
-          value={`${form.params.metric}:${form.params.extremum}`}
-          onchange={(e) => { const [metric, extremum] = e.currentTarget.value.split(':'); setParam('metric', metric); setParam('extremum', extremum); }}>
+        <label for="event-height-find" class="ui-label w-20 shrink-0">Find</label>
+        <select id="event-height-find" class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1"
+          value={heightFind}
+          onchange={(e) => setParam('extremum', e.currentTarget.value)}>
+          {#each findOptions as option}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </div>
+      {#each (kind.params ?? []).filter(p => (p.key === 'thresholdKm' || p.key === 'candidateThresholdKm') && visibleParam(p)) as param}
+        {@render parameter(param)}
+      {/each}
+      <div class="flex items-center gap-2 mb-1.5">
+        <label for="event-height-metric" class="ui-label w-20 shrink-0">Height</label>
+        <select id="event-height-metric" class="ui-control min-w-0 flex-1 bg-surface-3 text-text-primary border border-border rounded px-1.5 py-1"
+          value={form.params.metric}
+          onchange={(e) => setParam('metric', e.currentTarget.value)}>
           {#each heightMetrics as metric}
-            {#each ['maximum', 'minimum'] as direction}
-              <option value={`${metric.value}:${direction}`} disabled={!!metricAvailability[metric.value]} title={metricAvailability[metric.value] ?? ''}>{direction === 'maximum' ? 'Highest' : 'Lowest'} {metric.label}{metricAvailability[metric.value] ? ' (unavailable)' : ''}</option>
-            {/each}
+            <option value={metric.value} disabled={!!metricAvailability[metric.value]} title={metricAvailability[metric.value] ?? ''}>{heightMetricLabels[metric.value]}{metricAvailability[metric.value] ? ' (unavailable)' : ''}</option>
           {/each}
         </select>
       </div>
@@ -460,7 +494,7 @@
       <p class="ui-helper mb-2" role="status">No explicit mission activities match. Choose another kind, vehicle or time window. Activities are not inferred from trajectory arcs.</p>
     {/if}
 
-          {#each (kind.params ?? []).filter(p => !['metric', 'extremum'].includes(p.key) && visibleParam(p)) as param}
+          {#each (kind.params ?? []).filter(p => !['metric', 'extremum', 'thresholdKm', 'candidateThresholdKm'].includes(p.key) && visibleParam(p)) as param}
             {@render parameter(param)}
           {/each}
     <div class="flex items-center gap-2 mb-2">
@@ -520,7 +554,7 @@
                progress, but do not measure each call's relative cost. -->
           <Loader2 size={12} class="animate-spin" /> Searching…
         {:else}
-          <Search size={12} /> {kind.engine === 'trajectory-analysis' ? form.params.extremum === 'maximum' ? 'Find maximum' : 'Find minimum' : 'Find events'}
+          <Search size={12} /> {kind.engine === 'trajectory-analysis' ? findButtonLabels[heightFind] ?? 'Find' : 'Find events'}
         {/if}
       </button>
       {#if ef.running}
@@ -670,7 +704,12 @@
     </div>
   {:else if ef.searched && ef.events.length === 0}
     <div class="ui-label mt-2 pt-2 border-t border-border">
+      {#if kind.engine === 'trajectory-analysis' && multiEvent}
+        <p>{heightFind === 'above' || heightFind === 'below' ? `Never ${heightFind} ${form?.params.thresholdKm} km` : `No local ${heightFind === 'local-minimum' ? 'valleys' : 'peaks'}`} in the searched time.</p>
+        {#if heightSearchFaults.length}<p class="height-caution mt-1" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps or reached the work limit, so events there could be missing.</p>{/if}
+      {:else}
       <p>No matching events in this window.</p>
+      {/if}
       {#if ef.hint}
         <!-- The kind turning "nothing matched" into an actual measurement. -->
         <p class="mt-1 text-text-secondary">{ef.hint}</p>
@@ -682,7 +721,10 @@
       {#if kind.engine !== 'trajectory-analysis' && ef.hint}<p class="ui-helper mb-2" role="status">{ef.hint}</p>{/if}
       <div class="flex items-center justify-between gap-2 mb-1">
         <span class="ui-section-label">
-          {kind.engine === 'trajectory-analysis' ? ef.events.length === 1 ? 'Result' : `${ef.events.length} candidates` : `${ef.events.length} event${ef.events.length === 1 ? '' : 's'}`}
+          {kind.engine !== 'trajectory-analysis' ? `${ef.events.length} event${ef.events.length === 1 ? '' : 's'}`
+            : spanResults ? [ef.events.filter(e => e.trajectoryInterval?.kind === 'interval').length, ef.events.filter(e => e.trajectoryInterval?.kind === 'touch').length].map((n, i) => n || !i ? `${n} ${i ? 'touch' : 'span'}${n === 1 ? '' : i ? 'es' : 's'}` : '').filter(Boolean).join(' · ')
+              : ef.events.some(e => e.trajectoryAnalysis?.candidate === 'local') ? `${ef.events.length} local ${ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'valley' : 'peak'}${ef.events.length === 1 ? '' : 's'}`
+                : ef.events.length === 1 ? 'Result' : `${ef.events.length} candidates`}
         </span>
         {#if metricSortLabel && ef.events.length > 1}
           <!-- One labelled control: what the list is ordered by. -->
@@ -710,7 +752,8 @@
         {#each shownEvents as event}
           {@const headline = headlineMetric(event)}
           {@const atPlayhead = eventContainsTime(event, vs.et)}
-          <div class="result-wrap" class:measurement-card={!!event.trajectoryAnalysis} class:analysis-row={!!event.trajectoryAnalysis} class:selected={!!event.trajectoryAnalysis && isSelectedEvent(event)}>
+          {@const measured = event.trajectoryAnalysis ?? event.trajectoryInterval}
+          <div class="result-wrap" class:measurement-card={!!measured} class:analysis-row={!!measured} class:selected={!!measured && isSelectedEvent(event)}>
           <button
             class="analysis-row event-result text-left rounded px-2 py-2 border cursor-pointer"
             class:selected={isSelectedEvent(event)}
@@ -729,7 +772,20 @@
               <p class="height-context">{result.object}{result.activityName ? ` · ${result.activityName}` : ''} · {eventTime(event)} UTC</p>
               <span class="height-go">Go to result →</span>
             {/if}
-            {#if !event.trajectoryAnalysis}
+            {#if event.trajectoryInterval}
+              {@const span = event.trajectoryInterval}
+              <!-- Who and when lead; then the span's own extreme and duration. -->
+              <p class="height-identity">{span.object}{span.activityName ? ` · ${span.activityName}` : ''}</p>
+              {#if span.kind === 'touch'}
+                <div class="height-answer"><strong>Reaches {span.thresholdKm} km</strong> {heightReference(span)}</div>
+                <p class="height-context">{eventTime(event)} UTC · exact touch, not a span</p>
+              {:else}
+                <p class="height-context">{compactRange(span.start, span.end)} UTC</p>
+                <div class="height-answer"><strong>{headline ? formatMetric(headline) : '—'}</strong> {spanExtremeLabel(span).toLowerCase()} · {formatSeconds(span.durationSeconds)}</div>
+                {#if span.coverage === 'partial'}<p class="height-partial">{spanPartial(span)}</p>{/if}
+              {/if}
+            {/if}
+            {#if !measured}
             <div class="flex justify-between gap-2 items-baseline">
               <span class="ui-readout event-time">{eventTime(event)}</span>
               <!-- A bare "2.5 d" beside a date reads as an offset from it.
@@ -747,21 +803,21 @@
                 {/if}
               </span>
             </div>
-            {#if headline && !event.trajectoryAnalysis}
+            {#if headline && !measured}
               <div class="event-summary">
                 <span>{headline.label}</span>
                 <span class="ui-readout event-value">{formatMetric(headline)}</span>
               </div>
-            {:else if !event.trajectoryAnalysis}
+            {:else if !measured}
               <div class="event-summary">{eventSummary(event)}</div>
             {/if}
             {/if}
-            {#if isSelectedEvent(event) && !event.trajectoryAnalysis}
+            {#if isSelectedEvent(event) && !measured}
               <div class="mt-1"><EventDetails {event} legend /></div>
             {/if}
           </button>
-          {#if event.trajectoryAnalysis}
-            <details class="measurement-details ui-helper px-2 pb-2"><summary class="cursor-pointer">Measurement details</summary><EventDetails {event} /></details>
+          {#if measured}
+            <details class="measurement-details ui-helper px-2 pb-2"><summary class="cursor-pointer">{event.trajectoryInterval ? 'How this was found' : 'Measurement details'}</summary><EventDetails {event} /></details>
           {/if}
           {#if isSelectedEvent(event)}
             <!-- Deselect without re-seeking; clicking the row itself still
@@ -774,12 +830,14 @@
         {/each}
       </div>
       {#if kind.engine === 'trajectory-analysis'}
-        {#if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Some spans end at missing data or a numerical limit. They are partial: the condition was last verified there, and no span is bridged across a gap.</p>
+        {#if multiEvent && heightSearchFaults.length}<p class="height-caution ui-helper mt-2" role="status">{heightSearchFaults.length} searched interval{heightSearchFaults.length === 1 ? '' : 's'} had data gaps or reached the work limit, so more events could be missing there.</p>{/if}
+        {#if incomplete && spanResults}<p class="height-caution ui-helper mt-2" role="status">Partial spans were last verified where they stop; no span is bridged across a gap.</p>
+        {:else if incomplete && multiEvent}<p class="height-caution ui-helper mt-2" role="status">Some peaks or valleys come from intervals with gaps or limits; they are sampled candidates there.</p>
         {:else if incomplete}<p class="height-caution ui-helper mt-2" role="status">Numerically or temporally limited search — {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'lowest' : 'highest'} measured candidate, not a confirmed {ef.events[0]?.trajectoryAnalysis?.extremum === 'minimum' ? 'minimum' : 'maximum'}.</p>{/if}
         <details class="ui-helper mt-1 event-coverage-details">
           <summary class="cursor-pointer">Coverage details</summary>
           {#if spanResults}
-          <p class="mt-1">{ef.events.filter(e => e.trajectoryInterval?.kind === 'interval').length} spans and {ef.events.filter(e => e.trajectoryInterval?.kind === 'touch').length} exact touches; {ef.events.filter(e => e.trajectoryInterval?.coverage === 'partial').length} partial. Endpoints are the last verified epochs; crossings are bisected to the refinement tolerance. Source accuracy and global height error remain uncertified.</p>
+          <p class="mt-1">{ef.events.filter(e => e.trajectoryInterval?.kind === 'interval').length} spans and {ef.events.filter(e => e.trajectoryInterval?.kind === 'touch').length} exact touches; {ef.events.filter(e => e.trajectoryInterval?.coverage === 'partial').length} partial. Endpoints are the last verified epochs: crossings are bisected to the refinement tolerance, and a span that reaches the search edge is cut there, not refined. Source accuracy and global height error remain uncertified.</p>
           {:else}
           <p class="mt-1">{ef.events.length} intervals produced candidates; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.temporal==='complete').length} have complete temporal coverage at source epoch encoding precision; {ef.events.filter(e=>e.trajectoryAnalysis?.completeness?.numerical==='budget-limited').length} reached local numerical limits. Source accuracy and global height error remain uncertified.</p>
           {/if}
@@ -800,6 +858,8 @@
   .height-answer strong { font-size: 1.25em; font-weight: 650; }
   .height-context { color: var(--color-text-secondary); font-size: var(--text-label); margin-top: 3px; line-height: 1.5; }
   .height-go { display: inline-block; color: var(--color-primary-accent); font-size: var(--text-label); margin-top: 4px; }
+  .height-identity { color: var(--color-text-primary); font-size: var(--text-label); font-weight: 600; margin-bottom: 2px; }
+  .height-partial { color: var(--color-warning); font-size: var(--text-label); margin-top: 3px; }
   .height-caution { color: var(--color-text-secondary); border-left: 2px solid var(--color-warning); padding-left: 7px; }
   .event-search-management { color: var(--color-text-secondary); }
   /* Inline text controls. */

@@ -1,7 +1,9 @@
 /** Shared semantic operation for UI, typed scripts, embedding and Ask. */
-import { InterpolatedStatesTrajectory, CompositeTrajectory, TLETrajectory, WaypointTrajectory, findTrajectoryExtrema as compute, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, trajectoryIntervalEvent, bodyFixedToGeodetic, HEIGHT_FIND_MODES, heightFindMode, type HeightFindMode, type TrajectoryExtremaQuery, type TrajectoryAnalysisOptions, type TrajectoryExtremaResponse } from '@cosmolabe/core';
+import { InterpolatedStatesTrajectory, CompositeTrajectory, TLETrajectory, WaypointTrajectory, type TrajectoryAnalysisProvider, findTrajectoryExtrema as compute, validateTrajectoryExtremaQuery, universeTrajectoryAnalysisProvider, trajectoryExtremumEvent, trajectoryIntervalEvent, bodyFixedToGeodetic, HEIGHT_FIND_MODES, heightFindMode, type HeightFindMode, type TrajectoryExtremaQuery, type TrajectoryAnalysisOptions, type TrajectoryExtremaResponse } from '@cosmolabe/core';
 import { analysis, createConfiguredEventQuery, setEventResults } from './analysis.svelte';
-import { selectEvent, syncEventResultsInScene, removeConfiguredQuery } from './event-finder.svelte';
+import { selectEvent, syncEventResultsInScene, removeConfiguredQuery, streamedSpiceName } from './event-finder.svelte';
+import { getStreamedAnalysis } from './loader';
+import { streamedTrajectoryStates } from './streamed-trajectory-analysis';
 import { analysisResultGuards } from './trajectory-analysis-identity';
 import { getRenderer, getSceneUniverse, sceneId, vs, asHostTimeChange, onViewerEvent } from './viewer-state.svelte';
 import type { ScriptExtremaOptions, ScriptExtremaRequest, ScriptExtremaResult } from '@cosmolabe/control';
@@ -41,22 +43,31 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
   const response = await runAnalysis(result.query, options);
   result.response = response;
   result.status = response.status;
+  if ((request.find ?? 'best') !== 'best') {
+    // Every local extremum or span is an answer; there is no single winner.
+    // Scope counts describe the searched intervals, never the events they produced.
+    const searched = response.searches ?? [], spans = response.intervals ?? [];
+    const matches = request.find === 'local' ? response.results.length : spans.length;
+    result.scope.evaluated = searched.length;
+    result.scope.completed = searched.filter(s => s.coverage === 'sampled-complete').length;
+    result.scope.matches = matches;
+    result.coverage.completeIntervals = searched.filter(s => s.completeness.temporal === 'complete').length;
+    result.coverage.unavailableSampleIntervals = searched.filter(s => s.completeness.unavailableSamples > 0).length;
+    result.numerical = { completeIntervals: searched.filter(s => s.completeness.numerical === 'complete').length, budgetLimitedIntervals: searched.filter(s => s.completeness.numerical === 'budget-limited').length };
+    result.status = response.status;
+    result.reason = response.faults.some(f => f.code === 'budget') ? 'work-budget' : response.faults.length ? 'data-unavailable' : null;
+    const found = request.find === 'local' ? `${matches} local ${request.extremum === 'maximum' ? 'peak' : 'valley'}${matches === 1 ? '' : 's'}`
+      : `${spans.filter(s => s.kind === 'interval').length} spans ${request.find} ${request.thresholdKm} km (${spans.filter(s => s.coverage === 'partial').length} partial) and ${spans.filter(s => s.kind === 'touch').length} exact touches`;
+    result.message = `${found} in ${result.scope.evaluated}/${result.scope.requested} searched intervals; ${result.scope.completed} searched completely.`
+      + (result.scope.completed < result.scope.requested ? ` ${result.scope.requested - result.scope.completed} intervals had data gaps or numerical limits; their results are partial, never bridged across gaps, and more events could be unsearched there.` : '')
+      + ' Sampled and locally refined, not certified; global height error unknown.';
+    return result;
+  }
   result.scope.evaluated=response.results.length;
   result.scope.completed = response.results.filter(r => r.coverage === 'sampled-complete').length;
   result.coverage.completeIntervals=response.results.filter(r=>r.completeness?.temporal==='complete').length;
   result.coverage.unavailableSampleIntervals=response.results.filter(r=>(r.completeness?.unavailableSamples??0)>0).length;
   result.numerical={completeIntervals:response.results.filter(r=>r.completeness?.numerical==='complete').length,budgetLimitedIntervals:response.faults.filter(f=>f.code==='budget').length};
-  if ((request.find ?? 'best') !== 'best') {
-    // Every local extremum or span is an answer; there is no single winner.
-    const spans = response.intervals ?? [];
-    result.scope.completed = (request.find === 'local' ? response.results : spans).filter(r => r.coverage === 'sampled-complete').length;
-    result.status = response.status;
-    result.reason = response.faults.some(f => f.code === 'budget') ? 'work-budget' : response.faults.length ? 'data-unavailable' : null;
-    result.message = `${request.find === 'local' ? `${response.results.length} local ${request.extremum === 'maximum' ? 'peaks' : 'valleys'}` : `${spans.filter(s => s.kind === 'interval').length} spans ${request.find} ${request.thresholdKm} km and ${spans.filter(s => s.kind === 'touch').length} exact touches`} across ${result.scope.requested} requested intervals.`
-      + (response.faults.length ? ` ${response.faults.length} intervals reached data gaps or numerical limits; affected results are partial and never bridged across gaps.` : '')
-      + ' Sampled and locally refined, not certified; global height error unknown.';
-    return result;
-  }
   if (response.results.length) result.candidateId = response.results.reduce((a,b)=>(request.extremum==='maximum'?b.value>a.value:b.value<a.value)?b:a).id;
   const complete = response.status === 'complete' && !response.faults.length && response.results.length === result.scope.requested && result.scope.completed === result.scope.requested;
   if (complete) result.winnerId = response.results.reduce((a, b) => (request.extremum === 'maximum' ? b.value > a.value : b.value < a.value) ? b : a).id;
@@ -121,12 +132,30 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
   const terrainBody = renderer.getBodyMesh(query.body);
   const terrainRevision = terrainBody?.terrainSourceRevision;
   const terrainId = terrainBody?.terrainSourceId;
-  const current = () => sceneId() === scene && getSceneUniverse() === universe && universe.getAllBodies().length === bodies.length && universe.activities.list() === activities && vs.kernelCount === kernels && vs.kernelRevision === kernelRevision
+  // A streamed catalog reads SPICE states from the manifest's own working sets,
+  // so results do not depend on what playback happens to have resident.
+  const streamed = getStreamedAnalysis();
+  const current = () => sceneId() === scene && getSceneUniverse() === universe && universe.getAllBodies().length === bodies.length && universe.activities.list() === activities && (!!streamed || (vs.kernelCount === kernels && vs.kernelRevision === kernelRevision))
     && sameFrames()
     && bodies.every(b => universe.getBody(b.body.name) === b.body && b.body.trajectory === b.trajectory && b.body.rotation === b.rotation)
     && (query.metric !== 'heightAbovePhysicalTerrain' || (getRenderer()?.getBodyMesh(query.body) === terrainBody && terrainBody?.terrainSourceRevision === terrainRevision && terrainBody?.terrainSourceId === terrainId));
-  const provider = universeTrajectoryAnalysisProvider(universe, () => current() ? token : null);
+  const resident = universeTrajectoryAnalysisProvider(universe, () => current() ? token : null);
+  const provider: TrajectoryAnalysisProvider = resident;
   provider.yield = () => new Promise(resolve => setTimeout(resolve, 0));
+  const spiceName = (name: string) => streamedSpiceName(universe.getBody(name));
+  const span = eventConfiguration(query, activities).window ?? { start: NaN, end: NaN };
+  const viaWorker = streamed && spiceName(query.body) && Number.isFinite(span.start) && Number.isFinite(span.end) ? new Set(query.objects.filter(object => spiceName(object))) : new Set<string>();
+  if (streamed && viaWorker.size) {
+    // Same solver, same query; only where SPICE states come from changes.
+    const states = streamedTrajectoryStates(streamed.plan, scope => streamed.search.search({ scope }), span, spiceName);
+    token.signal.addEventListener('abort', () => states.cancel());
+    const position = resident.position, coverage = resident.coverage;
+    provider.positions = (object, ets, body, frame) => viaWorker.has(object) ? states.positions(object, ets, body, frame) : Promise.resolve(ets.map(et => position(object, et, body, frame)));
+    provider.position = (object, et, body, frame) => viaWorker.has(object) ? states.positions(object, [et], body, frame).then(r => r[0]) : position(object, et, body, frame);
+    // The resident SPICE instance's coverage is only the playback pool's; the
+    // worker's NaN states are the gaps, so declared coverage is unknown here.
+    provider.coverage = object => viaWorker.has(object) ? undefined : coverage?.(object);
+  }
   provider.terrain = async (p, q, opts) => {
     const datum = terrainBody?.terrainDatum;
     if (opts.signal?.aborted || !terrainBody || !datum || terrainBody.terrainFrameAvailability?.kind !== 'available'
@@ -156,14 +185,15 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
         && (!scope.activityKind || a.kind===scope.activityKind) && (!scope.window || a.start<=scope.window.end && a.end>=scope.window.start)));
       if (!jobs.length || jobs.length>128)
         return {status:'unavailable',results:[],faults:[{code:'unavailable',message:'No matching catalog intervals, or more than 128 intervals requested. Narrow the scope.'}]};
-      response={status:'complete',results:[],...(query.find==='above'||query.find==='below'?{intervals:[]}:{}),faults:[]};let evaluations=0;
+      response={status:'complete',results:[],...(query.find==='above'||query.find==='below'?{intervals:[]}:{}),searches:[],faults:[]};let evaluations=0;
       for (const object of query.objects)
         if (!jobs.some(a=>a.vehicle===object)) {
           response.status='partial';
           response.faults.push({code:'unavailable',object,message:'No matching catalog activity intervals for this object.'});
         }
-      const position=provider.position;
+      const position=provider.position, positions=provider.positions;
       provider.position=(...args)=>{evaluations++;return position(...args);};
+      if (positions) provider.positions=(object,ets,...rest)=>{evaluations+=ets.length;return positions(object,ets,...rest);};
       for (const [i,a] of jobs.entries()) {
         if (!current() || computeOptions.signal?.aborted) { response={status:computeOptions.signal?.aborted?'cancelled':'stale',results:[],faults:[{code:computeOptions.signal?.aborted?'cancelled':'stale',message:'Collection cancelled or authoritative inputs changed.'}]};break; }
         const window={start:Math.max(a.start,scope.window?.start??a.start),end:Math.min(a.end,scope.window?.end??a.end)};
@@ -173,7 +203,7 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
         options.onProgress?.(i/jobs.length,{completedIntervals:i,totalIntervals:jobs.length,evaluations});
         const before=evaluations;
         const part=await compute({...query,objects:[a.vehicle],scope:{...scope,ids:[a.id]},maxEvaluations:budget},provider,{...computeOptions,onProgress:(f,work)=>options.onProgress?.((i+f)/jobs.length,{completedIntervals:i+(work?.completedIntervals??0),totalIntervals:jobs.length,evaluations:before+(work?.evaluations??0)})});
-        response.results.push(...part.results);response.intervals?.push(...part.intervals??[]);response.faults.push(...part.faults);
+        response.results.push(...part.results);response.intervals?.push(...part.intervals??[]);response.searches?.push(...part.searches??[]);response.faults.push(...part.faults);
         if (part.status==='cancelled'||part.status==='stale') { response=part;break; }
         if (part.status!=='complete') response.status='partial';
       }

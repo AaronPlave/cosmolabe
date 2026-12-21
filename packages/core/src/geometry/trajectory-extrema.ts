@@ -9,7 +9,7 @@ import { SpiceTrajectory } from '../trajectories/SpiceTrajectory.js';
 import { bodyFixedToGeodetic } from '../geographic/coordinates.js';
 import { etToDate } from '../time.js';
 import type { InstantEvent, IntervalEvent } from './events/types.js';
-export type { TrajectoryHeightMetric, TrajectoryExtremaQuery, TrajectoryExtremum, TrajectoryExtremaResponse, TrajectoryHeightInterval, TrajectoryIntervalBoundary, TrajectoryAnalysisOptions, TrajectoryAnalysisProgress } from '@cosmolabe/interop';
+export type { TrajectoryHeightMetric, TrajectoryExtremaQuery, TrajectoryExtremum, TrajectoryExtremaResponse, TrajectoryHeightInterval, TrajectoryIntervalBoundary, TrajectorySearchSummary, TrajectoryAnalysisOptions, TrajectoryAnalysisProgress } from '@cosmolabe/interop';
 export type TrajectoryCoverageWindow = {
   start: number;
   end: number;
@@ -27,11 +27,16 @@ export interface TrajectoryAnalysisProvider {
   knots?(object: string, window: Window): readonly number[];
   /** Declared source period, when known; never inferred from mission activities. */
   period?(object: string): number | undefined;
+  /** May be asynchronous for hosts whose states come from a worker. */
   position(object: string, et: number, body: string, frame: string): readonly [
     number,
     number,
     number
-  ] | null;
+  ] | null | Promise<readonly [number, number, number] | null>;
+  /** Optional batched read of the same states. When present, each survey grid
+   * is read with it in one request (a streamed catalog's analysis worker);
+   * refinement still reads single epochs through {@link position}. */
+  positions?(object: string, ets: readonly number[], body: string, frame: string): Promise<readonly (readonly [number, number, number] | null)[]>;
   /** Physical source height, in the exact requested reference datum/frame. No fallback. */
   terrain?(position: readonly [
     number,
@@ -119,7 +124,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
   const results: TrajectoryExtremum[] = [];
   const intervals: TrajectoryHeightInterval[] = [];
   const spanMode = q?.find === 'above' || q?.find === 'below';
-  const response = (status: TrajectoryExtremaResponse['status']): TrajectoryExtremaResponse => ({ status, results, ...(spanMode ? { intervals } : {}), faults });
+  const searches: NonNullable<TrajectoryExtremaResponse['searches']> = [];
+  const response = (status: TrajectoryExtremaResponse['status']): TrajectoryExtremaResponse => ({ status, results, ...(spanMode ? { intervals } : {}), searches, faults });
   const invalid = validateTrajectoryExtremaQuery(q);
   if (invalid) {
     faults.push(invalid);
@@ -164,6 +170,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     const stopped = interrupted();
     if (stopped) {
       results.length = 0;
+      intervals.length = 0;
+      searches.length = 0;
       faults.push({ code: stopped, message: 'Analysis cancelled or its authoritative inputs changed.' });
       return response(stopped);
     }
@@ -183,6 +191,13 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     };
     let best: Sample | undefined;
     const cache = new Map<number, Sample | null>();
+    /** States read ahead in one batch for the current survey grid. */
+    const prefetched = new Map<number, readonly [number, number, number] | null>();
+    /** Every epoch evaluated inside the current coverage piece, in evaluation order. */
+    let pieceEntries: { et: number; sample: Sample | null }[] = [];
+    let currentPiece: Window | undefined;
+    /** Time the budget forced coarser than requested, or refinements it stopped. */
+    const limited: Window[] = [];
     const evaluate = async (et: number): Promise<Sample | null> => {
       if (cache.has(et))
         return cache.get(et)!;
@@ -201,7 +216,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       if (interrupted()) return null;
       let sample: Sample | null = null;
       try {
-        const p = provider.position(object, et, q.body, q.frame);
+        const p = prefetched.has(et) ? prefetched.get(et)! : await provider.position(object, et, q.body, q.frame);
+        prefetched.delete(et);
         if (p && p.every(Number.isFinite) && Math.hypot(...p) > 0) {
           const radius = Math.hypot(...p);
           const referenceHeight = q.reference.kind === 'sphere' ? radius - q.reference.radiusKm
@@ -222,6 +238,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
           best = sample;
       }
       cache.set(et, sample);
+      if (currentPiece && et >= currentPiece.start && et <= currentPiece.end)
+        pieceEntries.push({ et, sample });
       return sample;
     };
     const before = evaluations;
@@ -234,7 +252,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       let lo = a.et, hi = b.et;
       const ratio = (Math.sqrt(5) - 1) / 2;
       let x = hi - ratio * (hi - lo), y = lo + ratio * (hi - lo), sx = keep(await evaluate(x)), sy = keep(await evaluate(y));
-      for (let iteration = 0; iteration < 80 && hi - lo > q.timeToleranceSeconds && sx && sy && !budget && !interrupted(); iteration++) {
+      let iteration = 0;
+      for (; iteration < 80 && hi - lo > q.timeToleranceSeconds && sx && sy && !budget && !interrupted(); iteration++) {
         if (dir * (sx.value - sy.value) > 0) {
           hi = y;
           y = x;
@@ -250,6 +269,8 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
           sy = keep(await evaluate(y));
         }
       }
+      // A refinement the budget stopped leaves its bracket unverified.
+      if (budget && hi - lo > q.timeToleranceSeconds) limited.push({ start: lo, end: hi });
       return peak;
     };
     const localCandidates: Sample[] = [];
@@ -274,13 +295,16 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     /** Threshold spans of one available coverage piece. Never bridged across
      * unavailable samples or across pieces. */
     const spans = async (piece: Window) => {
-      const entries = [...cache.entries()].filter(([et]) => et >= piece.start && et <= piece.end).sort((a, b) => a[0] - b[0]).map(([et, sample]) => ({ et, sample }));
+      const entries = [...pieceEntries].sort((a, b) => a.et - b.et);
       const atStart = piece.start <= window.start || reconciled(piece.start), atEnd = piece.end >= window.end || reconciled(piece.end);
-      // Exact threshold values whose neighbours are on the same side: an
-      // equality instant, explicitly not an interval and not a crossing.
+      // An isolated exact threshold value whose neighbours are strictly on the
+      // same side: an equality instant, not an interval and not a crossing.
+      // A run of samples at the threshold (a parked vehicle at exactly that
+      // height) is a plateau, not a series of touches, and yields no event.
+      const at = (k: number) => entries[k]?.sample?.value === q.thresholdKm;
       for (let k = 1; k < entries.length - 1; k++) {
         const previous = entries[k - 1].sample, current = entries[k].sample, next = entries[k + 1].sample;
-        if (current && previous && next && current.value === q.thresholdKm && inside(previous) === inside(next)) {
+        if (current && previous && next && at(k) && !at(k - 1) && !at(k + 1) && inside(previous) === inside(next)) {
           const at = boundary('touch', current.et, null);
           jobSpans.push({ kind: 'touch', start: at, end: at, extreme: current });
         }
@@ -293,10 +317,12 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
           : entries[0].et === piece.start ? boundary(atStart ? 'window-edge' : 'data-gap', piece.start, null) : boundary('budget', entries[0].et, null);
         const end = j < entries.length - 1 ? await bisect(entries[j].et, entries[j + 1].et, !entries[j + 1].sample)
           : entries[j].et === piece.end ? boundary(atEnd ? 'window-edge' : 'data-gap', piece.end, null) : boundary('budget', entries[j].et, null);
+        // The run's own samples include every refined turning point inside it.
         let extreme: Sample | undefined;
-        for (const [et, sample] of cache)
-          if (sample && et >= start.et && et <= end.et && (!extreme || toward * (sample.value - extreme.value) > 0 || (sample.value === extreme.value && et < extreme.et)))
-            extreme = sample;
+        for (let k = i; k <= j; k++) {
+          const sample = entries[k].sample!;
+          if (!extreme || toward * (sample.value - extreme.value) > 0) extreme = sample;
+        }
         jobSpans.push({ kind: 'interval', start, end, extreme });
         i = j + 1;
       }
@@ -325,12 +351,26 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         if (times.size + n - 1 > remaining) {
           undersampled = true;
           n = Math.max(1, remaining - times.size + 1);
+          limited.push({ start: a, end: b });
         }
         for (let j = 1; j < n; j++)
           times.add(a + (b - a) * j / n);
       }
       const sampled: (Sample | null)[] = [];
       let previousTime: number | undefined;
+      currentPiece = piece;
+      pieceEntries = [];
+      const grid = [...times].sort((a, b) => a - b).filter(t => !cache.has(t)).slice(0, Math.max(0, maximum - evaluations));
+      if (provider.positions && grid.length && !interrupted()) {
+        try {
+          for (let from = 0; from < grid.length && !interrupted(); from += 4096) {
+            const part = grid.slice(from, from + 4096);
+            const read = await provider.positions(object, part, q.body, q.frame);
+            part.forEach((t, k) => prefetched.set(t, read[k] ?? null));
+          }
+        }
+        catch { /* A failed batch read leaves epochs to single reads, which record gaps. */ }
+      }
       for (const t of [...times].sort((a, b) => a - b)) {
         if (previousTime !== undefined) actualStep = Math.max(actualStep, t - previousTime);
         previousTime = t;
@@ -343,17 +383,22 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
         // Hidden excursions toward the threshold and each span's own extreme
         // need the toward-extrema refined; a span can only be split by a dip,
         // so away-extrema are refined only where the condition holds.
-        for (let k = 1; k < sampled.length - 1 && !budget && !interrupted(); k++) {
+        for (let k = 1; k < sampled.length - 1 && !interrupted(); k++) {
           const a = sampled[k - 1], m = sampled[k], b = sampled[k + 1];
           if (!a || !m || !b || (a.value === m.value && b.value === m.value))
             continue;
           const dir = m.value >= a.value && m.value >= b.value ? 1 : m.value <= a.value && m.value <= b.value ? -1 : 0;
-          if (dir && (dir === toward || inside(m)))
-            await refine(a, m, b, dir);
+          if (!dir || !(dir === toward || inside(m)))
+            continue;
+          // A bracket the budget no longer allows refining is unverified time.
+          if (budget) limited.push({ start: a.et, end: b.et });
+          else await refine(a, m, b, dir);
         }
         await spans(piece);
+        prefetched.clear();
         continue;
       }
+      prefetched.clear();
       // Refine every bracketed local candidate, rather than only the largest knot.
       for (let k = 1; k < sampled.length - 1 && !budget && !interrupted(); k++) {
         const a = sampled[k - 1], m = sampled[k], b = sampled[k + 1];
@@ -399,15 +444,22 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     }
     else if (find === 'best' && best)
       results.push(record(best, `extremum:${index}`));
+    searches.push({ object, activityId: activity?.id ?? null, window, coverage: missing || budget ? 'partial' : 'sampled-complete', completeness: completeness(),
+      matches: find === 'above' || find === 'below' ? jobSpans.length : find === 'local' ? results.filter(r => r.id.startsWith(`extremum:${index}.`)).length : best ? 1 : 0 });
     for (const [n, span] of jobSpans.entries()) {
       const extreme = span.extreme;
+      // Only the time this span covers decides its own completeness: a budget
+      // stop elsewhere limits the collection, not an independent verified span.
+      const undersampled = limited.some(w => w.start <= span.end.et && w.end >= span.start.et);
+      const partialReasons = [...new Set([span.start.kind, span.end.kind].filter(k => k === 'data-gap' || k === 'budget')), ...(undersampled ? ['undersampled' as const] : [])] as NonNullable<TrajectoryHeightInterval['partialReasons']>;
       intervals.push({ id: `interval:${index}.${n}`, kind: span.kind, object, activityId: activity?.id ?? null, activityName: activity?.name ?? null, body: q.body, frame: q.frame,
         metric: q.metric, condition: find as 'above' | 'below', thresholdKm: q.thresholdKm!, units: 'km',
         start: span.start.et, end: span.end.et, startUtc: span.start.utc, endUtc: span.end.utc, durationSeconds: span.end.et - span.start.et,
         startBoundary: span.start, endBoundary: span.end,
         extreme: extreme ? { kind: q.extremum, value: extreme.value, et: extreme.et, utc: etToDate(extreme.et).toISOString() } : null,
         datum: q.reference, heightConvention, window, source: provider.source(object, extreme?.et ?? span.start.et), terrain: terrainOf(extreme),
-        coverage: [span.start.kind, span.end.kind].some(k => k === 'data-gap' || k === 'budget') ? 'partial' : 'sampled-complete', completeness: completeness(),
+        coverage: partialReasons.length ? 'partial' : 'sampled-complete', ...(partialReasons.length ? { partialReasons } : {}),
+        completeness: { ...completeness(), numerical: undersampled || partialReasons.includes('budget') ? 'budget-limited' : 'complete' },
         method: { guarantee: 'sampled-and-locally-refined', stepSeconds: actualStep, timeToleranceSeconds: q.timeToleranceSeconds, evaluations: evaluations - before, heightErrorBoundKm: null,
           limits: 'Sign changes between sampled epochs are bisected to the time tolerance; reported endpoints are the last verified epochs inside the span. Bracketed local extrema are refined to find excursions or dips between samples, but two turning points within one sampling step can hide a span. Never bridged across unavailable state or terrain samples. Time tolerance controls bracket width, not source accuracy or global height error.' } });
     }
@@ -417,6 +469,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
   if (stopped) {
     results.length = 0;
     intervals.length = 0;
+    searches.length = 0;
     faults.push({ code: stopped, message: 'Analysis cancelled or its authoritative inputs changed.' });
     return response(stopped);
   }
@@ -444,7 +497,11 @@ function arcs(trajectory: Trajectory): {
 }
 /** Reuses Universe's coverage-aware state and required frame conversion for both
  * catalog interpolation and SPICE. Does not read render positions or move time. */
-export function universeTrajectoryAnalysisProvider(universe: Universe, revision: () => unknown): TrajectoryAnalysisProvider {
+/** The resident-scene provider: states are read synchronously from the Universe. */
+export type ResidentTrajectoryAnalysisProvider = Omit<TrajectoryAnalysisProvider, 'position'> & {
+  position(object: string, et: number, body: string, frame: string): readonly [number, number, number] | null;
+};
+export function universeTrajectoryAnalysisProvider(universe: Universe, revision: () => unknown): ResidentTrajectoryAnalysisProvider {
   return {
     revision, activities: universe.activities.list(),
     source: (object, et) => {

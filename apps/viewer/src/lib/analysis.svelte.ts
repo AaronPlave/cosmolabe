@@ -48,7 +48,10 @@ function queryContext(): AnalysisContext {
 }
 /** A streamed SPICE result belongs to its scene's immutable source inventory. */
 export function eventKernelRevision(kind: string): number | null {
-  return vs.kernelBuffer && kind !== 'trajectory-extremum' ? null : vs.kernelRevision;
+  // A streamed catalog's searches, height analysis included (#338), read the
+  // manifest's own working sets, so the playback pool's revision is irrelevant.
+  void kind;
+  return vs.kernelBuffer ? null : vs.kernelRevision;
 }
 
 export function currentEventResultRun(id: string) {

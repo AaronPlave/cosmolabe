@@ -600,7 +600,9 @@ export interface ScriptExtremaResult {
   body: string | null;
   query: TrajectoryExtremaQuery | null;
   /** completed counts sampled-complete searches, not temporal coverage or compared candidates. */
-  scope: { requested: number; completed: number; evaluated?: number; activityIds: string[] };
+  scope: { requested: number; completed: number; evaluated?: number; activityIds: string[];
+    /** Multi-event modes: local extrema or spans/touches found; independent of searched intervals. */
+    matches?: number };
   options: ScriptExtremaOptions;
   response: TrajectoryExtremaResponse | null;
   /** Only when every requested interval has a sampled-complete result. Still not a certified global extremum. */

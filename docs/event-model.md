@@ -421,8 +421,18 @@ bisected crossing, the search-window edge, a data gap or a numerical limit), so
 a span never includes unverified time and is never bridged across missing state
 or terrain: a gap splits it and marks both pieces partial. Reaching the
 threshold exactly without crossing it is an instant, not a zero-length span.
+A run of samples exactly at the threshold (a vehicle parked at that height) is
+a plateau, neither a span nor a series of touches. A span the work budget
+sampled more coarsely than requested, or whose refinement it stopped, is
+partial too (`partialReasons: ['undersampled']`); other spans in the same
+search keep their own verified status, and the response's `searches` list
+says which searched intervals were complete, however many events each found.
 Typed callers set `find` (`best`, `local`, `above`, `below`) and `thresholdKm`
 on `TrajectoryExtremaQuery`; spans come back in the response's `intervals`.
+In a streamed catalog the same solver reads vehicle states and body-fixed
+orientations in the analysis worker from the manifest's working sets, chunk by
+chunk, as surface-site analysis does, so results do not depend on what
+playback has resident; a state the furnished kernels cannot give is a gap.
 
 FOV access, phase angle, and latitude/longitude crossings are further rows in
 that table, not further subsystems.

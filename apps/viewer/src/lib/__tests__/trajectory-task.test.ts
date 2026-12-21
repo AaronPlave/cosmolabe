@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Body, FixedPointTrajectory, FixedRotation, InterpolatedStatesTrajectory, Universe, parseXyzv, type MissionActivity } from '@cosmolabe/core';
 import type { ScriptExtremaRequest } from '@cosmolabe/control';
-const runtime = vi.hoisted(() => ({ universe: null as Universe | null, renderer: null as unknown }));
+const runtime = vi.hoisted(() => ({ universe: null as Universe | null, renderer: null as unknown, streamed: null as unknown }));
 vi.mock('../viewer-state.svelte', async original => ({ ...await original<typeof import('../viewer-state.svelte')>(), getSceneUniverse:()=>runtime.universe, getRenderer:()=>runtime.renderer }));
-vi.mock('../loader', async original => ({ ...await original<typeof import('../loader')>(), getUniverse:()=>runtime.universe }));
+vi.mock('../loader', async original => ({ ...await original<typeof import('../loader')>(), getUniverse:()=>runtime.universe, getStreamedAnalysis:()=>runtime.streamed as ReturnType<typeof import('../loader')['getStreamedAnalysis']> }));
 import { analyzeTrajectoryExtrema, findViewerTrajectoryExtrema, getTrajectoryAnalysisOptions, runTrajectoryEventQuery } from '../trajectory-analysis.svelte';
 import { resolveExtremaTask } from '../trajectory-task';
 import { ef, openConfiguredQuery, resetForScene, runSearch } from '../event-finder.svelte';
 import { analysis } from '../analysis.svelte';
 
-afterEach(()=>{ runtime.renderer=null; resetForScene(); runtime.universe=null; });
+afterEach(()=>{ runtime.renderer=null; runtime.streamed=null; resetForScene(); runtime.universe=null; });
 function scene(count=3) {
   const u=new Universe();
   u.addBody(new Body({name:'Moon',radii:[10,10,10],trajectory:new FixedPointTrajectory([0,0,0]),rotation:new FixedRotation([1,0,0,0],'ECLIPJ2000','IAU_MOON')}));
@@ -164,12 +164,13 @@ describe('local height extrema and threshold spans (#338)',()=>{
   it('returns spans per activity, clipped at activity edges rather than bridged across them',async()=>{
     scene();
     const r=await analyzeTrajectoryExtrema({...request,find:'above',thresholdKm:2.5});
-    expect(r).toMatchObject({status:'complete',started:true,winnerId:null,candidateId:null,query:{find:'above',thresholdKm:2.5,extremum:'maximum'},scope:{requested:3,completed:2}});
+    expect(r).toMatchObject({status:'complete',started:true,winnerId:null,candidateId:null,query:{find:'above',thresholdKm:2.5,extremum:'maximum'},scope:{requested:3,evaluated:3,completed:3,matches:2}});
     const spans=r.response!.intervals!;
     expect(spans.map(s=>[s.activityId,s.startBoundary.kind,s.endBoundary.kind])).toEqual([['flight:0','crossing','window-edge'],['flight:1','window-edge','crossing']]);
     expect(spans[0].end).toBe(10);expect(spans[1].start).toBe(10);
     expect(spans[0].extreme?.value).toBeCloseTo(3,6);
-    expect(r.message).toMatch(/2 spans above 2.5 km and 0 exact touches across 3 requested intervals/);
+    // Searched scope is counted per interval, including flight:2, which matched nothing.
+    expect(r.message).toMatch(/2 spans above 2.5 km \(0 partial\) and 0 exact touches in 3\/3 searched intervals; 3 searched completely/);
     // The direct result is a configured query whose events are ordinary interval events.
     const item=analysis.items.find(item=>item.type==='event-query')!;
     expect(item.query.params).toMatchObject({extremum:'above',thresholdKm:2.5});
@@ -201,5 +202,39 @@ describe('local height extrema and threshold spans (#338)',()=>{
     scene();
     for (const bad of [{find:'above' as const},{find:'below' as const,thresholdKm:1},{thresholdKm:1},{find:'local' as const,thresholdKm:Number.NaN}])
       expect(await analyzeTrajectoryExtrema({...request,...bad})).toMatchObject({status:'unavailable',reason:'invalid-threshold',started:false,query:null});
+  });
+});
+
+describe('streamed catalogs read height states from the manifest working sets (#338)',()=>{
+  it('routes SPICE vehicles through the analysis worker, never the playback pool, with the same answer',async()=>{
+    const { SpiceTrajectory } = await import('@cosmolabe/core');
+    const { StreamedAnalysisPlan } = await import('../streamed-analysis');
+    const { KERNEL_MANIFEST_SCHEMA, parseKernelManifest } = await import('../kernel-residency');
+    const DAY=86400, MB=1024*1024;
+    const kernels=[{order:0,name:'naif.tls',url:'naif.tls',kind:'LSK',residency:'baseline',bytes:1},
+      ...Array.from({length:4},(_,i)=>({order:i+1,name:`s${i}.bsp`,url:`s${i}.bsp`,kind:'SPK',residency:'temporal',bytes:100*MB,coverage:[[i*10*DAY,(i+1)*10*DAY]]}))];
+    const plan=new StreamedAnalysisPlan(parseKernelManifest({schema:KERNEL_MANIFEST_SCHEMA,catalog:'c.json',kernels} as never),'http://x/m.json',{budgetBytes:150*MB});
+    // Height 1 + day-of-mission/10 km above a 10 km sphere; days 15 to 16 are a gap.
+    const height=(et:number)=>1+et/DAY/10, gap=(et:number)=>et>15*DAY&&et<16*DAY;
+    const scopes:string[]=[];
+    const search=({scope}:{scope:import('../streamed-analysis').StreamedScope})=>{ scopes.push(scope.key); const inside=(et:number)=>et>=scope.window.start&&et<=scope.window.end&&!gap(et);
+      return { states:async(_t:string,_o:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*6).fill(NaN); ets.forEach((et,i)=>{ if (inside(et)) out[i*6]=10+height(et); out[i*6+1]=inside(et)?0:NaN; out[i*6+2]=inside(et)?0:NaN; }); return out; },
+        rotations:async(_f:string,_t:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*9).fill(0); ets.forEach((_,i)=>{ out[i*9]=out[i*9+4]=out[i*9+8]=1; }); return out; },
+        finish:()=>{}, cancel:()=>{} }; };
+    const u=new Universe();
+    // The resident SPICE instance would throw if it were ever asked: playback has nothing loaded here.
+    const resident=new Proxy({},{get:()=>()=>{throw new Error('playback pool must not be read');}}) as never;
+    u.addBody(new Body({name:'Moon',radii:[10,10,10],trajectory:new SpiceTrajectory(resident,'MOON','SUN','J2000'),rotation:new FixedRotation([1,0,0,0],'ECLIPJ2000','IAU_MOON')}));
+    u.addBody(new Body({name:'probe',parentName:'Moon',trajectory:new SpiceTrajectory(resident,'-999','MOON','J2000')}));
+    runtime.universe=u;runtime.renderer={getBodyMesh:()=>undefined,setEventResults:()=>{},setEventPreview:()=>{}};
+    runtime.streamed={plan,search:{search},profiles:{}};
+    const query={objects:['probe'],body:'Moon',frame:'IAU_MOON',metric:'radialHeightAboveReferenceSphere' as const,extremum:'maximum' as const,find:'above' as const,thresholdKm:2.2,
+      reference:{kind:'sphere' as const,radiusKm:10},scope:{kind:'windows' as const,windows:[{start:5*DAY,end:35*DAY}]},stepSeconds:3600,sampling:'fixed' as const,timeToleranceSeconds:.01};
+    const r=await findViewerTrajectoryExtrema(query);
+    expect(new Set(scopes).size).toBeGreaterThan(1);
+    // Above 2.2 km from day 12 on, split by the day-15 gap: partial at the gap, verified crossing and window edge elsewhere.
+    expect(r.intervals!.map(s=>[s.startBoundary.kind,s.endBoundary.kind,s.coverage])).toEqual([['crossing','data-gap','partial'],['data-gap','window-edge','partial']]);
+    expect(r.intervals![0].start/DAY).toBeCloseTo(12,3);
+    expect(r.intervals![1].start/DAY).toBeCloseTo(16,1);
   });
 });

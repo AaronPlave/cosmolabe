@@ -557,6 +557,9 @@ export const ef = $state({
   sort: 'time' as EventSortMode,
   /** Why a search that ran found nothing, when the kind can say. */
   hint: null as string | null,
+  /** Search-level limits of a search that succeeded (data gaps, work budget):
+   * events may be missing there even when every listed event is complete. */
+  faults: [] as import('@cosmolabe/core').EventSearchFault[],
   /** True once the user has set the window themselves; stops it being re-derived. */
   windowPinned: false,
   /** How the window is presented in the Events panel. */
@@ -1046,6 +1049,7 @@ function removeQuery(id: string) {
     ef.events = [];
     ef.fault = null;
     ef.hint = null;
+    ef.faults = [];
     ef.searched = false;
   }
   syncEventResultsInScene();
@@ -1076,6 +1080,7 @@ export function createNewSearch() {
   ef.events = [];
   ef.fault = null;
   ef.hint = null;
+  ef.faults = [];
   ef.searched = false;
   syncWindowToBodies();
   syncConfiguredQuery();
@@ -1114,6 +1119,7 @@ function openQuery(id: string) {
   ef.searched = ef.searchOutcomes[id] ? ef.searchOutcomes[id].status === 'complete' : Object.prototype.hasOwnProperty.call(analysis.eventResults, id);
   ef.fault = null;
   ef.hint = null;
+  ef.faults = [];
   // Opening a search to edit leaves the selection alone: it may belong to
   // any query, and stays until it is cleared or replaced.
   // Old saved items have no provenance. Treat them as automatic: every
@@ -1215,6 +1221,7 @@ function clearResults() {
   ef.events = [];
   ef.fault = null;
   ef.hint = null;
+  ef.faults = [];
   ef.searched = false;
   dropSelectionIn(ef.configuredId);
   if (ef.configuredId) setEventResults(ef.configuredId, [], false);
@@ -1295,17 +1302,20 @@ export async function runSearch() {
     if (token !== inFlight || running.cancelled) return;
 
     if (result.ok) {
-      if (numerical) ef.sort = 'metric';
+      // Highest/lowest ranks by value; peaks, valleys and spans read in time order.
+      if (numerical) ef.sort = query.params?.extremum === 'maximum' || query.params?.extremum === 'minimum' ? 'metric' : 'time';
       ef.events = result.events;
       setEventResults(item.id, result.events);
       ef.fault = null;
       ef.hint = result.hint ?? null;
+      ef.faults = result.faults ?? [];
     } else {
       ef.events = [];
       setEventResults(item.id, [], false);
       ef.fault = result.fault;
       recordViewerLog('error', 'Event search', faultMessage(result.fault), { showStatus: false });
       ef.hint = null;
+      ef.faults = [];
     }
     ef.searched = result.ok;
     recordEventSearchOutcome(item.id, token, result.ok ? 'complete' : 'failed');
@@ -1466,6 +1476,7 @@ export async function restoreSharedEvents(input: EventLinkState | undefined, sig
     ef.events = [];
     ef.fault = null;
     ef.hint = null;
+    ef.faults = [];
     ef.searched = false;
     ef.windowPinned = false;
     ef.windowSource = 'suggested';

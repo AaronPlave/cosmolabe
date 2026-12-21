@@ -51,9 +51,16 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'stateTransform' | 'acquisition';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'states' | 'rotations' | 'stateTransform' | 'acquisition';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'stateTransform', 'acquisition'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'states', 'rotations', 'stateTransform', 'acquisition'];
+
+/**
+ * SPICE errors that mean "the furnished kernels do not orient this frame at
+ * this epoch" (a PCK or CK gap, a frame chain with no data): a gap, reported
+ * as NaN. Anything else (an unknown frame, a malformed kernel) fails the batch.
+ */
+const ORIENTATION_GAPS = new Set(['SPICE(NOFRAMECONNECT)', 'SPICE(FRAMEDATANOTFOUND)', 'SPICE(PCKINSUFFDATA)', 'SPICE(CKINSUFFDATA)', 'SPICE(SPKINSUFFDATA)']);
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -133,6 +140,21 @@ function runGeometryCall(
           // Missing ephemeris is a gap in an otherwise valid loaded scope.
           // Unexpected errors fail the batch so profiles can offer a retry.
           if (!(err instanceof Error && 'shortMessage' in err && err.shortMessage === 'SPICE(SPKINSUFFDATA)')) throw err;
+        }
+      }
+      return out;
+    }
+    case 'rotations': {
+      // Row-major `from` → `to` rotations (pxform), nine numbers per epoch;
+      // NaN where the furnished kernels cannot orient the frame (a gap).
+      const [from, to, ets] = args as [string, string, number[]];
+      const out = new Float64Array(ets.length * 9).fill(NaN);
+      for (let i = 0; i < ets.length; i++) {
+        try {
+          const m = s.pxform(from, to, ets[i]);
+          for (let j = 0; j < 9; j++) out[i * 9 + j] = m[j];
+        } catch (err) {
+          if (!(err instanceof Error && 'shortMessage' in err && ORIENTATION_GAPS.has(String((err as { shortMessage: unknown }).shortMessage)))) throw err;
         }
       }
       return out;
