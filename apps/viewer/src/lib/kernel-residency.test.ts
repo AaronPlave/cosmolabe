@@ -191,8 +191,10 @@ describe('KernelResidency', () => {
         return new Uint8Array([k.name.length]);
       },
     });
+    // Nothing asked for yet: pending, but not requested (not "loading").
+    expect(r.readiness(15 * DAY)).toMatchObject({ status: 'pending', requested: false });
     r.update(15 * DAY, 0);
-    expect(r.readiness(15 * DAY).status).toBe('pending');
+    expect(r.readiness(15 * DAY)).toMatchObject({ status: 'pending', requested: true });
     for (let i = 0; i < 10; i++) {
       await new Promise((res) => setTimeout(res, 0));
       r.commit();

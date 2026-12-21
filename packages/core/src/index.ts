@@ -3,6 +3,8 @@ export type { CatalogObjectRole, BodyProperties, TrajectoryPlotConfig, Trajector
 export { Universe } from './Universe.js';
 export { StateUnavailableError } from './availability.js';
 export type { StateAvailability, UnavailableReason, CoverageInterval } from './availability.js';
+export { usableSpans, overlayUsable } from './coverage-inventory.js';
+export type { CoverageInventory, CoverageSpan, CoverageSpanState } from './coverage-inventory.js';
 export { MissionStateManager, MissionStateTrajectory, MissionStateRotation } from './mission-state.js';
 export type {
   MissionStateSource, MissionStateSink, MissionStateChannel, MissionStateChange, PositionConvention, AttitudeConvention,

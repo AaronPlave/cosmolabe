@@ -1,20 +1,19 @@
 <script lang="ts">
   /**
-   * The source and coverage track for one entity (#344 owner review, §4;
-   * re-review §6).
+   * The data coverage track for one entity (#344; re-reviews §6 and P1):
+   * is there usable data at this time, and where does it come from?
    *
-   * Real nested rows: a combined row with its own header, and, expanded,
-   * Position and Attitude rows, each a full timeline row (label, plot,
-   * readout) on the shared grid, so nothing is positioned over anything
-   * else and stacked (narrow) layouts work the same way as every other row.
-   * A resize changes the combined row; the channel rows keep their height.
+   * The combined row draws position over attitude (two thin lanes; one when
+   * there is no attitude model), so "position only" reads without a legend.
+   * Expanded, real Position and Attitude rows add their own readouts. A few
+   * states: usable (solid; hatched when the product calls it predicted or
+   * simulated), not loaded (muted dots), loading (amber, only for actual
+   * requests), problem (red), no data (blank), coverage not declared (faint).
+   * Sources and messages are in the readout and the screen-reader details.
    *
-   * Each row has two bands that are never merged: the tall one is
-   * provenance as the product declares it, the thin one under it is the
-   * entity's own readiness. Coverage comes from the models' coverage
-   * windows (`resolveChannel`); spans found only by sampling are drawn as
-   * approximate, and changes narrower than a pixel get a fragment mark so
-   * the row never looks more continuous than it is. Nothing here fetches.
+   * Everything comes from cached coverage inventories (`source-coverage`):
+   * no state is evaluated and nothing is fetched to draw a row, playback
+   * never rebuilds it, and a pan only intersects cached spans.
    */
   import { ChevronDown, ChevronRight, CircleHelp } from 'lucide-svelte';
   import * as Popover from '$lib/components/ui/popover';
@@ -22,9 +21,10 @@
   import { getUniverse } from '../../lib/loader';
   import { timeline, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import {
-    resolveChannel, combineChannels, markUnresolved, fragmentBuckets, describeSegment, FOLLOW_TRACKED,
-    SOURCE_CLASS_LABELS, READINESS_LABELS, type SourceSegment, type CombinedSegment, type SourceChannel,
+    channelBands, toPixels, bandAt, bandText, bandDetail, combinedText, coverageCache, FOLLOW_TRACKED,
+    type Band,
   } from '../../lib/source-coverage';
+  import { sceneBuffer } from '../../lib/scene-buffer.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
   import TrackMenu from './TrackMenu.svelte';
   import PlotCursor from './PlotCursor.svelte';
@@ -43,91 +43,73 @@
   let { entity, track, wide, height = null, showEntity = true }: Props = $props();
   let menu = $state<ReturnType<typeof TrackMenu>>();
   let expanded = $state(false);
+  let plotWidth = $state(0);
 
   const follows = $derived(entity === FOLLOW_TRACKED);
   const body = $derived(follows ? vs.trackedBodyName : entity);
   const focused = $derived(timeline.focusedTrack === track.id);
-  const CHANNEL_H = 22;
-  const H = $derived(height ?? (wide ? 26 : TL_HEAD_PX + 26));
-  const channelH = $derived(wide ? CHANNEL_H : TL_HEAD_PX + CHANNEL_H);
+  const H = $derived(height ?? (wide ? 22 : TL_HEAD_PX + 22));
+  const channelH = $derived(wide ? 20 : TL_HEAD_PX + 20);
 
-  // Coverage windows first, a bounded sample budget for the rest; re-read
-  // when host state, the kernel pool or its buffer changes.
-  const channels = $derived.by(() => {
-    void vs.missionStateRevision;
-    void vs.kernelRevision;
-    void vs.kernelBufferRevision;
+  // The entity's inventories: read once per kernel or host-data change,
+  // shared with every other row (never per frame, never per pan).
+  const inventory = $derived.by(() => {
+    const revision = `${vs.kernelRevision}|${vs.missionStateRevision}`;
     const u = getUniverse();
-    const start = vs.scrubMin, end = vs.scrubMax;
-    if (!u || !body || !u.getBody(body) || !(end > start)) return null;
-    const read = (ch: SourceChannel) => (et: number) => {
-      const a = u.stateAvailability(body, et);
-      return ch === 'position' ? a.position : a.attitude;
-    };
-    let position = resolveChannel(read('position'), start, end);
-    let attitude = u.getBody(body)?.rotation ? resolveChannel(read('attitude'), start, end) : null;
-    if (!position) return null;
-    // The scene buffer is scene-wide: it only turns this entity's own
-    // failures where the scene hasn't loaded its data into "not resolved".
-    const notLoaded = vs.kernelBuffer?.buffer(start, end).filter(r => r.state !== 'ready') ?? null;
-    position = markUnresolved(position, notLoaded);
-    if (attitude) attitude = markUnresolved(attitude, notLoaded);
-    return { position, attitude, combined: combineChannels(position, attitude) };
+    return u && body && u.getBody(body) ? coverageCache.get(u, body, revision) : null;
+  });
+  // The window's bands: an intersection of cached spans, merged to pixels.
+  const bands = $derived.by(() => {
+    if (!inventory) return null;
+    const start = vs.scrubMin, end = vs.scrubMax, w = plotWidth || 1000;
+    const scene = inventory.position?.basis === 'declared' || inventory.position?.basis === 'undetermined' ? sceneBuffer() : null;
+    const position = toPixels(channelBands(inventory.position, start, end, scene), start, end, w);
+    const attitude = inventory.attitude ? toPixels(channelBands(inventory.attitude, start, end, null), start, end, w) : null;
+    return { position, attitude };
   });
 
   const span = $derived(vs.scrubMax - vs.scrubMin);
-  const left = (s: { start: number }) => ((s.start - vs.scrubMin) / span) * 100;
-  const width = (s: { start: number; end: number }) => Math.max(0, (s.end - s.start) / span) * 100;
-  let plotWidth = $state(0);
-  const SHORT: Record<string, string> = { reconstructed: 'Recon', predicted: 'Pred', simulated: 'Sim', unknown: 'Unknown', mixed: 'Mixed' };
-  const wordFits = (s: { start: number; end: number }) => (width(s) / 100) * (plotWidth || 0) >= 52;
+  const left = (b: Band) => ((b.start - vs.scrubMin) / span) * 100;
+  const width = (b: Band) => Math.max(0, (b.end - b.start) / span) * 100;
 
-  // The row reads cleanly grouped or not: the group header names the entity.
-  const label = $derived(follows ? (showEntity && body ? `Source · tracked (${body})` : 'Source · tracked entity')
-    : showEntity ? `Source · ${entity}` : 'Source and coverage');
+  const label = $derived(follows ? (showEntity && body ? `Data coverage · tracked (${body})` : 'Data coverage · tracked entity')
+    : showEntity ? `Data coverage · ${entity}` : 'Data coverage');
 
-  function at<T extends { start: number; end: number }>(list: readonly T[] | null | undefined, et: number): T | null {
-    return list?.find(s => et >= s.start && et <= s.end) ?? null;
-  }
   const inspected = $derived(ghostEt());
-  function readoutOf(seg: SourceSegment | CombinedSegment | null): { text: string; value: boolean } {
-    if (!body) return { text: 'Nothing tracked', value: false };
-    if (!channels) return { text: 'No state', value: false };
-    if (!seg) return { text: 'Outside window', value: false };
-    const cls = seg.cls ? (seg.cls === 'mixed' ? 'Mixed' : SOURCE_CLASS_LABELS[seg.cls]) : null;
-    const ready = seg.readiness !== 'resident' ? READINESS_LABELS[seg.readiness].split(':')[0] : null;
-    const text = [cls, ready].filter(Boolean).join(' · ') || READINESS_LABELS[seg.readiness];
-    return { text: `${seg.sampled ? '≈ ' : ''}${text}`, value: true };
-  }
   const et = $derived(inspected ?? vs.et);
-  const describeCombined = (c: CombinedSegment) => [
-    c.position ? describeSegment(c.position, 'position') : null,
-    c.attitude ? describeSegment(c.attitude, 'attitude') : null,
-  ].filter(Boolean).join('; ');
-  const summary = $derived(channels ? channels.combined.slice(0, 24).map(describeCombined) : []);
-  const fragments = (segs: readonly { start: number; end: number }[]) => fragmentBuckets(segs, vs.scrubMin, vs.scrubMax, plotWidth || 1000);
+  const atP = $derived(bands ? bandAt(bands.position, et) : null);
+  const atA = $derived(bands?.attitude ? bandAt(bands.attitude, et) : bands ? undefined : null);
+  const combined = $derived(!body ? 'Nothing tracked' : !bands ? 'No such body' : combinedText(atP, atA));
+
+  // The legend lists only what this row shows.
+  const present = $derived.by(() => {
+    const set = new Set<string>();
+    for (const b of [...(bands?.position ?? []), ...(bands?.attitude ?? [])]) set.add(b.state === 'usable' && b.notMeasured ? 'usable-hatched' : b.state);
+    return set;
+  });
+  const LEGEND: { key: string; cls: string; text: string }[] = [
+    { key: 'usable', cls: 's-usable', text: 'Usable' },
+    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Usable, declared predicted or simulated' },
+    { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded (may have data)' },
+    { key: 'loading', cls: 's-loading', text: 'Loading' },
+    { key: 'problem', cls: 's-problem', text: 'Problem: a request failed or a feed went quiet' },
+    { key: 'undetermined', cls: 's-undetermined', text: 'Coverage not declared by the model' },
+    { key: 'gap', cls: 's-gap', text: 'No data' },
+  ];
+  const details = (list: readonly Band[] | null | undefined, channel: 'position' | 'attitude') => (list ?? []).slice(0, 16).map(b => bandDetail(b, channel));
+  const cls = (b: Band) => `s-${b.state}${b.notMeasured ? ' hatched' : ''}${b.merged ? ' merged' : ''}`;
 </script>
 
-{#snippet band(segs: readonly (SourceSegment | CombinedSegment)[])}
-  <div class="src-band" aria-hidden="true">
-    {#each segs as s, i (i)}
-      <div class="src-seg cls-{s.cls ?? 'none'}" class:partial={'partial' in s && s.partial} class:sampled={s.sampled}
-        style="left: {left(s)}%; width: {width(s)}%">
-        {#if s.cls && wordFits(s)}<span class="src-word">{SHORT[s.cls]}</span>{/if}
-      </div>
-      <div class="src-ready r-{s.readiness}" style="left: {left(s)}%; width: {width(s)}%"></div>
-    {/each}
-    {#each fragments(segs) as f, i (i)}
-      <div class="src-fragment" style="left: {left(f)}%; width: max(2px, {width(f)}%)"></div>
+{#snippet lane(list: readonly Band[], top: string, h: string)}
+  <div class="cov-lane" style="top: {top}; height: {h}" aria-hidden="true">
+    {#each list as b, i (i)}
+      {#if b.state !== 'gap'}<div class="cov {cls(b)}" style="left: {left(b)}%; width: max(1px, {width(b)}%)"></div>{/if}
     {/each}
   </div>
 {/snippet}
 
-{#snippet readoutCell(r: { text: string; value: boolean })}
-  <div data-tl-no-axis class="tl-readout">
-    {#if r.value}<span class="tl-num" class:preview={inspected != null}>{r.text}</span>
-    {:else}<span class="tl-secondary">{r.text}</span>{/if}
-  </div>
+{#snippet readoutCell(text: string)}
+  <div data-tl-no-axis class="tl-readout"><span class="tl-num" class:preview={inspected != null}>{text}</span></div>
 {/snippet}
 
 <div class="source-lane">
@@ -139,29 +121,20 @@
         {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
       </button>
       <button class="tl-label-main" onclick={() => focusTrack(track.id)} aria-pressed={focused}
-        oncontextmenu={e => menu?.contextMenu(e)} title="{label}: where position and attitude come from, and whether they can be shown">
+        oncontextmenu={e => menu?.contextMenu(e)} title="{label}: is there usable position and attitude data, and where it comes from">
         <span class="tl-primary">{label}</span>
       </button>
       <span class="tl-label-controls">
         <Popover.Root>
-          <Popover.Trigger class="tl-icon-btn" aria-label="What the source and coverage marks mean" title="Legend">
+          <Popover.Trigger class="tl-icon-btn" aria-label="What this row's marks mean" title="Legend">
             <CircleHelp size={wide ? 12 : 14} />
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content side="top" sideOffset={6} collisionPadding={8} class="src-legend w-[min(340px,calc(100vw-16px))] max-h-[60vh] overflow-y-auto p-3">
-              <p class="src-legend-head">Provenance <span>(tall band, as each product declares it)</span></p>
+            <Popover.Content side="top" sideOffset={6} collisionPadding={8} class="cov-legend w-[min(300px,calc(100vw-16px))] max-h-[60vh] overflow-y-auto p-3">
+              <p class="cov-legend-head">Upper lane position, lower lane attitude.</p>
               <ul>
-                {#each ['reconstructed', 'predicted', 'simulated', 'unknown', 'mixed'] as const as c (c)}
-                  <li><span class="swatch src-seg cls-{c}"></span>{SOURCE_CLASS_LABELS[c]}</li>
-                {/each}
-                <li><span class="swatch src-seg cls-reconstructed partial"></span>Partial: one channel can't be shown</li>
-                <li><span class="swatch src-seg cls-reconstructed sampled"></span>Approximate: no coverage windows, found by sampling</li>
-                <li><span class="swatch src-fragment"></span>Changes narrower than a pixel: zoom in</li>
-              </ul>
-              <p class="src-legend-head">Readiness <span>(thin band, this entity only)</span></p>
-              <ul>
-                {#each Object.entries(READINESS_LABELS) as [r, text] (r)}
-                  <li><span class="swatch src-ready r-{r}"></span>{text}</li>
+                {#each LEGEND.filter(l => present.has(l.key) || l.key === 'usable') as l (l.key)}
+                  <li><span class="swatch cov {l.cls}"></span>{l.text}</li>
                 {/each}
               </ul>
             </Popover.Content>
@@ -171,30 +144,35 @@
       </span>
     </div>
     <div class="tl-plot src-plot" data-tl-plot bind:clientWidth={plotWidth}>
-      {#if channels}
-        {@render band(channels.combined)}
+      {#if bands}
+        {#if bands.attitude}
+          {@render lane(bands.position, '0', 'calc(50% - 1px)')}
+          {@render lane(bands.attitude, 'calc(50% + 1px)', 'calc(50% - 1px)')}
+        {:else}
+          {@render lane(bands.position, '0', '100%')}
+        {/if}
         <ul class="sr-only" aria-label="{label} spans">
-          {#each summary as line, i (i)}<li>{line}</li>{/each}
+          {#each details(bands.position, 'position') as line, i (`p${i}`)}<li>{line}</li>{/each}
+          {#each details(bands.attitude, 'attitude') as line, i (`a${i}`)}<li>{line}</li>{/each}
         </ul>
       {:else}
-        <div class="src-none">{body ? `No state for ${body}` : 'No tracked entity'}</div>
+        <div class="src-none">{body ? `No body named ${body}` : 'No tracked entity'}</div>
       {/if}
       {#if !wide}<PlotCursor />{/if}
     </div>
-    {@render readoutCell(readoutOf(at(channels?.combined, et)))}
+    {@render readoutCell(combined)}
   </div>
 
-  {#if expanded}
-    {#each [['position', 'Position'], ['attitude', 'Attitude']] as const as [ch, name] (ch)}
-      {@const segs = channels ? (ch === 'position' ? channels.position : channels.attitude) : null}
+  {#if expanded && bands}
+    {#each [['position', 'Position', bands.position], ['attitude', 'Attitude', bands.attitude]] as const as [ch, name, list] (ch)}
       <div class="tl-row src-channel" class:stacked={!wide} class:focused data-tl-row="{track.id}:{ch}" style="height: {channelH}px">
         <div data-tl-no-axis class="tl-label src-channel-label"><span class="tl-secondary">{name}</span></div>
         <div class="tl-plot src-plot" data-tl-plot>
-          {#if segs}{@render band(segs)}
-          {:else}<div class="src-none">{ch === 'attitude' && channels ? 'No attitude model' : ''}</div>{/if}
+          {#if list}{@render lane(list, '0', '100%')}
+          {:else}<div class="src-none">No attitude model</div>{/if}
           {#if !wide}<PlotCursor />{/if}
         </div>
-        {@render readoutCell(readoutOf(at(segs, et)))}
+        {@render readoutCell(list ? bandText(bandAt(list, et)) : '—')}
       </div>
     {/each}
   {/if}
@@ -202,42 +180,25 @@
 
 <style>
   .source-lane { display: flex; flex-direction: column; }
-  .src-plot { position: relative; margin-block: 3px; }
-  .src-band { position: absolute; inset: 0; pointer-events: none; }
-  .src-seg {
-    position: absolute; top: 0; bottom: 4px;
-    display: flex; align-items: center; justify-content: center; overflow: hidden;
-    border-radius: 1px; --src: #8fb8d8;
-  }
-  .src-ready { position: absolute; bottom: 0; height: 3px; }
-  .src-word { font-size: var(--text-metadata, 10px); font-weight: 600; color: var(--color-text-primary); text-shadow: 0 0 3px #000, 0 0 2px #000; }
-  /* Provenance: a pattern each, so colour is never the only cue. */
-  .cls-reconstructed { background: color-mix(in srgb, var(--src) 70%, transparent); }
-  .cls-predicted { background: repeating-linear-gradient(135deg, var(--src) 0 3px, transparent 3px 7px); box-shadow: inset 0 0 0 1px var(--src); }
-  .cls-simulated { background: radial-gradient(var(--src) 1.2px, transparent 1.6px) 0 0 / 6px 6px; box-shadow: inset 0 0 0 1px var(--src); }
-  .cls-unknown { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--src) 60%, transparent); }
-  .cls-mixed { background: linear-gradient(var(--src) 0 50%, transparent 50%); box-shadow: inset 0 0 0 1px var(--src); }
-  .cls-none { background: transparent; }
-  .src-seg.partial { box-shadow: inset 2px 0 #f0b25a, inset -2px 0 #f0b25a; }
-  .src-seg.sampled { opacity: 0.55; }
-  .src-fragment { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(0deg, #f0b25a 0 2px, transparent 2px 4px); }
-  /* Readiness: dashes, not hues alone. */
-  .r-resident { background: rgba(200, 220, 235, 0.45); }
-  .r-pending { background: repeating-linear-gradient(90deg, #d8c27a 0 6px, transparent 6px 9px); }
-  .r-unresolved { background: repeating-linear-gradient(90deg, rgba(200, 220, 235, 0.55) 0 2px, transparent 2px 5px); }
-  .r-failed { background: repeating-linear-gradient(90deg, #e0675b 0 3px, transparent 3px 4px); }
-  .r-stale { background: repeating-linear-gradient(90deg, #c69be6 0 10px, transparent 10px 12px); }
-  .r-gap { background: transparent; box-shadow: inset 2px 0 rgba(200, 220, 235, 0.8), inset -2px 0 rgba(200, 220, 235, 0.8); }
-  .r-unavailable { background: transparent; }
+  .src-plot { position: relative; margin-block: 4px; }
+  .cov-lane { position: absolute; left: 0; right: 0; pointer-events: none; }
+  .cov { position: absolute; top: 0; bottom: 0; border-radius: 1px; --cov: #8fb8d8; }
+  /* Few states, one meaning each. */
+  .s-usable { background: color-mix(in srgb, var(--cov) 62%, transparent); }
+  .s-usable.hatched { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cov) 70%, transparent) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cov) 55%, transparent); }
+  .s-not-loaded { background: radial-gradient(color-mix(in srgb, var(--cov) 55%, transparent) 1px, transparent 1.4px) 0 50% / 5px 5px; }
+  .s-loading { background: color-mix(in srgb, #e0b062 55%, transparent); }
+  .s-problem { background: color-mix(in srgb, #e0675b 70%, transparent); }
+  .s-undetermined { background: repeating-linear-gradient(90deg, rgb(255 255 255 / 7%) 0 1px, transparent 1px 6px); }
+  .s-gap { background: transparent; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%); }
+  .cov.merged { box-shadow: inset 0 -2px 0 rgb(255 255 255 / 35%); }
   .src-none { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 4px; font-size: var(--text-label); color: var(--color-text-muted); }
   .src-toggle { flex: none; }
   .src-channel-label { padding-left: calc(var(--tl-label-inset) + 18px); }
-  :global(.src-legend) { font-size: var(--text-label); }
-  :global(.src-legend) ul { list-style: none; margin: 4px 0 10px; padding: 0; display: grid; gap: 4px; }
-  :global(.src-legend) li { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); }
-  :global(.src-legend) .src-legend-head { margin: 0; font-weight: 600; color: var(--color-text-primary); }
-  :global(.src-legend) .src-legend-head span { font-weight: 400; color: var(--color-text-muted); }
-  .swatch { position: relative; inset: auto; display: inline-block; width: 28px; height: 12px; flex: none; --src: #8fb8d8; }
-  .swatch.src-ready { height: 4px; }
+  :global(.cov-legend) { font-size: var(--text-label); }
+  :global(.cov-legend) ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+  :global(.cov-legend) li { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); }
+  :global(.cov-legend) .cov-legend-head { margin: 0; color: var(--color-text-muted); }
+  .swatch { position: relative; display: inline-block; width: 26px; height: 10px; flex: none; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

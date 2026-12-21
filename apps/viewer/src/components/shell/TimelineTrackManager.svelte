@@ -109,9 +109,9 @@
   });
 
   const categories = [
-    { id: 'profile', label: 'Geometry profile', detail: 'Distance, speed, range rate, phase angle over time', keywords: 'profile distance range speed rate phase angle altitude' },
-    { id: 'events', label: 'Event search', detail: 'Occultations, eclipses, closest approaches; opens the Event Finder', keywords: 'event search occultation eclipse closest approach transit' },
-    { id: 'source', label: 'Source and coverage', detail: 'Where position and attitude come from, and whether they can be shown', keywords: 'source coverage provenance position attitude availability' },
+    { id: 'profile', label: 'Geometry profile', detail: 'Distance, speed and angles over time', keywords: 'profile distance range speed rate phase angle altitude' },
+    { id: 'events', label: 'Event search', detail: 'Find eclipses, flybys and other events', keywords: 'event search occultation eclipse closest approach transit flyby' },
+    { id: 'source', label: 'Data coverage', detail: 'Position and attitude data coverage', keywords: 'data coverage source provenance position attitude availability' },
   ] as const;
   function openCategory(id: typeof categories[number]['id']) {
     if (id === 'profile') void go('add-profile');
@@ -299,7 +299,7 @@
         {:else}
           <header class="m-head">
             <button class="m-back" onclick={() => go(view === 'add' ? 'manage' : 'add')} aria-label="Back"><ArrowLeft size={14} /></button>
-            <h2 class="m-title">{view === 'add' ? 'Add track' : view === 'add-profile' ? 'New geometry profile' : 'Source and coverage'}</h2>
+            <h2 class="m-title">{view === 'add' ? 'Add track' : view === 'add-profile' ? 'New geometry profile' : 'Data coverage'}</h2>
           </header>
           {#if view !== 'add-profile'}
             <label class="m-search">
@@ -320,7 +320,7 @@
                 {/each}
               </ul>
               {#if sourceHits.length}
-                <p class="m-section">Source and coverage</p>
+                <p class="m-section">Data coverage</p>
                 <ul class="m-options">
                   {#each sourceHits as e (e.id)}
                     <li><button class="m-option" onclick={() => addSource(e.id)}>

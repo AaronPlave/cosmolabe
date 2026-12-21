@@ -1,4 +1,5 @@
 import type { StateAvailability } from '../availability.js';
+import type { CoverageInventory } from '../coverage-inventory.js';
 
 export type Quaternion = [number, number, number, number]; // [w, x, y, z]
 
@@ -37,6 +38,8 @@ export interface RotationModel {
    * `StateUnavailableError`; it never returns a held or identity attitude.
    */
   availabilityAt?(et: number): StateAvailability;
+  /** Where this model has attitude, as metadata, with nothing evaluated (#344). */
+  coverageInventory?(): CoverageInventory;
 }
 
 /** Cosmolabe's internal canonical inertial frame — what `Universe.absolutePositionOf`

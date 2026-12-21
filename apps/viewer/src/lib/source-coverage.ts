@@ -1,349 +1,210 @@
 /**
- * The source and coverage track (#344 owner review, section 4).
+ * The data coverage track (#344; re-reviews §6 and P1): is there usable data
+ * for this entity at this time, and where does it come from?
  *
- * An optional row per entity that says, across the visible window, where its
- * position and attitude come from and whether they can be shown. Two things
- * are kept apart on purpose:
+ * Metadata only. Each channel's spans come from the model's own coverage
+ * inventory (`Universe.coverageInventory`: SPK windows, declared CK coverage,
+ * host sample runs and requests, interpolated records), cached per entity and
+ * re-read only when the scene's kernels or host data change. Drawing a window
+ * intersects the cached spans and merges what is narrower than a pixel; no
+ * state is evaluated, nothing is sampled and nothing is fetched. Playback
+ * never rebuilds a row.
  *
- * - **Provenance**: what kind of product supplies the state there
- *   (reconstructed, predicted, simulated, or unknown). Read only from the
- *   classification the supplying product declares through `StateAvailability`.
- *   It is never inferred from the time relative to the playhead, a NAIF ID, a
- *   file extension or a cache hit: a product that declares nothing is
- *   `unknown`, and an `authoritative` host product that does not say whether
- *   it is measured or planned is `unknown` too.
- * - **Readiness**: whether the state can be evaluated now (resident), is on
- *   its way (pending), is not loaded (not fetched), failed, has gone stale, has
- *   a gap, or does not exist there (unavailable).
+ * A few states, each meaning one thing:
  *
- * Coverage first: each channel is walked interval by interval along the
- * coverage windows its own models report (SPK windows, declared CK coverage,
- * host sample runs, interpolated records), so a gap or source change is found
- * however narrow it is. Only where a model reports no coverage is the channel
- * sampled, and those spans are marked `sampled`: drawn and described as
- * approximate, never as established coverage. Reads are metadata only:
- * `Universe.stateAvailability` never starts a fetch.
+ * - `usable`: data can be shown now (predicted or simulated drawn hatched).
+ * - `not-loaded`: known or possible coverage that isn't loaded. Normal.
+ * - `loading`: a request is actually queued or in flight.
+ * - `problem`: a request failed, or a live feed went quiet.
+ * - `gap`: no data there (drawn blank).
+ * - `undetermined`: the model can't say where its data is without
+ *   evaluating it. Faint, never a gap.
  *
- * Readiness is the entity's own. The scene's kernel buffer is not laid over
- * a row (it is scene-wide and says nothing about one body); it is used only
- * to call an evaluation that failed where the scene has not loaded its data
- * `unresolved` rather than failed.
+ * Provenance is what the product declares (`classification`); a product that
+ * declares none is "source not specified", said only in details.
+ *
+ * Streamed SPICE: an entity's SPK windows come from the loaded pool, so time
+ * outside them where the scene still has files to load is `not-loaded` (or
+ * `loading` while one is in flight), described as "may have data", never a
+ * gap: the manifest doesn't say which bodies a file covers.
  */
-import type { StateAvailability, UnavailableReason } from '@cosmolabe/core';
+import type { CoverageInventory, CoverageSpan, Universe } from '@cosmolabe/core';
 
-export type SourceClass = 'reconstructed' | 'predicted' | 'simulated' | 'unknown';
+export type CoverageState = 'usable' | 'not-loaded' | 'loading' | 'problem' | 'gap' | 'undetermined';
 export type SourceChannel = 'position' | 'attitude';
-export type Readiness = 'resident' | 'unresolved' | 'pending' | 'failed' | 'stale' | 'gap' | 'unavailable';
 
 /** Follows the camera's tracked entity instead of naming one. */
 export const FOLLOW_TRACKED = '@tracked';
-
 export function sourceTrackId(entity: string): string { return `source:${entity}`; }
 
-/** One span of one channel with a single provenance and readiness. */
-export interface SourceSegment {
+export interface Band {
   start: number;
   end: number;
-  /** Null where nothing can be evaluated: no provenance is claimed there. */
-  cls: SourceClass | null;
-  readiness: Readiness;
-  reason?: UnavailableReason;
+  state: CoverageState;
+  /** Usable data the product calls predicted or simulated (drawn hatched). */
+  notMeasured?: boolean;
+  classification?: string;
   sourceId?: string;
   message?: string;
-  /** The product's own classification word, for the hover card. */
-  declared?: string;
-  /** Found by sampling where no coverage windows were reported: approximate. */
-  sampled?: boolean;
+  /** Several spans narrower than a pixel, merged: zoom in for detail. */
+  merged?: boolean;
+  /** From the scene's files, not this entity's own inventory. */
+  sceneWide?: boolean;
 }
 
-/** A span of the combined row: both channels agree, or they do not. */
-export interface CombinedSegment {
-  start: number;
-  end: number;
-  /** One class when every channel present agrees; `mixed` when they differ. */
-  cls: SourceClass | 'mixed' | null;
-  /** True when one channel can be shown and another cannot. */
-  partial: boolean;
-  /** Either channel was found by sampling here: approximate. */
-  sampled: boolean;
-  readiness: Readiness;
-  position: SourceSegment | null;
-  attitude: SourceSegment | null;
-}
-
-export const SOURCE_CLASS_LABELS: Record<SourceClass | 'mixed', string> = {
-  reconstructed: 'Reconstructed',
-  predicted: 'Predicted',
-  simulated: 'Simulated',
-  unknown: 'Unknown provenance',
-  mixed: 'Mixed: position and attitude differ',
+export const STATE_LABELS: Record<CoverageState, string> = {
+  usable: 'Usable',
+  'not-loaded': 'Not loaded',
+  loading: 'Loading',
+  problem: 'Problem',
+  gap: 'No data',
+  undetermined: 'Coverage not declared',
 };
 
-export const READINESS_LABELS: Record<Readiness, string> = {
-  resident: 'Resident',
-  unresolved: 'Not resolved: scene data not loaded',
-  pending: 'Pending',
-  failed: 'Failed',
-  stale: 'Stale',
-  gap: 'Gap',
-  unavailable: 'Unavailable',
+const CLASS_WORDS: Record<string, string> = {
+  reconstructed: 'reconstructed', planned: 'predicted', synthetic: 'simulated', exploratory: 'simulated', authoritative: 'host-authoritative',
 };
 
-/** The product's declared classification, mapped without inference. */
-export function sourceClass(a: StateAvailability): SourceClass {
-  switch (a.classification ?? a.provenance?.classification) {
-    case 'reconstructed': return 'reconstructed';
-    case 'planned': return 'predicted';
-    case 'synthetic':
-    case 'exploratory': return 'simulated';
-    // `authoritative` says who supplied it, not whether it was measured.
-    default: return 'unknown';
-  }
-}
+/** The scene's position buffer over the navigable range, for streamed SPICE. */
+export type SceneBuffer = readonly { start: number; end: number; state: 'ready' | 'loading' | 'absent' | 'failed' }[] | null;
 
-/** Whether, and why not, a state can be shown, from its availability alone. */
-export function readinessOf(a: StateAvailability): Readiness {
-  if (a.available) return 'resident';
-  switch (a.reason) {
-    case 'pending': return 'pending';
-    case 'gap': return 'gap';
-    case 'stale':
-    case 'disconnected': return 'stale';
-    case 'error': return 'failed';
-    default: return 'unavailable';
-  }
-}
-
-function segmentOf(a: StateAvailability, start: number, end: number): SourceSegment {
-  const seg: SourceSegment = { start, end, cls: a.available ? sourceClass(a) : null, readiness: readinessOf(a) };
-  if (a.reason) seg.reason = a.reason;
-  if (a.sourceId) seg.sourceId = a.sourceId;
-  if (a.message) seg.message = a.message;
-  const declared = a.classification ?? a.provenance?.classification;
-  if (declared) seg.declared = declared;
-  return seg;
-}
-
-function sameKind(a: SourceSegment, b: SourceSegment): boolean {
-  return a.cls === b.cls && a.readiness === b.readiness && a.reason === b.reason && a.sourceId === b.sourceId
-    && !!a.sampled === !!b.sampled;
+function fromSpan(s: CoverageSpan): Band {
+  const state: CoverageState = s.state === 'failed' || s.state === 'stale' ? 'problem' : s.state;
+  const band: Band = { start: s.start, end: s.end, state };
+  if (s.classification) band.classification = s.classification;
+  if (state === 'usable' && (s.classification === 'planned' || s.classification === 'synthetic' || s.classification === 'exploratory')) band.notMeasured = true;
+  if (s.sourceId) band.sourceId = s.sourceId;
+  if (s.message) band.message = s.message;
+  return band;
 }
 
 /**
- * One channel's segments over [start, end], from `samples` evaluations of
- * `at`, merging neighbours that agree. A boundary between two samples that
- * disagree is refined by bisection, so an edge lands within
- * `(end - start) / samples / 2^refine` of where the data changes. A change
- * narrower than the sample spacing can be missed; `samples` bounds the cost.
+ * One channel's bands over [start, end] from its inventory, with no state
+ * evaluated. Time outside the inventory's spans is a gap, except where the
+ * scene still has files to load (streamed): not loaded or loading there.
  */
-export function sampleChannel(
-  at: (et: number) => StateAvailability | undefined,
-  start: number,
-  end: number,
-  samples = 160,
-  refine = 6,
-): SourceSegment[] | null {
-  if (!(end > start) || samples < 2) return null;
-  const step = (end - start) / (samples - 1);
-  const first = at(start);
-  if (!first) return null;
-  const out: SourceSegment[] = [];
-  let cur = segmentOf(first, start, start);
-  let prevEt = start;
-  for (let i = 1; i < samples; i++) {
-    const et = i === samples - 1 ? end : start + i * step;
-    const a = at(et);
-    if (!a) return null;
-    const seg = segmentOf(a, et, et);
-    if (sameKind(seg, cur)) { prevEt = et; continue; }
-    // Bisect between the last agreeing sample and this one.
-    let lo = prevEt, hi = et;
-    for (let k = 0; k < refine; k++) {
-      const mid = (lo + hi) / 2;
-      const m = at(mid);
-      if (m && sameKind(segmentOf(m, mid, mid), cur)) lo = mid; else hi = mid;
-    }
-    out.push({ ...cur, end: hi });
-    cur = { ...seg, start: hi };
-    prevEt = et;
+export function channelBands(inv: CoverageInventory | null | undefined, start: number, end: number, scene: SceneBuffer = null): Band[] {
+  if (!(end > start) || !inv) return [];
+  if (inv.basis === 'continuous') return [{ start, end, state: 'usable' }];
+  const own: Band[] = [];
+  // Binary search to the first span that can reach the window.
+  const spans = inv.spans;
+  let lo = 0, hi = spans.length;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (spans[mid]!.end < start) lo = mid + 1; else hi = mid; }
+  for (let i = lo; i < spans.length && spans[i]!.start <= end; i++) {
+    const b = fromSpan(spans[i]!);
+    own.push({ ...b, start: Math.max(start, b.start), end: Math.min(end, b.end) });
   }
-  out.push({ ...cur, end });
+  // Fill the rest: undetermined models stay undetermined; others are gaps.
+  const rest: Band = inv.basis === 'undetermined' ? { start: 0, end: 0, state: 'undetermined' } : { start: 0, end: 0, state: 'gap' };
+  const out: Band[] = [];
+  let at = start;
+  for (const b of own) {
+    if (b.start > at) out.push(...fillWithScene({ ...rest, start: at, end: b.start }, scene));
+    out.push(b);
+    at = Math.max(at, b.end);
+  }
+  if (end > at) out.push(...fillWithScene({ ...rest, start: at, end }, scene));
   return out;
 }
 
-const READINESS_RANK: Record<Readiness, number> = {
-  resident: 0, pending: 1, unresolved: 2, stale: 3, gap: 4, unavailable: 5, failed: 6,
-};
-
-/** The worse of two readiness states, for a span covered by both. */
-export function worseReadiness(a: Readiness, b: Readiness): Readiness {
-  return READINESS_RANK[a] >= READINESS_RANK[b] ? a : b;
+/** Time this entity's inventory doesn't cover, where the scene still loads files. */
+function fillWithScene(band: Band, scene: SceneBuffer): Band[] {
+  if (!scene?.length) return [band];
+  const out: Band[] = [];
+  let at = band.start;
+  for (const r of scene) {
+    const s = Math.max(band.start, r.start), e = Math.min(band.end, r.end);
+    if (e <= s || r.state === 'ready') continue;
+    if (s > at) out.push({ ...band, start: at, end: s });
+    const state: CoverageState = r.state === 'loading' ? 'loading' : r.state === 'failed' ? 'problem' : 'not-loaded';
+    out.push({ start: s, end: e, state, sceneWide: true,
+      message: state === 'loading' ? 'A file covering this time is loading; it may hold this body\'s data.'
+        : state === 'problem' ? 'A file covering this time failed to load.'
+        : 'A file covering this time is not loaded; it may hold this body\'s data.' });
+    at = e;
+  }
+  if (band.end > at) out.push({ ...band, start: at });
+  return out;
 }
 
-/**
- * Where an entity's own evaluation failed while the scene's data for that
- * time is not loaded (`notLoaded`), the failure can't be told apart from
- * missing data: call it unresolved. Nothing else in the row changes; a span
- * the entity can evaluate stays resident whatever the scene buffer says.
- */
-export function markUnresolved(
-  segments: readonly SourceSegment[],
-  notLoaded: readonly { start: number; end: number }[] | null,
-): SourceSegment[] {
-  if (!notLoaded?.length) return [...segments];
-  const out: SourceSegment[] = [];
-  for (const seg of segments) {
-    if (seg.readiness !== 'failed') { out.push(seg); continue; }
-    let at = seg.start;
-    for (const b of notLoaded) {
-      const s = Math.max(seg.start, b.start), e = Math.min(seg.end, b.end);
-      if (e <= s) continue;
-      if (s > at) out.push({ ...seg, start: at, end: s });
-      out.push({ ...seg, start: s, end: e, readiness: 'unresolved' });
-      at = e;
-    }
-    if (seg.end > at) out.push({ ...seg, start: at, end: seg.end });
-  }
-  return mergeAdjacent(out);
-}
-
-/** Most coverage intervals walked in one window before the rest is sampled. */
-export const MAX_COVERAGE_INTERVALS = 600;
+const PRIORITY: Record<CoverageState, number> = { problem: 5, loading: 4, gap: 3, 'not-loaded': 2, undetermined: 1, usable: 0 };
 
 /**
- * One channel over [start, end], coverage first (see the module comment).
- * `samples` is the budget for checking inside covered spans (for a source
- * or class change within one run) and for spans with no coverage windows.
+ * Bands merged to the screen: runs of bands narrower than a pixel become
+ * one, marked `merged`, with the most important state among them, so the row
+ * never looks more continuous (or more broken) than it is, and the DOM stays
+ * bounded by the width.
  */
-export function resolveChannel(
-  at: (et: number) => StateAvailability | undefined,
-  start: number,
-  end: number,
-  samples = 120,
-): SourceSegment[] | null {
-  if (!(end > start)) return null;
-  const span = end - start;
-  const eps = Math.max(1e-3, span * 1e-9);
-  const out: SourceSegment[] = [];
-  const budget = (a: number, b: number) => Math.max(2, Math.ceil(samples * (b - a) / span));
-  let et = start;
-  let walked = 0;
-  while (et < end) {
-    const a = at(et);
-    if (!a) return null;
-    const cover = a.coverage?.filter(c => c.end >= c.start) ?? [];
-    const here = cover.find(c => et >= c.start && et <= c.end);
-    if (walked++ < MAX_COVERAGE_INTERVALS && a.available && here) {
-      // A covered run: check inside for a source or class change.
-      const runEnd = Math.min(here.end, end);
-      const inner = runEnd > et ? sampleChannel(at, et, runEnd, budget(et, runEnd)) : [segmentOf(a, et, runEnd)];
-      if (!inner) return null;
-      out.push(...inner);
-      et = runEnd + eps;
-      continue;
-    }
-    if (walked < MAX_COVERAGE_INTERVALS && !a.available && cover.length) {
-      // Not evaluable here; the coverage says where the next run starts.
-      const next = cover.map(c => c.start).filter(s => s > et).sort((x, y) => x - y)[0];
-      const gapEnd = Math.min(next ?? end, end);
-      out.push(segmentOf(a, et, gapEnd));
-      et = next != null && next < end ? next : end;
-      continue;
-    }
-    // No coverage reported (or too many intervals): sample, and say so.
-    const rest = sampleChannel(at, et, end, budget(et, end));
-    if (!rest) return null;
-    out.push(...rest.map(s => ({ ...s, sampled: true })));
-    break;
-  }
-  // Close the step taken past each run's end, then merge what agrees.
-  for (let i = 0; i + 1 < out.length; i++) {
-    if (out[i + 1]!.start - out[i]!.end <= 2 * eps) out[i]!.end = out[i + 1]!.start;
-  }
-  const last = out[out.length - 1];
-  if (last) last.end = end;
-  return mergeAdjacent(out);
-}
-
-/**
- * Per pixel bucket, whether the row changes inside it: a gap or source
- * change narrower than a pixel is drawn as a fragment mark rather than
- * hidden under its neighbours, so the row never looks more continuous than
- * it is.
- */
-export function fragmentBuckets<T extends { start: number; end: number }>(segments: readonly T[], start: number, end: number, widthPx: number): { start: number; end: number }[] {
-  if (!(end > start) || !(widthPx > 0)) return [];
+export function toPixels(bands: readonly Band[], start: number, end: number, widthPx: number): Band[] {
+  if (!(end > start) || !(widthPx > 0)) return [...bands];
   const px = (end - start) / widthPx;
-  const out: { start: number; end: number }[] = [];
-  for (const s of segments) {
-    if (s.end - s.start >= px) continue;
+  const out: Band[] = [];
+  for (const b of bands) {
     const last = out[out.length - 1];
-    if (last && s.start - last.end <= px) last.end = Math.max(last.end, s.end);
-    else out.push({ start: s.start, end: Math.max(s.end, s.start) });
+    const narrow = b.end - b.start < px;
+    if (last && narrow && (last.merged || last.end - last.start < px) && b.start - last.end <= px) {
+      const keep = PRIORITY[b.state] > PRIORITY[last.state] ? b : last;
+      out[out.length - 1] = { ...keep, start: last.start, end: b.end, merged: true };
+    } else if (last && !narrow && !last.merged && last.state === b.state && last.end === b.start && !!last.notMeasured === !!b.notMeasured) {
+      out[out.length - 1] = { ...last, end: b.end };
+    } else {
+      out.push({ ...b });
+    }
   }
   return out;
 }
 
-function mergeAdjacent(list: SourceSegment[]): SourceSegment[] {
-  const out: SourceSegment[] = [];
-  for (const seg of list) {
-    const last = out[out.length - 1];
-    if (last && sameKind(last, seg) && last.end === seg.start) last.end = seg.end;
-    else out.push({ ...seg });
+/**
+ * Per-entity inventories, shared by every row: re-read only when `revision`
+ * (the scene's kernel and host-data revisions) changes.
+ */
+export class CoverageCache {
+  private readonly entries = new Map<string, { revision: string; value: { position: CoverageInventory | null; attitude?: CoverageInventory } }>();
+  /** Inventory reads since creation: for tests and diagnostics. */
+  reads = 0;
+  get(universe: Universe, body: string, revision: string) {
+    const hit = this.entries.get(body);
+    if (hit && hit.revision === revision) return hit.value;
+    this.reads++;
+    const value = universe.coverageInventory(body);
+    this.entries.set(body, { revision, value });
+    return value;
   }
-  return out;
+  clear() { this.entries.clear(); }
 }
+export const coverageCache = new CoverageCache();
 
-function at<T extends { start: number; end: number }>(list: readonly T[] | null, et: number): T | null {
-  if (!list) return null;
-  for (const s of list) if (et >= s.start && et <= s.end) return s;
+/** The band at `et`, if any. */
+export function bandAt(bands: readonly Band[], et: number): Band | null {
+  for (const b of bands) if (et >= b.start && et <= b.end) return b;
   return null;
 }
 
-/**
- * The combined row: one span per change in either channel. A span where the
- * channels' classes differ is `mixed`; where one can be shown and the other
- * cannot it is `partial`, and takes the worse readiness.
- */
-export function combineChannels(position: readonly SourceSegment[], attitude: readonly SourceSegment[] | null): CombinedSegment[] {
-  const edges = new Set<number>();
-  for (const s of position) { edges.add(s.start); edges.add(s.end); }
-  for (const s of attitude ?? []) { edges.add(s.start); edges.add(s.end); }
-  const sorted = [...edges].sort((a, b) => a - b);
-  const out: CombinedSegment[] = [];
-  for (let i = 0; i + 1 < sorted.length; i++) {
-    const a = sorted[i]!, b = sorted[i + 1]!;
-    if (b <= a) continue;
-    const mid = (a + b) / 2;
-    const p = at(position, mid);
-    const q = at(attitude, mid);
-    const present = [p, q].filter((s): s is SourceSegment => s != null);
-    if (!present.length) continue;
-    const shown = present.filter(s => s.cls != null);
-    const classes = new Set(shown.map(s => s.cls));
-    const cls = shown.length === 0 ? null : classes.size > 1 ? 'mixed' : shown[0]!.cls;
-    const partial = shown.length > 0 && shown.length < present.length;
-    const readiness = present.map(s => s.readiness).reduce(worseReadiness);
-    const last = out[out.length - 1];
-    const sampled = !!(p?.sampled || q?.sampled);
-    if (last && last.end === a && last.cls === cls && last.partial === partial && last.readiness === readiness && last.sampled === sampled
-      && last.position?.sourceId === p?.sourceId && last.attitude?.sourceId === q?.sourceId) {
-      last.end = b;
-      continue;
-    }
-    out.push({ start: a, end: b, cls, partial, readiness, sampled, position: p, attitude: q });
-  }
-  return out;
+/** A short readout for a channel's band: state, and the declared source when usable. */
+export function bandText(b: Band | null): string {
+  if (!b) return 'No data';
+  if (b.state === 'usable') return b.classification ? `Usable · ${CLASS_WORDS[b.classification] ?? b.classification}` : 'Usable';
+  return STATE_LABELS[b.state];
 }
 
-/** A plain-language summary of a span, for the hover card and screen readers. */
-export function describeSegment(seg: SourceSegment, channel: SourceChannel): string {
+/** The longer description for details and screen readers. */
+export function bandDetail(b: Band, channel: SourceChannel): string {
   const what = channel === 'position' ? 'Position' : 'Attitude';
-  const parts = [`${what}: ${seg.cls ? SOURCE_CLASS_LABELS[seg.cls] : 'not available'}`];
-  if (seg.readiness !== 'resident') parts.push(READINESS_LABELS[seg.readiness]);
-  if (seg.sampled) parts.push('approximate: no coverage windows reported, found by sampling');
-  if (seg.declared && seg.cls === 'unknown') parts.push(`declared ${seg.declared}`);
-  if (seg.sourceId) parts.push(`source ${seg.sourceId}`);
-  if (seg.message) parts.push(seg.message);
+  const parts = [`${what}: ${STATE_LABELS[b.state]}`];
+  if (b.state === 'usable') parts.push(b.classification ? `declared ${CLASS_WORDS[b.classification] ?? b.classification}` : 'source not specified');
+  if (b.sourceId) parts.push(b.sourceId);
+  if (b.message) parts.push(b.message);
+  if (b.merged) parts.push('several changes narrower than the screen can show here');
   return parts.join(' · ');
+}
+
+/** The combined row's readout: whether usable data exists at `et`, per channel. */
+export function combinedText(p: Band | null, a: Band | null | undefined): string {
+  const pu = p?.state === 'usable', au = a?.state === 'usable';
+  if (a === undefined) return bandText(p);
+  if (pu && au) return p!.classification ? `Usable · ${CLASS_WORDS[p!.classification] ?? p!.classification}` : 'Usable';
+  if (pu) return `Position only · attitude ${STATE_LABELS[a?.state ?? 'gap'].toLowerCase()}`;
+  if (au) return `Attitude only · position ${STATE_LABELS[p?.state ?? 'gap'].toLowerCase()}`;
+  return bandText(p);
 }

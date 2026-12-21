@@ -24,17 +24,21 @@ export function viewpointNeedsAttitude(attitude: Attitude, def: ViewpointDefinit
 export function guardStreamedAttitude(
   spice: HeritageSpice,
   attitude: Attitude,
-  readiness: (et: number) => 'ready' | 'pending' | 'failed',
+  readiness: (et: number) => 'ready' | 'pending' | 'not-loaded' | 'failed',
 ): void {
   if (!attitude) return;
   const check = (et: number, ...frames: string[]) => {
     if (!frames.some((frame) => needsFrame(attitude, frame))) return;
     const status = readiness(et);
     if (status === 'ready') return;
+    // The scientific guard is unchanged (no attitude until resident); only
+    // the words say whether anything is actually on its way.
     throw new StateUnavailableError({
       available: false,
-      reason: status === 'pending' ? 'pending' : 'error',
-      message: status === 'pending' ? 'Attitude kernels are loading' : 'Attitude kernels failed to load',
+      reason: status === 'failed' ? 'error' : 'pending',
+      message: status === 'pending' ? 'Attitude kernels are loading'
+        : status === 'not-loaded' ? 'Attitude kernels for this time are not loaded yet'
+        : 'Attitude kernels failed to load',
     });
   };
 

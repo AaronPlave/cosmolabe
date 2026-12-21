@@ -1,3 +1,4 @@
+import { usableSpans, type CoverageInventory } from './coverage-inventory.js';
 import type { SurfaceRasterDefinition } from './catalog/SurfaceRaster.js';
 import { MissionActivityStore } from './MissionActivity.js';
 import { StateUnavailableError, type StateAvailability, type UnavailableReason } from './availability.js';
@@ -467,6 +468,26 @@ export class Universe {
         }
       }
     }
+    return { position, attitude };
+  }
+
+  /**
+   * Where a body's position and attitude have data, as metadata only (#344):
+   * each model's declared or held coverage, with no state evaluated, for
+   * timelines. Models without an inventory: a known start and end is
+   * `bounds`; none is an analytic model, `continuous`. `attitude` is
+   * undefined for a body with no rotation model. A parent chain's coverage is
+   * not folded in; exact-time reads (`stateAvailability`) still check it.
+   */
+  coverageInventory(bodyName: string): { position: CoverageInventory | null; attitude?: CoverageInventory } {
+    const body = this.getBody(bodyName);
+    if (!body) return { position: null };
+    const t = body.trajectory;
+    const position = t.coverageInventory?.() ?? (t.startTime != null && t.endTime != null && t.endTime >= t.startTime
+      ? { basis: 'bounds' as const, revision: `bounds:${t.startTime}:${t.endTime}`, spans: usableSpans([{ start: t.startTime, end: t.endTime }]) }
+      : { basis: 'continuous' as const, revision: 'continuous', spans: [] });
+    const r = body.rotation;
+    const attitude = r ? r.coverageInventory?.() ?? { basis: 'continuous' as const, revision: 'continuous', spans: [] } : undefined;
     return { position, attitude };
   }
 

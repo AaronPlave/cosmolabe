@@ -55,7 +55,7 @@
   import type { SourceEntity } from './TimelineTrackManager.svelte';
   import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight, setTimelineDockHeight, registerTimelineTracks, setTimelineSourceTrack } from '../../lib/timeline-layout.svelte';
   import { timelineStep, runTimelineStep, supersedeTimelineStep, clearTimelineStepMessage } from '../../lib/timeline-navigation.svelte';
-  import { sourceTrackId, FOLLOW_TRACKED, resolveChannel } from '../../lib/source-coverage';
+  import { sourceTrackId, FOLLOW_TRACKED, coverageCache } from '../../lib/source-coverage';
   import { getUniverse } from '../../lib/loader';
   import { etFromDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
   import ClusterChoice from './ClusterChoice.svelte';
@@ -263,11 +263,11 @@
     profiles: profileItems,
     profileTitle: item => profileQuantity(item.profile.quantity)?.label ?? item.profile.quantity,
   }, trackOps));
-  // Source and coverage tracks (#344 §4): listed by entity in the layout,
+  // Data coverage tracks (#344 §4): listed by entity in the layout,
   // off until added. `@tracked` follows the camera's tracked entity.
   const sourceDescriptors = $derived(trackLayout.layout.sources.map((entity): TrackDescriptor => ({
     id: sourceTrackId(entity), kind: 'source',
-    label: entity === FOLLOW_TRACKED ? 'Source · tracked entity' : `Source · ${entity}`,
+    label: entity === FOLLOW_TRACKED ? 'Data coverage · tracked entity' : `Data coverage · ${entity}`,
     entity: entity === FOLLOW_TRACKED ? vs.trackedBodyName : entity,
   })));
   // Entities a source track can be added for: the tracked entity (followed)
@@ -838,15 +838,15 @@
   //
   // Behind the range control rather than as a row of buttons. "Fit mission"
   // is the existing reset to the full range.
-  // Where the tracked entity's position can be evaluated across the
-  // navigable range, from its coverage windows (sampled only where a model
-  // reports none; no fetch).
+  // Where the tracked entity's position has usable data, from its cached
+  // coverage inventory (metadata only; nothing evaluated or fetched).
   function availableSpan(body: string): [number, number] | null {
     const u = getUniverse();
     if (!u?.getBody(body)) return null;
-    const segs = resolveChannel(et => u.stateAvailability(body, et).position, vs.scrubBaseMin, vs.scrubBaseMax, 200);
-    const shown = segs?.filter(s => s.cls != null) ?? [];
-    return shown.length ? [shown[0]!.start, shown[shown.length - 1]!.end] : null;
+    const inv = coverageCache.get(u, body, `${vs.kernelRevision}|${vs.missionStateRevision}`).position;
+    if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined') return null;
+    const usable = inv.spans.filter(s => s.state === 'usable');
+    return usable.length ? [usable[0]!.start, usable[usable.length - 1]!.end] : null;
   }
 
   // Wall-clock Now, kept apart from the clock and any requested seek.

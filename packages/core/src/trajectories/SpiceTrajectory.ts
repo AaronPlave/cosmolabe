@@ -1,3 +1,5 @@
+import type { DataProvenance } from '../plugins/PluginData.js';
+import { usableSpans, type CoverageInventory } from '../coverage-inventory.js';
 import type { SpiceInstance, Vec3 } from '../spice-injection.js';
 import type { CoverageInterval, StateAvailability } from '../availability.js';
 import type { CartesianState, Trajectory } from './Trajectory.js';
@@ -51,6 +53,8 @@ export class SpiceTrajectory implements Trajectory {
     private readonly target: string,
     private readonly center: string,
     private readonly spiceFrameName: string,
+    /** The catalog's declared product classification, if it states one. */
+    private readonly classification?: DataProvenance['classification'],
   ) {
     this.poolGeneration = coverageGenerations.get(spice) ?? { current: 0 };
     coverageGenerations.set(spice, this.poolGeneration);
@@ -90,6 +94,15 @@ export class SpiceTrajectory implements Trajectory {
 
   availabilityAt(et: number): StateAvailability {
     return this.stateWithAvailabilityAt(et).availability;
+  }
+
+  /** The SPK windows the pool holds for the target (spkcov, cached per pool change); no state evaluated. */
+  coverageInventory(): CoverageInventory {
+    this.queryCoverage();
+    const revision = `spk:${this._coverageGeneration}`;
+    return this._coverage.length
+      ? { basis: 'declared', revision, spans: usableSpans(this._coverage, { sourceId: `spice:${this.target}`, ...(this.classification ? { classification: this.classification } : {}) }) }
+      : { basis: 'undetermined', revision, spans: [] };
   }
 
   /**

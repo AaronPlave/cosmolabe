@@ -527,7 +527,10 @@ async function buildStreamedSceneSpice(
   const et = typeof json.defaultTime === 'string' ? etFromCalendarString(json.defaultTime) : 0;
   const stream = new KernelStreaming(s, manifest, config, (_name, bytes) => rememberKernelFrames(bytes.buffer as ArrayBuffer));
   streaming = stream;
-  guardStreamedAttitude(s, config.attitude, (at) => stream.residency.readiness(at).status);
+  guardStreamedAttitude(s, config.attitude, (at) => {
+    const r = stream.residency.readiness(at);
+    return r.status === 'pending' && !r.requested ? 'not-loaded' : r.status;
+  });
   streamPlan = new StreamedAnalysisPlan(manifest, config.manifestUrl);
   await stream.prime(et, ({ loadedBytes, totalBytes, pending }) => {
     if (signal.aborted) return;

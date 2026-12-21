@@ -1,3 +1,5 @@
+import type { DataProvenance } from '../plugins/PluginData.js';
+import { usableSpans, type CoverageInventory } from '../coverage-inventory.js';
 import type { SpiceInstance } from '../spice-injection.js';
 import { StateUnavailableError, type CoverageInterval } from '../availability.js';
 import type {
@@ -27,8 +29,17 @@ export class SpiceRotation implements RotationModel {
      *  rest pose through a gap rather than in whatever pose it last had. */
     readonly fallbackFrame?: string,
     readonly coverage?: readonly CoverageInterval[],
+    /** The catalog's declared product classification, if it states one. */
+    readonly classification?: DataProvenance['classification'],
   ) {
     this.sourceFrame = inertialFrame;
+  }
+
+  /** Declared pointing coverage when the catalog gives it; otherwise undetermined (never sampled). */
+  coverageInventory(): CoverageInventory {
+    return this.coverage
+      ? { basis: 'declared', revision: 'ck:declared', spans: usableSpans(this.coverage, { sourceId: `spice:${this.bodyFixedFrame}`, ...(this.classification ? { classification: this.classification } : {}) }) }
+      : { basis: 'undetermined', revision: 'ck:undeclared', spans: [] };
   }
 
   rotationAt(et: number): Quaternion {

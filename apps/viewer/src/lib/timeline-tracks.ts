@@ -91,7 +91,7 @@ const TYPE_LABELS: Record<TrackKind, string> = {
   plugin: 'Observations and tracks',
   event: 'Events',
   profile: 'Profiles',
-  source: 'Source and coverage',
+  source: 'Data coverage',
 };
 
 const TYPE_ORDER: TrackKind[] = ['activity', 'plugin', 'event', 'profile', 'source'];

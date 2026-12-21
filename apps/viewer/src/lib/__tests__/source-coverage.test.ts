@@ -1,125 +1,75 @@
 import { describe, it, expect } from 'vitest';
-import type { StateAvailability } from '@cosmolabe/core';
-import { sampleChannel, resolveChannel, sourceClass, readinessOf, combineChannels, markUnresolved, fragmentBuckets, describeSegment, type SourceSegment } from '../source-coverage';
+import type { CoverageInventory, Universe } from '@cosmolabe/core';
+import { channelBands, toPixels, bandText, combinedText, bandDetail, CoverageCache, bandAt } from '../source-coverage';
 
-describe('source classification', () => {
-  it('maps only what the product declares', () => {
-    expect(sourceClass({ available: true, classification: 'reconstructed' })).toBe('reconstructed');
-    expect(sourceClass({ available: true, classification: 'planned' })).toBe('predicted');
-    expect(sourceClass({ available: true, classification: 'synthetic' })).toBe('simulated');
-    expect(sourceClass({ available: true, classification: 'exploratory' })).toBe('simulated');
-    // Authoritative says who, not whether it was measured.
-    expect(sourceClass({ available: true, classification: 'authoritative' })).toBe('unknown');
-    // Nothing declared: unknown, whatever a SPICE body or a cache would suggest.
-    expect(sourceClass({ available: true, sourceId: 'naif:-82' })).toBe('unknown');
-  });
+const inv = (spans: CoverageInventory['spans'], basis: CoverageInventory['basis'] = 'declared'): CoverageInventory => ({ basis, revision: 'r', spans });
 
-  it('keeps readiness separate from provenance', () => {
-    expect(readinessOf({ available: true })).toBe('resident');
-    expect(readinessOf({ available: false, reason: 'pending' })).toBe('pending');
-    expect(readinessOf({ available: false, reason: 'gap' })).toBe('gap');
-    expect(readinessOf({ available: false, reason: 'disconnected' })).toBe('stale');
-    expect(readinessOf({ available: false, reason: 'error' })).toBe('failed');
-    expect(readinessOf({ available: false, reason: 'before-coverage' })).toBe('unavailable');
-  });
-});
-
-describe('sampleChannel', () => {
-  const at = (et: number): StateAvailability =>
-    et < 100 ? { available: false, reason: 'before-coverage' }
-      : et < 600 ? { available: true, classification: 'reconstructed', sourceId: 'a' }
-        : et < 610 ? { available: false, reason: 'gap' }
-          : { available: true, classification: 'planned', sourceId: 'a' };
-
-  it('merges agreeing samples and refines edges by bisection', () => {
-    const segs = sampleChannel(at, 0, 1000, 201, 8)!;
-    expect(segs.map(s => [s.cls, s.readiness])).toEqual([
-      [null, 'unavailable'], ['reconstructed', 'resident'], [null, 'gap'], ['predicted', 'resident'],
-    ]);
-    expect(segs[1]!.start).toBeCloseTo(100, 0);
-    expect(segs[2]!.start).toBeCloseTo(600, 0);
-    expect(segs[3]!.start).toBeCloseTo(610, 0);
-    expect(segs[3]!.end).toBe(1000);
-  });
-
-  it('declines an empty window', () => {
-    expect(sampleChannel(at, 5, 5)).toBeNull();
-  });
-});
-
-describe('combineChannels', () => {
-  const seg = (start: number, end: number, cls: SourceSegment['cls'], readiness: SourceSegment['readiness'] = 'resident'): SourceSegment =>
-    ({ start, end, cls, readiness });
-
-  it('marks mixed classes and partial availability', () => {
-    const out = combineChannels(
-      [seg(0, 100, 'reconstructed')],
-      [seg(0, 40, 'reconstructed'), seg(40, 70, 'predicted'), seg(70, 100, null, 'gap')],
-    );
-    expect(out.map(s => [s.start, s.end, s.cls, s.partial, s.readiness])).toEqual([
-      [0, 40, 'reconstructed', false, 'resident'],
-      [40, 70, 'mixed', false, 'resident'],
-      [70, 100, 'reconstructed', true, 'gap'],
+describe('channelBands', () => {
+  it('reads spans in the window and leaves the rest as gaps, with no state evaluated', () => {
+    const b = channelBands(inv([
+      { start: 0, end: 100, state: 'usable', classification: 'reconstructed' },
+      { start: 102, end: 104, state: 'usable', classification: 'planned' },
+      { start: 200, end: 300, state: 'not-loaded' },
+    ]), 50, 250);
+    expect(b.map(x => [x.start, x.end, x.state, !!x.notMeasured])).toEqual([
+      [50, 100, 'usable', false], [100, 102, 'gap', false], [102, 104, 'usable', true], [104, 200, 'gap', false], [200, 250, 'not-loaded', false],
     ]);
   });
 
-  it('works for an entity with no attitude model', () => {
-    expect(combineChannels([seg(0, 10, 'simulated')], null).map(s => s.cls)).toEqual(['simulated']);
+  it('never calls an undetermined model a gap, and a continuous one is usable throughout', () => {
+    expect(channelBands(inv([], 'undetermined'), 0, 10).map(b => b.state)).toEqual(['undetermined']);
+    expect(channelBands(inv([], 'continuous'), 0, 10).map(b => b.state)).toEqual(['usable']);
   });
-});
 
-describe('markUnresolved', () => {
-  it('calls a failure unresolved only where the scene has not loaded its data', () => {
-    const out = markUnresolved([
-      { start: 0, end: 50, cls: 'reconstructed', readiness: 'resident' },
-      { start: 50, end: 100, cls: null, readiness: 'failed', reason: 'error' },
-    ], [{ start: 0, end: 80 }]);
-    expect(out.map(s => [s.start, s.end, s.readiness])).toEqual([[0, 50, 'resident'], [50, 80, 'unresolved'], [80, 100, 'failed']]);
-  });
-});
-
-describe('resolveChannel', () => {
-  // Coverage windows with a 2-second gap and a 3-second planned run, far
-  // narrower than the 1000-second spacing 120 samples would give over 1e5 s.
-  const runs = [
-    { start: 0, end: 40_000, classification: 'reconstructed' as const },
-    { start: 40_002, end: 40_005, classification: 'planned' as const },
-    { start: 40_005, end: 100_000, classification: 'reconstructed' as const },
-  ];
-  const coverage = runs.map(({ start, end }) => ({ start, end }));
-  const at = (et: number): StateAvailability => {
-    const r = runs.find(r => et >= r.start && et <= r.end);
-    return r ? { available: true, classification: r.classification, coverage } : { available: false, reason: 'gap', coverage };
-  };
-
-  it('finds gaps and source changes narrower than the sample spacing from coverage', () => {
-    const segs = resolveChannel(at, 0, 100_000, 120)!;
-    expect(segs.map(s => [s.cls, s.readiness])).toEqual([
-      ['reconstructed', 'resident'], [null, 'gap'], ['predicted', 'resident'], ['reconstructed', 'resident'],
+  it('marks time outside an entity\'s loaded windows as not loaded or loading where the scene still has files, never a gap', () => {
+    const b = channelBands(inv([{ start: 0, end: 10, state: 'usable' }]), 0, 40, [
+      { start: 0, end: 15, state: 'ready' }, { start: 15, end: 25, state: 'absent' }, { start: 25, end: 30, state: 'loading' }, { start: 30, end: 40, state: 'ready' },
     ]);
-    expect(segs[1]!.start).toBeCloseTo(40_000, 0);
-    expect(segs[1]!.end).toBeCloseTo(40_002, 0);
-    expect(segs.some(s => s.sampled)).toBe(false);
-    // Plain sampling at the same budget misses them: the reason this exists.
-    expect(sampleChannel(at, 0, 100_000, 120)!.length).toBe(1);
+    expect(b.map(x => [x.start, x.end, x.state, !!x.sceneWide])).toEqual([
+      [0, 10, 'usable', false], [10, 15, 'gap', false], [15, 25, 'not-loaded', true], [25, 30, 'loading', true], [30, 40, 'gap', false],
+    ]);
   });
 
-  it('marks spans with no coverage windows as sampled, not established', () => {
-    const segs = resolveChannel(() => ({ available: true }), 0, 10)!;
-    expect(segs).toHaveLength(1);
-    expect(segs[0]!.sampled).toBe(true);
-    expect(describeSegment(segs[0]!, 'position')).toMatch(/approximate/);
-  });
-
-  it('flags spans too narrow to draw', () => {
-    const segs = resolveChannel(at, 0, 100_000, 120)!;
-    expect(fragmentBuckets(segs, 0, 100_000, 800)).toEqual([{ start: segs[1]!.start, end: segs[2]!.end }]);
+  it('maps failed and stale to one problem state', () => {
+    const b = channelBands(inv([{ start: 0, end: 5, state: 'failed', message: 'HTTP 500' }, { start: 5, end: 9, state: 'stale' }]), 0, 9);
+    expect(b.map(x => x.state)).toEqual(['problem', 'problem']);
   });
 });
 
-describe('describeSegment', () => {
-  it('names the channel, class, readiness and source', () => {
-    expect(describeSegment({ start: 0, end: 1, cls: 'unknown', readiness: 'stale', declared: 'authoritative', sourceId: 'host' }, 'attitude'))
-      .toBe('Attitude: Unknown provenance · Stale · declared authoritative · source host');
+describe('toPixels', () => {
+  it('merges runs narrower than a pixel, keeping the most important state', () => {
+    // 1000 s over 100 px: 10 s a pixel.
+    const bands = channelBands(inv([
+      { start: 0, end: 400, state: 'usable' },
+      { start: 401, end: 403, state: 'usable' }, { start: 404, end: 406, state: 'usable' },
+      { start: 500, end: 1000, state: 'usable' },
+    ]), 0, 1000);
+    const px = toPixels(bands, 0, 1000, 100);
+    const merged = px.filter(b => b.merged);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.state).toBe('gap');
+    expect(px.length).toBeLessThan(bands.length);
+  });
+});
+
+describe('readouts', () => {
+  it('says usable with the declared source, and leaves an undeclared source to the details', () => {
+    expect(bandText({ start: 0, end: 1, state: 'usable', classification: 'reconstructed' })).toBe('Usable · reconstructed');
+    expect(bandText({ start: 0, end: 1, state: 'usable' })).toBe('Usable');
+    expect(bandDetail({ start: 0, end: 1, state: 'usable' }, 'attitude')).toMatch(/source not specified/);
+    expect(combinedText({ start: 0, end: 1, state: 'usable' }, { start: 0, end: 1, state: 'undetermined' })).toBe('Position only · attitude coverage not declared');
+    expect(bandAt([{ start: 0, end: 5, state: 'gap' }], 3)?.state).toBe('gap');
+  });
+});
+
+describe('CoverageCache', () => {
+  it('reads an entity\'s inventory once per revision, however many rows or frames ask', () => {
+    let calls = 0;
+    const u = { coverageInventory: () => { calls++; return { position: inv([]) }; } } as unknown as Universe;
+    const cache = new CoverageCache();
+    for (let i = 0; i < 50; i++) cache.get(u, 'Cassini', 'k1|m1');
+    expect(calls).toBe(1);
+    cache.get(u, 'Cassini', 'k2|m1');
+    expect(calls).toBe(2);
   });
 });

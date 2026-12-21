@@ -14,6 +14,7 @@
  * "SC-1" }` (and the same for `rotationModel`), through `UniverseOptions`'
  * factories. The catalog keeps owning models, labels, trails and sensors.
  */
+import { overlayUsable, type CoverageInventory, type CoverageSpan } from './coverage-inventory.js';
 import type { CartesianState, Trajectory } from './trajectories/Trajectory.js';
 import { hermiteState } from './trajectories/InterpolatedStates.js';
 import type { Quaternion, RotationModel } from './rotations/RotationModel.js';
@@ -302,6 +303,7 @@ function sourceIdOf(spec: unknown, what: string): string {
 export class MissionStateManager {
   private readonly entries = new Map<string, SourceEntry>();
   private readonly listeners = new Set<(change: MissionStateChange) => void>();
+  private readonly revisions = new Map<string, number>();
   private universe: Universe | null = null;
   private focusEt: number | null = null;
   private generation = 0;
@@ -422,6 +424,53 @@ export class MissionStateManager {
     if (!ch) return undefined;
     if (ch.declared) return ch.declared;
     return ch.times.length ? { start: ch.times[0], end: ch.times[ch.times.length - 1] } : undefined;
+  }
+
+  /**
+   * A channel's coverage as metadata (#344): usable runs with their
+   * classification, gaps inside answered windows, windows requested and in
+   * flight, a failed window, declared coverage not loaded yet, and a live
+   * feed gone quiet after its last sample. Nothing is evaluated.
+   */
+  inventory(id: string, kind: MissionStateChannel): CoverageInventory {
+    const entry = this.entries.get(id);
+    const ch = entry?.channels[kind];
+    const quiet = !!entry && (entry.connection === 'disconnected'
+      || (entry.connection === 'live' && this.now() - entry.lastPush > (entry.source.staleAfterMs ?? DEFAULT_STALE_MS)));
+    const revision = `ms:${id}:${this.revisions.get(id) ?? 0}:${entry?.connection ?? 'none'}:${quiet ? 'quiet' : ''}`;
+    if (!entry || !ch || ch.error) return { basis: 'declared', revision, spans: [] };
+    const spans: CoverageSpan[] = [];
+    const runs = evaluableRuns(ch);
+    for (const run of runs) {
+      const i = floorIndex(ch.times, run.start);
+      const meta = ch.meta[Math.max(0, i)];
+      spans.push({ start: run.start, end: run.end, state: 'usable', sourceId: id, classification: meta?.classification });
+    }
+    // Inside answered windows but not usable: gaps.
+    let gaps: CoverageInterval[] = [...ch.loaded];
+    for (const run of runs) gaps = subtract(gaps, run);
+    for (const g of gaps) if (g.end > g.start) spans.push({ start: g.start, end: g.end, state: 'gap', sourceId: id });
+    // Requested and in flight; a failed window; declared but not loaded.
+    let unanswered: CoverageInterval[] = ch.declared ? [ch.declared] : [];
+    for (const l of ch.loaded) unanswered = subtract(unanswered, l);
+    for (const r of ch.inflight) {
+      spans.push({ start: r.window.start, end: r.window.end, state: 'loading', sourceId: id, message: 'Requested from the source.' });
+      unanswered = subtract(unanswered, r.window);
+    }
+    if (ch.failure) {
+      spans.push({ start: ch.failure.window.start, end: ch.failure.window.end, state: 'failed', sourceId: id, message: ch.failure.message });
+      unanswered = subtract(unanswered, ch.failure.window);
+    }
+    for (const u of unanswered) if (u.end > u.start) spans.push({ start: u.start, end: u.end, state: 'not-loaded', sourceId: id });
+    // A live feed gone quiet: stale after its last sample, to the declared end.
+    const last = ch.times.length ? ch.times[ch.times.length - 1] : null;
+    if (last != null && entry.connection !== 'none') {
+      const end = ch.declared && ch.declared.end > last ? ch.declared.end : null;
+      if (quiet && end != null) spans.push({ start: last, end, state: 'stale', sourceId: id, message: entry.connection === 'disconnected' ? 'Live feed disconnected.' : 'Live feed silent.' });
+    }
+    spans.sort((a, b) => a.start - b.start || a.end - b.end);
+    // Later states win where windows overlap (a usable run over a loading window stays usable).
+    return { basis: 'declared', revision, spans: flatten(spans) };
   }
 
   /** The runs of a channel that can be evaluated now (none for an unknown, unbound or failed channel). Cached; do not mutate. */
@@ -845,6 +894,7 @@ export class MissionStateManager {
   }
 
   private emit(change: MissionStateChange): void {
+    this.revisions.set(change.sourceId, (this.revisions.get(change.sourceId) ?? 0) + 1);
     for (const listener of this.listeners) {
       try { listener(change); } catch (err) { console.error('[Cosmolabe] mission-state listener failed:', err); }
     }
@@ -938,6 +988,12 @@ export class MissionStateTrajectory implements Trajectory {
   stateAt(et: number): CartesianState { return this.manager.evaluatePosition(this.select(et), et); }
   /** The first source with state at `et`, else the primary source's reason it has none. */
   availabilityAt(et: number): StateAvailability { return this.answering(et); }
+  /** The primary source's coverage, each fallback's usable runs filling where it has none. */
+  coverageInventory(): CoverageInventory {
+    const parts = this.sourceIds.map(id => this.manager.inventory(id, 'position'));
+    const spans = parts.slice(1).reduce((acc, p) => overlayUsable(acc, p.spans), [...parts[0]!.spans]);
+    return { basis: 'declared', revision: parts.map(p => p.revision).join('|'), spans };
+  }
 
   private select(et: number): string {
     if (this.fallback.length === 0) return this.sourceId;
@@ -977,6 +1033,26 @@ export class MissionStateTrajectory implements Trajectory {
   }
 }
 
+const SPAN_RANK: Record<CoverageSpan['state'], number> = { usable: 6, failed: 5, stale: 4, loading: 3, gap: 2, 'not-loaded': 1 };
+/** Overlapping spans to disjoint ones; where they overlap, the higher-ranked state holds. */
+function flatten(spans: readonly CoverageSpan[]): CoverageSpan[] {
+  const edges = [...new Set(spans.flatMap(s => [s.start, s.end]))].sort((a, b) => a - b);
+  const out: CoverageSpan[] = [];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const a = edges[i], b = edges[i + 1], mid = (a + b) / 2;
+    let best: CoverageSpan | null = null;
+    for (const s of spans) if (mid >= s.start && mid <= s.end && (!best || SPAN_RANK[s.state] > SPAN_RANK[best.state])) best = s;
+    if (!best) continue;
+    const last = out[out.length - 1];
+    if (last && last.end === a && last.state === best.state && last.sourceId === best.sourceId && last.classification === best.classification) {
+      out[out.length - 1] = { ...last, end: b };
+    } else out.push({ ...best, start: a, end: b });
+  }
+  // Isolated instants (a single-sample run) keep their own span.
+  for (const s of spans) if (s.start === s.end && !out.some(o => s.start >= o.start && s.start <= o.end)) out.push(s);
+  return out.sort((x, y) => x.start - y.start);
+}
+
 /** `p` less the closed interval `cut`: what remains excludes `cut`'s ends. */
 function without(p: CoverageInterval, cut: CoverageInterval): CoverageInterval[] {
   if (cut.end < p.start || cut.start > p.end) return [p];
@@ -997,5 +1073,6 @@ export class MissionStateRotation implements RotationModel {
   get bodyFixedFrame(): string | undefined { return this.manager.attitudeConvention(this.sourceId)?.bodyFrame; }
   rotationAt(et: number): Quaternion { return this.manager.evaluateAttitude(this.sourceId, et); }
   availabilityAt(et: number): StateAvailability { return this.manager.availability(this.sourceId, 'attitude', et); }
+  coverageInventory(): CoverageInventory { return this.manager.inventory(this.sourceId, 'attitude'); }
 }
 
