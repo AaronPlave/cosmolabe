@@ -320,15 +320,14 @@ export class NativeAttitudeCache {
         signal.removeEventListener('abort', leave);
         return true;
       };
-      function leave() {
+      const leave = () => {
         if (!settle()) return;
-        if (entry.waiters === 0 && cache.inflight.get(key) === entry) {
-          cache.inflight.delete(key);
+        if (entry.waiters === 0 && this.inflight.get(key) === entry) {
+          this.inflight.delete(key);
           entry.controller.abort(signal.reason);
         }
         reject(signal.reason);
-      }
-      const cache = this;
+      };
       signal.addEventListener('abort', leave, { once: true });
       entry.promise.then((value) => { if (settle()) resolve(value); }, (error: unknown) => { if (settle()) reject(error); });
     });

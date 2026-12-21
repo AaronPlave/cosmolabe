@@ -51,7 +51,11 @@ one segment), and took 4.52 s in the measured run. The repacked segment
 produced bit-identical orientation at all 400 checked epochs relative to
 the whole archive CK. Maximum published-to-native orientation difference
 was 5.79″ and position difference was 0 m. The browser inspector samples
-five epochs and reported a maximum of 2.00″ for those samples.
+five epochs and reported a maximum of 2.00″ for those samples. That figure
+came from a matrix-norm formula applied to quaternions, which under-reports
+the angle by a factor of about 2.8. The inspector now measures the quaternion
+angle and reports the largest sampled difference. The browser figure needs a
+rerun.
 
 ## Mission activity provenance
 

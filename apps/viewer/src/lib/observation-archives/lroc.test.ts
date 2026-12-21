@@ -3,7 +3,7 @@ import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import { NO_NATIVE_ROUTE_MESSAGE, type NativeAttitude } from '../native-attitude';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from '../observation-geometry';
-import { lrocProvider } from './lroc';
+import { lrocProvider, quaternionArcsec } from './lroc';
 
 vi.mock('../loader', () => ({ getSpice: () => null }));
 
@@ -12,11 +12,11 @@ const record: ArchiveObservation = {
   startTime: '2009-10-20T00:06:45.108Z', stopTime: '2009-10-20T00:07:07.295Z', timeSystem: 'UTC',
   browseUrl: 'https://example.com/browse.png',
 };
-const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-/** A rotation about z by `arcsec`. */
-const turned = (arcsec: number) => {
-  const a = arcsec / 648_000 * Math.PI;
-  return [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
+const identity: [number, number, number, number] = [1, 0, 0, 0];
+/** A rotation about z by `arcsec`, as a scalar-first quaternion. */
+const turned = (arcsec: number): [number, number, number, number] => {
+  const half = arcsec / 648_000 * Math.PI / 2;
+  return [Math.cos(half), 0, 0, Math.sin(half)];
 };
 const native: NativeAttitude = {
   pool: { id: 'native:abc:1-2', replacesKinds: [], kernels: [] }, heldBytes: 1,
@@ -39,7 +39,7 @@ function setup(geometry: Partial<SceneAcquisitionGeometry> = {}) {
       solved.push({ et: request.et, pool: pool?.id });
       return { footprint: { coverage: { kind: 'unavailable' }, illumination: undefined, intersects: true },
         attitude: { name: 'lro_bus_thinned.bc', quality: 'reconstructed' },
-        pose: { status: 'resolved', pose: { target: 'Moon', frame: request.frame, positionKm: [0, 0, 1800],
+        pose: { status: 'resolved', pose: { target: 'Moon', frame: request.frame, positionKm: [0, 0, 1800] as [number, number, number],
           cameraToTarget: pool ? turned(3) : identity, acquisitionEt: request.et, targetEpochEt: request.et, source: 'spice', correction: 'LT+S' } } };
     },
     prepareReplay: async () => {},
@@ -88,7 +88,7 @@ describe('LROC NAC acquisition inspection', () => {
       queryGeometry: async ({ request }, _signal, pool) => {
         if (pool) throw new Error('Could not load acquisition geometry. Retry the product check.');
         return { footprint: { coverage: { kind: 'unavailable' }, illumination: undefined, intersects: true },
-          pose: { status: 'resolved', pose: { target: 'Moon', frame: request.frame, positionKm: [0, 0, 1800], cameraToTarget: identity,
+          pose: { status: 'resolved', pose: { target: 'Moon', frame: request.frame, positionKm: [0, 0, 1800] as [number, number, number], cameraToTarget: identity,
             acquisitionEt: request.et, targetEpochEt: request.et, source: 'spice', correction: 'LT+S' } } };
       },
     });
@@ -115,7 +115,7 @@ describe('LROC NAC acquisition inspection', () => {
         calls += 1; // the mid-exposure pose first, then the exposure start
         return { footprint: { coverage: { kind: 'unavailable' }, illumination: undefined, intersects: true },
           pose: calls === 2 ? { status: 'unavailable', reason: 'missing-attitude', message: 'no' }
-            : { status: 'resolved', pose: { target: 'Moon', frame: request.frame, positionKm: [0, 0, 1800], cameraToTarget: identity,
+            : { status: 'resolved', pose: { target: 'Moon', frame: request.frame, positionKm: [0, 0, 1800] as [number, number, number], cameraToTarget: identity,
               acquisitionEt: request.et, targetEpochEt: request.et, source: 'spice', correction: 'LT+S' } } } as never;
       },
       nativeAttitude: async () => undefined,
@@ -141,5 +141,14 @@ describe('LROC NAC acquisition inspection', () => {
     });
     expect(availability.replay).toBe('none');
     expect(availability.replayReason).toBe('LRO camera pointing is missing at this time.');
+  });
+});
+
+describe('quaternion pointing difference', () => {
+  it('measures the rotation angle, for either sign of a quaternion', () => {
+    expect(quaternionArcsec(identity, turned(5.79))).toBeCloseTo(5.79, 6);
+    expect(quaternionArcsec(turned(2), turned(-3))).toBeCloseTo(5, 6);
+    expect(quaternionArcsec(identity, turned(7).map(v => -v))).toBeCloseTo(7, 6);
+    expect(quaternionArcsec(turned(1), turned(1))).toBe(0);
   });
 });

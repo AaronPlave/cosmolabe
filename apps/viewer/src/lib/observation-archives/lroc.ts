@@ -56,10 +56,17 @@ const NOT_PROJECTED = 'NAC strip projection is not implemented.';
 /** Epochs across the exposure at which spacecraft and camera pose are sampled (not a continuity check). */
 const INTERVAL_SAMPLES = 5;
 
+/** `cameraToTarget` is a scalar-first unit quaternion [w, x, y, z]. */
 type Pose = { positionKm: readonly number[]; cameraToTarget: readonly number[] };
-/** Angle between two rotation matrices, arcseconds, from ‖A − B‖_F = 2√2 sin(θ/2) (well conditioned near zero). */
-const rotationArcsec = (a: readonly number[], b: readonly number[]) =>
-  2 * Math.asin(Math.min(1, Math.hypot(...a.map((v, i) => v - b[i]!)) / (2 * Math.SQRT2))) * 648_000 / Math.PI;
+/**
+ * Angle between the rotations of two unit quaternions, arcseconds:
+ * ‖a − s·b‖ = 2 sin(θ/4) with s = ±1 choosing the nearer of b and −b
+ * (well conditioned near zero, unlike 2 acos |a·b|).
+ */
+export const quaternionArcsec = (a: readonly number[], b: readonly number[]) => {
+  const s = a.reduce((dot, v, i) => dot + v * b[i]!, 0) < 0 ? -1 : 1;
+  return 4 * Math.asin(Math.min(1, Math.hypot(...a.map((v, i) => v - s * b[i]!)) / 2)) * 648_000 / Math.PI;
+};
 const distanceM = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((v, i) => v - b[i]!)) * 1000;
 
 export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProvider | undefined {
@@ -200,7 +207,7 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
         let offset = 0;
         for (const { et, pose } of compared) {
           const exact = (await publishedPose(found, et, signal, native.pool)).pose;
-          angle = Math.max(angle, rotationArcsec(exact.cameraToTarget, pose.cameraToTarget));
+          angle = Math.max(angle, quaternionArcsec(exact.cameraToTarget, pose.cameraToTarget));
           offset = Math.max(offset, distanceM(exact.positionKm, pose.positionKm));
         }
         const source = native.sources.map(s => `${s.name} (${s.segments} segment${s.segments > 1 ? 's' : ''}, ${(s.bytes / 1e6).toFixed(1)} MB, sha256 ${s.sha256.slice(0, 12)})`).join(', ');
