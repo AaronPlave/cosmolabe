@@ -624,7 +624,7 @@ export class SolarShadowClipmap {
   renderHorizons(renderer: THREE.WebGLRenderer): void {
     if (this.uniforms.enabled.value < 0.5) return;
     if (!this.horizon) {
-      const target = horizonTarget(this.uniforms.atlas.value);
+      const target = horizonTarget(this.uniforms.atlas.value, true);
       const material = new THREE.ShaderMaterial({
         uniforms: { ...shaderUniforms(this.uniforms), uSsLevel: { value: 0 } },
         vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -673,8 +673,10 @@ export class SolarShadowClipmap {
     due.forEach((d, i) => {
       if (!d) return;
       h.material.uniforms.uSsLevel.value = i;
+      // The level's tile only: the scissor also keeps the renderer's auto-clear off the other levels' maps.
       const [ox, oy] = atlasTile(i, this.tileSize), n = this.levels[i].cfg.size;
       h.target.viewport.set(ox, oy, n, n);
+      h.target.scissor.set(ox, oy, n, n);
       renderer.setRenderTarget(h.target);
       renderer.render(h.scene, h.camera);
       h.at[i] = { own: own(i), version: this.dataVersion, sun: sun.clone(), seq: h.renders };
@@ -847,11 +849,14 @@ function atlasTexels(levels: number, tile: number): [number, number] {
   return [(levels > 1 ? 2 : 1) * tile, (levels > 2 ? 2 : 1) * tile];
 }
 
-function horizonTarget(atlas: THREE.Vector3): THREE.WebGLRenderTarget {
-  return new THREE.WebGLRenderTarget(atlas.y, atlas.z, {
+function horizonTarget(atlas: THREE.Vector3, tiles = false): THREE.WebGLRenderTarget {
+  const target = new THREE.WebGLRenderTarget(atlas.y, atlas.z, {
     type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
   });
+  // Drawn one tile at a time (`renderHorizons` sets the scissor to it): a clear must not reach the other tiles.
+  target.scissorTest = tiles;
+  return target;
 }
 
 function placeholder(): THREE.DataTexture {
