@@ -13,23 +13,61 @@
 import { sampledSiteGeometry, siteSampleFrame, type SiteSampleSource, type SurfacePointEndpoint, type Universe } from '@cosmolabe/core';
 import type { GeometrySearch } from '@cosmolabe/three';
 import type { KernelWindow } from './geometry-kernels';
-import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import type { AttitudeScope, StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import { frameAttitudeStructures, manifestFramePool } from './frame-dependencies';
+import { gunzip } from './kernel-streaming';
 import type { StreamedSiteProfile } from './streamed-profiles';
 
 export const STREAMED_SITE_SOURCE_LABEL = 'the mission kernel manifest';
+
+/** A served text kernel, decoded when it is a prepared `.gz`. */
+async function fetchKernelText(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  let bytes: Uint8Array = new Uint8Array(await response.arrayBuffer());
+  if (url.endsWith('.gz') && bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * The attitude kernels a site frame's orientation needs from the manifest:
+ * the CK structures its frame kernels define it through, or none.
+ */
+export async function siteFrameAttitude(plan: StreamedAnalysisPlan, frame: string | null,
+  fetchText: (url: string) => Promise<string> = fetchKernelText): Promise<AttitudeScope | { unsupported: string }> {
+  if (!frame) return false;
+  const pool = await manifestFramePool(plan.manifest, plan.manifestUrl, fetchText);
+  const needed = frameAttitudeStructures(pool, frame);
+  if ('unsupported' in needed) return needed;
+  return needed.structures.length ? { structures: needed.structures } : false;
+}
 
 export function streamedSiteSource(
   plan: StreamedAnalysisPlan,
   search: (scope: StreamedScope) => GeometrySearch,
   window: KernelWindow,
   spiceName: (body: string) => string | null,
+  /**
+   * The attitude kernels the site frame's rotations need ({@link siteFrameAttitude}),
+   * resolved when rotations are first read; positions never take any.
+   */
+  attitude: AttitudeScope | Promise<AttitudeScope | { unsupported: string }> = false,
 ): { source: SiteSampleSource; cancel(): void; readonly cancelled: boolean; readonly chunks: number } {
   const chunks = plan.chunks(window);
+  let rotationChunks = chunks;
+  let rotationAttitude: AttitudeScope = false;
+  let resolved: Promise<void> | null = null;
+  const resolveAttitude = () => resolved ??= (async () => {
+    const a = await attitude;
+    if (typeof a === 'object' && 'unsupported' in a) throw new Error(a.unsupported);
+    rotationAttitude = a;
+    if (a) rotationChunks = plan.chunks(window, a);
+  })();
   let cancelled = false;
   let active: GeometrySearch | null = null;
-  const chunkOf = (et: number) => {
-    const i = chunks.findIndex((c, k) => et >= c.start && (et < c.end || (k === chunks.length - 1 && et <= c.end)));
-    return i >= 0 ? i : et < window.start ? 0 : chunks.length - 1;
+  const chunkOf = (list: typeof chunks, et: number) => {
+    const i = list.findIndex((c, k) => et >= c.start && (et < c.end || (k === list.length - 1 && et <= c.end)));
+    return i >= 0 ? i : et < window.start ? 0 : list.length - 1;
   };
 
   // One worker request at a time, in call order.
@@ -41,14 +79,15 @@ export function streamedSiteSource(
   };
 
   /** `width` numbers per epoch from `read`, each epoch read with its own chunk's working set. */
-  const byChunk = (ets: readonly number[], width: number, read: (s: GeometrySearch, ets: number[]) => Promise<Float64Array>) => serial(async () => {
+  const byChunk = (ets: readonly number[], width: number, read: (s: GeometrySearch, ets: number[]) => Promise<Float64Array>, scoped: AttitudeScope = false) => serial(async () => {
+    const list = scoped ? rotationChunks : chunks;
     const out = new Float64Array(ets.length * width).fill(NaN);
     const groups = new Map<number, number[]>();
-    ets.forEach((et, i) => { const c = chunkOf(et); groups.set(c, [...groups.get(c) ?? [], i]); });
+    ets.forEach((et, i) => { const c = chunkOf(list, et); groups.set(c, [...groups.get(c) ?? [], i]); });
     for (const [c, indices] of [...groups].sort((a, b) => a[0] - b[0])) {
       if (cancelled) throw new Error('Geometry search cancelled');
-      const chunk = chunks[c];
-      const s = search(plan.scope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }));
+      const chunk = list[c];
+      const s = search(plan.scope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }, scoped));
       active = s;
       try {
         const values = await read(s, indices.map(i => ets[i]));
@@ -79,12 +118,15 @@ export function streamedSiteSource(
         return pos;
       });
     },
-    rotations: (frame, ets) => byChunk(ets, 9, (s, part) => s.rotations('J2000', frame, part)),
+    rotations: async (frame, ets) => {
+      await resolveAttitude();
+      return byChunk(ets, 9, (s, part) => s.rotations('J2000', frame, part), rotationAttitude);
+    },
   };
 
   return {
     source,
-    chunks: chunks.length,
+    get chunks() { return Math.max(chunks.length, rotationChunks.length); },
     get cancelled() { return cancelled; },
     cancel() { cancelled = true; active?.cancel(); },
   };
@@ -96,11 +138,12 @@ export function streamedSiteSource(
  * plane, composed exactly as the Point Probe readout and site searches
  * compose it. Null values are gaps (no state or no orientation there).
  */
-export function streamedSiteElevation(universe: Universe, site: SurfacePointEndpoint, target: string): StreamedSiteProfile | { unavailable: string } {
+export function streamedSiteElevation(universe: Universe, site: SurfacePointEndpoint, target: string, plan?: StreamedAnalysisPlan): StreamedSiteProfile | { unavailable: string } {
   const frame = siteSampleFrame(universe, site);
   if ('unavailable' in frame) return frame;
   return {
     rotationFrame: frame.spiceFrame,
+    ...(plan && frame.spiceFrame ? { attitude: siteFrameAttitude(plan, frame.spiceFrame) } : {}),
     value: (et, state, rotation) => {
       const g = sampledSiteGeometry(universe, site, target, et, state, rotation, STREAMED_SITE_SOURCE_LABEL);
       return g.available ? g.elevationDeg : null;

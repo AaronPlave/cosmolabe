@@ -23,7 +23,7 @@
  *   from them (`StreamedSiteProfile`).
  */
 import type { GeometrySearchWorker } from '@cosmolabe/three';
-import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import type { AttitudeScope, StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
 import type { ProfileBodies, ProfileQuantityId, ProfileSeries } from './profile-sampling';
 import { plotBounds } from './profile-sampling';
 
@@ -81,6 +81,8 @@ interface Job {
   readonly scope: StreamedScope;
   /** Read J2000 → this frame rotations instead of states. */
   readonly rotationFrame?: string;
+  /** The attitude kernels those rotations need, resolved before the read. */
+  readonly attitude?: StreamedSiteProfile['attitude'];
 }
 
 /**
@@ -91,6 +93,8 @@ interface Job {
 export interface StreamedSiteProfile {
   /** The SPICE frame whose J2000 rotation each value needs, or null when the site's orientation needs no kernels. */
   readonly rotationFrame: string | null;
+  /** The attitude (CK) kernels that frame is defined through, if any. */
+  readonly attitude?: AttitudeScope | Promise<AttitudeScope | { unsupported: string }>;
   /** The value at `et` from the target's J2000 state relative to the site body and that rotation (null when not needed). */
   value(et: number, state: Float64Array, rotation: Float64Array | null): number | null;
 }
@@ -246,7 +250,7 @@ export class StreamedProfileSampler {
         (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.cancel.abort();
     const chunks = this.plan.chunks(window);
     const enq = (key: string, target: string, observer: string, ets: number[], rotationFrame?: string) =>
-      this.enqueue(owner, view, key, target, observer, ets, chunks, rotationFrame);
+      this.enqueue(owner, view, key, target, observer, ets, chunks, rotationFrame, rotationFrame ? site?.attitude : undefined);
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
     enq(relKey, bodies.target, bodies.observer, missingRel);
     if (sun) enq(sunKey!, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)), site?.rotationFrame ?? undefined);
@@ -282,14 +286,14 @@ export class StreamedProfileSampler {
     this.onChange?.();
   }
 
-  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], rotationFrame?: string): void {
+  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], rotationFrame?: string, attitude?: StreamedSiteProfile['attitude']): void {
     if (ets.length === 0) return;
     for (const [index, chunk] of chunks.entries()) {
       const inChunk = ets.filter((t) => t >= chunk.start &&
         (index === chunks.length - 1 ? t <= chunk.end : t < chunk.end));
       const scope = this.plan.scope(chunk);
       for (let i = 0; i < inChunk.length; i += BATCH) {
-        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope, ...(rotationFrame ? { rotationFrame } : {}) });
+        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope, ...(rotationFrame ? { rotationFrame, attitude } : {}) });
       }
     }
   }
@@ -337,7 +341,14 @@ export class StreamedProfileSampler {
         let states: Float64Array;
         const width = job.rotationFrame ? 9 : 6;
         try {
-          states = await this.worker.runScoped(job.scope, cancel.signal, s => job.rotationFrame
+          // A site frame defined through a CK gets that CK, and only it, in the working set.
+          let scope = job.scope;
+          if (job.attitude) {
+            const attitude = await job.attitude;
+            if (typeof attitude === 'object' && 'unsupported' in attitude) throw new Error(attitude.unsupported);
+            if (attitude) scope = this.plan.scope(job.scope.window, attitude);
+          }
+          states = await this.worker.runScoped(scope, cancel.signal, s => job.rotationFrame
             ? s.rotations('J2000', job.rotationFrame, job.ets)
             : s.states(job.target, job.observer, job.ets));
         } catch (err) {

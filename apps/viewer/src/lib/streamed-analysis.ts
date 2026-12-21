@@ -27,9 +27,17 @@ import type { KernelManifest, ManifestKernel } from './kernel-residency';
 
 const MB = 1024 * 1024;
 
+/**
+ * Which attitude (CK) kernels a working set includes: none, all, or only
+ * those covering these structures (e.g. the CK a site's body-fixed frame is
+ * defined through, #471), so one frame's dependency does not bring in a whole
+ * mission's attitude history.
+ */
+export type AttitudeScope = boolean | { readonly structures: readonly number[] };
+
 export interface StreamedScope extends GeometrySearchScope {
   readonly window: KernelWindow;
-  readonly attitude: boolean;
+  readonly attitude: AttitudeScope;
   readonly pool?: AlternatePool;
 }
 
@@ -59,7 +67,7 @@ export class StreamedAnalysisPlan {
 
   constructor(
     readonly manifest: KernelManifest,
-    private readonly manifestUrl: string,
+    readonly manifestUrl: string,
     opts: StreamedAnalysisOptions = {},
   ) {
     this.budgetBytes = opts.budgetBytes ?? 400 * MB;
@@ -67,21 +75,25 @@ export class StreamedAnalysisPlan {
   }
 
   /** Every kernel analysis over `window` can reach, in canonical order. */
-  kernelsFor(window: KernelWindow, attitude = false): ManifestKernel[] {
+  kernelsFor(window: KernelWindow, attitude: AttitudeScope = false): ManifestKernel[] {
     const start = window.start - this.pad;
     const end = window.end + this.pad;
     return this.manifest.kernels.filter((k) => {
       if (k.residency !== 'temporal') return true;
-      if (k.kind === 'CK' && !attitude) return false;
+      if (k.kind === 'CK') {
+        if (!attitude || (attitude !== true && attitude.structures.length === 0)) return false;
+        // A CK that does not say which structures it holds could hold any of them.
+        if (attitude !== true && k.structures && !k.structures.some((id) => attitude.structures.includes(id))) return false;
+      }
       return (k.coverage ?? []).some(([s, e]) => e >= start && s <= end);
     });
   }
 
-  temporalBytes(window: KernelWindow, attitude = false): number {
+  temporalBytes(window: KernelWindow, attitude: AttitudeScope = false): number {
     return this.kernelsFor(window, attitude).reduce((s, k) => s + (k.residency === 'temporal' ? k.bytes ?? 0 : 0), 0);
   }
 
-  scope(window: KernelWindow, attitude = false, pool?: AlternatePool): StreamedScope {
+  scope(window: KernelWindow, attitude: AttitudeScope = false, pool?: AlternatePool): StreamedScope {
     if (pool) {
       const names = [...this.poolBaseline(pool).map((k) => k.name), ...pool.kernels.map((k) => k.name)];
       return { key: `${pool.id}|${kernelSetKey(names)}`, window, attitude, pool };
@@ -107,7 +119,7 @@ export class StreamedAnalysisPlan {
    * `minSpan`, so a single huge kernel still yields a chunk -- over budget, and
    * said so by {@link temporalBytes}, rather than an endless split.
    */
-  chunks(window: KernelWindow, attitude = false, minSpan = 86_400): KernelWindow[] {
+  chunks(window: KernelWindow, attitude: AttitudeScope = false, minSpan = 86_400): KernelWindow[] {
     if (window.start === window.end) return [window];
     const out: KernelWindow[] = [];
     let start = window.start;

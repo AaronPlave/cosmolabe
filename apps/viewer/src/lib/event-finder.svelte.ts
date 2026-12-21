@@ -47,6 +47,8 @@ import {
   universeSiteAnalysis,
   sampledSiteAnalysis,
   parseSurfaceSite,
+  siteSampleFrame,
+  type Universe,
 } from '@cosmolabe/core';
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { GeometrySearchCancelled, spiceAltitude } from '@cosmolabe/three';
@@ -55,7 +57,7 @@ import { siteAnalysisUnsupported } from './site-analysis-support';
 import { distanceKind, type DistanceFind, type DistanceFrom } from './event-families';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse } from './loader';
 import { chunkedProvider } from './streamed-analysis';
-import { streamedSiteSource } from './streamed-site-analysis';
+import { siteFrameAttitude, streamedSiteSource } from './streamed-site-analysis';
 import {
   activeEventAtTime,
   buildQuery,
@@ -138,6 +140,16 @@ function formSiteBody(form: EventQueryForm | null): string | undefined {
     const parsed = parseSurfaceSite(JSON.parse(form.params.site));
     return parsed.ok ? parsed.site.point.bodyName : undefined;
   } catch { return undefined; }
+}
+
+/** The attitude kernels a streamed site search's frame needs, from the form's site. */
+function streamedSiteAttitude(plan: Parameters<typeof siteFrameAttitude>[0], universe: Universe, form: EventQueryForm) {
+  try {
+    const parsed = parseSurfaceSite(JSON.parse(form.params.site ?? 'null'));
+    if (!parsed.ok) return false;
+    const frame = siteSampleFrame(universe, parsed.site);
+    return 'unavailable' in frame ? false : siteFrameAttitude(plan, frame.spiceFrame);
+  } catch { return false; }
 }
 
 /** Display name → SPICE name for the scene that is up. */
@@ -1309,7 +1321,7 @@ export async function runSearch() {
   // sets in the analysis worker, never the playback slice.
   const streamedSite = streamed && siteUniverse
     ? streamedSiteSource(streamed.plan, (scope) => streamed.search.search({ scope }), { start: ef.form.startEt, end: ef.form.endEt },
-      (name) => streamedSpiceName(siteUniverse.getBody(name)))
+      (name) => streamedSpiceName(siteUniverse.getBody(name)), streamedSiteAttitude(streamed.plan, siteUniverse, ef.form))
     : null;
   const base = numerical ? beginNumericalSearch() : beginSearch(spice!, { start: ef.form.startEt, end: ef.form.endEt });
   const running: RunningSearch = streamedSite ? {

@@ -30,7 +30,7 @@ import type { Universe } from '../Universe.js';
 import type { Vec3 } from '../spice-injection.js';
 import type { SurfaceDatum, SurfacePointAnchor, SurfacePointEndpoint } from './surface-point.js';
 import type { UnavailableReason } from '../availability.js';
-import { WORLD_FRAME, bodyFixedFrameName, normalizeFrameKey } from '../frames/FrameRegistry.js';
+import { FrameRegistry, WORLD_FRAME, bodyFixedFrameName, normalizeFrameKey } from '../frames/FrameRegistry.js';
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
 import { quatToMat3 } from '../frames/mat3.js';
 
@@ -287,13 +287,24 @@ const ANALYTIC_FRAMES: Record<string, string> = { ITRF: 'IAU-76/80 Earth orienta
  *   does a built-in analytic model (ITRF) or a declared frame answer, each
  *   labelled distinctly. A SPICE-only frame SPICE cannot orient is unavailable.
  */
-export function resolveSiteOrientation(universe: Universe, bodyName: string, frame: string, et: number): Orientation {
+export function resolveSiteOrientation(universe: Universe, bodyName: string, frame: string, et: number,
+  /**
+   * `frames` without SPICE: orient only from kernel-free models (a catalog
+   * rotation model, an analytic or declared frame), resolved through this
+   * registry, never through the scene's SPICE. A SPICE frame is then
+   * unavailable. Streamed analysis uses this so a result never depends on
+   * what playback has resident (#471).
+   */
+  noSpice?: { frames: FrameRegistry },
+): Orientation {
   const key = normalizeFrameKey(frame);
   const unavailable = (why: string): Orientation => ({ ok: false, message: `${bodyName}'s body-fixed frame ${frame} cannot be oriented at this epoch: ${why}` });
   const rotation = universe.getBody(bodyName)?.rotation;
-  const spice = universe.spiceInstance;
+  const spice = noSpice ? undefined : universe.spiceInstance;
+  const frames = noSpice?.frames ?? universe.frames;
   if (rotation && normalizeFrameKey(rotation.bodyFixedFrame ?? bodyFixedFrameName(bodyName)) === key) {
     if (rotation instanceof SpiceRotation) {
+      if (noSpice) return unavailable('it is a SPICE frame.');
       if (rotation.coverage && !rotation.coverage.some(({ start, end }) => et >= start && et <= end)) return unavailable('outside the declared orientation coverage.');
       if (!spice) return unavailable('no SPICE instance is loaded.');
       try {
@@ -302,13 +313,13 @@ export function resolveSiteOrientation(universe: Universe, bodyName: string, fra
     }
     let q;
     try { q = rotation.rotationAt(et); } catch (e) { return unavailable(messageOf(e)); }
-    const sourceToWorld = universe.frames.rotation(rotation.sourceFrame, WORLD_FRAME, et);
+    const sourceToWorld = frames.rotation(rotation.sourceFrame, WORLD_FRAME, et);
     if (!sourceToWorld) return unavailable(`its rotation's source frame ${rotation.sourceFrame} is not resolvable.`);
     // rotationAt is source → body-fixed; compose world → source → body-fixed.
     const m = mul(quatToMat3(q), transpose(sourceToWorld));
     return withMatrix(m, { frame, kind: 'catalog-model', model: rotation.constructor.name }) ?? unavailable('the catalog model returned no rotation.');
   }
-  const spiceName = universe.frames.spiceName(frame);
+  const spiceName = frames.spiceName(frame);
   let spiceError = '';
   if (spice && spiceName) {
     try {
@@ -316,12 +327,12 @@ export function resolveSiteOrientation(universe: Universe, bodyName: string, fra
       if (m) return m;
     } catch (e) { spiceError = messageOf(e); }
   }
-  const def = universe.frames.get(frame);
+  const def = frames.get(frame);
   const analytic = def ? ANALYTIC_FRAMES[normalizeFrameKey(def.name)] : undefined;
   const declared = def && !def.spiceName;
   if (analytic || declared) {
     let m;
-    try { m = universe.frames.rotation(WORLD_FRAME, frame, et); } catch { m = undefined; }
+    try { m = frames.rotation(WORLD_FRAME, frame, et); } catch { m = undefined; }
     const source: OrientationSource = analytic ? { frame, kind: 'analytic-model', model: analytic } : { frame, kind: 'frame-registry' };
     if (m) return withMatrix(m, source) ?? unavailable('the frame returned no rotation.');
   }
@@ -364,6 +375,18 @@ export function siteFrameToBodyFrame(universe: Universe, bodyName: string, siteF
   return { ok: true, map: v => [0, 1, 2].map(k => now[0][k] * v[0] + now[1][k] * v[1] + now[2][k] * v[2]) as unknown as Vec3 };
 }
 type Mat3 = [Vec3, Vec3, Vec3];
+
+/**
+ * A copy of the scene's frame definitions with no SPICE behind it: catalog
+ * rotation models, declared frames and analytic models resolve exactly as in
+ * the scene, and anything that needs SPICE does not resolve.
+ */
+export function spiceFreeFrames(universe: Universe): FrameRegistry {
+  const byKey = new Map(universe.getAllBodies().map(b => [normalizeFrameKey(b.name), b.rotation] as const));
+  const frames = new FrameRegistry({ bodyRotation: key => byKey.get(key) ?? undefined });
+  for (const def of universe.frames.definitions()) frames.register(def);
+  return frames;
+}
 
 /** Which source orients the site's frame at `et`, or null when none can. */
 export function orientationSource(universe: Universe, bodyName: string, frame: string, et = 0): OrientationSource | null {

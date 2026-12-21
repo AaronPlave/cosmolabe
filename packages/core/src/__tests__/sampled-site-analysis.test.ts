@@ -109,4 +109,28 @@ describe('sampledSiteAnalysis', () => {
     expect(await host.geometry(pinned, 'Craft', 100)).toMatchObject({ available: true, orientation: { frame: 'ROCK_SPICE', kind: 'spice' } });
     expect(await host.geometry(pinned, 'Craft', 55_000)).toMatchObject({ available: false, reason: 'no-orientation', message: expect.stringContaining('no orientation') });
   });
+
+  it('falls back to an analytic model the same way whatever the scene\'s playback SPICE holds', async () => {
+    const results = [];
+    // Playback SPICE that can (and one that cannot) orient ITRF right now.
+    const playback = [{ pxform: () => [1, 0, 0, 0, 1, 0, 0, 0, 1] }, { pxform: () => { throw new Error('no PCK resident'); } }];
+    for (const spice of [...playback, undefined]) {
+      const v = new Universe(spice as never);
+      v.addBody(new Body({ name: 'Earth', naifId: 399, radii: [6378.137, 6378.137, 6356.752], trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+      v.addBody(new Body({ name: 'Craft', trajectory: new FixedPointTrajectory([7000, 0, 0]) }));
+      const site = surfaceSiteFromCoordinates(v.getBody('Earth')!, 10, 20, 0, 'Pad')!;
+      const itrf = { ...site, point: { ...site.point, frame: 'ITRF' } };
+      const source: SiteSampleSource = {
+        label: 'the test manifest',
+        positions: async (_t, _o, ets) => Float64Array.from(ets.flatMap(() => [7000, 0, 0])),
+        // The manifest has no Earth orientation kernel for ITRF.
+        rotations: async (_f, ets) => new Float64Array(ets.length * 9).fill(NaN),
+      };
+      const g = await sampledSiteAnalysis(v, source).geometry(itrf, 'Craft', 1e8);
+      expect(g).toMatchObject({ available: true, orientation: { kind: 'analytic-model' } });
+      if (g.available) results.push([g.elevationDeg, g.azimuthDeg]);
+    }
+    expect(results[1]).toEqual(results[0]);
+    expect(results[2]).toEqual(results[0]);
+  });
 });

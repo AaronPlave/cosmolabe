@@ -23,8 +23,9 @@ import type { Vec3 } from '../spice-injection.js';
 import { WORLD_FRAME, bodyFixedFrameName, normalizeFrameKey } from '../frames/FrameRegistry.js';
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
 import type { SurfacePointEndpoint } from './surface-point.js';
+import type { FrameRegistry } from '../frames/FrameRegistry.js';
 import {
-  resolveSiteOrientation, siteTargetGeometryFromSample,
+  resolveSiteOrientation, siteTargetGeometryFromSample, spiceFreeFrames,
   type OrientationSource, type SurfaceTargetResult, type SurfaceTargetUnavailable,
 } from './surface-target.js';
 import type { SiteAnalysisHost } from './site-geometry.js';
@@ -51,7 +52,7 @@ type OrientationPath =
 const ANALYTIC = new Set(['ITRF']);
 
 /** Which path orients `frame` for `bodyName`, mirroring {@link resolveSiteOrientation}'s precedence. */
-function orientationPath(universe: Universe, bodyName: string, frame: string): OrientationPath {
+function orientationPath(universe: Universe, bodyName: string, frame: string, frames: FrameRegistry): OrientationPath {
   const key = normalizeFrameKey(frame);
   const rotation = universe.getBody(bodyName)?.rotation;
   if (rotation && normalizeFrameKey(rotation.bodyFixedFrame ?? bodyFixedFrameName(bodyName)) === key) {
@@ -59,9 +60,10 @@ function orientationPath(universe: Universe, bodyName: string, frame: string): O
       ? { kind: 'spice', spiceFrame: rotation.bodyFixedFrame, coverage: rotation.coverage, fallback: false }
       : { kind: 'local' };
   }
-  const def = universe.frames.get(frame);
+  // Classified from the scene's declarations alone, never from what playback SPICE happens to know.
+  const def = frames.get(frame);
   const local = !!def && (ANALYTIC.has(normalizeFrameKey(def.name)) || !def.spiceName);
-  const spiceName = universe.frames.spiceName(frame);
+  const spiceName = frames.spiceName(frame);
   if (spiceName) return { kind: 'spice', spiceFrame: spiceName, fallback: local };
   if (local) return { kind: 'local' };
   return { kind: 'none', message: `${bodyName}'s body-fixed frame ${frame} cannot be oriented: no SPICE frame or catalog rotation model defines it.` };
@@ -76,7 +78,7 @@ export function siteSampleFrame(universe: Universe, endpoint: SurfacePointEndpoi
   const bodyName = endpoint.point.bodyName;
   if (!universe.getBody(bodyName)) return { unavailable: `No body named ${bodyName}.` };
   const frame = endpoint.point.frame ?? universe.frames.bodyFixedFrameFor(bodyName);
-  const path = orientationPath(universe, bodyName, frame);
+  const path = orientationPath(universe, bodyName, frame, spiceFreeFrames(universe));
   return path.kind === 'none' ? { unavailable: path.message } : { spiceFrame: path.kind === 'spice' ? path.spiceFrame : null };
 }
 
@@ -89,6 +91,8 @@ export function siteSampleFrame(universe: Universe, endpoint: SurfacePointEndpoi
 export function sampledSiteGeometry(
   universe: Universe, endpoint: SurfacePointEndpoint, targetName: string, et: number,
   positionJ2000: ArrayLike<number>, rotation: ArrayLike<number> | null, label: string,
+  /** The scene's frames without SPICE ({@link spiceFreeFrames}); pass one per batch to avoid rebuilding it. */
+  frames: FrameRegistry = spiceFreeFrames(universe),
 ): SurfaceTargetResult {
   const site = endpoint.point;
   const bodyName = site.bodyName;
@@ -98,7 +102,7 @@ export function sampledSiteGeometry(
   const target = universe.getBody(targetName);
   if (!body || !target) return fail('unbound', `No body named ${!body ? bodyName : targetName}.`);
   const frame = site.frame ?? universe.frames.bodyFixedFrameFor(body.name);
-  const path = orientationPath(universe, body.name, frame);
+  const path = orientationPath(universe, body.name, frame, frames);
   if (path.kind === 'none') return fail('no-orientation', path.message);
   const r: Vec3 = [positionJ2000[0], positionJ2000[1], positionJ2000[2]];
   if (!r.every(Number.isFinite)) return fail('gap', `${target.name} relative to ${body.name}: no state in ${label} at this epoch.`);
@@ -115,9 +119,10 @@ export function sampledSiteGeometry(
     } else why = `${body.name}'s body-fixed frame ${frame} cannot be oriented at this epoch: ${label} has no orientation for it.`;
   }
   if (!fixed && (path.kind === 'local' || (path.kind === 'spice' && path.fallback))) {
-    const o = resolveSiteOrientation(universe, body.name, frame, et);
+    // Never the scene's SPICE: that holds only what playback has resident.
+    const o = resolveSiteOrientation(universe, body.name, frame, et, { frames });
     // Catalog/analytic orientations are world (ECLIPJ2000) → fixed; the samples are J2000.
-    const toWorld = universe.frames.rotation('J2000', WORLD_FRAME, et);
+    const toWorld = frames.rotation('J2000', WORLD_FRAME, et);
     if (o.ok && o.source.kind !== 'spice' && toWorld) {
       const w: Vec3 = [toWorld[0] * r[0] + toWorld[1] * r[1] + toWorld[2] * r[2], toWorld[3] * r[0] + toWorld[4] * r[1] + toWorld[5] * r[2], toWorld[6] * r[0] + toWorld[7] * r[1] + toWorld[8] * r[2]];
       fixed = o.toFixed(w);
@@ -137,12 +142,13 @@ export function sampledSiteAnalysis(universe: Universe, source: SiteSampleSource
   const geometries = async (endpoint: SurfacePointEndpoint, targetName: string, ets: readonly number[]): Promise<SurfaceTargetResult[]> => {
     const frame = siteSampleFrame(universe, endpoint);
     if (!universe.getBody(targetName) || 'unavailable' in frame) {
-      return ets.map(et => sampledSiteGeometry(universe, endpoint, targetName, et, [NaN, NaN, NaN], null, source.label));
+      return ets.map(et => sampledSiteGeometry(universe, endpoint, targetName, et, [NaN, NaN, NaN], null, source.label, spiceFreeFrames(universe)));
     }
     const positions = await source.positions(targetName, endpoint.point.bodyName, ets);
     const rotations = frame.spiceFrame ? await source.rotations(frame.spiceFrame, ets) : null;
+    const frames = spiceFreeFrames(universe);
     return ets.map((et, i) => sampledSiteGeometry(universe, endpoint, targetName, et,
-      positions.subarray(3 * i, 3 * i + 3), rotations ? rotations.subarray(9 * i, 9 * i + 9) : null, source.label));
+      positions.subarray(3 * i, 3 * i + 3), rotations ? rotations.subarray(9 * i, 9 * i + 9) : null, source.label, frames));
   };
   return {
     geometries,

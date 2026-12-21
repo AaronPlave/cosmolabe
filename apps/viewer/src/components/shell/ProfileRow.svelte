@@ -34,7 +34,7 @@
   } from '../../lib/profile-sampling';
   import { inWindow } from '../../lib/scrubber-math';
   import { onDestroy } from 'svelte';
-  import { getStreamedProfileSampler } from '../../lib/loader';
+  import { getStreamedAnalysis, getStreamedProfileSampler } from '../../lib/loader';
   import { streamedSpiceName } from '../../lib/event-finder.svelte';
   import type { StreamedSeries } from '../../lib/streamed-profiles';
   import { Eye, EyeOff, ChevronsUpDown, ChevronsDownUp, Trash2 } from 'lucide-svelte';
@@ -123,7 +123,7 @@
     if (why) return { unavailable: why };
     const universe = getRenderer()?.getContext().universe;
     if (!universe || !item.profile.site || !bodies) return null;
-    return streamedSiteElevation(universe, item.profile.site, bodies.target);
+    return streamedSiteElevation(universe, item.profile.site, bodies.target, getStreamedAnalysis()?.plan);
   });
   const streamedSeries = $derived.by((): StreamedSeries | null => {
     void vs.streamedProfileRevision;

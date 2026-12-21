@@ -72,7 +72,8 @@ export interface ManifestKernel {
   readonly transferBytes?: number;
   readonly sha256?: string;
   /** Merged ET coverage over every body/structure in the file. */
-  readonly coverage?: readonly (readonly [number, number])[];
+  readonly coverage?: readonly (readonly [number, number])[];  /** For an attitude kernel: the structure (CK) IDs it holds, when the manifest says. */
+  readonly structures?: readonly number[];
 }
 
 export interface KernelManifest {
