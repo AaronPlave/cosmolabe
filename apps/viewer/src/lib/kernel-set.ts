@@ -50,6 +50,7 @@ export interface FurnishedKernel {
   readonly kind?: KernelFacts['kind'];
   readonly frames?: KernelFacts['frames'];
   readonly ck?: KernelFacts['ck'];
+  readonly textKind?: KernelFacts['textKind'];
 }
 
 /**

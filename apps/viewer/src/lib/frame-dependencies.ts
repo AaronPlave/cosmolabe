@@ -53,7 +53,8 @@
  *      dynamic frame's observer and target, any frame's center) are walked as
  *      in 1, so their frames come too.
  * 3. **Unknown facts select everything.** Anything the facts cannot rule out
- *    could depend on anything: an SPK whose chains are not recorded, a binary
+ *    could depend on anything: a participant the planner could not resolve to
+ *    a body, an SPK whose chains are not recorded, a binary
  *    kernel whose type is not known (a legacy `NAIF/DAF` file CSPICE has not
  *    identified), a text kernel that could not be read (it may redefine any
  *    frame, structure or clock), a C-kernel whose structures or base frames are
@@ -154,6 +155,11 @@ export interface SearchDependencies {
    * be from the search epoch. Added to the pad.
    */
   readonly lightTime?: number;
+  /**
+   * Participants or reads the planner could not resolve, in words. Any entry
+   * selects everything: an unknown body could be on any chain.
+   */
+  readonly unresolved?: readonly string[];
 }
 
 export interface FrameClosure {
@@ -176,10 +182,12 @@ export function mergeDependencies(list: readonly (SearchDependencies | null)[]):
   const known = list.filter((d): d is SearchDependencies => d !== null);
   if (known.length === 0) return false;
   const lightTime = Math.max(0, ...known.map((d) => d.lightTime ?? 0));
+  const unresolved = [...new Set(known.flatMap((d) => d.unresolved ?? []))];
   return {
     bodies: [...new Set(known.flatMap((d) => d.bodies))],
     frames: [...new Set(known.flatMap((d) => d.frames ?? []))],
     ...(lightTime > 0 ? { lightTime } : {}),
+    ...(unresolved.length ? { unresolved } : {}),
   };
 }
 
@@ -192,57 +200,68 @@ export function isInertialFrameId(id: number): boolean {
 }
 
 // ── Interval arithmetic over sorted, disjoint windows ─────────────────────────
+//
+// Coverage is closed: a single instant ({ start: t, end: t }) is a window -- a
+// CK with one discrete record, or a read at exactly one epoch, is coverage like
+// any other. Taking a window away leaves what is next to it open at the cut, so
+// a segment SPICE prefers masks an earlier one exactly over its own closed
+// coverage and no further.
 
-type Span = { start: number; end: number };
+type Span = { start: number; end: number; startOpen?: boolean; endOpen?: boolean };
+
+const nonEmpty = (w: Span) => w.start < w.end || (w.start === w.end && !w.startOpen && !w.endOpen);
+/** Starts earlier: a closed start before an open one at the same instant. */
+const startsBefore = (a: Span, b: Span) => a.start - b.start || Number(!!a.startOpen) - Number(!!b.startOpen);
 
 function normalize(list: readonly Span[]): Span[] {
-  const sorted = list.filter((w) => w.end >= w.start).map((w) => ({ start: w.start, end: w.end }))
-    .sort((a, b) => a.start - b.start);
+  const sorted = list.filter(nonEmpty).map((w) => ({ ...w })).sort(startsBefore);
   const out: Span[] = [];
   for (const w of sorted) {
     const last = out[out.length - 1];
-    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
-    else out.push(w);
+    const joins = last && (w.start < last.end || (w.start === last.end && !(w.startOpen && last.endOpen)));
+    if (!joins) { out.push(w); continue; }
+    if (w.end > last.end) { last.end = w.end; last.endOpen = w.endOpen; }
+    else if (w.end === last.end) last.endOpen = !!last.endOpen && !!w.endOpen;
   }
   return out;
+}
+
+function intersectOne(a: Span, b: Span): Span {
+  const start = Math.max(a.start, b.start);
+  const end = Math.min(a.end, b.end);
+  return {
+    start, end,
+    startOpen: (a.start === start && !!a.startOpen) || (b.start === start && !!b.startOpen),
+    endOpen: (a.end === end && !!a.endOpen) || (b.end === end && !!b.endOpen),
+  };
 }
 
 function intersect(a: readonly Span[], b: readonly Span[]): Span[] {
   const out: Span[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    const start = Math.max(a[i]!.start, b[j]!.start);
-    const end = Math.min(a[i]!.end, b[j]!.end);
-    if (end > start) out.push({ start, end });
-    if (a[i]!.end < b[j]!.end) i++;
-    else j++;
+  for (const x of a) for (const y of b) {
+    const w = intersectOne(x, y);
+    if (nonEmpty(w)) out.push(w);
   }
-  return out;
+  return normalize(out);
 }
 
+/** `a` without what `b` covers, open where a piece of `b` was cut away. */
 function subtract(a: readonly Span[], b: readonly Span[]): Span[] {
-  const out: Span[] = [];
-  for (const w of a) {
-    let pieces: Span[] = [{ ...w }];
-    for (const c of b) {
-      if (c.end <= w.start || c.start >= w.end) continue;
-      pieces = pieces.flatMap((p) => {
-        if (c.end <= p.start || c.start >= p.end) return [p];
-        const keep: Span[] = [];
-        if (c.start > p.start) keep.push({ start: p.start, end: c.start });
-        if (c.end < p.end) keep.push({ start: c.end, end: p.end });
-        return keep;
-      });
-    }
-    out.push(...pieces.filter((p) => p.end > p.start));
+  let pieces = a.map((w) => ({ ...w }));
+  for (const c of b) {
+    pieces = pieces.flatMap((p) => {
+      if (!nonEmpty(intersectOne(p, c))) return [p];
+      const left: Span = { start: p.start, startOpen: p.startOpen, end: c.start, endOpen: !c.startOpen };
+      const right: Span = { start: c.end, startOpen: !c.endOpen, end: p.end, endOpen: p.endOpen };
+      return [left, right].filter(nonEmpty);
+    });
   }
-  return out;
+  return normalize(pieces);
 }
 
 const union = (a: readonly Span[], b: readonly Span[]) => normalize([...a, ...b]);
 const overlaps = (coverage: readonly Span[] | null, spans: readonly Span[]) =>
-  coverage === null || intersect(normalize(coverage), spans).length > 0;
+  coverage === null || intersect(normalize(coverage), normalize(spans)).length > 0;
 
 // ── Text kernels ──────────────────────────────────────────────────────────────
 
@@ -477,10 +496,15 @@ export function frameClosure(
   };
   const result = (frameSpans: Map<number, Span[]>): FrameClosure => ({
     kernels: [...needed].sort((a, b) => a - b),
-    frames: [...frameSpans].map(([id, spans]) => ({ id, name: pool.nameOf(id), spans })).sort((a, b) => a.id - b.id),
+    frames: [...frameSpans].map(([id, spans]) => ({ id, name: pool.nameOf(id), spans: spans.map(({ start, end }) => ({ start, end })) }))
+      .sort((a, b) => a.id - b.id),
     incomplete: [...incomplete],
     everything,
   });
+
+  if (deps.unresolved?.length) {
+    selectEverything(`the search could not be planned from its participants: ${deps.unresolved.join('; ')}`);
+  }
 
   // Segments in SPICE's priority order: later kernel first; within a file,
   // later descriptor first when the order is known, otherwise all equal.

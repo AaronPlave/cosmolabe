@@ -109,25 +109,35 @@ export interface KernelNote {
 
 const mb = (bytes: number) => `${Math.ceil(bytes / MB)} MB`;
 
+/** A decoded size analysis can trust: a whole, non-negative number of bytes. The worker checks it against the bytes it loads. */
+export const trustedBytes = (k: { bytes?: unknown }): number | null =>
+  Number.isSafeInteger(k.bytes) && (k.bytes as number) >= 0 ? (k.bytes as number) : null;
+
 /**
- * A working set that does not fit the analysis budget, however it is split:
- * raised before any of its kernels is fetched or furnished.
+ * A working set that does not fit the analysis budget however it is split, or
+ * whose size cannot be known because the manifest records no valid decoded
+ * size for some of its kernels: raised before any of them is fetched or
+ * furnished.
  */
 export class AnalysisBudgetError extends Error {
   constructor(
-    /** The (padded) window whose working set is too large. */
+    /** The (padded) window whose working set is too large or of unknown size. */
     readonly window: KernelWindow,
     readonly neededBytes: number,
     readonly budgetBytes: number,
     /** Its largest temporal kernels, largest first. */
     readonly largest: readonly { name: string; bytes: number }[],
+    /** Temporal kernels it needs whose decoded size the manifest does not give validly. */
+    readonly unsized: readonly string[] = [],
   ) {
     const top = largest.slice(0, 3).map((k) => `${k.name} (${mb(k.bytes)})`).join(', ');
-    super(
-      `This needs ${mb(neededBytes)} of kernels loaded at once, more than the ${mb(budgetBytes)} analysis memory limit, ` +
+    super(unsized.length
+      ? `This needs ${unsized.length} kernel${unsized.length > 1 ? 's' : ''} whose size the scene's manifest doesn't record ` +
+        `(${unsized.slice(0, 3).join(', ')}${unsized.length > 3 ? ', ...' : ''}), so it can't be checked against the ` +
+        `${mb(budgetBytes)} analysis memory limit and isn't loaded. Rebuilding the manifest with the kernel indexer records the sizes.`
+      : `This needs ${mb(neededBytes)} of kernels loaded at once, more than the ${mb(budgetBytes)} analysis memory limit, ` +
         `even for the shortest stretch it can be split into${top ? `; the largest are ${top}` : ''}. ` +
-        'Choose a window or bodies that need less attitude data.',
-    );
+        'Choose a window or bodies that need less attitude data.');
     this.name = 'AnalysisBudgetError';
   }
 }
@@ -195,7 +205,7 @@ export class StreamedAnalysisPlan {
 
   /** The frame closure of a search over `window` reading `deps`, against the full manifest. */
   closure(window: KernelWindow, deps: SearchDependencies): FrameClosure {
-    const key = `${window.start}|${window.end}|${deps.bodies.join(',')}|${(deps.frames ?? []).join(',')}|${deps.lightTime ?? 0}`;
+    const key = `${window.start}|${window.end}|${deps.bodies.join(',')}|${(deps.frames ?? []).join(',')}|${deps.lightTime ?? 0}|${(deps.unresolved ?? []).join(';')}`;
     let closure = this.closures.get(key);
     if (!closure) {
       closure = frameClosure(this.dependencyKernels(), deps, window, this.env, this.pad);
@@ -224,8 +234,14 @@ export class StreamedAnalysisPlan {
     });
   }
 
+  /**
+   * Decoded bytes of the temporal kernels analysis over `window` holds.
+   * Infinite when any of them has no trustworthy recorded size: an unknown
+   * size is never counted as zero.
+   */
   temporalBytes(window: KernelWindow, attitude: AttitudeSelection = false): number {
-    return this.kernelsFor(window, attitude).reduce((s, k) => s + (k.residency === 'temporal' ? k.bytes ?? 0 : 0), 0);
+    return this.kernelsFor(window, attitude).reduce((s, k) =>
+      s + (k.residency === 'temporal' ? trustedBytes(k) ?? Infinity : 0), 0);
   }
 
   /**
@@ -240,10 +256,11 @@ export class StreamedAnalysisPlan {
 
   private checkBudget(window: KernelWindow, attitude: AttitudeSelection): void {
     const temporal = this.kernelsFor(window, attitude).filter((k) => k.residency === 'temporal');
-    const needed = temporal.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
-    if (needed <= this.budgetBytes) return;
-    const largest = temporal.map((k) => ({ name: k.name, bytes: k.bytes ?? 0 })).sort((a, b) => b.bytes - a.bytes);
-    throw new AnalysisBudgetError(window, needed, this.budgetBytes, largest);
+    const unsized = temporal.filter((k) => trustedBytes(k) === null).map((k) => k.name);
+    const sized = temporal.map((k) => ({ name: k.name, bytes: trustedBytes(k) ?? 0 }));
+    const needed = sized.reduce((sum, k) => sum + k.bytes, 0);
+    if (!unsized.length && needed <= this.budgetBytes) return;
+    throw new AnalysisBudgetError(window, needed, this.budgetBytes, sized.sort((a, b) => b.bytes - a.bytes), unsized);
   }
 
   scope(window: KernelWindow, attitude: AttitudeSelection = false, pool?: AlternatePool): StreamedScope {

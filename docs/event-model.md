@@ -430,7 +430,17 @@ the worker, with SPICE's own message when they do not.
 Instrument kernels are not followed; no worker search reads an FOV. Frames a
 kind declares in its `geometry` are followed the same way. A legacy `NAIF/DAF`
 kernel is identified by CSPICE's own reading (`kdata_c`), in the eager loader
-and in the manifest builder, never by its extension.
+and in the manifest builder, never by its extension, and an eager search's base
+set (position kernels, leapseconds, text PCKs) is chosen by each kernel's
+measured type, so an SPK named `.spk` or a PCK named `.txt` is kept.
+
+The plan and the search name participants through one resolver
+(`search-participants.ts`): a streamed composite trajectory is planned under
+the SPICE target its calls use, not its display name. A participant the
+planner cannot resolve, or a query it cannot plan, selects everything rather
+than a position-only set. Coverage is closed: a CK with a single discrete
+record covers that instant, and a segment SPICE prefers masks an earlier one
+exactly over its own closed coverage.
 
 ## The kinds that ship
 

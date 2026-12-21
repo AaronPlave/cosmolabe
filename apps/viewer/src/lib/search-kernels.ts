@@ -23,7 +23,7 @@ import {
   type TextKernelFrames,
   type Unknown,
 } from './frame-dependencies';
-import { workerKernels, type FurnishedKernel } from './kernel-set';
+import { isWorkerKernel, type FurnishedKernel } from './kernel-set';
 
 /** The facts about a kernel that never change with the rest of the pool, measured once when it is furnished. */
 export interface KernelFacts {
@@ -36,6 +36,8 @@ export interface KernelFacts {
    * it is measured when a search asks, against the pool as it is then.
    */
   readonly ck?: readonly CkStructure[] | Unknown;
+  /** A text kernel's kind by its `KPL/` id word (LSK, PCK, FK, IK, SCLK, MK), or null when it has none. */
+  readonly textKind?: string | null;
 }
 
 /** What {@link measureKernelFacts} asks of the instance the kernel was furnished into. */
@@ -55,6 +57,22 @@ export function kernelKindOf(bytes: Uint8Array): DependencyKernel['kind'] {
   if (/^DAS\/(DSK|EK)/.test(head) || head === 'DAF/EK') return 'OTHER';
   if (/^(DAF\/|DAS\/|NAIF)/.test(head)) return 'UNKNOWN';
   return 'TEXT';
+}
+
+/**
+ * A text kernel's kind from its `KPL/<kind>` id word. Older text kernels often
+ * have none: one whose every assignment defines frames, clocks or instruments
+ * reads as FK (or SCLK, when it only defines clocks); anything else is null,
+ * unknown.
+ */
+export function textKindOf(bytes: Uint8Array): string | null {
+  const text = new TextDecoder().decode(bytes);
+  const head = /^KPL\/([A-Z]+)/.exec(text);
+  if (head) return head[1]!;
+  const names = [...text.matchAll(/^\s*([A-Za-z][\w\-+]*?)\s*\+?=/gm)].map((m) => m[1]!.toUpperCase());
+  if (names.length === 0) return null;
+  if (names.every((n) => /^SCLK/.test(n))) return 'SCLK';
+  return names.every((n) => /^(FRAME_|TKFRAME_|CK_|SCLK|INS-?\d)/.test(n)) ? 'FK' : null;
 }
 
 /** A kind from the type CSPICE recorded when it furnished the file (kdata_c). */
@@ -79,7 +97,7 @@ export function measureKernelFacts(s: FactsSource, name: string, bytes: ArrayBuf
   if (kind === 'UNKNOWN') {
     try { kind = kindFromSpice(s.kernelType?.(name)); } catch { /* stays unknown */ }
   }
-  if (kind === 'TEXT') return { kind, frames: textKernelFrames(view) ?? [] };
+  if (kind === 'TEXT') return { kind, frames: textKernelFrames(view) ?? [], textKind: textKindOf(view) };
   if (kind !== 'CK') return { kind };
   try {
     const segments = s.ckSegments(name);
@@ -103,6 +121,23 @@ function kindOf(k: FurnishedKernel): DependencyKernel['kind'] {
   if (lower.endsWith('.bpc')) return 'BPCK';
   if (/\.(bds|dsk|bes)$/.test(lower)) return 'OTHER';
   return 'TEXT';
+}
+
+/**
+ * Whether a kernel belongs to every search's base set: position kernels,
+ * leapseconds and text PCKs, by what the kernel is. A measured SPK is one
+ * whatever its name; so is a kernel of unknown type (it may be one); a text
+ * kernel is unless its id word says it is a frame, instrument, clock or meta
+ * kernel, which the frame closure adds when a search needs it. An entry made
+ * without measured facts is judged by its name, as the trajectory cache is
+ * (`workerKernels`).
+ */
+function isSearchBase(k: FurnishedKernel): boolean {
+  if (isWorkerKernel(k.name)) return true;
+  if (!k.kind) return false;
+  if (k.kind === 'SPK' || k.kind === 'UNKNOWN') return true;
+  if (k.kind === 'TEXT') return !['FK', 'IK', 'SCLK', 'MK'].includes(k.textKind ?? '');
+  return false;
 }
 
 /** The instance a plan is made against: the main thread's, with everything furnished. */
@@ -167,7 +202,9 @@ export const LIGHT_TIME_FALLBACK_SECONDS = 20_000;
 
 /**
  * A search's dependencies in NAIF ids, from the geometry an event kind
- * declares (`eventGeometry`): every observer and target it reads states of,
+ * declares (`eventGeometry`), with bodies already named as the search's
+ * provider will name them: every observer and target it reads states of
+ * (a name `s` cannot resolve is recorded as unresolved, never dropped),
  * the frames it reads directly, and -- when a vector is aberration-corrected
  * and `window` is given -- the longest light time between its bodies, so the
  * closure covers the epochs a corrected state is read at.
@@ -184,11 +221,13 @@ export function searchDependenciesOf(
   window?: KernelWindow,
 ): SearchDependencies {
   const bodies = new Set<number>();
+  const unresolved: string[] = [];
   let lightTime = 0;
   for (const v of geometry.vectors) {
     for (const name of [v.target, v.observer]) {
       const id = spiceBodyId(s, name);
       if (id !== null) bodies.add(id);
+      else if (!unresolved.includes(name)) unresolved.push(name);
     }
     const corrected = v.abcorr !== undefined && v.abcorr.trim().toUpperCase() !== 'NONE';
     if (!corrected || !window) continue;
@@ -200,7 +239,13 @@ export function searchDependenciesOf(
       }
     }
   }
-  return { bodies: [...bodies], frames: geometry.frames ?? [], ...(lightTime > 0 ? { lightTime } : {}) };
+  return {
+    bodies: [...bodies],
+    frames: geometry.frames ?? [],
+    ...(lightTime > 0 ? { lightTime } : {}),
+    // A name the instance cannot place is not "nothing to read": it selects everything.
+    ...(unresolved.length ? { unresolved: unresolved.map((name) => `no NAIF id for "${name}"`) } : {}),
+  };
 }
 
 export interface SearchKernelPlan {
@@ -224,7 +269,7 @@ export function eagerSearchKernels(
 ): SearchKernelPlan {
   // Corrected states are read up to a light time away from the search epochs.
   const pad = KERNEL_WINDOW_PAD_SECONDS + Math.max(0, deps?.lightTime ?? 0);
-  const reachable = kernelsForWindow(workerKernels(furnished), (e) => e.coverage, window, pad);
+  const reachable = kernelsForWindow(furnished.filter(isSearchBase), (e) => e.coverage, window, pad);
   if (!deps) return { names: reachable.map((k) => k.name), closure: null };
 
   const segmentsByFile = new Map<string, SpkChainFact[]>();

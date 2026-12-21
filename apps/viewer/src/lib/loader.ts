@@ -245,8 +245,8 @@ const userKernelSources: KernelSourceRef[] = [];
  * SPICE would not answer for. Both must be kept, so both are reported the same
  * way -- a file we cannot judge is never one we drop.
  */
-function measureCoverage(s: HeritageSpice, name: string): readonly KernelWindow[] | null {
-  if (!/\.(bsp|spk)$/i.test(name)) return null;
+function measureCoverage(s: HeritageSpice, name: string, measuredSpk = false): readonly KernelWindow[] | null {
+  if (!measuredSpk && !/\.(bsp|spk)$/i.test(name)) return null;
   try {
     return s.spkFileCoverage(name);
   } catch {
@@ -264,7 +264,9 @@ function measureCoverage(s: HeritageSpice, name: string): readonly KernelWindow[
  * cannot be read is kept as unknown.
  */
 function measureKernel(s: HeritageSpice, source: KernelSourceRef, name: string, bytes: ArrayBuffer): FurnishedKernel {
-  return { source, name, coverage: measureCoverage(s, name), ...measureKernelFacts(s, name, bytes) };
+  const facts = measureKernelFacts(s, name, bytes);
+  // An SPK is measured as one whatever its name says (#361).
+  return { source, name, coverage: measureCoverage(s, name, facts.kind === 'SPK'), ...facts };
 }
 
 /**

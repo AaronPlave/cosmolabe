@@ -290,6 +290,36 @@ describe('frameClosure', () => {
     expect(frameClosure(odd, { bodies: [-999] }, MISSION, env)).toMatchObject({ kernels: [], everything: false });
   });
 
+  describe('single instants', () => {
+    it('keeps a CK whose coverage is one instant inside the window', () => {
+      const at50 = [{ start: 50 * DAY, end: 50 * DAY }];
+      const k = scene();
+      k[6] = { ...k[6]!, coverage: at50, ck: [{ id: -226000, references: [1], coverage: at50 }] };
+      expect(names(k, frameClosure(k, { bodies: [-226000] }, MISSION, env).kernels)).toContain('ROS_ATT.BC');
+    });
+
+    it('lets a later segment covering one instant mask that instant only', () => {
+      const instant = { start: 2000 * DAY, end: 2000 * DAY };
+      const k = scene([{ name: 'INSTANT.BSP', kind: 'SPK', coverage: [instant], spk: [all(1, -226000, -226, instant)] }]);
+      const c = frameClosure(k, { bodies: [-226000] }, MISSION, env, 0);
+      expect(c.frames[0]!.spans).toEqual([{ start: 0, end: 2000 * DAY }, { start: 2000 * DAY, end: 4000 * DAY }]);
+      expect(names(k, c.kernels)).toContain('ROS_ATT.BC');
+    });
+
+    it('masks exactly up to the closed end of a later segment, with nothing left at its endpoints', () => {
+      const k = scene([{ name: 'OVERRIDE.BSP', kind: 'SPK', coverage: [MISSION], spk: [all(1, -226000, -226)] }]);
+      expect(frameClosure(k, { bodies: [-226000] }, MISSION, env, 0)).toMatchObject({ kernels: [], frames: [] });
+    });
+  });
+
+  it('selects everything for a participant the planner could not resolve, never a position-only set', () => {
+    const k = scene();
+    const c = frameClosure(k, { bodies: [399], unresolved: ['no NAIF id for "Bus point"'] }, MISSION, env);
+    expect(c.everything).toBe(true);
+    expect(names(k, c.kernels)).toEqual(expect.arrayContaining(['ROS_V38.TF', 'ROS_ATT.BC', 'ROS_SAPY.BC']));
+    expect(c.incomplete.join()).toMatch(/Bus point/);
+  });
+
   describe('unknown facts select everything that can reach the window', () => {
     const every = ['naif0012.tls', 'ROS_V38.TF', 'ROS_160929_STEP.TSC', 'LANDER.TSC', 'ROS_ATT.BC', 'ROS_SAPY.BC'];
 
@@ -341,5 +371,7 @@ describe('mergeDependencies', () => {
     expect(mergeDependencies([{ bodies: [1, 2], frames: ['A'] }, null, { bodies: [2, 3], frames: ['B'], lightTime: 9 }]))
       .toEqual({ bodies: [1, 2, 3], frames: ['A', 'B'], lightTime: 9 });
     expect(mergeDependencies([null, null])).toBe(false);
+    expect(mergeDependencies([{ bodies: [1], unresolved: ['a'] }, { bodies: [2], unresolved: ['a', 'b'] }]))
+      .toEqual({ bodies: [1, 2], frames: [], unresolved: ['a', 'b'] });
   });
 });

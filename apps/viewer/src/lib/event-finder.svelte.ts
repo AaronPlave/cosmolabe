@@ -31,9 +31,6 @@ import {
   eventStart,
   focusForEvent,
   resolveEventQuery,
-  SpiceTrajectory,
-  CompositeTrajectory,
-  type Body,
   MissionStateTrajectory,
   type ConfiguredEventQuery,
   type EtInterval,
@@ -54,6 +51,8 @@ import { withCallProgress } from './event-search-progress';
 import { geometryScopeForWindow, getGeometryWorker, getSpice, getStreamedAnalysis, getUniverse, searchScopeForWindow } from './loader';
 import type { SearchDependencies } from './frame-dependencies';
 import { searchDependenciesOf } from './search-kernels';
+import { searchSpiceName, spiceNameForBody, streamedSpiceName, withSpiceNames } from './search-participants';
+export { searchSpiceName, spiceNameForBody, streamedSpiceName, withSpiceNames };
 import { AnalysisBudgetError, chunkedProvider } from './streamed-analysis';
 import {
   activeEventAtTime,
@@ -105,73 +104,16 @@ const registry = builtinEventKinds();
 
 export const EVENT_KINDS: EventKind<never>[] = registry.list();
 
-/**
- * The name SPICE should be given for a catalog body.
- *
- * The finder's form, its results and the 3D highlight all speak catalog display
- * names, but a display name is not a SPICE name: the Psyche frames kernel maps
- * `PSYCHE` to the asteroid (2000016) while the catalog's "Psyche" is the
- * spacecraft (-255), so passing the name through silently measured the wrong
- * object. The catalog already says which SPICE object a body is — its `naifId`,
- * or the target of its SPICE trajectory — and only a body that says neither
- * falls back to its name.
- */
-export function spiceNameForBody(
-  body: { naifId?: number; trajectory?: unknown } | undefined,
-  name: string,
-): string {
-  if (body?.naifId != null) return String(body.naifId);
-  if (body?.trajectory instanceof SpiceTrajectory) return body.trajectory.spiceTarget;
-  return name;
-}
-
-/** A streamed worker can only recover a catalog participant from its actual SPICE source. */
-export function streamedSpiceName(body: Body | undefined): string | null {
-  if (!body) return null;
-  const trajectory = body.trajectory;
-  if (trajectory instanceof SpiceTrajectory) return trajectory.spiceTarget;
-  if (trajectory instanceof CompositeTrajectory) {
-    const first = trajectory.arcs[0]?.trajectory;
-    if (first instanceof SpiceTrajectory && trajectory.arcs.every(({ trajectory }) =>
-      trajectory instanceof SpiceTrajectory && trajectory.spiceTarget === first.spiceTarget)) return first.spiceTarget;
-  }
-  return null;
-}
-
 /** Display name → SPICE name for the scene that is up. */
 function sceneSpiceName(name: string): string {
   return spiceNameForBody(getUniverse()?.getBody(name), name);
 }
 
-/**
- * A provider that takes catalog display names and hands SPICE the bodies they
- * mean. Only body arguments are translated; frames and shapes pass untouched.
- */
-export function withSpiceNames(
-  provider: GeometryFinderProvider,
-  toSpice: (name: string) => string,
-): GeometryFinderProvider {
-  const range = provider.range;
-  const altitude = provider.altitude;
-  return {
-    gfdist: (target, abcorr, observer, ...rest) =>
-      provider.gfdist(toSpice(target), abcorr, toSpice(observer), ...rest),
-    gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, ...rest) =>
-      provider.gfsep(toSpice(t1), s1, f1, toSpice(t2), s2, f2, abcorr, toSpice(observer), ...rest),
-    gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, ...rest) =>
-      provider.gfoclt(occtyp, toSpice(front), fshape, fframe, toSpice(back), bshape, bframe, abcorr, toSpice(observer), ...rest),
-    gfposc: (target, frame, abcorr, observer, ...rest) =>
-      provider.gfposc(toSpice(target), frame, abcorr, toSpice(observer), ...rest),
-    ...(range
-      ? { range: (target: string, abcorr: string, observer: string, et: number) =>
-          range(toSpice(target), abcorr, toSpice(observer), et) }
-      : {}),
-    ...(altitude
-      ? { altitude: (target: string, abcorr: string, observer: string, et: number) =>
-          altitude(toSpice(target), abcorr, toSpice(observer), et) }
-      : {}),
-  };
+/** Display name → the SPICE name a search over the scene that is up uses, for its calls and its kernel plan. */
+function currentSearchSpiceName(name: string): string {
+  return searchSpiceName(getUniverse()?.getBody(name), name, !!getStreamedAnalysis());
 }
+
 
 /**
  * The viewer's SPICE instance as a GF provider.
@@ -764,7 +706,10 @@ function catalogWindow(): EtInterval {
  * on them, and the ones that will (an instrument, a frame) are a matter for
  * the kind's own `geometry`.
  */
-function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery) {
+function geometryForBodies(
+  kind: EventKind<never>, bodies: EventParticipants, abcorr = searchAbcorr(kind), query?: EventQuery,
+  toSpice: (name: string) => string = sceneSpiceName,
+) {
   const geometry = eventGeometry(
     query ?? { id: 'coverage', kind: kind.kind, bodies, abcorr, window: { start: 0, end: 1 } },
     kind,
@@ -774,19 +719,22 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
     ...geometry,
     vectors: geometry.vectors.map((vector) => ({
       ...vector,
-      target: sceneSpiceName(vector.target),
-      observer: sceneSpiceName(vector.observer),
+      target: toSpice(vector.target),
+      observer: toSpice(vector.observer),
     })),
-    radii: geometry.radii?.map(sceneSpiceName),
+    radii: geometry.radii?.map(toSpice),
   };
 }
 
 /**
  * What the configured search will read over `window`, for deciding its kernels
  * (#361): the bodies of the resolved query's vectors, as NAIF ids, the frames
- * it reads, and the light time its corrections reach across. Null when the
- * kind declares no geometry or the query cannot be resolved yet, which leaves
- * the working set position-only.
+ * it reads, and the light time its corrections reach across. Bodies are named
+ * by the same resolver the search's provider calls use. Null only when there
+ * is no scene; anything the planner cannot resolve -- a participant, the
+ * query, a kind without declared geometry -- is recorded as unresolved, which
+ * selects every attitude, frame and clock kernel in reach rather than a
+ * position-only set.
  *
  * This only selects kernels. Whether they answer is the search's own CSPICE
  * evaluation in the worker, which holds everything the selection could need.
@@ -794,18 +742,20 @@ function geometryForBodies(kind: EventKind<never>, bodies: EventParticipants, ab
 function searchDependencies(item: NonNullable<ReturnType<typeof syncConfiguredQuery>>, window: EtInterval): SearchDependencies | null {
   const spice = getSpice();
   if (!spice) return null;
+  let deps: SearchDependencies;
   try {
     const query = resolveEventQuery(item, analysisContext());
     const kind = registry.get(query.kind);
-    const geometry = kind ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query) : null;
-    if (!geometry) return null;
-    const deps = searchDependenciesOf(geometry, spice, window);
-    const closure = getStreamedAnalysis()?.plan.closure(window, deps) ?? searchScopeForWindow(window, deps).closure;
-    if (closure?.incomplete.length) console.info('[Cosmolabe] Event search kernels chosen conservatively:', closure.incomplete.join('; '));
-    return deps;
-  } catch {
-    return null;
+    const geometry = kind
+      ? geometryForBodies(kind, query.bodies, query.abcorr ?? searchAbcorr(kind), query, currentSearchSpiceName)
+      : null;
+    deps = geometry ? searchDependenciesOf(geometry, spice, window) : { bodies: [], unresolved: ['the search declares no geometry'] };
+  } catch (err) {
+    deps = { bodies: [], unresolved: [`the search's participants (${err instanceof Error ? err.message : String(err)})`] };
   }
+  const closure = getStreamedAnalysis()?.plan.closure(window, deps) ?? searchScopeForWindow(window, deps).closure;
+  if (closure?.incomplete.length) console.info('[Cosmolabe] Event search kernels chosen conservatively:', closure.incomplete.join('; '));
+  return deps;
 }
 
 /**
@@ -1319,9 +1269,7 @@ export async function runSearch() {
   active = running;
   const search = new EventSearch({
     registry,
-    provider: withSpiceNames(running.provider, getStreamedAnalysis()
-      ? (name) => streamedSpiceName(getUniverse()?.getBody(name)) ?? name
-      : sceneSpiceName),
+    provider: withSpiceNames(running.provider, currentSearchSpiceName),
     trajectoryAnalysis: query => {
       const options = { signal: running.signal ?? { get aborted() { return running.cancelled; } }, onProgress: (fraction: number) => { if (active === running) ef.progress = { fraction }; } };
       return runTrajectoryEventQuery(query,options);
