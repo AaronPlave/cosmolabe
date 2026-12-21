@@ -144,8 +144,4 @@ export function manifestCkRefs(kernels: readonly { kind: string; ck?: readonly {
   };
 }
 
-/** Whether a manifest CK kernel can answer for any of `structures` (null: all are wanted). */
-export function ckKernelWanted(k: { kind: string; ck?: readonly { id: number }[] }, structures: ReadonlySet<number> | null): boolean {
-  if (k.kind !== 'CK' || !structures || !k.ck?.length) return true;
-  return k.ck.some((c) => structures.has(c.id));
-}
+export { ckKernelWanted } from './kernel-residency';

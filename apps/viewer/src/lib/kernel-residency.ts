@@ -48,7 +48,16 @@
 // Type-only, so Node's type stripping can run this file directly for the
 // offline measurement script (scripts/measure-kernel-residency.mjs).
 import type { KernelWindow } from './geometry-kernels';
-import { ckKernelWanted } from './frame-dependencies';
+
+/**
+ * Whether a manifest CK kernel can answer for any of `structures` (null: all
+ * are wanted). Defined here, not in frame-dependencies.ts, so this module keeps
+ * no value imports (re-exported there).
+ */
+export function ckKernelWanted(k: { kind: string; ck?: readonly { id: number }[] }, structures: ReadonlySet<number> | null): boolean {
+  if (k.kind !== 'CK' || !structures || !k.ck?.length) return true;
+  return k.ck.some((c) => structures.has(c.id));
+}
 
 /** The geometry-search pad (`KERNEL_WINDOW_PAD_SECONDS`), restated so this module has no value imports. */
 const REQUIRED_PAD_SECONDS = 86_400;
