@@ -57,6 +57,36 @@ export interface ScalarSearchOptions {
   batch?: ScalarBatch;
   /** Samples per batch (default 512). */
   batchSize?: number;
+  /**
+   * Which working set an epoch's data comes from (e.g. a streamed catalog's
+   * chunk index). Refinements are run one locality at a time, all of that
+   * locality's brackets together, so a batched host loads each working set
+   * once per refinement pass rather than once per evaluation.
+   */
+  locality?: (et: number) => number;
+}
+
+/** The default evaluation budget of a survey and its refinements. */
+export const SCALAR_MAX_EVALUATIONS = 500_000;
+
+/**
+ * About how many evaluations a survey of `window` at `step` needs: one per
+ * sample, plus refinement (a few dozen per bracket; brackets are unknown in
+ * advance, so this counts samples only). For a pre-flight check.
+ */
+export function estimateSurveySamples(window: EtInterval, step: number): number {
+  return Math.max(1, Math.ceil((window.end - window.start) / step)) + 1;
+}
+
+/**
+ * The shortest "round" step (1, 2, 5 × 10ⁿ s, or whole minutes and hours)
+ * whose survey of `window` uses at most `share` of the budget, leaving the
+ * rest for refinement.
+ */
+export function recommendedSurveyStep(window: EtInterval, maxEvaluations = SCALAR_MAX_EVALUATIONS, share = 0.8): number {
+  const need = (window.end - window.start) / Math.max(1, maxEvaluations * share - 1);
+  const rounds = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
+  return rounds.find(r => r >= need) ?? Math.ceil(need / 86400) * 86400;
 }
 
 export interface ScalarSample { et: number; value: number }
@@ -87,6 +117,8 @@ export interface ScalarSurvey {
   toleranceS: number;
   /** Refinements that failed since the last {@link settleSurvey}. */
   unresolved: Unresolved[];
+  /** Which working set an epoch's data comes from ({@link ScalarSearchOptions.locality}). */
+  locality?: (et: number) => number;
 }
 
 export interface Crossing { et: number; direction: 'rising' | 'falling' }
@@ -121,14 +153,30 @@ export async function surveyScalar(f: ScalarFunction, options: ScalarSearchOptio
   // Values a batch fetched ahead of the survey reaching them, by epoch.
   const ahead = new Map<number, ScalarValue>();
   const finite = (v: ScalarValue): ScalarValue => typeof v === 'number' && !Number.isFinite(v) ? { unavailable: 'Not a finite value at this epoch.' } : v;
+  // Refinements run concurrently (see `refineAll`); with a batch evaluator,
+  // their evaluations within one turn of the event loop go as one batch.
+  let pending: { et: number; resolve: (v: ScalarValue) => void; reject: (e: unknown) => void }[] = [];
+  const flush = async () => {
+    const jobs = pending; pending = [];
+    try {
+      const values = await options.batch!(jobs.map(j => j.et));
+      if (values.length !== jobs.length) throw new Error('A scalar batch returned the wrong number of values.');
+      jobs.forEach((j, k) => j.resolve(finite(values[k])));
+    } catch (e) { for (const j of jobs) j.reject(e); }
+  };
+  let surveying = true;
   const evaluate = async (et: number): Promise<ScalarValue> => {
     if (options.signal?.aborted) throw new Aborted();
     if (++evaluations > max) throw new Budget();
     const known = ahead.get(et);
     if (known !== undefined) { ahead.delete(et); return known; }
-    return finite(await f(et));
+    if (!options.batch || surveying) return finite(await f(et));
+    return new Promise<ScalarValue>((resolve, reject) => {
+      if (!pending.length) setTimeout(() => { void flush(); }, 0);
+      pending.push({ et, resolve, reject });
+    });
   };
-  const survey: ScalarSurvey = { segments: [], gaps: [], evaluations: 0, aborted: false, budgetExhausted: false, evaluate, toleranceS, unresolved: [] };
+  const survey: ScalarSurvey = { segments: [], gaps: [], evaluations: 0, aborted: false, budgetExhausted: false, evaluate, toleranceS, unresolved: [], ...(options.locality ? { locality: options.locality } : {}) };
   const count = Math.max(1, Math.ceil((window.end - window.start) / step));
   const sampleAt = (i: number) => i === count ? window.end : window.start + i * step;
   const batchSize = Math.max(1, options.batchSize ?? 512);
@@ -192,9 +240,39 @@ export async function surveyScalar(f: ScalarFunction, options: ScalarSearchOptio
     if (reached < window.end) survey.gaps.push({ start: reached, end: window.end, reason: survey.aborted ? 'Search cancelled.' : BUDGET_REASON });
   }
   ahead.clear();
+  surveying = false;
   survey.evaluations = evaluations;
+  // Refinements keep counting against the same budget after the survey.
+  Object.defineProperty(survey, 'evaluations', { get: () => evaluations, set: () => {}, enumerable: true });
   return survey;
 }
+
+/**
+ * Runs refinement jobs keyed by their bracket start: concurrently (so a
+ * batched host evaluates them together), one locality at a time, in order of
+ * locality. Results come back in job order. A cancellation rejects.
+ */
+async function refineAll<T>(survey: ScalarSurvey, jobs: readonly { start: number; run: () => Promise<T> }[]): Promise<T[]> {
+  const out = new Array<T>(jobs.length);
+  const groups = new Map<number, number[]>();
+  jobs.forEach((j, i) => {
+    const key = survey.locality?.(j.start) ?? 0;
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = []);
+    g.push(i);
+  });
+  for (const key of [...groups.keys()].sort((a, b) => a - b)) {
+    const ids = groups.get(key)!;
+    for (let k = 0; k < ids.length; k += REFINE_CONCURRENCY) {
+      const slice = ids.slice(k, k + REFINE_CONCURRENCY);
+      const values = await Promise.all(slice.map(i => jobs[i].run()));
+      slice.forEach((i, n) => { out[i] = values[n]; });
+    }
+  }
+  return out;
+}
+/** Brackets refined together at most (one batch holds one evaluation of each). */
+const REFINE_CONCURRENCY = 256;
 
 async function refineAvailabilityEdge(evaluate: (et: number) => Promise<ScalarValue>, a: number, b: number, availableAtA: boolean, tol: number): Promise<{ available: ScalarSample; reason: string }> {
   let good = a, bad = b, reason = '';
@@ -339,21 +417,28 @@ export function isCovered(survey: ScalarSurvey, et: number): boolean {
 export async function findExtrema(survey: ScalarSurvey, kind: 'min' | 'max', includeEdges = false): Promise<Extremum[]> {
   const out: Extremum[] = [];
   const better = (x: number, y: number) => kind === 'min' ? x <= y : x >= y;
+  const candidates: { a: ScalarSample; m: ScalarSample; b: ScalarSample }[] = [];
   for (const segment of survey.segments) {
     const s = segment.samples;
     for (let i = 1; i + 1 < s.length; i++) {
       if (!(better(s[i].value, s[i - 1].value) && better(s[i].value, s[i + 1].value))) continue;
       // A flat run is one plateau: examine it once, at its first sample.
       if (s[i].value === s[i - 1].value) continue;
-      const refined = await guard(survey, { start: s[i - 1].et, end: s[i + 1].et }, () => refineExtremum(survey.evaluate, s[i - 1].et, s[i + 1].et, kind, survey.toleranceS));
-      if (!refined) continue;
-      // Golden section can only stay near the middle sample; keep whichever is better.
-      const best = better(refined.value, s[i].value) ? refined : s[i];
-      const last = out[out.length - 1];
-      if (last && Math.abs(last.et - best.et) <= 2 * survey.toleranceS) continue;
-      out.push(best);
+      candidates.push({ a: s[i - 1], m: s[i], b: s[i + 1] });
     }
   }
+  const refined = await refineAll(survey, candidates.map(({ a, b }) => ({
+    start: a.et, run: () => guard(survey, { start: a.et, end: b.et }, () => refineExtremum(survey.evaluate, a.et, b.et, kind, survey.toleranceS)),
+  })));
+  candidates.forEach(({ m }, k) => {
+    const r = refined[k];
+    if (!r) return;
+    // Golden section can only stay near the middle sample; keep whichever is better.
+    const best = better(r.value, m.value) ? r : m;
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.et - best.et) <= 2 * survey.toleranceS) return;
+    out.push(best);
+  });
   if (includeEdges) out.push(...edgeExtrema(survey, kind));
   return out.sort((a, b) => a.et - b.et);
 }
@@ -389,6 +474,7 @@ export async function findCrossings(survey: ScalarSurvey, level: number, valueTo
   const crossings: Crossing[] = [], tangencies: Tangency[] = [], turningPoints: ScalarSample[] = [];
   const tol = survey.toleranceS;
   const sign = (v: number) => v > level ? 1 : v < level ? -1 : 0;
+  const jobs: { start: number; run: () => Promise<void> }[] = [];
   for (const segment of survey.segments) {
     const s = segment.samples;
     // Sign changes, with samples exactly at the level as the crossing (or touch) itself.
@@ -403,8 +489,10 @@ export async function findCrossings(survey: ScalarSurvey, level: number, valueTo
         if (i === p + 1) {
           if (sp !== si) {
             const a = s[p], b = s[i];
-            const et = await guard(survey, { start: a.et, end: b.et }, () => refineCrossing(survey.evaluate, a, b, level, tol));
-            if (et !== null) crossings.push({ et, direction: si > 0 ? 'rising' : 'falling' });
+            jobs.push({ start: a.et, run: async () => {
+              const et = await guard(survey, { start: a.et, end: b.et }, () => refineCrossing(survey.evaluate, a, b, level, tol));
+              if (et !== null) crossings.push({ et, direction: si > 0 ? 'rising' : 'falling' });
+            } });
           }
         } else {
           // s[p+1..i-1] are exactly at the level.
@@ -427,22 +515,28 @@ export async function findCrossings(survey: ScalarSurvey, level: number, valueTo
       if (!isMax && !isMin) continue;
       // Only a turning point that heads toward the level can reach it.
       if (isMax !== (side < 0)) continue;
-      const ext = await guard(survey, { start: a.et, end: b.et }, () => refineExtremum(survey.evaluate, a.et, b.et, isMax ? 'max' : 'min', tol));
-      if (!ext) continue;
-      turningPoints.push(ext);
-      const d = ext.value - level;
-      if (d !== 0 && sign(ext.value) !== side) {
-        const first = await guard(survey, { start: a.et, end: ext.et }, () => refineCrossing(survey.evaluate, a, ext, level, tol));
-        const second = await guard(survey, { start: ext.et, end: b.et }, () => refineCrossing(survey.evaluate, ext, b, level, tol));
-        if (first !== null && second !== null) {
-          crossings.push({ et: first, direction: side < 0 ? 'rising' : 'falling' });
-          crossings.push({ et: second, direction: side < 0 ? 'falling' : 'rising' });
+      jobs.push({ start: a.et, run: async () => {
+        const ext = await guard(survey, { start: a.et, end: b.et }, () => refineExtremum(survey.evaluate, a.et, b.et, isMax ? 'max' : 'min', tol));
+        if (!ext) return;
+        turningPoints.push(ext);
+        const d = ext.value - level;
+        if (d !== 0 && sign(ext.value) !== side) {
+          const [first, second] = await Promise.all([
+            guard(survey, { start: a.et, end: ext.et }, () => refineCrossing(survey.evaluate, a, ext, level, tol)),
+            guard(survey, { start: ext.et, end: b.et }, () => refineCrossing(survey.evaluate, ext, b, level, tol)),
+          ]);
+          if (first !== null && second !== null) {
+            crossings.push({ et: first, direction: side < 0 ? 'rising' : 'falling' });
+            crossings.push({ et: second, direction: side < 0 ? 'falling' : 'rising' });
+          }
+        } else if (d === 0 || Math.abs(d) <= valueTolerance) {
+          tangencies.push({ et: ext.et, value: ext.value });
         }
-      } else if (d === 0 || Math.abs(d) <= valueTolerance) {
-        tangencies.push({ et: ext.et, value: ext.value });
-      }
+      } });
     }
   }
+  await refineAll(survey, jobs);
+  turningPoints.sort((x, y) => x.et - y.et);
   crossings.sort((x, y) => x.et - y.et);
   return { crossings, tangencies: tangencies.sort((x, y) => x.et - y.et), turningPoints };
 }

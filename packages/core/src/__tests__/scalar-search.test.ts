@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  findCrossings, findExtrema, intervalExtreme, isCovered, levelIntervals, settleSurvey, surveyScalar,
+  estimateSurveySamples, findCrossings, findExtrema, intervalExtreme, isCovered, levelIntervals, recommendedSurveyStep, settleSurvey, surveyScalar,
   type ScalarFunction,
 } from '../geometry/scalar-search.js';
 
@@ -212,5 +212,38 @@ describe('batched and asynchronous evaluation', () => {
       batch: async ets => { fetched += ets.length; return [...ets]; } });
     expect(s.budgetExhausted).toBe(true);
     expect(fetched).toBeLessThanOrEqual(25);
+  });
+});
+
+describe('affordable refinement over long windows', () => {
+  it('refines all brackets of a working set together, one working set at a time, with the same answers', async () => {
+    const f = (et: number) => Math.sin(et / 500);
+    const window = { start: 0, end: 200_000 };
+    const reference = await findCrossings(await surveyScalar(f, { window, step: 300, toleranceS: 1e-3 }), 0);
+    const calls: { ets: number[] }[] = [];
+    const batch = async (ets: readonly number[]) => { calls.push({ ets: [...ets] }); return ets.map(f); };
+    const chunk = (et: number) => Math.floor(et / 50_000);
+    const survey = await surveyScalar(f, { window, step: 300, toleranceS: 1e-3, batch, locality: chunk });
+    const surveyCalls = calls.length;
+    const { crossings } = await findCrossings(survey, 0);
+    expect(crossings.map(c => c.et)).toEqual(reference.crossings.map(c => expect.closeTo(c.et, 2)));
+    const refinement = calls.slice(surveyCalls);
+    // ~127 crossings, each ~20 evaluations: far fewer round trips than evaluations.
+    expect(crossings.length).toBeGreaterThan(100);
+    expect(refinement.length).toBeLessThan(4 * 40);
+    // Each refinement batch stays inside one working set, and the sets come in order.
+    const sets = refinement.map(c => new Set(c.ets.map(chunk)));
+    expect(sets.every(s => s.size === 1)).toBe(true);
+    const order = sets.map(s => [...s][0]);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('estimates samples and recommends a round step that fits the budget', () => {
+    const mission = { start: 0, end: 13 * 365.25 * 86_400 };
+    expect(estimateSurveySamples(mission, 60)).toBeGreaterThan(6_800_000);
+    const step = recommendedSurveyStep(mission);
+    expect(step).toBe(1200);
+    expect(estimateSurveySamples(mission, step)).toBeLessThan(400_000);
+    expect(recommendedSurveyStep({ start: 0, end: 86_400 })).toBe(1);
   });
 });

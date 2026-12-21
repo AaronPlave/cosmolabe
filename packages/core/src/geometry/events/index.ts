@@ -59,6 +59,7 @@ export {
   siteClosestApproachKind,
   siteHorizonKind,
   siteRangeKind,
+  siteSurveyBudgetFault,
 } from './kinds/index.js';
 
 export type { EventSearchOptions } from './search.js';

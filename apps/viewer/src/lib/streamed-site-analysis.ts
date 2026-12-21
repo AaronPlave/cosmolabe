@@ -109,15 +109,20 @@ export function streamedSiteSource(
 
   const source: SiteSampleSource = {
     label: STREAMED_SITE_SOURCE_LABEL,
-    positions: (target, observer, ets) => {
+    positions: async (target, observer, ets) => {
       const t = name(target), o = name(observer);
+      // Read with the same working sets as the rotations (a superset when the
+      // site frame needs a CK), so one batch loads each working set once.
+      await resolveAttitude();
       return byChunk(ets, 3, async (s, part) => {
         const states = await s.states(t, o, part);
         const pos = new Float64Array(part.length * 3);
         for (let i = 0; i < part.length; i++) pos.set(states.subarray(i * 6, i * 6 + 3), i * 3);
         return pos;
-      });
+      }, rotationAttitude);
     },
+    // Refinement stays in one working set at a time.
+    locality: (et) => chunkOf(rotationAttitude ? rotationChunks : chunks, et),
     rotations: async (frame, ets) => {
       await resolveAttitude();
       return byChunk(ets, 9, (s, part) => s.rotations('J2000', frame, part), rotationAttitude);

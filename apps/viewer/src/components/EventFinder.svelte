@@ -8,7 +8,7 @@
   import { tick, untrack } from 'svelte';
   import * as Select from '$lib/components/ui/select/index.js';
   import * as Popover from '$lib/components/ui/popover';
-  import { eventStart, eventDuration, isIntervalEvent, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
+  import { eventStart, eventDuration, estimateSurveySamples, isIntervalEvent, type GeometryEvent, type EventParamSpec } from '@cosmolabe/core';
   import { bodyChoices, vs, etToUtcString, getRenderer } from '../lib/viewer-state.svelte';
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
@@ -603,6 +603,9 @@
         {/if}
       </select>
     </div>
+    {#if kind.engine === 'site-analysis' && form.endEt > form.startEt && form.step > 0}
+      <p class="ui-meta -mt-1 mb-2 text-text-secondary" data-testid="event-sample-estimate">About {estimateSurveySamples({ start: form.startEt, end: form.endEt }, form.step).toLocaleString('en-US')} samples</p>
+    {/if}
 
     {/if}
 

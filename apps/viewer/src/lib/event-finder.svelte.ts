@@ -46,7 +46,7 @@ import {
   type SpkSegmentInfo,
   universeSiteAnalysis,
   sampledSiteAnalysis,
-  groundTrackUnsupported, parseSurfaceSite,
+  groundTrackUnsupported, siteSurveyBudgetFault, parseSurfaceSite,
   siteSampleFrame,
   type Universe,
 } from '@cosmolabe/core';
@@ -374,7 +374,8 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     if (span && form && (form.startEt < span.start || form.endEt > span.end)) {
       return { code: 'unavailable', message: 'The search window extends beyond the mission\'s position kernels. Choose a window inside the mission.' };
     }
-    return null;
+    // One pre-flight warning, before any evaluation: a step that fits the budget.
+    return form ? siteSurveyBudgetFault({ start: form.startEt, end: form.endEt }, form.step) ?? null : null;
   }
   if (kind.engine === 'trajectory-analysis') {
     if (!getUniverse()) return { code:'unavailable',message:'Load a catalog with trajectory states first.' };

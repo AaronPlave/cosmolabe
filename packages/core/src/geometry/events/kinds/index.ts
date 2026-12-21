@@ -13,7 +13,7 @@ export { distanceRangeKind } from './distance-range.js';
 export type { OccultationParams, OccultationState } from './occultation.js';
 export { occultationKind } from './occultation.js';
 export type { SiteClosestApproachParams, SiteHorizonParams, SiteRangeParams } from './site.js';
-export { siteClosestApproachKind, siteHorizonKind, siteRangeKind } from './site.js';
+export { siteClosestApproachKind, siteHorizonKind, siteRangeKind, siteSurveyBudgetFault } from './site.js';
 export { altitudeAt, rangeAt, rangeExtremum, rangeMetric } from './range-metrics.js';
 
 /**

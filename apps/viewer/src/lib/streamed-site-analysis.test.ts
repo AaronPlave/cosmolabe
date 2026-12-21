@@ -4,9 +4,10 @@
  * by chunk, give the same events, gaps and values as a reference scene that
  * holds every kernel, wherever playback is and whatever it has resident.
  */
+import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  Body, EventSearch, FixedPointTrajectory, Universe, builtinEventKinds, sampledSiteAnalysis, surfacePointTargetGeometry,
+  Body, EventSearch, FixedPointTrajectory, Universe, builtinEventKinds, estimateSurveySamples, recommendedSurveyStep, sampledSiteAnalysis, surfacePointTargetGeometry,
   surfaceSiteFromCoordinates, universeSiteAnalysis, type GeometryEvent, type Quaternion, type SiteAnalysisHost,
 } from '@cosmolabe/core';
 import type { GeometrySearch } from '@cosmolabe/three';
@@ -122,6 +123,72 @@ describe('streamed surface-site analysis', () => {
       expect(gaps.some(([s, e]) => s <= HOLE.start + 600 && e >= HOLE.end - 600)).toBe(true);
     }
   });
+
+  it('refines every bracket of a working set together, so round trips do not grow with the event count', async () => {
+    const scopes: string[] = [];
+    let batches = 0;
+    const counting = (scope: StreamedScope) => {
+      const s = worker(plan, reference, scopes)(scope);
+      const states = s.states.bind(s);
+      return Object.assign(s, { states: (...a: Parameters<typeof states>) => { batches++; return states(...a); } });
+    };
+    const streamed = streamedSiteSource(plan, counting, WINDOW, spiceName);
+    const r = await run(sampledSiteAnalysis(scene({ start: 10 * DAY, end: 11 * DAY }), streamed.source), 'site-horizon', { site, condition: 'above' });
+    const crossings = r.events.length * 2;
+    const surveyBatches = Math.ceil((WINDOW.end - WINDOW.start) / 600 / 512);
+    // One at a time, each crossing would take ~25 round trips of its own (~5,000 here).
+    // Together, refinement costs about one round trip per iteration per working set.
+    expect(crossings).toBeGreaterThan(150);
+    expect(batches - surveyBatches).toBeLessThan(streamed.chunks * 60);
+    // Working sets are opened per batch and chunk, never per bracket.
+    expect(scopes.length).toBeLessThan(batches + streamed.chunks * 60);
+  });
+
+  it('refuses up front a window whose survey would exceed the budget, with a step that fits', async () => {
+    const search = new EventSearch({ registry: builtinEventKinds(), provider: {} as never, siteAnalysis: referenceHost(reference) });
+    const mission = { start: 0, end: 13 * 365.25 * DAY };
+    const r = await search.run({ id: 'q', kind: 'site-closest-approach', bodies: { target: 'Cassini' }, window: mission, step: 60, params: { site } });
+    expect(r).toMatchObject({ ok: false, fault: { code: 'invalid-params', message: expect.stringMatching(/about 6,8\d\d,\d{3} samples.*Use a step of 1,200 s or more/) } });
+  });
+
+  // A reproducible benchmark (COSMOLABE_BENCH=1): a 13-year mission of 100-day
+  // SPKs, a coarse mission-wide pass at the recommended step, and a multi-chunk
+  // search at a fine step. Reports samples, worker batches, working sets opened
+  // and elapsed time to bench-streamed-site.json; the synthetic worker answers
+  // at once, so the time is this code's own cost, not kernel I/O.
+  it.runIf(process.env.COSMOLABE_BENCH)('benchmark: mission-wide coarse pass and multi-chunk fine search', async () => {
+    const YEARS = 13, span = YEARS * 365.25 * DAY;
+    const kernels: ManifestKernel[] = [
+      { order: 0, name: 'naif.tls', url: 'naif.tls', kind: 'LSK', residency: 'baseline', bytes: 1 },
+      { order: 1, name: 'titan.tpc', url: 'titan.tpc', kind: 'PCK', residency: 'baseline', bytes: 1 },
+    ];
+    for (let i = 0; i * 100 * DAY < span; i++) kernels.push({ order: kernels.length, name: `cas${i}.bsp`, url: `cas${i}.bsp`, kind: 'SPK', residency: 'temporal', bytes: 100 * MB, coverage: [[i * 100 * DAY, (i + 1) * 100 * DAY]] });
+    const mission = new StreamedAnalysisPlan(parseKernelManifest({ schema: KERNEL_MANIFEST_SCHEMA, catalog: 'cassini.json', kernels }), 'http://x/m.json', { budgetBytes: 400 * MB });
+    const results: Record<string, unknown>[] = [];
+    for (const [label, window, step] of [
+      ['mission-wide coarse pass', { start: 0, end: span }, recommendedSurveyStep({ start: 0, end: span })],
+      ['multi-chunk fine search', { start: 150 * DAY, end: 1150 * DAY }, 300],
+    ] as const) {
+      const scopes: string[] = [];
+      let batches = 0;
+      const counting = (scope: StreamedScope) => {
+        const s = worker(mission, reference, scopes)(scope);
+        const states = s.states.bind(s);
+        return Object.assign(s, { states: (...a: Parameters<typeof states>) => { batches++; return states(...a); } });
+      };
+      const streamed = streamedSiteSource(mission, counting, window, spiceName);
+      const host = sampledSiteAnalysis(scene({ start: 10 * DAY, end: 11 * DAY }), streamed.source);
+      const search = new EventSearch({ registry: builtinEventKinds(), provider: {} as never, siteAnalysis: host });
+      const t0 = performance.now();
+      const r = await search.run({ id: 'q', kind: 'site-horizon', bodies: { target: 'Cassini' }, window, step, params: { site, condition: 'above' } });
+      const elapsedS = (performance.now() - t0) / 1000;
+      if (!r.ok) throw new Error(r.fault.message);
+      results.push({ label, days: (window.end - window.start) / DAY, step, samples: estimateSurveySamples(window, step), chunks: streamed.chunks, events: r.events.length, batches, workingSetsOpened: scopes.length, elapsedS: +elapsedS.toFixed(2), complete: !r.faults?.length });
+    }
+    writeFileSync('bench-streamed-site.json', JSON.stringify(results, null, 2));
+    // A budget pre-flight never trips at the recommended step, and nothing is left unsearched.
+    expect(results.every(x => x.complete)).toBe(true);
+  }, 600_000);
 
   it('gives the same result whatever playback has resident', async () => {
     const results = [];

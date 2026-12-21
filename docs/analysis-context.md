@@ -414,6 +414,20 @@ keeps that with its results: the Event Finder shows one *Incomplete* status
 with the unsearched stretches on demand, also after switching searches, and
 `getEventResultPage` returns `searched: { complete, gaps }`.
 
+A search evaluates at most 500,000 epochs. Before any evaluation, a window and
+step whose survey alone would need more than 80% of that is refused with the
+estimated sample count and the shortest round step that fits (a 13-year
+mission at 60 s needs about 6.8 million samples; 1,200 s fits). The Event
+Finder shows the estimate under the step and the same message in place of
+Search. Refinement is affordable at that scale: every bracket is refined
+concurrently, so a batched host (the streamed worker) evaluates one iteration
+of all of them in one round trip, and brackets are grouped by working set so
+each set is loaded once per iteration rather than once per evaluation. Event
+metrics (azimuths, ranges) are read in one batch per result.
+`COSMOLABE_BENCH=1 npx vitest run src/lib/streamed-site-analysis.test.ts -t benchmark`
+(in `apps/viewer`) reports samples, worker batches, working sets and time for a
+13-year coarse pass and a 1,000-day multi-chunk search.
+
 **Streamed mission catalogs** (e.g. Cassini Full Mission) run site searches
 and site elevation profiles on the mission's kernel manifest, not on the
 playback slice (#471). The same analysis worker and working-set plan the

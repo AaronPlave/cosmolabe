@@ -42,6 +42,8 @@ export interface SiteSampleSource {
   rotations(frame: string, ets: readonly number[]): Promise<Float64Array>;
   /** What supplies the samples, for messages (e.g. "the mission kernel manifest"). */
   readonly label: string;
+  /** Which working set serves an epoch (e.g. a manifest chunk), if the source has several. */
+  locality?(et: number): number;
 }
 
 type OrientationPath =
@@ -152,6 +154,7 @@ export function sampledSiteAnalysis(universe: Universe, source: SiteSampleSource
   };
   return {
     geometries,
+    ...(source.locality ? { locality: (et: number) => source.locality!(et) } : {}),
     geometry: async (site, target, et) => (await geometries(site, target, [et]))[0],
     checkSiteFrame: async (site, window) => {
       const body = site.point.bodyName;

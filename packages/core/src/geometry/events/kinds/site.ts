@@ -13,14 +13,15 @@
  */
 import type { SurfacePointEndpoint } from '../../surface-point.js';
 import {
-  edgeExtrema, findCrossings, findExtrema, intervalExtreme, isCovered, levelIntervals, sampledRange, settleSurvey, surveyScalar,
+  SCALAR_MAX_EVALUATIONS, edgeExtrema, estimateSurveySamples, findCrossings, findExtrema, intervalExtreme, isCovered, levelIntervals,
+  recommendedSurveyStep, sampledRange, settleSurvey, surveyScalar,
   type LevelInterval, type ScalarBatch, type ScalarFunction, type ScalarSample, type ScalarSurvey,
 } from '../../scalar-search.js';
 import {
   groundTrackUnsupported, parseSurfaceSite, siteElevation, siteRange, siteScalar, siteScalarBatch, targetHeightKm, validateSurfaceSite,
   type ElevationReference, type SiteAnalysisHost, type SiteRangeMetric,
 } from '../../site-geometry.js';
-import type { SurfaceTargetGeometry } from '../../surface-target.js';
+import type { SurfaceTargetGeometry, SurfaceTargetResult } from '../../surface-target.js';
 import type { EventKind, EventKindContext, ResolvedEventQuery } from '../registry.js';
 import type { EventMetric, EventParamSpec, EventSearchFault, GeometryEvent } from '../types.js';
 
@@ -87,7 +88,7 @@ async function survey(query: ResolvedEventQuery<{ toleranceS?: number }>, ctx: E
   const host = hostOf(ctx);
   const result = await surveyScalar(f, {
     window: query.window, step: query.step, toleranceS: query.params?.toleranceS ?? 0.01,
-    signal: host.signal, onProgress: host.onProgress, batch,
+    signal: host.signal, onProgress: host.onProgress, batch, ...(host.locality ? { locality: host.locality } : {}),
   });
   if (result.aborted) throw new Error('Search cancelled.');
   return result;
@@ -121,9 +122,27 @@ async function levelSearch(s: ScalarSurvey, level: number, relation: '>' | '<', 
   return { intervals, tangencies: found.tangencies.filter(covered) };
 }
 
-function validateCommon(query: { params?: { site?: unknown; toleranceS?: number }; step?: number }): EventSearchFault | undefined {
+/**
+ * Refuses, before any evaluation, a window and step whose survey alone would
+ * spend most of the evaluation budget, and says which step would fit.
+ */
+export function siteSurveyBudgetFault(window: { start: number; end: number } | undefined, step: number | undefined): EventSearchFault | undefined {
+  if (!window || !(step! > 0) || !(window.end > window.start)) return undefined;
+  const samples = estimateSurveySamples(window, step!);
+  if (samples <= SCALAR_MAX_EVALUATIONS * 0.8) return undefined;
+  const fit = recommendedSurveyStep(window);
+  const n = (x: number) => Math.round(x).toLocaleString('en-US');
+  return {
+    code: 'invalid-params',
+    message: `This window at a ${n(step!)} s step needs about ${n(samples)} samples; a search can evaluate ${n(SCALAR_MAX_EVALUATIONS)}. Use a step of ${n(fit)} s or more (about ${n(estimateSurveySamples(window, fit))} samples), or a shorter window.`,
+  };
+}
+
+function validateCommon(query: { params?: { site?: unknown; toleranceS?: number }; step?: number; window?: { start: number; end: number } }): EventSearchFault | undefined {
   const invalid = validateSurfaceSite(query.params?.site);
   if (invalid) return { code: 'invalid-params', message: invalid };
+  const budget = siteSurveyBudgetFault(query.window, query.step);
+  if (budget) return budget;
   const tol = query.params?.toleranceS;
   if (tol !== undefined && (!Number.isFinite(tol) || tol <= 0 || (query.step !== undefined && tol > query.step)))
     return { code: 'invalid-params', message: 'Refinement tolerance must be positive and no larger than the step.' };
@@ -187,12 +206,15 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
     const where = siteName(site);
     const what = reference === 'center' ? `${target} center` : `${target} ${reference === 'upper-limb' ? 'upper' : 'lower'} limb`;
     const events: GeometryEvent[] = [];
+    const geo = await geometriesAt(host, site, target, intervals.flatMap(({ window: w }) => [
+      ...(w.startsAt === 'crossing' ? [w.start] : []), ...(w.endsAt === 'crossing' ? [w.end] : []),
+    ]));
     for (const { window: w, extreme } of intervals) {
       const metrics: EventMetric[] = [
         { key: 'duration', label: 'Duration', value: w.end - w.start, unit: 's', precision: 0 },
         ...(extreme ? [{ key: above ? 'maxElevation' : 'minElevation', label: above ? 'Max elevation' : 'Min elevation', value: extreme.value, unit: 'deg', precision: 3 }] : []),
-        ...await azimuthAt(host, site, target, w.start, w.startsAt === 'crossing', above ? 'riseAzimuth' : 'setAzimuth', above ? 'Rise azimuth' : 'Set azimuth'),
-        ...await azimuthAt(host, site, target, w.end, w.endsAt === 'crossing', above ? 'setAzimuth' : 'riseAzimuth', above ? 'Set azimuth' : 'Rise azimuth'),
+        ...await azimuthAt(geo, w.start, w.startsAt === 'crossing', above ? 'riseAzimuth' : 'setAzimuth', above ? 'Rise azimuth' : 'Set azimuth'),
+        ...await azimuthAt(geo, w.end, w.endsAt === 'crossing', above ? 'setAzimuth' : 'riseAzimuth', above ? 'Set azimuth' : 'Rise azimuth'),
       ];
       const continuous = w.startsAt !== 'crossing' && w.endsAt !== 'crossing';
       events.push({
@@ -223,15 +245,28 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
   },
 };
 
-async function azimuthAt(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, et: number, isCrossing: boolean, key: string, label: string): Promise<EventMetric[]> {
+type GeometryAt = (et: number) => Promise<SurfaceTargetResult>;
+
+/**
+ * The geometry at the epochs a result's metrics need, fetched together (one
+ * round trip on a batched host) rather than one event at a time.
+ */
+async function geometriesAt(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, ets: readonly number[]): Promise<GeometryAt> {
+  const known = new Map<number, SurfaceTargetResult>();
+  const unique = [...new Set(ets)];
+  if (host.geometries && unique.length) (await host.geometries(site, target, unique)).forEach((g, i) => known.set(unique[i], g));
+  return async et => known.get(et) ?? await host.geometry(site, target, et);
+}
+
+async function azimuthAt(geo: GeometryAt, et: number, isCrossing: boolean, key: string, label: string): Promise<EventMetric[]> {
   if (!isCrossing) return [];
-  const g = await host.geometry(site, target, et);
+  const g = await geo(et);
   return g.available && g.azimuthDeg !== null ? [{ key, label, value: g.azimuthDeg, unit: 'deg', precision: 3 }] : [];
 }
 
 /** Metrics every site range event carries: the chosen metric first, then the others for comparison. */
-async function rangeMetrics(host: SiteAnalysisHost, site: SurfacePointEndpoint, target: string, et: number, metric: SiteRangeMetric): Promise<EventMetric[]> {
-  const g = await host.geometry(site, target, et);
+async function rangeMetrics(geo: GeometryAt, site: SurfacePointEndpoint, et: number, metric: SiteRangeMetric): Promise<EventMetric[]> {
+  const g = await geo(et);
   if (!g.available) return [];
   const slant: EventMetric = { key: 'slantRange', label: 'Slant range', value: g.rangeKm, unit: 'km', precision: 3 };
   const ground = siteRange(site, g, 'ground-track');
@@ -304,12 +339,13 @@ export const siteClosestApproachKind: EventKind<SiteClosestApproachParams> = {
     const partial = global && s.gaps.length > 0;
     const where = siteName(site);
     const events: GeometryEvent[] = [];
+    const geo = await geometriesAt(host, site, target, found.map(e => e.et));
     for (const e of found) events.push({
       id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant' as const, et: e.et,
       bodies: { observer: site.point.bodyName, target },
       label: query.label ?? `${target} ${farthest ? 'farthest from' : 'closest to'} ${where}${partial ? ' (best over searched coverage)' : ''}`,
       ...(e.boundary ? { state: e.boundary === 'window' ? 'interval-boundary' : 'coverage-boundary' } : partial ? { state: 'best-over-coverage' } : {}),
-      metrics: await rangeMetrics(host, site, target, e.et, metric),
+      metrics: await rangeMetrics(geo, site, e.et, metric),
     });
     return events;
   },
@@ -357,10 +393,11 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
         ...tangencies.map(t => ({ et: t.et, state: 'touch' })),
       ].sort((a, b) => a.et - b.et);
       const out: GeometryEvent[] = [];
+      const geo = await geometriesAt(host, site, target, instants.map(i => i.et));
       for (const i of instants) out.push({
         id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant', et: i.et,
         bodies: { observer: site.point.bodyName, target }, label, state: i.state,
-        metrics: [{ key: 'threshold', label: 'Threshold', value: threshold, unit: 'km', precision: 3 }, ...await rangeMetrics(host, site, target, i.et, metric)],
+        metrics: [{ key: 'threshold', label: 'Threshold', value: threshold, unit: 'km', precision: 3 }, ...await rangeMetrics(geo, site, i.et, metric)],
       });
       return out;
     }
@@ -382,11 +419,12 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
         ],
       });
     }
+    const geo = await geometriesAt(host, site, target, tangencies.map(t => t.et));
     for (const t of tangencies) {
       events.push({
         id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant', et: t.et,
         bodies: { observer: site.point.bodyName, target }, label: `${target} touches ${fmtKm(threshold)} of ${where}`, state: 'touch',
-        metrics: await rangeMetrics(host, site, target, t.et, metric),
+        metrics: await rangeMetrics(geo, site, t.et, metric),
       });
     }
     return events;

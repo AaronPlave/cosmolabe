@@ -143,6 +143,8 @@ export interface SiteAnalysisHost {
    * does not turn with the body), or undefined. Coverage gaps are not reasons.
    */
   checkSiteFrame?(site: SurfacePointEndpoint, window: { start: number; end: number }): Promise<string | undefined>;
+  /** Which working set an epoch's data comes from, so refinement can stay in one at a time. */
+  locality?(et: number): number;
   /** Set by the host per search. */
   signal?: { readonly aborted: boolean };
   onProgress?: (fraction: number) => void;
