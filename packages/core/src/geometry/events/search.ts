@@ -128,7 +128,9 @@ export class EventSearch {
         gfoclt: track(this.provider.gfoclt),
         gfposc: track(this.provider.gfposc),
       } : this.provider;
-      const refused = await (kind as unknown as EventKind<P>).preflight?.(resolved, ctx);
+      // Only kinds with a preflight wait for one: others start the provider call in the same tick.
+      const preflight = (kind as unknown as EventKind<P>).preflight;
+      const refused = preflight ? await preflight(resolved, ctx) : undefined;
       if (refused) return this.fault(query, refused);
       events = await (kind as unknown as EventKind<P>).run(resolved, { ...ctx, provider });
       if (reported) this.onProgress?.(1);
