@@ -38,6 +38,7 @@ describe('event families', () => {
     expect(distanceMode('closest-approach', { extremum: 'maximum' })).toEqual({ from: 'body', find: 'farthest' });
     expect(distanceMode('distance-range', { relation: '=' })).toEqual({ from: 'body', find: 'exactly' });
     expect(distanceMode('site-range', { relation: '>', metric: 'ground-track' })).toEqual({ from: 'site', find: 'beyond' });
+    expect(distanceMode('site-range', { relation: '=' })).toEqual({ from: 'site', find: 'exactly' });
     expect(distanceMode('site-closest-approach', { extremum: 'minimum' })).toEqual({ from: 'site', find: 'closest' });
     expect(distanceMode('site-horizon', {})).toBeNull();
     expect(distanceMode('occultation', {})).toBeNull();

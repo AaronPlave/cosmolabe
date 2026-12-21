@@ -49,7 +49,7 @@ export const DISTANCE_FINDS: readonly { value: DistanceFind; label: string; site
   { value: 'farthest', label: 'Farthest points', site: true },
   { value: 'within', label: 'Within a distance', site: true },
   { value: 'beyond', label: 'Beyond a distance', site: true },
-  { value: 'exactly', label: 'At exactly a distance', site: false },
+  { value: 'exactly', label: 'At exactly a distance', site: true },
 ];
 
 /** The Distance controls an existing distance query shows. */
@@ -66,7 +66,6 @@ export function distanceMode(kind: string, params: Record<string, string>): { fr
  */
 export function distanceKind(from: DistanceFrom, find: DistanceFind): { kind: string; params: Record<string, string> } | { unavailable: string } {
   const extreme = find === 'closest' || find === 'farthest';
-  if (from === 'site' && find === 'exactly') return { unavailable: 'An exact-distance search is available for body pairs only; use Within or Beyond from a surface site.' };
   if (extreme) return { kind: from === 'site' ? 'site-closest-approach' : 'closest-approach', params: { extremum: find === 'farthest' ? 'maximum' : 'minimum' } };
   return { kind: from === 'site' ? 'site-range' : 'distance-range', params: { relation: find === 'beyond' ? '>' : find === 'exactly' ? '=' : '<' } };
 }

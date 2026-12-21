@@ -389,7 +389,7 @@ other correction is rejected.
 In the Event Finder these kinds appear under the user-facing families: the
 **Distance / close approach** form (From: body center or surface site;
 Distance: center to center, or slant range / ground track; Find: closest,
-farthest, within, beyond, or exactly for body pairs) selects one of
+farthest, within, beyond or exactly) selects one of
 `closest-approach`, `distance-range`, `site-closest-approach` and `site-range`,
 and **Horizon crossing** is `site-horizon`. Kinds, queries and links are
 unchanged.
@@ -427,9 +427,22 @@ an epoch no furnished kernel covers stays a reported gap. Searches are
 cancellable and budgeted as on any scene; the window must lie inside the
 manifest's position coverage. The site's body and the target must be SPICE
 bodies of the catalog; otherwise the Event Finder, control API and profile
-rows say why. As for other streamed profiles, direct `sampleProfileData` reads
-are unavailable; the timeline row samples in the worker. The live Point Probe
-readout is unchanged.
+rows say why. A site frame defined through a CK brings that CK's structures,
+and only those, into each working set, read from the manifest's frame kernels
+(`frame-dependencies.ts`); a frame that needs no kernels is evaluated without
+the playback SPICE. As for other streamed profiles, direct `sampleProfileData`
+and `getProfileValue` reads return `status: 'unsupported'` with
+`unsupported.reason: 'streamed-catalog'`; the timeline row samples in the
+worker. The live Point Probe readout is unchanged.
+
+A site's frame must belong to its body: before a site search runs (and before
+a site profile is plotted or read) the rotation from the site frame to the
+body's own body-fixed frame is checked an hour apart at several epochs in the
+window, from the scene or, when streamed, from the manifest samples. A frame
+that does not turn with the body (another body's frame, an inertial frame) is
+refused with the reason (`invalid-params`; profile reads give
+`unsupported.reason: 'site-frame'`). Epochs where either frame cannot be
+oriented are skipped, so a coverage gap never refuses a valid site.
 
 - **Horizon crossing** (`site-horizon`): intervals when the target's center,
   upper limb (first/last contact) or lower limb is above or below the
@@ -447,10 +460,14 @@ readout is unchanged.
   ellipsoid between the site and the target's sub-point: the nearest point
   on the ellipsoid, i.e. geodetic nadir). An optional maximum distance filters
   the passes. Each event also reports elevation and the target's height above
-  the reference. Ground track needs a sphere or oblate spheroid and is
-  undefined within 0.5° of the antipode.
-- **Distance threshold** (`site-range`): intervals when the slant range is
-  below or above a distance, with min/max range; a touch is an instant.
+  the reference. Ground track needs a sphere or spheroid (Karney's inverse
+  geodesic, GeographicLib, so it is defined at and near the antipode too); on a
+  triaxial or plate shape it is unavailable and shown so before a search.
+- **Distance threshold** (`site-range`): intervals when the slant range (or
+  ground-track distance) is below or above a distance, with min/max range; a
+  touch is an instant. **Exactly** (`relation: '='`) gives the instants the
+  distance crosses the threshold (`state: approaching` or `receding`) or
+  touches it (`touch`), as for a body pair.
 
 Missing body orientation or target state inside the window is reported as an
 unavailable gap with its time range and never bridged; the search budget and

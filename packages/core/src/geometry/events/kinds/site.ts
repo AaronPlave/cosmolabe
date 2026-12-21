@@ -44,7 +44,7 @@ export interface SiteClosestApproachParams {
 export interface SiteRangeParams {
   site?: SurfacePointEndpoint;
   metric?: SiteRangeMetric;
-  relation?: '<' | '>';
+  relation?: '<' | '>' | '=';
   distanceKm?: number;
   toleranceS?: number;
 }
@@ -320,13 +320,13 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
   kind: 'site-range',
   label: 'Distance from a surface site',
   engine: 'site-analysis',
-  description: 'Windows when a target stays within (or beyond) a distance of a fixed surface site, with refined entry/exit times, duration and the extreme distance inside each window. An isolated touch of the threshold is reported as an instant.',
+  description: 'Windows when a target stays within (or beyond) a distance of a fixed surface site, with refined entry/exit times, duration and the extreme distance inside each window; or, for Exactly, the instants it crosses or touches that distance. An isolated touch of the threshold is reported as an instant.',
   roles: [{ role: 'target', label: 'Target' }],
   params: [
     SITE_PARAM,
     METRIC_PARAM,
     { kind: 'choice', key: 'relation', label: 'Condition', default: '<', options: [
-      { value: '<', label: 'Within' }, { value: '>', label: 'Beyond' },
+      { value: '<', label: 'Within' }, { value: '>', label: 'Beyond' }, { value: '=', label: 'Exactly' },
     ] },
     { kind: 'number', key: 'distanceKm', label: 'Distance', unit: 'km', default: 1000, min: 0 },
     TOLERANCE_PARAM,
@@ -338,7 +338,7 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
   resultNotice: 'Range does not imply visibility, pointing or access. Sampled at the step and refined to the tolerance; a window shorter than about two steps can be missed.',
   preflight: preflightSite,
   validate: (query) => validateCommon(query) ?? validateTarget(query as ResolvedEventQuery<SiteRangeParams>) ?? validateMetric(query)
-    ?? (query.params?.relation !== '<' && query.params?.relation !== '>' ? { code: 'invalid-params', message: 'Choose within or beyond.' } : undefined)
+    ?? (query.params?.relation !== '<' && query.params?.relation !== '>' && query.params?.relation !== '=' ? { code: 'invalid-params', message: 'Choose within, beyond or exactly.' } : undefined)
     ?? (!(typeof query.params?.distanceKm === 'number' && query.params.distanceKm > 0 && Number.isFinite(query.params.distanceKm)) ? { code: 'invalid-params', message: 'Distance must be a positive number of km.' } : undefined),
   run: async (query, ctx) => {
     const site = siteOf(query), target = query.bodies.target!, metric = query.params?.metric ?? 'slant-range';
@@ -346,10 +346,27 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
     const host = hostOf(ctx);
     const pick = (g: SurfaceTargetGeometry) => siteRange(site, g, metric);
     const s = await survey(query, ctx, siteScalar(host, site, target, pick), siteScalarBatch(host, site, target, pick));
+    const where = siteName(site);
+    if (relation === '=') {
+      // Exactly: the instants the distance crosses or touches the threshold, as for a body pair.
+      const { crossings, tangencies } = await findCrossings(s, threshold, 1e-3);
+      reportCoverage(ctx, s);
+      const label = query.label ?? `${target} at ${fmtKm(threshold)} of ${where}`;
+      const instants = [
+        ...crossings.map(c => ({ et: c.et, state: c.direction === 'rising' ? 'receding' : 'approaching' })),
+        ...tangencies.map(t => ({ et: t.et, state: 'touch' })),
+      ].sort((a, b) => a.et - b.et);
+      const out: GeometryEvent[] = [];
+      for (const i of instants) out.push({
+        id: ctx.nextEventId(), queryId: query.id, kind: query.kind, temporality: 'instant', et: i.et,
+        bodies: { observer: site.point.bodyName, target }, label, state: i.state,
+        metrics: [{ key: 'threshold', label: 'Threshold', value: threshold, unit: 'km', precision: 3 }, ...await rangeMetrics(host, site, target, i.et, metric)],
+      });
+      return out;
+    }
     // A turning point that stops within a metre of the threshold without crossing is an isolated touch.
     const { intervals, tangencies } = await levelSearch(s, threshold, relation, 1e-3);
     reportCoverage(ctx, s);
-    const where = siteName(site);
     const word = relation === '<' ? 'within' : 'beyond';
     const label = query.label ?? `${target} ${word} ${fmtKm(threshold)} of ${where}`;
     const events: GeometryEvent[] = [];

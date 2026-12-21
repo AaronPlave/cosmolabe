@@ -193,6 +193,25 @@ describe('surface-site closest approach and range windows', () => {
     expect(best.ok && (best.events[0] as InstantEvent).et / T).toBeCloseTo(1.25, 5);
   });
 
+  it('finds the instants at exactly a distance, at the edges of the within windows, with direction', async () => {
+    const u = orbiting();
+    const s = surfaceSiteFromCoordinates(u.getBody('Rock')!, 0, 90, 0)!;
+    const q = (relation: string) => search(u, { kind: 'site-range', bodies: { target: 'Craft' }, window: { start: 0, end: 2 * T }, step: 120, params: { site: s, relation, distanceKm: 1500 } });
+    const within = events(await q('<')) as IntervalEvent[];
+    const exactly = events(await q('=')) as InstantEvent[];
+    expect(exactly).toHaveLength(2 * within.length);
+    exactly.forEach((e, i) => {
+      const w = within[Math.floor(i / 2)];
+      expect(e.temporality).toBe('instant');
+      expect(e.et).toBeCloseTo(i % 2 ? w.end : w.start, 1);
+      expect(e.state).toBe(i % 2 ? 'receding' : 'approaching');
+      const m = Object.fromEntries(e.metrics!.map(x => [x.key, x.value]));
+      expect(m.threshold).toBe(1500);
+      expect(m.slantRange).toBeCloseTo(1500, 2);
+    });
+    expect(exactly[0].label).toMatch(/Craft at 1,?500(\.0+)? km of /);
+  });
+
   it('rejects a missing site and an unsupported ground-track shape, and stops when cancelled', async () => {
     const u = orbiting();
     expect(await search(u, { kind: 'site-range', bodies: { target: 'Craft' }, window: { start: 0, end: T }, params: { relation: '<', distanceKm: 10 } }))

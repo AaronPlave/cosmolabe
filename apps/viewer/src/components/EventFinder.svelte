@@ -171,9 +171,7 @@
   /** The Distance controls for the current query; null outside the Distance family. */
   let distance = $derived(form ? distanceMode(ef.kind, form.params) : null);
   function chooseDistance(from: DistanceFrom, find: DistanceFind) {
-    // Find options a From cannot use fall back to the nearest supported one.
-    const supported = from === 'site' && find === 'exactly' ? 'within' : find;
-    setDistanceMode(from, supported);
+    setDistanceMode(from, find);
   }
   /** Labels the Distance family presents differently from the kind's own (the kind's Find is our Report). */
   function paramLabel(param: EventParamSpec): string {
