@@ -5,6 +5,12 @@ inputs:
     description: Fetch the sparse LFS kernel set used by Vitest and viewer smoke
     required: false
     default: 'false'
+  lfs-assets:
+    description: >-
+      Extra LFS catalog assets (space-separated paths) that a job's scenes load,
+      smudged and cached with the test kernels. Requires test-kernels.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -20,22 +26,45 @@ runs:
           fi
         done
 
+    - name: Key extra LFS assets
+      id: lfs-assets
+      if: inputs.test-kernels == 'true' && inputs.lfs-assets != ''
+      shell: bash
+      env:
+        LFS_ASSETS: ${{ inputs.lfs-assets }}
+      # Key on the committed pointer blobs, so a changed asset gets a new cache.
+      # Jobs without extra assets keep the plain kernel key.
+      run: |
+        read -ra assets <<< "$LFS_ASSETS"
+        tracked=$(git ls-files -- "${assets[@]}" | wc -l)
+        if [[ "$tracked" != "${#assets[@]}" ]]; then
+          echo "::error::lfs-assets names a path that is not tracked: $LFS_ASSETS"
+          exit 1
+        fi
+        echo "key=-assets-$(git ls-files -s -- "${assets[@]}" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
     - name: Cache LFS test kernels
       if: inputs.test-kernels == 'true'
       uses: actions/cache@v4
       with:
         path: .git/lfs
-        key: lfs-test-kernels-${{ hashFiles('apps/viewer/test-catalogs/kernels/de440s.bsp', 'kernels/test-data/de425s.bsp', 'kernels/test-data/cassini/04183_04185ra.bc', 'apps/viewer/test-catalogs/textures/mars.dds') }}
+        key: lfs-test-kernels-${{ hashFiles('apps/viewer/test-catalogs/kernels/de440s.bsp', 'kernels/test-data/de425s.bsp', 'kernels/test-data/cassini/04183_04185ra.bc', 'apps/viewer/test-catalogs/textures/mars.dds') }}${{ steps.lfs-assets.outputs.key }}
 
     - name: Smudge sparse test-kernel LFS files
       if: inputs.test-kernels == 'true'
       shell: bash
-      # Shared DE440s, two scientific oracles, and the place smoke Mars texture.
+      env:
+        LFS_ASSETS: ${{ inputs.lfs-assets }}
+      # Shared DE440s, two scientific oracles, and the place smoke Mars texture,
+      # plus any catalog models/textures the job names in lfs-assets.
       # Small fixtures are ordinary Git blobs; demos use fetch scripts / R2.
       run: |
+        files=(apps/viewer/test-catalogs/kernels/de440s.bsp kernels/test-data/de425s.bsp kernels/test-data/cassini/04183_04185ra.bc apps/viewer/test-catalogs/textures/mars.dds)
+        read -ra assets <<< "$LFS_ASSETS"
+        files+=("${assets[@]}")
         git lfs install --local
-        git lfs fetch --include "apps/viewer/test-catalogs/kernels/de440s.bsp,kernels/test-data/de425s.bsp,kernels/test-data/cassini/04183_04185ra.bc,apps/viewer/test-catalogs/textures/mars.dds"
-        git lfs checkout "apps/viewer/test-catalogs/kernels/de440s.bsp" "kernels/test-data/de425s.bsp" "kernels/test-data/cassini/04183_04185ra.bc" "apps/viewer/test-catalogs/textures/mars.dds"
+        git lfs fetch --include "$(IFS=,; echo "${files[*]}")"
+        git lfs checkout "${files[@]}"
 
     - name: Setup Node.js
       uses: actions/setup-node@v4
