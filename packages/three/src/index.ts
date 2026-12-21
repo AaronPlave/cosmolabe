@@ -6,7 +6,7 @@ export { fetchWithRetry } from './fetchWithRetry.js';
 
 // Main renderer
 export { UniverseRenderer } from './UniverseRenderer.js';
-export type { UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary } from './UniverseRenderer.js';
+export type { UniverseRendererOptions, SurfacePickResult, PhysicalPickSummary, TrajectoryCacheBuilder } from './UniverseRenderer.js';
 export {
   PICK_PRECEDENCE, resolveSceneHit, resolveSurfaceAltitude, coordinateDecimals, pointerResolution, formatLatitude, formatLongitude, formatHeight,
   describeDatum, describeSource, surfacePointToText,
@@ -28,6 +28,31 @@ export {
   SpiceCacheWorker,
   GeometrySearchCancelled,
 } from './SpiceCacheWorker.js';
+export {
+  TrajectoryCacheWorker,
+  type TrajectoryCacheWorkerOptions,
+} from './TrajectoryCacheWorker.js';
+export {
+  CONSTRAINED_DEVICE_BUDGET,
+  STANDARD_DEVICE_BUDGET,
+  applySurfaceBudget,
+  budgetedBytes,
+  budgetedPixelRatio,
+  browserDeviceSignals,
+  detectDeviceTier,
+  resolveDeviceBudget,
+  type DeviceBudget,
+  type DeviceBudgetOption,
+  type DeviceSignals,
+  type DeviceTier,
+} from './DeviceBudget.js';
+export {
+  GlobeTextureResidency,
+  LoadLimiter,
+  type GlobeTextureActions,
+  type GlobeTextureResidencyOptions,
+  type GlobeTextureTier,
+} from './GlobeTextureResidency.js';
 export {
   GeometrySearchWorker,
   type GeometrySearch,

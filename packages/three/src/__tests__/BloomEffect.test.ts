@@ -35,4 +35,20 @@ describe('BloomEffect sizing', () => {
     bloom.setSize(1111, 800);
     expect(resized).toBe(false);
   });
+
+  it('renders at a fraction of the buffer on a constrained device, through resizes (#88)', () => {
+    const buffer = { x: 750, y: 1624 };
+    const bloom = new BloomEffect(fakeRenderer(buffer, 2), new THREE.Scene(), new THREE.PerspectiveCamera(), 375, 812, { resolutionScale: 0.5 });
+    const composer = (bloom as unknown as { bloomComposer: { renderTarget1: THREE.WebGLRenderTarget; renderTarget2: THREE.WebGLRenderTarget } }).bloomComposer;
+    expect([composer.renderTarget1.width, composer.renderTarget1.height]).toEqual([375, 812]);
+
+    // Rotation: the composer follows the buffer at the same scale.
+    buffer.x = 1624; buffer.y = 750;
+    bloom.setSize();
+    expect([composer.renderTarget2.width, composer.renderTarget2.height]).toEqual([812, 375]);
+
+    // Out-of-range scales fall back to full resolution rather than growing it.
+    const full = new BloomEffect(fakeRenderer(buffer, 2), new THREE.Scene(), new THREE.PerspectiveCamera(), 812, 375, { resolutionScale: 4 });
+    expect(full.resolutionScale).toBe(1);
+  });
 });

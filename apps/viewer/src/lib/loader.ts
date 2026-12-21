@@ -25,7 +25,7 @@ import {
 // only the bundler knows where that asset lands.
 import { createHeritageSpice, kernelNameFromUrl, type HeritageSpice } from '@cosmolabe/frames';
 import cspiceWasmUrl from 'cspice-wasm/wasm/cspice.wasm?url';
-import { UniverseRenderer, SpiceCacheWorker, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
+import { UniverseRenderer, TrajectoryCacheWorker, resolveDeviceBudget, type DeviceBudgetOption, ScreenshotPlugin, VideoRecordPlugin, OrbitalInfoPlugin, captureFrameDataUrl } from '@cosmolabe/three';
 import { streamedAcquisitionGeometry } from './streamed-acquisition';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from './observation-geometry';
 import { GeometrySearchWorker, setVirtualImageryWorkerFactory, type GeometrySearchScope, type KernelSource } from '@cosmolabe/three';
@@ -79,6 +79,10 @@ import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig
 import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
 import { etToIso } from './camera-view-io';
+import {
+  beginStartupRecord, markStartupSettled, markStartupStage, noteRenderPixelRatio, reportPreviousStartup,
+  startupDiagnosticsEnabled, watchContextLoss,
+} from './startup-diagnostics';
 
 /**
  * What an embedding host adds to every scene (`embed.ts`): asset locations
@@ -118,7 +122,20 @@ function rememberKernelFrames(buffer: ArrayBuffer): void {
 }
 let universe: Universe | null = null;
 let renderer: UniverseRenderer | null = null;
-let cacheWorker: SpiceCacheWorker | null = null;
+let cacheWorker: TrajectoryCacheWorker | null = null;
+
+/**
+ * The device budget the viewer runs under (#88): detected, or forced with
+ * `?deviceBudget=constrained` / `?deviceBudget=standard` to reproduce a
+ * phone's limits on a desktop or lift them on a phone. Read once per page.
+ */
+const DEVICE_BUDGET_OPTION: DeviceBudgetOption = (() => {
+  const requested = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('deviceBudget');
+  return requested === 'constrained' || requested === 'standard' ? requested : 'auto';
+})();
+const deviceBudget = resolveDeviceBudget(DEVICE_BUDGET_OPTION);
+// Opt-in (`?diagnostics=startup`): say how far the load before a reload got.
+reportPreviousStartup();
 /** The scene's kernel streaming, when its catalog opts in (#440). */
 let streaming: KernelStreaming | null = null;
 /** A streamed scene's analysis plan: working sets from the full manifest, not the playback pool. */
@@ -168,6 +185,10 @@ export async function acquireStreamedStateTransform(from: string, to: string, et
   return worker.runScoped(scope, signal ? AbortSignal.any([lifetime, signal]) : lifetime,
     handle => handle.stateTransform(from, to, et));
 }
+/**
+ * Whether the cache worker holds every kernel the main thread does. A worker
+ * not started yet will read the whole list when it starts, so it counts.
+ */
 let cacheWorkerSynchronized = Promise.resolve(false);
 let cacheWorkerMissingDroppedKernels = false;
 let pendingUserKernelDrop = Promise.resolve();
@@ -315,6 +336,7 @@ const TEST_MODE =
 const profileLoad = typeof location !== 'undefined' && new URLSearchParams(location.search).has('profileLoad');
 function recordLoadDuration(stage: string, start: number): void {
   if (profileLoad) performance.measure(`Scene load: ${stage}`, { start, end: performance.now() });
+  markStartupStage(stage);
 }
 
 async function fetchWithProgress(
@@ -819,14 +841,16 @@ function startSceneWorkers(): void {
   if (TEST_MODE || workerKernels(furnished).length === 0) return;
 
   try {
-    cacheWorker = new SpiceCacheWorker(new SpiceCacheRelayWorker(), hooks.cspiceWasmUrl);
-    const worker = cacheWorker;
-    cacheWorkerSynchronized = currentWorkerKernels()
-      .then((sources) => worker.loadKernels(sources))
-      .then(() => true, (err) => {
-        console.warn('[Cosmolabe] Cache worker kernel loading failed:', err);
-        return false;
-      });
+    // Demand-driven (#88): no worker, and no second CSPICE heap, until a
+    // trajectory actually asks for a cache. On a constrained device it is
+    // also released once idle and rebuilt by the next build.
+    cacheWorker = new TrajectoryCacheWorker({
+      createWorker: () => new SpiceCacheRelayWorker(),
+      wasmUrl: hooks.cspiceWasmUrl,
+      kernels: () => currentWorkerKernels(),
+      idleTimeoutMs: deviceBudget.trajectoryWorkerIdleMs,
+    });
+    cacheWorkerSynchronized = Promise.resolve(true);
     // Lazy: nothing is spawned until a search actually runs, and the same
     // kernel list is replayed whenever the geometry worker is rebuilt after a
     // cancellation that had to terminate it.
@@ -841,6 +865,33 @@ function startSceneWorkers(): void {
     cacheWorker = null;
     geometryWorker = null;
   }
+}
+
+/** Context-loss watch is per canvas, which outlives scenes. */
+const diagnosedCanvases = new WeakSet<HTMLCanvasElement>();
+
+/**
+ * Feed the opt-in startup record (#88): the ratio the renderer chose, when the
+ * scene's assets arrived, and whether it then drew frames — the difference
+ * between a load that got through and one the browser killed.
+ */
+function trackStartupSettling(r: UniverseRenderer, canvas: HTMLCanvasElement): void {
+  noteRenderPixelRatio(r.renderer.getPixelRatio());
+  markStartupStage('scene started');
+  if (!diagnosedCanvases.has(canvas)) {
+    diagnosedCanvases.add(canvas);
+    watchContextLoss(canvas);
+  }
+  void r.waitForInitialAssets().then(() => {
+    markStartupStage('assets ready');
+    let frames = 0;
+    const tick = () => {
+      if (renderer !== r) return;
+      if (++frames >= 60) markStartupSettled();
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
 }
 
 function initScene(
@@ -924,6 +975,7 @@ function initScene(
     trajectoryOptions: { trailDuration: 86400 * 30 },
     minBodyPixels: 0,
     antialias: !TEST_MODE,
+    deviceBudget: DEVICE_BUDGET_OPTION,
     cacheWorker: cacheWorker ?? undefined,
     // A streamed scene rebuilds trails whenever kernels change: bake only
     // around the clock so a rebuild stays short (#440).
@@ -1010,6 +1062,7 @@ function initScene(
   // The epoch the catalog asked for, before the clock is allowed to run.
   const catalogEt = universe.time;
   renderer.start();
+  if (startupDiagnosticsEnabled()) trackStartupSettling(renderer, canvas);
 
   if (TEST_MODE) {
     // `start()` plays at real-time rate, so without this the captured epoch is
@@ -1137,6 +1190,11 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
   // catalog graph is what knows the kernel byte total, so the bar sits at zero
   // for the moment it takes to fetch and then gets its phase weights.
   beginLoad('Fetching catalog', { catalog: name });
+  beginStartupRecord(name, {
+    tier: deviceBudget.tier,
+    devicePixelRatio: typeof window === 'undefined' ? 1 : window.devicePixelRatio,
+    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  });
 
   try {
     const graph = await loadCatalogFromUrl(entryUrl, fetcher);
@@ -1391,7 +1449,8 @@ async function syncWorkersWithDroppedKernels(added: readonly FurnishedKernel[]):
   cacheWorkerSynchronized = (async () => {
     if (!await ready || cacheWorker !== worker) return false;
     try {
-      await worker.loadKernels(
+      // A worker not started yet reads these with the rest when it starts.
+      await worker.appendKernels(
         await Promise.all(
           forWorkers.map(async ({ source }) =>
             'url' in source
@@ -1527,15 +1586,14 @@ export function getSpice(): HeritageSpice | null {
 }
 
 /**
- * The SPICE worker backing the scene, when there is one.
+ * The trajectory-cache worker backing the scene, when there is one.
  *
- * It exists for the trajectory caches, but its SPICE instance has the same
- * kernels furnished as the main thread's — so it is also where a geometry-event
- * search runs, which is the only way a long search leaves the viewer usable.
- * Null in TEST_MODE and for a catalog with no kernels; callers fall back to the
- * main thread.
+ * It starts its SPICE instance only when a cache is built (#88), so having one
+ * does not mean a second heap is resident: see `TrajectoryCacheWorker.started`.
+ * Null in TEST_MODE and for a catalog with no kernels; trails then sample on
+ * the main thread.
  */
-export function getCacheWorker(): SpiceCacheWorker | null {
+export function getCacheWorker(): TrajectoryCacheWorker | null {
   return cacheWorker;
 }
 

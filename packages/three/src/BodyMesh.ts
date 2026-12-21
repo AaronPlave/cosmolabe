@@ -40,6 +40,7 @@ import { SurfaceTileOverlay, type SurfaceTileConfig } from './SurfaceTileOverlay
 import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQuat, SpiceRotation, StateUnavailableError, type Body, type FrameRegistry, type SurfaceCoordinates, type Universe } from '@cosmolabe/core';
 
 import { AdaptiveGraticule } from './AdaptiveGraticule.js';
+import { GlobeTextureResidency, type GlobeTextureResidencyOptions, type GlobeTextureTier, type LoadLimiter } from './GlobeTextureResidency.js';
 import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
 
@@ -1517,7 +1518,7 @@ export class BodyMesh extends THREE.Object3D {
     this.graticule?.configure(show, labels, settings);
   }
 
-  updateGrid(camera: THREE.PerspectiveCamera, viewport: { width: number; height: number }, labels: LabelManager | null, occluders?: readonly BodyMesh[]): void {
+  updateGrid(camera: THREE.PerspectiveCamera, viewport: { width: number; height: number; pixelRatio?: number }, labels: LabelManager | null, occluders?: readonly BodyMesh[]): void {
     this.graticule?.update(camera, viewport, labels, occluders);
   }
 
@@ -2647,6 +2648,123 @@ export class BodyMesh extends THREE.Object3D {
   }
 
   /**
+   * On-demand globe maps (#88): the tier loaders, the policy deciding when each
+   * runs, and the per-tier work chain that keeps a load and a release of the
+   * same tier in order. Null when the maps were loaded eagerly.
+   */
+  private globeResidency: {
+    policy: GlobeTextureResidency;
+    loaders: Partial<Record<GlobeTextureTier, () => Promise<void>>>;
+    limiter: LoadLimiter;
+    generation: Record<GlobeTextureTier, number>;
+    work: Record<GlobeTextureTier, Promise<void>>;
+    untextured: { color: THREE.Color; emissive: THREE.Color | null };
+  } | null = null;
+
+  /**
+   * Load this globe's maps only when it is on screen and large enough to show
+   * them, and free them when it is not (#88).
+   *
+   * `loaders` load one tier each — `base` the colour map, `detail` the relief
+   * maps — and must not register with the initial-asset tracker: a body far
+   * away when the scene opens is not part of what the scene owes on opening.
+   * `limiter` is shared by every globe in the scene, so the work of a camera
+   * cut that brings several into view is done one map at a time.
+   */
+  deferGlobeTextures(
+    loaders: Partial<Record<GlobeTextureTier, () => Promise<void>>>,
+    limiter: LoadLimiter,
+    options?: GlobeTextureResidencyOptions,
+  ): void {
+    if (this.sunVisual) return;
+    const tiers = (Object.keys(loaders) as GlobeTextureTier[]).filter(tier => loaders[tier]);
+    if (tiers.length === 0) return;
+    const material = this.mesh.material as THREE.MeshPhongMaterial | THREE.MeshStandardMaterial;
+    this.globeResidency = {
+      policy: new GlobeTextureResidency(tiers, options),
+      loaders,
+      limiter,
+      generation: { base: 0, detail: 0 },
+      work: { base: Promise.resolve(), detail: Promise.resolve() },
+      untextured: {
+        color: material.color.clone(),
+        emissive: 'emissive' in material ? material.emissive.clone() : null,
+      },
+    };
+  }
+
+  /** True when this globe's maps follow the view rather than loading at once. */
+  get hasDeferredGlobeTextures(): boolean {
+    return this.globeResidency !== null;
+  }
+
+  /** Which on-demand tiers are resident or on their way; empty when eager. */
+  get residentGlobeTextureTiers(): GlobeTextureTier[] {
+    const residency = this.globeResidency;
+    if (!residency) return [];
+    return (['base', 'detail'] as const).filter(tier => residency.policy.isResident(tier));
+  }
+
+  /**
+   * Feed one frame's view of this globe to its on-demand maps. `projectedRadius`
+   * is in CSS pixels. Cheap when nothing changes, which is nearly every frame.
+   */
+  updateGlobeTextureResidency(inView: boolean, projectedRadius: number, now = performance.now()): void {
+    const residency = this.globeResidency;
+    if (!residency) return;
+    const { load, release } = residency.policy.update(inView, projectedRadius, now);
+    for (const tier of release) {
+      const generation = ++residency.generation[tier];
+      residency.work[tier] = residency.work[tier].then(() => {
+        // A later load may already have been queued behind this release; it
+        // owns the tier now, and will replace whatever this would free.
+        if (residency.generation[tier] === generation) this.freeGlobeTier(tier);
+      });
+    }
+    for (const tier of load) {
+      const loader = residency.loaders[tier];
+      if (!loader) continue;
+      const generation = ++residency.generation[tier];
+      const wanted = () => this.globeResidency === residency && residency.generation[tier] === generation;
+      residency.work[tier] = residency.work[tier]
+        .then(() => residency.limiter.run(loader, wanted))
+        .then(() => {
+          // Released (or the body disposed) while this was loading: what it
+          // applied is not wanted, so it goes now rather than at the next frame.
+          if (!wanted()) this.freeGlobeTier(tier);
+        }, (err: unknown) => {
+          console.warn(`[Cosmolabe] Failed to load ${tier} maps for ${this.body.name}:`, err);
+          if (wanted()) residency.policy.forget(tier);
+        });
+    }
+  }
+
+  /** Drop one tier's maps from the globe material and free their GPU copies. */
+  private freeGlobeTier(tier: GlobeTextureTier): void {
+    const material = this.mesh.material as THREE.MeshPhongMaterial | THREE.MeshStandardMaterial;
+    const drop = (texture: THREE.Texture | null | undefined) => { texture?.dispose(); };
+    if (tier === 'base') {
+      const map = material.map;
+      drop(map);
+      material.map = null;
+      if ('emissiveMap' in material && material.emissiveMap === map) material.emissiveMap = null;
+      const untextured = this.globeResidency?.untextured;
+      if (untextured) {
+        material.color.copy(untextured.color);
+        if (untextured.emissive && 'emissive' in material) material.emissive.copy(untextured.emissive);
+      }
+    } else {
+      drop(material.normalMap);
+      material.normalMap = null;
+      drop(material.displacementMap);
+      material.displacementMap = null;
+      drop(material.bumpMap);
+      material.bumpMap = null;
+    }
+    material.needsUpdate = true;
+  }
+
+  /**
    * Load textures for Globe geometry (baseMap, normalMap, displacementMap).
    * Supports DDS (S3TC compressed) and standard image formats (PNG, JPG).
    *
@@ -2665,13 +2783,15 @@ export class BodyMesh extends THREE.Object3D {
     bumpMapUrl?: string,
     bumpScale?: number,
     renderer?: THREE.WebGLRenderer,
+    options: { track?: boolean } = {},
   ): Promise<void> {
     if (this.sunVisual) return;
     const material = this.mesh.material as THREE.MeshPhongMaterial | THREE.MeshStandardMaterial;
+    const track = options.track ?? true;
 
     if (baseMapUrl) {
       try {
-        const texture = await this.trackTexture('baseMap', baseMapUrl);
+        const texture = await this.trackTexture('baseMap', baseMapUrl, track);
         this.applyBaseMap(material, texture, baseMapUrl);
         renderer?.initTexture(texture);
       } catch (e) {
@@ -2681,7 +2801,7 @@ export class BodyMesh extends THREE.Object3D {
 
     if (normalMapUrl) {
       try {
-        const texture = await this.trackTexture('normalMap', normalMapUrl);
+        const texture = await this.trackTexture('normalMap', normalMapUrl, track);
         material.normalMap = texture;
         material.needsUpdate = true;
         renderer?.initTexture(texture);
@@ -2693,7 +2813,7 @@ export class BodyMesh extends THREE.Object3D {
 
     if (displacementMapUrl) {
       try {
-        const texture = await this.trackTexture('displacementMap', displacementMapUrl);
+        const texture = await this.trackTexture('displacementMap', displacementMapUrl, track);
         texture.colorSpace = THREE.LinearSRGBColorSpace;
         material.displacementMap = texture;
         material.displacementScale = displacementScale ?? 10;
@@ -2723,7 +2843,7 @@ export class BodyMesh extends THREE.Object3D {
 
     if (bumpMapUrl) {
       try {
-        const texture = await this.trackTexture('bumpMap', bumpMapUrl);
+        const texture = await this.trackTexture('bumpMap', bumpMapUrl, track);
         texture.colorSpace = THREE.LinearSRGBColorSpace;
         // Generate a normal map from bump texture for zoom-independent shading
         const normalTex = this.generateNormalMapFromHeight(texture, bumpScale ?? 5);
@@ -2752,9 +2872,9 @@ export class BodyMesh extends THREE.Object3D {
    * For image tiles (JPG/PNG): stitched on a 2D canvas.
    * For DDS tiles: rendered via Three.js to a RenderTarget.
    */
-  async loadTiledBaseMap(tileUrls: [string, string], renderer: THREE.WebGLRenderer): Promise<void> {
+  async loadTiledBaseMap(tileUrls: [string, string], renderer: THREE.WebGLRenderer, options: { track?: boolean } = {}): Promise<void> {
     const load = this.fetchTiledBaseMap(tileUrls, renderer);
-    this.assets?.track(
+    if (options.track ?? true) this.assets?.track(
       { kind: 'tiles', owner: this.body.name, role: 'baseMap', url: tileUrls[0] },
       load,
     );
@@ -2882,9 +3002,9 @@ export class BodyMesh extends THREE.Object3D {
    * (`baseMap`, `normalMap`, …). Rejection still propagates to the caller, which
    * warns; the tracker records the same failure for the loading UI.
    */
-  private trackTexture(role: string, url: string): Promise<THREE.Texture> {
+  private trackTexture(role: string, url: string, track = true): Promise<THREE.Texture> {
     const load = this.loadTexture(url);
-    this.assets?.track({ kind: 'texture', owner: this.body.name, role, url }, load);
+    if (track) this.assets?.track({ kind: 'texture', owner: this.body.name, role, url }, load);
     return load;
   }
 
@@ -3026,6 +3146,13 @@ export class BodyMesh extends THREE.Object3D {
     for (const overlay of this.surfaceOverlays) overlay.dispose();
     this.surfaceOverlays.length = 0;
     this.terrainManager?.dispose();
+    // Globe maps belong to this body alone; a material's dispose does not free
+    // them, so a catalog switch would otherwise leave them to the context.
+    if (this.body.geometryType === 'Globe' && !this.sunVisual) {
+      this.freeGlobeTier('base');
+      this.freeGlobeTier('detail');
+    }
+    this.globeResidency = null;
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
     if (this.axesHelper) {
