@@ -1,0 +1,87 @@
+import type { BodyMesh } from './BodyMesh.js';
+import type { TerrainSample } from './TerrainSampler.js';
+
+interface ReadoutPosition { latDeg: number; lonDeg: number; heightKm: number }
+interface Reading {
+  body: BodyMesh;
+  /** What the altitude describes (the camera, or a selected body over its
+   * parent). Two subjects over the same terrain never share a reading. */
+  subject: unknown;
+  revision: number | null;
+  position: ReadoutPosition;
+  at: number;
+}
+
+/** Minimum wall-clock age before a moving subject's reading is refreshed. */
+const REFRESH_MS = 200;
+/** A held or in-flight reading applies only while its subject stays this
+ * close (great-circle degrees) to where it was sampled. Ordinary motion moves
+ * far less than this between refreshes; a seek, a selection change or a
+ * camera jump moves farther, and then the readout falls back to unknown
+ * until a sample at the new location completes. */
+export const READOUT_JUMP_DEG = 0.1;
+
+function separationDeg(a: { latDeg: number; lonDeg: number }, b: { latDeg: number; lonDeg: number }): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.latDeg - a.latDeg) * rad, dLon = (b.lonDeg - a.lonDeg) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.latDeg * rad) * Math.cos(b.latDeg * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * Math.asin(Math.min(1, Math.sqrt(h))) / rad;
+}
+
+/** A live altitude readout. Cold preparation/intersection both yield; each
+ * call advances at most 64 chunks or 1ms of cooperative work. */
+export class ReadoutTerrain {
+  private cached: (Reading & { sample: TerrainSample | null }) | null = null;
+  private pending: (Reading & { steps: Generator<void, TerrainSample | null> }) | null = null;
+
+  /** Drop held and in-flight readings. */
+  reset(): void {
+    this.pending?.steps.return(null);
+    this.pending = null;
+    this.cached = null;
+  }
+
+  /**
+   * Altitude of `subject` above `body`'s resident terrain at `position`, or
+   * null while no current sample exists. `subject` defaults to the terrain
+   * body; pass the object whose altitude is shown when it is not that body.
+   */
+  altitude(body: BodyMesh, position: ReadoutPosition, now = performance.now(), subject: unknown = body): number | null {
+    const revision = body.terrainRevision;
+    const current = (r: Reading): boolean => r.body === body && r.subject === subject
+      && r.revision === revision && separationDeg(r.position, position) <= READOUT_JUMP_DEG;
+    if (this.pending && !current(this.pending)) {
+      // Work for another subject, terrain revision or a location left behind by
+      // a seek/jump must never publish here.
+      this.pending.steps.return(null); this.pending = null;
+    }
+    if (this.cached && !current(this.cached)) this.cached = null;
+    const old = this.cached;
+    if (!this.pending && !(old && (old.position.latDeg === position.latDeg
+      && old.position.lonDeg === position.lonDeg || now - old.at < REFRESH_MS))) {
+      this.pending = { body, subject, revision, position: { ...position }, at: now,
+        steps: body.sampleResidentTerrainSteps(position.latDeg, position.lonDeg) };
+    }
+    if (this.pending) {
+      const pending = this.pending, deadline = performance.now() + 1;
+      for (let i = 0; i < 64; i++) {
+        const step = pending.steps.next();
+        if (step.done) {
+          this.cached = { body, subject, revision, position: pending.position, at: pending.at, sample: step.value };
+          this.pending = null;
+          break;
+        }
+        if (performance.now() >= deadline) break;
+      }
+    }
+    const cached = this.cached;
+    if (!cached?.sample) return null;
+    // Vertical motion over the same subpoint needs no terrain query. During
+    // horizontal motion hold the last complete reading: mixing a new height
+    // with terrain from an old location would invent an altitude over slopes.
+    if (cached.position.latDeg === position.latDeg && cached.position.lonDeg === position.lonDeg) {
+      cached.position.heightKm = position.heightKm;
+    }
+    return cached.position.heightKm - cached.sample.elevationKm;
+  }
+}

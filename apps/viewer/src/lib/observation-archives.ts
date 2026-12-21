@@ -130,7 +130,13 @@ export function footprintFocus(rings: readonly (readonly LonLat[])[], radiusKm: 
 }
 
 export function validateArchiveQuery(provider: ObservationArchiveProvider, q: ObservationArchiveQuery) {
-  if (!provider.targets.includes(q.target)) throw new Error('Select an archive target.');
+  if (q.allTargets) {
+    if (!provider.supportsAllTargets) throw new Error(`${provider.name} searches one target at a time. Select a target.`);
+    if (!q.product && !(q.start && q.end)) throw new Error('Searching all targets needs a UTC range or a product ID.');
+    if (q.region || q.maxResolutionM !== undefined || q.sort === 'resolution') {
+      throw new Error('Region and resolution filters need a single target.');
+    }
+  } else if (!provider.targets.includes(q.target)) throw new Error('Select an archive target.');
   if (q.start && q.end && q.start >= q.end) throw new Error('End UTC must be later than start UTC.');
   if (q.maxResolutionM !== undefined && (!Number.isFinite(q.maxResolutionM) || q.maxResolutionM <= 0)) {
     throw new Error('Maximum metres per pixel must be positive.');
