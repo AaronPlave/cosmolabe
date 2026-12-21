@@ -260,6 +260,35 @@ describe('review: budget, plateaus, scope and batched states', () => {
   });
 });
 
+describe('re-review: shared coverage edges and budget-limited sweeps', () => {
+  it('treats touching coverage windows as one stretch, with no false budget boundary at the seam', async () => {
+    // Two catalog arcs share the 100 s endpoint, at a crest; a span runs right across it.
+    const adjacent = heights(wave, { coverage: () => [{ start: 0, end: 100 }, { start: 100, end: 400 }], knots: () => [100] });
+    const r = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 1.2 }), adjacent);
+    const whole = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 1.2 }), heights(wave));
+    expect(r.status).toBe('complete');
+    expect(r.intervals!.map(s => [s.start, s.end, s.startBoundary.kind, s.endBoundary.kind, s.coverage])).toEqual(whole.intervals!.map(s => [s.start, s.end, s.startBoundary.kind, s.endBoundary.kind, s.coverage]));
+    expect(r.intervals!.some(s => s.start < 100 && s.end > 100)).toBe(true);
+    expect(r.intervals!.flatMap(s => [s.startBoundary.kind, s.endBoundary.kind])).not.toContain('budget');
+    // Overlapping windows are one stretch too; a real gap still splits.
+    const overlap = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 1.2 }), heights(wave, { coverage: () => [{ start: 0, end: 110 }, { start: 90, end: 400 }] }));
+    expect(overlap.intervals!.map(s => [s.start, s.end])).toEqual(whole.intervals!.map(s => [s.start, s.end]));
+    const gapped = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 1.2 }), heights(wave, { coverage: () => [{ start: 0, end: 99.5 }, { start: 100, end: 400 }] }));
+    expect(gapped.intervals!.filter(s => s.endBoundary.kind === 'data-gap' || s.startBoundary.kind === 'data-gap')).toHaveLength(2);
+  });
+  it('stays linear when the budget runs out across many spans', async () => {
+    const fast = (t: number) => 2 + Math.cos(2 * Math.PI * t / 20);
+    const started = performance.now();
+    // 40,000 s of 20 s oscillations under a budget that coarsens the grid and stops refinements.
+    const r = await findTrajectoryExtrema(query({ find: 'above', thresholdKm: 2.5, stepSeconds: 1, maxEvaluations: 30000, scope: { kind: 'windows', windows: [{ start: 0, end: 40000 }] } }), heights(fast));
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(r.status).toBe('partial');
+    expect(r.faults).toEqual([expect.objectContaining({ code: 'budget' })]);
+    expect(r.intervals!.length).toBeGreaterThan(100);
+    expect(r.intervals!.every(s => s.coverage === 'partial')).toBe(true);
+  });
+});
+
 describe('height find validation and events', () => {
   it('keeps the semantics explicit', () => {
     expect(validateTrajectoryExtremaQuery(query({ find: 'above' }))).toMatchObject({ code: 'invalid-query' });

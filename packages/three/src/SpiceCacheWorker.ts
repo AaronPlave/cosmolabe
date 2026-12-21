@@ -96,6 +96,8 @@ export interface WorkerGeometrySearch {
    * epoch, NaN where the furnished kernels cannot orient the frame.
    */
   rotations(from: string, to: string, ets: readonly number[]): Promise<Float64Array>;
+  /** SPK coverage of `target` across the furnished kernels as flat [start, end] pairs; null for an unknown name. */
+  coverage(target: string): Promise<number[] | null>;
   /** Row-major 6×6 SPICE frame transform at a specified acquisition epoch. */
   acquisition(query: AcquisitionGeometryQuery): Promise<AcquisitionGeometryResult>;
   stateTransform(from: string, to: string, et: number): Promise<number[]>;
@@ -406,6 +408,7 @@ export class SpiceCacheWorker {
         (await call('states', [target, observer, [...ets]])) as Float64Array,
       rotations: async (from: string, to: string, ets: readonly number[]) =>
         (await call('rotations', [from, to, [...ets]])) as Float64Array,
+      coverage: async (target: string) => (await call('coverage', [target])) as number[] | null,
       acquisition: async query => (await call('acquisition', [query])) as AcquisitionGeometryResult,
       stateTransform: async (from, to, et) =>
         (await call('stateTransform', [from, to, et])) as number[],

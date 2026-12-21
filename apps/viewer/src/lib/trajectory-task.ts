@@ -1,5 +1,5 @@
 /** Resolve routine intent once, then use the existing numerical service. No solver here. */
-import { assessTrajectoryCoverage, universeTrajectoryAnalysisProvider, type Universe, type TrajectoryExtremaQuery } from '@cosmolabe/core';
+import { assessTrajectoryCoverage, universeTrajectoryAnalysisProvider, type Universe, type TrajectoryAnalysisProvider, type TrajectoryExtremaQuery } from '@cosmolabe/core';
 import type { ScriptExtremaOptions, ScriptExtremaRequest, ScriptExtremaResult } from '@cosmolabe/control';
 
 export const heightMetrics = {
@@ -11,7 +11,10 @@ export const heightMetrics = {
 /** Pure preflight also used by tests. Scope counts include every matching native activity,
  * never a model-paged inventory. Unknown coverage is checked by the solver, not invented. */
 export function resolveExtremaTask(universe: Universe | null, request: ScriptExtremaRequest, options: ScriptExtremaOptions,
-  reference: (body: string, metric: keyof typeof heightMetrics) => { reference: TrajectoryExtremaQuery['reference']; terrain?: TrajectoryExtremaQuery['terrain'] } | null): ScriptExtremaResult {
+  reference: (body: string, metric: keyof typeof heightMetrics) => { reference: TrajectoryExtremaQuery['reference']; terrain?: TrajectoryExtremaQuery['terrain'] } | null,
+  /** A streamed catalog's provider: coverage from the manifest working sets, and no
+   * probes of the playback pool (its states are read in the worker when the solver runs). */
+  streamed?: (body: string, windows: readonly { object: string; start: number; end: number }[]) => TrajectoryAnalysisProvider | null): ScriptExtremaResult {
   const result: ScriptExtremaResult = { status: 'unavailable', reason: null, message: '', started: false, body:null, query: null,
     scope: { requested: 0, completed: 0, activityIds: [] }, options, response: null, winnerId: null, candidateId:null,
     coverage:{assessed:false,incompleteIntervals:0,maximumGapSeconds:0} };
@@ -53,7 +56,8 @@ export function resolveExtremaTask(universe: Universe | null, request: ScriptExt
   if (!resolved || !bodyOptions) return fail('unsupported-metric', 'No compatible declared reference/source.');
   const windows = scope.kind === 'activities' ? activities.map(a => ({ object: a.vehicle, start: Math.max(a.start, scope.window?.start ?? a.start), end: Math.min(a.end, scope.window?.end ?? a.end) }))
     : request.objects.flatMap(object => scope.windows.map(w => ({ object, ...w })));
-  const provider = universeTrajectoryAnalysisProvider(universe, () => universe);
+  const workerProvider = streamed?.(body, windows) ?? null;
+  const provider = workerProvider ?? universeTrajectoryAnalysisProvider(universe, () => universe);
   result.coverage.assessed = true;
   for (const w of windows) {
     const intervals = provider.coverage?.(w.object);
@@ -68,8 +72,11 @@ export function resolveExtremaTask(universe: Universe | null, request: ScriptExt
   const anyState = windows.some(w => {
     const coverage=provider.coverage?.(w.object);
     const pieces=coverage ? coverage.map(p=>({start:Math.max(p.start,w.start),end:Math.min(p.end,w.end)})).filter(p=>p.start<=p.end) : [w];
+    // Streamed: known worker/manifest coverage, or unknown coverage, is enough to run;
+    // the solver reads the states and reports any gaps it meets.
+    if (workerProvider) return pieces.length > 0;
     return pieces.some(p=>[p.start, (p.start+p.end)/2, p.end].some(et => {
-    try { const p = provider.position(w.object, et, body, bodyOptions.frame); return !!p && p.every(Number.isFinite); } catch { return false; }
+    try { const p = (provider as ReturnType<typeof universeTrajectoryAnalysisProvider>).position(w.object, et, body, bodyOptions.frame); return !!p && p.every(Number.isFinite); } catch { return false; }
     }));
   });
   if (!anyState) return fail('data-unavailable', 'The analysis is supported, but no relative states can be read in the requested intervals/frame. Do not guess a different frame or datum.');

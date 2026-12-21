@@ -38,6 +38,8 @@ function worker(log: StreamedScope[]) {
         ets.forEach((et, i) => { if (covered(et)) out.set(orbit(et), i * 6); });
         return out;
       },
+      // The furnished kernels' own SPK coverage, inside this working set only.
+      coverage: async () => [scope.window.start, Math.min(scope.window.end, 250 * DAY), Math.max(scope.window.start, 262 * DAY), scope.window.end].filter((_, i, a) => i % 2 === 1 || a[i + 1] >= a[i]),
       rotations: async (_f: string, _to: string, ets: readonly number[]) => {
         const out = new Float64Array(ets.length * 9).fill(NaN);
         ets.forEach((et, i) => out.set(spin(et), i * 9));
@@ -94,5 +96,39 @@ describe('streamed trajectory height analysis', () => {
     const { states } = streamedProvider([]);
     states.cancel();
     await expect(states.positions('Probe', [200 * DAY], 'Planet', 'IAU_PLANET')).rejects.toThrow(/cancelled/);
+  });
+});
+
+describe('streamed coverage: a known gap narrower than the sampling step', () => {
+  // 600 s steps; the kernels have no data for 200 s around day 200.5.
+  const g0 = 200.5 * DAY - 100, g1 = 200.5 * DAY + 100;
+  const inGap = (et: number) => et > g0 && et < g1;
+  // Offset so the 600 s grid straddles the gap without landing in it.
+  const window = { start: 199 * DAY + 300, end: 202 * DAY + 300 };
+  const declared = [{ start: window.start, end: g0 }, { start: g1, end: window.end }];
+  const query: TrajectoryExtremaQuery = { objects: ['Probe'], body: 'Planet', frame: 'IAU_PLANET', metric: 'radialHeightAboveReferenceSphere', extremum: 'minimum',
+    find: 'below', thresholdKm: 2000, reference: { kind: 'sphere', radiusKm: 1000 }, scope: { kind: 'windows', windows: [window] }, stepSeconds: 600, sampling: 'fixed', timeToleranceSeconds: .01 };
+  const position = (et: number) => { if (inGap(et)) return null; const p = orbit(et), m = spin(et); return [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]] as const; };
+  it('splits spans at the declared gap in both paths, even when no sample falls inside it', async () => {
+    const plan = new StreamedAnalysisPlan(manifest(), 'http://x/m.json', { budgetBytes: 250 * MB });
+    const search = (scope: StreamedScope) => ({
+      states: async (_t: string, _o: string, ets: readonly number[]) => { const out = new Float64Array(ets.length * 6).fill(NaN); ets.forEach((et, i) => { if (!inGap(et)) out.set(orbit(et), i * 6); }); return out; },
+      rotations: async (_f: string, _to: string, ets: readonly number[]) => { const out = new Float64Array(ets.length * 9); ets.forEach((et, i) => out.set(spin(et), i * 9)); return out; },
+      coverage: async () => declared.flatMap(w => [Math.max(w.start, scope.window.start), Math.min(w.end, scope.window.end)]).filter((_, i, a) => i % 2 || a[i] <= a[i + 1]),
+      finish: () => {}, cancel: () => {},
+    }) as unknown as GeometrySearch;
+    const states = streamedTrajectoryStates(plan, search, window, name => name);
+    const known = await states.coverage('Probe');
+    expect(known).toEqual(declared);
+    const eagerProvider: TrajectoryAnalysisProvider = { ...eager(), position: (_o, et) => position(et), coverage: () => declared };
+    const streamedProvider: TrajectoryAnalysisProvider = { ...eager(), coverage: () => known, position: (o, et, b, f) => states.positions(o, [et], b, f).then(r => r[0]), positions: (o, ets, b, f) => states.positions(o, ets, b, f) };
+    const [a, b] = [await findTrajectoryExtrema(query, eagerProvider), await findTrajectoryExtrema(query, streamedProvider)];
+    expect(b.intervals!.map(s => [s.start, s.end, s.startBoundary.kind, s.endBoundary.kind])).toEqual(a.intervals!.map(s => [s.start, s.end, s.startBoundary.kind, s.endBoundary.kind]));
+    expect(b.intervals!.some(s => s.end === g0 && s.endBoundary.kind === 'data-gap')).toBe(true);
+    expect(b.intervals!.some(s => s.start === g1 && s.startBoundary.kind === 'data-gap')).toBe(true);
+    expect(b.intervals!.every(s => s.end <= g0 || s.start >= g1)).toBe(true);
+    // Without the declared coverage the same sub-step gap would be bridged: coverage is what prevents it.
+    const bridged = await findTrajectoryExtrema(query, { ...eagerProvider, coverage: undefined });
+    expect(bridged.intervals!.some(s => s.start < g0 && s.end > g1)).toBe(true);
   });
 });

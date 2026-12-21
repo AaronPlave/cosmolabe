@@ -76,6 +76,7 @@ import {
   analysisContext,
   eventKernelRevision,
   configuredItem,
+  currentEventResultRun,
   createConfiguredEventQuery,
   moveConfiguredEventQuery,
   removeConfiguredItem,
@@ -1118,8 +1119,10 @@ function openQuery(id: string) {
   ef.events = [...(analysis.eventResults[id] ?? [])];
   ef.searched = ef.searchOutcomes[id] ? ef.searchOutcomes[id].status === 'complete' : Object.prototype.hasOwnProperty.call(analysis.eventResults, id);
   ef.fault = null;
-  ef.hint = null;
-  ef.faults = [];
+  // A current run's own diagnostics come back with its events; a stale run's do not.
+  const run = currentEventResultRun(id);
+  ef.hint = run?.hint ?? null;
+  ef.faults = [...run?.faults ?? []];
   // Opening a search to edit leaves the selection alone: it may belong to
   // any query, and stays until it is cleared or replaced.
   // Old saved items have no provenance. Treat them as automatic: every
@@ -1305,7 +1308,7 @@ export async function runSearch() {
       // Highest/lowest ranks by value; peaks, valleys and spans read in time order.
       if (numerical) ef.sort = query.params?.extremum === 'maximum' || query.params?.extremum === 'minimum' ? 'metric' : 'time';
       ef.events = result.events;
-      setEventResults(item.id, result.events);
+      setEventResults(item.id, result.events, true, { hint: result.hint ?? null, faults: result.faults ?? [] });
       ef.fault = null;
       ef.hint = result.hint ?? null;
       ef.faults = result.faults ?? [];

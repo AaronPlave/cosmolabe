@@ -4,7 +4,7 @@ import type { ScriptExtremaRequest } from '@cosmolabe/control';
 const runtime = vi.hoisted(() => ({ universe: null as Universe | null, renderer: null as unknown, streamed: null as unknown }));
 vi.mock('../viewer-state.svelte', async original => ({ ...await original<typeof import('../viewer-state.svelte')>(), getSceneUniverse:()=>runtime.universe, getRenderer:()=>runtime.renderer }));
 vi.mock('../loader', async original => ({ ...await original<typeof import('../loader')>(), getUniverse:()=>runtime.universe, getStreamedAnalysis:()=>runtime.streamed as ReturnType<typeof import('../loader')['getStreamedAnalysis']> }));
-import { analyzeTrajectoryExtrema, findViewerTrajectoryExtrema, getTrajectoryAnalysisOptions, runTrajectoryEventQuery } from '../trajectory-analysis.svelte';
+import { analyzeTrajectoryExtrema, findViewerTrajectoryExtrema, getTrajectoryAnalysisOptions, runTrajectoryEventQuery, trajectoryCandidates, trajectorySourceWindow } from '../trajectory-analysis.svelte';
 import { resolveExtremaTask } from '../trajectory-task';
 import { ef, openConfiguredQuery, resetForScene, runSearch } from '../event-finder.svelte';
 import { analysis } from '../analysis.svelte';
@@ -205,6 +205,33 @@ describe('local height extrema and threshold spans (#338)',()=>{
   });
 });
 
+/** A streamed scene whose playback pool would throw if read: every height answer must come from the worker. */
+async function streamedScene(opts:{lifetime?:{existsFrom:number;existsUntil:number};facts?:boolean}={}){
+  const { SpiceTrajectory } = await import('@cosmolabe/core');
+  const { StreamedAnalysisPlan } = await import('../streamed-analysis');
+  const { KERNEL_MANIFEST_SCHEMA, parseKernelManifest } = await import('../kernel-residency');
+  const DAY=86400, MB=1024*1024;
+  // Height 1 + day/10 km above a 10 km sphere; the kernels have no data from day 15.0 to 15.01 (shorter than a 1 h step).
+  const height=(et:number)=>1+et/DAY/10, g0=15*DAY, g1=15.01*DAY, gap=(et:number)=>et>g0&&et<g1;
+  const kernels=[{order:0,name:'naif.tls',url:'naif.tls',kind:'LSK',residency:'baseline',bytes:1},
+    ...Array.from({length:4},(_,i)=>({order:i+1,name:`s${i}.bsp`,url:`s${i}.bsp`,kind:'SPK',residency:'temporal',bytes:100*MB,coverage:[[i*10*DAY,(i+1)*10*DAY]],
+      ...(opts.facts ? {spk:[{body:-999,center:301,frame:1,windows:[[i*10*DAY,Math.min((i+1)*10*DAY,g0)],[Math.max(i*10*DAY,g1),(i+1)*10*DAY]].filter(([a,b])=>a<=b)}]} : {})}))];
+  const plan=new StreamedAnalysisPlan(parseKernelManifest({schema:KERNEL_MANIFEST_SCHEMA,catalog:'c.json',kernels} as never),'http://x/m.json',{budgetBytes:150*MB});
+  const scopes:string[]=[];
+  const search=({scope}:{scope:import('../streamed-analysis').StreamedScope})=>{ scopes.push(scope.key); const inside=(et:number)=>et>=scope.window.start&&et<=scope.window.end&&!gap(et);
+    return { states:async(_t:string,_o:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*6).fill(NaN); ets.forEach((et,i)=>{ if (inside(et)) { out[i*6]=10+height(et); out[i*6+1]=0; out[i*6+2]=0; } }); return out; },
+      rotations:async(_f:string,_t:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*9).fill(0); ets.forEach((_,i)=>{ out[i*9]=out[i*9+4]=out[i*9+8]=1; }); return out; },
+      coverage:async()=>[[scope.window.start,g0],[g1,scope.window.end]].map(([a,b])=>[Math.max(a,scope.window.start),Math.min(b,scope.window.end)]).filter(([a,b])=>a<=b).flat(),
+      finish:()=>{}, cancel:()=>{} }; };
+  const u=new Universe();
+  const resident=new Proxy({},{get:()=>()=>{throw new Error('playback pool must not be read');}}) as never;
+  u.addBody(new Body({name:'Moon',naifId:301,radii:[10,10,10],trajectory:new SpiceTrajectory(resident,'MOON','SUN','J2000'),rotation:new FixedRotation([1,0,0,0],'ECLIPJ2000','IAU_MOON')}));
+  u.addBody(new Body({name:'probe',naifId:-999,parentName:'Moon',classification:'spacecraft',trajectory:new SpiceTrajectory(resident,'-999','MOON','J2000'),...opts.lifetime}));
+  u.activities.replace('fixture',[{version:1,id:'orbit:1',name:'Orbit 1',kind:'flight',vehicle:'probe',body:'Moon',temporality:'interval',start:5*DAY,end:35*DAY,provenance:{source:'fixture',version:'v1',authority:'estimated',timing:'estimated',limitations:'fixture'}} as unknown as MissionActivity]);
+  runtime.universe=u;runtime.renderer={getBodyMesh:()=>undefined,setEventResults:()=>{},setEventPreview:()=>{}};
+  runtime.streamed={plan,search:{search},profiles:{}};
+  return {u,DAY,g0,g1,scopes,plan};
+}
 describe('streamed catalogs read height states from the manifest working sets (#338)',()=>{
   it('routes SPICE vehicles through the analysis worker, never the playback pool, with the same answer',async()=>{
     const { SpiceTrajectory } = await import('@cosmolabe/core');
@@ -220,6 +247,7 @@ describe('streamed catalogs read height states from the manifest working sets (#
     const search=({scope}:{scope:import('../streamed-analysis').StreamedScope})=>{ scopes.push(scope.key); const inside=(et:number)=>et>=scope.window.start&&et<=scope.window.end&&!gap(et);
       return { states:async(_t:string,_o:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*6).fill(NaN); ets.forEach((et,i)=>{ if (inside(et)) out[i*6]=10+height(et); out[i*6+1]=inside(et)?0:NaN; out[i*6+2]=inside(et)?0:NaN; }); return out; },
         rotations:async(_f:string,_t:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*9).fill(0); ets.forEach((_,i)=>{ out[i*9]=out[i*9+4]=out[i*9+8]=1; }); return out; },
+        coverage:async()=>null,
         finish:()=>{}, cancel:()=>{} }; };
     const u=new Universe();
     // The resident SPICE instance would throw if it were ever asked: playback has nothing loaded here.
@@ -236,5 +264,48 @@ describe('streamed catalogs read height states from the manifest working sets (#
     expect(r.intervals!.map(s=>[s.startBoundary.kind,s.endBoundary.kind,s.coverage])).toEqual([['crossing','data-gap','partial'],['data-gap','window-edge','partial']]);
     expect(r.intervals![0].start/DAY).toBeCloseTo(12,3);
     expect(r.intervals![1].start/DAY).toBeCloseTo(16,1);
+  });
+});
+
+describe('streamed discovery, preflight and coverage never read the playback pool (#338 re-review)',()=>{
+  it('runs the native all-vehicle search, splitting at a known sub-step gap and clipping to object lifetime',async()=>{
+    const {DAY,g0,g1,scopes}=await streamedScene({lifetime:{existsFrom:6*86400,existsUntil:30*86400}});
+    const r=await runTrajectoryEventQuery({id:'native',kind:'trajectory-extremum',bodies:{center:'Moon'},window:{start:5*DAY,end:35*DAY},step:3600,
+      params:{metric:'radialHeightAboveReferenceSphere',extremum:'above',thresholdKm:2.2,scope:'window',timeToleranceSeconds:.01,sampling:'fixed'}},{});
+    expect(new Set(scopes).size).toBeGreaterThan(1);
+    expect(r.intervals!.map(s=>[s.object,s.startBoundary.kind,s.endBoundary.kind])).toEqual([['probe','crossing','data-gap'],['probe','data-gap','data-gap']]);
+    // The 864 s gap is never bridged, though a 1 h grid need not sample inside it.
+    expect(r.intervals![0].end).toBe(g0);expect(r.intervals![1].start).toBe(g1);
+    // Lifetime ends at day 30: the span stops there instead of running to the window edge.
+    expect(r.intervals![1].end).toBe(30*DAY);
+    expect(r.intervals![0].source).toMatchObject({id:'-999',description:expect.stringContaining('manifest')});
+  });
+  it('preflights and runs the routine operation from worker coverage',async()=>{
+    await streamedScene();
+    const r=await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:2.2,scope:{kind:'activities',activityKind:'flight'}});
+    expect(r).toMatchObject({started:true,status:'partial',scope:{requested:1,evaluated:1,matches:2}});
+    expect(r.response!.intervals!.map(s=>s.endBoundary.kind)).toEqual(['data-gap','window-edge']);
+  });
+  it('restores a run\'s collection-level warnings when its search is reopened, and drops them with a new run',async()=>{
+    await streamedScene();
+    await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',find:'above',thresholdKm:2.2,scope:{kind:'activities',activityKind:'flight'}});
+    const item=analysis.items.find(item=>item.type==='event-query')!;
+    openConfiguredQuery(item.id);
+    expect(ef.faults.length).toBeGreaterThan(0);
+    const { setEventResults } = await import('../analysis.svelte');
+    setEventResults(item.id, analysis.eventResults[item.id]);
+    openConfiguredQuery(item.id);
+    expect(ef.faults).toEqual([]);
+  });
+  it('discovers vehicles and suggests windows without the playback pool',async()=>{
+    const {u,DAY,plan}=await streamedScene({lifetime:{existsFrom:6*86400,existsUntil:30*86400}});
+    expect(trajectoryCandidates(u,'Moon')).toEqual(['probe']);
+    // No per-object manifest facts: the position-kernel envelope, clipped to the object's lifetime.
+    expect(plan.span).toEqual({start:0,end:40*DAY});
+    expect(trajectorySourceWindow('Moon')).toEqual({start:6*DAY,end:30*DAY});
+    // With per-object facts, a window the object's kernels never cover finds no candidate.
+    const facts=await streamedScene({facts:true});
+    expect(trajectoryCandidates(facts.u,'Moon',{start:15.001*DAY,end:15.009*DAY})).toEqual([]);
+    expect(trajectoryCandidates(facts.u,'Moon',{start:20*DAY,end:21*DAY})).toEqual(['probe']);
   });
 });

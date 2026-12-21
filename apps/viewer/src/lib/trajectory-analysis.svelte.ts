@@ -3,12 +3,52 @@ import { InterpolatedStatesTrajectory, CompositeTrajectory, TLETrajectory, Waypo
 import { analysis, createConfiguredEventQuery, setEventResults } from './analysis.svelte';
 import { selectEvent, syncEventResultsInScene, removeConfiguredQuery, streamedSpiceName } from './event-finder.svelte';
 import { getStreamedAnalysis } from './loader';
-import { streamedTrajectoryStates } from './streamed-trajectory-analysis';
+import { manifestObjectCoverage, streamedTrajectoryStates } from './streamed-trajectory-analysis';
 import { analysisResultGuards } from './trajectory-analysis-identity';
 import { getRenderer, getSceneUniverse, sceneId, vs, asHostTimeChange, onViewerEvent } from './viewer-state.svelte';
 import type { ScriptExtremaOptions, ScriptExtremaRequest, ScriptExtremaResult } from '@cosmolabe/control';
 import { heightMetrics, resolveExtremaTask } from './trajectory-task';
 
+/**
+ * A streamed catalog's provider (#338): SPICE vehicles' coverage, states and
+ * provenance come from the manifest's own working sets (manifest per-object
+ * SPK facts where the manifest declares them, otherwise the worker's SPK
+ * coverage over the window), never from what playback has resident. Arc and
+ * lifetime bounds still come from the catalog. Catalog-native objects keep the
+ * resident provider. Null when the scene is not streamed.
+ */
+export async function streamedAnalysisProvider(universe: import('@cosmolabe/core').Universe, revision: () => unknown, span: { start: number; end: number },
+  objects: readonly string[], body: string, signal?: AbortSignal): Promise<TrajectoryAnalysisProvider | null> {
+  const streamed = getStreamedAnalysis();
+  if (!streamed) return null;
+  const spiceName = (name: string) => streamedSpiceName(universe.getBody(name));
+  const bounded = Number.isFinite(span.start) && Number.isFinite(span.end) && span.start <= span.end;
+  const viaWorker = new Set(bounded && spiceName(body) ? objects.filter(object => spiceName(object)) : []);
+  const states = bounded ? streamedTrajectoryStates(streamed.plan, scope => streamed.search.search({ scope }), span, spiceName) : null;
+  signal?.addEventListener('abort', () => states?.cancel());
+  const known = new Map<string, readonly { start: number; end: number }[] | undefined>();
+  for (const object of viaWorker) {
+    const target = spiceName(object)!;
+    const id = universe.getBody(object)?.naifId ?? (Number.isInteger(Number(target)) ? Number(target) : undefined);
+    known.set(target, (id !== undefined ? manifestObjectCoverage(streamed.plan, id) : undefined) ?? await states!.coverage(target));
+  }
+  const resident = universeTrajectoryAnalysisProvider(universe, revision);
+  const provider: TrajectoryAnalysisProvider = viaWorker.size
+    ? universeTrajectoryAnalysisProvider(universe, revision, { spiceCoverage: target => known.get(target) })
+    : resident;
+  if (!viaWorker.size || !states) return provider;
+  const position = resident.position, source = resident.source, coverage = provider.coverage, unknown = provider.coverageUnknown;
+  provider.coverage = object => viaWorker.has(object) ? coverage?.(object) : resident.coverage?.(object);
+  provider.coverageUnknown = object => viaWorker.has(object) ? !!unknown?.(object) : false;
+  provider.positions = (object, ets, b, frame) => viaWorker.has(object) ? states.positions(object, ets, b, frame) : Promise.resolve(ets.map(et => position(object, et, b, frame)));
+  provider.position = (object, et, b, frame) => viaWorker.has(object) ? states.positions(object, [et], b, frame).then(r => r[0]) : position(object, et, b, frame);
+  // Provenance names the manifest source, never the playback pool's residency.
+  provider.source = (object, et) => viaWorker.has(object)
+    ? { id: spiceName(object), revision: null, classification: 'unknown', description: `SPICE ${spiceName(object)} from ${STREAMED_HEIGHT_SOURCE_LABEL}` }
+    : source(object, et);
+  return provider;
+}
+export const STREAMED_HEIGHT_SOURCE_LABEL = 'the mission kernel manifest working sets';
 export function getTrajectoryAnalysisOptions(objects?: string[], explicitBody?: string): ScriptExtremaOptions {
   const universe = getSceneUniverse();
   if (!universe) return { available: false, subjects: [], bodies: [], truncated: false };
@@ -27,6 +67,21 @@ export function getTrajectoryAnalysisOptions(objects?: string[], explicitBody?: 
 
 export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, options: TrajectoryAnalysisOptions = {}): Promise<ScriptExtremaResult> {
   const universe = getSceneUniverse();
+  // Streamed preflight reads coverage from the manifest working sets, never the playback pool.
+  let streamedProvider: TrajectoryAnalysisProvider | null = null;
+  if (universe && getStreamedAnalysis() && Array.isArray(request.objects)) {
+    const scope = request.scope;
+    const matching = universe.activities.list().filter(a => a.enabled !== false && request.objects.includes(a.vehicle) && (!request.body || a.body === request.body)
+      && (scope?.kind !== 'activities' || ((!scope.activityKind || a.kind === scope.activityKind) && (!scope.ids || scope.ids.includes(a.id)) && (!scope.window || a.start <= scope.window.end && a.end >= scope.window.start))));
+    const spans = scope?.kind === 'windows' && Array.isArray(scope.windows) ? scope.windows
+      : matching.map(a => ({ start: Math.max(a.start, scope?.kind === 'activities' ? scope.window?.start ?? a.start : a.start), end: Math.min(a.end, scope?.kind === 'activities' ? scope.window?.end ?? a.end : a.end) }));
+    const body = request.body ?? matching[0]?.body ?? universe.getBody(request.objects[0] ?? '')?.parentName;
+    if (body && spans.length) {
+      const span = { start: Math.min(...spans.map(w => w.start)), end: Math.max(...spans.map(w => w.end)) };
+      const signal = options.signal && 'aborted' in options.signal && options.signal instanceof AbortSignal ? options.signal : undefined;
+      streamedProvider = await streamedAnalysisProvider(universe, () => universe, span, request.objects, body, signal).catch(() => null);
+    }
+  }
   const result = resolveExtremaTask(universe, request, getTrajectoryAnalysisOptions(request.objects, request.body), (name, metric) => {
     const body = universe?.getBody(name), mesh = getRenderer()?.getBodyMesh(name);
     if (metric === 'terrain-clearance') return mesh?.terrainDatum && mesh.terrainSourceId && mesh.terrainSourceRevision
@@ -35,7 +90,7 @@ export async function analyzeTrajectoryExtrema(request: ScriptExtremaRequest, op
     const shape = mesh?.terrainDatum?.referenceShape;
     const radius = body?.radii?.every(r => r === body.radii![0]) ? body.radii[0] : shape?.kind === 'sphere' ? shape.radiusKm : undefined;
     return radius ? { reference: { kind: 'sphere', radiusKm: radius } } : null;
-  });
+  }, streamedProvider ? () => streamedProvider : undefined);
   if (!result.query) return result;
   if (options.signal?.aborted) return { ...result, status: 'cancelled', message: 'Analysis cancelled before execution.' };
   result.started = true;
@@ -139,23 +194,12 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
     && sameFrames()
     && bodies.every(b => universe.getBody(b.body.name) === b.body && b.body.trajectory === b.trajectory && b.body.rotation === b.rotation)
     && (query.metric !== 'heightAbovePhysicalTerrain' || (getRenderer()?.getBodyMesh(query.body) === terrainBody && terrainBody?.terrainSourceRevision === terrainRevision && terrainBody?.terrainSourceId === terrainId));
-  const resident = universeTrajectoryAnalysisProvider(universe, () => current() ? token : null);
-  const provider: TrajectoryAnalysisProvider = resident;
-  provider.yield = () => new Promise(resolve => setTimeout(resolve, 0));
-  const spiceName = (name: string) => streamedSpiceName(universe.getBody(name));
   const span = eventConfiguration(query, activities).window ?? { start: NaN, end: NaN };
-  const viaWorker = streamed && spiceName(query.body) && Number.isFinite(span.start) && Number.isFinite(span.end) ? new Set(query.objects.filter(object => spiceName(object))) : new Set<string>();
-  if (streamed && viaWorker.size) {
-    // Same solver, same query; only where SPICE states come from changes.
-    const states = streamedTrajectoryStates(streamed.plan, scope => streamed.search.search({ scope }), span, spiceName);
-    token.signal.addEventListener('abort', () => states.cancel());
-    const position = resident.position, coverage = resident.coverage;
-    provider.positions = (object, ets, body, frame) => viaWorker.has(object) ? states.positions(object, ets, body, frame) : Promise.resolve(ets.map(et => position(object, et, body, frame)));
-    provider.position = (object, et, body, frame) => viaWorker.has(object) ? states.positions(object, [et], body, frame).then(r => r[0]) : position(object, et, body, frame);
-    // The resident SPICE instance's coverage is only the playback pool's; the
-    // worker's NaN states are the gaps, so declared coverage is unknown here.
-    provider.coverage = object => viaWorker.has(object) ? undefined : coverage?.(object);
-  }
+  const provider = streamed
+    ? await streamedAnalysisProvider(universe, () => current() ? token : null, span, query.objects, query.body, token.signal).catch(() => null)
+    : universeTrajectoryAnalysisProvider(universe, () => current() ? token : null);
+  if (!provider) return { status: 'unavailable', results: [], faults: [{ code: 'unavailable', message: 'The mission kernel working sets for this window could not be read.' }] };
+  provider.yield = () => new Promise(resolve => setTimeout(resolve, 0));
   provider.terrain = async (p, q, opts) => {
     const datum = terrainBody?.terrainDatum;
     if (opts.signal?.aborted || !terrainBody || !datum || terrainBody.terrainFrameAvailability?.kind !== 'available'
@@ -240,7 +284,8 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
         events.push(event);
       }
       if (!eventQuery) {
-        setEventResults(queryId, events);
+        // The run's collection-level limits travel with its results.
+        setEventResults(queryId, events, true, { faults: response.faults.map(f => ({ code: f.code === 'invalid-query' ? 'invalid-params' as const : 'unavailable' as const, message: f.message, ...(f.window ? { window: f.window } : {}) })) });
         syncEventResultsInScene();
       }
     }
@@ -375,11 +420,32 @@ function isTrajectoryVehicle(universe: import('@cosmolabe/core').Universe, body:
 
 /** Candidate discovery uses vehicle evidence and relative state/coverage, not catalog parentage.
  * These probes establish eligibility only; the solver checks the entire scope. */
+/**
+ * A streamed SPICE object's coverage without the playback pool: the manifest's
+ * per-object SPK facts, clipped to the object's arcs and lifetime; undefined
+ * (unknown) when the manifest does not declare them or the scene is eager.
+ */
+function streamedManifestCoverage(universe: import('@cosmolabe/core').Universe, name: string): { start: number; end: number }[] | undefined {
+  const streamed = getStreamedAnalysis(), body = universe.getBody(name), target = streamedSpiceName(body);
+  if (!streamed || !body || !target) return undefined;
+  const id = body.naifId ?? (Number.isInteger(Number(target)) ? Number(target) : undefined);
+  const known = id !== undefined ? manifestObjectCoverage(streamed.plan, id) : undefined;
+  if (!known) return undefined;
+  return [...universeTrajectoryAnalysisProvider(universe, () => universe, { spiceCoverage: () => known }).coverage?.(name) ?? []];
+}
 export function trajectoryCandidates(universe: import('@cosmolabe/core').Universe, bodyName: string, window?: { start: number; end: number }): string[] {
   const provider = universeTrajectoryAnalysisProvider(universe, () => universe);
   const frame = universe.frames.bodyFixedFrameFor(bodyName);
+  const streamed = getStreamedAnalysis() && streamedSpiceName(universe.getBody(bodyName));
   return universe.getAllBodies().filter(body => {
     if (body.name === bodyName || !isTrajectoryVehicle(universe, body)) return false;
+    if (streamed && streamedSpiceName(body)) {
+      // Streamed SPICE vehicles are eligible from declared manifest coverage, or
+      // when it is unknown; playback residency never decides. The solver reads
+      // their states in the worker and reports gaps it meets.
+      const known = streamedManifestCoverage(universe, body.name);
+      return !known || !window || known.some(w => w.start <= window.end && w.end >= window.start);
+    }
     const coverage = provider.coverage?.(body.name);
     const intervals = window ? coverage ? coverage.map(w => ({ start: Math.max(w.start, window.start), end: Math.min(w.end, window.end) })).filter(w => w.start <= w.end) : [window] : coverage ?? [];
     return intervals.some(w => [w.start, (w.start + w.end) / 2, w.end].filter(Number.isFinite).some(et => {
@@ -395,7 +461,17 @@ export function trajectorySourceWindow(bodyName?: string, object?: string): { st
   if (!universe || !bodyName) return null;
   const objects = object ? [object] : trajectoryCandidates(universe, bodyName);
   const provider = universeTrajectoryAnalysisProvider(universe, () => universe);
-  const windows = objects.flatMap(name => provider.coverage?.(name) ?? []);
+  const streamed = getStreamedAnalysis();
+  const windows = objects.flatMap(name => {
+    if (!streamed || !streamedSpiceName(universe.getBody(name))) return provider.coverage?.(name) ?? [];
+    // Streamed: declared per-object facts, else the manifest's position-kernel
+    // span (an envelope to search within, not a coverage claim), clipped to
+    // the object's catalog arcs and lifetime.
+    const known = streamedManifestCoverage(universe, name);
+    if (known) return known;
+    const span = streamed.plan.span;
+    return span ? [...universeTrajectoryAnalysisProvider(universe, () => universe, { spiceCoverage: () => [span] }).coverage?.(name) ?? []] : [];
+  });
   if (!windows.length || windows.some(w => !Number.isFinite(w.start) || !Number.isFinite(w.end))) return null;
   return { start: Math.min(...windows.map(w => w.start)), end: Math.max(...windows.map(w => w.end)) };
 }

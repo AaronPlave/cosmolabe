@@ -17,10 +17,46 @@ import type { KernelWindow } from './geometry-kernels';
 import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
 
 type Vec3 = readonly [number, number, number];
+type Window = { start: number; end: number };
+
+/** Merge sorted-or-not windows that touch or overlap. */
+export function mergeWindows(list: readonly Window[]): Window[] {
+  return [...list].sort((a, b) => a.start - b.start).reduce<Window[]>((out, w) => {
+    const last = out.at(-1);
+    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
+    else out.push({ start: w.start, end: w.end });
+    return out;
+  }, []);
+}
+
+/**
+ * Per-object SPK windows declared in the manifest (its `spk` chain facts, #361),
+ * when the manifest carries them; undefined otherwise, which means unknown,
+ * never the file's merged envelope.
+ */
+export function manifestObjectCoverage(plan: StreamedAnalysisPlan, naifId: number): Window[] | undefined {
+  let facts = false;
+  const windows: Window[] = [];
+  for (const k of plan.manifest.kernels) {
+    const chains = (k as { spk?: readonly { body: number; windows: readonly (readonly [number, number])[] }[] }).spk;
+    if (k.kind !== 'SPK') continue;
+    // One SPK without chain facts (an older manifest) leaves the object's coverage unknown.
+    if (!Array.isArray(chains)) return undefined;
+    facts = true;
+    for (const c of chains) if (c.body === naifId) windows.push(...c.windows.map(([start, end]: readonly [number, number]) => ({ start, end })));
+  }
+  return facts ? mergeWindows(windows) : undefined;
+}
 
 export interface StreamedTrajectoryStates {
   /** Body-fixed positions of `object` relative to `body` in `frame`, km; null where unavailable. */
   positions(object: string, ets: readonly number[], body: string, frame: string): Promise<(Vec3 | null)[]>;
+  /**
+   * SPK coverage of a SPICE target over this window, from each chunk's own
+   * working set (each clipped to its chunk), merged. Undefined when a chunk's
+   * kernels do not know the name: unknown, not empty.
+   */
+  coverage(spiceTarget: string): Promise<Window[] | undefined>;
   /** Worker working-set chunks the search window spans. */
   readonly chunks: number;
   cancel(): void;
@@ -81,6 +117,28 @@ export function streamedTrajectoryStates(
     chunks: chunks.length,
     get cancelled() { return cancelled; },
     cancel() { cancelled = true; active?.cancel(); },
+    coverage(spiceTarget) {
+      return serial(async () => {
+        const windows: Window[] = [];
+        for (const chunk of chunks) {
+          if (cancelled) throw new Error('Geometry search cancelled');
+          const s = search(plan.scope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }));
+          active = s;
+          try {
+            const flat = await s.coverage(spiceTarget);
+            if (!flat) return undefined;
+            for (let i = 0; i + 1 < flat.length; i += 2) {
+              const start = Math.max(flat[i], chunk.start), end = Math.min(flat[i + 1], chunk.end);
+              if (start <= end) windows.push({ start, end });
+            }
+          } finally {
+            active = null;
+            s.finish();
+          }
+        }
+        return mergeWindows(windows);
+      });
+    },
     positions(object, ets, body, frame) {
       const target = name(object), center = name(body);
       return byChunk(ets, async (s, part) => {

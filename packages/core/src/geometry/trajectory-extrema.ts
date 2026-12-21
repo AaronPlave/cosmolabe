@@ -24,6 +24,9 @@ export interface TrajectoryAnalysisProvider {
   source(object: string, et: number): TrajectoryAnalysisSource;
   /** Undefined means unknown, NOT unlimited known coverage. State probes still apply. */
   coverage?(object: string): readonly Window[] | undefined;
+  /** True when {@link coverage} only bounds the object (its arcs and lifetime)
+   * because its source coverage is unknown: sampled, but never called complete. */
+  coverageUnknown?(object: string): boolean;
   knots?(object: string, window: Window): readonly number[];
   /** Declared source period, when known; never inferred from mission activities. */
   period?(object: string): number | undefined;
@@ -176,8 +179,17 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       return response(stopped);
     }
     const { object, window, activity } = job;
-    const temporal = assessTrajectoryCoverage(window, provider.coverage?.(object));
-    const pieces = temporal.pieces;
+    const assessed = assessTrajectoryCoverage(window, provider.coverage?.(object));
+    const temporal = provider.coverageUnknown?.(object) ? { ...assessed, temporal: 'unknown' as const } : assessed;
+    // Touching or overlapping coverage windows (adjacent catalog arcs, SPK
+    // segments) are one continuous stretch: a real gap still separates pieces,
+    // and source breakpoints inside a stretch still come from knots.
+    const pieces = temporal.pieces.reduce<Window[]>((merged, piece) => {
+      const last = merged.at(-1);
+      if (last && piece.start <= last.end) last.end = Math.max(last.end, piece.end);
+      else merged.push({ start: piece.start, end: piece.end });
+      return merged;
+    }, []);
     let missing = temporal.temporal === 'partial', budget = false, unavailableSamples = 0;
     type Sample = {
       et: number;
@@ -198,9 +210,21 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
     let currentPiece: Window | undefined;
     /** Time the budget forced coarser than requested, or refinements it stopped. */
     const limited: Window[] = [];
+    /** Epochs already registered in the current piece's entries. */
+    let pieceSeen = new Set<number>();
+    const register = (et: number, sample: Sample | null) => {
+      if (currentPiece && et >= currentPiece.start && et <= currentPiece.end && !pieceSeen.has(et)) {
+        pieceSeen.add(et);
+        pieceEntries.push({ et, sample });
+      }
+    };
     const evaluate = async (et: number): Promise<Sample | null> => {
-      if (cache.has(et))
-        return cache.get(et)!;
+      if (cache.has(et)) {
+        // A shared piece endpoint or an earlier refinement still belongs to this piece.
+        const cached = cache.get(et)!;
+        register(et, cached);
+        return cached;
+      }
       if (interrupted())
         return null;
       if (evaluations >= maximum) {
@@ -238,8 +262,7 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
           best = sample;
       }
       cache.set(et, sample);
-      if (currentPiece && et >= currentPiece.start && et <= currentPiece.end)
-        pieceEntries.push({ et, sample });
+      register(et, sample);
       return sample;
     };
     const before = evaluations;
@@ -360,6 +383,10 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       let previousTime: number | undefined;
       currentPiece = piece;
       pieceEntries = [];
+      pieceSeen = new Set();
+      // Samples an earlier piece already evaluated inside this one (a shared
+      // endpoint of touching coverage windows) are this piece's samples too.
+      for (const [et, sample] of cache) if (et >= piece.start && et <= piece.end) register(et, sample);
       const grid = [...times].sort((a, b) => a - b).filter(t => !cache.has(t)).slice(0, Math.max(0, maximum - evaluations));
       if (provider.positions && grid.length && !interrupted()) {
         try {
@@ -446,11 +473,23 @@ export async function findTrajectoryExtrema(q: TrajectoryExtremaQuery, provider:
       results.push(record(best, `extremum:${index}`));
     searches.push({ object, activityId: activity?.id ?? null, window, coverage: missing || budget ? 'partial' : 'sampled-complete', completeness: completeness(),
       matches: find === 'above' || find === 'below' ? jobSpans.length : find === 'local' ? results.filter(r => r.id.startsWith(`extremum:${index}.`)).length : best ? 1 : 0 });
+    // Budget-limited time as sorted, disjoint ranges: each span asks one binary search.
+    const limitedRanges = limited.sort((a, b) => a.start - b.start).reduce<Window[]>((merged, w) => {
+      const last = merged.at(-1);
+      if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
+      else merged.push({ start: w.start, end: w.end });
+      return merged;
+    }, []);
+    const overlapsLimited = (start: number, end: number) => {
+      let lo = 0, hi = limitedRanges.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (limitedRanges[mid].end < start) lo = mid + 1; else hi = mid; }
+      return lo < limitedRanges.length && limitedRanges[lo].start <= end;
+    };
     for (const [n, span] of jobSpans.entries()) {
       const extreme = span.extreme;
       // Only the time this span covers decides its own completeness: a budget
       // stop elsewhere limits the collection, not an independent verified span.
-      const undersampled = limited.some(w => w.start <= span.end.et && w.end >= span.start.et);
+      const undersampled = overlapsLimited(span.start.et, span.end.et);
       const partialReasons = [...new Set([span.start.kind, span.end.kind].filter(k => k === 'data-gap' || k === 'budget')), ...(undersampled ? ['undersampled' as const] : [])] as NonNullable<TrajectoryHeightInterval['partialReasons']>;
       intervals.push({ id: `interval:${index}.${n}`, kind: span.kind, object, activityId: activity?.id ?? null, activityName: activity?.name ?? null, body: q.body, frame: q.frame,
         metric: q.metric, condition: find as 'above' | 'below', thresholdKm: q.thresholdKm!, units: 'km',
@@ -501,8 +540,21 @@ function arcs(trajectory: Trajectory): {
 export type ResidentTrajectoryAnalysisProvider = Omit<TrajectoryAnalysisProvider, 'position'> & {
   position(object: string, et: number, body: string, frame: string): readonly [number, number, number] | null;
 };
-export function universeTrajectoryAnalysisProvider(universe: Universe, revision: () => unknown): ResidentTrajectoryAnalysisProvider {
+export interface UniverseTrajectoryAnalysisOptions {
+  /**
+   * SPICE coverage of a target, in place of the resident SPICE instance's:
+   * a streamed catalog answers from its manifest working sets, not the
+   * playback pool. Undefined means unknown for that target.
+   */
+  spiceCoverage?(spiceTarget: string): readonly Window[] | undefined;
+}
+export function universeTrajectoryAnalysisProvider(universe: Universe, revision: () => unknown, options: UniverseTrajectoryAnalysisOptions = {}): ResidentTrajectoryAnalysisProvider {
+  const coverageUnknown = (object: string) => {
+    const b = universe.getBody(object);
+    return !!b && !!options.spiceCoverage && arcs(b.trajectory).some(arc => arc.trajectory instanceof SpiceTrajectory && !options.spiceCoverage!(arc.trajectory.spiceTarget));
+  };
   return {
+    coverageUnknown,
     revision, activities: universe.activities.list(),
     source: (object, et) => {
       const b = universe.getBody(object), p = b?.surfaceTrajectory;
@@ -517,7 +569,12 @@ export function universeTrajectoryAnalysisProvider(universe: Universe, revision:
         return [];
       return arcs(b.trajectory).flatMap(arc => {
         let windows = [{ start: arc.start, end: arc.end }];
-        if (arc.trajectory instanceof SpiceTrajectory && universe.spiceInstance) {
+        if (arc.trajectory instanceof SpiceTrajectory && options.spiceCoverage) {
+          // Arc and lifetime bounds stay; only the SPICE windows come from elsewhere.
+          const known = options.spiceCoverage(arc.trajectory.spiceTarget);
+          if (known) windows = known.map(w => ({ start: Math.max(arc.start, w.start), end: Math.min(arc.end, w.end) }));
+        }
+        else if (arc.trajectory instanceof SpiceTrajectory && universe.spiceInstance) {
           try {
             const target = arc.trajectory.spiceTarget;
             const id = Number.isInteger(Number(target)) ? Number(target) : universe.spiceInstance.bodn2c(target);

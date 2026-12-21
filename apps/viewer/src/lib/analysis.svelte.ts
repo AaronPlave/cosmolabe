@@ -17,6 +17,7 @@ import {
   resolveContinuousProfile,
   resolveEventQuery,
   type EventQuery,
+  type EventSearchFault,
 } from '@cosmolabe/core';
 import { untrack } from 'svelte';
 import { vs, emit, sceneId } from './viewer-state.svelte';
@@ -31,7 +32,9 @@ export const analysis = $state({
   items: [] as ConfiguredAnalysisItem[],
   quantities: [] as AnalysisQuantity[],
   eventResults: {} as Record<string, GeometryEvent[]>,
-  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number | null; query: EventQuery; contextFrame: string; complete: boolean }>,
+  eventResultRuns: {} as Record<string, { revision: number; scene: number; kernels: number | null; query: EventQuery; contextFrame: string; complete: boolean;
+    /** The run's own collection-level diagnostics (data gaps, work limits), restored with its events. */
+    hint?: string | null; faults?: EventSearchFault[] }>,
   /** Catalog activity intervals, independent of computed event searches and
    * their optional 3D explanatory overlays. */
   catalogActivities: [] as GeometryEvent[],
@@ -243,13 +246,15 @@ export function setConfiguredItemVisible(id: string, visible: boolean) {
   emit('events', {});
 }
 
-export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true) {
+export function setEventResults(id: string, events: readonly GeometryEvent[], complete = true, diagnostics: { hint?: string | null; faults?: readonly EventSearchFault[] } = {}) {
   analysis.eventResults[id] = [...events];
   const item = configuredItem(id);
   if (item?.type === 'event-query') analysis.eventResultRuns[id] = {
     revision: ++resultSequence, scene: sceneId(), kernels: eventKernelRevision(item.query.kind),
     query: JSON.parse(JSON.stringify(resolveEventQuery(item, queryContext()))),
     contextFrame: analysis.reference.frame ?? 'J2000', complete,
+    // Replaced with every run, so a rerun never keeps another run's warnings.
+    hint: diagnostics.hint ?? null, faults: [...diagnostics.faults ?? []],
   };
   emit('events', {});
 }
