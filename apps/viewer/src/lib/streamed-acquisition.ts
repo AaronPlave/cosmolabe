@@ -3,7 +3,7 @@ import { acquisitionAttitudeSource, acquisitionPose, type AcquisitionGeometryQue
 import type { KernelStreaming } from './kernel-streaming';
 import type { SceneAcquisitionGeometry } from './observation-geometry';
 import { mergeIntervals, type StreamedAnalysisPlan } from './streamed-analysis';
-import { hasNativeSource, nativeAttitude, type NativeAttitude, type PublishedKernel } from './native-attitude';
+import { hasNativeSource, nativeAttitude, NativeAttitudeCache, type PublishedKernel } from './native-attitude';
 
 export function streamedAcquisitionGeometry(
   renderer: UniverseRenderer, stream: KernelStreaming, plan: StreamedAnalysisPlan, worker: GeometrySearchWorker,
@@ -22,7 +22,9 @@ export function streamedAcquisitionGeometry(
     const type = stream.manifest.catalog === 'cassini-mission.json' ? /^\d{5}_\d{5}([rp])/i.exec(k.name)?.[1]?.toLowerCase() : undefined;
     return [k.name, type === 'r' ? 'reconstructed' : type === 'p' ? 'predicted' : 'unknown'] as const;
   }));
-  const natives = new Map<string, Promise<NativeAttitude | undefined>>();
+  // Bounded and tied to the scene: dropped with it, and a download nobody is
+  // waiting for any more is aborted rather than left running.
+  const natives = new NativeAttitudeCache(stream.signal);
 
   return {
     sourceRevision: stream.config.manifestUrl,
@@ -38,15 +40,11 @@ export function streamedAcquisitionGeometry(
       if (!thinned.size) return;
       if (!route) throw new Error('This scene has no Range-capable archive mirror configured.');
       const key = `${start}|${end}|${[...consumer].sort().join(',')}`;
-      let result = natives.get(key);
-      if (!result) {
-        // Shared across callers, so it runs under the stream's lifetime, not one caller's signal.
-        result = nativeAttitude({ manifest: stream.manifest, manifestUrl: stream.config.manifestUrl, start, end,
-          structures: thinned, consumer, route, base: stream.config.manifestUrl, signal: stream.signal });
-        result.catch(() => natives.delete(key));
-        natives.set(key, result);
-      }
-      return result;
+      return natives.get(key, shared => nativeAttitude({ manifest: stream.manifest, manifestUrl: stream.config.manifestUrl, start, end,
+        structures: thinned, consumer, route, base: stream.config.manifestUrl, signal: shared, maxBytes: plan.budgetBytes }), signal);
+    },
+    get nativeCache() {
+      return { entries: natives.size, heldBytes: natives.heldBytes, pending: natives.pending };
     },
     get indexedWindow() {
       return pointing.length ? {

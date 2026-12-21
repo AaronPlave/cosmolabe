@@ -16,7 +16,10 @@
  *    for word, in their original order.
  *
  * The result is an {@link AlternatePool}: solved in the acquisition worker's
- * own scope, never furnished into the playback pool. Its id names the source
+ * own scope, never furnished into the playback pool. The repacked subset is
+ * held as bytes (no object URL to leak), its total working set is checked
+ * against the caller's byte budget before any segment is downloaded, and
+ * {@link NativeAttitudeCache} bounds how many such subsets stay in memory. Its id names the source
  * revision (segment hashes) and precision, so geometry from the derivative and
  * from native attitude can never be confused.
  *
@@ -140,10 +143,21 @@ export interface NativeAttitudeRequest {
   readonly base: string;
   readonly fetchRange?: RangeFetch;
   readonly signal: AbortSignal;
+  /**
+   * Decoded bytes the whole alternate working set may hold (baseline, the
+   * consumer's published kernels and the native subset), checked before any
+   * segment is downloaded: the historical geometry memory limit.
+   */
+  readonly maxBytes?: number;
 }
+
+/** Thrown before download when a native working set would exceed `maxBytes`. */
+export const NATIVE_BUDGET_MESSAGE = 'The native acquisition kernel set exceeds the historical geometry memory limit.';
 
 export interface NativeAttitude {
   readonly pool: AlternatePool;
+  /** Bytes of the repacked native subsets this result holds in memory. */
+  readonly heldBytes: number;
   /** Archive files and segments the native subset was cut from. */
   readonly sources: readonly { name: string; url: string; sha256: string; segments: number; bytes: number; toleranceArcsec?: number }[];
 }
@@ -190,11 +204,23 @@ export async function nativeAttitude(req: NativeAttitudeRequest): Promise<Native
   const kernels: (AlternatePool['kernels'][number] & { order: number })[] = kept.map(({ order, name, url, bytes, sha256: hash }) => ({
     order, name, url: new URL(url, req.manifestUrl).href, bytes, sha256: hash,
   }));
-  const revisions: string[][] = [];
-  const sources: NativeAttitude['sources'][number][] = [];
+  // Every archive's wanted segments first (small, hashed indexes), so the whole
+  // working set can be checked against the budget before any segment download.
+  const plans: { archiveUrl: string; from: DerivedFrom; order: number; wanted: readonly SourceSegment[] }[] = [];
   for (const [archiveUrl, { from, order }] of byArchive) {
     const wanted = (await segmentIndex(from, req.manifestUrl, signal)).filter((s) => req.consumer.has(s.id) && overlaps(s.coverage));
-    if (!wanted.length) continue;
+    if (wanted.length) plans.push({ archiveUrl, from, order, wanted });
+  }
+  signal.throwIfAborted();
+  if (req.maxBytes !== undefined) {
+    const baseline = manifest.kernels.filter((k) => k.residency !== 'temporal').reduce((sum, k) => sum + (k.bytes ?? 0), 0);
+    const published = kept.reduce((sum, k) => sum + (k.bytes ?? 0), 0);
+    const native = plans.reduce((sum, p) => sum + 3 * RECORD + p.wanted.reduce((n, s) => n + s.byteRange[1] - s.byteRange[0], 0), 0);
+    if (baseline + published + native > req.maxBytes) throw new Error(NATIVE_BUDGET_MESSAGE);
+  }
+  const revisions: string[][] = [];
+  const sources: NativeAttitude['sources'][number][] = [];
+  for (const { archiveUrl, from, order, wanted } of plans) {
     const url = mirror(archiveUrl);
     const first = await fetchRange(url, 0, RECORD - 1, signal);
     if (first.total !== from.bytes) throw new Error(`${from.name} is ${first.total} bytes upstream; the publication recorded ${from.bytes}`);
@@ -211,8 +237,8 @@ export async function nativeAttitude(req: NativeAttitudeRequest): Promise<Native
     }
     const daf = writeCk(h, picked, `${from.name} native subset`);
     const name = `${from.name.replace(/\.bc$/i, '')}.native-${Math.floor(start)}-${Math.ceil(end)}.bc`;
-    // ponytail: blob URLs live for the page session (a few MB per inspected acquisition); revoke on eviction if many accumulate.
-    kernels.push({ order, name, url: URL.createObjectURL(new Blob([daf as Uint8Array<ArrayBuffer>])), bytes: daf.byteLength });
+    // Bytes, not an object URL: dropped with the cache entry that holds them.
+    kernels.push({ order, name, data: daf.buffer as ArrayBuffer, bytes: daf.byteLength });
     revisions.push([from.sha256, ...wanted.flatMap(s => [String(s.byteRange[0]), s.sha256])]);
     sources.push({ name: from.name, url: archiveUrl, sha256: from.sha256, segments: picked.length,
       bytes: picked.reduce((s, p) => s + p.data.byteLength, 0), toleranceArcsec: from.toleranceArcsec });
@@ -220,5 +246,104 @@ export async function nativeAttitude(req: NativeAttitudeRequest): Promise<Native
   if (!sources.length) throw new Error('No native segments cover this interval');
   const id = `native:${await sha256(new TextEncoder().encode(JSON.stringify(revisions)))}:${start}-${end}`;
   kernels.sort((a, b) => a.order - b.order);
-  return { pool: { id, replacesKinds: [], kernels: kernels.map(({ order: _, ...kernel }) => kernel) }, sources };
+  const heldBytes = kernels.reduce((sum, k) => sum + ('data' in k ? k.data.byteLength : 0), 0);
+  return { pool: { id, replacesKinds: [], kernels: kernels.map(({ order: _, ...kernel }) => kernel) }, heldBytes, sources };
+}
+
+/**
+ * A bounded cache of native subsets, shared by every caller of one scene.
+ *
+ * - at most `maxEntries` results and `maxBytes` of repacked subsets are kept,
+ *   least recently used first out; a result larger than `maxBytes` is handed to
+ *   its callers but not kept;
+ * - concurrent callers for one key share one download, which is aborted once
+ *   every one of them has gone (superseded or cancelled), not left running
+ *   under the scene's lifetime;
+ * - a failure keeps nothing; the scene's lifetime ending aborts every download
+ *   and drops every entry.
+ */
+export class NativeAttitudeCache {
+  private readonly settled = new Map<string, NativeAttitude>();
+  private readonly inflight = new Map<string, { promise: Promise<NativeAttitude>; controller: AbortController; waiters: number }>();
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+
+  constructor(private readonly lifetime: AbortSignal, opts: { maxEntries?: number; maxBytes?: number } = {}) {
+    this.maxEntries = opts.maxEntries ?? 4;
+    this.maxBytes = opts.maxBytes ?? 64 * 1024 * 1024;
+    lifetime.addEventListener('abort', () => this.clear(), { once: true });
+  }
+
+  /** Entries kept and the bytes their subsets hold. */
+  get size(): number { return this.settled.size; }
+  get heldBytes(): number { return [...this.settled.values()].reduce((sum, v) => sum + v.heldBytes, 0); }
+  /** Downloads still running. */
+  get pending(): number { return this.inflight.size; }
+
+  get(key: string, load: (signal: AbortSignal) => Promise<NativeAttitude>, callerSignal: AbortSignal): Promise<NativeAttitude> {
+    callerSignal.throwIfAborted();
+    this.lifetime.throwIfAborted();
+    // A caller stops waiting when it goes, or when the scene does.
+    const signal = AbortSignal.any([callerSignal, this.lifetime]);
+    const hit = this.settled.get(key);
+    if (hit) {
+      this.settled.delete(key);
+      this.settled.set(key, hit);
+      return Promise.resolve(hit);
+    }
+    let shared = this.inflight.get(key);
+    if (!shared) {
+      const controller = new AbortController();
+      const promise = load(AbortSignal.any([controller.signal, this.lifetime])).then((value) => {
+        if (this.inflight.get(key)?.promise === promise) this.inflight.delete(key);
+        if (!this.lifetime.aborted && !controller.signal.aborted) this.keep(key, value);
+        return value;
+      }, (error: unknown) => {
+        if (this.inflight.get(key)?.promise === promise) this.inflight.delete(key);
+        throw error;
+      });
+      promise.catch(() => {});
+      shared = { promise, controller, waiters: 0 };
+      this.inflight.set(key, shared);
+    }
+    const entry = shared;
+    entry.waiters += 1;
+    return new Promise<NativeAttitude>((resolve, reject) => {
+      let done = false;
+      const settle = () => {
+        if (done) return false;
+        done = true;
+        entry.waiters -= 1;
+        signal.removeEventListener('abort', leave);
+        return true;
+      };
+      function leave() {
+        if (!settle()) return;
+        if (entry.waiters === 0 && cache.inflight.get(key) === entry) {
+          cache.inflight.delete(key);
+          entry.controller.abort(signal.reason);
+        }
+        reject(signal.reason);
+      }
+      const cache = this;
+      signal.addEventListener('abort', leave, { once: true });
+      entry.promise.then((value) => { if (settle()) resolve(value); }, (error: unknown) => { if (settle()) reject(error); });
+    });
+  }
+
+  private keep(key: string, value: NativeAttitude): void {
+    if (value.heldBytes > this.maxBytes) return;
+    this.settled.set(key, value);
+    for (const [old] of this.settled) {
+      if (this.settled.size <= this.maxEntries && this.heldBytes <= this.maxBytes) break;
+      this.settled.delete(old);
+    }
+  }
+
+  /** Abort every download and drop every entry. */
+  clear(): void {
+    for (const { controller } of this.inflight.values()) controller.abort(this.lifetime.reason ?? new DOMException('Native attitude cache cleared.', 'AbortError'));
+    this.inflight.clear();
+    this.settled.clear();
+  }
 }

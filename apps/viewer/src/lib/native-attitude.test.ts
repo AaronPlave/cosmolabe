@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { resolveObjectURL } from 'node:buffer';
-import { describe, expect, it } from 'vitest';
-import { nativeAttitude, writeCk, type SourceSegment } from './native-attitude';
+import { describe, expect, it, vi } from 'vitest';
+import { NATIVE_BUDGET_MESSAGE, nativeAttitude, NativeAttitudeCache, writeCk, type NativeAttitude, type SourceSegment } from './native-attitude';
 import type { KernelManifest } from './kernel-residency';
 
 // A two-segment "archive" CK: the file record of a little-endian CK, then the segments' data.
@@ -41,9 +40,10 @@ const served = (file: Uint8Array) => {
     return { bytes: file.slice(a, b + 1), total: file.byteLength };
   } };
 };
-const request = (fetchRange: ReturnType<typeof served>['fetchRange'], start = 120, end = 130) => nativeAttitude({
+const request = (fetchRange: ReturnType<typeof served>['fetchRange'], start = 120, end = 130, maxBytes?: number) => nativeAttitude({
   manifest, manifestUrl: 'https://host/pub/coverage.json', start, end, structures: new Set([-85000]), consumer: new Set([-85000, -85600]),
   route: { archive: 'https://archive.example/pub/naif/', mirror: '/naif/pub/naif/' }, base: 'https://host/', fetchRange, signal: new AbortController().signal,
+  maxBytes,
 });
 
 describe('native attitude', () => {
@@ -53,7 +53,10 @@ describe('native attitude', () => {
     expect(calls).toEqual([[0, 1023], [segments[1]!.byteRange[0], segments[1]!.byteRange[1] - 1]]);
     expect(result.sources).toMatchObject([{ name: 'bus.bc', segments: 1, bytes: parts[1]!.data.byteLength }]);
     expect(result.pool.kernels.map(k => k.name)).toEqual(['bus.native-120-130.bc', 'cam.bc']);
-    const daf = new Uint8Array(await resolveObjectURL(result.pool.kernels[0]!.url)!.arrayBuffer());
+    const kernel = result.pool.kernels[0]!;
+    if (!('data' in kernel)) throw new Error('expected the native subset in memory, not behind a URL');
+    const daf = new Uint8Array(kernel.data);
+    expect(result.heldBytes).toBe(daf.byteLength);
     expect(daf.slice(firstData, firstData + parts[1]!.data.byteLength)).toEqual(parts[1]!.data);
     expect(result.pool.id).toMatch(/^native:[a-f0-9]{64}:120-130$/);
   });
@@ -74,5 +77,89 @@ describe('native attitude', () => {
 
   it('reports intervals with no native segments', async () => {
     await expect(request(served(archive).fetchRange, 500, 600)).rejects.toThrow(/No native segments/);
+  });
+
+  it('refuses a working set over the byte budget before downloading any segment', async () => {
+    const { calls, fetchRange } = served(archive);
+    // Published camera CK (10) + one native segment + its three header records.
+    const needed = 10 + parts[1]!.data.byteLength + 3 * 1024;
+    await expect(request(fetchRange, 120, 130, needed - 1)).rejects.toThrow(NATIVE_BUDGET_MESSAGE);
+    expect(calls).toEqual([]);
+    await expect(request(fetchRange, 120, 130, needed)).resolves.toBeDefined();
+  });
+});
+
+describe('native attitude cache', () => {
+  const result = (id: string, heldBytes = 100): NativeAttitude => ({ pool: { id, replacesKinds: [], kernels: [] }, heldBytes, sources: [] });
+  const deferred = () => {
+    let resolve!: (v: NativeAttitude) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<NativeAttitude>((a, b) => { resolve = a; reject = b; });
+    return { promise, resolve, reject };
+  };
+
+  it('keeps a bounded number of entries and bytes over repeated inspections, least recently used out', async () => {
+    const lifetime = new AbortController();
+    const cache = new NativeAttitudeCache(lifetime.signal, { maxEntries: 3, maxBytes: 250 });
+    const loads: string[] = [];
+    const get = (key: string, bytes = 100) => cache.get(key, async () => { loads.push(key); return result(key, bytes); }, new AbortController().signal);
+    for (let round = 0; round < 3; round++) for (const key of ['a', 'b', 'c', 'd']) await get(key);
+    expect(cache.size).toBeLessThanOrEqual(2);
+    expect(cache.heldBytes).toBeLessThanOrEqual(250);
+    // A hit refreshes recency and does not reload.
+    loads.length = 0;
+    await get('d');
+    expect(loads).toEqual([]);
+    // Too large to keep at all: returned, never retained.
+    expect((await get('huge', 1000)).pool.id).toBe('huge');
+    expect(cache.heldBytes).toBeLessThanOrEqual(250);
+    await get('huge', 1000);
+    expect(loads.filter(k => k === 'huge')).toHaveLength(2);
+  });
+
+  it('shares one download between callers and aborts it once every caller has gone', async () => {
+    const lifetime = new AbortController();
+    const cache = new NativeAttitudeCache(lifetime.signal);
+    const pending = deferred();
+    let downloadSignal: AbortSignal | undefined;
+    const load = vi.fn((signal: AbortSignal) => { downloadSignal = signal; return pending.promise; });
+    const first = new AbortController();
+    const second = new AbortController();
+    const a = cache.get('k', load, first.signal);
+    const b = cache.get('k', load, second.signal);
+    expect(load).toHaveBeenCalledOnce();
+    first.abort(new DOMException('superseded', 'AbortError'));
+    await expect(a).rejects.toThrow(/superseded/);
+    expect(downloadSignal!.aborted).toBe(false); // the second caller still wants it
+    second.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(b).rejects.toThrow(/cancelled/);
+    expect(downloadSignal!.aborted).toBe(true);
+    expect(cache.pending).toBe(0);
+    pending.resolve(result('k'));
+    await Promise.resolve();
+    expect(cache.size).toBe(0); // an abandoned download is not kept
+  });
+
+  it('keeps nothing from a failure and retries it on the next request', async () => {
+    const cache = new NativeAttitudeCache(new AbortController().signal);
+    const signal = new AbortController().signal;
+    await expect(cache.get('k', async () => { throw new Error('HTTP 503'); }, signal)).rejects.toThrow(/503/);
+    expect(cache.size).toBe(0);
+    expect(cache.pending).toBe(0);
+    expect((await cache.get('k', async () => result('k'), signal)).pool.id).toBe('k');
+  });
+
+  it('aborts downloads and drops every entry when the scene is disposed', async () => {
+    const lifetime = new AbortController();
+    const cache = new NativeAttitudeCache(lifetime.signal);
+    await cache.get('kept', async () => result('kept'), new AbortController().signal);
+    let downloadSignal: AbortSignal | undefined;
+    const running = cache.get('running', (signal) => { downloadSignal = signal; return deferred().promise; }, new AbortController().signal);
+    lifetime.abort(new DOMException('scene disposed', 'AbortError'));
+    await expect(running).rejects.toThrow(/disposed/);
+    expect(downloadSignal!.aborted).toBe(true);
+    expect(cache.size).toBe(0);
+    expect(cache.heldBytes).toBe(0);
+    expect(() => cache.get('kept', async () => result('kept'), new AbortController().signal)).toThrow(/disposed/);
   });
 });

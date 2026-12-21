@@ -48,7 +48,8 @@ export interface AlternatePool {
   /** Identity of the source, e.g. its manifest URL. */
   readonly id: string;
   readonly replacesKinds: readonly string[];
-  readonly kernels: readonly { name: string; url: string; bytes?: number; sha256?: string }[];
+  /** Fetched by URL, or held in memory (a repacked native subset). */
+  readonly kernels: readonly ({ name: string; url: string; bytes?: number; sha256?: string } | { name: string; data: ArrayBuffer; bytes?: number })[];
 }
 
 export interface StreamedAnalysisOptions {

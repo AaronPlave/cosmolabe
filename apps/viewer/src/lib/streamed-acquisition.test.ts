@@ -75,3 +75,66 @@ describe('streamed archive geometry', () => {
     expect(runScoped).not.toHaveBeenCalled();
   });
 });
+
+describe('native acquisition attitude through the scene', () => {
+  const thinned = {
+    order: 3, name: 'bus.thin.bc', url: 'bus.thin.bc', kind: 'CK', residency: 'temporal', bytes: 10, coverage: [[0, 300]],
+    ck: [{ id: -85000 }], precision: 'thinned',
+    derivedFrom: { name: 'bus.bc', url: 'https://archive.example/pub/naif/bus.bc', bytes: 4096, sha256: 'f'.repeat(64),
+      segmentIndex: { url: 'bus.bc.segments.json', bytes: 2, sha256: 'e'.repeat(64) } },
+  } as const;
+
+  function scene(budgetBytes = 1e9) {
+    const lro: KernelManifest = { ...manifest, catalog: 'lro-mission.json', kernels: [...manifest.kernels, thinned as unknown as KernelManifest['kernels'][number]] };
+    const lifetime = new AbortController();
+    const stream = {
+      manifest: lro, signal: lifetime.signal, structuresFor: () => new Set([-85000]),
+      config: { manifestUrl: 'https://example.com/coverage.json', nativeArchive: { archive: 'https://archive.example/pub/naif/', mirror: 'https://mirror.example/' } },
+    };
+    const plan = new StreamedAnalysisPlan(lro, stream.config.manifestUrl, { pad: 0, budgetBytes });
+    const service = streamedAcquisitionGeometry({ timeController: new TimeController(10) } as unknown as UniverseRenderer,
+      stream as unknown as KernelStreaming, plan, { runScoped: vi.fn() } as unknown as GeometrySearchWorker);
+    // The segment index never arrives on its own: only an abort settles it.
+    const downloads: AbortSignal[] = [];
+    vi.stubGlobal('fetch', (_url: string, init?: { signal?: AbortSignal }) => new Promise<Response>((_, reject) => {
+      downloads.push(init!.signal!);
+      init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));
+    }));
+    return { service, lifetime, downloads };
+  }
+
+  it('aborts a superseded inspection download once no inspection waits for it', async () => {
+    const { service, downloads } = scene();
+    try {
+      const first = new AbortController();
+      const second = new AbortController();
+      const a = service.nativeAttitude!(10, 20, ['LRO_LROCNACL'], first.signal);
+      const b = service.nativeAttitude!(10, 20, ['LRO_LROCNACL'], second.signal);
+      await Promise.resolve();
+      expect(downloads).toHaveLength(1);
+      first.abort(new DOMException('superseded', 'AbortError'));
+      await expect(a).rejects.toThrow(/superseded/);
+      expect(downloads[0]!.aborted).toBe(false);
+      second.abort(new DOMException('closed', 'AbortError'));
+      await expect(b).rejects.toThrow(/closed/);
+      expect(downloads[0]!.aborted).toBe(true);
+      expect(service.nativeCache).toEqual({ entries: 0, heldBytes: 0, pending: 0 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('aborts native downloads when the catalog is disposed', async () => {
+    const { service, lifetime, downloads } = scene();
+    try {
+      const inspection = service.nativeAttitude!(10, 20, ['LRO_LROCNACL'], new AbortController().signal);
+      await Promise.resolve();
+      lifetime.abort(new DOMException('catalog closed', 'AbortError'));
+      await expect(inspection).rejects.toThrow(/catalog closed/);
+      expect(downloads[0]!.aborted).toBe(true);
+      expect(service.nativeCache?.pending).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

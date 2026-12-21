@@ -21,6 +21,8 @@ export interface SceneAcquisitionGeometry {
    * thinned attitude there, or has no route to the archive.
    */
   nativeAttitude?(start: number, end: number, frames: readonly string[], signal: AbortSignal): Promise<NativeAttitude | undefined>;
+  /** What the bounded native-attitude cache holds now, for memory checks. */
+  readonly nativeCache?: { entries: number; heldBytes: number; pending: number };
 }
 
 const services = new WeakMap<UniverseRenderer, SceneAcquisitionGeometry>();
