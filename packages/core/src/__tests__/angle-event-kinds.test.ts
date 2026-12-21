@@ -39,6 +39,8 @@ function provider(s: HeritageSpice): GeometryFinderProvider {
       s.gfdist(target, abcorr, observer, relate, refval, adjust, step, cnfine),
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       s.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine),
+    gfpa: (target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine) =>
+      s.gfpa(target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine),
     gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
       s.gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine),
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>
@@ -209,7 +211,7 @@ describe('phase angle (vertex at the target)', () => {
     }
   });
 
-  it('solves light-time and stellar-aberration corrected boundaries against phaseq', async () => {
+  it('finds light-time and stellar-aberration corrected boundaries where phaseq says they are (GFPA)', async () => {
     const window = { start: spice.str2et('2024-01-01'), end: spice.str2et('2025-12-01') };
     const query = {
       kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS BARYCENTER' },
@@ -238,7 +240,7 @@ describe('phase angle (vertex at the target)', () => {
     expect(checked).toBe(4);
   });
 
-  it('polishes a corrected minimum near opposition', async () => {
+  it('finds a corrected minimum near opposition', async () => {
     const window = { start: spice.str2et('2024-11-01'), end: spice.str2et('2025-03-01') };
     const found = await events({
       kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS BARYCENTER' },

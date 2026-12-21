@@ -159,7 +159,7 @@ export async function angleEvents(
       });
       continue;
     }
-    const extremum = await angleExtremum(annotate, relation === '>' ? 'ABSMAX' : 'ABSMIN', query.step, hit);
+    const extremum = await angleExtremum(annotate, relation === '>' ? 'ABSMAX' : 'ABSMIN', query.step, { start: hit.start, end: hit.end });
     events.push({
       ...base,
       temporality: 'interval',

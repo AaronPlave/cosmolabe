@@ -11,34 +11,32 @@ export interface PhaseAngleParams {
 }
 
 const DEG = Math.PI / 180;
-/** km/s, as CSPICE's `clight`. */
-const SPEED_OF_LIGHT = 299_792.458;
 
 /**
  * The phase-angle search for the query's bodies.
  *
- * The scan is GFSEP *from the target*: the angle between the illuminator and
- * the observer as seen from the target is the phase angle, vertex at the
- * target. Geometric (`NONE`) phase is exactly that, so GF's windows stand. A
- * corrected phase angle is CSPICE `phaseq`'s — target at the observer's
- * light-time epoch, illuminator corrected from the target — which GFSEP cannot
- * express, so the geometric scan is offset by the light time and its windows
- * are solved against `phaseq` (see `searchAngle`).
+ * CSPICE GFPA searches exactly the angle `phaseq` evaluates — vertex at the
+ * target, the target at the observer's light-time epoch under a corrected
+ * `abcorr`, the illuminator corrected as seen from the target. A geometric
+ * phase is also exactly GFSEP's separation of illuminator and observer seen
+ * from the target, which is what a provider without GFPA searches instead; a
+ * corrected phase on such a provider is refused (see `run`), never
+ * approximated.
  */
 export function phaseSpec(query: ResolvedEventQuery<PhaseAngleParams>, ctx: EventKindContext): AngleSearchSpec {
   const target = query.bodies.target!;
   const illuminator = query.bodies.illuminator!;
   const observer = query.bodies.observer!;
-  const geometric = query.abcorr.trim().toUpperCase() === 'NONE';
+  const geometric = isGeometric(query.abcorr);
+  const gfpa = ctx.provider.gfpa?.bind(ctx.provider);
   const angle = ctx.provider.angle?.bind(ctx.provider);
-  const range = ctx.provider.range?.bind(ctx.provider);
   return {
-    scan: (relate, refval, step, cnfine) => Promise.resolve(ctx.provider.gfsep(
-      illuminator, 'POINT', 'J2000', observer, 'POINT', 'J2000', 'NONE', target, relate, refval, 0, step, cnfine,
-    )),
+    scan: async (relate, refval, step, cnfine) => gfpa
+      ? gfpa(target, illuminator, query.abcorr, observer, relate, refval, 0, step, cnfine)
+      : ctx.provider.gfsep(illuminator, 'POINT', 'J2000', observer, 'POINT', 'J2000', 'NONE', target, relate, refval, 0, step, cnfine),
     ...(angle ? {
-      // Geometric phase is exactly the scanned separation from the target, so
-      // it needs no phase-capable provider; a corrected phase is `phaseq`'s.
+      // Geometric phase is measured as that same separation, so it needs no
+      // phase-capable provider; a corrected phase is `phaseq`'s.
       measure: async (et: number) => {
         const rad = await angle(geometric
           ? { quantity: 'separation', target: illuminator, secondary: observer, observer: target, abcorr: 'NONE' }
@@ -46,11 +44,10 @@ export function phaseSpec(query: ResolvedEventQuery<PhaseAngleParams>, ctx: Even
         return Number.isFinite(rad) ? rad : undefined;
       },
     } : {}),
-    ...(geometric ? {} : {
-      lag: async (et: number) => (range ? (await range(target, query.abcorr, observer, et)) / SPEED_OF_LIGHT : 0),
-    }),
   };
 }
+
+const isGeometric = (abcorr: string) => abcorr.trim().toUpperCase() === 'NONE';
 
 const RELATION_PHRASE: Record<string, string> = { '<': 'below', '>': 'above', '=': 'at' };
 
@@ -109,10 +106,10 @@ export const phaseAngleKind: EventKind<PhaseAngleParams> = {
     const { observer, target, illuminator } = query.bodies as Required<Pick<typeof query.bodies, 'observer' | 'target' | 'illuminator'>>;
     const relation = query.params!.relation!;
     const refval = (query.params!.angleDeg ?? 0) * DEG;
-    const spec = phaseSpec(query, ctx);
-    if (spec.lag && !spec.measure) {
-      throw new Error(`A ${query.abcorr} phase-angle search needs SPICE's phase measurement, which this provider does not offer. Use NONE, or a provider that can measure phase.`);
+    if (!ctx.provider.gfpa && !isGeometric(query.abcorr)) {
+      throw new Error(`A ${query.abcorr} phase-angle search needs CSPICE GFPA, which this provider does not offer. Search with NONE, or with a provider that has GFPA.`);
     }
+    const spec = phaseSpec(query, ctx);
     const hits = await searchAngle(spec, relation, refval, query.step, query.window);
     const label = query.label ?? phaseLabel(relation, query.params!.angleDeg, target, observer);
     return angleEvents(hits, query, ctx, spec, { observer, target, illuminator }, label, 'phase', 'Phase', relation, refval);
@@ -121,8 +118,8 @@ export const phaseAngleKind: EventKind<PhaseAngleParams> = {
   explainEmpty: async (query, ctx) => {
     const relation = query.params!.relation!;
     if (relation !== '<' && relation !== '>') return undefined;
+    if (!ctx.provider.gfpa && !isGeometric(query.abcorr)) return undefined;
     const spec = phaseSpec(query, ctx);
-    if (spec.lag && !spec.measure) return undefined;
     const extremum = await angleExtremum(spec, relation === '>' ? 'ABSMAX' : 'ABSMIN', query.step, query.window);
     if (!extremum) return undefined;
     return `Over this window the ${relation === '>' ? 'largest' : 'smallest'} phase angle is ${formatDeg(extremum.rad / DEG)}.`;

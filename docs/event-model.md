@@ -22,7 +22,7 @@ re-exported from the package root.
 | `EventQuery` | What to search for: kind, bodies by role, time window, step, aberration correction, kind-specific `params`. |
 | `GeometryEvent` | What was found: an `InstantEvent` or an `IntervalEvent`, carrying the bodies involved, a label, and display `metrics`. |
 | `EventKind` | How one kind of search maps its roles and params onto GF calls and events. The only per-kind code. |
-| `closestApproachKind`, `distanceRangeKind`, `occultationKind`, `angularSeparationKind`, `phaseAngleKind` | The SPICE kinds that ship today, over `gfdist`, `gfoclt` and `gfsep`. |
+| `closestApproachKind`, `distanceRangeKind`, `occultationKind`, `angularSeparationKind`, `phaseAngleKind` | The SPICE kinds that ship today, over `gfdist`, `gfoclt`, `gfsep` and `gfpa`. |
 | `EventKindRegistry` | The set of searches the application offers. Drives the "what can I search for?" picker. |
 | `EventSearch` | Validates, applies kind defaults, dispatches, sorts, and converts thrown errors into structured faults. |
 | `GeometryFinderProvider` | The boundary to SPICE GF. Above it is Cosmolabe's; below it is CSPICE's. |
@@ -179,8 +179,9 @@ do not change with the selected event's partial/full/annular classification.
 
 ## The SPICE boundary
 
-`GeometryFinderProvider` exposes `gfdist`, `gfsep`, `gfoclt`, `gfposc`, and three
-optional non-GF members, `range`, `altitude` and `angle`.
+`GeometryFinderProvider` exposes `gfdist`, `gfsep`, `gfoclt`, `gfposc`, an
+optional `gfpa`, and three optional non-GF members, `range`, `altitude` and
+`angle`.
 Kinds compose these; they never reimplement the geometry. The signatures mirror
 CSPICE's `gf*_c` routines, so a synchronous `Spice` instance satisfies the
 interface structurally with no adapter. The worker-backed
@@ -394,7 +395,7 @@ nothing off-thread that the main thread would have found.
 
 Five SPICE kinds ship. Closest approach and distance/range use `gfdist` with
 `observer`/`target`; eclipse/occultation uses `gfoclt` with
-`observer`/`front`/`back`; angular separation and phase angle use `gfsep`:
+`observer`/`front`/`back`; angular separation uses `gfsep` and phase angle `gfpa`:
 
 | Kind | Yields | Params |
 | --- | --- | --- |
@@ -426,20 +427,26 @@ observer?). Neither is illuminated fraction, which depends on the target's shape
 and is not derived. Thresholds must lie strictly between 0° and 180°; GFSEP
 handles conjunction and opposition directly, with no angle wrap to manage.
 
-Phase angle is scanned with GFSEP from the target — the angle between the
-illuminator and the observer as seen from the target. With `abcorr` `NONE`
-that is exactly `phaseq`'s geometric phase, and GF's windows stand as found.
-A corrected phase angle is `phaseq`'s: the target at the observer's light-time
-epoch, the illuminator corrected as seen from the target. GFSEP cannot express
-that and `gfpa` is not in this CSPICE build, so the geometric scan runs over the
-window moved back by the light time, and each boundary is bisected against
-`phaseq` to 0.1 ms; each extremum is polished by golden-section search on
-`phaseq`. A window whose boundary cannot be bracketed (a grazing window) is kept
-only if the corrected phase satisfies the condition at its middle. A corrected
-phase search refuses to run against a provider with no `angle`, rather than
-returning geometric windows under a corrected label. Transmission (`X…`)
-corrections are rejected, as `phaseq` rejects them. Measured against direct
-CSPICE, reported boundaries sit within 1e-5° of the threshold for both kinds.
+Phase angle is searched with CSPICE GFPA, which compares exactly the angle
+`phaseq` evaluates: the target at the observer's light-time epoch under a
+corrected `abcorr`, the illuminator corrected as seen from the target. GF's
+windows, crossings and extrema are reported as found. A geometric (`NONE`)
+phase is also exactly GFSEP's separation of illuminator and observer seen from
+the target, so a provider without `gfpa` (an older CSPICE build) can still
+answer it; a corrected phase search on such a provider refuses to run rather
+than approximating. Transmission (`X…`) corrections are rejected, as `phaseq`
+rejects them. Measured against direct CSPICE, reported boundaries sit within
+1e-5° of the threshold for both kinds. CSPICE's GFPA has no progress or
+interrupt handlers, so a phase search's progress moves once per GF call, and
+cancelling still ends it by stopping the worker.
+
+Coverage follows the calculation: phase reads the illuminator from the target
+at the target's light-time epoch, declared as a vector `readAt` the
+observer→target vector, and any light-time corrected state also needs the
+target at the observer epoch itself, where SPICE starts its light-time
+iteration. In streamed catalogs, GFPA and point-shape GFSEP run per working
+set like distance searches; a global extremum is combined across working sets
+by the measured angle of each set's candidate.
 
 As with every GF search, the step governs completeness: a window or extremum
 shorter than the step can be missed.

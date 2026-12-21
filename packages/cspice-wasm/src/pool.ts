@@ -84,6 +84,8 @@ export function createSpiceWorkerPool(workers: Worker[]): SpiceWorkerPool {
       next().gfdist(target, abcorr, observer, relate, refval, step, start, stop, report),
     gfsep: (targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, start, stop, report) =>
       next().gfsep(targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, start, stop, report),
+    gfpa: (target, illmn, abcorr, observer, relate, refval, adjust, step, start, stop, report) =>
+      next().gfpa(target, illmn, abcorr, observer, relate, refval, adjust, step, start, stop, report),
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, start, stop, report) =>
       next().gfposc(target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, start, stop, report),
     occult: (targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, et) =>

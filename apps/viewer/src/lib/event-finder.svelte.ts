@@ -159,6 +159,11 @@ export function withSpiceNames(
       provider.gfdist(toSpice(target), abcorr, toSpice(observer), ...rest),
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, ...rest) =>
       provider.gfsep(toSpice(t1), s1, f1, toSpice(t2), s2, f2, abcorr, toSpice(observer), ...rest),
+    ...(provider.gfpa
+      ? { gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
+          adjust: number, step: number, cnfine: EtInterval[], onProgress?: (fraction: number) => void) =>
+          provider.gfpa!(toSpice(target), toSpice(illuminator), abcorr, toSpice(observer), relate, refval, adjust, step, cnfine, onProgress) }
+      : {}),
     gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, ...rest) =>
       provider.gfoclt(occtyp, toSpice(front), fshape, fframe, toSpice(back), bshape, bframe, abcorr, toSpice(observer), ...rest),
     gfposc: (target, frame, abcorr, observer, ...rest) =>
@@ -197,6 +202,8 @@ export function spiceGeometryFinder(spice: HeritageSpice): GeometryFinderProvide
       spice.gfdist(target, abcorr, observer, relate, refval, adjust, step, cnfine),
     gfsep: (t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       spice.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine),
+    gfpa: (target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine) =>
+      spice.gfpa(target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine),
     gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
       spice.gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine),
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>
@@ -327,6 +334,7 @@ function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
     provider: {
       gfdist: guard(base.gfdist),
       gfsep: guard(base.gfsep),
+      gfpa: guard(base.gfpa!),
       gfoclt: guard(base.gfoclt),
       gfposc: guard(base.gfposc),
       range: guard(base.range!),

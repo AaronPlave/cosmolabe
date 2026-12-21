@@ -13,8 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createSpiceBindings, type SpiceBindings } from 'cspice-wasm';
 import { createHeritageSpice, type HeritageSpice } from '@cosmolabe/frames';
-import { assessEventCoverage, builtinEventKinds, eventGeometry, type EtInterval, type EventQuery } from '@cosmolabe/core';
-import { spiceCoverageSource } from './event-finder.svelte';
+import { EventSearch, assessEventCoverage, builtinEventKinds, eventGeometry, type EtInterval, type EventQuery } from '@cosmolabe/core';
+import { spiceCoverageSource, spiceGeometryFinder } from './event-finder.svelte';
 
 const fixture = (name: string): ArrayBuffer => {
   const buf = readFileSync(fileURLToPath(new URL(`../../../../kernels/fixtures/${name}`, import.meta.url)));
@@ -107,6 +107,16 @@ describe('corrected phase-angle coverage against real SPICE', () => {
       const [before, after] = assessment.windows;
       expect(evaluable(before.end + 60)).toBe(false);
       expect(evaluable(after.start - 60)).toBe(false);
+
+      // Each offered window searches with GFPA; the window across the gap does
+      // not claim a result over it.
+      const search = new EventSearch({ registry, provider: spiceGeometryFinder(spice) });
+      for (const w of assessment.windows) {
+        const r = await search.run({ ...query, window: w });
+        expect(r.ok, r.ok ? '' : r.fault.message).toBe(true);
+      }
+      const whole = await search.run(query);
+      expect(whole.ok).toBe(false);
 
     });
   }

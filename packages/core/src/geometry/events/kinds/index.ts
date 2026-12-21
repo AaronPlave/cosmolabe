@@ -24,7 +24,7 @@ export { altitudeAt, rangeAt, rangeExtremum, rangeMetric } from './range-metrics
  * The event kinds Cosmolabe ships, in the order a picker should offer them.
  *
  * Distance searches use `gfdist`; eclipse/occultation uses `gfoclt`; angular
- * separation and phase angle use `gfsep`. Future FOV and latitude-crossing
+ * separation uses `gfsep` and phase angle `gfpa`. Future FOV and latitude-crossing
  * capabilities are further entries in this list, not further subsystems.
  */
 export const BUILTIN_EVENT_KINDS = [closestApproachKind, distanceRangeKind, occultationKind, angularSeparationKind, phaseAngleKind, trajectoryExtremumKind] as const;

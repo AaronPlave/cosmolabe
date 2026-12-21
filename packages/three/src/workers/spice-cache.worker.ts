@@ -53,9 +53,9 @@ const cancelled = new Set<string>();
 const MAX_REMEMBERED_CANCELLATIONS = 64;
 
 /** The geometry calls a `geometry` message may name. */
-type GeometryCall = 'gfdist' | 'gfsep' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'states' | 'stateTransform' | 'acquisition';
+type GeometryCall = 'gfdist' | 'gfsep' | 'gfpa' | 'gfoclt' | 'gfposc' | 'range' | 'altitude' | 'angle' | 'states' | 'stateTransform' | 'acquisition';
 
-const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'states', 'stateTransform', 'acquisition'];
+const GEOMETRY_CALLS: readonly GeometryCall[] = ['gfdist', 'gfsep', 'gfpa', 'gfoclt', 'gfposc', 'range', 'altitude', 'angle', 'states', 'stateTransform', 'acquisition'];
 
 /** The adapter's own aberration-correction type, without importing cspice-wasm. */
 type Abcorr = Parameters<HeritageSpice['spkpos']>[3];
@@ -107,6 +107,8 @@ function runGeometryCall(
       return s.gfdist(...(gfArgs as Parameters<HeritageSpice['gfdist']>));
     case 'gfsep':
       return s.gfsep(...(gfArgs as Parameters<HeritageSpice['gfsep']>));
+    case 'gfpa':
+      return s.gfpa(...(gfArgs as Parameters<HeritageSpice['gfpa']>));
     case 'gfoclt':
       return s.gfoclt(...(gfArgs as Parameters<HeritageSpice['gfoclt']>));
     case 'gfposc':

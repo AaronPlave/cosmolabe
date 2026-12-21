@@ -437,6 +437,10 @@ export class GeometrySearchWorker {
             p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine),
           ),
 
+        gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
+          adjust: number, step: EtSeconds, cnfine: EtInterval[]) =>
+          intervals((p) => p.gfpa!(target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine)),
+
         gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
           intervals((p) =>
             p.gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine),

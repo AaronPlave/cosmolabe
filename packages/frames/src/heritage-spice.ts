@@ -352,6 +352,23 @@ export interface HeritageSpice {
     cnfine: HTimeWindow[],
     report?: HGfReport,
   ): HTimeWindow[];
+  /**
+   * Phase-angle windows (gfpa): illuminator→target→observer, vertex at the
+   * target, the angle `phaseq` evaluates. CSPICE's gfpa takes no progress or
+   * interrupt handlers, so `report` only learns when each window is done.
+   */
+  gfpa(
+    target: string,
+    illuminator: string,
+    abcorr: string,
+    observer: string,
+    relate: string,
+    refval: number,
+    adjust: number,
+    step: number,
+    cnfine: HTimeWindow[],
+    report?: HGfReport,
+  ): HTimeWindow[];
   gfoclt(
     occtyp: string,
     front: string,
@@ -656,6 +673,13 @@ export async function createHeritageSpice(options?: HeritageSpiceOptions): Promi
               abcorr as AberrationCorrection, observer, relate, refval, adjust, step, start, stop,
             ),
       );
+    },
+    gfpa(target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine, report) {
+      return overCnfine(cnfine, report, (start, stop, r) => {
+        const found = bindings.gfpa(target, illuminator, abcorr as AberrationCorrection, observer, relate, refval, adjust, step, start, stop);
+        r?.onProgress?.(1, 1);
+        return found;
+      });
     },
     gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine, report) {
       return overCnfine(cnfine, report, (start, stop, r) =>

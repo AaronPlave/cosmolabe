@@ -322,6 +322,11 @@ export function chunkedProvider(
           // GFSEP itself compares: point directions from the observer.
           (p, et) => p.angle!({ quantity: 'separation', target: t1, secondary: t2, observer, abcorr }, et)))
         : unsupported(),
+    // Phase is read from body positions only, like distance, so it chunks the
+    // same way; a global extremum is combined by the phase each candidate has.
+    gfpa: (target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine) =>
+      serial(() => run(relate, step, adjust, cnfine, (p, cn) => p.gfpa!(target, illuminator, abcorr, observer, relate, refval, adjust, step, cn),
+        (p, et) => p.angle!({ quantity: 'phase', target, illuminator, observer, abcorr }, et))),
     gfoclt: unsupported,
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, cnfine) =>
       inertial(frame)

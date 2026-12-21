@@ -119,6 +119,7 @@ export class EventSearch {
         ...(this.provider.angle ? { angle: this.provider.angle.bind(this.provider) } : {}),
         gfdist: track(this.provider.gfdist),
         gfsep: track(this.provider.gfsep),
+        ...(this.provider.gfpa ? { gfpa: track(this.provider.gfpa) } : {}),
         gfoclt: track(this.provider.gfoclt),
         gfposc: track(this.provider.gfposc),
       } : this.provider;

@@ -121,6 +121,21 @@ export type SpiceWorkerRequest =
     }
   | {
       id: number;
+      method: 'gfpa';
+      target: string;
+      illmn: string;
+      abcorr: AberrationCorrection;
+      observer: string;
+      relate: string;
+      refval: number;
+      adjust: number;
+      step: number;
+      start: number;
+      stop: number;
+      report?: GfWorkerReport;
+    }
+  | {
+      id: number;
       method: 'gfposc';
       target: string;
       frame: string;
@@ -262,6 +277,7 @@ export type SpiceWorkerResultMap = {
   gfoclt: [number, number][];
   gfdist: [number, number][];
   gfsep: [number, number][];
+  gfpa: [number, number][];
   gfposc: [number, number][];
   occult: number;
   getfov: FovResult;

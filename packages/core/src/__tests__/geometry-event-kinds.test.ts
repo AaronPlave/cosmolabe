@@ -867,50 +867,27 @@ describe('phase angle', () => {
     expect(result.events[0].metrics?.map((m) => m.key)).toEqual(['threshold', 'duration', 'maxPhase']);
   });
 
-  it('solves corrected boundaries against the measured phase, light time after the geometric scan', async () => {
-    // Measured phase rises 0.001°/s and crosses 30° at t = 1000 s; the
-    // geometric scan (lagging by 20 s light time) saw it at 975 s.
-    const p = angleProvider({
-      windows: { '>': [{ start: 975, end: 86_400 - 20 }] },
-      angle: (et) => (29 + 0.001 * (et - 0)) * DEG,
-      lightTime: 20,
-    });
-    const result = await searchOver(p).run({
-      id: 'p', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
-      window: WINDOW, abcorr: 'LT+S', params: { relation: '>', angleDeg: 30 },
-    });
-    if (!result.ok) throw new Error(result.fault.message);
-    const sep = p.calls.find((c) => c.fn === 'gfsep')!;
-    // The scan is geometric and runs over the window moved back by the light time.
-    expect(sep.args[6]).toBe('NONE');
-    expect(sep.args[12]).toEqual([{ start: -20, end: 86_380 }]);
-    const [e] = result.events;
-    if (!isIntervalEvent(e)) throw new Error('expected a window');
-    expect(Math.abs(e.start - 1000)).toBeLessThan(1e-3);
-    expect(e.end).toBe(86_400);
-  });
-
-  it('drops a grazing window the corrected phase never enters', async () => {
-    const p = angleProvider({
-      windows: { '<': [{ start: 1000, end: 1010 }] },
-      angle: () => 30.5 * DEG,
-      lightTime: 5,
-    });
-    const result = await searchOver(p).run({
-      id: 'p', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
-      window: WINDOW, abcorr: 'LT', params: { relation: '<', angleDeg: 30 },
-    });
-    expect(result.ok && result.events).toEqual([]);
-  });
-
-  it('refuses a corrected search it cannot measure, rather than returning geometric windows', async () => {
-    const p = angleProvider({ windows: { '<': [{ start: 100, end: 500 }] } });
+  it('searches phase with GFPA when the provider has it, with the window and correction untouched', async () => {
+    const calls: unknown[][] = [];
+    const p = {
+      ...angleProvider({ angle: () => 31 * DEG }),
+      gfpa: async (...args: unknown[]) => {
+        calls.push(args);
+        return String(args[4]) === '<' ? [{ start: 100, end: 500 }] : String(args[4]) === 'ABSMIN' ? [{ start: 300, end: 300 }] : [];
+      },
+    } as unknown as GeometryFinderProvider & { calls: { fn: string }[] };
     const result = await searchOver(p).run({
       id: 'p', kind: 'phase-angle', bodies: { observer: 'EARTH', target: 'MARS' },
       window: WINDOW, abcorr: 'LT+S', params: { relation: '<', angleDeg: 30 },
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.fault.message).toMatch(/phase measurement/);
+    if (!result.ok) throw new Error(result.fault.message);
+    expect(calls[0].slice(0, 9)).toEqual(['MARS', 'SUN', 'LT+S', 'EARTH', '<', 30 * DEG, 0, 600, [WINDOW]]);
+    // GFSEP is not consulted, and GF's window is reported exactly as found.
+    expect(p.calls.filter((c) => c.fn === 'gfsep')).toEqual([]);
+    expect(result.events[0]).toMatchObject({ temporality: 'interval', start: 100, end: 500 });
+    // The nested extremum is GFPA's too, measured with the same correction.
+    expect(calls[1].slice(4, 9)).toEqual(['ABSMIN', 0, 0, 600, [{ start: 100, end: 500 }]]);
+    expect(result.events[0].metrics?.find((m) => m.key === 'minPhase')?.value).toBeCloseTo(31, 9);
   });
 
   it('rejects an illuminator that is also the observer or target', async () => {

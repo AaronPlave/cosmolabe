@@ -33,6 +33,22 @@ export interface GeometryFinderProvider {
     adjust: number, step: EtSeconds, cnfine: EtInterval[], onProgress?: (fraction: number) => void,
   ): Awaitable<EtInterval[]>;
 
+  /**
+   * Intervals where the phase angle (rad) at `target` — illuminator→target→
+   * observer, the angle CSPICE `phaseq` evaluates — satisfies `relate` vs
+   * `refval`, or its extrema (CSPICE `gfpa`).
+   *
+   * Optional, because a provider built over an older CSPICE build has no
+   * `gfpa`. A geometric phase search does not need it (GFSEP from the target is
+   * the same angle); a light-time corrected one does, since no GFSEP call can
+   * put the target at the observer's light-time epoch.
+   */
+  gfpa?(
+    target: string, illuminator: string, abcorr: string, observer: string,
+    relate: string, refval: number,
+    adjust: number, step: EtSeconds, cnfine: EtInterval[], onProgress?: (fraction: number) => void,
+  ): Awaitable<EtInterval[]>;
+
   /** Intervals where `back` is occulted by `front` as seen from the observer. */
   gfoclt(
     occtyp: string, front: string, fshape: string, fframe: string,
@@ -150,6 +166,12 @@ export interface CspiceWasmGeometryFinder {
     abcorr: string, observer: string,
     step: number, start: number, stop: number,
   ): Promise<[number, number][]>;
+  /** CSPICE `gfpa`. Optional: an engine without it cannot search corrected phase. */
+  gfpa?(
+    target: string, illmn: string, abcorr: string, observer: string,
+    relate: string, refval: number, adjust: number,
+    step: number, start: number, stop: number,
+  ): Promise<[number, number][]>;
   gfposc(
     target: string, frame: string, abcorr: string, observer: string,
     crdsys: string, coord: string, relate: string, refval: number,
@@ -192,6 +214,7 @@ async function overWindows(
 export function cspiceWasmGeometryFinder(engine: CspiceWasmGeometryFinder): GeometryFinderProvider {
   const spkpos = engine.spkpos?.bind(engine);
   const phaseq = engine.phaseq?.bind(engine);
+  const gfpa = engine.gfpa?.bind(engine);
 
   return {
     // J2000 is an arbitrary choice for a *distance*: the magnitude of the
@@ -235,6 +258,14 @@ export function cspiceWasmGeometryFinder(engine: CspiceWasmGeometryFinder): Geom
     gfsep: (targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       overWindows(cnfine, (start, stop) =>
         engine.gfsep(targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, start, stop)),
+
+    ...(gfpa
+      ? {
+          gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
+            adjust: number, step: number, cnfine: EtInterval[]) =>
+            overWindows(cnfine, (start, stop) => gfpa(target, illuminator, abcorr, observer, relate, refval, adjust, step, start, stop)),
+        }
+      : {}),
 
     gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
       overWindows(cnfine, (start, stop) =>

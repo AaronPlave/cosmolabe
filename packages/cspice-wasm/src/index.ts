@@ -154,6 +154,27 @@ export interface SpiceEngine {
     report?: GfSearchReport,
   ): Promise<[number, number][]>;
   /**
+   * Phase-angle interval finder (gfpa): intervals over [start,stop] in which the
+   * phase angle (rad) at `target` between `illmn` and the observer — vertex at
+   * the target, the angle `phaseq` evaluates — satisfies `relate` vs refval,
+   * or its extrema. `adjust` applies only to ABSMAX/ABSMIN. CSPICE's simplified
+   * gfpa has no progress or interrupt handlers, so `report` is accepted for a
+   * uniform signature and its progress is not reported.
+   */
+  gfpa(
+    target: string,
+    illmn: string,
+    abcorr: AberrationCorrection,
+    observer: string,
+    relate: string,
+    refval: number,
+    adjust: number,
+    step: number,
+    start: number,
+    stop: number,
+    report?: GfSearchReport,
+  ): Promise<[number, number][]>;
+  /**
    * Coordinate interval finder on an observer-target position (gfposc): intervals
    * over [start,stop] in which one coordinate (`coord`) of the observer-to-target
    * vector, in reference frame `frame` and coordinate system `crdsys` (e.g.

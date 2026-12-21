@@ -182,6 +182,8 @@ export function createSpiceWorkerClient(worker: Worker): SpiceComputeEngine {
         start,
         stop,
       }, report),
+    gfpa: (target, illmn, abcorr, observer, relate, refval, adjust, step, start, stop, report) =>
+      sendGf({ method: 'gfpa', target, illmn, abcorr, observer, relate, refval, adjust, step, start, stop }, report),
     gfposc: (target, frame, abcorr, observer, crdsys, coord, relate, refval, adjust, step, start, stop, report) =>
       sendGf({
         method: 'gfposc',
