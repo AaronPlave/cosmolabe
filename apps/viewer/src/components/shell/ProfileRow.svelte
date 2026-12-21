@@ -15,9 +15,9 @@
    * value and controls in a header line over a full-width plot.
    */
   import { siteAnalysisUnsupported } from '../../lib/site-analysis-support';
-  import { streamedSiteElevation } from '../../lib/streamed-site-analysis';
+  import { streamedSiteElevation, streamedSiteFrameProblem } from '../../lib/streamed-site-analysis';
   import { observeProfileRow, profileSignature, profileControl } from '../../lib/profile-control';
-  import type { ConfiguredContinuousProfile, ContinuousProfileConfiguration } from '@cosmolabe/core';
+  import { siteFrameProblem, type ConfiguredContinuousProfile, type ContinuousProfileConfiguration } from '@cosmolabe/core';
   import { vs, getRenderer } from '../../lib/viewer-state.svelte';
   import {
     resolveProfile,
@@ -129,7 +129,7 @@
     void vs.streamedProfileRevision;
     const sampler = getStreamedProfileSampler();
     if (!sampler || !streamedBodies || !shown || !spec || !(axisWidth > 0)) return null;
-    if (spec.site && (!siteStreamed || 'unavailable' in siteStreamed)) return null;
+    if (spec.site && (!siteStreamed || 'unavailable' in siteStreamed || siteFrameStreamed)) return null;
     const limit = item.profile.window;
     const start = Math.max(vs.scrubMin, limit?.start ?? -Infinity);
     const end = Math.min(vs.scrubMax, limit?.end ?? Infinity);
@@ -140,12 +140,34 @@
 
   // A site-relative quantity (#217) is measured from the profile's surface
   // site: on the scene itself, or in a streamed catalog through the worker.
+  // A site whose frame does not turn with its body is refused, not plotted (#471 review).
+  const siteFrameLocal = $derived.by(() => {
+    void vs.sceneLoaded;
+    const universe = getRenderer()?.getContext().universe;
+    if (!spec?.site || !item.profile.site || !universe || vs.kernelBuffer) return undefined;
+    return siteFrameProblem(universe, item.profile.site, { start: vs.scrubMin, end: vs.scrubMax });
+  });
+  let siteFrameStreamed = $state<string | undefined>(undefined);
+  const siteFrameKey = $derived(spec?.site && item.profile.site && vs.kernelBuffer && siteStreamed && !('unavailable' in siteStreamed)
+    ? JSON.stringify([item.profile.site, Math.round(vs.scrubMin), Math.round(vs.scrubMax)]) : null);
+  $effect(() => {
+    const key = siteFrameKey;
+    siteFrameStreamed = undefined;
+    const streamed = getStreamedAnalysis();
+    const universe = getRenderer()?.getContext().universe;
+    if (!key || !streamed || !universe || !item.profile.site) return;
+    let live = true;
+    void streamedSiteFrameProblem(universe, item.profile.site, streamed.plan, (scope) => streamed.profiles.search({ scope }),
+      { start: vs.scrubMin, end: vs.scrubMax }, (name) => streamedSpiceName(universe.getBody(name)))
+      .then((problem) => { if (live) siteFrameStreamed = problem; });
+    return () => { live = false; };
+  });
   const siteContext = $derived.by(() => {
     void vs.sceneLoaded;
     const universe = getRenderer()?.getContext().universe;
-    return spec?.site && item.profile.site && universe && !vs.kernelBuffer ? { universe, site: item.profile.site } : undefined;
+    return spec?.site && item.profile.site && universe && !vs.kernelBuffer && !siteFrameLocal ? { universe, site: item.profile.site } : undefined;
   });
-  const siteUnavailable = $derived(siteStreamed && 'unavailable' in siteStreamed ? siteStreamed.unavailable : null);
+  const siteUnavailable = $derived(siteFrameLocal ?? siteFrameStreamed ?? (siteStreamed && 'unavailable' in siteStreamed ? siteStreamed.unavailable : null));
 
   const series = $derived.by(() => {
     if (vs.kernelBuffer) return streamedSeries;

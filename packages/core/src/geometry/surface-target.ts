@@ -376,6 +376,93 @@ export function siteFrameToBodyFrame(universe: Universe, bodyName: string, siteF
 }
 type Mat3 = [Vec3, Vec3, Vec3];
 
+/** Row-major rotation from a common inertial frame into a body-fixed frame, or null where it cannot be oriented. */
+export type FrameMatrices = (frame: string, ets: readonly number[]) => Promise<(readonly number[] | null)[]> | (readonly number[] | null)[];
+
+/** How far apart epochs are when testing whether a frame turns with its body. */
+const TURN_CHECK_S = 3600;
+const TURN_TOLERANCE = 1e-6;
+
+/**
+ * Whether a site's frame turns with its body over a window (#471 review): the
+ * rotation from the site's frame to the body's own body-fixed frame must stay
+ * the same an hour apart, as it does for any frame fixed on that body (a
+ * topocentric or principal-axes frame) and does not for another body's frame
+ * or an inertial one.
+ *
+ * Checked at a few epochs across the window. An epoch where either frame
+ * cannot be oriented (coverage) is skipped, not counted against the site: a
+ * site is refused only on a measured mismatch, so a genuine coverage gap never
+ * invalidates an otherwise valid search. `checked` is 0 when no epoch could be
+ * compared.
+ */
+export async function checkSiteFrameTurnsWithBody(
+  matrices: FrameMatrices, bodyName: string, siteFrame: string | undefined, bodyFrame: string,
+  window: { start: number; end: number }, epochs = 5,
+): Promise<{ ok: true; checked: number } | { ok: false; reason: string }> {
+  if (!siteFrame || normalizeFrameKey(siteFrame) === normalizeFrameKey(bodyFrame)) return { ok: true, checked: 0 };
+  const ets = turnCheckEpochs(window, epochs);
+  const [site, body] = await Promise.all([matrices(siteFrame, ets), matrices(bodyFrame, ets)]);
+  return turnVerdict(site, body, bodyName, siteFrame, bodyFrame);
+}
+
+/**
+ * {@link checkSiteFrameTurnsWithBody} against the scene itself, synchronously:
+ * the reason the site cannot be placed on its body over `window`, or undefined.
+ */
+export function siteFrameProblem(universe: Universe, site: SurfacePointEndpoint, window: { start: number; end: number }): string | undefined {
+  const body = site.point.bodyName;
+  if (!universe.getBody(body)) return undefined;
+  const bodyFrame = universe.frames.bodyFixedFrameFor(body);
+  const siteFrame = site.point.frame;
+  if (!siteFrame || normalizeFrameKey(siteFrame) === normalizeFrameKey(bodyFrame)) return undefined;
+  const ets = turnCheckEpochs(window, 5);
+  const m = universeFrameMatrices(universe, body) as (frame: string, ets: readonly number[]) => (readonly number[] | null)[];
+  const r = turnVerdict(m(siteFrame, ets), m(bodyFrame, ets), body, siteFrame, bodyFrame);
+  return r.ok ? undefined : r.reason;
+}
+
+function turnCheckEpochs(window: { start: number; end: number }, epochs: number): number[] {
+  const span = Math.max(0, window.end - window.start);
+  const base = Array.from({ length: epochs }, (_, i) => window.start + (epochs > 1 ? span * i / (epochs - 1) : 0));
+  return base.flatMap(t => [t, t + TURN_CHECK_S, t - TURN_CHECK_S]);
+}
+
+function turnVerdict(site: readonly (readonly number[] | null)[], body: readonly (readonly number[] | null)[], bodyName: string, siteFrame: string, bodyFrame: string):
+  { ok: true; checked: number } | { ok: false; reason: string } {
+  const ok = (m: readonly number[] | null | undefined): m is readonly number[] => !!m && m.length >= 9 && m.slice(0, 9).every(Number.isFinite);
+  // site → body = B · Sᵀ, from the matrices (inertial → frame) at one epoch.
+  const relative = (i: number): number[] | null => {
+    const S = site[i], B = body[i];
+    if (!ok(S) || !ok(B)) return null;
+    const r: number[] = [];
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r.push(B[3 * a] * S[3 * b] + B[3 * a + 1] * S[3 * b + 1] + B[3 * a + 2] * S[3 * b + 2]);
+    return r;
+  };
+  let checked = 0;
+  for (let k = 0; 3 * k < site.length; k++) {
+    const now = relative(3 * k);
+    const later = relative(3 * k + 1) ?? relative(3 * k + 2);
+    if (!now || !later) continue;
+    checked++;
+    const drift = Math.max(...now.map((v, i) => Math.abs(v - later[i])));
+    if (drift > TURN_TOLERANCE) {
+      return { ok: false, reason: `The site's frame ${siteFrame} does not turn with ${bodyName}'s ${bodyFrame}, so the site cannot be placed on ${bodyName}. Use ${bodyFrame} or a frame fixed on ${bodyName}.` };
+    }
+  }
+  return { ok: true, checked };
+}
+
+/** {@link FrameMatrices} from the scene, through the same strict path the analysis uses. */
+export function universeFrameMatrices(universe: Universe, bodyName: string): FrameMatrices {
+  return (frame, ets) => ets.map(et => {
+    const o = resolveSiteOrientation(universe, bodyName, frame, et);
+    if (!o.ok) return null;
+    const c = [o.toFixed([1, 0, 0]), o.toFixed([0, 1, 0]), o.toFixed([0, 0, 1])];
+    return [c[0][0], c[1][0], c[2][0], c[0][1], c[1][1], c[2][1], c[0][2], c[1][2], c[2][2]];
+  });
+}
+
 /**
  * A copy of the scene's frame definitions with no SPICE behind it: catalog
  * rotation models, declared frames and analytic models resolve exactly as in

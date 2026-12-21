@@ -15,7 +15,7 @@ import { geodesicDistanceKm } from '../geographic/geodesy.js';
 import { bodySurfaceCoordinates, surfacePositionToBodyFixed } from '../surface-coordinates.js';
 import { parseSurfacePointEndpoint, surfacePointEndpoint, type SurfaceDatum, type SurfacePointEndpoint } from './surface-point.js';
 import { BUILTIN_FRAMES, bodyFixedFrameName, normalizeFrameKey } from '../frames/FrameRegistry.js';
-import { surfacePointTargetGeometry, type SurfaceTargetGeometry, type SurfaceTargetResult } from './surface-target.js';
+import { siteFrameProblem, surfacePointTargetGeometry, type SurfaceTargetGeometry, type SurfaceTargetResult } from './surface-target.js';
 import type { ScalarValue } from './scalar-search.js';
 
 /** Which part of the target's disc an elevation refers to. */
@@ -143,6 +143,11 @@ export interface SiteAnalysisHost {
   geometry(site: SurfacePointEndpoint, target: string, et: number): SurfaceTargetResult | Promise<SurfaceTargetResult>;
   /** The same geometry at many epochs, in order (one worker round trip). */
   geometries?(site: SurfacePointEndpoint, target: string, ets: readonly number[]): Promise<readonly SurfaceTargetResult[]>;
+  /**
+   * A reason the site cannot be placed on its body over `window` (its frame
+   * does not turn with the body), or undefined. Coverage gaps are not reasons.
+   */
+  checkSiteFrame?(site: SurfacePointEndpoint, window: { start: number; end: number }): Promise<string | undefined>;
   /** Set by the host per search. */
   signal?: { readonly aborted: boolean };
   onProgress?: (fraction: number) => void;
@@ -150,7 +155,10 @@ export interface SiteAnalysisHost {
 
 /** A host evaluating against a scene's {@link Universe}. */
 export function universeSiteAnalysis(universe: Universe): SiteAnalysisHost {
-  return { geometry: (site, target, et) => surfacePointTargetGeometry(universe, site, target, et) };
+  return {
+    geometry: (site, target, et) => surfacePointTargetGeometry(universe, site, target, et),
+    checkSiteFrame: async (site, window) => siteFrameProblem(universe, site, window),
+  };
 }
 
 /** A scalar function of ET from the site geometry, carrying unavailability through. */

@@ -95,6 +95,12 @@ export interface EventKind<P = Record<string, unknown>> {
    */
   validate?(query: EventQuery<P>): EventSearchFault | undefined;
   /**
+   * Checks that need the host's geometry, run after `validate` and before
+   * `run` (e.g. that a site's frame belongs to its body). Return a fault to
+   * reject the query; a throw is a provider error.
+   */
+  preflight?(query: ResolvedEventQuery<P>, ctx: EventKindContext): Promise<EventSearchFault | undefined>;
+  /**
    * What the search's SPICE calculation reads: the observer→target states,
    * with their corrections, plus any body-fixed frames and radii. Declared so
    * the time ranges a query can actually be computed over can be derived

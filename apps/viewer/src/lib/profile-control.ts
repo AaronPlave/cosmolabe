@@ -4,7 +4,7 @@ import { configuredItem, configuredProfiles, createConfiguredProfile, updateConf
 import { getSceneUniverse, sceneId, etToUtcString, vs } from './viewer-state.svelte';
 import { setTimelineDepth } from './shell.svelte';
 import { PROFILE_QUANTITIES, profileQuantity, quantityAt, sampleProfile } from './profile-sampling';
-import { parseSurfaceSite } from '@cosmolabe/core';
+import { parseSurfaceSite, siteFrameProblem } from '@cosmolabe/core';
 import { siteAnalysisUnsupported } from './site-analysis-support';
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -55,7 +55,8 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   // A streamed catalog samples every profile, site elevation included (#471),
   // in the analysis worker from the mission manifest: no direct reads here.
   const siteStreamed = spec?.site ? siteAnalysisUnsupported([item.profile.site?.point.bodyName, bodies.target]) : null;
-  const site = spec?.site && item.profile.site && !siteStreamed && !vs.kernelBuffer ? { universe, site: item.profile.site } : undefined;
+  const siteFrame = spec?.site && item.profile.site && !siteStreamed && !vs.kernelBuffer && intersects ? siteFrameProblem(universe, item.profile.site, window) : undefined;
+  const site = spec?.site && item.profile.site && !siteStreamed && !siteFrame && !vs.kernelBuffer ? { universe, site: item.profile.site } : undefined;
   const values = supported && intersects && !vs.kernelBuffer ? sampleProfile(spec!, { observer: bodies.observer!, target: bodies.target!, illuminator: bodies.illuminator }, window, 65,
     (body, et) => universe.absolutePositionOf(body, et), item.profile.window, site).values : [];
   const valid = values.filter(v => v !== null).length;
@@ -69,6 +70,7 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   const notes = [...limitations];
   if (!supported) notes.push('Unsupported quantity or missing/distinct scene participants.');
   if (siteStreamed) notes.push(siteStreamed);
+  if (siteFrame) notes.push(siteFrame);
   if (!intersects) notes.push('Profile window does not overlap the visible timeline window; no position coverage was assessed.');
   if (vs.kernelBuffer) notes.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker over the mission kernel manifest.');
   if (spec?.site && item.profile.site && !siteStreamed) notes.push('Site elevation: geometric target-center elevation above the site\'s reference tangent plane (Point Probe convention), not visibility.');
@@ -77,7 +79,7 @@ export function getProfile(id: string, opts?: { scene?: number }): ScriptProfile
   if (values.length > valid) notes.push(`${values.length - valid} of ${values.length} bounded display probes are missing; probes do not certify continuous coverage.`);
   if (!timeline.present) notes.push('No current native timeline row observation; configured state alone does not prove timeline presence.');
   return { scene, definition: def, resolved, timeline,
-    status: !supported || siteStreamed || intersects && !valid && !timeline.traceVisible ? 'unavailable' : !intersects || values.length > valid || timeline.missing > 0 || item.enabled && (!timeline.present || item.visible && !timeline.traceVisible) ? 'partial' : 'available', limitations: notes };
+    status: !supported || siteStreamed || siteFrame || intersects && !valid && !timeline.traceVisible ? 'unavailable' : !intersects || values.length > valid || timeline.missing > 0 || item.enabled && (!timeline.present || item.visible && !timeline.traceVisible) ? 'partial' : 'available', limitations: notes };
 }
 const MAX_DATA_SAMPLES = 32;
 /** Read the existing sampler, independent of row pixel density or visibility. */
@@ -86,7 +88,7 @@ function readProfileData(id: string, request: ScriptProfileSampleRequest, point:
   const { start, end } = request, count = point ? 1 : request.count ?? 32;
   if (Object.keys(request).some(k => !['start', 'end', 'count'].includes(k)) || !Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(end - start) || end < start || !point && end === start || !Number.isInteger(count) || count < (point ? 1 : 2) || count > MAX_DATA_SAMPLES) throw new Error('Finite ET window and integer sample count from 2 to 32 required');
   const scene = getSceneUniverse() ? sceneId() : null;
-  const result: ScriptProfileData = { scene, id, status: 'unavailable', quantity: null, unit: null, bodies: null,
+  const result: ScriptProfileData = { scene, id, status: 'unavailable', unsupported: null, quantity: null, unit: null, bodies: null,
     requestedWindow: { start, end }, window: null, samples: [], missing: 0, gaps: [], minimum: null, maximum: null,
     sampling: { method: point ? 'exact-point' : 'uniform', requestedCount: count, maxCount: MAX_DATA_SAMPLES, stepSeconds: null, coverage: 'not-certified', interpolation: 'none' },
     limitations: [
@@ -120,8 +122,14 @@ function readProfileData(id: string, request: ScriptProfileSampleRequest, point:
   if (siteUnsupported) { result.limitations.push(siteUnsupported); return result; }
   if (spec.site && !site) { result.limitations.push('A site-relative profile needs a surface site.'); return result; }
   if (vs.kernelBuffer) {
-    result.limitations.push('Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker over the mission kernel manifest.');
-    return result;
+    const message = 'Direct profile queries are unavailable for streamed catalogs. The timeline reads samples from a separate SPICE worker over the mission kernel manifest.';
+    result.limitations.push(message);
+    return { ...result, status: 'unsupported', unsupported: { reason: 'streamed-catalog', message } };
+  }
+  const siteProblem = site ? siteFrameProblem(u, site.site, window) : undefined;
+  if (siteProblem) {
+    result.limitations.push(siteProblem);
+    return { ...result, status: 'unsupported', unsupported: { reason: 'site-frame', message: siteProblem } };
   }
   const bodies = { observer: b.observer, target: b.target, illuminator: b.illuminator };
   const pos = (body: string, et: number) => u.absolutePositionOf(body, et);

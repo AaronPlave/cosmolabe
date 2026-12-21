@@ -46,7 +46,14 @@ export interface ScriptProfileSampleRequest { start: number; end: number; count?
 export interface ScriptProfileData {
   scene: number | null;
   id: string;
-  status: ScriptProfileInfo['status'];
+  /** `unsupported`: this read cannot be made here at all; `unsupported` says why. */
+  status: ScriptProfileInfo['status'] | 'unsupported';
+  /**
+   * Why the read is unsupported, or null: `streamed-catalog` (direct reads
+   * are not made in a streamed catalog; the timeline samples in a worker) or
+   * `site-frame` (the profile's site frame does not turn with its body).
+   */
+  unsupported?: { reason: 'streamed-catalog' | 'site-frame'; message: string } | null;
   quantity: string | null;
   unit: string | null;
   bodies: ContinuousProfileConfiguration['bodies'] | null;

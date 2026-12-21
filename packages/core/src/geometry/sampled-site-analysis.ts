@@ -25,7 +25,7 @@ import { SpiceRotation } from '../rotations/SpiceRotation.js';
 import type { SurfacePointEndpoint } from './surface-point.js';
 import type { FrameRegistry } from '../frames/FrameRegistry.js';
 import {
-  resolveSiteOrientation, siteTargetGeometryFromSample, spiceFreeFrames,
+  checkSiteFrameTurnsWithBody, resolveSiteOrientation, siteTargetGeometryFromSample, spiceFreeFrames, type FrameMatrices,
   type OrientationSource, type SurfaceTargetResult, type SurfaceTargetUnavailable,
 } from './surface-target.js';
 import type { SiteAnalysisHost } from './site-geometry.js';
@@ -153,5 +153,39 @@ export function sampledSiteAnalysis(universe: Universe, source: SiteSampleSource
   return {
     geometries,
     geometry: async (site, target, et) => (await geometries(site, target, [et]))[0],
+    checkSiteFrame: async (site, window) => {
+      const body = site.point.bodyName;
+      if (!universe.getBody(body)) return undefined;
+      const r = await checkSiteFrameTurnsWithBody(sampledFrameMatrices(universe, body, source), body, site.point.frame, universe.frames.bodyFixedFrameFor(body), window);
+      return r.ok ? undefined : r.reason;
+    },
+  };
+}
+
+/**
+ * J2000 → frame rotations for `bodyName`'s frames from the samples, or from a
+ * kernel-free model where the frame needs none: the same paths as
+ * {@link sampledSiteGeometry}, never the scene's playback SPICE.
+ */
+export function sampledFrameMatrices(universe: Universe, bodyName: string, source: SiteSampleSource): FrameMatrices {
+  return async (frame, ets) => {
+    const frames = spiceFreeFrames(universe);
+    const path = orientationPath(universe, bodyName, frame, frames);
+    if (path.kind === 'none') return ets.map(() => null);
+    const sampled = path.kind === 'spice' ? await source.rotations(path.spiceFrame, ets) : null;
+    return ets.map((et, i) => {
+      if (path.kind === 'spice') {
+        const covered = !path.coverage || path.coverage.some(({ start, end }) => et >= start && et <= end);
+        const m = sampled ? Array.from(sampled.subarray(9 * i, 9 * i + 9)) : [];
+        if (covered && m.length === 9 && m.every(Number.isFinite)) return m;
+        if (!path.fallback || !covered) return null;
+      }
+      const o = resolveSiteOrientation(universe, bodyName, frame, et, { frames });
+      const toWorld = frames.rotation('J2000', WORLD_FRAME, et);
+      if (!o.ok || o.source.kind === 'spice' || !toWorld) return null;
+      // (J2000 → fixed) = (world → fixed) · (J2000 → world)
+      const c = [o.toFixed([toWorld[0], toWorld[3], toWorld[6]]), o.toFixed([toWorld[1], toWorld[4], toWorld[7]]), o.toFixed([toWorld[2], toWorld[5], toWorld[8]])];
+      return [c[0][0], c[1][0], c[2][0], c[0][1], c[1][1], c[2][1], c[0][2], c[1][2], c[2][2]];
+    });
   };
 }

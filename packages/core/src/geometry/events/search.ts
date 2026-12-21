@@ -128,6 +128,8 @@ export class EventSearch {
         gfoclt: track(this.provider.gfoclt),
         gfposc: track(this.provider.gfposc),
       } : this.provider;
+      const refused = await (kind as unknown as EventKind<P>).preflight?.(resolved, ctx);
+      if (refused) return this.fault(query, refused);
       events = await (kind as unknown as EventKind<P>).run(resolved, { ...ctx, provider });
       if (reported) this.onProgress?.(1);
     } catch (cause) {

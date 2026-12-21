@@ -10,7 +10,7 @@
  * padded as for searches. An epoch the furnished kernels cannot serve comes
  * back NaN, so a genuine coverage gap stays a gap.
  */
-import { sampledSiteGeometry, siteSampleFrame, type SiteSampleSource, type SurfacePointEndpoint, type Universe } from '@cosmolabe/core';
+import { sampledSiteAnalysis, sampledSiteGeometry, siteSampleFrame, type SiteSampleSource, type SurfacePointEndpoint, type Universe } from '@cosmolabe/core';
 import type { GeometrySearch } from '@cosmolabe/three';
 import type { KernelWindow } from './geometry-kernels';
 import type { AttitudeScope, StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
@@ -149,4 +149,23 @@ export function streamedSiteElevation(universe: Universe, site: SurfacePointEndp
       return g.available ? g.elevationDeg : null;
     },
   };
+}
+
+/**
+ * Why `site` cannot be placed on its body over `window` in a streamed catalog
+ * (its frame does not turn with the body), read in the analysis worker from
+ * the manifest like the profile itself; undefined when it can, or when no
+ * epoch could be compared (a coverage gap is not a reason).
+ */
+export async function streamedSiteFrameProblem(
+  universe: Universe, site: SurfacePointEndpoint, plan: StreamedAnalysisPlan,
+  search: (scope: StreamedScope) => GeometrySearch, window: KernelWindow, spiceName: (body: string) => string | null,
+): Promise<string | undefined> {
+  const frame = siteSampleFrame(universe, site);
+  const run = streamedSiteSource(plan, search, window, spiceName, 'unavailable' in frame || !frame.spiceFrame ? false : siteFrameAttitude(plan, frame.spiceFrame));
+  try {
+    return await sampledSiteAnalysis(universe, run.source).checkSiteFrame?.(site, window);
+  } catch {
+    return undefined;
+  }
 }

@@ -130,6 +130,15 @@ function validateCommon(query: { params?: { site?: unknown; toleranceS?: number 
   return undefined;
 }
 
+/** Refuses a site whose frame does not turn with its body, over the searched window. */
+async function preflightSite(query: ResolvedEventQuery<{ site?: SurfacePointEndpoint }>, ctx: EventKindContext): Promise<EventSearchFault | undefined> {
+  const site = query.params?.site;
+  const check = ctx.siteAnalysis?.checkSiteFrame;
+  if (!site || !check) return undefined;
+  const reason = await check.call(ctx.siteAnalysis, site, query.window);
+  return reason ? { code: 'invalid-params', message: reason } : undefined;
+}
+
 function validateTarget(query: ResolvedEventQuery<{ site?: SurfacePointEndpoint }>): EventSearchFault | undefined {
   const site = query.params?.site;
   if (site && query.bodies.target === site.point.bodyName) return { code: 'invalid-params', message: 'The target must be a different body from the site’s own.', role: 'target' };
@@ -162,6 +171,7 @@ export const siteHorizonKind: EventKind<SiteHorizonParams> = {
   defaultAbcorr: 'NONE',
   fixedAbcorr: 'NONE',
   resultNotice: NOT_VISIBILITY,
+  preflight: preflightSite,
   validate: (query) => validateCommon(query) ?? validateTarget(query as ResolvedEventQuery<SiteHorizonParams>)
     ?? (query.params?.condition !== undefined && !['above', 'below'].includes(query.params.condition) ? { code: 'invalid-params', message: 'Choose above or below.' } : undefined)
     ?? (query.params?.reference !== undefined && !['center', 'upper-limb', 'lower-limb'].includes(query.params.reference) ? { code: 'invalid-params', message: 'Choose the center or a limb.' } : undefined),
@@ -270,6 +280,7 @@ export const siteClosestApproachKind: EventKind<SiteClosestApproachParams> = {
   defaultAbcorr: 'NONE',
   fixedAbcorr: 'NONE',
   resultNotice: 'Range does not imply visibility, pointing or access. Sampled at the step and refined to the tolerance; a pass shorter than about two steps can be missed.',
+  preflight: preflightSite,
   validate: (query) => validateCommon(query) ?? validateTarget(query as ResolvedEventQuery<SiteClosestApproachParams>) ?? validateMetric(query)
     ?? (query.params?.maxRangeKm !== undefined && !(query.params.maxRangeKm > 0) ? { code: 'invalid-params', message: 'Max distance must be positive.' } : undefined),
   run: async (query, ctx) => {
@@ -325,6 +336,7 @@ export const siteRangeKind: EventKind<SiteRangeParams> = {
   defaultAbcorr: 'NONE',
   fixedAbcorr: 'NONE',
   resultNotice: 'Range does not imply visibility, pointing or access. Sampled at the step and refined to the tolerance; a window shorter than about two steps can be missed.',
+  preflight: preflightSite,
   validate: (query) => validateCommon(query) ?? validateTarget(query as ResolvedEventQuery<SiteRangeParams>) ?? validateMetric(query)
     ?? (query.params?.relation !== '<' && query.params?.relation !== '>' ? { code: 'invalid-params', message: 'Choose within or beyond.' } : undefined)
     ?? (!(typeof query.params?.distanceKm === 'number' && query.params.distanceKm > 0 && Number.isFinite(query.params.distanceKm)) ? { code: 'invalid-params', message: 'Distance must be a positive number of km.' } : undefined),

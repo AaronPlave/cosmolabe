@@ -1992,6 +1992,15 @@ describe('shared continuous timeline profiles (#359)', () => {
     expect({ time: c.getTime(), camera: c.getCamera(), selected: c.getSelected(), tracked: c.getTracked(), window: c.getTimelineWindow(), definitions: c.listProfiles() }).toEqual(before);
     tools.dispose();
   });
+  it('says machine-readably that direct reads are unsupported in a streamed catalog', () => {
+    const c = profileScene(); c.upsertProfile(def);
+    viewerState.vs.kernelBuffer = {} as never;
+    try {
+      expect(c.sampleProfileData(def.id, { start: 0, end: 10 })).toMatchObject({ status: 'unsupported', unsupported: { reason: 'streamed-catalog' }, samples: [] });
+      expect(c.getProfileValue(def.id, 4)).toMatchObject({ status: 'unsupported', unsupported: { reason: 'streamed-catalog' } });
+    } finally { viewerState.vs.kernelBuffer = null; }
+    expect(c.sampleProfileData(def.id, { start: 0, end: 10 })).toMatchObject({ unsupported: null });
+  });
   it('retains actual position gaps, clips explicit windows and compares only finite samples', () => {
     const c = profileScene();
     c.upsertProfile({ ...def, profile: { ...def.profile, window: { start: 2, end: 8 } } });
