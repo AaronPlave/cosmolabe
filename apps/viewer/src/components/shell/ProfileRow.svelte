@@ -370,6 +370,8 @@
         <span class="plot-note tl-secondary">Choose a From and To body</span>
       {:else if siteUnavailable}
         <span class="plot-note tl-secondary" title={siteUnavailable}>Site elevation is unavailable here</span>
+      {:else if streamedSeries?.unavailable}
+        <span class="plot-note tl-secondary" title={streamedSeries.unavailable}>Part of this view is too large to sample here</span>
       {:else if streamedSeries?.failed}
         <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
       {:else if vs.kernelBuffer && !streamedBodies}

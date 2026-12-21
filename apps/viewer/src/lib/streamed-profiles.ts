@@ -81,8 +81,6 @@ interface Job {
   readonly scope: StreamedScope;
   /** Read J2000 → this frame rotations instead of states. */
   readonly rotationFrame?: string;
-  /** The attitude kernels those rotations need, resolved before the read. */
-  readonly attitude?: StreamedSiteProfile['attitude'];
 }
 
 /**
@@ -111,15 +109,30 @@ export interface StreamedSeries extends ProfileSeries {
   /** Per instant: still being computed. Null values that are not pending are unavailable. */
   pending: boolean[];
   failed: boolean;
+  /** Why part of the view cannot be sampled at all (not a load failure to retry). */
+  unavailable?: string;
   /** Fraction of the view's grid computed. */
   progress: number;
   /** The grid spacing, seconds: what a reader should know about how fine the trace is. */
   step: number;
 }
 
+/**
+ * Why a chunk's working set cannot be furnished within the budget (a single
+ * kernel larger than it), or undefined. Shared by every streamed reader.
+ */
+export function overBudget(plan: StreamedAnalysisPlan, chunk: { start: number; end: number }, attitude: AttitudeScope = false): string | undefined {
+  const bytes = plan.temporalBytes(chunk, attitude);
+  if (bytes <= plan.budgetBytes) return undefined;
+  const mb = (b: number) => `${Math.round(b / 2 ** 20)} MB`;
+  return `The mission kernels for this stretch need ${mb(bytes)} at once, more than the ${mb(plan.budgetBytes)} analysis budget, so it cannot be sampled here.`;
+}
+
 export class StreamedProfileSampler {
   private readonly stores = new Map<string, Store>();
   private queue: Job[] = [];
+  /** Resolved attitude scopes of site frames, by the promise that resolves them. */
+  private readonly attitudes = new WeakMap<object, AttitudeScope | { unsupported: string }>();
   private running = false;
   private active: { job: Job; cancel: AbortController } | null = null;
   /** Each requester's current view; a job for an older view is dropped. */
@@ -248,12 +261,30 @@ export class StreamedProfileSampler {
     const active = this.active;
     if (active?.job.owner === owner &&
         (active.job.ets.at(-1)! < window.start || active.job.ets[0] > window.end)) active.cancel.abort();
-    const chunks = this.plan.chunks(window);
-    const enq = (key: string, target: string, observer: string, ets: number[], rotationFrame?: string) =>
-      this.enqueue(owner, view, key, target, observer, ets, chunks, rotationFrame, rotationFrame ? site?.attitude : undefined);
+    // The site frame's attitude kernels are known before its rotations are
+    // partitioned, so each rotation working set is budgeted as furnished.
+    let attitude: AttitudeScope | null = false;
+    let unavailable: string | undefined;
+    const pendingAttitude = site?.rotationFrame ? site.attitude : undefined;
+    if (pendingAttitude instanceof Promise) {
+      const known = this.attitudes.get(pendingAttitude);
+      if (known === undefined) {
+        attitude = null;
+        void pendingAttitude.then((a) => a, (e) => ({ unsupported: e instanceof Error ? e.message : String(e) })).then((a) => {
+          this.attitudes.set(pendingAttitude, a);
+          this.revision++;
+          this.onChange?.();
+        });
+      } else if (typeof known === 'object' && 'unsupported' in known) { attitude = null; unavailable = known.unsupported; }
+      else attitude = known;
+    } else if (pendingAttitude) attitude = pendingAttitude;
+    const enq = (key: string, target: string, observer: string, ets: number[], rotationFrame?: string, scoped: AttitudeScope = false) => {
+      const over = this.enqueue(owner, view, key, target, observer, ets, this.plan.chunks(window, scoped), scoped, rotationFrame);
+      if (over) unavailable ??= over;
+    };
     const missingRel = grid.filter((t) => !rel.states.has(t) && !rel.hasFailed(t));
     enq(relKey, bodies.target, bodies.observer, missingRel);
-    if (sun) enq(sunKey!, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)), site?.rotationFrame ?? undefined);
+    if (sun && attitude !== null) enq(sunKey!, bodies.illuminator || 'SUN', bodies.target, grid.filter((t) => !sun.states.has(t) && !sun.hasFailed(t)), site?.rotationFrame ?? undefined, attitude);
     if (quantity === 'range' && missingRel.length === 0 && !failed) this.queueRefinement(enq, bodies, rel, grid, step);
     this.pump();
 
@@ -262,6 +293,7 @@ export class StreamedProfileSampler {
       values,
       pending,
       failed,
+      ...(unavailable ? { unavailable } : {}),
       progress: grid.length ? done / grid.length : 1,
       step,
       ...plotBounds(values, quantity === 'range-rate'),
@@ -286,16 +318,32 @@ export class StreamedProfileSampler {
     this.onChange?.();
   }
 
-  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], rotationFrame?: string, attitude?: StreamedSiteProfile['attitude']): void {
-    if (ets.length === 0) return;
+  /**
+   * Queue `ets` by working-set chunk, each with exactly the scope it is
+   * budgeted for. A chunk whose own working set exceeds the budget (one kernel
+   * larger than it) is not furnished: its epochs are marked failed, and the
+   * reason is returned.
+   */
+  private enqueue(owner: string, view: number, key: string, target: string, observer: string, ets: number[], chunks: { start: number; end: number }[], attitude: AttitudeScope = false, rotationFrame?: string): string | undefined {
+    if (ets.length === 0) return undefined;
+    let over: string | undefined;
     for (const [index, chunk] of chunks.entries()) {
       const inChunk = ets.filter((t) => t >= chunk.start &&
         (index === chunks.length - 1 ? t <= chunk.end : t < chunk.end));
-      const scope = this.plan.scope(chunk);
+      if (!inChunk.length) continue;
+      const why = overBudget(this.plan, chunk, attitude);
+      if (why) {
+        const store = this.store(key);
+        for (const t of inChunk) store.failed.add(t);
+        over ??= why;
+        continue;
+      }
+      const scope = this.plan.scope(chunk, attitude);
       for (let i = 0; i < inChunk.length; i += BATCH) {
-        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope, ...(rotationFrame ? { rotationFrame, attitude } : {}) });
+        this.queue.push({ owner, key, target, observer, ets: inChunk.slice(i, i + BATCH), view, scope, ...(rotationFrame ? { rotationFrame } : {}) });
       }
     }
+    return over;
   }
 
   /** Brackets around local extrema of distance among the samples, refined on a sub-grid. */
@@ -341,14 +389,7 @@ export class StreamedProfileSampler {
         let states: Float64Array;
         const width = job.rotationFrame ? 9 : 6;
         try {
-          // A site frame defined through a CK gets that CK, and only it, in the working set.
-          let scope = job.scope;
-          if (job.attitude) {
-            const attitude = await job.attitude;
-            if (typeof attitude === 'object' && 'unsupported' in attitude) throw new Error(attitude.unsupported);
-            if (attitude) scope = this.plan.scope(job.scope.window, attitude);
-          }
-          states = await this.worker.runScoped(scope, cancel.signal, s => job.rotationFrame
+          states = await this.worker.runScoped(job.scope, cancel.signal, s => job.rotationFrame
             ? s.rotations('J2000', job.rotationFrame, job.ets)
             : s.states(job.target, job.observer, job.ets));
         } catch (err) {

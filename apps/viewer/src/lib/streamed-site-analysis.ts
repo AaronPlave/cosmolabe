@@ -16,7 +16,7 @@ import type { KernelWindow } from './geometry-kernels';
 import type { AttitudeScope, StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
 import { frameAttitudeStructures, manifestFramePool } from './frame-dependencies';
 import { gunzip } from './kernel-streaming';
-import type { StreamedSiteProfile } from './streamed-profiles';
+import { overBudget, type StreamedSiteProfile } from './streamed-profiles';
 
 export const STREAMED_SITE_SOURCE_LABEL = 'the mission kernel manifest';
 
@@ -87,7 +87,10 @@ export function streamedSiteSource(
     for (const [c, indices] of [...groups].sort((a, b) => a[0] - b[0])) {
       if (cancelled) throw new Error('Geometry search cancelled');
       const chunk = list[c];
-      const s = search(plan.scope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }, scoped));
+      // Exactly the scope the chunk was budgeted for (the plan pads it itself).
+      const over = overBudget(plan, chunk, scoped);
+      if (over) throw new Error(over);
+      const s = search(plan.scope(chunk, scoped));
       active = s;
       try {
         const values = await read(s, indices.map(i => ets[i]));
