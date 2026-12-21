@@ -10,7 +10,18 @@ export type { AlternatePool } from './streamed-analysis';
 export interface SceneAcquisitionGeometry {
   readonly sourceRevision?: string;
   readonly indexedWindow?: { start: number; end: number };
-  indexedAt?(et: number): boolean;
+  /** Whether manifest coverage includes `et`; with `frames`, the pointing those frames' CK structures need. */
+  indexedAt?(et: number, frames?: readonly string[]): boolean;
+  /**
+   * Indexed (manifest) coverage gaps over [start, end]: `body`'s position and
+   * the CK structures `frames` depend on. `exact` is false where only merged
+   * file coverage was recorded, which can hide a structure's own gaps.
+   */
+  coverageGaps?(start: number, end: number, of: { body: number; frames: readonly string[] }): {
+    position: readonly { start: number; end: number }[];
+    pointing: readonly { start: number; end: number }[];
+    exact: boolean;
+  };
   liveReady?(et: number, frames?: readonly string[]): boolean;
   /** With `pool`, solves in a separate worker scope furnished from that source instead of the scene's own data. */
   queryGeometry(query: AcquisitionGeometryQuery, signal: AbortSignal, pool?: AlternatePool): Promise<AcquisitionGeometryResult>;

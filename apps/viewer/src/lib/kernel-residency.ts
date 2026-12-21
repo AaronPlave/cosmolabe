@@ -83,8 +83,13 @@ export interface ManifestKernel {
   readonly sha256?: string;
   /** Merged ET coverage over every body/structure in the file. */
   readonly coverage?: readonly (readonly [number, number])[];
-  /** CK structures the file carries, with their segments' reference frame codes when recorded. */
-  readonly ck?: readonly { readonly id: number; readonly refs?: readonly number[] }[];
+  /**
+   * CK structures the file carries, with their segments' reference frame codes
+   * and their own interpolation-interval coverage when recorded.
+   */
+  readonly ck?: readonly { readonly id: number; readonly refs?: readonly number[]; readonly windows?: readonly (readonly [number, number])[] }[];
+  /** SPK (body, center, frame) chains the file carries, with each chain's coverage when recorded. */
+  readonly spk?: readonly { readonly body: number; readonly center?: number; readonly windows?: readonly (readonly [number, number])[] }[];
 }
 
 export interface KernelManifest {

@@ -3,7 +3,7 @@ import { ode, ODE_API, type ArchiveObservation, type FetchLike } from '@cosmolab
 import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import { ARCHIVE_PAGE_SIZE, archiveEpoch, https, normalizeArchiveRecord } from '../observation-archives';
-import type { NativeAttitude } from '../native-attitude';
+import { NO_NATIVE_ROUTE_MESSAGE, type NativeAttitude } from '../native-attitude';
 import { acquisitionGeometry, acquisitionPose, querySceneAcquisitionGeometry, type AcquisitionGeometryRequest } from '../observation-geometry';
 
 const angleSlugs = { incidence: 'inangle', emission: 'emangle', phase: 'phangle' } as const;
@@ -51,8 +51,9 @@ const NAC = {
   R: { sensor: 'LROC NAC Right', instrumentFrame: 'LRO_LROCNACR' },
 } as const;
 const FRAME = 'MOON_ME_DE421';
+const LRO_ID = -85;
 const NOT_PROJECTED = 'NAC strip projection is not implemented.';
-/** Epochs across the exposure at which spacecraft and camera pose are resolved. */
+/** Epochs across the exposure at which spacecraft and camera pose are sampled (not a continuity check). */
 const INTERVAL_SAMPLES = 5;
 
 type Pose = { positionKm: readonly number[]; cameraToTarget: readonly number[] };
@@ -73,84 +74,143 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
   const frameMatches = moon.bodyFixedFrame === FRAME;
   const universe = renderer.getContext().universe;
 
-  /** The exposure interval and a request for the NAC that took it; undefined outside this scene. */
+  /**
+   * The exposure interval and a request for the NAC that took it; undefined
+   * outside this scene. An exposure whose stop time the archive leaves out is
+   * known only at its start (`durationKnown` false): never a verified full exposure.
+   */
   function locate(record: ArchiveObservation) {
     const side = /([LR])[CE]$/i.exec(record.id)?.[1]?.toUpperCase() as keyof typeof NAC | undefined;
     const camera = side && NAC[side];
     if (!camera || !frameMatches || !universe.getBody('LRO') || !renderer.getSensorNames().includes(camera.sensor)) return;
     const toEt = (time: string) => archiveTimeToEt(time, record.timeSystem, token => archiveEpoch(renderer, token, record.timeSystem));
     const start = toEt(record.startTime);
-    const stop = record.stopTime ? toEt(record.stopTime) : start;
+    const recordedStop = record.stopTime ? toEt(record.stopTime) : undefined;
+    const durationKnown = recordedStop !== undefined && recordedStop > start;
+    const stop = durationKnown ? recordedStop : start;
     const request = (et: number): AcquisitionGeometryRequest => ({
       acquisition: { source: 'spice', observer: 'LRO', instrumentFrame: camera.instrumentFrame, cameraToInstrument: [0, 0, 0, 1], abcorr: 'LT+S' },
       target: moon.body.name, frame: FRAME, et, attitudeStructureId: -85000, sensor: camera.sensor,
       surfaceMethod: resolveSurfaceMethod({}, moon.body.geometryData),
     });
-    const epochs = stop > start ? Array.from({ length: INTERVAL_SAMPLES }, (_, i) => start + (stop - start) * i / (INTERVAL_SAMPLES - 1)) : [start];
-    return { camera, start, stop, epochs, request, mid: request((start + stop) / 2) };
+    const epochs = durationKnown ? Array.from({ length: INTERVAL_SAMPLES }, (_, i) => start + (stop - start) * i / (INTERVAL_SAMPLES - 1)) : [start];
+    const frames = [camera.instrumentFrame, FRAME];
+    return { camera, start, stop, durationKnown, epochs, frames, request, mid: request((start + stop) / 2) };
   }
 
-  function inScene(et: number) {
+  function inScene(et: number, frames?: readonly string[]) {
     const stream = acquisitionGeometry(renderer);
     return et >= renderer.timeController.minEt && et <= renderer.timeController.maxEt &&
-      (stream ? stream.indexedAt?.(et) ?? true : universe.getBody('LRO')?.existsAt(et) === true);
+      (stream ? stream.indexedAt?.(et, frames) ?? true : universe.getBody('LRO')?.existsAt(et) === true);
   }
 
   function resident(request: AcquisitionGeometryRequest) {
     const pool = universe.spiceInstance;
     const frames = [request.acquisition.instrumentFrame, request.frame];
-    return !!pool && inScene(request.et) && (acquisitionGeometry(renderer)?.liveReady?.(request.et, frames) ?? true)
+    return !!pool && inScene(request.et, frames) && (acquisitionGeometry(renderer)?.liveReady?.(request.et, frames) ?? true)
       && acquisitionPose(pool, request).status === 'resolved';
   }
 
   const availability = (record: ArchiveObservation): ObservationArchiveAvailability => {
     const found = locate(record);
-    const replayable = !!found && inScene(found.start) && inScene(found.stop);
+    // Live replay needs the mid-exposure pose only; coverage across the exposure is reported, not required.
+    const replayable = !!found && inScene(found.mid.et, found.frames);
     return {
       surface: frameMatches && record.footprint?.length ? 'footprint' : 'none',
       replay: !replayable ? 'none' : acquisitionGeometry(renderer) ? 'unverified' : resident(found.mid) ? 'resident' : 'none',
       projectionReason: NOT_PROJECTED,
-      replayReason: replayable ? undefined : 'The scene has no LRO position and attitude over this exposure.',
+      replayReason: replayable ? undefined : 'The scene has no LRO position and camera attitude at this exposure.',
       ...(!frameMatches ? { message: 'LROC footprints require the Moon mean-Earth frame.' } : {}),
     };
   };
 
+  type Found = NonNullable<ReturnType<typeof locate>>;
+  const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+  const seconds = (s: number) => `${s.toFixed(2)} s`;
+
+  /** The published (scene) pose at `et`; throws when it does not resolve to reconstructed pointing. */
+  async function publishedPose(found: Found, et: number, signal: AbortSignal, pool?: Parameters<typeof querySceneAcquisitionGeometry>[3]) {
+    const result = await querySceneAcquisitionGeometry(renderer, { request: found.request(et) }, signal, pool);
+    if (result.pose.status !== 'resolved') throw new Error(result.pose.reason === 'missing-attitude'
+      ? 'LRO camera pointing is missing at this time.' : result.pose.message);
+    if (result.attitude?.quality === 'predicted') throw new Error('Only predicted LRO pointing covers this time.');
+    return { pose: result.pose.pose as Pose, attitude: result.attitude?.name };
+  }
+
   /**
-   * Spacecraft and camera pose across the exposure, from the scene's attitude
-   * and, where the scene publishes thinned attitude and can reach the archive,
-   * from the archive's native attitude: a one-line summary of both.
+   * What an inspection establishes, kept apart because they answer different
+   * questions (#486 review):
+   *
+   * 1. the mid-exposure pose from the published geometry, which is all live
+   *    replay needs -- its failure alone makes replay unavailable;
+   * 2. poses at sampled epochs across a known exposure (samples, not a
+   *    continuity guarantee: a short gap can fall between them);
+   * 3. indexed continuous coverage of LRO's position and the camera's actual
+   *    frame chain over the whole interval (what strip projection, #469, needs);
+   * 4. an optional comparison with the archive's native attitude, at the
+   *    sampled epochs. Its unavailability or failure is provenance only.
+   *
+   * Throws only when (1) fails.
    */
-  async function intervalGeometry(found: NonNullable<ReturnType<typeof locate>>, signal: AbortSignal) {
-    const solve = async (pool?: Parameters<typeof querySceneAcquisitionGeometry>[3]) => {
-      const poses: Pose[] = [];
-      let attitude: string | undefined;
+  async function exposureGeometry(found: Found, signal: AbortSignal): Promise<string[]> {
+    const mid = await publishedPose(found, found.mid.et, signal);
+    const lines = [`Replay pose at mid-exposure${mid.attitude ? ` from ${mid.attitude}` : ''}.`];
+    const sampled: { et: number; pose: Pose }[] = [];
+    if (found.durationKnown) {
+      let failure: string | undefined;
       for (const et of found.epochs) {
-        const result = await querySceneAcquisitionGeometry(renderer, { request: found.request(et) }, signal, pool);
-        if (result.pose.status !== 'resolved') throw new Error(result.pose.reason === 'missing-attitude'
-          ? 'LRO camera pointing is missing during this exposure.' : result.pose.message);
-        if (result.attitude?.quality === 'predicted') throw new Error('Only predicted LRO pointing covers this exposure.');
-        attitude ??= result.attitude?.name;
-        poses.push(result.pose.pose);
+        try {
+          sampled.push({ et, pose: (await publishedPose(found, et, signal)).pose });
+        } catch (error) {
+          signal.throwIfAborted();
+          failure ??= message(error);
+        }
       }
-      return { poses, attitude };
-    };
-    const scene = await solve();
-    const span = `${found.epochs.length} epochs over ${(found.stop - found.start).toFixed(2)} s`;
-    const lines = [`Exposure pose resolved at ${span}${scene.attitude ? ` from ${scene.attitude}` : ''}.`];
+      const span = seconds(found.stop - found.start);
+      lines.push(sampled.length === found.epochs.length
+        ? `Pose resolved at ${found.epochs.length} sampled epochs over ${span}.`
+        : `Pose resolved at ${sampled.length} of ${found.epochs.length} sampled epochs over ${span}: ${failure}`);
+      const gaps = acquisitionGeometry(renderer)?.coverageGaps?.(found.start, found.stop, { body: LRO_ID, frames: found.frames });
+      if (gaps) {
+        const describe = (kind: string, list: readonly { start: number; end: number }[]) => list.length
+          ? `${kind} has ${list.length} gap${list.length > 1 ? 's' : ''} (${list.map(g => `${seconds(g.end - g.start)} at +${seconds(g.start - found.start)}`).join(', ')})`
+          : undefined;
+        const holes = [describe('position', gaps.position), describe(`${found.camera.instrumentFrame} pointing`, gaps.pointing)].filter(Boolean);
+        const basis = gaps.exact ? 'Indexed coverage' : 'Indexed file-level coverage';
+        lines.push(holes.length ? `${basis} over the exposure: ${holes.join('; ')}.`
+          : `${basis}: position and ${found.camera.instrumentFrame} pointing are continuous over the exposure.`);
+      }
+    } else {
+      lines.push('The archive records no exposure end time, so geometry is checked at the start time only, not across the exposure.');
+    }
+
     let native: NativeAttitude | undefined;
     try {
-      native = await acquisitionGeometry(renderer)?.nativeAttitude?.(found.start, found.stop, [found.request(found.start).acquisition.instrumentFrame, FRAME], signal);
+      native = await acquisitionGeometry(renderer)?.nativeAttitude?.(found.start, found.stop, found.frames, signal);
     } catch (error) {
       signal.throwIfAborted();
-      lines.push(`Native archive attitude unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      lines.push(message(error) === NO_NATIVE_ROUTE_MESSAGE
+        ? 'Pointing is the published display attitude; this deployment has no archive mirror for a native-precision comparison.'
+        : `Native archive comparison unavailable: ${message(error)}`);
     }
+    const compared = sampled.length ? sampled : [{ et: found.mid.et, pose: mid.pose }];
     if (native) {
-      const exact = await solve(native.pool);
-      const angle = Math.max(...exact.poses.map((p, i) => rotationArcsec(p.cameraToTarget, scene.poses[i]!.cameraToTarget)));
-      const offset = Math.max(...exact.poses.map((p, i) => distanceM(p.positionKm, scene.poses[i]!.positionKm)));
-      const source = native.sources.map(s => `${s.name} (${s.segments} segment${s.segments > 1 ? 's' : ''}, ${(s.bytes / 1e6).toFixed(1)} MB, sha256 ${s.sha256.slice(0, 12)})`).join(', ');
-      const bound = native.sources[0]?.toleranceArcsec;
-      lines.push(`Native archive attitude: ${source}. Published pointing differs by at most ${angle.toFixed(2)}″${bound ? ` (published bound ${bound}″)` : ''}; position by ${offset.toFixed(3)} m.`);
+      try {
+        let angle = 0;
+        let offset = 0;
+        for (const { et, pose } of compared) {
+          const exact = (await publishedPose(found, et, signal, native.pool)).pose;
+          angle = Math.max(angle, rotationArcsec(exact.cameraToTarget, pose.cameraToTarget));
+          offset = Math.max(offset, distanceM(exact.positionKm, pose.positionKm));
+        }
+        const source = native.sources.map(s => `${s.name} (${s.segments} segment${s.segments > 1 ? 's' : ''}, ${(s.bytes / 1e6).toFixed(1)} MB, sha256 ${s.sha256.slice(0, 12)})`).join(', ');
+        const bound = native.sources[0]?.toleranceArcsec;
+        lines.push(`Native archive attitude: ${source}. Largest sampled difference over ${compared.length} epoch${compared.length > 1 ? 's' : ''}: ` +
+          `pointing ${angle.toFixed(2)}″${bound ? ` (published tolerance ${bound}″)` : ''}, position ${offset.toFixed(3)} m.`);
+      } catch (error) {
+        signal.throwIfAborted();
+        lines.push(`Native archive comparison failed: ${message(error)}`);
+      }
     }
     return lines;
   }
@@ -166,7 +226,7 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
       const found = locate(record);
       if (!found || result.availability!.replay === 'none') return result;
       try {
-        const notes = `${NOT_PROJECTED} ${(await intervalGeometry(found, signal)).join(' ')}`;
+        const notes = `${NOT_PROJECTED} ${(await exposureGeometry(found, signal)).join(' ')}`;
         verified.set(result, { request: found.mid, notes });
         result.availability = { ...result.availability!, projectionReason: notes,
           replay: resident(found.mid) ? 'resident' : acquisitionGeometry(renderer) ? 'on-demand' : 'none' };
@@ -189,7 +249,7 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
     },
     async replay(_record, details, signal) {
       const request = verified.get(details)?.request;
-      if (!request || !inScene(request.et)) throw new Error('Live replay is unavailable at this acquisition time.');
+      if (!request || !inScene(request.et, [request.acquisition.instrumentFrame, request.frame])) throw new Error('Live replay is unavailable at this acquisition time.');
       await acquisitionGeometry(renderer)?.prepareReplay(request, signal);
       signal.throwIfAborted();
       if (!resident(request)) throw new Error('The live scene cannot supply LRO position and camera attitude at this time.');

@@ -16,7 +16,7 @@ The scene displays positions as soon as their kernels are ready.
 | --- | --- |
 | `lrorg` | Native reconstructed LRO ephemeris |
 | `lrosc` | Reconstructed bus attitude, lossy derivative with a 10″ angular tolerance |
-| `lrolc` | Native camera pointing data for LROC |
+| `lrolc` | Native LROC camera orientation relative to the bus. The camera's inertial pointing also depends on the `lrosc` derivative. |
 | `lrodv` | Diviner pointing with identical adjacent type-2 records merged losslessly |
 | `lrosa`, `lrohg` | Reconstructed array and antenna articulation, lossy derivatives with 60″ angular tolerances |
 | Supporting kernels | Archive LSK, FK, IK, PCK, DE421 and the superseding 2026 SCLK |
@@ -31,22 +31,45 @@ into smaller gzip objects. Segments retain their source order and coverage.
 ## Inspect and replay a NAC acquisition
 
 Open **Observations → Discover**, enter `nac.m110636472lc`, and select the
-result. **Product details** shows the start and end of the exposure. Inspection
-samples the pose across the exposure and, when a native archive route is
-configured, reports the original bus CK used and the difference from
-published pointing. **Replay** seeks to the acquisition and opens the live
-instrument view using the scene's published kernels. NAC strip projection is
-tracked in [#469](https://github.com/AaronPlave/cosmolabe/issues/469).
+result. **Product details** shows the start and end of the exposure.
+**Replay** needs only the mid-exposure pose from the scene's published
+kernels. It seeks to the acquisition and opens the live instrument view. NAC
+strip projection is tracked in
+[#469](https://github.com/AaronPlave/cosmolabe/issues/469).
+
+Inspection reports what it established separately, in the acquisition details:
+
+- the replay pose at mid-exposure and the CK it came from;
+- poses at five sampled epochs across the exposure. A short gap can fall
+  between samples, so sampling does not show continuity;
+- indexed coverage of LRO's position and of the camera's own frame chain over
+  the whole exposure, from each structure's recorded interpolation intervals,
+  with any gaps and their offsets;
+- when a native archive route is configured, the original bus CK segments
+  used and the largest difference from published pointing at the sampled
+  epochs. This is a sampled difference, not a bound across the exposure.
+
+When the archive records no exposure end time, inspection checks the start
+time only and says so. A native comparison that is unavailable or fails is
+reported in the details and does not disable replay.
 
 Native inspection reads the record and overlapping segments over HTTP Range
-and verifies the segment bytes against the manifest's index. It solves in a
-separate acquisition worker scope and leaves the playback time and pool
-intact. Vite supplies the local NAIF route. A hosted deployment can set
-`nativeArchiveMirror` on the streamed dataset to an HTTPS mirror for the
-catalog's archive prefix. The route needs CORS and Range access with
-`Content-Range` exposed. Without it, inspection reports that native attitude
-is unavailable and still offers replay when the published attitude covers the
-exposure.
+and verifies the segment bytes against the manifest's index. The whole working
+set is checked against the historical geometry memory limit before any segment
+is downloaded. Results are held in memory, in a per-scene cache bounded by
+count and size, and dropped with the catalog. A download is cancelled once no
+inspection is waiting for it. It solves in a separate acquisition worker scope
+and leaves the playback time and pool intact.
+
+Vite supplies the local NAIF route. The default hosted catalog has no native
+archive mirror, so it cannot recover the native precision of the bus attitude
+for an exposure. Its details state that pointing is the published display
+attitude. The 10″ display tolerance corresponds to about 2.4 m at the surface
+from 50 km altitude for nadir pointing, around 5 NAC pixels at 0.5 m. This is
+negligible for navigation but matters for accurate strip projection (#469). A
+hosted deployment can set `nativeArchiveMirror` on the streamed dataset to an
+HTTPS mirror for the catalog's archive prefix. The route needs CORS and Range
+access with `Content-Range` exposed.
 
 ## Build and rollback
 

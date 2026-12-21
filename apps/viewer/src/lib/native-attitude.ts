@@ -151,6 +151,9 @@ export interface NativeAttitudeRequest {
   readonly maxBytes?: number;
 }
 
+/** A scene with thinned attitude but no route to the archive originals. */
+export const NO_NATIVE_ROUTE_MESSAGE = 'This scene has no Range-capable archive mirror configured.';
+
 /** Thrown before download when a native working set would exceed `maxBytes`. */
 export const NATIVE_BUDGET_MESSAGE = 'The native acquisition kernel set exceeds the historical geometry memory limit.';
 

@@ -3,7 +3,9 @@ import { acquisitionAttitudeSource, acquisitionPose, type AcquisitionGeometryQue
 import type { KernelStreaming } from './kernel-streaming';
 import type { SceneAcquisitionGeometry } from './observation-geometry';
 import { mergeIntervals, type StreamedAnalysisPlan } from './streamed-analysis';
-import { hasNativeSource, nativeAttitude, NativeAttitudeCache, type PublishedKernel } from './native-attitude';
+import { hasNativeSource, nativeAttitude, NativeAttitudeCache, NO_NATIVE_ROUTE_MESSAGE, type PublishedKernel } from './native-attitude';
+import type { ManifestKernel } from './kernel-residency';
+import type { EtInterval } from '@cosmolabe/core';
 
 export function streamedAcquisitionGeometry(
   renderer: UniverseRenderer, stream: KernelStreaming, plan: StreamedAnalysisPlan, worker: GeometrySearchWorker,
@@ -12,8 +14,33 @@ export function streamedAcquisitionGeometry(
   const ck = stream.manifest.kernels.filter(k => k.kind === 'CK');
   const pointing = mergeIntervals(ck.flatMap(k => (k.coverage ?? []).map(([start, end]) => ({ start, end }))));
   const positionSpan = plan.span;
-  const indexedAt = (et: number) => (!pointing.length || pointing.some(w => et >= w.start && et <= w.end)) &&
-    (!positionSpan || et >= positionSpan.start && et <= positionSpan.end);
+  const inPositionSpan = (et: number) => !positionSpan || et >= positionSpan.start && et <= positionSpan.end;
+  /**
+   * Indexed (manifest) pointing coverage of the CK structures `frames` depend on:
+   * each structure's own interpolation intervals where the manifest records
+   * them, else its files' merged coverage (`exact: false`). Null structures
+   * (an unresolvable frame) fall back to every CK, also inexact.
+   */
+  const pointingGaps = (start: number, end: number, frames: readonly string[]) => {
+    const structures = stream.structuresFor(frames);
+    if (!structures) return { gaps: gapsIn(pointing, start, end), exact: false };
+    let exact = true;
+    const gaps: EtInterval[] = [];
+    for (const id of structures) {
+      const windows: EtInterval[] = [];
+      for (const k of ck as readonly ManifestKernel[]) {
+        const entry = k.ck?.find(c => c.id === id);
+        if (k.ck?.length && !entry) continue;
+        if (!entry?.windows) exact = false;
+        if (k.residency !== 'temporal' && !k.coverage && !entry?.windows) windows.push({ start: -Infinity, end: Infinity });
+        for (const [a, b] of entry?.windows ?? k.coverage ?? []) windows.push({ start: a, end: b });
+      }
+      gaps.push(...gapsIn(mergeIntervals(windows), start, end));
+    }
+    return { gaps: mergeIntervals(gaps), exact };
+  };
+  const indexedAt = (et: number, frames?: readonly string[]) => inPositionSpan(et) &&
+    (frames ? pointingGaps(et, et, frames).gaps.length === 0 : !pointing.length || pointing.some(w => et >= w.start && et <= w.end));
   const qualities = Object.fromEntries(ck.map((k) => {
     // A manifest may say what each CK is; otherwise NAIF's Cassini CK naming
     // convention marks reconstruction with r and predict with p.
@@ -38,7 +65,7 @@ export function streamedAcquisitionGeometry(
         .filter(k => hasNativeSource(k) && (k.coverage ?? []).some(([s, e]) => e >= start && s <= end))
         .flatMap(k => k.ck?.map(c => c.id) ?? []).filter(id => consumer.has(id)));
       if (!thinned.size) return;
-      if (!route) throw new Error('This scene has no Range-capable archive mirror configured.');
+      if (!route) throw new Error(NO_NATIVE_ROUTE_MESSAGE);
       const key = `${start}|${end}|${[...consumer].sort().join(',')}`;
       return natives.get(key, shared => nativeAttitude({ manifest: stream.manifest, manifestUrl: stream.config.manifestUrl, start, end,
         structures: thinned, consumer, route, base: stream.config.manifestUrl, signal: shared, maxBytes: plan.budgetBytes }), signal);
@@ -53,6 +80,17 @@ export function streamedAcquisitionGeometry(
       } : undefined;
     },
     indexedAt,
+    coverageGaps(start, end, { body, frames }) {
+      // Position: the body's own SPK chains where recorded, else temporal SPK file coverage.
+      const spk = (stream.manifest.kernels as readonly ManifestKernel[]).filter(k => k.kind === 'SPK');
+      const chains = spk.flatMap(k => (k.spk ?? []).filter(c => c.body === body && c.windows).map(c => c.windows!));
+      const exactPosition = chains.length > 0;
+      const positionWindows = exactPosition ? chains.flat()
+        : spk.filter(k => k.residency === 'temporal').flatMap(k => k.coverage ?? []);
+      const position = gapsIn(mergeIntervals(positionWindows.map(([a, b]) => ({ start: a, end: b }))), start, end);
+      const pointed = pointingGaps(start, end, frames);
+      return { position, pointing: pointed.gaps, exact: exactPosition && pointed.exact };
+    },
     liveReady: (et, frames) => !stream.signal.aborted && (frames
       ? stream.isReady(et) && stream.attitudeReadiness(et, frames) === 'ready'
       : stream.residency.readiness(et).status === 'ready'),
@@ -92,4 +130,20 @@ export function streamedAcquisitionGeometry(
       }, [request.acquisition.instrumentFrame, request.frame]);
     },
   };
+}
+
+/** Parts of [start, end] (an instant when equal) that `covered` (merged, sorted) leaves out. */
+export function gapsIn(covered: readonly EtInterval[], start: number, end: number): EtInterval[] {
+  if (start === end) return covered.some(w => start >= w.start && start <= w.end) ? [] : [{ start, end }];
+  const gaps: EtInterval[] = [];
+  let at = start;
+  for (const w of covered) {
+    if (w.end < at) continue;
+    if (w.start > end) break;
+    if (w.start > at) gaps.push({ start: at, end: w.start });
+    at = Math.max(at, w.end);
+    if (at >= end) break;
+  }
+  if (at < end) gaps.push({ start: at, end });
+  return gaps;
 }

@@ -366,7 +366,7 @@ try {
   await page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /m110636472lc/i }).click(timeout);
   await details.getByText(/Native archive attitude:.*segment.*sha256/).waitFor(timeout);
   const notes = await details.innerText();
-  assert.match(notes, /5 epochs over 22\.19 s/);
+  assert.match(notes, /Pose resolved at 5 sampled epochs over 22\.19 s/);
   await details.getByRole('button', { name: 'Product details' }).click();
   const productDetails = page.getByRole('dialog', { name: 'Product details' });
   const interval = await productDetails.innerText();
