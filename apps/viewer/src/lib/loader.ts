@@ -924,6 +924,7 @@ function initScene(
     trajectoryOptions: { trailDuration: 86400 * 30 },
     minBodyPixels: 0,
     antialias: !TEST_MODE,
+    clipSensorsToSurfaces: false, // probe (#288)
     cacheWorker: cacheWorker ?? undefined,
     // A streamed scene rebuilds trails whenever kernels change: bake only
     // around the clock so a rebuild stays short (#440).
