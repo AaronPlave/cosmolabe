@@ -17,6 +17,8 @@ const UI: Readonly<Record<string, string>> = {
 };
 /** Existing port methods which have no catalog operation. A new method must be classified here or registered. */
 export const CONTROL_CONTRACT_GAPS = {
+  getTimelineLayout: 'Trusted host read of the timeline track layout (#344); the same layout shared views carry in their validated timeline envelope.',
+  setTimelineLayout: 'Trusted host write of the personal timeline track layout (#344): presentation only, never analysis or the 3D scene.',
   listObservations: 'Trusted host read used by Observations and timeline navigation. The agent surface currently exposes observation image and projection inventories.',
   selectObservation: 'Trusted scene-scoped selection and explicit navigation shared with the browser and timeline.',
   replayObservation: 'Trusted scene-scoped acquisition replay with live geometry preparation.',

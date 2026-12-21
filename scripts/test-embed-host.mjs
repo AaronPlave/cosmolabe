@@ -214,7 +214,9 @@ try {
     if (collapsed) await btn('Expand timeline').click();
     let r;
     try {
-      await btn('Add profile').click();
+      await btn('Timeline tracks: add and manage').click();
+      await page.waitForTimeout(200);
+      await viewer.getByRole('button', { name: /^New profile…/ }).click();
       await page.waitForTimeout(300);
       await page.locator('label.cfg-field', { has: page.locator('span', { hasText: /^To$/ }) }).locator('select').selectOption({ label: 'SC-1' });
       await page.getByRole('button', { name: 'Add', exact: true }).click();

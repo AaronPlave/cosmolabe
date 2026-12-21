@@ -16,11 +16,15 @@
   import { timeline, eventKey, setTimelineHover, focusTrack, chooseTimelineRecord } from '../../lib/timeline.svelte';
   import { vs, setScrubberWindow, etToUtcString, detachTimelineFollow, setPlaying, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import { CircleAlert } from 'lucide-svelte';
+  import TrackMenu from './TrackMenu.svelte';
+  import type { TrackDescriptor } from '../../lib/timeline-tracks';
 
-  let { items, label, grouped = false, wide, axis, trackId, height = null, showEntity = true }: {
+  let { items, label, grouped = false, wide, axis, trackId, height = null, showEntity = true, track }: {
     items: MissionActivity[]; label: string; grouped?: boolean; wide: boolean;
     /** Name the vehicle beside the heading; false under a header that already names it. */
     showEntity?: boolean;
+    /** The track, for its actions menu. */
+    track?: TrackDescriptor;
     axis: { left: number; width: number; railEnd: number };
     /** The track's id in the timeline's track model. */
     trackId: string;
@@ -31,6 +35,7 @@
   // A host-named group is its own heading; kinds get their plural.
   const heading = $derived(grouped ? label : kinds[label] ?? label);
   const color = $derived(laneColor(items, label));
+  let menu = $state<ReturnType<typeof TrackMenu>>();
   const vehicleLabel = $derived(items[0]?.vehicle);
   const selected = $derived(items.find(a => isSelectedEvent(activityEvent(a))));
   const focused = $derived(timeline.focusedTrack === trackId);
@@ -84,10 +89,11 @@
     onpointerdowncapture={event => { if (event.pointerType === 'touch') clearPreview(); }}
     data-tl-row={`lane:activity:${items[0].vehicle}:${label}`}>
     <div class="activity-label" data-tl-no-axis>
-      <button class="tl-label-main" onclick={() => focusTrack(trackId)} aria-pressed={focused}
+      <button class="tl-label-main" onclick={() => focusTrack(trackId)} aria-pressed={focused} oncontextmenu={e => menu?.contextMenu(e)}
         title={`${vehicleLabel} · ${heading}${selected ? ` · ${selected.name}` : ''} — navigate this track`}>
         <span class="tl-primary">{heading}</span>{#if showEntity && vehicleLabel}<span class="tl-secondary">{vehicleLabel}</span>{/if}
       </button>
+      {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={11} /></span>{/if}
     </div>
     <div class="activity-axis" bind:clientWidth={axisWidth} style={`height: ${height ?? fitHeight}px`} class:scrolls={height != null && height < fitHeight} data-tl-plot role="group" aria-label={`${vehicleLabel} ${heading} intervals`}>
         {#each marks as mark (mark.item.id)}
@@ -124,6 +130,7 @@
   .cluster-choice button:hover:not(:disabled), .cluster-choice button:focus-visible { background:var(--color-control-hover); }
   .cluster-choice button:disabled { opacity:.45; }
   .cluster-choice small { color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
+  .activity-lane:hover .tl-label-controls { opacity:1; }
   .activity-label { display:flex; align-items:center; min-width:0; padding:2px 10px 2px calc(var(--tl-label-inset, 9px) - 4px); }
   .activity-lane:not(.focused):not(:hover) .tl-primary { color:var(--color-text-secondary); }
   .activity-axis.scrolls { overflow-y:auto; }

@@ -91,14 +91,40 @@ height and which track has focus; the components only draw what it returns.
   Week, Month, Year, Mission, or the span after a manual zoom); its title
   and menu give the actual extent. Its menu holds the named spans, the fit
   options and the mission overview toggle.
-- **Tracks.** The **Tracks** menu (`TimelineTrackManager`) groups tracks by
-  body (default), by type or not at all, hides and restores them, reorders
-  them (Alt+↑ / Alt+↓), sets S, M or L heights and resets the layout. A
-  track's lower edge can be dragged to resize it; double-click resets it.
-  Group headings are left out when there is nothing to group. Hiding a track
-  only hides its row: analysis and the 3D view keep its data.
-- **Layouts are personal.** The layout is kept per catalog in this browser
-  (`localStorage`), not in the catalog or in share links.
+- **Tracks.** The **Tracks** menu (`TimelineTrackManager`) is the one add
+  and manage flow. Its search adds a track: a catalog or plugin track that
+  was removed, an event search or profile that is off the timeline, a new
+  profile, or a new event search (which opens the Event Finder). Below it,
+  tracks are grouped by body (default), by type or not at all; dragged,
+  Alt+↑ / Alt+↓ or the row menu reorder them; S, M and L are height
+  shortcuts beside the drag resize on each row's lower edge (double-click
+  resets it); the track region's own height is dragged at its top edge. The
+  footer undoes the last change and resets to the catalog's defaults.
+  Group headings are left out when there is nothing to group.
+- **Hide, remove, delete.** Every row has one quiet ⋯ menu (also on
+  right-click or the context-menu key), with the same actions as the
+  manager (`timeline-track-actions`). **Hide** keeps the row listed under
+  Hidden. **Remove from timeline** takes it off the list too; it comes back
+  through Add, or for an event search the Event Finder's Timeline checkbox.
+  **Delete** an event search or profile removes the analysis itself, after a
+  confirmation in the menu. None of them changes the 3D scene, and opening a
+  tool never adds a track.
+- **Layouts.** The layout (order, hidden and removed tracks, heights,
+  grouping, collapsed groups, the overview and the track region's height) is
+  kept per catalog in this browser (`localStorage`). A shared view link also
+  carries the visible window, Follow, the focused track and the parts of the
+  layout that differ from the defaults (`timeline-link-state`), validated and
+  inside the link's 8,192 characters; never records or results. Opening it
+  lays that over the personal layout for the session (catalog defaults →
+  personal → shared view); the first change by hand makes it personal. Hosts
+  read and set the layout with `getTimelineLayout` / `setTimelineLayout`.
+- **Window-limited tracks.** A plugin or host track whose records can only
+  be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
+  it is never asked for more than `maxSpan` at once or for the whole
+  mission, the navigator counts what is loaded ("3 of 12 loaded · 340
+  known"), Previous / Next past the loaded span ask its `neighbor`
+  (cancelled by the next step, failures shown beside the navigator), and its
+  selection is kept while the window moves away. Eager tracks are unchanged.
 
 ## Adding an analysis surface
 

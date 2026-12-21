@@ -20,15 +20,15 @@
   import { vs } from '../../lib/viewer-state.svelte';
   import { analysis } from '../../lib/analysis.svelte';
   import {
-    ef, selectEventForInspection, setConfiguredQueryVisible, removeConfiguredQuery, openConfiguredQuery,
+    ef, selectEventForInspection,
     EVENT_KINDS, isSelectedEvent,
   } from '../../lib/event-finder.svelte';
   import {
     activeEventsAtTime, eventContainsTime, eventLaneTitle, eventTimelineFractions, formatSeconds,
   } from '../../lib/event-query';
   import { timeline, eventKey, ghostEt, focusTrack, chooseTimelineRecord, TL_HEAD_PX } from '../../lib/timeline.svelte';
-  import { openTool } from '../../lib/shell.svelte';
-  import { Eye, EyeOff, Pencil, Trash2 } from 'lucide-svelte';
+  import TrackMenu from './TrackMenu.svelte';
+  import type { TrackDescriptor } from '../../lib/timeline-tracks';
   import PlotCursor from './PlotCursor.svelte';
 
   interface Props {
@@ -43,9 +43,12 @@
     trackId: string;
     /** A height set in the track manager, px; null keeps the lane's own. */
     height?: number | null;
+    /** The track, for its actions menu. */
+    track?: TrackDescriptor;
   }
 
-  let { item, wide, trackId, height = null }: Props = $props();
+  let { item, wide, trackId, height = null, track }: Props = $props();
+  let menu = $state<ReturnType<typeof TrackMenu>>();
   const focused = $derived(timeline.focusedTrack === trackId);
 
   /** Lanes are categorical and stay compact; profiles get the height. */
@@ -93,13 +96,6 @@
     return { text: `${events.length} ${events.length === 1 ? 'event' : 'events'}`, value: false };
   });
 
-  // The pencil opens this search in the Event Finder, to browse or edit.
-  // That changes what the form edits, not what is selected.
-  function edit() {
-    if (ef.configuredId !== item.id) openConfiguredQuery(item.id);
-    openTool('events');
-  }
-
   // The lane rises a little while one of its events is selected or previewed.
   const emphasised = $derived(marks.some((m) => isSelected(m.event) || isPreviewed(m.event)));
 </script>
@@ -115,45 +111,20 @@
   data-tl-no-axis={!wide || undefined}
   style="height: {item.visible ? H : TL_HEAD_PX}px"
 >
-  <!-- One grammar for every row: the label gives it the navigator's focus,
-       the pencil opens it for editing, the eye shows or hides it, the trash
-       removes it. -->
+  <!-- One grammar for every row: the label focuses the track; its ⋯ menu
+       (also right-click) holds Edit, Hide, Remove from timeline and Delete. -->
   <div data-tl-no-axis class="tl-label">
     <button
       class="tl-label-main"
       onclick={() => focusTrack(trackId)}
+      oncontextmenu={e => menu?.contextMenu(e)}
       aria-pressed={focused}
       title="{relation ? `${title} · ${relation}` : title} — navigate this track"
     >
       <span class="tl-primary">{title}</span>
       {#if relation}<span class="tl-secondary">{relation}</span>{/if}
     </button>
-    <span class="tl-label-controls">
-      <button
-        class="tl-icon-btn"
-        onclick={edit}
-        aria-label="Edit {item.label} in Event Finder"
-        title="Edit in Event Finder"
-      >
-        <Pencil size={wide ? 11 : 13} />
-      </button>
-      <button
-        class="tl-icon-btn"
-        onclick={() => setConfiguredQueryVisible(item.id, !item.visible)}
-        aria-label={item.visible ? `Hide ${item.label} lane` : `Show ${item.label} lane`}
-        title={item.visible ? 'Hide lane' : 'Show lane'}
-      >
-        {#if item.visible}<Eye size={wide ? 11 : 13} />{:else}<EyeOff size={wide ? 11 : 13} />{/if}
-      </button>
-      <button
-        class="tl-icon-btn danger"
-        onclick={() => removeConfiguredQuery(item.id)}
-        aria-label="Remove {item.label}"
-        title="Remove search"
-      >
-        <Trash2 size={wide ? 11 : 13} />
-      </button>
-    </span>
+    {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={wide ? 11 : 13} /></span>{/if}
   </div>
 
   {#if item.visible}

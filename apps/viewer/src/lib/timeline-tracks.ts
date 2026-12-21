@@ -31,8 +31,14 @@ export type TrackGrouping = 'entity' | 'type' | 'none';
 export interface TrackLayout {
   /** Track ids in the user's order; unlisted tracks follow, in catalog order. */
   order: string[];
-  /** Hidden on the timeline only: the analysis and the 3D scene are untouched. */
+  /** Hidden on the timeline only: the analysis and the 3D scene are untouched.
+   *  Listed in the manager's Hidden section, one click from coming back. */
   hidden: string[];
+  /** Removed from the timeline: gone from the rows and the manager's list,
+   *  re-added from the manager's Add search. For catalog and plugin tracks;
+   *  an analysis track (an event search, a profile) is removed through its
+   *  definition's own timeline flag, which share links carry. */
+  removed: string[];
   /** Row heights the user dragged to, px. Absent: the row's own default. */
   heights: Record<string, number>;
   grouping: TrackGrouping;
@@ -40,14 +46,34 @@ export interface TrackLayout {
   collapsed: string[];
   /** Mission overview strip: null follows the scene's default. */
   overview: boolean | null;
+  /** The expanded track region's height, px; null fits its rows. */
+  dockHeight: number | null;
 }
 
 export const DEFAULT_TRACK_LAYOUT: Readonly<TrackLayout> = Object.freeze({
-  order: [], hidden: [], heights: {}, grouping: 'entity', collapsed: [], overview: null,
+  order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null,
 });
 
 export function defaultTrackLayout(): TrackLayout {
-  return { order: [], hidden: [], heights: {}, grouping: 'entity', collapsed: [], overview: null };
+  return { order: [], hidden: [], removed: [], heights: {}, grouping: 'entity', collapsed: [], overview: null, dockHeight: null };
+}
+
+/** The track region's height limits, px. */
+export const MIN_DOCK_HEIGHT = 48;
+export const MAX_DOCK_HEIGHT = 2000;
+
+/**
+ * A layout with another laid over it, field by field: catalog defaults →
+ * personal layout → an explicit shared view's tracks (#344 design review).
+ * Only the fields the overlay sets replace the base.
+ */
+export function overlayTrackLayout(base: TrackLayout, overlay: Partial<TrackLayout> | null | undefined): TrackLayout {
+  if (!overlay) return base;
+  const out = { ...base };
+  for (const key of Object.keys(overlay) as (keyof TrackLayout)[]) {
+    if (overlay[key] !== undefined) (out as Record<string, unknown>)[key] = overlay[key];
+  }
+  return out;
 }
 
 /** Row height limits, px, for a dragged row. */
@@ -77,6 +103,8 @@ export interface ArrangedTracks {
   groups: TrackGroup[];
   /** Hidden tracks, in order, for the manager's restore list. */
   hidden: TrackDescriptor[];
+  /** Removed tracks, in order, for the manager's Add search. */
+  removed: TrackDescriptor[];
   /**
    * Whether group headers carry information. A simple scene — one group, or
    * no grouping — draws its rows without a redundant header.
@@ -119,10 +147,11 @@ function groupKeyOf(track: TrackDescriptor, grouping: TrackGrouping): { key: str
 /** The visible tracks grouped and ordered, and the hidden ones. */
 export function arrangeTracks(tracks: readonly TrackDescriptor[], layout: TrackLayout): ArrangedTracks {
   const hiddenIds = new Set(layout.hidden);
+  const removedIds = new Set(layout.removed);
   const ordered = orderTracks(tracks, layout.order);
   const groups = new Map<string, TrackGroup>();
   for (const track of ordered) {
-    if (hiddenIds.has(track.id)) continue;
+    if (hiddenIds.has(track.id) || removedIds.has(track.id)) continue;
     const { key, label } = groupKeyOf(track, layout.grouping);
     let group = groups.get(key);
     if (!group) groups.set(key, group = { key, label, collapsed: layout.collapsed.includes(key), tracks: [] });
@@ -137,7 +166,8 @@ export function arrangeTracks(tracks: readonly TrackDescriptor[], layout: TrackL
   }
   return {
     groups: list,
-    hidden: ordered.filter(t => hiddenIds.has(t.id)),
+    hidden: ordered.filter(t => hiddenIds.has(t.id) && !removedIds.has(t.id)),
+    removed: ordered.filter(t => removedIds.has(t.id)),
     showGroupHeaders: layout.grouping !== 'none' && list.length > 1,
   };
 }
@@ -172,6 +202,16 @@ export function moveTrack(
 export function setTrackHidden(layout: TrackLayout, id: string, hidden: boolean): TrackLayout {
   const rest = layout.hidden.filter(x => x !== id);
   return { ...layout, hidden: hidden ? [...rest, id] : rest };
+}
+
+/** Take a track off the timeline (or back on); either way it is no longer hidden. */
+export function setTrackRemoved(layout: TrackLayout, id: string, removed: boolean): TrackLayout {
+  const rest = layout.removed.filter(x => x !== id);
+  return { ...layout, hidden: layout.hidden.filter(x => x !== id), removed: removed ? [...rest, id] : rest };
+}
+
+export function setDockHeight(layout: TrackLayout, px: number | null): TrackLayout {
+  return { ...layout, dockHeight: px == null || !Number.isFinite(px) ? null : Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(MAX_DOCK_HEIGHT, px))) };
 }
 
 export function setTrackHeight(layout: TrackLayout, id: string, px: number | null): TrackLayout {
@@ -213,7 +253,11 @@ export function parseTrackLayout(raw: unknown): TrackLayout {
   const r = raw as Record<string, unknown>;
   layout.order = ids(r.order);
   layout.hidden = ids(r.hidden);
+  layout.removed = ids(r.removed);
   layout.collapsed = ids(r.collapsed);
+  if (typeof r.dockHeight === 'number' && Number.isFinite(r.dockHeight)) {
+    layout.dockHeight = Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(MAX_DOCK_HEIGHT, r.dockHeight)));
+  }
   if (r.grouping === 'entity' || r.grouping === 'type' || r.grouping === 'none') layout.grouping = r.grouping;
   if (typeof r.overview === 'boolean') layout.overview = r.overview;
   if (r.heights && typeof r.heights === 'object' && !Array.isArray(r.heights)) {
@@ -228,8 +272,9 @@ export function parseTrackLayout(raw: unknown): TrackLayout {
 
 /** Whether a layout differs from the catalog default (for "Reset" affordances). */
 export function isDefaultTrackLayout(layout: TrackLayout): boolean {
-  return layout.order.length === 0 && layout.hidden.length === 0 && Object.keys(layout.heights).length === 0
-    && layout.grouping === 'entity' && layout.collapsed.length === 0 && layout.overview == null;
+  return layout.order.length === 0 && layout.hidden.length === 0 && layout.removed.length === 0
+    && Object.keys(layout.heights).length === 0 && layout.grouping === 'entity' && layout.collapsed.length === 0
+    && layout.overview == null && layout.dockHeight == null;
 }
 
 /** The storage key for a catalog's personal layout. */

@@ -16,6 +16,8 @@
   import type { TimeInterval } from '@cosmolabe/three';
   import { observationUtc } from '../../lib/observation-control.svelte';
   import PlotCursor from './PlotCursor.svelte';
+  import TrackMenu from './TrackMenu.svelte';
+  import type { TrackDescriptor } from '../../lib/timeline-tracks';
 
   interface Props {
     resolved: ResolvedTrack;
@@ -28,9 +30,12 @@
      *  marks to records (overview marks use the same mapping); false when
      *  no track lists it. */
     onChoose?: (interval: TimeInterval) => boolean;
+    /** The track, for its actions menu. */
+    track?: TrackDescriptor;
   }
 
-  let { resolved, wide, trackId, height = null, onChoose }: Props = $props();
+  let { resolved, wide, trackId, height = null, onChoose, track }: Props = $props();
+  let menu = $state<ReturnType<typeof TrackMenu>>();
 
   const H = $derived(height ?? (wide ? 24 : TL_HEAD_PX + 24));
   const focused = $derived(timeline.focusedTrack === trackId);
@@ -74,9 +79,11 @@
 >
   <div data-tl-no-axis class="tl-label">
     <button class="tl-label-main" onclick={() => focusTrack(trackId)} aria-pressed={focused}
+      oncontextmenu={e => menu?.contextMenu(e)}
       title="{resolved.track.label} — navigate this track">
       <span class="tl-primary">{resolved.track.label}</span>
     </button>
+    {#if track}<span class="tl-label-controls"><TrackMenu bind:this={menu} {track} size={wide ? 11 : 13} /></span>{/if}
   </div>
 
   <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals">

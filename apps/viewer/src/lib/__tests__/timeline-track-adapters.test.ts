@@ -212,6 +212,51 @@ describe('timeline track adapters', () => {
     ]);
   });
 
+  it('reads a window-limited track as loaded records, with honest counts and stepping past the window', async () => {
+    const neighbor = { startEt: 500, endEt: 510, label: 'Pass 9' };
+    const feed = (intervals: { startEt: number; endEt: number; label: string }[]): ResolvedTrack => ({
+      track: { id: 'feed', label: 'Live passes', color: '#fff', getIntervals: () => [], bounded: { maxSpan: 1000 } },
+      intervals, loaded: { start: 0, end: 300 }, known: 340,
+    });
+    const state = { interval: null as { trackId: string; recordId: string; record?: { label: string; et: number; end?: number } } | null };
+    const passes = [{ startEt: 100, endEt: 110, label: 'Pass 1' }, { startEt: 200, endEt: 210, label: 'Pass 2' }];
+    const asked: number[] = [];
+    const build = (intervals: typeof passes) => {
+      const { adapters, calls } = setup({ observations: [], pluginTracks: [feed(intervals)], membershipTracks: [] }, state);
+      return { track: adapters.find(a => a.descriptor.id === 'plugin:feed')!, calls };
+    };
+    let { track } = build(passes);
+    expect(track.coverage).toEqual({ loaded: 2, known: 340 });
+    expect(track.records.map(r => r.label)).toEqual(['Pass 1', 'Pass 2']);
+    // Past the loaded span, the provider is asked for the neighbour.
+    const ops = (await import('../timeline-track-adapters')).buildTrackAdapters;
+    const calls: string[] = [];
+    const withNeighbor = ops({
+      activitySeries: [], eventQueries: [], eventResults: {}, eventLaneTitle: () => '', profiles: [], profileTitle: () => '',
+      observations: [], pluginTracks: [feed(passes)], membershipTracks: [],
+    }, {
+      observationKey: ref => `${ref.observation}:${ref.groupIndex}`,
+      isSelectedObservation: () => false,
+      observation: () => {}, replayAvailable: () => false,
+      observationInterval: () => {},
+      seekTo: et => { calls.push(`seekTo ${et}`); },
+      selectedInterval: () => state.interval,
+      selectInterval: (trackId, recordId, record) => { state.interval = { trackId, recordId, record }; },
+      trackNeighbor: async (trackId, et, direction) => { asked.push(et * direction); return trackId === 'feed' ? neighbor : null; },
+    } as Partial<TrackOperations> as TrackOperations).find(a => a.descriptor.id === 'plugin:feed')!;
+    expect(await withNeighbor.stepBeyond!(1, 210, new AbortController().signal)).toBe(true);
+    expect(asked).toEqual([210]);
+    expect(calls).toEqual(['seekTo 500']);
+    expect(state.interval).toMatchObject({ trackId: 'plugin:feed', record: { label: 'Pass 9', et: 500 } });
+    // Its selection is remembered while the loaded span doesn't hold it.
+    ({ track } = build(passes));
+    expect(track.selectedId).toBe(intervalRecordId(neighbor));
+    expect(track.records.map(r => r.label)).toEqual(['Pass 1', 'Pass 2', 'Pass 9']);
+    expect(track.coverage!.loaded).toBe(2);
+    // An empty loaded span is still a track (the provider may have more).
+    expect(build([]).track.coverage).toEqual({ loaded: 0, known: 340 });
+  });
+
   it('passes a signal to Replay, so a superseded request can be cancelled', () => {
     const { adapters, calls } = setup();
     adapters[0]!.run('obs3:0', 'replay', { signal: new AbortController().signal });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   arrangeTracks, defaultTrackLayout, isDefaultTrackLayout, moveTrack, orderTracks, parseTrackLayout,
   setGroupCollapsed, setGrouping, setTrackHeight, setTrackHidden, trackLayoutKey, visibleTrackIds,
+  setTrackRemoved, setDockHeight, overlayTrackLayout, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT,
   MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT, type TrackDescriptor,
 } from '../timeline-tracks';
 
@@ -97,5 +98,39 @@ describe('timeline track model', () => {
     expect(isDefaultTrackLayout(defaultTrackLayout())).toBe(true);
     expect(isDefaultTrackLayout(setTrackHidden(defaultTrackLayout(), 'a', true))).toBe(false);
     expect(trackLayoutKey('catalogs/cassini.json')).toBe('cosmolabe.timeline.layout.v1:catalogs/cassini.json');
+  });
+
+  it('tells hiding from removing: hidden stays listed, removed goes to the Add list', () => {
+    let layout = setTrackHidden(defaultTrackLayout(), 'activity:a', true);
+    layout = setTrackRemoved(layout, 'event:e', true);
+    const arranged = arrangeTracks(tracks, layout);
+    expect(ids(arranged.hidden)).toEqual(['activity:a']);
+    expect(ids(arranged.removed)).toEqual(['event:e']);
+    expect(arranged.groups.flatMap(g => ids(g.tracks))).not.toContain('event:e');
+    // Removing a hidden track takes it out of Hidden; adding it back shows it.
+    layout = setTrackRemoved(layout, 'activity:a', true);
+    expect(ids(arrangeTracks(tracks, layout).hidden)).toEqual([]);
+    layout = setTrackRemoved(layout, 'activity:a', false);
+    expect(arrangeTracks(tracks, layout).groups.flatMap(g => ids(g.tracks))).toContain('activity:a');
+    expect(isDefaultTrackLayout(setTrackRemoved(defaultTrackLayout(), 'event:e', true))).toBe(false);
+  });
+
+  it('keeps the track region height within limits, and reads it back', () => {
+    expect(setDockHeight(defaultTrackLayout(), 10).dockHeight).toBe(MIN_DOCK_HEIGHT);
+    expect(setDockHeight(defaultTrackLayout(), 1e6).dockHeight).toBe(MAX_DOCK_HEIGHT);
+    expect(setDockHeight(defaultTrackLayout(), null).dockHeight).toBeNull();
+    const parsed = parseTrackLayout({ removed: ['a', 'a', 7], dockHeight: 240.4 });
+    expect(parsed.removed).toEqual(['a']);
+    expect(parsed.dockHeight).toBe(240);
+    expect(parseTrackLayout({ dockHeight: 'tall' }).dockHeight).toBeNull();
+  });
+
+  it('lays a shared layout over the personal one field by field', () => {
+    const personal = { ...setGrouping(defaultTrackLayout(), 'type'), hidden: ['activity:a'] };
+    const merged = overlayTrackLayout(personal, { order: ['event:e'], hidden: undefined });
+    expect(merged.grouping).toBe('type');
+    expect(merged.hidden).toEqual(['activity:a']);
+    expect(merged.order).toEqual(['event:e']);
+    expect(overlayTrackLayout(personal, null)).toBe(personal);
   });
 });

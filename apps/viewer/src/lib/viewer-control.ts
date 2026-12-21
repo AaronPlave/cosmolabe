@@ -1,4 +1,5 @@
 import { getUniverse } from './loader';
+import { trackLayout, timelineTracks, setTimelineLayoutFields, resetTimelineLayout } from './timeline-layout.svelte';
 import { placeDistance } from './place-distance';
 import { spatialControl } from './spatial-control';
 import { validateViewState } from '@cosmolabe/control';
@@ -509,6 +510,24 @@ export function createViewerControl(deps: ViewerControlDeps = {}): Required<View
       };
     },
     getTimelineWindow: () => ({ start: vs.scrubMin, end: vs.scrubMax }),
+    getTimelineLayout: () => {
+      const l = trackLayout.layout;
+      const hidden = new Set(l.hidden), removed = new Set(l.removed);
+      return {
+        grouping: l.grouping, order: [...l.order], hidden: [...l.hidden], removed: [...l.removed], collapsed: [...l.collapsed],
+        heights: { ...l.heights }, overview: l.overview, dockHeight: l.dockHeight,
+        tracks: timelineTracks().map(t => ({ id: t.id, kind: t.kind, label: t.label, entity: t.entity,
+          state: removed.has(t.id) ? 'removed' as const : hidden.has(t.id) ? 'hidden' as const : 'shown' as const })),
+        shared: trackLayout.shared != null,
+      };
+    },
+    setTimelineLayout: (layout) => {
+      if (!trackLayout.catalog) return false;
+      if (layout === null) { resetTimelineLayout(); return true; }
+      if (!layout || typeof layout !== 'object') return false;
+      setTimelineLayoutFields(layout);
+      return true;
+    },
     setTimelineWindow: (from, to) => {
       const start = resolveEpoch(from, spice());
       const end = resolveEpoch(to, spice());

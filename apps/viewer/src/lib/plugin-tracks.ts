@@ -17,6 +17,28 @@ export function sameExposure(a: TimeInterval['observation'], b: TimeInterval['ob
 export interface ResolvedTrack {
   track: PluginTimelineTrack;
   intervals: TimeInterval[];
+  /**
+   * For a window-limited track (`track.bounded`): the span its intervals were
+   * actually read over — at most `maxSpan`, around the asked window's
+   * middle — or null when nothing was read (an unbounded ask). Absent for an
+   * eager track, whose intervals cover the whole ask.
+   */
+  loaded?: { start: number; end: number } | null;
+  /** For a window-limited track: the provider's known total, null when unknown. */
+  known?: number | null;
+}
+
+/**
+ * The span a window-limited track is read over for an ask of [start, end]:
+ * the whole ask when it fits `maxSpan`, else `maxSpan` around its middle.
+ * Null for an unbounded ask (the whole mission), which such a track is never
+ * asked for.
+ */
+export function boundedSpan(start: number, end: number, maxSpan: number): { start: number; end: number } | null {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !(maxSpan > 0)) return null;
+  if (end - start <= maxSpan) return { start, end };
+  const mid = (start + end) / 2;
+  return { start: mid - maxSpan / 2, end: mid + maxSpan / 2 };
 }
 
 interface TrackSource {
@@ -35,7 +57,15 @@ export function resolvePluginTracks(source: TrackSource | null, startEt: number,
   for (const plugin of source.getPlugins()) {
     for (const track of plugin.ui?.timelineTracks ?? []) {
       try {
-        out.push({ track, intervals: track.getIntervals(startEt, endEt, ctx) });
+        if (track.bounded) {
+          // Window-limited: never more than maxSpan, never the whole mission.
+          const loaded = boundedSpan(startEt, endEt, track.bounded.maxSpan);
+          let known: number | null = null;
+          try { known = track.bounded.knownCount?.(ctx) ?? null; } catch { known = null; }
+          out.push({ track, intervals: loaded ? track.getIntervals(loaded.start, loaded.end, ctx) : [], loaded, known });
+        } else {
+          out.push({ track, intervals: track.getIntervals(startEt, endEt, ctx) });
+        }
       } catch (err) {
         console.warn(`[Cosmolabe] timeline track "${track.id}" failed:`, err);
       }

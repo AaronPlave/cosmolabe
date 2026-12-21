@@ -61,7 +61,8 @@ export const timeline = $state({
    * selection of its own): set by a bar click and by the navigator alike,
    * so Seek acts on the interval that was clicked.
    */
-  selectedInterval: null as { trackId: string; recordId: string } | null,
+  /** A plain plugin interval selected on a track; `record` remembers it while it is outside a window-limited track's loaded span. */
+  selectedInterval: null as { trackId: string; recordId: string; record?: { label: string; et: number; end?: number } } | null,
 });
 resettable(timeline);
 
@@ -182,8 +183,8 @@ export function resetTimeline() {
 }
 
 /** Select a plain plugin interval (no clock change), and focus its track. */
-export function selectTimelineInterval(trackId: string, recordId: string) {
-  timeline.selectedInterval = { trackId, recordId };
+export function selectTimelineInterval(trackId: string, recordId: string, record?: { label: string; et: number; end?: number }) {
+  timeline.selectedInterval = { trackId, recordId, ...(record ? { record } : {}) };
   focusTrack(trackId);
 }
 

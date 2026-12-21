@@ -50,11 +50,10 @@
     buildTrackAdapters, activityTrackId, eventTrackId, pluginTrackId, profileTrackId, exposureMatcher, markRecord, rowInterval, type RecordAction, type TrackOperations,
   } from '../../lib/timeline-track-adapters';
   import { arrangeTracks, visibleTrackIds, MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT } from '../../lib/timeline-tracks';
-  import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight } from '../../lib/timeline-layout.svelte';
+  import { trackLayout, loadTrackLayout, setTimelineOverview, setTimelineGroupCollapsed, setTimelineTrackHeight, setTimelineDockHeight, registerTimelineTracks } from '../../lib/timeline-layout.svelte';
   import { extentText } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
   import { profileQuantity } from '../../lib/profile-sampling';
-  import AddProfile from './AddProfile.svelte';
   import SelectedEventInspector from './SelectedEventInspector.svelte';
   import RangeControl, { type RangeControlProps } from '../RangeControl.svelte';
   import { shell, setTimelineDepth, isToolOpen } from '../../lib/shell.svelte';
@@ -163,7 +162,10 @@
   // One lane per participating query. Hidden ones stay listed (dimmed, with
   // their eye toggle) so they can be shown again from here; disabled ones are
   // out of the analysis entirely and have nothing to draw.
-  let eventLanes = $derived(configuredEventQueries().filter((item) => item.enabled));
+  // An event search or profile is a track while its definition is on the
+  // timeline (`visible`, which share links carry); off it, the manager's Add
+  // search lists it (#344 owner review).
+  let eventLanes = $derived(configuredEventQueries().filter((item) => item.enabled && item.visible));
   const missionActivitySeries = $derived.by(() => {
     return activitySeries(vs.activities);
   });
@@ -200,7 +202,7 @@
   // observation tracks, mission activities, event lanes, profiles. It decides
   // order, grouping, visibility, height and which track the navigator is on;
   // what a record *is* and how it is selected stays with its domain.
-  const profileItems = $derived(configuredProfiles());
+  const profileItems = $derived(configuredProfiles().filter(item => item.visible));
   $effect(() => {
     const catalog = catalogs.currentUrl ?? vs.catalogName ?? null;
     untrack(() => loadTrackLayout(catalog));
@@ -230,7 +232,13 @@
     observationInterval: interval => selectObservationInterval(interval),
     seekTo: et => setTime(et),
     selectedInterval: () => timeline.selectedInterval,
-    selectInterval: (trackId, recordId) => selectTimelineInterval(trackId, recordId),
+    selectInterval: (trackId, recordId, record) => selectTimelineInterval(trackId, recordId, record),
+    trackNeighbor: async (trackKey, et, direction, signal) => {
+      const r = getRenderer();
+      const track = r?.getPlugins().flatMap(p => p.ui?.timelineTracks ?? []).find(t => t.id === trackKey);
+      if (!r || !track?.bounded?.neighbor) return null;
+      return await track.bounded.neighbor(et, direction, r.getContext(), signal);
+    },
     profileObserver: item => resolveProfile(item).bodies.observer ?? null,
   };
   const trackAdapters = $derived(buildTrackAdapters({
@@ -245,6 +253,7 @@
     profileTitle: item => profileQuantity(item.profile.quantity)?.label ?? item.profile.quantity,
   }, trackOps));
   const trackDescriptors = $derived(trackAdapters.map(a => a.descriptor));
+  $effect(() => registerTimelineTracks(() => trackDescriptors));
   const arranged = $derived(arrangeTracks(trackDescriptors, trackLayout.layout));
   // A header that names the entity: its rows needn't repeat it.
   const groupNamesEntity = $derived(arranged.showGroupHeaders && trackLayout.layout.grouping === 'entity');
@@ -272,7 +281,7 @@
   // hover, playback and selection in the scene leave it where it is.
   const navTracks = $derived.by(() => {
     const byId = new Map(trackAdapters.map(a => [a.descriptor.id, a]));
-    return visibleTrackIds(arranged).map(id => byId.get(id)!).filter(a => a && a.records.length > 0);
+    return visibleTrackIds(arranged).map(id => byId.get(id)!).filter(a => a && (a.records.length > 0 || !!a.stepBeyond));
   });
   const navTrack = $derived(navTracks.find(a => a.descriptor.id === timeline.focusedTrack) ?? navTracks[0]);
   /**
@@ -281,12 +290,23 @@
    * selection-only call). From the dock itself, not the navigator bar, so it
    * works collapsed (no bar), streaming, and from the global keys.
    */
+  let boundaryRequest: AbortController | null = null;
   function stepRecord(direction: -1 | 1, seek = true): boolean {
     const adapter = navTrack;
     if (!adapter) return false;
     const position = navigatorPosition(adapter.records, adapter.selectedId ?? null, vs.et);
     const record = direction < 0 ? position.previous : position.next;
-    if (!record) return false;
+    if (!record) {
+      // Past a window-limited track's loaded span: ask its provider.
+      if (!seek || !adapter.stepBeyond) return false;
+      boundaryRequest?.abort();
+      const request = boundaryRequest = new AbortController();
+      const from = position.index >= 0 ? adapter.records[position.index]!.et : vs.et;
+      setPlaying(false);
+      focusTrack(adapter.descriptor.id);
+      adapter.stepBeyond(direction, from, request.signal).catch(e => console.warn('[Cosmolabe] timeline step failed:', e));
+      return true;
+    }
     if (seek) setPlaying(false);
     adapter.run(record.id, seek ? 'seek' : 'select');
     focusTrack(adapter.descriptor.id);
@@ -820,6 +840,9 @@
   function writeLaneHeight(v: number | 'fit' | null) {
     timeline.laneHeight = typeof v === 'number' ? v : null;
     timeline.laneFit = v === 'fit';
+    // A desktop's dragged height is part of the catalog's saved layout
+    // (#344 owner review); a phone's stays with the session.
+    if (!compact) setTimelineDockHeight(typeof v === 'number' ? v : null);
     try {
       if (v == null) sessionStorage.removeItem(heightKey());
       else sessionStorage.setItem(heightKey(), String(v));
@@ -829,10 +852,11 @@
   }
   $effect(() => {
     void shell.layout;
+    const saved = compact ? null : trackLayout.layout.dockHeight;
     untrack(() => {
       const stored = readLaneHeight();
-      timeline.laneHeight = stored.height;
-      timeline.laneFit = stored.fit;
+      timeline.laneHeight = saved ?? stored.height;
+      timeline.laneFit = saved == null && stored.fit;
     });
   });
   const regionSize = $derived(
@@ -1100,7 +1124,7 @@
       </Popover.Root>
 
       {#if compact}
-        {#if expanded}<AddProfile compact /><TimelineTrackManager tracks={trackDescriptors} {arranged} compact />{/if}
+        {#if expanded}<TimelineTrackManager tracks={trackDescriptors} {arranged} compact />{/if}
         <!-- A phone keeps a full-size button: the edge tab is too small a
              touch target, and the shared dock owns the edge above it. -->
         <button
@@ -1118,7 +1142,7 @@
     {#if gridded}
       <!-- Row two: the header's action over the label gutter, and the axis
            caption — the window's bounds and span — under the track. -->
-      <div class="transport-add"><AddProfile /><TimelineTrackManager tracks={trackDescriptors} {arranged} /></div>
+      <div class="transport-add"><TimelineTrackManager tracks={trackDescriptors} {arranged} /></div>
       <div class="axis-caption">
         <span class="date-label">{startLabel}</span>
         <RangeControl {...rangeProps} variant="caption" />
@@ -1157,19 +1181,19 @@
             <div class="track-slot" data-track-id={track.id}>
               {#if track.kind === 'plugin'}
                 {@const resolved = resolvedById.get(track.id)}
-                {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} onChoose={iv => chooseMark(iv, track.id)} />{/if}
+                {#if resolved}<PluginTrackLane {resolved} wide={wideLanes} trackId={track.id} height={h} onChoose={iv => chooseMark(iv, track.id)} {track} />{/if}
               {:else if track.kind === 'activity'}
                 {@const series = seriesById.get(track.id)}
-                {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} showEntity={!groupNamesEntity} />{/if}
+                {#if series}<MissionActivityTimeline items={series.items} label={series.label} grouped={series.grouped} wide={wideLanes} {axis} trackId={track.id} height={h} showEntity={!groupNamesEntity} {track} />{/if}
               {:else if track.kind === 'event'}
                 {@const item = eventById.get(track.id)}
-                {#if item}<EventLane {item} wide={wideLanes} trackId={track.id} height={h} />{/if}
+                {#if item}<EventLane {item} wide={wideLanes} trackId={track.id} height={h} {track} />{/if}
               {:else}
                 {@const entry = profileById.get(track.id)}
                 {#if entry}
                   <ProfileRow item={entry.item} axisWidth={axis.width} wide={wideLanes} ticks={profileTicks}
                     height={h ?? profileRowHeight(!!timeline.expandedRows[entry.item.id], wideLanes)}
-                    first={entry.i === 0} last={entry.i === profileItems.length - 1} boundary={false} />
+                    boundary={false} {track} />
                 {/if}
               {/if}
               {#if wideLanes && (track.kind !== 'plugin' || resolvedById.has(track.id))}

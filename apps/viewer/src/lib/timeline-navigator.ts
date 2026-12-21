@@ -61,8 +61,27 @@ export function navigatorPosition(
   return { index, count: records.length, previous, next };
 }
 
-/** "3 of 41", or "41" with nothing selected; "None" for an empty track. */
-export function navigatorCountText(position: NavigatorPosition): string {
+/** How much of a window-limited track is loaded: never a misleading global "n of N". */
+export interface TrackCoverage {
+  /** Records loaded now (the window's). */
+  loaded: number;
+  /** The provider's known total; null when unknown. */
+  known: number | null;
+}
+
+/**
+ * "3 of 41", or "41" with nothing selected; "None" for an empty track. For a
+ * window-limited track, what is loaded and, when known, the total: "3 of 12
+ * loaded · 340 known", "12 loaded", "None loaded" — never a count that
+ * passes off part of the record as all of it.
+ */
+export function navigatorCountText(position: NavigatorPosition, coverage?: TrackCoverage): string {
+  if (coverage) {
+    const known = coverage.known != null ? ` · ${coverage.known} known` : '';
+    if (coverage.loaded === 0 && position.index < 0) return `None loaded${known}`;
+    return position.index >= 0 && position.index < coverage.loaded
+      ? `${position.index + 1} of ${coverage.loaded} loaded${known}` : `${coverage.loaded} loaded${known}`;
+  }
   if (position.count === 0) return 'None';
   return position.index >= 0 ? `${position.index + 1} of ${position.count}` : `${position.count}`;
 }

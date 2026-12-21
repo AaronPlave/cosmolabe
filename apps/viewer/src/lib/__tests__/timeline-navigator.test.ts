@@ -44,4 +44,15 @@ describe('timeline navigator', () => {
     // Keywords, such as an exposure's product id, are searchable too.
     expect(filterNavRecords([{ id: 'x', label: 'Saturn rings', et: 0, keywords: 'co-iss-n1467546410 ISS' }], 'N1467546410').map(r => r.id)).toEqual(['x']);
   });
+
+  it('counts a window-limited track as loaded, never as the whole record', () => {
+    const records = [{ id: 'a', label: 'A', et: 1 }, { id: 'b', label: 'B', et: 2 }];
+    const at = (selected: string | null) => navigatorPosition(records, selected, 0);
+    expect(navigatorCountText(at('b'), { loaded: 2, known: 340 })).toBe('2 of 2 loaded · 340 known');
+    expect(navigatorCountText(at(null), { loaded: 2, known: null })).toBe('2 loaded');
+    expect(navigatorCountText(navigatorPosition([], null, 0), { loaded: 0, known: null })).toBe('None loaded');
+    // A remembered selection outside the loaded span isn't numbered among it.
+    const remembered = navigatorPosition([...records, { id: 'z', label: 'Z', et: 9 }], 'z', 0);
+    expect(navigatorCountText(remembered, { loaded: 2, known: 12 })).toBe('2 loaded · 12 known');
+  });
 });

@@ -607,6 +607,20 @@ export interface ScriptExtremaResult {
   numerical?: { completeIntervals: number; budgetLimitedIntervals: number };
 }
 
+/** The timeline's track layout, as `getTimelineLayout` reports it (#344). */
+export interface ScriptTimelineLayout {
+  grouping: 'entity' | 'type' | 'none';
+  order: string[];
+  hidden: string[];
+  removed: string[];
+  collapsed: string[];
+  heights: Record<string, number>;
+  overview: boolean | null;
+  dockHeight: number | null;
+  tracks: { id: string; kind: string; label: string; entity: string | null; state: 'shown' | 'hidden' | 'removed' }[];
+  shared: boolean;
+}
+
 export interface ViewerControl {
   getTrajectoryAnalysisOptions?(objects?: string[], body?: string): ScriptExtremaOptions;
   analyzeTrajectoryExtrema?(request: ScriptExtremaRequest, options?: TrajectoryAnalysisOptions): Promise<ScriptExtremaResult>;
@@ -845,6 +859,20 @@ export interface ViewerControl {
   getTimelineWindow?(): { start: number; end: number };
   /** Show [start, end] on the timeline, growing its range if needed. Moves neither the clock nor the scene. */
   setTimelineWindow?(start: ScriptTime, end: ScriptTime): boolean;
+  /**
+   * The timeline's track layout in effect (#344): grouping, order, hidden,
+   * removed and collapsed tracks, heights, the overview toggle and the track
+   * region's height, with every track the scene has and where it stands.
+   * `shared` says a shared view's layout is laid over the personal one.
+   */
+  getTimelineLayout?(): ScriptTimelineLayout;
+  /**
+   * Change the personal timeline layout: the fields given replace the
+   * current ones; null resets to the catalog's defaults. Hiding or removing
+   * a track never changes its analysis or the 3D scene. False when the
+   * timeline has no catalog yet.
+   */
+  setTimelineLayout?(layout: Partial<Omit<ScriptTimelineLayout, 'tracks' | 'shared'>> | null): boolean;
 
   /** Current scene time, in seconds past J2000. */
   getTime(): number;

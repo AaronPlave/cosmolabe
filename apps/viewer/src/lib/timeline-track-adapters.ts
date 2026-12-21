@@ -10,7 +10,7 @@
  */
 import { eventEnd, eventStart, type ConfiguredContinuousProfile, type ConfiguredEventQuery, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
 import type { TrackDescriptor } from './timeline-tracks';
-import { sortNavRecords, type NavRecord } from './timeline-navigator';
+import { sortNavRecords, type NavRecord, type TrackCoverage } from './timeline-navigator';
 import type { LoadedObservation } from './observation-control.svelte';
 import { sameExposure, type ResolvedTrack } from './plugin-tracks';
 import type { TimeInterval } from '@cosmolabe/three';
@@ -36,6 +36,14 @@ export interface TimelineTrackAdapter {
    * a signal so a superseded request never activates late.
    */
   run(id: string, action: RecordAction, opts?: { signal?: AbortSignal }): unknown;
+  /** A window-limited track's loaded and known counts; absent for an eager track. */
+  coverage?: TrackCoverage;
+  /**
+   * A window-limited track: reach the nearest record past the loaded span
+   * (asking the provider), select it and move the clock to it. Resolves
+   * false at the end of the record or when superseded; rejects on failure.
+   */
+  stepBeyond?(direction: -1 | 1, fromEt: number, signal: AbortSignal): Promise<boolean>;
 }
 
 /** What the adapters call into: injected so the model stays testable. */
@@ -56,8 +64,10 @@ export interface TrackOperations {
   /** Seek for a record with no domain selection (a plain plugin interval). */
   seekTo(et: number): void;
   /** The selected plain plugin interval, as `{ trackId, recordId }`, if any. */
-  selectedInterval(): { trackId: string; recordId: string } | null;
-  selectInterval(trackId: string, recordId: string): void;
+  selectedInterval(): { trackId: string; recordId: string; record?: { label: string; et: number; end?: number } } | null;
+  selectInterval(trackId: string, recordId: string, record?: { label: string; et: number; end?: number }): void;
+  /** A window-limited track's nearest record past `et` (`BoundedTrackSource.neighbor`); null when none or unsupported. */
+  trackNeighbor?(trackId: string, et: number, direction: -1 | 1, signal: AbortSignal): Promise<TimeInterval | null>;
   profileObserver(item: ConfiguredContinuousProfile): string | null;
 }
 
@@ -245,18 +255,34 @@ export function buildTrackAdapters(input: TrackInputs, ops: TrackOperations): Ti
     // spans, swaths, observation windows without a product, plain plugin
     // intervals (records beyond the window are a follow-up). Every mark in
     // the window then has a record to navigate to.
-    const rows = byExposureTrack.get(trackKey) ?? [];
-    const intervals = (windowById.get(trackKey)?.intervals ?? []).filter(iv => !matchExposure(iv));
-    if (!rows.length && !intervals.length) continue;
+    // A window-limited track (`bounded`) has no whole-mission membership:
+    // its records are what its loaded span holds, counted as such, and its
+    // selection is remembered while the window moves away from it.
+    const window = windowById.get(trackKey);
+    const bounded = window?.track.bounded ?? membership.find(t => t.track.id === trackKey)?.track.bounded;
+    const rows = bounded ? [] : byExposureTrack.get(trackKey) ?? [];
+    const intervals = (window?.intervals ?? []).filter(iv => !matchExposure(iv));
+    const remembered = bounded && selectedInterval?.trackId === id && selectedInterval.record
+      && !intervals.some(iv => intervalRecordId(iv) === selectedInterval.recordId)
+      ? { id: selectedInterval.recordId, ...selectedInterval.record } : null;
+    if (!rows.length && !intervals.length && !bounded) continue;
     const rowById = new Map(rows.map(row => [ops.observationKey(row.record.ref), row]));
     const ivById = new Map(intervals.map(iv => [intervalRecordId(iv), iv]));
+    const intervalRecord = (iv: TimeInterval): NavRecord => ({ id: intervalRecordId(iv), label: iv.label ?? label, et: iv.startEt, end: iv.endEt });
     const records = sortNavRecords([
       ...rows.map(exposureRecord),
-      ...intervals.map(iv => ({ id: intervalRecordId(iv), label: iv.label ?? label, et: iv.startEt, end: iv.endEt })),
+      ...intervals.map(intervalRecord),
+      ...(remembered ? [remembered] : []),
     ]);
     const selectedRow = rows.find(ops.isSelectedObservation);
     const selectedId = selectedRow ? ops.observationKey(selectedRow.record.ref)
-      : selectedInterval?.trackId === id && ivById.has(selectedInterval.recordId) ? selectedInterval.recordId : null;
+      : selectedInterval?.trackId === id && (ivById.has(selectedInterval.recordId) || remembered) ? selectedInterval.recordId : null;
+    const choose = (iv: TimeInterval, seek: boolean) => {
+      if (iv.observation) ops.observationInterval(iv);
+      const record = intervalRecord(iv);
+      ops.selectInterval(id, record.id, bounded ? { label: record.label, et: record.et, end: record.end } : undefined);
+      if (seek) ops.seekTo(iv.startEt);
+    };
     out.push({
       descriptor: { id, kind: 'plugin', label, entity: rows.find(r => r.record.spacecraft)?.record.spacecraft ?? null },
       noun: !intervals.length ? 'exposure' : !rows.length ? 'interval' : 'record',
@@ -266,12 +292,23 @@ export function buildTrackAdapters(input: TrackInputs, ops: TrackOperations): Ti
       run: (recordId, action, opts) => {
         const row = rowById.get(recordId);
         if (row) return ops.observation(row, action, opts);
+        if (action !== 'select' && action !== 'seek') return;
         const iv = ivById.get(recordId);
-        if (!iv || (action !== 'select' && action !== 'seek')) return;
-        if (iv.observation) ops.observationInterval(iv);
-        ops.selectInterval(id, recordId);
-        if (action === 'seek') ops.seekTo(iv.startEt);
+        if (iv) return choose(iv, action === 'seek');
+        // The remembered selection, outside the loaded span: seek still works.
+        if (remembered?.id === recordId && action === 'seek') ops.seekTo(remembered.et);
       },
+      ...(bounded ? {
+        coverage: { loaded: intervals.length, known: window?.known ?? null },
+        ...(ops.trackNeighbor ? {
+          stepBeyond: async (direction: -1 | 1, fromEt: number, signal: AbortSignal) => {
+            const iv = await ops.trackNeighbor!(trackKey, fromEt, direction, signal);
+            if (!iv || signal.aborted) return false;
+            choose(iv, true);
+            return true;
+          },
+        } : {}),
+      } : {}),
     });
   }
 

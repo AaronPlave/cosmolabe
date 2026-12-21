@@ -50,7 +50,8 @@
   const selectedId = $derived(track.selectedId === undefined ? cursors[track.descriptor.id] ?? null : track.selectedId);
   const position = $derived(navigatorPosition(track.records, selectedId, vs.et));
   const selected = $derived(position.index >= 0 ? track.records[position.index] : undefined);
-  const count = $derived(navigatorCountText(position));
+  let reaching = $state(false);
+  const count = $derived(reaching ? 'Loading…' : navigatorCountText(position, track.coverage));
   const canFit = $derived(!!selected && (selected.end ?? selected.et) > selected.et);
   const hasActions = $derived(canFit || track.actions.length > 0);
 
@@ -81,6 +82,7 @@
     request?.abort();
     request = null;
     pending = null;
+    reaching = false;
   }
   async function act(record: NavRecord | undefined, action: 'fly' | 'replay') {
     if (!record) return;
@@ -121,12 +123,35 @@
     moreMenu.togglePopover();
   }
 
-  /** Previous / next: select the record and move the clock to it. */
+  /**
+   * Previous / next: select the record and move the clock to it. Past the
+   * loaded span of a window-limited track, ask its provider for the next
+   * record (cancelled by the next step; a failure shows beside the bar).
+   */
   export function step(direction: -1 | 1) {
     const record = direction < 0 ? position.previous : position.next;
-    if (!record) return false;
-    run(record, 'seek');
+    if (record) {
+      run(record, 'seek');
+      return true;
+    }
+    if (!track.stepBeyond) return false;
+    void reach(direction);
     return true;
+  }
+  async function reach(direction: -1 | 1) {
+    cancelAction();
+    const current = request = new AbortController();
+    reaching = true;
+    actionError = '';
+    try {
+      setPlaying(false);
+      const found = await track.stepBeyond!(direction, selected?.et ?? vs.et, current.signal);
+      if (!current.signal.aborted && !found) actionError = `No ${direction < 0 ? 'earlier' : 'later'} ${track.noun}.`;
+    } catch (e) {
+      if (!current.signal.aborted) actionError = `Couldn't load the ${direction < 0 ? 'previous' : 'next'} ${track.noun}: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      if (request === current) { request = null; reaching = false; }
+    }
   }
 
   function fit() {
@@ -196,7 +221,7 @@
   {/if}
 
   <button class="tl-icon-btn" aria-label={`Previous ${track.noun}`} title={`Previous ${track.noun}: select it and move the clock to it ([)`}
-    disabled={!position.previous} onclick={() => step(-1)}><ChevronLeft size={14} /></button>
+    disabled={!position.previous && !track.stepBeyond} onclick={() => step(-1)}><ChevronLeft size={14} /></button>
   <button bind:this={trigger} class="nav-record" aria-haspopup="dialog" aria-expanded={chooserOpen} aria-controls={chooserId}
     aria-label={selected ? `${selected.label}, ${count}. Choose ${track.noun}` : `Choose ${track.noun}`} onclick={openChooser}>
     <span class="nav-record-name">{selected ? selected.label : `No ${track.noun} selected`}</span>
@@ -204,7 +229,7 @@
     <ChevronDown size={12} />
   </button>
   <button class="tl-icon-btn" aria-label={`Next ${track.noun}`} title={`Next ${track.noun}: select it and move the clock to it (])`}
-    disabled={!position.next} onclick={() => step(1)}><ChevronRight size={14} /></button>
+    disabled={!position.next && !track.stepBeyond} onclick={() => step(1)}><ChevronRight size={14} /></button>
 
   {#snippet actionBtns()}
     {#if canFit}<button class="nav-btn" onclick={fit} title="Fit the window to the selected {track.noun}">Fit</button>{/if}
