@@ -1580,6 +1580,46 @@ export class SpiceBindings {
     );
   }
 
+  /**
+   * Phase-angle interval finder (gfpa): intervals over [start,stop] in which the
+   * phase angle (rad) at `target` between `illmn` and the observer satisfies
+   * `relate` (e.g. "<", ">", "=", "LOCMAX", "ABSMIN") against refval. The angle
+   * is the one phaseq_c evaluates, so the target sits at the observer's
+   * light-time epoch under a corrected `abcorr` -- which no gfsep call can
+   * express. `adjust` applies only to the ABSMAX/ABSMIN relations. Returns [s,e]
+   * ET-second intervals.
+   */
+  gfpa(
+    target: string,
+    illmn: string,
+    abcorr: AberrationCorrection,
+    observer: string,
+    relate: string,
+    refval: number,
+    adjust: number,
+    step: number,
+    start: number,
+    stop: number,
+    maxIntervals = 1000,
+  ): [number, number][] {
+    return this.runGfWindow(start, stop, maxIntervals, (cnfineCell, resultCell) =>
+      this.call(
+        'gfpa_c',
+        this.str(target),
+        this.str(illmn),
+        this.str(abcorr),
+        this.str(observer),
+        this.str(relate),
+        refval,
+        adjust,
+        step,
+        maxIntervals,
+        cnfineCell,
+        resultCell,
+      ),
+    );
+  }
+
   // --- Reporting geometry finders -----------------------------------------------
   // The same four searches as above, run through CSPICE's general entry points
   // (gfevnt_c, gfocce_c via native/gf-report.c) instead of the simplified
