@@ -6,6 +6,9 @@
   import ObservationProductId from './ObservationProductId.svelte';
   import ObservationArchiveSearch from './ObservationArchiveSearch.svelte';
   import ObservationRecordList from './ObservationRecordList.svelte';
+  import ObservationAutoDiscovery from './ObservationAutoDiscovery.svelte';
+  import { autoDiscovery, autoDiscoveryProviders, dismissAutoObservation, keepAutoObservation } from '../lib/observation-auto.svelte';
+  import { isAutomaticSource } from '../lib/observation-archives';
   import { defaultObservationProviders } from '../lib/observation-archives/builtins';
   import { workspace } from '../lib/workspace.svelte';
   import {
@@ -22,8 +25,10 @@
   let { onClose }: { onClose: () => void } = $props();
   const renderer = $derived.by(() => { void vs.observationRevision; return getRenderer(); });
   const providers = $derived(workspace.embedded ? workspace.observationArchives : defaultObservationProviders(renderer));
-  const count = $derived(loadedObservations().length);
-  let archive = $state(false);
+  const count = $derived(loadedObservations().filter(row => !isAutomaticSource(row.record.runtimeSource)).length);
+  const autoProviders = $derived(autoDiscoveryProviders(providers));
+  let mode = $state<'scene' | 'discover' | 'auto'>('scene');
+  const archive = $derived(mode === 'discover');
   let revision = $state(0);
   let error = $state('');
   let replaying = $state(false);
@@ -32,7 +37,7 @@
     const current = renderer;
     if (current !== scene) {
       scene = current;
-      archive = false;
+      mode = 'scene';
       error = '';
     }
   });
@@ -112,21 +117,29 @@
   <div class="observation-browser" class:compact-workspace={shell.layout === 'compact'}>
     {#if providers.length}
       <div class="flex shrink-0 gap-1" role="group" aria-label="Observation browser mode">
-        <Button size="sm" variant={archive ? 'ghost' : 'secondary'} aria-pressed={!archive} onclick={() => { archive = false; error = ''; }}>
+        <Button size="sm" variant={mode === 'scene' ? 'secondary' : 'ghost'} aria-pressed={mode === 'scene'} onclick={() => { mode = 'scene'; error = ''; }}>
           In scene ({count})
         </Button>
-        <Button size="sm" variant={archive ? 'secondary' : 'ghost'} aria-pressed={archive} onclick={() => { archive = true; error = ''; }}>
+        <Button size="sm" variant={archive ? 'secondary' : 'ghost'} aria-pressed={archive} onclick={() => { mode = 'discover'; error = ''; }}>
           Discover
         </Button>
+        {#if autoProviders.length}
+          <Button size="sm" variant={mode === 'auto' ? 'secondary' : 'ghost'} aria-pressed={mode === 'auto'} onclick={() => { mode = 'auto'; error = ''; }}>
+            {autoDiscovery.enabled ? 'Automatic (on)' : 'Automatic'}
+          </Button>
+        {/if}
       </div>
       <div class="observation-view discover" class:hidden={!archive}>
         {#key renderer}<ObservationArchiveSearch active={archive} {providers} />{/key}
       </div>
+      {#if mode === 'auto' && autoProviders.length}
+        <div class="observation-view"><ObservationAutoDiscovery providers={autoProviders} /></div>
+      {/if}
     {/if}
-    <div class="observation-view scene" class:hidden={archive && providers.length > 0}>
+    <div class="observation-view scene" class:hidden={mode !== 'scene' && providers.length > 0}>
       {#if error}<p class="ui-helper text-warning" role="alert">{error}</p>{/if}
       {#key renderer}
-      <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose} active={!archive} {photoProvider}
+      <ObservationRecordList initialTarget={shell.observationTarget ?? ''} onChoose={choose} active={mode === 'scene'} {photoProvider}
         onPreview={row => previewObservationSelection(row?.selections[0] ?? null)}>
         {#snippet listActions()}
           {#if count}
@@ -242,6 +255,11 @@
                       <Button size="sm" variant="ghost" onclick={() => choose(row, 'seek', component)}>Seek clock</Button>
                       {#if compare}
                         <Button size="sm" variant="ghost" onclick={() => act(() => compareObservationExposure(selection))}>Compare with reconstruction</Button>
+                      {/if}
+                      {#if isAutomaticSource(record.runtimeSource) && record.productId}
+                        {@const id = record.productId}
+                        <Button size="sm" variant="ghost" title="Automatic discovery placed this and will release it" onclick={() => keepAutoObservation(id)}>Keep in scene</Button>
+                        <Button size="sm" variant="ghost" onclick={() => dismissAutoObservation(id)}>Hide</Button>
                       {/if}
                       {#if record.runtimeSource?.startsWith('archive:')}
                         {@const source = record.runtimeSource}

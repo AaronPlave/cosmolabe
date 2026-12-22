@@ -892,6 +892,116 @@ try {
     await inPage(() => window.customArchiveViewer.dispose());
   });
 
+  await check('automatic discovery shows a host archive as playback reaches it, within its budgets, and leaves nothing behind', async () => {
+    const start = await inPage(async () => {
+      const host = window.host;
+      // One exposure a minute from T0 + 30 min, on a wide camera above Earth, plus one of a body this scene lacks.
+      const requests = window.autoRequests = { searches: [], inspected: [], loads: 0, live: 0, peak: 0 };
+      const image = (n) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = `hsl(${n * 40} 90% 55%)`;
+        ctx.fillRect(0, 0, 64, 64);
+        return canvas;
+      };
+      const iso = (s) => host.utc(host.T0 + s).replace('Z', '');
+      const records = Array.from({ length: 40 }, (_, n) => ({ id: `auto-${n}`, target: n === 1 ? 'Ceres' : 'Earth', archive: 'Survey', timeSystem: 'UTC',
+        startTime: iso(1800 + 60 * n), stopTime: iso(1801 + 60 * n) }));
+      const counted = async (work) => {
+        requests.peak = Math.max(requests.peak, ++requests.live);
+        try { await new Promise((r) => setTimeout(r, 40)); return work(); } finally { requests.live--; }
+      };
+      const viewer = await host.mountCosmolabe(document.getElementById('viewer'), {
+        observationArchives: [{
+          id: 'survey', name: 'Survey', targets: ['Earth'], defaults: { target: 'Earth' }, supportsAllTargets: true,
+          search: (query) => counted(() => {
+            requests.searches.push({ allTargets: query.allTargets, start: query.start, end: query.end });
+            const found = records.filter((r) => r.stopTime >= query.start && r.startTime <= query.end);
+            return { records: found.slice(query.offset, query.offset + 24), total: found.length, more: query.offset + 24 < found.length };
+          }),
+          inspect: (record) => counted(() => { requests.inspected.push(record.id); return { availability: { surface: 'image', replay: 'none' } }; }),
+          async load(record) {
+            const n = Number(record.id.slice(5));
+            const startEt = host.T0 + 1800 + 60 * n;
+            return { observation: { name: record.id, target: 'Earth', archive: 'Survey', coverage: { kind: 'unavailable' },
+              groups: [{ recordId: record.id, obsRate: 0, startEt, endEt: startEt + 1, exposureEt: startEt, provenance: 'simulated', image: {
+                url: 'https://survey.invalid/never-fetched', provenance: 'simulated',
+                camera: { widthPx: 64, heightPx: 64, focalLengthPx: [32, 32], principalPointPx: [32, 32], calibrationSource: 'Fixture' },
+                acquisition: { source: 'explicit', positionKm: [0, 0, 20000], cameraToTarget: [0, 1, 0, 0] } } }] },
+            image: { kind: 'loader', load: async () => { requests.loads++; return { width: 64, height: 64, source: image(n) }; } } };
+          },
+        }],
+      });
+      window.autoViewer = viewer;
+      await viewer.loadCatalog({ json: host.sceneCatalog(false), baseUrl: document.baseURI });
+      viewer.control.setPlaying(false);
+      viewer.control.setTime({ kind: 'et', et: host.T0 + 1780 });
+      viewer.control.setCamera([9000, 0, 30000], [0, 0, 0]);
+      const c = viewer.control.getCamera();
+      return { et: viewer.control.getTime(), camera: JSON.stringify([c.position, c.target]) };
+    });
+    const automatic = () => inPage(() => window.autoViewer.control.listObservations().filter((r) => r.runtimeSource?.startsWith('auto-archive:')).length);
+    await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Automatic', exact: true }).click();
+    const toggle = page.getByRole('checkbox', { name: 'Find exposures during playback', exact: true });
+    assert(!(await toggle.isChecked()), 'Automatic discovery should start off');
+    await page.waitForTimeout(600);
+    assert((await inPage(() => window.autoRequests.searches.length)) === 0, 'The archive was searched before discovery was turned on');
+
+    await toggle.check();
+    const rows = page.getByRole('list', { name: 'Automatic observations' });
+    await rows.locator('[data-auto-result="image"]').first().waitFor();
+    await rows.getByText(/Photo only · Ceres is not in this scene/).waitFor();
+    const paused = await inPage(() => {
+      const c = window.autoViewer.control.getCamera();
+      return { et: window.autoViewer.control.getTime(), camera: JSON.stringify([c.position, c.target]), instrument: window.autoViewer.control.getInstrument() };
+    });
+    assert(paused.et === start.et && paused.camera === start.camera && !paused.instrument, `Discovery moved the scene: ${JSON.stringify({ start, paused })}`);
+
+    // Play 60x: every exposure lasts one second, a sixtieth of a second of playback.
+    await inPage(() => {
+      const { control } = window.autoViewer;
+      const seen = window.autoSeen = { drawn: [], held: 0, records: 0, together: 0 };
+      window.autoWatch = setInterval(() => {
+        const projections = control.listObservationProjections();
+        const drawn = projections.filter((p) => p.display === 'drawn');
+        for (const p of drawn) if (!seen.drawn.includes(p.recordId)) seen.drawn.push(p.recordId);
+        seen.together = Math.max(seen.together, drawn.length);
+        seen.held = Math.max(seen.held, projections.length);
+        seen.records = Math.max(seen.records, control.listObservations().filter((r) => r.runtimeSource?.startsWith('auto-archive:')).length);
+      }, 50);
+      control.setTimeRate(60);
+      control.setPlaying(true);
+    });
+    await page.waitForFunction(() => window.autoSeen.drawn.length >= 4, null, { timeout: 60_000 });
+    await inPage(() => { window.autoViewer.control.setPlaying(false); clearInterval(window.autoWatch); });
+    const r = await inPage(() => ({ seen: window.autoSeen, requests: window.autoRequests }));
+    assert(r.seen.together <= 3 && r.seen.held <= 6 && r.seen.records <= 13, `Over budget: ${JSON.stringify(r.seen)}`);
+    assert(r.requests.peak <= 2, `More than one search and one check ran at once: ${r.requests.peak}`);
+    assert(r.requests.searches.every((q) => q.allTargets), 'The provider can search all targets, so it should be asked to');
+    assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.includes('auto-1'), `Repeated or needless checks: ${r.requests.inspected}`);
+    if (process.env.CL_SHOTS) await page.screenshot({ path: path.join(process.env.CL_SHOTS, 'embed-automatic-playback.png') });
+
+    // A kept record becomes the user's; everything else leaves with the setting.
+    await rows.getByRole('button', { name: /^Keep .* in scene$/ }).first().click();
+    await page.getByRole('button', { name: 'In scene (1)', exact: true }).waitFor();
+    await toggle.uncheck();
+    assert((await automatic()) === 0, 'Turning discovery off left its records in the scene');
+    const left = await inPage(() => window.autoViewer.control.listObservationProjections());
+    assert(left.length === 1 && left[0].timeDisplay === 'always', `Kept images: ${JSON.stringify(left)}`);
+
+    // The setting carries to the next scene, its records do not.
+    await toggle.check();
+    await page.waitForFunction(() => window.autoViewer.control.listObservations().some((row) => row.runtimeSource?.startsWith('auto-archive:')));
+    await inPage(() => window.autoViewer.loadCatalog({ json: window.host.sceneCatalog(false), baseUrl: document.baseURI }));
+    assert(!(await inPage(() => window.autoViewer.control.listObservations().some((row) => row.runtimeSource?.startsWith('archive:')))), 'The kept record outlived its scene');
+    await inPage(() => window.autoViewer.dispose());
+    const after = await inPage(() => window.autoRequests.searches.length);
+    await page.waitForTimeout(1000);
+    assert((await inPage(() => window.autoRequests.searches.length)) === after, 'Discovery outlived the workspace');
+  });
+
   await check('no console errors or page errors', async () => {
     assert(problems.length === 0, problems.join('\n'));
   });

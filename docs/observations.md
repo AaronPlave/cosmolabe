@@ -20,6 +20,20 @@ Result rows show the provider’s known surface capability alongside the publish
 
 Discover shows the same display states and image visibility controls as In scene. Use **Remove from scene** in **Product details** to remove an archive record and its displays. The projector independently bounds image decoding and GPU residency.
 
+### Find exposures during playback
+
+**Automatic** in Observations looks up archived exposures near the clock and shows them as playback reaches them. It is off until you turn on **Find exposures during playback**, and it never moves the clock or camera or opens an instrument window. The choice lasts until you reload the page.
+
+Each row gives the exposure's target, start time and state, from **Upcoming** through **Shutter open** to **Passed**, and what could be verified: **Image**, **Footprint only**, or **Photo only** with the reason. Images are drawn only where Discover could draw them. Saturn, ring and sky exposures stay photo only.
+
+Most exposures last a second or less. **Hold brief images** keeps an image drawn for about six seconds of playback after its shutter closes, or before it opens when playing in reverse, up to ten minutes of mission time. The row then reads **Held after exposure**. This affects the display alone: the recorded start and stop times, the timeline and the row do not change. Turn it off to see each image only while its shutter was open.
+
+What it adds is temporary and is not counted in **In scene**. Records leave as the clock moves on, when you turn it off, or when the scene changes. **Keep in scene** makes one yours, as does showing its image persistently or pinning its footprint. **Hide** keeps an exposure away for the rest of the scene, and so does removing a record you had added yourself. **Restore hidden** brings them back. A record you have selected stays until you select something else.
+
+The work is bounded. Metadata is read first, in half-hour windows of mission time around the clock and ahead of it in the playback direction, with at most four pages per window. One search and one product check run at a time. At most 12 records are placed, 6 images hold pixels and 3 are drawn. A seek cancels requests it leaves behind, and searches wait until scrubbing stops. Exposures that would pass before a check could finish are skipped. Above 1200× playback the search pauses and says so. Failed requests are retried after 2 seconds, doubling to a minute.
+
+OPUS is searched across all targets. Archives that take one target at a time, such as Lunar ODE, are searched for the tracked body when they cover it, or their default target.
+
 ### Cassini ISS
 
 OPUS lists ISS exposures by target and detector, including Saturn. Saturn defaults to **Entire archive** for photo discovery. Cloud and ring products are outside the integration’s solid-surface projection. The curated Cassini records can resolve their thumbnails and browse photographs using their OPUS product IDs. Finest-resolution order is applied by OPUS using the target's published body-center resolution. This can differ from local surface image scale.
@@ -49,7 +63,9 @@ Use the replay's loaded camera observations. A live Bennu archive adapter still 
 
 ## Embedded viewer
 
-Embeds opt in to archive search with `observationArchives` at mount. Built-in and host providers use the same search, inspection and materialization contract. Give each integration a unique `id`, such as `opus:cassini-iss`, and use `archiveName` for the archive label. A provider can declare region and sort support, return per-product availability with projection and replay reasons, and supply its own footprint or image loader. The optional `photo` contract matches product IDs and resolves thumbnail or browse URLs independently of geometry. It receives an abort signal. For live replay, `replay` prepares geometry at the acquisition epoch. A streamed provider may then commit the clock once the live geometry has been verified. The optional `replayResident` check reports whether that geometry is already live.
+Embeds opt in to archive search with `observationArchives` at mount. Built-in and host providers use the same search, inspection and materialization contract. Give each integration a unique `id`, such as `opus:cassini-iss`, and use `archiveName` for the archive label. A provider can declare region and sort support, return per-product availability with projection and replay reasons, and supply its own footprint or image loader. The optional `photo` contract matches product IDs and resolves thumbnail or browse URLs independently of geometry. It receives an abort signal. For live replay, `replay` prepares geometry at the acquisition epoch. A streamed provider may then commit the clock once the live geometry has been verified. The optional `replayResident` check reports whether that geometry is already live. Any provider that does not need a region is also offered under **Automatic**. It calls `search` with a UTC range, with `allTargets` when the provider declares `supportsAllTargets`, then `inspect` and `load` for the few exposures playback can reach. Declare `availability` to rule out products without a request.
+
+Records that automatic discovery placed have a `runtimeSource` starting with `auto-archive:`. Those the user added or kept start with `archive:`.
 
 Hosts can add or replace scene-scoped records through `viewer.observations.replace(source, records)` and remove them with `viewer.observations.remove(source)`. Supply verified polygons, explicit registered camera poses or mission-state camera attachments without requiring SPICE. Set `ui.observationBrowser: false` to hide the tool.
 

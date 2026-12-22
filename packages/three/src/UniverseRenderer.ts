@@ -1092,6 +1092,21 @@ export class UniverseRenderer {
     return names;
   }
 
+  /**
+   * Hand a source's records to another source as they are: names, footprint pins, projections and
+   * resident images stay. False when `from` has no records or `to` already has some.
+   */
+  adoptObservationSource(from: string, to: string): boolean {
+    const names = this._observationSources.get(from);
+    if (!to.trim() || !names || this._observationSources.has(to)) return false;
+    this._observationSources.delete(from);
+    this._observationSources.set(to, names);
+    for (const name of names) this._observationOwners.set(name, { ...this._observationOwners.get(name)!, source: to });
+    this.observationSourceRevision++;
+    this.events.emit('observations:changed', { removed: [], updated: names });
+    return true;
+  }
+
   runtimeObservationSource(name: string): string | null {
     return this._observationOwners.get(name)?.source ?? null;
   }

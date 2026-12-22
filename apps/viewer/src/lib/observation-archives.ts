@@ -10,6 +10,11 @@ export type ArchiveDetails = ObservationArchiveDetails;
 export const archiveObservationSource = (provider: ObservationArchiveProvider, record: ArchiveObservation) =>
   `archive:${JSON.stringify(record.archiveTarget ? [provider.id, record.id, record.target] : [provider.id, record.id])}`;
 
+/** The source of a record that automatic discovery placed: transient, and never one the user added. */
+export const automaticObservationSource = (provider: ObservationArchiveProvider, record: ArchiveObservation) =>
+  `auto-${archiveObservationSource(provider, record)}`;
+export const isAutomaticSource = (source: string | null | undefined) => !!source?.startsWith('auto-archive:');
+
 interface ArchiveReplay {
   resident?: () => boolean;
   prepare?: (signal: AbortSignal) => Promise<void>;
@@ -21,8 +26,8 @@ const geometryRevisions = new WeakMap<Observation, string>();
 
 /** Retain richer products when reinspection temporarily loses access to a file or geometry. */
 export async function materializeArchiveObservation(renderer: UniverseRenderer, provider: ObservationArchiveProvider,
-  record: ArchiveObservation, details: ArchiveDetails, signal: AbortSignal, existingName?: string): Promise<string> {
-  const source = archiveObservationSource(provider, record);
+  record: ArchiveObservation, details: ArchiveDetails, signal: AbortSignal, existingName?: string,
+  source = archiveObservationSource(provider, record)): Promise<string> {
   const currentRevision = acquisitionGeometry(renderer)?.sourceRevision;
   if (details.geometrySourceRevision !== undefined && details.geometrySourceRevision !== currentRevision) {
     details = await provider.inspect(record, signal);
