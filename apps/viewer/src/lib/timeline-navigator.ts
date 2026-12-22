@@ -67,7 +67,7 @@ export function navigatorPosition(
  * track in display order. Stepping to it focuses its track, as a mark click
  * would; nothing is focused before the user steps.
  */
-export function nearestAcrossTracks<T extends { id: string; records: readonly NavRecord[] }>(
+export function nearestAcrossTracks<T extends { records: readonly NavRecord[] }>(
   tracks: readonly T[], et: number, direction: -1 | 1,
 ): { track: T; record: NavRecord } | null {
   let best: { track: T; record: NavRecord } | null = null;
