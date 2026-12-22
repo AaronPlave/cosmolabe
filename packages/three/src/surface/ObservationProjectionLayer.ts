@@ -95,6 +95,13 @@ export interface ProjectionSpec {
    * Omitted bounds are open. Placement never depends on it.
    */
   readonly display?: { readonly startEt?: number; readonly endEt?: number };
+  /**
+   * Shown on the host's initiative rather than the user's, for an exposure with this recorded
+   * shutter interval. Its display window then holds in every display mode, `all` included, and at
+   * most `maxTransientDrawn` such projections load or draw at one clock time: those whose shutter
+   * is open, then those nearest to it. Both are decided from the clock each frame.
+   */
+  readonly transient?: { readonly startEt: number; readonly endEt: number };
 }
 
 /** Why a projection did not draw this frame. */
@@ -136,6 +143,8 @@ export interface ObservationProjectionStatus {
   readonly visible: boolean;
   readonly opacity: number;
   readonly pinned: boolean;
+  /** See `ProjectionSpec.transient`. */
+  readonly transient: boolean;
   readonly display: ProjectionDisplay;
   /** Simulation-clock window it is shown in; no bounds = shown at any time. */
   readonly displayWindow: { readonly startEt?: number; readonly endEt?: number };
@@ -177,6 +186,8 @@ export interface ObservationProjectionOptions extends ResidencyOptions {
   maxDepthSize?: number;
   /** Most projections drawn in one frame. Default 8. */
   maxDrawnProjections?: number;
+  /** Most transient projections (`ProjectionSpec.transient`) loaded for display or drawn at once. Default 3. */
+  maxTransientDrawn?: number;
   /** Most depth maps re-rendered in one frame. Default 4. */
   maxDepthRendersPerFrame?: number;
   /**
@@ -215,6 +226,7 @@ interface Item {
   visible: boolean;
   opacity: number;
   display: { startEt?: number; endEt?: number };
+  transient: { startEt: number; endEt: number } | null;
   gpu: Gpu;
   /** Passed this frame's precheck: may draw in either pass. */
   eligible: boolean;
@@ -541,6 +553,9 @@ export class ObservationProjectionLayer {
   private readonly maxDepthSize: number;
   private readonly maxDrawn: number;
   private readonly maxDepthRenders: number;
+  private readonly maxTransient: number;
+  /** Transient projections that may show at this clock time. */
+  private admitted = new Set<string>();
   private readonly sameFrame: (a: string, b: string) => boolean;
   /** See `ObservationProjectionOptions.minAcquisitionFacing`; 0 draws every front-facing receiver. */
   minAcquisitionFacing: number;
@@ -573,6 +588,7 @@ export class ObservationProjectionLayer {
     this.maxDepthSize = options.maxDepthSize ?? 1024;
     this.maxDrawn = options.maxDrawnProjections ?? 8;
     this.maxDepthRenders = options.maxDepthRendersPerFrame ?? 4;
+    this.maxTransient = options.maxTransientDrawn ?? 3;
     this.sameFrame = options.sameFrame ?? ((a, b) => a.toUpperCase() === b.toUpperCase());
     this.minAcquisitionFacing = options.minAcquisitionFacing ?? 0.25;
     if (!(this.maxDepthSize >= 16) || !(this.maxDrawn >= 1) || !(this.maxDepthRenders >= 1)) throw new Error('Invalid projection layer budgets');
@@ -586,7 +602,10 @@ export class ObservationProjectionLayer {
     this.checkWindow(spec.display);
     const visible = spec.visible ?? true;
     const display = { ...spec.display };
-    const entry = this.residency.add(spec.projection, spec.image, { active: visible && this.displayMode !== 'off' && this.inWindow(display), pinned: spec.pinned });
+    const transient = spec.transient ? { ...spec.transient } : null;
+    // A transient one waits for admission below.
+    const active = !transient && visible && this.displayMode !== 'off' && this.inWindow({ display, transient });
+    const entry = this.residency.add(spec.projection, spec.image, { active, pinned: spec.pinned });
     const gpu: Gpu = {
       texture: null, generation: -1, depth: null, depthFrame: -1,
       drape: new THREE.ShaderMaterial({
@@ -600,9 +619,10 @@ export class ObservationProjectionLayer {
       }),
     };
     this.items.set(spec.projection.id, {
-      entry, visible, opacity, display, gpu, eligible: false, modelDraws: null, lastDisplay: 'not-ready', lastSurface: null, occlusion: 'pending',
+      entry, visible, opacity, display, transient, gpu, eligible: false, modelDraws: null, lastDisplay: 'not-ready', lastSurface: null, occlusion: 'pending',
       mapCurrent: false,
     });
+    if (transient) this.sync();
     return this.status(spec.projection.id)!;
   }
 
@@ -617,6 +637,7 @@ export class ObservationProjectionLayer {
     item.gpu.drapeModel?.dispose();
     item.gpu.depthMaterial.dispose();
     if (!this.items.size) this.dropAllProxies();
+    if (item.transient) this.sync();
     return true;
   }
 
@@ -628,7 +649,7 @@ export class ObservationProjectionLayer {
 
   setVisible(id: string, visible: boolean): void {
     this.require(id).visible = visible;
-    this.syncActive(id);
+    this.sync();
   }
   setPinned(id: string, pinned: boolean): void { this.require(id); this.residency.setPinned(id, pinned); }
   setOpacity(id: string, opacity: number): void {
@@ -638,18 +659,23 @@ export class ObservationProjectionLayer {
   setDisplayWindow(id: string, display: { startEt?: number; endEt?: number } | null): void {
     this.checkWindow(display ?? undefined);
     this.require(id).display = { ...display };
-    this.syncActive(id);
+    this.sync();
+  }
+  /** Make a projection transient, or (null) the user's: an ordinary, persistent one. */
+  setTransient(id: string, shutter: { startEt: number; endEt: number } | null): void {
+    this.require(id).transient = shutter ? { ...shutter } : null;
+    this.sync();
   }
 
   /** The simulation clock: decides only whether each historical image is shown (and so loaded). */
   setDisplayMode(mode: 'off' | 'auto' | 'all'): void {
     this.displayMode = mode;
-    for (const id of this.items.keys()) this.syncActive(id);
+    this.sync();
   }
 
   setTime(et: number): void {
     this.et = et;
-    for (const id of this.items.keys()) this.syncActive(id);
+    this.sync();
   }
 
   ids(): string[] { return [...this.items.keys()]; }
@@ -664,8 +690,8 @@ export class ObservationProjectionLayer {
       provenance: p.provenance, correction: p.pose.correction, poseSource: p.pose.source,
       ...(p.pose.derivation ? { derivation: p.pose.derivation } : {}),
       state: entry.state, ...(entry.reason ? { reason: entry.reason } : {}), ...(entry.message ? { message: entry.message } : {}),
-      visible: item.visible, opacity: item.opacity, pinned: entry.pinned,
-      display: !item.visible || this.displayMode === 'off' ? 'hidden' : !this.inWindow(item.display) ? 'outside-display-window' : item.lastDisplay,
+      visible: item.visible, opacity: item.opacity, pinned: entry.pinned, transient: !!item.transient,
+      display: this.gate(id, item) ?? item.lastDisplay,
       displayWindow: { ...item.display },
       surface: item.lastSurface, occlusion: item.occlusion,
       imageBytes: entry.bytes, textureBytes: textureBytes(gpu), depthBytes: depthBytes(gpu),
@@ -777,20 +803,36 @@ export class ObservationProjectionLayer {
 
   // ── Internals ──────────────────────────────────────────────────────────────
 
-  private inWindow(display: { startEt?: number; endEt?: number }): boolean {
-    return this.displayMode === 'all' || !((display.startEt !== undefined && this.et < display.startEt) || (display.endEt !== undefined && this.et > display.endEt));
+  private inWindow({ display, transient }: Pick<Item, 'display' | 'transient'>): boolean {
+    return (this.displayMode === 'all' && !transient) ||
+      !((display.startEt !== undefined && this.et < display.startEt) || (display.endEt !== undefined && this.et > display.endEt));
   }
 
-  private syncActive(id: string): void {
-    const item = this.items.get(id);
-    if (item) this.residency.setActive(id, item.visible && this.displayMode !== 'off' && this.inWindow(item.display));
+  /** Why the clock, the user or the transient limit keeps an item off screen, whatever its pixels or surface; else null. */
+  private gate(id: string, item: Item): ProjectionDisplay | null {
+    if (!item.visible || this.displayMode === 'off') return 'hidden';
+    if (!this.inWindow(item)) return 'outside-display-window';
+    return item.transient && !this.admitted.has(id) ? 'draw-budget' : null;
+  }
+
+  /** Re-decide which projections are wanted on screen, transient ones within their limit. */
+  private sync(): void {
+    const away = ({ startEt, endEt }: { startEt: number; endEt: number }) => Math.max(0, startEt - this.et, this.et - endEt);
+    this.admitted = new Set([...this.items].filter(([, item]) => item.transient && item.visible && this.displayMode !== 'off' && this.inWindow(item) &&
+      // A failed image draws nothing, so it holds no place. One refused for memory still waits for it.
+      (item.entry.state !== 'unavailable' || item.entry.reason === 'budget'))
+      .sort(([a, x], [b, y]) => away(x.transient!) - away(y.transient!) || y.transient!.startEt - x.transient!.startEt || (a < b ? -1 : 1))
+      .slice(0, this.maxTransient).map(([id]) => id));
+    // Those leaving first, so their memory can serve those arriving.
+    for (const [id, item] of this.items) if (this.gate(id, item)) this.residency.setActive(id, false);
+    for (const [id, item] of this.items) if (!this.gate(id, item)) this.residency.setActive(id, true);
   }
 
   /** Why an item cannot draw this frame, or null when it may. */
   private precheck(item: Item, byName: Map<string, ProjectionSurfaceBody>): ProjectionDisplay | null {
     const { entry } = item;
-    if (!item.visible || this.displayMode === 'off') return 'hidden';
-    if (!this.inWindow(item.display)) return 'outside-display-window';
+    const gate = this.gate(entry.projection.id, item);
+    if (gate) return gate;
     if (entry.state !== 'ready') return 'not-ready';
     const bm = byName.get(entry.projection.pose.target.toUpperCase());
     if (!bm || !bm.visible) return 'no-target-body';

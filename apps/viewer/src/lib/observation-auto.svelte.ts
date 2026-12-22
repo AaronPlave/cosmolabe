@@ -17,6 +17,7 @@ import { defaultObservationProviders } from './observation-archives/builtins';
 import {
   AutoDiscovery, supportsAutoDiscovery, type AutoDiscoveryHost, type AutoSnapshot, type AutoUserAction,
 } from './observation-auto-discovery';
+import { imageDisplayLabel } from './observation-image-display';
 import { loadedObservations, observationUtc } from './observation-control.svelte';
 import { resettable } from './session.svelte';
 import { getRenderer, onViewerEvent, vs } from './viewer-state.svelte';
@@ -35,6 +36,14 @@ resettable(autoDiscovery);
 let snapshot = $state.raw<AutoSnapshot | null>(null);
 export const autoDiscoverySnapshot = (): AutoSnapshot | null => snapshot;
 
+/** Products the user hid or took out of this scene, by provider. They stay away until restored or the scene goes. */
+const dismissals = new Map<string, Set<string>>();
+function dismissedFrom(providerId: string): Set<string> {
+  let ids = dismissals.get(providerId);
+  if (!ids) dismissals.set(providerId, ids = new Set());
+  return ids;
+}
+
 let run: { renderer: UniverseRenderer; discovery: AutoDiscovery } | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -45,10 +54,8 @@ export function autoDiscoveryProviders(providers?: readonly ObservationArchivePr
 
 /** What the scheduler may do to one renderer. Exported for tests. */
 export function autoDiscoveryHost(renderer: UniverseRenderer, provider: ObservationArchiveProvider): AutoDiscoveryHost {
-  /** What this scheduler last asked of each image, so that a change by the user can be told apart. */
-  const asked = new Map<string, { id: string; drawn: boolean }>();
-  /** Footprints this scheduler pinned while their exposure is on. */
-  const pinned = new Set<string>();
+  /** Images this scheduler projected. One it did not is the user's doing. */
+  const mine = new Set<string>();
   const projections = renderer.observationProjections;
   const visualizer = renderer.getObservationsVisualizer();
   const imageId = (name: string) => {
@@ -59,7 +66,8 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
     const target = record.target?.toUpperCase();
     return !!target && renderer.getContext().universe.getAllBodies().some(body => body.name.toUpperCase() === target);
   };
-  const forget = (name: string) => { asked.delete(name); pinned.delete(name); };
+  /** Back to the ordinary display rules, as for a record the user added. */
+  const settle = (name: string) => { mine.delete(name); visualizer.setTransientWindow(name, null); };
 
   return {
     clock: () => {
@@ -86,62 +94,66 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
       return { name, surface: imageId(name) ? 'image' : coverage && coverage !== 'unavailable' ? 'footprint' : 'none' };
     },
     release(record, name) {
-      forget(name);
+      settle(name);
       const source = automaticObservationSource(provider, record);
       if (renderer.runtimeObservationSource(name) === source) renderer.replaceObservationSource(source, []);
     },
-    keep(record, name) {
-      const id = asked.get(name)?.id;
-      const pinnedHere = pinned.has(name);
+    keep(record, name, show) {
       if (!renderer.adoptObservationSource(automaticObservationSource(provider, record), archiveObservationSource(provider, record))) return false;
-      forget(name);
-      // Theirs now: shown across clock changes, as Show on surface and Show footprint do.
-      if (imageId(name)) {
-        const image = id && projections.status(id) ? projections.status(id)!
-          : renderer.projectObservationImage({ observation: name, recordId: renderer.getObservation(name)!.groups[0]!.recordId! });
-        projections.setDisplayWindow(image.id, null);
-        projections.setVisible(image.id, true);
-      } else if (!pinnedHere) visualizer.setPinned(name, 0, true);
+      settle(name);
+      const id = imageId(name);
+      const image = id ? projections.status(id) : null;
+      if (image) {
+        projections.setTransient(image.id, null);
+        // Shown for good, as Show on surface does, or in the exposure's own window as a loaded record is.
+        const { startEt, endEt } = renderer.getObservation(name)!.groups[0]!;
+        const free = image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined;
+        projections.setDisplayWindow(image.id, show || free ? null : { startEt, endEt });
+        if (show) projections.setVisible(image.id, true);
+      } else if (id && show) {
+        renderer.projectObservationImage({ observation: name, recordId: renderer.getObservation(name)!.groups[0]!.recordId!, display: null });
+      } else if (show) {
+        try { visualizer.setPinned(name, 0, true); } catch { /* Every pin is in use. The record is kept, and shows while its exposure is on. */ }
+      }
       return true;
     },
     userAction(name): AutoUserAction {
       if (!renderer.getObservation(name)) return 'removed';
-      if (visualizer.isPinned(name, 0) !== pinned.has(name)) return pinned.has(name) ? 'hidden' : 'kept';
-      const mine = asked.get(name);
-      const id = mine?.id ?? imageId(name);
+      if (visualizer.isPinned(name, 0)) return 'kept';
+      const id = imageId(name);
       const image = id ? projections.status(id) : null;
       if (!image) return null;
-      if (!mine) return 'kept'; // Shown by the user while this scheduler held no image for it.
-      if (image.visible !== mine.drawn) return image.visible ? 'kept' : 'hidden';
+      if (!mine.has(name)) return 'kept';
+      if (!image.visible) return 'hidden';
       return image.displayWindow.startEt === undefined && image.displayWindow.endEt === undefined ? 'kept' : null;
     },
-    setImage(name, display) {
+    present(name, { window, shutter, pixels }) {
+      visualizer.setTransientWindow(name, window);
       const id = imageId(name);
-      if (!id) return false;
-      if (!display) {
-        asked.delete(name);
+      if (!id) return;
+      if (!pixels) {
+        mine.delete(name);
         projections.remove(id);
-        return false;
+        return;
       }
       try {
-        const { drawn, ...window } = display;
-        if (!projections.status(id)) {
-          renderer.projectObservationImage({ observation: name, recordId: renderer.getObservation(name)!.groups[0]!.recordId!,
-            visible: drawn, display: window });
-        } else {
-          projections.setDisplayWindow(id, window);
-          projections.setVisible(id, drawn);
+        if (projections.status(id)) projections.setDisplayWindow(id, window);
+        else {
+          renderer.projectObservationImage({ observation: name, recordId: renderer.getObservation(name)!.groups[0]!.recordId!, display: window, transient: shutter });
+          mine.add(name);
         }
-        asked.set(name, { id, drawn });
         projections.residency.preload(id);
-        return true;
-      } catch { return false; } // The layer's own budget is full: the user's images keep their places.
+      } catch { /* The layer holds as many projections as it can: the user's keep their places. */ }
     },
-    setFootprint(name, shown) {
-      try {
-        visualizer.setPinned(name, 0, shown);
-        if (shown) pinned.add(name); else pinned.delete(name);
-      } catch { /* Every footprint pin is in use; the outline still follows the scene's own settings. */ }
+    display(name) {
+      const id = imageId(name);
+      const image = id ? projections.status(id) : null;
+      const state = image?.state === 'ready' ? 'resident' : image?.state === 'loading' ? 'loading'
+        : image?.state !== 'unavailable' ? 'pending' : image.reason === 'budget' ? 'refused' : 'failed';
+      const label = !image ? 'Image available' : image.display !== 'outside-display-window' || state === 'failed' || state === 'refused' ? imageDisplayLabel(image, true)
+        : state === 'resident' ? 'Image ready' : state === 'loading' ? 'Loading image' : 'Image available';
+      return { image: state, label, shown: id ? image?.display === 'drawn' : vs.showObservations && renderer.observationCoverageVisible(name),
+        ...(image?.message ? { message: image.message } : {}) };
     },
   };
 }
@@ -161,7 +173,7 @@ export function updateAutoDiscovery(): void {
     ? autoDiscoveryProviders().find(p => !autoDiscovery.provider || p.id === autoDiscovery.provider) ?? autoDiscoveryProviders()[0] : undefined;
   if (run && (run.renderer !== renderer || run.discovery.provider !== provider)) stop(true);
   if (!renderer || !provider) return;
-  run ??= { renderer, discovery: new AutoDiscovery(provider, autoDiscoveryHost(renderer, provider)) };
+  run ??= { renderer, discovery: new AutoDiscovery(provider, autoDiscoveryHost(renderer, provider), dismissedFrom(provider.id)) };
   run.discovery.hold = autoDiscovery.hold;
   snapshot = run.discovery.update();
 }
@@ -175,6 +187,14 @@ export function setAutoDiscovery(enabled: boolean): void {
 }
 
 export function dismissAutoObservation(id: string): void { run?.discovery.dismiss(id); updateAutoDiscovery(); }
+/** Take one of the user's archive records out of the scene. Automatic discovery will not bring it back, on now or not. */
+export function removeArchiveObservation(renderer: UniverseRenderer, source: string): void {
+  renderer.replaceObservationSource(source, []);
+  try {
+    const [provider, id] = JSON.parse(source.replace(/^archive:/, '')) as unknown[];
+    if (typeof provider === 'string' && typeof id === 'string') dismissedFrom(provider).add(id);
+  } catch { /* Not an archive product. */ }
+}
 export function restoreAutoObservations(): void { run?.discovery.restoreDismissed(); updateAutoDiscovery(); }
 export function keepAutoObservation(id: string): string | null {
   const name = run?.discovery.keep(id) ?? null;
@@ -183,4 +203,4 @@ export function keepAutoObservation(id: string): string | null {
 }
 
 // The scene goes first; its requests must not outlive it. Turning it back on is the user's setting to keep.
-onViewerEvent('unload', () => stop(false));
+onViewerEvent('unload', () => { stop(false); dismissals.clear(); });

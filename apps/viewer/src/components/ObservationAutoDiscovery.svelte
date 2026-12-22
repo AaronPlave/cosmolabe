@@ -21,6 +21,7 @@
       case 'backoff': return `The archive request failed and will be tried again. ${s.message ?? ''}`;
       case 'outside': return 'The clock is outside the times this scene can search.';
       case 'searching': return 'Searching near the clock…';
+      case 'checking': return 'Checking exposures near the clock…';
       default: return s.rows.length ? 'Up to date near the clock.' : 'No archived exposures near the clock.';
     }
   }
@@ -28,9 +29,14 @@
   const phases: Record<AutoRow['phase'], string> = {
     upcoming: 'Upcoming', open: 'Shutter open', held: 'Held after exposure', past: 'Passed',
   };
-  const results: Record<AutoRow['result'], string> = {
-    image: 'Image', footprint: 'Footprint only', photo: 'Photo only', checking: 'Checking…', pending: 'Not checked', failed: 'Check failed',
+  const results: Record<Exclude<AutoRow['result'], 'image'>, string> = {
+    footprint: 'Footprint only', photo: 'Photo only', checking: 'Checking…', pending: 'Not checked', failed: 'Check failed',
   };
+  /** What is on screen comes from the renderer; until then, what the archive has. */
+  function state(row: AutoRow): string {
+    if (row.result === 'image') return row.shown ? 'Visible' : row.label ?? 'Image available';
+    return row.result === 'footprint' && row.shown ? 'Footprint visible' : results[row.result];
+  }
 
   function photoOf(row: AutoRow) {
     return provider?.photo?.matches(row.id) ? provider.photo : undefined;
@@ -55,9 +61,9 @@
 <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
   <label class="ui-body flex items-center gap-2">
     <input type="checkbox" checked={autoDiscovery.enabled} onchange={e => setAutoDiscovery(e.currentTarget.checked)} />
-    Find exposures during playback
+    Automatic discovery
   </label>
-  <label class="ui-body flex items-center gap-2" title="A display aid for exposures of a second or less. The recorded shutter times do not change.">
+  <label class="ui-body flex items-center gap-2" title="Keeps an exposure shorter than about 6 s of playback on screen for that long. The recorded shutter times do not change.">
     <input type="checkbox" checked={autoDiscovery.hold} onchange={e => { autoDiscovery.hold = e.currentTarget.checked; updateAutoDiscovery(); }} />
     Hold brief images
   </label>
@@ -76,13 +82,13 @@
   <ul class="rows" aria-label="Automatic observations">
     {#each snapshot.rows as row (row.id)}
       {@const selected = !!row.name && vs.selectedObservation?.name === row.name}
-      <li class="entry" class:selected data-auto-phase={row.phase} data-auto-result={row.result} data-auto-shown={row.shown}>
+      <li class="entry" class:selected data-auto-phase={row.phase} data-auto-result={row.result} data-auto-shown={row.shown} data-auto-image={row.image}>
         <button class="record ui-body" aria-pressed={selected} title={row.name ? row.id : `View photo of ${row.id}`} onclick={() => choose(row)}>
           <ObservationThumbnail url={row.thumbnail} productId={row.id} photo={photoOf(row)} />
           <span class="min-w-0 flex-1">
             <span class="label font-medium" class:drawn={row.shown}>{row.id}</span>
             <span class="label ui-helper text-text-secondary">{row.record.target ?? 'Unknown target'} · {observationUtc(row.startEt).slice(11, 19)} · {phases[row.phase]}</span>
-            <span class="label ui-helper text-text-secondary" title={row.reason}>{results[row.result]}{row.reason ? ` · ${row.reason}` : ''}</span>
+            <span class="label ui-helper text-text-secondary" title={row.reason}>{state(row)}{row.reason ? ` · ${row.reason}` : ''}</span>
           </span>
         </button>
         {#if row.name}
@@ -94,12 +100,9 @@
       </li>
     {/each}
   </ul>
-  <div class="flex shrink-0 items-center justify-between gap-1">
-    <p class="ui-helper min-w-0 text-text-secondary" data-auto-metrics={JSON.stringify(snapshot.metrics)}
-      title={`At most ${AUTO_LIMITS.geometry} records, ${AUTO_LIMITS.images} images held and ${AUTO_LIMITS.drawn} drawn`}>
-      {snapshot.metrics.searches} searches · {snapshot.metrics.inspections} checks · {snapshot.metrics.images} images held</p>
-    {#if snapshot.dismissed}<Button size="sm" variant="ghost" onclick={restoreAutoObservations}>Restore {snapshot.dismissed} hidden</Button>{/if}
-  </div>
+  {#if snapshot.dismissed}
+    <Button class="shrink-0 self-start" size="sm" variant="ghost" onclick={restoreAutoObservations}>Restore {snapshot.dismissed} hidden</Button>
+  {/if}
 {:else}
   <p class="ui-helper text-text-secondary" role="status">Waiting for the scene.</p>
 {/if}

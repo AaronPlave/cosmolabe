@@ -895,7 +895,8 @@ try {
   await check('automatic discovery shows a host archive as playback reaches it, within its budgets, and leaves nothing behind', async () => {
     const start = await inPage(async () => {
       const host = window.host;
-      // One exposure a minute from T0 + 30 min, on a wide camera above Earth, plus one of a body this scene lacks.
+      // One exposure a minute from T0 + 30 min, on a wide camera above Earth, one of them of a body this scene
+      // lacks, and five more at the same instant as auto-16.
       const requests = window.autoRequests = { searches: [], inspected: [], loads: 0, live: 0, peak: 0 };
       const image = (n) => {
         const canvas = document.createElement('canvas');
@@ -906,8 +907,9 @@ try {
         return canvas;
       };
       const iso = (s) => host.utc(host.T0 + s).replace('Z', '');
-      const records = Array.from({ length: 40 }, (_, n) => ({ id: `auto-${n}`, target: n === 1 ? 'Ceres' : 'Earth', archive: 'Survey', timeSystem: 'UTC',
-        startTime: iso(1800 + 60 * n), stopTime: iso(1801 + 60 * n) }));
+      const offset = window.autoStart = (id) => 1800 + 60 * Math.min(Number(id.slice(5)), 100) - (Number(id.slice(5)) >= 100 ? 60 * 84 : 0);
+      const records = [...Array.from({ length: 40 }, (_, n) => n), 100, 101, 102, 103, 104].map((n) => ({ id: `auto-${n}`,
+        target: n === 1 ? 'Ceres' : 'Earth', archive: 'Survey', timeSystem: 'UTC', startTime: iso(offset(`auto-${n}`)), stopTime: iso(offset(`auto-${n}`) + 1) }));
       const counted = async (work) => {
         requests.peak = Math.max(requests.peak, ++requests.live);
         try { await new Promise((r) => setTimeout(r, 40)); return work(); } finally { requests.live--; }
@@ -923,7 +925,7 @@ try {
           inspect: (record) => counted(() => { requests.inspected.push(record.id); return { availability: { surface: 'image', replay: 'none' } }; }),
           async load(record) {
             const n = Number(record.id.slice(5));
-            const startEt = host.T0 + 1800 + 60 * n;
+            const startEt = host.T0 + offset(record.id);
             return { observation: { name: record.id, target: 'Earth', archive: 'Survey', coverage: { kind: 'unavailable' },
               groups: [{ recordId: record.id, obsRate: 0, startEt, endEt: startEt + 1, exposureEt: startEt, provenance: 'simulated', image: {
                 url: 'https://survey.invalid/never-fetched', provenance: 'simulated',
@@ -944,13 +946,22 @@ try {
     const automatic = () => inPage(() => window.autoViewer.control.listObservations().filter((r) => r.runtimeSource?.startsWith('auto-archive:')).length);
     await page.getByRole('button', { name: 'Observations', exact: true }).first().click();
     await page.getByRole('button', { name: 'Automatic', exact: true }).click();
-    const toggle = page.getByRole('checkbox', { name: 'Find exposures during playback', exact: true });
+    const toggle = page.getByRole('checkbox', { name: 'Automatic discovery', exact: true });
     assert(!(await toggle.isChecked()), 'Automatic discovery should start off');
     await page.waitForTimeout(600);
     assert((await inPage(() => window.autoRequests.searches.length)) === 0, 'The archive was searched before discovery was turned on');
 
     await toggle.check();
     const rows = page.getByRole('list', { name: 'Automatic observations' });
+    /** The list marks as many as the renderer drew. It follows within one update. */
+    const marked = async (n) => {
+      const until = Date.now() + 15_000;
+      let count;
+      while ((count = await rows.locator('[data-auto-shown="true"]').count()) !== n) {
+        assert(Date.now() < until, `The list marks ${count} on screen, not ${n}`);
+        await page.waitForTimeout(100);
+      }
+    };
     await rows.locator('[data-auto-result="image"]').first().waitFor();
     await rows.getByText(/Photo only · Ceres is not in this scene/).waitFor();
     const paused = await inPage(() => {
@@ -959,29 +970,59 @@ try {
     });
     assert(paused.et === start.et && paused.camera === start.camera && !paused.instrument, `Discovery moved the scene: ${JSON.stringify({ start, paused })}`);
 
-    // Play 60x: every exposure lasts one second, a sixtieth of a second of playback.
+    // Play 60x: every exposure lasts one second, a sixtieth of a second of playback, and is held for 6 s of it.
+    // Every frame is sampled, not only the scheduler's own updates four times a second.
     await inPage(() => {
       const { control } = window.autoViewer;
-      const seen = window.autoSeen = { drawn: [], held: 0, records: 0, together: 0 };
-      window.autoWatch = setInterval(() => {
+      const seen = window.autoSeen = { drawn: [], held: 0, records: 0, together: 0, early: [], late: [] };
+      const watch = () => {
         const projections = control.listObservationProjections();
         const drawn = projections.filter((p) => p.display === 'drawn');
-        for (const p of drawn) if (!seen.drawn.includes(p.recordId)) seen.drawn.push(p.recordId);
+        const now = control.getTime() - window.host.T0;
+        for (const { recordId } of drawn) {
+          if (!seen.drawn.includes(recordId)) seen.drawn.push(recordId);
+          const start = window.autoStart(recordId);
+          if (now < start) seen.early.push([recordId, now - start]);
+          if (now > start + 360 + 60) seen.late.push([recordId, now - start]); // a second of slack for a slow frame
+        }
         seen.together = Math.max(seen.together, drawn.length);
         seen.held = Math.max(seen.held, projections.length);
         seen.records = Math.max(seen.records, control.listObservations().filter((r) => r.runtimeSource?.startsWith('auto-archive:')).length);
-      }, 50);
+        window.autoWatch = requestAnimationFrame(watch);
+      };
+      watch();
       control.setTimeRate(60);
       control.setPlaying(true);
     });
     await page.waitForFunction(() => window.autoSeen.drawn.length >= 4, null, { timeout: 60_000 });
-    await inPage(() => { window.autoViewer.control.setPlaying(false); clearInterval(window.autoWatch); });
+    // "All" shows the user's own images at any time. These keep to their shutters, and to their limit when six open at once.
+    await inPage(() => window.autoViewer.control.setObservationDisplayMode('image', 'all'));
+    await page.waitForFunction(() => window.autoSeen.drawn.filter((id) => window.autoStart(id) === window.autoStart('auto-16')).length >= 3, null, { timeout: 60_000 });
+    await inPage(() => { window.autoViewer.control.setPlaying(false); cancelAnimationFrame(window.autoWatch); });
     const r = await inPage(() => ({ seen: window.autoSeen, requests: window.autoRequests }));
-    assert(r.seen.together <= 3 && r.seen.held <= 6 && r.seen.records <= 13, `Over budget: ${JSON.stringify(r.seen)}`);
+    assert(r.seen.together === 3 && r.seen.held <= 6 && r.seen.records <= 13, `Drew too few, or went over budget: ${JSON.stringify(r.seen)}`);
+    assert(!r.seen.early.length && !r.seen.late.length, `Drawn outside its exposure and hold: ${JSON.stringify(r.seen)}`);
     assert(r.requests.peak <= 2, `More than one search and one check ran at once: ${r.requests.peak}`);
     assert(r.requests.searches.every((q) => q.allTargets), 'The provider can search all targets, so it should be asked to');
     assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.includes('auto-1'), `Repeated or needless checks: ${r.requests.inspected}`);
+    await marked(3);
     if (process.env.CL_SHOTS) await page.screenshot({ path: path.join(process.env.CL_SHOTS, 'embed-automatic-playback.png') });
+    await inPage(() => window.autoViewer.control.setObservationDisplayMode('image', 'off'));
+    await page.waitForFunction(() => window.autoViewer.control.listObservationProjections().length === 0);
+    await marked(0);
+    await inPage(() => window.autoViewer.control.setObservationDisplayMode('image', 'auto'));
+    await page.waitForFunction(() => window.autoViewer.control.listObservationProjections().filter((p) => p.display === 'drawn').length === 3);
+
+    // What the user hides stays away when discovery is turned off and on, until it is restored.
+    const shownRow = rows.locator('[data-auto-shown="true"]').first();
+    const hidden = (await shownRow.getByRole('button', { name: /^Hide / }).getAttribute('aria-label')).slice(5);
+    await shownRow.getByRole('button', { name: /^Hide / }).click();
+    await toggle.uncheck();
+    await toggle.check();
+    await marked(3);
+    assert((await rows.getByText(hidden, { exact: true }).count()) === 0, `${hidden} came back after it was hidden`);
+    await page.getByRole('button', { name: 'Restore 1 hidden', exact: true }).click();
+    await rows.getByText(hidden, { exact: true }).waitFor();
 
     // A kept record becomes the user's; everything else leaves with the setting.
     await rows.getByRole('button', { name: /^Keep .* in scene$/ }).first().click();

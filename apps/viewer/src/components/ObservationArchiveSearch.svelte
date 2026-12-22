@@ -12,6 +12,7 @@
   import type { ObservationArchiveAvailability, ObservationArchiveProvider, ObservationArchiveQuery } from '../embed-api';
   import { ARCHIVE_PAGE_SIZE, archiveEpoch, archiveObservationSource, https, materializeArchiveObservation, validateArchiveQuery, type ArchiveDetails } from '../lib/observation-archives';
   import { loadedObservations, observationControl, observationLocationLabel, observationUtc, parseObservationUtc } from '../lib/observation-control.svelte';
+  import { removeArchiveObservation } from '../lib/observation-auto.svelte';
   import { observationProjectionControl } from '../lib/observation-projection-control';
   import { cornerRegion, pointRegion, surfaceLonLat, surfaceSearchRegion, validRegion, type SurfaceLonLat } from '../lib/observation-search-region';
   import { observationRegion, type RegionOverlay } from '../lib/observation-region-overlay.svelte';
@@ -357,7 +358,7 @@
       observationControl.setObservationFootprintPinned(row.ref, false);
       preview(null);
     } else if (row.runtimeSource) {
-      renderer.replaceObservationSource(row.runtimeSource, []);
+      removeArchiveObservation(renderer, row.runtimeSource);
       preview(null);
     }
     displayRevision++;

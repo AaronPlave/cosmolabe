@@ -7,7 +7,7 @@
   import ObservationArchiveSearch from './ObservationArchiveSearch.svelte';
   import ObservationRecordList from './ObservationRecordList.svelte';
   import ObservationAutoDiscovery from './ObservationAutoDiscovery.svelte';
-  import { autoDiscovery, autoDiscoveryProviders, dismissAutoObservation, keepAutoObservation } from '../lib/observation-auto.svelte';
+  import { autoDiscovery, autoDiscoveryProviders, dismissAutoObservation, keepAutoObservation, removeArchiveObservation } from '../lib/observation-auto.svelte';
   import { isAutomaticSource } from '../lib/observation-archives';
   import { defaultObservationProviders } from '../lib/observation-archives/builtins';
   import { workspace } from '../lib/workspace.svelte';
@@ -263,7 +263,7 @@
                       {/if}
                       {#if record.runtimeSource?.startsWith('archive:')}
                         {@const source = record.runtimeSource}
-                        <Button size="sm" variant="ghost" onclick={() => renderer?.replaceObservationSource(source, [])}>Remove from scene</Button>
+                        <Button size="sm" variant="ghost" onclick={() => { if (renderer) removeArchiveObservation(renderer, source); }}>Remove from scene</Button>
                       {/if}
                     </div>
                   </div>

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { ObservationArchiveDetails, ObservationArchiveProvider, ObservationArchiveQuery } from '../../embed-api';
-import { AUTO_LIMITS, AutoDiscovery, supportsAutoDiscovery, type AutoDiscoveryHost, type AutoUserAction } from '../observation-auto-discovery';
+import { AUTO_LIMITS, AutoDiscovery, supportsAutoDiscovery, type AutoDiscoveryHost, type AutoInterval, type AutoUserAction } from '../observation-auto-discovery';
 
 /** Times are plain seconds: `utc` and the records both carry ET as text. */
 const shot = (id: string, start: number, target = 'Rhea', seconds = 1): ArchiveObservation =>
@@ -10,7 +10,7 @@ const shot = (id: string, start: number, target = 'Rhea', seconds = 1): ArchiveO
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
 function setup(records: ArchiveObservation[], options: {
-  provider?: Partial<ObservationArchiveProvider>; scene?: string[]; pageSize?: number; et?: number; rate?: number; playing?: boolean;
+  provider?: Partial<ObservationArchiveProvider>; scene?: string[]; pageSize?: number; et?: number; rate?: number; playing?: boolean; dismissed?: Set<string>;
   inspect?: (record: ArchiveObservation, signal: AbortSignal) => Promise<ObservationArchiveDetails>;
 } = {}) {
   const clock = { et: options.et ?? 0, rate: options.rate ?? 60, playing: options.playing ?? true, minEt: -1e6, maxEt: 1e6 };
@@ -18,14 +18,16 @@ function setup(records: ArchiveObservation[], options: {
   const log: string[] = [];
   /** One per product check. */
   const signals: AbortSignal[] = [];
-  const placed = new Map<string, { id: string; image: { startEt: number; endEt: number; drawn: boolean } | null; footprint: boolean }>();
+  const placed = new Map<string, { id: string; surface: 'image' | 'footprint'; pixels: boolean; window: AutoInterval; shutter: AutoInterval }>();
+  /** Images whose pixels cannot be read. */
+  const broken = new Set<string>();
   const user = new Map<string, AutoUserAction>();
   const scene = new Set(options.scene);
-  const kept: string[] = [];
+  const kept: [string, boolean][] = [];
   let images = true;
   let inUse = '';
-  const peak = { placed: 0, images: 0, drawn: 0 };
-  const search = vi.fn(async (q: ObservationArchiveQuery, _signal: AbortSignal) => {
+  const peak = { placed: 0, images: 0 };
+  const search = vi.fn(async (q: ObservationArchiveQuery, _signal: AbortSignal): ReturnType<ObservationArchiveProvider['search']> => {
     log.push(`search ${q.start}`);
     const hits = records.filter(r => Number(r.stopTime) >= Number(q.start) && Number(r.startTime) <= Number(q.end) &&
       (q.allTargets || r.target === q.target));
@@ -44,27 +46,35 @@ function setup(records: ArchiveObservation[], options: {
     sceneProducts: () => new Set(scene), imagesAllowed: () => images, inUse: name => name === inUse,
     async place(r, details) {
       const surface = details.availability?.surface === 'image' ? 'image' as const : 'footprint' as const;
-      placed.set(`auto:${r.id}`, { id: r.id, image: null, footprint: false });
+      placed.set(`auto:${r.id}`, { id: r.id, surface, pixels: false, window: { startEt: 1, endEt: 0 }, shutter: { startEt: 0, endEt: 0 } });
       return { name: `auto:${r.id}`, surface };
     },
     release: (r, name) => { log.push(`release ${r.id}`); placed.delete(name); },
-    keep: (r, name) => { kept.push(r.id); scene.add(r.id); placed.delete(name); return true; },
+    keep: (r, name, show) => { kept.push([r.id, show]); scene.add(r.id); placed.delete(name); return true; },
     userAction: name => user.get(name) ?? null,
-    setImage: (name, display) => { placed.get(name)!.image = display; return !!display; },
-    setFootprint: (name, shown) => { placed.get(name)!.footprint = shown; },
+    present: (name, plan) => { Object.assign(placed.get(name)!, plan); },
+    display: name => {
+      const p = placed.get(name)!;
+      return { image: !p.pixels ? 'pending' : broken.has(p.id) ? 'failed' : 'resident', shown: visible().includes(p.id),
+        ...(broken.has(p.id) ? { message: 'Unreadable pixels' } : {}) };
+    },
   };
-  const discovery = new AutoDiscovery(provider, host);
+  const discovery = new AutoDiscovery(provider, host, options.dismissed);
   const update = async () => {
     const snapshot = discovery.update();
-    const held = [...placed.values()].filter(p => p.image);
+    const held = [...placed.values()].filter(p => p.pixels);
     peak.placed = Math.max(peak.placed, placed.size);
     peak.images = Math.max(peak.images, held.length);
-    peak.drawn = Math.max(peak.drawn, visible().length);
     await flush();
     return snapshot;
   };
-  const visible = () => [...placed.values()].filter(({ image, footprint }) =>
-    footprint || image?.drawn && clock.et >= image.startEt && clock.et <= image.endEt).map(p => p.id).sort();
+  /** What the renderer draws at the clock, by the rules `ObservationProjectionLayer` applies each frame. */
+  const visible = () => {
+    const on = [...placed.values()].filter(p => clock.et >= p.window.startEt && clock.et <= p.window.endEt);
+    const away = ({ shutter }: { shutter: AutoInterval }) => Math.max(0, shutter.startEt - clock.et, clock.et - shutter.endEt);
+    return [...on.filter(p => p.surface === 'footprint'), ...on.filter(p => p.pixels && !broken.has(p.id))
+      .sort((a, b) => away(a) - away(b) || b.shutter.startEt - a.shutter.startEt || (a.id < b.id ? -1 : 1)).slice(0, AUTO_LIMITS.drawn)].map(p => p.id).sort();
+  };
   /** Advance wall time in the viewer's 250 ms ticks; the clock moves with it while playing. */
   const run = async (seconds: number, each?: () => void) => {
     let snapshot = discovery.update();
@@ -76,7 +86,7 @@ function setup(records: ArchiveObservation[], options: {
     }
     return snapshot;
   };
-  return { clock, log, signals, placed, user, scene, kept, peak, search, inspect, discovery, provider, visible, run, update,
+  return { clock, log, signals, placed, broken, user, scene, kept, peak, search, inspect, discovery, provider, visible, run, update,
     images: (on: boolean) => { images = on; }, use: (name: string) => { inUse = name; }, wait: (ms: number) => { now += ms; } };
 }
 
@@ -129,7 +139,7 @@ describe('automatic archive discovery', () => {
   it('caps the hold in mission time', async () => {
     const t = setup([shot('a', 0)], { et: 0, rate: 1000, playing: false });
     await t.run(4);
-    expect(t.placed.get('auto:a')!.image!.endEt).toBe(1 + AUTO_LIMITS.maxHoldSeconds);
+    expect(t.placed.get('auto:a')!.window.endEt).toBe(AUTO_LIMITS.maxHoldSeconds);
   });
 
   it('pauses with a finite amount of work and repeats none of it', async () => {
@@ -183,7 +193,7 @@ describe('automatic archive discovery', () => {
     const snapshot = await t.run(60);
     expect(t.peak.placed).toBeLessThanOrEqual(AUTO_LIMITS.geometry);
     expect(t.peak.images).toBe(AUTO_LIMITS.images);
-    expect(t.peak.drawn).toBe(AUTO_LIMITS.drawn);
+    expect(snapshot.metrics).toMatchObject({ resident: AUTO_LIMITS.images, drawn: AUTO_LIMITS.drawn });
     expect(snapshot.metrics.placed).toBeLessThanOrEqual(AUTO_LIMITS.geometry);
     // One product check at a time, spaced out: far fewer than the archive offered.
     expect(t.inspect.mock.calls.length).toBeLessThanOrEqual(60 / (AUTO_LIMITS.inspectIntervalMs / 1000) + 1);
@@ -191,11 +201,105 @@ describe('automatic archive discovery', () => {
     expect(new Set(t.inspect.mock.calls.map(([r]) => r.id)).size).toBe(t.inspect.mock.calls.length);
   });
 
-  it('reads a bounded number of pages and says when there is more', async () => {
-    const t = setup(Array.from({ length: 200 }, (_, i) => shot(`p${i}`, i * 5)), { playing: false, et: 900 });
-    const snapshot = await t.run(12);
-    expect(t.search).toHaveBeenCalledTimes(AUTO_LIMITS.pagesPerBucket);
+  it.each([['with', true], ['without', false]])('halves a crowded window around the clock, in a bounded number of requests, %s a total', async (_, counted) => {
+    // 360 in half an hour, 24 to a page.
+    const t = setup(Array.from({ length: 360 }, (_, i) => shot(`p${i}`, i * 5)), { playing: false, et: 900 });
+    const search = t.search.getMockImplementation()!;
+    if (!counted) t.search.mockImplementation(async (q, s) => ({ ...await search(q, s), total: null }));
+    const snapshot = await t.run(60);
+    // The half hour, its halves, then the three quarters within reach at four pages each.
+    expect(t.search.mock.calls.length).toBe(counted ? 1 + 2 + 12 : 4 + 8 + 12);
+    expect(snapshot).toMatchObject({ truncated: false, status: 'ready' });
+    expect(snapshot.rows.map(r => Math.abs(r.startEt - 900)).every(d => d <= 35)).toBe(true);
+  });
+
+  it('says so when even the shortest window holds more than it will read', async () => {
+    const t = setup(Array.from({ length: 1800 }, (_, i) => shot(`p${i}`, i / 4)), { playing: false, et: 50 });
+    const snapshot = await t.run(60);
     expect(snapshot).toMatchObject({ truncated: true, status: 'ready' });
+    const calls = t.search.mock.calls.length;
+    expect(calls).toBeLessThanOrEqual(4 + 2 * 2 * AUTO_LIMITS.pagesPerBucket);
+    await t.run(60);
+    expect(t.search).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each([['forward', 1], ['in reverse', -1]])('reaches every part of a crowded stretch %s, though the archive lists it oldest first', async (_, way) => {
+    // 300 in each half hour: the first four pages hold only its first tenth of an hour.
+    const t = setup(Array.from({ length: 600 }, (_, i) => shot(`r${i}`, i * 6)), { et: way > 0 ? -60 : 3660, rate: 20 * way });
+    const seen = new Set<number>();
+    await t.run(170, () => { for (const id of t.visible()) seen.add(Math.floor(Number(id.slice(1)) * 6 / 300)); });
+    // Some exposure appeared in each five minutes of the hour.
+    expect([...seen].sort((a, b) => a - b).slice(0, way > 0 ? 11 : undefined)).toEqual(expect.arrayContaining([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+    // 170 s of playback at most every 1.5 s, and far fewer in fact.
+    expect(t.search.mock.calls.length).toBeLessThanOrEqual(45);
+  });
+
+  describe.each([['forward', 1], ['in reverse', -1]])('a dense sequence %s', (_, way) => {
+    // One-second exposures every 10 s at 10x: one a second of playback, and six held at a time.
+    const dense = () => setup(Array.from({ length: 60 }, (_, i) => shot(`d${String(i).padStart(2, '0')}`, 600 + i * 10)),
+      { et: way > 0 ? 0 : 1801, rate: 10 * way });
+
+    it('keeps the images just exposed on screen while the next ones load', async () => {
+      const t = dense();
+      let full = 0;
+      let ticks = 0;
+      await t.run(105, () => {
+        // Well inside the sequence, the three most recent exposures are up at every tick.
+        const passed = way > 0 ? t.clock.et - 600 : 1191 - t.clock.et;
+        if (passed < 60 || passed > 440) return;
+        ticks++;
+        const latest = way > 0 ? Math.floor((t.clock.et - 600) / 10) : Math.ceil((t.clock.et - 601) / 10);
+        const recent = [0, 1, 2].map(n => `d${String(latest - n * way).padStart(2, '0')}`).sort();
+        if (JSON.stringify(t.visible()) === JSON.stringify(recent)) full++;
+      });
+      expect(ticks).toBeGreaterThan(100);
+      expect(full).toBe(ticks);
+      expect(t.peak.images).toBeLessThanOrEqual(AUTO_LIMITS.images);
+    });
+
+    it('shows each image only while its shutter is open when brief images are not held', async () => {
+      const t = dense();
+      t.discovery.hold = false;
+      const seen = new Set<string>();
+      const wrong: number[] = [];
+      await t.run(125, () => {
+        for (const id of t.visible()) {
+          seen.add(id);
+          const start = 600 + Number(id.slice(1)) * 10;
+          if (t.clock.et < start || t.clock.et > start + 1) wrong.push(t.clock.et);
+        }
+      });
+      expect(wrong).toEqual([]);
+      expect(seen.size).toBe(60);
+    });
+  });
+
+  it('holds only what is brief: an exposure longer than the hold ends with its shutter', async () => {
+    const t = setup([shot('long', 100, 'Rhea', 300), shot('short', 110, 'Rhea', 20)], { playing: false, rate: 10, et: 100 });
+    await t.run(4);
+    // 6 s of playback at 10x is 60 s: 40 more than the short one lasted, and less than the long one did.
+    expect(t.placed.get('auto:long')!.window).toEqual({ startEt: 100, endEt: 400 });
+    expect(t.placed.get('auto:short')!.window).toEqual({ startEt: 110, endEt: 170 });
+    expect(t.placed.get('auto:short')!.shutter).toEqual({ startEt: 110, endEt: 130 });
+  });
+
+  it('shows the images still open at a crowded moment before it loads the next ones', async () => {
+    // Five long exposures open together, then ten more to come.
+    const t = setup([...Array.from({ length: 5 }, (_, i) => shot(`open${i}`, 100 + i, 'Rhea', 500)),
+      ...Array.from({ length: 10 }, (_, i) => shot(`next${i}`, 700 + i * 5))], { playing: false, et: 590 });
+    await t.run(15);
+    expect(t.visible()).toEqual(['open2', 'open3', 'open4']);
+    const held = [...t.placed.values()].filter(p => p.pixels).map(p => p.id);
+    expect(held).toEqual(expect.arrayContaining(['open2', 'open3', 'open4', 'next0', 'next1', 'next2']));
+  });
+
+  it('reports what the renderer has, and gives a failed image’s place to another', async () => {
+    const t = setup([shot('bad', 0, 'Rhea', 50), ...Array.from({ length: 6 }, (_, i) => shot(`n${i}`, 10 + i, 'Rhea', 50))], { playing: false, et: 5 });
+    t.broken.add('bad');
+    const { rows, metrics } = await t.run(12);
+    expect(rows.find(r => r.id === 'bad')).toMatchObject({ result: 'image', image: 'failed', shown: false, reason: 'Unreadable pixels' });
+    expect(rows.find(r => r.id === 'n0')).toMatchObject({ result: 'image', image: 'resident', shown: false });
+    expect(metrics).toMatchObject({ placed: 7, resident: 6, drawn: 0 });
   });
 
   it('does not chase exposures it cannot check in time, and stops asking when playback is too fast', async () => {
@@ -231,10 +335,11 @@ describe('automatic archive discovery', () => {
     const t = setup([shot('nac', 100, 'Rhea', 10)], { playing: false, et: 50,
       inspect: async () => ({ availability: { surface: 'footprint', replay: 'none' } }) });
     await t.run(4);
-    expect(t.placed.get('auto:nac')).toMatchObject({ image: null, footprint: false });
+    expect(t.placed.get('auto:nac')).toMatchObject({ surface: 'footprint', pixels: false, window: { startEt: 100, endEt: 460 } });
+    expect(t.visible()).toEqual([]);
     t.clock.et = 105;
     expect((await t.run(1)).rows[0]).toMatchObject({ result: 'footprint', shown: true });
-    expect(t.placed.get('auto:nac')!.footprint).toBe(true);
+    expect(t.visible()).toEqual(['nac']);
   });
 
   it('backs off when the archive fails, then recovers', async () => {
@@ -280,13 +385,26 @@ describe('automatic archive discovery', () => {
     expect((await t.run(5)).rows.map(r => r.id)).toEqual(['a', 'b', 'mine']);
   });
 
+  it('remembers what was hidden for the next time it is on', async () => {
+    const dismissed = new Set<string>();
+    const first = setup([shot('a', 10), shot('b', 20)], { playing: false, dismissed });
+    await first.run(5);
+    first.discovery.dismiss('a');
+    first.discovery.stop();
+    const second = setup([shot('a', 10), shot('b', 20)], { playing: false, dismissed });
+    expect((await second.run(5)).rows.map(r => r.id)).toEqual(['b']);
+    second.discovery.restoreDismissed();
+    expect((await second.run(5)).rows.map(r => r.id)).toEqual(['a', 'b']);
+  });
+
   it('hands a kept record to the user, who still has it after discovery stops', async () => {
     const t = setup([shot('a', 10), shot('b', 20)], { playing: false });
     await t.run(5);
     expect(t.discovery.keep('a')).toBe('auto:a');
     t.user.set('auto:b', 'kept'); // pinned or shown persistently from elsewhere
     await t.run(1);
-    expect(t.kept).toEqual(['a', 'b']);
+    // Only the Keep button shows it for good; a pin or display the user set is left as it is.
+    expect(t.kept).toEqual([['a', true], ['b', false]]);
     t.discovery.stop();
     expect(t.log.filter(entry => entry.startsWith('release'))).toEqual([]);
   });
@@ -319,10 +437,10 @@ describe('automatic archive discovery', () => {
     const t = setup([shot('a', 10)], { playing: false });
     t.images(false);
     await t.run(4);
-    expect(t.placed.get('auto:a')).toMatchObject({ image: null });
+    expect(t.placed.get('auto:a')).toMatchObject({ pixels: false });
     t.images(true);
     await t.run(1);
-    expect(t.placed.get('auto:a')!.image).not.toBeNull();
+    expect(t.placed.get('auto:a')!.pixels).toBe(true);
   });
 
   it('searches one target at a time when the provider cannot search them all', async () => {

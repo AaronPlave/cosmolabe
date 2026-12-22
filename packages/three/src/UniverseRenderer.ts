@@ -289,6 +289,8 @@ export interface ObservationImageProjectionRequest {
   readonly pinned?: boolean;
   /** Default: the exposure record's own window (its group). `null`: always (no window). */
   readonly display?: { startEt?: number; endEt?: number } | null;
+  /** See `ProjectionSpec.transient`: the exposure's shutter interval, for an image shown on the host's initiative. */
+  readonly transient?: { startEt: number; endEt: number };
 }
 
 /**
@@ -1069,6 +1071,7 @@ export class UniverseRenderer {
       const visual = this._standaloneObservations.get(name)!;
       if (name !== retainName) {
         this._observations.clearPins(name);
+        this._observations.setTransientWindow(name, null);
         this._observationImageLoaders.delete(name);
       }
       this._observations.dispose(visual);
@@ -1124,6 +1127,11 @@ export class UniverseRenderer {
     return intervals;
   }
 
+  /** Whether a record's coverage outline was visible in the last frame. */
+  observationCoverageVisible(name: string): boolean {
+    return (this._customVisuals.get(name) ?? this._standaloneObservations.get(name))?.visible === true;
+  }
+
   get hasObservations(): boolean {
     return this._standaloneObservations.size > 0 ||
       [...this._customVisuals.values()].some(visual => this._observations.describe(visual) !== null);
@@ -1154,7 +1162,7 @@ export class UniverseRenderer {
     if (!image) throw new Error(`Exposure ${request.recordId} of "${observation.name}" declares no image product; supply its image`);
     const projection = this.resolveImageProjection(observation, request);
     return this.observationProjections.replace({
-      projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned,
+      projection, image, visible: request.visible, opacity: request.opacity, pinned: request.pinned, transient: request.transient,
       display: request.display === null ? undefined : request.display ?? observationRecordWindow(observation, request.recordId),
     });
   }

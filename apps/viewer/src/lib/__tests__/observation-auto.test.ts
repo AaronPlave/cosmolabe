@@ -5,7 +5,9 @@ import type { ArchiveObservation } from '@cosmolabe/interop';
 import { ObservationProjectionLayer, ObservationsVisualizer, TimeController, UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveProvider } from '../../embed-api';
 import { archiveObservationSource, automaticObservationSource, isAutomaticSource } from '../observation-archives';
-import { autoDiscovery, autoDiscoverySnapshot, keepAutoObservation, setAutoDiscovery, updateAutoDiscovery } from '../observation-auto.svelte';
+import {
+  autoDiscovery, autoDiscoverySnapshot, dismissAutoObservation, keepAutoObservation, removeArchiveObservation, restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
+} from '../observation-auto.svelte';
 import { observationProjectionControl } from '../observation-projection-control';
 import { emit, vs } from '../viewer-state.svelte';
 
@@ -14,7 +16,7 @@ vi.mock('../viewer-state.svelte', () => {
   const listeners = new Map<string, () => void>();
   return {
     getRenderer: () => state.renderer, sceneId: () => state.scene,
-    vs: { sceneLoaded: true, observationImageMode: 'auto', trackedBodyName: null, selectedObservation: null },
+    vs: { sceneLoaded: true, observationImageMode: 'auto', showObservations: true, trackedBodyName: null, selectedObservation: null },
     onViewerEvent: (name: string, handler: () => void) => { listeners.set(name, handler); return () => {}; },
     emit: (name: string) => listeners.get(name)?.(),
   };
@@ -32,15 +34,17 @@ vi.mock('../observation-control.svelte', () => ({
 /** The renderer's own record, source and projection code over a scene with no WebGL context. */
 function scene() {
   const universe = new Universe();
-  universe.addBody(new Body({ name: 'Rhea', radii: [764, 764, 764], trajectory: new FixedPointTrajectory([0, 0, 0]) }));
+  universe.addBody(new Body({ name: 'Rhea', radii: [764, 764, 764], trajectory: new FixedPointTrajectory([0, 0, 0]),
+    rotation: { sourceFrame: 'ECLIPJ2000', rotationAt: () => [1, 0, 0, 0] } }));
   const records = new Map<string, THREE.Object3D>();
-  const context = { universe };
+  const meshes = new Map([['Rhea', { bodyFixedFrame: 'IAU_RHEA', body: universe.getBody('Rhea'), position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }]]);
+  const context = { universe, scaleFactor: 1e-6, getBodyMesh: (name: string) => meshes.get(name) };
   const renderer = Object.assign(Object.create(UniverseRenderer.prototype) as object, {
     universe, scene: new THREE.Scene(), _ctx: context, records, _standaloneObservations: records, _customVisuals: new Map(),
     _observations: new ObservationsVisualizer(), _observationSources: new Map(), _observationOwners: new Map(), _observationImageLoaders: new Map(),
     observationSourceRevision: 0, events: { emit: vi.fn() }, timeController: new TimeController(0),
     observationProjections: new ObservationProjectionLayer(1),
-    bodyMeshes: new Map([['Rhea', { bodyFixedFrame: 'IAU_RHEA', body: universe.getBody('Rhea') }]]),
+    bodyMeshes: meshes,
   }) as unknown as UniverseRenderer;
   return renderer;
 }
@@ -76,8 +80,9 @@ function fixture() {
   return { provider, pixels };
 }
 
-vi.mock('../observation-archives/builtins', () => ({ defaultObservationProviders: () => state.renderer ? [active.provider] : [] }));
+vi.mock('../observation-archives/builtins', () => ({ defaultObservationProviders: () => state.renderer ? [active.provider, ...extra] : [] }));
 let active: ReturnType<typeof fixture>;
+let extra: ObservationArchiveProvider[] = [];
 
 describe('automatic discovery in a scene', () => {
   let renderer: UniverseRenderer;
@@ -89,12 +94,19 @@ describe('automatic discovery in a scene', () => {
     renderer.timeController.setTime(T0);
     renderer.observationProjections.setTime(T0);
   });
-  afterEach(() => { setAutoDiscovery(false); vs.selectedObservation = null; vi.useRealTimers(); });
+  afterEach(() => { emit('unload', {}); setAutoDiscovery(false); autoDiscovery.provider = ''; extra = []; vs.selectedObservation = null; vi.useRealTimers(); });
 
+  /** The clock's part of a rendered frame. */
+  const frame = () => {
+    const { et } = renderer.timeController;
+    renderer.observationProjections.setTime(et);
+    for (const object of (renderer as unknown as { records: Map<string, THREE.Object3D> }).records.values()) {
+      renderer.getObservationsVisualizer().updateObservation(object, et, renderer.getContext());
+    }
+  };
   const seek = async (seconds: number, wait = 4000) => {
     renderer.timeController.setTime(T0 + seconds);
-    renderer.observationProjections.setTime(T0 + seconds);
-    await vi.advanceTimersByTimeAsync(wait);
+    for (let t = 0; t < wait; t += 250) { frame(); await vi.advanceTimersByTimeAsync(250); }
   };
   const row = (id: string) => autoDiscoverySnapshot()!.rows.find(r => r.id === id)!;
   const name = (id: string) => [...(renderer as unknown as { records: Map<string, unknown> }).records.keys()]
@@ -117,15 +129,20 @@ describe('automatic discovery in a scene', () => {
     expect(active.pixels).toHaveBeenCalledTimes(2);
     expect(renderer.timeController.et).toBe(T0);
     await seek(20.5);
-    expect(row('shot-1')).toMatchObject({ phase: 'open', shown: true });
-    expect(image('shot-1')!.display).not.toBe('outside-display-window');
+    expect(row('shot-1')).toMatchObject({ phase: 'open', result: 'image', image: 'resident' });
+    // Wanted on screen. With no WebGL here it is not drawn, and is not said to be.
+    expect(image('shot-1')!.display).toBe('not-ready');
+    expect(row('shot-1')).toMatchObject({ shown: false, label: 'Preparing surface image' });
     expect(row('outline')).toMatchObject({ result: 'footprint', shown: true });
-    expect(renderer.getObservationsVisualizer().isPinned(name('outline')!, 0)).toBe(true);
+    expect(autoDiscoverySnapshot()!.metrics).toMatchObject({ placed: 3, resident: 2 });
+    // Pins stay the user's.
+    expect(renderer.getObservationsVisualizer().isPinned(name('outline')!, 0)).toBe(false);
     // The recorded shutter is untouched by the hold.
     expect(renderer.getObservation(name('shot-1')!)!.groups[0]).toMatchObject({ startEt: T0 + 20, endEt: T0 + 21 });
     await seek(40);
-    expect(row('shot-1').shown).toBe(false);
-    expect(renderer.getObservationsVisualizer().isPinned(name('outline')!, 0)).toBe(false);
+    expect(row('shot-1')).toMatchObject({ phase: 'past', label: 'Image ready' });
+    expect(image('shot-1')!.display).toBe('outside-display-window');
+    expect(row('outline').shown).toBe(false);
   });
 
   it('releases what it placed when turned off, and leaves the user’s records and pins', async () => {
@@ -177,6 +194,59 @@ describe('automatic discovery in a scene', () => {
       await vi.advanceTimersByTimeAsync(500);
       expect(isAutomaticSource(renderer.runtimeObservationSource(name('shot-1')!))).toBe(false);
     } finally { vs.observationImageMode = 'auto'; }
+  });
+
+  it('keeps to the shutter when every image is shown at all times', async () => {
+    setAutoDiscovery(true);
+    renderer.observationProjections.setDisplayMode('all');
+    renderer.getObservationsVisualizer().setShowAll(true);
+    renderer.getObservationsVisualizer().setShowAllTimes(true);
+    await seek(10, 6000);
+    expect(image('shot-1')).toMatchObject({ transient: true, state: 'ready', display: 'outside-display-window' });
+    expect(renderer.observationCoverageVisible(name('outline')!)).toBe(false);
+    // Kept, it is the user's, and follows the setting.
+    keepAutoObservation('shot-1');
+    expect(image('shot-1')).toMatchObject({ transient: false, display: 'not-ready' });
+  });
+
+  it('remembers what was hidden when turned off and on, and with another archive in between', async () => {
+    const other = { ...active.provider, id: 'other', search: vi.fn(async () => ({ records: [], total: 0, more: false })) };
+    extra = [other];
+    setAutoDiscovery(true);
+    await seek(10, 6000);
+    dismissAutoObservation('shot-1');
+    setAutoDiscovery(false);
+    setAutoDiscovery(true);
+    await seek(20.5, 6000);
+    expect(autoDiscoverySnapshot()).toMatchObject({ dismissed: 1 });
+    expect(name('shot-1')).toBeUndefined();
+    autoDiscovery.provider = 'other';
+    await seek(20.5);
+    expect(other.search).toHaveBeenCalled();
+    expect(autoDiscoverySnapshot()).toMatchObject({ dismissed: 0, rows: [] });
+    autoDiscovery.provider = '';
+    await seek(20.5, 6000);
+    expect(name('shot-1')).toBeUndefined();
+    expect(name('shot-2')).toBeDefined();
+    restoreAutoObservations();
+    await seek(20.5, 6000);
+    expect(name('shot-1')).toBeDefined();
+  });
+
+  it('does not bring back a record the user removed while it was off, until the next scene', async () => {
+    setAutoDiscovery(true);
+    await seek(10, 6000);
+    const kept = keepAutoObservation('shot-1')!;
+    setAutoDiscovery(false);
+    removeArchiveObservation(renderer, renderer.runtimeObservationSource(kept)!);
+    expect(renderer.getObservation(kept)).toBeNull();
+    setAutoDiscovery(true);
+    await seek(20.5, 6000);
+    expect(name('shot-1')).toBeUndefined();
+    emit('unload', {});
+    state.renderer = renderer = scene();
+    await seek(10, 6000);
+    expect(name('shot-1')).toBeDefined();
   });
 
   it('drops its work with the scene and starts afresh in the next one', async () => {
