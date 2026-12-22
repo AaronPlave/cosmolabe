@@ -32,6 +32,7 @@
   import { tick } from 'svelte';
   import type { ContinuousProfileConfiguration } from '@cosmolabe/core';
   import * as Popover from '$lib/components/ui/popover';
+  import { buttonVariants } from '$lib/components/ui/button';
   import {
     TRACK_SIZE_SHORTCUTS, isDefaultTrackLayout, type ArrangedTracks, type TrackDescriptor, type TrackGrouping,
   } from '../../lib/timeline-tracks';
@@ -74,6 +75,11 @@
   ];
   const layout = $derived(trackLayout.layout);
   $effect(() => { if (!open) { view = 'manage'; query = ''; cancelDrag(); } });
+  /** Open the popover on Add track (the empty timeline's offer). */
+  export function openAdd() {
+    open = true;
+    void go('add');
+  }
   async function go(next: View) {
     view = next;
     query = '';
@@ -215,9 +221,15 @@
     const { id, index } = drag;
     const from = dragRows.findIndex(r => r.id === id);
     drag = null;
+    settle();
     if (index >= 0 && index !== from) placeTimelineTrackInGroup(tracks, id, index);
   }
-  function cancelDrag() { drag = null; }
+  function cancelDrag() { drag = null; settle(); }
+  // The press and release of a drag can end outside the popover: for a
+  // moment after one, an outside interaction is the drag's, not a dismiss.
+  let settling = false;
+  function settle() { settling = true; setTimeout(() => { settling = false; }, 250); }
+  function keepOpenDuringDrag(e: Event) { if (drag || settling) e.preventDefault(); }
   function onManagerKey(e: KeyboardEvent) {
     if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); cancelDrag(); }
   }
@@ -226,11 +238,11 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger class="track-manager-btn {compact ? 'compact' : ''}" aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
+  <Popover.Trigger class="{buttonVariants({ variant: 'ghost', size: compact ? 'icon' : 'xs' })} track-manager-btn {compact ? 'compact' : ''}" aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
     <SlidersHorizontal size={13} />{#if !compact}<span>Tracks</span>{/if}
   </Popover.Trigger>
   <Popover.Portal>
-    <Popover.Content side="top" sideOffset={8} collisionPadding={8}
+    <Popover.Content side="top" sideOffset={8} collisionPadding={8} onInteractOutside={keepOpenDuringDrag} onFocusOutside={keepOpenDuringDrag}
       class="w-[min(30rem,calc(100vw-16px))] max-h-[min(34rem,calc(100vh-96px))] p-0 flex flex-col overflow-hidden">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="manager" data-tl-no-axis onkeydown={onManagerKey}>
@@ -367,31 +379,30 @@
 </Popover.Root>
 
 <style>
-  :global(.track-manager-btn) {
-    display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px;
-    padding: 1px 6px 1px 4px; border: none; border-radius: 3px; background: none;
-    color: var(--color-text-secondary); font-size: var(--text-label); white-space: nowrap; cursor: pointer;
-  }
-  :global(.track-manager-btn:hover) { color: var(--color-text-primary); background: var(--color-control-hover); }
-  :global(.track-manager-btn.compact) { min-width: 34px; min-height: 34px; justify-content: center; padding: 0 6px; border-radius: 4px; }
-  .manager { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: var(--text-body, 13px); }
+  /* The shared ghost button; only the timeline's colour and the phone's
+     touch size are local. */
+  :global(.track-manager-btn) { color: var(--color-text-secondary); font-size: var(--text-label); }
+  :global(.track-manager-btn.compact) { min-width: 34px; min-height: 34px; }
+  .manager { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; font-size: var(--text-body, 13px); }
   .m-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
   .m-title { flex: 1; margin: 0; font-size: var(--text-body, 13px); font-weight: 600; color: var(--color-text-primary); }
   .m-primary { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 4px; background: var(--color-accent-muted); color: var(--color-accent); font-weight: 500; }
   .m-primary:hover { background: color-mix(in srgb, var(--color-accent) 22%, transparent); }
   .m-back { display: flex; padding: 4px; border-radius: 4px; color: var(--color-text-secondary); }
   .m-back:hover { background: var(--color-control-hover); color: var(--color-text-primary); }
-  .m-sub { display: flex; align-items: center; gap: 8px; padding: 0 12px 8px; border-bottom: 1px solid var(--color-chrome-border); }
+  .m-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px 8px; border-bottom: 1px solid var(--color-chrome-border); }
   .m-label { color: var(--color-text-muted); font-size: var(--text-label); }
   .segmented { display: flex; gap: 1px; padding: 1px; border-radius: 4px; background: var(--color-surface-2, #171b20); }
   .segmented button { padding: 2px 8px; border-radius: 3px; color: var(--color-text-secondary); font-size: var(--text-label); }
   .segmented button[aria-checked="true"] { background: var(--color-control-hover); color: var(--color-text-primary); }
   .m-search { display: flex; align-items: center; gap: 6px; margin: 0 12px 8px; padding: 5px 8px; border-radius: 4px; background: var(--color-surface-2, #171b20); color: var(--color-text-muted); }
   .m-search input { flex: 1; min-width: 0; background: none; color: var(--color-text-primary); font-size: var(--text-body, 13px); }
-  .m-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 4px 6px; }
+  .m-list { position: relative; flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 4px 6px; }
   .m-pad { padding: 0 6px 8px; }
-  .m-group { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 8px 6px 3px; background: var(--color-popover, #141920); color: var(--color-text-muted); font-size: var(--text-label); font-weight: 600; }
-  .m-row { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 4px 0 0; border-radius: 4px; }
+  .m-group { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 8px 6px 3px; background: var(--color-popover, #141920); color: var(--color-text-muted); font-size: var(--text-label); font-weight: 600; }
+  /* Grip, name, then controls that never shrink: the name takes what is left. */
+  .m-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 6px; min-height: 30px; padding: 0 4px 0 0; border-radius: 4px; }
+  .m-row > :global(*:not(.m-name)) { flex: none; }
   .m-row:hover { background: var(--color-control-hover); }
   .m-row:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
   .m-row.dragging { opacity: 0.45; }
@@ -407,13 +418,14 @@
   .m-empty, .m-hint { margin: 0; padding: 8px 6px; color: var(--color-text-muted); font-size: var(--text-label); }
   .m-section { margin: 10px 6px 2px; color: var(--color-text-muted); font-size: var(--text-label); font-weight: 600; }
   .m-options { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-  .m-option { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 4px; text-align: left; color: var(--color-text-secondary); }
+  .m-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 7px 8px; border-radius: 4px; text-align: left; color: var(--color-text-secondary); }
   .m-option:hover, .m-option:focus-visible { background: var(--color-control-hover); color: var(--color-text-primary); }
   .m-option-text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
   .m-option-name { color: var(--color-text-primary); }
-  .m-option-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--text-label); }
-  .m-verb { color: var(--color-accent); font-size: var(--text-label); }
-  .m-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--color-chrome-border); }
+  /* Descriptions wrap: nothing in the popover scrolls sideways. */
+  .m-option-detail { overflow-wrap: anywhere; color: var(--color-text-muted); font-size: var(--text-label); }
+  .m-verb { flex: none; color: var(--color-accent); font-size: var(--text-label); white-space: nowrap; }
+  .m-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--color-chrome-border); }
   .m-foot.end { justify-content: flex-end; }
   .m-quiet { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 4px; color: var(--color-text-secondary); font-size: var(--text-label); }
   .m-quiet:hover:not(:disabled) { background: var(--color-control-hover); color: var(--color-text-primary); }

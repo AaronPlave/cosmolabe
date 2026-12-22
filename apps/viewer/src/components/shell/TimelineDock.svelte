@@ -57,7 +57,7 @@
   import { timelineStep, runTimelineStep, supersedeTimelineStep, clearTimelineStepMessage } from '../../lib/timeline-navigation.svelte';
   import { sourceTrackId, FOLLOW_TRACKED, coverageCache } from '../../lib/source-coverage';
   import { getUniverse } from '../../lib/loader';
-  import { etFromDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
+  import { etFromDate, etToDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
   import ClusterChoice from './ClusterChoice.svelte';
   import { aggregateSpans, clusterAction, type AggregatedMark } from '../../lib/timeline-aggregate';
   import { extentText } from '../../lib/timeline-range';
@@ -1074,9 +1074,23 @@
     const pad = (end - start) * 0.01;
     return { start: start - pad, end: end + pad };
   }
+  // The transport is the local ruler for the visible window: calendar ticks
+  // in UTC. The offset is taken once per window (leap seconds are constant
+  // across any window this short; across decades labels are years).
+  const rulerWindow = $derived.by(() => {
+    const start = vs.scrubMin, end = vs.scrubMax;
+    if (!(end > start) || !Number.isFinite(start)) return null;
+    const unixOffset = etToDate(start).getTime() / 1000 - start;
+    return Number.isFinite(unixOffset) ? { start, end, unixOffset } : null;
+  });
   const overviewHasContent = $derived(baseRange > 3 * 86400 && (overviewInput.phases.length > 0 || overviewInput.activityEts.length > 0
     || overviewInput.observationEts.length > 0 || overviewInput.providers != null));
   const overviewOn = $derived(trackLayout.layout.overview ?? overviewHasContent);
+  function onOverviewSeek(et: number) {
+    // The overview's playhead is the clock: dragging it seeks, as the detail
+    // axis does, without moving the window (Follow keeps it in view).
+    setTime(Math.max(vs.scrubBaseMin, Math.min(vs.scrubBaseMax, et)));
+  }
   function onOverviewWindow(start: number, end: number) {
     // Viewport navigation: it detaches Follow, never seeks.
     detachTimelineFollow();
@@ -1105,8 +1119,12 @@
   let transportWidth = $state(0);
   let controlsWidth = $state(0);
   const TOUCH_BTN = 34;
+  let speedOpen = $state(false);
+  let trackManager = $state<ReturnType<typeof TimelineTrackManager>>();
   const clockRoom = $derived.by(() => {
-    if (!compact) return Infinity;
+    // Collapsed on a desktop the axis comes first: the clock drops its
+    // " UTC" suffix (the readout's label and the go-to dialog say it).
+    if (!compact) return expanded ? Infinity : 19 * 7.3 + 16;
     // Collapsed, the track keeps a usable width beside the clock; expanded,
     // the track has a line of its own and the clock shares with the actions.
     const beside = phoneStacked ? TOUCH_BTN + 84 : TOUCH_BTN + 110;
@@ -1228,7 +1246,7 @@
   {#if expanded && overviewOn}
     <div style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px;">
       <MissionOverview input={overviewInput} windowStart={vs.scrubMin} windowEnd={vs.scrubMax} et={vs.et}
-        minSpan={MIN_WINDOW_SECONDS} onWindow={onOverviewWindow} />
+        minSpan={MIN_WINDOW_SECONDS} onWindow={onOverviewWindow} onSeek={onOverviewSeek} />
     </div>
   {/if}
   <!-- The transport. Collapsed, one row: play, axis, clock — the wrapped
@@ -1244,9 +1262,13 @@
   >
     <div class="transport-controls flex shrink-0 items-center gap-1.5" bind:clientWidth={controlsWidth}>
       <div class="flex shrink-0 gap-px">
-        {#if !secondaryHidden}
+        {#if expanded}
           <button class="tl-btn compact-hide" onclick={slower} title="Slower (Down)" aria-label="Slower"><ChevronsLeft size={14} /></button>
+        {/if}
+        {#if !secondaryHidden}
           <button class="tl-btn" onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft size={14} /></button>
+        {/if}
+        {#if expanded}
           <button class="tl-btn" onclick={reverse} title="Reverse (R)" aria-label="Reverse"><Rewind fill="currentColor" size={13} /></button>
         {/if}
         <button class="tl-btn play-btn mx-0.5 border px-2" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'} aria-pressed={vs.playing}>
@@ -1254,12 +1276,32 @@
         </button>
         {#if !secondaryHidden}
           <button class="tl-btn" onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight size={14} /></button>
+        {/if}
+        {#if expanded}
           <button class="tl-btn compact-hide" onclick={faster} title="Faster (Up)" aria-label="Faster"><ChevronsRight size={14} /></button>
         {/if}
       </div>
 
-      {#if !secondaryHidden}
-        <span class="ui-readout compact-hide min-w-16 shrink-0 text-center text-text-secondary">{vs.rateText}</span>
+      {#if expanded}
+        {#if !secondaryHidden}<span class="ui-readout compact-hide min-w-16 shrink-0 text-center text-text-secondary">{vs.rateText}</span>{/if}
+      {:else}
+        <!-- Collapsed, the speed controls fold into one compact button: the
+             axis gets the width. Its label is the rate, so it still reads. -->
+        <Popover.Root bind:open={speedOpen}>
+          <Popover.Trigger class="tl-btn speed-btn" aria-label="Playback speed {vs.rateText}: slower, reverse, faster" title="Speed, reverse (Up, Down, R)">
+            <span class="speed-text">{vs.rateText}</span>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content side="top" sideOffset={8} class="w-auto p-1">
+              <div class="flex items-center gap-px" role="group" aria-label="Playback speed">
+                <button class="tl-btn" onclick={slower} title="Slower (Down)" aria-label="Slower"><ChevronsLeft size={14} /></button>
+                <button class="tl-btn" onclick={reverse} title="Reverse (R)" aria-label="Reverse"><Rewind fill="currentColor" size={13} /></button>
+                <span class="ui-readout min-w-16 text-center text-text-secondary">{vs.rateText}</span>
+                <button class="tl-btn" onclick={faster} title="Faster (Up)" aria-label="Faster"><ChevronsRight size={14} /></button>
+              </div>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       {/if}
     </div>
 
@@ -1287,6 +1329,7 @@
         trackHeight={20}
         markers={expanded && arranged.groups.length ? [] : overviewMarkers}
         buffer={kernelBuffer}
+        ruler={rulerWindow}
         {requestedFraction}
         {nowFraction}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
@@ -1322,7 +1365,7 @@
       </Popover.Root>
 
       {#if compact}
-        {#if expanded}<TimelineTrackManager tracks={trackDescriptors} {arranged} compact {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} />{/if}
+        {#if expanded}<TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} compact {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} />{/if}
         <!-- A phone keeps a full-size button: the edge tab is too small a
              touch target, and the shared dock owns the edge above it. -->
         <button
@@ -1340,7 +1383,7 @@
     {#if gridded}
       <!-- Row two: the header's action over the label gutter, and the axis
            caption — the window's bounds and span — under the track. -->
-      <div class="transport-add"><TimelineTrackManager tracks={trackDescriptors} {arranged} {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} /></div>
+      <div class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} /></div>
       <div class="axis-caption">
         <span class="date-label">{startLabel}</span>
         <RangeControl {...rangeProps} variant="caption" />
@@ -1358,7 +1401,11 @@
       class="lane-region"
       style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px; --tl-rail-end: {axis.railEnd}px;{regionSize}"
     >
-      {#if !vs.activities.length && !observationRows.length}<p class="px-2 py-1 text-xs text-text-secondary">{vs.activityMetadataAvailable ? 'No activities in supplied metadata' : 'No activity records supplied · operation state unknown'}</p>{/if}
+      <!-- No default "no records" line: an empty catalog is not a status to
+           report on every scene. With nothing shown, offer to add a track. -->
+      {#if !arranged.groups.length}
+        <div class="lanes-empty"><span>No tracks shown.</span><button class="lanes-add" onclick={() => trackManager?.openAdd()}>Add track</button></div>
+      {/if}
       {#each arranged.groups as group (group.key)}
         {#if arranged.showGroupHeaders}
           <!-- Only the gutter's chevron and label collapse the group. The rest
@@ -1738,6 +1785,15 @@
     /* A whole UTC stamp's width, reserved: the clock never resizes the rail. */
     min-width: calc(23ch + 16px);
   }
+  /* Collapsed on a desktop: the stamp without " UTC", reserved at its width. */
+  .transport:not(.gridded) :global(.current-time:not(.compact-current)) { min-width: calc(19ch + 16px); }
+  :global(.speed-btn) {
+    max-width: 9ch;
+    padding: 4px 6px;
+    font-size: var(--text-label);
+    font-variant-numeric: tabular-nums;
+  }
+  :global(.speed-btn .speed-text) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :global(.current-time.compact-current) {
     font-size: 12px;
     min-width: 0;
@@ -1768,6 +1824,20 @@
     .lane-region {
       max-height: 30cqh;
     }
+  }
+  .lanes-add {
+    padding: 2px 8px;
+    border-radius: 4px;
+    color: var(--color-accent);
+  }
+  .lanes-add:hover { background: var(--color-control-hover); }
+  .lanes-empty {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    color: var(--color-text-muted);
+    font-size: var(--text-label);
   }
   .step-note {
     position: absolute;

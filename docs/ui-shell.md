@@ -60,14 +60,24 @@ height and which track has focus; the components only draw what it returns.
   density, spans window-limited providers have not queried (per provider:
   hatched where none has, lighter where only some have; unknown, never
   zero), the visible window as a brush with everything outside it subdued,
-  and the playhead. It moves the viewport only: drag the brush to pan, its
-  edges to zoom, drag across the strip to frame a span, click to centre,
-  double-click a phase to fit it, arrows and +/− on the focused brush. Its
+  and the playhead. Outside the brush the plot dims; its labels and the
+  extent dates stay readable. The brush moves the viewport only: drag it to
+  pan, its edges to zoom, drag across the strip to frame a span, click to
+  centre, double-click a phase to fit it, wheel or pinch over the strip to
+  zoom the window about the pointer, arrows and +/− on the focused brush.
+  Only the playhead seeks: drag it (its grip is wider than the line). Every
+  gesture keeps the mapping it started with, so the strip never rescales
+  under a dragging pointer. Its
   hover has one grammar: an encounter gives its name and exact time; any
   other point gives its bin's interval and counts (never as one event). It
   shows no detail ghost. **Mission** in the range menu is a range, not the
   overview.
-- **Transport.** The local window's scrubber. Collapsed, it carries the
+- **Transport.** The local window's scrubber and its time ruler: UTC ticks
+  aligned to whole hours, days, months or years (`time-ruler.ts`), labelled
+  when the lanes carry the marks and quiet ticks under them otherwise.
+  Collapsed on a desktop the axis takes the width first: step back, play and
+  step forward stay, speed and reverse fold into one button labelled with
+  the rate, and the clock drops its " UTC" suffix. Collapsed, it carries the
   marks (aggregated by its own pixel width, clusters zoom in or offer their
   members, the selected record always itself); expanded, the lanes carry
   them and the transport keeps the playhead, the scene's position buffer,
@@ -136,7 +146,8 @@ height and which track has focus; the components only draw what it returns.
   committed clock (solid playhead), a seek still loading in a streamed
   scene (dashed requested playhead; the clock holds at the last time that
   can be shown), the hover preview (ghost line), and wall-clock Now (a
-  dotted green line labeled Now, only when it falls inside the range).
+  restrained dashed red line labeled Now, only when it falls inside the
+  range).
 - **Tracks.** The **Tracks** popover (`TimelineTrackManager`) has a Manage
   view and an Add view. Manage lists the tracks in their groups (by body,
   by type or none), each with a grip, its name, a show/hide eye and its ⋯
@@ -147,10 +158,13 @@ height and which track has focus; the components only draw what it returns.
   body group's menu moves the whole group (`placeTrackInGroup`,
   `moveGroup`). The footer undoes and resets to the catalog's defaults. Add
   track starts from what can be added: a geometry profile (a focused form),
-  an event search (opens the Event Finder), a source and coverage track (an
+  an event search (opens the Event Finder), a data coverage track (an
   entity picker led by Follow tracked entity, then the tracked, selected and
   spacecraft bodies; search for the rest), and tracks or analyses taken off
-  the timeline. Its search covers all of them. Rows still resize by
+  the timeline. Its search covers all of them. Names truncate and
+  descriptions wrap; nothing in the popover scrolls sideways, and a drag
+  that ends outside it does not close it. With no tracks shown, the lane
+  region offers Add track instead of a status line. Rows still resize by
   dragging their lower edge; the track region by its top edge.
 - **Hide, remove, delete.** Every row has one quiet ⋯ menu (also on
   right-click or the context-menu key), with the same actions as the
@@ -169,26 +183,23 @@ height and which track has focus; the components only draw what it returns.
   lays that over the personal layout for the session (catalog defaults →
   personal → shared view); the first change by hand makes it personal. Hosts
   read and set the layout with `getTimelineLayout` / `setTimelineLayout`.
-- **Source and coverage.** An optional row per entity, added from Add
-  track → Source and coverage (or Follow tracked entity), says where its
-  state comes from across the window (`source-coverage`, `SourceTrackLane`).
-  Coverage is walked interval by interval along each model's own coverage
-  windows, so a gap or source change shows however narrow it is; only where
-  a model reports none is the row sampled, and those spans are drawn faded
-  and described as approximate. Changes narrower than a pixel get an amber
-  fragment mark. Readiness is the entity's own; the scene's kernel buffer
-  only turns this entity's failures where the scene has not loaded its data
-  into "not resolved". The tall band is
-  provenance as each product declares it (reconstructed solid, predicted
-  hatched, simulated dotted, unknown dashed outline, mixed where position
-  and attitude differ, amber edges where one channel cannot be shown), with
-  a short word where it fits. The thin band under it is readiness
-  (resident, pending, not fetched, failed, stale, gap, unavailable), each
-  with its own dash. The chevron expands real Position and Attitude rows
-  beneath it, and the ? button opens the legend in a popover. Provenance is never inferred from the playhead, Now, a NAIF ID,
-  a file name or a cache hit: a product that declares nothing reads as
-  unknown. Drawing it reads metadata only and never fetches. Source rows are
-  part of the saved and shared layout.
+- **Data coverage.** An optional row per entity, added from Add track →
+  Data coverage (or Follow tracked entity), says where its position and
+  attitude have data across the window (`source-coverage`,
+  `SourceTrackLane`). It draws from each model's cached coverage inventory
+  (`CoverageInventory` in core: declared windows, loaded and requested
+  spans, failures; `MissionStateManager.inventory`), cached per entity and
+  invalidated only when kernels or mission state change, so drawing and
+  panning never evaluate geometry, sample or fetch. A few states: usable
+  (solid, with the product's declared classification where the catalog
+  gives one), not loaded (known coverage that is not resident: never a
+  gap), loading (only while a request is in flight), problem, gap, and
+  undetermined where a model reports no coverage. The combined row is
+  position over attitude; the chevron expands real Position and Attitude
+  rows, and the ? button lists only the states on screen. Runs narrower
+  than a pixel merge, keeping the most important state. Provenance is never
+  inferred: a product that declares nothing reads as "Source not
+  specified". Data coverage rows are part of the saved and shared layout.
 - **Window-limited tracks.** A plugin or host track whose records can only
   be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
   it is never asked for more than `maxSpan` at once or for the whole

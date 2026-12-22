@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rulerTicks } from '../lib/time-ruler';
   import { clampFraction, inWindow, KEYBOARD_STEP } from '../lib/scrubber-math';
   import RangeControl, { type RangeControlProps } from './RangeControl.svelte';
 
@@ -59,6 +60,12 @@
     requestedFraction?: number | null;
     /** Wall-clock Now on the zoomed range, when inside the navigable range. */
     nowFraction?: number | null;
+    /**
+     * The local time ruler (#344 re-review): the visible window in ET and the
+     * ET→Unix offset there. Calendar ticks across the track; labelled when
+     * the track carries no marks of its own.
+     */
+    ruler?: { start: number; end: number; unixOffset: number } | null;
     /** Viewport start/end as fractions of full range */
     viewportStart?: number;
     viewportEnd?: number;
@@ -109,12 +116,15 @@
     fraction, onScrub, onScrubStart, onScrubEnd, onScrubCancel,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
-    buffer = null, requestedFraction = null, nowFraction = null,
+    buffer = null, requestedFraction = null, nowFraction = null, ruler = null,
     range, overview = true, trackHeight = 12, markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     onViewportPan, onViewportCenter,
     trackEl = $bindable(),
   }: Props = $props();
+
+  let trackWidth = $state(0);
+  const ticks = $derived(ruler ? rulerTicks(ruler.start, ruler.end, trackWidth, ruler.unixOffset, markers.length ? 60 : 90) : []);
 
   let dragging = $state(false);
   let dragFraction = $state(0);
@@ -267,6 +277,7 @@
            show, never their layout. -->
       <div
         bind:this={trackEl}
+        bind:clientWidth={trackWidth}
         class="track"
         style="height: {trackHeight}px; --mini: {MINIMAP_PX}px"
         class:banded={bands > 1}
@@ -277,6 +288,13 @@
         onpointercancel={onPointerCancel}
         onlostpointercapture={onPointerCancel}
       >
+        {#if ticks.length}
+          <div class="ruler" class:labelled={!markers.length} aria-hidden="true">
+            {#each ticks as t}
+              <div class="ruler-tick" class:major={t.major} style="left: {t.fraction * 100}%">{#if !markers.length}<span>{t.label}</span>{/if}</div>
+            {/each}
+          </div>
+        {/if}
         {#if buffer}
           <!-- Kernel buffer: solid where the time can be shown at once, striped
                where it is downloading, empty where nothing is loaded, red where
@@ -442,7 +460,7 @@
     top: 0;
     bottom: 0;
     width: 0;
-    border-left: 1px dotted rgba(140, 230, 170, 0.9);
+    border-left: 1px dashed rgba(240, 96, 88, 0.85);
     pointer-events: none;
     z-index: 2;
   }
@@ -452,7 +470,7 @@
     left: 2px;
     font-size: 9px;
     line-height: 1;
-    color: rgba(140, 230, 170, 0.95);
+    color: rgba(250, 120, 110, 0.95);
   }
   .requested-playhead {
     position: absolute;
@@ -620,6 +638,35 @@
      Neutral grey, low salience. While zoomed its hit area rises a few px
      over the marks, so the viewport can be dragged. */
 
+  /* Local time ruler: quiet ticks under everything; labels only when the
+     track has no marks to read. */
+  .ruler {
+    position: absolute;
+    inset: 0 0 var(--mini) 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .ruler-tick {
+    position: absolute;
+    bottom: 0;
+    height: 4px;
+    width: 0;
+    border-left: 1px solid rgb(255 255 255 / 22%);
+  }
+  .ruler-tick.major { height: 7px; border-left-color: rgb(255 255 255 / 40%); }
+  .ruler.labelled .ruler-tick { top: 0; height: auto; border-left-color: rgb(255 255 255 / 10%); }
+  .ruler.labelled .ruler-tick.major { border-left-color: rgb(255 255 255 / 22%); }
+  .ruler-tick span {
+    position: absolute;
+    top: 1px;
+    left: 3px;
+    font-size: 9px;
+    line-height: 1;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
+  }
+  .ruler-tick.major span { color: var(--color-text-secondary); }
   .marks {
     position: absolute;
     inset: 0 0 var(--mini) 0;
