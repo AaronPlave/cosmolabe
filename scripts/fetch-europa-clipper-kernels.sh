@@ -4,8 +4,13 @@
 # The clock, frame and instrument kernels are committed. The trajectories, up to
 # 46 MB each, are gitignored and fetched here under NAIF's own names, each checked
 # against its SHA-256. The list is written by
-# `node scripts/build-europa-clipper-mission.mjs`. The reduced pointing kernels
-# come from scripts/build-europa-clipper-attitude.mjs, not from this script.
+# `node scripts/build-europa-clipper-mission.mjs`.
+#
+# The two reduced pointing kernels (8 MB) are made from gigabytes of NAIF files by
+# scripts/build-europa-clipper-attitude.mjs. They come from the hosted build pinned
+# in scripts/data-hosting/datasets.json, checked against the hashes in
+# docs/validation/europa-clipper/attitude.json, so nobody needs the originals.
+# DATA_BASE_URL names another data host.
 #
 # Usage: ./scripts/fetch-europa-clipper-kernels.sh
 # Output: apps/viewer/test-catalogs/kernels/europa-clipper/
@@ -49,9 +54,9 @@ sha256_of() {
   if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
 
-# A trajectory kernel with the expected contents, if they are known.
+# A binary kernel of the given kind (SPK by default) with the expected contents, if they are known.
 check() {
-  [ "$(head -c 7 "$1")" = "DAF/SPK" ] || { echo "$1 is not an SPK file" >&2; return 1; }
+  [ "$(head -c 8 "$1" | tr -d '\0 ')" = "${3:-DAF/SPK}" ] || { echo "$1 is not a ${3:-DAF/SPK} file" >&2; return 1; }
   [ -z "$2" ] || [ "$(sha256_of "$1")" = "$2" ] || { echo "$1 does not match its pinned SHA-256" >&2; return 1; }
 }
 
@@ -69,6 +74,39 @@ for entry in "${KERNELS[@]}"; do
   check "$dest_file.part" "$sha256" || { rm -f "$dest_file.part"; exit 1; }
   mv "$dest_file.part" "$dest_file"
 done
+
+# name | SHA-256 | URL
+pointing_kernels() {
+  node -e '
+    const { readFileSync } = require("node:fs"), [root, base] = process.argv.slice(1);
+    const read = p => JSON.parse(readFileSync(`${root}/${p}`, "utf8"));
+    const { name, build } = read("scripts/data-hosting/datasets.json").datasets["kernels/europa-clipper"];
+    for (const k of Object.values(read("docs/validation/europa-clipper/attitude.json").outputs))
+      console.log(`${k.name}|${k.sha256}|${base.replace(/\/$/, "")}/kernels/${name}-${build}/${k.name}`);
+  ' "$(dirname "$0")/.." "${DATA_BASE_URL:-https://data.aaronplave.com}"
+}
+
+pointing="$(pointing_kernels)"
+while IFS='|' read -r local_name sha256 url; do
+  dest_file="$DEST/$local_name"
+  if [ -f "$dest_file" ]; then
+    # One built here and not yet published is as good as a download, if the report describes it.
+    check "$dest_file" "$sha256" DAF/CK || { echo "Delete it and run this script again, or rebuild it." >&2; exit 1; }
+    echo "  [skip] $local_name (already exists)"
+    continue
+  fi
+  echo "  [fetch] $local_name ..."
+  status="$(curl -sSL -w '%{http_code}' "$url" -o "$dest_file.part")" || { rm -f "$dest_file.part"; exit 1; }
+  if [ "$status" = 404 ]; then
+    # A pointing build that has not been published yet. Positions still work without it.
+    rm -f "$dest_file.part"
+    echo "  [missing] $local_name is not in the pinned hosted build: $url" >&2
+    continue
+  fi
+  [ "$status" = 200 ] || { rm -f "$dest_file.part"; echo "$url: HTTP $status" >&2; exit 1; }
+  check "$dest_file.part" "$sha256" DAF/CK || { rm -f "$dest_file.part"; exit 1; }
+  mv "$dest_file.part" "$dest_file"
+done <<< "$pointing"
 
 echo ""
 echo "Done! Europa Clipper kernels saved to $DEST"

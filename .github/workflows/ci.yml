@@ -70,13 +70,15 @@ jobs:
 
       # Required by scripts/europa-clipper-kernels.test.mjs, which holds the
       # committed mission catalog to the NAIF files it names.
-      - name: Cache Europa Clipper trajectories
+      - name: Cache Europa Clipper kernels
         uses: actions/cache@v4
         with:
-          path: apps/viewer/test-catalogs/kernels/europa-clipper/*.bsp
-          key: europa-clipper-kernels-${{ hashFiles('scripts/fetch-europa-clipper-kernels.sh') }}
+          path: |
+            apps/viewer/test-catalogs/kernels/europa-clipper/*.bsp
+            apps/viewer/test-catalogs/kernels/europa-clipper/*.bc
+          key: europa-clipper-kernels-${{ hashFiles('scripts/fetch-europa-clipper-kernels.sh', 'docs/validation/europa-clipper/attitude.json') }}
 
-      - name: Fetch Europa Clipper trajectories
+      - name: Fetch Europa Clipper kernels
         run: bash scripts/fetch-europa-clipper-kernels.sh
 
       # Cosmographia's catalog is third-party test data, downloaded rather than

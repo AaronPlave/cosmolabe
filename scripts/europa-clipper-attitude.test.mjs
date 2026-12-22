@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createSpiceBindings } from 'cspice-wasm';
-import { bufferReader, ckCoverage, writeCk } from './lib/daf.mjs';
-import { ARRAYS, attitudeOrder, BUS, CLOCK, comparePointing, parseAttitudeName, reduceFile, selectAttitude, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
+import { bufferReader, ckCoverage, ckIntervals, writeCk } from './lib/daf.mjs';
+import { ARRAYS, attitudeOrder, BUS, CLOCK, comparePointing, parseAttitudeName, reduceFile, sameWindows, selectAttitude, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
 
 // Names from https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/ as of 2026-12-04.
 const NAMES = [
@@ -26,13 +26,13 @@ describe('Europa Clipper pointing selection', () => {
   });
 
   it('prefers flown pointing, then the latest plan, then the background plan', () => {
-    const { files, flownEnd } = selectAttitude(NAMES, 'bus', claimed);
+    const { files, coverage } = selectAttitude(NAMES, 'bus', claimed);
     expect(files.map(f => f.name)).toEqual([
       'clipper_sc_rq_260712_260718_26193_v01.bc', 'clipper_sc_rq_260705_260711_26186_v01.bc',
       'clipper_sc_pb_261224_270204_v02.bc', 'clipper_sc_pb_261112_261224_v20261020_174945_cruise019_pass1.bc',
       'clipper_sc_pb_260709_260820_v02.bc', 'clipper_sc_pa_251023_300426_cruise_bg_attitude.bc',
     ]);
-    expect(flownEnd).toBe(claimed('clipper_sc_rq_260712_260718_26193_v01.bc')[0][1]);
+    expect(coverage.get(BUS).flownEnd).toBe(claimed('clipper_sc_rq_260712_260718_26193_v01.bc')[0][1]);
   });
 
   it('keeps an older version that covers time the newest one lacks', () => {
@@ -43,11 +43,40 @@ describe('Europa Clipper pointing selection', () => {
     expect([v3, v2].map(parseAttitudeName).sort(attitudeOrder)[0].name).toBe(v2);
   });
 
+  it('looks at each array, and keeps a file however little it adds', () => {
+    const [v3, v2] = [NAMES[11], NAMES[12]], [plus, minus] = ARRAYS;
+    const pick = windows => { const r = selectAttitude([v2, v3], 'arrays', (n, id) => windows[n][id]); return { files: r.files.map(f => f.name), minus: r.coverage.get(minus).flown }; };
+    const all = [[0, 100 * TICKS]];
+    // The newer file has the +X array throughout and the -X array with a five-second hole.
+    const newer = { [plus]: all, [minus]: [[0, 40 * TICKS], [45 * TICKS, 100 * TICKS]] };
+    expect(pick({ [v3]: newer, [v2]: { [plus]: all, [minus]: all } })).toEqual({ files: [v3, v2], minus: all });
+    // Nothing to add for either array.
+    expect(pick({ [v3]: newer, [v2]: { [plus]: all, [minus]: [[0, 40 * TICKS]] } })).toEqual({ files: [v3], minus: newer[minus] });
+  });
+
+  it('covers exactly what every candidate together covers, and plans only after flown pointing', () => {
+    // Overlapping, gappy windows for every selectable name, from a fixed sequence.
+    let seed = 7;
+    const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+    const windows = new Map(NAMES.filter(n => parseAttitudeName(n).selectable).map(n => [n, union(claimed(n).flatMap(([a, b]) => Array.from({ length: 12 }, () => { const s = a + random() * (b - a); return [s, Math.min(b, s + random() * (b - a) / 8)]; })))]));
+    const { files, coverage: got } = selectAttitude(NAMES, 'bus', n => windows.get(n));
+    const of = (kind, names) => union(names.filter(n => n.startsWith('clipper_sc') && windows.has(n) && parseAttitudeName(n).kind === kind).flatMap(n => windows.get(n)));
+    const { flown, planned, flownEnd } = got.get(BUS);
+    expect(flown).toEqual(of('flown', NAMES));
+    expect(flown).toEqual(of('flown', files.map(f => f.name)));
+    expect(flown.length).toBeGreaterThan(2);
+    expect(planned).toEqual(of('planned', NAMES).flatMap(([a, b]) => uncovered(a, b, [[-Infinity, flownEnd]])));
+    expect(planned[0][0]).toBeGreaterThanOrEqual(flown.at(-1)[1]);
+  });
+
   it('subtracts windows', () => {
     expect(union([[5, 7], [0, 2], [1, 3]])).toEqual([[0, 3], [5, 7]]);
     expect(uncovered(0, 10, [[0, 3], [5, 7]])).toEqual([[3, 5], [7, 10]]);
     expect(uncovered(1, 2, [[0, 3]])).toEqual([]);
     expect(uncovered(4, 5, [[-Infinity, 4]])).toEqual([[4, 5]]);
+    expect(sameWindows([[0, 3]], [[1, 3]], 1)).toBe(true);
+    expect(sameWindows([[0, 3]], [[2, 3]], 1)).toBe(false);
+    expect(sameWindows([[0, 3]], [[0, 1], [2, 3]], 1)).toBe(false);
   });
 });
 
@@ -113,6 +142,30 @@ describe('Europa Clipper pointing reduction', () => {
     expect(bus.worst).toBeGreaterThan(0);
     expect(comparePointing(compact, stacked, ARRAYS[0], -159010, all, 2000).worst).toBeLessThan(ANGLE * 1.001);
     expect(await ckCoverage(bufferReader(bytes), BUS)).toEqual([[t0, t0 + 7000 * TICKS]]);
+  });
+
+  it('finds the gaps inside a segment, which the segment bounds hide', async () => {
+    const seconds = windows => windows.map(w => w.map(t => Math.round((t - t0) / TICKS)));
+    const read = bufferReader(newer);
+    expect(seconds(await ckCoverage(read, BUS))).toEqual([[1000, 7000]]);
+    expect(seconds(await ckIntervals(read, BUS))).toEqual([[1000, 4000], [4300, 7000]]);
+    expect(await ckIntervals(read, ARRAYS[0])).toEqual([]);
+    // CSPICE agrees at both edges of the gap and inside it.
+    const s = await fresh();
+    s.furnsh('newer.bc', newer);
+    expect([3999, 4001, 4299, 4301].map(t => s.ckgp(BUS, t0 + t * TICKS, 0, 'J2000').found)).toEqual([true, false, false, true]);
+    // So an older file is chosen for five minutes it alone has.
+    const [v3, v2] = ['clipper_sc_rq_250601_250607_25152_v03.bc', 'clipper_sc_rq_250601_250607_25152_v02.bc'];
+    const windows = { [v3]: await ckIntervals(read, BUS), [v2]: [[t0 + 4000 * TICKS, t0 + 4300 * TICKS]] };
+    expect(selectAttitude([v3, v2], 'bus', n => windows[n]).files.map(f => f.name)).toEqual([v3, v2]);
+    // The same from a file with several segments, big enough to need directories in both lists.
+    const many = [0, 1].map(k => {
+      const ticks = Array.from({ length: 1500 }, (_, i) => t0 + (k * 20_000 + i * 2 + Math.floor(i / 5) * 3) * TICKS);
+      return { inst: BUS, ref: 1, id: `s${k}`, ticks, starts: ticks.filter((_, i) => i % 5 === 0), quats: Float64Array.from({ length: 6000 }, (_, i) => i % 4 ? 0 : 1), avs: null };
+    });
+    const found = seconds(await ckIntervals(bufferReader(writeCk(newer, many, 'MANY')), BUS));
+    expect(found).toHaveLength(600);
+    expect([found[0], found[1], found[299], found[300]]).toEqual([[0, 8], [13, 21], [3887, 3895], [20_000, 20_008]]);
   });
 
   it('writes more segments than one summary record holds', async () => {

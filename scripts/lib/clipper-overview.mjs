@@ -4,6 +4,8 @@
  * SPICE. Same method as build-cassini-overview.ts: each step is halved until cubic
  * Hermite interpolation reproduces CSPICE at its midpoint.
  */
+import { nextAfter } from './clipper-audit.mjs';
+
 const DAY = 86400;
 const MIN_STEP = 60;
 
@@ -44,10 +46,28 @@ export function xyzv(records, center, toleranceKm) {
   ].join('\n') + '\n';
 }
 
-/** Cruise about the Sun and tour about Jupiter, meeting where the catalog changes center. */
-export function missionOverview(spice, body, audit) {
-  return {
-    'cruise.xyzv': xyzv(sampleOverview(spice, body, 10, audit.start, audit.arrival, 500, 5 * DAY), 'the Sun', 500),
-    'tour.xyzv': xyzv(sampleOverview(spice, body, 599, audit.arrival, audit.end, 50, DAY), 'Jupiter', 50),
-  };
+/**
+ * The path in pieces, about the Sun in cruise and about Jupiter in the tour. A new
+ * piece starts where the catalog changes center, and where one trajectory solution
+ * ends more than `stepKm` from the start of the next: nothing is drawn between them.
+ */
+export function overviewPieces(audit, stepKm) {
+  const steps = audit.sources.filter(s => s.stepKm >= stepKm).map(s => s.start);
+  const cuts = [...new Set([audit.start, ...steps, audit.arrival])].sort((a, b) => a - b);
+  const count = { cruise: 0, tour: 0 };
+  return cuts.map((start, i) => {
+    const next = cuts[i + 1], tour = start >= audit.arrival, part = tour ? 'tour' : 'cruise';
+    count[part]++;
+    return {
+      file: `${part}${count[part] > 1 ? `-${count[part]}` : ''}.xyzv`, tour, start,
+      // Up to a step, the last state of the solution that ends there; at the change of center, the same state twice.
+      end: next === undefined ? audit.end : steps.includes(next) ? nextAfter(next, -1) : next,
+    };
+  });
+}
+
+export function missionOverview(spice, body, audit, stepKm) {
+  return Object.fromEntries(overviewPieces(audit, stepKm).map(({ file, tour, start, end }) => [file, tour
+    ? xyzv(sampleOverview(spice, body, 599, start, end, 50, DAY), 'Jupiter', 50)
+    : xyzv(sampleOverview(spice, body, 10, start, end, 500, 5 * DAY), 'the Sun', 500)]));
 }

@@ -4,14 +4,18 @@
  * activity records, the timed viewpoints and the opening view. Everything else
  * in the file is written by hand.
  */
+import { union } from './clipper-attitude.mjs';
 import { nextAfter } from './clipper-audit.mjs';
+import { overviewPieces } from './clipper-overview.mjs';
 
 const SPACECRAFT = 'Europa Clipper';
 const MISSION = 'Europa Clipper';
 /** The trail switches from heliocentric to Jupiter-relative here, six weeks before orbit insertion. */
 export const JUPITER_ARRIVAL = '2030-03-01T00:00:00';
 /** Position steps above this are listed on the timeline in their own right. */
-const NOTABLE_STEP_KM = 1000;
+export const NOTABLE_STEP_KM = 1000;
+/** The timeline lane draws pointing across gaps shorter than this many seconds. Nothing else does. */
+const LANE_BRIDGE = 600;
 
 const TRAIL = { color: '#66ccff', fade: 0.5, visible: true };
 const CRUISE_TRAIL = { ...TRAIL, duration: '1y' };
@@ -29,15 +33,15 @@ export const TOUR_TRAIL = { ...TRAIL, duration: '45d', lead: '15d', cacheToleran
  * by SPICE and stay hidden, because this is not the spacecraft's attitude.
  */
 const ILLUSTRATIVE = { type: 'Spice', bodyFrame: 'EUROPAM_CG_E_POLE_NADIR', inertialFrame: 'J2000' };
-const OVERVIEW = {
+const overview = audit => ({
   label: 'Whole mission path, sampled from the kernels for display',
   frame: 'J2000',
-  segments: [
-    { center: 'Sun', trajectory: { type: 'InterpolatedStates', source: 'data/europa-clipper-overview/cruise.xyzv' }, fadeNear: 20_000 },
-    { center: 'Jupiter', trajectory: { type: 'InterpolatedStates', source: 'data/europa-clipper-overview/tour.xyzv' }, fadeNear: 2_000, showBeyond: 3_000_000 },
-  ],
+  segments: overviewPieces(audit, NOTABLE_STEP_KM).map(({ file, tour }) => ({
+    center: tour ? 'Jupiter' : 'Sun', trajectory: { type: 'InterpolatedStates', source: `data/europa-clipper-overview/${file}` },
+    ...(tour ? { fadeNear: 2_000, showBeyond: 3_000_000 } : { fadeNear: 20_000 }),
+  })),
   color: [0.4, 0.8, 1], opacity: 0.3,
-};
+});
 
 const NASA = 'https://science.nasa.gov/mission/europa-clipper/';
 const round = (x, digits) => Number(x.toFixed(digits));
@@ -55,12 +59,29 @@ export function nameEncounters(encounters) {
   });
 }
 
-/** Where pointing comes from, in time order. `attitude` is the attitude report, or null before one is built. */
+/**
+ * Where pointing comes from, as the exact windows in the attitude report (null
+ * before one is built): the spacecraft's by kind, and the time both arrays have it.
+ */
 function pointing(audit, attitude) {
-  const spans = kind => attitude?.coverage[kind].bus.spans ?? [];
-  const flown = spans('flown'), planned = spans('planned');
   const clip = list => list.map(([a, b]) => [Math.max(a, audit.start), Math.min(b, audit.end)]).filter(([a, b]) => b > a);
-  return { flown: clip(flown), planned: clip(planned), end: Math.min(audit.end, Math.max(-Infinity, ...flown.map(s => s[1]), ...planned.map(s => s[1]))) };
+  const of = (kind, part) => clip(attitude?.coverage[kind][part].windows ?? []);
+  const flown = of('flown', 'bus'), planned = of('planned', 'bus');
+  const [plus, minus] = ['array +X', 'array -X'].map(part => [...of('flown', part), ...of('planned', part)]);
+  const arrays = plus.flatMap(([a, b]) => minus.map(([c, d]) => [Math.max(a, c), Math.min(b, d)])).filter(([a, b]) => b > a);
+  return { flown, planned, arrays, end: Math.max(-Infinity, ...flown.concat(planned).map(w => w[1])) };
+}
+
+/** What a lane entry drawn from `a` to `b` leaves out: gaps in the spacecraft's pointing and in the arrays'. */
+function gapNote(windows, arrays, [a, b]) {
+  const missing = list => {
+    const inside = list.filter(w => w[1] > a && w[0] < b), covered = inside.reduce((n, w) => n + Math.min(b, w[1]) - Math.max(a, w[0]), 0);
+    const seconds = b - a - covered;
+    return seconds < 1 ? '' : seconds < 5400 ? `${Math.max(1, Math.round(seconds / 60))} minutes` : `${round(seconds / 3600, 1)} hours`;
+  };
+  const bus = missing(windows), wings = missing(arrays);
+  return (bus ? ` Short gaps, ${bus} in all, are not drawn here; in one, the spacecraft is a position marker.` : '')
+    + (wings ? ` Array pointing is missing for ${wings} of it; the arrays then sit in their rest pose, which Body Info names.` : '');
 }
 
 /** The arcs around one source piece, split where the center or the attitude model changes. */
@@ -133,8 +154,13 @@ function activities({ audit, encounters, at, aim, attitude, tour, utc }) {
   const phase = (id, name, start, end, extra) => record(id, name, start === end ? 'other' : 'phase', start, end, { group: 'Mission phases', ...extra });
   const orbit = audit.insertion;
   const first = utc(nextAfter(audit.start, 1), 0).slice(11, 16);
-  const aimAt = et => aim.flown.some(([a, b]) => et >= a && et <= b) ? 'Pointing comes from flown data.'
-    : aim.planned.some(([a, b]) => et >= a && et <= b) ? 'Pointing is planned, not flown.' : 'No pointing is published for this time.';
+  const inside = (windows, et) => windows.some(([a, b]) => et >= a && et <= b);
+  const aimAt = et => {
+    const kind = inside(aim.flown, et) ? 'Pointing comes from flown data.' : inside(aim.planned, et) ? 'Pointing is planned, not flown.' : null;
+    if (!kind) return 'No pointing is published for this time.';
+    return inside(aim.arrays, et) ? kind : `${kind} The solar arrays have none here and sit in their rest pose.`;
+  };
+  const lane = windows => union(windows.map(([a, b]) => [a, b + LANE_BRIDGE])).map(([a, b]) => [a, b - LANE_BRIDGE]);
   return [
     phase('launch', `Launch (positions start at ${first} UTC)`, '2024-10-14T16:06:00Z', '2024-10-14T16:06:00Z', { body: 'Earth',
       provenance: authored(`Reported liftoff. NAIF’s first position is at ${first} UTC, after separation, so there is no spacecraft to show at this moment.`) }),
@@ -169,10 +195,10 @@ function activities({ audit, encounters, at, aim, attitude, tour, utc }) {
         provenance: { source: s.file, version: s.solution ?? 'reference', authority: 'estimated', timing: 'exact',
           limitations: 'Which NAIF file supplies the position over this span.' } }),
     ]),
-    ...[['flown', 'Flown pointing'], ['planned', 'Planned pointing']].flatMap(([kind, name]) => aim[kind].map(([a, b], i) => record(`pointing:${kind}:${i + 1}`, name, 'other', a, b, {
+    ...[['flown', 'Flown pointing'], ['planned', 'Planned pointing']].flatMap(([kind, name]) => lane(aim[kind]).map(([a, b], i) => record(`pointing:${kind}:${i + 1}`, name, 'other', a, b, {
       body: 'Sun', group: 'Pointing source', showInSummary: false,
       provenance: { source: attitude.outputs[kind].name, version: attitude.listed, authority: 'estimated', timing: 'exact',
-        limitations: `Spacecraft and solar array pointing, reduced from NAIF’s files to within ${attitude.limits.busDegrees}° for the spacecraft.` } }))),
+        limitations: `Spacecraft and solar array pointing, reduced from NAIF’s files to within ${attitude.limits.busDegrees}° for the spacecraft. That is the error of the reduction, not of the pointing.${gapNote(aim[kind], aim.arrays, [a, b])}` } }))),
     ...(aim.end < audit.end ? [record('pointing:none', 'No published pointing', 'other', Math.max(aim.end, audit.start), audit.end, {
       body: 'Sun', group: 'Pointing source', showInSummary: false,
       provenance: { source: 'https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/', version: attitude?.listed ?? audit.listed, authority: 'estimated', timing: 'exact',
@@ -215,7 +241,7 @@ export function applyAudit(catalog, { audit, kernels, text, attitude = null, tou
       ...views.out,
       ...catalog.items.filter(i => !(i.type === 'Viewpoint' && i.time)).map(i => i.name !== SPACECRAFT ? i : {
         ...i, startTime: audit.start, endTime: audit.end, arcs: audit.sources.flatMap(s => arcsFor(s, arrival, illustrativeFrom)),
-        trajectoryOverview: OVERVIEW,
+        trajectoryOverview: overview(audit),
         items: [...i.items.filter(x => !x.attached), ...['+', '-'].map(side => solarArray(side, audit, illustrativeFrom))],
       }),
     ],

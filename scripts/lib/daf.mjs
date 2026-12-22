@@ -55,11 +55,42 @@ export async function spkCoverage(read, body) {
 
 /**
  * Windows of structure `inst` in a CK, in encoded clock ticks. These are segment
- * bounds: a segment can still hold gaps between its interpolation intervals.
+ * bounds: a segment can still hold gaps between its interpolation intervals, which
+ * `ckIntervals` finds.
  */
 export async function ckCoverage(read, inst) {
   const { segments } = await dafSummaries(read, 'CK');
   return merged(segments.filter(s => s.ints[0] === inst).map(s => [s.start, s.end]));
+}
+
+/**
+ * Windows in which a type 3 CK has pointing for `inst`, in encoded clock ticks:
+ * its interpolation intervals, cut to the segment bounds. Reads the interval
+ * list, and the record times only where a segment has more than one interval.
+ */
+export async function ckIntervals(read, inst) {
+  const { segments, little } = await dafSummaries(read, 'CK');
+  const windows = [];
+  for (const { start, end, ints: [id, , type, av, first, last] } of segments) {
+    if (id !== inst) continue;
+    if (type !== 3) throw new Error(`structure ${inst} uses CK type ${type}; only type 3 is supported`);
+    const words = async (address, count) => {
+      const bytes = Buffer.from(await read((address - 1) * 8, count * 8));
+      if (!little) bytes.swap64();
+      return new Float64Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    };
+    const [count, n] = await words(last - 1, 2);
+    const times = first + n * (av ? 7 : 4), list = times + n + Math.floor((n - 1) / 100);
+    if (!(n >= 1 && count >= 1) || list + count + Math.floor((count - 1) / 100) + 1 !== last) throw new Error(`malformed type 3 segment for ${inst}`);
+    const starts = await words(list, count);
+    const ticks = count > 1 ? await words(times, n) : await words(times + n - 1, 1);
+    for (let k = 0, i = 0; k < count; k++) {
+      if (k + 1 < count) while (ticks[i] < starts[k + 1]) i++;
+      const a = Math.max(start, starts[k]), b = Math.min(end, k + 1 < count ? ticks[i - 1] : ticks.at(-1));
+      if (b > a) windows.push([a, b]);
+    }
+  }
+  return merged(windows);
 }
 
 /** The comment area, where NAIF states what a binary kernel is and how it was made. */

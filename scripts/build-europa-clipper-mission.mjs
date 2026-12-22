@@ -21,7 +21,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSpiceBindings } from 'cspice-wasm';
 import { auditMission, CLIPPER, compareEphemerides, ephemerisSteps } from './lib/clipper-audit.mjs';
-import { applyAudit, auditReport, JUPITER_ARRIVAL } from './lib/clipper-catalog.mjs';
+import { applyAudit, auditReport, JUPITER_ARRIVAL, NOTABLE_STEP_KM } from './lib/clipper-catalog.mjs';
 import { listingNames, listingRows, parseTrajectoryName, selectTextKernels, selectTrajectories, TEXT_DIRECTORIES, trajectoryCandidates } from './lib/clipper-navigation.mjs';
 import { missionOverview } from './lib/clipper-overview.mjs';
 import { bufferReader, rangeReader, spkCoverage } from './lib/daf.mjs';
@@ -139,7 +139,7 @@ export async function measure({ selection, kernels }) {
   const utc = (et, digits = 0) => `${spice.et2utc(et, 'ISOC', digits)}Z`;
   const catalog = applyAudit(readJson(PATHS.catalog), { audit, kernels, text: selection.text, attitude, tour }, utc);
   const report = auditReport(audit, { kernels, selection, tour, ephemerides: ephemerides.map(b => ({ ...b, steps: steps.get(b.id) })) }, utc);
-  return { spice, audit, catalog, report, overview: missionOverview(spice, CLIPPER, audit) };
+  return { spice, audit, catalog, report, overview: missionOverview(spice, CLIPPER, audit, NOTABLE_STEP_KM) };
 }
 
 async function main([command, ...args]) {

@@ -1,8 +1,8 @@
 /**
  * The committed Europa Clipper catalog against the NAIF kernels it names (#410).
  * Needs scripts/fetch-europa-clipper-kernels.sh; CI fetches them, a checkout
- * without them skips. The pointing checks also need the reduced CKs, which come
- * from build-europa-clipper-attitude.mjs or the hosted dataset.
+ * without them skips. The same script gets the reduced CKs from the pinned hosted
+ * build, so in CI the pointing checks fail until that build has them.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -118,7 +118,8 @@ describe.skipIf(!present && !process.env.CI)('Europa Clipper mission kernels', (
   }, 120_000);
 });
 
-describe.skipIf(!present || !pointingPresent)('Europa Clipper pointing kernels', () => {
+describe.skipIf(!(present && pointingPresent) && !process.env.CI)('Europa Clipper pointing kernels', () => {
+  const ARRAY_PARTS = [['Europa Clipper +X solar array', 'array +X'], ['Europa Clipper -X solar array', 'array -X']];
   let scene;
   const bytes = name => readFileSync(local(name));
   beforeAll(async () => {
@@ -127,12 +128,23 @@ describe.skipIf(!present || !pointingPresent)('Europa Clipper pointing kernels',
     scene = await catalogUniverse(readJson(PATHS.catalog), [...kernels.map(k => [k.name, k.bytes]), ...pointing.map(k => [k.name, bytes(k.name)])]);
   }, 240_000);
 
-  it('gives the spacecraft and arrays an orientation throughout the flown and planned spans', () => {
-    for (const kind of ['flown', 'planned']) for (const [a, b] of attitude.coverage[kind].bus.spans) {
-      const et = a + 0.01;
-      if (b - a > 1) for (const name of ['Europa Clipper', 'Europa Clipper +X solar array', 'Europa Clipper -X solar array']) {
-        expect(scene.getBody(name).rotation.rotationAt(et).every(Number.isFinite), `${name} ${kind} ${et}`).toBe(true);
-      }
+  /** What the viewer reports at `et`: 'pointing', 'rest pose' or 'none'. */
+  const state = (name, et) => {
+    const { rotation } = scene.getBody(name), a = (rotation.rotationFor?.(et) ?? rotation).availabilityAt(et);
+    return !a.available ? 'none' : a.fallbackFrame ? 'rest pose' : 'pointing';
+  };
+
+  it('has pointing exactly where the report says, for the spacecraft and each array', () => {
+    for (const [name, part, without] of [['Europa Clipper', 'bus', 'none'], ...ARRAY_PARTS.map(p => [...p, 'rest pose'])]) {
+      const windows = ['flown', 'planned'].flatMap(kind => attitude.coverage[kind][part].windows);
+      const wrong = [];
+      windows.forEach(([a, b], i) => {
+        // Just inside both ends, and halfway through the gap that follows.
+        if (b - a > 0.1) for (const et of [a + 0.01, b - 0.01]) if (state(name, et) !== 'pointing') wrong.push(['window', et, state(name, et)]);
+        const next = windows[i + 1]?.[0];
+        if (next - b > 0.1 && state(name, (b + next) / 2) !== without) wrong.push(['gap', (b + next) / 2, state(name, (b + next) / 2)]);
+      });
+      expect(wrong, name).toEqual([]);
     }
   });
 

@@ -15,10 +15,13 @@ import { dafSummaries, bufferReader } from './daf.mjs';
 
 export const BUS = -159000;
 export const ARRAYS = [-159011, -159012];
+/** The CK structures each kind of file orients. The two arrays can have different gaps. */
+export const STRUCTURES = { bus: [BUS], arrays: ARRAYS };
 export const CLOCK = -159;
 /** Encoded clock ticks per second. */
 export const TICKS = 65536;
-const FRAME_NAMES = new Map([[1, 'J2000'], [17, 'ECLIPJ2000'], [-159010, 'EUROPAM_SA_BASE']]);
+/** Reference frames the pointing files use, by frame ID. */
+export const FRAME_NAMES = new Map([[1, 'J2000'], [17, 'ECLIPJ2000'], [-159010, 'EUROPAM_SA_BASE']]);
 
 const RANK = { background: 0, pa: 1, pb: 2, rq: 3 };
 
@@ -71,27 +74,34 @@ export function uncovered(start, end, covered) {
 }
 
 /**
- * The files that supply pointing somewhere, highest precedence first, for one
- * structure. `windowsOf(name)` gives a file's windows in clock ticks. A file that
- * adds less than `minimum` ticks is left out.
+ * The files that supply pointing somewhere, highest precedence first, for one kind
+ * of file. `windowsOf(name, id)` gives the windows, in clock ticks, in which a file
+ * has pointing for one CK structure: interpolation intervals, not segment bounds.
+ * A file is left out only if it adds nothing for any of its structures, so the
+ * chosen files cover exactly what all of them do. `coverage` is that, by structure.
  */
-export function selectAttitude(names, structure, windowsOf, minimum = 60 * TICKS) {
+export function selectAttitude(names, structure, windowsOf) {
   const files = names.map(parseAttitudeName).filter(f => f?.selectable && f.structure === structure).sort(attitudeOrder).reverse();
-  let covered = [], flownEnd = -Infinity;
-  const chosen = [];
-  for (const f of files) {
-    // Flown files all come first, so by the first planned one this is the end of flown pointing.
-    if (f.kind === 'planned' && covered.length && covered[0][0] !== -Infinity) {
-      flownEnd = covered.at(-1)[1];
-      covered = [[-Infinity, flownEnd]];
+  const coverage = new Map(STRUCTURES[structure].map(id => [id, { flown: [], planned: [], flownEnd: -Infinity }]));
+  const chosen = files.filter(f => {
+    let adds = false;
+    for (const [id, c] of coverage) {
+      // Flown files all come first, so the plan starts where flown pointing ends and fills none of its gaps.
+      if (f.kind === 'flown') c.flownEnd = Math.max(c.flownEnd, windowsOf(f.name, id).at(-1)?.[1] ?? -Infinity);
+      const held = f.kind === 'flown' ? c.flown : [[-Infinity, c.flownEnd], ...c.planned];
+      const added = windowsOf(f.name, id).flatMap(([a, b]) => uncovered(a, b, held));
+      if (!added.length) continue;
+      adds = true;
+      c[f.kind] = union([...c[f.kind], ...added]);
     }
-    const windows = windowsOf(f.name);
-    const added = windows.flatMap(([a, b]) => uncovered(a, b, covered)).reduce((sum, [a, b]) => sum + b - a, 0);
-    if (added < minimum) continue;
-    chosen.push(f);
-    covered = union([...covered, ...windows]);
-  }
-  return { files: chosen, flownEnd };
+    return adds;
+  });
+  return { files: chosen, coverage };
+}
+
+/** Whether two lists of windows have the same boundaries, within `tolerance`. */
+export function sameWindows(a, b, tolerance) {
+  return a.length === b.length && a.every((w, i) => Math.abs(w[0] - b[i][0]) <= tolerance && Math.abs(w[1] - b[i][1]) <= tolerance);
 }
 
 /** The type 3 segments of one structure, in file order. */
@@ -110,7 +120,7 @@ export async function readPointing(bytes, inst) {
     if (!(n >= 1) || at + intervals > d.length || starts[0] !== ticks[0]) throw new Error(`malformed type 3 segment for ${inst}`);
     const index = [];
     for (let i = 0, k = 0; k < intervals; k++) { while (ticks[i] < starts[k]) i++; index.push(i); }
-    return { ref, n, width, records: d.subarray(0, n * width), ticks, intervals: index.map((a, k) => [a, (index[k + 1] ?? n) - 1]) };
+    return { ref, n, width, bounds: [s.start, s.end], records: d.subarray(0, n * width), ticks, intervals: index.map((a, k) => [a, (index[k + 1] ?? n) - 1]) };
   });
 }
 
@@ -189,7 +199,7 @@ export async function reduceFile(bytes, inst, covered, { angle, rate }, id) {
     const own = [];
     for (const [i0, i1] of seg.intervals) {
       if (i1 === i0) continue;
-      for (const [start, end] of uncovered(seg.ticks[i0], seg.ticks[i1], held)) {
+      for (const [start, end] of uncovered(Math.max(seg.ticks[i0], seg.bounds[0]), Math.min(seg.ticks[i1], seg.bounds[1]), held)) {
         let a = i0, b = i1;
         for (let lo = i0, hi = i1; lo <= hi;) { const m = (lo + hi) >> 1; if (seg.ticks[m] <= start) { a = m; lo = m + 1; } else hi = m - 1; }
         for (let lo = i0, hi = i1; lo <= hi;) { const m = (lo + hi) >> 1; if (seg.ticks[m] >= end) { b = m; hi = m - 1; } else lo = m + 1; }

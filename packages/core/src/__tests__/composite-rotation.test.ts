@@ -11,6 +11,8 @@ import {
   rotateVecByQuat,
   type CatalogJson,
   type Quaternion,
+  type RotationModel,
+  type StateAvailability,
 } from '../index.js';
 import { mat3Vec } from '../frames/mat3.js';
 
@@ -48,6 +50,24 @@ describe('CompositeRotation', () => {
     expect(r.sourceFrame).toBe('ECLIPJ2000');
     expect(r.rotationAt(-5)).toEqual(ID);
     expect(r.rotationAt(25)).toEqual(Z90);
+  });
+
+  it('gives the availability of the model in effect, with coverage cut to its arc', () => {
+    const model = (availability: StateAvailability): RotationModel => ({ sourceFrame: 'ECLIPJ2000', rotationAt: () => ID, availabilityAt: et => ({ ...availability, epoch: et }) });
+    const rest = model({ available: true, fallbackFrame: 'ARRAY_ZERO' });
+    const gap = model({ available: false, reason: 'gap', message: 'no pointing' });
+    const broken: RotationModel = { sourceFrame: 'ECLIPJ2000', rotationAt: () => { throw new Error('no such frame'); } };
+    const r = new CompositeRotation([
+      { rotation: rest, startTime: 0, endTime: 10 },
+      { rotation: gap, startTime: 11, endTime: 20 },
+      { rotation: model({ available: true, coverage: [{ start: 15, end: 25 }, { start: 28, end: 99 }] }), startTime: 21, endTime: 30 },
+      { rotation: broken, startTime: 31, endTime: 40 },
+    ], new FixedRotation(ID, 'ECLIPJ2000'), frames);
+    expect(r.availabilityAt(5)).toMatchObject({ available: true, epoch: 5, fallbackFrame: 'ARRAY_ZERO' });
+    expect(r.availabilityAt(15)).toMatchObject({ available: false, reason: 'gap', epoch: 15 });
+    expect(r.availabilityAt(22).coverage).toEqual([{ start: 21, end: 25 }, { start: 28, end: 30 }]);
+    expect(r.availabilityAt(35)).toMatchObject({ available: false, reason: 'error', message: 'no such frame' });
+    expect(r.availabilityAt(50)).toEqual({ available: true, epoch: 50 });
   });
 
   it('re-expresses an arc stated in another inertial frame into its own source frame', () => {

@@ -7,7 +7,8 @@
  *   node scripts/build-europa-clipper-attitude.mjs comments FILE.bc [--cache DIR]
  *
  * Run `build-europa-clipper-mission.mjs select` first: it picks the clock and
- * frame kernels used here. `select` reads only segment headers, by HTTP range.
+ * frame kernels used here. `select` reads segment headers, interval lists and
+ * record times by HTTP range, and none of the pointing itself.
  * `build` downloads a few gigabytes into the cache and refuses a file whose hash
  * is not the pinned one; `--pin` records the hashes of a new selection. The
  * reduced files are derived products, not NAIF's. See docs/europa-clipper.md.
@@ -20,15 +21,17 @@ import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { createSpiceBindings } from 'cspice-wasm';
 import { NAIF_URL, PATHS } from './build-europa-clipper-mission.mjs';
-import { ARRAYS, BUS, CLOCK, comparePointing, parseAttitudeName, reduceFile, selectAttitude, union } from './lib/clipper-attitude.mjs';
+import { angleBetween, ARRAYS, BUS, CLOCK, comparePointing, FRAME_NAMES, parseAttitudeName, reduceFile, sameWindows, selectAttitude, STRUCTURES, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
 import { listingRows } from './lib/clipper-navigation.mjs';
-import { bufferReader, ckCoverage, dafComments, rangeReader, writeCk } from './lib/daf.mjs';
+import { bufferReader, ckIntervals, dafComments, rangeReader, writeCk } from './lib/daf.mjs';
 
 export const OUTPUTS = { flown: 'clipper-attitude-flown.bc', planned: 'clipper-attitude-planned.bc' };
-const STRUCTURES = { bus: [BUS], arrays: ARRAYS };
 const LIMITS = { busDegrees: 0.005, arraysDegrees: 0.05, radiansPerSecond: 2e-4 };
 const DEG = Math.PI / 180;
-const json = value => `${JSON.stringify(value, null, 1)}\n`;
+/** Indented, with each window on one line. */
+const json = value => `${JSON.stringify(value, null, 1).replace(/\[\s+(-?[\d.e+-]+),\s+(-?[\d.e+-]+)\s+\]/g, '[$1, $2]')}\n`;
+/** How much of the clock some windows cover, and in how many pieces. */
+const extent = windows => ({ intervals: windows.length, seconds: Number((windows.reduce((n, [a, b]) => n + b - a, 0) / TICKS).toFixed(3)) });
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const text = async url => {
   const res = await fetch(url);
@@ -54,23 +57,32 @@ async function select() {
   const windows = new Map();
   const queue = [...files];
   await Promise.all(Array.from({ length: 8 }, async () => {
-    for (let f; (f = queue.pop());) windows.set(f.name, await ckCoverage(rangeReader(`${NAIF_URL}ck/${f.name}`), STRUCTURES[f.structure][0]));
+    for (let f; (f = queue.pop());) {
+      const read = rangeReader(`${NAIF_URL}ck/${f.name}`);
+      windows.set(f.name, new Map(await Promise.all(STRUCTURES[f.structure].map(async id => [id, await ckIntervals(read, id)]))));
+    }
   }));
   const spice = await withFrames();
   const utc = tick => `${spice.et2utc(spice.sct2e(CLOCK, tick), 'ISOC', 0)}Z`;
   // A clock mix-up would move every record, so the measured days have to be the named ones.
-  for (const f of files) for (const [a, b] of windows.get(f.name)) {
+  for (const f of files) for (const [a, b] of [...windows.get(f.name).values()].flat()) {
     const from = Date.parse(utc(a)), to = Date.parse(utc(b)), day = 86400e3;
     if (from < Date.parse(f.begin) - 3 * day || to > Date.parse(f.end) + 4 * day) console.warn(`${f.name}: covers ${utc(a)} to ${utc(b)}, outside the days it names`);
   }
   const held = new Map((existsSync(PATHS.attitude) ? readJson(PATHS.attitude).sources : []).map(k => [k.name, k.sha256]));
   const clockBefore = date => clocks.filter(c => c.name.endsWith('.tsc') && c.date <= date).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name)).at(-1)?.name ?? null;
   const dated = new Map(rows.map(r => [r.name, r.date]));
-  const sources = Object.keys(STRUCTURES).flatMap(structure => selectAttitude(files.map(f => f.name), structure, n => windows.get(n)).files.map(f => ({
-    name: f.name, structure, kind: f.kind, listed: dated.get(f.name), clock: clockBefore(dated.get(f.name)),
-    start: utc(windows.get(f.name)[0][0]), end: utc(windows.get(f.name).at(-1)[1]), sha256: held.get(f.name) ?? null,
-  })));
-  writeFileSync(PATHS.attitude, json({ source: `${NAIF_URL}ck/`, listed: new Date().toISOString().slice(0, 10), limits: LIMITS, measured: files.length, sources }));
+  const chosen = Object.keys(STRUCTURES).map(structure => ({ structure, ...selectAttitude(files.map(f => f.name), structure, (n, id) => windows.get(n).get(id)) }));
+  const sources = chosen.flatMap(c => c.files.map(f => {
+    const all = union([...windows.get(f.name).values()].flat());
+    return {
+      name: f.name, structure: c.structure, kind: f.kind, listed: dated.get(f.name), clock: clockBefore(dated.get(f.name)),
+      start: utc(all[0][0]), end: utc(all.at(-1)[1]), sha256: held.get(f.name) ?? null,
+    };
+  }));
+  // What every candidate together covers. `build` holds the reduced files to it.
+  const coverage = Object.fromEntries(Object.keys(OUTPUTS).map(kind => [kind, Object.fromEntries(chosen.flatMap(c => [...c.coverage].map(([id, w]) => [id, extent(w[kind])])))]));
+  writeFileSync(PATHS.attitude, json({ source: `${NAIF_URL}ck/`, listed: new Date().toISOString().slice(0, 10), limits: LIMITS, measured: files.length, coverage, sources }));
   console.log(sources.map(s => `${s.sha256 ? 'pinned  ' : 'unpinned'} ${s.kind.padEnd(7)} ${s.start} ${s.end} ${s.name}`).join('\n'));
 }
 
@@ -93,7 +105,8 @@ function physicalCheck(spice, windows) {
     const m = spice.pxform('J2000', frame, et), u = unit(target, et);
     angles[key].push(Math.acos(Math.min(1, Math.max(-1, m[axis] * u[0] + m[axis + 1] * u[1] + m[axis + 2] * u[2]))) / DEG);
   };
-  for (const [a, b] of windows) for (let et = a + 60; et < b; et += 6 * 3600) {
+  for (let et = windows[0][0] + 60; et < windows.at(-1)[1]; et += 6 * 3600) {
+    if (!windows.some(([a, b]) => et >= a && et <= b)) continue;
     try {
       add('dishToSun', 'EUROPAM_HGA', 6, 'SUN', et);
       add('dishToEarth', 'EUROPAM_HGA', 6, 'EARTH', et);
@@ -104,6 +117,21 @@ function physicalCheck(spice, windows) {
     const s = list.sort((x, y) => x - y), at = q => s.length ? Number(s[Math.floor(q * (s.length - 1))].toFixed(2)) : null;
     return [k, { samples: s.length, medianDegrees: at(0.5), p95Degrees: at(0.95) }];
   }));
+}
+
+/**
+ * How far the spacecraft turns, in degrees, during the difference between two
+ * clock kernels: what the choice of clock kernel is worth in pointing.
+ */
+function clockTurn(compact, { id, ref, windows }, then, now) {
+  const frame = FRAME_NAMES.get(ref), out = [];
+  const total = windows.reduce((n, [a, b]) => n + b - a, 0), step = total / 200;
+  for (const [a, b] of windows) for (let t = a + step / 2; t < b; t += step) {
+    const other = t + (then.sct2e(CLOCK, t) - now.sct2e(CLOCK, t)) * TICKS;
+    const [p, q] = [t, other].map(x => compact.ckgp(id, x, 0, frame));
+    if (p.found && q.found) out.push(angleBetween(compact.m2q(p.cmat), compact.m2q(q.cmat)) / DEG);
+  }
+  return out;
 }
 
 async function build(pin, cache) {
@@ -168,25 +196,42 @@ async function build(pin, cache) {
     if (u.source.clock) {
       if (!clocks.has(u.source.clock)) clocks.set(u.source.clock, await withFrames(await cached(cache, `${NAIF_URL}sclk/${u.source.clock}`)));
       const then = clocks.get(u.source.clock);
+      u.clockTurn = clockTurn(compact, u, then, spice);
       u.clockShiftSeconds = Math.max(...[u.windows[0][0], u.windows.at(-1)[1]].map(t => Math.abs(then.sct2e(CLOCK, t) - spice.sct2e(CLOCK, t))));
     }
   }
   for (const [k, v] of Object.entries(worst)) if (v > limits[`${k}Degrees`] * 1.001) throw new Error(`${k} pointing is off by ${v} degrees`);
 
+  // Boundaries: what CSPICE finds in the reduced files, against the source files and
+  // against everything `select` measured. Pieces from two sources that touch are
+  // stored one tick apart, and lose at most a tick at each end.
+  const ticksOf = (kind, id) => union(used.filter(u => u.source.kind === kind && u.id === id).flatMap(u => u.windows));
+  for (const [kind, name] of Object.entries(OUTPUTS)) for (const id of [BUS, ...ARRAYS]) {
+    const expected = ticksOf(kind, id), all = selection.coverage[kind][id], got = extent(expected);
+    const read = bufferReader(readFileSync(resolve(PATHS.kernels, 'europa-clipper', name)));
+    const kept = union((await ckIntervals(read, id)).map(([a, b]) => [a, b + 2])).map(([a, b]) => [a, b - 2]);
+    if (!sameWindows(kept, expected, 2)) throw new Error(`${name}: structure ${id} has ${kept.length} windows, its sources ${expected.length}, or a boundary moved`);
+    if (got.intervals !== all.intervals || Math.abs(got.seconds - all.seconds) > 0.01) throw new Error(`${kind} pointing of ${id}: the chosen files cover ${JSON.stringify(got)}, all candidates ${JSON.stringify(all)}`);
+    // And no pointing inside a gap, where the two files are loaded together.
+    for (const [a, b] of uncovered(expected[0][0], expected.at(-1)[1], expected)) if (b - a > 4 && compact.ckgp(id, (a + b) / 2, 0, 'J2000').found) throw new Error(`structure ${id}: pointing inside a gap at tick ${(a + b) / 2}`);
+  }
+
   const et = tick => spice.sct2e(CLOCK, tick);
   const summary = (kind, id) => {
-    const windows = union(used.filter(u => u.source.kind === kind && u.id === id).flatMap(u => u.windows)).map(([a, b]) => [et(a), et(b)]);
-    // Breaks under ten minutes are telemetry dropouts; list the longer ones.
-    const spans = union(windows.map(([a, b]) => [a, b + 600])).map(([a, b]) => [a, b - 600]);
-    return { hours: Number((windows.reduce((n, [a, b]) => n + b - a, 0) / 3600).toFixed(1)), intervals: windows.length, spans };
+    const windows = ticksOf(kind, id).map(([a, b]) => [et(a), et(b)]);
+    return { hours: Number((windows.reduce((n, [a, b]) => n + b - a, 0) / 3600).toFixed(1)), intervals: windows.length, windows };
   };
   let physical = null;
   const { trajectories } = readJson(PATHS.selection);
   if (trajectories.every(k => existsSync(resolve(PATHS.kernels, 'europa-clipper', k.name)))) {
     spice.furnsh('de440s.bsp', readFileSync(resolve(PATHS.kernels, 'de440s.bsp')));
     for (const k of trajectories) spice.furnsh(k.name, readFileSync(resolve(PATHS.kernels, 'europa-clipper', k.name)));
-    physical = { flown: physicalCheck(spice, summary('flown', BUS).spans), planned: physicalCheck(spice, summary('planned', BUS).spans) };
+    physical = { flown: physicalCheck(spice, summary('flown', BUS).windows), planned: physicalCheck(spice, summary('planned', BUS).windows) };
   }
+  const turns = kind => {
+    const s = used.filter(u => u.source.kind === kind && u.id === BUS).flatMap(u => u.clockTurn ?? []).sort((a, b) => a - b), at = q => s.length ? Number(s[Math.floor(q * (s.length - 1))].toFixed(4)) : null;
+    return { samples: s.length, medianDegrees: at(0.5), p95Degrees: at(0.95), maxDegrees: at(1) };
+  };
   const shift = kind => Math.max(0, ...used.filter(u => u.source.kind === kind).map(u => u.clockShiftSeconds ?? 0));
   mkdirSync(resolve(PATHS.attitudeReport, '..'), { recursive: true });
   writeFileSync(PATHS.attitudeReport, json({
@@ -194,6 +239,7 @@ async function build(pin, cache) {
     records: { source: used.reduce((n, u) => n + u.sourceRecords, 0), kept: used.reduce((n, u) => n + u.records, 0) },
     comparison: { probes, busDegrees: Number(worst.bus.toFixed(6)), arraysDegrees: Number(worst.arrays.toFixed(6)) },
     clockShiftSeconds: { flown: Number(shift('flown').toFixed(4)), planned: Number(shift('planned').toFixed(4)) },
+    spacecraftTurnInClockShift: { flown: turns('flown'), planned: turns('planned') },
     coverage: Object.fromEntries(Object.keys(OUTPUTS).map(kind => [kind, { bus: summary(kind, BUS), 'array +X': summary(kind, ARRAYS[0]), 'array -X': summary(kind, ARRAYS[1]) }])),
     physical,
   }));
