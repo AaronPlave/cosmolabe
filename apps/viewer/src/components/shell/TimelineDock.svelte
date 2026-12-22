@@ -1316,6 +1316,11 @@
           </Popover.Portal>
         </Popover.Root>
       {/if}
+      {#if gridded}
+        <!-- One toolbar: Tracks sits with the playback controls over the label
+             gutter, so no second row is spent on it. -->
+        <span class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} /></span>
+      {/if}
     </div>
 
     <!-- The track handles its own presses (it scrubs): not the surface's. -->
@@ -1352,6 +1357,11 @@
     </div>
 
     <div bind:this={clockEl} class="transport-rail flex shrink-0 items-center gap-0.5">
+      {#if gridded}
+        <!-- The span, with the exact extent in its menu, beside the clock:
+             never under the playhead's line. -->
+        <RangeControl {...rangeProps} variant="caption" />
+      {/if}
       <Popover.Root bind:open={gotoTimeOpen} onOpenChange={onGotoOpen}>
         <Popover.Trigger
           class="current-time shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-text-primary transition-colors hover:bg-surface-3 cursor-pointer {compact ? 'compact-current' : ''} {clock.length > 1 ? 'two-line' : ''}"
@@ -1394,16 +1404,6 @@
       {/if}
     </div>
 
-    {#if gridded}
-      <!-- Row two: the header's action over the label gutter, and the axis
-           caption — the window's bounds and span — under the track. -->
-      <div class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} /></div>
-      <!-- The ruler labels the dates; the range menu says the span and gives
-           the exact extent. No second pair of end dates. -->
-      <div class="axis-caption">
-        <RangeControl {...rangeProps} variant="caption" />
-      </div>
-    {/if}
   </div>
 
   {#if expanded}
@@ -1656,17 +1656,15 @@
      content, so the controls and clock line up with the track itself. */
   .transport.gridded {
     display: grid;
-    grid-template-columns: clamp(260px, 22cqw, 320px) minmax(0, 1fr) auto;
-    grid-template-areas:
-      'controls track clock'
-      'add caption .';
-    row-gap: 1px;
+    grid-template-columns: clamp(284px, 22cqw, 340px) minmax(0, 1fr) auto;
+    grid-template-areas: 'controls track clock';
     column-gap: 0;
   }
   .transport.gridded .transport-controls {
     grid-area: controls;
     min-width: 0;
     overflow: hidden;
+    padding-right: 4px;
   }
   .transport.gridded .transport-axis {
     grid-area: track;
@@ -1675,18 +1673,12 @@
     grid-area: clock;
     padding-left: 10px;
   }
+  /* Tracks ends the controls column, before the axis. */
   .transport-add {
-    grid-area: add;
     display: flex;
     align-items: center;
-    padding-left: calc(var(--tl-label-inset) - 4px);
-  }
-  .axis-caption {
-    grid-area: caption;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 16px;
+    margin-left: auto;
+    padding-right: 8px;
   }
   /* A phone, expanded: a header line over a full-width track. */
   .transport.phone-stacked {
