@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createHeritageSpice } from '@cosmolabe/frames';
 import type { SpiceInstance } from '../spice-injection.js';
 import { SpiceRotation } from '../rotations/SpiceRotation.js';
+import { StateUnavailableError } from '../availability.js';
 import { kernelArrayBuffer } from './_harness/kernels.js';
 import { Universe } from '../Universe.js';
 import type { CatalogJson } from '../catalog/CatalogLoader.js';
@@ -174,7 +175,9 @@ describe('SpiceRotation fallbackFrame', () => {
 
   it('still throws in a gap when no fallback is named', () => {
     const r = new SpiceRotation(stub, 'ROS_SA+Y', 'J2000');
-    expect(() => r.rotationAt(200)).toThrow(/insufficient/);
+    expect(() => r.rotationAt(200)).toThrow(StateUnavailableError);
+    // SPICE's own text stays available as the diagnostic behind the plain message.
+    expect(r.availabilityAt(200)).toMatchObject({ reason: 'gap', diagnostic: expect.stringMatching(/insufficient/) });
   });
 
   it('does not hide an unresolved frame behind a fallback', () => {

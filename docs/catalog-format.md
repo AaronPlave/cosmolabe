@@ -185,13 +185,31 @@ Picked by `rotationModel.type`:
 | `Fixed` | A constant orientation. Fields: `quaternion: [w, x, y, z]`, or `inclination`, `ascendingNode`, `meridianAngle`; optional `inertialFrame` |
 | `FixedEuler` | A constant orientation given as Euler angles. Fields: `sequence: "XYZ"`, `angles: [a, b, c]` (degrees); optional `inertialFrame` |
 | `Interpolated` | Tabulated quaternions, SLERP-interpolated. Fields: `source` (a `.q` file) or inline `records: [{ "et": …, "q": [w, x, y, z] }, …]`; optional `inertialFrame` |
-| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default is the item's `trajectoryFrame`), optional `coverage` and `fallbackFrame` |
+| `Spice` | Any SPICE frame (CK, PCK or frame kernel). Fields: `bodyFrame` (default `IAU_<BODY>`), `inertialFrame` (default is the item's `trajectoryFrame`), optional `coverage`, `fallbackFrame` and `ckId` |
 
 A `Spice` rotation can declare inclusive `coverage` windows as
 `[{ "start": epoch, "end": epoch }]`. Outside those windows it reports
 pointing unavailable or uses the declared `fallbackFrame`. Within a
 declared window, SPICE failures retain their diagnostics. Catalogs without
 declared coverage can use `fallbackFrame` for a SPICE-reported missing CK link.
+
+A rotation in a CK frame reads its CK structure from the frame definition
+(`frinfo`), so no catalog has to state it. An epoch outside that
+structure's coverage then reports *before coverage*, *after coverage* or a
+*gap*, with the coverage boundaries, the epoch and the C-kernels around it
+(the ones holding the nearest boundary), behind a compact pointing notice in
+the inspector. These are candidates, not the segment SPICE evaluated: where
+reconstructed and predicted CKs overlap, which one supplied an epoch is not
+determined. In a streamed catalog (`kernelStreaming`), coverage is what the
+whole manifest holds, and an epoch whose covering kernels are not loaded yet
+is *loading* (or *load failed*), never a gap.
+
+PCK, inertial and fixed frames read no C-kernels. A TK, dynamic or switch
+frame is not followed to a CK it may sit on: its structure stays unknown
+rather than guessed. For such a frame, optional `ckId` states the structure
+as an override; it is never inferred from the frame name, and an id that no
+loaded CK carries leaves the attitude to SPICE. Declared `coverage` takes
+precedence over both.
 | `Nadir` | Spacecraft pointed at a target body's nadir vector. Fields: `target`, `center`, optional `inertialFrame` |
 | `SurfaceUp` | A surface vehicle whose +X axis follows local up on its parent. No fields |
 
