@@ -8,8 +8,8 @@
   "runs": [
     {
       "label": "cold",
-      "sceneSeconds": 10.8,
-      "readySeconds": 22.9,
+      "sceneSeconds": 5.5,
+      "readySeconds": 15.7,
       "transferMB": {
         "other": 0.2,
         "application": 2.9,
@@ -20,21 +20,21 @@
       "trails": {
         "arcs": 2,
         "points": 11968,
-        "totalMs": 413,
+        "totalMs": 352,
         "slowest": {
           "arc": "Europa Clipper arc27",
           "points": 5984,
-          "ms": 400
+          "ms": 330
         }
       },
       "memory": {
-        "pageHeapMB": 20,
+        "pageHeapMB": 20.9,
         "pageWasmMB": 167.8,
         "workers": 0,
         "workerWasmMB": []
       },
       "memoryAfterSeeks": {
-        "pageHeapMB": 21.6,
+        "pageHeapMB": 23.4,
         "pageWasmMB": 167.8,
         "workers": 0,
         "workerWasmMB": []
@@ -42,27 +42,27 @@
     },
     {
       "label": "warm",
-      "sceneSeconds": 10.5,
-      "readySeconds": 21.1,
+      "sceneSeconds": 4.7,
+      "readySeconds": 14,
       "transferMB": {
         "other": 0.2,
-        "application": 1.4,
+        "application": 1.5,
         "textures": 17.9,
         "models": 35.8,
-        "kernels": 2.5
+        "kernels": 0
       },
       "trails": {
         "arcs": 2,
         "points": 11968,
-        "totalMs": 321,
+        "totalMs": 351,
         "slowest": {
           "arc": "Europa Clipper arc27",
           "points": 5984,
-          "ms": 308
+          "ms": 340
         }
       },
       "memory": {
-        "pageHeapMB": 19.9,
+        "pageHeapMB": 20.9,
         "pageWasmMB": 167.8,
         "workers": 0,
         "workerWasmMB": []
@@ -72,22 +72,136 @@
   "seeks": {
     "count": 40,
     "first": {
-      "medianMs": 1748.8,
-      "p95Ms": 2700,
-      "worstMs": 2867
+      "medianMs": 1270.2,
+      "p95Ms": 1764.6,
+      "worstMs": 1885.6,
+      "wholeTrail": {
+        "medianMs": 1370.3,
+        "p95Ms": 3177.2,
+        "worstMs": 3497.9
+      },
+      "perSeek": {
+        "commitMs": 44.6,
+        "rebuildMs": 350.4,
+        "furnishMs": 35.5,
+        "unloadMs": 1.9,
+        "downloadMs": 3003.3,
+        "unpackMs": 54.3,
+        "files": 4.3,
+        "fromMemory": 0.2,
+        "commits": 1.9,
+        "trailRebuilds": 1.9
+      }
     },
     "again": {
-      "medianMs": 1716.4,
-      "p95Ms": 2231.1,
-      "worstMs": 3186.3
+      "medianMs": 1260.2,
+      "p95Ms": 1724.3,
+      "worstMs": 1746.5,
+      "wholeTrail": {
+        "medianMs": 1363.9,
+        "p95Ms": 3231.5,
+        "worstMs": 3650.1
+      },
+      "perSeek": {
+        "commitMs": 44.8,
+        "rebuildMs": 346.4,
+        "furnishMs": 35.1,
+        "unloadMs": 2.1,
+        "downloadMs": 3103.3,
+        "unpackMs": 54.7,
+        "files": 4.3,
+        "fromMemory": 0.2,
+        "commits": 2,
+        "trailRebuilds": 2
+      }
+    },
+    "nearby": {
+      "medianMs": 376.6,
+      "p95Ms": 723.4,
+      "worstMs": 1221.2,
+      "wholeTrail": {
+        "medianMs": 376.6,
+        "p95Ms": 723.5,
+        "worstMs": 1221.2
+      },
+      "perSeek": {
+        "commitMs": 0.5,
+        "rebuildMs": 6.3,
+        "furnishMs": 0.4,
+        "unloadMs": 0.1,
+        "downloadMs": 26.1,
+        "unpackMs": 1,
+        "files": 0.1,
+        "fromMemory": 0,
+        "commits": 0,
+        "trailRebuilds": 0
+      }
+    },
+    "backAndForth": {
+      "medianMs": 1340.5,
+      "p95Ms": 1903.9,
+      "worstMs": 1942.7,
+      "wholeTrail": {
+        "medianMs": 1340.5,
+        "p95Ms": 1903.9,
+        "worstMs": 1942.7
+      },
+      "perSeek": {
+        "commitMs": 121.5,
+        "rebuildMs": 443.3,
+        "furnishMs": 87.8,
+        "unloadMs": 3.2,
+        "downloadMs": 944,
+        "unpackMs": 20.2,
+        "files": 1.5,
+        "fromMemory": 6,
+        "commits": 1.5,
+        "trailRebuilds": 1.5
+      }
+    },
+    "drag": {
+      "steps": 90,
+      "medianFrameMs": 253.7,
+      "worstFrameMs": 694.2,
+      "afterRestMs": 140.6,
+      "perSeek": {
+        "commitMs": 663.1,
+        "rebuildMs": 4301.6,
+        "furnishMs": 422.9,
+        "unloadMs": 24.7,
+        "downloadMs": 10675.3,
+        "unpackMs": 249.4,
+        "files": 23,
+        "fromMemory": 9,
+        "commits": 32,
+        "trailRebuilds": 82
+      }
+    },
+    "playback": {
+      "days": 40,
+      "medianFrameMs": 236.4,
+      "p95FrameMs": 366,
+      "worstFrameMs": 409.3,
+      "perSeek": {
+        "commitMs": 9.3,
+        "rebuildMs": 325.6,
+        "furnishMs": 8.4,
+        "unloadMs": 0,
+        "downloadMs": 559.6,
+        "unpackMs": 19.1,
+        "files": 1,
+        "fromMemory": 0,
+        "commits": 1,
+        "trailRebuilds": 12
+      }
     }
   },
   "search": {
     "status": "complete",
     "found": 8,
-    "seconds": 6.5,
+    "seconds": 5.6,
     "memory": {
-      "pageHeapMB": 23.5,
+      "pageHeapMB": 23.7,
       "pageWasmMB": 167.8,
       "workers": 1,
       "workerWasmMB": [
@@ -98,13 +212,13 @@
   "afterSwitch": {
     "to": "Solar System",
     "before": {
-      "pageHeapMB": 20,
+      "pageHeapMB": 20.3,
       "pageWasmMB": 167.8,
       "workers": 0,
       "workerWasmMB": []
     },
     "after": {
-      "pageHeapMB": 26.6,
+      "pageHeapMB": 26.1,
       "pageWasmMB": 335.6,
       "workers": 1,
       "workerWasmMB": [

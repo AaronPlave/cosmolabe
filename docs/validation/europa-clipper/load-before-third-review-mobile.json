@@ -1,0 +1,194 @@
+{
+  "catalog": "test-catalogs/europa-clipper",
+  "mobile": true,
+  "browser": "Chromium 159.0.8154.112",
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "server": "http://localhost:4174",
+  "date": "2026-12-22",
+  "runs": [
+    {
+      "label": "cold",
+      "sceneSeconds": 8.4,
+      "readySeconds": 17,
+      "transferMB": {
+        "other": 0.2,
+        "application": 2.9,
+        "textures": 17.9,
+        "models": 35.8,
+        "kernels": 13
+      },
+      "trails": {
+        "arcs": 2,
+        "points": 11968,
+        "totalMs": 355,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 5984,
+          "ms": 344
+        }
+      },
+      "memory": {
+        "pageHeapMB": 19.8,
+        "pageWasmMB": 167.8,
+        "workers": 0,
+        "workerWasmMB": []
+      },
+      "memoryAfterSeeks": {
+        "pageHeapMB": 22.1,
+        "pageWasmMB": 167.8,
+        "workers": 0,
+        "workerWasmMB": []
+      }
+    },
+    {
+      "label": "warm",
+      "sceneSeconds": 8.8,
+      "readySeconds": 18.3,
+      "transferMB": {
+        "application": 1.4,
+        "other": 0.2,
+        "textures": 17.9,
+        "models": 35.8,
+        "kernels": 0
+      },
+      "trails": {
+        "arcs": 2,
+        "points": 11968,
+        "totalMs": 308,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 5984,
+          "ms": 297
+        }
+      },
+      "memory": {
+        "pageHeapMB": 19.8,
+        "pageWasmMB": 167.8,
+        "workers": 0,
+        "workerWasmMB": []
+      }
+    }
+  ],
+  "seeks": {
+    "count": 40,
+    "first": {
+      "medianMs": 1438.9,
+      "p95Ms": 2227.3,
+      "worstMs": 2383.3,
+      "wholeTrail": {
+        "medianMs": 1578.9,
+        "p95Ms": 6158,
+        "worstMs": 8009.2
+      },
+      "perSeek": {
+        "files": 4.6,
+        "fromMemory": null,
+        "commits": 3.8,
+        "trailRebuilds": 3.8
+      }
+    },
+    "again": {
+      "medianMs": 1524.7,
+      "p95Ms": 1969.6,
+      "worstMs": 2557.5,
+      "wholeTrail": {
+        "medianMs": 1602.1,
+        "p95Ms": 6402.7,
+        "worstMs": 9080.3
+      },
+      "perSeek": {
+        "files": 4.5,
+        "fromMemory": null,
+        "commits": 3.7,
+        "trailRebuilds": 3.7
+      }
+    },
+    "nearby": {
+      "medianMs": 491.6,
+      "p95Ms": 876.1,
+      "worstMs": 1477.5,
+      "wholeTrail": {
+        "medianMs": 491.6,
+        "p95Ms": 876.1,
+        "worstMs": 1477.5
+      },
+      "perSeek": {
+        "files": 0.1,
+        "fromMemory": null,
+        "commits": 0,
+        "trailRebuilds": 0
+      }
+    },
+    "backAndForth": {
+      "medianMs": 1535.3,
+      "p95Ms": 1646.4,
+      "worstMs": 1757.8,
+      "wholeTrail": {
+        "medianMs": 1653.2,
+        "p95Ms": 7051.5,
+        "worstMs": 7243
+      },
+      "perSeek": {
+        "files": 7.5,
+        "fromMemory": null,
+        "commits": 6,
+        "trailRebuilds": 6
+      }
+    },
+    "drag": {
+      "steps": 90,
+      "medianFrameMs": 309.4,
+      "worstFrameMs": 1223.9,
+      "afterRestMs": 136,
+      "perSeek": {
+        "files": 32,
+        "fromMemory": null,
+        "commits": 26,
+        "trailRebuilds": 74
+      }
+    },
+    "playback": {
+      "days": 41.4,
+      "medianFrameMs": 403.4,
+      "p95FrameMs": 550.5,
+      "worstFrameMs": 639.8,
+      "perSeek": {
+        "files": 1,
+        "fromMemory": null,
+        "commits": 1,
+        "trailRebuilds": 12
+      }
+    }
+  },
+  "search": {
+    "status": "complete",
+    "found": 8,
+    "seconds": 5.4,
+    "memory": {
+      "pageHeapMB": 22.5,
+      "pageWasmMB": 167.8,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    }
+  },
+  "afterSwitch": {
+    "to": "Solar System",
+    "before": {
+      "pageHeapMB": 19.8,
+      "pageWasmMB": 167.8,
+      "workers": 0,
+      "workerWasmMB": []
+    },
+    "after": {
+      "pageHeapMB": 25.8,
+      "pageWasmMB": 335.6,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    }
+  },
+  "errors": []
+}

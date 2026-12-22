@@ -186,9 +186,9 @@ node scripts/build-europa-clipper-streaming.mjs eager apps/viewer/test-catalogs/
 
 Besides the opening, it measures jumps across the mission, the same jumps again, steps to nearby times, going back and forth between two times, a drag along the timeline, and fast playback. `perSeek` says where the time went: downloading, unpacking and checking, swapping files in CSPICE (`commit`), and building the trail (`rebuild`). What is left is drawing.
 
-A jump is done when its positions are in. The files that only extend the trail follow, are taken together, and the trail is built once more (`wholeTrail`). Files of one kind never displace another kind, and the last 32 MB of unpacked files stay in memory, so going back is quick.
+A jump is done when its positions are in. The files that only extend the trail follow, are taken together, and the trail is built once more (`wholeTrail`). Files of one kind never displace another kind, and the last 32 MB of unpacked files stay in memory. Going back and forth between two far times then fetches fewer files, but takes about as long as any other far jump.
 
-The last results for both are the `load-*.json` files in [validation/europa-clipper](validation/europa-clipper/). Loading by time opens the scene in about half the time, and each seek takes about three times as long.
+The last results for both are the `load-*.json` files in [validation/europa-clipper](validation/europa-clipper/). Loading by time opens the scene in a little over half the time, and a jump to a far time takes about three times as long. Steps to nearby times take about as long as with everything loaded. `load-before-third-review-*.json` is the viewer at `2ea7a902`, measured the same day.
 
 The mobile run is a phone-sized window on a slowed desktop. It cannot show a phone's memory limit, so check a real phone too. With the kernels published, a computer on the same Wi-Fi can serve the viewer:
 
