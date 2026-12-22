@@ -268,3 +268,38 @@ export function comparePointing(compact, source, inst, ref, windows, probesPerWi
   }
   return { worst, probes };
 }
+
+/** The array's angle about its axis from the frame kernel's zero position, and how far that axis is off it, in degrees. */
+export function arrayAngle(spice, side, et) {
+  // Rows are the array's axes in the base frame.
+  const m = spice.pxform('EUROPAM_SA_BASE', `EUROPAM_SA${side}X`, et);
+  return { angle: Math.atan2(m[5], m[4]) * 180 / Math.PI, tilt: Math.acos(Math.min(1, m[0])) * 180 / Math.PI };
+}
+
+/**
+ * How an array moves inside `windows` (ET): the range of its angle, how far its
+ * axis strays, and the largest turns completed within `span` seconds without a gap.
+ */
+export function arrayTurns(spice, side, windows, { step = 600, span = 6 * 3600, count = 3 } = {}) {
+  let min = Infinity, max = -Infinity, tilt = 0;
+  const turns = [];
+  for (const [a, b] of windows) {
+    const n = Math.max(1, Math.ceil((b - a) / step)), angles = [], back = Math.max(1, Math.round(span / ((b - a) / n)));
+    for (let i = 0; i <= n; i++) {
+      // Just inside: a window's ends are rounded to a clock tick.
+      const et = Math.min(b - 1e-3, Math.max(a + 1e-3, a + (b - a) * i / n)), now = arrayAngle(spice, side, et), last = angles.at(-1);
+      // Continuous over the half turn, so a turn is what the array went through.
+      const angle = last ? last.angle + ((now.angle - last.angle) % 360 + 540) % 360 - 180 : now.angle;
+      angles.push({ et, angle });
+      min = Math.min(min, now.angle); max = Math.max(max, now.angle); tilt = Math.max(tilt, now.tilt);
+      const from = angles[Math.max(0, i - back)];
+      turns.push({ start: from.et, end: et, from: from.angle, to: angle });
+    }
+  }
+  const best = [];
+  for (const t of turns.sort((x, y) => Math.abs(y.to - y.from) - Math.abs(x.to - x.from))) {
+    if (best.length === count) break;
+    if (best.every(o => t.end <= o.start - span || t.start >= o.end + span)) best.push(t);
+  }
+  return { min, max, tilt, turns: best };
+}

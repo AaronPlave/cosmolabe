@@ -410,7 +410,9 @@ bounded pool answers exactly as the eager instance does if two things hold:
 `unload_c` keeps the relative order of what remains, but `furnsh_c` always
 appends at top priority. So inserting a kernel that sorts before a loaded one
 means unloading the loaded suffix and furnishing it again. The invariant kept
-is: *the loaded list is a subsequence of canonical order*. Selection is by
+is: *among kernels of one kind, the loaded ones are in canonical order*. SPKs,
+CKs and the text pool are searched apart, so a new SPK does not displace the CKs
+furnished after it. Selection is by
 coverage overlap only, never by target name, so intermediate centers and CK
 frame chains cannot be dropped.
 
@@ -494,7 +496,8 @@ How to read the table:
   kernels from bytes read back out of the pool (`bytesOf` → cspice-wasm's
   `readKernelBytes`), never from the network. Before that, and before retention
   was made symmetric, 40 seam crossings cost 361 MB of re-transfer.
-- **Distant seeks:** these refetch by design once the working set is bounded.
+- **Distant seeks:** these refetch by design once the working set is bounded. The
+  viewer keeps the last 32 MB of unpacked files, so going back is not a refetch.
   With immutable URLs (#137) the repeats are HTTP-cache hits, not network. Each
   repeat still pays a gunzip and a copy.
 - **Slowest commit:** 33–56 ms, nearly all of it the 38 MB cruise SPK being

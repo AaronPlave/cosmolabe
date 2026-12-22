@@ -39,6 +39,7 @@ export const PATHS = {
   kernels: at('apps/viewer/test-catalogs/kernels'),
   report: at('docs/validation/europa-clipper/navigation.json'),
   attitudeReport: at('docs/validation/europa-clipper/attitude.json'),
+  articulationReport: at('docs/validation/europa-clipper/articulation.json'),
 };
 const json = value => `${JSON.stringify(value, null, 2)}\n`;
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));

@@ -4,6 +4,7 @@
  *
  *   node scripts/build-europa-clipper-attitude.mjs select
  *   node scripts/build-europa-clipper-attitude.mjs build [--pin] [--cache DIR]
+ *   node scripts/build-europa-clipper-attitude.mjs turns
  *   node scripts/build-europa-clipper-attitude.mjs comments FILE.bc [--cache DIR]
  *
  * Run `build-europa-clipper-mission.mjs select` first: it picks the clock and
@@ -11,7 +12,8 @@
  * record times by HTTP range, and none of the pointing itself.
  * `build` downloads a few gigabytes into the cache and refuses a file whose hash
  * is not the pinned one; `--pin` records the hashes of a new selection. The
- * reduced files are derived products, not NAIF's. See docs/europa-clipper.md.
+ * reduced files are derived products, not NAIF's. `turns` reads them as they are
+ * and reports when the arrays move most. See docs/europa-clipper.md.
  */
 import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -21,7 +23,7 @@ import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { createSpiceBindings } from 'cspice-wasm';
 import { NAIF_URL, PATHS } from './build-europa-clipper-mission.mjs';
-import { angleBetween, ARRAYS, BUS, CLOCK, comparePointing, FRAME_NAMES, parseAttitudeName, reduceFile, sameWindows, selectAttitude, STRUCTURES, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
+import { angleBetween, ARRAYS, arrayTurns, BUS, CLOCK, comparePointing, FRAME_NAMES, parseAttitudeName, reduceFile, sameWindows, selectAttitude, STRUCTURES, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
 import { listingRows } from './lib/clipper-navigation.mjs';
 import { bufferReader, ckIntervals, dafComments, rangeReader, writeCk } from './lib/daf.mjs';
 
@@ -248,16 +250,37 @@ async function build(pin, cache) {
   console.log(readFileSync(PATHS.attitudeReport, 'utf8').slice(0, 1500));
 }
 
+/** When each array moves most, flown and planned: the times to look at in the viewer. */
+async function turns() {
+  const { coverage } = readJson(PATHS.attitudeReport), out = {};
+  for (const [kind, name] of Object.entries(OUTPUTS)) {
+    const spice = await withFrames();
+    spice.furnsh(name, readFileSync(resolve(PATHS.kernels, 'europa-clipper', name)));
+    const utc = et => `${spice.et2utc(et, 'ISOC', 0)}Z`, round = v => Number(v.toFixed(2));
+    out[kind] = Object.fromEntries(['+', '-'].map(side => {
+      const r = arrayTurns(spice, side, coverage[kind][`array ${side}X`].windows);
+      return [`array ${side}X`, {
+        angleDegrees: [round(r.min), round(r.max)], axisOffDegrees: Number(r.tilt.toFixed(4)),
+        largestTurns: r.turns.map(t => ({ start: utc(t.start), end: utc(t.end), fromDegrees: round(t.from), toDegrees: round(t.to) })),
+      }];
+    }));
+  }
+  const report = json({ zero: 'EUROPAM_SA_BASE', positive: 'right-handed about spacecraft +X', stepSeconds: 600, withinHours: 6, ...out });
+  writeFileSync(PATHS.articulationReport, report);
+  console.log(report);
+}
+
 async function main([command, ...args]) {
   const cache = args.includes('--cache') ? args[args.indexOf('--cache') + 1] : resolve('.cache/europa-clipper-ck');
   if (command === 'select') return select();
   if (command === 'build') return build(args.includes('--pin'), cache);
+  if (command === 'turns') return turns();
   if (command === 'comments') {
     const local = resolve(cache, args[0]);
     const read = existsSync(local) ? bufferReader(readFileSync(local)) : rangeReader(`${NAIF_URL}ck/${args[0]}`);
     return console.log(await dafComments(read, 'CK'));
   }
-  throw new Error('usage: build-europa-clipper-attitude.mjs select|build|comments');
+  throw new Error('usage: build-europa-clipper-attitude.mjs select|build|turns|comments');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

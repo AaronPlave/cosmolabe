@@ -8,6 +8,7 @@
  *
  *   npm run build && node scripts/build-europa-clipper-streaming.mjs build
  *   npm run dev -w apps/viewer            # DEV_DATA_MODE=local for unpublished kernels
+ *   node scripts/build-europa-clipper-attitude.mjs turns
  *   node scripts/test-streamed-clipper.mjs [--url http://localhost:5173] [--screenshots DIR]
  */
 import assert from 'node:assert/strict';
@@ -17,6 +18,7 @@ import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { createHeritageSpice } from '@cosmolabe/frames';
 import { PATHS } from './build-europa-clipper-mission.mjs';
+import { arrayAngle } from './lib/clipper-attitude.mjs';
 import { readStack, STREAMING } from './build-europa-clipper-streaming.mjs';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 
@@ -169,6 +171,58 @@ try {
     await seek(flyby('E01'));
     assert.equal(await read(), true);
     await shot('illustrative');
+  });
+
+  await step('opens on the mission, not on the years its planets cover', async () => {
+    // The label's own figure, and the range the timeline draws.
+    const years = await page.evaluate(() => { const e = window.renderer.universe.getTimelineExtent(); return { source: e.source, years: (e.end - e.start) / 86400 / 365.25 }; });
+    assert.equal(years.source, 'mission');
+    assert.ok(years.years > 9.8 && years.years < 10, `the mission is ${years.years} years long`);
+    assert.match(await page.locator('body').innerText(), /9\.9 yr/);
+  });
+
+  await step('turns each array, and its radar antennas, as NAIF’s pointing says', async () => {
+    const { flown, planned } = JSON.parse(readFileSync(PATHS.articulationReport, 'utf8')), seen = [];
+    for (const kind of [flown, planned]) for (const side of ['+', '-']) {
+      const [turn] = kind[`array ${side}X`].largestTurns;
+      for (const [when, moment] of [[turn.start, 'before'], [turn.end, 'after']]) {
+        const t = et(when);
+        await seek(t);
+        // The drawn model against CSPICE: the array's own axes, and an antenna mounted on it, in the spacecraft's frame.
+        const got = await page.evaluate(side => {
+          const r = window.renderer, u = r.universe, now = r.timeController.et, s = u.spiceInstance;
+          const at = name => u.absolutePositionOf(name, now), bus = at('Europa Clipper'), m = s.pxform('ECLIPJ2000', 'EUROPAM_SPACECRAFT', now);
+          const inBus = name => { const d = at(name).map((v, i) => (v - bus[i]) * 1000); return [0, 3, 6].map(k => m[k] * d[0] + m[k + 1] * d[1] + m[k + 2] * d[2]); };
+          return { antenna: inBus(`REASON HF ${side}X`), attitude: u.stateAvailability(`Europa Clipper ${side}X solar array`, now).attitude };
+        }, side);
+        assert.equal(got.attitude.available, true);
+        assert.equal(got.attitude.fallbackFrame, undefined, 'the array is in its rest pose');
+        const { angle } = arrayAngle(eager, side, t), a = angle * Math.PI / 180, x = side === '+' ? 8.84 : -8.84, y = -2.1, z = 0.02;
+        // The base frame is the spacecraft's turned +90 degrees about X.
+        const base = [x, y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)], want = [base[0], -base[2], base[1] + 1.76];
+        want.forEach((v, i) => assert.ok(Math.abs(got.antenna[i] - v) < 0.02, `the ${side}X antenna is ${got.antenna} and should be ${want} at ${when}`));
+        await page.evaluate(() => window.renderer.waitForInitialAssets());
+        await page.waitForTimeout(500);
+        await shot(`array${side}X-${kind === flown ? 'flown' : 'planned'}-${moment}`);
+      }
+      seen.push(`${side}X ${(turn.toDegrees - turn.fromDegrees).toFixed(0)}°`);
+    }
+    return seen.join(', ');
+  });
+
+  await step('keeps the instrument cones near the spacecraft', async () => {
+    const pointed = manifest.kernels.find(k => k.name === 'clipper-attitude-flown.bc').ck.find(c => c.id === -159000).windows.at(-1);
+    await seek((pointed[0] + pointed[1]) / 2);
+    const drawn = await page.evaluate(async () => {
+      const r = window.renderer, eye = r.camera.position;
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return [...r.sensorFrustums.values()].filter(s => s.visible).map(s => ({ name: s.body.name, km: s.drawnLengthKm, eyeKm: eye.distanceTo(s.position) / r.scaleFactor, sees: s.clipSummary.maxRangeKm }));
+    });
+    const names = drawn.map(d => d.name);
+    for (const name of ['EIS WAC', 'E-THEMIS', 'UVS airglow port', 'UVS solar port']) assert.ok(names.includes(name), `${name} is not drawn: ${names}`);
+    for (const name of ['SUDA', 'PIMS ram cup', 'EIS NAC', 'MISE']) assert.ok(!names.includes(name), `${name} is drawn`);
+    for (const d of drawn) assert.ok(d.km <= d.eyeKm * 0.6 && d.sees >= 1000, JSON.stringify(d));
+    return names.join(', ');
   });
 
   await step('searches and finds flybys that playback has not loaded', async () => {

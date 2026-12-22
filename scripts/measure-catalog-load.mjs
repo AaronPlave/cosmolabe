@@ -17,7 +17,11 @@
  * shares the desktop's memory, so it says nothing about a phone's memory limit.
  * With streamed kernels, a scene or a seek counts as done when every kernel it needs
  * is loaded. The seeks run twice over the same times, so the second pass shows what
- * is still in memory or in the browser's cache. WebAssembly memory never shrinks, so
+ * is still in the browser's cache. Then it steps through nearby times, goes back and
+ * forth between two far ones, drags across the whole mission, and plays over it fast.
+ * Each part says where the time went: downloading, unpacking and checking, swapping
+ * files in CSPICE (`commit`), and drawing trails anew (`rebuild`). The rest of a seek
+ * is drawing: the two frames it waits for. WebAssembly memory never shrinks, so
  * its size after the seeks is its peak. `--search` runs a closest-approach search over
  * a month around the clock, which starts the analysis worker, and measures that too.
  * No pass or fail: compare runs from the same machine and browser.
@@ -116,22 +120,63 @@ const seeks = await page.evaluate(async count => {
   const [from, to] = [body?.existsFrom ?? clock.et - 86400 * 365, body?.existsUntil ?? clock.et + 86400 * 365];
   const frame = () => new Promise(done => requestAnimationFrame(done));
   clock.pause();
-  const pass = async () => {
-    const ms = [];
-    for (let i = 0; i < count; i++) {
-      const start = performance.now(), et = from + (to - from) * ((i * 0.6180339887) % 1);
+  const round = v => Number(v.toFixed(1));
+  const settled = async () => { while (streaming && streaming.residency.current.wanted.some(n => ['pending', 'staged'].includes(streaming.residency.state(n)))) await frame(); };
+  /** What the streaming did while `run` ran, per seek. */
+  const costs = async (n, run) => {
+    const ms = { ...streaming?.totalMs }, was = { ...streaming?.stats }, result = await run();
+    if (!streaming) return result;
+    const per = Object.fromEntries(Object.entries(streaming.totalMs).map(([k, v]) => [`${k}Ms`, round((v - ms[k]) / n)]));
+    const { stats } = streaming;
+    return { ...result, perSeek: { ...per, files: round((stats.fetches - was.fetches) / n), fromMemory: round((stats.reused - was.reused) / n), commits: round((stats.commits - was.commits) / n), trailRebuilds: round((stats.trailRebakes - was.trailRebakes) / n) } };
+  };
+  const pass = times => costs(times.length, async () => {
+    const ms = [], trail = [];
+    for (const et of times) {
+      const start = performance.now();
       clock.setTime(et);
       while (streaming && (clock.holding || streaming.residency.readiness(et).status === 'pending')) await frame();
       // Two frames: the first runs the update, the second starts after it was presented.
       await frame();
       await frame();
       ms.push(performance.now() - start);
+      // The rest of the trail may still be on its way.
+      await settled();
+      trail.push(performance.now() - start);
     }
-    ms.sort((a, b) => a - b);
-    const at = q => Number(ms[Math.floor(q * (ms.length - 1))].toFixed(1));
-    return { medianMs: at(0.5), p95Ms: at(0.95), worstMs: at(1) };
-  };
-  return { count, first: await pass(), again: await pass() };
+    const summary = list => { list.sort((a, b) => a - b); const at = q => round(list[Math.floor(q * (list.length - 1))]); return { medianMs: at(0.5), p95Ms: at(0.95), worstMs: at(1) }; };
+    return { ...summary(ms), wholeTrail: summary(trail) };
+  });
+  const spread = Array.from({ length: count }, (_, i) => from + (to - from) * ((i * 0.6180339887) % 1));
+  const out = { count, first: await pass(spread), again: await pass(spread) };
+  const middle = from + (to - from) * 0.75;
+  out.nearby = await pass(Array.from({ length: count }, (_, i) => middle + i * 3600));
+  out.backAndForth = await pass(Array.from({ length: count }, (_, i) => i % 2 ? middle : from + (to - from) * 0.1));
+  await settled();
+  // A drag asks for a new time every frame; only where it rests should be loaded.
+  out.drag = await costs(1, async () => {
+    const steps = 90, gaps = [];
+    let last = performance.now();
+    for (let i = 0; i <= steps; i++) { clock.setTime(from + (to - from) * (0.05 + 0.6 * i / steps)); await frame(); gaps.push(performance.now() - last); last = performance.now(); }
+    const et = clock.requestedEt;
+    while (streaming && (clock.holding || streaming.residency.readiness(et).status === 'pending')) await frame();
+    await frame();
+    gaps.sort((a, b) => a - b);
+    return { steps, medianFrameMs: round(gaps[gaps.length >> 1]), worstFrameMs: round(gaps.at(-1)), afterRestMs: round(performance.now() - last) };
+  });
+  await settled();
+  out.playback = await costs(1, async () => {
+    const start = performance.now(), begin = clock.et, gaps = [];
+    let last = start;
+    clock.setRate(5 * 86400);
+    clock.play();
+    while (last - start < 8000) { await frame(); const now = performance.now(); gaps.push(now - last); last = now; }
+    clock.pause();
+    clock.setRate(1);
+    gaps.sort((a, b) => a - b);
+    return { days: round((clock.et - begin) / 86400), medianFrameMs: round(gaps[gaps.length >> 1]), p95FrameMs: round(gaps[Math.floor(0.95 * (gaps.length - 1))]), worstFrameMs: round(gaps.at(-1)) };
+  });
+  return out;
 }, Number(values.seeks));
 runs[0].memoryAfterSeeks = await memory(page);
 let search = null;

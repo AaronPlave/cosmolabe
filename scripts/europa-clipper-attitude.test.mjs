@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createSpiceBindings } from 'cspice-wasm';
 import { clockTurn } from './build-europa-clipper-attitude.mjs';
 import { bufferReader, ckCoverage, ckIntervals, rangeReader, writeCk } from './lib/daf.mjs';
-import { ARRAYS, attitudeOrder, BUS, CLOCK, comparePointing, parseAttitudeName, reduceFile, sameWindows, selectAttitude, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
+import { arrayAngle, ARRAYS, arrayTurns, attitudeOrder, BUS, CLOCK, comparePointing, parseAttitudeName, reduceFile, sameWindows, selectAttitude, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
 
 // Names from https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/ as of 2026-12-04.
 const NAMES = [
@@ -256,5 +256,56 @@ describe('what the choice of clock kernel is worth', () => {
     const out = turns([[start, start + 1]]);
     expect(out.length).toBeGreaterThan(0);
     expect(out.length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('how the arrays turn', () => {
+  const text = JSON.parse(readFileSync(new URL('./europa-clipper-kernels.json', import.meta.url), 'utf8')).text;
+  const kernels = new URL('../apps/viewer/test-catalogs/kernels/', import.meta.url);
+  const HOUR = 3600;
+  let spice, t0;
+
+  beforeAll(async () => {
+    spice = await createSpiceBindings();
+    spice.furnsh('naif0012.tls', readFileSync(new URL('naif0012.tls', kernels)));
+    for (const k of text) spice.furnsh(k.name, readFileSync(new URL(`europa-clipper/${k.name}`, kernels)));
+    t0 = spice.str2et('2026-01-01');
+    // +X goes from 10 to 70 degrees in hours 24 to 27. -X stays at -170 and then crosses the half turn to 170.
+    const write = (id, points) => {
+      const ticks = Float64Array.from(points, ([h]) => spice.sce2c(CLOCK, t0 + h * HOUR));
+      // A C-kernel turns the base frame into the array's: the inverse rotation of what the array does.
+      const quats = Float64Array.from(points.flatMap(([, deg]) => { const h = deg * Math.PI / 360; return [Math.cos(h), -Math.sin(h), 0, 0]; }));
+      const name = `${id}.bc`;
+      spice.writeCk03(name, id, 'EUROPAM_SA_BASE', 'SYNTHETIC', ticks, quats, null, ticks.slice(0, 1));
+      spice.furnsh(name, Buffer.from(spice.readKernelBytes(name)));
+    };
+    write(ARRAYS[0], [[0, 10], [24, 10], [27, 70], [72, 70]]);
+    write(ARRAYS[1], [[0, -170], [40, -170], [41, -190], [72, -190]]);
+  });
+
+  it('finds when each one moves, on its own', () => {
+    const windows = [[t0, t0 + 72 * HOUR]];
+    const plus = arrayTurns(spice, '+', windows, { count: 1 }), minus = arrayTurns(spice, '-', windows, { count: 1 });
+    expect([plus.min, plus.max]).toEqual([expect.closeTo(10, 3), expect.closeTo(70, 3)]);
+    expect(Math.max(plus.tilt, minus.tilt)).toBeLessThan(0.001);
+    const [turn] = plus.turns;
+    expect([turn.from, turn.to]).toEqual([expect.closeTo(10, 3), expect.closeTo(70, 3)]);
+    expect(turn.start).toBeLessThanOrEqual(t0 + 24 * HOUR + 1);
+    expect(turn.end).toBeGreaterThanOrEqual(t0 + 27 * HOUR - 1);
+    expect(turn.end - turn.start).toBeLessThanOrEqual(6 * HOUR + 1);
+    // Twenty degrees across the half turn, not 340 the other way.
+    expect(minus.turns[0].to - minus.turns[0].from).toBeCloseTo(-20, 3);
+    expect(arrayAngle(spice, '-', t0 + 50 * HOUR).angle).toBeCloseTo(170, 3);
+  });
+
+  it('never joins a turn across a gap', () => {
+    const { turns } = arrayTurns(spice, '+', [[t0, t0 + 24 * HOUR], [t0 + 27 * HOUR, t0 + 72 * HOUR]], { count: 1 });
+    expect(Math.abs(turns[0].to - turns[0].from)).toBeLessThan(0.001);
+  });
+
+  it('turns right-handed about spacecraft +X, carrying the cells with it', () => {
+    // At zero the cells face -Y. A quarter turn would bring them to -Z.
+    const m = spice.pxform('EUROPAM_SA+X', 'EUROPAM_SPACECRAFT', t0 + 50 * HOUR), cells = [m[2], m[5], m[8]], a = 70 * Math.PI / 180;
+    [0, -Math.cos(a), -Math.sin(a)].forEach((v, i) => expect(cells[i]).toBeCloseTo(v, 6));
   });
 });

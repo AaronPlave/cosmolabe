@@ -28,17 +28,16 @@ Times, altitudes and speeds are computed here, as the smallest distance in the l
 
 ## Pointing
 
-| Span | Spacecraft and solar arrays | EIS WAC, E-THEMIS | EIS NAC, MISE |
+| Span | Spacecraft and solar arrays | Instruments fixed to the spacecraft | EIS NAC, MISE |
 | --- | --- | --- | --- |
 | Launch to the last flown pointing file | Flown | Follow the spacecraft | Off |
 | From there to April 26, 2030, past the planned arrival at Jupiter and the G00 flyby | Planned | Follow the spacecraft | Off |
 | The rest of the Jupiter tour, with every flyby from G01 on | Illustrative: the instrument side faces Europa | Off | Off |
 
 - NAIF has published no pointing after April 26, 2030. The illustrative attitude uses NAIF's animation frame `EUROPAM_CG_E_POLE_NADIR`. Instruments are pointed only by SPICE, so their cones and views stay off, and **Instrument View** says that pointing is unavailable.
-- EIS NAC sits on two gimbals and MISE looks through a moving mirror. NAIF does not publish those angles, so their views are off at all times.
-- EIS WAC and E-THEMIS look out from the front of their housings. The sideways place of EIS WAC is NAIF's (`clipper_struct_v03.bsp`). NAIF gives none for E-THEMIS, so it is read from the model.
 - Planned pointing starts where flown pointing ends. It never fills a gap in flown pointing.
 - In a gap in the spacecraft's pointing, the spacecraft is a position marker. In a gap in an array's pointing, that array sits in the frame kernel's zero position, and **Body Info** for the array says **Rest pose**. The two arrays have their own gaps. Both are measured from the spacecraft, so in a gap in its pointing the arrays have none either.
+- The amber ticks on the timeline mark where the spacecraft itself has no pointing. An array's pointing never hides such a gap.
 - The **Pointing source** lane on the timeline shows which kind applies. It draws across gaps shorter than ten minutes and says how much is missing. What the scene shows, and what each flyby says about pointing, comes from the exact windows.
 
 NAIF's flown files add up to gigabytes, so the catalog loads two reduced files instead. `build-europa-clipper-attitude.mjs` keeps only the records needed to reproduce the originals within 0.005° for the spacecraft and 0.05° for the arrays. It then compares the result with every source file in CSPICE, and its coverage, boundary by boundary, with that of every file NAIF lists. Exact windows, sizes and measured differences are in [attitude.json](validation/europa-clipper/attitude.json).
@@ -46,6 +45,47 @@ NAIF's flown files add up to gigabytes, so the catalog loads two reduced files i
 Those angles are the error of the reduction. How well NAIF's files describe the real spacecraft is a separate question, and the files do not state it. One part can be measured: pointing is stored against the spacecraft clock, and NAIF's newest clock kernel places some records up to 2.3 seconds from where the kernel of their day did. The catalog uses the newest one, the best estimate for flown records. A plan made with an older clock moves by the same amount. `spacecraftTurnInClockShift` in the report is how far the spacecraft turns in that time.
 
 The model is NASA's, at true size, split into a bus and two arrays by `build-europa-clipper-model.mjs`. NASA's model has the REASON antennas on the opposite array edge from the frame kernel; the split follows the frame kernel.
+
+## The nine instruments
+
+All nine are listed under the spacecraft. **Body Info** says what each one shows and why. A field of view is drawn only where NAIF publishes one and SPICE can point it.
+
+| Instrument | In the scene | Where it comes from |
+| --- | --- | --- |
+| EIS wide-angle camera | Field of view, from launch to April 2030 | `clipper_eis_v07.ti`, spacecraft pointing |
+| EIS narrow-angle camera | Listed, never drawn. It sits on two gimbals and NAIF publishes no gimbal angles | `clipper_eis_v07.ti` |
+| E-THEMIS | Field of view, from launch to April 2030 | `clipper_ethemis_v07.ti`, spacecraft pointing |
+| MISE | Listed, never drawn. It looks through a moving mirror and NAIF publishes no mirror angles | `clipper_mise_v05.ti` |
+| Europa-UVS | Two fields of view, from launch to April 2030: the airglow port (`EUROPAM_UVS_AP`, -159300) toward Europa, a 7.3° slit with a wider box at one end, and the solar port (`EUROPAM_UVS_SP`, -159301), tilted 40° toward the direction of flight | `clipper_uvs_v09.ti`, spacecraft pointing |
+| SUDA | The cone it accepts dust from, 15° each way. Hidden at first | `clipper_suda_v02.ti`, spacecraft pointing |
+| PIMS | Four plasma cups, 45° each way. Hidden at first | `clipper_pims_v02.ti`, spacecraft pointing |
+| MASPEX | The place of its inlet. Its instrument kernel gives it half of the sky, which is not a cone. Hidden at first | `clipper_maspex_v05.ti` |
+| REASON | The mounts of its four VHF and two HF antennas, which turn with the arrays. Its instrument kernel says that its shapes are only for testing frames, so no beam or ground coverage is drawn. Hidden at first | `clipper_reason_v03.ti`, array pointing |
+| ECM | The places of its three sensors on the boom. It measures the field around it, and the shapes in its instrument kernel are only for testing frames. Hidden at first | `clipper_ecm_v00.ti` |
+
+- To see a hidden cone, set it to **Show** under **Display → Instrument visibility**. The markers of MASPEX, REASON and ECM are in the list of bodies.
+- The cones of SUDA and PIMS are what the instrument collects, not what it sees. NAIF marks the descriptions in both kernels as still to be written.
+- The positions are read from NASA's model. The sideways place of EIS WAC is NAIF's (`clipper_struct_v03.bsp`). They are good to about ten centimeters, which matters only close to the spacecraft.
+- A cone is drawn to half the distance between you and the spacecraft, so the cones never fill a close-up. The outline on the ground is always drawn where the instrument sees it, and what it sees does not depend on the length drawn.
+- The high-gain antenna is fixed to the spacecraft. NAIF publishes turning angles for the two solar arrays and for nothing else.
+
+## Seeing the arrays turn
+
+The two arrays turn on one axis, spacecraft X, and each has its own angle. The REASON antennas are mounted on them and go with them.
+
+1. Set the clock to the start of a turn listed in [articulation.json](validation/europa-clipper/articulation.json), under `flown` or `planned`.
+2. Go to **Europa Clipper** and come close, until the arrays fill the view. Turn on **REASON HF +X** and **REASON HF -X** in the list of bodies.
+3. Play at 10 minutes a second or faster until the end of the turn.
+
+What to look for:
+
+- The panel turns about its own long axis. Its inner edge stays at the spacecraft, and nothing slides or tilts.
+- The long antennas turn with their panel, and their markers stay on them.
+- A growing angle is right-handed about spacecraft +X. At zero the cells face away from the side that looks at Europa.
+- **Body Info** for the array says **Rest pose** where NAIF has no angle. There the array sits at zero, which is not a measurement.
+- From April 26, 2030 the arrays hold an illustrative angle and do not turn against the spacecraft.
+
+`node scripts/build-europa-clipper-attitude.mjs turns` measures the angles and writes that file.
 
 ## Loading by time
 
@@ -72,6 +112,7 @@ node scripts/build-europa-clipper-mission.mjs select
 bash scripts/fetch-europa-clipper-kernels.sh
 node scripts/build-europa-clipper-attitude.mjs select
 node scripts/build-europa-clipper-attitude.mjs build --pin
+node scripts/build-europa-clipper-attitude.mjs turns
 node scripts/build-europa-clipper-mission.mjs build --pin
 node scripts/build-europa-clipper-streaming.mjs build
 npx vitest run --project scripts scripts/europa-clipper
@@ -109,7 +150,7 @@ DEV_DATA_MODE=local npm run dev -w apps/viewer
 node scripts/test-streamed-clipper.mjs --screenshots /tmp
 ```
 
-The script compares the scene with CSPICE holding the full stack. It covers seeks both ways, playback over changes of trajectory, slow, abandoned and missing downloads, pointing gaps, searches, and leaving in the middle of a download.
+The script compares the scene with CSPICE holding the full stack. It covers seeks both ways, playback over changes of trajectory, slow, abandoned and missing downloads, pointing gaps, the arrays before and after their largest turns, the instrument cones, searches, and leaving in the middle of a download.
 
 ## Measuring load and memory
 
@@ -133,6 +174,10 @@ To compare with loading everything at once, write that version of the catalog be
 ```bash
 node scripts/build-europa-clipper-streaming.mjs eager apps/viewer/test-catalogs/europa-clipper-eager.json
 ```
+
+Besides the opening, it measures jumps across the mission, the same jumps again, steps to nearby times, going back and forth between two times, a drag along the timeline, and fast playback. `perSeek` says where the time went: downloading, unpacking and checking, swapping files in CSPICE (`commit`), and building the trail (`rebuild`). What is left is drawing.
+
+A jump is done when its positions are in. The files that only extend the trail follow, are taken together, and the trail is built once more (`wholeTrail`). Files of one kind never displace another kind, and the last 32 MB of unpacked files stay in memory, so going back is quick.
 
 The last results for both are the `load-*.json` files in [validation/europa-clipper](validation/europa-clipper/). Loading by time opens the scene in about half the time, and each seek takes about three times as long.
 
