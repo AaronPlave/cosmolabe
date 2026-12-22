@@ -1,9 +1,11 @@
 {
-  "name": "Europa Clipper — Jupiter Science Phase",
-  "version": "1.0",
+  "name": "Europa Clipper — Launch to Jupiter",
+  "version": "2.0",
   "defaultTime": "2031-03-06T12:00:00Z",
   "defaultViewpoint": "Track Clipper",
-  "require": ["base/naif.json"],
+  "require": [
+    "base/naif.json"
+  ],
   "spiceKernels": [
     "kernels/europa-clipper/clipper_v16.tf",
     "kernels/europa-clipper/clipper_dyn_v06.tf",
@@ -13,9 +15,40 @@
     "kernels/europa-clipper/clipper_ethemis_v06.ti",
     "kernels/europa-clipper/clipper_mise_v05.ti",
     "kernels/europa-clipper/clipper_uvs_v07.ti",
-    { "url": "kernels/europa-clipper/ref_trj_scpse.bsp", "label": "Clipper trajectory", "size": 44000000 }
+    {
+      "url": "kernels/europa-clipper/ref_trj_scpse.bsp",
+      "label": "Reference trajectory and Jupiter system",
+      "size": 44000000
+    }
   ],
   "items": [
+    {
+      "name": "Leaving Earth (2024-10-15)",
+      "type": "Viewpoint",
+      "center": "Earth",
+      "distance": 1500000,
+      "latitude": 30,
+      "longitude": 0,
+      "time": "2024-10-15T18:00:00Z"
+    },
+    {
+      "name": "Cruise to Jupiter (2028-07-09)",
+      "type": "Viewpoint",
+      "center": "Sun",
+      "distance": 1800000000,
+      "latitude": 60,
+      "longitude": 0,
+      "time": "2028-07-09T00:00:00Z"
+    },
+    {
+      "name": "Jupiter arrival (2030-04-11)",
+      "type": "Viewpoint",
+      "center": "Jupiter",
+      "distance": 4000000,
+      "latitude": 25,
+      "longitude": -30,
+      "time": "2030-04-11T00:00:00Z"
+    },
     {
       "name": "Jupiter System Overview",
       "type": "Viewpoint",
@@ -59,82 +92,282 @@
     {
       "name": "Sun",
       "class": "star",
-      "trajectory": { "type": "FixedPoint", "position": [0, 0, 0] },
-      "geometry": { "type": "Globe", "radius": 695000 },
-      "label": { "color": [1.0, 0.9, 0.3] }
+      "trajectory": {
+        "type": "Spice",
+        "target": "SUN",
+        "center": "SUN"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radius": 695000
+      },
+      "label": {
+        "color": [
+          1,
+          0.9,
+          0.3
+        ]
+      }
     },
     {
       "name": "Earth",
       "class": "planet",
       "center": "Sun",
       "trajectoryFrame": "J2000",
-      "trajectory": { "type": "Builtin", "name": "Earth" },
-      "geometry": { "type": "Globe", "radius": 6378, "atmosphere": "Earth" },
-      "label": { "color": [0.4, 0.6, 1.0] }
+      "trajectory": {
+        "type": "Spice",
+        "target": "EARTH",
+        "center": "SUN"
+      },
+      "rotationModel": {
+        "type": "Builtin"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radii": [
+          6378.137,
+          6378.137,
+          6356.752
+        ],
+        "baseMap": "textures/earth-5k.jpg",
+        "atmosphere": "Earth"
+      },
+      "label": {
+        "color": [
+          0.4,
+          0.6,
+          1
+        ]
+      },
+      "items": [
+        {
+          "name": "Moon",
+          "class": "moon",
+          "center": "Earth",
+          "trajectoryFrame": "J2000",
+          "trajectory": {
+            "type": "Spice",
+            "target": "MOON",
+            "center": "EARTH"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 1737.4,
+            "baseMap": "textures/moon-2k.jpg"
+          },
+          "label": {
+            "color": [
+              0.7,
+              0.7,
+              0.7
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mars",
+      "class": "planet",
+      "center": "Sun",
+      "trajectoryFrame": "J2000",
+      "trajectory": {
+        "type": "Spice",
+        "target": "MARS BARYCENTER",
+        "center": "SUN"
+      },
+      "rotationModel": {
+        "type": "Builtin"
+      },
+      "geometry": {
+        "type": "Globe",
+        "radii": [
+          3396.19,
+          3396.19,
+          3376.2
+        ],
+        "baseMap": "textures/mars.dds",
+        "atmosphere": "Mars"
+      },
+      "label": {
+        "color": [
+          1,
+          0.5,
+          0.3
+        ]
+      }
     },
     {
       "name": "Jupiter",
       "class": "planet",
       "center": "Sun",
       "trajectoryFrame": "J2000",
-      "trajectory": { "type": "Builtin", "name": "Jupiter" },
-      "rotationModel": { "type": "Builtin" },
+      "trajectory": {
+        "type": "Spice",
+        "target": "JUPITER",
+        "center": "SUN"
+      },
+      "rotationModel": {
+        "type": "Builtin"
+      },
       "geometry": {
         "type": "Globe",
-        "radii": [71492, 71492, 66854],
+        "radii": [
+          71492,
+          71492,
+          66854
+        ],
         "baseMap": "textures/jupiter.jpg",
         "atmosphere": "Jupiter"
       },
-      "label": { "color": [0.9, 0.7, 0.4] },
+      "label": {
+        "color": [
+          0.9,
+          0.7,
+          0.4
+        ]
+      },
       "items": [
         {
           "name": "Io",
           "class": "moon",
           "center": "Jupiter",
           "trajectoryFrame": "J2000",
-          "trajectory": { "type": "Builtin", "name": "Io" },
-          "rotationModel": { "type": "Builtin" },
-          "geometry": { "type": "Globe", "radius": 1821.6, "baseMap": "textures/io.dds" },
-          "label": { "color": [0.95, 0.85, 0.4] }
+          "trajectory": {
+            "type": "Spice",
+            "target": "IO",
+            "center": "JUPITER"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 1821.6,
+            "baseMap": "textures/io.dds"
+          },
+          "label": {
+            "color": [
+              0.95,
+              0.85,
+              0.4
+            ]
+          }
         },
         {
           "name": "Europa",
           "class": "moon",
           "center": "Jupiter",
           "trajectoryFrame": "J2000",
-          "trajectory": { "type": "Builtin", "name": "Europa" },
-          "rotationModel": { "type": "Builtin" },
-          "geometry": { "type": "Globe", "radius": 1560.8, "baseMap": "textures/europa.dds" },
-          "label": { "color": [0.85, 0.88, 1.0] }
+          "trajectory": {
+            "type": "Spice",
+            "target": "EUROPA",
+            "center": "JUPITER"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 1560.8,
+            "baseMap": "textures/europa.dds"
+          },
+          "label": {
+            "color": [
+              0.85,
+              0.88,
+              1
+            ]
+          }
         },
         {
           "name": "Ganymede",
           "class": "moon",
           "center": "Jupiter",
           "trajectoryFrame": "J2000",
-          "trajectory": { "type": "Builtin", "name": "Ganymede" },
-          "rotationModel": { "type": "Builtin" },
-          "geometry": { "type": "Globe", "radius": 2631.2, "baseMap": "textures/ganymede.dds" },
-          "label": { "color": [0.75, 0.72, 0.65] }
+          "trajectory": {
+            "type": "Spice",
+            "target": "GANYMEDE",
+            "center": "JUPITER"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 2631.2,
+            "baseMap": "textures/ganymede.dds"
+          },
+          "label": {
+            "color": [
+              0.75,
+              0.72,
+              0.65
+            ]
+          }
         },
         {
           "name": "Callisto",
           "class": "moon",
           "center": "Jupiter",
           "trajectoryFrame": "J2000",
-          "trajectory": { "type": "Builtin", "name": "Callisto" },
-          "rotationModel": { "type": "Builtin" },
-          "geometry": { "type": "Globe", "radius": 2410.3, "baseMap": "textures/callisto.dds" },
-          "label": { "color": [0.55, 0.50, 0.45] }
+          "trajectory": {
+            "type": "Spice",
+            "target": "CALLISTO",
+            "center": "JUPITER"
+          },
+          "rotationModel": {
+            "type": "Builtin"
+          },
+          "geometry": {
+            "type": "Globe",
+            "radius": 2410.3,
+            "baseMap": "textures/callisto.dds"
+          },
+          "label": {
+            "color": [
+              0.55,
+              0.5,
+              0.45
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Europa Clipper",
+      "class": "spacecraft",
+      "naifId": -159,
+      "center": "Sun",
+      "description": "Position comes from NAIF navigation solutions where one exists and from the reference trajectory otherwise; Body Info names the file in force. No attitude kernel is loaded. During the cruise the spacecraft is a position marker. In the Jupiter tour the model is turned to face Europa as an illustration, so instrument cones do not show planned or actual observations.",
+      "trajectoryFrame": "J2000",
+      "startTime": 782200869.1823657,
+      "endTime": 1094126469.182597,
+      "arcs": [
+        {
+          "description": "NAIF reference trajectory · planned, not flown",
+          "center": "Sun",
+          "startTime": 782200869.1823657,
+          "endTime": 951825669.1853765,
+          "trajectory": {
+            "type": "Spice",
+            "target": "-159",
+            "center": "SUN"
+          },
+          "trajectoryPlot": {
+            "color": "#66ccff",
+            "fade": 0.5,
+            "duration": "1y",
+            "visible": true
+          }
         },
         {
-          "name": "Europa Clipper",
-          "class": "spacecraft",
-          "naifId": -159,
+          "description": "NAIF reference trajectory · planned, not flown · attitude is illustrative, facing Europa",
           "center": "Jupiter",
-          "startTime": "2030-04-10T00:00:00Z",
-          "endTime": "2034-09-03T00:00:00Z",
-          "trajectoryFrame": "J2000",
+          "startTime": 951825669.1853766,
+          "endTime": 1094126469.182597,
           "trajectory": {
             "type": "Spice",
             "target": "-159",
@@ -145,86 +378,283 @@
             "target": "-159",
             "center": "502"
           },
-          "geometry": {
-            "type": "Mesh",
-            "source": "models/clipper_spacecraft.glb",
-            "size": 0.01
-          },
-          "label": { "color": [1.0, 1.0, 1.0] },
           "trajectoryPlot": {
             "color": "#66ccff",
             "fade": 0.5,
             "duration": "1y",
             "visible": true
+          }
+        }
+      ],
+      "rotationModel": {
+        "type": "Spice",
+        "bodyFrame": "EUROPAM_SPACECRAFT",
+        "inertialFrame": "J2000"
+      },
+      "geometry": {
+        "type": "Mesh",
+        "source": "models/clipper_spacecraft.glb",
+        "size": 0.01,
+        "requireAttitude": true
+      },
+      "label": {
+        "color": [
+          1,
+          1,
+          1
+        ]
+      },
+      "trajectoryPlot": {
+        "color": "#66ccff",
+        "fade": 0.5,
+        "duration": "1y",
+        "visible": true
+      },
+      "items": [
+        {
+          "name": "EIS NAC",
+          "class": "instrument",
+          "center": "Europa Clipper",
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0,
+              0,
+              0
+            ]
           },
-          "items": [
-            {
-              "name": "EIS NAC",
-              "class": "instrument",
-              "center": "Europa Clipper",
-              "trajectory": { "type": "FixedPoint", "position": [0, 0, 0] },
-              "geometry": {
-                "type": "Sensor",
-                "spiceId": -159101,
-                "target": "Europa",
-                "shape": "rectangular",
-                "range": 50000,
-                "frustumColor": [0.2, 0.6, 1.0],
-                "frustumOpacity": 0.3
-              },
-              "label": { "color": [0.2, 0.6, 1.0] }
-            },
-            {
-              "name": "EIS WAC",
-              "class": "instrument",
-              "center": "Europa Clipper",
-              "trajectory": { "type": "FixedPoint", "position": [0, 0, 0] },
-              "geometry": {
-                "type": "Sensor",
-                "spiceId": -159102,
-                "target": "Europa",
-                "shape": "rectangular",
-                "range": 50000000,
-                "frustumColor": [1.0, 0.6, 0.2],
-                "frustumOpacity": 0.15
-              },
-              "label": { "color": [1.0, 0.6, 0.2] }
-            },
-            {
-              "name": "MISE",
-              "class": "instrument",
-              "center": "Europa Clipper",
-              "trajectory": { "type": "FixedPoint", "position": [0, 0, 0] },
-              "geometry": {
-                "type": "Sensor",
-                "spiceId": -159601,
-                "target": "Europa",
-                "shape": "rectangular",
-                "range": 50000,
-                "frustumColor": [0.2, 0.9, 0.3],
-                "frustumOpacity": 0.25
-              },
-              "label": { "color": [0.2, 0.9, 0.3] }
-            },
-            {
-              "name": "E-THEMIS",
-              "class": "instrument",
-              "center": "Europa Clipper",
-              "trajectory": { "type": "FixedPoint", "position": [0, 0, 0] },
-              "geometry": {
-                "type": "Sensor",
-                "spiceId": -159200,
-                "target": "Europa",
-                "shape": "rectangular",
-                "range": 50000,
-                "frustumColor": [1.0, 0.3, 0.2],
-                "frustumOpacity": 0.2
-              },
-              "label": { "color": [1.0, 0.3, 0.2] }
-            }
-          ]
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -159101,
+            "target": "Europa",
+            "shape": "rectangular",
+            "range": 50000,
+            "frustumColor": [
+              0.2,
+              0.6,
+              1
+            ],
+            "frustumOpacity": 0.3
+          },
+          "label": {
+            "color": [
+              0.2,
+              0.6,
+              1
+            ]
+          }
+        },
+        {
+          "name": "EIS WAC",
+          "class": "instrument",
+          "center": "Europa Clipper",
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0,
+              0,
+              0
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -159102,
+            "target": "Europa",
+            "shape": "rectangular",
+            "range": 50000000,
+            "frustumColor": [
+              1,
+              0.6,
+              0.2
+            ],
+            "frustumOpacity": 0.15
+          },
+          "label": {
+            "color": [
+              1,
+              0.6,
+              0.2
+            ]
+          }
+        },
+        {
+          "name": "MISE",
+          "class": "instrument",
+          "center": "Europa Clipper",
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0,
+              0,
+              0
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -159601,
+            "target": "Europa",
+            "shape": "rectangular",
+            "range": 50000,
+            "frustumColor": [
+              0.2,
+              0.9,
+              0.3
+            ],
+            "frustumOpacity": 0.25
+          },
+          "label": {
+            "color": [
+              0.2,
+              0.9,
+              0.3
+            ]
+          }
+        },
+        {
+          "name": "E-THEMIS",
+          "class": "instrument",
+          "center": "Europa Clipper",
+          "trajectory": {
+            "type": "FixedPoint",
+            "position": [
+              0,
+              0,
+              0
+            ]
+          },
+          "geometry": {
+            "type": "Sensor",
+            "spiceId": -159200,
+            "target": "Europa",
+            "shape": "rectangular",
+            "range": 50000,
+            "frustumColor": [
+              1,
+              0.3,
+              0.2
+            ],
+            "frustumOpacity": 0.2
+          },
+          "label": {
+            "color": [
+              1,
+              0.3,
+              0.2
+            ]
+          }
         }
       ]
+    }
+  ],
+  "activities": [
+    {
+      "version": 1,
+      "id": "clipper:launch",
+      "name": "Launch",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2024-10-14T16:06:00Z",
+      "end": "2024-10-14T16:06:00Z",
+      "body": "Earth",
+      "group": "Mission phases",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/europa-clipper/",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Reported liftoff. The first position in the trajectory kernels is later, after separation."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:cruise",
+      "name": "Interplanetary cruise",
+      "kind": "phase",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2024-10-14T18:00:00.000Z",
+      "end": "2030-04-11T00:00:00Z",
+      "body": "Sun",
+      "group": "Mission phases",
+      "showInSummary": false,
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/europa-clipper/",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "From the first kernel state to the planned arrival date."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:insertion",
+      "name": "Jupiter orbit insertion (planned)",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "instant",
+      "timeSystem": "UTC",
+      "start": "2030-04-11T00:00:00Z",
+      "end": "2030-04-11T00:00:00Z",
+      "body": "Jupiter",
+      "group": "Mission phases",
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/europa-clipper/",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "Planned arrival date, published to the day. Not the burn time.",
+        "uncertaintySeconds": 86400
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:tour",
+      "name": "Jupiter tour (planned)",
+      "kind": "phase",
+      "vehicle": "Europa Clipper",
+      "mission": "Europa Clipper",
+      "temporality": "interval",
+      "timeSystem": "UTC",
+      "start": "2030-04-11T00:00:00Z",
+      "end": "2034-09-03T00:00:00Z",
+      "body": "Jupiter",
+      "group": "Mission phases",
+      "showInSummary": false,
+      "provenance": {
+        "source": "https://science.nasa.gov/mission/europa-clipper/",
+        "version": "2026-12",
+        "authority": "authored",
+        "timing": "estimated",
+        "limitations": "From the planned arrival date to the end of the reference trajectory. The tour has not been flown."
+      }
+    },
+    {
+      "version": 1,
+      "id": "clipper:source:1",
+      "name": "reference trajectory · planned, not flown",
+      "kind": "other",
+      "vehicle": "Europa Clipper",
+      "body": "Sun",
+      "mission": "Europa Clipper",
+      "group": "Trajectory source",
+      "showInSummary": false,
+      "temporality": "interval",
+      "timeSystem": "ET",
+      "start": 782200869.1823657,
+      "end": 1094126469.182597,
+      "provenance": {
+        "source": "ref_trj_scpse.bsp",
+        "version": "reference",
+        "authority": "estimated",
+        "timing": "exact",
+        "limitations": "Which NAIF file supplies the position over this span. It does not describe attitude or observations."
+      }
     }
   ]
 }

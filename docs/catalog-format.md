@@ -801,7 +801,7 @@ The `apps/viewer/test-catalogs/` directory contains end-to-end catalogs you can 
 | `iss.json` | Earth from Orbit: NOAA-20 VIIRS daily imagery over Blue Marble plus a TLE-driven ISS — no SPICE kernels needed |
 | `lro-moon.json` | LRO at the Moon with high-res Moon textures |
 | `cassini-soi.json` | Cassini at Saturn-Orbit-Insertion with rings, sensor frustums, multiple viewpoints |
-| `europa-clipper.json` | Multi-body Jupiter system + Galilean moons |
+| `europa-clipper.json` | Europa Clipper from launch to the end of the Jupiter tour, with one arc per navigation solution ([guide](europa-clipper.md)) |
 | `iss.json` / `sensor-demo.json` | Sensor / Mesh geometry examples |
 | `solar-system.json` | Inner solar system tour (Builtin trajectories) |
 | `msl-dingo-gap.json` | Surface-level rover scene (experimental) |

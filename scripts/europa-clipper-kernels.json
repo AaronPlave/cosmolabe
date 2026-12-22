@@ -1,0 +1,121 @@
+{
+  "source": "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/spk/",
+  "listed": "2026-11-23",
+  "trajectories": [
+    {
+      "name": "ref_trj_241014_340903_21F31_MEGA_L241014_A300411_LP05_V7_scpse.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_241014-241103-dco2410142047-postLaunch-OD001-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_241018-250130-dco2411082133-cruise002-final-OD018-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_241123-250315-dco2412031638-cruise003-final-OD020-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_241204-250503-dco2501151244-cruise004-final-OD032-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_250104-250614-dco2502250958-cruise005-final-OD042-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_250215-250726-dco2504160749-cruise006-final-OD055-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260808-270306-dco2611042330-cruise020-predict-OD095-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260808-261231-dco2611170629-EGAAPR1-FINAL-OD097-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_250318-250611-dco2506112124-OVRO-all-tests-reconstruction-OD063-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_250515-250626-dco2507090443-cruise006-reconstruct-OD067-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_250626-250807-dco2508190634-cruise007-reconstruct-OD071-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_250807-250918-dco2509300424-cruise008-reconstruct-OD073-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_250918-251030-dco2511110259-cruise009-reconstruct-OD075-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_251030-251211-dco2512180748-cruise010-reconstruct-OD077-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_251211-260122-dco2602031544-cruise011-reconstruct-OD079-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260122-260305-dco2603192035-cruise012-reconstruct-OD081-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260305-260416-dco2604280459-cruise013-reconstruct-OD083-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260416-260528-dco2606090943-cruise014-reconstruct-OD085-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260528-260709-dco2607211149-cruise015-reconstruct-OD087-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260709-260820-dco2609030539-cruise016-reconstruct-OD091-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_260820-261001-dco2610150529-cruise017-reconstruct-OD094-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    },
+    {
+      "name": "trj_261001-261112-dco2611191008-cruise018-reconstruct-OD098-v1.bsp",
+      "bytes": null,
+      "sha256": null
+    }
+  ]
+}

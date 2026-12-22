@@ -68,6 +68,17 @@ jobs:
       - name: Fetch LRO kernels
         run: bash scripts/fetch-lro-kernels.sh
 
+      # Required by scripts/europa-clipper-kernels.test.mjs, which holds the
+      # committed mission catalog to the NAIF files it names.
+      - name: Cache Europa Clipper trajectories
+        uses: actions/cache@v4
+        with:
+          path: apps/viewer/test-catalogs/kernels/europa-clipper/*.bsp
+          key: europa-clipper-kernels-${{ hashFiles('scripts/fetch-europa-clipper-kernels.sh') }}
+
+      - name: Fetch Europa Clipper trajectories
+        run: bash scripts/fetch-europa-clipper-kernels.sh
+
       # Cosmographia's catalog is third-party test data, downloaded rather than
       # vendored. Both fixtures and the full Vitest suite stay on every PR.
       - name: Cache Cosmographia data
