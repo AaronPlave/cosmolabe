@@ -391,7 +391,16 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     // assessed in its worker before that chunk is searched (see
     // `chunkedProvider`): a gap there refuses the search, naming the span.
     if (kind.kind === 'occultation') return { code: 'unavailable', message: 'Streamed occultation searches need body-fixed frame dependencies.' };
-    const unsupported = Object.values(form.bodies).find((name) => name && !streamedSpiceName(getUniverse()?.getBody(name)));
+    // A catalog body is searched only through the SPICE object its trajectory
+    // reads, so one the worker cannot reproduce is refused rather than
+    // replaced by a same-named kernel object. A name the catalog does not
+    // list (the picker's SPICE-only defaults, such as SUN) goes to SPICE as
+    // it is, and each chunk's coverage check says whether its kernels know it.
+    const unsupported = Object.values(form.bodies).find((name) => {
+      if (!name) return false;
+      const body = getUniverse()?.getBody(name);
+      return !!body && !streamedSpiceName(body);
+    });
     if (unsupported) return { code: 'unavailable', message: `${unsupported} has no supported SPICE trajectory for this streamed search.` };
     const span = streamed.plan.span;
     if (span && (form.startEt < span.start || form.endEt > span.end)) {
