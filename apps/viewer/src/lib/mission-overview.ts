@@ -41,7 +41,7 @@ export interface OverviewProvider {
 export interface OverviewModel {
   phases: { id: string; label: string; left: number; right: number; color?: string; labelled: boolean }[];
   /** Encounter ticks; `labelled` where there is room for a label. */
-  encounters: { id: string; label: string; x: number; labelled: boolean }[];
+  encounters: { id: string; label: string; x: number; labelled: boolean; labelWidth: number }[];
   /** Density bins, 0..1 of the busiest bin, for activities/events and observations. */
   activityDensity: number[];
   observationDensity: number[];
@@ -55,6 +55,12 @@ export interface OverviewModel {
 }
 
 const LABEL_PX = 72;
+/** Encounter labels: estimated width per character at the strip's label size, the cap, the gap. */
+const LABEL_CHAR_PX = 5.6;
+const LABEL_MAX_PX = 120;
+const LABEL_GAP_PX = 6;
+/** Room kept for an extent date ("1997-10-15") at each end. */
+const DATE_PX = 66;
 
 export function missionOverviewModel(input: OverviewInput, widthPx: number): OverviewModel {
   const span = input.end - input.start;
@@ -73,14 +79,17 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
   const ticks = input.encounters
     .filter(e => e.et >= input.start && e.et <= input.end)
     .map(e => ({ id: e.id, label: e.label, x: frac(e.et), weight: e.weight ?? 1 }));
-  // The extent's dates sit at both ends: no encounter label over them.
-  const taken: number[] = [0, width];
+  // Each label is placed at its own estimated width, centred on its tick,
+  // never over another or over the extent's dates at both ends.
+  const widthOf = (label: string) => Math.min(LABEL_MAX_PX, Math.ceil(label.length * LABEL_CHAR_PX) + 6);
+  const taken: { from: number; to: number }[] = [{ from: -Infinity, to: DATE_PX }, { from: width - DATE_PX, to: Infinity }];
   const labelled = new Set<string>();
   for (const t of [...ticks].sort((a, b) => b.weight - a.weight)) {
-    const px = t.x * width;
-    if (taken.every(o => Math.abs(o - px) >= LABEL_PX)) { taken.push(px); labelled.add(t.id); }
+    const w = widthOf(t.label), px = t.x * width;
+    const box = { from: px - w / 2 - LABEL_GAP_PX, to: px + w / 2 + LABEL_GAP_PX };
+    if (taken.every(o => box.to <= o.from || box.from >= o.to)) { taken.push(box); labelled.add(t.id); }
   }
-  const encounters = ticks.sort((a, b) => a.x - b.x).map(t => ({ id: t.id, label: t.label, x: t.x, labelled: labelled.has(t.id) }));
+  const encounters = ticks.sort((a, b) => a.x - b.x).map(t => ({ id: t.id, label: t.label, x: t.x, labelled: labelled.has(t.id), labelWidth: widthOf(t.label) }));
 
   const bin = (ets: readonly number[]) => {
     const counts = new Array<number>(binCount).fill(0);

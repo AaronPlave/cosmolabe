@@ -117,8 +117,10 @@
     if (action.kind === 'pan') {
       next = overviewWindow(base, w, { kind: 'pan', delta: (action.px / Math.max(1, plot.clientWidth)) * span }, minSpan);
     } else {
-      const at = etAt(e.clientX);
-      const f = s > 0 ? Math.max(0, Math.min(1, (at - windowStart) / s)) : 0.5;
+      // About the pointer inside the window; outside it, about the nearer
+      // edge, so the window grows or shrinks in place and never jumps.
+      const at = Math.max(windowStart, Math.min(windowEnd, etAt(e.clientX)));
+      const f = s > 0 ? (at - windowStart) / s : 0.5;
       const ns = s * action.factor, from = at - f * ns;
       next = overviewWindow(base, w, { kind: 'range', from, to: from + ns }, minSpan);
     }
@@ -211,8 +213,8 @@
       {/each}
     </div>
     <div class="mo-labels" aria-hidden="true">
-      {#each model.encounters.filter(t => t.labelled && t.x * width > 72 && (1 - t.x) * width > 72) as t (t.id)}
-        <span class="mo-label" style="left:{t.x * 100}%">{t.label}</span>
+      {#each model.encounters.filter(t => t.labelled) as t (t.id)}
+        <span class="mo-label" style="left:{t.x * 100}%; max-width:{t.labelWidth}px">{t.label}</span>
       {/each}
     </div>
     <!-- Outside the mission (the window can go there), and outside the
@@ -224,13 +226,13 @@
     <div class="mo-extent" aria-hidden="true"><span>{day(input.start)}</span><span>{day(input.end)}</span></div>
     {#if playhead >= 0 && playhead <= 1}
       <div class="mo-playhead" style="left:{playhead * 100}%"></div>
-      {#if onSeek}<div class="mo-playhead-hit" style="left:{playhead * 100}%" title="Drag to move the time"></div>{/if}
+      {#if onSeek}<div class="mo-playhead-hit" style="left:{playhead * 100}%" title="Drag to move the time"><span class="mo-knob"></span></div>{/if}
     {/if}
     <!-- The visible window: drag to pan, edges to zoom. -->
     <div class="mo-brush" role="slider" tabindex="0" aria-label="Visible window: arrows pan, plus and minus zoom"
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(brushLeft * 100)}
       aria-valuetext={`${etToUtcString(windowStart)} to ${etToUtcString(windowEnd)}`}
-      style="left:{brushLeft * 100}%; width:max(6px, {(brushRight - brushLeft) * 100}%)" onkeydown={onKey}>
+      style="left:{brushLeft * 100}%; width:max(10px, {(brushRight - brushLeft) * 100}%)" onkeydown={onKey}>
       <span class="mo-edge" data-edge="start"></span>
       <span class="mo-edge" data-edge="end"></span>
     </div>
@@ -243,7 +245,7 @@
 </div>
 
 <style>
-  .mission-overview { padding: 3px 0 2px; border-bottom: 1px solid var(--color-chrome-border); }
+  .mission-overview { padding: 12px 0 2px; border-bottom: 1px solid var(--color-chrome-border); }
   .mo-plot { position: relative; height: 38px; margin-left: var(--tl-gutter, 0px); width: var(--tl-axis, 100%); cursor: crosshair; touch-action: none; user-select: none; }
   .mo-phases { position: absolute; left: 0; right: 0; top: 0; height: 13px; }
   .mo-phase { position: absolute; top: 0; bottom: 0; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--phase, #8a96a8) 30%, transparent); border-inline: 1px solid color-mix(in srgb, var(--phase, #8a96a8) 60%, transparent); color: var(--color-text-secondary); font-size: var(--text-section); line-height: 13px; white-space: nowrap; }
@@ -258,10 +260,12 @@
   .mo-tick { position: absolute; top: -2px; bottom: -2px; width: 1px; background: rgb(255 255 255 / 35%); }
   .mo-tick.labelled { background: rgb(255 255 255 / 70%); }
   .mo-labels { position: absolute; left: 0; right: 0; top: 28px; height: 10px; z-index: 2; pointer-events: none; }
-  .mo-label { position: absolute; transform: translateX(-50%); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 10px; }
+  .mo-label { position: absolute; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 10px; }
   .mo-playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--color-playhead, #ffffff); pointer-events: none; z-index: 4; }
-  /* A generous grip: the line is 2px, the target 11px. */
-  .mo-playhead-hit { position: absolute; top: -2px; bottom: -2px; width: 11px; margin-left: -5.5px; cursor: ew-resize; z-index: 5; }
+  /* The playhead's grip is a cap above the strip, 13px wide: it never covers
+     the brush, so the brush always pans and its edges always resize. */
+  .mo-playhead-hit { position: absolute; top: -12px; height: 10px; width: 13px; margin-left: -6.5px; cursor: ew-resize; z-index: 5; }
+  .mo-knob { position: absolute; left: 3px; top: 2px; width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 6px solid var(--color-playhead, #ffffff); }
   .mo-plot.seeking { cursor: ew-resize; }
   .mo-brush { z-index: 3; position: absolute; top: -2px; bottom: -2px; border: 1px solid var(--color-accent); border-radius: 2px; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 40%); cursor: grab; }
   /* Outside the brush the plot dims; its text stays readable above it. */
@@ -269,8 +273,9 @@
   .mo-outside { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(90deg, rgb(255 255 255 / 4%) 0 1px, transparent 1px 4px); pointer-events: none; }
   .mo-extent { position: absolute; z-index: 2; left: 0; right: 0; top: 28px; display: flex; justify-content: space-between; color: var(--color-text-muted); font-size: var(--text-section); line-height: 10px; pointer-events: none; }
   .mo-brush:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  /* Edges sit just outside the brush: however narrow it is, its body pans. */
   .mo-edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }
-  .mo-edge[data-edge="start"] { left: -4px; }
-  .mo-edge[data-edge="end"] { right: -4px; }
+  .mo-edge[data-edge="start"] { left: -8px; }
+  .mo-edge[data-edge="end"] { right: -8px; }
   .mo-tip { z-index: 6; position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); padding: 3px 6px; border: 1px solid var(--color-chrome-border); border-radius: 4px; background: var(--color-surface-1); color: var(--color-text-primary); font-size: var(--text-label); white-space: nowrap; pointer-events: none; }
 </style>

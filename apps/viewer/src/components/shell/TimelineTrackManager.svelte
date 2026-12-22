@@ -229,7 +229,21 @@
   // moment after one, an outside interaction is the drag's, not a dismiss.
   let settling = false;
   function settle() { settling = true; setTimeout(() => { settling = false; }, 250); }
-  function keepOpenDuringDrag(e: Event) { if (drag || settling) e.preventDefault(); }
+  /**
+   * Not an outside press: a drag's end, or a press that began in our own
+   * content. The popover library checks presses at the document after a
+   * short delay; in a shadow root the event's target there is the host, and
+   * a button that switched the view is gone by then, so it read a press on
+   * Add track as outside and closed (the embedded workspace). Our own
+   * listener sees the real target, so it marks the press.
+   */
+  let pressedInsideAt = -Infinity;
+  function markInsidePress(e: PointerEvent) { pressedInsideAt = e.timeStamp || performance.now(); }
+  function keepOpenDuringDrag(e: Event) {
+    if (drag || settling) { e.preventDefault(); return; }
+    const now = (e as Event).timeStamp || performance.now();
+    if (Math.abs(now - pressedInsideAt) < 400) e.preventDefault();
+  }
   function onManagerKey(e: KeyboardEvent) {
     if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); cancelDrag(); }
   }
@@ -245,7 +259,7 @@
     <Popover.Content side="top" sideOffset={8} collisionPadding={8} onInteractOutside={keepOpenDuringDrag} onFocusOutside={keepOpenDuringDrag}
       class="w-[min(30rem,calc(100vw-16px))] max-h-[min(34rem,calc(100vh-96px))] p-0 flex flex-col overflow-hidden">
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="manager" data-tl-no-axis onkeydown={onManagerKey}>
+      <div class="manager" data-tl-no-axis onkeydown={onManagerKey} onpointerdowncapture={markInsidePress}>
         {#if view === 'manage'}
           <header class="m-head">
             <h2 class="m-title">Tracks</h2>

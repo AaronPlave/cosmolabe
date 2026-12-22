@@ -646,6 +646,8 @@
     pointer-events: none;
     overflow: hidden;
   }
+  /* Labels read above the kernel buffer's spans. */
+  .ruler.labelled { z-index: 2; }
   .ruler-tick {
     position: absolute;
     bottom: 0;
@@ -665,6 +667,7 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
     color: var(--color-text-muted);
+    text-shadow: 0 0 2px rgb(0 0 0 / 90%), 0 0 1px rgb(0 0 0 / 90%);
   }
   .ruler-tick.major span { color: var(--color-text-secondary); }
   .marks {

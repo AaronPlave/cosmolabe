@@ -57,6 +57,7 @@
   import { timelineStep, runTimelineStep, supersedeTimelineStep, clearTimelineStepMessage } from '../../lib/timeline-navigation.svelte';
   import { sourceTrackId, FOLLOW_TRACKED, coverageCache } from '../../lib/source-coverage';
   import { getUniverse } from '../../lib/loader';
+  import { coverageRevision } from '../../lib/scene-buffer.svelte';
   import { etFromDate, etToDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
   import ClusterChoice from './ClusterChoice.svelte';
   import { aggregateSpans, clusterAction, type AggregatedMark } from '../../lib/timeline-aggregate';
@@ -843,7 +844,7 @@
   function availableSpan(body: string): [number, number] | null {
     const u = getUniverse();
     if (!u?.getBody(body)) return null;
-    const inv = coverageCache.get(u, body, `${vs.kernelRevision}|${vs.missionStateRevision}`).position;
+    const inv = coverageCache.get(u, body, coverageRevision()).position;
     if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined') return null;
     const usable = inv.spans.filter(s => s.state === 'usable');
     return usable.length ? [usable[0]!.start, usable[usable.length - 1]!.end] : null;
@@ -1284,9 +1285,10 @@
 
       {#if expanded}
         {#if !secondaryHidden}<span class="ui-readout compact-hide min-w-16 shrink-0 text-center text-text-secondary">{vs.rateText}</span>{/if}
-      {:else}
-        <!-- Collapsed, the speed controls fold into one compact button: the
-             axis gets the width. Its label is the rate, so it still reads. -->
+      {:else if !compact}
+        <!-- Collapsed on a desktop, the speed controls fold into one compact
+             button: the axis gets the width. Its label is the rate. A phone's
+             collapsed bar keeps play alone (speed is in the expanded dock). -->
         <Popover.Root bind:open={speedOpen}>
           <Popover.Trigger class="tl-btn speed-btn" aria-label="Playback speed {vs.rateText}: slower, reverse, faster" title="Speed, reverse (Up, Down, R)">
             <span class="speed-text">{vs.rateText}</span>
@@ -1788,7 +1790,8 @@
   /* Collapsed on a desktop: the stamp without " UTC", reserved at its width. */
   .transport:not(.gridded) :global(.current-time:not(.compact-current)) { min-width: calc(19ch + 16px); }
   :global(.speed-btn) {
-    max-width: 9ch;
+    width: 9ch;
+    justify-content: center;
     padding: 4px 6px;
     font-size: var(--text-label);
     font-variant-numeric: tabular-nums;

@@ -24,7 +24,7 @@
     channelBands, toPixels, bandAt, bandText, bandDetail, combinedText, coverageCache, FOLLOW_TRACKED,
     type Band,
   } from '../../lib/source-coverage';
-  import { sceneBuffer } from '../../lib/scene-buffer.svelte';
+  import { sceneBuffer, coverageRevision } from '../../lib/scene-buffer.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
   import TrackMenu from './TrackMenu.svelte';
   import PlotCursor from './PlotCursor.svelte';
@@ -54,7 +54,7 @@
   // The entity's inventories: read once per kernel or host-data change,
   // shared with every other row (never per frame, never per pan).
   const inventory = $derived.by(() => {
-    const revision = `${vs.kernelRevision}|${vs.missionStateRevision}`;
+    const revision = coverageRevision();
     const u = getUniverse();
     return u && body && u.getBody(body) ? coverageCache.get(u, body, revision) : null;
   });
@@ -194,6 +194,13 @@
   .cov.merged { box-shadow: inset 0 -2px 0 rgb(255 255 255 / 35%); }
   .src-none { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 4px; font-size: var(--text-label); color: var(--color-text-muted); }
   .src-toggle { flex: none; }
+  /* One line at any width: the name truncates, the chevron and legend stay. */
+  .source-lane :global(.tl-label) { flex-wrap: nowrap; min-width: 0; }
+  .source-lane :global(.tl-label-main) { min-width: 0; overflow: hidden; }
+  .source-lane :global(.tl-label-main .tl-primary) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .source-lane :global(.tl-label-controls) { flex: none; }
+  /* A long readout ends in an ellipsis; it never loses its start. */
+  .source-lane :global(.tl-readout .tl-num) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .src-channel-label { padding-left: calc(var(--tl-label-inset) + 18px); }
   :global(.cov-legend) { font-size: var(--text-label); }
   :global(.cov-legend) ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
