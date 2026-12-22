@@ -59,10 +59,14 @@
   // No teardown here: this component also unmounts for a layout switch or a
   // scene load, which must not end the feed. Closing the tool does (App.svelte).
 
-  const records = $derived.by(() => vs.sceneLoaded && sensor
-    ? resolvePluginTracks(renderer, -Infinity, Infinity).flatMap(track =>
-      track.intervals.filter(iv => iv.observation?.sensor === sensor && (iv.observation.exposure || track.track.id === 'observation-windows')))
-    : []);
+  const records = $derived.by(() => {
+    // Discover adds records while the same sensor stays selected.
+    void vs.observationRevision;
+    return vs.sceneLoaded && sensor
+      ? resolvePluginTracks(renderer, -Infinity, Infinity).flatMap(track =>
+        track.intervals.filter(iv => iv.observation?.sensor === sensor && (iv.observation.exposure || track.track.id === 'observation-windows')))
+      : [];
+  });
   const currentRecord = $derived(records.find(iv => iv.startEt <= vs.et && vs.et <= iv.endEt));
   const comparable = $derived(comparisonExposure(currentRecord?.observation));
   let comparisonError = $state<string | null>(null);

@@ -436,7 +436,7 @@
     {#if provider.detectors?.length}
       <label class="ui-helper text-text-secondary">Instrument
         <select class="field" aria-label="Instrument" bind:value={detector}>
-          <option value="">{provider.name}</option>
+          <option value="">All {provider.name}</option>
           {#each provider.detectors ?? [] as name (name)}<option value={name}>{name}</option>{/each}
         </select>
       </label>

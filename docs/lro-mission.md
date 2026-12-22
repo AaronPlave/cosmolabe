@@ -28,7 +28,7 @@ tolerance and segment index. The reducer validates its output against CSPICE,
 including between original knots. Publication may repackage whole CK segments
 into smaller gzip objects. Segments retain their source order and coverage.
 
-## Inspect and replay a NAC acquisition
+## Inspect and replay an LROC acquisition
 
 Open **Observations → Discover**, enter `nac.m110636472lc`, and select the
 result. **Product details** shows the start and end of the exposure.
@@ -37,6 +37,16 @@ kernels, and is available as soon as that pose resolves. It seeks to the
 acquisition and opens the live instrument view. NAC
 strip projection is tracked in
 [#469](https://github.com/AaronPlave/cosmolabe/issues/469).
+
+WAC products work the same way: choose **WAC** under **Instrument**, or enter an
+ID such as `wac.m1188536835cc`. A WAC product is a sequence of framelets that
+can run for 15 minutes and span 45° of latitude. Replay uses the pose at the
+middle of the sequence, or the nearest of the five sampled epochs with
+coverage, and the details name the epoch when it is not the middle. The live
+view shows the visible camera's full field of view (`LRO_LROCWAC_VIS`) at that
+instant. It does not recreate the strip. Ultraviolet products use the same
+view, because the scene does not model the ultraviolet camera, which is mounted
+about 0.1° away.
 
 The remaining checks then run beside replay and fill in the acquisition
 details when they finish. Inspection reports what it established separately:

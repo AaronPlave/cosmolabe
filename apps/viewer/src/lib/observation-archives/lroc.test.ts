@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import { NO_NATIVE_ROUTE_MESSAGE, type NativeAttitude } from '../native-attitude';
 import { setSceneAcquisitionGeometry, type SceneAcquisitionGeometry } from '../observation-geometry';
-import { lrocProvider, quaternionArcsec } from './lroc';
+import type { ObservationArchiveQuery } from '../../embed-api';
+import { lrocProductType, lrocProvider, quaternionArcsec } from './lroc';
 
 vi.mock('../loader', () => ({ getSpice: () => null }));
 // The live pose check reads a real SPICE pool; here the pool answers whenever the scene says it is ready.
@@ -30,20 +32,20 @@ const native: NativeAttitude = {
 
 function setup(geometry: Partial<SceneAcquisitionGeometry> = {}) {
   const renderer = {
-    getSensorNames: () => ['LROC NAC Left', 'LROC NAC Right'],
+    getSensorNames: () => ['LROC NAC Left', 'LROC NAC Right', 'LROC WAC'],
     timeController: { minEt: -Infinity, maxEt: Infinity },
     getBodyMesh: (name: string) => name === 'Moon'
       ? { bodyFixedFrame: 'MOON_ME_DE421', body: { name: 'Moon', radii: [1737.4, 1737.4, 1737.4] } } : undefined,
-    getContext: () => ({ universe: { getBody: (name: string) => name === 'LRO' ? { existsAt: () => true } : undefined, getAllBodies: () => [],
+    getContext: () => ({ universe: { getBody: (name: string) => name === 'LRO' ? { existsAt: () => true } : undefined, getAllBodies: () => [{ name: 'Moon' }],
       spiceInstance: { str2et: (time: string) => Date.parse(time) / 1000 } } }),
   } as unknown as UniverseRenderer;
-  const solved: { et: number; pool?: string }[] = [];
+  const solved: { et: number; pool?: string; frame?: string; sensor?: string }[] = [];
   let prepared = false;
   const service: SceneAcquisitionGeometry = {
     indexedAt: () => true,
     liveReady: () => prepared,
     queryGeometry: async ({ request }, _signal, pool) => {
-      solved.push({ et: request.et, pool: pool?.id });
+      solved.push({ et: request.et, pool: pool?.id, frame: request.acquisition.instrumentFrame, sensor: request.sensor });
       return { footprint: { coverage: { kind: 'unavailable' }, illumination: undefined, intersects: true },
         attitude: { name: 'lro_bus_thinned.bc', quality: 'reconstructed' },
         pose: { status: 'resolved', pose: { target: 'Moon', frame: request.frame, positionKm: [0, 0, 1800] as [number, number, number],
@@ -182,5 +184,160 @@ describe('quaternion pointing difference', () => {
     expect(quaternionArcsec(turned(2), turned(-3))).toBeCloseTo(5, 6);
     expect(quaternionArcsec(identity, turned(7).map(v => -v))).toBeCloseTo(7, 6);
     expect(quaternionArcsec(turned(1), turned(1))).toBe(0);
+  });
+});
+
+/** Real Lunar ODE products and result order; see `source` in the file. */
+const saved = JSON.parse(readFileSync(new URL('./fixtures/lunar-ode-lroc.json', import.meta.url), 'utf8')) as {
+  products: Record<string, string>[];
+  window: Record<string, [id: string, start: string, stop: string][]>;
+};
+const TYPES = ['CDRNAC4', 'CDRWAC4', 'CDRWAM4', 'CDRWAU4', 'CDRWAV4'];
+const WAC_TYPES = TYPES.slice(1);
+
+/** Answers as ODE was seen to: one known type per query, 1-based offsets, text for no products or the wrong type. */
+function answerOde(requests: URL[], heads: URL[]) {
+  return async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(input);
+    const param = (name: string) => url.searchParams.get(name);
+    if (init?.method === 'HEAD') {
+      heads.push(url);
+      const found = saved.products.some(p => p.pdsid === param('pdsid') && p.pt === param('pt'));
+      const type = !found ? 'text/xml; charset=utf-8' : param('query') === 'browse' ? 'image/png' : 'image/jpeg';
+      return new Response(null, { headers: { 'content-type': type } });
+    }
+    requests.push(url);
+    const pt = param('pt')!;
+    if (!TYPES.includes(pt)) return Response.json({ ODEResults: { Status: 'ERROR', Error: 'ODE V2.1.5 - Invalid IIPT' } });
+    const products = param('pdsid') ? saved.products.filter(p => p.pdsid === param('pdsid') && p.pt === pt)
+      : saved.window[pt]!.map(([pdsid, start, stop]) => ({ pdsid, pt, Target_name: 'MOON', iid: 'LROC', UTC_start_time: start, UTC_stop_time: stop }));
+    const from = Number(param('offset')) - 1;
+    const page = products.slice(from, from + Number(param('limit')));
+    return Response.json({ ODEResults: { Status: 'Success', Products: page.length ? { Product: page } : 'No Products Found' } });
+  };
+}
+
+describe('LROC archive search', () => {
+  let requests: URL[], heads: URL[];
+  const signal = new AbortController().signal;
+  const types = () => requests.map(url => url.searchParams.get('pt'));
+  const ids = (page: { records: readonly ArchiveObservation[] }) => page.records.map(r => r.id);
+  beforeEach(() => { requests = []; heads = []; vi.stubGlobal('fetch', vi.fn(answerOde(requests, heads))); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('offers NAC and WAC through the existing instrument selector', () => {
+    const { provider } = setup();
+    expect(provider.detectors).toEqual(['NAC', 'WAC']);
+    expect(provider.id).toBe('ode:lro-lroc-nac');
+  });
+
+  it.each([[undefined, TYPES], ['NAC', ['CDRNAC4']], ['WAC', WAC_TYPES]])('queries the product types of %s, one per request', async (detector, expected) => {
+    await setup().provider.search({ target: 'Moon', detector, offset: 0 }, signal);
+    expect(types()).toEqual(expected);
+  });
+
+  it('applies the time, region, containment and angle filters to every product type', async () => {
+    await setup().provider.search({ target: 'Moon', offset: 0, start: '2015-06-10T00:00', end: '2015-06-10T06:00', spatialMatch: 'inside',
+      region: { west: 330, east: 345, south: -60, north: 60 }, illumination: { incidence: { min: 10, max: 70 } } }, signal);
+    expect(requests).toHaveLength(5);
+    for (const url of requests) {
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({ loc: 'o', westernlon: '330', easternlon: '345', minlat: '-60', maxlat: '60',
+        minobtime: '2015-06-10T00:00', maxobtime: '2015-06-10T06:00', mininangle: '10', maxinangle: '70', limit: '24', offset: '1' });
+    }
+  });
+
+  it('pages NAC alone with the archive’s own offsets', async () => {
+    const { provider } = setup();
+    const page = await provider.search({ target: 'Moon', detector: 'NAC', offset: 24 }, signal);
+    expect(requests.map(url => url.searchParams.get('offset'))).toEqual(['25']);
+    expect(ids(page)).toEqual(saved.window.CDRNAC4!.slice(24, 48).map(([id]) => id));
+    expect(page.more).toBe(true);
+  });
+
+  const midpoint = ([, start, stop]: [string, string, string]) => (Date.parse(start) + Date.parse(stop)) / 2;
+  const inOrder = (pts: string[]) => pts.flatMap(pt => saved.window[pt]!).sort((a, b) => midpoint(a) - midpoint(b)).map(([id]) => id);
+
+  it.each([[undefined, TYPES, 138], ['WAC', WAC_TYPES, 32]])('pages through %s in time order without repeats or losses', async (detector, pts, total) => {
+    const { provider } = setup();
+    const q: ObservationArchiveQuery = { target: 'Moon', detector, offset: 0 };
+    const pages: { offset: number; ids: string[] }[] = [];
+    for (let offset = 0; ;) {
+      const page = await provider.search({ ...q, offset }, signal);
+      pages.push({ offset, ids: ids(page) });
+      if (!page.more) break;
+      expect(page.records).toHaveLength(24);
+      offset = page.nextOffset!;
+    }
+    expect(pages.flatMap(p => p.ids)).toEqual(inOrder(pts));
+    expect(new Set(pages.flatMap(p => p.ids)).size).toBe(total);
+    // Previous returns to the same page, and so does a page reached cold.
+    const second = pages[1]!;
+    expect(ids(await provider.search({ ...q, offset: second.offset }, signal))).toEqual(second.ids);
+    expect(ids(await setup().provider.search({ ...q, offset: second.offset }, signal))).toEqual(second.ids);
+  });
+
+  it('starts again when the query changes', async () => {
+    const { provider } = setup();
+    await provider.search({ target: 'Moon', offset: 0 }, signal);
+    const wac = await provider.search({ target: 'Moon', detector: 'WAC', offset: 0 }, signal);
+    expect(ids(wac)).toEqual(inOrder(WAC_TYPES).slice(0, 24));
+  });
+
+  it.each(saved.products.map(p => [p.pdsid!, p.pt!] as const))('finds %s and its preview only under %s', async (id, pt) => {
+    const { provider } = setup();
+    const page = await provider.search({ target: 'Moon', product: id, offset: 0 }, signal);
+    expect(types()).toEqual([pt]);
+    expect(ids(page)).toEqual([id]);
+    expect(page.records[0]!.footprint!.length).toBeGreaterThan(0);
+    expect(provider.previewFootprint!(page.records[0]!)).toMatchObject({ target: 'Moon', coverage: { kind: 'footprint', frame: 'MOON_ME_DE421' } });
+    expect(provider.photo!.matches(id)).toBe(true);
+    expect(new URL((await provider.photo!.resolve(id, 'browse', signal))!).searchParams.get('pt')).toBe(pt);
+    // WAC rows use the browse image: ODE's WAC thumbnails are 1-8 px wide.
+    const thumbnail = new URL((await provider.photo!.resolve(id, 'thumbnail', signal))!);
+    expect(thumbnail.searchParams.get('query')).toBe(pt === 'CDRNAC4' ? 'thumbnail' : 'browse');
+  });
+
+  it('says when a product ID belongs to the other camera, without asking the archive', async () => {
+    const page = await setup().provider.search({ target: 'Moon', detector: 'WAC', product: 'nac.m1188535849lc', offset: 0 }, signal);
+    expect(page).toMatchObject({ records: [], more: false, status: 'nac.m1188535849lc is a NAC product. Select NAC or All LROC to find it.' });
+    expect(requests).toHaveLength(0);
+  });
+
+  it('recognizes only calibrated LROC product IDs', () => {
+    expect(lrocProductType('WAC.M1188535907CC')?.pt).toBe('CDRWAC4');
+    for (const id of ['nac.m1188535849lx', 'wac.m1188535907lc', 'nac.m1188535849cc', 'M1188535907CC', 'co-iss-n1']) expect(lrocProductType(id)).toBeUndefined();
+  });
+});
+
+describe('LROC WAC acquisition inspection', () => {
+  const wacRecord = (id: string): ArchiveObservation => ({ ...record, id, detector: 'WAC',
+    startTime: '2015-06-10T00:52:47.703000Z', stopTime: '2015-06-10T01:07:23.578000Z' });
+  const start = Date.parse('2015-06-10T00:52:47.703Z') / 1000, stop = Date.parse('2015-06-10T01:07:23.578Z') / 1000;
+
+  it.each(['cc', 'mc', 'vc', 'uc'])('replays wac.…%s in the WAC sensor and says what the live view is not', async (mode) => {
+    const { availability, notes, solved } = await inspect({}, wacRecord(`wac.m1188536835${mode}`));
+    expect(availability.replay).toBe('on-demand');
+    expect(new Set(solved.map(s => `${s.sensor} ${s.frame}`))).toEqual(new Set(['LROC WAC LRO_LROCWAC_VIS']));
+    expect(solved[0]!.et).toBeCloseTo((start + stop) / 2, 3);
+    expect(notes).toContain('WAC framelet projection is not implemented.');
+    expect(notes).toContain('at one instant, not that strip');
+    expect(notes).toContain('Replay pose at mid-sequence from lro_bus_thinned.bc.');
+    expect(notes).toContain('continuous over the sequence');
+    expect(notes).not.toContain('NAC');
+    expect(notes.includes('ultraviolet camera')).toBe(mode === 'uc');
+  });
+
+  it('replays the covered sample nearest the middle when the middle of a sequence is not covered', async () => {
+    const mid = (start + stop) / 2;
+    const { availability, notes, solved } = await inspect({ indexedAt: et => Math.abs(et - mid) > 60 }, wacRecord('wac.m1188536835cc'));
+    expect(availability.replay).toBe('on-demand');
+    expect(solved[0]!.et).toBeCloseTo(start + (stop - start) / 4, 3);
+    expect(notes).toContain('Replay pose at the covered sample nearest mid-sequence (+218.97 s)');
+  });
+
+  it('does not move a NAC replay off mid-exposure', async () => {
+    const mid = (Date.parse(record.startTime) + Date.parse(record.stopTime!)) / 2000;
+    const { availability } = await inspect({ indexedAt: et => Math.abs(et - mid) > 1 });
+    expect(availability.replay).toBe('none');
   });
 });

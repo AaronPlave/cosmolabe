@@ -1,6 +1,6 @@
 import { archiveTimeToEt, resolveSurfaceMethod } from '@cosmolabe/core';
 import { ode, ODE_API, type ArchiveObservation, type FetchLike } from '@cosmolabe/interop';
-import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider } from '../../embed-api';
+import type { ObservationArchiveAvailability, ObservationArchiveDetails, ObservationArchiveProvider, ObservationArchiveQuery } from '../../embed-api';
 import type { UniverseRenderer } from '@cosmolabe/three';
 import { ARCHIVE_PAGE_SIZE, archiveEpoch, https, normalizeArchiveRecord } from '../observation-archives';
 import { NO_NATIVE_ROUTE_MESSAGE, type NativeAttitude } from '../native-attitude';
@@ -8,51 +8,168 @@ import { acquisitionGeometry, acquisitionPose, querySceneAcquisitionGeometry, ty
 
 const angleSlugs = { incidence: 'inangle', emission: 'emangle', phase: 'phangle' } as const;
 
+/**
+ * Lunar ODE's PDS4 calibrated LROC product types. ODE names a product
+ * `<camera>.m<clock><side or mode>c`, so an ID alone says which type holds it:
+ * a search or preview under any other type finds nothing.
+ */
+const PRODUCT_TYPES = [
+  { pt: 'CDRNAC4', camera: 'NAC', label: 'NAC', modes: 'lr' },
+  { pt: 'CDRWAC4', camera: 'WAC', label: 'WAC color', modes: 'c' },
+  { pt: 'CDRWAM4', camera: 'WAC', label: 'WAC mono', modes: 'm' },
+  { pt: 'CDRWAU4', camera: 'WAC', label: 'WAC UV', modes: 'u' },
+  { pt: 'CDRWAV4', camera: 'WAC', label: 'WAC VIS', modes: 'v' },
+] as const;
+type ProductType = typeof PRODUCT_TYPES[number];
+
+export function lrocProductType(productId: string): ProductType | undefined {
+  const [, camera, mode] = /^(nac|wac)\.m\d+([a-z])c$/i.exec(productId.trim()) ?? [];
+  return camera && mode ? PRODUCT_TYPES.find(t => t.camera === camera.toUpperCase() && t.modes.includes(mode.toLowerCase())) : undefined;
+}
+
 async function odePhoto(productId: string, size: 'thumbnail' | 'browse', signal: AbortSignal) {
+  const type = lrocProductType(productId);
+  if (!type) return;
   const url = new URL(ODE_API);
   url.search = new URLSearchParams({
-    query: size, target: 'moon', pdsid: productId, ihid: 'LRO', iid: 'LROC', pt: 'CDRNAC4',
+    // ODE scales a whole strip to a 32 px tall thumbnail, which leaves a WAC
+    // strip 1-8 px wide. Its browse image is small and holds a usable patch.
+    query: type.camera === 'WAC' ? 'browse' : size, target: 'moon', pdsid: productId, ihid: 'LRO', iid: 'LROC', pt: type.pt,
   }).toString();
   const response = await fetch(url, { method: 'HEAD', signal });
   if (!response.ok) throw new Error(`Lunar ODE returned HTTP ${response.status}`);
   return response.headers.get('content-type')?.startsWith('image/') ? url.href : undefined;
 }
 
-const odeProvider: ObservationArchiveProvider = {
-  id: 'ode:lro-lroc-nac', name: 'LRO LROC NAC', archiveName: 'Lunar ODE', targets: ['Moon'],
-  defaults: { target: 'Moon' }, supportsRegionBounds: true, supportsContainment: true, illuminationFilters: ['incidence', 'emission', 'phase'],
-  photo: { matches: id => /^nac\.m\d+[lr]c$/i.test(id), resolve: odePhoto },
-  async search(q, signal) {
-    const params: Record<string, string> = { target: 'moon', ihid: 'LRO', iid: 'LROC', pt: 'CDRNAC4', results: 'opmf', order: 'oba' };
-    if (q.region) Object.assign(params, { loc: q.spatialMatch === 'inside' ? 'o' : 'f',
-      westernlon: String(q.region.west), easternlon: String(q.region.east), minlat: String(q.region.south), maxlat: String(q.region.north) });
-    if (q.start) params.minobtime = q.start;
-    if (q.end) params.maxobtime = q.end;
-    if (q.product) params.pdsid = q.product;
-    for (const field of Object.keys(angleSlugs) as (keyof typeof angleSlugs)[]) {
-      const angle = q.illumination?.[field];
-      if (angle?.min !== undefined) params['min' + angleSlugs[field]] = String(angle.min);
-      if (angle?.max !== undefined) params['max' + angleSlugs[field]] = String(angle.max);
-    }
-    const fetchWithSignal: FetchLike = url => fetch(url, { signal });
-    const records = await ode.search({ params, limit: ARCHIVE_PAGE_SIZE, offset: q.offset + 1 }, fetchWithSignal);
-    return { records, total: null, more: records.length === ARCHIVE_PAGE_SIZE };
-  },
-  async inspect(record, signal) {
-    return {
-      sourceUrl: https(record.sourceUrl),
-      previewUrl: https(record.browseUrl) ?? await odePhoto(record.id, 'browse', signal),
-    };
-  },
+/** One product type's place in a merged search: records fetched but not yet shown, then where to fetch from. */
+interface TypeCursor { type: ProductType; waiting: readonly ArchiveObservation[]; fetched: number; done: boolean }
+
+/** ODE orders by observation time, which it sets midway between start and stop. */
+const observationTime = (record: ArchiveObservation) => {
+  const start = Date.parse(record.startTime);
+  return record.stopTime ? (start + Date.parse(record.stopTime)) / 2 : start;
 };
 
-const NAC = {
-  L: { sensor: 'LROC NAC Left', instrumentFrame: 'LRO_LROCNACL' },
-  R: { sensor: 'LROC NAC Right', instrumentFrame: 'LRO_LROCNACR' },
-} as const;
+/**
+ * ODE answers one product type per query, so several types are merged here in
+ * its own time order. A page starts where each type's previous page left off:
+ * those cursors are kept by page offset for the latest query, and an offset
+ * that was never visited is reached by walking to it from the nearest one that was.
+ */
+function mergedSearch(fetchPage: (type: ProductType, q: ObservationArchiveQuery, offset: number, signal: AbortSignal) => Promise<ArchiveObservation[]>) {
+  let key = '';
+  let pages = new Map<number, readonly TypeCursor[]>();
+
+  async function page(cursors: readonly TypeCursor[], q: ObservationArchiveQuery, signal: AbortSignal) {
+    const next = await Promise.all(cursors.map(async (cursor) => {
+      // A full page could come from one type, so each needs a page in hand unless it has run out.
+      if (cursor.done || cursor.waiting.length >= ARCHIVE_PAGE_SIZE) return { ...cursor };
+      const more = await fetchPage(cursor.type, q, cursor.fetched, signal);
+      return { ...cursor, waiting: [...cursor.waiting, ...more], fetched: cursor.fetched + more.length, done: more.length < ARCHIVE_PAGE_SIZE };
+    }));
+    const records: ArchiveObservation[] = [];
+    while (records.length < ARCHIVE_PAGE_SIZE) {
+      const heads = next.filter(cursor => cursor.waiting.length);
+      if (!heads.length) break;
+      const first = heads.reduce((a, b) => observationTime(b.waiting[0]!) < observationTime(a.waiting[0]!) ? b : a);
+      records.push(first.waiting[0]!);
+      first.waiting = first.waiting.slice(1);
+    }
+    return { records, next, more: next.some(cursor => cursor.waiting.length > 0 || !cursor.done) };
+  }
+
+  return async (types: readonly ProductType[], q: ObservationArchiveQuery, signal: AbortSignal) => {
+    const queryKey = JSON.stringify([types.map(t => t.pt), { ...q, offset: 0 }]);
+    if (queryKey !== key) {
+      key = queryKey;
+      pages = new Map([[0, types.map(type => ({ type, waiting: [], fetched: 0, done: false }))]]);
+    }
+    const visited = pages; // a newer query replaces the map; this one keeps its own
+    let offset = Math.max(...[...visited.keys()].filter(at => at <= q.offset));
+    for (;;) {
+      const result = await page(visited.get(offset)!, q, signal);
+      signal.throwIfAborted();
+      const end = offset + result.records.length;
+      if (result.more) visited.set(end, result.next);
+      if (offset === q.offset) return { records: result.records, total: null, more: result.more, nextOffset: end };
+      if (!result.more || end > q.offset) {
+        // Past the end, or between pages: nothing, or the rest of the page that holds it.
+        const records = result.records.slice(q.offset - offset);
+        return { records, total: null, more: result.more, nextOffset: end };
+      }
+      offset = end;
+    }
+  };
+}
+
+async function odeSearch(type: ProductType, q: ObservationArchiveQuery, offset: number, signal: AbortSignal): Promise<ArchiveObservation[]> {
+  const params: Record<string, string> = { target: 'moon', ihid: 'LRO', iid: 'LROC', pt: type.pt, results: 'opmf', order: 'oba' };
+  if (q.region) Object.assign(params, { loc: q.spatialMatch === 'inside' ? 'o' : 'f',
+    westernlon: String(q.region.west), easternlon: String(q.region.east), minlat: String(q.region.south), maxlat: String(q.region.north) });
+  if (q.start) params.minobtime = q.start;
+  if (q.end) params.maxobtime = q.end;
+  if (q.product) params.pdsid = q.product;
+  for (const field of Object.keys(angleSlugs) as (keyof typeof angleSlugs)[]) {
+    const angle = q.illumination?.[field];
+    if (angle?.min !== undefined) params['min' + angleSlugs[field]] = String(angle.min);
+    if (angle?.max !== undefined) params['max' + angleSlugs[field]] = String(angle.max);
+  }
+  const fetchWithSignal: FetchLike = url => fetch(url, { signal });
+  const records = await ode.search({ params, limit: ARCHIVE_PAGE_SIZE, offset: offset + 1 }, fetchWithSignal);
+  return records.map(record => ({ ...record, detector: type.label }));
+}
+
+function odeProvider(): ObservationArchiveProvider {
+  const searchMerged = mergedSearch(odeSearch);
+  return {
+    // The ID predates WAC support; catalogs and saved scenes refer to it.
+    id: 'ode:lro-lroc-nac', name: 'LROC', archiveName: 'Lunar ODE', targets: ['Moon'], detectors: ['NAC', 'WAC'],
+    defaults: { target: 'Moon' }, supportsRegionBounds: true, supportsContainment: true, illuminationFilters: ['incidence', 'emission', 'phase'],
+    photo: { matches: id => !!lrocProductType(id), resolve: odePhoto },
+    async search(q, signal) {
+      const family = /^(nac|wac)\./i.exec(q.product?.trim() ?? '')?.[1]?.toUpperCase();
+      const exact = q.product ? lrocProductType(q.product) : undefined;
+      const selected = PRODUCT_TYPES.filter(t => !q.detector || t.camera === q.detector);
+      const types = selected.filter(t => exact ? t === exact : !family || t.camera === family);
+      if (!types.length) {
+        return { records: [], total: null, more: false,
+          status: family ? `${q.product} is a ${family} product. Select ${family} or All LROC to find it.` : undefined };
+      }
+      if (types.length > 1) return searchMerged(types, q, signal);
+      const records = await odeSearch(types[0]!, q, q.offset, signal);
+      return { records, total: null, more: records.length === ARCHIVE_PAGE_SIZE };
+    },
+    async inspect(record, signal) {
+      return {
+        sourceUrl: https(record.sourceUrl),
+        previewUrl: https(record.browseUrl) ?? await odePhoto(record.id, 'browse', signal),
+      };
+    },
+  };
+}
+
+/** The live camera that stands for a product, and what its details must say about it. */
+interface LiveCamera { sensor: string; instrumentFrame: string; span: 'exposure' | 'sequence'; notProjected: string }
+const nac = (sensor: string, instrumentFrame: string): LiveCamera =>
+  ({ sensor, instrumentFrame, span: 'exposure', notProjected: 'NAC strip projection is not implemented.' });
+const NAC_LEFT = nac('LROC NAC Left', 'LRO_LROCNACL');
+const NAC_RIGHT = nac('LROC NAC Right', 'LRO_LROCNACR');
+// The scene's one WAC sensor is the visible camera. The ultraviolet camera is
+// mounted about 0.1 degrees from it (LRO FK), so it stands in for that too.
+const wac = (note = ''): LiveCamera => ({ sensor: 'LROC WAC', instrumentFrame: 'LRO_LROCWAC_VIS', span: 'sequence',
+  notProjected: 'WAC framelet projection is not implemented. The product is a strip built from a sequence of framelets; ' +
+    `the live view shows the visible camera’s full field of view at one instant, not that strip.${note}` });
+const WAC_VISIBLE = wac();
+const WAC_ULTRAVIOLET = wac(' This product is from the ultraviolet camera, which the scene does not model separately.');
+
+function liveCamera(productId: string): LiveCamera | undefined {
+  const type = lrocProductType(productId);
+  if (!type) return;
+  if (type.camera === 'WAC') return type.pt === 'CDRWAU4' ? WAC_ULTRAVIOLET : WAC_VISIBLE;
+  return /lc$/i.test(productId.trim()) ? NAC_LEFT : NAC_RIGHT;
+}
 const FRAME = 'MOON_ME_DE421';
 const LRO_ID = -85;
-const NOT_PROJECTED = 'NAC strip projection is not implemented.';
 /** Epochs across the exposure at which spacecraft and camera pose are sampled (not a continuity check). */
 const INTERVAL_SAMPLES = 5;
 
@@ -82,13 +199,12 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
   const universe = renderer.getContext().universe;
 
   /**
-   * The exposure interval and a request for the NAC that took it; undefined
+   * The exposure interval and a request for the camera that took it; undefined
    * outside this scene. An exposure whose stop time the archive leaves out is
    * known only at its start (`durationKnown` false): never a verified full exposure.
    */
   function locate(record: ArchiveObservation) {
-    const side = /([LR])[CE]$/i.exec(record.id)?.[1]?.toUpperCase() as keyof typeof NAC | undefined;
-    const camera = side && NAC[side];
+    const camera = liveCamera(record.id);
     if (!camera || !frameMatches || !universe.getBody('LRO') || !renderer.getSensorNames().includes(camera.sensor)) return;
     const toEt = (time: string) => archiveTimeToEt(time, record.timeSystem, token => archiveEpoch(renderer, token, record.timeSystem));
     const start = toEt(record.startTime);
@@ -100,9 +216,15 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
       target: moon.body.name, frame: FRAME, et, attitudeStructureId: -85000, sensor: camera.sensor,
       surfaceMethod: resolveSurfaceMethod({}, moon.body.geometryData),
     });
-    const epochs = durationKnown ? Array.from({ length: INTERVAL_SAMPLES }, (_, i) => start + (stop - start) * i / (INTERVAL_SAMPLES - 1)) : [start];
+    const mid = (start + stop) / 2;
+    const epochs = durationKnown ? Array.from({ length: INTERVAL_SAMPLES }, (_, i) =>
+      i * 2 === INTERVAL_SAMPLES - 1 ? mid : start + (stop - start) * i / (INTERVAL_SAMPLES - 1)) : [start];
     const frames = [camera.instrumentFrame, FRAME];
-    return { camera, start, stop, durationKnown, epochs, frames, request, mid: request((start + stop) / 2) };
+    // Mid-exposure stands for the product. A WAC sequence runs for up to 15
+    // minutes, so when its middle is not covered another sampled epoch may be.
+    const replayEpochs = camera.span === 'sequence' && durationKnown
+      ? [...epochs].sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid)) : [mid];
+    return { camera, start, stop, mid, durationKnown, epochs, frames, request, replayEpochs };
   }
 
   function inScene(et: number, frames?: readonly string[]) {
@@ -120,12 +242,13 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
 
   const availability = (record: ArchiveObservation): ObservationArchiveAvailability => {
     const found = locate(record);
-    // Live replay needs the mid-exposure pose only; coverage across the exposure is reported, not required.
-    const replayable = !!found && inScene(found.mid.et, found.frames);
+    // Live replay needs one representative pose only; coverage across the exposure is reported, not required.
+    const replayEt = found?.replayEpochs.find(et => inScene(et, found.frames));
+    const replayable = !!found && replayEt !== undefined;
     return {
       surface: frameMatches && record.footprint?.length ? 'footprint' : 'none',
-      replay: !replayable ? 'none' : acquisitionGeometry(renderer) ? 'unverified' : resident(found.mid) ? 'resident' : 'none',
-      projectionReason: NOT_PROJECTED,
+      replay: !replayable ? 'none' : acquisitionGeometry(renderer) ? 'unverified' : resident(found.request(replayEt)) ? 'resident' : 'none',
+      projectionReason: liveCamera(record.id)?.notProjected,
       replayReason: replayable ? undefined : 'The scene has no LRO position and camera attitude at this exposure.',
       ...(!frameMatches ? { message: 'LROC footprints require the Moon mean-Earth frame.' } : {}),
     };
@@ -144,12 +267,27 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
     return { pose: result.pose.pose as Pose, attitude: result.attitude?.name };
   }
 
+  /** The first of the replay epochs whose published pose resolves; otherwise the preferred epoch's failure. */
+  async function replayPose(found: Found, signal: AbortSignal) {
+    let failure: unknown;
+    for (const et of found.replayEpochs) {
+      if (!inScene(et, found.frames)) continue;
+      try {
+        return { et, ...await publishedPose(found, et, signal) };
+      } catch (error) {
+        signal.throwIfAborted();
+        failure ??= error;
+      }
+    }
+    throw failure;
+  }
+
   /**
    * What an inspection establishes, kept apart because they answer different
    * questions (#486 review):
    *
-   * 1. the mid-exposure pose from the published geometry, which is all live
-   *    replay needs -- its failure alone makes replay unavailable, and its
+   * 1. the mid-exposure pose from the published geometry (for a WAC sequence,
+   *    the covered sampled epoch nearest its middle), which is all live replay needs -- its failure alone makes replay unavailable, and its
    *    success alone makes replay available, without waiting for the rest;
    * 2. poses at sampled epochs across a known exposure (samples, not a
    *    continuity guarantee: a short gap can fall between them);
@@ -161,7 +299,7 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
    * (2)-(4) run afterwards, in {@link exposureDetails}, on the details' own
    * request: provenance, never a gate on replay.
    */
-  async function exposureDetails(found: Found, mid: { pose: Pose }, signal: AbortSignal): Promise<string[]> {
+  async function exposureDetails(found: Found, replayed: { et: number; pose: Pose }, signal: AbortSignal): Promise<string[]> {
     const lines: string[] = [];
     const sampled: { et: number; pose: Pose }[] = [];
     if (found.durationKnown) {
@@ -185,8 +323,8 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
           : undefined;
         const holes = [describe('position', gaps.position), describe(`${found.camera.instrumentFrame} pointing`, gaps.pointing)].filter(Boolean);
         const basis = gaps.exact ? 'Indexed coverage' : 'Indexed file-level coverage';
-        lines.push(holes.length ? `${basis} over the exposure: ${holes.join('; ')}.`
-          : `${basis}: position and ${found.camera.instrumentFrame} pointing are continuous over the exposure.`);
+        lines.push(holes.length ? `${basis} over the ${found.camera.span}: ${holes.join('; ')}.`
+          : `${basis}: position and ${found.camera.instrumentFrame} pointing are continuous over the ${found.camera.span}.`);
       }
     } else {
       lines.push('The archive records no exposure end time, so geometry is checked at the start time only, not across the exposure.');
@@ -201,7 +339,7 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
         ? 'Pointing is the published display attitude; this deployment has no archive mirror for a native-precision comparison.'
         : `Native archive comparison unavailable: ${message(error)}`);
     }
-    const compared = sampled.length ? sampled : [{ et: found.mid.et, pose: mid.pose }];
+    const compared = sampled.length ? sampled : [replayed];
     if (native) {
       try {
         let angle = 0;
@@ -223,25 +361,30 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
     return lines;
   }
 
+  const archive = odeProvider();
   const verified = new WeakMap<ObservationArchiveDetails, { request: AcquisitionGeometryRequest; notes: string }>();
 
   return {
-    ...odeProvider, availability, supportsReplay: true,
+    ...archive, availability, supportsReplay: true,
     async inspect(record, signal) {
-      const details = await odeProvider.inspect(record, signal);
+      const details = await archive.inspect(record, signal);
       const result: ObservationArchiveDetails = { ...details, availability: availability(record),
         geometrySourceRevision: acquisitionGeometry(renderer)?.sourceRevision };
       const found = locate(record);
       if (!found || result.availability!.replay === 'none') return result;
+      const { span, notProjected } = found.camera;
       try {
-        const mid = await publishedPose(found, found.mid.et, signal);
-        const head = `${NOT_PROJECTED} Replay pose at mid-exposure${mid.attitude ? ` from ${mid.attitude}` : ''}.`;
-        verified.set(result, { request: found.mid, notes: head });
-        result.availability = { ...result.availability!, projectionReason: `${head} Checking the rest of the exposure…`,
-          replay: resident(found.mid) ? 'resident' : acquisitionGeometry(renderer) ? 'on-demand' : 'none' };
+        const replayed = await replayPose(found, signal);
+        const request = found.request(replayed.et);
+        const at = replayed.et === found.mid ? `at mid-${span}`
+          : `at the covered sample nearest mid-${span} (+${seconds(replayed.et - found.start)})`;
+        const head = `${notProjected} Replay pose ${at}${replayed.attitude ? ` from ${replayed.attitude}` : ''}.`;
+        verified.set(result, { request, notes: head });
+        result.availability = { ...result.availability!, projectionReason: `${head} Checking the rest of the ${span}…`,
+          replay: resident(request) ? 'resident' : acquisitionGeometry(renderer) ? 'on-demand' : 'none' };
         let running: Promise<string> | undefined;
         result.refine = (refineSignal) => {
-          running ??= exposureDetails(found, mid, refineSignal).then((lines) => {
+          running ??= exposureDetails(found, replayed, refineSignal).then((lines) => {
             const notes = [head, ...lines].join(' ');
             result.availability = { ...result.availability!, projectionReason: notes };
             const match = verified.get(result);
@@ -256,7 +399,7 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
       } catch (error) {
         signal.throwIfAborted();
         const reason = error instanceof Error ? error.message : String(error);
-        result.availability = { ...result.availability!, replay: 'none', replayReason: reason, projectionReason: `${NOT_PROJECTED} ${reason}`, retryInspection: /Retry/.test(reason) };
+        result.availability = { ...result.availability!, replay: 'none', replayReason: reason, projectionReason: `${notProjected} ${reason}`, retryInspection: /Retry/.test(reason) };
       }
       return result;
     },
