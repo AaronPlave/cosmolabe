@@ -34,6 +34,8 @@
  */
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { fetchWithRetry } from '@cosmolabe/three';
+import { setKernelArchive } from '@cosmolabe/core';
+import { residencyArchive } from './kernel-archive';
 import {
   DEFAULT_RESIDENCY_POLICY,
   KernelResidency,
@@ -284,6 +286,9 @@ export class KernelStreaming {
       concurrency: 4,
       onStaged: () => this.scheduleCommit(),
     });
+    // Faults read the whole source, not only the pool: data on its way or that
+    // failed to load is not reported as a gap (#43).
+    setKernelArchive(spice, residencyArchive(manifest, (name) => this.residency.state(name)));
   }
 
   private spkSpan(et: number): readonly [number, number] {
@@ -845,5 +850,6 @@ export class KernelStreaming {
     this.badge?.remove();
     this.badge = null;
     this.residency.dispose();
+    setKernelArchive(this.spice, null);
   }
 }

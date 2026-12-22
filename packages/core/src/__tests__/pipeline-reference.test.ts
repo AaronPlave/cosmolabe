@@ -44,7 +44,12 @@ describe('scene pipeline against independent pinned reference', () => {
         expect(quatAngleArcsec(orientation,sample.orientation),label).toBeLessThan(1e-3);
       }
       const point = subPointOf(n => scene.universe.getBody(n),name,et);
-      expect(point === null,label).toBe(sample.subpoint === null);
+      // The legacy scene returned a sub-point of NaNs (pinned here as all-null
+      // components) for a body with no position; since #43 that is null, with
+      // the reason in subPointAt. Both mean "no sub-point at this epoch".
+      const noReferencePoint = sample.subpoint === null
+        || Object.values(sample.subpoint).every(v => v === null);
+      expect(point === null,label).toBe(noReferencePoint);
       if (point && sample.subpoint) {
         for (const key of ['altKm', 'lat', 'lon'] as const) {
           const expected = sample.subpoint[key];
