@@ -160,7 +160,7 @@ try {
   await step('shows real pointing, a gap and the illustrative attitude as what they are', async () => {
     const windows = manifest.kernels.find(k => k.name === 'clipper-attitude-flown.bc').ck.find(c => c.id === -159000).windows;
     const gap = windows.slice(1).map(([a], i) => [windows[i][1], a]).sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0];
-    const read = () => page.evaluate(() => { const r = window.renderer; return r.universe.stateAvailability('Europa Clipper', r.timeController.et).rotation?.available; });
+    const read = () => page.evaluate(() => { const r = window.renderer; return r.universe.stateAvailability('Europa Clipper', r.timeController.et).attitude?.available; });
     await seek((windows.at(-1)[0] + windows.at(-1)[1]) / 2);
     assert.equal(await read(), true);
     await seek((gap[0] + gap[1]) / 2);
