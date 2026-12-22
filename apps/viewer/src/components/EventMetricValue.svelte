@@ -2,9 +2,10 @@
   /**
    * A metric's value as the event panels show it. A metric measured at an
    * instant of its own (the extreme angle inside a window) is also a seek
-   * target: the value itself is the control, so nothing is added to the panel,
-   * and it works from the keyboard like the panel's other time links. It sits
-   * inside clickable rows, so it stops its own click from selecting the row.
+   * target: the value itself is the control, a native button, so nothing is
+   * added to the panel and click, Enter and Space all seek. It must never sit
+   * inside another control: a result card places it beside its selection
+   * button, not in it.
    */
   import type { EventMetric, GeometryEvent } from '@cosmolabe/core';
   import { seekToMetric } from '../lib/event-finder.svelte';
@@ -18,28 +19,38 @@
 
   let { event, metric, class: className = 'ui-readout' }: Props = $props();
   const title = $derived(metricSeekTitle(metric));
-
-  function seek(e: Event) {
-    e.stopPropagation();
-    seekToMetric(event, metric);
-  }
 </script>
 
 {#if title}
-  <span
-    class="ctrl-link {className}"
-    role="button"
-    tabindex="0"
+  <button
+    type="button"
+    class="metric-seek {className}"
     {title}
     aria-label="{title}: {formatMetric(metric)}"
-    onclick={seek}
-    onkeydown={(key) => {
-      if (key.key === 'Enter' || key.key === ' ') {
-        key.preventDefault();
-        seek(key);
-      }
-    }}
-  >{formatMetric(metric)}</span>
+    onclick={() => seekToMetric(event, metric)}
+  >{formatMetric(metric)}</button>
 {:else}
   <span class={className}>{formatMetric(metric)}</span>
 {/if}
+
+<style>
+  /* Zero specificity: the panel's own readout styles decide how it looks;
+     this only takes away the browser's button chrome. */
+  :where(.metric-seek) {
+    appearance: none;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: inherit;
+    cursor: pointer;
+    text-decoration: underline dotted transparent;
+    text-underline-offset: 2px;
+  }
+  :where(.metric-seek):hover {
+    color: var(--color-text-primary);
+    text-decoration-color: currentColor;
+  }
+</style>
