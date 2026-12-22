@@ -91,3 +91,95 @@ export function guardStreamedAttitude(
   const subslr = spice.subslr.bind(spice);
   spice.subslr = (...args) => { check(args[2], args[3]); return subslr(...args); };
 }
+
+/** The clock surface a viewpoint gate drives (a TimeController). */
+export interface ViewpointClock {
+  readonly et: number;
+  readonly playing: boolean;
+  setTime(et: number): void;
+  play(): void;
+  pause(): void;
+  onRequest(listener: (et: number) => void): unknown;
+  onTimeChange(listener: (et: number) => void): unknown;
+}
+
+/**
+ * Apply named viewpoints in a streamed scene only once the geometry they
+ * resolve through is ready (#486 review).
+ *
+ * - A timeless viewpoint (no epoch of its own) needing attitude waits at
+ *   whatever epoch the clock shows: playback keeps running, and the view is
+ *   applied at the first displayed epoch whose positions and frames are ready.
+ *   Clock requests do not cancel it, because playback makes one every frame.
+ * - A viewpoint with its own epoch seeks there. Playback is paused while it
+ *   waits (an ordinary tick would otherwise move the clock off the epoch) and
+ *   resumed once it is applied, fails, or is superseded. Any other clock
+ *   request -- the user seeking or pressing play -- supersedes it.
+ * - Another viewpoint supersedes either kind.
+ */
+export function gateStreamedViewpoints<O extends object>(opts: {
+  clock: ViewpointClock;
+  attitude: Attitude;
+  lookup(name: string): { epoch?: number; definition?: ViewpointDefinition } | undefined;
+  /** viewpointReadiness against the stream: positions, then the given frames' attitude. */
+  readiness(epoch: number, frames: readonly string[] | null): Readiness;
+  positionsReady(epoch: number): boolean;
+  onBufferChange(listener: () => void): unknown;
+  apply(name: string, applyOpts: O): boolean;
+  /** False once the stream has been replaced. */
+  active(): boolean;
+}): (name: string, applyOpts?: O) => boolean {
+  type Pending = { name: string; epoch: number | null; frames: readonly string[] | null; applyOpts: O; resume: boolean };
+  const { clock } = opts;
+  let pending: Pending | null = null;
+  const settle = (p: Pending) => {
+    if (pending === p) pending = null;
+    if (p.resume && !clock.playing && pending === null) clock.play();
+  };
+  clock.onRequest((et) => {
+    if (pending && pending.epoch !== null && et !== pending.epoch) settle(pending);
+  });
+  const tryApply = () => {
+    const p = pending;
+    if (!p || !opts.active()) return;
+    if (p.epoch !== null && clock.et !== p.epoch) return;
+    const readiness = opts.readiness(p.epoch ?? clock.et, p.frames);
+    if (readiness === 'pending') return;
+    pending = null;
+    if (readiness === 'ready') opts.apply(p.name, p.applyOpts);
+    settle(p);
+  };
+  clock.onTimeChange(tryApply);
+  opts.onBufferChange(tryApply);
+  return (name, applyOpts = {} as O) => {
+    const view = opts.lookup(name);
+    // A viewpoint that replaces a waiting one inherits its paused playback.
+    const resume = !!pending?.resume;
+    pending = null;
+    const frames = viewpointAttitudeFrames(opts.attitude, view?.definition);
+    const epoch = view?.epoch;
+    if (epoch === undefined) {
+      if (!frames) return opts.apply(name, applyOpts);
+      const readiness = opts.readiness(clock.et, frames);
+      if (readiness !== 'pending') {
+        if (resume && !clock.playing) clock.play();
+        return readiness === 'ready' ? opts.apply(name, applyOpts) : false;
+      }
+      pending = { name, epoch: null, frames, applyOpts, resume };
+      return true;
+    }
+    if (!frames && opts.positionsReady(epoch)) return opts.apply(name, applyOpts);
+    const readiness = opts.readiness(epoch, frames);
+    if (readiness === 'ready') return opts.apply(name, applyOpts);
+    if (readiness === 'failed') {
+      clock.setTime(epoch);
+      return false;
+    }
+    const p: Pending = { name, epoch, frames, applyOpts, resume: resume || clock.playing };
+    clock.pause();
+    pending = p;
+    clock.setTime(epoch);
+    tryApply(); // already at the epoch, waiting only for attitude
+    return true;
+  };
+}

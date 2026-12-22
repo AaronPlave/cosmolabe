@@ -1,7 +1,9 @@
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { ViewpointDefinition } from '@cosmolabe/core';
+import { TimeController } from '@cosmolabe/three';
 import type { HeritageSpice } from '@cosmolabe/frames';
 import { readStreamingConfig } from './kernel-streaming';
-import { guardStreamedAttitude, viewpointNeedsAttitude } from './streamed-attitude';
+import { gateStreamedViewpoints, guardStreamedAttitude, viewpointNeedsAttitude } from './streamed-attitude';
 
 it('gates configured frame consumers while a higher-priority kernel is pending', () => {
   const config = readStreamingConfig({ kernelStreaming: { manifest: 'coverage.json',
@@ -25,4 +27,88 @@ it('gates configured frame consumers while a higher-priority kernel is pending',
   expect(viewpointNeedsAttitude(config.attitude, { name: 'Body-fixed', center: 'LRO', distance: 1 })).toBe(true);
   expect(viewpointNeedsAttitude(config.attitude, { name: 'Boresight', center: 'LRO',
     from: { kind: 'axis', axis: '+Z', frame: 'camera_tracker' } })).toBe(true);
+});
+
+describe('streamed viewpoint gate', () => {
+  const attitude = { frames: ['LRO_SC_BUS'], framePrefixes: ['LRO_'], bodies: ['LRO'] };
+  const boresight = { name: 'Boresight', center: 'LRO', distance: 0.012,
+    from: { kind: 'axis', axis: '-Z', frame: 'LRO_LROCNACL' } } as const;
+
+  function setup(views: Record<string, { epoch?: number; definition?: ViewpointDefinition }>) {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const clock = new TimeController(100);
+    let cameraReady = false;
+    const buffer: (() => void)[] = [];
+    const apply = vi.fn((name: string, opts: { animate?: boolean }) => { void opts; return true; });
+    const go = gateStreamedViewpoints({
+      clock, attitude, lookup: (name) => views[name], apply, active: () => true,
+      readiness: (_epoch, frames) => !frames || cameraReady ? 'ready' : 'pending',
+      positionsReady: () => true,
+      onBufferChange: (listener) => buffer.push(listener),
+    });
+    const cameraArrives = () => { cameraReady = true; buffer.forEach(fn => fn()); };
+    /** What playback does every frame. */
+    const tick = (dt = 1) => clock.setTime(clock.et + dt);
+    return { clock, go, apply, cameraArrives, tick };
+  }
+
+  it('keeps a timeless boresight view waiting through playback ticks, then applies it', () => {
+    try {
+      const { clock, go, apply, cameraArrives, tick } = setup({ Boresight: { definition: boresight } });
+      clock.play();
+      expect(go('Boresight', { animate: true })).toBe(true);
+      expect(apply).not.toHaveBeenCalled();
+      for (let i = 0; i < 5; i++) tick(); // the old gate abandoned the view here
+      expect(clock.playing).toBe(true); // playback is left alone
+      expect(apply).not.toHaveBeenCalled();
+      cameraArrives();
+      expect(apply).toHaveBeenCalledExactlyOnceWith('Boresight', { animate: true });
+      tick();
+      expect(apply).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('pauses playback while a dated view waits at its epoch, and resumes it once applied', () => {
+    try {
+      const { clock, go, apply, cameraArrives } = setup({ Dated: { epoch: 500, definition: boresight } });
+      clock.play();
+      expect(go('Dated')).toBe(true);
+      expect(clock.et).toBe(500);
+      expect(clock.playing).toBe(false);
+      cameraArrives();
+      expect(apply).toHaveBeenCalledExactlyOnceWith('Dated', {});
+      expect(clock.playing).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('lets a deliberate seek supersede a dated view, restoring playback', () => {
+    try {
+      const { clock, go, apply, cameraArrives } = setup({ Dated: { epoch: 500, definition: boresight } });
+      clock.play();
+      go('Dated');
+      clock.setTime(900);
+      cameraArrives();
+      expect(apply).not.toHaveBeenCalled();
+      expect(clock.playing).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('lets another viewpoint supersede a waiting one', () => {
+    try {
+      const { go, apply, cameraArrives } = setup({ Boresight: { definition: boresight }, Overview: { definition: { name: 'Overview', center: 'Moon', distance: 6000 } } });
+      go('Boresight');
+      expect(go('Overview')).toBe(true);
+      cameraArrives();
+      expect(apply.mock.calls.map(([name]) => name)).toEqual(['Overview']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -74,7 +74,7 @@ import { categorizeFiles, resolveCatalogOrder, rememberLocalFilePath } from './l
 import { workspace } from './workspace.svelte';
 import type { MissionPluginRegistration } from '@cosmolabe/three';
 import { installScenePlugins } from './mission-plugins';
-import { guardStreamedAttitude, viewpointAttitudeFrames, viewpointReadiness } from './streamed-attitude';
+import { gateStreamedViewpoints, guardStreamedAttitude, viewpointReadiness } from './streamed-attitude';
 import { KernelStreaming, TRAIL_CACHE_MARGIN, fetchManifest, readStreamingConfig } from './kernel-streaming';
 import { StreamedAnalysisPlan, type StreamedScope } from './streamed-analysis';
 import { StreamedProfileSampler } from './streamed-profiles';
@@ -571,53 +571,21 @@ function attachStreaming(): void {
     framesChanged: () => u.frames.invalidate(),
     formatEt: (et) => etToIso(et + 0.5).replace('T', ' ').replace(/\.\d+Z$/, ' UTC'),
   });
-  // A viewpoint is resolved at its own epoch, and one that leans on attitude
-  // there (an instrument-boresight view) cannot resolve until that epoch's
-  // kernels are in. Request the epoch (the clock holds until it is ready) and
-  // apply when the clock actually arrives there -- unless any other
-  // navigation has been requested meanwhile, which supersedes it.
+  // A viewpoint that leans on attitude (an instrument-boresight view) cannot
+  // resolve until its frames' kernels are in: the gate waits for them,
+  // without letting ordinary playback abandon the view (streamed-attitude.ts).
   const tc = r.timeController;
   const apply = r.applyNamedViewpoint.bind(r);
-  let pending: { name: string; epoch: number; frames: readonly string[] | null; opts: Parameters<typeof apply>[1] } | null = null;
-  tc.onRequest((et) => {
-    if (pending && et !== pending.epoch) pending = null;
+  r.applyNamedViewpoint = gateStreamedViewpoints({
+    clock: tc,
+    attitude: stream.config.attitude,
+    lookup: (name) => r.cameraController.getViewpoint(name),
+    readiness: (epoch, frames) => viewpointReadiness(stream, epoch, frames),
+    positionsReady: (epoch) => stream.isReady(epoch),
+    onBufferChange: (listener) => stream.onBufferChange(listener),
+    apply,
+    active: () => streaming === stream,
   });
-  // The clock arrives once positions are in; attitude can still be on its
-  // way (positions first), so the viewpoint waits for the attitude of the
-  // frames it actually resolves through (an instrument boresight's own chain,
-  // not just the bus), or for a failure that settles it. Asking for those
-  // frames plans their CKs.
-  const tryApply = () => {
-    if (!pending || tc.et !== pending.epoch || streaming !== stream) return;
-    const readiness = viewpointReadiness(stream, pending.epoch, pending.frames);
-    if (readiness === 'pending') return;
-    if (readiness === 'failed') {
-      pending = null;
-      return;
-    }
-    const { name, opts } = pending;
-    pending = null;
-    apply(name, opts);
-  };
-  tc.onTimeChange(tryApply);
-  stream.onBufferChange(tryApply);
-  r.applyNamedViewpoint = (name, opts = {}) => {
-    const view = r.cameraController.getViewpoint(name);
-    pending = null;
-    const frames = viewpointAttitudeFrames(stream.config.attitude, view?.definition);
-    const epoch = view?.epoch ?? (frames ? tc.et : undefined);
-    if (epoch === undefined || !frames && stream.isReady(epoch)) return apply(name, opts);
-    const readiness = viewpointReadiness(stream, epoch, frames);
-    if (readiness === 'ready') return apply(name, opts);
-    if (readiness === 'failed') {
-      tc.setTime(epoch);
-      return false;
-    }
-    pending = { name, epoch, frames, opts };
-    tc.setTime(epoch);
-    tryApply(); // already at the epoch, waiting only for attitude
-    return true;
-  };
   // The timeline's buffer strip reads the pool; it re-reads when told.
   setKernelBuffer({
     buffer: (a, b) => stream.buffer(a, b),

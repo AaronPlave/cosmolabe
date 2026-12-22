@@ -195,17 +195,56 @@ try {
     const stream = window.kernelStreaming;
     const ids = stream.structuresFor(['LRO_LROCNACL']);
     return stream.manifest.kernels.filter(k => k.kind === 'CK' && k.residency === 'temporal'
-      && k.coverage?.some(([lo, hi]) => lo <= et && et <= hi) && (!ids || k.ck?.some(c => ids.has(c.id)))).map(k => k.name);
+      && k.coverage?.some(([lo, hi]) => lo <= et && et <= hi) && (!ids || k.ck?.some(c => ids.has(c.id))))
+      .map(k => ({ name: k.name, url: k.url }));
   }, nac);
   assert.ok(nacCks.length, 'The NAC frame chain needs CKs at the demonstration epoch');
-  const cameraBefore = await page.evaluate(() => window.renderer.camera.position.toArray());
+  // Hold the camera's CKs while playback runs, so the view must wait through
+  // ordinary clock ticks rather than being abandoned by them.
+  const heldCamera = new Promise(resolve => { release = resolve; });
+  const cameraPatterns = nacCks.map(k => '**/' + basename(k));
+  for (const pattern of cameraPatterns) {
+    await page.route(pattern, async route => {
+      await heldCamera;
+      await route.continue().catch(() => {});
+    });
+  }
+  // The camera's offset from LRO and its up vector, against the NAC frame's
+  // -Z and -Y axes in the scene's ecliptic frame at the displayed epoch (degrees).
+  const boresightError = () => page.evaluate(() => {
+    const r = window.renderer;
+    r.renderFrame();
+    const spice = r.universe.spiceInstance;
+    const m = spice.pxform('LRO_LROCNACL', 'ECLIPJ2000', r.timeController.et);
+    const offset = r.camera.position.clone().sub(r.getBodyMesh('LRO').position).normalize();
+    const up = r.camera.up.clone().set(0, 1, 0).applyQuaternion(r.camera.quaternion);
+    const angle = (v, w) => Math.acos(Math.max(-1, Math.min(1, v.x * w[0] + v.y * w[1] + v.z * w[2]))) * 180 / Math.PI;
+    return { offset: angle(offset, [-m[2], -m[5], -m[8]]), up: angle(up, [-m[1], -m[4], -m[7]]) };
+  }).catch(() => ({ offset: Infinity, up: Infinity }));
+  // Real time, so the attitude moves little between the view applying and the check.
+  await page.evaluate(() => window.renderer.timeController.setRate(1));
+  await page.evaluate(() => window.cosmo.setPlaying(true));
+  const cameraRequested = Promise.all(cameraPatterns.map(pattern => page.waitForRequest(pattern, timeout)));
   await page.evaluate(() => window.cosmo.viewpoint('LROC NAC: along the boresight'));
-  await page.waitForFunction(names => names.every(name => window.kernelStreaming.residency.state(name) === 'resident'), nacCks, timeout);
-  await page.waitForFunction(before => {
-    window.renderer.renderFrame();
-    const now = window.renderer.camera.position.toArray();
-    return Math.hypot(...now.map((v, i) => v - before[i])) > 0;
-  }, cameraBefore, timeout);
+  await cameraRequested;
+  const heldFrom = await page.evaluate(() => window.renderer.timeController.et);
+  await page.waitForFunction(from => window.renderer.timeController.et > from + 1, heldFrom, timeout);
+  assert.ok((await boresightError()).offset > 1, 'The boresight view must not apply before its camera CK is resident');
+  release();
+  await page.waitForFunction(names => names.every(name => window.kernelStreaming.residency.state(name) === 'resident'),
+    nacCks.map(k => k.name), timeout);
+  for (const pattern of cameraPatterns) await page.unroute(pattern);
+  // Applied during playback: the camera sits on the NAC's -Z axis with its -Y up.
+  let boresight;
+  const deadline = Date.now() + timeout.timeout;
+  while (Date.now() < deadline) {
+    boresight = await boresightError();
+    if (boresight.offset < 0.5 && boresight.up < 0.5) break;
+    await page.waitForTimeout(250);
+  }
+  assert.ok(boresight.offset < 0.5 && boresight.up < 0.5, `Boresight view pose after playback: ${JSON.stringify(boresight)}`);
+  assert.equal(await page.evaluate(() => window.cosmo.isPlaying?.() ?? window.renderer.timeController.playing), true, 'Playback kept running');
+  await page.evaluate(() => window.cosmo.setPlaying(false));
   await page.screenshot({ path: join(output, 'nac-boresight-cold.png') });
 
   stage = 'eager geometry and Diviner';
