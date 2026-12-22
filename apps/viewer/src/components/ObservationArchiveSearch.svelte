@@ -60,6 +60,14 @@
   let previous = $state<number[]>([]);
   let selected = $state.raw<ArchiveObservation | null>(null);
   let details = $state.raw<ArchiveDetails | null>(null);
+  // Provenance from a provider's optional checks, which run beside (never ahead of) the details' actions.
+  let refinedNote = $state<string | null>(null);
+  let refining: AbortController | null = null;
+  function stopRefining() {
+    refining?.abort();
+    refining = null;
+    refinedNote = null;
+  }
   let status = $state('');
   let error = $state('');
   let notice = $state('');
@@ -109,8 +117,8 @@
   }
 
   const boundRenderer = untrack(getRenderer);
-  onDestroy(() => { cancel(); observationRegion.overlay = null; if (getRenderer() === boundRenderer) preview(null); });
-  $effect(() => { if (!active) { cancel(); preview(null); } });
+  onDestroy(() => { cancel(); stopRefining(); observationRegion.overlay = null; if (getRenderer() === boundRenderer) preview(null); });
+  $effect(() => { if (!active) { cancel(); stopRefining(); preview(null); } });
 
   /** The search region on its target while Discover is open: the one being edited, else the one searched. */
   const regionOverlay = $derived.by((): RegionOverlay | null => {
@@ -167,6 +175,7 @@
 
   function reset() {
     cancel();
+    stopRefining();
     preview(null);
     editingSearch = true;
     page = null; query = null; selected = null; details = null; error = ''; notice = '';
@@ -187,6 +196,7 @@
       validateArchiveQuery(p, q);
       preview(null);
       page = null; selected = null; details = null;
+      stopRefining();
       query = q;
       const result = await p.search(q, signal);
       signal.throwIfAborted();
@@ -307,6 +317,7 @@
   function inspect(record: ArchiveObservation) {
     selected = record;
     details = null;
+    stopRefining();
     preview(record);
     const p = provider;
     if (!p) return;
@@ -315,6 +326,13 @@
       signal.throwIfAborted();
       details = result;
       preview(record, result);
+      if (result.refine) {
+        const request = new AbortController();
+        refining = request;
+        result.refine(request.signal).then(note => {
+          if (refining === request && details === result) refinedNote = note;
+        }, () => {});
+      }
     });
   }
 
@@ -642,8 +660,8 @@
         <Button size="sm" variant="outline" onclick={() => inspect(record)}>Retry product check</Button>
       {/if}
     </div>
-    {#if selectedAvailability?.projectionReason && surface !== 'image'}
-      <p class="ui-helper text-text-secondary">{selectedAvailability.projectionReason}</p>
+    {#if (refinedNote ?? selectedAvailability?.projectionReason) && surface !== 'image'}
+      <p class="ui-helper text-text-secondary">{refinedNote ?? selectedAvailability?.projectionReason}</p>
     {/if}
     {#if surface === 'image' && info?.registration?.length}
       <ul class="ui-helper text-text-secondary" aria-label="Registration basis" data-archive-registration>

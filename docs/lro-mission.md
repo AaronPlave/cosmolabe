@@ -33,11 +33,13 @@ into smaller gzip objects. Segments retain their source order and coverage.
 Open **Observations → Discover**, enter `nac.m110636472lc`, and select the
 result. **Product details** shows the start and end of the exposure.
 **Replay** needs only the mid-exposure pose from the scene's published
-kernels. It seeks to the acquisition and opens the live instrument view. NAC
+kernels, and is available as soon as that pose resolves. It seeks to the
+acquisition and opens the live instrument view. NAC
 strip projection is tracked in
 [#469](https://github.com/AaronPlave/cosmolabe/issues/469).
 
-Inspection reports what it established separately, in the acquisition details:
+The remaining checks then run beside replay and fill in the acquisition
+details when they finish. Inspection reports what it established separately:
 
 - the replay pose at mid-exposure and the CK it came from;
 - poses at five sampled epochs across the exposure. A short gap can fall

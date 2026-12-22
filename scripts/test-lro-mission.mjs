@@ -402,8 +402,23 @@ try {
   const inspectionSince = await now();
   const inspectionStart = performance.now();
   const parked = await page.evaluate(() => window.cosmo.getTime());
+  // Replay must not wait for the optional precision checks: hold the native
+  // archive route and require Replay to become usable meanwhile.
+  const heldNative = new Promise(resolve => { release = resolve; });
+  const nativeRoute = '**/naif/pub/naif/**';
+  await page.route(nativeRoute, async route => {
+    await heldNative;
+    await route.continue().catch(() => {});
+  });
   await page.getByRole('list', { name: 'Archive results' }).getByRole('button', { name: /m110636472lc/i }).click(timeout);
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[aria-label="Replay acquisition"]');
+    return button && !button.disabled;
+  }, null, timeout);
+  const replayReadyMs = performance.now() - inspectionStart;
+  release();
   await details.getByText(/Native archive attitude:.*segment.*sha256/).waitFor(timeout);
+  await page.unroute(nativeRoute);
   const notes = await details.innerText();
   assert.match(notes, /Pose resolved at 5 sampled epochs over 22\.19 s/);
   await details.getByRole('button', { name: 'Product details' }).click();
@@ -413,7 +428,7 @@ try {
   assert.match(interval, /End.*00:07:07/);
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => window.cosmo.getTime()), parked, 'Native inspection must leave the clock alone');
-  const acquisition = { ms: performance.now() - inspectionStart, notes, interval, ...await metrics(inspectionSince) };
+  const acquisition = { replayReadyMs, ms: performance.now() - inspectionStart, notes, interval, ...await metrics(inspectionSince) };
   stage = 'NAC replay';
   await details.getByRole('button', { name: 'Replay acquisition' }).click(timeout);
   await page.waitForFunction(({ start, end }) => {

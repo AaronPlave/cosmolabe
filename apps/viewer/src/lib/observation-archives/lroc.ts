@@ -149,7 +149,8 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
    * questions (#486 review):
    *
    * 1. the mid-exposure pose from the published geometry, which is all live
-   *    replay needs -- its failure alone makes replay unavailable;
+   *    replay needs -- its failure alone makes replay unavailable, and its
+   *    success alone makes replay available, without waiting for the rest;
    * 2. poses at sampled epochs across a known exposure (samples, not a
    *    continuity guarantee: a short gap can fall between them);
    * 3. indexed continuous coverage of LRO's position and the camera's actual
@@ -157,11 +158,11 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
    * 4. an optional comparison with the archive's native attitude, at the
    *    sampled epochs. Its unavailability or failure is provenance only.
    *
-   * Throws only when (1) fails.
+   * (2)-(4) run afterwards, in {@link exposureDetails}, on the details' own
+   * request: provenance, never a gate on replay.
    */
-  async function exposureGeometry(found: Found, signal: AbortSignal): Promise<string[]> {
-    const mid = await publishedPose(found, found.mid.et, signal);
-    const lines = [`Replay pose at mid-exposure${mid.attitude ? ` from ${mid.attitude}` : ''}.`];
+  async function exposureDetails(found: Found, mid: { pose: Pose }, signal: AbortSignal): Promise<string[]> {
+    const lines: string[] = [];
     const sampled: { et: number; pose: Pose }[] = [];
     if (found.durationKnown) {
       let failure: string | undefined;
@@ -233,10 +234,25 @@ export function lrocProvider(renderer: UniverseRenderer): ObservationArchiveProv
       const found = locate(record);
       if (!found || result.availability!.replay === 'none') return result;
       try {
-        const notes = `${NOT_PROJECTED} ${(await exposureGeometry(found, signal)).join(' ')}`;
-        verified.set(result, { request: found.mid, notes });
-        result.availability = { ...result.availability!, projectionReason: notes,
+        const mid = await publishedPose(found, found.mid.et, signal);
+        const head = `${NOT_PROJECTED} Replay pose at mid-exposure${mid.attitude ? ` from ${mid.attitude}` : ''}.`;
+        verified.set(result, { request: found.mid, notes: head });
+        result.availability = { ...result.availability!, projectionReason: `${head} Checking the rest of the exposure…`,
           replay: resident(found.mid) ? 'resident' : acquisitionGeometry(renderer) ? 'on-demand' : 'none' };
+        let running: Promise<string> | undefined;
+        result.refine = (refineSignal) => {
+          running ??= exposureDetails(found, mid, refineSignal).then((lines) => {
+            const notes = [head, ...lines].join(' ');
+            result.availability = { ...result.availability!, projectionReason: notes };
+            const match = verified.get(result);
+            if (match) verified.set(result, { ...match, notes });
+            return notes;
+          }, (error: unknown) => {
+            running = undefined; // cancelled or failed: a later request starts again
+            throw error;
+          });
+          return running;
+        };
       } catch (error) {
         signal.throwIfAborted();
         const reason = error instanceof Error ? error.message : String(error);
