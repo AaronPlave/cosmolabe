@@ -21,10 +21,11 @@
   import { getUniverse } from '../../lib/loader';
   import { timeline, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import {
-    channelBands, toPixels, bandAt, bandText, bandDetail, combinedText, coverageCache, FOLLOW_TRACKED,
-    type Band,
+    channelBands, toPixels, exactAt, bandText, bandDetail, primaryText, detailLines, coverageCache, FOLLOW_TRACKED,
+    type Band, type CoverageContext,
   } from '../../lib/source-coverage';
-  import { sceneBuffer, coverageRevision } from '../../lib/scene-buffer.svelte';
+  import { coverageRevision } from '../../lib/scene-buffer.svelte';
+  import { etToUtcString } from '../../lib/viewer-state.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
   import TrackMenu from './TrackMenu.svelte';
   import PlotCursor from './PlotCursor.svelte';
@@ -58,13 +59,22 @@
     const u = getUniverse();
     return u && body && u.getBody(body) ? coverageCache.get(u, body, revision) : null;
   });
-  // The window's bands: an intersection of cached spans, merged to pixels.
+  // How to read time an inventory doesn't cover: a streamed scene's loaded
+  // pool isn't the archive; the body's existence and its centre's own
+  // coverage (one level, from the same cache) bound what is held.
+  const ctx = $derived.by((): CoverageContext => {
+    const u = getUniverse();
+    const centerName = inventory?.center;
+    const center = u && centerName && u.getBody(centerName) ? { name: centerName, inventory: coverageCache.get(u, centerName, coverageRevision()).position } : null;
+    return { streaming: !!vs.kernelBuffer, existence: inventory?.existence, center };
+  });
+  const attitudeCtx = $derived<CoverageContext>({ streaming: ctx.streaming, existence: ctx.existence });
+  // The window's bands, for drawing only: cached spans intersected, merged to pixels.
   const bands = $derived.by(() => {
     if (!inventory) return null;
     const start = vs.scrubMin, end = vs.scrubMax, w = plotWidth || 1000;
-    const scene = inventory.position?.basis === 'declared' || inventory.position?.basis === 'undetermined' ? sceneBuffer() : null;
-    const position = toPixels(channelBands(inventory.position, start, end, scene), start, end, w);
-    const attitude = inventory.attitude ? toPixels(channelBands(inventory.attitude, start, end, null), start, end, w) : null;
+    const position = toPixels(channelBands(inventory.position, start, end, ctx), start, end, w);
+    const attitude = inventory.attitude ? toPixels(channelBands(inventory.attitude, start, end, attitudeCtx), start, end, w) : null;
     return { position, attitude };
   });
 
@@ -77,9 +87,18 @@
 
   const inspected = $derived(ghostEt());
   const et = $derived(inspected ?? vs.et);
-  const atP = $derived(bands ? bandAt(bands.position, et) : null);
-  const atA = $derived(bands?.attitude ? bandAt(bands.attitude, et) : bands ? undefined : null);
-  const combined = $derived(!body ? 'Nothing tracked' : !bands ? 'No such body' : combinedText(atP, atA));
+  // Exact answers at the inspected time, from the cached spans: the same at
+  // any zoom, and inside or outside the window.
+  const atP = $derived(inventory ? exactAt(inventory.position, et, ctx) : null);
+  const atA = $derived(inventory ? (inventory.attitude ? exactAt(inventory.attitude, et, attitudeCtx) : undefined) : null);
+  const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(atP, atA));
+  const fullDetail = $derived(!inventory ? [] : detailLines(atP, atA));
+  const channelText = (ch: 'position' | 'attitude') => ch === 'attitude' && !inventory?.attitude ? 'No attitude model' : bandText((ch === 'position' ? atP : atA) ?? null);
+  const channelLines = (ch: 'position' | 'attitude') => {
+    if (ch === 'attitude' && !inventory?.attitude) return ['This body has no attitude model.'];
+    const b = ch === 'position' ? atP : atA;
+    return b ? [bandDetail(b, ch)] : ['Unknown'];
+  };
 
   // The legend lists only what this row shows.
   const present = $derived.by(() => {
@@ -88,12 +107,13 @@
     return set;
   });
   const LEGEND: { key: string; cls: string; text: string }[] = [
-    { key: 'usable', cls: 's-usable', text: 'Usable' },
-    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Usable, declared predicted or simulated' },
-    { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded (may have data)' },
-    { key: 'loading', cls: 's-loading', text: 'Loading' },
-    { key: 'problem', cls: 's-problem', text: 'Problem: a request failed or a feed went quiet' },
-    { key: 'undetermined', cls: 's-undetermined', text: 'Coverage not declared by the model' },
+    { key: 'usable', cls: 's-usable', text: 'Data held' },
+    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Data held, declared predicted or simulated' },
+    { key: 'declared', cls: 's-declared', text: 'Declared, not shown held' },
+    { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded (its own source knows of data)' },
+    { key: 'loading', cls: 's-loading', text: 'Loading this body\'s data' },
+    { key: 'problem', cls: 's-problem', text: 'Failed, or its feed went quiet' },
+    { key: 'undetermined', cls: 's-undetermined', text: 'Unknown: not established from metadata' },
     { key: 'gap', cls: 's-gap', text: 'No data' },
   ];
   const details = (list: readonly Band[] | null | undefined, channel: 'position' | 'attitude') => (list ?? []).slice(0, 16).map(b => bandDetail(b, channel));
@@ -108,8 +128,19 @@
   </div>
 {/snippet}
 
-{#snippet readoutCell(text: string)}
-  <div data-tl-no-axis class="tl-readout"><span class="tl-num" class:preview={inspected != null}>{text}</span></div>
+{#snippet readoutCell(text: string, lines: readonly string[], heading: string)}
+  <!-- A concise state; hover, focus or click opens the full readout. -->
+  <div data-tl-no-axis class="tl-readout">
+    <Popover.Root>
+      <Popover.Trigger class="cov-readout tl-num {inspected != null ? 'preview' : ''}" title={lines.join('\n')} aria-label="{heading}: {text}. Details">{text}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" sideOffset={6} collisionPadding={8} class="cov-detail w-[min(320px,calc(100vw-16px))] p-3">
+          <p class="cov-detail-head">{heading} · {etToUtcString(et)}</p>
+          <ul>{#each lines as line}<li>{line}</li>{/each}</ul>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  </div>
 {/snippet}
 
 <div class="source-lane">
@@ -165,7 +196,7 @@
       {/if}
       {#if !wide}<PlotCursor />{/if}
     </div>
-    {@render readoutCell(combined)}
+    {@render readoutCell(combined, fullDetail, label)}
   </div>
 
   {#if expanded && bands}
@@ -177,7 +208,7 @@
           {:else}<div class="src-none">No attitude model</div>{/if}
           {#if !wide}<PlotCursor />{/if}
         </div>
-        {@render readoutCell(list ? bandText(bandAt(list, et)) : '—')}
+        {@render readoutCell(channelText(ch), channelLines(ch), `${name} · ${body ?? ''}`)}
       </div>
     {/each}
   {/if}
@@ -191,6 +222,7 @@
   /* Few states, one meaning each. */
   .s-usable { background: color-mix(in srgb, var(--cov) 62%, transparent); }
   .s-usable.hatched { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--cov) 70%, transparent) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cov) 55%, transparent); }
+  .s-declared { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cov) 60%, transparent); }
   .s-not-loaded { background: radial-gradient(color-mix(in srgb, var(--cov) 55%, transparent) 1px, transparent 1.4px) 0 50% / 5px 5px; }
   .s-loading { background: color-mix(in srgb, #e0b062 55%, transparent); }
   .s-problem { background: color-mix(in srgb, #e0675b 70%, transparent); }
@@ -219,5 +251,10 @@
   :global(.cov-legend) li { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); }
   :global(.cov-legend) .cov-legend-head { margin: 0; color: var(--color-text-muted); }
   .swatch { position: relative; display: inline-block; width: 26px; height: 10px; flex: none; }
+  :global(.cov-readout) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; border-radius: 3px; cursor: help; color: inherit; background: none; border: none; font: inherit; text-align: right; }
+  :global(.cov-readout:hover), :global(.cov-readout:focus-visible) { background: var(--color-control-hover); }
+  :global(.cov-detail) { font-size: var(--text-label); }
+  :global(.cov-detail) .cov-detail-head { margin: 0 0 4px; color: var(--color-text-muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  :global(.cov-detail) ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; color: var(--color-text-secondary); }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

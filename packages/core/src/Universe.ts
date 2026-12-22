@@ -479,16 +479,29 @@ export class Universe {
    * undefined for a body with no rotation model. A parent chain's coverage is
    * not folded in; exact-time reads (`stateAvailability`) still check it.
    */
-  coverageInventory(bodyName: string): { position: CoverageInventory | null; attitude?: CoverageInventory } {
+  coverageInventory(bodyName: string): {
+    position: CoverageInventory | null;
+    attitude?: CoverageInventory;
+    /** The body's own existence window (catalog startTime/endTime), when declared. */
+    existence?: { start?: number; end?: number };
+    /** The body its position is expressed relative to (static parent), when known. */
+    center?: string;
+  } {
     const body = this.getBody(bodyName);
     if (!body) return { position: null };
     const t = body.trajectory;
+    // A trajectory with no inventory but declared bounds: data is declared
+    // there, not shown to be resident. With neither, coverage is not
+    // established (never assumed continuous and usable).
     const position = t.coverageInventory?.() ?? (t.startTime != null && t.endTime != null && t.endTime >= t.startTime
       ? { basis: 'bounds' as const, revision: `bounds:${t.startTime}:${t.endTime}`, spans: usableSpans([{ start: t.startTime, end: t.endTime }]) }
       : { basis: 'continuous' as const, revision: 'continuous', spans: [] });
     const r = body.rotation;
     const attitude = r ? r.coverageInventory?.() ?? { basis: 'continuous' as const, revision: 'continuous', spans: [] } : undefined;
-    return { position, attitude };
+    const existence = body.existsFrom != null || body.existsUntil != null
+      ? { ...(body.existsFrom != null ? { start: body.existsFrom } : {}), ...(body.existsUntil != null ? { end: body.existsUntil } : {}) }
+      : undefined;
+    return { position, attitude, ...(existence ? { existence } : {}), ...(body.parentName ? { center: body.parentName } : {}) };
   }
 
   /** A body's position relative to its active parent, in the scene frame. */

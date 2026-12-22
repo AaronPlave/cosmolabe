@@ -51,37 +51,45 @@ model (`lib/timeline-tracks.ts`) decides their order, grouping, visibility,
 height and which track has focus; the components only draw what it returns.
 
 - **Mission overview.** Expanded, an optional strip above the detail axis
-  (`MissionOverview`, model in `mission-overview.ts`) gives the mission's
-  context: its extent comes from the catalog's activities (else its
-  records), not the navigable range's padding, widened to the visible window
-  so the brush is always on it; time outside the mission is marked. It shows
-  phase bands, meaningful encounters (labelled where there is room, never
-  over the extent's dates at both ends), activity / event and observation
-  density, spans window-limited providers have not queried (per provider:
-  hatched where none has, lighter where only some have; unknown, never
-  zero), the visible window as a brush with everything outside it subdued,
-  and the playhead. Outside the brush the plot dims; its labels and the
-  extent dates stay readable. The brush moves the viewport only: drag it to
-  pan, its edges to zoom, drag across the strip to frame a span, click to
-  centre, double-click a phase to fit it, wheel or pinch over the strip to
-  zoom the window about the pointer, arrows and +/− on the focused brush.
-  Only the playhead seeks: drag it (its grip is wider than the line). Every
-  gesture keeps the mapping it started with, so the strip never rescales
-  under a dragging pointer. Its
-  hover has one grammar: an encounter gives its name and exact time; any
-  other point gives its bin's interval and counts (never as one event). It
-  shows no detail ghost. **Mission** in the range menu is a range, not the
-  overview.
+  (`MissionOverview`, model in `mission-overview.ts`): a stable frame of
+  reference. Its domain is the catalog's navigable range (it only grows as
+  data extends it), never the visible window, so detail zoom and pan never
+  move its scale and the brush is always the window's true proportion. The
+  catalog declares no mission lifetime: the extent of the records on file
+  (activities, else loaded observations or events) is marked for what it
+  is. Bands appear only for data the scene has: contiguous phase bands,
+  encounter pins with labels where they fit, activity/event starts and
+  loaded observations as histograms, and hatching where window-limited
+  providers have not queried (unknown, not zero); the range's end dates have
+  their own inset row in the timeline's mono type. Outside the brush the
+  plot dims; text stays readable. Gestures, each with its own target: drag
+  the brush (at its true width, with a target at least 16 px wide and
+  handles just outside it) to pan, its handles to resize, click elsewhere to
+  centre the window there without seeking, click a phase twice to fit it,
+  wheel or pinch to zoom the same window the ruler zooms (`zoomScrubberBy`,
+  anchored at the pointer clamped to the window), swipe to pan. Only the
+  playhead's grip, a cap above the strip, seeks, through the transport's own
+  scrub path (`scrubToEt`, `cancelScrub`). A cancelled gesture puts back what
+  it changed. Hover is band-aware and uses the timeline's shared callout: a
+  phase and its interval, an encounter and its exact time, a bin's interval
+  and what it counts (starts, loaded observations, unknown where unqueried),
+  or the time on the axis row.
 - **Transport.** The local window's scrubber and its time ruler: UTC ticks
   aligned to whole hours, days, months or years (`time-ruler.ts`), labelled
-  when the lanes carry the marks and quiet ticks under them otherwise.
-  Collapsed on a desktop the axis takes the width first: step back, play and
-  step forward stay, speed and reverse fold into one button labelled with
-  the rate, and the clock drops its " UTC" suffix. Collapsed, it carries the
-  marks (aggregated by its own pixel width, clusters zoom in or offer their
-  members, the selected record always itself); expanded, the lanes carry
-  them and the transport keeps the playhead, the scene's position buffer,
-  the requested time and Now.
+  throughout (quieter where marks share the track). The scene's readiness
+  (loaded, loading, failed, not loaded; amber where no attitude kernel has
+  data) has its own thin strip under the ruler with a hover readout in the
+  shared callout, and is never attributed to one body. Play and step stay
+  direct; speed and reverse are one menu with a chevron, the same collapsed
+  and expanded. The range menu gives the exact extent: no second pair of end
+  dates. The local playhead runs as one line from the ruler through every
+  row. Marks that the screen can't separate become clusters laid out with
+  the renderer's own budget (`timeline-aggregate.ts`): a count capsule sized
+  for its digits only where it fits between its neighbours, else a
+  low-profile density mark at the members' true extent; boxes never
+  overlap, tooltips give the count, extent and what a click does (zoom in or
+  choose one), and a cluster never previews or selects a representative
+  member.
 - **Semantic zoom.** Lanes aggregate by pixels, not by fixed tiers
   (`timeline-aggregate.ts`): marks too narrow to tell apart where they touch
   become one counted cluster; a mark wide enough to read stays itself; the
@@ -184,22 +192,22 @@ height and which track has focus; the components only draw what it returns.
   personal → shared view); the first change by hand makes it personal. Hosts
   read and set the layout with `getTimelineLayout` / `setTimelineLayout`.
 - **Data coverage.** An optional row per entity, added from Add track →
-  Data coverage (or Follow tracked entity), says where its position and
-  attitude have data across the window (`source-coverage`,
-  `SourceTrackLane`). It draws from each model's cached coverage inventory
-  (`CoverageInventory` in core: declared windows, loaded and requested
-  spans, failures; `MissionStateManager.inventory`), cached per entity and
-  invalidated only when kernels or mission state change, so drawing and
-  panning never evaluate geometry, sample or fetch. A few states: usable
-  (solid, with the product's declared classification where the catalog
-  gives one), not loaded (known coverage that is not resident: never a
-  gap), loading (only while a request is in flight), problem, gap, and
-  undetermined where a model reports no coverage. The combined row is
-  position over attitude; the chevron expands real Position and Attitude
-  rows, and the ? button lists only the states on screen. Runs narrower
-  than a pixel merge, keeping the most important state. Provenance is never
-  inferred: a product that declares nothing reads as "Source not
-  specified". Data coverage rows are part of the saved and shared layout.
+  Data coverage (or Follow tracked entity), says whether position and
+  attitude data is held for it (`source-coverage`, `SourceTrackLane`), from
+  each model's cached coverage inventory (re-read only when kernels, the
+  streamed buffer or host data change; nothing is evaluated, sampled or
+  fetched). Exact readouts (`exactAt`) read the cached spans at the
+  inspected time, independent of the window and zoom; drawing merges what
+  is narrower than a pixel and never feeds a readout. States claim no more
+  than the metadata: data held (one level of centre checked; deeper chains
+  are not), declared but not shown held (trajectory bounds), not loaded or
+  loading or failed (the body's own source only), no data, and unknown where
+  metadata can't establish it, including time outside a streamed scene's
+  loaded files. The readout is concise (Position + attitude, Position only,
+  Coverage unknown …); hover, focus or click gives the full per-channel
+  detail, declared provenance ("source not specified" when none) and what
+  missing data means for the scene. No attitude model differs from missing
+  attitude data. Data coverage rows are part of the saved and shared layout.
 - **Window-limited tracks.** A plugin or host track whose records can only
   be fetched over a bounded window declares `bounded` (`PluginTimelineTrack`):
   it is never asked for more than `maxSpan` at once or for the whole
