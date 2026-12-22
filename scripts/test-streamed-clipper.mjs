@@ -81,6 +81,7 @@ try {
     const first = new Set(kernels.map(k => k.name)), total = list => list.reduce((n, k) => n + bytes.get(k), 0);
     assert.ok(total([...first]) < 0.5 * total([...bytes.keys()]), 'more than half of the kernels were fetched to start');
     await same(await page.evaluate(() => window.renderer.timeController.et));
+    await page.evaluate(() => window.renderer.waitForInitialAssets());
     await shot('europa');
     return `${(total([...first]) / 1e6).toFixed(1)} of ${(total([...bytes.keys()]) / 1e6).toFixed(1)} MB`;
   });
