@@ -121,6 +121,21 @@ export type SpiceWorkerRequest =
     }
   | {
       id: number;
+      method: 'gfpa';
+      target: string;
+      illmn: string;
+      abcorr: AberrationCorrection;
+      observer: string;
+      relate: string;
+      refval: number;
+      adjust: number;
+      step: number;
+      start: number;
+      stop: number;
+      report?: GfWorkerReport;
+    }
+  | {
+      id: number;
       method: 'gfposc';
       target: string;
       frame: string;
@@ -196,6 +211,15 @@ export type SpiceWorkerRequest =
     }
   | {
       id: number;
+      method: 'phaseq';
+      et: number;
+      target: string;
+      illuminator: string;
+      observer: string;
+      abcorr: AberrationCorrection;
+    }
+  | {
+      id: number;
       method: 'ilumin';
       surfaceMethod: string;
       target: string;
@@ -262,6 +286,7 @@ export type SpiceWorkerResultMap = {
   gfoclt: [number, number][];
   gfdist: [number, number][];
   gfsep: [number, number][];
+  gfpa: [number, number][];
   gfposc: [number, number][];
   occult: number;
   getfov: FovResult;
@@ -272,6 +297,7 @@ export type SpiceWorkerResultMap = {
   sincpt: InterceptResult;
   subpnt: SubPointResult;
   ilumin: IluminResult;
+  phaseq: number;
   writeSpkType13: void;
   sce2c: number;
   sct2e: number;

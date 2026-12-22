@@ -13,6 +13,7 @@
   import { toolDef } from '../lib/shell.svelte';
   import InstrumentPanel from './shell/InstrumentPanel.svelte';
   import EventDetails from './EventDetails.svelte';
+  import EventMetricValue from './EventMetricValue.svelte';
   import { getSpice } from '../lib/loader';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
@@ -23,7 +24,7 @@
     useAvailableWindow, windowOutsideUsable, ensureCoverageCurrent,
   } from '../lib/event-finder.svelte';
   import {
-    eventSummary, faultMessage, formatMetric, formatSeconds, headlineMetric, missingRoles,
+    eventSummary, faultMessage, formatMetric, formatSeconds, metricSeekTitle, headlineMetric, missingRoles,
     eventContainsTime, sortEvents, sortMetricLabel,
   } from '../lib/event-query';
 
@@ -294,6 +295,10 @@
           onchange={(e) => setRole(role.role, (e.target as HTMLSelectElement).value)}
         >
           <option value="">{role.emptyLabel ?? 'Select body...'}</option>
+          {#if form.bodies[role.role] && !bodyChoices(true).some((body) => body.name === form.bodies[role.role])}
+            <!-- A SPICE-only body, e.g. a declared default the catalog does not list. -->
+            <option value={form.bodies[role.role]}>{form.bodies[role.role]}</option>
+          {/if}
           {#each bodyChoices(role.role === 'observer' && kind.engine !== 'trajectory-analysis') as body}
             <option value={body.name}>{body.name}{body.name === vs.trackedBodyName ? ' (tracked)' : ''}</option>
           {/each}
@@ -711,15 +716,26 @@
         {#each shownEvents as event}
           {@const headline = headlineMetric(event)}
           {@const atPlayhead = eventContainsTime(event, vs.et)}
-          <div class="result-wrap" class:measurement-card={!!event.trajectoryAnalysis} class:analysis-row={!!event.trajectoryAnalysis} class:selected={!!event.trajectoryAnalysis && isSelectedEvent(event)}>
-          <button
-            class="analysis-row event-result text-left rounded px-2 py-2 border cursor-pointer"
+          {@const seekable = !!headline && !event.trajectoryAnalysis && !!metricSeekTitle(headline)}
+          <!-- The card holds sibling controls, never nested ones: the button
+               selects the result, the extremum readout seeks to its own
+               epoch, and the selected result's details follow both. -->
+          <div
+            class="result-wrap analysis-row rounded border"
+            role="group"
+            aria-label={event.label}
+            class:measurement-card={!!event.trajectoryAnalysis}
             class:selected={isSelectedEvent(event)}
             class:preview={ef.previewId === event.id && ef.previewQueryId === event.queryId}
             class:at-playhead={atPlayhead}
-            onclick={() => selectEvent(event)}
             onpointerenter={() => previewEvent(event)}
             onpointerleave={() => previewEvent(null)}
+          >
+          <div class="event-row">
+          <button
+            class="event-result text-left rounded px-2 py-2 cursor-pointer"
+            class:selected={isSelectedEvent(event)}
+            onclick={() => selectEvent(event)}
             onfocus={() => previewEvent(event)}
             onblur={() => previewEvent(null)}
             title={event.label}
@@ -748,19 +764,33 @@
                 {/if}
               </span>
             </div>
-            {#if headline && !event.trajectoryAnalysis}
+            {#if headline && seekable}
+              <!-- The value's place, kept so the line lays out as before; the
+                   seek control is drawn over it, outside this button. -->
+              <div class="event-summary">
+                <span>{headline.label}</span>
+                <span class="ui-readout event-value value-slot" aria-hidden="true">{formatMetric(headline)}</span>
+              </div>
+            {:else if headline}
               <div class="event-summary">
                 <span>{headline.label}</span>
                 <span class="ui-readout event-value">{formatMetric(headline)}</span>
               </div>
-            {:else if !event.trajectoryAnalysis}
+            {:else}
               <div class="event-summary">{eventSummary(event)}</div>
             {/if}
             {/if}
-            {#if isSelectedEvent(event) && !event.trajectoryAnalysis}
-              <div class="mt-1"><EventDetails {event} legend /></div>
-            {/if}
           </button>
+          {#if headline && seekable}
+            <div class="event-summary value-overlay" class:selected={isSelectedEvent(event)}>
+              <span class="value-slot" aria-hidden="true">{headline.label}</span>
+              <EventMetricValue {event} metric={headline} class="ui-readout event-value" />
+            </div>
+          {/if}
+          </div>
+          {#if isSelectedEvent(event) && !event.trajectoryAnalysis}
+            <div class="event-selected-details -mt-1 px-2 pb-2"><EventDetails {event} legend /></div>
+          {/if}
           {#if event.trajectoryAnalysis}
             <details class="measurement-details ui-helper px-2 pb-2"><summary class="cursor-pointer">Measurement details</summary><EventDetails {event} /></details>
           {/if}
@@ -850,6 +880,41 @@
   }
   .result-wrap {
     position: relative;
+    border-color: transparent;
+    background: transparent;
+    transition:
+      border-color var(--duration-chrome) var(--ease-chrome),
+      background var(--duration-chrome) var(--ease-chrome);
+  }
+  /* The selection button and the extremum readout share one grid cell's
+     bottom line: the button spans the card, and the readout row, laid out
+     exactly as the button's own last line (whose value it hides), sits over
+     it. Only the readout itself takes the pointer. */
+  .event-row {
+    display: grid;
+    grid-template-columns: 100%;
+    grid-template-rows: auto auto;
+  }
+  .event-row > .event-result {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+  .value-overlay {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: end;
+    z-index: 1;
+    padding: 0 0.5rem 0.5rem;
+    pointer-events: none;
+  }
+  .value-overlay.selected {
+    padding-right: 30px;
+  }
+  .value-overlay :global(.event-value) {
+    pointer-events: auto;
+  }
+  .value-slot {
+    visibility: hidden;
   }
   /* The card fills its row, so the selected card's × sits in the card's own
      corner rather than out in the panel's whitespace. */
@@ -871,8 +936,6 @@
     border: 1px solid transparent;
     border-radius: 4px;
   }
-  .measurement-card .event-result { border: none; }
-  .measurement-card .event-result.selected { background: transparent; box-shadow: none; }
   .result-wrap .event-result.selected {
     padding-right: 30px;
   }
@@ -898,17 +961,14 @@
   }
 
   .event-result {
-    border-color: transparent;
+    border: none;
     background: transparent;
-    transition:
-      border-color var(--duration-chrome) var(--ease-chrome),
-      background var(--duration-chrome) var(--ease-chrome);
   }
-  .event-result.preview:not(.selected) {
+  .result-wrap.preview:not(.selected) {
     border-color: color-mix(in srgb, var(--color-primary-accent) 45%, transparent);
     background: color-mix(in srgb, var(--color-primary-accent) 7%, transparent);
   }
-  .event-result.at-playhead:not(.selected) {
+  .result-wrap.at-playhead:not(.selected) {
     box-shadow: inset 1px 0 0 color-mix(in srgb, var(--color-event-accent) 60%, transparent);
   }
   .event-now {
@@ -927,7 +987,8 @@
   .event-time {
     font-weight: 590;
   }
-  .event-value {
+  /* Rendered by EventMetricValue, so reached through the row. */
+  .event-summary :global(.event-value) {
     font-weight: 500;
     color: var(--color-text-secondary);
   }

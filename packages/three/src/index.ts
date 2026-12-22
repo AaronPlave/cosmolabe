@@ -35,6 +35,8 @@ export {
   type GeometrySearchWorkerOptions,
 } from './GeometrySearchWorker.js';
 export { spiceAltitude, type SpiceAltitudeSource } from './spice-altitude.js';
+export { spiceAngle, type SpiceAngleSource } from './spice-angle.js';
+export { spiceCoverageSource } from './spice-coverage-source.js';
 export type {
   CacheBuildRequest,
   GeometrySearchOptions,
