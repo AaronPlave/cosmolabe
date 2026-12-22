@@ -438,6 +438,10 @@ describe('the files the gate depends on', () => {
     const wake = repoFile('.github/workflows/pr-acceptance-wake.yml');
     assert.match(wake, /^permissions: \{\}$/m);
     assert.doesNotMatch(wake, /uses:|permissions:\n/);
+    // GitHub reports a run-name as the run's name, so the skip can only match its start.
+    const [, name] = wake.match(/^name: (.+)$/m);
+    assert.match(wake, new RegExp(`^run-name: ${name} `, 'm'));
+    assert.ok(workflow.includes(`startsWith(github.event.workflow_run.name, '${name}')`));
   });
 
   test('the CI jobs in the policy exist, and nothing else uses the check’s name', () => {

@@ -45,7 +45,7 @@ jobs:
     name: Check acceptance
     if: >-
       vars.PR_ACCEPTANCE_MODE != 'off'
-      && !(github.event.workflow_run.name == 'PR acceptance wake' && github.event.action == 'in_progress')
+      && !(startsWith(github.event.workflow_run.name, 'PR acceptance wake') && github.event.action == 'in_progress')
       && (github.event_name != 'issue_comment'
         || (github.event.comment.user.type != 'Bot'
           && contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), '/acceptance')))

@@ -280,8 +280,8 @@ it. Enforcement is the maintainer's step, in repository settings:
 
 1. **Pilot** in advisory mode on a scientific or streamed feature, a UX-heavy PR and
    a small fix. Confirm that an approval typed on github.com and in GitHub's mobile
-   app both count, that one posted by an agent does not, and that one PR goes from
-   yellow to green.
+   app both count, that one posted by an agent does not, that editing a PR's text
+   updates its report, and that one PR goes from yellow to green.
 2. **Publisher.** Create a private GitHub App with one permission, *Commit statuses:
    write*, and no webhook. Install it on this repository only. In **Settings →
    Environments → pr-acceptance**, limit deployment branches to `main`, then add the
