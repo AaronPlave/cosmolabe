@@ -92,7 +92,7 @@ import { CameraController } from './controls/CameraController.js';
 import { CameraModeName } from './controls/CameraModes.js';
 import type { InstrumentMode } from './controls/modes/InstrumentMode.js';
 import { TimeController } from './controls/TimeController.js';
-import { shadowOwner, surfaceScreenPixels } from './surfaceViews.js';
+import { surfaceScreenPixels } from './surfaceViews.js';
 import { applyNamedViewpoint, type ApplyViewpointOptions } from './controls/applyNamedViewpoint.js';
 import { cameraViewpointFromDefinition } from './controls/catalogViewpoint.js';
 import type { TerrainDebugMode } from './TerrainManager.js';
@@ -512,6 +512,7 @@ export class UniverseRenderer {
   private instrumentView: InstrumentView | null = null;
   private instrumentImageCenterBody: string | null = null;
   private instrumentImageCenterUnavailable = false;
+  private instrumentSunElevationDeg: number | null = null;
   private instrumentObservedEt: number | null = null;
   private instrumentObservedPointing: import('./InstrumentView.js').InstrumentPointing = 'none';
   private instrumentComparison: { sensor: string; projection: ImageProjection } | null = null;
@@ -1777,7 +1778,12 @@ export class UniverseRenderer {
           // imagery detail and keeps the streamed surface shown, whatever the
           // main camera does (the DSK path's multi-view demand, generalized).
           const views = this.surfaceViewsOf(bm, dskViews);
-          const viewPx = Math.max(screenPx, ...views.map(view => view.screenPx));
+          // While the instrument waits for pointing it has no view. Keep the
+          // surface it was drawing, or a seek would swap in the static globe.
+          if (views.length) this.instrumentSurfaces.add(bm);
+          else if (!instrument || instrument.pointing !== 'unavailable') this.instrumentSurfaces.delete(bm);
+          const viewPx = Math.max(screenPx, ...views.map(view => view.screenPx),
+            this.instrumentSurfaces.has(bm) ? bm.terrainShowAtPixels : 0);
           bm.updateTerrain(this.camera, this.renderer, viewPx, null, views);
           bm.observeSurfaceView(this.camera, this.renderer, et);
           if (bm.hasSolarShadow) this.updateTerrainSolarShadow(bm, views);
@@ -2274,22 +2280,17 @@ export class UniverseRenderer {
       if (iv.pointing === 'unavailable') {
         this.instrumentImageCenterBody = null;
         this.instrumentImageCenterUnavailable = false;
+        this.instrumentSunElevationDeg = null;
+        iv.presentUnavailable();
         this.instrumentObservedEt = et;
         this.instrumentObservedPointing = iv.pointing;
         this.instrumentObservedUnavailable = iv.unavailableReason;
         this.instrumentRenderError = null;
         return;
       }
-      // The terrain draw cull is the main camera's.
-      for (const bm of this.bodyMeshes.values()) bm.showCulledTerrainTiles();
       // The instrument has its own observer position and may be inside a
       // different shell. Refresh its sky lookup and surface transport too.
-      try {
-        this.renderInstrumentScene();
-      } finally {
-        // A failed feed must also restore the main camera's terrain cull.
-        if (!iv.fullScreen) for (const bm of this.bodyMeshes.values()) bm.recullTerrainTiles();
-      }
+      this.renderInstrumentScene();
       const center = iv.pointing !== 'none'
         ? this._sensorClipping.imageCenter(
           iv.camera.position.clone().divideScalar(this.scaleFactor).toArray(),
@@ -2302,6 +2303,8 @@ export class UniverseRenderer {
         : null;
       this.instrumentImageCenterBody = center?.hit?.candidateId ?? null;
       this.instrumentImageCenterUnavailable = center?.unavailable ?? false;
+      this.instrumentSunElevationDeg = center?.hit ? this.imageCenterSunElevation(iv.camera, center.hit.candidateId, center.hit.surfaceDistanceKm) : null;
+      iv.setStatus(this.instrumentStatus());
       // Publish only after a successful draw. The clock has an independent RAF:
       // a later clock tick makes this receipt stale, not physically unpointable.
       this.instrumentObservedEt = et;
@@ -2314,18 +2317,41 @@ export class UniverseRenderer {
     }
   }
 
+  private imageCenterSunElevation(camera: THREE.Camera, bodyName: string, distanceKm: number): number | null {
+    const body = this.bodyMeshes.get(bodyName), sun = this.bodyMeshes.get('Sun');
+    if (!body || !sun || body === sun) return null;
+    // An off-centre acquisition camera's image centre is not its optical axis.
+    const point = new THREE.Vector3(0, 0, 0.5).unproject(camera).sub(camera.position)
+      .setLength(distanceKm * this.scaleFactor).add(camera.position);
+    const up = point.clone().sub(body.position).normalize();
+    return THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(up.dot(sun.position.clone().sub(point).normalize()), -1, 1)));
+  }
+
+  private instrumentSurfaceRefining(): boolean {
+    const name = this.instrumentImageCenterBody;
+    return !!name && !this.instrumentRenderError && this.bodyMeshes.get(name)?.surfaceRefining === true;
+  }
+
+  /** One line for the default inset, which has no host UI to explain a dark or coarse image. */
+  private instrumentStatus(): string | null {
+    const sun = this.instrumentSunElevationDeg;
+    if (sun !== null && sun < 0) return `Sun ${Math.abs(sun).toFixed(0)}° below horizon`;
+    return this.instrumentSurfaceRefining() ? 'Loading surface…' : null;
+  }
+
   private renderInstrumentScene(): void {
     const view = this.instrumentView;
     if (!view) return;
     try {
       const brightness = this.updateAtmospheres(view.camera);
       this.starField?.setSkyBrightness(brightness);
-      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(view.camera);
+      for (const bm of this.bodyMeshes.values()) bm.beginSurfaceView(view.camera);
       // Archive comparison must show the independent surface and basemap.
       view.render(this.renderer, this.scene, view.pointing === 'acquisition' ? undefined : () =>
         this.observationProjections.renderInstrument(this.renderer, view.camera, this.bodyMeshes.values()));
     } finally {
-      for (const bm of this.bodyMeshes.values()) bm.updateDskDisplay(this.camera);
+      // A failed feed must also restore the main camera's surface state.
+      for (const bm of this.bodyMeshes.values()) bm.endSurfaceView(this.camera);
       const brightness = this.updateAtmospheres(this.camera, false);
       this.starField?.setSkyBrightness(brightness);
     }
@@ -3091,6 +3117,7 @@ export class UniverseRenderer {
     this.instrumentObservedEt = null;
     this.instrumentImageCenterBody = null;
     this.instrumentImageCenterUnavailable = false;
+    this.instrumentSunElevationDeg = null;
     this.instrumentObservedPointing = 'none';
     this.instrumentObservedUnavailable = null;
     this.instrumentRenderError = null;
@@ -3182,9 +3209,17 @@ export class UniverseRenderer {
     sensor: string; spacecraft: string | null; target: string | null;
     imageCenterBody: string | null;
     imageCenterSurfaceUnavailable: boolean;
+    /**
+     * Sun elevation in degrees where the image center meets a body, above the
+     * plane normal to that body's radius. Null without a surface hit. Negative
+     * values are the body's night side, where a black image is the correct one.
+     */
+    sunElevationDeg: number | null;
+    /** The imaged surface is still replacing coarse geometry or imagery with finer data. */
+    surfaceRefining: boolean;
     /** Sensor coverage, degrees; null when neither the catalog nor an IK gives one. */
     fov: [number, number] | null;
-    /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries). */
+    /** Rendered image extent, degrees (coverage plus a small margin for SPICE boundaries; square around a line sensor). */
     viewFov: [number, number];
     pointing: import('./InstrumentView.js').InstrumentPointing;
     /** Why the instrument has no pointing (`pointing === 'unavailable'`). */
@@ -3206,6 +3241,8 @@ export class UniverseRenderer {
       target: sf?.targetName ?? null,
       imageCenterBody: this.instrumentRenderError ? null : this.instrumentImageCenterBody,
       imageCenterSurfaceUnavailable: this.instrumentImageCenterUnavailable,
+      sunElevationDeg: this.instrumentRenderError ? null : this.instrumentSunElevationDeg,
+      surfaceRefining: this.instrumentSurfaceRefining(),
       fov: iv.fov,
       viewFov: iv.viewFov,
       observedEt: this.instrumentObservedEt,
@@ -4462,7 +4499,6 @@ export class UniverseRenderer {
 
   private readonly _shadowQuat = new THREE.Quaternion();
 
-  /** #205: refresh a body's terrain-shadow clipmap around what the camera is looking at. */
   /** Additional views (an active instrument view) whose frustum contains `bm`, with the pixels it subtends there. */
   private surfaceViewsOf(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[]): (import('./DskVisualTiles.js').DskView & { screenPx: number })[] {
     const out: (import('./DskVisualTiles.js').DskView & { screenPx: number })[] = [];
@@ -4479,26 +4515,21 @@ export class UniverseRenderer {
     return out;
   }
   private readonly surfaceFrustum = new THREE.Frustum();
-  /** Per body, the view whose finest surface footprint drives its one shadow clipmap (hysteresis). */
-  private readonly terrainShadowViews = new WeakMap<BodyMesh, THREE.Camera>();
+  /** Bodies whose streamed surface the active instrument view draws. */
+  private readonly instrumentSurfaces = new WeakSet<BodyMesh>();
 
   /**
-   * One bounded shadow working set per body, centred for the view with the
-   * finest surface footprint (an instrument view usually wins over a distant
-   * main camera), with hysteresis so it does not flip between near-equal views.
+   * #205: refresh a body's terrain shadow around what each camera is looking at.
+   * Each view has its own fixed-size clipmap, centred on and expressed for its own camera.
    */
   private updateTerrainSolarShadow(bm: BodyMesh, views: readonly import('./DskVisualTiles.js').DskView[] = []): void {
     const sun = this.bodyMeshes.get('Sun');
     if (!sun || sun === bm) return;
     this.camera.updateMatrixWorld();
-    const chosen = shadowOwner([{ camera: this.camera, height: this.renderer.domElement.height }, ...views],
-      bm.position, bm.displayRadius * this.scaleFactor, this.terrainShadowViews.get(bm));
-    this.terrainShadowViews.set(bm, chosen.camera);
-    bm.updateSolarShadow({
-      camera: chosen.camera, bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
-      sunPosition: sun.position, scaleFactor: this.scaleFactor,
-      focus: chosen.camera === this.camera ? this.terrainShadowFocus(bm) : this.terrainShadowFocus(bm, chosen.camera, null),
-    });
+    const body = { bodyPosition: bm.position, bodyToScene: bm.bodyToWorldQuaternion(this._shadowQuat),
+      sunPosition: sun.position, scaleFactor: this.scaleFactor };
+    bm.updateSolarShadow({ ...body, camera: this.camera, focus: this.terrainShadowFocus(bm) },
+      views.map(({ camera }) => ({ ...body, camera, focus: this.terrainShadowFocus(bm, camera, null) })));
   }
 
   /**

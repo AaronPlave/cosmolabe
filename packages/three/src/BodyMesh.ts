@@ -1757,7 +1757,7 @@ export class BodyMesh extends THREE.Object3D {
   /** Whether this body has streaming terrain active */
   get hasTerrain(): boolean { return this.terrainManager !== null; }
   /** Terrain-cast solar shadows (#205): per-frame update, status, toggle and debug view. Inert unless `terrain.solarShadows` is set. */
-  updateSolarShadow(frame: SolarShadowFrame): void { this.terrainManager?.updateSolarShadow(frame); }
+  updateSolarShadow(frame: SolarShadowFrame, views: readonly SolarShadowFrame[] = []): void { this.terrainManager?.updateSolarShadow(frame, views); }
   /** Sun fraction this body's terrain leaves a scene point (a vehicle), this frame; 1 without terrain shadows. */
   solarSunFractionAt(scenePos: THREE.Vector3): number { return this.terrainManager?.solarSunFractionAt(scenePos) ?? 1; }
   /** Dim this body's (model's) sunlight by the fraction of the Sun terrain leaves it (#205). */
@@ -1838,14 +1838,34 @@ export class BodyMesh extends THREE.Object3D {
     return (this.terrainManager?.occlusionInnerRadiusKm ?? 0) * this.scaleFactor;
   }
 
-  /** Draw every selected terrain tile until the next update (before rendering with a non-main camera). */
-  showCulledTerrainTiles(): void {
-    this.terrainManager?.showCulledTiles();
+  /**
+   * Prepare this body's streamed surface (terrain or irregular shape) to be
+   * drawn by a camera other than the main one: draw cull, terminator and solar
+   * shadow. Always paired with `endSurfaceView`, in a `finally`.
+   */
+  beginSurfaceView(camera: THREE.Camera): void {
+    this.terrainManager?.beginViewPass(camera);
+    this.updateDskDisplay(camera);
   }
 
-  /** Restore the main camera's terrain draw cull (after `showCulledTerrainTiles`). */
-  recullTerrainTiles(): void {
-    this.terrainManager?.recullToMainView();
+  /** Restore the main camera's state after `beginSurfaceView`. */
+  endSurfaceView(mainCamera: THREE.Camera): void {
+    this.terrainManager?.endViewPass();
+    this.updateDskDisplay(mainCamera);
+  }
+
+  /** Pixels at which the streamed surface replaces the static one; 0 without streamed terrain. */
+  get terrainShowAtPixels(): number { return this.terrainManager?.showAtPixels ?? 0; }
+  /** The streamed surface is still replacing coarse geometry or imagery with the detail its views asked for. */
+  get surfaceRefining(): boolean {
+    const terrain = this.terrainManager, dsk = this.dskTiles?.tiles;
+    if (!terrain && !dsk) return false;
+    if (this._surfaceState === 'preloading' || this._surfaceState === 'waiting') return true;
+    if (terrain && this._surfaceState !== 'streamed') return false;
+    const network = terrain ? terrain.metrics.network : (dsk as unknown as { stats: { queued: number; downloading: number; parsing: number } }).stats;
+    const imagery = terrain ? terrain.cubeImageryStats : this.dskTiles!.imagery?.stats;
+    return network.queued + network.downloading + network.parsing > 0
+      || !!imagery && imagery.fallbackBlocks > 0 && imagery.queued + imagery.inFlight > 0 && !imagery.budgetLimited;
   }
 
   /** Toggle debug tile bounds on terrain */

@@ -70,3 +70,155 @@ describe('terrain driven by additional views', () => {
     expect(cameras).toEqual(mainOnly);
   });
 });
+
+/**
+ * The pass contract (#486 review): what each camera draws, which imagery it can
+ * get, and the camera-space inputs of the surface shader must be its own, and
+ * the main view must be exactly as `update` left it afterwards.
+ */
+describe('drawing a surface from two cameras', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  type Tile = { engineData: { scene: THREE.Object3D; boundingVolume: { obb: { points: THREE.Vector3[] } } } };
+  type Uniforms = { enabled: { value: number }; viewToTan: { value: THREE.Matrix4 } };
+  type Internals = {
+    tiles: { visibleTiles: Set<Tile>; update(): void; plugins: { name?: string; calculateTileViewError?: (tile: Tile, target: { inView: boolean }) => boolean }[] };
+    _pluginReady: boolean; cubeImagery: { update: ReturnType<typeof vi.fn>; dispose(): void } | null;
+    asIs: { centerView: { value: THREE.Vector3 } }; solarMaterialUniforms: Uniforms;
+    mainShadow: { uniforms: Uniforms }; viewShadows: Map<THREE.Camera, { shadow: { uniforms: Uniforms; dispose(): void }; seenAt: number }>;
+  };
+
+  /** Main camera over -z, instrument over +x, each looking down; one tile under each and one neither sees. */
+  function scene(globeBase?: ConstructorParameters<typeof TerrainManager>[3]) {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    const tm = new TerrainManager(globeBase ? { type: 'imagery', imagery: [] } : {
+      type: '3dtiles', url: 'https://example.invalid/tileset.json', datum: { verticalDatum: 'reference-sphere', heightConvention: 'radial' },
+      cubeSphere: { cpuGrids: 'https://example.invalid/cpu-grids.json', residentLevel: 0 }, solarShadows: {},
+    }, R, undefined as unknown as THREE.WebGLRenderer, globeBase);
+    tm.group.scale.setScalar(SCALE);
+    tm.group.updateMatrixWorld(true);
+    const t = tm as unknown as Internals, r = R * 1000;
+    vi.spyOn(t.tiles, 'update').mockImplementation(() => {});
+    vi.spyOn(t.tiles as unknown as { setResolutionFromRenderer(): void }, 'setResolutionFromRenderer').mockImplementation(() => {});
+    t._pluginReady = true;
+    const camera = (x: number, y: number, z: number) => {
+      const c = new THREE.PerspectiveCamera(20, 1, 1e-9, 1e3);
+      c.position.set(x, y, z).multiplyScalar(1.3 * R * SCALE);
+      c.lookAt(0, 0, 0);
+      c.updateMatrixWorld();
+      return c;
+    };
+    const tile = (x: number, y: number, z: number): Tile => {
+      const h = 0.01 * r, steps = [-h, h];
+      return { engineData: { scene: new THREE.Object3D(), boundingVolume: { obb: {
+        points: steps.flatMap(dx => steps.flatMap(dy => steps.map(dz => new THREE.Vector3(x * r + dx, y * r + dy, z * r + dz)))) } } } };
+    };
+    // Tiles are z-up, the scene y-up.
+    const underMain = tile(0, 1, 0), underInstrument = tile(1, 0, 0), unseen = tile(0, 0, 1);
+    for (const each of [underMain, underInstrument, unseen]) t.tiles.visibleTiles.add(each);
+    const drawn = () => [underMain, underInstrument, unseen].map(each => each.engineData.scene.visible);
+    const imageryFor: boolean[][] = [];
+    t.cubeImagery = { update: vi.fn(() => { imageryFor.push(drawn()); }), dispose() {} };
+    const main = camera(0, 0, -1), instrument = camera(1, 0, 0), body = new THREE.Vector3();
+    const frame = (c: THREE.PerspectiveCamera) => ({ camera: c, bodyPosition: body, bodyToScene: new THREE.Quaternion(), sunPosition: new THREE.Vector3(1e5, 0, -1e5),
+      scaleFactor: SCALE, focus: c.position.clone().setLength(R * SCALE) });
+    return { tm, t, main, instrument, body, drawn, imageryFor, frame, camera, unseen, underInstrument };
+  }
+  const views = (camera: THREE.PerspectiveCamera) => [{ camera, height: 512 }];
+
+  it('selects imagery for the tiles any view draws, then culls the draw to the main view', () => {
+    const { tm, main, instrument, body, drawn, imageryFor } = scene();
+    tm.update(main, renderer, body, null);
+    expect(imageryFor).toEqual([[true, false, false]]);
+    expect(drawn()).toEqual([true, false, false]);
+    tm.update(main, renderer, body, null, views(instrument));
+    // Culling to the main camera first left the instrument's ground without detail.
+    expect(imageryFor[1]).toEqual([true, true, false]);
+    expect(drawn()).toEqual([true, false, false]);
+    // A failed imagery update still leaves the main view's draw.
+    (tm as unknown as Internals).cubeImagery!.update.mockImplementation(() => { throw new Error('lost'); });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    tm.update(main, renderer, body, null, views(instrument));
+    expect(drawn()).toEqual([true, false, false]);
+  });
+
+  it('keeps traversing globe tiles that only the instrument can see', () => {
+    const { tm, t, main, instrument, body, unseen, underInstrument } = scene({ material: new THREE.MeshStandardMaterial(), radii: [R * 1000, R * 1000, R * 1000] });
+    const horizon = t.tiles.plugins.find(plugin => plugin.name === 'COSMOLABE_REFERENCE_HORIZON');
+    const rejected = (tile: Tile) => horizon!.calculateTileViewError!(tile, { inView: true });
+    if (!horizon) throw new Error('reference-horizon plugin is not registered');
+    tm.update(main, renderer, body, null);
+    expect(rejected(underInstrument)).toBe(true);
+    tm.update(main, renderer, body, null, views(instrument));
+    expect(rejected(underInstrument)).toBe(false);
+    expect(rejected(unseen)).toBe(true);
+  });
+
+  it("draws an instrument pass with its own tiles, terminator and shadow, and restores the main view's", () => {
+    const { tm, t, main, instrument, body, drawn, frame } = scene();
+    tm.update(main, renderer, body, null, views(instrument));
+    tm.updateSolarShadow(frame(main), [frame(instrument)]);
+    const state = () => ({ drawn: drawn(), centre: t.asIs.centerView.value.toArray(), shadow: t.solarMaterialUniforms.viewToTan.value });
+    const before = state();
+    expect(before.shadow).toBe(t.mainShadow.uniforms.viewToTan.value);
+
+    tm.beginViewPass(instrument);
+    expect(drawn()).toEqual([false, true, false]);
+    const expected = body.clone().applyMatrix4(instrument.matrixWorld.clone().invert());
+    expect(t.asIs.centerView.value.distanceTo(expected)).toBeLessThan(1e-12);
+    expect(t.solarMaterialUniforms.viewToTan.value).toBe(t.viewShadows.get(instrument)!.shadow.uniforms.viewToTan.value);
+    expect(t.solarMaterialUniforms.viewToTan.value).not.toBe(before.shadow);
+
+    tm.endViewPass();
+    expect(state()).toEqual(before);
+    expect(state().shadow).toBe(before.shadow);
+    tm.endViewPass(); // unpaired after a failed pass
+    expect(state()).toEqual(before);
+  });
+
+  it("does not let the main camera move the instrument's shadow or terminator", () => {
+    const { tm, t, main, instrument, body, frame, camera } = scene();
+    const capture = (from: THREE.PerspectiveCamera) => {
+      tm.update(from, renderer, body, null, views(instrument));
+      tm.updateSolarShadow(frame(from), [frame(instrument)]);
+      tm.beginViewPass(instrument);
+      const seen = { centre: t.asIs.centerView.value.toArray(), viewToTan: t.solarMaterialUniforms.viewToTan.value.toArray() };
+      tm.endViewPass();
+      return seen;
+    };
+    const first = capture(main);
+    expect(capture(camera(0, 1, 0.2))).toEqual(first);
+    expect(capture(camera(-1, 0.1, 0))).toEqual(first);
+  });
+
+  it('keeps one shadow per view, and disposes a departed one after a short gap', () => {
+    const { tm, t, main, instrument, frame } = scene();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    tm.updateSolarShadow(frame(main));
+    expect(t.viewShadows.size).toBe(0);
+    for (let i = 0; i < 3; i++) tm.updateSolarShadow(frame(main), [frame(instrument)]);
+    expect(t.viewShadows.size).toBe(1);
+    const dispose = vi.spyOn(t.viewShadows.get(instrument)!.shadow, 'dispose');
+    now.mockReturnValue(3000);
+    tm.updateSolarShadow(frame(main)); // no pointing for two seconds
+    expect(t.viewShadows.size).toBe(1);
+    now.mockReturnValue(9000);
+    tm.updateSolarShadow(frame(main));
+    expect(t.viewShadows.size).toBe(0);
+    expect(dispose).toHaveBeenCalledOnce();
+    // Shadows turned off hold no maps for a view that is still open.
+    tm.applySolarShadowMode('off');
+    tm.updateSolarShadow(frame(main), [frame(instrument)]);
+    expect(t.viewShadows.size).toBe(0);
+    expect(t.solarMaterialUniforms.enabled.value).toBe(0);
+  });
+
+  it('gives the traversal camera an acquisition view\'s off-centre principal point', () => {
+    const { tm, main, instrument, body } = scene();
+    instrument.setViewOffset(100, 100, 20, -10, 100, 100);
+    tm.update(main, renderer, body, null, views(instrument));
+    const [view] = (tm as unknown as { viewCams: THREE.PerspectiveCamera[] }).viewCams;
+    expect(view!.projectionMatrix.elements[8]).toBeCloseTo(instrument.projectionMatrix.elements[8]!, 12);
+    expect(view!.projectionMatrix.elements[9]).toBeCloseTo(instrument.projectionMatrix.elements[9]!, 12);
+  });
+});

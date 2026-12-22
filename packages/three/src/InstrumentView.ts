@@ -83,6 +83,12 @@ const _lookTarget = new THREE.Vector3();
 
 /** Margin around a SPICE FOV boundary so its outline sits just inside the image. */
 const FOV_PADDING = 1.05;
+/**
+ * A field of view narrower than this (short/long side) is a line sensor or slit:
+ * at true aspect its image is a few pixels wide at best, and usually less than
+ * one, so nothing would be drawn (LROC NAC: 1/5000).
+ */
+const LINE_SENSOR_ASPECT = 1 / 16;
 
 /** FOV boundary data for drawing the actual sensor footprint outline. */
 export interface FovBoundary {
@@ -198,7 +204,10 @@ export class InstrumentView {
    * view falls back to a nominal 10°.
    */
   get fov(): [number, number] | null { return this._fovKnown ? this._fov : null; }
-  /** Angular extent of the rendered image, degrees — the coverage plus padding when drawn from a SPICE boundary. */
+  /**
+   * Angular extent of the rendered image, degrees: the coverage plus padding
+   * when drawn from a SPICE boundary, and square around a line sensor.
+   */
   get viewFov(): [number, number] { return this._viewFov; }
   /** How the camera was pointed on the last update: SPICE attitude, aimed at the target, or not at all. */
   get pointing(): InstrumentPointing { return this._pointing; }
@@ -209,6 +218,23 @@ export class InstrumentView {
     this._pointing = 'unavailable';
     this._unavailableReason = reason;
   }
+  /** Text beside the sensor name in the default inset (a host surface has its own UI). */
+  setStatus(status: string | null): void {
+    const label = [this.sensor?.body.name, status].filter(Boolean).join(' · ');
+    if (this.labelDiv.textContent !== label) this.labelDiv.textContent = label;
+  }
+
+  /** Without pointing nothing is drawn, so blank the last image: it belongs to another epoch. */
+  presentUnavailable(): void {
+    this.setStatus('No pointing');
+    const canvas = this.presentSurface, ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#000'; // opaque, or the main scene would show through the inset's border
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
   /**
    * Where the image sits inside the surface on the last rendered frame, in the
    * surface's CSS pixels — offsets are the letterbox/pillarbox bars. Null when
@@ -255,6 +281,11 @@ export class InstrumentView {
         this.fovCenterOffset = tight.centerOffset;
         padding = FOV_PADDING;
       }
+      const coverage: [number, number] = [hFov / padding, vFov / padding];
+      // Render a line sensor's surroundings along its narrow axis. The outline
+      // drawn from the boundary then marks the line it actually sees.
+      const line = !!fovBoundary && Math.min(hFov, vFov) < LINE_SENSOR_ASPECT * Math.max(hFov, vFov);
+      if (line) hFov = vFov = Math.max(hFov, vFov);
 
       // Use the instrument's actual FOV and aspect ratio
       this.instrAspect = hFov / vFov;
@@ -263,8 +294,9 @@ export class InstrumentView {
       this.camera.updateProjectionMatrix();
 
       this._viewFov = [hFov, vFov];
-      this._fov = [hFov / padding, vFov / padding];
-      this.fovDiv.textContent = `${hFov.toPrecision(4)}°×${vFov.toPrecision(4)}°`;
+      this._fov = coverage;
+      this.fovDiv.textContent = line ? `${coverage[0].toPrecision(3)}°×${coverage[1].toPrecision(3)}° line`
+        : `${hFov.toPrecision(4)}°×${vFov.toPrecision(4)}°`;
 
       // Update border color from sensor frustum color
       const fc = geo?.frustumColor as number[] | undefined;

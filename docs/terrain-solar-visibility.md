@@ -38,6 +38,9 @@ relit terrain and vehicle shadow maps use their existing paths.
 **A height clipmap filled from source terrain, a horizon map per clipmap texel computed on the GPU, and one filtered
 fetch per terrain fragment.** Not a shadow map, and no per-pixel ray march.
 
+An open instrument view has its own clipmap of the same fixed size, built around its own footprint; the two share one CPU build
+budget per frame, and the second is released a few seconds after the view closes.
+
 1. **Clipmap** (`SolarShadowClipmap.ts`). Up to four nested squares (default 8 / 24 / 80 / 320 km half-width at 256²:
    62 m / 0.19 km / 0.62 km / 2.5 km texels), each holding the terrain's radius minus the anchor radius in a **gnomonic** projection about
    one anchor frame, so the sphere is exact at any range. The **focus** is the ground under the camera, moved toward what

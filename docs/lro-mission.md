@@ -28,6 +28,23 @@ tolerance and segment index. The reducer validates its output against CSPICE,
 including between original knots. Publication may repackage whole CK segments
 into smaller gzip objects. Segments retain their source order and coverage.
 
+## Live instrument view
+
+**Instrument View** draws the Moon from the selected instrument, independently
+of the main camera: its own terrain and imagery detail, terminator and terrain
+shadows. Orbiting, zooming or turning the main camera away does not change it,
+and opening it does not change the main view.
+
+- **NAC is a line sensor.** It images one line 0.0006° wide, far thinner than a
+  pixel at true aspect. The view shows the 3° square around it and outlines the
+  line. The FOV readout gives the sensor's own coverage.
+- **A black image can be correct.** LRO spends about half of each orbit over the
+  night side. The panel then reads **Night side** with the Sun's depression at
+  the image center, for example 40° at 2012-09-16 00:00 UTC.
+- **After a jump**, the view shows **No pointing** until that time's camera
+  kernels load, then **Loading surface detail…** while coarser terrain or imagery
+  is replaced.
+
 ## Inspect and replay an LROC acquisition
 
 Open **Observations → Discover**, enter `nac.m110636472lc`, and select the

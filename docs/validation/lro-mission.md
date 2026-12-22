@@ -121,5 +121,57 @@ under the production origin. Position and all five attitude frames became
 ready at the 2009, 2014, 2025 and 2026 test epochs. The four seeks took
 0.93–3.41 s from the time each seek was requested.
 
+## Instrument view and main view independence
+
+`node scripts/test-instrument-views.mjs http://localhost:5240 OUTPUT` reads
+the rendered pixels of both views. Results below are from Chromium with
+software rendering (SwiftShader) at 960 × 640 against the public `lro-v1`
+kernels. They have not been repeated on GPU hardware. "Changed" is the share
+of image pixels that differ by more than 16 of 255.
+
+At a fixed time the main camera moved beside the instrument's ground track, far
+away, to the opposite side, close to the surface elsewhere, and to a view with
+the Moon behind it.
+
+| Feed | Before: changed, worst pose | After |
+| --- | --- | --- |
+| WAC, 2025-01-15 00:00 UTC, shadows off | 95.8% (black) | 0% |
+| WAC, 2018-04-07 05:26 UTC, shadows high | 20.5% | 0% |
+| NAC Left, NAC Right, 2025-01-15 00:00 UTC | No image drawn | 0% |
+| Bennu PolyCam, 2019-03-21 19:27:34 UTC | 0% | 0% |
+
+![WAC feed at one time with the main camera in three places, before and after](lro-mission/instrument-views-wac.webp)
+
+Opening the instrument used to stamp a black quadrilateral on the lit Moon in
+the main view, because both views shared one shadow map placed for the
+instrument.
+
+![Main view with the instrument open, before and after](lro-mission/instrument-views-main.webp)
+
+The image of a line sensor shows its surroundings with the line outlined.
+
+![NAC feed, before and after](lro-mission/instrument-views-nac.webp)
+
+| Seek (UTC) | Sun at image center | Feed |
+| --- | --- | --- |
+| 2025-01-15 00:00 | 23° above horizon | Lit terrain |
+| 2012-09-16 00:00 | 40° below horizon | Black. This is lunar night, and the panel says so |
+| 2018-04-07 05:26 | On the terminator | Lit and shadowed terrain |
+
+Every one of 121 rays through each image met a drawn terrain tile, and the warm
+repeat of a seek matched the cold one exactly. Playing at 10× for 30 s of
+wall time while the main camera jumped between the five positions, the feed's
+mean brightness never moved by more than 3.2 of 255 between samples.
+
+The second view shares the terrain, imagery and request limits of the first. The
+WAC runs ended with 45–75 MB of imagery and 15–17 MB of terrain resident, against
+537 MB limits for each. With terrain shadows on, the instrument adds one more
+shadow set of the same fixed size, released a few seconds after it closes. With
+no instrument open, images, draw calls, triangles and requests were identical to
+the previous version, with shadows on and off.
+
+The surface tile set of a mission site (`surfaceTiles`) is still selected for the
+main camera only, and is not drawn in instrument views.
+
 The [LRO guide](../lro-mission.md) contains the build, acceptance and release
 commands.

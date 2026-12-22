@@ -348,8 +348,11 @@ export class SolarShadowClipmap {
   private active = true;
   private sceneToBody: { origin: THREE.Vector3; q: THREE.Quaternion; scale: number } | null = null;
 
-  /** One frame: choose anchor and level centres, spend the build budget, refresh uniforms. */
-  update(frame: SolarShadowFrame, nowMs = performance.now()): void {
+  /**
+   * One frame: choose anchor and level centres, spend the build budget, refresh uniforms.
+   * `budgetShare` clipmaps of the same surface are updated this frame and split that budget.
+   */
+  update(frame: SolarShadowFrame, nowMs = performance.now(), budgetShare = 1): void {
     if (!this.active) { this.state = 'off'; this.uniforms.enabled.value = 0; return; }
     const scale = frame.scaleFactor;
     // Body-fixed km position of the camera and focus.
@@ -387,7 +390,7 @@ export class SolarShadowClipmap {
       this.site = g; this.siteMoves++;
     }
     this.schedule(this.site!, nowMs);
-    this.fill(nowMs);
+    this.fill(nowMs, this.budgetMs / budgetShare);
     this.refreshUniforms(frame, tf, rcKm);
   }
 
@@ -465,7 +468,7 @@ export class SolarShadowClipmap {
   }
 
   /** Fill the level being built, row by row, within the frame budget. Swaps it in when complete. */
-  private fill(nowMs: number): void {
+  private fill(nowMs: number, budgetMs: number): void {
     const l = this.levels.find(x => x.building && x.building.retryAtMs <= nowMs);
     if (!l || !l.building || !this.anchor) { this.finishState(); return; }
     if (l.building.row >= l.cfg.size) this.retryUnknown(l.building, l.back);
@@ -474,7 +477,7 @@ export class SolarShadowClipmap {
     const start = performance.now();
     let rows = 0;
     // At least one row per frame, so a zero budget still makes progress.
-    while (b.row < n && (rows === 0 || performance.now() - start < this.budgetMs)) {
+    while (b.row < n && (rows === 0 || performance.now() - start < budgetMs)) {
       rows++;
       const y = b.row++;
       const nn = b.offset[1] + (y + 0.5 - n / 2) * l.texelKm;
