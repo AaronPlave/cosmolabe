@@ -67,10 +67,13 @@ Publish the kernels as a new `kernels/europa-clipper` build before merging, so t
 
 ## Measuring load and memory
 
-Build the viewer with the example catalogs and serve it, then measure it from another terminal:
+Build the viewer with the example catalogs and their menu entries (`--switch-to` picks from that menu) and serve it, then measure it from another terminal:
 
 ```bash
-npm run build && BUNDLE_TEST_CATALOGS=1 npm run build -w apps/viewer
+npm run build
+BUNDLE_TEST_CATALOGS=1 \
+VITE_CATALOG_SOURCES='[{"id":"examples","name":"Examples","indexUrl":"test-catalogs/index.json"}]' \
+  npm run build -w apps/viewer
 npm run preview -w apps/viewer
 ```
 

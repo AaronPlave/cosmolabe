@@ -1,0 +1,104 @@
+{
+  "catalog": "test-catalogs/europa-clipper",
+  "mobile": false,
+  "browser": "Chromium 159.0.8154.112",
+  "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "server": "http://localhost:4173",
+  "date": "2026-12-22",
+  "runs": [
+    {
+      "label": "cold",
+      "sceneSeconds": 13.9,
+      "readySeconds": 18.9,
+      "transferMB": {
+        "other": 0.2,
+        "application": 2.9,
+        "textures": 17.9,
+        "models": 35.8,
+        "kernels": 172.8
+      },
+      "trails": {
+        "arcs": 28,
+        "points": 260725,
+        "totalMs": 2404,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 210901,
+          "ms": 1908
+        }
+      },
+      "memory": {
+        "pageHeapMB": 17.8,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      },
+      "memoryAfterSeeks": {
+        "pageHeapMB": 19.1,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      }
+    },
+    {
+      "label": "warm",
+      "sceneSeconds": 12.7,
+      "readySeconds": 16.9,
+      "transferMB": {
+        "other": 0.2,
+        "application": 1.4,
+        "textures": 0.2,
+        "models": 35.7,
+        "kernels": 150.2
+      },
+      "trails": {
+        "arcs": 28,
+        "points": 260725,
+        "totalMs": 2483,
+        "slowest": {
+          "arc": "Europa Clipper arc27",
+          "points": 210901,
+          "ms": 2038
+        }
+      },
+      "memory": {
+        "pageHeapMB": 17.8,
+        "pageWasmMB": 167.8,
+        "workers": 1,
+        "workerWasmMB": [
+          167.8
+        ]
+      }
+    }
+  ],
+  "seeks": {
+    "count": 40,
+    "medianMs": 209.8,
+    "p95Ms": 373.1,
+    "worstMs": 1251.3
+  },
+  "afterSwitch": {
+    "to": "Solar System",
+    "before": {
+      "pageHeapMB": 17.8,
+      "pageWasmMB": 167.8,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    },
+    "after": {
+      "pageHeapMB": 23.5,
+      "pageWasmMB": 335.6,
+      "workers": 1,
+      "workerWasmMB": [
+        167.8
+      ]
+    }
+  },
+  "errors": []
+}

@@ -4,7 +4,10 @@
  * kind, JavaScript heap, WebAssembly memory on the page and in its workers, trail
  * building, seek cost, and what is released after switching to another example.
  *
- *   npm run build && BUNDLE_TEST_CATALOGS=1 npm run build -w apps/viewer
+ *   npm run build
+ *   BUNDLE_TEST_CATALOGS=1 \
+ *   VITE_CATALOG_SOURCES='[{"id":"examples","name":"Examples","indexUrl":"test-catalogs/index.json"}]' \
+ *     npm run build -w apps/viewer
  *   npm run preview -w apps/viewer &                      # or any served viewer
  *   node scripts/measure-catalog-load.mjs test-catalogs/europa-clipper \
  *     [--url http://localhost:4173] [--mobile] [--switch-to 'Solar System'] [--json out.json]
@@ -25,13 +28,17 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 } });
 if (positionals.length !== 1) { console.error('usage: measure-catalog-load.mjs <catalog path without .json> [options]'); process.exit(2); }
 
-/** Remember every WebAssembly memory made in this realm, so its size can be read later. */
+/**
+ * Remember every WebAssembly memory made in this realm, so its size can be read later.
+ * Weakly: a strong reference would keep a released scene's memory alive and count it.
+ */
 const watchMemory = () => {
   if (globalThis.__wasmMemories) return;
-  const seen = globalThis.__wasmMemories = new Set();
+  const seen = globalThis.__wasmMemories = new Set(), known = new WeakSet();
+  const remember = m => { if (!known.has(m)) { known.add(m); seen.add(new WeakRef(m)); } };
   const note = result => {
     const instance = result?.instance ?? result;
-    for (const value of Object.values(instance?.exports ?? {})) if (value instanceof WebAssembly.Memory) seen.add(value);
+    for (const value of Object.values(instance?.exports ?? {})) if (value instanceof WebAssembly.Memory) remember(value);
     return result;
   };
   for (const name of ['instantiate', 'instantiateStreaming']) {
@@ -39,9 +46,9 @@ const watchMemory = () => {
     if (original) WebAssembly[name] = (...args) => original.apply(WebAssembly, args).then(note);
   }
   const Memory = WebAssembly.Memory;
-  WebAssembly.Memory = new Proxy(Memory, { construct(target, args) { const m = new target(...args); seen.add(m); return m; } });
+  WebAssembly.Memory = new Proxy(Memory, { construct(target, args) { const m = new target(...args); remember(m); return m; } });
 };
-const readMemory = () => [...(globalThis.__wasmMemories ?? [])].reduce((sum, m) => sum + m.buffer.byteLength, 0);
+const readMemory = () => [...(globalThis.__wasmMemories ?? [])].reduce((sum, ref) => sum + (ref.deref()?.buffer.byteLength ?? 0), 0);
 const MB = bytes => Number((bytes / 1e6).toFixed(1));
 const kindOf = url => /\.(bsp|bc|tls|tpc|tf|ti|tsc|bpc|bds)(\.gz)?(\?|$)/i.test(url) ? 'kernels' : /\.(glb|gltf|cmod|obj|3ds|bin)(\?|$)/i.test(url) ? 'models'
   : /\.(jpg|jpeg|png|dds|webp|ktx2)(\?|$)/i.test(url) ? 'textures' : /\.(js|css|wasm|html)(\?|$)/i.test(url) ? 'application' : 'other';
