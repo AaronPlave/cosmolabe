@@ -23,7 +23,7 @@
     EVENT_KINDS, isSelectedEvent,
   } from '../../lib/event-finder.svelte';
   import {
-    activeEventsAtTime, eventContainsTime, eventLaneTitle, eventTimelineFractions, formatSeconds,
+    activeEventsAtTime, eventContainsTime, eventLaneRelation, eventLaneTitle, eventTimelineFractions, formatSeconds,
   } from '../../lib/event-query';
   import { timeline, eventKey, ghostEt, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import { openTool } from '../../lib/shell.svelte';
@@ -60,12 +60,7 @@
   // Label: what the lane finds, then between whom. A default query label
   // ("Closest approach: Earth / Mars") repeats the bodies the secondary text
   // already names, so it is cut back to the kind.
-  const relation = $derived.by(() => {
-    const b = item.query.bodies ?? {};
-    if (b.observer && b.target) return `${b.observer} → ${b.target}`;
-    if (b.front && b.back) return b.observer ? `${b.front} / ${b.back} from ${b.observer}` : `${b.front} / ${b.back}`;
-    return '';
-  });
+  const relation = $derived(eventLaneRelation(item.query));
   const title = $derived(eventLaneTitle(item, EVENT_KINDS.find(k => k.kind === item.query.kind)?.label));
 
   const isSelected = isSelectedEvent;
@@ -114,7 +109,7 @@
     <button
       class="tl-label-main"
       onclick={edit}
-      title="{relation ? `${title} · ${relation}` : title} — edit in Event Finder"
+      title="{relation ? `${title} · ${eventLaneRelation(item.query, true)}` : title} — edit in Event Finder"
     >
       <span class="tl-primary">{title}</span>
       {#if relation}<span class="tl-secondary">{relation}</span>{/if}

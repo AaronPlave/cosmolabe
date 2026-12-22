@@ -33,6 +33,14 @@ export interface EventGeometryVector {
   target: string;
   observer: string;
   abcorr: string;
+  /**
+   * When set, this vector is not read at the search's own epoch but at the
+   * corrected *target* epoch of `readAt` — as phase angle reads the illuminator
+   * from the target at the target's light-time epoch, `et - lt`. Its coverage
+   * is derived in those epochs and mapped back to search epochs through
+   * `readAt`'s light time. `readAt` itself must not set `readAt`.
+   */
+  readAt?: Omit<EventGeometryVector, 'readAt'>;
 }
 
 /** Everything a search's SPICE calculation depends on, beyond its window. */
@@ -348,6 +356,53 @@ export function assessEventCoverage(
         ? `${formatEt(windows[0]!.start)} – ${formatEt(windows[0]!.end)}`
         : `${windows.length} separate intervals from ${formatEt(windows[0]!.start)} to ${formatEt(windows[windows.length - 1]!.end)}`;
 
+  /**
+   * Observer epochs whose corrected target epoch falls in `targetReach`:
+   * solved per edge where the source can, otherwise sized from sampled light
+   * time over `sampleOver` — a heuristic, not a bound, so the answer says so.
+   */
+  const toObserverEpochs = (
+    vector: EventGeometryVector,
+    direction: -1 | 1,
+    targetReach: readonly EtInterval[],
+    sampleOver: readonly EtInterval[],
+  ): EtInterval[] => {
+    const exact = mapTargetWindows(vector, direction, targetReach, sampleOver, source);
+    if (exact !== undefined) return exact;
+    caveats.push(
+      `Window edges under ${vector.abcorr} were sized from sampled light time, not solved, so they may be optimistic.`,
+    );
+    let ltMin = Infinity;
+    let ltMax = 0;
+    if (source.lightTime) {
+      const finite = sampleOver.filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end));
+      // Light time barely changes across its own size, so a target-epoch span
+      // samples it as well as the observer-epoch span it maps to.
+      for (const w of finite.length > 0 ? finite : targetReach) {
+        for (let k = 0; k <= LIGHT_TIME_SAMPLES; k++) {
+          const t = w.start + ((w.end - w.start) * k) / LIGHT_TIME_SAMPLES;
+          try {
+            const lt = source.lightTime(vector.target, vector.observer, t);
+            if (Number.isFinite(lt) && lt >= 0) {
+              ltMin = Math.min(ltMin, lt);
+              ltMax = Math.max(ltMax, lt);
+            }
+          } catch {
+            // An epoch SPICE refuses is caught by the probe below; here it
+            // only cannot size a margin.
+          }
+        }
+      }
+    }
+    const lower = Number.isFinite(ltMin) ? Math.max(0, ltMin * 0.99 - 1) : 0;
+    const upper = ltMax * 1.01 + (Number.isFinite(ltMin) ? 1 : 0);
+    return targetReach.map((w) =>
+      direction < 0
+        ? { start: w.start + upper, end: w.end + lower }
+        : { start: w.start - lower, end: w.end - upper })
+      .filter((w) => w.end > w.start);
+  };
+
   let usable: EtInterval[] | null = null;
 
   for (const vector of dependencies.vectors) {
@@ -397,46 +452,26 @@ export function assessEventCoverage(
       if (observerReach.length === 0) explainChain(observer, true);
       if (targetReach.length === 0) explainChain(target, true);
 
-      let shifted: EtInterval[];
       // The target is read at t +/- light time, so these two spans need not
       // overlap at the same epoch. Map the target span to observer epochs first.
-      const exactShift = mapTargetWindows(vector, direction as -1 | 1, targetReach, observerReach, source);
-      if (exactShift !== undefined) {
-        shifted = exactShift;
-      } else {
-        // No way to solve the edges exactly: size a margin from sampled light
-        // time. That is a heuristic, not a bound, so the answer says so.
-        caveats.push(
-          `Window edges under ${vector.abcorr} were sized from sampled light time, not solved, so they may be optimistic.`,
-        );
-        let ltMin = Infinity;
-        let ltMax = 0;
-        if (source.lightTime) {
-          for (const w of observerReach) {
-            for (let k = 0; k <= LIGHT_TIME_SAMPLES; k++) {
-              const t = w.start + ((w.end - w.start) * k) / LIGHT_TIME_SAMPLES;
-              try {
-                const lt = source.lightTime(vector.target, vector.observer, t);
-                if (Number.isFinite(lt) && lt >= 0) {
-                  ltMin = Math.min(ltMin, lt);
-                  ltMax = Math.max(ltMax, lt);
-                }
-              } catch {
-                // An epoch SPICE refuses is caught by the probe below; here it
-                // only cannot size a margin.
-              }
-            }
-          }
-        }
-        const lower = Number.isFinite(ltMin) ? Math.max(0, ltMin * 0.99 - 1) : 0;
-        const upper = ltMax * 1.01 + (Number.isFinite(ltMin) ? 1 : 0);
-        shifted = targetReach.map((w) =>
-          direction < 0
-            ? { start: w.start + upper, end: w.end + lower }
-            : { start: w.start - lower, end: w.end - upper })
-          .filter((w) => w.end > w.start);
+      // SPICE also starts its light-time iteration from the target's
+      // geometric state at the observer epoch itself, so the target has to be
+      // reachable at `t` as well as at the corrected epoch.
+      windows = intersect(intersect(observerReach, targetReach), toObserverEpochs(vector, direction as -1 | 1, targetReach, observerReach));
+    }
+
+    // A vector read at another vector's target epoch: what was just derived is
+    // in those epochs, and the search's own epochs are their preimage.
+    if (vector.readAt && windows.length > 0) {
+      const outer = vector.readAt;
+      const outerDirection = lightTimeDirection(outer.abcorr);
+      if (outerDirection !== 0) {
+        const outerObserver = resolveId(source, outer.observer);
+        const outerReach = outerObserver === null ? []
+          : outerObserver === SSB ? [{ start: -Infinity, end: Infinity }]
+          : windowsWhere([outerObserver], (t) => chainAt(outerObserver, t).nodes[chainAt(outerObserver, t).nodes.length - 1] === SSB);
+        windows = intersect(outerReach, toObserverEpochs(outer, outerDirection as -1 | 1, windows, outerReach));
       }
-      windows = intersect(observerReach, shifted);
     }
 
     if (windows.length === 0 && problems.length === problemsBefore) {
@@ -572,14 +607,23 @@ function mapTargetWindows(
     }
   };
 
-  /** Move `t` inward (by `sign`) until the corrected target epoch is on the covered side of `edge`. */
+  /**
+   * Move `t` inward (by `sign`) until the corrected target epoch is on the
+   * covered side of `edge`. When SPICE cannot evaluate the vector at any
+   * candidate at all, the edge is not this one: the observer epoch itself is
+   * unusable there (the target's own state at `t` starts SPICE's light-time
+   * iteration), which the caller's same-epoch coverage already cuts, so the
+   * solved preimage stands.
+   */
   const settle = (t: number, edge: number, sign: 1 | -1): number | undefined => {
+    let evaluated = false;
     for (let nudge = 0; nudge <= MAX_EDGE_NUDGE; nudge = nudge === 0 ? 1e-3 : nudge * 4) {
       const candidate = t + sign * nudge;
       const tau = read(candidate);
+      if (tau !== undefined) evaluated = true;
       if (tau !== undefined && (sign > 0 ? tau >= edge : tau <= edge)) return candidate;
     }
-    return undefined;
+    return evaluated ? undefined : t;
   };
 
   const out: EtInterval[] = [];

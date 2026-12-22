@@ -45,7 +45,7 @@ import {
   type KernelSource,
   type WorkerGeometrySearch,
 } from './SpiceCacheWorker.js';
-import type { EtInterval, EtSeconds, GeometryFinderProvider } from '@cosmolabe/core';
+import type { AngleMeasurement, EtInterval, EtSeconds, EventGeometryDependencies, GeometryFinderProvider } from '@cosmolabe/core';
 
 /**
  * What a search needs furnished, as its caller understands it.
@@ -417,6 +417,8 @@ export class GeometrySearchWorker {
       acquisition: query => held(async () => (await delegate()).acquisition(query)),
       stateTransform: (from, to, et) =>
         held(async () => (await delegate()).stateTransform(from, to, et)),
+      coverage: (dependencies: EventGeometryDependencies) =>
+        held(async () => (await delegate()).coverage(dependencies)),
 
       finish: () => {
         // Said by the caller when its whole search is done, which is the only
@@ -439,6 +441,10 @@ export class GeometrySearchWorker {
             p.gfsep(t1, s1, f1, t2, s2, f2, abcorr, observer, relate, refval, adjust, step, cnfine),
           ),
 
+        gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
+          adjust: number, step: EtSeconds, cnfine: EtInterval[]) =>
+          intervals((p) => p.gfpa!(target, illuminator, abcorr, observer, relate, refval, adjust, step, cnfine)),
+
         gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
           intervals((p) =>
             p.gfoclt(occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine),
@@ -454,6 +460,9 @@ export class GeometrySearchWorker {
 
         altitude: (target: string, abcorr: string, observer: string, et: EtSeconds) =>
           held(async () => (await delegate()).provider.altitude!(target, abcorr, observer, et)),
+
+        angle: (measurement: AngleMeasurement, et: EtSeconds) =>
+          held(async () => (await delegate()).provider.angle!(measurement, et)),
       },
     };
 

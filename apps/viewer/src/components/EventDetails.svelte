@@ -13,7 +13,8 @@
   import { eventDuration, eventEnd, eventStart, isIntervalEvent } from '@cosmolabe/core';
   import { etToUtcString } from '../lib/viewer-state.svelte';
   import { EVENT_KINDS, ef, selectEvent } from '../lib/event-finder.svelte';
-  import { formatMetric, formatSeconds, formatCoordinates, headlineMetric } from '../lib/event-query';
+  import { formatSeconds, formatCoordinates, headlineMetric } from '../lib/event-query';
+  import EventMetricValue from './EventMetricValue.svelte';
   import { configuredEventQueries } from '../lib/event-finder.svelte';
   import { showReference } from '../lib/spatial-measurements.svelte';
   import { parseSurfaceSite, type SurfacePointEndpoint } from '@cosmolabe/core';
@@ -136,7 +137,7 @@
   {#each metrics as metric}
     <div class="ui-data-row">
       <span class="ui-label">{metric.label}</span>
-      <span class="ui-readout">{formatMetric(metric)}</span>
+      <EventMetricValue {event} {metric} />
     </div>
   {/each}
   {#if isIntervalEvent(event)}

@@ -1,29 +1,33 @@
 /**
  * The Event Finder's user-facing event families (#471 review).
  *
- * Seven event kinds are implementation-level distinctions; a person asks one
- * of four questions. This maps between the two without merging engines or
+ * Nine event kinds are implementation-level distinctions; a person asks one
+ * of six questions. This maps between the two without merging engines or
  * changing any kind, query, link or control-API format: the Distance family's
  * controls (From, Find) select one of the four distance kinds, and an existing
  * query's kind and parameters reconstruct the same controls.
  */
 import type { EventKind } from '@cosmolabe/core';
 
-export type EventFamily = 'distance' | 'horizon' | 'occultation' | 'altitude';
+export type EventFamily = 'distance' | 'horizon' | 'occultation' | 'separation' | 'phase' | 'altitude';
 
 export const EVENT_FAMILIES: readonly { id: EventFamily; label: string; description: string }[] = [
   { id: 'distance', label: 'Distance / close approach', description: 'Closest approaches and distance windows, from a body or a surface site' },
   { id: 'horizon', label: 'Horizon crossing', description: 'A target rising or setting at a surface site' },
   { id: 'occultation', label: 'Eclipse / occultation', description: 'One body passing in front of another' },
+  { id: 'separation', label: 'Angular separation', description: 'Two bodies within or beyond an angle as seen from an observer' },
+  { id: 'phase', label: 'Phase angle', description: 'The Sun–target–observer angle within or beyond a value' },
   { id: 'altitude', label: 'Altitude / terrain clearance', description: 'Highest or lowest height of a spacecraft over a body' },
 ];
 
 const FAMILY_OF: Record<string, EventFamily> = {
   'closest-approach': 'distance', 'distance-range': 'distance', 'site-closest-approach': 'distance', 'site-range': 'distance',
-  'site-horizon': 'horizon', occultation: 'occultation', 'trajectory-extremum': 'altitude',
+  'site-horizon': 'horizon', occultation: 'occultation', 'angular-separation': 'separation', 'phase-angle': 'phase',
+  'trajectory-extremum': 'altitude',
 };
 const FAMILY_DEFAULT: Record<EventFamily, string> = {
-  distance: 'closest-approach', horizon: 'site-horizon', occultation: 'occultation', altitude: 'trajectory-extremum',
+  distance: 'closest-approach', horizon: 'site-horizon', occultation: 'occultation', separation: 'angular-separation', phase: 'phase-angle',
+  altitude: 'trajectory-extremum',
 };
 
 /** The family a kind is presented under; a kind this table does not know is its own family. */

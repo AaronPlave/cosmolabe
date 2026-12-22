@@ -7,13 +7,20 @@ makes them cheaper to stream without changing any answer CSPICE gives:
 - the largest cruise attitude CKs are split into chunks of whole segments;
 - every prepared file is gzipped on its own.
 
-Status after the integrated pass: the catalog plays the prepared manifest. All
-20 cruise CKs over 24 MB are split (the first 10 below, then the remaining 10
-from 2001-2003), and `check-prepared-ck-chunks.ts` passes over all of them:
-11,712 epochs, 0 mismatches. The dev server makes any prepared file missing
-from `.naif-prepared/` on first request (see `vite.config.ts`), so a fresh
-checkout needs no preparation step; running the script ahead of time only
-moves that work earlier.
+Status after the integrated pass: the catalog's local manifest is the prepared
+manifest. All 20 cruise CKs over 24 MB are split (the first 10 below, then the
+remaining 10 from 2001-2003), and `check-prepared-ck-chunks.ts` passes over all
+of them: 11,712 epochs, 0 mismatches.
+
+The default dev server (`DEV_DATA_MODE=auto`) and the hosted viewer do not read
+this local output: they play the published `coverage.json` build pinned in
+`scripts/data-hosting/datasets.json`, served from the R2 data host (see
+[kernel residency](kernel-residency.md#try-it)). The prepared manifest and
+`.naif-prepared/` are used when the dev server runs with `DEV_DATA_MODE=local`,
+for working on output that is not yet published. In that mode the dev server
+makes any prepared file missing from `.naif-prepared/` on first request (see
+`vite.config.ts`), so no preparation step is needed; running the script ahead
+of time only moves that work earlier.
 
 Numbers below come from Node on this machine (4 cores), not from a browser.
 The raw data is in `docs/benchmarks/kernel-prepared-cassini.json`.
@@ -58,7 +65,7 @@ These changes are not made here:
 
 - **Dev server route:** serve `apps/viewer/.naif-prepared/` at `/naif-prepared/`, a sibling of `/naif/`, as raw `.gz` bytes. Use `Content-Type: application/gzip` or `application/octet-stream`, and **no** `Content-Encoding`. The URLs are relative to the manifest at `test-catalogs/`, so they resolve to `<base>naif-prepared/…`. The folder also belongs in Vite's watch-ignore list, next to `.naif-cache`.
 - **Fetch path:** when a URL ends in `.gz`, gunzip it with `DecompressionStream('gzip')`. Skip that if the bytes don't start with `1f 8b`, because a server or proxy has already decoded them. Count progress against `transferBytes` (bytes on the wire) and check the decoded length against `bytes`; `sha256` can be checked as well. Furnish under the entry's `name`.
-- **Catalog:** point `kernelStreaming.manifest` at `cassini-mission.prepared.kernels.json` to use it.
+- **Catalog:** point `kernelStreaming.manifest` at `cassini-mission.prepared.kernels.json` to use it. In the default dev mode this is replaced by the pinned hosted `coverage.json`; run with `DEV_DATA_MODE=local` to play it.
 
 ## Splitting CKs: segment-granular, word for word
 

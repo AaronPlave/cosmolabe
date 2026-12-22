@@ -32,6 +32,11 @@
       "types": "./dist/index.d.ts",
       "development": "./src/index.ts",
       "import": "./dist/index.js"
+    },
+    "./coverage": {
+      "types": "./dist/geometry/events/coverage.d.ts",
+      "development": "./src/geometry/events/coverage.ts",
+      "import": "./dist/geometry/events/coverage.js"
     }
   },
   "files": [

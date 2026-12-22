@@ -38,7 +38,17 @@ npm run dev -w apps/viewer
 
 Then open `http://localhost:5173/?catalog=test-catalogs/cassini-mission`.
 
-The catalog plays the *prepared* manifest
+By default (`DEV_DATA_MODE=auto`) the dev server serves the catalog with
+`kernelStreaming.manifest` pointing at the immutable `coverage.json` of the
+Cassini build pinned in `scripts/data-hosting/datasets.json`, the same dataset
+the hosted viewer plays. The manifest and every kernel object it lists are
+fetched from the R2 data host through the dev server's same-origin
+`test-catalogs/__hosted/` proxy, so a fresh checkout needs no NAIF downloads or
+local preparation. Set `DATA_BASE_URL` to use another data host; see
+[data hosting](data-hosting.md#local-development).
+
+To work on unpublished kernel output, start the dev server with
+`DEV_DATA_MODE=local`. The catalog then plays its local *prepared* manifest
 (`cassini-mission.prepared.kernels.json`, see
 [kernel-prepared-assets.md](kernel-prepared-assets.md)): every file gzipped on
 its own and the big cruise CKs split into whole-segment chunks. The dev server
@@ -48,12 +58,12 @@ chunk boundaries are recorded in the manifest, and the result is checked
 against its length and sha256). Files the manifest has not prepared are
 fetched as they are through `/naif/`.
 
-The dev server proxies `/naif/pub/naif/...` to `https://naif.jpl.nasa.gov`
-(the archive sends no CORS headers) and keeps every file it fetches under
-`apps/viewer/.naif-cache/`, so each kernel crosses the network once per
-machine. The first visit to a period downloads its kernels from NAIF; later
-visits are local. The proxy exists only in the dev server: a production build
-has no route for these URLs.
+In local mode the dev server proxies `/naif/pub/naif/...` to
+`https://naif.jpl.nasa.gov` (the archive sends no CORS headers) and keeps every
+file it fetches under `apps/viewer/.naif-cache/`, so each kernel crosses the
+network once per machine. The first visit to a period downloads its kernels
+from NAIF; later visits are local. The `/naif/` and `/naif-prepared/` routes
+exist only in the dev server: a production build has no route for these URLs.
 
 Things to try:
 
@@ -130,6 +140,17 @@ worker is.
   replaced by its marker at the known position instead of being held at its
   last attitude, and sensors report their SPICE attitude as unavailable. None
   of the epochs checked below falls in such a gap.
+- **Faults read the archive (#43):** the stream attaches the manifest to its
+  SPICE instance as core's `KernelArchiveProvider` (`kernel-archive.ts`), by
+  each file's `structures` and `bodies`, with the residency controller's
+  state. An epoch the manifest covers but whose files are not resident is
+  `pending` (or `load-failed` after a failed fetch or furnish), never a gap.
+  An object's index proves a source gap only when it is complete: every
+  kernel of its kind says which objects it carries (Cassini's `de440s.bsp`
+  names no bodies, so no SPK index is complete) and every kernel carrying it
+  has coverage. A partial index names candidates and leaves an uncovered epoch
+  to SPICE. Indexes are built once per object; a query on the rendering path
+  looks only at the windows around the epoch. Asking fetches nothing.
 - **Trails:** Cassini has two arcs. During cruise (to 2004-06-01) the trail is
   1 year around the Sun; in the tour it is 10 days around Saturn. The
   full-mission path is the precomputed overview line, not a live trail.

@@ -391,8 +391,9 @@ In the Event Finder these kinds appear under the user-facing families: the
 Distance: center to center, or slant range / ground track; Find: closest,
 farthest, within, beyond or exactly) selects one of
 `closest-approach`, `distance-range`, `site-closest-approach` and `site-range`,
-and **Horizon crossing** is `site-horizon`. Kinds, queries and links are
-unchanged.
+**Horizon crossing** is `site-horizon`, and **Angular separation** and
+**Phase angle** are `angular-separation` and `phase-angle`. Kinds, queries and
+links are unchanged.
 
 SPICE GF cannot use a surface site as an observer, so these run a bounded
 scalar search in `packages/core/src/geometry/scalar-search.ts`: the window is

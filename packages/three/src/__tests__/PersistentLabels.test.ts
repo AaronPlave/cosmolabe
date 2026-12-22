@@ -120,6 +120,24 @@ describe('persistent annotation arbitration', () => {
     }
     expect(l.states.get('b')?.opacity).toBe(1);expect(l.handoffs).toBe(1);
   });
+  it('keeps the larger of two equal-priority incumbents that converge during a zoom out', () => {
+    // Ids sort the shrinking, fading name first, as in the nightly Mars sweep
+    // (gazetteer 14191 vs 4271): id order must not decide the contest.
+    const l = new PersistentLabels();
+    const at = (id: string, x: number, eligibility: number): LabelCandidate =>
+      ({ id, priority: 31, eligibility, box: { x0: x, y0: 10, x1: x + 90, y1: 30 } });
+    settle(l, [at('p:1', 0, 3), at('p:4', 300, 15)]);
+    const owners: string[][] = [];
+    for (let i = 0; i < 120; i++) {
+      // Zooming out: both names shrink by the same factor and slide together.
+      const zoom = Math.pow(0.985, i);
+      l.update([at('p:1', 150 - 150 * zoom, 3 * zoom), at('p:4', 150 + 150 * zoom, 15 * zoom)], [], 500 + i * 16);
+      owners.push([...l.states.values()].filter(s => s.accepted).map(s => s.id).sort());
+    }
+    const p4 = owners.map(o => o.includes('p:4'));
+    expect(p4.every(Boolean)).toBe(true);
+    expect(owners.at(-1)).toEqual(['p:4']);
+  });
   it('requires entry clearance before admitting a neighbor near a contested edge', () => {
     const l=new PersistentLabels();settle(l,[candidate('owner',70)]);
     for(let i=0;i<120;i++) {

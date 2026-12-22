@@ -1,5 +1,5 @@
 /**
- * Event Finder families (#471 review): four user-facing questions over the
+ * Event Finder families (#471 review): six user-facing questions over the
  * registered kinds, with the Distance controls mapping onto the four existing
  * distance kinds and reconstructing from a configured query.
  */
@@ -8,11 +8,12 @@ import { builtinEventKinds } from '@cosmolabe/core';
 import { DISTANCE_FINDS, distanceKind, distanceMode, familyDefaultKind, familyOfKind, unfamiliarKinds, type DistanceFrom } from '../event-families';
 
 describe('event families', () => {
-  it('covers every registered kind with one of four families', () => {
+  it('covers every registered kind with one of six families', () => {
     const kinds = builtinEventKinds().list();
+    const families = ['distance', 'horizon', 'occultation', 'separation', 'phase', 'altitude'] as const;
     expect(unfamiliarKinds(kinds)).toEqual([]);
-    expect(new Set(kinds.map(k => familyOfKind(k.kind)))).toEqual(new Set(['distance', 'horizon', 'occultation', 'altitude']));
-    for (const f of ['distance', 'horizon', 'occultation', 'altitude'] as const) expect(familyOfKind(familyDefaultKind(f))).toBe(f);
+    expect(new Set(kinds.map(k => familyOfKind(k.kind)))).toEqual(new Set(families));
+    for (const f of families) expect(familyOfKind(familyDefaultKind(f))).toBe(f);
   });
 
   it('maps every supported From × Find to one distance kind and back', () => {

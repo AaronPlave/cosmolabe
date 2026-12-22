@@ -137,6 +137,12 @@ export interface EventMetric {
   unit?: string;
   /** Suggested fraction digits for display. */
   precision?: number;
+  /**
+   * When the value occurred, for a measurement taken at an instant other than
+   * the event's own — the extreme angle inside a threshold window. A UI can
+   * seek there. Absent when the value belongs to the event as a whole.
+   */
+  et?: EtSeconds;
 }
 
 /** Whether a kind yields points in time, spans, or both. */
