@@ -11,6 +11,7 @@
    */
   import type { MissionActivity } from '@cosmolabe/core';
   import { activityDuration, clusterPx, activityEvent, activityLayout, activityMarkLabel, laneColor, visibleActivityMarks } from '../../lib/mission-activities';
+  import { bandPaint } from '../../lib/label-contrast';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import { previewEvent, isSelectedEvent } from '../../lib/event-finder.svelte';
   import { timeline, eventKey, setTimelineHover, focusTrack, toggleTrackFocus, chooseTimelineRecord } from '../../lib/timeline.svelte';
@@ -35,6 +36,9 @@
   // A host-named group is its own heading; kinds get their plural.
   const heading = $derived(grouped ? label : kinds[label] ?? label);
   const color = $derived(laneColor(items, label));
+  // Opaque fills with the ink that reads on each: dim for the rest, the
+  // lane's full colour for what is current (#344 re-review: no faded labels).
+  const paint = $derived({ dim: bandPaint(color, 0.3), on: bandPaint(color, 1) });
   let menu = $state<ReturnType<typeof TrackMenu>>();
   const vehicleLabel = $derived(items[0]?.vehicle);
   const selected = $derived(items.find(a => isSelectedEvent(activityEvent(a))));
@@ -102,7 +106,7 @@
             class:selected={members.some(a => a.id === selected?.id)} class:bounded={item.provenance.timing === 'bounded'}
             class:previewed={timeline.previewEventId === eventKey(activityEvent(item))}
             disabled={count === 1 && item.enabled === false} data-tl-event-mark data-ev-kind="mission-activity"
-            style={`--ev: ${color}; top: ${row * 21 + 3}px; left: ${left}px; width: ${width}px`}
+            style={`--ev: ${color}; --ev-fill: ${paint.dim.fill}; --ev-ink: ${paint.dim.ink}; --ev-fill-on: ${paint.on.fill}; --ev-ink-on: ${paint.on.ink}; top: ${row * 21 + 3}px; left: ${left}px; width: ${width}px`}
             aria-label={activityMarkLabel(mark)} title={count > 1 ? zoom ? `Zoom into ${count} activities` : `${groupTitle(members)}\nClick to choose one` : description(item)}
             onclick={event => count > 1 ? (zoom ? zoomTo(windowStart, windowEnd) : offer(members, event)) : select(item)} onfocus={() => { if (matchMedia('(hover: hover)').matches) previewEvent(count > 1 ? null : activityEvent(item)); }} onblur={() => previewEvent(null)}
           >{#if count > 1}{#if width >= clusterPx(count)}<span class="count">{zoom && width >= clusterPx(count) + 60 ? `${count} activities` : count}</span>{/if}{:else if !point && !labelRoom}{#if item.outcome?.status === 'failed'}<CircleAlert size={10}/>{/if}<span>{item.name}</span>{/if}</button>
@@ -137,11 +141,11 @@
   .activity-lane { padding:2px 0; font-size:11px; }
   .activity-lane.wide { display:grid; align-items:center; }
   .activity-axis { position:relative; background:rgb(255 255 255 / 3%); overflow:hidden; }
-  .activity-mark { position:absolute; height:17px; background:var(--ev); opacity:.72; border-radius:2px; overflow:hidden; font-size:10px; white-space:nowrap; text-align:center; }
-  .activity-mark.bounded { background:color-mix(in srgb, var(--ev) 12%, transparent); box-shadow:inset 0 -2px color-mix(in srgb, var(--ev) 55%, transparent); color:var(--color-text-secondary); }
-  .activity-mark.active:not(.bounded) { opacity:1; color:#111; }
+  .activity-mark { position:absolute; height:17px; background:var(--ev-fill); color:var(--ev-ink); border-radius:2px; overflow:hidden; font-size:10px; white-space:nowrap; text-align:center; }
+  .activity-mark.bounded { background:color-mix(in srgb, var(--ev) 12%, transparent); box-shadow:inset 0 -2px color-mix(in srgb, var(--ev) 55%, transparent); color:var(--color-text-primary); }
+  .activity-mark.active:not(.bounded) { background:var(--ev-fill-on); color:var(--ev-ink-on); }
   .activity-mark.previewed, .activity-mark:hover { outline:1px solid rgb(255 255 255 / 60%); outline-offset:-1px; }
-  .activity-mark.selected { outline:2px solid white; outline-offset:-1px; opacity:1; }
+  .activity-mark.selected { outline:2px solid white; outline-offset:-1px; }
   .activity-mark:not(.point) { display:flex; align-items:center; justify-content:center; }
   .activity-mark span { padding:0 4px; min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .activity-mark :global(svg) { flex:none; margin-left:3px; }

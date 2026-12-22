@@ -37,20 +37,27 @@ describe('mission overview model (#344)', () => {
   it('marks what a window-limited track has not queried, never as zero', () => {
     const provider = (id: string, queried: { start: number; end: number }[], failed = false) => ({ id, label: id, queried, known: null, failed });
     const m = missionOverviewModel({ ...base, phases: [], encounters: [], activityEts: [], observationEts: [], providers: [provider('A', [{ start: 200, end: 300 }])] }, 100);
-    expect(m.notQueried).toEqual([{ left: 0, right: 0.2, missing: ['A'], all: true }, { left: 0.3, right: 1, missing: ['A'], all: true }]);
+    expect(m.notQueried).toEqual([{ left: 0, right: 0.2, missing: ['A'], failed: [], all: true }, { left: 0.3, right: 1, missing: ['A'], failed: [], all: true }]);
     // Two providers with disjoint windows: never their union.
     const two = missionOverviewModel({ ...base, phases: [], encounters: [], activityEts: [], observationEts: [],
       providers: [provider('A', [{ start: 200, end: 300 }]), provider('B', [{ start: 600, end: 700 }])] }, 100);
     expect(two.notQueried).toEqual([
-      { left: 0, right: 0.2, missing: ['A', 'B'], all: true },
-      { left: 0.2, right: 0.3, missing: ['B'], all: false },
-      { left: 0.3, right: 0.6, missing: ['A', 'B'], all: true },
-      { left: 0.6, right: 0.7, missing: ['A'], all: false },
-      { left: 0.7, right: 1, missing: ['A', 'B'], all: true },
+      { left: 0, right: 0.2, missing: ['A', 'B'], failed: [], all: true },
+      { left: 0.2, right: 0.3, missing: ['B'], failed: [], all: false },
+      { left: 0.3, right: 0.6, missing: ['A', 'B'], failed: [], all: true },
+      { left: 0.6, right: 0.7, missing: ['A'], failed: [], all: false },
+      { left: 0.7, right: 1, missing: ['A', 'B'], failed: [], all: true },
     ]);
-    // A failed provider has queried nothing.
+    // A failed provider has queried nothing, and its records over the span it
+    // was asked for are a failure, not merely unasked.
     const failed = missionOverviewModel({ ...base, phases: [], encounters: [], activityEts: [], observationEts: [], providers: [provider('A', [{ start: 0, end: 1000 }], true)] }, 100);
-    expect(failed.notQueried).toEqual([{ left: 0, right: 1, missing: ['A'], all: true }]);
+    expect(failed.notQueried).toEqual([{ left: 0, right: 1, missing: ['A'], failed: ['A'], all: true }]);
+    const part = missionOverviewModel({ ...base, phases: [], encounters: [], activityEts: [], observationEts: [], providers: [provider('A', [{ start: 200, end: 300 }], true)] }, 100);
+    expect(part.notQueried).toEqual([
+      { left: 0, right: 0.2, missing: ['A'], failed: [], all: true },
+      { left: 0.2, right: 0.3, missing: ['A'], failed: ['A'], all: true },
+      { left: 0.3, right: 1, missing: ['A'], failed: [], all: true },
+    ]);
     expect(missionOverviewModel({ ...base, phases: [], encounters: [], activityEts: [], observationEts: [] }, 100).notQueried).toEqual([]);
   });
 });

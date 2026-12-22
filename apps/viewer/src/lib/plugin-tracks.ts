@@ -26,6 +26,11 @@ export interface ResolvedTrack {
   loaded?: { start: number; end: number } | null;
   /** For a window-limited track: the provider's known total, null when unknown. */
   known?: number | null;
+  /**
+   * A window-limited track whose provider threw for this window: its records
+   * here are unknown, neither queried-and-empty nor simply not asked for.
+   */
+  failed?: boolean;
 }
 
 /**
@@ -75,6 +80,11 @@ export function resolvePluginTracks(
         }
       } catch (err) {
         console.warn(`[Cosmolabe] timeline track "${track.id}" failed:`, err);
+        // A window-limited track stays listed, marked failed, so the timeline
+        // can say its records here are unknown rather than drop it.
+        if (track.bounded && !opts.skipBounded) {
+          out.push({ track, intervals: [], loaded: boundedSpan(startEt, endEt, track.bounded.maxSpan), known: null, failed: true });
+        }
       }
     }
   }

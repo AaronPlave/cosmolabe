@@ -55,9 +55,10 @@ export interface OverviewModel {
   /** Raw counts per bin, for the hover readout. */
   activityCounts: number[];
   observationCounts: number[];
-  /** Fractions of the mission, each with the providers that have not queried it.
+  /** Fractions of the mission, each with the providers that have not queried
+   *  it (`missing`) and, of those, the ones whose query failed (`failed`).
    *  Spans every provider has queried are left out. */
-  notQueried: { left: number; right: number; missing: string[]; all: boolean }[];
+  notQueried: { left: number; right: number; missing: string[]; failed: string[]; all: boolean }[];
   binCount: number;
 }
 
@@ -124,20 +125,26 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
 
   // Per provider, never their union: a span counts as queried only for the
   // providers that queried it, and is drawn as partly queried otherwise.
-  const notQueried: { left: number; right: number; missing: string[]; all: boolean }[] = [];
+  const notQueried: { left: number; right: number; missing: string[]; failed: string[]; all: boolean }[] = [];
   const providers = input.providers ?? [];
   if (providers.length) {
     const spansOf = providers.map(p => p.failed ? [] : p.queried
       .map(q => ({ left: Math.max(0, frac(q.start)), right: Math.min(1, frac(q.end)) })).filter(q => q.right > q.left));
-    const edges = [...new Set([0, 1, ...spansOf.flat().flatMap(q => [q.left, q.right])])].sort((a, b) => a - b);
+    // Edges include a failed provider's attempted span, where its failure applies.
+    const attempted = providers.flatMap(p => p.queried.map(q => ({ left: Math.max(0, frac(q.start)), right: Math.min(1, frac(q.end)) })));
+    const edges = [...new Set([0, 1, ...[...spansOf.flat(), ...attempted].filter(q => q.right > q.left).flatMap(q => [q.left, q.right])])].sort((a, b) => a - b);
     for (let i = 0; i + 1 < edges.length; i++) {
       const left = edges[i]!, right = edges[i + 1]!, mid = (left + right) / 2;
-      const missing = providers.filter((_, k) => !spansOf[k]!.some(q => mid >= q.left && mid <= q.right)).map(p => p.label);
-      if (!missing.length) continue;
+      const out = providers.filter((_, k) => !spansOf[k]!.some(q => mid >= q.left && mid <= q.right));
+      if (!out.length) continue;
+      const missing = out.map(p => p.label);
+      // A failed provider failed over the span it was asked for, not the
+      // whole mission: elsewhere it simply was not asked.
+      const failed = out.filter(p => p.failed && p.queried.some(q => mid >= frac(q.start) && mid <= frac(q.end))).map(p => p.label);
       const all = missing.length === providers.length;
       const last = notQueried[notQueried.length - 1];
-      if (last && last.right === left && last.all === all && last.missing.join('|') === missing.join('|')) last.right = right;
-      else notQueried.push({ left, right, missing, all });
+      if (last && last.right === left && last.all === all && last.missing.join('|') === missing.join('|') && last.failed.join('|') === failed.join('|')) last.right = right;
+      else notQueried.push({ left, right, missing, failed, all });
     }
   }
 

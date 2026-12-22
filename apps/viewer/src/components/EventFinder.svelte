@@ -16,7 +16,7 @@
   import { getSpice } from '../lib/loader';
   import {
     EVENT_KINDS, cancelSearch, ef, clearSelection, currentKind, resetForm, runSearch,
-    selectEvent, previewEvent, removeConfiguredQuery, setKind, setParam, setRole, setSort, setStep, setWindow, resetWindow,
+    selectEvent, previewEvent, removeConfiguredQuery, setKind, streamedKindUnsupported, setParam, setRole, setSort, setStep, setWindow, resetWindow,
     currentConfiguredQuery, setCurrentQueryVisible,
     configuredEventQueries, createNewSearch, openConfiguredQuery, moveEventQuery,
     setConfiguredQueryEnabled, setConfiguredQueryVisible, isSelectedEvent, currentSearchUnavailable,
@@ -251,14 +251,16 @@
       </Select.Trigger>
       <Select.Content align="start" class="w-[360px] max-w-[calc(100cqw-24px)] rounded-md border border-border bg-panel p-1">
         {#each EVENT_KINDS as k (k.kind)}
+          {@const unsupported = streamedKindUnsupported(k.kind)}
           <Select.Item
             value={k.kind}
             label={k.label}
+            disabled={!!unsupported}
             class="event-kind-option items-start py-2 pr-8 [&>span:last-child]:items-start [&>span:last-child]:whitespace-normal"
           >
             <div class="flex min-w-0 flex-col gap-0.5 pr-2">
               <span class="event-kind-label ui-body font-medium text-text-primary">{k.label}</span>
-              <span class="event-kind-description ui-helper whitespace-normal">{k.description}</span>
+              <span class="event-kind-description ui-helper whitespace-normal">{unsupported ?? k.description}</span>
             </div>
           </Select.Item>
         {/each}

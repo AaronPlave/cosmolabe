@@ -27,4 +27,21 @@ describe('window-limited plugin tracks (#344)', () => {
     expect(asks.map(a => a[0])).toEqual(['eager']);
     expect(whole[1]).toMatchObject({ intervals: [], loaded: null });
   });
+
+  it('keeps a window-limited track that failed, marked failed, so its records read as unknown', () => {
+    const source = {
+      getPlugins: () => [{ ui: { timelineTracks: [
+        { id: 'feed', label: 'Feed', color: '#fff', bounded: { maxSpan: 100 }, getIntervals: () => { throw new Error('offline'); } },
+        { id: 'eager', label: 'Eager', color: '#fff', getIntervals: () => { throw new Error('broken'); } },
+      ] } }],
+      getContext: () => ({}) as never,
+    };
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      const resolved = resolvePluginTracks(source, 0, 1000);
+      expect(resolved).toHaveLength(1);
+      expect(resolved[0]).toMatchObject({ track: { id: 'feed' }, intervals: [], loaded: { start: 450, end: 550 }, failed: true });
+    } finally { console.warn = warn; }
+  });
 });

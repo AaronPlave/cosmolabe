@@ -119,6 +119,7 @@
   </div>
 
   <div class="tl-plot lane-plot" data-tl-plot role="group" aria-label="{resolved.track.label} intervals" bind:clientWidth={plotWidth}>
+    {#if resolved.failed}<span class="lane-failed">Couldn't load these records for this window</span>{/if}
     {#each marks as mark (mark.kind === 'one' ? mark.item.id : `cluster:${mark.items[0]!.id}:${mark.items.length}`)}
       {#if mark.kind === 'one'}
         {@const bar = mark.item}
@@ -220,4 +221,5 @@
   .tl-label-main {
     min-width: 0;
   }
+  .lane-failed { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); color: var(--color-error); font-size: var(--text-metadata); pointer-events: none; white-space: nowrap; }
 </style>

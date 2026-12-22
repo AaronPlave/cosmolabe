@@ -329,6 +329,18 @@ function beginSearch(spice: HeritageSpice, window: EtInterval): RunningSearch {
  * the kernel count, the chosen bodies and the window, so dropping kernels onto a
  * scene or moving the window re-evaluates it.
  */
+/**
+ * A search kind a streamed mission cannot run yet, in plain words, or null.
+ * Shown on the kind itself, before anything is configured. Eclipses and
+ * occultations need each body's shape and orientation (body-fixed frames and
+ * their kernels) over the whole search window, which streamed missions do
+ * not load for searches yet.
+ */
+export const STREAMED_OCCULTATION_UNSUPPORTED = 'Eclipse and occultation searches are not yet supported in streamed missions.';
+export function streamedKindUnsupported(kind: string): string | null {
+  return kind === 'occultation' && getStreamedAnalysis() ? STREAMED_OCCULTATION_UNSUPPORTED : null;
+}
+
 export function currentSearchUnavailable(): EventSearchFault | null {
   // This is read inside the form's derived state. Cache refresh belongs to
   // ensureCoverageCurrent's effect/search caller, never a reactive read.
@@ -358,7 +370,7 @@ function searchUnavailable(form: EventQueryForm | null, kind: EventKind<never>, 
     // The playback pool says nothing about the rest of the mission. Searches
     // are planned from the manifest; a body the kernels cannot answer for
     // fails in the search itself, with SPICE's own message.
-    if (kind.kind === 'occultation') return { code: 'unavailable', message: 'Streamed occultation searches need body-fixed frame dependencies.' };
+    if (kind.kind === 'occultation') return { code: 'unavailable', message: STREAMED_OCCULTATION_UNSUPPORTED };
     const unsupported = Object.values(form.bodies).find((name) => name && !streamedSpiceName(getUniverse()?.getBody(name)));
     if (unsupported) return { code: 'unavailable', message: `${unsupported} has no supported SPICE trajectory for this streamed search.` };
     const span = streamed.plan.span;

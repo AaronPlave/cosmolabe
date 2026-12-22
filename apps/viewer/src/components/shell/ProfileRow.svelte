@@ -197,6 +197,8 @@
   const rangeText = $derived(series && hasData && spec ? `${spec.format(series.min)} – ${spec.format(series.max)}` : '');
   const readoutText = $derived(readout != null && spec ? `${readoutApprox ? '≈ ' : ''}${spec.format(readout)}` : '—');
   const icon = $derived(wide ? 11 : 13);
+  const computing = $derived(!!streamedSeries && !streamedSeries.failed && streamedSeries.progress < 1);
+  const computingPercent = $derived(streamedSeries ? Math.min(99, Math.floor(streamedSeries.progress * 100)) : 0);
   const closing = $derived(spec?.id === 'range-rate' && readout != null && readout < 0);
 </script>
 
@@ -305,9 +307,7 @@
         <button class="plot-note tl-secondary" onclick={() => getStreamedProfileSampler()?.retry()}>SPICE sample load failed. Retry</button>
       {:else if vs.kernelBuffer && !streamedBodies}
         <span class="plot-note tl-secondary">Streamed profiles require SPICE-backed bodies</span>
-      {:else if streamedSeries && streamedSeries.progress < 1}
-        <span class="plot-note tl-secondary">Computing exact SPICE samples… {Math.round(streamedSeries.progress * 100)}%</span>
-      {:else if series && !hasData}
+      {:else if series && !hasData && !computing}
         <span class="plot-note tl-secondary">No state for this pair in view</span>
       {/if}
       {#if !wide}<PlotCursor />{/if}
@@ -315,6 +315,9 @@
 
     <div data-tl-no-axis class="tl-readout" class:top={tall && wide} title={rangeText ? `In view: ${rangeText}` : undefined}>
       <span class="tl-num" class:preview={ghost != null} class:closing>{readoutText}</span>
+      <!-- Exact samples still arriving: said in the rail, not over the
+           trace, and never 100% until they are all in. -->
+      {#if computing}<span class="tl-secondary tl-num computing" title="Computing exact SPICE samples for this window">Computing {computingPercent}%</span>{/if}
       {#if wide && rangeText && !tall && PH >= 40}<span class="tl-secondary tl-num range">{rangeText}</span>{/if}
     </div>
   {/if}
@@ -432,6 +435,7 @@
     font-size: var(--text-metadata);
     color: var(--color-text-muted);
   }
+  :global(.tl-readout) .computing { font-size: var(--text-metadata); white-space: nowrap; }
   .closing,
   :global(.tl-readout) .closing {
     color: var(--color-success);

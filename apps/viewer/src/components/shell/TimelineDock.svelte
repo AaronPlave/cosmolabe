@@ -1119,7 +1119,7 @@
       start: vs.scrubBaseMin, end: vs.scrubBaseMax, phases, encounters, recordExtent,
       activityEts: [...activities.filter(a => a.kind !== 'phase').map(a => a.start), ...events.map(eventStart)],
       observationEts: observationRows.map(r => r.record.acquisitionEt ?? r.record.startEt),
-      providers: bounded.length ? bounded.map(t => ({ id: t.track.id, label: t.track.label, queried: t.loaded ? [t.loaded] : [], known: t.known ?? null })) : null,
+      providers: bounded.length ? bounded.map(t => ({ id: t.track.id, label: t.track.label, queried: t.loaded ? [t.loaded] : [], known: t.known ?? null, failed: !!t.failed })) : null,
     };
   });
   /** The span of the records on file, and which records they are, or null. */
