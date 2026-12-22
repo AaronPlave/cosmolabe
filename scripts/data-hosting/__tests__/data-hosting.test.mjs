@@ -341,11 +341,14 @@ describe('kernel publishing', () => {
   });
 });
 
+/** Kernel lists for local work on a streamed dataset. Hosted builds drop them; the published coverage.json takes their place. */
+const devManifests = new Set(Object.values(loadDatasets().datasets).flatMap((ds) => ds.devManifests ?? []));
+
 describe('upstream resolution from the real fetch scripts', () => {
   it('resolves each fetched kernel a catalog references, and the rest are tracked in git', () => {
     const datasets = loadDatasets().datasets;
     const tracked = new Set(execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n'));
-    const catalogs = readdirSync(join(ROOT, CATALOG_ROOT)).filter((f) => f.endsWith('.json'));
+    const catalogs = readdirSync(join(ROOT, CATALOG_ROOT)).filter((f) => f.endsWith('.json') && !devManifests.has(f));
     const problems = [];
     let resolved = 0;
     for (const f of catalogs) {
@@ -564,7 +567,7 @@ describe('the checked-in catalogs and datasets manifest', () => {
         const r = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) {
           if (!['kernels', 'data', 'models', 'textures', 'draco', 'ephemerides'].includes(e.name)) walk(dir, r);
-        } else if (e.name.endsWith('.json')) {
+        } else if (e.name.endsWith('.json') && !devManifests.has(r)) {
           const visit = (v) => {
             if (typeof v === 'string') {
               const p = resolveLocalPath(v, r);
