@@ -27,6 +27,24 @@ export interface TerrainTextureDemand {
 }
 
 export type TerrainTextureFeature = 'solar-shadow' | 'overlays';
+/** Why a feature asked for is off: too few units left for it, or a base program alone over the device's units. */
+export type TerrainTextureLimit = 'texture-units' | 'base-over-budget';
+
+/** Texture properties of three.js's lit materials that each add a fragment sampler when set. */
+const MATERIAL_MAPS = [
+  'map', 'normalMap', 'bumpMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'lightMap', 'alphaMap',
+  'envMap', 'specularMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap', 'sheenColorMap',
+  'sheenRoughnessMap', 'transmissionMap', 'thicknessMap', 'iridescenceMap', 'iridescenceThicknessMap',
+  'specularIntensityMap', 'specularColorMap', 'anisotropyMap', 'gradientMap', 'matcap',
+] as const;
+
+/** Fragment samplers a material's own texture properties add (its maps; `displacementMap` is sampled per vertex). */
+export function materialTextureUnits(material: object): number {
+  const m = material as Record<string, unknown>;
+  let units = 0;
+  for (const key of MATERIAL_MAPS) if ((m[key] as { isTexture?: boolean } | null | undefined)?.isTexture) units++;
+  return units;
+}
 
 export interface TerrainTexturePlan {
   /** The device's fragment texture units. */

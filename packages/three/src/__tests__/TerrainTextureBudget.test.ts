@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SOLAR_SHADOW_SAMPLERS } from '../SolarShadowClipmap.js';
 import {
-  MAX_IMAGERY_OVERLAYS, WEBGL2_MIN_TEXTURE_UNITS, linkedSamplerUnits, planTerrainTextures, type SamplerQueryContext,
+  MAX_IMAGERY_OVERLAYS, WEBGL2_MIN_TEXTURE_UNITS, linkedSamplerUnits, materialTextureUnits, planTerrainTextures, type SamplerQueryContext,
 } from '../TerrainTextureBudget.js';
 
 // Fragment units of the programs scripts/test-texture-units.mjs measured before #428, shadows (then 9 units) aside.
@@ -73,5 +73,15 @@ describe('linkedSamplerUnits (#428)', () => {
 
   it('answers nothing for a program that has not linked', () => {
     expect(linkedSamplerUnits(fakeGl([{ name: 'map', size: 1, type: SAMPLER_2D }], false), program)).toBeNull();
+  });
+});
+
+describe('materialTextureUnits (#428)', () => {
+  it('counts the maps a material sets, not its vertex displacement', async () => {
+    const THREE = await import('three');
+    const t = () => new THREE.Texture();
+    expect(materialTextureUnits(new THREE.MeshStandardMaterial())).toBe(0);
+    expect(materialTextureUnits(new THREE.MeshStandardMaterial({ map: t(), normalMap: t(), displacementMap: t() }))).toBe(2);
+    expect(materialTextureUnits(new THREE.MeshStandardMaterial({ map: t(), roughnessMap: t(), metalnessMap: t(), emissiveMap: t(), aoMap: t() }))).toBe(5);
   });
 });

@@ -188,6 +188,10 @@
 
   /** Why an enabled layer is not showing, or showing worse than it can; null when it is fine. */
   function badge(layer: ImageryLayerInfo, s: Surface): Badge | null {
+    // Switched off for want of texture units (#428): said on the layer, though it is no longer enabled.
+    if (layer.limitedBy === 'texture-units' && !layer.visible) {
+      return { text: 'No room', tone: 'warn', title: 'This device has no texture units left for another imagery layer on this terrain. Hide another layer, or turn terrain shadows off, to show it.' };
+    }
     if (!layer.visible || layer.opacity === 0) return null;
     const t = layer.temporal;
     if (t && t.date === null) return timeBadge(t);

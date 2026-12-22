@@ -14,7 +14,7 @@ import type { ScreenRect } from './EventCallout.js';
 import * as TilesThree from '3d-tiles-renderer/three';
 import { TilesRenderer } from '3d-tiles-renderer/three';
 import { injectShadowIntoShader, type ShadowUniforms } from './EclipseShadow.js';
-import { aerialPerspectiveCacheKey, injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
+import { aerialPerspectiveCacheKey, aerialPerspectiveTextureUnits, injectAerialPerspectiveIntoShader, type AerialPerspectiveUniforms } from './AerialPerspective.js';
 import { isMesh, isMeshBasicMaterial } from './internal/three-typeguards.js';
 import { combineImageryIllumination, createSurfaceAsIsUniforms, DEFAULT_IMAGERY_ILLUMINATION, imageryAsIsWeight, injectAsIsDisplayIntoShader, injectOverlayAsIsIntoShader, LIGHTING_MODES, LUNAR_NATURAL_NIGHT_FLOOR, nightImageryBaseError, type ImageryIllumination, type ImageryLightingMode, type LightingMode, type SurfaceIlluminationSummary } from './SurfaceIllumination.js';
 import { injectMatteSurfaceIntoShader, MATTE_SURFACE_CACHE_KEY, usesMatteSurface, type SurfaceMaterial } from './SurfaceMaterial.js';
@@ -29,9 +29,9 @@ import type { SurfaceIntersection, SurfaceQueryOptions, SurfaceRay } from './sur
 import { directionToCubeFace, type CubeFace } from './surface/CubeSphere.js';
 import { fetchWithRetry, fetchCompleteResponse } from './fetchWithRetry.js';
 import { dayNumber, parseTimeExtent, resolveImageryTime, ImageryTimeFollower, type ImageryAvailability, type ImageryLayerTime, type ImageryTemporalConfig, type ImageryTimePolicy, type ResolvedImageryTime } from './ImageryTime.js';
-import { linkedSamplerUnits, planTerrainTextures, WEBGL2_MIN_TEXTURE_UNITS, type TerrainTexturePlan } from './TerrainTextureBudget.js';
+import { linkedSamplerUnits, materialTextureUnits, planTerrainTextures, WEBGL2_MIN_TEXTURE_UNITS, type TerrainTextureLimit, type TerrainTexturePlan } from './TerrainTextureBudget.js';
 import { SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, injectSolarShadowIntoShader, type ClipmapLevelConfig, type ClipmapSource, type SolarShadowConfig, type SolarShadowFrame, type SolarShadowQuality, type SolarShadowStatus, type SolarShadowDebugMode, type SolarShadowUniforms } from './SolarShadowClipmap.js';
-import { CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from './CubeImageryLayer.js';
+import { CUBE_IMAGERY_SAMPLERS, CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from './CubeImageryLayer.js';
 import { needsNearSurfaceDetail, radialCellRadius, radialCubeCoordinates, renderedCubeRadius, type NearSurfaceDetail } from './surface/CubeNavigation.js';
 
 export interface TerrainImageryConfig {
@@ -509,6 +509,11 @@ class GlobeBasemap {
 
   get programKey(): string { return this.base.material.customProgramCacheKey(); }
 
+  /** Samplers a globe tile adds (#428): the body material's own maps (the tile clone drops `map`) and `globeMap`. */
+  get textureUnits(): number {
+    return materialTextureUnits(this.base.material) - (this.base.material.map ? 1 : 0) + 1;
+  }
+
   applyLighting(shader: Parameters<THREE.Material['onBeforeCompile']>[0], renderer: THREE.WebGLRenderer): void {
     this.base.material.onBeforeCompile(shader, renderer);
   }
@@ -969,20 +974,19 @@ export class TerrainManager {
   private solarShadowsOn = true;
 
   /**
-   * Whether #205 shadows fit the device's texture units beside the tile program's base samplers (#428): they come
-   * before overlays, so only a base too large for them leaves them off. That is reported (`solarShadowShortOfUnits`,
-   * shown by the viewer's terrain-shadow control) rather than compiled into a program that cannot link.
+   * #205 shadows asked for, by the catalog or the viewer, kept while they do not fit (#428): the clipmap is created, and
+   * compiled into tile programs, only while the texture budget grants it (`reconcileTextureBudget`).
    */
-  private solarShadowFits(): boolean {
-    const fits = this.texturePlan(0, true).solarShadow;
-    this.solarShadowShortOfUnits = !fits;
-    if (!fits) {
-      this.warnOnce('solar-shadow-texture-units', `[Cosmolabe:Terrain] Terrain shadows need ${SOLAR_SHADOW_SAMPLERS} more texture units than this device leaves (${this.textureUnits}, ${this.baseTextureUnits} in use); they stay off.`);
-    }
-    return fits;
-  }
-  /** Terrain shadows were asked for and left off because the device has too few texture units for them. */
-  solarShadowShortOfUnits = false;
+  private solarShadowRequest: SolarShadowConfig | null = null;
+  /** The viewer's quality, applied to a clipmap created later; null follows the catalog. */
+  private viewerSolarQuality: SolarShadowQuality | null = null;
+  /** Whether tile programs compile the shadow in: asked for, on, and within the texture budget. */
+  private solarShadowGranted = false;
+  /**
+   * Why shadows asked for are off (#428): `texture-units` when the tile program's samplers leave too few units for them
+   * on this device, `base-over-budget` when the tile program alone needs more units than the device has. Null otherwise.
+   */
+  solarShadowLimit: TerrainTextureLimit | null = null;
 
   /** Whether this terrain has CPU heights a shadow can be built from: cube-sphere grids or decoded quantized-mesh tiles. */
   get supportsSolarShadow(): boolean {
@@ -1039,37 +1043,74 @@ export class TerrainManager {
    */
   applySolarShadowMode(mode: 'off' | SolarShadowQuality | null): void {
     this.solarShadowsOn = mode !== 'off';
-    if (mode === 'off') this.solarShadowShortOfUnits = false;
-    if (mode === null || mode === 'off') {
-      if (mode === null) this.solarShadow?.setQuality(this.solarQuality);
-      if (mode === null) this.orbitalSolarShadow?.setQuality(this.solarQuality);
-      this.setSolarShadowActive();
-      return;
+    if (mode !== null && mode !== 'off') {
+      if (!this.supportsSolarShadow) return;
+      this.solarShadowRequest ??= {};
     }
-    if (!this.solarShadow) {
-      if (!this.supportsSolarShadow || !this.solarShadowFits()) return;
-      this.createSolarShadow({});
-      this.trimOverlays();
-      this.addSolarShadowToLoadedTiles();
+    if (mode !== 'off') this.viewerSolarQuality = mode;
+    this.reconcileTextureBudget();
+    if (mode !== 'off') {
+      const quality = mode ?? this.solarQuality;
+      this.solarShadow?.setQuality(quality);
+      this.orbitalSolarShadow?.setQuality(quality);
     }
-    this.solarShadow!.setQuality(mode);
-    this.orbitalSolarShadow?.setQuality(mode);
     this.setSolarShadowActive();
   }
 
-  /** Tiles customized before the clipmap existed get the hook appended to their shader chain (new tiles get it on load). */
-  private addSolarShadowToLoadedTiles(): void {
-    const solar = this.solarMaterialUniforms!;
-    this.tiles.forEachLoadedModel((scene: THREE.Object3D) => scene.traverse((child) => {
+  /**
+   * Bring what the tile programs compile in line with the device's texture units (#428), whenever a feature that takes
+   * samplers changes (and once a frame, for those set from outside: aerial perspective, eclipse shadows, a normal map,
+   * a larger tile variant). Shadows asked for are granted while the base program and their own samplers fit; the
+   * clipmap is created on first grant; tile programs recompile with or without them when the grant changes (turning a
+   * uniform off would not free its units); overlays beyond what is left are switched off, the last attached first.
+   */
+  private reconcileTextureBudget(): void {
+    const wanted = this.solarShadowsOn && this.solarShadowRequest !== null && this.supportsSolarShadow;
+    const base = this.baseTextureUnits, plan = this.texturePlan(this.activeOverlays.size, wanted);
+    const baseOver = base > plan.units;
+    const granted = wanted && plan.solarShadow && !baseOver;
+    const limit: TerrainTextureLimit | null = baseOver ? 'base-over-budget' : wanted && !granted ? 'texture-units' : null;
+    if (baseOver) {
+      this.warnOnce('terrain-texture-base', `[Cosmolabe:Terrain] The terrain's shader needs ${base} texture units, more than this device's ${plan.units}; terrain shadows and imagery overlays stay off.`);
+    } else if (limit) {
+      this.warnOnce('solar-shadow-texture-units', `[Cosmolabe:Terrain] Terrain shadows need ${SOLAR_SHADOW_SAMPLERS} more texture units than this device leaves (${plan.units}, ${base} in use); they stay off.`);
+    }
+    this.solarShadowLimit = limit;
+    if (granted && !this.solarShadow) {
+      this.createSolarShadow(this.solarShadowRequest!);
+      const quality = this.viewerSolarQuality ?? this.solarQuality;
+      this.solarShadow!.setQuality(quality);
+      this.orbitalSolarShadow?.setQuality(quality);
+    }
+    if (granted !== this.solarShadowGranted) {
+      this.solarShadowGranted = granted;
+      this.refreshTileMaterials();
+      this.setSolarShadowActive();
+    }
+    this.trimOverlays();
+  }
+
+  /** Recompile every customized tile material (its shader chain reads the current features). */
+  private refreshTileMaterials(): void {
+    (this.tiles as TilesRenderer | undefined)?.forEachLoadedModel((scene: THREE.Object3D) => scene.traverse((child) => {
       if (!isMesh(child) || !child.material) return;
       for (const mat of Array.isArray(child.material) ? child.material : [child.material]) {
-        if (!this.customizedMaterials.has(mat)) continue; // not yet customized: customizeTileMaterial will include it
-        const previous = mat.onBeforeCompile, key = (mat.customProgramCacheKey?.() ?? '') + '_ss_v1';
-        mat.onBeforeCompile = (shader, renderer) => { previous?.call(mat, shader, renderer); injectSolarShadowIntoShader(shader, solar); };
-        mat.customProgramCacheKey = () => key;
-        mat.needsUpdate = true;
+        if (this.customizedMaterials.has(mat)) mat.needsUpdate = true;
       }
     }));
+  }
+
+  /**
+   * The shadow uniforms a tile material compiles in, or null (#428): only while shadows are granted, and only if this
+   * material's own samplers (`tileTextureUnits`), the shadow's and its overlays fit, so no program is compiled over the
+   * device's units even for a variant the budget has not seen yet (it is counted for the next reconcile).
+   */
+  private tileSolarUniforms(material: THREE.Material): SolarShadowUniforms | null {
+    const solar = this.solarMaterialUniforms;
+    if (!solar || !this.solarShadowGranted) return null;
+    const own = this.tileTextureUnits(material);
+    const overlays = Number((material as THREE.Material & { defines?: Record<string, unknown> }).defines?.LAYER_COUNT ?? 0) || 0;
+    return own + SOLAR_SHADOW_SAMPLERS + overlays <= this.textureUnits ? solar : null;
   }
 
   /** Every frame, after the camera is final: refresh the clipmap, its uniforms and (when stale) its horizon maps. */
@@ -1093,7 +1134,7 @@ export class TerrainManager {
     if (orbital) this.syncSolarMaterialUniforms();
   }
   private setSolarShadowActive(): void {
-    const active = this.lightingModeAllowsShadow && this.solarShadowsOn;
+    const active = this.lightingModeAllowsShadow && this.solarShadowsOn && this.solarShadowGranted;
     this.solarShadow?.setActive(active && this.drawingSolarShadow === this.solarShadow);
     this.orbitalSolarShadow?.setActive(active && this.drawingSolarShadow === this.orbitalSolarShadow);
     if (!active && this.solarMaterialUniforms) this.solarMaterialUniforms.enabled.value = 0;
@@ -1108,9 +1149,14 @@ export class TerrainManager {
   get hasSolarShadow(): boolean { return this.solarShadow !== null; }
   /** See `SolarShadowClipmap.sunFractionAt`. */
   solarSunFractionAt(scenePos: THREE.Vector3): number { return this.solarShadow?.sunFractionAt(scenePos) ?? 1; }
-  /** The effective mode, for the viewer's control. */
+  /** The effective mode, for the viewer's control: off while shadows asked for do not fit (`solarShadowLimit`). */
   get solarShadowMode(): 'off' | SolarShadowQuality {
-    return this.solarShadow && this.solarShadowsOn ? this.solarShadow.quality : 'off';
+    return this.solarShadow && this.solarShadowsOn && this.solarShadowGranted ? this.solarShadow.quality : 'off';
+  }
+  /** The mode asked for, whether or not it fits the texture budget. */
+  get requestedSolarShadowMode(): 'off' | SolarShadowQuality {
+    if (!this.solarShadowsOn || !this.solarShadowRequest || !this.supportsSolarShadow) return 'off';
+    return this.viewerSolarQuality ?? this.solarShadow?.quality ?? this.solarShadowRequest.quality ?? 'high';
   }
   get solarShadowStatus(): SolarShadowStatus | null { return this.drawingSolarShadow?.status ?? null; }
   setSolarShadowDebug(mode: SolarShadowDebugMode): void {
@@ -1277,7 +1323,11 @@ export class TerrainManager {
     }, config.samplerMaxTiles ?? 256);
     this.floatLinear = renderer?.extensions?.has('OES_texture_float_linear') ?? false;
     this.glRenderer = renderer ?? null;
-    if (config.solarShadows && this.solarShadowFits()) this.createSolarShadow(config.solarShadows === true ? {} : config.solarShadows);
+    if (config.solarShadows) {
+      this.solarShadowRequest = config.solarShadows === true ? {} : config.solarShadows;
+      this.solarQuality = this.solarShadowRequest.quality ?? 'high';
+      this.reconcileTextureBudget();
+    }
     // Other tile types may contain authored models, baked imagery, or an unknown
     // vertical reference. Do not present their coordinates as terrain heights.
     this.surfaceStyle = config.type === 'quantized-mesh' &&
@@ -1763,6 +1813,7 @@ export class TerrainManager {
     if (this.disposed) return;
     if (this.frameAvailability.kind === 'unavailable') { this.group.visible = false; return; }
     this.measureTileProgram(renderer);
+    this.reconcileTextureBudget();
 
     // Compute terrain-appropriate near/far from camera position.
     // The scene camera can have extreme near/far ratios (e.g. 1e-12 / 1e6)
@@ -2345,6 +2396,7 @@ export class TerrainManager {
       status: layerStatus(l.requests, l.failedTiles, this.setupFailed.has(l.id)),
       view: this.overlayView(l),
       temporal: this.temporalInfo(l.id),
+      limitedBy: this.textureLimitedLayers.has(l.id) ? 'texture-units' as const : null,
     }));
   }
 
@@ -2974,8 +3026,10 @@ export class TerrainManager {
     if (this.activeOverlays.size >= this.overlayCapacity) {
       this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer.name}" stays off.`);
       layer.visible = false;
+      this.textureLimitedLayers.add(id);
       return;
     }
+    this.textureLimitedLayers.delete(id);
     this.activeOverlays.set(id, overlay);
     this.overlayLayerIds.set(overlay, id);
     this.overlayPlugin.addOverlay(overlay, this.layers.indexOf(layer));
@@ -2990,23 +3044,55 @@ export class TerrainManager {
   /** The device's fragment texture units. */
   private get textureUnits(): number { return this.renderer?.capabilities?.maxTextures ?? WEBGL2_MIN_TEXTURE_UNITS; }
 
-  /** What fits the device with `overlays` overlays and (unless said otherwise) shadows as they are now. */
-  texturePlan(overlays: number, solarShadow = this.solarMaterialUniforms !== undefined): TerrainTexturePlan {
+  /** What fits the device with `overlays` overlays and (unless said otherwise) shadows as granted now. */
+  texturePlan(overlays: number, solarShadow = this.solarShadowGranted): TerrainTexturePlan {
     return planTerrainTextures(this.textureUnits, {
       base: this.baseTextureUnits, solarShadow: solarShadow ? SOLAR_SHADOW_SAMPLERS : 0, overlays,
     });
   }
 
   /**
-   * Units of the tile program with no shadows and no overlays: counted from the linked program once one has linked with
-   * this program's features (`measureTileProgram`), else estimated: tile map, dfgLUT, the Sun's shadow map, and aerial
-   * perspective's three tables (+ the ring lookup).
+   * Units of this terrain's tile programs with no shadows and no overlays (#428), the largest of: the estimate from its
+   * features before any tile compiles (`estimatedBaseTextureUnits`), every tile variant compiled so far
+   * (`tileTextureUnits`), and the linked program's own count once one has linked (`measureTileProgram`, a check of
+   * both). A larger count from a later variant or a link shrinks the plan at the next reconcile.
    */
   get baseTextureUnits(): number {
     const linked = this.linkedTileProgram;
-    if (linked && linked.key === this.tileProgramKey()) return linked.base;
-    const apu = this.aerialPerspectiveUniforms as { uRingMap?: { value: unknown } } | null;
-    return 3 + (apu ? 3 + (apu.uRingMap?.value ? 1 : 0) : 0);
+    const measured = linked && linked.key === this.tileProgramKey() ? linked.base : 0;
+    return Math.max(this.estimatedBaseTextureUnits(), this.compiledBaseTextureUnits, measured);
+  }
+
+  /**
+   * Base units from the terrain's features, before any tile has compiled: its imagery (cube pages and page table, or the
+   * tile map), a normal map, the globe basemap's own maps, three.js's dfgLUT and the Sun's shadow map, and aerial
+   * perspective's tables and ring map (or the eclipse shadow's ring map alone).
+   */
+  private estimatedBaseTextureUnits(): number {
+    const imagery = this.cubeConfigured ? CUBE_IMAGERY_SAMPLERS : 1;
+    const globe = this.globeBasemap?.textureUnits ?? 0;
+    return imagery + (this.normalMap ? 1 : 0) + globe + this.threeTextureUnits() + this.atmosphereTextureUnits();
+  }
+
+  /** Base units of one tile material as it compiles: its own maps, the cube imagery wrap, three.js's and the atmosphere's. */
+  private tileTextureUnits(material: THREE.Material): number {
+    const own = materialTextureUnits(material) + (this.cubeConfigured ? CUBE_IMAGERY_SAMPLERS : 0);
+    const units = own + this.threeTextureUnits() + this.atmosphereTextureUnits();
+    if (units > this.compiledBaseTextureUnits) this.compiledBaseTextureUnits = units; // reconciled next frame
+    return units;
+  }
+  /** The largest base any tile material has compiled with. */
+  private compiledBaseTextureUnits = 0;
+
+  /** three.js's own samplers in a lit tile program: the dfgLUT and the Sun's shadow map (when the renderer has shadows). */
+  private threeTextureUnits(): number {
+    return 1 + (this.renderer?.shadowMap?.enabled === false ? 0 : 1);
+  }
+
+  private atmosphereTextureUnits(): number {
+    const apu = this.aerialPerspectiveUniforms as unknown as Record<string, { value: unknown }> | null;
+    if (apu) return aerialPerspectiveTextureUnits(apu);
+    return (this.shadowUniforms as unknown as { uRingMap?: { value: unknown } } | null)?.uRingMap?.value ? 1 : 0;
   }
 
   /** Feature key of the tile program, shadows aside: tiles customized with the same key share its base samplers. */
@@ -3023,9 +3109,9 @@ export class TerrainManager {
   private lastTileMaterial: { material: WeakRef<THREE.Material>; key: string } | null = null;
 
   /**
-   * Count the samplers of the latest tile program once it has linked (once per feature key; a few GL queries): its base is
-   * every unit but the overlays' (`layerMaps`) and the shadows' (`uSs*`). When that leaves fewer overlays than shown,
-   * the last attached are switched off, as when shadows are added.
+   * Check the estimate against a linked tile program (once per feature key; a few GL queries): its base is every unit
+   * but the overlays' (`layerMaps`) and the shadows' (`uSs*`). This verifies, it does not prevent: budgeting happens
+   * before compiling. A base above the estimate is warned about and counted from then on.
    */
   private measureTileProgram(renderer: THREE.WebGLRenderer): void {
     const last = this.lastTileMaterial;
@@ -3033,16 +3119,19 @@ export class TerrainManager {
     const material = last.material.deref();
     const program = material && (renderer.properties.get(material) as { currentProgram?: { program?: WebGLProgram } }).currentProgram?.program;
     if (!program) return;
-    const gl = renderer.getContext();
-    const linked = linkedSamplerUnits(gl, program);
+    const linked = linkedSamplerUnits(renderer.getContext(), program);
     if (!linked) return;
     let optional = 0;
     for (const name of linked.names) {
       const [base, count] = name.split('×');
       if (base.startsWith('layerMaps') || base.startsWith('uSs')) optional += count ? Number(count) : 1;
     }
-    this.linkedTileProgram = { key: last.key, base: linked.units - optional, units: linked.units, names: linked.names };
-    this.trimOverlays();
+    const base = linked.units - optional, estimate = Math.max(this.estimatedBaseTextureUnits(), this.compiledBaseTextureUnits);
+    if (base > estimate) {
+      this.warnOnce(`terrain-texture-estimate:${last.key}`, `[Cosmolabe:Terrain] A linked tile program uses ${base} base texture units, ${base - estimate} more than estimated (${linked.names.join(' ')}); budgeting with ${base}.`);
+    }
+    this.linkedTileProgram = { key: last.key, base, units: linked.units, names: linked.names };
+    this.reconcileTextureBudget();
   }
 
   /** What the last linked tile program uses (for diagnostics and scripts/test-texture-units.mjs). */
@@ -3051,6 +3140,9 @@ export class TerrainManager {
     return l ? { units: l.units, base: l.base, names: [...l.names] } : null;
   }
 
+  /** Overlays switched off because the device's texture units ran out (#428), until the layer is shown again. */
+  private readonly textureLimitedLayers = new Set<string>();
+
   /** Hide the last-attached overlays past the capacity (it shrinks when #205 shadows are added). */
   private trimOverlays(): void {
     const over = [...this.activeOverlays.keys()].slice(this.overlayCapacity);
@@ -3058,6 +3150,7 @@ export class TerrainManager {
       const layer = this.layer(id);
       this.warnOnce('imagery-layer-limit', `[Cosmolabe:Imagery] At most ${this.overlayCapacity} imagery layers can be shown at once here; "${layer?.name ?? id}" was turned off.`);
       if (layer) layer.visible = false;
+      this.textureLimitedLayers.add(id);
       this.overlayGeneration.set(id, (this.overlayGeneration.get(id) ?? 0) + 1);
       this.detachOverlay(id);
     }
@@ -3639,14 +3732,13 @@ export class TerrainManager {
     // Always injected and driven by a shared uniform, so provenance changes
     // (layer visibility) need no recompile and every tile shares one program.
     const asIs = this.asIs;
-    const solar = this.solarMaterialUniforms;
     const lunarHorizon = this.lunarHorizon;
     const marsTerrain = this.config.bodyId === 'Mars'
       && (this.cubeConfigured || this.config.type === 'quantized-mesh' || this.isImageryOnly);
     const matte = usesMatteSurface(this.config.surfaceMaterial, lunarHorizon || marsTerrain);
     const globeBasemap = this.globeBasemap;
     const programKey = this.tileProgramKey();
-    const cacheKey = (globeBasemap ? '_globe_basemap' : '') + (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (solar ? '_ss_v1' : '') + (lunarHorizon ? '_lunar_horizon' : '')
+    const cacheKey = (globeBasemap ? '_globe_basemap' : '') + (su ? '_shadow_v1' : '') + (apu ? '_ap_v2' : '') + '_illum_v2' + (lunarHorizon ? '_lunar_horizon' : '')
       + (apu ? aerialPerspectiveCacheKey(apu as unknown as Record<string, { value: unknown }>) : '');
 
     scene.traverse((child) => {
@@ -3713,11 +3805,14 @@ export class TerrainManager {
           }
           if (matte) injectMatteSurfaceIntoShader(shader);
           injectAsIsDisplayIntoShader(shader, asIs, lunarHorizon);
+          // #205 shadows only while the texture budget grants them and this program has room (#428).
+          const solar = this.tileSolarUniforms(mat);
           if (solar) injectSolarShadowIntoShader(shader, solar);
           if (su) injectShadowIntoShader(shader, su);
           if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
         };
-        mat.customProgramCacheKey = () => cacheKey + cacheKeySuffix + (globeBasemap?.programKey ?? (matte ? MATTE_SURFACE_CACHE_KEY : ''));
+        mat.customProgramCacheKey = () => cacheKey + cacheKeySuffix + (!globeBasemap && this.tileSolarUniforms(mat) ? '_ss_v1' : '')
+          + (globeBasemap?.programKey ?? (matte ? MATTE_SURFACE_CACHE_KEY : ''));
         if (globeBasemap && tile.engineData?.materials) {
           const materials = tile.engineData.materials as THREE.Material[];
           const slot = materials.indexOf(basic);
@@ -3767,11 +3862,12 @@ export class TerrainManager {
           injectOverlayAsIsIntoShader(shader);
           if (matteTile) injectMatteSurfaceIntoShader(shader);
           injectAsIsDisplayIntoShader(shader, asIs, lunarHorizon);
+          const solar = this.tileSolarUniforms(mat);
           if (solar) injectSolarShadowIntoShader(shader, solar);
           if (su) injectShadowIntoShader(shader, su);
           if (apu) injectAerialPerspectiveIntoShader(shader, apu as unknown as Record<string, { value: unknown }>);
         };
-        (mat as any).customProgramCacheKey = () => cacheKey + (matteTile ? MATTE_SURFACE_CACHE_KEY : '');
+        (mat as any).customProgramCacheKey = () => cacheKey + (this.tileSolarUniforms(mat) ? '_ss_v1' : '') + (matteTile ? MATTE_SURFACE_CACHE_KEY : '');
         (mat as any).needsUpdate = true;
       }
     });
