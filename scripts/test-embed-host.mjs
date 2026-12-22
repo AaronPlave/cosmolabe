@@ -331,8 +331,15 @@ try {
     await inPage(() => window.host.viewer.control.select('SC-1'));
     const info = page.locator('#viewer button[aria-label="Body info"]');
     if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
-    const text = await page.locator('#viewer [data-state-status]').innerText();
-    assert(/No samples within 30 s/.test(text) && /Reconstructed/.test(text), text);
+    // One compact line by default; the reason sits behind its disclosure.
+    const status = page.locator('#viewer [data-state-status]');
+    const text = await status.innerText();
+    assert(/Coverage gap/.test(text) && /Reconstructed/.test(text), text);
+    assert(!/No samples within 30 s/.test(text), `reason shown before the notice is opened: ${text}`);
+    await status.locator('[data-state-notice="position"] summary').click();
+    const opened = await status.innerText();
+    assert(/No samples within 30 s/.test(opened), opened);
+    await status.locator('[data-state-notice="position"] summary').click();
     // The mesh keeps its last drawn position through a gap; no height may be measured from it.
     const heights = async (s) => { await seek(s); await page.waitForTimeout(100); return (await page.locator('#viewer .ui-label').allInnerTexts()).filter((t) => /^Above \S+ (ref|terrain)$/.test(t.trim())); };
     assert((await heights(3600)).length > 0, 'no height readout while SC-1 is available');
@@ -348,11 +355,12 @@ try {
     if (await info.getAttribute('aria-pressed') !== 'true') await info.click();
     const expectReadout = (available) => page.waitForFunction((available) => {
       const root = document.getElementById('viewer').shadowRoot;
-      const position = root.querySelector('[data-state-status] [data-availability]');
+      // A missing position is one notice; an available one has none.
+      const notice = root.querySelector('[data-state-notice="position"]');
       const rows = new Map([...root.querySelectorAll('.ui-data-row')].map(row =>
         [row.querySelector('.ui-label')?.textContent.trim(), row.querySelector('.ui-readout')?.textContent.trim()]));
       const orbitLabels = ['Earth distance', 'Speed', 'SPE angle', 'Eccentricity'];
-      return position?.dataset.availability === (available ? 'available' : 'gap')
+      return (available ? notice === null : notice?.dataset.availability === 'gap')
         && orbitLabels.every(label => available ? /^\d/.test(rows.get(label) ?? '') : !rows.has(label));
     }, available, { timeout: 10000 });
 

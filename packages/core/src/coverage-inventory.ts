@@ -36,12 +36,16 @@ export interface CoverageInventory {
   /** Sorted, non-overlapping. */
   readonly spans: readonly CoverageSpan[];
   /**
-   * `declared`: the spans are the model's own declared or held intervals.
-   * `bounds`: only a start and end are known; the span between is assumed usable.
-   * `continuous`: an analytic model, usable at any time.
+   * `declared`: the spans are the model's own declared or held intervals;
+   * time outside them may still hold data the model doesn't know of.
+   * `complete`: as declared, and the source's index is complete, so time
+   * outside the spans is a gap in the source.
+   * `bounds`: only a start and end are declared; nothing shows the data is held.
+   * `continuous`: the model reports no coverage at all (analytic or unknown);
+   * whether it has data at a time is not established from metadata.
    * `undetermined`: the model can't say without evaluating state.
    */
-  readonly basis: 'declared' | 'bounds' | 'continuous' | 'undetermined';
+  readonly basis: 'declared' | 'complete' | 'bounds' | 'continuous' | 'undetermined';
   /** Changes whenever the spans can have changed; equal revisions, equal spans. */
   readonly revision: string;
 }
@@ -98,4 +102,20 @@ export function overlayUsable(base: readonly CoverageSpan[], fallback: readonly 
     rest.push(...parts);
   }
   return [...rest, ...pieces].filter(s => s.end > s.start || s.state === 'usable').sort((a, b) => a.start - b.start);
+}
+
+/** `from` minus `cut`: the parts of each interval no interval of `cut` covers. Both ascending. */
+export function subtractCoverage(from: readonly CoverageInterval[], cut: readonly CoverageInterval[]): CoverageInterval[] {
+  const out: CoverageInterval[] = [];
+  for (const f of from) {
+    let at = f.start;
+    for (const c of cut) {
+      if (c.end <= at || c.start >= f.end) continue;
+      if (c.start > at) out.push({ start: at, end: c.start });
+      at = Math.max(at, c.end);
+      if (at >= f.end) break;
+    }
+    if (at < f.end) out.push({ start: at, end: f.end });
+  }
+  return out;
 }

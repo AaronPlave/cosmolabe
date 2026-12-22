@@ -35,10 +35,11 @@ export function guardStreamedAttitude(
     // the words say whether anything is actually on its way.
     throw new StateUnavailableError({
       available: false,
-      reason: status === 'failed' ? 'error' : 'pending',
-      message: status === 'pending' ? 'Attitude kernels are loading'
-        : status === 'not-loaded' ? 'Attitude kernels for this time are not loaded yet'
-        : 'Attitude kernels failed to load',
+      reason: status === 'failed' ? 'load-failed' : 'pending',
+      message: status === 'pending' ? 'Attitude kernels are loading.'
+        : status === 'not-loaded' ? 'Attitude kernels for this time are not loaded yet.'
+        : 'Attitude kernels failed to load.',
+      epoch: et,
     });
   };
 

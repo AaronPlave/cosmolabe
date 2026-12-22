@@ -25,10 +25,11 @@
  * - `problem` ("Failed"): this body's own request failed, or its feed went quiet.
  * - `gap`: no data, in an eager scene or outside the body's existence.
  * - `undetermined` ("Unknown"): coverage can't be established from
- *   metadata. In a streamed scene, time outside the loaded pool is this:
- *   the manifest doesn't say which bodies a file holds, so the scene's
- *   readiness is never attributed to one body (it is in the transport's
- *   readiness strip).
+ *   metadata. In a streamed scene, time outside the loaded pool that the
+ *   body's own archive index doesn't cover is this, unless that index is
+ *   complete (then a gap). Known coverage that isn't loaded comes from the
+ *   body's own index (`not-loaded`); the scene's readiness is never
+ *   attributed to one body (it is in the transport's readiness strip).
  *
  * Provenance is what the product declares (`classification`); a product that
  * declares none is "source not specified".
@@ -94,6 +95,8 @@ function restOf(inv: CoverageInventory, ctx: CoverageContext): Band {
   if (inv.basis === 'undetermined' || inv.basis === 'continuous') {
     return { start: 0, end: 0, state: 'undetermined', message: 'The model declares no coverage; whether it holds data here is not established.' };
   }
+  // The source's index is complete for this body: outside its spans, a gap.
+  if (inv.basis === 'complete') return { start: 0, end: 0, state: 'gap' };
   if (ctx.streaming && inv.basis === 'declared') {
     return { start: 0, end: 0, state: 'undetermined', message: 'Not in the loaded files; a file the scene hasn\'t loaded may hold it.' };
   }
