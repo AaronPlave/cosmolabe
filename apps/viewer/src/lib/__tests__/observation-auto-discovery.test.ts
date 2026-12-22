@@ -42,7 +42,7 @@ function setup(records: ArchiveObservation[], options: {
   const host: AutoDiscoveryHost = {
     clock: () => ({ ...clock }), now: () => now, utc: String,
     window: r => ({ startEt: Number(r.startTime), endEt: Number(r.stopTime) }),
-    target: () => 'Rhea', canPlace: r => r.target === 'Rhea' || r.target === 'Dione',
+    target: () => 'Rhea', unplaceable: r => [r.target, ...r.surfaceTargets ?? []].some(name => name === 'Rhea' || name === 'Dione') ? undefined : `${r.target} is not in this scene.`,
     sceneProducts: () => new Set(scene), imagesAllowed: () => images, inUse: name => name === inUse,
     async place(r, details) {
       const surface = details.availability?.surface === 'image' ? 'image' as const : 'footprint' as const;
@@ -329,6 +329,18 @@ describe('automatic archive discovery', () => {
     ]);
     expect(t.inspect).toHaveBeenCalledTimes(1);
     expect(t.placed.size).toBe(0);
+  });
+
+  it('checks and shows an exposure aimed elsewhere that has a scene body in view, once, and names both', async () => {
+    const sky = { ...shot('sky', 20, 'Sky'), surfaceTargets: ['Rhea', 'Saturn'] };
+    const t = setup([sky, { ...shot('empty', 30, 'Sky'), surfaceTargets: [] }], { playing: false,
+      inspect: async () => ({ availability: { surface: 'image', replay: 'none' }, surfaceTarget: 'Rhea' }) });
+    const { rows } = await t.run(5);
+    expect(rows.map(r => [r.id, r.result, r.record.target, r.surfaceTarget])).toEqual([['sky', 'image', 'Sky', 'Rhea'], ['empty', 'photo', 'Sky', undefined]]);
+    expect(t.inspect).toHaveBeenCalledTimes(1);
+    t.clock.et = 20.5;
+    await t.run(1);
+    expect(t.visible()).toEqual(['sky']);
   });
 
   it('shows a footprint-only product as a footprint while its exposure is on', async () => {

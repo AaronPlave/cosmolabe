@@ -48,11 +48,14 @@
     else showPhoto(row);
   }
 
-  function showPhoto({ id, record }: AutoRow) {
+  const targetOf = ({ record, surfaceTarget }: AutoRow) => surfaceTarget
+    ? `${surfaceTarget} (intended: ${record.target ?? 'unknown'})` : record.target ?? 'Unknown target';
+
+  function showPhoto({ id, record, surfaceTarget }: AutoRow) {
     const photo = provider?.photo;
     inspectObservationPhoto(null, {
       label: id, productId: id, url: record.browseUrl, sourceUrl: record.sourceUrl, photo: photo?.matches(id) ? photo : undefined,
-      subtitle: [record.target, record.detector ?? record.instrument ?? provider?.name,
+      subtitle: [surfaceTarget ?? record.target, record.detector ?? record.instrument ?? provider?.name,
         formatArchiveTime(record.startTime, record.timeSystem)].filter(Boolean).join(' · '),
     });
   }
@@ -87,7 +90,7 @@
           <ObservationThumbnail url={row.thumbnail} productId={row.id} photo={photoOf(row)} />
           <span class="min-w-0 flex-1">
             <span class="label font-medium" class:drawn={row.shown}>{row.id}</span>
-            <span class="label ui-helper text-text-secondary">{row.record.target ?? 'Unknown target'} · {observationUtc(row.startEt).slice(11, 19)} · {phases[row.phase]}</span>
+            <span class="label ui-helper text-text-secondary">{targetOf(row)} · {observationUtc(row.startEt).slice(11, 19)} · {phases[row.phase]}</span>
             <span class="label ui-helper text-text-secondary" title={row.reason}>{state(row)}{row.reason ? ` · ${row.reason}` : ''}</span>
           </span>
         </button>

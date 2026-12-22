@@ -896,7 +896,7 @@ try {
     const start = await inPage(async () => {
       const host = window.host;
       // One exposure a minute from T0 + 30 min, on a wide camera above Earth, one of them of a body this scene
-      // lacks, and five more at the same instant as auto-16.
+      // lacks, one aimed at the sky with Earth in view, one aimed at the sky alone, and five more at the same instant as auto-16.
       const requests = window.autoRequests = { searches: [], inspected: [], loads: 0, live: 0, peak: 0 };
       const image = (n) => {
         const canvas = document.createElement('canvas');
@@ -909,7 +909,7 @@ try {
       const iso = (s) => host.utc(host.T0 + s).replace('Z', '');
       const offset = window.autoStart = (id) => 1800 + 60 * Math.min(Number(id.slice(5)), 100) - (Number(id.slice(5)) >= 100 ? 60 * 84 : 0);
       const records = [...Array.from({ length: 40 }, (_, n) => n), 100, 101, 102, 103, 104].map((n) => ({ id: `auto-${n}`,
-        target: n === 1 ? 'Ceres' : 'Earth', archive: 'Survey', timeSystem: 'UTC', startTime: iso(offset(`auto-${n}`)), stopTime: iso(offset(`auto-${n}`) + 1) }));
+        target: n === 1 ? 'Ceres' : n === 0 || n === 3 ? 'Sky' : 'Earth', ...(n === 0 ? { surfaceTargets: ['Earth'] } : n === 3 ? { surfaceTargets: [] } : {}), archive: 'Survey', timeSystem: 'UTC', startTime: iso(offset(`auto-${n}`)), stopTime: iso(offset(`auto-${n}`) + 1) }));
       const counted = async (work) => {
         requests.peak = Math.max(requests.peak, ++requests.live);
         try { await new Promise((r) => setTimeout(r, 40)); return work(); } finally { requests.live--; }
@@ -922,7 +922,8 @@ try {
             const found = records.filter((r) => r.stopTime >= query.start && r.startTime <= query.end);
             return { records: found.slice(query.offset, query.offset + 24), total: found.length, more: query.offset + 24 < found.length };
           }),
-          inspect: (record) => counted(() => { requests.inspected.push(record.id); return { availability: { surface: 'image', replay: 'none' } }; }),
+          inspect: (record) => counted(() => { requests.inspected.push(record.id);
+            return { availability: { surface: 'image', replay: 'none' }, surfaceTarget: 'Earth' }; }),
           async load(record) {
             const n = Number(record.id.slice(5));
             const startEt = host.T0 + offset(record.id);
@@ -964,6 +965,8 @@ try {
     };
     await rows.locator('[data-auto-result="image"]').first().waitFor();
     await rows.getByText(/Photo only · Ceres is not in this scene/).waitFor();
+    await rows.getByText(/Photo only · Survey lists no body’s surface in view/).waitFor();
+    await rows.getByText(/Earth \(intended: Sky\)/).waitFor();
     const paused = await inPage(() => {
       const c = window.autoViewer.control.getCamera();
       return { et: window.autoViewer.control.getTime(), camera: JSON.stringify([c.position, c.target]), instrument: window.autoViewer.control.getInstrument() };
@@ -1002,9 +1005,10 @@ try {
     const r = await inPage(() => ({ seen: window.autoSeen, requests: window.autoRequests }));
     assert(r.seen.together === 3 && r.seen.held <= 6 && r.seen.records <= 13, `Drew too few, or went over budget: ${JSON.stringify(r.seen)}`);
     assert(!r.seen.early.length && !r.seen.late.length, `Drawn outside its exposure and hold: ${JSON.stringify(r.seen)}`);
+    assert(r.seen.drawn.includes('auto-0'), 'An exposure aimed at the sky was not drawn on the body in view');
     assert(r.requests.peak <= 2, `More than one search and one check ran at once: ${r.requests.peak}`);
     assert(r.requests.searches.every((q) => q.allTargets), 'The provider can search all targets, so it should be asked to');
-    assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.includes('auto-1'), `Repeated or needless checks: ${r.requests.inspected}`);
+    assert(new Set(r.requests.inspected).size === r.requests.inspected.length && !r.requests.inspected.some((id) => id === 'auto-1' || id === 'auto-3'), `Repeated or needless checks: ${r.requests.inspected}`);
     await marked(3);
     if (process.env.CL_SHOTS) await page.screenshot({ path: path.join(process.env.CL_SHOTS, 'embed-automatic-playback.png') });
     await inPage(() => window.autoViewer.control.setObservationDisplayMode('image', 'off'));

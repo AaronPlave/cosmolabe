@@ -23,6 +23,8 @@ const acquisition = (instrumentFrame: string): AcquisitionGeometryRequest['acqui
   // USGS ISS addenda define detector +sample/+line as −X/−Y in the NAIF frames.
   ({ source: 'spice', observer: 'CASSINI', instrumentFrame, cameraToInstrument: [0, 0, 0, 1], abcorr: 'LT+S' });
 
+/** Most bodies whose geometry is solved to place one product. */
+const MAX_SURFACE_CANDIDATES = 4;
 const MAX_VICAR_BYTES = 5 * 1024 * 1024;
 
 type Vec3 = [number, number, number];
@@ -249,20 +251,36 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
   }
 
   const saturn = (record: ArchiveObservation) => record.target?.toLowerCase() === 'saturn';
+
+  /**
+   * The bodies an exposure might be drawn on: the one it was aimed at, then the others the archive
+   * lists in it, largest first. Only solving the acquisition geometry says which it shows.
+   */
+  function surfaceCandidates(record: ArchiveObservation) {
+    const names = [...new Set([record.target, ...record.surfaceTargets ?? []].flatMap(name => name ? [name.toLowerCase()] : []))]
+      .filter(name => name !== 'saturn');
+    const located = names.flatMap(name => {
+      const found = locate({ ...record, target: name });
+      return found ? [{ ...found, intended: name === record.target?.toLowerCase() }] : [];
+    });
+    return located.sort((a, b) => Number(b.intended) - Number(a.intended) || b.radii[0] - a.radii[0]).slice(0, MAX_SURFACE_CANDIDATES);
+  }
   const saturnProjection = 'Saturn clouds and rings are outside the solid-surface projection supported by this integration.';
 
   function availability(record: ArchiveObservation): ObservationArchiveAvailability {
     try {
-      const found = locate(record);
+      const [candidate] = surfaceCandidates(record);
+      const found = candidate ?? locate(record);
+      const cloudsOnly = !candidate && saturn(record);
       if (!found) return { surface: 'none', replay: 'none', message: 'This scene lacks the target frame or instrument.',
-        projectionReason: saturn(record) ? saturnProjection : undefined };
+        projectionReason: cloudsOnly ? saturnProjection : undefined };
       const { request } = found;
       const stream = acquisitionGeometry(renderer);
       const pool = renderer.getContext().universe.spiceInstance;
       const available = stream ? resident(request) : !!pool && acquisitionPose(pool, request).status === 'resolved';
       return {
-        surface: !saturn(record) && (available || stream) ? 'unverified' : 'none',
-        projectionReason: saturn(record) ? saturnProjection : undefined,
+        surface: !cloudsOnly && (available || stream) ? 'unverified' : 'none',
+        projectionReason: cloudsOnly ? saturnProjection : undefined,
         replay: replayWindow(request.et) ? stream ? 'unverified' : available ? 'resident' : 'none' : 'none',
         ...(!available && !stream ? { message: 'This scene has no position or attitude at the acquisition time.' } : {}),
       };
@@ -316,15 +334,16 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
           : 'Showing records with replay geometry from the results checked so far.' : undefined };
     },
     async inspect(record, signal) {
-      const details = saturn(record) ? {
+      const candidates = surfaceCandidates(record);
+      const details = !candidates.length && saturn(record) ? {
         previewUrl: await opusProvider.photo!.resolve(record.id, 'browse', signal),
         sourceUrl: `https://opus.pds-rings.seti.org/opus/#/view=detail&detail=${encodeURIComponent(record.id)}`,
       } : await opusProvider.inspect(record, signal);
       const sourceRevision = acquisitionGeometry(renderer)?.sourceRevision;
       const result: ObservationArchiveDetails = { ...details, availability: availability(record), geometrySourceRevision: sourceRevision };
-      const found = locate(record);
+      let found: ReturnType<typeof locate> = candidates[0] ?? locate(record);
       if (!found || !result.availability) return result;
-      const { request } = found;
+      let { request } = found;
       let camera: ObservationImageProduct['camera'] | undefined;
       let retryInspection = details.calibratedLookupFailed ?? false;
       let failure: string | undefined = details.calibratedLookupFailed ? 'Calibrated product lookup failed. Retry the product check.'
@@ -338,7 +357,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
           if (detector.midTime && Math.abs(archiveEpoch(renderer, detector.midTime) - epoch) > 0.002) {
             throw new Error('VICAR shutter timing disagrees with the declared image midpoint.');
           }
-          const group = normalizeArchiveRecord(renderer, record, details).groups[0]!;
+          const group = normalizeArchiveRecord(renderer, record, { ...details, surfaceTarget: request.target }).groups[0]!;
           if (epoch < group.startEt || epoch > group.endEt) throw new Error('Label midpoint falls outside the archive exposure window.');
           request.et = epoch;
           camera = detector.camera;
@@ -351,10 +370,30 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
       if (result.availability.surface === 'none' && result.availability.replay === 'none') return result;
       try {
         signal.throwIfAborted();
-        const geometry = await querySceneAcquisitionGeometry(renderer, {
-          request, instrument: saturn(record) ? undefined : { id: found.camera.id, radii: found.radii, camera },
+        const solve = (body: NonNullable<typeof found>) => querySceneAcquisitionGeometry(renderer, {
+          request: { ...body.request, et: request.et },
+          instrument: body.request.target.toLowerCase() === 'saturn' ? undefined : { id: body.camera.id, radii: body.radii, camera },
         }, signal);
+        // The intended body if it is in view, else the one that looks largest.
+        let seen: { body: (typeof candidates)[number]; geometry: Awaited<ReturnType<typeof solve>>; size: number } | undefined;
+        let first: Awaited<ReturnType<typeof solve>> | undefined;
+        for (const body of candidates) {
+          const solved = await solve(body);
+          signal.throwIfAborted();
+          first ??= solved;
+          if (solved.pose.status !== 'resolved' || solved.attitude?.quality === 'predicted' || !solved.footprint?.intersects) continue;
+          const size = body.radii[0] / Math.hypot(...solved.pose.pose.positionKm);
+          if (!seen || size > seen.size) seen = { body, geometry: solved, size };
+          if (body.intended) break;
+        }
+        // Nothing in view: the record stays with its own target, if the scene has it.
+        const own = seen ? undefined : locate(record);
+        found = seen?.body ?? own ?? found;
+        request = { ...found.request, et: request.et };
+        const clouds = request.target.toLowerCase() === 'saturn';
+        const geometry = seen?.geometry ?? (first && !clouds ? first : await solve(found));
         signal.throwIfAborted();
+        if (seen && !seen.body.intended) result.surfaceTarget = request.target;
         const { pose } = geometry;
         if (geometry.attitude?.quality === 'predicted') {
           throw new Error('The selected instrument pointing is predicted for this acquisition.');
@@ -367,7 +406,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
         }
         let refined: Awaited<ReturnType<typeof refinedGeometry>>;
         let refinedFailure: string | undefined;
-        if (camera && !saturn(record)) {
+        if (camera && !clouds) {
           try {
             refined = await refinedGeometry(request, { id: found.camera.id, radii: found.radii, camera }, signal);
           } catch (error) {
@@ -390,11 +429,13 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
         } : undefined;
         verified.set(result, { request, product: image, footprint });
         if (image) result.registration = image.registration;
-        const replay = resident(request) ? 'resident'
+        const replay = !seen && !own ? 'none' : resident(request) ? 'resident'
           : replayWindow(request.et) && acquisitionGeometry(renderer) ? 'on-demand' : 'none';
         result.availability = { ...result.availability, surface: image ? 'image' : footprint?.coverage.kind === 'footprint' ? 'footprint' : 'none', replay,
-          projectionReason: saturn(record) ? saturnProjection : !image
-            ? failure ?? (footprint?.intersects === false ? 'The instrument field of view has no surface intercept.'
+          projectionReason: clouds ? saturnProjection : !image
+            ? failure ?? (footprint?.intersects === false ? !own && !seen
+              ? `The archive lists ${candidates.map(c => c.request.target).join(', ')} in this exposure, but the field of view misses it.`
+              : 'The instrument field of view has no surface intercept.'
               : 'Surface intersection could not be determined.') : undefined,
           retryInspection };
       } catch (error) {
@@ -411,8 +452,7 @@ export function cassiniIssProvider(renderer: UniverseRenderer, options: Observat
     },
     async load(record, details) {
       const match = verified.get(details);
-      const found = locate(record);
-      let observation = normalizeArchiveRecord(renderer, record, details, match ? found?.camera.sensor : undefined);
+      let observation = normalizeArchiveRecord(renderer, record, details, match?.request.sensor);
       const product = match?.product;
       if (match?.footprint) observation = { ...observation, ...match.footprint };
       const group = observation.groups[0]!;

@@ -232,4 +232,82 @@ describe('Cassini archive projection eligibility', () => {
     const { records } = await provider.search({ target: 'Iapetus', product: record.id, offset: 0 }, new AbortController().signal);
     expect(records).toMatchObject([{ id: record.id, target: 'Iapetus', archiveTarget: 'Saturn', resolutionKm: 0.0142 }]);
   });
+
+  describe('an exposure aimed at something other than a moon', () => {
+    const signal = new AbortController().signal;
+    /** The real sequence of 2008-10-31, in the archive's own words. */
+    const ids = ['co-iss-n1604166937', 'co-iss-n1604166970', 'co-iss-n1604167003', 'co-iss-n1604167036', 'co-iss-n1604167059'];
+    const listing = (rows: [id: string, target: string, surfaces: string | null][]) => async (input: string) => {
+      const url = new URL(input);
+      const cols = url.searchParams.get('cols')?.split(',') ?? [];
+      const cells: Record<string, string | null> = { time1: record.startTime, time2: record.stopTime!, instrument: 'Cassini ISS', CASSINIobsname: 'campaign', COISScamera: 'Narrow Angle' };
+      return Response.json(url.pathname.endsWith('/data.json')
+        ? { page: rows.map(([opusid, target, surfacegeometrytargetlist]) => cols.map(col => ({ ...cells, opusid, target, surfacegeometrytargetlist })[col])), available: rows.length } : { data: [] });
+    };
+    /** Which bodies the acquisition geometry finds in view, and how far away. */
+    const inView = (base: ReturnType<typeof setup>, distances: Record<string, number>) => {
+      const solved: string[] = [];
+      const nominal = base.geometry.queryGeometry;
+      base.geometry.queryGeometry = async (query, s) => {
+        const result = await nominal(query, s);
+        const target = query.request.target;
+        solved.push(target);
+        if (result.pose.status !== 'resolved') return result;
+        const range = distances[target] ?? 1e6;
+        return { ...result, footprint: { ...result.footprint!, intersects: target in distances },
+          pose: { ...result.pose, pose: { ...result.pose.pose, positionKm: [0, 0, -range] as [number, number, number], targetEpochEt: query.request.et - range / 299792.458 } } };
+      };
+      return solved;
+    };
+    const from = (target: string, surfaceTargets?: string[]): ArchiveObservation => ({ ...record, target, ...(surfaceTargets ? { surfaceTargets } : {}) });
+
+    it('asks OPUS once which bodies each exposure shows, whatever it was aimed at', async () => {
+      const { provider, fetchProduct } = setup(true);
+      fetchProduct.mockImplementation(listing([...ids.map(id => [id, 'Sky', 'Enceladus,Saturn'] as [string, string, string]), ['co-iss-n1', 'Sky', null], ['co-iss-n2', 'Rhea', 'Rhea']]));
+      const { records } = await provider.search({ target: '', allTargets: true, start: '2008-10-31', end: '2008-11-01', offset: 0 }, signal);
+      expect(fetchProduct.mock.calls.filter(([url]) => url.includes('/data.json'))).toHaveLength(1);
+      expect(records.map(r => [r.id, r.target, r.surfaceTargets])).toEqual([...ids.map(id => [id, 'Sky', ['Enceladus', 'Saturn']]), ['co-iss-n1', 'Sky', []], ['co-iss-n2', 'Rhea', ['Rhea']]]);
+      expect(records.map(r => provider.availability!(r).surface)).toEqual([...ids.map(() => 'unverified'), 'none', 'none']); // Rhea is not in this scene
+      // A search for one body names it already.
+      await provider.search({ target: 'Enceladus', offset: 0 }, signal);
+      expect(fetchProduct.mock.calls.filter(([url]) => url.includes('/data.json')).at(-1)![0]).not.toContain('surfacegeometrytargetlist');
+    });
+
+    it('draws it on the body the acquisition geometry finds, and keeps what it was aimed at', async () => {
+      const base = setup(true);
+      const solved = inView(base, { Enceladus: 5000 });
+      const sky = from('Sky', ['Iapetus', 'Enceladus', 'Saturn']);
+      const details = await base.provider.inspect(sky, signal);
+      expect(details).toMatchObject({ surfaceTarget: 'Enceladus', availability: { surface: 'image', replay: 'on-demand' } });
+      expect(solved).toEqual(['Iapetus', 'Enceladus']);
+      expect(base.fetchProduct.mock.calls.filter(([url]) => url === calibratedUrl)).toHaveLength(1);
+      const name = await materializeArchiveObservation(base.renderer, base.provider, sky, details, signal);
+      const observation = base.renderer.getObservation(name)!;
+      expect(observation).toMatchObject({ target: 'Enceladus', groups: [{ intendedTarget: 'Sky', archiveTarget: 'Sky', image: { acquisition: { frame: 'IAU_ENCELADUS' } } }] });
+      expect(resolveObservationImageProjection({ observation, recordId: record.id, frame: 'IAU_ENCELADUS' }, {}).pose.positionKm).toEqual([0, 0, -5000]);
+    });
+
+    it('takes the body that looks largest, but the intended one whenever it is in view', async () => {
+      const both = { Enceladus: 5000, Iapetus: 400_000 };
+      const base = setup(true);
+      inView(base, both);
+      expect((await base.provider.inspect(from('Saturn', ['Enceladus', 'Iapetus', 'Saturn']), signal)).surfaceTarget).toBe('Enceladus');
+      const aimed = setup(true);
+      const solved = inView(aimed, both);
+      const details = await aimed.provider.inspect(from('Iapetus', ['Enceladus', 'Iapetus']), signal);
+      expect(details.surfaceTarget).toBeUndefined();
+      expect(details.availability?.surface).toBe('image');
+      expect(solved).toEqual(['Iapetus']);
+    });
+
+    it('leaves it a photo when the geometry finds nothing in view, and says why', async () => {
+      const base = setup(true);
+      inView(base, {});
+      const details = await base.provider.inspect(from('Sky', ['Enceladus']), signal);
+      expect(details.surfaceTarget).toBeUndefined();
+      expect(details.availability).toMatchObject({ surface: 'none', replay: 'none',
+        projectionReason: 'The archive lists Enceladus in this exposure, but the field of view misses it.' });
+      expect((await setup(true).provider.inspect(from('Sky', []), signal)).availability).toMatchObject({ surface: 'none', replay: 'none' });
+    });
+  });
 });

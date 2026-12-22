@@ -68,7 +68,8 @@ export interface ObservationArchiveQuery {
   /**
    * Search every archive target at once (providers with `supportsAllTargets`).
    * Requires a UTC range or product ID; body-specific filters (region,
-   * resolution) do not apply. Records carry the archive's own target labels.
+   * resolution) do not apply. Records carry the archive's own target labels, and
+   * `surfaceTargets` when the archive can say which bodies they show.
    */
   allTargets?: boolean;
   start?: string;
@@ -102,6 +103,11 @@ export interface ObservationArchiveDetails {
   calibratedLookupFailed?: boolean;
   geometrySourceRevision?: string;
   availability?: ObservationArchiveAvailability;
+  /**
+   * The scene body the acquisition geometry was verified on, when it is not the record's own
+   * `target`: the record is then shown on this body and keeps its target as the intended one.
+   */
+  surfaceTarget?: string;
   /** What a drawn image's registration rests on (detector, pointing, surface), and its known limits. */
   registration?: readonly string[];
 }

@@ -15,6 +15,30 @@ export const automaticObservationSource = (provider: ObservationArchiveProvider,
   `auto-${archiveObservationSource(provider, record)}`;
 export const isAutomaticSource = (source: string | null | undefined) => !!source?.startsWith('auto-archive:');
 
+/** The record on the body its geometry was verified against, with the archive's own target kept beside it. */
+export function surfaceRecord(record: ArchiveObservation, { surfaceTarget }: ArchiveDetails): ArchiveObservation {
+  return !surfaceTarget || surfaceTarget.toUpperCase() === record.target?.toUpperCase() ? record
+    : { ...record, target: surfaceTarget, archiveTarget: record.archiveTarget ?? record.target };
+}
+
+/**
+ * The scene's row for an archive record. The same product can have been added from a search that
+ * named its surface body and from one that did not.
+ */
+export function archiveSceneRow<T extends { target: string }>(rows: ReadonlyMap<string | null, T>, provider: ObservationArchiveProvider,
+  record: ArchiveObservation): T | undefined {
+  const exact = rows.get(archiveObservationSource(provider, record));
+  if (exact) return exact;
+  if (record.archiveTarget) {
+    const row = rows.get(archiveObservationSource(provider, { ...record, archiveTarget: undefined }));
+    return row?.target.toUpperCase() === record.target?.toUpperCase() ? row : undefined;
+  }
+  for (const target of record.surfaceTargets ?? []) {
+    const row = rows.get(archiveObservationSource(provider, { ...record, target, archiveTarget: record.target ?? 'Unknown' }));
+    if (row) return row;
+  }
+}
+
 interface ArchiveReplay {
   resident?: () => boolean;
   prepare?: (signal: AbortSignal) => Promise<void>;
@@ -95,7 +119,8 @@ export function archiveEpoch(renderer: UniverseRenderer, s: string, timeSystem =
   return catalogTimeParser()(s.trim().replace(/ UTC$/, '').replace(' ', 'T'));
 }
 
-export function normalizeArchiveRecord(renderer: UniverseRenderer, record: ArchiveObservation, details: ArchiveDetails, sensor?: string): Observation {
+export function normalizeArchiveRecord(renderer: UniverseRenderer, listed: ArchiveObservation, details: ArchiveDetails, sensor?: string): Observation {
+  const record = surfaceRecord(listed, details);
   const target = renderer.getBodyMesh(record.target ?? '')?.body.name ?? renderer.getContext().universe.getAllBodies()
     .find(body => body.name.toUpperCase() === record.target?.toUpperCase())?.name;
   if (!target) throw new Error('This product targets a body outside the scene.');

@@ -37,6 +37,8 @@ export interface OpusQuery {
   /** Optional metadata identifying the detector and target-qualified body-center resolution. */
   readonly detectorColumn?: string;
   readonly resolutionColumn?: string;
+  /** Comma-separated list of every body with surface geometry in the observation (`surfacegeometrytargetlist`). */
+  readonly surfaceTargetsColumn?: string;
   readonly disk?: OpusDiskColumns;
   readonly limit?: number;
   readonly startObs?: number;
@@ -48,7 +50,7 @@ const BASE_COLUMNS = ['opusid', 'time1', 'time2', 'target', 'instrument'] as con
 /** Every column the request asks for, in the order rows come back. */
 export function opusColumns(query: OpusQuery): string[] {
   const cols: string[] = [...BASE_COLUMNS];
-  for (const c of [query.campaignColumn, query.detectorColumn, query.resolutionColumn]) {
+  for (const c of [query.campaignColumn, query.detectorColumn, query.resolutionColumn, query.surfaceTargetsColumn]) {
     if (c && !cols.includes(c)) cols.push(c);
   }
   if (query.disk) {
@@ -130,6 +132,8 @@ function opusParse(body: unknown, query: OpusQuery): ArchiveObservation[] {
     const campaign = query.campaignColumn ? text(get(query.campaignColumn)) : undefined;
     const detector = query.detectorColumn ? text(get(query.detectorColumn)) : undefined;
     const resolutionKm = query.resolutionColumn ? num(get(query.resolutionColumn), where) : undefined;
+    const surfaceTargets = query.surfaceTargetsColumn
+      ? (text(get(query.surfaceTargetsColumn)) ?? '').split(',').map(name => name.trim()).filter(Boolean) : undefined;
     return {
       archive: 'OPUS',
       id,
@@ -137,6 +141,7 @@ function opusParse(body: unknown, query: OpusQuery): ArchiveObservation[] {
       timeSystem: 'UTC',
       ...(stopTime ? { stopTime } : {}),
       ...(target ? { target } : {}),
+      ...(surfaceTargets ? { surfaceTargets } : {}),
       ...(instrument ? { instrument } : {}),
       ...(campaign ? { campaign } : {}),
       ...(detector ? { detector } : {}),

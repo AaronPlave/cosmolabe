@@ -81,8 +81,8 @@ export interface AutoDiscoveryHost {
   window(record: ArchiveObservation): { startEt: number; endEt: number };
   /** The target to search when the provider takes one at a time. */
   target(): string;
-  /** Whether the scene has the body this record's geometry belongs to. */
-  canPlace(record: ArchiveObservation): boolean;
+  /** Why no body the archive names for this record, as its target or in view, is in the scene; undefined when one is. */
+  unplaceable(record: ArchiveObservation): string | undefined;
   /** Product IDs the scene already has from its catalog, a host or the user. */
   sceneProducts(): ReadonlySet<string>;
   /** False when the user has turned surface images off for the scene. */
@@ -111,6 +111,8 @@ export type AutoResult = 'image' | 'footprint' | 'photo' | 'checking' | 'pending
 export interface AutoRow {
   id: string;
   record: ArchiveObservation;
+  /** The body its geometry was verified on, when the archive aimed it at something else (`record.target`). */
+  surfaceTarget?: string;
   startEt: number;
   endEt: number;
   phase: AutoPhase;
@@ -385,7 +387,7 @@ export class AutoDiscovery {
 
   /** False for what the user owns or refused, and what the archive or scene cannot place. */
   private eligible(e: Exposure): boolean {
-    if (this.dismissed.has(e.id) || this.userProducts.has(e.id) || !this.host.canPlace(e.record)) return false;
+    if (this.dismissed.has(e.id) || this.userProducts.has(e.id) || this.host.unplaceable(e.record) !== undefined) return false;
     const seen = this.inspections.get(e.id);
     if (seen?.surface === 'none') return false;
     if (!seen?.details && (seen?.attempts ?? 0) >= AUTO_LIMITS.attempts) return false;
@@ -544,9 +546,9 @@ export class AutoDiscovery {
       const placed = this.placed.get(e.id);
       const display = placed && this.host.display(placed.name);
       const seen = this.inspections.get(e.id);
+      const on = seen?.details?.surfaceTarget;
       const refused = seen?.surface === 'none' ? seen.reason ?? 'No verified geometry for this product.'
-        : !this.host.canPlace(e.record) ? `${e.record.target ?? 'Its target'} is not in this scene.`
-          : seen?.details ? undefined : this.unavailable(e);
+        : this.host.unplaceable(e.record) ?? (seen?.details ? undefined : this.unavailable(e));
       const failed = !seen?.details && (seen?.attempts ?? 0) >= AUTO_LIMITS.attempts;
       return {
         id: e.id, record: e.record, startEt: e.startEt, endEt: e.endEt, thumbnail: e.thumbnail,
@@ -554,6 +556,7 @@ export class AutoDiscovery {
         result: placed ? placed.surface as 'image' | 'footprint' : refused !== undefined ? 'photo' : failed ? 'failed'
           : this.inspecting?.key === e.id ? 'checking' : 'pending',
         shown: display?.shown ?? false, name: placed?.name,
+        ...(on && on.toUpperCase() !== e.record.target?.toUpperCase() ? { surfaceTarget: on } : {}),
         ...(placed?.surface === 'image' ? { image: placed.failed ? 'failed' as const : display!.image, label: placed.failed ? 'Image failed' : display!.label } : {}),
         ...(refused !== undefined ? { reason: refused } : failed ? { reason: seen?.reason } : placed?.failed ? { reason: placed.failed } : {}),
       };

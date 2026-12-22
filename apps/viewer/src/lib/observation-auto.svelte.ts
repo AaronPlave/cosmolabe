@@ -62,9 +62,13 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
     const group = renderer.getObservation(name)?.groups[0];
     return group?.image && group.recordId ? observationProjectionId(name, group.recordId) : undefined;
   };
-  const place = (record: ArchiveObservation) => {
-    const target = record.target?.toUpperCase();
-    return !!target && renderer.getContext().universe.getAllBodies().some(body => body.name.toUpperCase() === target);
+  const unplaceable = ({ target, surfaceTargets }: ArchiveObservation) => {
+    const bodies = new Set(renderer.getContext().universe.getAllBodies().map(body => body.name.toUpperCase()));
+    if ([target, ...surfaceTargets ?? []].some(name => name && bodies.has(name.toUpperCase()))) return;
+    // What it was aimed at says nothing about what it shows, so it is a reason only when the archive says no more.
+    if (surfaceTargets && !surfaceTargets.length) return `${provider.archiveName ?? provider.name} lists no body’s surface in view.`;
+    const names = surfaceTargets ?? [target ?? 'Its target'];
+    return `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} not in this scene.`;
   };
   /** Back to the ordinary display rules, as for a record the user added. */
   const settle = (name: string) => { mine.delete(name); visualizer.setTransientWindow(name, null); };
@@ -82,7 +86,7 @@ export function autoDiscoveryHost(renderer: UniverseRenderer, provider: Observat
       return { startEt, endEt: record.stopTime ? toEt(record.stopTime) : startEt };
     },
     target: () => provider.targets.find(name => name === vs.trackedBodyName) ?? provider.defaults.target ?? provider.targets[0] ?? '',
-    canPlace: place,
+    unplaceable,
     sceneProducts: () => new Set(loadedObservations().flatMap(({ record }) =>
       record.productId && !isAutomaticSource(record.runtimeSource) ? [record.productId] : [])),
     imagesAllowed: () => vs.observationImageMode !== 'off',

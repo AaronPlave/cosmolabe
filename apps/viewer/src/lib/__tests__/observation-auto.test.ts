@@ -4,9 +4,9 @@ import { Body, FixedPointTrajectory, Universe, catalogTimeParser, type Observati
 import type { ArchiveObservation } from '@cosmolabe/interop';
 import { ObservationProjectionLayer, ObservationsVisualizer, TimeController, UniverseRenderer } from '@cosmolabe/three';
 import type { ObservationArchiveProvider } from '../../embed-api';
-import { archiveObservationSource, automaticObservationSource, isAutomaticSource } from '../observation-archives';
+import { archiveObservationSource, archiveSceneRow, automaticObservationSource, isAutomaticSource } from '../observation-archives';
 import {
-  autoDiscovery, autoDiscoverySnapshot, dismissAutoObservation, keepAutoObservation, removeArchiveObservation, restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
+  autoDiscovery, autoDiscoveryHost, autoDiscoverySnapshot, dismissAutoObservation, keepAutoObservation, removeArchiveObservation, restoreAutoObservations, setAutoDiscovery, updateAutoDiscovery,
 } from '../observation-auto.svelte';
 import { observationProjectionControl } from '../observation-projection-control';
 import { emit, vs } from '../viewer-state.svelte';
@@ -263,6 +263,33 @@ describe('automatic discovery in a scene', () => {
     await seek(10, 6000);
     expect(autoDiscovery.enabled).toBe(true);
     expect(name('shot-1')).toBeDefined();
+  });
+
+  it('goes by the bodies the archive finds in view, not by what an exposure was aimed at', () => {
+    const { unplaceable } = autoDiscoveryHost(renderer, active.provider);
+    const aimed = (target: string, surfaceTargets?: string[]) => unplaceable({ ...records[0]!, target, surfaceTargets });
+    expect([aimed('Rhea'), aimed('Sky', ['Rhea', 'Saturn']), aimed('RHEA', [])]).toEqual([undefined, undefined, undefined]);
+    expect(aimed('Sky', [])).toBe('Fixture lists no body’s surface in view.');
+    expect(aimed('Sky', ['Titan', 'Saturn'])).toBe('Titan, Saturn are not in this scene.');
+    expect(aimed('Titan')).toBe('Titan is not in this scene.');
+  });
+
+  it('shows an exposure aimed at the sky on the body it holds, keeps both names, and finds its row from either search', async () => {
+    const [sky] = records;
+    records[0] = { ...sky!, target: 'Sky', surfaceTargets: ['Rhea'] };
+    active.provider.inspect = async () => ({ availability: { surface: 'image', replay: 'none' }, surfaceTarget: 'Rhea' });
+    try {
+      setAutoDiscovery(true);
+      await seek(20.5, 6000);
+      expect(row('shot-1')).toMatchObject({ result: 'image', image: 'resident', surfaceTarget: 'Rhea', record: { target: 'Sky' } });
+      const kept = keepAutoObservation('shot-1')!;
+      const rows = new Map([[renderer.runtimeObservationSource(kept), { target: renderer.getObservation(kept)!.target }]]);
+      expect(archiveSceneRow(rows, active.provider, records[0]!)).toEqual({ target: 'Rhea' });
+      expect(archiveSceneRow(rows, active.provider, { ...sky!, target: 'Rhea', archiveTarget: 'Sky' })).toEqual({ target: 'Rhea' });
+      expect(archiveSceneRow(rows, active.provider, { ...sky!, target: 'Dione', archiveTarget: 'Sky' })).toBeUndefined();
+      const named = new Map([[archiveObservationSource(active.provider, { ...sky!, archiveTarget: 'Sky' }), { target: 'Rhea' }]]);
+      expect(archiveSceneRow(named, active.provider, records[0]!)).toEqual({ target: 'Rhea' });
+    } finally { records[0] = sky!; }
   });
 
   it('gives up a source only to one that has no records yet', () => {

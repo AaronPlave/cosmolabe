@@ -1,18 +1,23 @@
 /**
- * Automatic archive discovery (#463) over a real encounter: the Cassini Full Mission scene, live
+ * Automatic archive discovery (#463) over real encounters: the Cassini Full Mission scene, live
  * OPUS metadata and calibrated images, streamed kernels, and no pre-authored acquisitions.
  *
  *   NODE_USE_ENV_PROXY=1 npm --prefix apps/viewer run dev -- --port 5218     # the variable only behind a proxy
- *   node scripts/test-observation-auto-discovery.mjs [output-directory]
+ *   node scripts/test-observation-auto-discovery.mjs [moons|sky|e2] [output-directory]
  *
- * Plays 2004-07-02 21:00-22:00 UTC by default, when Cassini imaged Mimas, Dione and Rhea within half
- * an hour, the day after orbit insertion: forward, then back, then by seeking. CL_START, CL_MINUTES,
- * CL_RATE, CL_TARGETS (least number of bodies to see images on) and CL_CATALOG choose another.
+ * - moons: 2004-07-02 21:00-22:00 UTC, Mimas, Dione and Rhea within half an hour, the day after orbit insertion.
+ * - sky: 2008-10-31 17:15-17:20 UTC, close images of Enceladus that OPUS files under an intended target of Sky.
+ * - e2: 2005-07-14 19:30-20:10 UTC, the second targeted Enceladus flyby, at closest approach.
+ *
+ * Each plays forward, then back, then seeks, then hides, keeps and turns off. CL_START, CL_MINUTES,
+ * CL_RATE, CL_TARGETS (least number of bodies to see images on) and CL_CATALOG change one.
  * CL_CHROMIUM names a browser. Body textures and models are in Git LFS.
  *
  * "Drawn" here is what the renderer says it drew in its last frame, never what was asked of it, and
- * pixels and depth maps are the bytes it holds. The page samples both every frame. Writes
- * screenshots and `result.json`, which also lists every exposure found with its outcome and reason.
+ * pixels and depth maps are the bytes it holds. The page samples both every frame. The script turns
+ * the camera to each body imaged, since discovery never does. Writes screenshots and `result.json`,
+ * which also lists every exposure found with its outcome and reason, beside OPUS's own list of those
+ * showing a moon.
  */
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -20,13 +25,22 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { viewerBrowserOptions } from './lib/viewer-browser.mjs';
 
-const out = path.resolve(process.argv[2] ?? 'work/observation-auto-discovery');
+const scenarios = {
+  moons: { start: '2004-07-02T21:00:00', minutes: 60, rate: 60, targets: 3, expect: ['co-iss-n1467495142', 'co-iss-n1467495982', 'co-iss-n1467496822'] },
+  sky: { start: '2008-10-31T17:15:30', minutes: 5, rate: 5, targets: 1,
+    expect: ['co-iss-n1604166937', 'co-iss-n1604166970', 'co-iss-n1604167003', 'co-iss-n1604167036', 'co-iss-n1604167059'] },
+  e2: { start: '2005-07-14T19:30:00', minutes: 40, rate: 60, targets: 1, expect: [] },
+};
+const scenario = process.argv[2] ?? 'moons';
+const chosen = scenarios[scenario];
+assert.ok(chosen, `Choose one of ${Object.keys(scenarios).join(', ')}`);
+const out = path.resolve(process.argv[3] ?? `work/observation-auto-discovery/${scenario}`);
 const base = process.env.CL_VIEWER_URL ?? 'http://127.0.0.1:5218/';
 const catalog = process.env.CL_CATALOG ?? 'test-catalogs/cassini-mission';
-const start = process.env.CL_START ?? '2004-07-02T21:00:00';
-const minutes = Number(process.env.CL_MINUTES ?? 60);
-const rate = Number(process.env.CL_RATE ?? 60);
-const leastTargets = Number(process.env.CL_TARGETS ?? (process.env.CL_START ? 1 : 3));
+const start = process.env.CL_START ?? chosen.start;
+const minutes = Number(process.env.CL_MINUTES ?? chosen.minutes);
+const rate = Number(process.env.CL_RATE ?? chosen.rate);
+const leastTargets = Number(process.env.CL_TARGETS ?? (process.env.CL_START ? 1 : chosen.targets));
 /** AUTO_LIMITS, and the layer's own limit on what is drawn. One record more while the next is being placed. */
 const limits = { records: 13, images: 6, drawn: 3 };
 await mkdir(out, { recursive: true });
@@ -101,7 +115,6 @@ const watch = () => page.evaluate(() => {
   };
   step();
 });
-const drawnSoFar = () => page.evaluate(() => window.autoWatch.drawn);
 const endWatch = async () => {
   const w = await page.evaluate(() => { cancelAnimationFrame(window.autoWatch.handle); return window.autoWatch; });
   assert.ok(w.peak.records <= limits.records && w.peak.images <= limits.images && w.peak.drawn <= limits.drawn && w.peak.depthMaps <= limits.drawn,
@@ -119,11 +132,25 @@ const note = async () => {
   }))).catch(() => [])) found[row.id] = row;
 };
 
-/**
- * Play until the mission clock has gone `minutes` past `from`. Stops at the first image on each body
- * to take its picture, turning the camera there itself, since discovery never does.
- */
-async function playThrough(label, from, direction, pictures) {
+/** The first image wanted on screen now whose body the camera is not looking at, or that has no picture yet. */
+const wanted = (looking, pictured) => page.evaluate(([looking, done]) => {
+  const now = window.autoImages().filter(s => s.transient && s.state === 'ready' && !['hidden', 'outside-display-window', 'draw-budget'].includes(s.display));
+  const s = now.find(s => s.target !== looking) ?? now.find(s => !done.includes(s.target));
+  return s && { id: s.recordId, target: s.target };
+}, [looking, [...pictured]]);
+const drawnNow = id => page.waitForFunction(record => window.autoImages().some(s => s.recordId === record && s.display === 'drawn'), id, { timeout: 60_000 });
+/** Look at the imaged side of its body, from the direction the spacecraft saw it. */
+const lookAt = id => page.evaluate(record => {
+  const image = window.autoImages().find(s => s.recordId === record);
+  const { observation } = window.cosmo.listObservationProjections().find(p => p.id === image.id);
+  const [x, y, z] = window.renderer.getObservation(observation).groups[0].image.acquisition.positionKm;
+  window.cosmo.jumpTo(image.target);
+  const [radius] = window.renderer.getBodyMesh(image.target).body.radii;
+  window.cosmo.gotoCoordinates(image.target, Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI, Math.atan2(y, x) * 180 / Math.PI, { rangeKm: 4 * radius });
+}, id);
+
+/** Play until the mission clock has gone `minutes` past `from`, turning to each body as it is imaged, with a picture of the first. */
+async function playThrough(label, from, direction) {
   await play(0);
   const before = requests.length;
   await seek(from);
@@ -134,25 +161,31 @@ async function playThrough(label, from, direction, pictures) {
   await watch();
   const goal = from + direction * minutes * 60;
   const pictured = new Set();
-  let still = await pose();
+  let looking = null;
+  let tracked = await page.evaluate(() => window.cosmo.getTracked());
   await play(direction * rate);
-  const deadline = Date.now() + 1000 * (minutes * 60 / rate) * 6 + 240_000;
+  const deadline = Date.now() + 1000 * (minutes * 60 / rate) * 6 + 300_000;
   while (direction * (await time() - goal) < 0) {
     assert.ok(Date.now() < deadline, `${label}: the clock did not reach the end`);
     await note();
-    const fresh = pictures && Object.entries(await drawnSoFar()).find(([, d]) => !pictured.has(d.target));
-    if (fresh) {
-      const [id, { target }] = fresh;
-      pictured.add(target);
+    const next = await wanted(looking, pictured);
+    if (next) {
       await play(0);
       const at = await time();
-      assert.equal(await pose(), still, 'Discovery moved the camera');
-      await page.evaluate(name => window.cosmo.flyTo(name, { seconds: 1 }), target);
-      await page.waitForFunction(record => window.autoImages().some(s => s.recordId === record && s.display === 'drawn'), id, { timeout: 30_000 });
-      await page.waitForTimeout(3000);
-      await shot(`${label}-${target.toLowerCase()}-${id}`);
+      assert.equal(await page.evaluate(() => window.cosmo.getTracked()), tracked, 'Discovery changed what the camera tracks');
+      await lookAt(next.id);
+      looking = next.target;
+      await drawnNow(next.id);
+      if (!pictured.has(next.target)) {
+        pictured.add(next.target);
+        await page.waitForTimeout(3000);
+        const still = await pose();
+        await shot(`${label}-${next.target.toLowerCase()}-${next.id}`);
+        await page.waitForTimeout(1000);
+        assert.equal(await pose(), still, 'Discovery moved the camera');
+      }
       assert.equal(await time(), at, 'Discovery moved the clock');
-      still = await pose();
+      tracked = await page.evaluate(() => window.cosmo.getTracked());
       await play(direction * rate);
     }
     await page.waitForTimeout(250);
@@ -163,7 +196,23 @@ async function playThrough(label, from, direction, pictures) {
   return { ...w, settleSeconds, requests: counted(before) };
 }
 
-const result = { catalog, start, minutes, rate, commit: process.env.CL_COMMIT, at: new Date().toISOString() };
+/** What OPUS's surface geometry index lists in the window for each moon in the scene: what Discover would find by body. */
+const indexed = (from, to) => page.evaluate(async ({ from, to }) => {
+  const spice = window.renderer.getContext().universe.spiceInstance;
+  const list = {};
+  for (const moon of ['Mimas', 'Enceladus', 'Tethys', 'Dione', 'Rhea', 'Titan', 'Hyperion', 'Iapetus', 'Phoebe']) {
+    if (!window.renderer.getBodyMesh(moon)) continue;
+    const query = new URLSearchParams({ instrument: 'Cassini ISS', observationtype: 'Image', surfacegeometrytargetname: moon,
+      time1: spice.et2utc(from, 'ISOC', 3), time2: spice.et2utc(to, 'ISOC', 3), 'qtype-time': 'any', 'unit-time': 'ymdhms', cols: 'opusid,target', limit: '200' });
+    const answer = await fetch(`https://opus.pds-rings.seti.org/opus/api/data.json?${query}`);
+    if (!answer.ok) throw new Error(`OPUS answered ${answer.status}`);
+    for (const [id, intended] of (await answer.json()).page) (list[id] ??= { intended, shows: [] }).shows.push(moon);
+  }
+  return list;
+}, { from, to });
+
+const expected = process.env.CL_START ? [] : chosen.expect;
+const result = { scenario, catalog, start, minutes, rate, commit: process.env.CL_COMMIT, at: new Date().toISOString() };
 try {
   await page.goto(new URL(`?catalog=${catalog}`, base).href);
   await page.waitForFunction(() => window.cosmo?.getScene()?.ready, null, { timeout: 180_000 });
@@ -192,17 +241,18 @@ try {
   await shot('2-on-paused');
   result.paused = counted(0);
 
-  result.forward = await playThrough('3-forward', from, 1, true);
-  result.reverse = await playThrough('4-reverse', to, -1, true);
+  result.indexed = await indexed(from, to);
+  result.forward = await playThrough('3-forward', from, 1);
+  result.reverse = await playThrough('4-reverse', to, -1);
 
   // By seeking: straight to the middle of an exposure already known, held or not, asks nothing new of the archive index.
   const [seekId, seekShot] = Object.entries(result.forward.drawn)[0] ?? [];
   assert.ok(seekId, 'No image was drawn while playing forward');
   const searches = requests.filter(r => r.kind === 'search').length;
-  const drawnNow = record => page.waitForFunction(id => window.autoImages().some(s => s.recordId === id && s.display === 'drawn'), record, { timeout: 60_000 });
   await page.evaluate(x => window.cosmo.setTimeRate(x), rate);
   await seek(seekShot.first);
-  await page.evaluate(name => window.cosmo.flyTo(name, { seconds: 1 }), seekShot.target);
+  await page.waitForFunction(id => window.autoImages().some(s => s.recordId === id && s.state === 'ready'), seekId, { timeout: 60_000 });
+  await lookAt(seekId);
   await drawnNow(seekId);
   await note();
   assert.equal(requests.filter(r => r.kind === 'search').length, searches, 'Seeking back searched the archive again');
@@ -239,8 +289,14 @@ try {
   result.requests = counted(0);
   for (const [label, run] of Object.entries({ forward: result.forward, reverse: result.reverse })) {
     assert.ok(run.targets.length >= leastTargets, `${label}: expected images drawn on ${leastTargets} bodies, saw ${run.targets.join(', ') || 'none'}`);
+    const missing = expected.filter(id => !run.drawn[id]);
+    assert.deepEqual(missing.map(id => found[id] ?? id), [], `${label}: known images of a moon were not drawn`);
     for (const [id, d] of Object.entries(run.drawn)) assert.ok(d.imageBytes > 0 && d.depthBytes > 0, `${id} was called drawn without pixels and a depth map`);
   }
+  // An intended target is never the reason. An exposure OPUS lists a moon in was checked against the geometry, or never listed near the clock.
+  assert.deepEqual(Object.values(found).filter(f => f.detail.some(text => /\bSky\b.* (is|are) not in this scene/.test(text))), [], 'Rejected for its intended target');
+  assert.deepEqual(Object.keys(result.indexed).filter(id => found[id]?.detail.some(text => /in view|not in this scene/.test(text))).map(id => found[id]), [],
+    'Called empty, though OPUS lists a moon in it');
   assert.deepEqual(errors, []);
   result.passed = true;
 } catch (error) {
