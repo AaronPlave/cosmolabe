@@ -2,6 +2,7 @@
 /**
  * node scripts/pr-acceptance/cli.mjs pr 488      what the gate would say (reads only)
  * node scripts/pr-acceptance/cli.mjs issue 492   an issue's baseline and approval line
+ * node scripts/pr-acceptance/cli.mjs setup       is it safe to enforce? (reads only; needs an administrator)
  * node scripts/pr-acceptance/cli.mjs event       reconcile; used by the workflow
  *
  * Try a draft before posting it: `--pr-body draft.md`, `--issue-body issue.md`.
@@ -10,9 +11,10 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { parseBaseline } from './baseline.mjs';
 import { evaluate } from './evaluate.mjs';
-import { collectPullRequest, createClient } from './github.mjs';
-import { loadSettings, reconcileIssue, reconcilePullRequest, reportFailure, targetsFor } from './reconcile.mjs';
+import { asPublisher, collectPullRequest, createClient } from './github.mjs';
+import { auditMerge, loadSettings, reconcileIssue, reconcilePullRequest, reportFailure, targetsFor } from './reconcile.mjs';
 import { renderBaseline, renderReport } from './report.mjs';
+import { checkSetup, collectSetup } from './setup.mjs';
 
 /** The same client, with draft bodies in place of the ones on GitHub. */
 function withDrafts(client, options) {
@@ -53,14 +55,21 @@ async function main([command, argument, ...rest]) {
     console.log(renderReport(evaluate(facts, settings.policy), { ...settings, repository, branch: facts.pr.base.ref }).summary);
     return;
   }
-  if (command !== 'event') throw new Error('Usage: cli.mjs pr <number> | issue <number> | event');
+  if (command === 'setup') {
+    const results = checkSetup(await collectSetup(client));
+    for (const { ok, message } of results) console.log(`${ok ? 'ok     ' : 'NOT YET'}  ${message}`);
+    if (!results.every(({ ok }) => ok)) process.exitCode = 1;
+    return;
+  }
+  if (command !== 'event') throw new Error('Usage: cli.mjs pr <number> | issue <number> | setup | event');
 
   if (process.env.PR_ACCEPTANCE_MODE === 'off') return console.log('PR_ACCEPTANCE_MODE is off.');
   const payload = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const { prs, issues } = await targetsFor(client, process.env.GITHUB_EVENT_NAME, payload);
+  const { prs, issues, merged } = await targetsFor(client, process.env.GITHUB_EVENT_NAME, payload);
   let settings;
   try {
     settings = loadSettings();
+    if (settings.app) client = await asPublisher(client, settings.app);
   } catch (error) {
     // A broken configuration must not leave earlier passes standing.
     if (!['', 'advisory'].includes(process.env.PR_ACCEPTANCE_MODE ?? '')) {
@@ -80,10 +89,11 @@ async function main([command, argument, ...rest]) {
   for (const number of issues) await attempt(`Issue #${number}`, async () => (await reconcileIssue(client, number, settings) ? 'updated' : 'unchanged'));
   for (const number of prs) {
     await attempt(`PR #${number}`, async () => {
-      const { state, writes } = await reconcilePullRequest(client, number, settings);
+      const { state, writes } = await reconcilePullRequest(client, number, settings, { withdraw: process.env.GITHUB_EVENT_NAME !== 'schedule' });
       return `${state}, ${writes ? 'updated' : 'unchanged'}`;
     });
   }
+  for (const number of merged) await attempt(`Merged PR #${number}`, () => auditMerge(client, number, settings));
   const text = lines.join('\n') || 'Nothing to check.';
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.map((entry) => `- ${entry}`).join('\n')}\n`);

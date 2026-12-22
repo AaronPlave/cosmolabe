@@ -18,10 +18,11 @@ download and Cosmographia data setup are preserved. Do not remove fixture-depend
 improve CI time. Target ~2–4 minutes on warm runners, *measure rather than
 impose a hard four-minute cutoff*.
 
-The job's stable name is `Fast PR CI`. Do not make it or a targeted job a
-required status: require only [`PR acceptance`](development-workflow.md#the-pr-acceptance-check),
-which reads the CI run of the same head, needs `Fast PR CI` to succeed, and
-accepts a skipped targeted job only when the change detector succeeded. When you
+The job's stable name is `Fast PR CI`. The ruleset in
+[the workflow guide](development-workflow.md#turn-it-on) requires it on its own,
+next to `PR acceptance`. Do not make a targeted job a required status, because it
+may be skipped. `PR acceptance` reads the CI run of the same head and accepts a
+skipped targeted job only when the change detector succeeded. When you
 add, rename or remove a job in `ci.yml`, update `.github/pr-acceptance.json` too;
 a test compares them. The check reads that file
 from `main`, so the PR that renames or removes a job needs a maintainer exception.

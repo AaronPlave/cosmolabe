@@ -22,7 +22,8 @@
      Evidence type: observational, analytic, reference implementation (add "Shared inputs: …"),
        regression, demonstration or inspection.
      Evidence: a link, or a command, test file or scenario in backticks.
-     Result: pass, fail, pending, n/a (with the reason as evidence), deferred or post-merge. -->
+     Result: pass, fail, pending, deferred, post-merge or n/a. The last three need the
+     maintainer's agreement or the approved criterion to allow it. -->
 
 | Criterion | Environment | Evidence type | Evidence | Result |
 | --- | --- | --- | --- | --- |
@@ -35,7 +36,7 @@
 
 ## Screenshots / clips
 
-<!-- Visual changes: before and after captures or a short clip. Otherwise `N/A: <reason>`. -->
+<!-- Visual changes: before and after captures or a short clip. Otherwise say that nothing visible changes. -->
 
 ## Notes for reviewers
 

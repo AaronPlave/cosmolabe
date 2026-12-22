@@ -46,6 +46,39 @@
       "Embeddable workspace and reference host",
       "Targeted StarField WebGL and viewer",
       "Targeted geographic viewer smoke"
-    ]
+    ],
+    "expected": [
+      {
+        "workflow": ".github/workflows/pr-acceptance-tests.yml",
+        "paths": [
+          ".github/pr-acceptance.json",
+          ".github/rulesets/**",
+          ".github/workflows/**",
+          ".github/PULL_REQUEST_TEMPLATE.md",
+          ".github/ISSUE_TEMPLATE/**",
+          "docs/development-workflow.md",
+          "docs/examples/acceptance/**",
+          "scripts/pr-acceptance/**",
+          "scripts/ingest-issue-relationships.mjs"
+        ]
+      },
+      {
+        "workflow": ".github/workflows/new-issue-relationships.yml",
+        "paths": [
+          ".github/workflows/new-issue-relationships.yml",
+          "scripts/ingest-issue-relationships.mjs",
+          "scripts/ingest-issue-relationships.test.mjs"
+        ]
+      },
+      {
+        "workflow": ".github/workflows/issue-relationships.yml",
+        "paths": [
+          ".github/issue-relationships.json",
+          "scripts/sync-issue-relationships.mjs",
+          ".github/workflows/issue-relationships.yml"
+        ]
+      }
+    ],
+    "ignored": [".github/workflows/pr-acceptance-wake.yml"]
   }
 }

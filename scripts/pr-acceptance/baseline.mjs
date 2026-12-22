@@ -11,6 +11,7 @@ export const SCIENCE_FIELDS = ['Frames', 'Epochs and conventions', 'Sources', 'T
 const REQUIRED = ['outcome', 'current state', 'scope', 'acceptance', 'non-goals', 'assessment'];
 const ALIASES = { goal: 'outcome', 'acceptance criteria': 'acceptance', 'non goals': 'non-goals' };
 const POST_MERGE = /\(post-merge\)/i;
+const MAY_BE_NA = /\(may be n\/a\b[^)]*\)/i;
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
 
@@ -25,7 +26,7 @@ function parseCriteria(text, problem) {
   }
   const criteria = items.map((item, i) => {
     const [id, content] = explicit[i] ? [explicit[i][1], explicit[i][2]] : [`A${i + 1}`, item];
-    return { id, text: content, postMerge: POST_MERGE.test(content) };
+    return { id, text: content, postMerge: POST_MERGE.test(content), mayBeNa: MAY_BE_NA.test(content) };
   });
   if (!criteria.length) problem('criteria', 'The Acceptance section has no list of criteria.');
   if (new Set(criteria.map(({ id }) => id)).size !== criteria.length) problem('criteria', 'Two acceptance criteria share an ID.');

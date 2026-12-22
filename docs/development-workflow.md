@@ -21,7 +21,8 @@ confirmed if that was agreed. **Nothing merges automatically.**
 | Review | The maintainer's own look before merging | An independent verdict on the exact head, then the maintainer |
 
 Lightweight means at most 12 files and 150 changed lines outside tests and docs.
-A larger one also needs a review verdict on its head. A PR cannot be lightweight
+Anything larger takes the significant route, unless the maintainer gives an
+exception for that head; it then still needs a review. A PR cannot be lightweight
 if it closes an assessed issue. Changes to CI, agent instructions, this page or
 the check itself, or to the root `package.json`, always need the maintainer's own
 verdict.
@@ -38,7 +39,8 @@ line.
 - **Criteria** are the top-level list items under Acceptance, in order: A1, A2 and
   so on. Text around the list is part of the agreement too.
   Write the IDs yourself if you prefer (`A1: …`). Add `(post-merge)` to one that
-  can only be confirmed after deployment.
+  can only be confirmed after deployment, and `(may be n/a: <when>)` to one that
+  may turn out not to apply.
 - **Assessment** has one line per dimension. Say what applies and the material
   risk or tradeoff, or `N/A` and why. One honest line beats a paragraph.
 - **Direction approval** is `Required` for consequential UX or architecture. A
@@ -55,8 +57,11 @@ the issue. The maintainer agrees by commenting:
 
 ```text
 /acceptance approve <baseline>
-/acceptance approve-direction <baseline>
 ```
+
+When direction approval is required, the same line ends in `direction`, and
+without that word it approves the scope only. The report and the issue show the
+exact line to copy.
 
 Editing the agreed text gives a new baseline, and the old approval stops
 counting. The issue's edit history shows what changed. Never rewrite acceptance
@@ -109,12 +114,17 @@ the check.
 
 Sort what a review finds into three kinds. **Correctness defects** and **unmet
 criteria** are fixed in this PR. Only **new work outside the agreed scope** may
-become a separate issue. An agent never defers or drops a requirement itself. To
-agree to a smaller milestone, the maintainer comments on the PR:
+become a separate issue. An agent never defers or drops a requirement itself, and
+that includes calling it `n/a`: a criterion can be `n/a` only when the approved
+text says `(may be n/a: …)` or the maintainer agrees. To change what this PR has to
+meet, the maintainer comments on it:
 
 ```text
 /acceptance defer A5,A6 <baseline> <reason>
+/acceptance drop A7 <baseline> <reason>
 ```
+
+`defer` leaves a criterion for later and keeps the issue open. `drop` removes it.
 
 Use `Closes #N` only when all the agreed work is complete. Use `Refs #N` when a
 criterion is deferred or waits for deployment, and close the issue with a link to
@@ -133,56 +143,71 @@ pilot. Prompt for an agent:
 > gaps, and scope that was reduced without approval. Report correctness defects
 > and unmet criteria as blockers, and new ideas under "Out of scope". Then post
 > one new comment with the form from the PR acceptance report. Use `accept` only
-> with no blockers. Never approve a baseline, defer, except, merge or edit code.
+> with no blockers. Never approve a baseline, defer, drop, except, merge or edit
+> code.
 
 ```text
 /acceptance review accept <full head SHA> <review target>
-Criteria: A1 pass, A2 n/a, A3 pass
+Criteria: A1 pass, A2 pass, A3 post-merge
 Blockers: None
 Evidence gaps: <None, or what could not be checked>
 Human test: <the few steps left for a person>
 ```
 
-The review target covers the head, the baseline and the matrix, so a new commit
-or an edited matrix needs a new verdict. A re-review may carry unchanged evidence
-forward once the reviewer has checked that it still applies. `changes` in place
-of `accept` blocks the PR, new commits included, until that reviewer or the
-maintainer accepts. After
-three heads with `changes`, agent verdicts stop counting: the maintainer decides,
-or comments `/acceptance resume` to allow more rounds.
+The review target covers the head, the baseline, everything under Acceptance, Test
+plan and Screenshots, and the issues that merging closes. Changing any of them
+needs a new verdict; editing the summary or notes does not. A re-review may carry
+unchanged evidence forward once the reviewer has checked that it still applies.
+`changes` in place of `accept` blocks the PR, new commits included, until that
+reviewer or the maintainer accepts. After three heads with `changes`, agent
+verdicts stop counting: the maintainer decides, or comments `/acceptance resume`
+to allow more rounds.
 
-The maintainer uses the same form and may write `Criteria: as stated`. Under the
-#112 pilot, the reviewer puts its `ai-loop:review` marker on the first line and
-this form below it. That marker alone does not satisfy the check. The
+The maintainer needs only one line, which the report shows ready to copy:
+
+```text
+/acceptance review accept <review target>
+```
+
+It accepts the matrix as stated. `/acceptance review changes` works on its own too.
+A maintainer verdict is required only for protected files, commits of unknown
+origin, or when no independent reviewer is available. Otherwise the maintainer's
+part is one approval of the issue before the work, then testing and merging.
+
+Under the #112 pilot, the reviewer puts its `ai-loop:review` marker on the first
+line and this form below it. That marker alone does not satisfy the check. The
 `review:direction` and `needs:human` labels block; no label ever approves.
 
 ## Who counts as whom
 
-Agents here post through the maintainer's GitHub account, so the check looks at
-the app that a comment was posted through. `approve`, `approve-direction`,
-`defer`, `except` and `resume` count only from a maintainer in
-[`pr-acceptance.json`](../.github/pr-acceptance.json) posting directly on GitHub.
-Reviews also count from a listed agent app that did not work on the PR. Agents are
-recognized by the app that opened the PR, the branch, the `agent:` label and the
-commit authors; if any commit shows no known author, only the maintainer's review
-counts. Editing a comment voids its command, so post a new one. Commands must start a line, outside
-quotes and code blocks.
+| Who | How GitHub shows it | What counts |
+| --- | --- | --- |
+| Maintainer | A listed account, posting without an App | Everything |
+| Agent | The same account through a listed App (Claude, ChatGPT/Codex) | `review`, on work it had no part in |
+| Anyone else | Another account, or an unlisted App | Nothing |
 
-**Known limit:** a comment made with a personal token or `gh` login looks exactly
-like one typed on github.com. Agents must never post the five maintainer commands,
-by any route, even when asked to: give the maintainer the line to paste.
+[`pr-acceptance.json`](../.github/pr-acceptance.json) lists the accounts and Apps.
+GitHub itself records the App a comment was posted through. An agent had a part in
+a PR if its App opened it, or the branch, the `agent:` label or a commit author
+points to it. If any commit shows no known author, only the maintainer's review
+counts. Editing a comment voids its command, so post a new one. Commands must start
+a line, outside quotes and code blocks.
+
+Agents must never post `approve`, `defer`, `drop`, `except` or `resume`, by any
+route, even when asked to: give the maintainer the line to paste.
 
 A GitHub "request changes" review from a collaborator blocks until it is
 dismissed or replaced. A GitHub approval does not satisfy the check, because
-GitHub does not say which app submitted it.
+GitHub does not say which App submitted it.
 
 ## The PR acceptance check
 
 It checks structure, links, freshness, CI on the same head and who signed. **It
 cannot tell whether evidence is right**, and a pass is not a merge. For CI it
 reads the `CI` run of this exact head: `Fast PR CI` must succeed, and a targeted
-job may be skipped only when the job that selects targeted checks succeeded. The
-result is a commit status on the head: green when ready, yellow while it waits for
+job may be skipped only when the job that selects targeted checks succeeded. A
+path-filtered workflow that the changed files call for must have run. The result
+is a commit status on the head: green when ready, yellow while it waits for
 someone, red when something needs fixing. The details are in one PR comment that is
 updated in place.
 
@@ -198,41 +223,86 @@ node --test scripts/pr-acceptance/*.test.mjs
 | It says | Do this |
 | --- | --- |
 | `baseline.changed` | Read the issue's edit history, then approve the new baseline or restore the text |
-| `review.stale` | Ask for a new review of this head and matrix |
+| `review.stale` | Ask for a new review of what is there now |
 | `review.independent` | Use another reviewer, or add the `agent:claude` or `agent:codex` label if the implementer is unknown |
+| `issue.blocked` | Close the blocker, or correct the issue's relationships in both its text and its sidebar |
 | `ci:run` | CI never ran on this head: push, or close and reopen after retargeting to `main` |
+| One commit, 2 PRs | Close all but one, or push a commit |
 | Could not check this PR | The configuration is wrong or GitHub returned incomplete data. Read the workflow run, then run **Actions → PR acceptance → Run workflow** with the PR number |
-| No result at all | Run the same workflow; it also reconciles every open PR every six hours |
+| No result at all | Run the same workflow. It also looks at every open PR every six hours |
 
-The maintainer can allow a `ci:…`, `issue.blocked` or `ux.captures` finding on
-one head. It stays visible in the report. Nothing else can be waived:
+The maintainer can allow a `ci:…`, `issue.blocked`, `ux.captures` or `work.size`
+finding on one head. It stays visible in the report. Nothing else can be waived:
 
 ```text
 /acceptance except <code> <full head SHA> <reason>
 ```
 
+### What this guarantees
+
+Once it is set up as below, **without the maintainer's credentials or administrator
+rights**:
+
+- **Nobody can approve as the maintainer.** A comment through an App or from another
+  account never counts as one.
+- **Nobody can publish a passing result.** The ruleset accepts it only from the
+  publisher App, whose key can be read only by workflows running from `main`. A
+  workflow on a branch or in a PR cannot reach it.
+- **Nothing reaches `main`** without a PR, `Fast PR CI` and that result.
+
+It does not guarantee more than that:
+
+- **Whoever holds the maintainer's own credentials is the maintainer.** A personal
+  token or `gh` login leaves comments that look typed by hand, and an administrator
+  can change the rules. No check inside GitHub can tell the difference. Give agents
+  their Apps, or a separate account that is neither an administrator nor listed as a
+  maintainer. The rule that agents do not post maintainer commands is a convention,
+  not a barrier.
+- **It is not atomic with merging.** GitHub offers no merge queue to repositories of
+  a personal account. A new commit always starts without a result. After any other
+  change, an earlier pass stands until the workflow starts, usually well under a
+  minute; it is then withdrawn before anything is read. A change that sends no event
+  is found within the hour: a dependency edited only in the sidebar, an edit while
+  the PR has merge conflicts, or an event GitHub dropped. If GitHub refuses all
+  requests, an earlier pass can stand until it recovers. Every merge is checked again
+  afterwards, and one that did not qualify fails that run and is reported on the PR.
+- **`Fast PR CI` is reported by Actions**, so another workflow could post that name.
+  This check reads the real CI run instead of trusting the name. A PR that edits CI
+  needs the maintainer's own review; read those changes.
+- **An App with write access can merge** a PR that passes. Merging is the maintainer's
+  by agreement; GitHub cannot reserve it while agents act through the same account.
+
 ### Turn it on
 
 Merging the workflow files starts **advisory** mode: only PRs with a
 `## Work type` section are checked, the result is never red, and nothing requires
-it. Enforcement is the maintainer's
-step, in repository settings:
+it. Enforcement is the maintainer's step, in repository settings:
 
-1. Pilot in advisory mode on a scientific or streamed feature, a UX-heavy PR and a
-   small fix. Confirm that an approval typed on github.com and in GitHub's mobile
-   app both count, that one posted by an agent does not, and that one PR's status
-   goes from yellow to green.
-2. Under **Settings → Secrets and variables → Actions → Variables**, set
-   `PR_ACCEPTANCE_FIRST_PR` to the next PR number. Older PRs are not held to the
-   contract. Then set `PR_ACCEPTANCE_MODE` to `enforce`.
-3. Run the **PR acceptance** workflow once with a blank number, so that every open
-   PR gets a result.
-4. Under **Settings → Rules → Rulesets → Import**, import
-   [`pr-acceptance.json`](../.github/rulesets/pr-acceptance.json). It adds one
-   required check to `main` and changes no other protection. It also stops direct
-   pushes to `main` that have no passing check.
-5. Verify on a throwaway PR that an incomplete matrix cannot merge, then that a
-   compliant small PR can. Link both from #492.
+1. **Pilot** in advisory mode on a scientific or streamed feature, a UX-heavy PR and
+   a small fix. Confirm that an approval typed on github.com and in GitHub's mobile
+   app both count, that one posted by an agent does not, and that one PR goes from
+   yellow to green.
+2. **Publisher.** Create a private GitHub App with one permission, *Commit statuses:
+   write*, and no webhook. Install it on this repository only. In **Settings →
+   Environments → pr-acceptance**, limit deployment branches to `main`, then add the
+   App's private key as the secret `PR_ACCEPTANCE_APP_KEY`. Add the App ID as the
+   repository variable `PR_ACCEPTANCE_APP_ID`.
+3. **Credentials.** Check that no agent holds a personal token or `gh` login of the
+   maintainer, and that the agent Apps have no Administration, Environments, Secrets
+   or Variables permission.
+4. **Cutover.** Set the repository variables `PR_ACCEPTANCE_FIRST_PR` to the next PR
+   number and `PR_ACCEPTANCE_MODE` to `enforce`. Without the publisher, enforcing
+   refuses to pass anything. Run the **PR acceptance** workflow once with a blank
+   number. Open PRs from before the cutover then pass this check, and still need
+   `Fast PR CI`.
+5. **Rules.** In [`pr-acceptance.json`](../.github/rulesets/pr-acceptance.json),
+   replace the first `integration_id`, `0`, with the App ID, and import the file under
+   **Settings → Rules → Rulesets**. It requires a PR, resolved review threads,
+   `Fast PR CI` and `PR acceptance`, and lets nobody bypass them.
+6. **Verify.** With an administrator's token, `node scripts/pr-acceptance/cli.mjs setup`
+   must say `ok` on every line. On a throwaway PR, confirm that an incomplete matrix
+   cannot merge, that a status posted by a workflow on a branch does not help, and that
+   a compliant small PR can merge. Link these from #492.
 
 ### Roll it back
 
@@ -240,16 +310,3 @@ If the check is wrong, its fix could not merge through it. The maintainer disabl
 the **Require PR acceptance** ruleset, which alone makes the result required, and
 may set `PR_ACCEPTANCE_MODE` to `advisory` or `off`. Merge the fix, check it with a
 dry run, then undo those steps. Changing only the mode does not unblock merging.
-
-### What it cannot stop
-
-- Anyone with push access, agents included, could push a workflow that sets a
-  status of the same name. The next run of the check replaces it, at the latest
-  after six hours. Read workflow changes before merging. Closing this gap needs a
-  separate GitHub App to publish the status, which this does not set up.
-- A new commit starts with no result, but after an edit to a PR or issue the
-  previous result stands until the workflow has run again. Do not merge in the same
-  moment.
-- When GitHub refuses requests, for example at its hourly limit, the workflow run
-  fails and an earlier result can stand.
-- An administrator can change the ruleset.

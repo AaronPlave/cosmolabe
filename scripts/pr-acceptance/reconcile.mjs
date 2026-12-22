@@ -6,11 +6,15 @@ import { readFileSync } from 'node:fs';
 import { hasAssessment, parseBaseline } from './baseline.mjs';
 import { readAttestations } from './attestations.mjs';
 import { evaluate } from './evaluate.mjs';
-import { collectPullRequest, writeComment, writeStatus } from './github.mjs';
+import {
+  collectPullRequest, declaredBlockers, newestStatus, openPullRequests, sharingHead, writeComment, writeStatus,
+} from './github.mjs';
 import { closingReferences, isCovered, parsePullRequest } from './pull-request.mjs';
-import { BASELINE_MARKER, renderBaseline, renderError, renderReport, renderUncovered, REPORT_MARKER } from './report.mjs';
+import { BASELINE_MARKER, renderBaseline, renderError, renderReport, renderShared, renderUncovered, RECHECKING, REPORT_MARKER } from './report.mjs';
 
 const MAX_PASSES = 4;
+/** The sweep that only looks at PRs that pass. Any other schedule looks at all of them. */
+export const PASSING_SWEEP = '41 * * * *';
 
 /** Policy comes from the checked-out default branch; the switch from repository variables. */
 export function loadSettings(env = process.env, file = new URL('../../.github/pr-acceptance.json', import.meta.url)) {
@@ -23,51 +27,98 @@ export function loadSettings(env = process.env, file = new URL('../../.github/pr
   const first = env.PR_ACCEPTANCE_FIRST_PR || '';
   if (first && !/^[1-9]\d*$/.test(first)) throw new Error('PR_ACCEPTANCE_FIRST_PR must be a PR number');
   if (mode === 'enforce' && !first) throw new Error('PR_ACCEPTANCE_MODE is enforce, but PR_ACCEPTANCE_FIRST_PR does not say where enforcement starts');
-  return { policy, mode, firstPr: first ? Number(first) : null };
+  const { PR_ACCEPTANCE_APP_ID: appId, PR_ACCEPTANCE_APP_KEY: key } = env;
+  if (Boolean(appId) !== Boolean(key)) throw new Error('PR_ACCEPTANCE_APP_ID and PR_ACCEPTANCE_APP_KEY must be set together');
+  if (mode === 'enforce' && !appId) throw new Error('PR_ACCEPTANCE_MODE is enforce, but no publisher App is set up, so any workflow could post a pass');
+  return { policy, mode, firstPr: first ? Number(first) : null, app: appId ? { appId, key } : null };
 }
 
 /** Replace whatever this head's status says with "could not check". */
-export async function reportFailure(client, number, error, mode) {
-  const { head } = await client.get(`/pulls/${number}`);
-  await writeStatus(client, { number, head: head.sha }, renderError(error, mode));
+export async function reportFailure(client, number, error, mode, head) {
+  const sha = head ?? (await client.get(`/pulls/${number}`)).head.sha;
+  await writeStatus(client, { number, head: sha }, renderError(error, mode));
 }
 
-export async function reconcilePullRequest(client, number, settings, branch = 'main') {
+/**
+ * Bring one PR's status and report up to date.
+ *
+ * `withdraw` takes back an earlier pass before anything is read, so that what
+ * stands while this runs, or after it dies, is not a pass.
+ */
+export async function reconcilePullRequest(client, number, settings, { branch = 'main', withdraw = true } = {}) {
   const { policy, mode, firstPr } = settings;
   let result = { number, writes: 0, state: 'skipped' };
+  let withdrawn = null;
   for (let pass = 0; pass < MAX_PASSES; pass += 1) {
     const pr = await client.get(`/pulls/${number}`);
+    const head = pr.head.sha;
     if (pr.state !== 'open' || pr.base.ref !== branch) return result;
-    if (!isCovered(pr, firstPr)) {
-      if (mode === 'enforce') await writeStatus(client, { number, head: pr.head.sha }, renderUncovered(firstPr));
-      return { ...result, state: 'not covered' };
-    }
-    let decision;
-    let facts;
-    try {
-      facts = await collectPullRequest(client, number, policy);
-      decision = evaluate(facts, policy);
-    } catch (error) {
-      // Never leave an earlier pass standing on facts that could not be read.
-      await reportFailure(client, number, error, mode);
-      throw error;
-    }
-    const report = renderReport(decision, { mode, repository: client.repository, branch });
-    // The status decides; a comment that cannot be posted must not change it.
-    let comment = { wrote: false };
+    const covered = isCovered(pr, firstPr);
+    if (!covered && mode !== 'enforce') return { ...result, state: 'not covered' };
+    let wrote = false;
     let failure = null;
     try {
-      comment = await writeComment(client, number, facts.prComments, REPORT_MARKER, report.summary);
-    } catch (error) { failure = error; }
-    const wrote = await writeStatus(client, { number, head: decision.head, url: comment.url }, report);
+      if (covered && withdraw && mode === 'enforce' && withdrawn !== head && (await newestStatus(client, head))?.state === 'success') {
+        await writeStatus(client, { number, head }, RECHECKING);
+      }
+      withdrawn = head;
+      let outcome;
+      let url;
+      let sharing;
+      if (covered) {
+        const facts = await collectPullRequest(client, number, policy);
+        // The head moved since it was read. Its new status starts empty.
+        if (facts.pr.head.sha !== head) continue;
+        const decision = evaluate(facts, policy);
+        const report = renderReport(decision, { mode, repository: client.repository, branch });
+        result = { ...result, state: decision.state, decision };
+        // The status decides; a comment that cannot be posted must not change it.
+        try {
+          ({ wrote, url } = await writeComment(client, number, facts.prComments, REPORT_MARKER, report.summary));
+        } catch (error) { failure = error; }
+        outcome = report;
+        sharing = facts.sameHead;
+      } else {
+        const others = sharingHead(pr, await openPullRequests(client, branch));
+        outcome = renderUncovered(firstPr);
+        result = { ...result, state: 'not covered' };
+        sharing = others.some((other) => isCovered(other, firstPr)) ? others.map((other) => other.number) : [];
+      }
+      // A status belongs to a commit. PRs that share one must agree on it, or the
+      // one that is checked last would decide for the others.
+      if (sharing.length) {
+        const all = [number, ...sharing].sort((a, b) => a - b);
+        outcome = renderShared(all, mode);
+        url = `https://github.com/${client.repository}/pull/${all[0]}`;
+      }
+      wrote = await writeStatus(client, { number, head, url }, outcome) || wrote;
+    } catch (error) {
+      // Never leave an earlier pass standing on facts that could not be read.
+      await reportFailure(client, number, error, mode, head);
+      throw error;
+    }
     if (failure) throw failure;
-    result = { ...result, state: decision.state, decision };
-    if (!wrote && !comment.wrote) return result;
+    if (!wrote) return result;
     // Something may have changed, or another run may have written, between the
     // read and the write. Look again until a pass has nothing to write.
     result = { ...result, writes: result.writes + 1 };
   }
   return result;
+}
+
+/**
+ * Look back at a PR that was just merged. GitHub cannot check a PR and merge it
+ * in one step here, so a last-second edit is caught afterwards, in the open.
+ */
+export async function auditMerge(client, number, settings, branch = 'main') {
+  const pr = await client.get(`/pulls/${number}`);
+  if (settings.mode !== 'enforce' || !pr.merged_at || pr.base.ref !== branch || !isCovered(pr, settings.firstPr)) return 'not audited';
+  const facts = await collectPullRequest(client, number, settings.policy);
+  const decision = evaluate(facts, settings.policy, { merged: true });
+  if (decision.state === 'ready') return 'merged with a valid acceptance';
+  const report = renderReport(decision, { ...settings, repository: client.repository, branch, merged: true });
+  await writeComment(client, number, facts.prComments, REPORT_MARKER, report.summary);
+  throw new Error(`merged without a valid acceptance (${report.title})`);
 }
 
 /** Tell the maintainer on an assessed issue what there is to approve. */
@@ -85,42 +136,54 @@ export async function reconcileIssue(client, number, settings) {
 const linkedTo = (pr, number, repository) => parsePullRequest(pr.body).issue === number
   || closingReferences(pr.body, repository).includes(number);
 
-/** Which PRs and issues an event can affect. */
+/** Which open PRs and issues an event can affect, and which merged PRs to audit. */
 export async function targetsFor(client, eventName, payload, branch = 'main') {
-  const open = () => client.list(`/pulls?state=open&base=${encodeURIComponent(branch)}`);
-  const all = async () => (await open()).map(({ number }) => number);
-  const linked = async (numbers) => (await open()).filter((pr) => numbers.some((number) => linkedTo(pr, number, client.repository))).map((pr) => pr.number);
+  const open = await openPullRequests(client, branch);
+  const numbers = (prs) => prs.map(({ number }) => number);
+  const linked = (issues) => numbers(open.filter((pr) => issues.some((number) => linkedTo(pr, number, client.repository))));
+  const found = (prs, { issues = [], merged = [] } = {}) => ({ prs: [...new Set(prs)], issues, merged });
   switch (eventName) {
-    case 'pull_request_target': {
-      const { number, head } = payload.pull_request;
-      if (payload.action !== 'closed') return { prs: [number], issues: [] };
-      // Another PR on the same head was blocked by this one.
-      return { prs: (await open()).filter((pr) => pr.head.sha === head.sha && pr.number !== number).map((pr) => pr.number), issues: [] };
+    case 'issue_comment': {
+      const { number, pull_request: isPr } = payload.issue;
+      return isPr ? found([number]) : found(linked([number]), { issues: [number] });
     }
-    case 'issue_comment': return payload.issue.pull_request
-      ? { prs: [payload.issue.number], issues: [] }
-      : { prs: await linked([payload.issue.number]), issues: [payload.issue.number] };
     case 'issues': {
       const { number } = payload.issue;
-      const related = [number];
-      if (['closed', 'reopened'].includes(payload.action)) {
-        // Its state also matters to the issues it blocks and to its parent.
-        related.push(...(await client.list(`/issues/${number}/dependencies/blocking`)).map((issue) => issue.number));
-        const parent = await client.get(`/issues/${number}/parent`).catch((error) => {
-          if (/HTTP 404/.test(error.message)) return null;
-          throw error;
-        });
-        if (parent) related.push(parent.number);
+      if (!['closed', 'reopened'].includes(payload.action)) return found(linked([number]), { issues: [number] });
+      // Its state also matters to the issues it blocks, linked or only declared, and to its parent.
+      const related = [number, ...numbers(await client.list(`/issues/${number}/dependencies/blocking`))];
+      const parent = await client.get(`/issues/${number}/parent`).catch((error) => {
+        if (/HTTP 404/.test(error.message)) return null;
+        throw error;
+      });
+      if (parent) related.push(parent.number);
+      const implemented = [...new Set(open.map((pr) => parsePullRequest(pr.body).issue).filter(Boolean))];
+      for (const n of implemented) {
+        const issue = await client.get(`/issues/${n}`).catch(() => null);
+        if (issue && declaredBlockers(issue).includes(number)) related.push(n);
       }
-      return { prs: await linked(related), issues: [number] };
+      return found(linked(related), { issues: [number] });
     }
-    case 'workflow_run': return { prs: (await open()).filter((pr) => pr.head.sha === payload.workflow_run.head_sha).map((pr) => pr.number), issues: [] };
+    case 'workflow_run': {
+      // The wake-up names the head it replaced, whose other PRs may now be free.
+      // A PR controls that text, so it can only add a commit to look at.
+      const heads = [payload.workflow_run.head_sha, ...(payload.workflow_run.display_title?.match(/\b[0-9a-f]{40}\b/g) ?? [])];
+      return found(numbers(open.filter((pr) => heads.includes(pr.head.sha))));
+    }
+    case 'push': return found([], {
+      merged: numbers((await client.list(`/commits/${payload.after}/pulls`)).filter((pr) => pr.merged_at && pr.base.ref === branch)),
+    });
     case 'workflow_dispatch': {
       const number = payload.inputs?.pr_number;
       if (number && !/^[1-9]\d*$/.test(number)) throw new Error('pr_number must be a PR number');
-      return { prs: number ? [Number(number)] : await all(), issues: [] };
+      return found(number ? [Number(number)] : numbers(open));
     }
-    case 'schedule': return { prs: await all(), issues: [] };
+    case 'schedule': {
+      if (payload.schedule !== PASSING_SWEEP) return found(numbers(open));
+      const passing = [];
+      for (const pr of open) if ((await newestStatus(client, pr.head.sha))?.state === 'success') passing.push(pr);
+      return found(numbers(passing));
+    }
     default: throw new Error(`Unexpected event ${eventName}`);
   }
 }

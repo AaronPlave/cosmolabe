@@ -67,16 +67,18 @@ export class FakeGitHub {
   report(number = 950) { return this.comments.get(number).find(({ user }) => user.type === 'Bot')?.body ?? ''; }
   status(head = this.pr.head.sha) { return this.statuses.find((status) => status.sha === head); }
 
-  route(method, path, body) {
+  route(method, path, body, by = 'github-actions[bot]') {
     const url = new URL(`https://x${path}`);
     const [, collection, id, child, grandchild] = url.pathname.split('/');
     const n = Number(id);
     const head = url.searchParams.get('head_sha');
     if (method !== 'GET') this.writes.push(`${method} ${path}`);
     if (collection === 'statuses') {
-      this.statuses.unshift({ sha: id, creator: { login: 'github-actions[bot]' }, ...body });
+      this.statuses.unshift({ sha: id, creator: { login: by }, ...body });
       return {};
     }
+    if (collection === 'commits' && child === 'pulls') return [...this.prs.values()].filter((pr) => pr.head.sha === id || pr.merge_commit_sha === id);
+    if (collection === 'installation') return { id: 7 };
     if (collection === 'commits') return this.statuses.filter((status) => status.sha === id);
     if (collection === 'actions' && grandchild === 'jobs') return { jobs: this.runs.find((run) => run.id === Number(child)).jobs };
     if (collection === 'actions') return { workflow_runs: this.runs.filter((run) => run.head_sha === head) };
@@ -104,17 +106,19 @@ export class FakeGitHub {
   client() {
     return createClient({
       token: 't', repository: REPO, pause: async () => {},
-      fetch: async (url, { method, body }) => {
+      fetch: async (url, { method, body, headers }) => {
         const path = url.replace(`https://api.github.com/repos/${REPO}`, '');
         if (this.failing && method === 'GET' && path.includes(this.failing)) return new Response('unavailable', { status: 502 });
         if (url.endsWith('/graphql')) {
           const nodes = this.sidebar.map((number) => ({ number, repository: { nameWithOwner: REPO } }));
           return new Response(JSON.stringify({ data: { repository: { pullRequest: { closingIssuesReferences: { totalCount: nodes.length, nodes } } } } }));
         }
+        if (url === 'https://api.github.com/app') return new Response(JSON.stringify({ slug: 'gatekeeper' }));
+        if (url.endsWith('/access_tokens')) return new Response(JSON.stringify({ token: 'app-token' }));
         if (this.failingWrites && method !== 'GET' && path.includes(this.failingWrites)) return new Response('no', { status: 403 });
         await this.onRequest?.(method, path);
         const page = new URL(`https://x${path}`).searchParams.get('page');
-        let data = this.route(method, path, body && JSON.parse(body));
+        let data = this.route(method, path, body && JSON.parse(body), headers.Authorization === 'Bearer app-token' ? 'gatekeeper[bot]' : undefined);
         if (data === null) return new Response('{}', { status: 404 });
         // Serve lists in pages, as GitHub does.
         const slice = (list) => list.slice((page - 1) * 100, page * 100);

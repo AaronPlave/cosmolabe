@@ -1,13 +1,17 @@
 /** Events, repeats, races, failures, and the files the gate depends on. */
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, verify } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { DIMENSIONS, parseBaseline, SCIENCE_FIELDS } from './baseline.mjs';
 import { ADVISORY, ciRun, ENFORCE, EXAMPLE, FakeGitHub, HEAD, NEXT_HEAD, policy } from './fake-github.mjs';
-import { CHECK_NAME } from './github.mjs';
+import { asPublisher, CHECK_NAME } from './github.mjs';
 import { cleanBody, sections } from './markdown.mjs';
 import { parsePullRequest } from './pull-request.mjs';
-import { loadSettings, reconcileIssue, reconcilePullRequest, reportFailure, targetsFor } from './reconcile.mjs';
+import {
+  auditMerge, loadSettings, PASSING_SWEEP, reconcileIssue, reconcilePullRequest, reportFailure, targetsFor,
+} from './reconcile.mjs';
+import { checkSetup } from './setup.mjs';
 
 const repoFile = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 const run = (hub, settings = ENFORCE) => reconcilePullRequest(hub.client(), 950, settings);
@@ -28,7 +32,7 @@ describe('reconciling a PR', () => {
     hub.pr.draft = false;
     hub.runs = [ciRun()];
     await run(hub);
-    hub.comment(900, hub.report().match(/`(\/acceptance approve \w+)`/)[1]);
+    hub.comment(900, hub.report().match(/^\/acceptance approve \w+$/m)[0]);
     await run(hub);
     reviewFromReport(hub);
     await run(hub);
@@ -150,6 +154,113 @@ describe('reconciling a PR', () => {
     await run(new FakeGitHub({ body: 'A new PR without the template.' }), ENFORCE);
   });
 
+  /** A PR that passes under enforcement. */
+  async function passing(hub = new FakeGitHub()) {
+    hub.comment(900, approveLine(hub));
+    await run(hub);
+    reviewFromReport(hub);
+    await run(hub);
+    assert.equal(hub.status().state, 'success');
+    return hub;
+  }
+
+  test('PRs that share a commit get one answer in any order, older PRs included', async () => {
+    for (const order of [[950, 940], [940, 950], [940, 950, 940], [950, 940, 950]]) {
+      const hub = await passing();
+      hub.addPr(940, { body: 'An older PR.' });
+      const settings = { ...ENFORCE, firstPr: 945 };
+      const answers = [];
+      for (const number of order) {
+        await reconcilePullRequest(hub.client(), number, settings);
+        answers.push([hub.status().state, hub.status().description, hub.status().target_url]);
+      }
+      assert.equal(answers[0][0], 'failure', String(order));
+      assert.match(answers[0][1], /#940, #950/);
+      for (const answer of answers) assert.deepEqual(answer, answers[0]);
+      const { length } = hub.statuses;
+      await Promise.all(order.map((number) => reconcilePullRequest(hub.client(), number, settings)));
+      assert.equal(hub.status().state, 'failure');
+      assert.equal(hub.statuses.length, length);
+      hub.prs.get(940).state = 'closed';
+      await reconcilePullRequest(hub.client(), 950, settings);
+      assert.equal(hub.status().state, 'success');
+    }
+  });
+
+  test('two older PRs may share a commit', async () => {
+    const hub = new FakeGitHub({ body: 'An older PR.' });
+    hub.addPr(940, { body: 'Another.' });
+    await run(hub, { ...ENFORCE, firstPr: 960 });
+    assert.equal(hub.status().state, 'success');
+  });
+
+  test('a PR opened on the same commit while an older one is checked is noticed', async () => {
+    const hub = new FakeGitHub({ body: 'An older PR.' });
+    hub.onRequest = (method, path) => {
+      if (method === 'POST' && path.startsWith('/statuses/')) { hub.addPr(960, { body: EXAMPLE.pr }); hub.onRequest = null; }
+    };
+    await run(hub, { ...ENFORCE, firstPr: 955 });
+    assert.equal(hub.status().state, 'failure');
+  });
+
+  test('a pass is taken back before anything is read, so a dead run leaves no pass', async () => {
+    const hub = await passing();
+    const order = [];
+    hub.onRequest = (method, path) => { order.push(`${method} ${path.split('?')[0]}`); };
+    await run(hub);
+    assert.ok(order.findIndex((entry) => entry.startsWith('POST /statuses/')) < order.indexOf('GET /pulls/950/files'));
+    assert.equal(hub.status().state, 'success');
+
+    const crash = await passing();
+    crash.onRequest = (method, path) => { if (path.startsWith('/pulls/950/files')) throw new Error('runner lost'); };
+    crash.failingWrites = null;
+    const client = crash.client();
+    const { request } = client;
+    let writes = 0;
+    client.request = (method, path, ...rest) => {
+      if (path.startsWith('/statuses/')) { writes += 1; if (writes > 1) throw new Error('runner lost'); }
+      return request(method, path, ...rest);
+    };
+    await assert.rejects(reconcilePullRequest(client, 950, ENFORCE));
+    assert.equal(crash.status().state, 'pending');
+  });
+
+  test('a status is written even when the old one cannot be read', async () => {
+    const hub = await passing();
+    hub.failing = '/statuses?';
+    await assert.rejects(run(hub));
+    assert.equal(hub.status().state, 'error');
+  });
+
+  test('concurrent runs that saw different facts agree in the end', async () => {
+    const hub = await passing();
+    let slow;
+    const held = new Promise((resolve) => { slow = resolve; });
+    let first = true;
+    hub.onRequest = async (method, path) => {
+      if (first && method === 'POST' && path.startsWith('/statuses/') && hub.status().state === 'pending') { first = false; await held; }
+    };
+    const early = run(hub);
+    while (first) await new Promise((resolve) => { setImmediate(resolve); });
+    hub.pr.draft = true;
+    await run(hub);
+    slow();
+    await early;
+    assert.equal(hub.status().state, 'pending');
+    assert.match(hub.report(), /still a draft/);
+  });
+
+  test('a merge is audited, and one that raced with an edit is reported', async () => {
+    const hub = await passing();
+    Object.assign(hub.pr, { state: 'closed', merged_at: 'now', merge_commit_sha: NEXT_HEAD });
+    hub.issue.state = 'closed';
+    assert.match(await auditMerge(hub.client(), 950, ENFORCE), /valid acceptance/);
+    hub.pr.body = hub.pr.body.replace('| pass |', '| pending |');
+    await assert.rejects(auditMerge(hub.client(), 950, ENFORCE), /merged without a valid acceptance/);
+    assert.match(hub.report(), /merged without a valid acceptance/);
+    assert.equal(await auditMerge(hub.client(), 950, ADVISORY), 'not audited');
+  });
+
   test('closed PRs and other base branches are skipped', async () => {
     for (const change of [{ state: 'closed' }, { base: { ref: 'fix/361' } }]) {
       const hub = new FakeGitHub();
@@ -190,23 +301,28 @@ describe('events', () => {
     hub.addPr(951, { head: { sha: NEXT_HEAD, ref: 'other' }, body: 'Fixes #901' });
     hub.addPr(952, { state: 'closed' });
     hub.addPr(953, { base: { ref: 'fix/361' } });
+    hub.issue.body = hub.issue.body.replace('- Blocked by: None', '- Blocked by: #8');
+    hub.statuses.push({ sha: NEXT_HEAD, context: CHECK_NAME, state: 'success' });
     hub.blocking = { 5: [{ number: 900 }], 6: [] };
     hub.parents = { 6: { number: 901 } };
     for (const [name, payload, prs, issues] of [
-      ['pull_request_target', { pull_request: { number: 950 } }, [950], []],
       ['issue_comment', { issue: { number: 950, pull_request: {} } }, [950], []],
       ['issue_comment', { issue: { number: 900 } }, [950], [900]],
       ['issues', { action: 'edited', issue: { number: 901 } }, [951], [901]],
       ['issues', { action: 'opened', issue: { number: 5 } }, [], [5]],
       ['issues', { action: 'reopened', issue: { number: 5 } }, [950], [5]],
       ['issues', { action: 'closed', issue: { number: 6 } }, [951], [6]],
-      ['pull_request_target', { action: 'closed', pull_request: { number: 952, head: { sha: HEAD } } }, [950], []],
+      ['issues', { action: 'closed', issue: { number: 8 } }, [950], [8]],
+      ['schedule', { schedule: PASSING_SWEEP }, [951], []],
+      ['workflow_run', { workflow_run: { head_sha: 'd'.repeat(40), display_title: `PR acceptance wake 952 ${HEAD}` } }, [950], []],
       ['workflow_run', { workflow_run: { head_sha: HEAD } }, [950], []],
       ['workflow_run', { workflow_run: { head_sha: 'c'.repeat(40) } }, [], []],
       ['workflow_dispatch', { inputs: { pr_number: '951' } }, [951], []],
       ['workflow_dispatch', { inputs: { pr_number: '' } }, [950, 951], []],
       ['schedule', {}, [950, 951], []],
-    ]) assert.deepEqual(await targets(hub, name, payload), { prs, issues }, name);
+    ]) assert.deepEqual(await targets(hub, name, payload), { prs, issues, merged: [] }, `${name} ${JSON.stringify(payload)}`);
+    Object.assign(hub.prs.get(952), { merged_at: 'now', merge_commit_sha: 'e'.repeat(40) });
+    assert.deepEqual(await targets(hub, 'push', { after: 'e'.repeat(40) }), { prs: [], issues: [], merged: [952] });
     await assert.rejects(targets(hub, 'workflow_dispatch', { inputs: { pr_number: '1/../2' } }));
   });
 
@@ -222,8 +338,57 @@ describe('events', () => {
 describe('settings', () => {
   test('the switch defaults to advisory, and a bad value is an error', () => {
     assert.equal(loadSettings({}).mode, 'advisory');
-    assert.deepEqual({ ...loadSettings({ PR_ACCEPTANCE_MODE: 'enforce', PR_ACCEPTANCE_FIRST_PR: '500' }), policy: null }, { policy: null, mode: 'enforce', firstPr: 500 });
-    for (const env of [{ PR_ACCEPTANCE_MODE: 'enforced' }, { PR_ACCEPTANCE_MODE: 'enforce' }, { PR_ACCEPTANCE_FIRST_PR: '#5' }]) assert.throws(() => loadSettings(env));
+    const enforce = { PR_ACCEPTANCE_MODE: 'enforce', PR_ACCEPTANCE_FIRST_PR: '500', PR_ACCEPTANCE_APP_ID: '12', PR_ACCEPTANCE_APP_KEY: 'k' };
+    assert.deepEqual({ ...loadSettings(enforce), policy: null }, { policy: null, mode: 'enforce', firstPr: 500, app: { appId: '12', key: 'k' } });
+    for (const env of [
+      { PR_ACCEPTANCE_MODE: 'enforced' }, { PR_ACCEPTANCE_FIRST_PR: '#5' }, { PR_ACCEPTANCE_APP_ID: '12' },
+      { ...enforce, PR_ACCEPTANCE_FIRST_PR: '' }, { ...enforce, PR_ACCEPTANCE_APP_ID: '', PR_ACCEPTANCE_APP_KEY: '' },
+    ]) assert.throws(() => loadSettings(env));
+  });
+
+  test('with a publisher App, only its own status is trusted and kept', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const hub = new FakeGitHub();
+    await run(hub);
+    hub.statuses[0].state = 'success';
+    const plain = hub.client();
+    const bearers = [];
+    const { request } = plain;
+    plain.request = (method, path, body, options) => { bearers.push(options?.bearer); return request(method, path, body, options); };
+    const client = await asPublisher(plain, { appId: '12', key: privateKey.export({ type: 'pkcs1', format: 'pem' }) });
+    const [header, payload, signature] = bearers[0].split('.');
+    assert.ok(verify('RSA-SHA256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url')));
+    assert.equal(JSON.parse(Buffer.from(payload, 'base64url')).iss, '12');
+    await reconcilePullRequest(client, 950, ENFORCE);
+    assert.deepEqual([hub.status().creator.login, hub.status().state], ['gatekeeper[bot]', 'pending']);
+    const { length } = hub.statuses;
+    await reconcilePullRequest(client, 950, ENFORCE);
+    assert.equal(hub.statuses.length, length);
+    for (const state of ['success', 'pending']) {
+      hub.statuses.unshift({ ...hub.status(), state, creator: { login: 'github-actions[bot]' } });
+      await reconcilePullRequest(client, 950, ENFORCE);
+      assert.deepEqual([hub.status().creator.login, hub.status().state], ['gatekeeper[bot]', 'pending']);
+    }
+  });
+
+  test('the setup check accepts the documented setup and names each departure from it', () => {
+    const { rules } = JSON.parse(repoFile('.github/rulesets/pr-acceptance.json'));
+    rules[1].parameters.required_status_checks[0].integration_id = 12;
+    const good = {
+      branch: 'main', environment: { deployment_branch_policy: { custom_branch_policies: true } }, allowedBranches: ['main'],
+      environmentSecrets: ['PR_ACCEPTANCE_APP_KEY'], repositorySecrets: [],
+      variables: { PR_ACCEPTANCE_APP_ID: '12', PR_ACCEPTANCE_MODE: 'enforce', PR_ACCEPTANCE_FIRST_PR: '500' },
+      rules, rulesets: [{ bypass_actors: [] }], prs: [{ number: 1, status: {} }], repository: { allow_auto_merge: false },
+    };
+    const failing = (facts) => checkSetup(facts).filter(({ ok }) => !ok).length;
+    assert.equal(failing(good), 0);
+    for (const change of [
+      { environment: null }, { allowedBranches: ['main', '*'] }, { environmentSecrets: [] }, { repositorySecrets: ['PR_ACCEPTANCE_APP_KEY'] },
+      { rules: [rules[1]] }, { rulesets: [{ bypass_actors: [{}] }] }, { prs: [{ number: 1, status: null }] },
+      { repository: { allow_auto_merge: true } }, { variables: { ...good.variables, PR_ACCEPTANCE_MODE: 'advisory' } },
+      { rules: [rules[0], { ...rules[1], parameters: { required_status_checks: [{ context: 'PR acceptance', integration_id: 12 }] } }] },
+      { rules: [rules[0], { ...rules[1], parameters: { required_status_checks: [{ context: 'PR acceptance', integration_id: 15368 }, { context: 'Fast PR CI', integration_id: 15368 }] } }] },
+    ]) assert.equal(failing({ ...good, ...change }), 1, JSON.stringify(change).slice(0, 80));
   });
 
   test('a bad configuration does not leave a pass standing', async () => {
@@ -251,10 +416,14 @@ describe('the files the gate depends on', () => {
       }
     }
     const triggers = workflow.slice(workflow.indexOf('\non:'), workflow.indexOf('\npermissions:'));
-    assert.doesNotMatch(triggers, /^ {2}(?:pull_request|pull_request_review|push):/m);
+    assert.doesNotMatch(triggers, /^ {2}(?:pull_request|pull_request_review|pull_request_target):/m);
+    assert.match(triggers, /^ {2}push:\n(?: +#.*\n)* {4}branches: \[main\]$/m);
+    assert.ok(triggers.includes(`cron: '${PASSING_SWEEP}'`));
+    assert.match(workflow, /environment:\n {6}name: pr-acceptance\n/);
+    assert.deepEqual([...workflow.matchAll(/secrets\.(\w+)/g)].map(([, name]) => name), ['PR_ACCEPTANCE_APP_KEY']);
     assert.deepEqual([...workflow.matchAll(/^ +ref: (.+)$/gm)].map(([, ref]) => ref), ['${{ github.event.repository.default_branch }}']);
     assert.equal(workflow.match(/uses: actions\/checkout/g).length, 1);
-    assert.doesNotMatch(workflow, /secrets\.|contents: write|pull-requests: write|checks: write/);
+    assert.doesNotMatch(workflow, /contents: write|pull-requests: write|checks: write/);
     // Event text reaches the script through the event file, never through a shell line.
     for (const [, command] of workflow.matchAll(/^ +run: (.+)$/gm)) assert.doesNotMatch(command, /\$\{\{/);
   });
@@ -266,7 +435,7 @@ describe('the files the gate depends on', () => {
   });
 
   test('the review wake-up has no permissions and runs nothing from the PR', () => {
-    const wake = repoFile('.github/workflows/pr-acceptance-review-wake.yml');
+    const wake = repoFile('.github/workflows/pr-acceptance-wake.yml');
     assert.match(wake, /^permissions: \{\}$/m);
     assert.doesNotMatch(wake, /uses:|permissions:\n/);
   });
@@ -275,8 +444,14 @@ describe('the files the gate depends on', () => {
     const names = [...repoFile(policy.ci.workflow).matchAll(/^ {4}name: (.+)$/gm)].map(([, name]) => name);
     assert.deepEqual(names.sort(), [...policy.ci.required, policy.ci.selector, ...policy.ci.targeted].sort());
     for (const text of others) assert.doesNotMatch(text, new RegExp(`^ {4}name: ${CHECK_NAME}$`, 'm'));
-    const [rule] = JSON.parse(repoFile('.github/rulesets/pr-acceptance.json')).rules;
-    assert.deepEqual(rule.parameters.required_status_checks.map(({ context }) => context), [CHECK_NAME]);
+    // Each path-filtered pull_request workflow is expected exactly where its own filter says.
+    const filtered = readdirSync(new URL('../../.github/workflows/', import.meta.url)).flatMap((name) => {
+      const block = repoFile(`.github/workflows/${name}`).match(/^ {2}pull_request:\n((?: {4}.*\n)+)/m)?.[1];
+      const paths = block?.match(/^ {4}paths:\n((?: {6}- .*\n)+)/m)?.[1];
+      return paths ? [{ workflow: `.github/workflows/${name}`, paths: [...paths.matchAll(/- '?([^'\n]+)'?/g)].map(([, path]) => path) }] : [];
+    });
+    const byName = (a, b) => a.workflow.localeCompare(b.workflow);
+    assert.deepEqual([...policy.ci.expected].sort(byName), filtered.sort(byName));
   });
 
   test('the templates have the sections and fields the gate reads, and do not pass unfilled', () => {

@@ -1,22 +1,25 @@
 /** Read the facts from GitHub, completely or not at all, and write the result. */
+import { createSign } from 'node:crypto';
+import { parseIssueRelationships } from '../ingest-issue-relationships.mjs';
 import { closingReferences, parsePullRequest } from './pull-request.mjs';
 import { latestRuns } from './ci.mjs';
 
 export const CHECK_NAME = 'PR acceptance';
 const MAX_CLOSING = 20;
+const API = 'https://api.github.com';
 const ACTIONS_BOT = 'github-actions[bot]';
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 export function createClient({ token, repository, fetch = globalThis.fetch, pause = wait }) {
-  const base = `https://api.github.com/repos/${repository}`;
-  async function request(method, path, body, root = base) {
+  const base = `${API}/repos/${repository}`;
+  async function request(method, path, body, { root = base, bearer = token } = {}) {
     for (let attempt = 1; ; attempt += 1) {
       let response;
       try {
         response = await fetch(root + path, {
           method,
           headers: {
-            Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json', Authorization: `Bearer ${bearer}`,
             'X-GitHub-Api-Version': '2022-11-28', ...(body && { 'Content-Type': 'application/json' }),
           },
           ...(body && { body: JSON.stringify(body) }),
@@ -54,14 +57,42 @@ export function createClient({ token, repository, fetch = globalThis.fetch, paus
     const query = `query($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) { pullRequest(number: $number) {
         closingIssuesReferences(first: 100) { totalCount nodes { number repository { nameWithOwner } } } } } }`;
-    const { data } = await request('POST', '/graphql', { query, variables: { owner, name, number } }, 'https://api.github.com');
+    const { data } = await request('POST', '/graphql', { query, variables: { owner, name, number } }, { root: API });
     const links = data?.repository?.pullRequest?.closingIssuesReferences;
     if (!links) throw new Error('GraphQL: no linked issues in the response');
     return links.totalCount > 100 ? Array(links.totalCount).fill(0)
       : links.nodes.filter((node) => node.repository.nameWithOwner.toLowerCase() === repository.toLowerCase()).map((node) => node.number);
   }
-  return { repository, closingIssues, get: (path) => request('GET', path), request, list };
+  return { repository, closingIssues, publisher: { login: ACTIONS_BOT }, get: (path) => request('GET', path), request, list };
 }
+
+/**
+ * Publish statuses as a GitHub App instead of as Actions. Any workflow in the
+ * repository can post a status as Actions; only the holder of this key can post
+ * one as the App, and branch rules can insist on the App.
+ */
+export async function asPublisher(client, { appId, key, now = Date.now() }) {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const seconds = Math.floor(now / 1000);
+  const unsigned = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iat: seconds - 60, exp: seconds + 540, iss: appId })}`;
+  const bearer = `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(key).toString('base64url')}`;
+  const { slug } = await client.request('GET', '/app', undefined, { root: API, bearer });
+  const { id } = await client.request('GET', '/installation', undefined, { bearer });
+  const { token } = await client.request('POST', `/app/installations/${id}/access_tokens`,
+    { repositories: [client.repository.split('/')[1]], permissions: { statuses: 'write' } }, { root: API, bearer });
+  return { ...client, publisher: { login: `${slug}[bot]`, bearer: token } };
+}
+
+export function declaredBlockers(issue) {
+  try {
+    return parseIssueRelationships(issue.body, issue.number).blockedBy;
+  } catch {
+    return []; // A missing or malformed section is reported as a problem of the baseline.
+  }
+}
+
+export const openPullRequests = (client, branch) => client.list(`/pulls?state=open&base=${encodeURIComponent(branch)}`);
+export const sharingHead = (pr, open) => open.filter((other) => other.number !== pr.number && other.head.sha === pr.head.sha);
 
 /** `lenient` is for a dry run with a token that cannot use GraphQL. */
 export async function collectPullRequest(client, number, policy, { lenient = false } = {}) {
@@ -74,7 +105,7 @@ export async function collectPullRequest(client, number, policy, { lenient = fal
     client.list(`/issues/${number}/comments`),
     client.list(`/pulls/${number}/reviews`),
     client.list(`/actions/runs?head_sha=${head}&event=pull_request`, 'workflow_runs'),
-    client.list(`/pulls?state=open&base=${encodeURIComponent(pr.base.ref)}`),
+    openPullRequests(client, pr.base.ref),
     client.closingIssues(number).catch((error) => {
       if (!lenient) throw error;
       linksUnread = true;
@@ -98,16 +129,24 @@ export async function collectPullRequest(client, number, policy, { lenient = fal
     }
   };
   const issue = work.issue ? await optional(`/issues/${work.issue}`) : null;
-  const [issueComments, blockers] = issue && !issue.pull_request ? await Promise.all([
+  const [issueComments, linkedBlockers] = issue && !issue.pull_request ? await Promise.all([
     client.list(`/issues/${work.issue}/comments`),
     client.list(`/issues/${work.issue}/dependencies/blocked_by`),
   ]) : [[], []];
+
+  // The issue's text is linked in the sidebar by a separate workflow, which may
+  // not have run or may have failed. Either place is enough to declare a blocker.
+  const blockers = linkedBlockers.map((entry) => ({ number: entry.number, state: entry.state, native: true }));
+  for (const n of declaredBlockers(issue)) {
+    if (blockers.some((entry) => entry.number === n)) continue;
+    blockers.push({ number: n, state: (await optional(`/issues/${n}`))?.state ?? 'unknown', native: false });
+  }
 
   const closing = [...new Set([
     ...linked,
     ...closingReferences(pr.body, client.repository),
     ...[pr.title, ...commits.map(({ commit }) => commit.message)].flatMap((text) => closingReferences(text, client.repository, { markdown: false })),
-  ])];
+  ])].sort((a, b) => a - b);
   // Each one costs requests, and the PR's text decides how many there are.
   const tooManyClosing = closing.length > MAX_CLOSING ? closing.length : 0;
   const closedIssues = tooManyClosing ? [] : (await Promise.all(closing.map(async (n) => {
@@ -117,11 +156,14 @@ export async function collectPullRequest(client, number, policy, { lenient = fal
   }))).filter(Boolean);
 
   return {
-    pr: { ...pr, labels: prIssue.labels }, prIssue, issue, issueComments, blockers, closedIssues, tooManyClosing, linksUnread,
+    pr: { ...pr, labels: prIssue.labels }, prIssue, issue, issueComments, blockers, closing, closedIssues, tooManyClosing, linksUnread,
     prComments, reviews, commits, files, runs, jobs,
-    sameHead: openPrs.filter((other) => other.number !== number && other.head.sha === head).map((other) => other.number),
+    sameHead: sharingHead(pr, openPrs).map((other) => other.number),
   };
 }
+
+export const newestStatus = async (client, head) => (await client.list(`/commits/${head}/statuses`))
+  .find(({ context }) => context === CHECK_NAME) ?? null;
 
 /**
  * Set the commit status that branch rules require. Returns whether it wrote.
@@ -137,10 +179,11 @@ export async function writeStatus(client, { number, head, url }, result) {
     description: flat.length > 140 ? `${flat.slice(0, 139)}…` : flat,
     target_url: url ?? `https://github.com/${client.repository}/pull/${number}`,
   };
-  const newest = (await client.list(`/commits/${head}/statuses`)).find(({ context }) => context === CHECK_NAME);
-  if (newest?.creator?.login === ACTIONS_BOT && newest.state === body.state
+  // Not being able to read the old status is no reason to leave it standing.
+  const newest = await newestStatus(client, head).catch(() => null);
+  if (newest?.creator?.login === client.publisher.login && newest.state === body.state
     && newest.description === body.description && newest.target_url === body.target_url) return false;
-  await client.request('POST', `/statuses/${head}`, body);
+  await client.request('POST', `/statuses/${head}`, body, { bearer: client.publisher.bearer });
   return true;
 }
 

@@ -25,6 +25,7 @@ async function accepted(change = () => {}) {
   await review(hub);
   return hub;
 }
+const expectedRuns = () => policy.ci.expected.map(({ workflow }, i) => ciRun({ id: 20 + i, name: workflow, path: workflow }));
 const replaceRow = (hub, id, row) => {
   hub.pr.body = hub.pr.body.split('\n').map((line) => (line.startsWith(`| ${id} `) ? row : line)).join('\n');
 };
@@ -50,6 +51,17 @@ describe('significant work', () => {
       [(hub) => { hub.issue.sub_issues_summary = { total: 3, completed: 1 }; }, 'issue.parent'],
       [(hub) => { hub.blockers = [{ number: 5, state: 'open' }]; }, 'issue.blocked'],
     ]) assert.ok(codes(await decide(await accepted(change))).includes(code), code);
+  });
+
+  test('a blocker that is only declared in the text counts, whatever the sidebar says', async () => {
+    const declare = (hub) => { hub.issue.body = hub.issue.body.replace('- Blocked by: None', '- Blocked by: #905'); };
+    const open = await accepted((hub) => { declare(hub); hub.addIssue(905); });
+    assert.deepEqual(codes(await decide(open)), ['issue.blocked']);
+    assert.match((await decide(open)).findings[0].message, /not linked in its sidebar yet/);
+    open.issues.get(905).state = 'closed';
+    assert.deepEqual(codes(await decide(open)), []);
+    const unreadable = await accepted(declare);
+    assert.deepEqual(codes(await decide(unreadable)), ['issue.blocked']);
   });
 
   test('a closed blocker does not block', async () => {
@@ -88,7 +100,9 @@ describe('significant work', () => {
       fresh.issue.body = fresh.issue.body.replace('Not required: one row in an established layout.', 'Required');
     });
     assert.deepEqual(codes(await decide(hub)), ['direction']);
-    hub.comment(900, `/acceptance approve-direction ${baselineOf(hub)}`);
+    const { command } = (await decide(hub)).findings[0];
+    assert.equal(command, `/acceptance approve ${baselineOf(hub)} direction`);
+    hub.comment(900, command);
     assert.deepEqual(codes(await decide(hub)), []);
   });
 });
@@ -115,15 +129,26 @@ describe('acceptance matrix', () => {
     }
   });
 
-  test('a justified N/A passes when the reviewer agrees', async () => {
-    const row = '| A2 closed form | - | - | N/A, the closed-form case is covered by A1 at the first epoch | n/a |';
+  test('N/A needs the maintainer or the approved baseline, not just a reviewer', async () => {
+    const row = '| A3 eager and streamed | - | - | N/A, streamed catalogs turned out not to matter here | n/a |';
+    const asNa = { edit: (text) => text.replace('A3 pass', 'A3 n/a') };
     const hub = new FakeGitHub();
-    replaceRow(hub, 'A2', row);
+    replaceRow(hub, 'A3', row);
+    hub.pr.body = hub.pr.body.replace(/^\| A5 .*$/m, '| A5 hosted catalog | Hosted viewer | Demonstration | `cassini-mission` | pass |').replace('Refs #900', 'Closes #900');
     approve(hub);
-    await review(hub);
-    assert.deepEqual(codes(await decide(hub)), ['review.criteria']);
-    await review(hub, { edit: (text) => text.replace('A2 pass', 'A2 n/a') });
+    await review(hub, { edit: (text) => asNa.edit(text).replace('A5 post-merge', 'A5 pass') });
+    assert.deepEqual(codes(await decide(hub)), ['criterion:A3']);
+    const line = `/acceptance drop A3 ${baselineOf(hub)} streamed catalogs have no body inspector`;
+    hub.comment(950, line, { app: 'chatgpt' });
+    assert.deepEqual(codes(await decide(hub)), ['criterion:A3']);
+    hub.comment(950, line);
     assert.deepEqual(codes(await decide(hub)), []);
+
+    const allowed = new FakeGitHub({ issueBody: EXAMPLE.issue.replace('a gap reads "no data".', 'a gap reads "no data". (may be n/a: no streamed inspector)') });
+    replaceRow(allowed, 'A3', row);
+    approve(allowed);
+    await review(allowed, asNa);
+    assert.deepEqual(codes(await decide(allowed)), []);
   });
 
   test('a scientific PR needs classified scientific evidence', async () => {
@@ -231,6 +256,23 @@ describe('approval and review authority', () => {
     assert.deepEqual(codes(await decide(edited)), ['review.stale']);
   });
 
+  test('changing any evidence, or what the PR closes, makes the review stale', async () => {
+    for (const change of [
+      (hub) => { hub.pr.body = hub.pr.body.replace('scrub through 2004-07-01.', 'not opened.'); },
+      (hub) => { hub.pr.body = hub.pr.body.replace('before.png', 'other.png'); },
+      (hub) => { hub.pr.body = hub.pr.body.replace('No observational evidence was used', 'Checked against tracking data'); },
+      (hub) => { hub.addIssue(903, { body: 'A bug' }); hub.pr.body = hub.pr.body.replace('## Summary', '## Summary\n\nFixes #903'); },
+      (hub) => { hub.addIssue(903, { body: 'A bug' }); hub.sidebar = [903]; },
+    ]) {
+      const hub = await accepted();
+      change(hub);
+      assert.deepEqual(codes(await decide(hub)), ['review.stale'], String(change));
+    }
+    const swapped = await accepted();
+    swapped.pr.body = swapped.pr.body.replace(/!\[[^\n]*/g, 'N/A, nothing visible changed');
+    assert.deepEqual(codes(await decide(swapped)), ['review.stale', 'ux.captures']);
+  });
+
   test('other PR text can change without a new review', async () => {
     const hub = await accepted();
     hub.pr.body = hub.pr.body.replace('## Notes for reviewers', '## Notes for reviewers\n\nMore context.');
@@ -312,7 +354,7 @@ describe('approval and review authority', () => {
       assert.deepEqual(codes(await decide(hub)), []);
     }
     const small = new FakeGitHub({ body: '## Work type\n\n- Type: lightweight\n- Reason: a typo\n\n## Test plan\n\n`npm test`' });
-    small.comment(950, `/acceptance review changes ${NEXT_HEAD}`);
+    small.comment(950, '/acceptance review changes');
     assert.deepEqual(codes(await decide(small)), ['review.changes']);
   });
 
@@ -355,11 +397,26 @@ describe('approval and review authority', () => {
 
   test('changes to CI or to the gate need the maintainer’s own review', async () => {
     for (const file of [{ filename: '.github/workflows/ci.yml' }, { filename: 'scripts/x.mjs', previous_filename: 'scripts/pr-acceptance/evaluate.mjs' }]) {
-      const hub = await accepted((fresh) => fresh.pr.files.push({ status: 'modified', changes: 1, patch: '@@', ...file }));
+      const hub = await accepted((fresh) => {
+        fresh.pr.files.push({ status: 'modified', changes: 1, patch: '@@', ...file });
+        fresh.runs.push(ciRun({ id: 9, name: 'PR acceptance tests', path: '.github/workflows/pr-acceptance-tests.yml' }));
+      });
       assert.deepEqual(codes(await decide(hub)), ['review.independent']);
-      await review(hub, { app: null, edit: (text) => text.replace(/Criteria:.*/, 'Criteria: as stated') });
+      hub.comment(950, `/acceptance review accept ${(await decide(hub)).target}`);
       assert.deepEqual(codes(await decide(hub)), []);
     }
+  });
+
+  test('one line is enough for the maintainer, and not for an agent', async () => {
+    const hub = new FakeGitHub();
+    approve(hub);
+    const line = `/acceptance review accept ${(await decide(hub)).target}`;
+    hub.comment(950, line, { app: 'chatgpt' });
+    assert.deepEqual(codes(await decide(hub)), ['review.missing']);
+    hub.comment(950, line);
+    assert.deepEqual(codes(await decide(hub)), []);
+    hub.comment(950, '/acceptance review changes');
+    assert.deepEqual(codes(await decide(hub)), ['review.changes']);
   });
 });
 
@@ -393,6 +450,15 @@ describe('CI', () => {
     for (const runs of [[], [ciRun({}, {}, NEXT_HEAD)], [ciRun({ event: 'workflow_dispatch' })]]) {
       assert.deepEqual(codes(await decide(await withRuns(...runs))), ['ci:run']);
     }
+  });
+
+  test('a path-filtered workflow that should have run cannot be missing', async () => {
+    const hub = await accepted((fresh) => fresh.pr.files.push({ filename: '.github/issue-relationships.json', status: 'modified', changes: 1, patch: '@@' }));
+    assert.deepEqual(codes(await decide(hub)), ['ci:issue-relationships-yml']);
+    hub.runs.push(...expectedRuns());
+    assert.deepEqual(codes(await decide(hub)), []);
+    hub.runs.push(ciRun({ id: 40, name: 'PR acceptance wake', path: policy.ci.ignored[0], status: 'in_progress', conclusion: null }));
+    assert.deepEqual(codes(await decide(hub)), []);
   });
 
   test('another failing pull_request workflow on this head blocks', async () => {
@@ -441,16 +507,22 @@ describe('lightweight work', () => {
     assert.deepEqual(codes(await light((hub) => { hub.runs = [ciRun({}, { 'Fast PR CI': 'failure' })]; })), ['ci:fast-pr-ci']);
   });
 
-  test('beyond the bounds it needs a review of this head', async () => {
+  test('beyond the bounds a review is not enough: it is significant, or the maintainer says otherwise', async () => {
     for (const files of [
-      [{ filename: 'packages/core/src/a.ts', status: 'modified', changes: 151, patch: '@@' }],
+      [{ filename: 'packages/core/src/a.ts', status: 'modified', changes: 10000, patch: '@@' }],
       Array.from({ length: 13 }, (_, i) => ({ filename: `packages/core/src/${i}.ts`, status: 'modified', changes: 1, patch: '@@' })),
       [{ filename: 'apps/viewer/model.glb', status: 'added', changes: 0 }],
     ]) {
       const hub = new FakeGitHub({ body: BODY });
       hub.pr.files = files;
-      assert.deepEqual(codes(await decide(hub)), ['review.missing']);
-      hub.comment(950, `/acceptance review accept ${HEAD}\nBlockers: None\nEvidence gaps: None\nHuman test: none needed beyond CI`, { app: 'chatgpt' });
+      assert.deepEqual(codes(await decide(hub)), ['review.missing', 'work.size']);
+      const { target } = await decide(hub);
+      hub.comment(950, `/acceptance review accept ${HEAD} ${target}\nBlockers: None\nEvidence gaps: None\nHuman test: none needed beyond CI`, { app: 'chatgpt' });
+      assert.deepEqual(codes(await decide(hub)), ['work.size']);
+      const line = `/acceptance except work.size ${HEAD} a mechanical rename across files`;
+      hub.comment(950, line, { app: 'chatgpt' });
+      assert.deepEqual(codes(await decide(hub)), ['work.size']);
+      hub.comment(950, line);
       assert.deepEqual(codes(await decide(hub)), []);
     }
     const documented = await light((hub) => { hub.pr.files = [{ filename: 'docs/guide.md', status: 'modified', changes: 900, patch: '@@' }]; });
@@ -468,7 +540,7 @@ describe('lightweight work', () => {
 
   test('directory names do not hide size, and nested agent instructions are protected', async () => {
     for (const filename of ['packages/core/src/fixtures/engine.ts', 'packages/core/src/docs/e.ts', 'apps/viewer/CLAUDE.md', 'package.json', 'scripts/ingest-issue-relationships.mjs']) {
-      assert.deepEqual(codes(await light((hub) => { hub.pr.files = [{ filename, status: 'modified', changes: filename.endsWith('.ts') ? 5000 : 1, patch: '@@' }]; })), ['review.missing'], filename);
+      assert.deepEqual(codes(await light((hub) => { hub.pr.files = [{ filename, status: 'modified', changes: filename.endsWith('.ts') ? 5000 : 1, patch: '@@' }]; hub.runs.push(...expectedRuns()); })), filename.endsWith('.ts') ? ['review.missing', 'work.size'] : ['review.missing'], filename);
     }
   });
 

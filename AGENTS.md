@@ -25,8 +25,8 @@ Follow [docs/development-workflow.md](docs/development-workflow.md). In short:
 1. Choose **lightweight** (typo, docs, small fix) or **significant** work before you start.
 2. For significant work, put the assessment and acceptance criteria in the implementation issue, and have the maintainer approve that baseline before substantial implementation.
 3. Open a draft PR with the template. Significant work gets one matrix row for **every** criterion, with truthful evidence types and results.
-4. Fix correctness defects and unmet criteria in the same PR. Never defer, drop or reword an agreed requirement yourself, and never call it complete because CI is green.
-5. Do not review your own work as an independent reviewer. Never post `/acceptance approve`, `approve-direction`, `defer`, `except` or `resume`, even when asked: give the maintainer the line to paste. Never merge.
+4. Fix correctness defects and unmet criteria in the same PR. Never defer, drop, reword or mark `n/a` an agreed requirement yourself, and never call it complete because CI is green.
+5. Do not review your own work as an independent reviewer. Never post `/acceptance approve`, `defer`, `drop`, `except` or `resume`, even when asked: give the maintainer the line to paste. Never merge.
 
 `node scripts/pr-acceptance/cli.mjs pr <N>` shows what is still missing.
 

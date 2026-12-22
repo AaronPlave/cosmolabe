@@ -22,7 +22,8 @@ labels: enhancement
 
 ## Acceptance
 
-<!-- Checkable criteria. Add (post-merge) to one that can only be confirmed after deployment. -->
+<!-- Checkable criteria. Add (post-merge) to one that can only be confirmed after deployment, and
+     (may be n/a: <when>) to one that may turn out not to apply. -->
 
 - [ ]
 

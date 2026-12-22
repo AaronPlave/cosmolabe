@@ -8,24 +8,28 @@ name: PR acceptance
 # manual run, leave the branch set to main.
 
 on:
-  pull_request_target:
-    types: [opened, reopened, closed, edited, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
-    branches: [main]
   issue_comment:
     types: [created, edited, deleted]
   issues:
     types: [opened, edited, closed, reopened]
   workflow_run:
-    # Every workflow that runs on pull_request, plus the review wake-up.
+    # Every workflow that runs on pull requests. The wake-up covers edits,
+    # labels and reviews. GitHub blocks pull_request_target in public
+    # repositories by default, so it is not used.
     workflows:
       - CI
       - Issue dependency graph
       - New issue relationship hygiene
       - PR acceptance tests
-      - PR acceptance review wake
+      - PR acceptance wake
     types: [in_progress, completed]
+  push:
+    # Checks what was just merged, because an edit can race with a merge.
+    branches: [main]
   schedule:
-    # Catches events that GitHub dropped or never sends.
+    # Catches events that GitHub dropped or never sends, such as a dependency
+    # added in the sidebar: PRs that pass every hour, all others every six.
+    - cron: '41 * * * *'
     - cron: '11 */6 * * *'
   workflow_dispatch:
     inputs:
@@ -41,6 +45,7 @@ jobs:
     name: Check acceptance
     if: >-
       vars.PR_ACCEPTANCE_MODE != 'off'
+      && !(github.event.workflow_run.name == 'PR acceptance wake' && github.event.action == 'in_progress')
       && (github.event_name != 'issue_comment'
         || (github.event.comment.user.type != 'Bot'
           && contains(format('{0} {1}', github.event.comment.body, github.event.changes.body.from), '/acceptance')))
@@ -49,17 +54,22 @@ jobs:
     # Closing and reopening reach other PRs too, so they queue apart. This sits
     # on the job so that comments the condition skips cannot replace a run.
     concurrency:
-      group: pr-acceptance-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha || github.event.inputs.pr_number || 'all' }}-${{ github.event.action == 'closed' || github.event.action == 'reopened' }}
+      group: pr-acceptance-${{ github.event.issue.number || github.event.workflow_run.head_sha || github.event.inputs.pr_number || github.event.after || github.event.schedule || 'all' }}-${{ github.event.action == 'closed' || github.event.action == 'reopened' }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Holds the key of the App that publishes the status. Once limited to main,
+    # no workflow on another branch or in a PR can read it.
+    environment:
+      name: pr-acceptance
+      deployment: false
     permissions:
       contents: read
       pull-requests: read
       actions: read
       # The report comment and an assessed issue's baseline comment.
       issues: write
-      # The PR acceptance status itself.
+      # The status, until the publisher App is set up.
       statuses: write
     steps:
       - uses: actions/checkout@v4
@@ -80,4 +90,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PR_ACCEPTANCE_MODE: ${{ vars.PR_ACCEPTANCE_MODE }}
           PR_ACCEPTANCE_FIRST_PR: ${{ vars.PR_ACCEPTANCE_FIRST_PR }}
+          PR_ACCEPTANCE_APP_ID: ${{ vars.PR_ACCEPTANCE_APP_ID }}
+          PR_ACCEPTANCE_APP_KEY: ${{ secrets.PR_ACCEPTANCE_APP_KEY }}
         run: node scripts/pr-acceptance/cli.mjs event

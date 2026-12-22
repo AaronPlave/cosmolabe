@@ -49,12 +49,16 @@ export function parsePullRequest(body) {
     hasMatrix: Boolean(parsed), missingColumns, rows,
     testPlan: isBlank(found.get('test plan')) ? null : found.get('test plan'),
     captures: found.get('screenshots / clips') ?? found.get('screenshots') ?? '',
-    matrixDigest: digest(rows.map((row) => [row.id, row.environment, row.types, row.evidence, row.result])),
+    // Everything in these sections is evidence, the text around the table included.
+    evidence: ['acceptance', 'test plan', 'screenshots / clips', 'screenshots'].map((name) => oneLine(found.get(name))),
   };
 }
 
 /**
- * What a reviewer signs: this head, this baseline and this matrix. Changing any
- * of them gives a new value, so an old verdict stops counting.
+ * What a reviewer signs: this head, the agreed baseline, the evidence shown for
+ * it, and the issues that merging closes. Changing any of them gives a new
+ * value, so an old verdict stops counting. The summary and notes are left out.
  */
-export const reviewTarget = (head, baselineDigest, matrixDigest) => digest([head, baselineDigest, matrixDigest]);
+export const reviewTarget = ({ head, baseline, work, closing }) => digest([
+  head, baseline?.digest ?? null, work.type, work.reason, work.issue, work.closes, work.evidence, closing,
+]);

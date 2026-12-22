@@ -12,7 +12,7 @@ import { BASELINE_MARKER } from './report.mjs';
 import { OTHER_EVIDENCE, parsePullRequest, RESULTS, reviewTarget, SCIENCE_EVIDENCE } from './pull-request.mjs';
 
 const MAX_ROUNDS = 3;
-const WAIVABLE = /^(?:ci:.+|issue\.blocked|ux\.captures)$/;
+const WAIVABLE = /^(?:ci:.+|issue\.blocked|ux\.captures|work\.size)$/;
 const TEST_OR_DOC = /^(?:docs|kernels\/test-data)\/|\/__tests__\/|\.(?:md|test\.[cm]?[jt]s)$|^package-lock\.json$/;
 const POINTER = /https?:\/\/|`[^`]+`|#\d+|\b[\w./-]+\.(?:mjs|ts|js|py|sh|md|json|yml|svelte)\b/;
 const short = (sha) => sha.slice(0, 7);
@@ -21,6 +21,7 @@ function changeSize(files, policy) {
   const paths = files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
   return {
     files: files.length,
+    paths,
     lines: files.filter((file) => !TEST_OR_DOC.test(file.filename)).reduce((sum, file) => sum + file.changes, 0),
     // Binary files report no line changes, so count them as unmeasured instead of free.
     binaries: files.filter((file) => !file.changes && !file.patch && file.status !== 'renamed').map((file) => file.filename),
@@ -38,8 +39,10 @@ const isAssessed = ({ issue, comments }, policy) => hasAssessment(issue)
   || readAttestations(comments, policy).accepted.some(({ verb }) => verb === 'approve');
 
 function checkMatrix({ work, baseline, attestations, add }) {
-  const deferred = new Set(attestations.filter(({ verb, baseline: agreed }) => verb === 'defer' && agreed === baseline.digest)
+  const agreedTo = (wanted) => new Set(attestations.filter(({ verb, baseline: agreed }) => verb === wanted && agreed === baseline.digest)
     .flatMap(({ ids }) => ids));
+  const deferred = agreedTo('defer');
+  const dropped = agreedTo('drop');
   const ids = baseline.criteria.map(({ id }) => id);
   if (!work.hasMatrix) {
     add('block', 'matrix.missing', 'The PR has no acceptance matrix.', 'Add an `## Acceptance` table with one row per criterion of the issue.');
@@ -55,7 +58,7 @@ function checkMatrix({ work, baseline, attestations, add }) {
   }
   const science = baseline.applicable['Scientific validity'];
   let partial = false;
-  for (const { id, text, postMerge } of baseline.criteria) {
+  for (const { id, text, postMerge, mayBeNa } of baseline.criteria) {
     const rows = work.rows.filter((row) => row.id === id);
     const bad = (message, fix) => add('block', `criterion:${id}`, message, fix);
     if (rows.length !== 1) {
@@ -74,6 +77,11 @@ function checkMatrix({ work, baseline, attestations, add }) {
     if (row.result === 'n/a') {
       const reason = notApplicable(row.evidence)?.reason ?? row.evidence;
       if (isBlank(reason) || reason.length < 15) bad(`${id} is N/A without a reason in its Evidence cell.`);
+      // N/A removes an agreed requirement, so it needs the same agreement as any other change of scope.
+      else if (!mayBeNa && !dropped.has(id)) {
+        bad(`${id} is marked n/a, but the approved baseline does not allow that.`,
+          `Meet it, or the maintainer posts on this PR: \`/acceptance drop ${id} ${baseline.digest} <reason>\``);
+      }
       continue;
     }
     if (row.result === 'deferred' || row.result === 'post-merge') {
@@ -115,8 +123,7 @@ function checkReview({ facts, attestations, target, baseline, work, maintainerOn
   const latest = new Map();
   for (const verdict of verdicts) latest.set(verdict.by.app ?? `@${verdict.by.name}`, verdict);
   const ordered = [...latest.values()].sort((a, b) => (a.by.role === b.by.role ? b.at.localeCompare(a.at) : a.by.role === 'maintainer' ? -1 : 1));
-  const matches = (verdict) => verdict.head === head && (!baseline || verdict.target === target);
-  const current = ordered.filter(matches);
+  const current = ordered.filter((verdict) => verdict.target === target && (!verdict.head || verdict.head === head));
 
   const changes = facts.reviews.filter(({ user, state, author_association: standing }) => user
     && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(standing) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(state))
@@ -130,7 +137,7 @@ function checkReview({ facts, attestations, target, baseline, work, maintainerOn
   const objection = ordered.find(({ verdict, at }) => verdict === 'changes' && at > settled);
   if (objection) {
     if (objection.head === head) add('block', 'review.changes', `${objection.by.name} asked for changes on this head: ${objection.url}`);
-    else add('wait', 'review.changes', `${objection.by.name} asked for changes on ${short(objection.head)} and has not accepted a later head: ${objection.url}`);
+    else add('wait', 'review.changes', `${objection.by.name} asked for changes on ${objection.head ? short(objection.head) : 'an earlier version'} and has not accepted a later head: ${objection.url}`);
   }
 
   if (!required) return null;
@@ -151,7 +158,7 @@ function checkReview({ facts, attestations, target, baseline, work, maintainerOn
     const stale = ordered.find(({ verdict }) => verdict === 'accept');
     if (refused) add('wait', 'review.independent', `The review by ${refused.by.name} does not count: ${why(refused)}.`);
     else if (stale) {
-      const changed = stale.head === head ? 'the baseline or the matrix changed' : `it covers ${short(stale.head)}, and the head is now ${short(head)}`;
+      const changed = !stale.head || stale.head === head ? 'the baseline, the evidence or what the PR closes changed' : `it covers ${short(stale.head)}, and the head is now ${short(head)}`;
       add('wait', 'review.stale', `The review by ${stale.by.name} is out of date: ${changed}.`);
     } else {
       add('wait', 'review.missing', maintainerOnly
@@ -178,22 +185,23 @@ function checkReview({ facts, attestations, target, baseline, work, maintainerOn
   return accepted;
 }
 
-export function evaluate(facts, policy) {
+/** `merged` looks back at a PR that is already in: only the result matters then. */
+export function evaluate(facts, policy, { merged = false } = {}) {
   const { pr, issue } = facts;
   const findings = [];
   const notices = [];
-  const add = (level, code, message, fix) => findings.push({ level, code, message, fix });
+  const add = (level, code, message, fix, command) => findings.push({ level, code, message, fix, command });
   const head = pr.head.sha;
   const work = parsePullRequest(pr.body);
   const read = readAttestations([...facts.prComments, ...facts.issueComments], policy);
   // `defer`, `except`, `resume` and `review` are about one PR; a baseline may be
   // approved on the issue or on a PR.
   const own = new Set(facts.prComments.map(({ html_url: url }) => url));
-  const attestations = read.accepted.filter(({ verb, url }) => verb.startsWith('approve') || own.has(url));
+  const attestations = read.accepted.filter(({ verb, url }) => verb === 'approve' || own.has(url));
   const makers = implementers(facts, policy);
   const size = changeSize(facts.files, policy);
 
-  if (pr.draft) add('wait', 'pr.draft', 'The PR is still a draft.');
+  if (pr.draft && !merged) add('wait', 'pr.draft', 'The PR is still a draft.');
   for (const { name } of pr.labels) {
     if (policy.blockingLabels[name]) add('wait', `label:${name}`, `Label \`${name}\`: ${policy.blockingLabels[name]}.`);
   }
@@ -202,8 +210,7 @@ export function evaluate(facts, policy) {
   if (facts.linksUnread) notices.push('Issues linked in the PR sidebar could not be read here. The workflow reads them.');
 
   let baseline = null;
-  let target = null;
-  let maintainerOnly = size.protectedPaths.length ? `It changes protected files (${size.protectedPaths.slice(0, 3).join(', ')}${size.protectedPaths.length > 3 ? ', …' : ''})` : null;
+  const maintainerOnly = size.protectedPaths.length ? `It changes protected files (${size.protectedPaths.slice(0, 3).join(', ')}${size.protectedPaths.length > 3 ? ', …' : ''})` : null;
   let reviewRequired = true;
 
   if (!work.type) {
@@ -222,41 +229,38 @@ export function evaluate(facts, policy) {
       const criteria = parseBaseline(closed).criteria.length;
       if (criteria && !isAssessed(entry, policy)) notices.push(`Merging closes #${closed.number}, which lists ${criteria} acceptance criteria. Check that all of them are met.`);
     }
-    if (bounds.length) notices.push(`Larger than the lightweight bounds: ${bounds.join(', ')}. It needs a review verdict on this head.`);
+    if (bounds.length) {
+      add('block', 'work.size', `This is larger than lightweight work can be: ${bounds.join(', ')}.`,
+        'Take the significant route, or the maintainer gives an exception for this head. It then still needs a review.');
+    }
   } else {
     if (!work.issue || !issue) {
       add('block', 'issue.link', 'A significant PR must link its implementation issue.', 'Under `## Work type`, write `- Implementation issue: Closes #N` or `Refs #N`.');
     } else if (issue.pull_request) add('block', 'issue.link', `#${work.issue} is a pull request, not an issue.`);
     else {
       baseline = parseBaseline(issue);
-      target = reviewTarget(head, baseline.digest, work.matrixDigest);
-      if (issue.state !== 'open') add('block', 'issue.closed', `#${work.issue} is closed.`);
+      if (issue.state !== 'open' && !merged) add('block', 'issue.closed', `#${work.issue} is closed.`);
       if (/^initiative:/i.test(issue.title) || issue.sub_issues_summary?.total > 0) {
         add('block', 'issue.parent', `#${work.issue} is a parent issue.`, 'Link the specific issue this PR implements.');
       }
       for (const problem of baseline.problems) add('block', problem.code, problem.message, `Edit #${work.issue}.`);
-      const open = facts.blockers.filter(({ state }) => state === 'open').map(({ number }) => `#${number}`);
-      if (open.length) add('block', 'issue.blocked', `#${work.issue} is blocked by open ${open.join(', ')}.`);
+      const open = facts.blockers.filter(({ state }) => state !== 'closed')
+        .map(({ number, state, native }) => `#${number}${state === 'open' ? '' : ', which could not be read'}${native ? '' : ' (declared in the issue, not linked in its sidebar yet)'}`);
+      if (open.length) add('block', 'issue.blocked', `#${work.issue} is blocked by ${open.join(', ')}.`);
 
       const approval = attestations.findLast(({ verb }) => verb === 'approve');
+      const directed = !baseline.directionRequired
+        || attestations.some(({ verb, baseline: agreed, direction }) => verb === 'approve' && agreed === baseline.digest && direction);
+      const command = `/acceptance approve ${baseline.digest}${baseline.directionRequired ? ' direction' : ''}`;
       if (approval?.baseline !== baseline.digest) {
         add('wait', approval ? 'baseline.changed' : 'baseline.unapproved', approval
-          ? `The scope or acceptance of #${work.issue} changed after it was approved (${approval.url}).`
-          : `The maintainer has not approved the baseline of #${work.issue}.`,
-        `The maintainer reads the issue${approval ? ' and its edit history' : ''}, then posts: \`/acceptance approve ${baseline.digest}\``);
-      }
-      if (baseline.directionRequired) {
-        const direction = attestations.findLast(({ verb }) => verb === 'approve-direction');
-        if (direction?.baseline !== baseline.digest) {
-          add('wait', 'direction', `Direction approval is required${direction ? ', and the baseline changed since it was given' : ''}.`,
-            `The maintainer posts: \`/acceptance approve-direction ${baseline.digest}\``);
-        }
-      }
+          ? `The scope or acceptance of #${work.issue} changed after it was approved (${approval.url}). Its edit history shows what changed.`
+          : `The maintainer has not approved the scope and acceptance of #${work.issue}.`, null, command);
+      } else if (!directed) add('wait', 'direction', `The direction of #${work.issue} needs the maintainer's approval too.`, null, command);
       checkMatrix({ work, baseline, attestations, add });
       if (baseline.applicable.UX) {
-        const na = notApplicable(work.captures);
-        if (na ? !na.justified : !/!\[[^\]]*\]\(|<(?:img|video)\b|https?:\/\/\S+/i.test(work.captures)) {
-          add('block', 'ux.captures', 'UX applies, but the PR has no before and after captures or clip.', 'Add them under `## Screenshots / clips`, or `N/A: <reason>`.');
+        if (!/!\[[^\]]*\]\(|<(?:img|video)\b|https?:\/\/\S+/i.test(work.captures)) {
+          add('block', 'ux.captures', 'UX applies, but the PR has no before and after captures or clip.', 'Add them under `## Screenshots / clips`.');
         }
       }
     }
@@ -276,7 +280,8 @@ export function evaluate(facts, policy) {
     add('block', 'issue.closes', `The PR refers to #${work.issue} with \`Refs\`, but its text, a commit message or a sidebar link would close it.`);
   }
 
-  for (const finding of evaluateCi({ runs: facts.runs, jobs: facts.jobs, head }, policy)) add(finding.level, finding.code, finding.message);
+  const target = reviewTarget({ head, baseline, work, closing: facts.closing });
+  for (const finding of evaluateCi({ runs: facts.runs, jobs: facts.jobs, head, paths: size.paths }, policy)) add(finding.level, finding.code, finding.message);
 
   const review = checkReview({ facts, attestations, target, baseline, work, maintainerOnly, required: reviewRequired, makers, unknownCommits: unattributed(facts, policy).length, add, notices });
 
@@ -296,7 +301,7 @@ export function evaluate(facts, policy) {
 
   return {
     number: pr.number, head, type: work.type, findings: remaining, waived, notices, review,
-    baseline, target, matrix: work.rows, issue: work.issue,
+    baseline, target, issue: work.issue, maintainerReview: Boolean(maintainerOnly),
     canWaive: remaining.filter(({ code }) => WAIVABLE.test(code)).map(({ code }) => code),
     state: remaining.some(({ level }) => level === 'block') ? 'blocked' : remaining.length ? 'waiting' : 'ready',
   };

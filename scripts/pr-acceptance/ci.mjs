@@ -19,10 +19,19 @@ export function latestRuns(runs, head) {
   return latest;
 }
 
-export function evaluateCi({ runs, jobs, head }, policy) {
+const matches = (path, pattern) => (pattern.endsWith('/**') ? path.startsWith(pattern.slice(0, -2)) : path === pattern);
+
+export function evaluateCi({ runs, jobs, head, paths }, policy) {
   const findings = [];
   const add = (level, name, message) => findings.push({ level, code: ciCode(name), message });
   const latest = latestRuns(runs, head);
+  for (const path of policy.ci.ignored) latest.delete(path);
+  // A path-filtered workflow that has not appeared yet leaves no trace to wait for.
+  for (const { workflow, paths: patterns } of policy.ci.expected) {
+    if (!latest.has(workflow) && paths.some((path) => patterns.some((pattern) => matches(path, pattern)))) {
+      add('wait', workflow.split('/').at(-1), `The changed files call for \`${workflow}\`, but it has not run on this head.`);
+    }
+  }
   const main = latest.get(policy.ci.workflow);
   const { required, selector, targeted } = policy.ci;
 
