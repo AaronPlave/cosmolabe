@@ -4,6 +4,7 @@ import { analysis, createConfiguredEventQuery, setEventResults } from './analysi
 import { selectEvent, syncEventResultsInScene, removeConfiguredQuery, streamedSpiceName } from './event-finder.svelte';
 import { getStreamedAnalysis } from './loader';
 import { manifestObjectCoverage, streamedTrajectoryStates } from './streamed-trajectory-analysis';
+import { AnalysisBudgetError } from './streamed-analysis';
 import { analysisResultGuards } from './trajectory-analysis-identity';
 import { getRenderer, getSceneUniverse, sceneId, vs, asHostTimeChange, onViewerEvent } from './viewer-state.svelte';
 import type { ScriptExtremaOptions, ScriptExtremaRequest, ScriptExtremaResult } from '@cosmolabe/control';
@@ -18,13 +19,19 @@ import { heightMetrics, resolveExtremaTask } from './trajectory-task';
  * resident provider. Null when the scene is not streamed.
  */
 export async function streamedAnalysisProvider(universe: import('@cosmolabe/core').Universe, revision: () => unknown, span: { start: number; end: number },
-  objects: readonly string[], body: string, signal?: AbortSignal): Promise<TrajectoryAnalysisProvider | null> {
+  objects: readonly string[], body: string, signal?: AbortSignal, frameName?: string): Promise<TrajectoryAnalysisProvider | null> {
   const streamed = getStreamedAnalysis();
   if (!streamed) return null;
   const spiceName = (name: string) => streamedSpiceName(universe.getBody(name));
   const bounded = Number.isFinite(span.start) && Number.isFinite(span.end) && span.start <= span.end;
   const viaWorker = new Set(bounded && spiceName(body) ? objects.filter(object => spiceName(object)) : []);
-  const states = bounded ? streamedTrajectoryStates(streamed.plan, scope => streamed.search.search({ scope }), span, spiceName) : null;
+  // The search's frame closure (#361): every state read and the frame it is rotated into.
+  const naif = (name: string) => { const b = universe.getBody(name), t = spiceName(name); return b?.naifId ?? (t && Number.isInteger(Number(t)) ? Number(t) : undefined); };
+  const ids = [body, ...viaWorker].map(naif);
+  const frame = frameName ?? universe.frames.bodyFixedFrameFor(body);
+  const deps = { bodies: ids.filter((id): id is number => id !== undefined), frames: [frame],
+    ...(ids.some(id => id === undefined) ? { unresolved: [`a NAIF id for ${[body, ...viaWorker].filter(n => naif(n) === undefined).join(', ')}`] } : {}) };
+  const states = bounded && viaWorker.size ? streamedTrajectoryStates(streamed.plan, scope => streamed.search.search({ scope }), span, spiceName, deps) : null;
   signal?.addEventListener('abort', () => states?.cancel());
   const known = new Map<string, readonly { start: number; end: number }[] | undefined>();
   for (const object of viaWorker) {
@@ -195,10 +202,12 @@ async function runAnalysis(query: TrajectoryExtremaQuery, options: TrajectoryAna
     && bodies.every(b => universe.getBody(b.body.name) === b.body && b.body.trajectory === b.trajectory && b.body.rotation === b.rotation)
     && (query.metric !== 'heightAbovePhysicalTerrain' || (getRenderer()?.getBodyMesh(query.body) === terrainBody && terrainBody?.terrainSourceRevision === terrainRevision && terrainBody?.terrainSourceId === terrainId));
   const span = eventConfiguration(query, activities).window ?? { start: NaN, end: NaN };
+  let refused: string | null = null;
   const provider = streamed
-    ? await streamedAnalysisProvider(universe, () => current() ? token : null, span, query.objects, query.body, token.signal).catch(() => null)
+    ? await streamedAnalysisProvider(universe, () => current() ? token : null, span, query.objects, query.body, token.signal, query.frame)
+      .catch(err => { refused = err instanceof AnalysisBudgetError ? err.message : null; return null; })
     : universeTrajectoryAnalysisProvider(universe, () => current() ? token : null);
-  if (!provider) return { status: 'unavailable', results: [], faults: [{ code: 'unavailable', message: 'The mission kernel working sets for this window could not be read.' }] };
+  if (!provider) return { status: 'unavailable', results: [], faults: [{ code: refused ? 'budget' : 'unavailable', message: refused ?? 'The mission kernel working sets for this window could not be read.' }] };
   provider.yield = () => new Promise(resolve => setTimeout(resolve, 0));
   provider.terrain = async (p, q, opts) => {
     const datum = terrainBody?.terrainDatum;

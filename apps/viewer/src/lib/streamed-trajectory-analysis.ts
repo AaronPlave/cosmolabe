@@ -11,10 +11,17 @@
  * read with that chunk's kernels, padded as for searches. An epoch the
  * furnished kernels cannot serve comes back NaN and becomes a gap, so a
  * genuine coverage gap stays a gap and is never bridged.
+ *
+ * Working sets follow the search's frame closure (#361): the bodies whose
+ * states are read and the body-fixed frame they are rotated into decide which
+ * attitude/frame kernels each chunk loads, the budget is planned with those
+ * counted, and a window too large for the analysis memory limit is refused
+ * (AnalysisBudgetError) before anything is loaded.
  */
 import type { GeometrySearch } from '@cosmolabe/three';
 import type { KernelWindow } from './geometry-kernels';
 import type { StreamedAnalysisPlan, StreamedScope } from './streamed-analysis';
+import type { SearchDependencies } from './frame-dependencies';
 
 type Vec3 = readonly [number, number, number];
 type Window = { start: number; end: number };
@@ -68,8 +75,10 @@ export function streamedTrajectoryStates(
   search: (scope: StreamedScope) => GeometrySearch,
   window: KernelWindow,
   spiceName: (name: string) => string | null,
+  deps: SearchDependencies | null = null,
 ): StreamedTrajectoryStates {
-  const chunks = plan.chunks(window);
+  const selection = deps ?? false;
+  const chunks = plan.chunks(window, selection, undefined, plan.pad);
   let cancelled = false;
   let active: GeometrySearch | null = null;
   const chunkOf = (et: number) => {
@@ -93,7 +102,7 @@ export function streamedTrajectoryStates(
     for (const [c, indices] of [...groups].sort((a, b) => a[0] - b[0])) {
       if (cancelled) throw new Error('Geometry search cancelled');
       const chunk = chunks[c];
-      const s = search(plan.scope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }));
+      const s = search(plan.boundedScope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }, selection));
       active = s;
       try {
         const values = await read(s, indices.map(i => ets[i]));
@@ -122,7 +131,7 @@ export function streamedTrajectoryStates(
         const windows: Window[] = [];
         for (const chunk of chunks) {
           if (cancelled) throw new Error('Geometry search cancelled');
-          const s = search(plan.scope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }));
+          const s = search(plan.boundedScope({ start: chunk.start - plan.pad, end: chunk.end + plan.pad }, selection));
           active = s;
           try {
             const flat = await s.coverage(spiceTarget);

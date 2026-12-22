@@ -216,7 +216,7 @@ async function streamedScene(opts:{lifetime?:{existsFrom:number;existsUntil:numb
   const kernels=[{order:0,name:'naif.tls',url:'naif.tls',kind:'LSK',residency:'baseline',bytes:1},
     ...Array.from({length:4},(_,i)=>({order:i+1,name:`s${i}.bsp`,url:`s${i}.bsp`,kind:'SPK',residency:'temporal',bytes:100*MB,coverage:[[i*10*DAY,(i+1)*10*DAY]],
       ...(opts.facts ? {spk:[{body:-999,center:301,frame:1,windows:[[i*10*DAY,Math.min((i+1)*10*DAY,g0)],[Math.max(i*10*DAY,g1),(i+1)*10*DAY]].filter(([a,b])=>a<=b)}]} : {})}))];
-  const plan=new StreamedAnalysisPlan(parseKernelManifest({schema:KERNEL_MANIFEST_SCHEMA,catalog:'c.json',kernels} as never),'http://x/m.json',{budgetBytes:150*MB});
+  const plan=new StreamedAnalysisPlan(parseKernelManifest({schema:KERNEL_MANIFEST_SCHEMA,catalog:'c.json',kernels} as never),'http://x/m.json',{budgetBytes:250*MB});
   const scopes:string[]=[];
   const search=({scope}:{scope:import('../streamed-analysis').StreamedScope})=>{ scopes.push(scope.key); const inside=(et:number)=>et>=scope.window.start&&et<=scope.window.end&&!gap(et);
     return { states:async(_t:string,_o:string,ets:readonly number[])=>{ const out=new Float64Array(ets.length*6).fill(NaN); ets.forEach((et,i)=>{ if (inside(et)) { out[i*6]=10+height(et); out[i*6+1]=0; out[i*6+2]=0; } }); return out; },
@@ -240,7 +240,7 @@ describe('streamed catalogs read height states from the manifest working sets (#
     const DAY=86400, MB=1024*1024;
     const kernels=[{order:0,name:'naif.tls',url:'naif.tls',kind:'LSK',residency:'baseline',bytes:1},
       ...Array.from({length:4},(_,i)=>({order:i+1,name:`s${i}.bsp`,url:`s${i}.bsp`,kind:'SPK',residency:'temporal',bytes:100*MB,coverage:[[i*10*DAY,(i+1)*10*DAY]]}))];
-    const plan=new StreamedAnalysisPlan(parseKernelManifest({schema:KERNEL_MANIFEST_SCHEMA,catalog:'c.json',kernels} as never),'http://x/m.json',{budgetBytes:150*MB});
+    const plan=new StreamedAnalysisPlan(parseKernelManifest({schema:KERNEL_MANIFEST_SCHEMA,catalog:'c.json',kernels} as never),'http://x/m.json',{budgetBytes:250*MB});
     // Height 1 + day-of-mission/10 km above a 10 km sphere; days 15 to 16 are a gap.
     const height=(et:number)=>1+et/DAY/10, gap=(et:number)=>et>15*DAY&&et<16*DAY;
     const scopes:string[]=[];
@@ -279,6 +279,22 @@ describe('streamed discovery, preflight and coverage never read the playback poo
     // Lifetime ends at day 30: the span stops there instead of running to the window edge.
     expect(r.intervals![1].end).toBe(30*DAY);
     expect(r.intervals![0].source).toMatchObject({id:'-999',description:expect.stringContaining('manifest')});
+  });
+  it('plans each working set from the search\'s frame closure and refuses one over the memory limit before loading',async()=>{
+    const {plan}=await streamedScene();
+    const seen:import('../streamed-analysis').StreamedScope[]=[];
+    const search=(runtime.streamed as {search:{search:(a:{scope:import('../streamed-analysis').StreamedScope})=>unknown}}).search.search;
+    (runtime.streamed as {search:{search:unknown}}).search.search=(a:{scope:import('../streamed-analysis').StreamedScope})=>{ seen.push(a.scope); return search(a); };
+    await analyzeTrajectoryExtrema({objects:['probe'],metric:'reference-sphere-height',extremum:'maximum',scope:{kind:'activities',activityKind:'flight'}});
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(s=>s.deps?.bodies.includes(-999) && s.deps.bodies.includes(301) && s.deps.frames?.includes('IAU_MOON'))).toBe(true);
+    // A memory limit no single chunk fits: refused as a budget fault, nothing searched.
+    (plan as unknown as {budgetBytes:number}).budgetBytes=50*1024*1024;
+    seen.length=0;
+    const refused=await runTrajectoryEventQuery({id:'native',kind:'trajectory-extremum',bodies:{center:'Moon',observer:'probe'},window:{start:5*86400,end:35*86400},step:3600,
+      params:{metric:'radialHeightAboveReferenceSphere',extremum:'maximum',scope:'window',timeToleranceSeconds:.01,sampling:'fixed'}},{});
+    expect(refused).toMatchObject({status:'unavailable',faults:[{code:'budget',message:expect.stringContaining('memory limit')}]});
+    expect(seen).toEqual([]);
   });
   it('preflights and runs the routine operation from worker coverage',async()=>{
     await streamedScene();
