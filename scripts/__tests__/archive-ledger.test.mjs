@@ -3,9 +3,9 @@
  * still describe the inventory (#486 review): scripts/archive_ledger.py when
  * building, scripts/lib/archive-ledger.mjs when publishing.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,5 +85,83 @@ describe('archive ledger reuse', () => {
     const future = { ...busRecord, reducer: REDUCER_VERSION + 1 };
     expect(ledgerMismatch(future, bus, families[0])).toMatch(/reducer changed/);
     expect(pythonReuse(inventory(), [future, ephRecord]).stale[bus.name]).toMatch(/reducer changed/);
+  });
+});
+
+describe('archive build reprocessing', () => {
+  // Same size (the inventory's 50 bytes), different content.
+  const sourceBytes = Buffer.alloc(50, 'fresh');
+  const oldBytes = Buffer.alloc(50, 'older');
+
+  /** Runs build-archive-kernels.py's main() over one native SPK, with SpiceyPy stubbed (native files never reach it). */
+  function build({ ledger = [], existing, source = sourceBytes, inventorySha } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'archive-build-'));
+    dirs.push(dir);
+    const out = join(dir, 'out');
+    mkdirSync(join(out, 'native'), { recursive: true });
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    if (source) writeFileSync(join(dir, 'src', 'lrorg.bsp'), source);
+    if (existing) writeFileSync(join(out, 'native', 'lrorg.bsp'), existing);
+    const entry = { name: 'lrorg.bsp', url: `file://${join(dir, 'src', 'lrorg.bsp')}`, bytes: 50, kind: 'SPK', family: 'eph', ...(inventorySha ? { sha256: inventorySha } : {}) };
+    writeFileSync(join(dir, 'inventory.json'), JSON.stringify({ families: [{ id: 'eph', publish: 'native' }], files: [entry] }));
+    if (ledger.length) writeFileSync(join(out, 'ledger.jsonl'), ledger.map((r) => JSON.stringify(typeof r === 'function' ? r(entry) : r)).join('\n') + '\n');
+    const program = `import importlib.util, sys, types
+sys.path.insert(0, ${JSON.stringify(scripts)})
+sys.modules["spiceypy"] = types.ModuleType("spiceypy")
+sys.modules["spiceypy"].furnsh = lambda path: None
+thin = types.ModuleType("ck_thinning")
+thin.reduce_ck = thin.validate = None
+sys.modules["ck_thinning"] = thin
+spec = importlib.util.spec_from_file_location("build_archive_kernels", ${JSON.stringify(join(scripts, 'build-archive-kernels.py'))})
+module = importlib.util.module_from_spec(spec)
+sys.modules["build_archive_kernels"] = module
+spec.loader.exec_module(module)
+sys.argv = ["build", "--inventory", ${JSON.stringify(join(dir, 'inventory.json'))}, "--out-dir", ${JSON.stringify(out)}, "--workers", "1"]
+module.main()`;
+    const run = spawnSync('python3', ['-I', '-c', program], { encoding: 'utf8' });
+    const lines = existsSync(join(out, 'ledger.jsonl')) ? readFileSync(join(out, 'ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+    const output = existsSync(join(out, 'native', 'lrorg.bsp')) ? readFileSync(join(out, 'native', 'lrorg.bsp')) : undefined;
+    return { status: run.status, log: run.stdout + run.stderr, ledger: lines, output, entry };
+  }
+  const record = (url, bytes) => ({ name: 'lrorg.bsp', url, bytes: 50, sha256: sha(bytes), family: 'eph', publish: 'native',
+    output: { name: 'lrorg.bsp', bytes: 50, sha256: sha(bytes) } });
+
+  it('resumes an unchanged native file without downloading it again', () => {
+    const run = build({ ledger: [(e) => record(e.url, sourceBytes)], existing: sourceBytes, source: null });
+    expect(run.status, run.log).toBe(0);
+    expect(run.log).toContain('1 done, 0 to process');
+    expect(run.ledger).toHaveLength(1);
+  });
+
+  it('downloads afresh when the source URL changed, rather than certifying the old same-size bytes', () => {
+    const run = build({ ledger: [record('file:///old/lrorg.bsp', oldBytes)], existing: oldBytes });
+    expect(run.status, run.log).toBe(0);
+    expect(run.log).toContain('reprocessing lrorg.bsp: the source URL changed');
+    expect(run.output).toEqual(sourceBytes);
+    expect(run.ledger.at(-1)).toMatchObject({ url: run.entry.url, sha256: sha(sourceBytes), output: { sha256: sha(sourceBytes) } });
+  });
+
+  it('downloads afresh over a corrupted same-size output', () => {
+    const corrupted = Buffer.from(sourceBytes);
+    corrupted[3] ^= 1;
+    const run = build({ ledger: [(e) => record(e.url, sourceBytes)], existing: corrupted });
+    expect(run.status, run.log).toBe(0);
+    expect(run.log).toContain('the output file hash differs from the record');
+    expect(run.output).toEqual(sourceBytes);
+    expect(run.ledger.at(-1).sha256).toBe(sha(sourceBytes));
+  });
+
+  it('refuses downloaded bytes that differ from the inventory hash, and keeps none of them', () => {
+    const run = build({ inventorySha: sha(oldBytes) });
+    expect(run.status).toBe(1);
+    expect(run.log).toMatch(/differs from the inventory/);
+    expect(run.output).toBeUndefined();
+    expect(run.ledger).toEqual([]);
+  });
+
+  it('reuses a same-size file already on disk only when the inventory hash proves it', () => {
+    const run = build({ existing: sourceBytes, source: null, inventorySha: sha(sourceBytes) });
+    expect(run.status, run.log).toBe(0);
+    expect(run.ledger.at(-1).sha256).toBe(sha(sourceBytes));
   });
 });

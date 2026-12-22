@@ -80,21 +80,35 @@ def frame_name(code):
     return name
 
 
+def checked(entry, sha, path):
+    """`sha`, after checking it against the inventory's source hash where it records one (a mismatch is deleted)."""
+    if entry.get("sha256") and sha != entry["sha256"]:
+        path.unlink(missing_ok=True)
+        raise IOError(f"{entry['url']}: sha256 {sha} differs from the inventory's {entry['sha256']}")
+    return sha
+
+
 def process(entry, family, out_dir, scratch):
     name = entry["name"]
     native_dir = out_dir / "native"
     derived_dir = out_dir / "derived"
     if family is None or family["publish"] == "native":
         dest = native_dir / name
-        if dest.exists() and dest.stat().st_size == entry["bytes"]:
-            sha = file_sha256(dest)
+        # A file already here is reused only when the inventory's own hash
+        # proves it is this source; its size alone could bless corrupted or
+        # older bytes under the current URL. Otherwise it is downloaded afresh.
+        if entry.get("sha256") and dest.exists() and dest.stat().st_size == entry["bytes"] \
+                and file_sha256(dest) == entry["sha256"]:
+            sha = entry["sha256"]
         else:
-            sha = download(entry["url"], dest, entry["bytes"])
+            if dest.exists():
+                dest.unlink()
+            sha = checked(entry, download(entry["url"], dest, entry["bytes"]), dest)
         return {"name": name, "url": entry["url"], "bytes": entry["bytes"], "sha256": sha,
                 "family": entry.get("family"), "publish": "native", "output": {"name": name, "bytes": entry["bytes"], "sha256": sha}}
     source = scratch / name
     t0 = time.time()
-    sha = download(entry["url"], source, entry["bytes"])
+    sha = checked(entry, download(entry["url"], source, entry["bytes"]), source)
     t1 = time.time()
     output = derived_dir / derived_name(name, family)
     if output.exists():
