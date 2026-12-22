@@ -378,9 +378,11 @@ describe('Europa Clipper kernel measurement', () => {
       for (let i = 0; i < 20; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
       return [a * (Math.cos(E) - e), a * Math.sqrt(1 - e * e) * Math.sin(E), 800 / Math.sqrt(1 + (s / 800) ** 2)];
     };
-    const worst = maxPoints => { const cache = TrajectoryCache.build(at, P / 2, years, { maxPoints }); return Math.max(...[1, 20, 40, 70].map(k => trailError(cache, at, k * P - 1800, k * P + 1800, 20))); };
-    expect(worst(TOUR_TRAIL.cachePoints)).toBeLessThan(10);
-    expect(worst(TOUR_TRAIL.cachePoints)).toBeLessThan(worst(60_000));
+    const worst = (maxPoints, deviationThreshold) => { const cache = TrajectoryCache.build(at, P / 2, years, { maxPoints, deviationThreshold }); return Math.max(...[1, 20, 40, 70].map(k => trailError(cache, at, k * P - 1800, k * P + 1800, 20))); };
+    const chosen = worst(TOUR_TRAIL.cachePoints, TOUR_TRAIL.cacheToleranceKm);
+    expect(chosen).toBeLessThan(5);
+    expect(chosen).toBeLessThan(worst(TOUR_TRAIL.cachePoints)); // default tolerance
+    expect(chosen).toBeLessThan(worst(60_000, TOUR_TRAIL.cacheToleranceKm)); // too few points
   });
 
   it('samples the overview within its tolerance', () => {

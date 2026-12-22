@@ -17,10 +17,11 @@ const TRAIL = { color: '#66ccff', fade: 0.5, visible: true };
 const CRUISE_TRAIL = { ...TRAIL, duration: '1y' };
 /**
  * A few orbits: long enough to read the path, short enough to see one encounter.
- * One arc holds the whole tour, so it needs more points than the default to stay
- * on the path at flybys as low as 25 km.
+ * One arc holds the whole tour, so it needs finer sampling and more points than the
+ * defaults to stay on the path at flybys as low as 25 km. The renderer reads
+ * cacheToleranceKm as a fraction of the chord, not as kilometers.
  */
-export const TOUR_TRAIL = { ...TRAIL, duration: '45d', lead: '15d', cachePoints: 300_000 };
+export const TOUR_TRAIL = { ...TRAIL, duration: '45d', lead: '15d', cacheToleranceKm: 0.0005, cachePoints: 300_000 };
 /**
  * No pointing kernel describes the tour. NAIF's frame kernel defines this frame
  * for animation: the instrument side (+Y) faces Europa. Instruments are pointed

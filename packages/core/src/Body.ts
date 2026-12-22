@@ -17,7 +17,8 @@ export interface TrajectoryPlotConfig {
   frame?: string;
   /** Maximum initial cache sampling interval in seconds; a rendering policy. */
   sampleInterval?: number;
-  /** Chord deviation in km used to subdivide the display cache. */
+  /** Chord deviation that subdivides the display cache. Despite the name, the
+   * renderer reads it as a fraction of the chord length (0.001 by default). */
   cacheToleranceKm?: number;
   /** Most points the display cache of one arc keeps; 100,000 by default. */
   cachePoints?: number;
