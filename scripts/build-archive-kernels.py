@@ -9,8 +9,10 @@ deleted, so the archive never has to sit on disk. Native files are kept.
 
 Every processed file appends one line to the ledger: source URL, size, hash,
 segment table (bounds, byte ranges and data hashes, for later native
-retrieval), output identity, retained knots and error statistics. A rerun
-skips files whose ledger line and output both exist.
+retrieval), output identity, retained knots and error statistics. A rerun reuses a file's newest ledger
+line only while it still matches the inventory entry, the reduction policy and
+the output on disk (scripts/archive_ledger.py); anything stale is processed
+again and reported.
 
   python scripts/build-archive-kernels.py --inventory inv.json --out-dir out \
       [--families bus,solar-array] [--workers 8] [--limit 3] [--only name,...]
@@ -31,6 +33,7 @@ import spiceypy as spice
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ck_thinning import reduce_ck, validate  # noqa: E402
+from archive_ledger import REDUCER_VERSION, derived_name, file_sha256, reusable  # noqa: E402
 
 CHUNK = 1 << 20
 
@@ -58,20 +61,6 @@ def download(url, dest, expect_bytes):
             if attempt == 5:
                 raise
             time.sleep(5 * attempt)
-
-
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(CHUNK), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def derived_name(name, family):
-    stem, ext = name.rsplit(".", 1)
-    tag = "merged" if family.get("thinArcsec") in (None, 0) else f"thin{family['thinArcsec']:g}as"
-    return f"{stem}.{tag}.{ext}"
 
 
 _FRAMES_LOADED = False
@@ -128,7 +117,7 @@ def process(entry, family, out_dir, scratch):
     worst = (check["arcsec"] or {}).get("max", 0)
     ok = check["availabilityMismatches"] == 0 and worst <= bound + 1e-9
     return {"name": name, "url": entry["url"], "bytes": entry["bytes"], "sha256": sha, "family": entry["family"],
-            "publish": "thinned" if tolerance else "merged", "toleranceArcsec": tolerance or 0,
+            "publish": "thinned" if tolerance else "merged", "toleranceArcsec": tolerance or 0, "reducer": REDUCER_VERSION,
             "segments": report, "model": stats, "cspice": check, "valid": bool(ok),
             "output": {"name": output.name, "bytes": output.stat().st_size, "sha256": file_sha256(output)},
             "seconds": {"download": round(t1 - t0, 1), "reduce": round(t2 - t1, 1), "validate": round(t3 - t2, 1)}}
@@ -152,11 +141,9 @@ def main():
     ledger_path = out_dir / "ledger.jsonl"
     done = {}
     if ledger_path.exists():
-        for line in ledger_path.read_text().splitlines():
-            rec = json.loads(line)
-            folder = "native" if rec["publish"] == "native" else "derived"
-            if rec.get("valid", True) and (out_dir / folder / rec["output"]["name"]).exists():
-                done[rec["name"]] = rec
+        done, stale = reusable(ledger_path.read_text().splitlines(), inventory, out_dir)
+        for name, reason in sorted(stale.items()):
+            print(f"reprocessing {name}: {reason}", flush=True)
 
     # Text kernels first: frame names for reduced segments' reference frames.
     text = [e for e in inventory["files"] if e["kind"] not in ("SPK", "CK", "BPCK", "DSK")]

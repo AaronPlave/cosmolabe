@@ -77,7 +77,11 @@ access with `Content-Range` exposed.
 
 From the repository root with Node and a Python environment containing
 SpiceyPy and NumPy, run the following. The reducer resumes completed files
-from its ledger and removes raw CKs after reduction. Keep the source and
+from its ledger and removes raw CKs after reduction. A ledger entry is reused
+only while its source URL, size and any recorded hash, its publication mode,
+tolerance and reducer version, and its output file still match; anything stale
+is rebuilt and reported. Publication refuses ledger entries that no longer
+match the inventory. Keep the source and
 publication directories outside version control.
 
 ```sh

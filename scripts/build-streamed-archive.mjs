@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createSpiceBindings } from 'cspice-wasm';
 import { buildManifest } from './build-kernel-manifest.mjs';
+import { ledgerMismatch } from './lib/archive-ledger.mjs';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 
@@ -91,6 +92,16 @@ async function main() {
     writeFileSync(join(sidecars, name), bytes);
     return { segmentIndex: { url: `objects/${name}`, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } };
   };
+  // A record must still describe its inventory entry: publishing the current
+  // URL beside an older source's hash, size or tolerance would be a false provenance.
+  const stale = inventory.files.flatMap((f) => {
+    const rec = ledger.get(f.name);
+    const reason = rec && ledgerMismatch(rec, f, f.family ? families.get(f.family) : undefined);
+    return reason && rec.valid !== false ? [`${f.name}: ${reason}`] : [];
+  });
+  if (stale.length) {
+    throw new Error(`${stale.length} ledger records do not match the inventory; rerun scripts/build-archive-kernels.py (first: ${stale.slice(0, 3).join('; ')})`);
+  }
   const kernels = [];
   const provenance = new Map();
   const expected = new Map();
