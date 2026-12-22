@@ -26,6 +26,7 @@
  */
 import * as THREE from 'three';
 import { Universe, builtinCatalogs } from '@cosmolabe/core';
+import { DEVICE_BUDGET_OPTION } from './device-budget-option';
 import { UniverseRenderer, type RendererPlugin } from '@cosmolabe/three';
 const canonicalSaturn = builtinCatalogs.saturn.items![0];
 
@@ -232,6 +233,9 @@ export function startHero(canvas: HTMLCanvasElement, onReady: () => void): void 
       modelResolver: (source: string) => source,
       antialias: true,
       bloom: { enabled: true },
+      // The same budget as the scenes that will reuse this canvas's WebGL
+      // context, whose antialiasing is fixed when the context is created (#88).
+      deviceBudget: DEVICE_BUDGET_OPTION,
     });
 
     const controller = renderer.cameraController;

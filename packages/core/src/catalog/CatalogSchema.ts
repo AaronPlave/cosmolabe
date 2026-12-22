@@ -170,6 +170,7 @@ const GEOMETRY_KEYS: Record<string, KeySet> = {
   Globe: keys(
     ...GEOMETRY_COMMON, 'baseMap', 'normalMap', 'displacementMap', 'displacementScale',
     'displacementBias', 'bumpMap', 'bumpScale', 'atmosphere', 'imagery', 'terrain', 'surfaceTiles', 'surfaceMaterial',
+    'textureVariants',
   ),
   Mesh: keys(...GEOMETRY_COMMON, 'source', 'size', 'scale', 'meshRotation', 'meshOffset', 'bumpMapType', 'requireAttitude'),
   Sensor: keys(
@@ -227,10 +228,21 @@ const IMAGERY: NestedSpec = {
 };
 
 const SURFACE_LOCK: NestedSpec = { keys: keys('mode') };
+const TEXTURE_VARIANT: NestedSpec = { keys: keys('source', 'width', 'height') };
 
 const GEOMETRY_NESTED: Record<string, Record<string, NestedSpec>> = {
   Globe: {
     baseMap: { keys: keys('type', 'template', 'topLayer') },
+    // Lower-resolution copies of the maps, for devices with a texture budget (#88).
+    textureVariants: {
+      keys: keys('baseMap', 'normalMap', 'displacementMap', 'bumpMap'),
+      children: {
+        baseMap: TEXTURE_VARIANT,
+        normalMap: TEXTURE_VARIANT,
+        displacementMap: TEXTURE_VARIANT,
+        bumpMap: TEXTURE_VARIANT,
+      },
+    },
     atmosphere: {
       keys: keys(
         'mieCoeff', 'mieScaleHeight', 'rayleighCoeff', 'heightKm', 'rayleighScaleHeightKm',
