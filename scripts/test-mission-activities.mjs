@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { showTimelineNavigator } from './lib/timeline-navigator.mjs';
 const base = process.argv[2] ?? 'http://127.0.0.1:5193/';
 const out = process.argv[3] ?? 'work/issue-293';
 await mkdir(out, { recursive: true });
@@ -61,10 +62,12 @@ async function expanded() {
 // The timeline navigator (#344): one bar under the expanded tracks, for every
 // track. Choosing a record, Previous/Next and clicking a mark select it and move
 // the clock to its start; the host's selectActivity selects only. Collapsed,
-// there is no navigator bar: [ / ] inside the dock step the focused track.
+// there is no navigator bar, nor expanded until a track is focused: [ / ]
+// inside the dock step the focused track.
 const navigator = () => page.getByRole('toolbar',{name:'Timeline navigator',exact:true});
 const navNoun = /^(activity|flight|hop|drive|descent|landing)$/;
 async function navigateActivities() {
+  await showTimelineNavigator(page);
   const select = navigator().getByRole('combobox',{name:'Track to navigate',exact:true});
   if (await select.count()) {
     const value = await select.evaluate(node=>[...node.options].find(o=>o.value.startsWith('activity:'))?.value);
@@ -73,6 +76,7 @@ async function navigateActivities() {
 }
 /** Point the navigator at the activity track that holds `id`. */
 async function navigateTo(id) {
+  await showTimelineNavigator(page);
   const select = navigator().getByRole('combobox',{name:'Track to navigate',exact:true});
   const values = await select.count()
     ? await select.evaluate(node=>[...node.options].map(o=>o.value).filter(v=>v.startsWith('activity:'))) : [null];

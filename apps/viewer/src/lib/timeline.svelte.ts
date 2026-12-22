@@ -199,6 +199,15 @@ export function focusTrack(id: string | null) {
   if (timeline.focusedTrack !== id) timeline.focusedTrack = id;
 }
 
+/**
+ * A row label's press: focus that track, or clear the focus when it is
+ * already the focused one. Only the row focus changes; a selected event,
+ * observation or body, the scene and the clock are left alone.
+ */
+export function toggleTrackFocus(id: string) {
+  focusTrack(timeline.focusedTrack === id ? null : id);
+}
+
 export interface TimelineGestureOptions {
   /** Event edges a hover may snap to, as fractions of the zoomed window. */
   snapTargets: readonly { fraction: number; id: string }[];

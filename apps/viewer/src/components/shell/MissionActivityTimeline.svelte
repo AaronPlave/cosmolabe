@@ -13,7 +13,7 @@
   import { activityDuration, clusterPx, activityEvent, activityLayout, activityMarkLabel, laneColor, visibleActivityMarks } from '../../lib/mission-activities';
   import { selectActivity, seekActivity } from '../../lib/activity-control';
   import { previewEvent, isSelectedEvent } from '../../lib/event-finder.svelte';
-  import { timeline, eventKey, setTimelineHover, focusTrack, chooseTimelineRecord } from '../../lib/timeline.svelte';
+  import { timeline, eventKey, setTimelineHover, focusTrack, toggleTrackFocus, chooseTimelineRecord } from '../../lib/timeline.svelte';
   import { vs, setScrubberWindow, etToUtcString, detachTimelineFollow, setPlaying, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import { CircleAlert } from 'lucide-svelte';
   import TrackMenu from './TrackMenu.svelte';
@@ -89,7 +89,7 @@
     onpointerdowncapture={event => { if (event.pointerType === 'touch') clearPreview(); }}
     data-tl-row={`lane:activity:${items[0].vehicle}:${label}`}>
     <div class="activity-label" data-tl-no-axis>
-      <button class="tl-label-main" onclick={() => focusTrack(trackId)} aria-pressed={focused} oncontextmenu={e => menu?.contextMenu(e)}
+      <button class="tl-label-main" onclick={() => toggleTrackFocus(trackId)} aria-pressed={focused} oncontextmenu={e => menu?.contextMenu(e)}
         title={`${vehicleLabel} · ${heading}${selected ? ` · ${selected.name}` : ''} — navigate this track`}>
         <span class="tl-primary">{heading}</span>{#if showEntity && vehicleLabel}<span class="tl-secondary">{vehicleLabel}</span>{/if}
       </button>

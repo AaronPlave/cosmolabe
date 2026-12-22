@@ -1,21 +1,24 @@
 /**
  * Browser-script helpers for the timeline navigator (#344). The navigator bar
- * exists only while the timeline is expanded; collapsed, `[` / `]` with focus
- * in the dock step the focused track. Choosing a record, Previous/Next and
+ * exists only while the timeline is expanded and a track is focused (a row
+ * label pressed, or a mark clicked); `[` / `]` with focus in the dock step the
+ * focused track, or with none focused the nearest record on any shown track. Choosing a record, Previous/Next and
  * clicking a mark select the record and move the clock to it (an exposure's
  * acquisition epoch, an activity's, interval's or event's start).
  */
 export const timelineNavigator = page => page.getByRole('toolbar', { name: 'Timeline navigator', exact: true });
 
-/** Expands the timeline when the navigator bar is not shown. */
+/** Expands the timeline and focuses a track when the navigator bar is not shown. */
 export async function showTimelineNavigator(page) {
   const nav = timelineNavigator(page);
   if (await nav.count()) return nav;
   const expand = page.getByRole('button', { name: 'Expand timeline', exact: true });
-  if (await expand.count()) {
-    await expand.first().click();
-    await nav.waitFor();
+  if (await expand.count()) await expand.first().click();
+  if (!await nav.count()) {
+    // No track is focused: press the first track's row label.
+    await page.locator('.tl-label-main[aria-pressed="false"]').first().click();
   }
+  await nav.waitFor();
   return nav;
 }
 

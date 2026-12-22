@@ -24,7 +24,7 @@
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
     detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval, setPlaying, MIN_WINDOW_SECONDS,
   } from '../../lib/viewer-state.svelte';
-  import { navigatorPosition } from '../../lib/timeline-navigator';
+  import { navigatorPosition, nearestAcrossTracks } from '../../lib/timeline-navigator';
   import {
     timeline, timelineSurface, ghostEt, timelineFraction, clockLines,
     eventKey, eventHoverTargets, focusTrack, registerTimelineNavigator, registerRecordChooser, chooseTimelineRecord, profileRowHeight, selectTimelineInterval,
@@ -316,7 +316,9 @@
     const byId = new Map(trackAdapters.map(a => [a.descriptor.id, a]));
     return visibleTrackIds(arranged).map(id => byId.get(id)!).filter(a => a && (a.records.length > 0 || !!a.stepBeyond));
   });
-  const navTrack = $derived(navTracks.find(a => a.descriptor.id === timeline.focusedTrack) ?? navTracks[0]);
+  // Only a focused track gets the navigator: nothing is reselected for the
+  // user, and with no focus there is no navigator row at all.
+  const navTrack = $derived(navTracks.find(a => a.descriptor.id === timeline.focusedTrack));
   /**
    * Previous / next on the focused track: select the record and move the
    * clock to it (with `seek` false, select only — the host's promise for its
@@ -325,7 +327,17 @@
    */
   function stepRecord(direction: -1 | 1, seek = true): boolean {
     const adapter = navTrack;
-    if (!adapter) return false;
+    if (!adapter) {
+      // Nothing focused (or the focused track was hidden or removed): step to
+      // the nearest record on any shown track, which focuses that track.
+      const hit = nearestAcrossTracks(navTracks, vs.et, direction);
+      if (!hit) return false;
+      supersedeTimelineStep();
+      if (seek) setPlaying(false);
+      hit.track.run(hit.record.id, seek ? 'seek' : 'select');
+      focusTrack(hit.track.descriptor.id);
+      return true;
+    }
     const position = navigatorPosition(adapter.records, adapter.selectedId ?? null, vs.et);
     const record = direction < 0 ? position.previous : position.next;
     if (!record) {
@@ -386,13 +398,24 @@
     root.addEventListener('keydown', onDockKeydown);
     return () => root.removeEventListener('keydown', onDockKeydown);
   });
-  /** `[` / `]` inside the dock: previous / next on the navigator's track. */
+  /**
+   * `[` / `]` inside the dock: previous / next on the focused track (or the
+   * nearest on any shown track). Escape inside the dock clears the track
+   * focus; popovers are portalled out of the dock, so their own Escape never
+   * reaches here.
+   */
   function onDockKeydown(e: KeyboardEvent) {
-    if (e.key !== '[' && e.key !== ']') return;
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
-    if (!navTrack) return;
+    if (e.key === 'Escape') {
+      if (timeline.focusedTrack == null) return;
+      e.preventDefault();
+      focusTrack(null);
+      return;
+    }
+    if (e.key !== '[' && e.key !== ']') return;
+    if (!navTracks.length) return;
     // Handled here, so the global camera dolly on [ / ] does not also run.
     e.preventDefault();
     stepRecord(e.key === '[' ? -1 : 1);
@@ -793,6 +816,30 @@
     return { title, lines, x, y: below ? anchor.y + 24 : anchor.y, below, kind: hoveredEvent?.kind ?? 'observation', state: hoveredEvent?.state };
   });
 
+  // ── The one timeline tooltip (#344 re-review) ──
+  //
+  // Every transient hover on the timeline — an event or observation on a
+  // lane or the ruler, the overview's phases, density and encounters, the
+  // readiness strip — shows in this one tooltip, never two at once. A
+  // surface with its own hover (the overview, the readiness strip) owns the
+  // tooltip while the pointer is on it; elsewhere an event preview does.
+  // Nothing shows while a drag pans or scrubs. The selected-event inspector
+  // is persistent and separate.
+  const tooltip = $derived.by(() => {
+    if (timeline.dragMode) return null;
+    if (hoverTip) {
+      const half = (calloutSize.w || 160) / 2;
+      const at = toWorkspace(hoverTip.x, hoverTip.y);
+      const below = at.y - (calloutSize.h || 48) - 8 < 8;
+      return {
+        title: hoverTip.title, lines: hoverTip.lines, below,
+        x: Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x)),
+        y: below ? at.y + 24 : at.y, kind: null, state: undefined,
+      };
+    }
+    return callout;
+  });
+
   /** Moves an element to the end of the page, out of every clipping ancestor. */
   function portal(node: HTMLElement) {
     layerRoot().appendChild(node);
@@ -839,10 +886,10 @@
 
   const ghost = $derived(ghostEt());
   const hoverFraction = $derived(ghost == null || !(currentRange > 0) ? null : timelineFraction(ghost));
-  // The callout carries the time when an event is previewed; the bare
-  // timestamp would only collide with it.
+  // The tooltip carries the time when it shows; the bare timestamp would
+  // only collide with it.
   const hoverLabel = $derived(
-    ghost == null || callout ? '' : etToUtcString(ghost).replace(' UTC', ''),
+    ghost == null || tooltip ? '' : etToUtcString(ghost).replace(' UTC', ''),
   );
 
   // ── Framing presets ──
@@ -1107,7 +1154,6 @@
   function onOverviewZoom(factor: number, anchorEt: number) { if (zoomScrubberBy(factor, anchorEt)) detachTimelineFollow(); }
   function onOverviewPan(seconds: number) { detachTimelineFollow(); panScrubberBy(seconds); }
   let hoverTip = $state<OverviewTip | null>(null);
-  let hoverTipSize = $state({ w: 0 });
   function onOverviewWindow(start: number, end: number) {
     // Viewport navigation: it detaches Follow, never seeks.
     detachTimelineFollow();
@@ -1233,32 +1279,23 @@
       {#if expanded}<ChevronDown size={14} />{:else}<ChevronUp size={14} />{/if}
     </button>
   {/if}
-  {#if callout}
+  {#if tooltip}
     <div
       use:portal
       class="event-callout"
-      class:below={callout.below}
-      style="left: {callout.x}px; top: {callout.y}px"
+      class:below={tooltip.below}
+      style="left: {tooltip.x}px; top: {tooltip.y}px"
       role="tooltip"
       bind:clientWidth={calloutSize.w}
       bind:clientHeight={calloutSize.h}
     >
       <div class="callout-title">
-        <span class="callout-glyph" data-ev-kind={callout.kind} data-ev-state={callout.state}></span>
-        {callout.title}
+        {#if tooltip.kind}<span class="callout-glyph" data-ev-kind={tooltip.kind} data-ev-state={tooltip.state}></span>{/if}
+        {tooltip.title}
       </div>
-      {#each callout.lines as line}
+      {#each tooltip.lines as line}
         <div class="callout-line">{line}</div>
       {/each}
-    </div>
-  {/if}
-  {#if hoverTip}
-    {@const at = toWorkspace(hoverTip.x, hoverTip.y)}
-    {@const half = (hoverTipSize.w || 160) / 2}
-    <div use:portal class="event-callout" role="tooltip" bind:clientWidth={hoverTipSize.w}
-      style="left: {Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x))}px; top: {at.y}px">
-      <div class="callout-title">{hoverTip.title}</div>
-      {#each hoverTip.lines as line}<div class="callout-line">{line}</div>{/each}
     </div>
   {/if}
   {#if inspector}

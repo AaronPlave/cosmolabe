@@ -29,7 +29,7 @@
   import {
     activeEventsAtTime, eventContainsTime, eventLaneTitle, eventTimelineFractions, formatSeconds,
   } from '../../lib/event-query';
-  import { timeline, eventKey, ghostEt, focusTrack, chooseTimelineRecord, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, eventKey, ghostEt, focusTrack, toggleTrackFocus, chooseTimelineRecord, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import TrackMenu from './TrackMenu.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
   import PlotCursor from './PlotCursor.svelte';
@@ -146,7 +146,7 @@
   <div data-tl-no-axis class="tl-label">
     <button
       class="tl-label-main"
-      onclick={() => focusTrack(trackId)}
+      onclick={() => toggleTrackFocus(trackId)}
       oncontextmenu={e => menu?.contextMenu(e)}
       aria-pressed={focused}
       title="{relation ? `${title} · ${relation}` : title} — navigate this track"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterNavRecords, navigatorCountText, navigatorPosition, sortNavRecords, type NavRecord } from '../timeline-navigator';
+import { filterNavRecords, navigatorCountText, navigatorPosition, nearestAcrossTracks, sortNavRecords, type NavRecord } from '../timeline-navigator';
 
 const records: NavRecord[] = sortNavRecords([
   { id: 'c', label: 'Third hop', et: 300 },
@@ -54,5 +54,20 @@ describe('timeline navigator', () => {
     // A remembered selection outside the loaded span isn't numbered among it.
     const remembered = navigatorPosition([...records, { id: 'z', label: 'Z', et: 9 }], 'z', 0);
     expect(navigatorCountText(remembered, { loaded: 2, known: 12 })).toBe('2 loaded · 12 known');
+  });
+});
+
+describe('stepping with no track focused', () => {
+  const a = { id: 'a', records: [{ id: 'a1', label: 'A1', et: 10 }, { id: 'a2', label: 'A2', et: 40 }] };
+  const b = { id: 'b', records: [{ id: 'b1', label: 'B1', et: 25 }, { id: 'b2', label: 'B2', et: 60, enabled: false }] };
+  it('steps to the nearest record on any shown track, by start time', () => {
+    expect(nearestAcrossTracks([a, b], 20, 1)).toMatchObject({ track: { id: 'b' }, record: { id: 'b1' } });
+    expect(nearestAcrossTracks([a, b], 30, 1)).toMatchObject({ track: { id: 'a' }, record: { id: 'a2' } });
+    expect(nearestAcrossTracks([a, b], 30, -1)).toMatchObject({ track: { id: 'b' }, record: { id: 'b1' } });
+  });
+  it('skips disabled records and stops at either end', () => {
+    expect(nearestAcrossTracks([a, b], 45, 1)).toBeNull();
+    expect(nearestAcrossTracks([a, b], 5, -1)).toBeNull();
+    expect(nearestAcrossTracks([], 5, 1)).toBeNull();
   });
 });

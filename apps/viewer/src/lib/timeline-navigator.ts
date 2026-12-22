@@ -61,6 +61,25 @@ export function navigatorPosition(
   return { index, count: records.length, previous, next };
 }
 
+/**
+ * With no track focused, previous / next look across every shown track: the
+ * nearest record by start time relative to the clock, ties to the earlier
+ * track in display order. Stepping to it focuses its track, as a mark click
+ * would; nothing is focused before the user steps.
+ */
+export function nearestAcrossTracks<T extends { id: string; records: readonly NavRecord[] }>(
+  tracks: readonly T[], et: number, direction: -1 | 1,
+): { track: T; record: NavRecord } | null {
+  let best: { track: T; record: NavRecord } | null = null;
+  for (const track of tracks) {
+    const p = navigatorPosition(track.records, null, et);
+    const r = direction < 0 ? p.previous : p.next;
+    if (!r) continue;
+    if (!best || (direction < 0 ? r.et > best.record.et : r.et < best.record.et)) best = { track, record: r };
+  }
+  return best;
+}
+
 /** How much of a window-limited track is loaded: never a misleading global "n of N". */
 export interface TrackCoverage {
   /** Records loaded now (the window's). */

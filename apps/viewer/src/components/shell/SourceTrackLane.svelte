@@ -19,7 +19,7 @@
   import * as Popover from '$lib/components/ui/popover';
   import { vs } from '../../lib/viewer-state.svelte';
   import { getUniverse } from '../../lib/loader';
-  import { timeline, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, ghostEt, toggleTrackFocus, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import {
     channelBands, toPixels, exactAt, exactText, bandDetail, primaryText, detailLines, coverageCache, FOLLOW_TRACKED,
     type Band, type CoverageContext,
@@ -176,7 +176,7 @@
         aria-label={expanded ? 'Hide position and attitude rows' : 'Show position and attitude rows'}>
         {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
       </button>
-      <button class="tl-label-main" onclick={() => focusTrack(track.id)} aria-pressed={focused}
+      <button class="tl-label-main" onclick={() => toggleTrackFocus(track.id)} aria-pressed={focused}
         oncontextmenu={e => menu?.contextMenu(e)} title="{label}: is there usable position and attitude data, and where it comes from">
         <span class="tl-primary">{label}</span>
       </button>

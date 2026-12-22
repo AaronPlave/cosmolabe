@@ -11,7 +11,7 @@
   import type { ResolvedTrack } from '../../lib/plugin-tracks';
   import { intervalsAt, observationTrackMarks, sameExposure } from '../../lib/plugin-tracks';
   import { vs, previewObservationSelection, selectObservationInterval } from '../../lib/viewer-state.svelte';
-  import { timeline, ghostEt, focusTrack, selectTimelineInterval, TL_HEAD_PX } from '../../lib/timeline.svelte';
+  import { timeline, ghostEt, focusTrack, toggleTrackFocus, selectTimelineInterval, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import { intervalRecordId } from '../../lib/timeline-track-adapters';
   import type { TimeInterval } from '@cosmolabe/three';
   import { observationUtc } from '../../lib/observation-control.svelte';
@@ -110,7 +110,7 @@
   style="height: {H}px"
 >
   <div data-tl-no-axis class="tl-label">
-    <button class="tl-label-main" onclick={() => focusTrack(trackId)} aria-pressed={focused}
+    <button class="tl-label-main" onclick={() => toggleTrackFocus(trackId)} aria-pressed={focused}
       oncontextmenu={e => menu?.contextMenu(e)}
       title="{resolved.track.label} — navigate this track">
       <span class="tl-primary">{resolved.track.label}</span>
