@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createSpiceBindings } from 'cspice-wasm';
-import { bufferReader, ckCoverage, ckIntervals, writeCk } from './lib/daf.mjs';
+import { bufferReader, ckCoverage, ckIntervals, rangeReader, writeCk } from './lib/daf.mjs';
 import { ARRAYS, attitudeOrder, BUS, CLOCK, comparePointing, parseAttitudeName, reduceFile, sameWindows, selectAttitude, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
 
 // Names from https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/ as of 2026-12-04.
@@ -189,5 +190,45 @@ describe('Europa Clipper pointing reduction', () => {
     expect(bytes.readInt32LE(at)).toBe(3);
     bytes.writeInt32LE(5, at);
     await expect(reduceFile(bytes, BUS, [], LIMITS, 'x')).rejects.toThrow('CK type 5');
+  });
+});
+
+describe('reading a kernel header over HTTP', () => {
+  const file = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+  /** Serve `file`, and let `answer(request number, response)` take a request over by returning true. */
+  const served = async (answer, run) => {
+    let requests = 0;
+    const server = createServer((req, res) => {
+      if (answer(++requests, res)) return;
+      const [, a, b] = /bytes=(\d+)-(\d+)/.exec(req.headers.range);
+      res.writeHead(206).end(file.subarray(Number(a), Number(b) + 1));
+    });
+    await new Promise(done => server.listen(0, '127.0.0.1', done));
+    try { await run(rangeReader(`http://127.0.0.1:${server.address().port}/k.bc`, { attempts: 3, delayMs: 1 }), () => requests); } finally { server.closeAllConnections(); server.close(); }
+  };
+
+  it('asks again when the connection drops, before or during the answer', () => served((n, res) => {
+    if (n === 1) { res.destroy(); return true; }
+    if (n === 2) { res.writeHead(206, { 'Content-Length': 8 }); res.write(file.subarray(0, 3), () => res.destroy()); return true; }
+    return false;
+  }, async (read, requests) => {
+    expect([...await read(16, 8)]).toEqual([...file.subarray(16, 24)]);
+    expect(requests()).toBe(3);
+  }));
+
+  it('gives up on a server that keeps dropping it', () => served((_, res) => { res.destroy(); return true; }, async (read, requests) => {
+    await expect(read(0, 8)).rejects.toThrow('no answer in 3 attempts');
+    expect(requests()).toBe(3);
+  }));
+
+  it('does not ask again after a wrong status or a short answer', async () => {
+    await served((_, res) => { res.writeHead(200).end(file); return true; }, async (read, requests) => {
+      await expect(read(0, 8)).rejects.toThrow('HTTP 200 for a range request');
+      expect(requests()).toBe(1);
+    });
+    await served(() => false, async (read, requests) => {
+      await expect(read(252, 8)).rejects.toThrow('4 of 8 bytes');
+      expect(requests()).toBe(1);
+    });
   });
 });

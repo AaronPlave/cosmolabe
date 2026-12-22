@@ -101,15 +101,34 @@ export async function dafComments(read, kind) {
   return lines.join('').split('\x04')[0].replace(/\0/g, '\n').trimEnd();
 }
 
-/** A reader over HTTP range requests, for a server that honors them. */
-export function rangeReader(url) {
-  return async (offset, length) => {
+/**
+ * A reader over HTTP range requests, for a server that honors them. A dropped
+ * connection is tried again: a selection takes hundreds of requests, and NAIF
+ * closes some of them. A wrong status or length is an answer, and fails at once.
+ */
+export function rangeReader(url, { attempts = 5, delayMs = 500 } = {}) {
+  const request = async (offset, length) => {
     const res = await fetch(url, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
     if (res.status !== 206) {
       await res.body?.cancel();
-      throw new Error(`${url}: HTTP ${res.status} for a range request`);
+      return { problem: `HTTP ${res.status} for a range request` };
     }
-    return Buffer.from(await res.arrayBuffer());
+    const bytes = Buffer.from(await res.arrayBuffer());
+    return bytes.length === length ? { bytes } : { problem: `${bytes.length} of ${length} bytes for a range request` };
+  };
+  return async (offset, length) => {
+    for (let attempt = 1; ; attempt++) {
+      let answer;
+      try {
+        answer = await request(offset, length);
+      } catch (error) {
+        if (attempt >= attempts) throw new Error(`${url}: no answer in ${attempts} attempts`, { cause: error });
+        await new Promise(done => setTimeout(done, delayMs * 2 ** (attempt - 1)));
+        continue;
+      }
+      if (answer.problem) throw new Error(`${url}: ${answer.problem}`);
+      return answer.bytes;
+    }
   };
 }
 
