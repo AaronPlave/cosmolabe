@@ -618,7 +618,7 @@
       "name": "europa-clipper",
       "catalogPrefix": "streamed-kernels/europa-clipper/",
       "localDir": "apps/viewer/.naif-publication/europa-clipper",
-      "build": null,
+      "build": "2026-12-22",
       "catalogs": [
         "europa-clipper.json"
       ],
