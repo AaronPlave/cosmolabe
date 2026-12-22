@@ -72,25 +72,26 @@ describe('overview window gestures', () => {
 });
 
 describe('overview encounter labels (#344 browser pass)', () => {
-  it('places labels at their own width, clear of each other and of the extent dates', () => {
+  it('places labels at their own width, clear of each other and inside the strip', () => {
     const encounters = [
       { id: 'a', label: 'Jupiter flyby', et: 1, weight: 2 },
       { id: 'b', label: 'Enceladus E21 close flyby', et: 50, weight: 2 },
       { id: 'c', label: 'Titan T100', et: 52, weight: 1 },
       { id: 'd', label: 'Grand Finale', et: 99, weight: 2 },
     ];
-    const model = missionOverviewModel({ start: 0, end: 100, phases: [], encounters, activityEts: [], observationEts: [], providers: null, missionStart: null, missionEnd: null }, 600);
+    const model = missionOverviewModel({ start: 0, end: 100, phases: [], encounters, activityEts: [], observationEts: [], providers: null, recordExtent: null }, 600);
     const shown = model.encounters.filter(e => e.labelled);
     for (const e of shown) {
       const px = e.x * 600;
-      expect(px - e.labelWidth / 2).toBeGreaterThanOrEqual(66);
-      expect(px + e.labelWidth / 2).toBeLessThanOrEqual(600 - 66);
+      expect(px - e.labelWidth / 2).toBeGreaterThanOrEqual(2);
+      expect(px + e.labelWidth / 2).toBeLessThanOrEqual(600 - 2);
     }
     for (let i = 1; i < shown.length; i++) {
       const prev = shown[i - 1]!, cur = shown[i]!;
       expect(cur.x * 600 - cur.labelWidth / 2).toBeGreaterThanOrEqual(prev.x * 600 + prev.labelWidth / 2);
     }
     expect(shown.map(e => e.id)).toContain('b');
+    // A label that would leave the strip is not drawn (the tick still is).
     expect(shown.map(e => e.id)).not.toContain('a');
   });
 });

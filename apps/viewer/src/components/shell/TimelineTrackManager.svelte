@@ -28,7 +28,7 @@
    * (`timeline-track-actions`); none changes the 3D scene, and opening a tool
    * never adds a track.
    */
-  import { ArrowLeft, ChevronRight, Eye, EyeOff, GripVertical, Plus, Search, SlidersHorizontal, Undo2 } from 'lucide-svelte';
+  import { ArrowLeft, ChevronDown, ChevronRight, Eye, EyeOff, GripVertical, Plus, Search, SlidersHorizontal, Undo2 } from 'lucide-svelte';
   import { tick } from 'svelte';
   import type { ContinuousProfileConfiguration } from '@cosmolabe/core';
   import * as Popover from '$lib/components/ui/popover';
@@ -252,8 +252,8 @@
 </script>
 
 <Popover.Root bind:open>
-  <Popover.Trigger class="{buttonVariants({ variant: 'ghost', size: compact ? 'icon' : 'xs' })} track-manager-btn {compact ? 'compact' : ''}" aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
-    <SlidersHorizontal size={13} />{#if !compact}<span>Tracks</span>{/if}
+  <Popover.Trigger class="{buttonVariants({ variant: 'outline', size: compact ? 'icon' : 'xs' })} track-manager-btn {compact ? 'compact' : ''}" aria-label="Timeline tracks: add and manage" title="Tracks: add, show, hide, order, size and group">
+    <SlidersHorizontal size={13} />{#if !compact}<span>Tracks</span><ChevronDown size={12} />{/if}
   </Popover.Trigger>
   <Popover.Portal>
     <Popover.Content side="top" sideOffset={8} collisionPadding={8} onInteractOutside={keepOpenDuringDrag} onFocusOutside={keepOpenDuringDrag}
@@ -395,7 +395,9 @@
 <style>
   /* The shared ghost button; only the timeline's colour and the phone's
      touch size are local. */
-  :global(.track-manager-btn) { color: var(--color-text-secondary); font-size: var(--text-label); }
+  /* The shared outline button: a real control, not floating text. */
+  :global(.track-manager-btn) { height: 24px; color: var(--color-text-secondary); font-size: var(--text-label); border-color: var(--color-chrome-divider); background: rgb(255 255 255 / 3%); }
+  :global(.track-manager-btn:hover), :global(.track-manager-btn[data-state='open']) { color: var(--color-text-primary); background: var(--color-control-hover); }
   :global(.track-manager-btn.compact) { min-width: 34px; min-height: 34px; }
   .manager { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; font-size: var(--text-body, 13px); }
   .m-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }

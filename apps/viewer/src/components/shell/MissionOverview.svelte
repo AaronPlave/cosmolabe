@@ -1,17 +1,32 @@
+<script lang="ts" module>
+  /** A hover readout for the dock to draw in the timeline's shared callout. */
+  export interface OverviewTip {
+    title: string;
+    lines: string[];
+    /** Client coordinates of the anchor: the pointer's x, just above the strip. */
+    x: number;
+    y: number;
+  }
+</script>
+
 <script lang="ts">
   /**
-   * The mission overview (#344 owner review): the whole mission at a glance
-   * above the detail axis — phase bands, meaningful encounters, activity,
-   * event and observation density, what window-limited tracks have not yet
-   * queried, the visible window as a brush, and the playhead.
+   * The mission overview (#344): a stable frame of reference above the
+   * detail axis. Its domain is the catalog's navigable range, which never
+   * contracts as the detail window zooms or pans, so the brush is always the
+   * visible window's true proportion of it.
    *
-   * The brush navigates the *viewport*, never the clock: drag the brush to
-   * pan, its edges to zoom, drag across empty overview to frame that span,
-   * click to centre the window there, double-click a phase to fit it, and
-   * wheel or pinch to zoom the window about the pointer. Only the playhead
-   * seeks: drag it. The mapping is frozen for the length of any gesture, so
-   * the content never slides under the pointer. Hover reads the model in
-   * memory (no seeks, no geometry, no downloads).
+   * Bands appear only for data the scene has: phases, encounters,
+   * activity/event starts, loaded observations, and what window-limited
+   * providers have not queried. The record extent (activities, else loaded
+   * observations and events) is marked for what it is, never as the
+   * mission's lifetime.
+   *
+   * Gestures, each with its own target: drag the brush to pan, its handles to
+   * resize, click elsewhere to centre the window there (twice on a phase to
+   * fit it), wheel or pinch to zoom the same window the ruler zooms, and drag
+   * the playhead's grip (the cap above the strip) to seek. Only the grip
+   * moves the clock. A cancelled gesture puts back what it changed.
    */
   import { missionOverviewModel, overviewWindow, type OverviewInput } from '../../lib/mission-overview';
   import { etToUtcString } from '../../lib/viewer-state.svelte';
@@ -28,61 +43,92 @@
     minSpan: number;
     /** Show a new window (viewport navigation only). */
     onWindow: (start: number, end: number) => void;
-    /** Move the clock (the playhead drag only). */
+    /** Zoom the window by `factor` about `anchorEt`: the ruler's own zoom. */
+    onZoom: (factor: number, anchorEt: number) => void;
+    /** Slide the window by `seconds`: the ruler's own pan. */
+    onPan: (seconds: number) => void;
+    /** Seek (the grip only), through the shared scrub path. */
     onSeek?: (et: number) => void;
+    /** A seek drag was cancelled. */
+    onSeekCancel?: () => void;
+    /** The hover readout, drawn by the dock in the shared callout. */
+    onTip?: (tip: OverviewTip | null) => void;
   }
 
-  let { input: liveInput, windowStart, windowEnd, et, minSpan, onWindow, onSeek }: Props = $props();
-
-  // A gesture holds the mapping it started with: the live input widens to
-  // the window, and a moving scale under a dragging pointer is unusable.
-  let frozen = $state<OverviewInput | null>(null);
-  let thaw: ReturnType<typeof setTimeout> | undefined;
-  const input = $derived(frozen ?? liveInput);
-  function freeze() { clearTimeout(thaw); if (!frozen) frozen = liveInput; }
-  function release(afterMs = 0) {
-    clearTimeout(thaw);
-    if (afterMs > 0) thaw = setTimeout(() => { frozen = null; }, afterMs);
-    else frozen = null;
-  }
-  $effect(() => () => clearTimeout(thaw));
+  let { input, windowStart, windowEnd, et, minSpan, onWindow, onZoom, onPan, onSeek, onSeekCancel, onTip }: Props = $props();
 
   let width = $state(0);
   let plot = $state<HTMLDivElement>();
   const model = $derived(missionOverviewModel(input, width || 600));
   const span = $derived(input.end - input.start);
   const frac = (t: number) => (span > 0 ? (t - input.start) / span : 0);
-  const brushLeft = $derived(Math.max(0, Math.min(1, frac(windowStart))));
-  const brushRight = $derived(Math.max(0, Math.min(1, frac(windowEnd))));
-  const playhead = $derived(frac(et));
+  const clamp01 = (f: number) => Math.max(0, Math.min(1, f));
   const base = $derived({ start: input.start, end: input.end });
 
+  // ── Layout: only the bands there is data for ──
+  const hasPhases = $derived(model.phases.length > 0);
+  const hasActivity = $derived(model.activityCounts.some(c => c > 0));
+  const hasObs = $derived(model.observationCounts.some(c => c > 0) || model.notQueried.length > 0);
+  const labelled = $derived(model.encounters.filter(t => t.labelled));
+  const PHASE_H = 12, LABEL_H = 11, AXIS_H = 12, GAP = 2;
+  const densityH = $derived(hasActivity && hasObs ? 10 : hasActivity || hasObs ? 18 : model.encounters.length ? 8 : 0);
+  const layout = $derived.by(() => {
+    let y = 0;
+    const phase = hasPhases ? { top: y, h: PHASE_H } : null;
+    if (phase) y += PHASE_H + GAP;
+    const marksTop = y;
+    const act = hasActivity ? { top: y, h: densityH } : null;
+    if (act) y += densityH;
+    const obs = hasObs ? { top: y, h: densityH } : null;
+    if (obs) y += densityH;
+    if (!act && !obs && densityH) y += densityH;
+    const marks = { top: marksTop, h: Math.max(6, y - marksTop) };
+    const labels = labelled.length ? { top: y + 1, h: LABEL_H } : null;
+    if (labels) y += LABEL_H + 1;
+    const axis = { top: y + 1, h: AXIS_H };
+    y += AXIS_H + 1;
+    return { phase, act, obs, marks, labels, axis, height: y };
+  });
+
+  // ── The brush: its true proportion, with a target at least 16 px wide ──
+  const brushL = $derived(clamp01(frac(windowStart)));
+  const brushR = $derived(clamp01(frac(windowEnd)));
+  const whole = $derived(brushL <= 0.0005 && brushR >= 0.9995);
+  const HIT_MIN = 16;
+  const hit = $derived.by(() => {
+    const w = width || 1, l = brushL * w, bw = Math.max(0, (brushR - brushL) * w);
+    const hw = Math.min(w, Math.max(HIT_MIN, bw));
+    const hl = Math.max(0, Math.min(w - hw, l + bw / 2 - hw / 2));
+    return { left: hl, width: hw };
+  });
+  const playhead = $derived(frac(et));
+
+  // ── Gestures ──
   const SLOP = 3;
-  let drag: { id: number; mode: 'pan' | 'start' | 'end' | 'pending' | 'range' | 'seek'; x: number; fromEt: number; window: { start: number; end: number } } | null = null;
-  let seeking = $state(false);
+  type Mode = 'pan' | 'start' | 'end' | 'pending' | 'range' | 'seek';
+  let drag = $state<{ id: number; mode: Mode; x: number; fromEt: number; window: { start: number; end: number }; moved: boolean } | null>(null);
   const etAt = (clientX: number) => {
     const r = plot!.getBoundingClientRect();
-    return input.start + Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width))) * span;
+    return input.start + clamp01((clientX - r.left) / Math.max(1, r.width)) * span;
   };
   function down(e: PointerEvent) {
     if (e.button !== 0 || !plot || !(span > 0)) return;
     const target = e.target as Element;
-    const mode = target.closest('.mo-playhead-hit') && onSeek ? 'seek'
+    const mode: Mode = target.closest('.mo-grip') && onSeek ? 'seek'
       : target.closest('[data-edge="start"]') ? 'start' : target.closest('[data-edge="end"]') ? 'end'
-      : target.closest('.mo-brush') ? 'pan' : 'pending';
-    freeze();
-    drag = { id: e.pointerId, mode, x: e.clientX, fromEt: etAt(e.clientX), window: { start: windowStart, end: windowEnd } };
-    seeking = mode === 'seek';
-    if (seeking) tip = null;
+      : target.closest('.mo-brush-hit') ? 'pan' : 'pending';
+    drag = { id: e.pointerId, mode, x: e.clientX, fromEt: etAt(e.clientX), window: { start: windowStart, end: windowEnd }, moved: false };
+    tip(null);
     plot.setPointerCapture(e.pointerId);
     e.preventDefault();
   }
   function move(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) { hover(e); return; }
     const at = etAt(e.clientX);
-    if (drag.mode === 'seek') { onSeek?.(at); return; }
+    if (Math.abs(e.clientX - drag.x) >= SLOP) drag.moved = true;
+    if (drag.mode === 'seek') { if (drag.moved) onSeek?.(at); return; }
     if (drag.mode === 'pending') {
-      if (Math.abs(e.clientX - drag.x) < SLOP) return;
+      if (!drag.moved) return;
       drag.mode = 'range';
     }
     const next = drag.mode === 'pan' ? overviewWindow(base, drag.window, { kind: 'pan', delta: at - drag.fromEt }, minSpan)
@@ -90,42 +136,38 @@
       : overviewWindow(base, drag.window, { kind: 'edge', edge: drag.mode, to: at }, minSpan);
     onWindow(next.start, next.end);
   }
+  let lastClick: { t: number; phase: string } | null = null;
   function up(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) return;
-    if (drag.mode === 'pending') {
-      const next = overviewWindow(base, drag.window, { kind: 'center', at: drag.fromEt }, minSpan);
-      onWindow(next.start, next.end);
+    const d = drag;
+    finish(e);
+    if (d.mode === 'seek' && !d.moved) onSeek?.(etAt(e.clientX));
+    const click = d.mode === 'pending' || (d.mode === 'pan' && !d.moved);
+    if (!click) return;
+    // A click: centre the window there (outside it); a second click on the
+    // same phase fits the phase.
+    const ph = phaseAt(e);
+    if (ph && lastClick && lastClick.phase === ph.id && e.timeStamp - lastClick.t < 400) {
+      lastClick = null;
+      fitPhase(ph);
+      return;
     }
-    drag = null;
-    seeking = false;
-    release();
-    if (plot?.hasPointerCapture(e.pointerId)) plot.releasePointerCapture(e.pointerId);
-  }
-
-  // Wheel or pinch over the overview zooms the visible window about the
-  // pointer; a sideways swipe pans it. It never seeks.
-  const readWheel = wheelGesture();
-  function wheel(e: WheelEvent) {
-    if (!plot || !(span > 0)) return;
-    const action = readWheel(e, { now: e.timeStamp, overRuler: true, pagePx: plot.clientWidth });
-    if (!action || action.kind === 'scroll') return;
-    e.preventDefault();
-    freeze();
-    release(250);
-    const w = { start: windowStart, end: windowEnd }, s = windowEnd - windowStart;
-    let next: { start: number; end: number };
-    if (action.kind === 'pan') {
-      next = overviewWindow(base, w, { kind: 'pan', delta: (action.px / Math.max(1, plot.clientWidth)) * span }, minSpan);
-    } else {
-      // About the pointer inside the window; outside it, about the nearer
-      // edge, so the window grows or shrinks in place and never jumps.
-      const at = Math.max(windowStart, Math.min(windowEnd, etAt(e.clientX)));
-      const f = s > 0 ? (at - windowStart) / s : 0.5;
-      const ns = s * action.factor, from = at - f * ns;
-      next = overviewWindow(base, w, { kind: 'range', from, to: from + ns }, minSpan);
-    }
-    tip = null;
+    lastClick = ph ? { t: e.timeStamp, phase: ph.id } : null;
+    if (d.mode === 'pan') return;
+    const next = overviewWindow(base, d.window, { kind: 'center', at: d.fromEt }, minSpan);
     onWindow(next.start, next.end);
+  }
+  /** A cancelled gesture changes nothing: the window goes back, a seek is withdrawn. */
+  function cancel(e: PointerEvent) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const d = drag;
+    finish(e);
+    if (d.mode === 'seek') { if (d.moved) onSeekCancel?.(); return; }
+    if (d.mode !== 'pending' && d.moved) onWindow(d.window.start, d.window.end);
+  }
+  function finish(e: PointerEvent) {
+    drag = null;
+    if (plot?.hasPointerCapture(e.pointerId)) plot.releasePointerCapture(e.pointerId);
   }
   function fitPhase(p: { left: number; right: number }) {
     const s = input.start + p.left * span, end = input.start + p.right * span;
@@ -135,147 +177,209 @@
   }
   function onKey(e: KeyboardEvent) {
     const w = { start: windowStart, end: windowEnd }, s = windowEnd - windowStart;
-    let next: { start: number; end: number } | null = null;
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') next = overviewWindow(base, w, { kind: 'pan', delta: (e.key === 'ArrowLeft' ? -0.1 : 0.1) * s }, minSpan);
-    else if (e.key === '+' || e.key === '=' || e.key === '-') {
-      const k = e.key === '-' ? 1.25 : 0.8, mid = (windowStart + windowEnd) / 2;
-      next = overviewWindow(base, w, { kind: 'range', from: mid - (s * k) / 2, to: mid + (s * k) / 2 }, minSpan);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = overviewWindow(base, w, { kind: 'pan', delta: (e.key === 'ArrowLeft' ? -0.1 : 0.1) * s }, minSpan);
+      onWindow(next.start, next.end);
+    } else if (e.key === '+' || e.key === '=' || e.key === '-') {
+      e.preventDefault();
+      onZoom(e.key === '-' ? 1.25 : 0.8, (windowStart + windowEnd) / 2);
     }
-    if (!next) return;
-    e.preventDefault();
-    onWindow(next.start, next.end);
   }
 
-  // Hover: what is at the pointer, from the model alone, in one grammar.
-  // An exact encounter gives its name and exact time; anywhere else, the
-  // bin under the pointer gives its interval and what it counts. A bin is
-  // never presented as one event or one epoch.
-  let tip = $state<{ x: number; lines: string[] } | null>(null);
-  const day = (t: number) => etToUtcString(t).slice(0, 10);
+  // Wheel or pinch zooms the same window as the ruler, by the same rule:
+  // about the pointer, clamped to the window (so outside it, about its
+  // nearer edge). A sideways swipe pans. Neither seeks.
+  const readWheel = wheelGesture();
+  function wheel(e: WheelEvent) {
+    if (!plot || !(span > 0)) return;
+    const action = readWheel(e, { now: e.timeStamp, overRuler: true, pagePx: plot.clientWidth });
+    if (!action || action.kind === 'scroll') return;
+    e.preventDefault();
+    tip(null);
+    if (action.kind === 'pan') onPan((action.px / Math.max(1, plot.clientWidth)) * span);
+    else onZoom(action.factor, etAt(e.clientX));
+  }
+
+  // ── Hover: band-aware, in the timeline's shared callout ──
+  function tip(t: OverviewTip | null) { onTip?.(t); }
+  const fullDay = (t: number) => etToUtcString(t).slice(0, 10);
+  const minute = (t: number) => etToUtcString(t).slice(0, 16);
+  /** Dates at the granularity a span needs: a day, else to the minute. */
+  const stamp = (t: number, scale: number) => (scale >= 2 * 86400 ? fullDay(t) : minute(t));
+  const range = (a: number, b: number, scale: number) => {
+    const x = stamp(a, scale), y = stamp(b, scale);
+    return x === y ? x : `${x} – ${y}`;
+  };
   const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  function phaseAt(e: PointerEvent) {
+    if (!plot || !layout.phase) return null;
+    const r = plot.getBoundingClientRect();
+    const y = e.clientY - r.top, f = (e.clientX - r.left) / Math.max(1, r.width);
+    if (y < layout.phase.top || y > layout.phase.top + layout.phase.h) return null;
+    return model.phases.find(p => f >= p.left && f <= p.right) ?? null;
+  }
   function hover(e: PointerEvent) {
     // The overview has its own readout: no detail ghost or second tip.
     setTimelineHover(null);
     if (!plot || !(span > 0)) return;
     const r = plot.getBoundingClientRect();
-    const f = (e.clientX - r.left) / Math.max(1, r.width);
-    if (f < 0 || f > 1) { tip = null; return; }
-    const near = model.encounters.find(t => Math.abs(t.x - f) * r.width <= 4);
-    if (near) {
-      tip = { x: near.x, lines: [near.label, etToUtcString(input.start + near.x * span)] };
-      return;
+    const f = (e.clientX - r.left) / Math.max(1, r.width), y = e.clientY - r.top;
+    if (f < 0 || f > 1) { tip(null); return; }
+    const anchor = { x: e.clientX, y: r.top - 14 };
+    const L = layout;
+    // Phase band: the phase and its exact interval.
+    if (L.phase && y >= L.phase.top && y <= L.phase.top + L.phase.h) {
+      const p = model.phases.find(q => f >= q.left && f <= q.right);
+      if (p) {
+        const a = input.start + p.left * span, b = input.start + p.right * span;
+        tip({ title: p.label, lines: [`Phase · ${range(a, b, b - a)}`, 'Click twice to fit'], ...anchor });
+        return;
+      }
     }
-    const bin = Math.min(model.binCount - 1, Math.floor(f * model.binCount));
+    // Axis row: the time at the pointer.
+    if (y >= L.axis.top) { tip({ title: etToUtcString(input.start + f * span), lines: [], ...anchor }); return; }
+    // Marks and labels: the nearest encounter within reach.
+    const reach = 5 / Math.max(1, r.width);
+    let near: (typeof model.encounters)[number] | null = null;
+    for (const t of model.encounters) if (Math.abs(t.x - f) <= reach && (!near || Math.abs(t.x - f) < Math.abs(near.x - f))) near = t;
+    if (near) { tip({ title: near.label, lines: [etToUtcString(input.start + near.x * span)], ...anchor }); return; }
+    // Density: the bin's interval and what it counts.
+    const bin = Math.min(model.binCount - 1, Math.max(0, Math.floor(f * model.binCount)));
     const from = input.start + (bin / model.binCount) * span, to = input.start + ((bin + 1) / model.binCount) * span;
-    const lines = [day(from) === day(to) ? day(from) : `${day(from)} – ${day(to)}`];
-    const phase = model.phases.find(p => f >= p.left && f <= p.right);
-    if (phase) lines.push(phase.label);
+    const lines: string[] = [];
     const a = model.activityCounts[bin] ?? 0, o = model.observationCounts[bin] ?? 0;
-    if (a) lines.push(counted(a, 'activity or event', 'activities and events'));
-    if (o) lines.push(`${counted(o, 'observation', 'observations')} loaded`);
+    if (hasActivity) lines.push(a ? counted(a, 'activity or event start', 'activity and event starts') : 'No activity or event starts');
     const unqueried = model.notQueried.find(q => f >= q.left && f <= q.right);
-    if (unqueried) lines.push(unqueried.all ? 'Not queried yet: records here are unknown' : `Not queried yet by ${unqueried.missing.join(', ')}`);
-    else if (!a && !o) lines.push('No records');
-    if (outsideMission(f)) lines.push('Outside the mission');
-    tip = { x: f, lines };
+    if (unqueried) lines.push(unqueried.all ? 'Observations not queried here: unknown' : `Not queried by ${unqueried.missing.join(', ')}`);
+    else if (hasObs) lines.push(o ? counted(o, 'observation loaded', 'observations loaded') : 'No observations loaded here');
+    const ext = input.recordExtent;
+    if (ext && (from > ext.end || to < ext.start)) lines.push(`Outside the ${ext.kind} on record`);
+    tip({ title: range(from, to, (to - from) * 2), lines, ...anchor });
   }
-  const missionLeft = $derived(input.missionStart != null ? Math.max(0, frac(input.missionStart)) : 0);
-  const missionRight = $derived(input.missionEnd != null ? Math.min(1, frac(input.missionEnd)) : 1);
-  const outsideMission = (f: number) => f < missionLeft || f > missionRight;
+
+  const extL = $derived(input.recordExtent ? clamp01(frac(input.recordExtent.start)) : 0);
+  const extR = $derived(input.recordExtent ? clamp01(frac(input.recordExtent.end)) : 1);
 </script>
 
 <div class="mission-overview" data-tl-no-axis role="group" aria-label="Mission overview">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div bind:this={plot} class="mo-plot" bind:clientWidth={width}
-    class:seeking
-    onpointerdown={down} onpointermove={e => { e.stopPropagation(); move(e); }} onpointerup={up} onpointercancel={up}
+  <div bind:this={plot} class="mo-plot" bind:clientWidth={width} style="height: {layout.height}px"
+    class:dragging={drag != null} class:seeking={drag?.mode === 'seek'}
+    onpointerdown={down} onpointermove={e => { e.stopPropagation(); move(e); }} onpointerup={up}
+    onpointercancel={cancel} onlostpointercapture={cancel}
     onwheel={wheel}
-    onpointerleave={() => { tip = null; }}>
-    <div class="mo-phases">
-      {#each model.phases as p (p.id)}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="mo-phase" style="left:{p.left * 100}%; width:{(p.right - p.left) * 100}%;{p.color ? ` --phase:${p.color}` : ''}"
-          ondblclick={() => fitPhase(p)} title={`${p.label} · double-click to fit`}>{#if p.labelled}<span>{p.label}</span>{/if}</div>
-      {/each}
-    </div>
-    <div class="mo-density" aria-hidden="true">
-      {#each model.notQueried as q}
-        <div class="mo-unqueried" class:partly={!q.all} style="left:{q.left * 100}%; width:{(q.right - q.left) * 100}%"></div>
-      {/each}
-      {#each model.activityDensity as d, i}
-        {#if d > 0}<div class="mo-bar act" style="left:{(i / model.binCount) * 100}%; width:{100 / model.binCount}%; height:{d * 50}%"></div>{/if}
-      {/each}
-      {#each model.observationDensity as d, i}
-        {#if d > 0}<div class="mo-bar obs" style="left:{(i / model.binCount) * 100}%; width:{100 / model.binCount}%; height:{d * 50}%"></div>{/if}
-      {/each}
-      {#each model.encounters as t (t.id)}
-        <div class="mo-tick" class:labelled={t.labelled} style="left:{t.x * 100}%"></div>
-      {/each}
-    </div>
-    <div class="mo-labels" aria-hidden="true">
-      {#each model.encounters.filter(t => t.labelled) as t (t.id)}
-        <span class="mo-label" style="left:{t.x * 100}%; max-width:{t.labelWidth}px">{t.label}</span>
-      {/each}
-    </div>
-    <!-- Outside the mission (the window can go there), and outside the
-         visible window: subdued, so the brush reads at a glance. -->
-    {#if missionLeft > 0}<div class="mo-outside" style="left:0; width:{missionLeft * 100}%"></div>{/if}
-    {#if missionRight < 1}<div class="mo-outside" style="left:{missionRight * 100}%; right:0"></div>{/if}
-    <div class="mo-shade" style="left:0; width:{brushLeft * 100}%"></div>
-    <div class="mo-shade" style="left:{brushRight * 100}%; right:0"></div>
-    <div class="mo-extent" aria-hidden="true"><span>{day(input.start)}</span><span>{day(input.end)}</span></div>
-    {#if playhead >= 0 && playhead <= 1}
-      <div class="mo-playhead" style="left:{playhead * 100}%"></div>
-      {#if onSeek}<div class="mo-playhead-hit" style="left:{playhead * 100}%" title="Drag to move the time"><span class="mo-knob"></span></div>{/if}
-    {/if}
-    <!-- The visible window: drag to pan, edges to zoom. -->
-    <div class="mo-brush" role="slider" tabindex="0" aria-label="Visible window: arrows pan, plus and minus zoom"
-      aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(brushLeft * 100)}
-      aria-valuetext={`${etToUtcString(windowStart)} to ${etToUtcString(windowEnd)}`}
-      style="left:{brushLeft * 100}%; width:max(10px, {(brushRight - brushLeft) * 100}%)" onkeydown={onKey}>
-      <span class="mo-edge" data-edge="start"></span>
-      <span class="mo-edge" data-edge="end"></span>
-    </div>
-    {#if tip}
-      <div class="mo-tip" style="left:{tip.x * 100}%" role="status">
-        {#each tip.lines as line}<div>{line}</div>{/each}
+    onpointerleave={() => { if (!drag) tip(null); }}>
+    {#if layout.phase}
+      <div class="mo-phases" style="top:{layout.phase.top}px; height:{layout.phase.h}px">
+        {#each model.phases as p, i (p.id)}
+          <div class="mo-phase" class:first={i === 0} style="left:{p.left * 100}%; width:{(p.right - p.left) * 100}%;{p.color ? ` --phase:${p.color}` : ''}">{#if p.labelled}<span>{p.label}</span>{/if}</div>
+        {/each}
       </div>
     {/if}
+    <!-- Outside the records on file: a fine texture, explained on hover. -->
+    {#if input.recordExtent}
+      {#if extL > 0}<div class="mo-outside" style="left:0; width:{extL * 100}%; top:{layout.marks.top}px; height:{layout.marks.h}px"></div>{/if}
+      {#if extR < 1}<div class="mo-outside" style="left:{extR * 100}%; right:0; top:{layout.marks.top}px; height:{layout.marks.h}px"></div>{/if}
+    {/if}
+    {#if layout.act}
+      <div class="mo-density" style="top:{layout.act.top}px; height:{layout.act.h}px" aria-hidden="true">
+        {#each model.activityDensity as d, i}
+          {#if d > 0}<div class="mo-bar act" style="left:{(i / model.binCount) * 100}%; width:{100 / model.binCount}%; height:{Math.max(12, d * 100)}%"></div>{/if}
+        {/each}
+      </div>
+    {/if}
+    {#if layout.obs}
+      <div class="mo-density" style="top:{layout.obs.top}px; height:{layout.obs.h}px" aria-hidden="true">
+        {#each model.notQueried as q}
+          <div class="mo-unqueried" class:partly={!q.all} style="left:{q.left * 100}%; width:{(q.right - q.left) * 100}%"></div>
+        {/each}
+        {#each model.observationDensity as d, i}
+          {#if d > 0}<div class="mo-bar obs" style="left:{(i / model.binCount) * 100}%; width:{100 / model.binCount}%; height:{Math.max(12, d * 100)}%"></div>{/if}
+        {/each}
+      </div>
+    {/if}
+    {#if model.encounters.length}
+      <div class="mo-ticks" style="top:{layout.marks.top}px; height:{layout.marks.h}px" aria-hidden="true">
+        {#each model.encounters as t (t.id)}<div class="mo-tick" class:labelled={t.labelled} style="left:{t.x * 100}%"></div>{/each}
+      </div>
+    {/if}
+    {#if layout.labels}
+      <div class="mo-labels" style="top:{layout.labels.top}px; height:{layout.labels.h}px" aria-hidden="true">
+        {#each labelled as t (t.id)}<span class="mo-label" style="left:{t.x * 100}%; max-width:{t.labelWidth}px">{t.label}</span>{/each}
+      </div>
+    {/if}
+    <!-- Outside the window the plot dims; text stays readable above it. -->
+    {#if !whole}
+      <div class="mo-shade" style="left:0; width:{brushL * 100}%; height:{layout.axis.top}px"></div>
+      <div class="mo-shade" style="left:{brushR * 100}%; right:0; height:{layout.axis.top}px"></div>
+    {/if}
+    <div class="mo-axis" style="top:{layout.axis.top}px; height:{layout.axis.h}px" aria-hidden="true">
+      <span>{stamp(input.start, span)}</span><span>{stamp(input.end, span)}</span>
+    </div>
+    {#if playhead >= 0 && playhead <= 1}
+      <div class="mo-playhead" style="left:{playhead * 100}%; height:{layout.axis.top}px"></div>
+      {#if onSeek}<div class="mo-grip" style="left:{playhead * 100}%" title="Drag to move the time"><span class="mo-knob"></span></div>{/if}
+    {/if}
+    <!-- The visible window, at its true width; the target and handles are
+         separate and never narrower than a finger. -->
+    <div class="mo-brush" class:whole class:active={drag != null && drag.mode !== 'seek' && drag.mode !== 'pending'}
+      style="left:{brushL * 100}%; width:{(brushR - brushL) * 100}%; height:{layout.axis.top}px"></div>
+    <div class="mo-brush-hit" role="slider" tabindex="0" aria-label="Visible window: drag to pan, arrows pan, plus and minus zoom"
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(brushL * 100)}
+      aria-valuetext={`${etToUtcString(windowStart)} to ${etToUtcString(windowEnd)}`}
+      style="left:{hit.left}px; width:{hit.width}px; height:{layout.axis.top}px" onkeydown={onKey}>
+      <span class="mo-edge" data-edge="start" aria-hidden="true"></span>
+      <span class="mo-edge" data-edge="end" aria-hidden="true"></span>
+    </div>
   </div>
 </div>
 
 <style>
   .mission-overview { padding: 12px 0 2px; border-bottom: 1px solid var(--color-chrome-border); }
-  .mo-plot { position: relative; height: 38px; margin-left: var(--tl-gutter, 0px); width: var(--tl-axis, 100%); cursor: crosshair; touch-action: none; user-select: none; }
-  .mo-phases { position: absolute; left: 0; right: 0; top: 0; height: 13px; }
-  .mo-phase { position: absolute; top: 0; bottom: 0; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--phase, #8a96a8) 30%, transparent); border-inline: 1px solid color-mix(in srgb, var(--phase, #8a96a8) 60%, transparent); color: var(--color-text-secondary); font-size: var(--text-section); line-height: 13px; white-space: nowrap; }
+  .mo-plot { position: relative; margin-left: var(--tl-gutter, 0px); width: var(--tl-axis, 100%); cursor: crosshair; touch-action: none; user-select: none; }
+  .mo-plot.seeking, .mo-plot.seeking * { cursor: ew-resize; }
+  .mo-plot.dragging:not(.seeking), .mo-plot.dragging:not(.seeking) * { cursor: grabbing; }
+  /* Phases: contiguous tonal bands, one separator between neighbours. */
+  .mo-phases { position: absolute; left: 0; right: 0; }
+  .mo-phase { position: absolute; top: 0; bottom: 0; overflow: hidden; background: color-mix(in srgb, var(--phase, #8a96a8) 24%, transparent); border-left: 1px solid rgb(0 0 0 / 55%); color: var(--color-text-secondary); font-size: var(--text-section); line-height: 12px; white-space: nowrap; }
+  .mo-phase.first { border-left: none; }
   .mo-phase span { position: relative; z-index: 2; padding: 0 4px; }
-  .mo-density { position: absolute; left: 0; right: 0; top: 15px; height: 12px; }
-  .mo-bar { position: absolute; }
-  .mo-bar.act { bottom: 50%; background: color-mix(in srgb, var(--color-event-accent, #c9a2ff) 70%, transparent); }
-  .mo-bar.obs { top: 50%; background: color-mix(in srgb, #6cadd4 75%, transparent); }
+  .mo-density { position: absolute; left: 0; right: 0; }
+  /* Density is a histogram rising from its row's floor, never a duration bar. */
+  .mo-bar { position: absolute; bottom: 0; opacity: 0.85; }
+  .mo-bar.act { background: color-mix(in srgb, var(--color-event-accent, #c9a2ff) 55%, transparent); }
+  .mo-bar.obs { background: color-mix(in srgb, #6cadd4 60%, transparent); }
   /* Not queried is unknown, not zero: hatched, never blank. */
-  .mo-unqueried { position: absolute; top: 50%; bottom: 0; background: repeating-linear-gradient(135deg, rgb(255 255 255 / 9%) 0 2px, transparent 2px 5px); }
+  .mo-unqueried { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgb(255 255 255 / 9%) 0 2px, transparent 2px 5px); }
   .mo-unqueried.partly { background: repeating-linear-gradient(135deg, rgb(255 255 255 / 5%) 0 1px, transparent 1px 6px); }
-  .mo-tick { position: absolute; top: -2px; bottom: -2px; width: 1px; background: rgb(255 255 255 / 35%); }
-  .mo-tick.labelled { background: rgb(255 255 255 / 70%); }
-  .mo-labels { position: absolute; left: 0; right: 0; top: 28px; height: 10px; z-index: 2; pointer-events: none; }
-  .mo-label { position: absolute; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 10px; }
-  .mo-playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--color-playhead, #ffffff); pointer-events: none; z-index: 4; }
-  /* The playhead's grip is a cap above the strip, 13px wide: it never covers
-     the brush, so the brush always pans and its edges always resize. */
-  .mo-playhead-hit { position: absolute; top: -12px; height: 10px; width: 13px; margin-left: -6.5px; cursor: ew-resize; z-index: 5; }
+  /* Encounters: thin full-height pins, brighter where labelled. */
+  .mo-ticks { position: absolute; left: 0; right: 0; pointer-events: none; }
+  .mo-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 30%); }
+  .mo-tick.labelled { background: rgb(255 255 255 / 65%); }
+  .mo-labels { position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none; }
+  .mo-label { position: absolute; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-section); line-height: 11px; }
+  .mo-outside { position: absolute; background: repeating-linear-gradient(90deg, rgb(255 255 255 / 4%) 0 1px, transparent 1px 4px); pointer-events: none; }
+  .mo-shade { position: absolute; top: 0; background: rgb(8 10 14 / 38%); pointer-events: none; z-index: 1; }
+  /* The reference range's ends, inset, in the timeline's date type. */
+  .mo-axis { position: absolute; left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 2px; color: var(--color-text-muted); font-family: var(--font-mono); font-size: var(--text-metadata); font-variant-numeric: tabular-nums; line-height: 12px; pointer-events: none; z-index: 2; }
+  .mo-playhead { position: absolute; top: 0; width: 2px; margin-left: -1px; background: var(--color-playhead, #ffffff); pointer-events: none; z-index: 4; }
+  /* The grip is a cap above the strip: it never covers the brush. */
+  .mo-grip { position: absolute; top: -12px; height: 10px; width: 13px; margin-left: -6.5px; cursor: ew-resize; z-index: 5; }
   .mo-knob { position: absolute; left: 3px; top: 2px; width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 6px solid var(--color-playhead, #ffffff); }
-  .mo-plot.seeking { cursor: ew-resize; }
-  .mo-brush { z-index: 3; position: absolute; top: -2px; bottom: -2px; border: 1px solid var(--color-accent); border-radius: 2px; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 40%); cursor: grab; }
-  /* Outside the brush the plot dims; its text stays readable above it. */
-  .mo-shade { position: absolute; top: -2px; bottom: -2px; background: rgb(8 10 14 / 50%); pointer-events: none; z-index: 1; }
-  .mo-outside { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(90deg, rgb(255 255 255 / 4%) 0 1px, transparent 1px 4px); pointer-events: none; }
-  .mo-extent { position: absolute; z-index: 2; left: 0; right: 0; top: 28px; display: flex; justify-content: space-between; color: var(--color-text-muted); font-size: var(--text-section); line-height: 10px; pointer-events: none; }
-  .mo-brush:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
-  /* Edges sit just outside the brush: however narrow it is, its body pans. */
-  .mo-edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; }
+  /* The brush: a thin neutral outline at its true width; brighter on hover,
+     focus and drag; quiet when it holds the whole range. */
+  .mo-brush { position: absolute; top: 0; border: 1px solid rgb(255 255 255 / 42%); border-radius: 1px; pointer-events: none; z-index: 3; box-sizing: border-box; min-width: 1px; }
+  .mo-brush.whole { border-color: transparent; }
+  .mo-brush-hit { position: absolute; top: 0; z-index: 3; cursor: grab; outline: none; }
+  .mo-plot:hover .mo-brush:not(.whole), .mo-brush.active { border-color: rgb(255 255 255 / 70%); }
+  .mo-brush-hit:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  .mo-edge { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
   .mo-edge[data-edge="start"] { left: -8px; }
   .mo-edge[data-edge="end"] { right: -8px; }
-  .mo-tip { z-index: 6; position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); padding: 3px 6px; border: 1px solid var(--color-chrome-border); border-radius: 4px; background: var(--color-surface-1); color: var(--color-text-primary); font-size: var(--text-label); white-space: nowrap; pointer-events: none; }
+  /* Handles show where the edges can be taken. */
+  .mo-edge::after { content: ''; position: absolute; top: 30%; bottom: 30%; width: 2px; border-radius: 1px; background: rgb(255 255 255 / 0%); transition: background var(--duration-chrome) var(--ease-chrome); }
+  .mo-edge[data-edge="start"]::after { right: 1px; }
+  .mo-edge[data-edge="end"]::after { left: 1px; }
+  .mo-plot:hover .mo-edge::after, .mo-brush-hit:focus-visible .mo-edge::after { background: rgb(255 255 255 / 55%); }
 </style>

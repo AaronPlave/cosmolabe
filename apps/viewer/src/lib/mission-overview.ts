@@ -7,7 +7,11 @@
  */
 
 export interface OverviewInput {
-  /** The mission's navigable range, ET. */
+  /**
+   * The reference domain, ET: stable across detail zoom, pan, playback and
+   * fetches (the catalog's navigable range; it only ever grows). Never the
+   * visible window.
+   */
   start: number;
   end: number;
   /** Phase spans (mission activities of kind phase), drawn as labelled bands. */
@@ -24,9 +28,12 @@ export interface OverviewInput {
    * provider queried and another did not is only partly queried.
    */
   providers?: readonly OverviewProvider[] | null;
-  /** The mission's own span from its metadata, when it has one (else null). */
-  missionStart?: number | null;
-  missionEnd?: number | null;
+  /**
+   * The span of the records the scene holds (authored activities, else loaded
+   * observations and events), named for what it is. Not the mission's
+   * lifetime: the catalog declares none.
+   */
+  recordExtent?: { start: number; end: number; kind: 'activities' | 'observations' | 'events' } | null;
 }
 
 export interface OverviewProvider {
@@ -59,8 +66,8 @@ const LABEL_PX = 72;
 const LABEL_CHAR_PX = 5.6;
 const LABEL_MAX_PX = 120;
 const LABEL_GAP_PX = 6;
-/** Room kept for an extent date ("1997-10-15") at each end. */
-const DATE_PX = 66;
+/** Labels stay inside the strip by this much (the extent dates have their own row). */
+const DATE_PX = 2;
 
 export function missionOverviewModel(input: OverviewInput, widthPx: number): OverviewModel {
   const span = input.end - input.start;
@@ -76,9 +83,16 @@ export function missionOverviewModel(input: OverviewInput, widthPx: number): Ove
     });
 
   // Encounters: heaviest first get labels where they don't collide.
-  const ticks = input.encounters
-    .filter(e => e.et >= input.start && e.et <= input.end)
-    .map(e => ({ id: e.id, label: e.label, x: frac(e.et), weight: e.weight ?? 1 }));
+  // One tick per pixel: the heaviest there stands for it (labels and hover
+  // still name the nearest encounter, never a random one).
+  const byPx = new Map<number, { id: string; label: string; x: number; weight: number }>();
+  for (const e of input.encounters) {
+    if (!(e.et >= input.start && e.et <= input.end)) continue;
+    const x = frac(e.et), px = Math.round(x * width), w = e.weight ?? 1;
+    const had = byPx.get(px);
+    if (!had || w > had.weight) byPx.set(px, { id: e.id, label: e.label, x, weight: w });
+  }
+  const ticks = [...byPx.values()];
   // Each label is placed at its own estimated width, centred on its tick,
   // never over another or over the extent's dates at both ends.
   const widthOf = (label: string) => Math.min(LABEL_MAX_PX, Math.ceil(label.length * LABEL_CHAR_PX) + 6);

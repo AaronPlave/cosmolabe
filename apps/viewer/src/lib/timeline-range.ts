@@ -29,7 +29,9 @@ const PRESET_TOLERANCE = 0.005;
  */
 export function activeRange(span: number, baseSpan: number, chosen: number | null = null): RangePresetId | 'mission' | null {
   if (!(span > 0)) return null;
-  if (baseSpan > 0 && span >= baseSpan * (1 - PRESET_TOLERANCE)) return 'mission';
+  // The whole range only when it is the whole range (to rounding), not
+  // within a percent of it: a 1 % shortfall of a decade is a month.
+  if (baseSpan > 0 && span >= baseSpan * (1 - 1e-6)) return 'mission';
   if (chosen == null) return null;
   for (const p of RANGE_PRESETS) {
     if (p.seconds === chosen && Math.abs(span - p.seconds) <= p.seconds * PRESET_TOLERANCE) return p.id;

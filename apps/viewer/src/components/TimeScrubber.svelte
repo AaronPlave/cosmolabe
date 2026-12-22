@@ -66,6 +66,8 @@
      * the track carries no marks of its own.
      */
     ruler?: { start: number; end: number; unixOffset: number } | null;
+    /** The readiness strip's hover readout, for the shared callout (client coordinates). */
+    onReadinessTip?: (tip: { title: string; lines: string[]; x: number; y: number } | null) => void;
     /** Viewport start/end as fractions of full range */
     viewportStart?: number;
     viewportEnd?: number;
@@ -116,7 +118,7 @@
     fraction, onScrub, onScrubStart, onScrubEnd, onScrubCancel,
     startLabel, endLabel,
     isZoomed = false, viewportStart = 0, viewportEnd = 1, globalPlayhead = 0.5,
-    buffer = null, requestedFraction = null, nowFraction = null, ruler = null,
+    buffer = null, requestedFraction = null, nowFraction = null, ruler = null, onReadinessTip,
     range, overview = true, trackHeight = 12, markers = [], bands = 1, dense = false,
     hoverFraction = null, hoverLabel = '', ghostLine = true, layout = 'inline',
     onViewportPan, onViewportCenter,
@@ -124,7 +126,25 @@
   }: Props = $props();
 
   let trackWidth = $state(0);
-  const ticks = $derived(ruler ? rulerTicks(ruler.start, ruler.end, trackWidth, ruler.unixOffset, markers.length ? 60 : 90) : []);
+  // Labels stay on the ruler, sparser where marks share the track.
+  const ticks = $derived(ruler ? rulerTicks(ruler.start, ruler.end, trackWidth, ruler.unixOffset, markers.length ? 130 : 90) : []);
+  const READINESS_WORDS: Record<string, string> = {
+    ready: 'Loaded: can be shown at once',
+    loading: 'Loading',
+    failed: 'Failed to load',
+    absent: 'Not loaded',
+  };
+  function readinessHover(e: PointerEvent) {
+    if (!buffer || !onReadinessTip) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const f = (e.clientX - r.left) / Math.max(1, r.width);
+    const here = buffer.ranges.find(x => f >= x.start && f <= x.end);
+    const gap = buffer.attitudeGaps.some(g => f >= g.start && f <= g.end);
+    const title = here ? (READINESS_WORDS[here.state] ?? here.state) : 'Loaded: can be shown at once';
+    const lines = ['Scene position data at this time'];
+    if (gap) lines.push('No attitude data covers this time');
+    onReadinessTip({ title, lines, x: e.clientX, y: r.top - 22 });
+  }
 
   let dragging = $state(false);
   let dragFraction = $state(0);
@@ -289,26 +309,9 @@
         onlostpointercapture={onPointerCancel}
       >
         {#if ticks.length}
-          <div class="ruler" class:labelled={!markers.length} aria-hidden="true">
+          <div class="ruler" class:labelled={!markers.length} class:with-marks={markers.length > 0} aria-hidden="true">
             {#each ticks as t}
-              <div class="ruler-tick" class:major={t.major} style="left: {t.fraction * 100}%">{#if !markers.length}<span>{t.label}</span>{/if}</div>
-            {/each}
-          </div>
-        {/if}
-        {#if buffer}
-          <!-- Kernel buffer: solid where the time can be shown at once, striped
-               where it is downloading, empty where nothing is loaded, red where
-               it failed; amber ticks where no attitude kernel has data. -->
-          <div class="kbuffer" aria-label="Position kernel buffer">
-            {#each buffer.ranges as r}
-              {#if r.end > 0 && r.start < 1}
-                <div class="kbuffer-span {r.state}" title={r.title} style="left: {Math.max(0, r.start) * 100}%; width: {(Math.min(1, r.end) - Math.max(0, r.start)) * 100}%"></div>
-              {/if}
-            {/each}
-            {#each buffer.attitudeGaps as g}
-              {#if g.end > 0 && g.start < 1}
-                <div class="kbuffer-gap" style="left: {Math.max(0, g.start) * 100}%; width: max(1px, {(Math.min(1, g.end) - Math.max(0, g.start)) * 100}%)"></div>
-              {/if}
+              <div class="ruler-tick" class:major={t.major} style="left: {t.fraction * 100}%"><span>{t.label}</span></div>
             {/each}
           </div>
         {/if}
@@ -376,6 +379,26 @@
         </div>
         {/if}
       </div>
+      {#if buffer}
+        <!-- The scene's readiness, under the ruler and apart from it: solid
+             where the time can be shown at once, striped where it is loading,
+             red where it failed, empty where nothing is loaded; amber beneath
+             where no attitude kernel has data. Scene-wide, never one body's. -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="kbuffer" aria-label="Scene data readiness" onpointermove={readinessHover} onpointerleave={() => onReadinessTip?.(null)}>
+          {#each buffer.ranges as r}
+            {#if r.end > 0 && r.start < 1 && r.state !== 'absent'}
+              <div class="kbuffer-span {r.state}" class:thin={(Math.min(1, r.end) - Math.max(0, r.start)) * trackWidth < 1}
+                style="left: {Math.max(0, r.start) * 100}%; width: max(1px, {(Math.min(1, r.end) - Math.max(0, r.start)) * 100}%)"></div>
+            {/if}
+          {/each}
+          {#each buffer.attitudeGaps as g}
+            {#if g.end > 0 && g.start < 1}
+              <div class="kbuffer-gap" style="left: {Math.max(0, g.start) * 100}%; width: max(1px, {(Math.min(1, g.end) - Math.max(0, g.start)) * 100}%)"></div>
+            {/if}
+          {/each}
+        </div>
+      {/if}
       {#if hoverLabel && hoverFraction != null && !dragging && hoverFraction >= 0 && hoverFraction <= 1}
         <div class="ghost-label" style="left: {hoverFraction * 100}%">{hoverLabel}</div>
       {/if}
@@ -423,36 +446,31 @@
   }
 
   /* ── Kernel buffer (streamed catalogs) ── */
+  /* Readiness: a thin strip of its own under the track. */
   .kbuffer {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 0;
-    height: 6px;
-    pointer-events: none;
-    z-index: 2;
+    position: relative;
+    height: 4px;
+    margin-top: 2px;
+    border-radius: 1px;
+    background: rgb(255 255 255 / 4%);
   }
   .kbuffer-span {
     position: absolute;
     top: 0;
-    bottom: 0;
+    height: 3px;
+    pointer-events: none;
   }
-  .kbuffer-span { pointer-events: auto; }
-  .kbuffer-span:not(.absent) { min-width: 3px; z-index: 1; }
-  .kbuffer-span.ready {
-    background: rgba(170, 190, 255, 0.85);
-  }
-  .kbuffer-span.loading {
-    background: repeating-linear-gradient(90deg, rgba(170, 190, 255, 0.55) 0 3px, transparent 3px 6px);
-  }
-  .kbuffer-span.failed {
-    background: rgba(255, 110, 110, 0.75);
-  }
+  .kbuffer-span.ready { background: rgba(170, 190, 255, 0.7); }
+  .kbuffer-span.loading { background: repeating-linear-gradient(90deg, rgba(170, 190, 255, 0.55) 0 3px, transparent 3px 6px); }
+  .kbuffer-span.failed { background: rgba(255, 110, 110, 0.75); }
+  /* Narrower than a pixel: drawn at one, fainter, so it never reads as a span. */
+  .kbuffer-span.thin { opacity: 0.45; }
   .kbuffer-gap {
     position: absolute;
-    top: 6px;
-    height: 2px;
-    background: rgba(255, 190, 90, 0.7);
+    bottom: 0;
+    height: 1px;
+    background: rgba(255, 190, 90, 0.8);
+    pointer-events: none;
   }
   /* Wall-clock Now: its own glyph, never mistaken for the clock or a request. */
   .now-line {
@@ -648,6 +666,9 @@
   }
   /* Labels read above the kernel buffer's spans. */
   .ruler.labelled { z-index: 2; }
+  /* With marks on the track the labels sit beneath them, quieter. */
+  .ruler.with-marks .ruler-tick span { opacity: 0.6; }
+  .ruler.with-marks .ruler-tick { height: 100%; top: 0; border-left-color: rgb(255 255 255 / 7%); }
   .ruler-tick {
     position: absolute;
     bottom: 0;

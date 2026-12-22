@@ -19,8 +19,8 @@
    */
   import {
     vs, togglePlay, reverse, faster, slower,
-    stepForward, stepBackward, scrubTo, cancelScrub, setTime,
-    resetScrubberZoom, setZoomDuration, etToShortDate, etToUtcString,
+    stepForward, stepBackward, scrubTo, scrubToEt, zoomScrubberBy, cancelScrub, setTime,
+    resetScrubberZoom, setZoomDuration, etToUtcString,
     setScrubberWindow, panScrubberBy, getRenderer, previewObservationSelection,
     detachTimelineFollow, recenterOnPlayhead, openBodyInfo, selectObservationInterval, setPlaying, MIN_WINDOW_SECONDS,
   } from '../../lib/viewer-state.svelte';
@@ -34,7 +34,7 @@
   import { untrack } from 'svelte';
   import ProfileRow from './ProfileRow.svelte';
   import TimelineNavigator from './TimelineNavigator.svelte';
-  import MissionOverview from './MissionOverview.svelte';
+  import MissionOverview, { type OverviewTip } from './MissionOverview.svelte';
   import TimelineTrackManager from './TimelineTrackManager.svelte';
   import EventLane from './EventLane.svelte';
   import PluginTrackLane from './PluginTrackLane.svelte';
@@ -1048,32 +1048,33 @@
     const events = visibleTimelineEvents().filter(e => e.kind !== 'mission-activity');
     const encounters = [
       ...pointLike.map(a => ({ id: `activity:${a.id}`, label: a.name, et: a.start, weight: a.outcome?.status === 'failed' ? 2 : 1 })),
-      ...events.slice(0, 300).map(e => ({ id: `event:${eventKey(e)}`, label: e.label, et: eventStart(e), weight: 1 })),
+      ...events.map(e => ({ id: `event:${eventKey(e)}`, label: e.label, et: eventStart(e), weight: 1 })),
     ];
     const bounded = pluginTracks.filter(t => t.track.bounded);
-    // The overview's domain is the mission as its metadata describes it
-    // (phases and activities; else records), not the navigable range with
-    // its ephemeris padding; widened to the visible window so the brush is
-    // always on it, and never past the navigable range.
-    const extent = missionExtent(activities, observationRows, events);
-    const start = Math.max(vs.scrubBaseMin, Math.min(extent?.start ?? vs.scrubBaseMin, vs.scrubMin));
-    const end = Math.min(vs.scrubBaseMax, Math.max(extent?.end ?? vs.scrubBaseMax, vs.scrubMax));
+    // The overview's domain is the stable reference range: the catalog's
+    // navigable range, which only ever grows. Never the visible window, so
+    // zooming or panning the detail never moves the overview's scale and
+    // the brush always shows the window's true proportion. The catalog
+    // declares no mission lifetime, so the records' own extent is marked
+    // for what it is.
+    const recordExtent = recordSpan(activities, observationRows, events);
     return {
-      start, end, phases, encounters, missionStart: extent?.start ?? null, missionEnd: extent?.end ?? null,
+      start: vs.scrubBaseMin, end: vs.scrubBaseMax, phases, encounters, recordExtent,
       activityEts: [...activities.filter(a => a.kind !== 'phase').map(a => a.start), ...events.map(eventStart)],
       observationEts: observationRows.map(r => r.record.acquisitionEt ?? r.record.startEt),
       providers: bounded.length ? bounded.map(t => ({ id: t.track.id, label: t.track.label, queried: t.loaded ? [t.loaded] : [], known: t.known ?? null })) : null,
     };
   });
-  /** The mission's span from its own metadata, or null when it has none. */
-  function missionExtent(activities: readonly MissionActivity[], rows: readonly { record: { startEt: number; endEt: number } }[], events: readonly GeometryEvent[]) {
-    const spans = activities.length ? activities.map(a => [a.start, a.end] as const)
-      : [...rows.map(r => [r.record.startEt, r.record.endEt] as const), ...events.map(e => [eventStart(e), eventEnd(e)] as const)];
-    if (!spans.length) return null;
-    const start = Math.min(...spans.map(s => s[0])), end = Math.max(...spans.map(s => s[1]));
-    if (!(end > start)) return null;
-    const pad = (end - start) * 0.01;
-    return { start: start - pad, end: end + pad };
+  /** The span of the records on file, and which records they are, or null. */
+  function recordSpan(activities: readonly MissionActivity[], rows: readonly { record: { startEt: number; endEt: number } }[], events: readonly GeometryEvent[]) {
+    const kind = activities.length ? 'activities' as const : rows.length ? 'observations' as const : events.length ? 'events' as const : null;
+    if (!kind) return null;
+    const spans = kind === 'activities' ? activities.map(a => [a.start, a.end] as const)
+      : kind === 'observations' ? rows.map(r => [r.record.startEt, r.record.endEt] as const)
+      : events.map(e => [eventStart(e), eventEnd(e)] as const);
+    let start = Infinity, end = -Infinity;
+    for (const [a, z] of spans) { if (a < start) start = a; if (z > end) end = z; }
+    return end > start ? { start, end, kind } : null;
   }
   // The transport is the local ruler for the visible window: calendar ticks
   // in UTC. The offset is taken once per window (leap seconds are constant
@@ -1087,11 +1088,16 @@
   const overviewHasContent = $derived(baseRange > 3 * 86400 && (overviewInput.phases.length > 0 || overviewInput.activityEts.length > 0
     || overviewInput.observationEts.length > 0 || overviewInput.providers != null));
   const overviewOn = $derived(trackLayout.layout.overview ?? overviewHasContent);
-  function onOverviewSeek(et: number) {
-    // The overview's playhead is the clock: dragging it seeks, as the detail
-    // axis does, without moving the window (Follow keeps it in view).
-    setTime(Math.max(vs.scrubBaseMin, Math.min(vs.scrubBaseMax, et)));
-  }
+  // The overview's grip seeks through the transport's own scrub path: the
+  // same held clock and requested time in a streamed scene, the same cancel.
+  let overviewSeek: number | undefined;
+  function onOverviewSeek(et: number) { overviewSeek = scrubToEt(et); }
+  function onOverviewSeekCancel() { cancelScrub(overviewSeek); overviewSeek = undefined; }
+  // Its wheel zooms and pans the same window as the ruler, by the same rule.
+  function onOverviewZoom(factor: number, anchorEt: number) { if (zoomScrubberBy(factor, anchorEt)) detachTimelineFollow(); }
+  function onOverviewPan(seconds: number) { detachTimelineFollow(); panScrubberBy(seconds); }
+  let hoverTip = $state<OverviewTip | null>(null);
+  let hoverTipSize = $state({ w: 0 });
   function onOverviewWindow(start: number, end: number) {
     // Viewport navigation: it detaches Follow, never seeks.
     detachTimelineFollow();
@@ -1134,13 +1140,6 @@
     return transportWidth - controlsWidth - beside - 12;
   });
   const clock = $derived(clockLines(vs.timeText, clockRoom));
-  // The bounds are dropped at a phone width, where they left the track about
-  // forty pixels to draw a two-year mission in. The clock and the zoom readout
-  // still say where in time the playhead is; a squeezed axis says nothing.
-  // Collapsed, the strip is a dense overview and the axis takes the width:
-  // the bounds live in the expanded axis caption instead.
-  let startLabel = $derived(!gridded ? '' : isZoomed ? etToShortDate(vs.scrubMin) : etToShortDate(vs.scrubBaseMin));
-  let endLabel = $derived(!gridded ? '' : isZoomed ? etToShortDate(vs.scrubMax) : etToShortDate(vs.scrubBaseMax));
 
   function toggleDepth() {
     setTimelineDepth(expanded ? 'transport' : 'expanded');
@@ -1243,13 +1242,23 @@
       {/each}
     </div>
   {/if}
+  {#if hoverTip}
+    {@const at = toWorkspace(hoverTip.x, hoverTip.y)}
+    {@const half = (hoverTipSize.w || 160) / 2}
+    <div use:portal class="event-callout" role="tooltip" bind:clientWidth={hoverTipSize.w}
+      style="left: {Math.max(half + 8, Math.min(workspaceSize().width - half - 8, at.x))}px; top: {at.y}px">
+      <div class="callout-title">{hoverTip.title}</div>
+      {#each hoverTip.lines as line}<div class="callout-line">{line}</div>{/each}
+    </div>
+  {/if}
   {#if inspector}
     <SelectedEventInspector event={inspector.event} x={inspector.x} bottom={inspector.bottom} />
   {/if}
   {#if expanded && overviewOn}
     <div style="--tl-gutter: {axis.left}px; --tl-axis: {axis.width}px;">
       <MissionOverview input={overviewInput} windowStart={vs.scrubMin} windowEnd={vs.scrubMax} et={vs.et}
-        minSpan={MIN_WINDOW_SECONDS} onWindow={onOverviewWindow} onSeek={onOverviewSeek} />
+        minSpan={MIN_WINDOW_SECONDS} onWindow={onOverviewWindow} onZoom={onOverviewZoom} onPan={onOverviewPan}
+        onSeek={onOverviewSeek} onSeekCancel={onOverviewSeekCancel} onTip={t => { hoverTip = t; }} />
     </div>
   {/if}
   <!-- The transport. Collapsed, one row: play, axis, clock — the wrapped
@@ -1265,14 +1274,8 @@
   >
     <div class="transport-controls flex shrink-0 items-center gap-1.5" bind:clientWidth={controlsWidth}>
       <div class="flex shrink-0 gap-px">
-        {#if expanded}
-          <button class="tl-btn compact-hide" onclick={slower} title="Slower (Down)" aria-label="Slower"><ChevronsLeft size={14} /></button>
-        {/if}
         {#if !secondaryHidden}
           <button class="tl-btn" onclick={stepBackward} title="Step back (Left)" aria-label="Step back"><ChevronLeft size={14} /></button>
-        {/if}
-        {#if expanded}
-          <button class="tl-btn" onclick={reverse} title="Reverse (R)" aria-label="Reverse"><Rewind fill="currentColor" size={13} /></button>
         {/if}
         <button class="tl-btn play-btn mx-0.5 border px-2" onclick={togglePlay} title="Play/Pause (Space)" aria-label={vs.playing ? 'Pause' : 'Play'} aria-pressed={vs.playing}>
           {#if vs.playing}<Pause fill="currentColor" size={14} />{:else}<Play fill="currentColor" size={14} />{/if}
@@ -1280,20 +1283,15 @@
         {#if !secondaryHidden}
           <button class="tl-btn" onclick={stepForward} title="Step forward (Right)" aria-label="Step forward"><ChevronRight size={14} /></button>
         {/if}
-        {#if expanded}
-          <button class="tl-btn compact-hide" onclick={faster} title="Faster (Up)" aria-label="Faster"><ChevronsRight size={14} /></button>
-        {/if}
       </div>
 
-      {#if expanded}
-        {#if !secondaryHidden}<span class="ui-readout compact-hide min-w-16 shrink-0 text-center text-text-secondary">{vs.rateText}</span>{/if}
-      {:else if !compact}
-        <!-- Collapsed on a desktop, the speed controls fold into one compact
-             button: the axis gets the width. Its label is the rate. A phone's
-             collapsed bar keeps play alone (speed is in the expanded dock). -->
+      {#if !secondaryHidden}
+        <!-- Speed and reverse in one menu, collapsed and expanded alike: a
+             button of fixed width labelled with the rate, with a chevron. A
+             phone's collapsed bar keeps play alone. -->
         <Popover.Root bind:open={speedOpen}>
-          <Popover.Trigger class="tl-btn speed-btn" aria-label="Playback speed {vs.rateText}: slower, reverse, faster" title="Speed, reverse (Up, Down, R)">
-            <span class="speed-text">{vs.rateText}</span>
+          <Popover.Trigger class="speed-btn" aria-label="Playback speed {vs.rateText}: slower, reverse, faster" title="Speed and direction (Up, Down, R)">
+            <span class="speed-text">{vs.rateText}</span><ChevronDown size={12} />
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content side="top" sideOffset={8} class="w-auto p-1">
@@ -1334,6 +1332,7 @@
         markers={expanded && arranged.groups.length ? [] : overviewMarkers}
         buffer={kernelBuffer}
         ruler={rulerWindow}
+        onReadinessTip={t => { hoverTip = t; }}
         {requestedFraction}
         {nowFraction}
         bands={familyCount <= MAX_BANDS ? Math.max(1, familyCount) : 1}
@@ -1388,10 +1387,10 @@
       <!-- Row two: the header's action over the label gutter, and the axis
            caption — the window's bounds and span — under the track. -->
       <div class="transport-add"><TimelineTrackManager bind:this={trackManager} tracks={trackDescriptors} {arranged} {sourceEntities} onAddSource={id => setTimelineSourceTrack(id, true)} /></div>
+      <!-- The ruler labels the dates; the range menu says the span and gives
+           the exact extent. No second pair of end dates. -->
       <div class="axis-caption">
-        <span class="date-label">{startLabel}</span>
         <RangeControl {...rangeProps} variant="caption" />
-        <span class="date-label">{endLabel}</span>
       </div>
     {/if}
   </div>
@@ -1463,8 +1462,9 @@
       <TimelineNavigator tracks={navTracks} track={navTrack} {compact} onTrackChange={focusTrack} />
     {/if}
 
-    <!-- One ghost line and one playhead through every row, so they cannot
-         drift or blink between rows. Out of the window, they are not drawn. -->
+    <!-- One ghost line and one playhead from the ruler through every row,
+         the caption between them included, so the local playhead reads as
+         one line. Out of the window, they are not drawn. -->
     {#if lines}
       {#if hoverFraction != null && inWindow(hoverFraction)}
         <div
@@ -1475,7 +1475,7 @@
       {#if inWindow(currentFraction)}
         <div
           class="axis-line playhead"
-          style="left: {lines.left + currentFraction * lines.width}px; top: {lines.lanesTop}px; height: {lines.bottom - lines.lanesTop}px"
+          style="left: {lines.left + currentFraction * lines.width}px; top: {lines.top}px; height: {lines.bottom - lines.top}px"
         ></div>
       {/if}
     {/if}
@@ -1674,15 +1674,8 @@
     grid-area: caption;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     height: 16px;
-  }
-  .date-label {
-    flex-shrink: 0;
-    color: var(--color-text-muted);
-    font-family: var(--font-mono);
-    font-size: var(--text-metadata);
-    white-space: nowrap;
   }
   /* A phone, expanded: a header line over a full-width track. */
   .transport.phone-stacked {
@@ -1791,13 +1784,29 @@
   }
   /* Collapsed on a desktop: the stamp without " UTC", reserved at its width. */
   .transport:not(.gridded) :global(.current-time:not(.compact-current)) { min-width: calc(19ch + 16px); }
+  /* A compact control that reads as one: border, chevron, states. */
   :global(.speed-btn) {
-    width: 9ch;
-    justify-content: center;
-    padding: 4px 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    width: 10ch;
+    height: 24px;
+    padding: 0 4px 0 6px;
+    border: 1px solid var(--color-chrome-divider);
+    border-radius: 4px;
+    background: rgb(255 255 255 / 3%);
+    color: var(--color-text-secondary);
+    font-family: var(--font-mono);
     font-size: var(--text-label);
     font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background var(--duration-chrome) var(--ease-chrome), color var(--duration-chrome) var(--ease-chrome);
   }
+  :global(.speed-btn:hover) { background: var(--color-control-hover); color: var(--color-text-primary); }
+  :global(.speed-btn:active) { transform: translateY(1px); }
+  :global(.speed-btn[data-state='open']) { background: var(--color-control-hover); color: var(--color-text-primary); border-color: var(--color-chrome-border); }
+  :global(.speed-btn:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 1px; }
   :global(.speed-btn .speed-text) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :global(.current-time.compact-current) {
     font-size: 12px;
@@ -1815,9 +1824,6 @@
     color: var(--color-text-secondary);
   }
   @media (max-width: 719px) {
-    .compact-hide {
-      display: none;
-    }
     .transport {
       min-height: 38px;
     }

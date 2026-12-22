@@ -1172,10 +1172,19 @@ export function runTo(seconds: number) {
 }
 
 export function scrubTo(fraction: number) {
+  return scrubToEt(vs.scrubMin + fraction * (vs.scrubMax - vs.scrubMin));
+}
+
+/**
+ * The one scrub path, by time (#344): the transport and the overview's
+ * playhead grip both seek through it, so a streamed scene holds the clock
+ * and shows the requested time the same way, and `cancelScrub` withdraws
+ * either. Returns the requested time.
+ */
+export function scrubToEt(newEt: number) {
   if (!_renderer) return;
   const clock = _renderer.timeController;
-  const newEt = vs.scrubMin + fraction * (vs.scrubMax - vs.scrubMin);
-  clock.setTime(newEt);
+  clock.setTime(Math.max(vs.scrubBaseMin, Math.min(vs.scrubBaseMax, newEt)));
   // Scrubbing is a deliberate seek inside the window: Follow comes back on.
   vs.followPlayhead = true;
   return clock.requestedEt;
