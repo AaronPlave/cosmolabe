@@ -56,7 +56,7 @@ describe('globe texture residency', () => {
     expect(residency.isResident('base')).toBe(false);
   });
 
-  it('retries a failed tier with a doubling backoff, then stops', () => {
+  it('retries a failed tier with a doubling backoff, then stops for this visit', () => {
     const residency = new GlobeTextureResidency(['base'], { baseAtPx: 6, retryBaseMs: 1000, maxAttempts: 3 });
     expect(residency.update(true, 10, 0).load).toEqual(['base']);
     residency.failed('base', 0);
@@ -66,8 +66,20 @@ describe('globe texture residency', () => {
     expect(residency.update(true, 10, 2999).load).toEqual([]);
     expect(residency.update(true, 10, 3000).load).toEqual(['base']);
     residency.failed('base', 3000);
-    expect(residency.isBlocked('base')).toBe(true);
+    expect(residency.isStalled('base')).toBe(true);
     expect(residency.update(true, 10, 60_000).load).toEqual([]);
+  });
+
+  it('gives a later visit fresh attempts after retries ran out, so a passing outage does not poison the tier', () => {
+    const residency = new GlobeTextureResidency(['detail'], { detailAtPx: 100, retryBaseMs: 1000, maxAttempts: 1, releaseDelayMs: 1000 });
+    expect(residency.update(true, 200, 0).load).toEqual(['detail']);
+    residency.failed('detail', 0);
+    expect(residency.isStalled('detail')).toBe(true);
+    expect(residency.update(true, 200, 5000).load).toEqual([]);
+    residency.update(false, 200, 6000);
+    expect(residency.update(false, 200, 7000).release).toEqual(['detail']);
+    expect(residency.isStalled('detail')).toBe(false);
+    expect(residency.update(true, 200, 8000).load).toEqual(['detail']);
   });
 
   it('keeps a partly loaded tier resident, so a recede still releases it', () => {
@@ -79,14 +91,6 @@ describe('globe texture residency', () => {
     expect(residency.update(false, 200, 1010).release).toEqual(['detail']);
   });
 
-  it('never retries a map refused for its size', () => {
-    const residency = new GlobeTextureResidency(['detail'], { detailAtPx: 100 });
-    residency.update(true, 200, 0);
-    residency.failed('detail', 0, true);
-    expect(residency.isBlocked('detail')).toBe(true);
-    expect(residency.update(true, 200, 3_600_000).load).toEqual([]);
-  });
-
   it('forgets earlier failures after a success', () => {
     const residency = new GlobeTextureResidency(['base'], { baseAtPx: 6, retryBaseMs: 1000, maxAttempts: 2 });
     residency.update(true, 10, 0);
@@ -94,7 +98,7 @@ describe('globe texture residency', () => {
     expect(residency.update(true, 10, 1000).load).toEqual(['base']);
     residency.succeeded('base');
     residency.failed('base', 2000);
-    expect(residency.isBlocked('base')).toBe(false);
+    expect(residency.isStalled('base')).toBe(false);
   });
 });
 

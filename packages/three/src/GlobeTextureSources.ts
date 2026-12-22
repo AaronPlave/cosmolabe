@@ -170,6 +170,56 @@ export async function probeImageSize(url: string, signal?: AbortSignal, fetchImp
   }
 }
 
+/**
+ * Read an image response in one pass, refusing it from its header before the
+ * rest is downloaded or anything is decoded (#88).
+ *
+ * Under a finite `maxTexels` the stream is read until the header is found; a
+ * map over the limit cancels the transfer there, and a file whose header is
+ * not within its first `PROBE_BYTES` is refused, since its size cannot be
+ * known before decoding. The size is the file's own: a catalog's declared
+ * variant size chooses the source, but never stands in for this check.
+ * Without a limit the body is read whole, as any fetch would.
+ */
+export async function readImageResponse(response: Response, url: string, maxTexels: number,
+  check: (size: ImageSize) => void = size => assertWithinTexels(url, size, maxTexels)): Promise<{ bytes: Uint8Array<ArrayBuffer>; size: ImageSize | null }> {
+  if (!Number.isFinite(maxTexels) || !response.body) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const size = parseImageSize(bytes.subarray(0, PROBE_BYTES));
+    if (Number.isFinite(maxTexels)) {
+      if (!size) throw new Error(`Could not read the size of ${url} before decoding it`);
+      check(size);
+    }
+    return { bytes, size };
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  let size: ImageSize | null = null;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      chunks.push(value);
+      length += value.length;
+      if (!size) {
+        size = parseImageSize(concat(chunks, length).subarray(0, PROBE_BYTES));
+        if (size) check(size);
+        else if (length >= PROBE_BYTES) throw new Error(`Could not read the size of ${url} before decoding it`);
+      }
+    }
+  } catch (err) {
+    void reader.cancel().catch(() => {});
+    throw err;
+  }
+  if (!size) throw new Error(`Could not read the size of ${url} before decoding it`);
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+  return { bytes, size };
+}
+
 /** Refuse a size over the budget; a no-op without a limit. */
 export function assertWithinTexels(url: string, size: { width: number; height: number }, maxTexels: number): void {
   if (Number.isFinite(maxTexels) && size.width * size.height > maxTexels) {

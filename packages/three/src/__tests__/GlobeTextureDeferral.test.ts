@@ -13,14 +13,14 @@ type Bytes = Uint8Array<ArrayBuffer>;
 
 /** A fake network: each URL answers when the test says, and honours aborts. */
 class Network {
-  readonly requests: { url: string; range?: string; aborted: boolean }[] = [];
+  readonly requests: { url: string; range?: string; aborted: boolean; pulled: number; cancelled: boolean }[] = [];
   private pending = new Map<string, Array<{ answer: (status: number, body?: Bytes) => void }>>();
   auto = new Map<string, { status: number; body?: Bytes }>();
 
   fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const headers = new Headers(init?.headers);
-    const record = { url, range: headers.get('Range') ?? undefined, aborted: false };
+    const record = { url, range: headers.get('Range') ?? undefined, aborted: false, pulled: 0, cancelled: false };
     this.requests.push(record);
     return new Promise<Response>((resolve, reject) => {
       const signal = init?.signal;
@@ -29,7 +29,20 @@ class Network {
       signal?.addEventListener('abort', abort, { once: true });
       const answer = (status: number, body: Bytes = new Uint8Array([1, 2, 3])) => {
         signal?.removeEventListener('abort', abort);
-        resolve(new Response(body, { status }));
+        // Served in 64 KiB chunks as they are read, so a reader that stops
+        // early leaves the rest undownloaded, as a real stream would.
+        let offset = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (offset >= body.length) { controller.close(); return; }
+            const chunk = body.subarray(offset, offset + 65536);
+            offset += chunk.length;
+            record.pulled = offset;
+            controller.enqueue(chunk);
+          },
+          cancel() { record.cancelled = true; },
+        });
+        resolve(new Response(stream, { status }));
       };
       const auto = this.auto.get(url);
       if (auto) { queueMicrotask(() => answer(auto.status, auto.body)); return; }
@@ -69,9 +82,20 @@ class Decoder {
   }
 }
 
-/** A JPEG header announcing `width` × `height`: SOI, then a baseline SOF0. */
-function jpegHeader(width: number, height: number): Bytes {
-  return new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
+/** A JPEG announcing `width` × `height` (SOI, then a baseline SOF0), padded to `length` bytes. */
+function jpegHeader(width: number, height: number, length = 20): Bytes {
+  const bytes = new Uint8Array(Math.max(20, length));
+  bytes.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 3]);
+  return bytes;
+}
+
+/** A DDS header announcing `width` × `height`, padded to `length` bytes. */
+function ddsHeader(width: number, height: number, length = 128): Bytes {
+  const bytes = new Uint8Array(Math.max(128, length));
+  bytes.set([0x44, 0x44, 0x53, 0x20]);
+  new DataView(bytes.buffer).setUint32(12, height, true);
+  new DataView(bytes.buffer).setUint32(16, width, true);
+  return bytes;
 }
 
 let network: Network;
@@ -222,33 +246,116 @@ describe('on-demand globe maps through the real loaders', () => {
 });
 
 describe('globe maps too large for the device', () => {
-  it('reads the size from the header and refuses a 16K map before fetching or decoding it', async () => {
+  const MAX = 16 * 2 ** 20;
+
+  it('refuses a 16K map from its header in the one download, cancelling the rest and decoding nothing', async () => {
     const bm = globe();
-    network.auto.set('moon-normal-16k.jpg', { status: 206, body: jpegHeader(16384, 8192) });
-    bm.deferGlobeTextures(tiers(bm, { normal: 'moon-normal-16k.jpg' }, 16 * 2 ** 20), new LoadLimiter(1), { detailAtPx: 100 });
+    network.auto.set('moon-normal-16k.jpg', { status: 200, body: jpegHeader(16384, 8192, 5_000_000) });
+    bm.deferGlobeTextures(tiers(bm, { normal: 'moon-normal-16k.jpg' }, MAX), new LoadLimiter(1), { detailAtPx: 100 });
     bm.updateGlobeTextureResidency(true, 500, 0);
     await settle();
-    expect(network.requests.map(r => r.range)).toEqual(['bytes=0-262143']);
+    expect(network.requests).toHaveLength(1);
+    expect(network.requests[0]).toMatchObject({ range: undefined, cancelled: true });
+    expect(network.requests[0].pulled).toBeLessThan(5_000_000);
     expect(decoder.textures).toHaveLength(0);
     expect(material(bm).normalMap).toBeNull();
-    // Permanent: no retry on later frames.
-    bm.updateGlobeTextureResidency(true, 500, 600_000);
-    await settle();
-    expect(network.requests).toHaveLength(1);
     bm.dispose();
   });
 
-  it('decodes a map whose header fits, and a declared variant without probing it', async () => {
+  it('checks a declared variant\'s real header: a misdeclared one cannot defeat the budget', async () => {
+    const bm = globe();
+    // Declared 4096 × 2048, actually 16384 × 8192.
+    network.auto.set('moon-normal-4k.jpg', { status: 200, body: jpegHeader(16384, 8192, 1_000_000) });
+    await bm.loadGlobeTextures(undefined, { url: 'moon-normal-4k.jpg', width: 4096, height: 2048 }, undefined, undefined, undefined, undefined, undefined, renderer,
+      { maxTexels: MAX, track: false, rethrow: true });
+    expect(decoder.textures).toHaveLength(0);
+    expect(material(bm).normalMap).toBeNull();
+    bm.dispose();
+  });
+
+  it('decodes a map whose header fits, from the same single download', async () => {
     const bm = globe();
     network.auto.set('moon-4k.jpg', { status: 200, body: jpegHeader(4096, 2048) });
-    network.auto.set('moon-normal-4k.jpg', { status: 200 });
-    await bm.loadGlobeTextures('moon-4k.jpg', { url: 'moon-normal-4k.jpg', width: 4096, height: 2048 }, undefined, undefined, undefined, undefined, undefined, renderer,
-      { maxTexels: 16 * 2 ** 20, track: false, rethrow: true });
-    expect(network.requests.filter(r => r.url === 'moon-4k.jpg').map(r => r.range)).toEqual(['bytes=0-262143', undefined]);
-    expect(network.requests.filter(r => r.url === 'moon-normal-4k.jpg').map(r => r.range)).toEqual([undefined]);
+    await bm.loadGlobeTextures('moon-4k.jpg', undefined, undefined, undefined, undefined, undefined, undefined, renderer,
+      { maxTexels: MAX, track: false, rethrow: true });
+    expect(network.requests.map(r => r.url)).toEqual(['moon-4k.jpg']);
     expect(material(bm).map).toBe(decoder.textures[0]);
-    expect(material(bm).normalMap).toBe(decoder.textures[1]);
     bm.dispose();
+  });
+
+  it('keeps the valid relief map reloadable after its sibling was refused: partial success, eviction, revisit', async () => {
+    const bm = globe();
+    network.auto.set('normal-16k.jpg', { status: 200, body: jpegHeader(16384, 8192, 300_000) });
+    network.auto.set('displacement-2k.jpg', { status: 200, body: jpegHeader(2048, 1024) });
+    bm.deferGlobeTextures(tiers(bm, { normal: 'normal-16k.jpg', displacement: 'displacement-2k.jpg' }, MAX), new LoadLimiter(1),
+      { detailAtPx: 100, releaseDelayMs: 1000 });
+    bm.updateGlobeTextureResidency(true, 200, 0);
+    await settle();
+    expect(material(bm).displacementMap).toBe(decoder.textures[0]);
+    expect(bm.residentGlobeTextureTiers).toEqual(['detail']);
+
+    // Zoom away: the displacement map is released.
+    bm.updateGlobeTextureResidency(false, 200, 100);
+    bm.updateGlobeTextureResidency(false, 200, 1100);
+    await settle();
+    expect(material(bm).displacementMap).toBeNull();
+
+    // Zoom back: the displacement map loads again; the refused normal map is not refetched.
+    bm.updateGlobeTextureResidency(true, 200, 2000);
+    await settle();
+    expect(material(bm).displacementMap).toBe(decoder.textures[1]);
+    expect(network.fetched('normal-16k.jpg')).toBe(1);
+    expect(network.fetched('displacement-2k.jpg')).toBe(2);
+    bm.dispose();
+  });
+
+  it('checks both level-0 tiles and the stitched size before decoding either', async () => {
+    const bm = globe();
+    // Each tile alone fits; side by side they are 16384 × 4096, over the budget.
+    network.auto.set('tile-0.dds', { status: 200, body: ddsHeader(8192, 4096) });
+    network.auto.set('tile-1.dds', { status: 200, body: ddsHeader(8192, 4096) });
+    const parse = vi.spyOn((await import('three/examples/jsm/loaders/DDSLoader.js')).DDSLoader.prototype, 'parse');
+    await expect(bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true }))
+      .rejects.toThrow(/exceeds/);
+    expect(parse).not.toHaveBeenCalled();
+    expect(material(bm).map).toBeNull();
+    // Refused: not fetched again.
+    await bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true });
+    expect(network.fetched('tile-0.dds')).toBe(1);
+    bm.dispose();
+  });
+
+  it('refuses a mismatched second tile that the first one gave no warning of', async () => {
+    const bm = globe();
+    network.auto.set('tile-0.dds', { status: 200, body: ddsHeader(1024, 1024) });
+    network.auto.set('tile-1.dds', { status: 200, body: ddsHeader(16384, 8192) });
+    await expect(bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true }))
+      .rejects.toThrow(/exceeds/);
+    expect(material(bm).map).toBeNull();
+    bm.dispose();
+  });
+});
+
+describe('globe map activity for diagnostics', () => {
+  it('reports a replaced texture as released, so the resident estimate does not drift', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const bm = globe();
+    const activity: { phase: string; role: string }[] = [];
+    bm.onGlobeMapActivity = a => activity.push({ phase: a.phase, role: a.role });
+    network.auto.set('normal.jpg', { status: 200 });
+    network.auto.set('displacement.jpg', { status: 503 });
+    bm.deferGlobeTextures(tiers(bm, { normal: 'normal.jpg', displacement: 'displacement.jpg' }), new LoadLimiter(1), { detailAtPx: 100, retryBaseMs: 1000 });
+    bm.updateGlobeTextureResidency(true, 200, now);
+    await settle();
+    now = 1000; bm.updateGlobeTextureResidency(true, 200, now);
+    await settle();
+    bm.dispose();
+    const uploads = activity.filter(a => a.phase === 'uploaded').length;
+    const releases = activity.filter(a => a.phase === 'released').length;
+    expect(uploads).toBe(2);
+    expect(releases).toBe(2);
+    expect(activity.filter(a => a.phase === 'failed').map(a => a.role)).toEqual(['displacementMap', 'displacementMap']);
   });
 });
 

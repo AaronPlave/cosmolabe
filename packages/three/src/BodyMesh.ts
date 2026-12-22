@@ -41,7 +41,7 @@ import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQua
 
 import { AdaptiveGraticule } from './AdaptiveGraticule.js';
 import { GlobeTextureResidency, type GlobeTextureResidencyOptions, type GlobeTextureTier, type LoadLimiter } from './GlobeTextureResidency.js';
-import { GlobeMapTooLarge, assertWithinTexels, probeImageSize } from './GlobeTextureSources.js';
+import { GlobeMapTooLarge, assertWithinTexels, readImageResponse, type ImageSize } from './GlobeTextureSources.js';
 import type { ResourceActivity } from './events/RendererEventMap.js';
 import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
@@ -141,15 +141,13 @@ export interface GlobeTextureLoadOptions {
 export type GlobeTierLoader = (context: { signal: AbortSignal; stillWanted: () => boolean }) => Promise<void>;
 
 /**
- * Some of a globe's maps failed to load. Permanent when every failure is a map
- * refused for its size, which no retry can change.
+ * Some of a globe's maps failed to load, for reasons a retry could fix. A map
+ * refused for its size is not among them: it is remembered and skipped.
  */
 export class GlobeTextureLoadError extends Error {
-  readonly permanent: boolean;
   constructor(body: string, readonly failures: readonly unknown[]) {
     super(`${failures.length} globe map(s) failed for ${body}: ${failures.map(f => f instanceof Error ? f.message : String(f)).join('; ')}`);
     this.name = 'GlobeTextureLoadError';
-    this.permanent = failures.length > 0 && failures.every(f => f instanceof GlobeMapTooLarge);
   }
 }
 
@@ -179,11 +177,9 @@ function anySignal(...signals: (AbortSignal | undefined)[]): AbortSignal {
   return controller.signal;
 }
 
-/** Fetch an image with a cancellable request and decode it as an element. */
-async function loadImageElement(url: string, signal: AbortSignal): Promise<HTMLImageElement> {
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-  const objectUrl = URL.createObjectURL(await response.blob());
+/** Decode fetched image bytes as an element, as the tiled base map's canvas stitch needs. */
+async function decodeImageElement(bytes: Uint8Array<ArrayBuffer>): Promise<HTMLImageElement> {
+  const objectUrl = URL.createObjectURL(new Blob([bytes]));
   try {
     return await new Promise<HTMLImageElement>((resolve, reject) => {
       const img = new Image();
@@ -2749,6 +2745,11 @@ export class BodyMesh extends THREE.Object3D {
   private readonly globeLoads = new AbortController();
   /** Told of each globe map uploaded, refused, failed or released (#88 diagnostics). */
   onGlobeMapActivity: ((activity: ResourceActivity) => void) | null = null;
+  /**
+   * Sources refused for their size on this device. Skipped from then on, so a
+   * revisit neither refetches them nor holds back the tier's other maps.
+   */
+  private readonly refusedGlobeMaps = new Set<string>();
   /** The render target a stitched DDS base map lives in; owned, so disposed with it. */
   private globeBaseTarget: THREE.WebGLRenderTarget | null = null;
 
@@ -2867,9 +2868,8 @@ export class BodyMesh extends THREE.Object3D {
             this.freeGlobeTier(tier);
             return;
           }
-          const permanent = err instanceof GlobeTextureLoadError ? err.permanent : false;
-          console.warn(`[Cosmolabe] Failed to load ${tier} maps for ${this.body.name}${permanent ? '' : '; will retry'}:`, err);
-          residency.policy.failed(tier, performance.now(), permanent);
+          console.warn(`[Cosmolabe] Failed to load ${tier} maps for ${this.body.name}; will retry:`, err);
+          residency.policy.failed(tier, performance.now());
         })
         .finally(() => {
           if (residency.inFlight[tier] === controller) delete residency.inFlight[tier];
@@ -2880,13 +2880,9 @@ export class BodyMesh extends THREE.Object3D {
   /** Drop one tier's maps from the globe material and free their GPU copies. */
   private freeGlobeTier(tier: GlobeTextureTier): void {
     const material = this.mesh.material as THREE.MeshPhongMaterial | THREE.MeshStandardMaterial;
-    const released = (role: string, texture: THREE.Texture | null | undefined) => {
-      if (texture) this.reportGlobeMap('released', role, texture);
-    };
     if (tier === 'base') {
       const map = material.map;
-      released('baseMap', map);
-      this.disposeGlobeTexture(map);
+      if (map) this.releaseGlobeTexture('baseMap', map);
       material.map = null;
       if ('emissiveMap' in material && material.emissiveMap === map) material.emissiveMap = null;
       const untextured = this.globeResidency?.untextured;
@@ -2895,17 +2891,19 @@ export class BodyMesh extends THREE.Object3D {
         if (untextured.emissive && 'emissive' in material) material.emissive.copy(untextured.emissive);
       }
     } else {
-      released('normalMap', material.normalMap);
-      released('displacementMap', material.displacementMap);
-      released('bumpMap', material.bumpMap);
-      this.disposeGlobeTexture(material.normalMap);
-      material.normalMap = null;
-      this.disposeGlobeTexture(material.displacementMap);
-      material.displacementMap = null;
-      this.disposeGlobeTexture(material.bumpMap);
-      material.bumpMap = null;
+      for (const slot of ['normalMap', 'displacementMap', 'bumpMap'] as const) {
+        const texture = material[slot];
+        if (texture) this.releaseGlobeTexture(slot, texture);
+        material[slot] = null;
+      }
     }
     material.needsUpdate = true;
+  }
+
+  /** Report a globe texture released and free it: the one path for a texture leaving the GPU. */
+  private releaseGlobeTexture(role: string, texture: THREE.Texture): void {
+    this.reportGlobeMap('released', role, texture);
+    this.disposeGlobeTexture(texture);
   }
 
   /** Free a globe texture, and the render target it lives in when it owns one. */
@@ -2933,7 +2931,7 @@ export class BodyMesh extends THREE.Object3D {
   private setGlobeMap(material: THREE.MeshPhongMaterial | THREE.MeshStandardMaterial,
     slot: 'normalMap' | 'displacementMap' | 'bumpMap', texture: THREE.Texture): void {
     const previous = material[slot];
-    if (previous && previous !== texture) this.disposeGlobeTexture(previous);
+    if (previous && previous !== texture) this.releaseGlobeTexture(slot, previous);
     material[slot] = texture;
     material.needsUpdate = true;
   }
@@ -2977,7 +2975,10 @@ export class BodyMesh extends THREE.Object3D {
     const fail = (role: string, url: string, e: unknown) => {
       if (isAbort(e)) throw e;
       console.warn(`[Cosmolabe] Failed to load ${role} for ${this.body.name}:`, e);
-      failures.push(e instanceof Error ? e : new Error(`${role}: ${String(e)}`));
+      // A map too large for the device stays too large: remember it and skip
+      // it from now on, and let the tier's other maps count as loaded.
+      if (e instanceof GlobeMapTooLarge) this.refusedGlobeMaps.add(url);
+      else failures.push(e instanceof Error ? e : new Error(`${role}: ${String(e)}`));
       this.onGlobeMapActivity?.({
         kind: 'globe-map', body: this.body.name, role, url,
         phase: e instanceof GlobeMapTooLarge ? 'refused' : 'failed',
@@ -2993,6 +2994,15 @@ export class BodyMesh extends THREE.Object3D {
       renderer?.initTexture(texture);
       this.reportGlobeMap('uploaded', role, texture, url);
     };
+    // A source refused for its size on an earlier load is not fetched again.
+    const usable = (source: GlobeMapSource | undefined) => {
+      const url = globeMapUrl(source);
+      return url && !this.refusedGlobeMaps.has(url) ? source : undefined;
+    };
+    baseMap = usable(baseMap);
+    normalMap = usable(normalMap);
+    displacementMap = usable(displacementMap);
+    bumpMap = usable(bumpMap);
     const normalUrl = globeMapUrl(normalMap);
     const bumpUrl = globeMapUrl(bumpMap);
 
@@ -3003,7 +3013,7 @@ export class BodyMesh extends THREE.Object3D {
           const texture = await this.fetchGlobeMap('baseMap', baseMap, signal, options, live);
           const previous = material.map;
           this.applyBaseMap(material, texture, baseUrl);
-          if (previous && previous !== texture) this.disposeGlobeTexture(previous);
+          if (previous && previous !== texture) this.releaseGlobeTexture('baseMap', previous);
           upload(texture, 'baseMap', baseUrl);
         } catch (e) {
           fail('baseMap', baseUrl, e);
@@ -3091,16 +3101,11 @@ export class BodyMesh extends THREE.Object3D {
     options: GlobeTextureLoadOptions, live: () => void): Promise<THREE.Texture> {
     const url = globeMapUrl(source)!;
     const load = (async () => {
-      const maxTexels = options.maxTexels ?? Infinity;
-      if (Number.isFinite(maxTexels)) {
-        const declared = typeof source === 'object' && source.width && source.height
-          ? { width: source.width, height: source.height } : null;
-        const size = declared ?? await probeImageSize(url, signal);
-        live();
-        if (!size) throw new Error(`Could not read the size of ${url} before decoding it`);
-        assertWithinTexels(url, size, maxTexels);
-      }
-      const texture = await this.loadTexture(url, signal);
+      // One download: under a limit, the file's own header is checked as it
+      // arrives, and an oversized map is cancelled before the rest of it is
+      // fetched or any of it decoded. A declared variant size is not trusted
+      // for this; it only chose the source.
+      const texture = await this.loadTexture(url, signal, options.maxTexels ?? Infinity);
       try {
         live();
       } catch (e) {
@@ -3146,33 +3151,38 @@ export class BodyMesh extends THREE.Object3D {
     const live = () => {
       if (signal.aborted || this.disposed || options.stillWanted?.() === false) throw abortError();
     };
+    if (tileUrls.some(url => this.refusedGlobeMaps.has(url))) return;
+    // Both tiles are read in one download each, their headers checked as they
+    // arrive: a tile over the whole budget is cancelled there, and the stitched
+    // map's actual size — the two tiles side by side — is checked before
+    // anything is decoded (#88).
     const maxTexels = options.maxTexels ?? Infinity;
-    if (Number.isFinite(maxTexels)) {
-      // Both level-0 tiles share a size: the stitched map is twice the first.
-      const size = await probeImageSize(tileUrls[0], signal);
+    let tiles: { bytes: Uint8Array<ArrayBuffer>; size: ImageSize | null }[];
+    try {
+      tiles = await Promise.all(tileUrls.map(async url => {
+        const response = await fetch(url, { signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+        return readImageResponse(response, url, maxTexels);
+      }));
       live();
-      if (!size) throw new Error(`Could not read the size of ${tileUrls[0]} before decoding it`);
-      assertWithinTexels(tileUrls[0], { width: size.width * 2, height: size.height }, maxTexels);
+      if (Number.isFinite(maxTexels)) {
+        const [a, b] = tiles.map(t => t.size!) as [ImageSize, ImageSize];
+        assertWithinTexels(tileUrls[0], { width: a.width + b.width, height: Math.max(a.height, b.height) }, maxTexels);
+      }
+    } catch (e) {
+      if (e instanceof GlobeMapTooLarge) {
+        for (const url of tileUrls) this.refusedGlobeMaps.add(url);
+        this.onGlobeMapActivity?.({ kind: 'globe-map', body: this.body.name, role: 'baseMap', url: tileUrls[0], phase: 'refused', reason: e.message });
+      }
+      throw e;
     }
-
-    // Detect format: extension for regular URLs, magic bytes for blob URLs
-    let isDDS: boolean;
-    if (!tileUrls[0].startsWith('blob:')) {
-      isDDS = tileUrls[0].split('.').pop()?.toLowerCase() === 'dds';
-    } else {
-      const probe = await fetch(tileUrls[0], { signal });
-      const probeBuf = await probe.arrayBuffer();
-      isDDS = isDDSMagic(probeBuf);
-    }
+    const isDDS = isDDSMagic(tiles[0].bytes.buffer);
 
     if (isDDS) {
     // DDS tiles: manual fetch + parse (DDSLoader.loadAsync can silently hang)
-      const loadDDS = async (url: string) => {
-        const resp = await fetch(url, { signal });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
-        const buf = await resp.arrayBuffer();
+      const parseDDS = (bytes: Uint8Array<ArrayBuffer>) => {
         const loader = new DDSLoader();
-        const texData = loader.parse(buf, true);
+        const texData = loader.parse(bytes.buffer, true);
         const tex = new THREE.CompressedTexture(
           texData.mipmaps, texData.width, texData.height,
           texData.format as THREE.CompressedPixelFormat,
@@ -3184,10 +3194,7 @@ export class BodyMesh extends THREE.Object3D {
         tex.needsUpdate = true;
         return tex;
       };
-      const [tex0, tex1] = await Promise.all([
-        loadDDS(tileUrls[0]),
-        loadDDS(tileUrls[1]),
-      ]);
+      const [tex0, tex1] = tiles.map(t => parseDDS(t.bytes));
       try {
         live();
       } catch (e) {
@@ -3232,16 +3239,14 @@ export class BodyMesh extends THREE.Object3D {
 
       rt.texture.colorSpace = THREE.SRGBColorSpace;
       const previous = material.map;
-      const previousTarget = this.globeBaseTarget;
       this.applyBaseMap(material, rt.texture, `tiled[${tileUrls[0]},${tileUrls[1]}]`);
       // The stitched map lives in the target: freeing it frees the target.
-      if (previousTarget && previous === previousTarget.texture) previousTarget.dispose();
-      else if (previous && previous !== rt.texture) previous.dispose();
+      if (previous && previous !== rt.texture) this.releaseGlobeTexture('baseMap', previous);
       this.globeBaseTarget = rt;
       this.reportGlobeMap('uploaded', 'baseMap', rt.texture, tileUrls[0]);
     } else {
       // Image tiles (JPG/PNG): stitch on a canvas
-      const [img0, img1] = await Promise.all(tileUrls.map(url => loadImageElement(url, signal)));
+      const [img0, img1] = await Promise.all(tiles.map(t => decodeImageElement(t.bytes)));
       live();
 
       const canvas = document.createElement('canvas');
@@ -3255,7 +3260,7 @@ export class BodyMesh extends THREE.Object3D {
       texture.colorSpace = THREE.SRGBColorSpace;
       const previous = material.map;
       this.applyBaseMap(material, texture, `tiled[${tileUrls[0]},${tileUrls[1]}]`);
-      if (previous && previous !== texture) this.disposeGlobeTexture(previous);
+      if (previous && previous !== texture) this.releaseGlobeTexture('baseMap', previous);
       this.reportGlobeMap('uploaded', 'baseMap', texture, tileUrls[0]);
     }
   }
@@ -3275,18 +3280,19 @@ export class BodyMesh extends THREE.Object3D {
   /**
    * Fetch and decode one image texture. The fetch is cancelled by `signal`;
    * a decode cannot be, so the caller checks again before using the result.
+   * Under a finite `maxTexels` the file's header is checked as it downloads,
+   * and an oversized file is cancelled and refused before it is decoded.
    */
-  private async loadTexture(url: string, signal?: AbortSignal): Promise<THREE.Texture> {
+  private async loadTexture(url: string, signal?: AbortSignal, maxTexels = Infinity): Promise<THREE.Texture> {
     const response = await fetch(url, { signal });
     if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+    const { bytes } = await readImageResponse(response, url, maxTexels);
     const ext = url.startsWith('blob:') ? '' : url.split(/[?#]/)[0].split('.').pop()?.toLowerCase();
-    if (ext === 'dds') return this.parseDDSBuffer(await response.arrayBuffer());
-    const blob = await response.blob();
     // Blob URLs have no extension — detect DDS from the magic bytes.
-    if (!ext && isDDSMagic(await blob.slice(0, 4).arrayBuffer())) return this.parseDDSBuffer(await blob.arrayBuffer());
+    if (ext === 'dds' || isDDSMagic(bytes.buffer)) return this.parseDDSBuffer(bytes.buffer);
     // Decoded from the bytes already fetched, by the same image loader three
     // uses for a URL, so orientation and colour handling are unchanged.
-    const objectUrl = URL.createObjectURL(blob);
+    const objectUrl = URL.createObjectURL(new Blob([bytes]));
     try {
       return await new THREE.TextureLoader().loadAsync(objectUrl);
     } finally {

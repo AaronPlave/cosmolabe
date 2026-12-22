@@ -835,13 +835,16 @@ function startSceneWorkers(): void {
     // Demand-driven (#88): no worker, and no second CSPICE heap, until a
     // trajectory actually asks for a cache. On a constrained device it is
     // also released once idle and rebuilt by the next build.
+    // Tagged with this scene's record: a worker that outlives its scene (a
+    // furnish finishing after a switch) cannot write into the next record.
+    const recordId = startupRecordId;
     cacheWorker = new TrajectoryCacheWorker({
       createWorker: () => new SpiceCacheRelayWorker(),
       wasmUrl: hooks.cspiceWasmUrl,
       kernels: () => currentWorkerKernels(),
       idleTimeoutMs: deviceBudget.trajectoryWorkerIdleMs,
       onActivity: ({ phase, kernels, reason }) => markStartupStage(
-        `trajectory worker ${phase}${kernels !== undefined ? ` (${kernels} kernels)` : ''}${reason ? `: ${reason}` : ''}`),
+        `trajectory worker ${phase}${kernels !== undefined ? ` (${kernels} kernels)` : ''}${reason ? `: ${reason}` : ''}`, {}, recordId),
     });
     cacheWorkerSynchronized = Promise.resolve(true);
     // Lazy: nothing is spawned until a search actually runs, and the same
@@ -864,6 +867,18 @@ function startSceneWorkers(): void {
 const diagnosedCanvases = new WeakSet<HTMLCanvasElement>();
 /** The opt-in startup record of the load in progress; stale scenes write nothing into it. */
 let startupRecordId = 0;
+/** Whether the scene about to be built already has a record (a catalog URL load begins one early). */
+let sceneRecordBegun = false;
+
+/** Begin the opt-in startup record for the next scene. */
+function beginSceneRecord(catalog: string): void {
+  startupRecordId = beginStartupRecord(catalog, {
+    tier: deviceBudget.tier,
+    devicePixelRatio: typeof window === 'undefined' ? 1 : window.devicePixelRatio,
+    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  });
+  sceneRecordBegun = true;
+}
 
 /**
  * Feed the opt-in startup record (#88): the ratio, drawing buffer and WebGL
@@ -917,6 +932,9 @@ function initScene(
   modelFiles?: Map<string, string>,
   geographicCatalogs?: readonly PreparedGeographicCatalog[],
 ) {
+  // Every scene gets its own record; a local-file load has not begun one.
+  if (!sceneRecordBegun) beginSceneRecord('Local files');
+  sceneRecordBegun = false;
   // Nothing to clean up here: the scene that was up was torn down before its
   // SPICE instance was replaced (`teardownScene`), which is the only way in.
   // The home screen's backdrop shares this canvas; a scene takes it over.
@@ -1205,11 +1223,8 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
   // catalog graph is what knows the kernel byte total, so the bar sits at zero
   // for the moment it takes to fetch and then gets its phase weights.
   beginLoad('Fetching catalog', { catalog: name });
-  startupRecordId = beginStartupRecord(name, {
-    tier: deviceBudget.tier,
-    devicePixelRatio: typeof window === 'undefined' ? 1 : window.devicePixelRatio,
-    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
-  });
+  beginSceneRecord(name);
+  const recordId = startupRecordId;
 
   try {
     const graph = await loadCatalogFromUrl(entryUrl, fetcher);
@@ -1254,6 +1269,9 @@ export async function loadCatalogUrl(canvas: HTMLCanvasElement, entryUrl: string
     initScene(canvas, graph.catalogs.map(c => c.json as Record<string, unknown>), dataFiles, undefined, undefined, geographicCatalogs);
     attachStreaming();
   } catch (err) {
+    // Its record stays as the report of where it died; the next scene starts its own.
+    markStartupStage(`load failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}`, {}, recordId);
+    if (startupRecordId === recordId) sceneRecordBegun = false;
     // A load that dies mid-way (missing catalog, a kernel the scene can't do
     // without) must not leave the bar sitting at whatever fraction it reached.
     // Close it and let the error surface. The home screen comes back, which

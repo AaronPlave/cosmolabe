@@ -53,12 +53,15 @@ A catalog can declare lower-resolution copies of a Globe map in
 }
 ```
 
-Under a texel limit, the renderer uses the largest declared variant that fits,
-and never fetches the original. A map with no fitting variant has its size
-read from the first bytes of the file (JPEG, PNG, WebP or DDS header) before it
-is decoded; a map over the limit is refused, and the body draws without it.
-Maps are never downloaded at full size and shrunk in the browser. A desktop
-always uses the catalog's own maps.
+Under a texel limit, the renderer picks the largest declared variant that fits,
+and never fetches the original when one does. The declared size only chooses
+the file. Every map, a variant included, is fetched once, and its real size is
+read from its header (JPEG, PNG, WebP or DDS) in the first bytes of that
+download; a file over the limit is refused, its download cancelled, and the
+body draws without it. A colour map split into two tiles has both headers
+checked, and their joined size, before either is decoded. Maps are never
+downloaded at full size and shrunk in the browser. A desktop always uses the
+catalog's own maps.
 
 ### On-demand globe maps
 
@@ -71,8 +74,11 @@ it, or all draw it below half that size, for 5 seconds.
 
 A release or a scene switch cancels the map's fetch; a decode that finishes
 anyway is freed before it reaches the material or the GPU. A failed load is
-retried after 2, then 4 seconds, and given up after the third failure; maps
-that did load stay applied. A map refused for its size is not retried.
+retried after 2, then 4 seconds, and given up for that visit after the third
+failure; the next time the body comes into view it gets three fresh tries.
+Maps that did load stay applied, and the others in the same group still load
+and reload. A file refused for its size is remembered and never fetched again,
+without holding back the group's other maps.
 
 Maps that load later are not part of the initial asset set, so a body that
 starts in view can appear untextured for a moment after the scene reports
@@ -98,8 +104,8 @@ flight keeps the idle timer from releasing it.
 - `?diagnostics=startup` records each load stage in `localStorage`: kernel
   download and furnish, the trajectory worker, renderer setup with its pixel
   ratio, drawing buffer and WebGL context attributes, initial asset progress,
-  each globe map uploaded, refused or released with an estimate of its GPU
-  bytes, WebGL context loss, and settling. A load settles once its initial
+  each globe map uploaded, refused or released (a replaced map counts as
+  released) with an estimate of its GPU bytes, WebGL context loss, and settling. A load settles once its initial
   assets are ready, no on-demand map is loading, and 30 frames have been drawn
   since; what happens after that is recorded separately. If the browser reloads
   the page, the home screen says where the last load stopped and offers a

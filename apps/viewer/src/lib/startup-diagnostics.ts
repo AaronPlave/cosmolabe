@@ -102,12 +102,45 @@ function save(): void {
   }
 }
 
+/**
+ * A stored record made whole: one written by an older version of this module
+ * lacks fields added since, and an opt-in diagnostic must never break the home
+ * screen. Anything not shaped like a record at all is dropped.
+ */
+export function normalizeStartupRecord(raw: unknown): StartupRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<StartupRecord> & Record<string, unknown>;
+  const stages = (list: unknown): StartupStage[] => Array.isArray(list)
+    ? list.filter((s): s is StartupStage => !!s && typeof s === 'object' && typeof (s as StartupStage).stage === 'string')
+      .map(s => ({ ...s, at: typeof s.at === 'number' && Number.isFinite(s.at) ? s.at : 0 }))
+    : [];
+  const device = (r.device && typeof r.device === 'object' ? r.device : {}) as Partial<StartupDevice>;
+  return {
+    id: typeof r.id === 'number' ? r.id : 0,
+    catalog: typeof r.catalog === 'string' ? r.catalog : 'an unknown catalog',
+    startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
+    device: {
+      tier: typeof device.tier === 'string' ? device.tier : 'unknown',
+      devicePixelRatio: typeof device.devicePixelRatio === 'number' ? device.devicePixelRatio : 0,
+      userAgent: typeof device.userAgent === 'string' ? device.userAgent : '',
+      ...(typeof device.renderPixelRatio === 'number' && { renderPixelRatio: device.renderPixelRatio }),
+      ...(Array.isArray(device.drawingBuffer) && device.drawingBuffer.length === 2 && { drawingBuffer: device.drawingBuffer }),
+      ...(device.context && typeof device.context === 'object' && { context: device.context }),
+    },
+    stages: stages(r.stages),
+    later: stages(r.later),
+    settled: r.settled === true,
+    contextLost: r.contextLost === true,
+    residentMapBytes: typeof r.residentMapBytes === 'number' && Number.isFinite(r.residentMapBytes) ? r.residentMapBytes : 0,
+  };
+}
+
 /** The record the previous page left, read before this page writes its own. */
 const previous: StartupRecord | null = (() => {
   if (!enabled) return null;
   try {
     const raw = storage()?.getItem(KEY);
-    return raw ? JSON.parse(raw) as StartupRecord : null;
+    return raw ? normalizeStartupRecord(JSON.parse(raw)) : null;
   } catch {
     return null;
   }

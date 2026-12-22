@@ -89,6 +89,51 @@ describe('startup diagnostics', () => {
     expect(record.stages.map(s => s.stage)).toEqual(['load started']);
   });
 
+  it('ignores late worker activity from a scene that was replaced', async () => {
+    const store = new MemoryStorage();
+    const diagnostics = await page('?diagnostics=startup', store);
+    const bennu = diagnostics.beginStartupRecord('Bennu', device);
+    diagnostics.markStartupStage('trajectory worker started', {}, bennu);
+    const cassini = diagnostics.beginStartupRecord('Cassini at Saturn', device);
+    // The Bennu worker's idle release fires after the Cassini load began.
+    diagnostics.markStartupStage('trajectory worker released', {}, bennu);
+    diagnostics.markStartupStage('trajectory worker started', {}, cassini);
+    expect(diagnostics.currentStartupRecord()!.stages.map(s => s.stage))
+      .toEqual(['load started', 'trajectory worker started']);
+  });
+
+  it('reads a record left by an older version without breaking the report', async () => {
+    const store = new MemoryStorage();
+    // Written before records had an id, a later list, a resident tally or context details.
+    store.setItem('cosmolabe:startup-diagnostics', JSON.stringify({
+      catalog: 'OSIRIS-REx at Bennu',
+      startedAt: '2026-12-01T10:00:00.000Z',
+      device: { tier: 'constrained', devicePixelRatio: 3, userAgent: 'iPhone' },
+      stages: [{ stage: 'load started', at: 10 }, { stage: 'kernel furnish', at: 900 }, { nonsense: true }],
+      settled: false,
+    }));
+    store.setItem('cosmolabe:startup-diagnostics:on', '1');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diagnostics = await page('', store);
+    diagnostics.reportPreviousStartup();
+    const previous = diagnostics.previousStartupRecord()!;
+    expect(previous).toMatchObject({ later: [], residentMapBytes: 0, contextLost: false });
+    expect(previous.stages.map(s => s.stage)).toEqual(['load started', 'kernel furnish']);
+    expect(diagnostics.summarizeStartup(previous)).toContain('kernel furnish');
+    expect(diagnostics.startupReportText(previous)).toContain('Catalog: OSIRIS-REx at Bennu');
+  });
+
+  it('drops a stored value that is not a record at all', async () => {
+    expect((await page('', new MemoryStorage())).normalizeStartupRecord('garbage')).toBeNull();
+    const store = new MemoryStorage();
+    store.setItem('cosmolabe:startup-diagnostics', '[1,2,3');
+    store.setItem('cosmolabe:startup-diagnostics:on', '1');
+    const diagnostics = await page('', store);
+    expect(diagnostics.previousStartupRecord()).toBeNull();
+    const fixed = diagnostics.normalizeStartupRecord({ device: null, stages: 'no' })!;
+    expect(diagnostics.startupReportText(fixed)).toContain('an unknown catalog');
+  });
+
   it('stays bounded and keeps the first stage', async () => {
     const store = new MemoryStorage();
     const diagnostics = await page('?diagnostics=startup', store);
