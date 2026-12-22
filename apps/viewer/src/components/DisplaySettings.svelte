@@ -65,13 +65,14 @@
     const s = getRenderer()?.terrainShadowSummary() ?? null;
     return s && JSON.stringify({ mode: s.mode, state: s.state, unknown: Math.round(s.unknownFraction * 100), coarse: Math.round(s.coarseFraction * 100), baked: s.bakedOnly, limited: s.limited });
   });
-  const shadow = $derived(shadowSummary ? JSON.parse(shadowSummary) as { mode: 'off' | 'low' | 'medium' | 'high'; state: string | null; unknown: number; coarse: number; baked: boolean; limited: { body: string; limit: 'texture-units' | 'base-over-budget' }[] } : null);
+  const shadow = $derived(shadowSummary ? JSON.parse(shadowSummary) as { mode: 'off' | 'low' | 'medium' | 'high'; state: string | null; unknown: number; coarse: number; baked: boolean; limited: { body: string; limit: 'texture-units' | 'base-over-budget' | 'texture-size' }[] } : null);
   // Bodies whose shadows, though chosen, this device cannot draw (#428), said beside the control whatever the others do.
   const shadowLimitText = $derived.by(() => {
     if (!shadow?.limited.length) return '';
     const names = (limit: string) => shadow.limited.filter(l => l.limit === limit).map(l => l.body).join(', ');
     const lines = [];
     if (names('texture-units')) lines.push(`Terrain shadows are off on ${names('texture-units')}: this device has no texture units left for them there.`);
+    if (names('texture-size')) lines.push(`Terrain shadows are off on ${names('texture-size')}: their height maps are larger than this device's textures.`);
     if (names('base-over-budget')) lines.push(`${names('base-over-budget')} terrain needs more texture units than this device has, so its shadows and imagery layers are off.`);
     return lines.join(' ');
   });

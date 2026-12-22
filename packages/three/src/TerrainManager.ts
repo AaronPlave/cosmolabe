@@ -30,7 +30,7 @@ import { directionToCubeFace, type CubeFace } from './surface/CubeSphere.js';
 import { fetchWithRetry, fetchCompleteResponse } from './fetchWithRetry.js';
 import { dayNumber, parseTimeExtent, resolveImageryTime, ImageryTimeFollower, type ImageryAvailability, type ImageryLayerTime, type ImageryTemporalConfig, type ImageryTimePolicy, type ResolvedImageryTime } from './ImageryTime.js';
 import { linkedSamplerUnits, materialTextureUnits, planTerrainTextures, WEBGL2_MIN_TEXTURE_UNITS, type TerrainTextureLimit, type TerrainTexturePlan } from './TerrainTextureBudget.js';
-import { SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, injectSolarShadowIntoShader, type ClipmapLevelConfig, type ClipmapSource, type SolarShadowConfig, type SolarShadowFrame, type SolarShadowQuality, type SolarShadowStatus, type SolarShadowDebugMode, type SolarShadowUniforms } from './SolarShadowClipmap.js';
+import { SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, SolarShadowTextureSizeError, injectSolarShadowIntoShader, type ClipmapLevelConfig, type ClipmapSource, type SolarShadowConfig, type SolarShadowFrame, type SolarShadowQuality, type SolarShadowStatus, type SolarShadowDebugMode, type SolarShadowUniforms } from './SolarShadowClipmap.js';
 import { CUBE_IMAGERY_SAMPLERS, CubeImageryLayer, type CubeImageryConfig, type CubeImageryStats } from './CubeImageryLayer.js';
 import { needsNearSurfaceDetail, radialCellRadius, radialCubeCoordinates, renderedCubeRadius, type NearSurfaceDetail } from './surface/CubeNavigation.js';
 
@@ -987,6 +987,8 @@ export class TerrainManager {
    * on this device, `base-over-budget` when the tile program alone needs more units than the device has. Null otherwise.
    */
   solarShadowLimit: TerrainTextureLimit | null = null;
+  /** The configured clipmap's atlases do not fit this device's textures: shadows stay off for this terrain. */
+  private solarShadowTooLarge = false;
 
   /** Whether this terrain has CPU heights a shadow can be built from: cube-sphere grids or decoded quantized-mesh tiles. */
   get supportsSolarShadow(): boolean {
@@ -1068,7 +1070,7 @@ export class TerrainManager {
     const wanted = this.solarShadowsOn && this.solarShadowRequest !== null && this.supportsSolarShadow;
     const base = this.baseTextureUnits, plan = this.texturePlan(this.activeOverlays.size, wanted);
     const baseOver = base > plan.units;
-    const granted = wanted && plan.solarShadow && !baseOver;
+    let granted = wanted && plan.solarShadow && !baseOver;
     const limit: TerrainTextureLimit | null = baseOver ? 'base-over-budget' : wanted && !granted ? 'texture-units' : null;
     if (baseOver) {
       this.warnOnce('terrain-texture-base', `[Cosmolabe:Terrain] The terrain's shader needs ${base} texture units, more than this device's ${plan.units}; terrain shadows and imagery overlays stay off.`);
@@ -1076,12 +1078,22 @@ export class TerrainManager {
       this.warnOnce('solar-shadow-texture-units', `[Cosmolabe:Terrain] Terrain shadows need ${SOLAR_SHADOW_SAMPLERS} more texture units than this device leaves (${plan.units}, ${base} in use); they stay off.`);
     }
     this.solarShadowLimit = limit;
-    if (granted && !this.solarShadow) {
-      this.createSolarShadow(this.solarShadowRequest!);
-      const quality = this.viewerSolarQuality ?? this.solarQuality;
-      this.solarShadow!.setQuality(quality);
-      this.orbitalSolarShadow?.setQuality(quality);
+    if (granted && !this.solarShadow && !this.solarShadowTooLarge) {
+      try {
+        this.createSolarShadow({ ...this.solarShadowRequest!, maxTextureSize: this.renderer?.capabilities?.maxTextureSize });
+        const quality = this.viewerSolarQuality ?? this.solarQuality;
+        this.solarShadow!.setQuality(quality);
+        this.orbitalSolarShadow?.setQuality(quality);
+      } catch (err) {
+        if (!(err instanceof SolarShadowTextureSizeError)) throw err;
+        this.warnOnce('solar-shadow-texture-size', `[Cosmolabe:Terrain] ${err.message}`);
+        this.solarShadow = this.orbitalSolarShadow = this.drawingSolarShadow = null;
+        this.solarMaterialUniforms = undefined;
+        this.solarShadowTooLarge = true;
+      }
     }
+    if (this.solarShadowTooLarge && wanted) this.solarShadowLimit = 'texture-size';
+    granted &&= this.solarShadow !== null;
     if (granted !== this.solarShadowGranted) {
       this.solarShadowGranted = granted;
       this.refreshTileMaterials();
@@ -3689,11 +3701,13 @@ export class TerrainManager {
   /** Enable eclipse shadow receiving on all current and future terrain tiles. */
   enableShadowReceiving(uniforms: ShadowUniforms): void {
     this.shadowUniforms = uniforms;
+    this.reconcileTextureBudget();
   }
 
   /** Enable aerial-perspective compositing on all current and future terrain tiles. */
   enableAerialPerspective(uniforms: AerialPerspectiveUniforms): void {
     this.aerialPerspectiveUniforms = uniforms;
+    this.reconcileTextureBudget();
   }
 
   private customizeTileMaterial(scene: THREE.Object3D, tile: any): void {

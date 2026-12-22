@@ -28,7 +28,7 @@ export interface TerrainTextureDemand {
 
 export type TerrainTextureFeature = 'solar-shadow' | 'overlays';
 /** Why a feature asked for is off: too few units left for it, or a base program alone over the device's units. */
-export type TerrainTextureLimit = 'texture-units' | 'base-over-budget';
+export type TerrainTextureLimit = 'texture-units' | 'base-over-budget' | 'texture-size';
 
 /** Texture properties of three.js's lit materials that each add a fragment sampler when set. */
 const MATERIAL_MAPS = [

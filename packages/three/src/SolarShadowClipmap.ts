@@ -66,6 +66,11 @@ export interface SolarShadowConfig {
    * unknown texels a ray is not called clear until it rises above this. Default 10 (lunar/Martian global relief).
    */
   unknownReliefKm?: number;
+  /**
+   * The device's largest texture side (`capabilities.maxTextureSize`); default WebGL 2's minimum, 2048. The level atlases
+   * are up to two of the largest level wide and high (#428), and must fit.
+   */
+  maxTextureSize?: number;
 }
 
 export const DEFAULT_CLIPMAP_LEVELS: readonly ClipmapLevelConfig[] = [
@@ -284,9 +289,10 @@ export class SolarShadowClipmap {
   private atlas: { target: THREE.WebGLRenderTarget; material: THREE.ShaderMaterial } | null = null;
   /** Atlas tile size, texels: the largest level's. */
   private readonly tileSize: number;
-  /** `uniforms.heights`, and whether the renderer has allocated it (later uploads send only the rows that changed). */
+  /** `uniforms.heights`. Allocated empty; each completed level is copied into its tile on the GPU (`flushHeights`). */
   private readonly heightAtlas: THREE.DataTexture;
-  private heightAtlasAllocated = false;
+  /** Completed levels not yet copied into the atlas, by level index: the newest data of each. */
+  private readonly pendingHeights = new Map<number, Float32Array>();
   /** Bumped whenever what the horizon maps depend on changes, other than the Sun. */
   private dataVersion = 0;
   private horizon: {
@@ -315,8 +321,14 @@ export class SolarShadowClipmap {
     this.levels = cfgs.map(cfg => this.makeLevel(cfg));
     this.tileSize = Math.max(...cfgs.map(l => l.size));
     const [atlasW, atlasH] = atlasTexels(cfgs.length, this.tileSize);
+    const maxTextureSize = config.maxTextureSize ?? 2048;
+    if (atlasW > maxTextureSize || atlasH > maxTextureSize) {
+      throw new SolarShadowTextureSizeError(`Solar shadow clipmap: its ${atlasW}×${atlasH} level atlas exceeds this device's ${maxTextureSize}-texel textures; use smaller levels.`);
+    }
+    // Zeros (validity 0: unknown) for the allocation only: once the renderer has allocated the atlas, the CPU copy is
+    // dropped, and levels go to the GPU one tile at a time.
     this.heightAtlas = makeTexture(new Float32Array(atlasW * atlasH * 4), atlasW, atlasH, this.hardwareLinear);
-    this.heightAtlas.onUpdate = () => { this.heightAtlasAllocated = true; };
+    this.heightAtlas.onUpdate = () => { (this.heightAtlas.image as { data: Float32Array | null }).data = null; };
     const dummy = () => placeholder();
     const U = this.levels;
     this.uniforms = {
@@ -544,19 +556,29 @@ export class SolarShadowClipmap {
     this.finishState();
   }
 
-  /**
-   * Copy a completed level into its tile of the height atlas. Once the atlas is allocated on the GPU only the tile's rows
-   * are sent (one `texSubImage2D` each), so a level build uploads what it did with a texture of its own.
-   */
+  /** Queue a completed level for its tile of the height atlas (copied by `flushHeights`, before the next draw). */
   private uploadLevel(i: number, data: Float32Array): void {
-    const t = this.heightAtlas, image = t.image as { data: Float32Array; width: number };
-    const n = this.levels[i].cfg.size, [ox, oy] = atlasTile(i, this.tileSize), W = image.width;
-    for (let y = 0; y < n; y++) {
-      const start = ((oy + y) * W + ox) * 4;
-      image.data.set(data.subarray(y * n * 4, (y + 1) * n * 4), start);
-      if (this.heightAtlasAllocated) t.addUpdateRange(start, n * 4);
+    this.pendingHeights.set(i, data);
+  }
+
+  /**
+   * Copy the levels completed since the last frame into their atlas tiles: one `texSubImage2D` per level, as large as
+   * the level, with no CPU copy of the atlas kept. Runs before the horizon pass and the terrain draw read the heights.
+   */
+  flushHeights(renderer: THREE.WebGLRenderer): number {
+    if (!this.pendingHeights.size) return 0;
+    const at = new THREE.Vector2();
+    let copied = 0;
+    for (const [i, data] of this.pendingHeights) {
+      const n = this.levels[i].cfg.size, [ox, oy] = atlasTile(i, this.tileSize);
+      // Never uploaded itself: three.js sends its data straight into the atlas.
+      const level = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.FloatType);
+      renderer.copyTextureToTexture(level, this.heightAtlas, null, at.set(ox, oy));
+      level.dispose();
+      copied++;
     }
-    t.needsUpdate = true;
+    this.pendingHeights.clear();
+    return copied;
   }
 
   /** Next pass of a waiting build: keep its known texels, sample the rest again (their tiles were requested). */
@@ -622,6 +644,7 @@ export class SolarShadowClipmap {
    * data hold still.
    */
   renderHorizons(renderer: THREE.WebGLRenderer): void {
+    this.flushHeights(renderer);
     if (this.uniforms.enabled.value < 0.5) return;
     if (!this.horizon) {
       const target = horizonTarget(this.uniforms.atlas.value, true);
@@ -838,6 +861,9 @@ function qualityUniforms(q: SolarShadowQuality) {
   const p = SOLAR_SHADOW_QUALITY[q];
   return { stepTexels: { value: p.stepTexels }, maxSteps: { value: p.maxSteps } };
 }
+
+/** The level atlases would not fit the device's largest texture. */
+export class SolarShadowTextureSizeError extends Error {}
 
 /** Texel origin of level i's tile: 2×2 tiles of `tile` texels, level 0 at the origin. */
 function atlasTile(i: number, tile: number): [number, number] {

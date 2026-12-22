@@ -82,7 +82,10 @@ try {
       return names;
     };
 
-    function render({ elDeg, azDeg, ridge, mode, holeFromKm = null, quality = 'high', hardwareLinear = floatLinear, asIs, flood = false, shadow = true, siteMoveKm = 0 }) {
+    // A body-fixed focus `km` north of the strip's centre (east = +Y, north = +Z, up = +X).
+    const north = (km) => { const a = km / R; return toScene([R * Math.cos(a), (E0 + E1) / 2, R * Math.sin(a)]); };
+
+    function render({ elDeg, azDeg, ridge, mode, holeFromKm = null, quality = 'high', hardwareLinear = floatLinear, asIs, flood = false, shadow = true, siteMoveKm = 0, focusNorthKm = 0, anchorNorthKm = null, cameraAltKm = 80 }) {
       const crest = ridgeAt(ridge);
       const source = {
         datum, revision: 0,
@@ -133,16 +136,19 @@ try {
       // Overhead orthographic view of the strip (east = image right).
       const camera = new THREE.OrthographicCamera(-(E1 - E0) / 2 * SCALE, (E1 - E0) / 2 * SCALE, 0.4 * SCALE, -0.4 * SCALE, 1e-6, 300 * SCALE);
       const centreE = (E0 + E1) / 2;
-      camera.position.copy(toScene([R + 80, centreE, 0]));
+      camera.position.copy(toScene([R + cameraAltKm, centreE, 0]));
       camera.up.set(0, 0, 1).applyQuaternion(rot);
       camera.lookAt(toScene([R, centreE, 0]));
       camera.updateMatrixWorld();
       photo.centerView.value.copy(bodyPos).applyMatrix4(camera.matrixWorldInverse);
 
       const frame = { camera, bodyPosition: bodyPos, bodyToScene: rot, sunPosition: sunPos, scaleFactor: SCALE,
-        focus: toScene([R, centreE, 0]) };
+        focus: north(focusNorthKm) };
       // The ortho camera is 80 km up: well inside the default range. Build to completion.
       const t0 = performance.now();
+      // Anchored first at another focus (before any horizon map exists, so no site fade): the same tangent frame as a
+      // clipmap that started there and moved here.
+      if (anchorNorthKm !== null) clip.update({ ...frame, focus: north(anchorNorthKm) }, 0);
       for (let k = 0; k < 8; k++) clip.update(frame, 0);
       const buildMs = performance.now() - t0;
       clip.setDebug(mode);
@@ -162,10 +168,17 @@ try {
       if (siteMoveKm) {
         // Move the focus north far enough to move the site (four camera altitudes), the clock held still: the fade has not
         // started, so the frame is drawn from the horizon maps copied before the move, at their old centres.
-        const a = siteMoveKm / R;
-        clip.update({ ...frame, focus: toScene([R * Math.cos(a), centreE, R * Math.sin(a)]) }, 0);
+        const moved = { ...frame, focus: north(siteMoveKm) };
+        clip.update(moved, 0);
         clip.renderHorizons(renderer);
         out.moved = { status: clip.status, row: draw() };
+        // Then let the clock run: every level is rebuilt at the new site (its heights uploaded into the atlas, already on
+        // the GPU, row by row) and the fade completes.
+        for (let k = 1; k <= 12; k++) { clip.update(moved, 1000 * k); clip.renderHorizons(renderer); }
+        out.settled = { status: clip.status, row: draw() };
+        clip.setDebug(3);
+        out.settled.alignment = draw();
+        clip.setDebug(mode);
       }
       clip.dispose(); material.dispose(); geo.dispose();
       return out;
@@ -173,13 +186,20 @@ try {
 
     const ridge = { d0: 30, width: 2, height: 1.5 };
     const site = (() => {
-      // (6) Mars only: on the Moon a move past 4 × 80 km also passes the 10° anchor reset, which starts over instead.
-      if (R < 3000) return null;
-      const r = render({ elDeg: 2.5, azDeg: 90, ridge, mode: 1, siteMoveKm: 330 });
-      let maxDiff = 0;
-      r.row.forEach((p, x) => { maxDiff = Math.max(maxDiff, Math.abs(p[0] - r.moved.row[x][0])); });
-      const shadowed = r.row.filter(p => p[0] < 0.5).length;
-      return { siteMoves: r.moved.status.siteMoves - r.status.siteMoves, siteFade: r.moved.status.siteFade, maxDiff, shadowed };
+      // (6) From 20 km up a move of 100 km north moves the site (past 4 × 20 km) without resetting the anchor (10°).
+      const view = { elDeg: 2.5, azDeg: 90, ridge, mode: 1, cameraAltKm: 20 };
+      const r = render({ ...view, siteMoveKm: 100 });
+      const fresh = render({ ...view, focusNorthKm: 100, anchorNorthKm: 0 });
+      const diff = (a, b) => a.reduce((m, p, x) => Math.max(m, Math.abs(p[0] - b[x][0])), 0);
+      const green = r.settled.alignment.filter(([rr, g]) => g > 0.5 && rr < 0.5).length;
+      return {
+        siteMoves: r.moved.status.siteMoves - r.status.siteMoves, siteFade: r.moved.status.siteFade,
+        shadowed: r.row.filter(p => p[0] < 0.5).length, maxDiff: diff(r.row, r.moved.row),
+        // After the fade: the same frame as a clipmap built at the new site from the start, and aligned with the terrain.
+        settledFade: r.settled.status.siteFade, settledState: r.settled.status.state,
+        settledShadowed: r.settled.row.filter(p => p[0] < 0.5).length, settledMaxDiff: diff(r.settled.row, fresh.row),
+        settledGreen: green / r.settled.alignment.length,
+      };
     })();
     const colE = (x) => E0 + (x + 0.5) * (E1 - E0) / W;
     const out = { scale: SCALE, ridge, alignment: {}, sweeps: [], unknown: {}, timing: {}, site };
@@ -322,6 +342,9 @@ try {
       assert.equal(r.site.siteMoves, 1, `${r.body}: the site did not move: ${JSON.stringify(r.site)}`);
       assert.equal(r.site.siteFade, 0, `${r.body}: the fade started at once: ${JSON.stringify(r.site)}`);
       assert.ok(r.site.shadowed > 20 && r.site.maxDiff < 0.01, `${r.body}: the copied horizon maps draw a different frame: ${JSON.stringify(r.site)}`);
+      assert.equal(r.site.settledFade, 1, `${r.body}: the site fade never completed: ${JSON.stringify(r.site)}`);
+      assert.ok(r.site.settledShadowed > 20 && r.site.settledMaxDiff < 0.01, `${r.body}: after the move, the frame differs from a clipmap built there: ${JSON.stringify(r.site)}`);
+      assert.ok(r.site.settledGreen > 0.85, `${r.body}: after the move, heights uploaded into the atlas do not match the terrain: ${JSON.stringify(r.site)}`);
     }
     summary[r.body] = { floatLinear: r.floatLinear, otherFilterPath: r.otherFilterPath, alignment: r.alignment, worstMean: r.worstMean, worstMax: r.worstMax, compared: r.compared, leaks: r.leaks,
       falseShadow: r.falseShadow, clipmapSamplers: r.clipmapSamplers, site: r.site, quality: Object.fromEntries(Object.entries(r.quality).map(([q, v]) => [q, { worstMean: v.worstMean, leaks: v.leaks, falseShadow: v.falseShadow, maxEdgeShiftKm: Math.max(...v.edges.map(e => Math.abs(e.shiftKm ?? 0))) }])), maxEdgeShiftKm: Math.max(...r.edges.map(e => Math.abs(e.shiftKm ?? 0))), unknown: r.unknown };

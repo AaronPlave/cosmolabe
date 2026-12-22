@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, gnomonicCoordinates, gnomonicDirection, injectSolarShadowIntoShader, solarShadowGlsl, tangentFrame,
+  SOLAR_SHADOW_SAMPLERS, SolarShadowClipmap, SolarShadowTextureSizeError, gnomonicCoordinates, gnomonicDirection, injectSolarShadowIntoShader, solarShadowGlsl, tangentFrame,
   type ClipmapSource, type SolarShadowFrame,
 } from '../SolarShadowClipmap.js';
 
@@ -208,6 +208,12 @@ describe('SolarShadowClipmap texture atlases (#428)', () => {
     expect(textures.sort()).toEqual(['uSsHeights', 'uSsHorizons', 'uSsOldHz']);
   });
 
+  it('refuses levels whose atlas would not fit the device\'s largest texture', () => {
+    expect(() => new SolarShadowClipmap(source(), { maxTextureSize: 256 })).toThrow(SolarShadowTextureSizeError);
+    expect(() => new SolarShadowClipmap(source(), { maxTextureSize: 512 })).not.toThrow();
+    expect(() => new SolarShadowClipmap(source(), { levels: [{ halfKm: 8, size: 2048 }, { halfKm: 24, size: 64 }] })).toThrow(/4096×2048/);
+  });
+
   it('lays out one tile per level, the largest level setting the tile size', () => {
     const one = new SolarShadowClipmap(source(), { levels: [{ halfKm: 8, size: 64 }] });
     expect(one.uniforms.atlas.value.toArray()).toEqual([64, 64, 64]);
@@ -218,38 +224,56 @@ describe('SolarShadowClipmap texture atlases (#428)', () => {
     expect([image(four).width, image(four).height]).toEqual([512, 512]);
   });
 
-  it('copies each level into its own tile, as the CPU reads it', () => {
+  /** A renderer that records `copyTextureToTexture` into a CPU copy of the destination, as WebGL would. */
+  const recorder = (w: number, h: number) => {
+    const atlas = new Float32Array(w * h * 4), copies: { x: number; y: number; n: number }[] = [];
+    const renderer = {
+      copyTextureToTexture(src: THREE.DataTexture, _dst: THREE.Texture, _region: null, at: THREE.Vector2) {
+        const { data, width: n } = src.image as unknown as { data: Float32Array; width: number };
+        copies.push({ x: at.x, y: at.y, n });
+        for (let y = 0; y < n; y++) atlas.set(data.subarray(y * n * 4, (y + 1) * n * 4), ((at.y + y) * w + at.x) * 4);
+      },
+    } as unknown as THREE.WebGLRenderer;
+    return { renderer, atlas, copies };
+  };
+
+  it('copies each completed level into its own tile, as the CPU reads it, once per build', () => {
     const levels = [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 64 }, { halfKm: 80, size: 16 }];
     const c = new SolarShadowClipmap(source(), { budgetMs: 1e6, levels });
     settle(c, frameAt(-89.5, 0, 2));
     expect(c.status.state).toBe('ready');
-    const img = image(c), S = 64;
+    const S = 64, W = 128, gpu = recorder(W, 128);
+    expect(c.flushHeights(gpu.renderer)).toBe(3);
+    expect(gpu.copies).toEqual([{ x: 0, y: 0, n: 32 }, { x: S, y: 0, n: 64 }, { x: 0, y: S, n: 16 }]);
+    expect(c.flushHeights(gpu.renderer)).toBe(0); // nothing new: nothing sent
     levels.forEach((cfg, i) => {
       const n = cfg.size, ox = (i % 2) * S, oy = Math.floor(i / 2) * S, texelKm = 2 * cfg.halfKm / n;
       const off = c.status.levels[i].offsetKm!;
       for (const [x, y] of [[0, 0], [n - 1, 0], [n / 2, n / 2], [n - 1, n - 1], [3, n - 2]]) {
-        const k = ((oy + y) * img.width + ox + x) * 4;
-        const e = off[0] + (x + 0.5 - n / 2) * texelKm, nn = off[1] + (y + 0.5 - n / 2) * texelKm;
-        // heightAt answers from the finest level holding the point: ask level i's own data through a point only it holds.
-        expect(img.data[k + 1]).toBe(1);
-        if (i === 0) expect(img.data[k]).toBeCloseTo(c.heightAt(e, nn)!.heightKm!, 9);
+        const k = ((oy + y) * W + ox + x) * 4;
+        expect(gpu.atlas[k + 1]).toBe(1);
+        // heightAt answers from the finest level: level 0 holds every point of its own tile.
+        if (i === 0) expect(gpu.atlas[k]).toBeCloseTo(c.heightAt(off[0] + (x + 0.5 - n / 2) * texelKm, off[1] + (y + 0.5 - n / 2) * texelKm)!.heightKm!, 9);
       }
     });
     // Texels outside every tile stay empty (unknown), so a filter or a stray read there never finds terrain.
-    expect(img.data[((S + 20) * img.width + S + 20) * 4 + 1]).toBe(0);
+    expect(gpu.atlas[((S + 20) * W + S + 20) * 4 + 1]).toBe(0);
   });
 
-  it('uploads only the rebuilt tile\'s rows once the atlas is on the GPU', () => {
+  it('sends a re-centred level alone, and keeps no CPU copy of the atlas once allocated', () => {
     const c = new SolarShadowClipmap(source(), { budgetMs: 1e6, levels: [{ halfKm: 8, size: 32 }, { halfKm: 24, size: 32 }] });
     settle(c, frameAt(-89.5, 0, 2));
     const t = c.uniforms.heights.value as THREE.DataTexture;
-    expect(t.updateRanges).toEqual([]); // first upload: the whole atlas
-    t.onUpdate!(t); // the renderer allocated and uploaded it
+    t.onUpdate!(t); // the renderer allocated it
+    expect((t.image as unknown as { data: unknown }).data).toBeNull();
+    const gpu = recorder(64, 32);
+    c.flushHeights(gpu.renderer);
     const version = t.version;
     c.update(frameAt(-89.5 + 9 / R / DEG, 0, 2)); // re-centre: level 0 rebuilt and swapped in at once
-    expect(t.version).toBeGreaterThan(version);
-    expect(t.updateRanges).toHaveLength(32);
-    expect(t.updateRanges.every(r => r.count === 32 * 4 && (r.start / 4) % 64 < 32)).toBe(true);
+    gpu.copies.length = 0;
+    expect(c.flushHeights(gpu.renderer)).toBe(1);
+    expect(gpu.copies).toEqual([{ x: 0, y: 0, n: 32 }]);
+    expect(t.version).toBe(version); // no whole-texture upload
   });
 });
 

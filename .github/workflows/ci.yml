@@ -211,6 +211,7 @@ jobs:
               - 'scripts/test-site-mesh-depth-gpu.mjs'
               - 'scripts/test-surface-illumination-webgl.mjs'
               - 'scripts/test-terrain-solar-shadow-webgl.mjs'
+              - 'scripts/test-terrain-texture-budget-webgl.mjs'
               - 'scripts/test-atmosphere-lut-atlas-webgl.mjs'
             # The embeddable workspace and its reference host (docs/embedding.md).
             embed:
@@ -343,6 +344,8 @@ jobs:
         run: node scripts/test-surface-illumination-webgl.mjs
       - name: Terrain solar shadows and their texture units (#205, #428)
         run: CL_SHADOW_QUICK=1 node scripts/test-terrain-solar-shadow-webgl.mjs
+      - name: Terrain texture budget under WebGL (#428)
+        run: node scripts/test-terrain-texture-budget-webgl.mjs
       - name: Atmosphere tables in one atlas, pixel parity and texture units (#428)
         run: node scripts/test-atmosphere-lut-atlas-webgl.mjs
       - name: Upload StarField evidence
