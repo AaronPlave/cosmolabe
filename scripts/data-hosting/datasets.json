@@ -624,7 +624,27 @@
       ],
       "devManifests": [
         "europa-clipper.kernels.json"
-      ]
+      ],
+      "derivedKernels": {
+        "clipper-attitude-flown.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-europa-clipper-attitude.mjs",
+            "scripts/europa-clipper-attitude.json"
+          ]
+        },
+        "clipper-attitude-planned.bc": {
+          "sourceUrls": [
+            "https://naif.jpl.nasa.gov/pub/naif/EUROPACLIPPER/kernels/ck/"
+          ],
+          "scripts": [
+            "scripts/build-europa-clipper-attitude.mjs",
+            "scripts/europa-clipper-attitude.json"
+          ]
+        }
+      }
     }
   }
 }
