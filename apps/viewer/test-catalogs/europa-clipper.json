@@ -1076,12 +1076,16 @@
           "name": "EIS WAC",
           "class": "instrument",
           "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
           "trajectory": {
             "type": "FixedPoint",
             "position": [
-              0,
-              0,
-              0
+              -0.00044,
+              0.00145,
+              0.0039
             ]
           },
           "geometry": {
@@ -1142,12 +1146,16 @@
           "name": "E-THEMIS",
           "class": "instrument",
           "center": "Europa Clipper",
+          "trajectoryFrame": {
+            "type": "BodyFixed",
+            "body": "Europa Clipper"
+          },
           "trajectory": {
             "type": "FixedPoint",
             "position": [
-              0,
-              0,
-              0
+              -0.000175,
+              0.00146,
+              0.00376
             ]
           },
           "geometry": {

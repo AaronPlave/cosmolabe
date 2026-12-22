@@ -36,6 +36,7 @@ Times, altitudes and speeds are computed here, as the smallest distance in the l
 
 - NAIF has published no pointing for the Jupiter tour. The illustrative attitude uses NAIF's animation frame `EUROPAM_CG_E_POLE_NADIR`. Instruments are pointed only by SPICE, so their cones and views stay off, and **Instrument View** says that pointing is unavailable.
 - EIS NAC sits on two gimbals and MISE looks through a moving mirror. NAIF does not publish those angles, so their views are off at all times.
+- EIS WAC and E-THEMIS look out from the front of their housings. The sideways place of EIS WAC is NAIF's (`clipper_struct_v03.bsp`). NAIF gives none for E-THEMIS, so it is read from the model.
 - Planned pointing starts where flown pointing ends. It never fills a gap in flown pointing. In a gap the spacecraft is a position marker.
 - The **Pointing source** lane on the timeline shows which kind applies.
 
@@ -66,7 +67,12 @@ Publish the kernels as a new `kernels/europa-clipper` build before merging, so t
 
 ## Measuring load and memory
 
-With the viewer served locally:
+Build the viewer with the example catalogs and serve it, then measure it from another terminal:
+
+```bash
+npm run build && BUNDLE_TEST_CATALOGS=1 npm run build -w apps/viewer
+npm run preview -w apps/viewer
+```
 
 ```bash
 node scripts/measure-catalog-load.mjs test-catalogs/europa-clipper --switch-to 'Solar System' --json desktop.json

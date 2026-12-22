@@ -1,6 +1,7 @@
 /** The split Europa Clipper model against the source GLB it points into (#410). Needs Git LFS. */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { PATHS } from './build-europa-clipper-mission.mjs';
 import { MODELS, OUTPUTS, part, SOURCE } from './build-europa-clipper-model.mjs';
 
 const glb = readFileSync(MODELS + SOURCE);
@@ -63,6 +64,39 @@ describe.skipIf(!present)('Europa Clipper model parts', () => {
       expect(range(t.reason, 1)[1] * 1000).toBeLessThan(-2);
       const z = range(t.reason, 2).map(v => v * 1000);
       expect(Math.abs(z[0] + z[1])).toBeLessThan(0.1);
+    }
+  });
+
+  it('leaves the views of the two mounted instruments clear of the spacecraft', () => {
+    const catalog = JSON.parse(readFileSync(PATHS.catalog, 'utf8'));
+    const items = catalog.items.find(i => i.name === 'Europa Clipper').items;
+    const bus = Object.values(triangles(part(glb, 0))).flat();
+    // Both look along +Y of the bus. Half angles in degrees, along X and Z, wide enough for either detector orientation.
+    const blocked = ([ox, oy, oz], half) => {
+      const reach = Math.tan(half * Math.PI / 180);
+      // A triangle whose corners all lie behind the aperture or beyond one side of the view cannot be in it.
+      const near = bus.filter(t => t.some(p => p[1] > oy) && [0, 2].every(k => {
+        const at = k ? oz : ox, inside = sign => t.some(p => sign * (p[k] - at) < reach * Math.max(p[1] - oy, 0) + 1e-9);
+        return inside(1) && inside(-1);
+      }));
+      let hits = 0;
+      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+        const d = [reach * i / 4, 1, reach * j / 4];
+        if (near.some(([a, b, c]) => {
+          const e = b.map((x, k) => x - a[k]), f = c.map((x, k) => x - a[k]), o = [ox - a[0], oy - a[1], oz - a[2]];
+          const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+          const p = cross(d, f), det = dot(e, p), q = cross(o, e), u = dot(o, p) / det, v = dot(d, q) / det;
+          return det !== 0 && u >= 0 && v >= 0 && u + v <= 1 && dot(f, q) / det > 1e-6;
+        })) hits++;
+      }
+      return hits;
+    };
+    for (const [name, half] of [['EIS WAC', 24], ['E-THEMIS', 3]]) {
+      const { trajectory, trajectoryFrame } = items.find(i => i.name === name);
+      expect(trajectoryFrame, name).toEqual({ type: 'BodyFixed', body: 'Europa Clipper' });
+      expect(blocked(trajectory.position, half), name).toBe(0);
+      // The spacecraft origin is inside the bus: a camera there sees nothing else.
+      expect(blocked([0, 0, 0], half), name).toBe(81);
     }
   });
 });

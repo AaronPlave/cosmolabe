@@ -4,7 +4,8 @@
  * kind, JavaScript heap, WebAssembly memory on the page and in its workers, trail
  * building, seek cost, and what is released after switching to another example.
  *
- *   npm run build && npm run preview -w apps/viewer &      # or any served viewer
+ *   npm run build && BUNDLE_TEST_CATALOGS=1 npm run build -w apps/viewer
+ *   npm run preview -w apps/viewer &                      # or any served viewer
  *   node scripts/measure-catalog-load.mjs test-catalogs/europa-clipper \
  *     [--url http://localhost:4173] [--mobile] [--switch-to 'Solar System'] [--json out.json]
  *
