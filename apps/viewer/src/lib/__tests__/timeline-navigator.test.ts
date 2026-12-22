@@ -65,6 +65,12 @@ describe('stepping with no track focused', () => {
     expect(nearestAcrossTracks([a, b], 30, 1)).toMatchObject({ track: { id: 'a' }, record: { id: 'a2' } });
     expect(nearestAcrossTracks([a, b], 30, -1)).toMatchObject({ track: { id: 'b' }, record: { id: 'b1' } });
   });
+  it('steps from a track\'s selected record rather than reselecting it', () => {
+    const picked = { ...a, selectedId: 'a2' };
+    // The clock sits on the selected record's start: previous is the one before it.
+    expect(nearestAcrossTracks([picked], 40, -1)).toMatchObject({ record: { id: 'a1' } });
+    expect(nearestAcrossTracks([picked, b], 40, -1)).toMatchObject({ record: { id: 'b1' } });
+  });
   it('skips disabled records and stops at either end', () => {
     expect(nearestAcrossTracks([a, b], 45, 1)).toBeNull();
     expect(nearestAcrossTracks([a, b], 5, -1)).toBeNull();
