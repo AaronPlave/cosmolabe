@@ -78,7 +78,8 @@ function gapNote(windows, arrays, [a, b]) {
   const missing = list => {
     const inside = list.filter(w => w[1] > a && w[0] < b), covered = inside.reduce((n, w) => n + Math.min(b, w[1]) - Math.max(a, w[0]), 0);
     const seconds = b - a - covered;
-    return seconds < 1 ? '' : seconds < 5400 ? `${Math.max(1, Math.round(seconds / 60))} minutes` : `${round(seconds / 3600, 1)} hours`;
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    return seconds < 1 ? '' : seconds < 5400 ? `${minutes} minute${minutes === 1 ? '' : 's'}` : `${round(seconds / 3600, 1)} hours`;
   };
   const bus = missing(windows), wings = missing(arrays);
   return (bus ? ` Short gaps, ${bus} in all, are not drawn here; in one, the spacecraft is a position marker.` : '')

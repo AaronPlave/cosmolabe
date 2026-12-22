@@ -120,16 +120,26 @@ describe.skipIf(!(present && pointingPresent) && !process.env.CI)('Europa Clippe
   };
 
   it('has pointing exactly where the report says, for the spacecraft and each array', () => {
-    for (const [name, part, without] of [['Europa Clipper', 'bus', 'none'], ...ARRAY_PARTS.map(p => [...p, 'rest pose'])]) {
-      const windows = ['flown', 'planned'].flatMap(kind => attitude.coverage[kind][part].windows);
-      const wrong = [];
+    const windowsOf = part => ['flown', 'planned'].flatMap(kind => attitude.coverage[kind][part].windows);
+    const pointed = (part, et) => windowsOf(part).some(([a, b]) => a <= et && et <= b);
+    // Array angles and the rest pose are both measured from the spacecraft, so without its pointing there is neither.
+    const expected = (part, et) => !pointed('bus', et) ? 'none' : pointed(part, et) ? 'pointing' : 'rest pose';
+    for (const [name, part] of [['Europa Clipper', 'bus'], ...ARRAY_PARTS]) {
+      const windows = windowsOf(part), wrong = [], seen = new Set();
+      const check = (where, et) => {
+        const want = expected(part, et), got = state(name, et);
+        seen.add(`${where}: ${want}`);
+        if (got !== want) wrong.push([where, et, want, got]);
+      };
       windows.forEach(([a, b], i) => {
         // Just inside both ends, and halfway through the gap that follows.
-        if (b - a > 0.1) for (const et of [a + 0.01, b - 0.01]) if (state(name, et) !== 'pointing') wrong.push(['window', et, state(name, et)]);
+        if (b - a > 0.1) for (const et of [a + 0.01, b - 0.01]) check('window', et);
         const next = windows[i + 1]?.[0];
-        if (next - b > 0.1 && state(name, (b + next) / 2) !== without) wrong.push(['gap', (b + next) / 2, state(name, (b + next) / 2)]);
+        if (next - b > 0.1) check('gap', (b + next) / 2);
       });
       expect(wrong, name).toEqual([]);
+      // NAIF's files have every case, so none of them goes unchecked.
+      expect([...seen].sort(), name).toEqual(part === 'bus' ? ['gap: none', 'window: pointing'] : ['gap: none', 'gap: rest pose', 'window: none', 'window: pointing']);
     }
   });
 

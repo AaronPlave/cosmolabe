@@ -1214,6 +1214,14 @@
             "fadeNear": 20000
           },
           {
+            "center": "Sun",
+            "trajectory": {
+              "type": "InterpolatedStates",
+              "source": "data/europa-clipper-overview/cruise-2.xyzv"
+            },
+            "fadeNear": 20000
+          },
+          {
             "center": "Jupiter",
             "trajectory": {
               "type": "InterpolatedStates",
@@ -3568,7 +3576,7 @@
       "mission": "Europa Clipper",
       "temporality": "interval",
       "timeSystem": "ET",
-      "start": 782197783.0723654,
+      "start": 782197794.9478328,
       "end": 784038872.2354672,
       "body": "Sun",
       "group": "Pointing source",
@@ -3578,7 +3586,7 @@
         "version": "2026-12-22",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft. That is the error of the reduction, not of the pointing. Short gaps, 61 minutes in all, are not drawn here; in one, the spacecraft is a position marker. Array pointing is missing for 18.7 hours of it; the arrays then sit in their rest pose, which Body Info names."
       }
     },
     {
@@ -3600,7 +3608,7 @@
         "version": "2026-12-22",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft. That is the error of the reduction, not of the pointing. Short gaps, 82 minutes in all, are not drawn here; in one, the spacecraft is a position marker. Array pointing is missing for 2.1 hours of it; the arrays then sit in their rest pose, which Body Info names."
       }
     },
     {
@@ -3622,7 +3630,7 @@
         "version": "2026-12-22",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft. That is the error of the reduction, not of the pointing. Short gaps, 27 minutes in all, are not drawn here; in one, the spacecraft is a position marker. Array pointing is missing for 80 minutes of it; the arrays then sit in their rest pose, which Body Info names."
       }
     },
     {
@@ -3644,7 +3652,7 @@
         "version": "2026-12-22",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft. That is the error of the reduction, not of the pointing. Short gaps, 10 minutes in all, are not drawn here; in one, the spacecraft is a position marker. Array pointing is missing for 33 minutes of it; the arrays then sit in their rest pose, which Body Info names."
       }
     },
     {
@@ -3657,28 +3665,6 @@
       "temporality": "interval",
       "timeSystem": "ET",
       "start": 785929232.5569057,
-      "end": 789626161.8222294,
-      "body": "Sun",
-      "group": "Pointing source",
-      "showInSummary": false,
-      "provenance": {
-        "source": "clipper-attitude-flown.bc",
-        "version": "2026-12-22",
-        "authority": "estimated",
-        "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
-      }
-    },
-    {
-      "version": 1,
-      "id": "clipper:pointing:flown:6",
-      "name": "Flown pointing",
-      "kind": "other",
-      "vehicle": "Europa Clipper",
-      "mission": "Europa Clipper",
-      "temporality": "interval",
-      "timeSystem": "ET",
-      "start": 789633815.4468375,
       "end": 841840796.1918526,
       "body": "Sun",
       "group": "Pointing source",
@@ -3688,12 +3674,12 @@
         "version": "2026-12-22",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft. That is the error of the reduction, not of the pointing. Short gaps, 2.7 hours in all, are not drawn here; in one, the spacecraft is a position marker. Array pointing is missing for 50 hours of it; the arrays then sit in their rest pose, which Body Info names."
       }
     },
     {
       "version": 1,
-      "id": "clipper:pointing:flown:7",
+      "id": "clipper:pointing:flown:6",
       "name": "Flown pointing",
       "kind": "other",
       "vehicle": "Europa Clipper",
@@ -3710,7 +3696,7 @@
         "version": "2026-12-22",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft. That is the error of the reduction, not of the pointing. Short gaps, 1 minute in all, are not drawn here; in one, the spacecraft is a position marker. Array pointing is missing for 60 minutes of it; the arrays then sit in their rest pose, which Body Info names."
       }
     },
     {
@@ -3732,7 +3718,7 @@
         "version": "2026-12-22",
         "authority": "estimated",
         "timing": "exact",
-        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft."
+        "limitations": "Spacecraft and solar array pointing, reduced from NAIF’s files to within 0.005° for the spacecraft. That is the error of the reduction, not of the pointing."
       }
     },
     {
