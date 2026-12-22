@@ -7,6 +7,36 @@
   "radiansPerSecond": 0.0002
  },
  "measured": 384,
+ "coverage": {
+  "flown": {
+   "-159000": {
+    "intervals": 890,
+    "seconds": 67556862.319
+   },
+   "-159011": {
+    "intervals": 70,
+    "seconds": 67308610.231
+   },
+   "-159012": {
+    "intervals": 70,
+    "seconds": 67308610.668
+   }
+  },
+  "planned": {
+   "-159000": {
+    "intervals": 1,
+    "seconds": 106959295.742
+   },
+   "-159011": {
+    "intervals": 1,
+    "seconds": 106959383.685
+   },
+   "-159012": {
+    "intervals": 1,
+    "seconds": 106959383.685
+   }
+  }
+ },
  "sources": [
   {
    "name": "clipper_sc_rq_241103_241109_24308_v03.bc",
@@ -229,6 +259,16 @@
    "sha256": "27d89ae4fd2d15b33edc96c28946c82f64e825a2e80c546146343cc8b6bbcdae"
   },
   {
+   "name": "clipper_sc_rq_241103_241109_24day308_24day314_v02.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2024-12-16 15:45",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-02T11:00:03Z",
+   "end": "2024-11-10T00:59:57Z",
+   "sha256": "1a501cdba7741b3be146c034cd1bafb9b6fd1b8ba9fd5f187142ca717fe55c3a"
+  },
+  {
    "name": "clipper_sc_rq_261129_261205_26333_v01.bc",
    "structure": "bus",
    "kind": "flown",
@@ -427,6 +467,26 @@
    "start": "2026-07-18T23:00:00Z",
    "end": "2026-07-26T00:59:59Z",
    "sha256": "4831b2a8ba54dfaafdd597a1088241dd7e308c3a1cf188838b5e9e0a555ab4c2"
+  },
+  {
+   "name": "clipper_sc_rq_260712_260718_26193_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-23 13:13",
+   "clock": "europaclipper_00319.tsc",
+   "start": "2026-07-11T23:00:01Z",
+   "end": "2026-07-19T00:59:59Z",
+   "sha256": "d1dc8231c6385fbecb423f873420b2288fd9c92b04a3cff72da3d1b5317e74ac"
+  },
+  {
+   "name": "clipper_sc_rq_260705_260711_26186_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2026-07-16 13:07",
+   "clock": "europaclipper_00314.tsc",
+   "start": "2026-07-04T23:00:00Z",
+   "end": "2026-07-12T01:00:00Z",
+   "sha256": "4ecb046bcb466b5b14a9319f9fbc74caf22ad6235acbe3cd8f3247b22cf8d9de"
   },
   {
    "name": "clipper_sc_rq_260628_260704_26179_v01.bc",
@@ -1129,6 +1189,116 @@
    "sha256": "0008e254ff7d9a0340b94843a1963d49242a03cb4b7f2c410a87c594b0e6e960"
   },
   {
+   "name": "clipper_sc_rq_250223_250301_25day054_25day060_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:57",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-22T11:00:18Z",
+   "end": "2025-03-02T00:59:57Z",
+   "sha256": "3273710ebcaa275531348c6303033870513840e08bad6a19fa09b40e2d3db904"
+  },
+  {
+   "name": "clipper_sc_rq_250216_250222_25day047_25day053_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:57",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-15T11:00:37Z",
+   "end": "2025-02-23T00:59:56Z",
+   "sha256": "8d8aa09635543290bc40e2e078dc5a68570266f47656d171db5b0782b5f9b8cc"
+  },
+  {
+   "name": "clipper_sc_rq_250209_250215_25day040_25day046_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:57",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-08T11:00:31Z",
+   "end": "2025-02-16T00:59:55Z",
+   "sha256": "5c8d2863570c56ff7676c3aab195a99c430cc7cccbee3191bdc35835618496ab"
+  },
+  {
+   "name": "clipper_sc_rq_250202_250208_25day033_25day039_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:56",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-02-01T11:00:05Z",
+   "end": "2025-02-09T00:59:55Z",
+   "sha256": "539b898d39a093fef62a3b1445282688762e5eb2967c4b47894e0a2f960e399e"
+  },
+  {
+   "name": "clipper_sc_rq_250126_250201_25day026_25day032_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:56",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-25T11:00:40Z",
+   "end": "2025-02-02T00:59:54Z",
+   "sha256": "7acf22d82ec5d312536b2f8b2441ef55f957c48f6ce8bb6aa82a47fc21778b47"
+  },
+  {
+   "name": "clipper_sc_rq_250119_250125_25day019_25day025_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:56",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-18T11:00:09Z",
+   "end": "2025-01-26T00:59:58Z",
+   "sha256": "2136774fd0ce0b9c2e9b3575786d57a4af074e1f769e53579e487023da72aa65"
+  },
+  {
+   "name": "clipper_sc_rq_250105_250111_25day005_25day011_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:56",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-04T11:00:23Z",
+   "end": "2025-01-12T00:59:57Z",
+   "sha256": "40b97fb59e37d5942dc3b711a7750cb38d4ccbba56fb63752e043e2c2527765d"
+  },
+  {
+   "name": "clipper_sc_rq_241229_250104_24day364_25day004_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:55",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-28T11:00:07Z",
+   "end": "2025-01-05T00:59:56Z",
+   "sha256": "ce7692fb93878dfdcf4e1948568c840fd3575122d7f58972dab8415d223c51e3"
+  },
+  {
+   "name": "clipper_sc_rq_241222_241228_24day357_24day363_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2025-03-25 12:55",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-21T11:00:26Z",
+   "end": "2024-12-29T00:59:55Z",
+   "sha256": "dadb6d34340555674a52b2d0fe36fa77046b491513c598b64c4abeebc8ad6576"
+  },
+  {
+   "name": "clipper_sc_rq_241201_241207_24day336_24day342_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2024-12-16 15:47",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-30T11:00:06Z",
+   "end": "2024-12-08T00:59:55Z",
+   "sha256": "650439361d77ce95ed7afc0b3fd4a79fdda5d3005b84e47a4bbdd8178134d8b0"
+  },
+  {
+   "name": "clipper_sc_rq_241110_241116_24day315_24day321_v01.bc",
+   "structure": "bus",
+   "kind": "flown",
+   "listed": "2024-12-16 15:45",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-09T10:59:59Z",
+   "end": "2024-11-17T00:59:53Z",
+   "sha256": "9d5a62656bc8bbeb58c00f70f3b514fe701af9f5efe6db6397fa17e80eb93048"
+  },
+  {
    "name": "clipper_sc_rq_241015_241017_day290_v01.bc",
    "structure": "bus",
    "kind": "flown",
@@ -1619,6 +1789,16 @@
    "sha256": "23dc1335ebe385625615c9bc17812a67d698b2c0e671178fde6db67004b8b127"
   },
   {
+   "name": "clipper_sa_rq_260705_260711_26186_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2026-07-16 13:07",
+   "clock": "europaclipper_00314.tsc",
+   "start": "2026-07-04T23:04:17Z",
+   "end": "2026-07-12T00:58:22Z",
+   "sha256": "8623b7facfebf61854972d57fad7a8fccc7edc42e62300ebb54b6d018c82eabe"
+  },
+  {
    "name": "clipper_sa_rq_260628_260704_26179_v01.bc",
    "structure": "arrays",
    "kind": "flown",
@@ -1855,7 +2035,7 @@
    "listed": "2026-01-29 13:03",
    "clock": "europaclipper_00023.tsc",
    "start": "2026-01-17T23:03:15Z",
-   "end": "2026-01-25T00:58:34Z",
+   "end": "2026-01-25T00:58:40Z",
    "sha256": "2949d5e20b2ec3183525ac868bf977c6d2a787ae7f71df70ca9345bfd3668280"
   },
   {
@@ -2317,6 +2497,76 @@
    "start": "2025-03-01T23:01:13Z",
    "end": "2025-03-09T00:57:50Z",
    "sha256": "dfd87811e92f5860a35b101eeeb5e9f089e491b08375736fe3d7a15a9aed297a"
+  },
+  {
+   "name": "clipper_sa_rq_250112_250118_25day012_25day018_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-03-25 12:56",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-12T01:17:32Z",
+   "end": "2025-01-19T00:56:03Z",
+   "sha256": "5f9697889545ddbb9e738af102e70f993aa94d4685f16960a38c24651db4c480"
+  },
+  {
+   "name": "clipper_sa_rq_250105_250111_25day005_25day011_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-03-25 12:55",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2025-01-04T13:48:21Z",
+   "end": "2025-01-11T07:07:31Z",
+   "sha256": "c9e4e8c5685f20c80a3b1ec4290ff0efe754aae457d30075346e17eebe711e6f"
+  },
+  {
+   "name": "clipper_sa_rq_241229_250104_24day364_25day004_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-03-25 12:55",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-28T11:03:11Z",
+   "end": "2025-01-05T00:57:51Z",
+   "sha256": "9b4f0da5e8ca68eb168938e18d107c2cda705150f8e9b77703eaeaef05d37c9d"
+  },
+  {
+   "name": "clipper_sa_rq_241222_241228_24day357_24day363_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-03-25 12:55",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-21T11:03:25Z",
+   "end": "2024-12-29T00:58:11Z",
+   "sha256": "d1e8257a39ef4f10efc306ca043ccee821c5638c66c7da102fb50c38ec01320b"
+  },
+  {
+   "name": "clipper_sa_rq_241215_241221_24day350_24day356_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-03-25 12:55",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-14T11:03:40Z",
+   "end": "2024-12-22T00:53:26Z",
+   "sha256": "f636763315eba7adccbfb414f0035f404662be2a1c3340928a58d8492a72ec61"
+  },
+  {
+   "name": "clipper_sa_rq_241208_241214_24day343_24day349_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2025-03-25 12:54",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-12-07T11:04:16Z",
+   "end": "2024-12-14T17:23:41Z",
+   "sha256": "dd3a51c0d422a543798ffae0228eb7c5319e45e642188a09ca83833e632d0938"
+  },
+  {
+   "name": "clipper_sa_rq_241124_241130_24day329_24day335_v01.bc",
+   "structure": "arrays",
+   "kind": "flown",
+   "listed": "2024-12-16 15:46",
+   "clock": "europaclipper_00023.tsc",
+   "start": "2024-11-23T11:00:01Z",
+   "end": "2024-12-01T00:58:59Z",
+   "sha256": "49faec90b721ee917d69bc5baa0ebd9e43530e1fba4db654e7bd1fba7223c918"
   },
   {
    "name": "clipper_sa_rq_241015_241017_day290_v01.bc",
