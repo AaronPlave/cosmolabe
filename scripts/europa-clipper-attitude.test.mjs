@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createSpiceBindings } from 'cspice-wasm';
+import { clockTurn } from './build-europa-clipper-attitude.mjs';
 import { bufferReader, ckCoverage, ckIntervals, rangeReader, writeCk } from './lib/daf.mjs';
 import { ARRAYS, attitudeOrder, BUS, CLOCK, comparePointing, parseAttitudeName, reduceFile, sameWindows, selectAttitude, TICKS, uncovered, union } from './lib/clipper-attitude.mjs';
 
@@ -230,5 +231,30 @@ describe('reading a kernel header over HTTP', () => {
       await expect(read(252, 8)).rejects.toThrow('4 of 8 bytes');
       expect(requests()).toBe(1);
     });
+  });
+});
+
+describe('what the choice of clock kernel is worth', () => {
+  // One degree a second about Z, and two clocks half a second apart.
+  const compact = {
+    ckgp: (_, tick) => ({ found: true, cmat: tick / TICKS * Math.PI / 180 }),
+    m2q: angle => [Math.cos(angle / 2), 0, 0, Math.sin(angle / 2)],
+  };
+  const clock = offset => ({ sct2e: (_, tick) => tick / TICKS + offset });
+  const turns = windows => clockTurn(compact, { id: BUS, ref: 1, windows }, clock(0.5), clock(0));
+
+  it('measures the turn over the clock difference', () => {
+    const out = turns([[0, 1000 * TICKS], [2000 * TICKS, 3000 * TICKS]]);
+    expect(out).toHaveLength(200);
+    for (const degrees of out) expect(degrees).toBeCloseTo(0.5, 6);
+  });
+
+  it('ends on a window of one tick, late in the mission', () => {
+    const start = 2 ** 46;
+    // The step the build used is lost in a number of this size.
+    expect(start + 1 / 200).toBe(start);
+    const out = turns([[start, start + 1]]);
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.length).toBeLessThanOrEqual(200);
   });
 });

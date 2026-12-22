@@ -122,11 +122,13 @@ function physicalCheck(spice, windows) {
 /**
  * How far the spacecraft turns, in degrees, during the difference between two
  * clock kernels: what the choice of clock kernel is worth in pointing.
+ * Samples are counted, not stepped to: a file can add a window of a few ticks,
+ * and a two-hundredth of that is too small to move a clock value of this size.
  */
-function clockTurn(compact, { id, ref, windows }, then, now) {
+export function clockTurn(compact, { id, ref, windows }, then, now) {
   const frame = FRAME_NAMES.get(ref), out = [];
   const total = windows.reduce((n, [a, b]) => n + b - a, 0), step = total / 200;
-  for (const [a, b] of windows) for (let t = a + step / 2; t < b; t += step) {
+  for (const [a, b] of windows) for (let i = 0, t; (t = a + (i + 0.5) * step) < b; i++) {
     const other = t + (then.sct2e(CLOCK, t) - now.sct2e(CLOCK, t)) * TICKS;
     const [p, q] = [t, other].map(x => compact.ckgp(id, x, 0, frame));
     if (p.found && q.found) out.push(angleBetween(compact.m2q(p.cmat), compact.m2q(q.cmat)) / DEG);
