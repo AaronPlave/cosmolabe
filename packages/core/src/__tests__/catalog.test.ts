@@ -15,6 +15,12 @@ describe('CatalogLoader', () => {
     for (const bad of [0, 1.5, 1_000_000, NaN]) expect(() => load(bad)).toThrow(/cachePoints/);
   });
 
+  it('reads the display cache limit in kilometers, and refuses a value it cannot use', () => {
+    const load = (cacheMaxDeviationKm: number) => new CatalogLoader().load({ items: [{ name: 'Long tour', trajectory: { type: 'FixedPoint', position: [1, 2, 3] }, trajectoryPlot: { cacheMaxDeviationKm } }] });
+    expect(load(5).bodies[0].trajectoryPlot).toEqual({ cacheMaxDeviationKm: 5 });
+    for (const bad of [0, -1, NaN, Infinity]) expect(() => load(bad)).toThrow(/cacheMaxDeviationKm/);
+  });
+
   it('loads simple FixedPoint bodies', () => {
     const loader = new CatalogLoader();
     const result = loader.load({

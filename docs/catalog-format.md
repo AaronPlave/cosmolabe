@@ -107,7 +107,10 @@ An arc's optional `description` identifies the active source in Body Info.
 `trajectoryPlot.cacheToleranceKm` gives the adaptive display cache's chord
 deviation threshold, currently used for composite trails. Despite its name, the
 renderer reads it as a fraction of the chord's length, 0.001 by default. It
-affects trail sampling only. `trajectoryPlot.cachePoints` (1,000 to 500,000, default 100,000)
+affects trail sampling only. A long chord can pass that test and still be several
+kilometers off a close flyby, so `trajectoryPlot.cacheMaxDeviationKm` adds a limit in
+kilometers: a chord is also split where its midpoint is farther than this from the
+path. There is no such limit by default. `trajectoryPlot.cachePoints` (1,000 to 500,000, default 100,000)
 is how many points one arc keeps. Above it the cache drops the points that change
 the line least, which can move a trail several kilometers off a close flyby in an
 arc that spans years. Each point costs about 50 bytes.

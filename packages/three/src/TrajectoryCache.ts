@@ -24,6 +24,12 @@ export interface TrajectoryCacheConfig {
   minInterval?: number;
   /** Midpoint deviation ratio threshold triggering subdivision. Default 0.001 (0.1%). */
   deviationThreshold?: number;
+  /**
+   * Also subdivide where the midpoint is farther than this from the chord, in km.
+   * The ratio alone lets a long chord be off by a distance that matters next to a
+   * small body. No limit by default.
+   */
+  maxDeviationKm?: number;
   /** Safety cap on raw samples before simplification. Default 500,000. */
   maxRawSamples?: number;
   /** Exact coverage windows from spkcov. When provided, skips the 1-day probe
@@ -91,6 +97,7 @@ export class TrajectoryCache {
     const coarseInterval = config?.coarseInterval ?? 3600;
     const minInterval = config?.minInterval ?? 30;
     const deviationThreshold = config?.deviationThreshold ?? 0.001;
+    const maxDeviationKm = config?.maxDeviationKm ?? Infinity;
     const maxRaw = config?.maxRawSamples ?? 500_000;
     const coverageWindows = config?.coverageWindows;
 
@@ -148,7 +155,7 @@ export class TrajectoryCache {
     for (const [segStart, segEnd] of segments) {
       const raw = adaptiveSample(
         resolver, segStart, segEnd,
-        coarseInterval, minInterval, deviationThreshold,
+        coarseInterval, minInterval, deviationThreshold, maxDeviationKm,
         Math.min(perSegBudget, maxRaw - totalRawCount), config?.alignCoarseGrid ?? false,
       );
       if (raw.count > 0) {
@@ -218,6 +225,7 @@ function adaptiveSample(
   coarseInterval: number,
   minInterval: number,
   deviationThreshold: number,
+  maxDeviationKm: number,
   maxSamples: number,
   alignCoarseGrid: boolean,
 ): SampleBuffer {
@@ -335,7 +343,7 @@ function adaptiveSample(
     const chordX = x1 - x0, chordY = y1 - y0, chordZ = z1 - z0;
     const chordLen = Math.sqrt(chordX * chordX + chordY * chordY + chordZ * chordZ);
 
-    if (chordLen > 0 && deviation / chordLen > deviationThreshold) {
+    if (deviation > maxDeviationKm || (chordLen > 0 && deviation / chordLen > deviationThreshold)) {
       // Significant curvature — subdivide both halves
       refine(t0, x0, y0, z0, midT, midPos[0], midPos[1], midPos[2], depth + 1);
       if (count >= maxSamples) return;

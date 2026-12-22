@@ -6078,6 +6078,7 @@ export class UniverseRenderer {
               maxPoints: plotCfg.cachePoints ?? 100_000,
               alignCoarseGrid: samples !== null,
               deviationThreshold: plotCfg.cacheToleranceKm,
+              maxDeviationKm: plotCfg.cacheMaxDeviationKm,
               ...(plotCfg.sampleInterval ? { coarseInterval: plotCfg.sampleInterval, minInterval: Math.min(30, plotCfg.sampleInterval / 4) } : {}),
               coverageWindows,
             });
