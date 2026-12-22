@@ -33,6 +33,22 @@ export interface GeometryFinderProvider {
     adjust: number, step: EtSeconds, cnfine: EtInterval[], onProgress?: (fraction: number) => void,
   ): Awaitable<EtInterval[]>;
 
+  /**
+   * Intervals where the phase angle (rad) at `target` — illuminator→target→
+   * observer, the angle CSPICE `phaseq` evaluates — satisfies `relate` vs
+   * `refval`, or its extrema (CSPICE `gfpa`).
+   *
+   * Optional, because a provider built over an older CSPICE build has no
+   * `gfpa`. A geometric phase search does not need it (GFSEP from the target is
+   * the same angle); a light-time corrected one does, since no GFSEP call can
+   * put the target at the observer's light-time epoch.
+   */
+  gfpa?(
+    target: string, illuminator: string, abcorr: string, observer: string,
+    relate: string, refval: number,
+    adjust: number, step: EtSeconds, cnfine: EtInterval[], onProgress?: (fraction: number) => void,
+  ): Awaitable<EtInterval[]>;
+
   /** Intervals where `back` is occulted by `front` as seen from the observer. */
   gfoclt(
     occtyp: string, front: string, fshape: string, fframe: string,
@@ -65,6 +81,20 @@ export interface GeometryFinderProvider {
    */
   altitude?(target: string, abcorr: string, observer: string, et: EtSeconds): Awaitable<number>;
 
+  /**
+   * One SPICE angle (rad) at one observer epoch: the quantity an angular search
+   * compares against its threshold, measured with the search's own correction.
+   *
+   * Optional and not a GF call, for the same reason as `range`: GF says *when*
+   * an angle condition held, never what the angle was. Separation is the angle
+   * between the two apparent directions seen from the observer, exactly what
+   * GFSEP compares for point shapes; phase is CSPICE `phaseq`, whose vertex is
+   * the target. A provider without it still searches; its events simply carry
+   * no angle. (Whether a corrected phase can be searched at all depends on
+   * `gfpa`, not on this.)
+   */
+  angle?(measurement: AngleMeasurement, et: EtSeconds): Awaitable<number>;
+
   /** Intervals where one coordinate of the observer→target vector satisfies `relate`. */
   gfposc(
     target: string, frame: string, abcorr: string, observer: string,
@@ -74,6 +104,44 @@ export interface GeometryFinderProvider {
 }
 
 export type Awaitable<T> = T | Promise<T>;
+
+/**
+ * An angle {@link GeometryFinderProvider.angle} can measure.
+ *
+ * The two quantities have different vertices and must never be confused:
+ * `separation` is measured *at the observer*, between the directions to
+ * `target` and `secondary`; `phase` is measured *at the target*, between the
+ * directions to `illuminator` and `observer` (Sun→target→observer when the
+ * illuminator is the Sun).
+ */
+export type AngleMeasurement =
+  | { quantity: 'separation'; target: string; secondary: string; observer: string; abcorr: string }
+  | { quantity: 'phase'; target: string; illuminator: string; observer: string; abcorr: string };
+
+/**
+ * The angle (rad, in [0, π]) between two vectors, by the half-angle form SPICE's
+ * `vsep` uses for the same reason: `acos` of a dot product loses most of its
+ * digits near 0 and π, which is exactly where conjunction and opposition
+ * searches put their thresholds.
+ */
+export function angleBetween(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number {
+  const na = Math.hypot(a[0], a[1], a[2]);
+  const nb = Math.hypot(b[0], b[1], b[2]);
+  if (na === 0 || nb === 0) return 0;
+  const ua = [a[0] / na, a[1] / na, a[2] / na];
+  const ub = [b[0] / nb, b[1] / nb, b[2] / nb];
+  const dot = ua[0] * ub[0] + ua[1] * ub[1] + ua[2] * ub[2];
+  if (dot > 0) {
+    return 2 * Math.asin(Math.min(1, Math.hypot(ua[0] - ub[0], ua[1] - ub[1], ua[2] - ub[2]) / 2));
+  }
+  if (dot < 0) {
+    return Math.PI - 2 * Math.asin(Math.min(1, Math.hypot(ua[0] + ub[0], ua[1] + ub[1], ua[2] + ub[2]) / 2));
+  }
+  return Math.PI / 2;
+}
 
 /**
  * The shape `@cosmolabe/cspice-wasm` exposes: promise-returning, one scalar
@@ -99,6 +167,12 @@ export interface CspiceWasmGeometryFinder {
     abcorr: string, observer: string,
     step: number, start: number, stop: number,
   ): Promise<[number, number][]>;
+  /** CSPICE `gfpa`. Optional: an engine without it cannot search corrected phase. */
+  gfpa?(
+    target: string, illmn: string, abcorr: string, observer: string,
+    relate: string, refval: number, adjust: number,
+    step: number, start: number, stop: number,
+  ): Promise<[number, number][]>;
   gfposc(
     target: string, frame: string, abcorr: string, observer: string,
     crdsys: string, coord: string, relate: string, refval: number,
@@ -112,6 +186,8 @@ export interface CspiceWasmGeometryFinder {
   spkpos?(
     target: string, et: number, frame: string, abcorr: string, observer: string,
   ): Promise<{ position: { x: number; y: number; z: number } }>;
+  /** CSPICE `phaseq`. Optional: without it the adapter measures geometric phase only. */
+  phaseq?(et: number, target: string, illuminator: string, observer: string, abcorr: string): Promise<number>;
 }
 
 function toIntervals(tuples: [number, number][]): EtInterval[] {
@@ -138,6 +214,8 @@ async function overWindows(
 /** Adapts the worker-backed wasm engine to {@link GeometryFinderProvider}. */
 export function cspiceWasmGeometryFinder(engine: CspiceWasmGeometryFinder): GeometryFinderProvider {
   const spkpos = engine.spkpos?.bind(engine);
+  const phaseq = engine.phaseq?.bind(engine);
+  const gfpa = engine.gfpa?.bind(engine);
 
   return {
     // J2000 is an arbitrary choice for a *distance*: the magnitude of the
@@ -148,6 +226,22 @@ export function cspiceWasmGeometryFinder(engine: CspiceWasmGeometryFinder): Geom
           range: async (target: string, abcorr: string, observer: string, et: number) => {
             const { position } = await spkpos(target, et, 'J2000', abcorr, observer);
             return Math.hypot(position.x, position.y, position.z);
+          },
+          angle: async (m: AngleMeasurement, et: number) => {
+            if (m.quantity === 'phase') {
+              if (phaseq) return phaseq(et, m.target, m.illuminator, m.observer, m.abcorr);
+              // Without phaseq only geometric phase is measurable: it is the
+              // separation of illuminator and observer seen from the target.
+              if (m.abcorr.trim().toUpperCase() !== 'NONE') {
+                throw new Error('cspiceWasmGeometryFinder: this engine cannot measure a light-time corrected phase angle');
+              }
+              m = { quantity: 'separation', target: m.illuminator, secondary: m.observer, observer: m.target, abcorr: 'NONE' };
+            }
+            const vec = async (body: string) => {
+              const { position: p } = await spkpos(body, et, 'J2000', m.abcorr, m.observer);
+              return [p.x, p.y, p.z] as const;
+            };
+            return angleBetween(await vec(m.target), await vec(m.secondary));
           },
         }
       : {}),
@@ -165,6 +259,14 @@ export function cspiceWasmGeometryFinder(engine: CspiceWasmGeometryFinder): Geom
     gfsep: (targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, cnfine) =>
       overWindows(cnfine, (start, stop) =>
         engine.gfsep(targ1, shape1, frame1, targ2, shape2, frame2, abcorr, observer, relate, refval, adjust, step, start, stop)),
+
+    ...(gfpa
+      ? {
+          gfpa: (target: string, illuminator: string, abcorr: string, observer: string, relate: string, refval: number,
+            adjust: number, step: number, cnfine: EtInterval[]) =>
+            overWindows(cnfine, (start, stop) => gfpa(target, illuminator, abcorr, observer, relate, refval, adjust, step, start, stop)),
+        }
+      : {}),
 
     gfoclt: (occtyp, front, fshape, fframe, back, bshape, bframe, abcorr, observer, step, cnfine) =>
       overWindows(cnfine, (start, stop) =>
