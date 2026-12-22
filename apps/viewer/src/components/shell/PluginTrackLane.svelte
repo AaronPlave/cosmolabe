@@ -17,7 +17,7 @@
   import { observationUtc } from '../../lib/observation-control.svelte';
   import PlotCursor from './PlotCursor.svelte';
   import ClusterChoice from './ClusterChoice.svelte';
-  import { aggregateSpans, clusterAction } from '../../lib/timeline-aggregate';
+  import { aggregateSpans, clusterAction, clusterHint } from '../../lib/timeline-aggregate';
   import { setScrubberWindow, detachTimelineFollow, etToUtcString, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import TrackMenu from './TrackMenu.svelte';
   import type { TrackDescriptor } from '../../lib/timeline-tracks';
@@ -142,17 +142,20 @@
         ></button>
       {:else}
         {@const n = mark.items.length}
-        {@const px = (mark.end - mark.start) * (plotWidth || 1000)}
+        {@const s0 = Math.min(...mark.items.map(b => b.interval.startEt))}
+        {@const s1 = Math.max(...mark.items.map(b => b.interval.endEt))}
+        {@const words = `${n} records · ${etToUtcString(s0)} – ${etToUtcString(s1)} · ${clusterHint(s0, s1, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}`}
         <button
           type="button"
-          class="lane-bar cluster"
+          class="lane-bar tl-cluster"
+          class:density={mark.display === 'density'}
           class:active={mark.items.some(b => vs.et >= b.interval.startEt && vs.et <= b.interval.endEt)}
-          style="left: {mark.start * 100}%; width: max(14px, {Math.max(0, mark.end - mark.start) * 100}%); --bar: {resolved.track.color}"
-          aria-label={`${n} records, ${resolved.track.label}: zoom in or choose`}
-          title={`${n} records · click to zoom in`}
+          style="left: {mark.boxStart * 100}%; width: {Math.max(0, mark.boxEnd - mark.boxStart) * 100}%; --bar: {resolved.track.color}"
+          aria-label={`${resolved.track.label}: ${words}`}
+          title={words}
           data-tl-event-mark
           onclick={e => openCluster(mark.items, e)}
-        >{#if px >= 14}<span>{n}</span>{/if}</button>
+        >{#if mark.display === 'capsule'}<span>{n}</span>{/if}</button>
       {/if}
     {/each}
     {#if !wide}<PlotCursor />{/if}
@@ -213,19 +216,6 @@
     z-index: 1;
     opacity: 1;
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
-  }
-  /* A counted cluster: inspectable, distinct from any one record. */
-  .lane-bar.cluster {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 7px;
-    opacity: 0.85;
-    background: color-mix(in srgb, var(--bar) 75%, #000);
-    color: #111;
-    font-size: 10px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
   }
   .tl-label-main {
     min-width: 0;

@@ -108,6 +108,10 @@
       band?: number;
       /** Records folded into this mark (a cluster), when more than one. */
       count?: number;
+      /** A cluster's drawn box (fractions) and form, from the shared aggregation. */
+      boxFraction?: number;
+      boxEndFraction?: number;
+      display?: 'capsule' | 'density';
       onSelect?: () => void;
       onPreview?: () => void;
       onPreviewEnd?: () => void;
@@ -336,16 +340,18 @@
               class:previewed={marker.previewed}
               data-ev-kind={marker.kind ?? ''}
               data-ev-state={marker.state}
-              style="left: {marker.fraction * 100}%; width: {Math.max(0, (marker.endFraction ?? marker.fraction) - marker.fraction) * 100}%;{banded
+              style="left: {(marker.boxFraction ?? marker.fraction) * 100}%; width: {Math.max(0, (marker.boxEndFraction ?? marker.endFraction ?? marker.fraction) - (marker.boxFraction ?? marker.fraction)) * 100}%;{banded
                 ? ` top: ${(marker.band! / bands) * 100}%; height: ${100 / bands}%; bottom: auto;`
                 : ''}"
               aria-label={marker.title ?? 'Select timeline event'}
               onpointerdown={() => { pendingMarkerSelect = marker.onSelect; }}
               onfocus={marker.onPreview}
               onblur={marker.onPreviewEnd}
-              class:cluster={(marker.count ?? 0) > 1}
+              class:tl-cluster={(marker.count ?? 0) > 1}
+              class:density={(marker.count ?? 0) > 1 && marker.display !== 'capsule'}
+              title={(marker.count ?? 0) > 1 ? marker.title : undefined}
               onclick={(event) => onMarkerClick(event, marker.onSelect)}
-            >{#if (marker.count ?? 0) > 1}<span class="marker-count">{marker.count}</span>{/if}</button>
+            >{#if (marker.count ?? 0) > 1 && marker.display === 'capsule'}<span>{marker.count}</span>{/if}</button>
           {/each}
           {#if ghostLine && hoverFraction != null && !dragging && hoverFraction >= 0 && hoverFraction <= 1}
             <div class="ghost-playhead" style="left: {hoverFraction * 100}%"></div>
@@ -576,21 +582,9 @@
     cursor: pointer;
   }
 
-  /* A counted cluster: inspectable, distinct from any one record. */
-  .event-marker.cluster {
-    min-width: 12px;
-    border-radius: 6px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .marker-count {
-    font-size: 9px;
-    font-weight: 600;
-    line-height: 1;
-    color: #111;
-    pointer-events: none;
-  }
+  /* Clusters use the shared .tl-cluster vocabulary (app.css); here they
+     only keep the mark's placement. */
+  .event-marker.tl-cluster { transform: none; }
   .event-marker.interval {
     min-width: 4px;
     opacity: 0.72;

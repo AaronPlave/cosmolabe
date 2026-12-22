@@ -60,7 +60,7 @@
   import { coverageRevision } from '../../lib/scene-buffer.svelte';
   import { etFromDate, etToDate, type GeometryEvent, type MissionActivity } from '@cosmolabe/core';
   import ClusterChoice from './ClusterChoice.svelte';
-  import { aggregateSpans, clusterAction, type AggregatedMark } from '../../lib/timeline-aggregate';
+  import { aggregateSpans, clusterAction, clusterHint, type AggregatedMark } from '../../lib/timeline-aggregate';
   import { extentText } from '../../lib/timeline-range';
   import { catalogs } from '../../lib/catalogs.svelte';
   import { profileQuantity } from '../../lib/profile-sampling';
@@ -520,7 +520,10 @@
       selected: false,
       preview: false,
       active: mark.items.some(d => eventContainsTime(d.event, vs.et)),
-      title: `${n} ${noun} · ${etToUtcString(eventStart(first))} – ${etToUtcString(Math.max(...mark.items.map(d => eventEnd(d.event))))} · click to zoom in or choose`,
+      title: `${n} ${noun} · ${etToUtcString(eventStart(first))} – ${etToUtcString(Math.max(...mark.items.map(d => eventEnd(d.event))))} · ${clusterHint(eventStart(first), Math.max(...mark.items.map(d => eventEnd(d.event))), vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}`,
+      boxFraction: mark.boxStart,
+      boxEndFraction: mark.boxEnd,
+      display: mark.display,
       kind: first.kind,
       state: first.state,
       participants: first.bodies,
@@ -574,27 +577,33 @@
       { widthPx: trackBox.width || 1000, keep: isSel });
     return marks.map(mark => {
       const members = mark.kind === 'one' ? [mark.item] : mark.items;
-      const row = members.find(isSel) ?? members[0]!;
+      // A cluster is not one observation: `row` is only its key; nothing
+      // about the cluster (selection, preview, activity) reads from it.
+      const row = members[0]!;
       return {
         row,
         members,
         id: mark.kind === 'one' ? `observation:${observationKey(row.record.ref)}` : `observation-cluster:${observationKey(row.record.ref)}:${members.length}`,
         fraction: Math.max(0, mark.start),
         endFraction: Math.min(1, mark.end),
+        boxFraction: mark.kind === 'cluster' ? Math.max(0, mark.boxStart) : undefined,
+        boxEndFraction: mark.kind === 'cluster' ? Math.min(1, mark.boxEnd) : undefined,
+        display: mark.kind === 'cluster' ? mark.display : undefined,
       };
     });
   });
   const familyCount = $derived(eventGeometry.families.length + (observationMarks.length ? 1 : 0));
   const overviewMarkers = $derived([...eventMarkers, ...clusterMarkers, ...observationMarks.map(mark => ({
     id: mark.id, fraction: mark.fraction, endFraction: mark.endFraction,
+    boxFraction: mark.boxFraction, boxEndFraction: mark.boxEndFraction, display: mark.display,
     count: mark.members.length > 1 ? mark.members.length : undefined,
     kind: 'observation', title: mark.members.length > 1
-      ? `${mark.members.length} observations · ${etToUtcString(Math.min(...mark.members.map(m => m.record.startEt)))} – ${etToUtcString(Math.max(...mark.members.map(m => m.record.endEt)))} · click to zoom in or choose`
+      ? `${mark.members.length} observations · ${etToUtcString(Math.min(...mark.members.map(m => m.record.startEt)))} – ${etToUtcString(Math.max(...mark.members.map(m => m.record.endEt)))} · ${clusterHint(Math.min(...mark.members.map(m => m.record.startEt)), Math.max(...mark.members.map(m => m.record.endEt)), vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}`
       : `${mark.row.record.label} · ${etToUtcString(mark.row.record.acquisitionEt ?? mark.row.record.startEt)}`,
     band: familyCount <= MAX_BANDS ? familyCount - 1 : undefined,
-    selected: mark.row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
-    previewed: timeline.previewEventId === mark.id || mark.row.selections.some(part => matchesObservation(externalObservationPreview, part)),
-    active: vs.et >= mark.row.record.startEt && vs.et <= mark.row.record.endEt,
+    selected: mark.members.length === 1 && mark.row.selections.some(part => matchesObservation(vs.selectedObservation, part)),
+    previewed: timeline.previewEventId === mark.id || (mark.members.length === 1 && mark.row.selections.some(part => matchesObservation(externalObservationPreview, part))),
+    active: mark.members.some(m => vs.et >= m.record.startEt && vs.et <= m.record.endEt),
     onSelect: () => {
       if (mark.members.length > 1) {
         const start = Math.min(...mark.members.map(m => m.record.startEt));
@@ -605,8 +614,9 @@
       }
       chooseObservationRow(mark.row);
     },
-    onPreview: () => previewObservationSelection(mark.row.selections[0] ?? null),
-    onPreviewEnd: () => previewObservationSelection(null),
+    // Only a single observation previews in the scene; a cluster changes nothing until a member is chosen.
+    onPreview: () => { if (mark.members.length === 1) previewObservationSelection(mark.row.selections[0] ?? null); },
+    onPreviewEnd: () => { if (mark.members.length === 1) previewObservationSelection(null); },
   }))]);
 
   /** Choose one observation: its record on the track that holds it, selected and sought. */
@@ -735,7 +745,8 @@
       : visibleTimelineEvents().find((event) => eventKey(event) === timeline.previewEventId),
   );
   const hoveredObservation = $derived.by(() => {
-    const mark = observationMarks.find(mark => mark.id === timeline.previewEventId);
+    // Never a cluster's first member: a collection is not one observation.
+    const mark = observationMarks.find(mark => mark.id === timeline.previewEventId && mark.members.length === 1);
     if (mark) return {
       selection: mark.row.selections[0]!, title: mark.row.record.label,
       et: mark.row.record.acquisitionEt ?? mark.row.record.startEt,

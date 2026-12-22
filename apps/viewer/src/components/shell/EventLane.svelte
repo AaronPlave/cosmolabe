@@ -19,7 +19,7 @@
   import { eventDuration } from '@cosmolabe/core';
   import { vs, setScrubberWindow, detachTimelineFollow, etToUtcString, MIN_WINDOW_SECONDS } from '../../lib/viewer-state.svelte';
   import ClusterChoice from './ClusterChoice.svelte';
-  import { aggregateSpans, clusterAction } from '../../lib/timeline-aggregate';
+  import { aggregateSpans, clusterAction, clusterHint } from '../../lib/timeline-aggregate';
   import { eventStart, eventEnd } from '@cosmolabe/core';
   import { analysis } from '../../lib/analysis.svelte';
   import {
@@ -178,17 +178,21 @@
           ></button>
         {:else}
           {@const n = d.items.length}
+          {@const s0 = Math.min(...d.items.map(m => eventStart(m.event)))}
+          {@const s1 = Math.max(...d.items.map(m => eventEnd(m.event)))}
+          {@const words = `${n} events · ${etToUtcString(s0)} – ${etToUtcString(s1)} · ${clusterHint(s0, s1, vs.scrubMax - vs.scrubMin, MIN_WINDOW_SECONDS)}`}
           <button
             type="button"
-            class="lane-mark cluster"
+            class="lane-mark tl-cluster"
+            class:density={d.display === 'density'}
             class:active={d.items.some(m => eventContainsTime(m.event, vs.et))}
             data-ev-kind={d.items[0]!.event.kind}
-            style="left: {d.start * 100}%; width: max(14px, {Math.max(0, d.end - d.start) * 100}%)"
-            aria-label={`${n} events, ${title}: zoom in or choose`}
-            title={`${n} events · click to zoom in`}
+            style="left: {d.boxStart * 100}%; width: {Math.max(0, d.boxEnd - d.boxStart) * 100}%"
+            aria-label={`${title}: ${words}`}
+            title={words}
             data-tl-event-mark
             onclick={e => openCluster(d.items, e)}
-          >{#if (d.end - d.start) * (plotWidth || 1000) >= 14}<span>{n}</span>{/if}</button>
+          >{#if d.display === 'capsule'}<span>{n}</span>{/if}</button>
         {/if}
       {/each}
       {#if !wide}<PlotCursor />{/if}
@@ -218,19 +222,6 @@
   /* Marks speak the shared event vocabulary (`--ev`): an instant is a line,
      an interval a span. Active, selected and previewed raise them; several
      can be active at once. */
-  /* A counted cluster of events too close to tell apart at this scale. */
-  .lane-mark.cluster {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--ev, #8ab) 75%, #000);
-    color: #111;
-    font-size: 10px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    opacity: 0.85;
-  }
   .lane-mark {
     position: absolute;
     top: 0;

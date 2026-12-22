@@ -17,7 +17,21 @@ export interface SpanInput<T> {
 
 export type AggregatedMark<T> =
   | { kind: 'one'; item: T; start: number; end: number }
-  | { kind: 'cluster'; items: T[]; start: number; end: number };
+  | {
+    kind: 'cluster'; items: T[];
+    /** The members' true extent, fractions. Never widened. */
+    start: number; end: number;
+    /**
+     * How the renderer draws it, decided here with the same pixel budget the
+     * grouping used: `capsule` where a readable count fits between its
+     * neighbours (`boxStart`..`boxEnd`, fractions, centred on the extent);
+     * `density` (a low-profile mark at the true extent, count on hover)
+     * where it doesn't. Never an unlabelled blob standing in for one record.
+     */
+    display: 'capsule' | 'density';
+    boxStart: number;
+    boxEnd: number;
+  };
 
 export interface AggregateOptions<T> {
   /** The lane's drawn width, px. */
@@ -30,7 +44,12 @@ export interface AggregateOptions<T> {
   keep?: (item: T) => boolean;
   /** At most this many marks; past it, point-like marks merge by pixel bins. */
   maxMarks?: number;
+  /** A count capsule's width for `n` members, px (digits and padding). */
+  capsulePx?: (n: number) => number;
 }
+
+/** A readable count capsule: about 6 px a digit, 5 px padding each side. */
+export const capsuleWidth = (n: number) => Math.max(14, String(n).length * 6 + 10);
 
 /** Marks in time order, merged where the screen can't tell them apart. */
 export function aggregateSpans<T>(inputs: readonly SpanInput<T>[], opts: AggregateOptions<T>): AggregatedMark<T>[] {
@@ -45,7 +64,7 @@ export function aggregateSpans<T>(inputs: readonly SpanInput<T>[], opts: Aggrega
     if (!group) return;
     out.push(group.items.length === 1
       ? { kind: 'one', item: group.items[0]!, start: group.start, end: group.end }
-      : { kind: 'cluster', items: group.items, start: group.start, end: group.end });
+      : { kind: 'cluster', items: group.items, start: group.start, end: group.end, display: 'density', boxStart: group.start, boxEnd: group.end });
     group = null;
   };
   for (const input of sorted) {
@@ -75,7 +94,37 @@ export function aggregateSpans<T>(inputs: readonly SpanInput<T>[], opts: Aggrega
   let marks = out;
   const max = opts.maxMarks ?? 400;
   if (marks.length + kept.length > max) marks = binMarks(marks, Math.max(1, max - kept.length));
-  return [...marks, ...kept].sort((a, b) => a.start - b.start);
+  return [...layoutClusters(marks, width, opts.capsulePx ?? capsuleWidth), ...kept].sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Gives each cluster its drawn box with the budget the renderer will use: a
+ * capsule wide enough for its count where that box stays clear of the marks
+ * either side (and the lane's edges), else a density mark at its true
+ * extent. Boxes never overlap, so no count is hidden under another mark.
+ */
+function layoutClusters<T>(marks: AggregatedMark<T>[], width: number, capsulePx: (n: number) => number): AggregatedMark<T>[] {
+  const GAP = 2;
+  const sorted = [...marks].sort((a, b) => a.start - b.start);
+  let prevRight = -Infinity;
+  return sorted.map((m, i) => {
+    const l = m.start * width, r = m.end * width;
+    if (m.kind === 'one') { prevRight = Math.max(prevRight, r); return m; }
+    const next = sorted[i + 1];
+    const nextLeft = next ? next.start * width : Infinity;
+    const want = Math.max(r - l, capsulePx(m.items.length));
+    const mid = (l + r) / 2;
+    let bl = mid - want / 2, br = mid + want / 2;
+    // Slide inside the lane before giving up.
+    if (bl < 0) { br -= bl; bl = 0; }
+    if (br > width) { bl -= br - width; br = width; }
+    const fits = bl >= Math.max(0, prevRight + GAP) && br <= Math.min(width, nextLeft - GAP);
+    const out: AggregatedMark<T> = fits
+      ? { ...m, display: 'capsule', boxStart: bl / width, boxEnd: br / width }
+      : { ...m, display: 'density', boxStart: m.start, boxEnd: m.end };
+    prevRight = Math.max(prevRight, fits ? br : r);
+    return out;
+  });
 }
 
 /** Merge marks into at most `bins` pixel bins, keeping every member. */
@@ -90,7 +139,7 @@ function binMarks<T>(marks: AggregatedMark<T>[], bins: number): AggregatedMark<T
   }
   return [...byBin.values()].map(e => (e.items.length === 1
     ? { kind: 'one' as const, item: e.items[0]!, start: e.start, end: e.end }
-    : { kind: 'cluster' as const, items: e.items, start: e.start, end: e.end }));
+    : { kind: 'cluster' as const, items: e.items, start: e.start, end: e.end, display: 'density' as const, boxStart: e.start, boxEnd: e.end }));
 }
 
 /**
@@ -98,6 +147,11 @@ function binMarks<T>(marks: AggregatedMark<T>[], bins: number): AggregatedMark<T
  * that still separates them (viewport only, no seek), else offer them as a
  * choice. Members that share one instant never separate.
  */
+/** What a click on the cluster will do, in words: the tooltip says only that. */
+export function clusterHint(startEt: number, endEt: number, windowSpan: number, minWindow: number): string {
+  return clusterAction(startEt, endEt, windowSpan, minWindow) === 'zoom' ? 'Click to zoom in to them' : 'Click to choose one';
+}
+
 export function clusterAction(startEt: number, endEt: number, windowSpan: number, minWindow: number): 'zoom' | 'choose' {
   const span = endEt - startEt;
   return span > minWindow && span < 0.9 * windowSpan ? 'zoom' : 'choose';
