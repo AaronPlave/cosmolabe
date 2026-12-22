@@ -965,6 +965,9 @@
               0.6,
               1
             ]
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1004,6 +1007,9 @@
               0.6,
               0.2
             ]
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1043,6 +1049,9 @@
               0.9,
               0.3
             ]
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1082,6 +1091,9 @@
               0.3,
               0.2
             ]
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1104,7 +1116,7 @@
             "type": "FixedPoint",
             "position": [
               -0.000795,
-              0.001366,
+              0.00139,
               0.00373
             ]
           },
@@ -1120,6 +1132,9 @@
               1
             ],
             "frustumOpacity": 0.35
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1157,6 +1172,9 @@
               1
             ],
             "frustumOpacity": 0.35
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1197,6 +1215,9 @@
               0.3
             ],
             "frustumOpacity": 0.2
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1237,6 +1258,9 @@
               0.9
             ],
             "frustumOpacity": 0.12
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1277,6 +1301,9 @@
               0.9
             ],
             "frustumOpacity": 0.12
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1317,6 +1344,9 @@
               0.9
             ],
             "frustumOpacity": 0.12
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1357,6 +1387,9 @@
               0.9
             ],
             "frustumOpacity": 0.12
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1386,6 +1419,9 @@
           },
           "geometry": {
             "type": "Point"
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1415,6 +1451,9 @@
           },
           "geometry": {
             "type": "Point"
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1444,6 +1483,9 @@
           },
           "geometry": {
             "type": "Point"
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1473,6 +1515,9 @@
           },
           "geometry": {
             "type": "Point"
+          },
+          "trajectoryPlot": {
+            "visible": false
           }
         },
         {
@@ -1562,6 +1607,9 @@
               "geometry": {
                 "type": "Point"
               },
+              "trajectoryPlot": {
+                "visible": false
+              },
               "label": {
                 "color": [
                   0.7,
@@ -1591,6 +1639,9 @@
               "geometry": {
                 "type": "Point"
               },
+              "trajectoryPlot": {
+                "visible": false
+              },
               "label": {
                 "color": [
                   0.7,
@@ -1619,6 +1670,9 @@
               },
               "geometry": {
                 "type": "Point"
+              },
+              "trajectoryPlot": {
+                "visible": false
               },
               "label": {
                 "color": [
@@ -1717,6 +1771,9 @@
               "geometry": {
                 "type": "Point"
               },
+              "trajectoryPlot": {
+                "visible": false
+              },
               "label": {
                 "color": [
                   0.7,
@@ -1746,6 +1803,9 @@
               "geometry": {
                 "type": "Point"
               },
+              "trajectoryPlot": {
+                "visible": false
+              },
               "label": {
                 "color": [
                   0.7,
@@ -1774,6 +1834,9 @@
               },
               "geometry": {
                 "type": "Point"
+              },
+              "trajectoryPlot": {
+                "visible": false
               },
               "label": {
                 "color": [

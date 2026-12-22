@@ -129,7 +129,7 @@ function solarArray(side, audit, illustrativeFrom) {
       trajectoryFrame: { type: 'BodyFixed', body: `Europa Clipper ${side}X solar array` },
       trajectory: { type: 'FixedPoint', position: [side === '+' ? x : -x, y, 0.00002] },
       geometry: { type: 'Point' },
-      label: { color: [0.7, 0.9, 0.5] },
+      trajectoryPlot: { visible: false }, label: { color: [0.7, 0.9, 0.5] },
     })),
   };
 }

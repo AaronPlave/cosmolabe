@@ -67,12 +67,14 @@ describe.skipIf(!present)('Europa Clipper model parts', () => {
     }
   });
 
-  it('leaves the views of the two mounted instruments clear of the spacecraft', () => {
+  it('leaves the views of the mounted instruments clear of the spacecraft', () => {
     const catalog = JSON.parse(readFileSync(PATHS.catalog, 'utf8'));
     const items = catalog.items.find(i => i.name === 'Europa Clipper').items;
-    const bus = Object.values(triangles(part(glb, 0))).flat();
-    // Both look along +Y of the bus. Half angles in degrees, along X and Z, wide enough for either detector orientation.
-    const blocked = ([ox, oy, oz], half) => {
+    const model = Object.values(triangles(part(glb, 0))).flat();
+    // Each looks along +Y of the bus, or `tilt` degrees from there toward +Z: then the model is turned back by as much. Half angles in degrees, along X and Z, wide enough for either detector orientation.
+    const blocked = (position, half, tilt = 0) => {
+      const s = Math.sin(tilt * Math.PI / 180), c = Math.cos(tilt * Math.PI / 180), turn = ([x, y, z]) => [x, c * y + s * z, c * z - s * y];
+      const bus = tilt ? model.map(t => t.map(turn)) : model, [ox, oy, oz] = turn(position);
       const reach = Math.tan(half * Math.PI / 180);
       // A triangle whose corners all lie behind the aperture or beyond one side of the view cannot be in it.
       const near = bus.filter(t => t.some(p => p[1] > oy) && [0, 2].every(k => {
@@ -91,12 +93,12 @@ describe.skipIf(!present)('Europa Clipper model parts', () => {
       }
       return hits;
     };
-    for (const [name, half] of [['EIS WAC', 24], ['E-THEMIS', 3]]) {
+    for (const [name, half, tilt] of [['EIS WAC', 24], ['E-THEMIS', 3], ['UVS airglow port', 4], ['UVS solar port', 1, 40]]) {
       const { trajectory, trajectoryFrame } = items.find(i => i.name === name);
       expect(trajectoryFrame, name).toEqual({ type: 'BodyFixed', body: 'Europa Clipper' });
-      expect(blocked(trajectory.position, half), name).toBe(0);
+      expect(blocked(trajectory.position, half, tilt), name).toBe(0);
       // The spacecraft origin is inside the bus: a camera there sees nothing else.
-      expect(blocked([0, 0, 0], half), name).toBe(81);
+      expect(blocked([0, 0, 0], half, tilt), name).toBe(81);
     }
   });
 });

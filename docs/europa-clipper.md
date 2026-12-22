@@ -73,12 +73,21 @@ All nine are listed under the spacecraft. **Body Info** says what each one shows
 
 The two arrays turn on one axis, spacecraft X, and each has its own angle. The REASON antennas are mounted on them and go with them.
 
-1. Set the clock to the start of a turn listed in [articulation.json](validation/europa-clipper/articulation.json), under `flown` or `planned`.
+1. Set the clock to one of these times. More are in [articulation.json](validation/europa-clipper/articulation.json), which gives the six hours around each turn.
+
+| Pointing | Turning starts | and ends (UTC) | Both arrays turn |
+| --- | --- | --- | --- |
+| Flown | 2025-07-01 00:45 | 06:35 | 203° |
+| Flown | 2025-11-03 11:38 | 12:31 | 192° |
+| Planned | 2026-12-16 10:40 | 10:50 | 90°, from edge-on to face-on |
+| Planned | 2027-01-25 08:09 | 08:19 | 90°, the same way |
+
 2. Go to **Europa Clipper** and come close, until the arrays fill the view. Turn on **REASON HF +X** and **REASON HF -X** in the list of bodies.
-3. Play at 10 minutes a second or faster until the end of the turn.
+3. Play until the end of the turn: at 10 minutes a second for the flown ones, at 1 minute a second for the planned ones.
 
 What to look for:
 
+- The two arrays have their own angles, but in these turns they move together.
 - The panel turns about its own long axis. Its inner edge stays at the spacecraft, and nothing slides or tilts.
 - The long antennas turn with their panel, and their markers stay on them.
 - A growing angle is right-handed about spacecraft +X. At zero the cells face away from the side that looks at Europa.

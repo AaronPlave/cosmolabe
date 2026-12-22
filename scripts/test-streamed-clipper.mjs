@@ -68,6 +68,20 @@ const arrive = t => page.waitForFunction(target => {
   const clock = window.renderer.timeController;
   return !clock.holding && clock.et === target && window.kernelStreaming.residency.readiness(target).status === 'ready';
 }, t, WAIT);
+/** Look at the spacecraft from a direction fixed in its own frame, `meters` away, so that only what turns against it moves in the picture. */
+async function lookFromSpacecraftFrame(direction, meters) {
+  await page.evaluate(() => window.cosmo.gotoObject('Europa Clipper'));
+  await page.waitForTimeout(500);
+  await page.evaluate(({ direction, meters }) => {
+    const r = window.renderer, m = r.universe.spiceInstance.pxform('EUROPAM_SPACECRAFT', 'ECLIPJ2000', r.timeController.et);
+    const world = v => [0, 3, 6].map(k => m[k] * v[0] + m[k + 1] * v[1] + m[k + 2] * v[2]), far = meters / 1000 * r.scaleFactor / Math.hypot(...direction);
+    r.camera.up.set(...world([0, 0, 1]));
+    r.camera.position.set(...world(direction).map(v => v * far));
+    r.cameraController.controls.target.set(0, 0, 0);
+    r.camera.lookAt(0, 0, 0);
+  }, { direction, meters });
+  await page.waitForTimeout(1000);
+}
 async function same(t) {
   // The scene's own instance, at the clock, as Node's answer with everything loaded.
   const got = await page.evaluate(`(() => { const QUERY = ${JSON.stringify(QUERY)}, FRAMES = ${JSON.stringify(FRAMES)}; return (${ask})(window.renderer.universe.spiceInstance, ${t}); })()`);
@@ -202,7 +216,7 @@ try {
         const base = [x, y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)], want = [base[0], -base[2], base[1] + 1.76];
         want.forEach((v, i) => assert.ok(Math.abs(got.antenna[i] - v) < 0.02, `the ${side}X antenna is ${got.antenna} and should be ${want} at ${when}`));
         await page.evaluate(() => window.renderer.waitForInitialAssets());
-        await page.waitForTimeout(500);
+        await lookFromSpacecraftFrame([0.45, -0.6, 0.55], 42);
         await shot(`array${side}X-${kind === flown ? 'flown' : 'planned'}-${moment}`);
       }
       seen.push(`${side}X ${(turn.toDegrees - turn.fromDegrees).toFixed(0)}°`);

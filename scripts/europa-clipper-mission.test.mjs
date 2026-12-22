@@ -419,6 +419,8 @@ describe('Europa Clipper kernel measurement', () => {
     const families = ['EIS', 'E-THEMIS', 'MISE', 'UVS', 'SUDA', 'PIMS', 'MASPEX', 'ECM', 'REASON'];
     expect([...new Set(instruments.map(i => i.name.split(' ')[0]))].sort()).toEqual([...families].sort());
     for (const i of instruments) expect(i.description, i.name).toMatch(/\.$/);
+    // A mount traces a line around the spacecraft as it turns. Two dozen of them hide it.
+    for (const i of instruments) expect(i.trajectoryPlot, i.name).toEqual({ visible: false });
     const scene = await universe(), s = scene.spiceInstance;
     // Boresights in the spacecraft frame: +Y faces Europa at a flyby and +Z leads.
     const look = (name) => {

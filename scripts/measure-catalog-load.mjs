@@ -126,7 +126,7 @@ const seeks = await page.evaluate(async count => {
   const costs = async (n, run) => {
     const ms = { ...streaming?.totalMs }, was = { ...streaming?.stats }, result = await run();
     if (!streaming) return result;
-    const per = Object.fromEntries(Object.entries(streaming.totalMs).map(([k, v]) => [`${k}Ms`, round((v - ms[k]) / n)]));
+    const per = Object.fromEntries(Object.entries(streaming.totalMs ?? {}).map(([k, v]) => [`${k}Ms`, round((v - ms[k]) / n)]));
     const { stats } = streaming;
     return { ...result, perSeek: { ...per, files: round((stats.fetches - was.fetches) / n), fromMemory: round((stats.reused - was.reused) / n), commits: round((stats.commits - was.commits) / n), trailRebuilds: round((stats.trailRebakes - was.trailRebakes) / n) } };
   };
