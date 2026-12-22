@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { assertWithinTexels, chooseGlobeMapSource, declaredVariants, GlobeMapTooLarge, parseImageSize, probeImageSize } from '../GlobeTextureSources.js';
+import {
+  assertWithinTexels, chooseGlobeMapSource, ddsPixelFormat, declaredVariants, GlobeMapTilesMismatched, GlobeMapTooLarge,
+  parseImageSize, probeImageSize, stitchedTileSize,
+} from '../GlobeTextureSources.js';
 
 // Issue #88: a globe map's source and size are settled before it is decoded.
 
@@ -14,10 +17,14 @@ const png = (w: number, h: number) => {
   new DataView(b.buffer).setUint32(16, w); new DataView(b.buffer).setUint32(20, h);
   return b;
 };
-const dds = (w: number, h: number) => {
-  const b = new Uint8Array(128);
+const dds = (w: number, h: number, fourCC = 'DXT1', dxgi?: number) => {
+  const b = new Uint8Array(dxgi === undefined ? 128 : 148);
   b.set([0x44, 0x44, 0x53, 0x20]);
-  new DataView(b.buffer).setUint32(12, h, true); new DataView(b.buffer).setUint32(16, w, true);
+  const v = new DataView(b.buffer);
+  v.setUint32(12, h, true); v.setUint32(16, w, true);
+  v.setUint32(80, 0x4, true);
+  b.set([...fourCC].map(c => c.charCodeAt(0)), 84);
+  if (dxgi !== undefined) v.setUint32(128, dxgi, true);
   return b;
 };
 const webpLossless = (w: number, h: number) => {
@@ -102,5 +109,35 @@ describe('choosing a map source', () => {
     expect(() => assertWithinTexels('m.jpg', { width: 16384, height: 8192 }, 16 * 2 ** 20)).toThrow(GlobeMapTooLarge);
     expect(() => assertWithinTexels('m.jpg', { width: 5120, height: 2560 }, 16 * 2 ** 20)).not.toThrow();
     expect(() => assertWithinTexels('m.jpg', { width: 16384, height: 8192 }, Infinity)).not.toThrow();
+  });
+});
+
+describe('stitched two-tile base maps', () => {
+  const MAX = 16 * 2 ** 20;
+  const tile = (bytes: Uint8Array) => ({ bytes, size: parseImageSize(bytes) });
+
+  it('reads a DDS pixel format, DX10 included', () => {
+    expect(ddsPixelFormat(dds(64, 64, 'DXT5'))).toBe('DXT5');
+    expect(ddsPixelFormat(dds(64, 64, 'DX10', 98))).toBe('DX10:98');
+    expect(ddsPixelFormat(jpeg(64, 64))).toBeNull();
+  });
+
+  it('checks image tiles at their combined width and the taller height', () => {
+    expect(stitchedTileSize('t.jpg', [tile(jpeg(4096, 2048)), tile(jpeg(2048, 2048))], MAX)).toEqual({ width: 6144, height: 2048 });
+    expect(() => stitchedTileSize('t.jpg', [tile(jpeg(4096, 2048)), tile(jpeg(4096, 4096))], MAX)).toThrow(GlobeMapTooLarge);
+  });
+
+  it('checks DDS tiles at the render target they are drawn into, which needs them to match', () => {
+    expect(stitchedTileSize('t.dds', [tile(dds(2048, 2048)), tile(dds(2048, 2048))], MAX)).toEqual({ width: 4096, height: 2048 });
+    expect(() => stitchedTileSize('t.dds', [tile(dds(4096, 4096)), tile(dds(4096, 4096))], MAX)).toThrow(GlobeMapTooLarge);
+    // (3072 + 64) × 4096 would fit; the 6144 × 4096 target would not.
+    expect(() => stitchedTileSize('t.dds', [tile(dds(3072, 4096)), tile(dds(64, 64))], MAX)).toThrow(GlobeMapTilesMismatched);
+    expect(() => stitchedTileSize('t.dds', [tile(dds(2048, 2048, 'DXT1')), tile(dds(2048, 2048, 'DXT5'))], MAX)).toThrow(/formats DXT1 and DXT5/);
+    expect(() => stitchedTileSize('t.dds', [tile(dds(2048, 2048, 'DX10', 71)), tile(dds(2048, 2048, 'DX10', 98))], MAX)).toThrow(GlobeMapTilesMismatched);
+    expect(() => stitchedTileSize('t.dds', [tile(dds(2048, 2048)), tile(jpeg(2048, 2048))], MAX)).toThrow(/dds and jpeg/);
+  });
+
+  it('refuses nothing without a budget', () => {
+    expect(stitchedTileSize('t.dds', [tile(dds(3072, 4096)), tile(dds(64, 64, 'DXT5'))], Infinity)).toEqual({ width: 3136, height: 4096 });
   });
 });

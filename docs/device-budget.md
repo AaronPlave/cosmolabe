@@ -59,7 +59,8 @@ the file. Every map, a variant included, is fetched once, and its real size is
 read from its header (JPEG, PNG, WebP or DDS) in the first bytes of that
 download; a file over the limit is refused, its download cancelled, and the
 body draws without it. A colour map split into two tiles has both headers
-checked, and their joined size, before either is decoded. Maps are never
+checked, and the size the joined map is allocated at, before either is
+decoded. Under a limit, two DDS tiles must also match in size and format. Maps are never
 downloaded at full size and shrunk in the browser. A desktop always uses the
 catalog's own maps.
 

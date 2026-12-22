@@ -41,7 +41,7 @@ import { bodySurfaceCoordinates, isSupportedGeodeticDatum, composeBodyToWorldQua
 
 import { AdaptiveGraticule } from './AdaptiveGraticule.js';
 import { GlobeTextureResidency, type GlobeTextureResidencyOptions, type GlobeTextureTier, type LoadLimiter } from './GlobeTextureResidency.js';
-import { GlobeMapTooLarge, assertWithinTexels, readImageResponse, type ImageSize } from './GlobeTextureSources.js';
+import { GlobeMapRefused, GlobeMapTooLarge, readImageResponse, stitchedTileSize, type ImageSize } from './GlobeTextureSources.js';
 import type { ResourceActivity } from './events/RendererEventMap.js';
 import type { GridSettings } from '@cosmolabe/control';
 import type { LabelManager } from './LabelManager.js';
@@ -3153,11 +3153,12 @@ export class BodyMesh extends THREE.Object3D {
     };
     if (tileUrls.some(url => this.refusedGlobeMaps.has(url))) return;
     // Both tiles are read in one download each, their headers checked as they
-    // arrive: a tile over the whole budget is cancelled there, and the stitched
-    // map's actual size — the two tiles side by side — is checked before
-    // anything is decoded (#88).
+    // arrive: a tile over the whole budget is cancelled there, and the size the
+    // stitched map is actually allocated at is checked before anything is
+    // decoded (#88).
     const maxTexels = options.maxTexels ?? Infinity;
     let tiles: { bytes: Uint8Array<ArrayBuffer>; size: ImageSize | null }[];
+    let stitched: { width: number; height: number } | null;
     try {
       tiles = await Promise.all(tileUrls.map(async url => {
         const response = await fetch(url, { signal });
@@ -3165,14 +3166,14 @@ export class BodyMesh extends THREE.Object3D {
         return readImageResponse(response, url, maxTexels);
       }));
       live();
-      if (Number.isFinite(maxTexels)) {
-        const [a, b] = tiles.map(t => t.size!) as [ImageSize, ImageSize];
-        assertWithinTexels(tileUrls[0], { width: a.width + b.width, height: Math.max(a.height, b.height) }, maxTexels);
-      }
+      stitched = stitchedTileSize(tileUrls[0], tiles, maxTexels);
     } catch (e) {
-      if (e instanceof GlobeMapTooLarge) {
+      if (e instanceof GlobeMapRefused) {
         for (const url of tileUrls) this.refusedGlobeMaps.add(url);
-        this.onGlobeMapActivity?.({ kind: 'globe-map', body: this.body.name, role: 'baseMap', url: tileUrls[0], phase: 'refused', reason: e.message });
+        this.onGlobeMapActivity?.({
+          kind: 'globe-map', body: this.body.name, role: 'baseMap', url: tileUrls[0], phase: 'refused', reason: e.message,
+          ...(e instanceof GlobeMapTooLarge && { width: e.width, height: e.height }),
+        });
       }
       throw e;
     }
@@ -3195,17 +3196,22 @@ export class BodyMesh extends THREE.Object3D {
         return tex;
       };
       const [tex0, tex1] = tiles.map(t => parseDDS(t.bytes));
+      // The target is allocated from what the parser read, so under a budget
+      // that must be the size the headers were checked at.
+      const w = tex0.image.width;
+      const h = tex0.image.height;
       try {
         live();
+        if (Number.isFinite(maxTexels) && (!stitched || w * 2 !== stitched.width || h !== stitched.height
+          || tex1.image.width !== w || tex1.image.height !== h)) {
+          throw new Error(`Parsed DDS tiles ${w}×${h} and ${tex1.image.width}×${tex1.image.height} do not match their headers: ${tileUrls[0]}`);
+        }
       } catch (e) {
         tex0.dispose();
         tex1.dispose();
         throw e;
       }
 
-      // Determine tile dimensions from the compressed texture
-      const w = tex0.image.width;
-      const h = tex0.image.height;
       // Generate the chain from the complete stitched image, including across
       // the tile boundary. Input DDS mipmaps do not transfer to this target.
       const rt = new THREE.WebGLRenderTarget(w * 2, h, {

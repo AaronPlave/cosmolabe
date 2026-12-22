@@ -40,10 +40,26 @@ export interface GlobeMapChoice {
 }
 
 /** Thrown for a map larger than the device allows; permanent, not retried. */
-export class GlobeMapTooLarge extends Error {
-  constructor(readonly url: string, readonly width: number, readonly height: number, readonly maxTexels: number) {
-    super(`${width}×${height} map exceeds this device's ${Math.round(maxTexels / 2 ** 20)} Mtexel budget: ${url}`);
+/** A map the renderer will not load on this device; remembered, never retried. */
+export class GlobeMapRefused extends Error {
+  constructor(readonly url: string, message: string) {
+    super(message);
+    this.name = 'GlobeMapRefused';
+  }
+}
+
+export class GlobeMapTooLarge extends GlobeMapRefused {
+  constructor(url: string, readonly width: number, readonly height: number, readonly maxTexels: number) {
+    super(url, `${width}×${height} map exceeds this device's ${Math.round(maxTexels / 2 ** 20)} Mtexel budget: ${url}`);
     this.name = 'GlobeMapTooLarge';
+  }
+}
+
+/** Two tiles of one base map that cannot be stitched within a budget: different sizes or formats. */
+export class GlobeMapTilesMismatched extends GlobeMapRefused {
+  constructor(url: string, detail: string) {
+    super(url, `tiled map's two tiles do not match (${detail}): ${url}`);
+    this.name = 'GlobeMapTilesMismatched';
   }
 }
 
@@ -225,6 +241,61 @@ export function assertWithinTexels(url: string, size: { width: number; height: n
   if (Number.isFinite(maxTexels) && size.width * size.height > maxTexels) {
     throw new GlobeMapTooLarge(url, size.width, size.height, maxTexels);
   }
+}
+
+/**
+ * A DDS file's pixel format, from its header: the FourCC (with the DXGI format
+ * of a DX10 header), or the bit count and masks of an uncompressed one. Null
+ * when the bytes are not a DDS header.
+ */
+export function ddsPixelFormat(bytes: Uint8Array): string | null {
+  if (bytes.length < 128 || bytes[0] !== 0x44 || bytes[1] !== 0x44 || bytes[2] !== 0x53 || bytes[3] !== 0x20) return null;
+  const u32le = (i: number) => (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0;
+  const flags = u32le(80);
+  if (flags & 0x4) {
+    const fourCC = String.fromCharCode(bytes[84], bytes[85], bytes[86], bytes[87]);
+    if (fourCC !== 'DX10') return fourCC;
+    return bytes.length >= 132 ? `DX10:${u32le(128)}` : null;
+  }
+  return `rgb${u32le(88)}:${[92, 96, 100, 104].map(i => u32le(i).toString(16)).join(':')}`;
+}
+
+/**
+ * The size a two-tile base map is allocated at once stitched, checked against
+ * the budget before either tile is decoded (#88). Image tiles are drawn side by
+ * side on a canvas of their combined width and the taller height. DDS tiles
+ * are drawn into a render target twice the first tile's width, so under a
+ * budget they must match in size and format, or the target would not be the
+ * size that was checked. Without a budget nothing is refused.
+ */
+export function stitchedTileSize(
+  url: string,
+  tiles: readonly { bytes: Uint8Array; size: ImageSize | null }[],
+  maxTexels: number,
+): { width: number; height: number } | null {
+  const sizes = tiles.map(t => t.size ?? parseImageSize(t.bytes));
+  if (!Number.isFinite(maxTexels)) {
+    const [a, b] = sizes;
+    return a && b ? { width: a.width + b.width, height: Math.max(a.height, b.height) } : null;
+  }
+  const [a, b] = sizes;
+  if (!a || !b) throw new GlobeMapTilesMismatched(url, 'a tile has no readable header');
+  if ((a.format === 'dds') !== (b.format === 'dds')) {
+    throw new GlobeMapTilesMismatched(url, `${a.format} and ${b.format}`);
+  }
+  let size: { width: number; height: number };
+  if (a.format === 'dds') {
+    if (a.width !== b.width || a.height !== b.height) {
+      throw new GlobeMapTilesMismatched(url, `${a.width}×${a.height} and ${b.width}×${b.height}`);
+    }
+    const [fa, fb] = tiles.map(t => ddsPixelFormat(t.bytes));
+    if (!fa || fa !== fb) throw new GlobeMapTilesMismatched(url, `formats ${fa ?? 'unknown'} and ${fb ?? 'unknown'}`);
+    size = { width: a.width * 2, height: a.height };
+  } else {
+    size = { width: a.width + b.width, height: Math.max(a.height, b.height) };
+  }
+  assertWithinTexels(url, size, maxTexels);
+  return size;
 }
 
 function concat(chunks: Uint8Array[], length: number): Uint8Array {

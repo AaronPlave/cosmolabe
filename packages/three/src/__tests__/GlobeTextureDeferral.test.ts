@@ -89,12 +89,15 @@ function jpegHeader(width: number, height: number, length = 20): Bytes {
   return bytes;
 }
 
-/** A DDS header announcing `width` × `height`, padded to `length` bytes. */
-function ddsHeader(width: number, height: number, length = 128): Bytes {
+/** A DDS header announcing `width` × `height` in a FourCC format, padded to `length` bytes. */
+function ddsHeader(width: number, height: number, length = 128, fourCC = 'DXT1'): Bytes {
   const bytes = new Uint8Array(Math.max(128, length));
   bytes.set([0x44, 0x44, 0x53, 0x20]);
-  new DataView(bytes.buffer).setUint32(12, height, true);
-  new DataView(bytes.buffer).setUint32(16, width, true);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(12, height, true);
+  view.setUint32(16, width, true);
+  view.setUint32(80, 0x4, true);
+  bytes.set([...fourCC].map(c => c.charCodeAt(0)), 84);
   return bytes;
 }
 
@@ -311,9 +314,9 @@ describe('globe maps too large for the device', () => {
 
   it('checks both level-0 tiles and the stitched size before decoding either', async () => {
     const bm = globe();
-    // Each tile alone fits; side by side they are 16384 × 4096, over the budget.
-    network.auto.set('tile-0.dds', { status: 200, body: ddsHeader(8192, 4096) });
-    network.auto.set('tile-1.dds', { status: 200, body: ddsHeader(8192, 4096) });
+    // Each 4096 × 4096 tile is exactly the 16 Mtexel budget; side by side they are twice it.
+    network.auto.set('tile-0.dds', { status: 200, body: ddsHeader(4096, 4096) });
+    network.auto.set('tile-1.dds', { status: 200, body: ddsHeader(4096, 4096) });
     const parse = vi.spyOn((await import('three/examples/jsm/loaders/DDSLoader.js')).DDSLoader.prototype, 'parse');
     await expect(bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true }))
       .rejects.toThrow(/exceeds/);
@@ -322,6 +325,47 @@ describe('globe maps too large for the device', () => {
     // Refused: not fetched again.
     await bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true });
     expect(network.fetched('tile-0.dds')).toBe(1);
+    bm.dispose();
+  });
+
+  it('checks the combined size of image tiles drawn side by side', async () => {
+    const bm = globe();
+    // 4096 × 2048 and 4096 × 4096 each fit; the 8192 × 4096 canvas does not.
+    network.auto.set('tile-0.jpg', { status: 200, body: jpegHeader(4096, 2048) });
+    network.auto.set('tile-1.jpg', { status: 200, body: jpegHeader(4096, 4096) });
+    const decode = vi.spyOn(URL, 'createObjectURL');
+    await expect(bm.loadTiledBaseMap(['tile-0.jpg', 'tile-1.jpg'], renderer, { maxTexels: MAX, track: false, rethrow: true }))
+      .rejects.toThrow(/8192×4096 map exceeds/);
+    expect(decode).not.toHaveBeenCalled();
+    expect(material(bm).map).toBeNull();
+    bm.dispose();
+  });
+
+  it('refuses DDS tiles whose checked area fits but whose render target would not', async () => {
+    const bm = globe();
+    // Side by side 3136 × 4096 (12.25 Mtexel) would fit, but the target is
+    // allocated at twice the first tile: 6144 × 4096, 24 Mtexel.
+    network.auto.set('tile-0.dds', { status: 200, body: ddsHeader(3072, 4096) });
+    network.auto.set('tile-1.dds', { status: 200, body: ddsHeader(64, 64) });
+    const parse = vi.spyOn((await import('three/examples/jsm/loaders/DDSLoader.js')).DDSLoader.prototype, 'parse');
+    await expect(bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true }))
+      .rejects.toThrow(/do not match \(3072×4096 and 64×64\)/);
+    expect(parse).not.toHaveBeenCalled();
+    expect(material(bm).map).toBeNull();
+    // Refused: not fetched again.
+    await bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true });
+    expect(network.fetched('tile-1.dds')).toBe(1);
+    bm.dispose();
+  });
+
+  it('refuses DDS tiles of the same size in different formats', async () => {
+    const bm = globe();
+    network.auto.set('tile-0.dds', { status: 200, body: ddsHeader(2048, 2048, 128, 'DXT1') });
+    network.auto.set('tile-1.dds', { status: 200, body: ddsHeader(2048, 2048, 128, 'DXT5') });
+    const parse = vi.spyOn((await import('three/examples/jsm/loaders/DDSLoader.js')).DDSLoader.prototype, 'parse');
+    await expect(bm.loadTiledBaseMap(['tile-0.dds', 'tile-1.dds'], renderer, { maxTexels: MAX, track: false, rethrow: true }))
+      .rejects.toThrow(/formats DXT1 and DXT5/);
+    expect(parse).not.toHaveBeenCalled();
     bm.dispose();
   });
 
