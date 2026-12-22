@@ -21,7 +21,7 @@
   import { getUniverse } from '../../lib/loader';
   import { timeline, ghostEt, focusTrack, TL_HEAD_PX } from '../../lib/timeline.svelte';
   import {
-    channelBands, toPixels, exactAt, bandText, bandDetail, primaryText, detailLines, coverageCache, FOLLOW_TRACKED,
+    channelBands, toPixels, exactAt, exactText, bandDetail, primaryText, detailLines, coverageCache, FOLLOW_TRACKED,
     type Band, type CoverageContext,
   } from '../../lib/source-coverage';
   import { coverageRevision } from '../../lib/scene-buffer.svelte';
@@ -63,10 +63,13 @@
   // pool isn't the archive; the body's existence and its centre's own
   // coverage (one level, from the same cache) bound what is held.
   const ctx = $derived.by((): CoverageContext => {
-    const u = getUniverse();
-    const centerName = inventory?.center;
-    const center = u && centerName && u.getBody(centerName) ? { name: centerName, inventory: coverageCache.get(u, centerName, coverageRevision()).position } : null;
-    return { streaming: !!vs.kernelBuffer, existence: inventory?.existence, center };
+    const revision = coverageRevision();
+    return {
+      streaming: !!vs.kernelBuffer, existence: inventory?.existence, center: inventory?.center ?? null,
+      // A span's own centre (a composite arc's) wins over the parent; each is
+      // read from the shared cache, one level deep.
+      inventoryOf: name => { const u = getUniverse(); return u && u.getBody(name) ? coverageCache.get(u, name, revision).position : null; },
+    };
   });
   const attitudeCtx = $derived<CoverageContext>({ streaming: ctx.streaming, existence: ctx.existence });
   // The window's bands, for drawing only: cached spans intersected, merged to pixels.
@@ -87,17 +90,33 @@
 
   const inspected = $derived(ghostEt());
   const et = $derived(inspected ?? vs.et);
-  // Exact answers at the inspected time, from the cached spans: the same at
-  // any zoom, and inside or outside the window.
+  // The inventory at the inspected time (context): the same at any zoom,
+  // inside or outside the window.
   const atP = $derived(inventory ? exactAt(inventory.position, et, ctx) : null);
   const atA = $derived(inventory ? (inventory.attitude ? exactAt(inventory.attitude, et, attitudeCtx) : undefined) : null);
-  const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(atP, atA));
-  const fullDetail = $derived(!inventory ? [] : detailLines(atP, atA));
-  const channelText = (ch: 'position' | 'attitude') => ch === 'attitude' && !inventory?.attitude ? 'No attitude model' : bandText((ch === 'position' ? atP : atA) ?? null);
+  // The exact answer at the inspected time: the viewer's own availability,
+  // which follows the active arc's centre and frame chain. One read per
+  // inspected time and revision, shared by the row and its channels.
+  const exact = $derived.by(() => {
+    void coverageRevision();
+    const u = getUniverse();
+    if (!u || !body || !u.getBody(body)) return null;
+    try {
+      const r = u.stateAvailability(body, et);
+      const pick = (x: { available: boolean; reason?: string; message?: string; classification?: string } | undefined) =>
+        x ? { available: x.available, reason: x.reason, message: x.message, classification: x.classification } : undefined;
+      return { position: pick(r.position)!, attitude: pick(r.attitude) };
+    } catch { return null; }
+  });
+  const combined = $derived(!body ? 'Nothing tracked' : !inventory ? 'No such body' : primaryText(exact?.position ?? null, exact ? exact.attitude : null));
+  const fullDetail = $derived(!inventory ? [] : detailLines(exact?.position ?? null, exact ? exact.attitude : null, atP, atA));
+  const channelText = (ch: 'position' | 'attitude') => ch === 'attitude' && !inventory?.attitude ? 'No attitude model'
+    : exactText(ch === 'position' ? exact?.position : exact?.attitude);
   const channelLines = (ch: 'position' | 'attitude') => {
     if (ch === 'attitude' && !inventory?.attitude) return ['This body has no attitude model.'];
-    const b = ch === 'position' ? atP : atA;
-    return b ? [bandDetail(b, ch)] : ['Unknown'];
+    const x = ch === 'position' ? exact?.position : exact?.attitude;
+    const inv = ch === 'position' ? atP : atA;
+    return [`${ch === 'position' ? 'Position' : 'Attitude'}: ${exactText(x)}${x?.message && !x.available ? ` (${x.message})` : ''}`, ...(inv ? [bandDetail(inv, ch)] : [])];
   };
 
   // The legend lists only what this row shows.
@@ -107,13 +126,13 @@
     return set;
   });
   const LEGEND: { key: string; cls: string; text: string }[] = [
-    { key: 'usable', cls: 's-usable', text: 'Data held' },
-    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Data held, declared predicted or simulated' },
-    { key: 'declared', cls: 's-declared', text: 'Declared, not shown held' },
-    { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded (its own source knows of data)' },
-    { key: 'loading', cls: 's-loading', text: 'Loading this body\'s data' },
-    { key: 'problem', cls: 's-problem', text: 'Failed, or its feed went quiet' },
-    { key: 'undetermined', cls: 's-undetermined', text: 'Unknown: not established from metadata' },
+    { key: 'usable', cls: 's-usable', text: 'Loaded' },
+    { key: 'usable-hatched', cls: 's-usable hatched', text: 'Loaded, declared predicted or simulated' },
+    { key: 'declared', cls: 's-declared', text: 'Declared by the catalog, not loaded' },
+    { key: 'not-loaded', cls: 's-not-loaded', text: 'Not loaded' },
+    { key: 'loading', cls: 's-loading', text: 'Loading' },
+    { key: 'problem', cls: 's-problem', text: 'Failed' },
+    { key: 'undetermined', cls: 's-undetermined', text: 'Coverage unknown' },
     { key: 'gap', cls: 's-gap', text: 'No data' },
   ];
   const details = (list: readonly Band[] | null | undefined, channel: 'position' | 'attitude') => (list ?? []).slice(0, 16).map(b => bandDetail(b, channel));
@@ -144,8 +163,10 @@
 {/snippet}
 
 <div class="source-lane">
-  <div class="tl-row" class:stacked={!wide} class:focused class:inspected={timeline.hoverRow === track.id}
-    data-tl-row={track.id} data-tl-resize-base style="height: {H}px">
+  <!-- Expanded, this row is the section's header (name and combined state)
+       and each channel below draws the only plot of its data. -->
+  <div class="tl-row" class:stacked={!wide} class:focused class:inspected={timeline.hoverRow === track.id} class:header-only={expanded}
+    data-tl-row={track.id} data-tl-resize-base style="height: {expanded ? channelH : H}px">
     <div data-tl-no-axis class="tl-label">
       <!-- The chevron and the name are one grid item: a stacked row lays the
            label out with display: contents, and a loose chevron there took a
@@ -180,7 +201,7 @@
       </span>
     </div>
     <div class="tl-plot src-plot" data-tl-plot bind:clientWidth={plotWidth}>
-      {#if bands}
+      {#if bands && !expanded}
         {#if bands.attitude}
           {@render lane(bands.position, '0', 'calc(50% - 1px)')}
           {@render lane(bands.attitude, 'calc(50% + 1px)', 'calc(50% - 1px)')}
@@ -191,7 +212,7 @@
           {#each details(bands.position, 'position') as line, i (`p${i}`)}<li>{line}</li>{/each}
           {#each details(bands.attitude, 'attitude') as line, i (`a${i}`)}<li>{line}</li>{/each}
         </ul>
-      {:else}
+      {:else if !bands}
         <div class="src-none">{body ? `No body named ${body}` : 'No tracked entity'}</div>
       {/if}
       {#if !wide}<PlotCursor />{/if}
@@ -229,6 +250,7 @@
   .s-undetermined { background: repeating-linear-gradient(90deg, rgb(255 255 255 / 7%) 0 1px, transparent 1px 6px); }
   .s-gap { background: transparent; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%); }
   .cov.merged { box-shadow: inset 0 -2px 0 rgb(255 255 255 / 35%); }
+  .header-only .src-plot { visibility: hidden; }
   .src-none { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 4px; font-size: var(--text-label); color: var(--color-text-muted); }
   .src-toggle { flex: none; }
   /* One line at any width: the name truncates, the chevron and legend stay. */

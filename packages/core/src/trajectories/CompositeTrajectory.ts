@@ -1,4 +1,5 @@
 import type { CartesianState, Trajectory } from './Trajectory.js';
+import { composeInventories, usableSpans, type CoverageInventory } from '../coverage-inventory.js';
 import type { TrajectoryPlotConfig } from '../Body.js';
 
 export interface TrajectoryArc {
@@ -45,6 +46,22 @@ export class CompositeTrajectory implements Trajectory {
   displayStateAt(et: number): CartesianState {
     const trajectory = this.arcAt(et).trajectory;
     return trajectory.displayStateAt?.(et) ?? trajectory.stateAt(et);
+  }
+
+  /**
+   * Coverage from each arc's own trajectory, clipped at the arc boundaries,
+   * each span carrying the arc's centre (Cassini: the Sun in cruise, Saturn
+   * after). An arc whose trajectory reports no inventory but declares bounds
+   * is `declared` there; one that reports nothing is `unknown`.
+   */
+  coverageInventory(): CoverageInventory {
+    return composeInventories(this.arcs.map(arc => {
+      const t = arc.trajectory;
+      const inventory = t.coverageInventory?.() ?? (t.startTime != null && t.endTime != null && t.endTime >= t.startTime
+        ? { basis: 'bounds' as const, revision: `bounds:${t.startTime}:${t.endTime}`, spans: usableSpans([{ start: t.startTime, end: t.endTime }]) }
+        : null);
+      return { start: arc.startTime, end: arc.endTime, inventory, ...(arc.centerName ? { center: arc.centerName } : {}) };
+    }));
   }
 
   /** Return the active arc for a given time */

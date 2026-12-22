@@ -1,35 +1,22 @@
 /**
- * The data coverage track (#344): for one entity, is position and attitude
- * data held at this time, and what does its product declare about it?
+ * The data coverage track (#344): for one entity, where position and
+ * attitude data is available, and what the product declares about it.
  *
- * Metadata only. Each channel's spans come from the model's own coverage
- * inventory (`Universe.coverageInventory`: SPK windows in the loaded pool,
- * declared CK coverage, host sample runs and requests, interpolated
- * records), cached per entity and re-read only when kernels, the streamed
- * buffer or host data change. No state is evaluated, sampled or fetched.
+ * Two answers, kept apart:
  *
- * Exact answers and drawing are separate: `exactAt` reads the cached spans
- * at one time, independent of the window and the zoom; `channelBands` and
- * `toPixels` only draw. A readout never comes from merged pixels.
+ * - Across the window (drawing): each channel's cached coverage inventory
+ *   (`Universe.coverageInventory`, composed per arc for composite
+ *   trajectories and rotations), re-read only when kernels, the streamed
+ *   buffer or host data change. Nothing is evaluated, sampled or fetched.
+ * - At the inspected time (readout): the viewer's own exact availability
+ *   (`Universe.stateAvailability`), one bounded read per time, which follows
+ *   the active arc's centre and frame chain. The inventory state at that time
+ *   is shown beside it as context.
  *
- * States, each meaning one thing, and claiming no more than the metadata:
- *
- * - `usable` ("Data held"): the model holds data for this body here. Not a
- *   proof that every centre and frame it depends on resolves: one level of
- *   centre is checked (`declared` where the centre has none), deeper
- *   chains are not.
- * - `declared`: the catalog declares data here (trajectory bounds), but
- *   nothing shows it is held.
- * - `not-loaded`: the body's own source knows of data that isn't loaded.
- * - `loading`: a request for this body's own data is queued or in flight.
- * - `problem` ("Failed"): this body's own request failed, or its feed went quiet.
- * - `gap`: no data, in an eager scene or outside the body's existence.
- * - `undetermined` ("Unknown"): coverage can't be established from
- *   metadata. In a streamed scene, time outside the loaded pool that the
- *   body's own archive index doesn't cover is this, unless that index is
- *   complete (then a gap). Known coverage that isn't loaded comes from the
- *   body's own index (`not-loaded`); the scene's readiness is never
- *   attributed to one body (it is in the transport's readiness strip).
+ * Inventory states claim no more than metadata: loaded (the model holds
+ * data; dependencies checked one level, against the centre active in that
+ * span), declared (bounds only), not loaded, loading, failed, no data, and
+ * unknown where metadata can't establish it.
  *
  * Provenance is what the product declares (`classification`); a product that
  * declares none is "source not specified".
@@ -54,16 +41,18 @@ export interface Band {
   message?: string;
   /** Several spans narrower than a pixel, merged: zoom in for detail. */
   merged?: boolean;
+  /** The body positions are relative to here (a composite arc's centre). */
+  center?: string;
 }
 
 export const STATE_LABELS: Record<CoverageState, string> = {
-  usable: 'Data held',
-  declared: 'Declared, not shown held',
+  usable: 'Loaded',
+  declared: 'Declared',
   'not-loaded': 'Not loaded',
   loading: 'Loading',
   problem: 'Failed',
   gap: 'No data',
-  undetermined: 'Unknown',
+  undetermined: 'Coverage unknown',
 };
 
 const CLASS_WORDS: Record<string, string> = {
@@ -71,13 +60,14 @@ const CLASS_WORDS: Record<string, string> = {
 };
 
 function fromSpan(s: CoverageSpan, basis: CoverageInventory['basis']): Band {
-  const raw: CoverageState = s.state === 'failed' || s.state === 'stale' ? 'problem' : s.state;
+  const raw: CoverageState = s.state === 'failed' || s.state === 'stale' ? 'problem' : s.state === 'unknown' ? 'undetermined' : s.state;
   const state: CoverageState = raw === 'usable' && basis === 'bounds' ? 'declared' : raw;
   const band: Band = { start: s.start, end: s.end, state };
   if (s.classification) band.classification = s.classification;
   if (state === 'usable' && (s.classification === 'planned' || s.classification === 'synthetic' || s.classification === 'exploratory')) band.notMeasured = true;
   if (s.sourceId) band.sourceId = s.sourceId;
   if (s.message) band.message = s.message;
+  if (s.center) band.center = s.center;
   return band;
 }
 
@@ -87,8 +77,10 @@ export interface CoverageContext {
   streaming: boolean;
   /** The body's own existence window. */
   existence?: { start?: number; end?: number };
-  /** The centre's position inventory (one level of the chain), when known. */
-  center?: { name: string; inventory: CoverageInventory | null } | null;
+  /** The body's static parent, the centre where a span names none. */
+  center?: string | null;
+  /** A centre's position inventory, from the shared cache (one level of the chain). */
+  inventoryOf?: (body: string) => CoverageInventory | null;
 }
 
 function restOf(inv: CoverageInventory, ctx: CoverageContext): Band {
@@ -97,8 +89,8 @@ function restOf(inv: CoverageInventory, ctx: CoverageContext): Band {
   }
   // The source's index is complete for this body: outside its spans, a gap.
   if (inv.basis === 'complete') return { start: 0, end: 0, state: 'gap' };
-  if (ctx.streaming && inv.basis === 'declared') {
-    return { start: 0, end: 0, state: 'undetermined', message: 'Not in the loaded files; a file the scene hasn\'t loaded may hold it.' };
+  if (inv.basis === 'declared') {
+    return { start: 0, end: 0, state: 'undetermined', message: ctx.streaming ? 'Not in the loaded files; a file the scene hasn\'t loaded may hold it.' : 'Outside what the source declares; not established.' };
   }
   return { start: 0, end: 0, state: 'gap' };
 }
@@ -121,16 +113,17 @@ export function exactAt(inv: CoverageInventory | null | undefined, et: number, c
   return withCenter(band, et, ctx);
 }
 
-/** Data held for a body whose centre has none there is declared, not held. */
+/** The centre a band's positions are relative to: the span's own (the active arc's), else the parent. */
+const centerOf = (band: Band, ctx: CoverageContext) => band.center ?? ctx.center ?? null;
+
+/** Loaded data for a body whose active centre has none there is declared, not loaded. */
 function withCenter(band: Band, et: number, ctx: CoverageContext): Band {
-  const c = ctx.center;
-  if (band.state !== 'usable' || !c?.inventory || c.inventory.basis === 'continuous' || c.inventory.basis === 'undetermined') return band;
-  const held = c.inventory.spans.some(s => s.state === 'usable' && s.start <= et && et <= s.end);
-  if (held) return band;
-  if (ctx.streaming && c.inventory.basis === 'declared') {
-    return { ...band, state: 'declared', message: `Its centre, ${c.name}, has no data loaded here.` };
-  }
-  return { ...band, state: 'declared', message: `Its centre, ${c.name}, has no data here.` };
+  const name = centerOf(band, ctx);
+  if (band.state !== 'usable' || !name || !ctx.inventoryOf) return band;
+  const inv = ctx.inventoryOf(name);
+  if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined') return band;
+  if (inv.spans.some(s => s.state === 'usable' && s.start <= et && et <= s.end)) return band;
+  return { ...band, state: 'declared', message: `Its centre at this time, ${name}, has no data loaded here.` };
 }
 
 /**
@@ -161,15 +154,16 @@ export function channelBands(inv: CoverageInventory | null | undefined, start: n
   return clipExistence(splitByCenter(out, ctx), ctx, start, end);
 }
 
-/** Held stretches whose centre holds nothing are drawn as declared, as `exactAt` reads them. */
+/** Loaded stretches whose active centre holds nothing are drawn as declared, as `exactAt` reads them. */
 function splitByCenter(bands: Band[], ctx: CoverageContext): Band[] {
-  const c = ctx.center;
-  if (!c?.inventory || c.inventory.basis === 'continuous' || c.inventory.basis === 'undetermined') return bands;
-  const held = c.inventory.spans.filter(s => s.state === 'usable');
-  const message = `Its centre, ${c.name}, has no data${ctx.streaming && c.inventory.basis === 'declared' ? ' loaded' : ''} here.`;
+  if (!ctx.inventoryOf) return bands;
   const out: Band[] = [];
   for (const b of bands) {
-    if (b.state !== 'usable') { out.push(b); continue; }
+    const name = centerOf(b, ctx);
+    const inv = b.state === 'usable' && name ? ctx.inventoryOf(name) : null;
+    if (!inv || inv.basis === 'continuous' || inv.basis === 'undetermined') { out.push(b); continue; }
+    const held = inv.spans.filter(s => s.state === 'usable');
+    const message = `Its centre at this time, ${name}, has no data loaded here.`;
     let at = b.start;
     for (const h of held) {
       if (h.end <= at || h.start >= b.end) continue;
@@ -215,7 +209,7 @@ export function toPixels(bands: readonly Band[], start: number, end: number, wid
       const keep = PRIORITY[b.state] > PRIORITY[last.state] ? b : last;
       out[out.length - 1] = { ...keep, start: last.start, end: b.end, merged: true };
     } else if (last && !narrow && !last.merged && last.state === b.state && last.end === b.start && !!last.notMeasured === !!b.notMeasured
-      && last.classification === b.classification && last.sourceId === b.sourceId) {
+      && last.classification === b.classification && last.sourceId === b.sourceId && last.center === b.center) {
       out[out.length - 1] = { ...last, end: b.end };
     } else {
       out.push({ ...b });
@@ -245,48 +239,73 @@ export class CoverageCache {
 }
 export const coverageCache = new CoverageCache();
 
-/** A short state for one channel: the state, and the declared source when held. */
+/** One channel's exact answer at the inspected time, from the viewer's own availability. */
+export interface ExactChannel {
+  available: boolean;
+  reason?: string;
+  message?: string;
+  classification?: string;
+}
+
+/** The inventory state for one channel, in words, with the declared source when loaded. */
 export function bandText(b: Band | null): string {
-  if (!b) return 'Unknown';
-  if (b.state === 'usable') return b.classification ? `Data held · ${CLASS_WORDS[b.classification] ?? b.classification}` : 'Data held';
+  if (!b) return STATE_LABELS.undetermined;
+  if (b.state === 'usable') return b.classification ? `Loaded · ${CLASS_WORDS[b.classification] ?? b.classification}` : 'Loaded';
   return STATE_LABELS[b.state];
 }
 
-/** The longer description for details and screen readers. */
+/** The longer description of an inventory band, for details and screen readers. */
 export function bandDetail(b: Band, channel: SourceChannel): string {
   const what = channel === 'position' ? 'Position' : 'Attitude';
-  const parts = [`${what}: ${STATE_LABELS[b.state]}`];
+  const parts = [`${what} coverage: ${STATE_LABELS[b.state]}`];
   if (b.state === 'usable') parts.push(b.classification ? `declared ${CLASS_WORDS[b.classification] ?? b.classification}` : 'source not specified');
+  if (b.center && channel === 'position') parts.push(`relative to ${b.center}`);
   if (b.sourceId) parts.push(b.sourceId);
   if (b.message) parts.push(b.message);
   if (b.merged) parts.push('several changes narrower than the screen can show here');
   return parts.join(' · ');
 }
 
-/**
- * The row's concise readout at one time, from exact answers. `a` is
- * undefined when the body has no attitude model, which differs from attitude
- * data being absent.
- */
-export function primaryText(p: Band | null, a: Band | null | undefined): string {
-  const ph = p?.state === 'usable', ah = a?.state === 'usable';
-  if (ph && ah) return 'Position + attitude';
-  if (ph) return a === undefined ? 'Position · no attitude model' : 'Position only';
-  if (ah) return 'Attitude only';
-  for (const s of ['loading', 'problem', 'not-loaded', 'declared', 'gap', 'undetermined'] as const) {
-    if (p?.state === s || a?.state === s) return s === 'undetermined' ? 'Coverage unknown' : STATE_LABELS[s];
+/** An exact channel answer in plain words. */
+export function exactText(x: ExactChannel | null | undefined): string {
+  if (!x) return 'Not checked';
+  if (x.available) return 'Available';
+  switch (x.reason) {
+    case 'pending': return 'Loading';
+    case 'load-failed': case 'error': return 'Failed';
+    case 'gap': case 'before-coverage': case 'after-coverage': return 'No data';
+    case 'dependency': return 'Unavailable (centre or frame)';
+    default: return 'Unavailable';
   }
-  return 'Coverage unknown';
 }
 
-/** The full readout behind the concise one: per channel, and what it means for the scene. */
-export function detailLines(p: Band | null, a: Band | null | undefined): string[] {
+/**
+ * The row's concise readout from exact answers at the inspected time. `a`
+ * is undefined when the body has no attitude model, which differs from
+ * attitude being unavailable.
+ */
+export function primaryText(p: ExactChannel | null, a: ExactChannel | null | undefined): string {
+  if (!p) return 'Coverage unknown';
+  if (p.available && a?.available) return 'Position + attitude';
+  if (p.available) return a === undefined ? 'Position · no attitude model' : 'Position only';
+  if (a?.available) return 'Attitude only';
+  const words = exactText(p);
+  return words === 'Unavailable (centre or frame)' ? 'Unavailable' : words;
+}
+
+/**
+ * The full readout: the exact answer per channel (what the scene can evaluate
+ * now, with its reason), then the inventory's context. A statement about the
+ * scene is made only from the exact answer, never from incomplete metadata.
+ */
+export function detailLines(p: ExactChannel | null, a: ExactChannel | null | undefined, invP: Band | null, invA: Band | null | undefined): string[] {
   const lines: string[] = [];
-  lines.push(p ? bandDetail(p, 'position') : 'Position: unknown');
-  lines.push(a === undefined ? 'Attitude: no attitude model for this body' : a ? bandDetail(a, 'attitude') : 'Attitude: unknown');
-  if (p && p.state !== 'usable') lines.push('Without position data the body is not placed in the scene at this time.');
-  else if (a && a.state !== 'usable') lines.push('Without attitude data its orientation is not shown at this time.');
-  if (p?.state === 'usable') lines.push('Held data is not checked against every centre and frame beyond its own centre.');
+  lines.push(`Position: ${exactText(p)}${p?.message && !p.available ? ` (${p.message})` : ''}`);
+  lines.push(a === undefined ? 'Attitude: no attitude model for this body' : `Attitude: ${exactText(a)}${a?.message && !a.available ? ` (${a.message})` : ''}`);
+  const cls = p?.classification ?? invP?.classification;
+  lines.push(cls ? `Source declared ${CLASS_WORDS[cls] ?? cls}` : 'Source not specified by the product');
+  if (invP) lines.push(bandDetail(invP, 'position'));
+  if (invA) lines.push(bandDetail(invA, 'attitude'));
   return lines;
 }
 

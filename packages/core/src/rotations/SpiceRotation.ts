@@ -246,11 +246,13 @@ export class SpiceRotation implements RotationModel {
     this.queryCk();
     const loaded = this.ckCoverage ?? [];
     const index = this.archiveIndex();
-    if (!loaded.length && !index) return { basis: 'undetermined', revision: `ck:${this.poolGeneration.current}`, spans: [] };
+    // An eager pool with a known CK structure: the loaded CKs are everything.
+    const eager = !kernelArchiveOf(this.spice) && this.ckLookup === 'read';
+    if (!loaded.length && !index) return { basis: eager ? 'complete' : 'undetermined', revision: `ck:${this.poolGeneration.current}`, spans: [] };
     const held = usableSpans(loaded, extra);
     const missing = index ? subtractCoverage(index.coverage, loaded).map(w => ({ start: w.start, end: w.end, state: 'not-loaded' as const, sourceId: extra.sourceId })) : [];
     const spans = [...held, ...missing].sort((x, y) => x.start - y.start);
-    return { basis: index?.complete ? 'complete' : 'declared', revision: `ck:${this.poolGeneration.current}`, spans };
+    return { basis: eager || index?.complete ? 'complete' : 'declared', revision: `ck:${this.poolGeneration.current}`, spans };
   }
 
   rotationAt(et: number): Quaternion {

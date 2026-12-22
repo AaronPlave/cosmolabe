@@ -33,7 +33,7 @@ describe('model inventories', () => {
     const records = [0, 60, 120, 1000, 1060].map(et => ({ et, position: [0, 0, 0] as [number, number, number], velocity: [0, 0, 0] as [number, number, number] }));
     const t = new InterpolatedStatesTrajectory(records, { coverage: [{ start: 0, end: 120 }, { start: 1000, end: 1060 }] });
     const inv = t.coverageInventory();
-    expect(inv.basis).toBe('declared');
+    expect(inv.basis).toBe('complete');
     expect(inv.spans.map(s => [s.start, s.end])).toEqual([[0, 120], [1000, 1060]]);
   });
 
@@ -78,5 +78,43 @@ describe('subtractCoverage', () => {
       .toEqual([{ start: 0, end: 10 }, { start: 20, end: 50 }]);
     expect(subtractCoverage([{ start: 0, end: 10 }], [])).toEqual([{ start: 0, end: 10 }]);
     expect(subtractCoverage([{ start: 0, end: 10 }], [{ start: -5, end: 15 }])).toEqual([]);
+  });
+});
+
+describe('composed coverage (#344: Cassini Sun then Saturn arcs)', () => {
+  it('partitions each arc\'s own inventory at the boundary, with the arc\'s centre, never treating "no inventory" as no data', async () => {
+    const { CompositeTrajectory } = await import('../trajectories/CompositeTrajectory.js');
+    const cruise = { stateAt: () => ({ position: [0, 0, 0], velocity: [0, 0, 0] }), coverageInventory: () => ({ basis: 'complete' as const, revision: 'a', spans: [{ start: 0, end: 80, state: 'usable' as const, classification: 'reconstructed' as const }] }) };
+    const tour = { stateAt: () => ({ position: [0, 0, 0], velocity: [0, 0, 0] }) }; // reports nothing
+    const t = new CompositeTrajectory([
+      { trajectory: cruise as never, startTime: 0, endTime: 100, centerName: 'Sun' },
+      { trajectory: tour as never, startTime: 100, endTime: 200, centerName: 'Saturn' },
+    ]);
+    const inv = t.coverageInventory();
+    expect(inv.basis).toBe('complete');
+    const rows = inv.spans.map(s => [s.start, s.end, s.state, s.center]);
+    expect(rows).toContainEqual([0, 80, 'usable', 'Sun']);
+    expect(rows).toContainEqual([80, 100, 'gap', 'Sun']);
+    expect(rows).toContainEqual([100, Infinity, 'unknown', 'Saturn']);
+    expect(inv.spans.find(s => s.start === 0)?.classification).toBe('reconstructed');
+  });
+
+  it('reads a part with bounds only as declared, not loaded', async () => {
+    const { composeInventories } = await import('../coverage-inventory.js');
+    const inv = composeInventories([{ start: 0, end: 10, inventory: { basis: 'bounds', revision: 'b', spans: usableSpans([{ start: 2, end: 8 }]) } }]);
+    expect(inv.spans.map(s => s.state)).toEqual(['gap', 'declared', 'gap']);
+  });
+});
+
+describe('composed rotation coverage', () => {
+  it('uses each arc\'s rotation inside its window and the fallback between and around arcs', async () => {
+    const { CompositeRotation } = await import('../rotations/CompositeRotation.js');
+    const model = (spans: { start: number; end: number }[] | null) => ({
+      sourceFrame: 'ICRF', rotationAt: () => [0, 0, 0, 1],
+      ...(spans ? { coverageInventory: () => ({ basis: 'complete' as const, revision: 'r', spans: usableSpans(spans) }) } : {}),
+    });
+    const r = new CompositeRotation([{ rotation: model([{ start: 10, end: 20 }]) as never, startTime: 10, endTime: 20 }], model(null) as never, {} as never);
+    const inv = r.coverageInventory();
+    expect(inv.spans.map(s => [s.start, s.end, s.state])).toEqual([[-Infinity, 10, 'unknown'], [10, 20, 'usable'], [20, Infinity, 'unknown']]);
   });
 });

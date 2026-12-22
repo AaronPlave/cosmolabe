@@ -42,7 +42,8 @@ export class InterpolatedStatesTrajectory implements Trajectory {
 
   /** The records' own coverage; fixed once loaded. */
   coverageInventory(): CoverageInventory {
-    return { basis: 'declared', revision: `records:${this.records.length}`, spans: usableSpans(this.coverage) };
+    // The records are the whole source: outside them, no data.
+    return { basis: 'complete', revision: `records:${this.records.length}`, spans: usableSpans(this.coverage) };
   }
 
   availabilityAt(et: number): StateAvailability {

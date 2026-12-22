@@ -1,6 +1,7 @@
 import type { FrameRegistry } from '../frames/FrameRegistry.js';
 import { mat3Mul, mat3ToQuat, quatToMat3 } from '../frames/mat3.js';
 import type { InertialFrameName, Quaternion, RotationModel } from './RotationModel.js';
+import { composeInventories, type CoverageInventory } from '../coverage-inventory.js';
 
 /** One time window of a {@link CompositeRotation}. */
 export interface RotationArc {
@@ -34,6 +35,26 @@ export class CompositeRotation implements RotationModel {
   ) {
     if (arcs.length === 0) throw new Error('CompositeRotation requires at least one arc');
     this.sourceFrame = (fallback ?? arcs[0]!.rotation).sourceFrame;
+  }
+
+  /**
+   * Coverage from each arc's own rotation over its window; outside every arc
+   * the fallback's, as `rotationFor` reads. A part that reports none is
+   * `unknown` there, never assumed available.
+   */
+  coverageInventory(): CoverageInventory {
+    const parts: { start: number; end: number; inventory: CoverageInventory | null }[] = [];
+    const inv = (r: RotationModel) => r.coverageInventory?.() ?? null;
+    if (!this.fallback) return composeInventories(this.arcs.map(a => ({ start: a.startTime, end: a.endTime, inventory: inv(a.rotation) })));
+    // With a fallback, gaps between arcs and both ends are the fallback's.
+    let at = -Infinity;
+    for (const a of [...this.arcs].sort((x, y) => x.startTime - y.startTime)) {
+      if (a.startTime > at) parts.push({ start: at, end: a.startTime, inventory: inv(this.fallback) });
+      parts.push({ start: a.startTime, end: a.endTime, inventory: inv(a.rotation) });
+      at = a.endTime;
+    }
+    parts.push({ start: at, end: Infinity, inventory: inv(this.fallback) });
+    return composeInventories(parts.filter(p => p.end > p.start));
   }
 
   /** The rotation model in effect at `et`. */

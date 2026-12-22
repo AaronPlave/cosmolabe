@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import type { CoverageInventory, Universe } from '@cosmolabe/core';
-import { channelBands, toPixels, bandText, primaryText, bandDetail, detailLines, exactAt, CoverageCache, bandAt } from '../source-coverage';
+import { channelBands, toPixels, bandText, primaryText, exactText, bandDetail, detailLines, exactAt, CoverageCache, bandAt } from '../source-coverage';
 
-const inv = (spans: CoverageInventory['spans'], basis: CoverageInventory['basis'] = 'declared'): CoverageInventory => ({ basis, revision: 'r', spans });
+const inv = (spans: CoverageInventory['spans'], basis: CoverageInventory['basis'] = 'complete'): CoverageInventory => ({ basis, revision: 'r', spans });
 
 describe('channelBands', () => {
   it('reads spans in the window and leaves the rest as gaps, with no state evaluated', () => {
@@ -25,17 +25,26 @@ describe('channelBands', () => {
     expect(channelBands(inv([{ start: 0, end: 10, state: 'usable' }], 'bounds'), 0, 10).map(b => b.state)).toEqual(['declared']);
   });
 
-  it('in a streamed scene leaves time outside the loaded pool unknown, never a gap and never the scene\'s loading state', () => {
-    const b = channelBands(inv([{ start: 0, end: 10, state: 'usable' }]), 0, 40, { streaming: true });
+  it('leaves time outside a declared (incomplete) inventory unknown, and a complete one a gap', () => {
+    const b = channelBands(inv([{ start: 0, end: 10, state: 'usable' }], 'declared'), 0, 40, { streaming: true });
     expect(b.map(x => [x.start, x.end, x.state])).toEqual([[0, 10, 'usable'], [10, 40, 'undetermined']]);
+    const c = channelBands(inv([{ start: 0, end: 10, state: 'usable' }], 'complete'), 0, 40);
+    expect(c.map(x => [x.start, x.end, x.state])).toEqual([[0, 10, 'usable'], [10, 40, 'gap']]);
   });
 
-  it('clips to the body\'s existence and checks one level of centre', () => {
-    const center = { name: 'Saturn', inventory: inv([{ start: 0, end: 5, state: 'usable' }]) };
-    const b = channelBands(inv([{ start: 0, end: 10, state: 'usable' }]), 0, 20, { streaming: false, existence: { end: 15 }, center });
-    expect(b.map(x => [x.start, x.end, x.state])).toEqual([[0, 5, 'usable'], [5, 10, 'declared'], [10, 15, 'gap'], [15, 20, 'gap']]);
-    expect(exactAt(inv([{ start: 0, end: 10, state: 'usable' }]), 7, { streaming: false, center })?.state).toBe('declared');
-    expect(exactAt(inv([{ start: 0, end: 10, state: 'usable' }]), 17, { streaming: false, existence: { end: 15 } })?.state).toBe('gap');
+  it('clips to the body\'s existence and checks the centre active in each span', () => {
+    const centres: Record<string, CoverageInventory> = {
+      Sun: inv([{ start: -1e9, end: 1e9, state: 'usable' }], 'complete'),
+      Saturn: inv([{ start: 12, end: 100, state: 'usable' }], 'complete'),
+    };
+    const ctx = { streaming: false, existence: { end: 30 }, center: 'Saturn', inventoryOf: (n: string) => centres[n] ?? null };
+    // Cruise relative to the Sun (always loaded), then Saturn (loaded from 12).
+    const own = inv([{ start: 0, end: 10, state: 'usable', center: 'Sun' }, { start: 10, end: 20, state: 'usable', center: 'Saturn' }], 'complete');
+    const b = channelBands(own, 0, 40, ctx);
+    expect(b.map(x => [x.start, x.end, x.state])).toEqual([[0, 10, 'usable'], [10, 12, 'declared'], [12, 20, 'usable'], [20, 30, 'gap'], [30, 40, 'gap']]);
+    expect(exactAt(own, 5, ctx)?.state).toBe('usable');
+    expect(exactAt(own, 11, ctx)?.state).toBe('declared');
+    expect(exactAt(own, 35, ctx)?.state).toBe('gap');
   });
 
   it('maps failed and stale to one problem state', () => {
@@ -61,16 +70,22 @@ describe('toPixels', () => {
 });
 
 describe('readouts', () => {
-  it('gives concise states, the declared source when held, and full details behind them', () => {
-    expect(bandText({ start: 0, end: 1, state: 'usable', classification: 'reconstructed' })).toBe('Data held · reconstructed');
-    expect(bandText({ start: 0, end: 1, state: 'usable' })).toBe('Data held');
+  it('reads the exact answer in plain words, and the inventory as context', () => {
+    expect(bandText({ start: 0, end: 1, state: 'usable', classification: 'reconstructed' })).toBe('Loaded · reconstructed');
+    expect(bandText({ start: 0, end: 1, state: 'undetermined' })).toBe('Coverage unknown');
     expect(bandDetail({ start: 0, end: 1, state: 'usable' }, 'attitude')).toMatch(/source not specified/);
-    const held = { start: 0, end: 1, state: 'usable' as const };
-    expect(primaryText(held, { start: 0, end: 1, state: 'undetermined' })).toBe('Position only');
-    expect(primaryText(held, held)).toBe('Position + attitude');
-    expect(primaryText(held, undefined)).toBe('Position · no attitude model');
-    expect(primaryText({ start: 0, end: 1, state: 'undetermined' }, null)).toBe('Coverage unknown');
-    expect(detailLines(held, undefined).join(' ')).toMatch(/no attitude model/);
+    const ok = { available: true };
+    expect(primaryText(ok, { available: false, reason: 'gap' })).toBe('Position only');
+    expect(primaryText(ok, ok)).toBe('Position + attitude');
+    expect(primaryText(ok, undefined)).toBe('Position · no attitude model');
+    expect(primaryText({ available: false, reason: 'pending' }, null)).toBe('Loading');
+    expect(primaryText(null, null)).toBe('Coverage unknown');
+    expect(exactText({ available: false, reason: 'dependency' })).toMatch(/centre or frame/);
+    // Statements about the scene come only from the exact answer.
+    const lines = detailLines(ok, undefined, { start: 0, end: 1, state: 'undetermined' }, undefined).join(' ');
+    expect(lines).toMatch(/Position: Available/);
+    expect(lines).toMatch(/no attitude model/);
+    expect(lines).not.toMatch(/not placed/);
     expect(bandAt([{ start: 0, end: 5, state: 'gap' }], 3)?.state).toBe('gap');
   });
 

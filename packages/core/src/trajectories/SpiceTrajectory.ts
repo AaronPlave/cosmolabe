@@ -149,10 +149,12 @@ export class SpiceTrajectory implements Trajectory {
     const revision = `spk:${this._coverageGeneration}`;
     const extra = { sourceId: `spice:${this.target}`, ...(this.classification ? { classification: this.classification } : {}) };
     const index = this.archiveIndex();
-    if (!this._coverage.length && !index) return { basis: 'undetermined', revision, spans: [] };
+    // An eager pool (no archive) is everything there is: outside its windows, a gap.
+    const eager = !kernelArchiveOf(this.spice);
+    if (!this._coverage.length && !index) return eager && this._idcode !== undefined ? { basis: 'complete', revision, spans: [] } : { basis: 'undetermined', revision, spans: [] };
     const held = usableSpans(this._coverage, extra);
     const missing = index ? subtractCoverage(index.coverage, this._coverage).map(w => ({ start: w.start, end: w.end, state: 'not-loaded' as const, sourceId: extra.sourceId })) : [];
-    return { basis: index?.complete ? 'complete' : 'declared', revision, spans: [...held, ...missing].sort((x, y) => x.start - y.start) };
+    return { basis: eager || index?.complete ? 'complete' : 'declared', revision, spans: [...held, ...missing].sort((x, y) => x.start - y.start) };
   }
 
   /**

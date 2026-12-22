@@ -15,18 +15,26 @@ import type { DataProvenance } from './plugins/PluginData.js';
  * - `failed`: a request for this source failed.
  * - `stale`: a live source has stopped updating after its last sample.
  * - `gap`: inside what was answered, no data.
+ * - `declared`: the catalog declares data here (bounds), nothing shows it held.
+ * - `unknown`: coverage here can't be established from metadata (a composed
+ *   model's part that reports none, or a streamed part outside its index).
  *
  * Time outside every span has no known data. A model that can't say where
  * its data is without evaluating it reports `undetermined`, which is not a
  * gap.
  */
-export type CoverageSpanState = 'usable' | 'not-loaded' | 'loading' | 'failed' | 'stale' | 'gap';
+export type CoverageSpanState = 'usable' | 'not-loaded' | 'loading' | 'failed' | 'stale' | 'gap' | 'declared' | 'unknown';
 
 export interface CoverageSpan {
   readonly start: number;
   readonly end: number;
   readonly state: CoverageSpanState;
   readonly sourceId?: string;
+  /**
+   * The body this span's positions are relative to, where it differs by time
+   * (a composed trajectory's arc centre). Absent: the body's own parent.
+   */
+  readonly center?: string;
   /** The supplying product's declared classification; absent when not specified. */
   readonly classification?: DataProvenance['classification'];
   readonly message?: string;
@@ -118,4 +126,40 @@ export function subtractCoverage(from: readonly CoverageInterval[], cut: readonl
     if (at < f.end) out.push({ start: at, end: f.end });
   }
   return out;
+}
+
+/**
+ * A composed model's inventory: each part's own inventory over the part's
+ * window, partitioned at the boundaries, with the part's centre on every span.
+ * Before the first part and after the last, the nearest part answers, as the
+ * composed model's reads do. Time a part's inventory leaves open is filled
+ * with what that part's basis says it is: a gap when its basis is complete,
+ * `declared` for bounds, `unknown` otherwise. Never treats a part that
+ * reports nothing as absence of data. The result is complete: every instant
+ * is accounted for.
+ */
+export function composeInventories(parts: readonly {
+  start: number; end: number; inventory: CoverageInventory | null | undefined; center?: string; bounds?: { start: number; end: number };
+}[]): CoverageInventory {
+  const spans: CoverageSpan[] = [];
+  const revs: string[] = [];
+  parts.forEach((p, i) => {
+    const from = i === 0 ? -Infinity : p.start;
+    const to = i === parts.length - 1 ? Infinity : p.end;
+    const inv = p.inventory;
+    revs.push(inv?.revision ?? 'none');
+    const tag = p.center ? { center: p.center } : {};
+    const rest: CoverageSpanState = !inv ? 'unknown' : inv.basis === 'complete' ? 'gap' : inv.basis === 'bounds' ? 'gap' : 'unknown';
+    const own = (inv?.spans ?? [])
+      .map(s => ({ ...s, ...tag, state: inv?.basis === 'bounds' && s.state === 'usable' ? 'declared' as const : s.state, start: Math.max(from, s.start), end: Math.min(to, s.end) }))
+      .filter(s => s.end > s.start);
+    let at = from;
+    for (const s of own) {
+      if (s.start > at) spans.push({ start: at, end: s.start, state: rest, ...tag });
+      spans.push(s);
+      at = Math.max(at, s.end);
+    }
+    if (to > at) spans.push({ start: at, end: to, state: rest, ...tag });
+  });
+  return { basis: 'complete', revision: `compose:${revs.join('|')}`, spans };
 }

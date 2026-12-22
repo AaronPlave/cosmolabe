@@ -1033,7 +1033,7 @@ export class MissionStateTrajectory implements Trajectory {
   }
 }
 
-const SPAN_RANK: Record<CoverageSpan['state'], number> = { usable: 6, failed: 5, stale: 4, loading: 3, gap: 2, 'not-loaded': 1 };
+const SPAN_RANK: Record<CoverageSpan['state'], number> = { usable: 6, failed: 5, stale: 4, loading: 3, gap: 2, 'not-loaded': 1, declared: 1, unknown: 0 };
 /** Overlapping spans to disjoint ones; where they overlap, the higher-ranked state holds. */
 function flatten(spans: readonly CoverageSpan[]): CoverageSpan[] {
   const edges = [...new Set(spans.flatMap(s => [s.start, s.end]))].sort((a, b) => a - b);
