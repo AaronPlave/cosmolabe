@@ -2,7 +2,7 @@
 // or holds, without evaluating state.
 import { describe, expect, it, vi } from 'vitest';
 import {
-  HostDataAdapter, InterpolatedStatesTrajectory, MissionStateManager, Universe, overlayUsable, usableSpans,
+  HostDataAdapter, InterpolatedStatesTrajectory, MissionStateManager, Universe, overlayUsable, subtractCoverage, usableSpans,
   type CatalogJson, type MissionStateSink, type PositionConvention,
 } from '../index.js';
 
@@ -69,5 +69,14 @@ describe('model inventories', () => {
     u.loadCatalog({ name: 't', items: [{ name: 'Earth', trajectory: { type: 'FixedPoint', position: [0, 0, 0] } }] } as unknown as CatalogJson);
     expect(u.coverageInventory('Earth').position!.basis).toBe('continuous');
     expect(u.coverageInventory('Nope').position).toBeNull();
+  });
+});
+
+describe('subtractCoverage', () => {
+  it('leaves the known coverage that is not loaded', () => {
+    expect(subtractCoverage([{ start: 0, end: 100 }], [{ start: 10, end: 20 }, { start: 50, end: 120 }]))
+      .toEqual([{ start: 0, end: 10 }, { start: 20, end: 50 }]);
+    expect(subtractCoverage([{ start: 0, end: 10 }], [])).toEqual([{ start: 0, end: 10 }]);
+    expect(subtractCoverage([{ start: 0, end: 10 }], [{ start: -5, end: 15 }])).toEqual([]);
   });
 });
